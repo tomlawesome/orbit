@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { installClock, isClocked, playFor, waitFor } from "./clock-support.js";
+import { installClock, isClocked, playFor, playWhile, waitFor } from "./clock-support.js";
 
 /*
  * The shared rig clock helper (#1964 step 3): installClock, isClocked, waitFor
@@ -95,4 +95,87 @@ test("pace waits real time between steps", async ({ page }) => {
   const started = Date.now();
   await waitFor(page, () => window.__done === true, undefined, { pace: 50 });
   expect(Date.now() - started).toBeGreaterThanOrEqual(200);
+});
+
+/** Serves two tiny pages on a fake origin: /a and /b both set window.__state
+ *  to their own name; /a is what a test starts from.
+ *  @param {import("@playwright/test").Page} page */
+async function twoPages(page) {
+  await page.route("http://clock.test/**", (route) => {
+    const name = new URL(route.request().url()).pathname.slice(1) || "a";
+    return route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><title>${name}</title><body>${name}<script>window.__state = ${JSON.stringify(name)};</script>`,
+    });
+  });
+}
+
+test("after installClock the page's time stands still while the test idles", async ({ page }) => {
+  await clockedPage(page);
+  const before = await page.evaluate(() => Date.now());
+  await new Promise((r) => setTimeout(r, 500));
+  expect(await page.evaluate(() => Date.now())).toBe(before);
+});
+
+test("playWhile steps the clock until the action settles, and returns its result", async ({ page }) => {
+  await clockedPage(page);
+  const started = Date.now();
+  const result = await playWhile(page, () => page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve("five"), 5_000))));
+  expect(result).toBe("five");
+  expect(Date.now() - started).toBeLessThan(15_000);
+});
+
+test("playWhile has no page-time limit of its own: a 90 s page wait resolves", async ({ page }) => {
+  await clockedPage(page);
+  const started = Date.now();
+  const result = await playWhile(page, () => page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve("ninety"), 90_000))));
+  expect(result).toBe("ninety");
+  expect(Date.now() - started).toBeLessThan(45_000);
+});
+
+test("playWhile passes on the action's rejection as it is", async ({ page }) => {
+  await clockedPage(page);
+  const boom = new Error("boom-1964");
+  const outcome = await playWhile(page, async () => {
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 1_000)));
+    throw boom;
+  }).then(() => null, (error) => error);
+  expect(outcome).toBe(boom);
+});
+
+test("a waitFor condition that throws an error merely mentioning navigator fails with that error", async ({ page }) => {
+  await clockedPage(page);
+  const started = Date.now();
+  const error = await waitFor(page, () => { throw new Error("navigator is broken here"); }, undefined, { timeout: 60_000 })
+    .then(() => null, (e) => e);
+  expect(error, "waitFor should have thrown").toBeTruthy();
+  expect(String(error.message)).toContain("navigator is broken here");
+  expect(String(error.message)).not.toMatch(/own time/i);
+  expect(Date.now() - started).toBeLessThan(15_000);
+  const error2 = await waitFor(page, () => /** @type {any} */ (navigator).nothing.x, undefined, { timeout: 60_000 })
+    .then(() => null, (e) => e);
+  expect(error2, "waitFor should have thrown").toBeTruthy();
+  expect(String(error2.message)).toMatch(/reading 'x'/);
+  expect(String(error2.message)).not.toMatch(/own time/i);
+});
+
+test("a navigation during waitFor is a miss, and the wait succeeds on the new page", async ({ page }) => {
+  await twoPages(page);
+  await installClock(page);
+  await page.goto("http://clock.test/a");
+  await page.evaluate(() => { setTimeout(() => { location.href = "/b"; }, 300); });
+  await waitFor(page, () => window.__state === "b");
+  expect(await page.evaluate(() => window.__state)).toBe("b");
+});
+
+test("a waitFor that times out names the last error it looked through", async ({ page }) => {
+  await twoPages(page);
+  await installClock(page);
+  await page.goto("http://clock.test/a");
+  /* every look starts a navigation and never answers, so each is destroyed */
+  const error = await waitFor(page, async () => { location.href = "/b"; await new Promise(() => {}); }, undefined, { timeout: 600 })
+    .then(() => null, (e) => e);
+  expect(error, "waitFor should have thrown").toBeTruthy();
+  expect(String(error.message)).toMatch(/own time/i);
+  expect(String(error.message)).toMatch(/destroyed|navigat/i);
 });
