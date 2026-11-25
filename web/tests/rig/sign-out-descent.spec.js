@@ -203,7 +203,7 @@ for (const size of WIDTHS) {
          set (arrival.js), so home plays its ascent first and readies the
          flight's world on that same page, as the owner's had. */
       await page.addInitScript(() => sessionStorage.setItem("orbit-launch", "departed"));
-      await playWhile(page, () => signedIn("/home", "rest")(page), { timeout: JOURNEY_MS, pace: PACE });
+      await playWhile(page, () => signedIn("/home", "rest")(page), { pace: PACE });
       await waitFor(page, () => !document.body.classList.contains("launching"), undefined, { timeout: JOURNEY_MS });
       page.on("pageerror", (e) => errors.push(String(e)));
       const { menu, signOut } = await openMenu(page, desk, "#morb");
@@ -276,7 +276,7 @@ for (const size of WIDTHS.filter((s) => s.label !== "narrow desk")) {
     await answerSignOut(page);
     const errors = /** @type {string[]} */ ([]);
 
-    await playWhile(page, () => signedIn("/settings", "any-dialect")(page), { timeout: JOURNEY_MS, pace: PACE });
+    await playWhile(page, () => signedIn("/settings", "any-dialect")(page), { pace: PACE });
     page.on("pageerror", (e) => errors.push(String(e)));
     const { menu, signOut } = await openMenu(page, desk, "button.porb");
     await menu.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));

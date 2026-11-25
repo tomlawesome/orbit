@@ -212,7 +212,7 @@ test("a setup link whose save is answered with the hold goes to the renew step, 
 test("a Settings change answered with the hold goes to the renew step, and does not stay signed in", async ({ page }, testInfo) => {
   test.skip(onPhone(testInfo), "the helm's inline change is the desk's; the pocket's sheet calls the same changeMethod");
   await installClock(page);
-  await playWhile(page, () => signedIn("/settings", "any-dialect")(page), { timeout: CARD_MS });
+  await playWhile(page, () => signedIn("/settings", "any-dialect")(page));
   await page.route("**/api/auth/local/password", (route) => route.fulfill({ json: { changed: true, sessionsRevoked: 1, ...RACE } }));
 
   await page.locator(".kv", { hasText: "password" }).first().getByRole("button", { name: "change" }).click();
