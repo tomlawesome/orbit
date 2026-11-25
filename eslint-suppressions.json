@@ -1,0 +1,130 @@
+{
+  "web/tests/rig/clock-support.js": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "web/tests/rig/clock-support.spec.js": {
+    "no-restricted-syntax": {
+      "count": 17
+    }
+  },
+  "web/tests/rig/create-no-invalid-before-submit-1468.spec.js": {
+    "no-restricted-properties": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "web/tests/rig/local-sign-in.spec.js": {
+    "no-restricted-properties": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "web/tests/rig/pocket-date-sheet-1468.spec.js": {
+    "no-restricted-properties": {
+      "count": 2
+    }
+  },
+  "web/tests/rig/relay-lows-1810.spec.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "web/tests/rig/renew-card-1881.spec.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "web/tests/rig/settings-sign-out.spec.js": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "web/tests/rig/sign-out-descent.spec.js": {
+    "no-restricted-properties": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "web/tests/rig/v19-create.spec.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "web/tests/rig/v19-duplicate-alert-add.spec.js": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "web/tests/rig/v19-explore-search.spec.js": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "web/tests/rig/v19-feedback-recovery.spec.js": {
+    "no-restricted-properties": {
+      "count": 5
+    },
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "web/tests/rig/v19-home-drawer-scrolled.spec.js": {
+    "no-restricted-properties": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 7
+    }
+  },
+  "web/tests/rig/v19-home-drawer.spec.js": {
+    "no-restricted-syntax": {
+      "count": 10
+    }
+  },
+  "web/tests/rig/v19-home-scroll.spec.js": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "web/tests/rig/v19-keyboard-pocket.spec.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "web/tests/rig/v19-keyboard.spec.js": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "web/tests/rig/v19-reduced-motion.spec.js": {
+    "no-restricted-properties": {
+      "count": 3
+    },
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "web/tests/rig/v19-screen-reader.spec.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "web/tests/rig/v19-tour-inert.spec.js": {
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "web/tests/rig/v19-tour.spec.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  }
+}

@@ -59,6 +59,26 @@ export default defineConfig([
       }],
     },
   },
+  /* #1964 step 2: the rig waits on events, never on time. Its specs may not
+     sleep or set their own limits: the rig config holds one 15 s / 60 s
+     guard. A limit a spec still states comes from a named constant (e.g.
+     RIG_EXPECT_MS in web/tests/rig/a11y-support.js), so the number lives in
+     one place. Today's offenders are counted in eslint-suppressions.json
+     (ESLint's bulk suppressions); a count may only fall. See
+     web/tests/rig/README.md. */
+  {
+    files: ["web/tests/rig/**/*.{js,mjs,ts}"],
+    rules: {
+      "no-restricted-properties": ["error",
+        { object: "page", property: "waitForTimeout", message: "The rig waits on an event, never on time (#1964): wait for what the page shows." },
+        { object: "test", property: "setTimeout", message: "The rig config sets the test limit (#1964); a spec that needs more names a constant and says why." },
+      ],
+      "no-restricted-syntax": ["error",
+        { selector: "CallExpression[callee.type='Identifier'][callee.name='setTimeout']", message: "The rig waits on an event, never on time (#1964): no sleeps." },
+        { selector: "Property[key.name='timeout'][value.type='Literal']", message: "A rig limit comes from a named constant (e.g. RIG_EXPECT_MS in a11y-support.js), not a number (#1964)." },
+      ],
+    },
+  },
   globalIgnores([
   // Sibling worktrees: a second checkout of this codebase, plus its build
   // output. Linting it reports another branch's errors as this one's (#769)
