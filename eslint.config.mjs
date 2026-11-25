@@ -72,10 +72,14 @@ export default defineConfig([
       "no-restricted-properties": ["error",
         { object: "page", property: "waitForTimeout", message: "The rig waits on an event, never on time (#1964): wait for what the page shows." },
         { object: "test", property: "setTimeout", message: "The rig config sets the test limit (#1964); a spec that needs more names a constant and says why." },
+        { object: "testInfo", property: "setTimeout", message: "The rig config sets the test limit (#1964); a spec that needs more names a constant and says why." },
       ],
       "no-restricted-syntax": ["error",
         { selector: "CallExpression[callee.type='Identifier'][callee.name='setTimeout']", message: "The rig waits on an event, never on time (#1964): no sleeps." },
-        { selector: "Property[key.name='timeout'][value.type='Literal']", message: "A rig limit comes from a named constant (e.g. RIG_EXPECT_MS in a11y-support.js), not a number (#1964)." },
+        // A number, however it is written: a literal, or a sum, sign or
+        // template with no name in it. `RIG_TEST_MS * 2` names its constant.
+        { selector: "Property:matches([key.name='timeout'], [key.value='timeout'])[value.type='Literal']", message: "A rig limit comes from a named constant (e.g. RIG_EXPECT_MS in a11y-support.js), not a number (#1964)." },
+        { selector: "Property:matches([key.name='timeout'], [key.value='timeout']) > :matches(UnaryExpression, BinaryExpression, TemplateLiteral):not(:has(Identifier))", message: "A rig limit comes from a named constant (e.g. RIG_EXPECT_MS in a11y-support.js), not a number (#1964)." },
       ],
     },
   },
