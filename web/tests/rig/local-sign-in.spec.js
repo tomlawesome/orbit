@@ -96,7 +96,8 @@ async function expectClickReaches(page, control, where) {
 }
 
 test("no sign-in card sits over the climb, or the drawer it lands on", async ({ page }) => {
-  /* Left on its own limit (#1964 step 3): stepped on the faked clock, the
+  /* Left on its own limit (#1964 step 3): real software drawing, not a
+     product hold. Stepped on the faked clock, the
      climb still ran past 60 s to `belong` on rig-webkit-desktop in the CI
      image. Its frames cost real drawing, and while the world draws the journey
      counts a slow frame as 64 ms (journey.js `stalls`), which no faked clock

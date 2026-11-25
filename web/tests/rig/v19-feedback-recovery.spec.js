@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { gotoCreate, tabTo } from "../../../tests/e2e/support/keyboard";
 import { focusHeld, liveRegionFor } from "../../../tests/e2e/support/signed-in";
 import { APP, onPhone } from "./a11y-support.js";
-import { installClock, playFor } from "./clock-support.js";
+import { installClock, playFor, playWhile } from "./clock-support.js";
 import { guardedRoute } from "./workspace-writes.js";
 import { INTERNAL_ERROR, SUGGESTION, rememberMailDecisions } from "./mail-support.js";
 import { pickImportance } from "./importance-support.js";
@@ -320,18 +320,21 @@ for (const journey of JOURNEYS) {
 
   test(`${journey.name} leaves focus where the reader was`, async ({ page }) => {
     /* each focusHeld read waits for a frame (#1705), seconds apart in the
-       paint of a loaded WebKit; on Playwright's clock, installed before load
-       (#1964 step 3), the page's frames are the faked clock's and come round
-       at its own pace however slowly the host paints */
+       paint of a loaded WebKit. On Playwright's clock, installed paused before
+       load (#1964 step 3), the page's timers and frames are the faked clock's:
+       the journey, the failure showing and each read run while the test moves
+       that clock on in 120 ms steps (playWhile), at a real pace for the CSS
+       transitions on the way, so a frame costs a step, not the host's paint. */
+    const stepped = { timeout: 60_000, pace: 50 };
     await installClock(page);
-    await journey.fire(page);
-    await expect(shownText(page, journey.words), `${journey.name}: the failure is shown`).toBeVisible();
+    await playWhile(page, () => journey.fire(page), stepped);
+    await playWhile(page, () => expect(shownText(page, journey.words), `${journey.name}: the failure is shown`).toBeVisible(), stepped);
     /* The end state, not a single read the instant the failure shows: focus may
        take a moment to settle, and what matters is where it STAYS -- so it has
        to hold one element for a run of painted frames, and a focus that only
        passed through an element on its way to the page (T-Q2) is not that. */
     await expect
-      .poll(() => focusHeld(page), { message: `${journey.name}: focus is held on an element, not dropped to the page`, timeout: 60_000 })
+      .poll(() => playWhile(page, () => focusHeld(page), stepped), { message: `${journey.name}: focus is held on an element, not dropped to the page`, timeout: 60_000 })
       .not.toMatch(/^(body|moving)$/);
   });
 }
@@ -518,6 +521,10 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
    no real seconds. Each step lets one 50 ms sample through, so the 30 samples
    take 3.6 s of the page's time: the frame is 6 s late (it was 3 s on the
    real clock, where the samples took about 1.5 s) to come after them still.
+   What the proof shows is unchanged: the blur happens only in a frame that
+   arrives after the sampling window, so only a focusHeld that waits for that
+   frame reports "body". A frame inside the window would be seen by the samples
+   alone, and the proof would pass for a focusHeld that never waits.
    The tests assert where focus ended, not how long it took. */
 test.describe("focusHeld waits for a painted frame (#1705)", () => {
   const LATE_MS = 6_000;

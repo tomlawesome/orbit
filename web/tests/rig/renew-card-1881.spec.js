@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { APP, door, onPhone, signedIn } from "./a11y-support.js";
-import { installClock, waitFor } from "./clock-support.js";
+import { installClock, playWhile, waitFor } from "./clock-support.js";
 
 /** @typedef {import("@playwright/test").Page} Page */
 /** @typedef {import("@playwright/test").Locator} Locator */
@@ -212,7 +212,7 @@ test("a setup link whose save is answered with the hold goes to the renew step, 
 test("a Settings change answered with the hold goes to the renew step, and does not stay signed in", async ({ page }, testInfo) => {
   test.skip(onPhone(testInfo), "the helm's inline change is the desk's; the pocket's sheet calls the same changeMethod");
   await installClock(page);
-  await signedIn("/settings", "any-dialect")(page);
+  await playWhile(page, () => signedIn("/settings", "any-dialect")(page), { timeout: CARD_MS });
   await page.route("**/api/auth/local/password", (route) => route.fulfill({ json: { changed: true, sessionsRevoked: 1, ...RACE } }));
 
   await page.locator(".kv", { hasText: "password" }).first().getByRole("button", { name: "change" }).click();

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { APP, onPhone, signedIn } from "./a11y-support.js";
-import { installClock, waitFor } from "./clock-support.js";
+import { installClock, playWhile, waitFor } from "./clock-support.js";
 
 /** @typedef {import("@playwright/test").Page} Page */
 
@@ -182,8 +182,9 @@ const duskArrives = async (page, tag) => {
 for (const size of WIDTHS) {
   for (const world of [true, false]) {
     test(`sign out from home's menu reaches the dusk (${size.label}, ${world ? "world forced" : "as the browser is"})`, async ({ page }, info) => {
-      /* Left on its own limit (#1964 step 3): with the world forced, this host
-         draws every frame of the ascent and the descent in software, and the
+      /* Left on its own limit (#1964 step 3): real software drawing, not a
+         product hold. With the world forced, this host draws every frame of
+         the ascent and the descent in software, and the
          journey counts such a frame as 64 ms however long it took (journey.js
          `stalls`), so the time is real drawing, which no faked clock shortens. */
       if (world) test.setTimeout(240_000);
@@ -202,7 +203,7 @@ for (const size of WIDTHS) {
          set (arrival.js), so home plays its ascent first and readies the
          flight's world on that same page, as the owner's had. */
       await page.addInitScript(() => sessionStorage.setItem("orbit-launch", "departed"));
-      await signedIn("/home", "rest")(page);
+      await playWhile(page, () => signedIn("/home", "rest")(page), { timeout: JOURNEY_MS, pace: PACE });
       await waitFor(page, () => !document.body.classList.contains("launching"), undefined, { timeout: JOURNEY_MS });
       page.on("pageerror", (e) => errors.push(String(e)));
       const { menu, signOut } = await openMenu(page, desk, "#morb");
@@ -275,7 +276,7 @@ for (const size of WIDTHS.filter((s) => s.label !== "narrow desk")) {
     await answerSignOut(page);
     const errors = /** @type {string[]} */ ([]);
 
-    await signedIn("/settings", "any-dialect")(page);
+    await playWhile(page, () => signedIn("/settings", "any-dialect")(page), { timeout: JOURNEY_MS, pace: PACE });
     page.on("pageerror", (e) => errors.push(String(e)));
     const { menu, signOut } = await openMenu(page, desk, "button.porb");
     await menu.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
@@ -294,6 +295,7 @@ for (const size of WIDTHS.filter((s) => s.label !== "narrow desk")) {
        a width whose other dialect is display:none would pass for nothing. */
     await waitFor(page, pageOverDusk, "gone", { timeout: JOURNEY_MS, pace: PACE });
     await expect.poll(() => page.evaluate(pageOverDusk, null), { message: "#1253: the page is still showing over the dusk", timeout: 30_000 }).toBe("gone");
+    await untilLogout(page);
     await expect(page, "#1253: the address never became /logout").toHaveURL(/\/logout$/, { timeout: 30_000 });
     await expect(page.getByRole("link", { name: "Sign back in" })).toBeVisible();
 
