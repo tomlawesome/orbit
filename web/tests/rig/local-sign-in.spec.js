@@ -19,7 +19,7 @@ const FLIGHT_MS = 45_000;
 /** Lets the page's time pass until <body> has worn `name` (witnessBodyClasses).
  *  @param {Page} page @param {string} name */
 async function untilBodyClassSeen(page, name) {
-  await waitFor(page, (wanted) => Boolean(window.__orbitBodyClasses?.has(wanted)), name, { timeout: FLIGHT_MS });
+  await waitFor(page, (wanted) => Boolean(/** @type {any} */ (window).__orbitBodyClasses?.has(wanted)), name, { timeout: FLIGHT_MS });
   expect(await bodyClassSeen(page, name)).toBe(true);
 }
 

@@ -51,7 +51,7 @@ test("an invited reader's arrival never draws the chooser: the sky moves to the 
     : route.fallback());
 
   /* THE ONE CLIMB, on `/` (#1263). */
-  await waitFor(page, () => Boolean(window.__orbitBodyClasses?.has("showwarp")), undefined, { timeout: WARP_WAIT_MS });
+  await waitFor(page, () => Boolean(/** @type {any} */ (window).__orbitBodyClasses?.has("showwarp")), undefined, { timeout: WARP_WAIT_MS });
   expect(await bodyClassSeen(page, "showwarp")).toBe(true);
   await expect(page).toHaveURL(/\/$/);
 

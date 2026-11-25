@@ -28,21 +28,21 @@ test("isClocked is false before installClock and true after, per page", async ({
 
 test("a 60 s page timer fires during waitFor in far less real time", async ({ page }) => {
   await clockedPage(page);
-  await page.evaluate(() => { window.__done = false; setTimeout(() => { window.__done = true; }, 60_000); });
+  await page.evaluate(() => { /** @type {any} */ (window).__done = false; setTimeout(() => { /** @type {any} */ (window).__done = true; }, 60_000); });
   const started = Date.now();
-  await waitFor(page, () => window.__done === true, undefined, { timeout: 120_000 });
+  await waitFor(page, () => /** @type {any} */ (window).__done === true, undefined, { timeout: 120_000 });
   expect(Date.now() - started).toBeLessThan(15_000);
-  expect(await page.evaluate(() => window.__done)).toBe(true);
+  expect(await page.evaluate(() => /** @type {any} */ (window).__done)).toBe(true);
 });
 
 test("waitFor steps in 120 ms of page time", async ({ page }) => {
   await clockedPage(page);
   const before = await page.evaluate(() => {
-    window.__done = false;
-    setTimeout(() => { window.__done = true; }, 1_000);
+    /** @type {any} */ (window).__done = false;
+    setTimeout(() => { /** @type {any} */ (window).__done = true; }, 1_000);
     return Date.now();
   });
-  await waitFor(page, () => window.__done === true);
+  await waitFor(page, () => /** @type {any} */ (window).__done === true);
   const advanced = (await page.evaluate(() => Date.now())) - before;
   expect(advanced).toBeGreaterThanOrEqual(1_000);
   expect(advanced).toBeLessThan(1_000 + 2 * STEP);
@@ -55,17 +55,17 @@ test("a clocked waitFor that never succeeds throws in page time, far sooner in r
   try { await waitFor(page, () => false, undefined, { timeout: 120_000 }); } catch (e) { error = e; }
   const real = Date.now() - started;
   expect(error, "waitFor should have thrown").toBeTruthy();
-  expect(String(error.message)).toMatch(/120[,_ ]?000/);
-  expect(String(error.message)).toMatch(/own time/i);
+  expect(String(/** @type {any} */ (error).message)).toMatch(/120[,_ ]?000/);
+  expect(String(/** @type {any} */ (error).message)).toMatch(/own time/i);
   expect(real).toBeLessThan(45_000);
 });
 
 test("on an unclocked page waitFor is waitForFunction: passes when true", async ({ page }) => {
   await page.setContent("<!doctype html><body>plain</body>");
   expect(isClocked(page)).toBe(false);
-  await page.evaluate(() => { window.__ready = false; setTimeout(() => { window.__ready = true; }, 200); });
-  await waitFor(page, () => window.__ready === true, undefined, { timeout: 10_000 });
-  expect(await page.evaluate(() => window.__ready)).toBe(true);
+  await page.evaluate(() => { /** @type {any} */ (window).__ready = false; setTimeout(() => { /** @type {any} */ (window).__ready = true; }, 200); });
+  await waitFor(page, () => /** @type {any} */ (window).__ready === true, undefined, { timeout: 10_000 });
+  expect(await page.evaluate(() => /** @type {any} */ (window).__ready)).toBe(true);
 });
 
 test("on an unclocked page waitFor throws when the timeout passes", async ({ page }) => {
@@ -75,8 +75,8 @@ test("on an unclocked page waitFor throws when the timeout passes", async ({ pag
 
 test("waitFor passes its arg to the condition", async ({ page }) => {
   await clockedPage(page);
-  await page.evaluate(() => { window.__n = 0; setTimeout(() => { window.__n = 7; }, 300); });
-  await waitFor(page, (want) => window.__n === want, 7);
+  await page.evaluate(() => { /** @type {any} */ (window).__n = 0; setTimeout(() => { /** @type {any} */ (window).__n = 7; }, 300); });
+  await waitFor(page, (want) => /** @type {any} */ (window).__n === want, 7);
 });
 
 test("playFor(500) advances page time by 600 ms: whole 120 ms steps, rounded up", async ({ page }) => {
@@ -91,9 +91,9 @@ test("playFor(500) advances page time by 600 ms: whole 120 ms steps, rounded up"
 test("pace waits real time between steps", async ({ page }) => {
   await clockedPage(page);
   /* the condition holds after 5 steps (a 600 ms timer: 5 x 120) */
-  await page.evaluate(() => { window.__done = false; setTimeout(() => { window.__done = true; }, 600); });
+  await page.evaluate(() => { /** @type {any} */ (window).__done = false; setTimeout(() => { /** @type {any} */ (window).__done = true; }, 600); });
   const started = Date.now();
-  await waitFor(page, () => window.__done === true, undefined, { pace: 50 });
+  await waitFor(page, () => /** @type {any} */ (window).__done === true, undefined, { pace: 50 });
   expect(Date.now() - started).toBeGreaterThanOrEqual(200);
 });
 
@@ -168,8 +168,8 @@ test("a navigation during waitFor is a miss, and the wait succeeds on the new pa
   await installClock(page);
   await page.goto("http://clock.test/a");
   await page.evaluate(() => { setTimeout(() => { location.href = "/b"; }, 300); });
-  await waitFor(page, () => window.__state === "b");
-  expect(await page.evaluate(() => window.__state)).toBe("b");
+  await waitFor(page, () => /** @type {any} */ (window).__state === "b");
+  expect(await page.evaluate(() => /** @type {any} */ (window).__state)).toBe("b");
 });
 
 test("a waitFor that times out names the last error it looked through", async ({ page }) => {
