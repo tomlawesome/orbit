@@ -127,6 +127,9 @@
    * always the door, and a card only ever arrives once the server has said so.
    */
   let card = $state("");
+  /** Set once mounted: with it the card wrapper names the card shown
+      (`data-card-ready`), so a spec waits on the card, not on time (#1964). */
+  let hydrated = $state(false);
   /** Whether the quiet "local login" line stands under the gate (mixed mode). */
   let localLine = $state(false);
   /** Whether an identity provider is configured, for the create card's one line. */
@@ -559,6 +562,7 @@
   }
 
   onMount(() => {
+    hydrated = true;
     /* A marker left over from an abandoned sign-in must never fire later. */
     clearLaunch();
 
@@ -821,7 +825,7 @@
      for the reason the arrival gives: it is the card's frame, and the card
      is the thing with the words in it. -->
 {#if card !== ""}
-  <div class="ringcard">
+  <div class="ringcard" data-card-ready={hydrated ? card : undefined}>
     <RingCard word={card === "claim"} />
     {#if card === "claim"}
       <Claim bind:claim={claimCode} {busy} {message} onsubmit={submitClaim} />
