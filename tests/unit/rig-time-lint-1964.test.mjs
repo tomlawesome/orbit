@@ -57,6 +57,26 @@ describe("rig time-wait rules (spec 1-3)", () => {
     expect(await ruleIds(code, inRig)).toEqual([]);
   });
 
+  it("reports a timeout: set by arithmetic or sign of number literals", async () => {
+    for (const value of ["1_000 * 60", "-1"]) {
+      const code = `export async function f(x) { await x.go({ timeout: ${value} }); }\n`;
+      expect(await ruleIds(code, inRig), value).toEqual([SYNTAX]);
+    }
+  });
+
+  it("reports a quoted 'timeout' key with a number literal", async () => {
+    expect(await ruleIds("export async function f(x) { await x.go({ 'timeout': 5000 }); }\n", inRig)).toEqual([SYNTAX]);
+  });
+
+  it("reports testInfo.setTimeout", async () => {
+    expect(await ruleIds("export async function f(testInfo) { testInfo.setTimeout(90_000); }\n", inRig)).toEqual([PROPS]);
+  });
+
+  it("allows arithmetic on a named constant", async () => {
+    const code = "import { RIG_TEST_MS } from './a11y-support.js';\nexport async function f(x) { await x.go({ timeout: RIG_TEST_MS * 2 }); }\n";
+    expect(await ruleIds(code, inRig)).toEqual([]);
+  });
+
   it("leaves files outside web/tests/rig alone", async () => {
     const code = [
       "import { test } from '@playwright/test';",
