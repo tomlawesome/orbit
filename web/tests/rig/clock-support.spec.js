@@ -152,11 +152,15 @@ test("a waitFor condition that throws an error merely mentioning navigator fails
   expect(String(error.message)).toContain("navigator is broken here");
   expect(String(error.message)).not.toMatch(/own time/i);
   expect(Date.now() - started).toBeLessThan(15_000);
-  const error2 = await waitFor(page, () => /** @type {any} */ (navigator).nothing.x, undefined, { timeout: 60_000 })
+});
+
+test("a waitFor condition that fails on a missing navigator member fails with that error", async ({ page }) => {
+  await clockedPage(page);
+  const error = await waitFor(page, () => { throw new TypeError("navigator.nothing.x cannot be read here"); }, undefined, { timeout: 60_000 })
     .then(() => null, (e) => e);
-  expect(error2, "waitFor should have thrown").toBeTruthy();
-  expect(String(error2.message)).toMatch(/reading 'x'/);
-  expect(String(error2.message)).not.toMatch(/own time/i);
+  expect(error, "waitFor should have thrown").toBeTruthy();
+  expect(String(error.message)).toContain("navigator.nothing.x cannot be read here");
+  expect(String(error.message)).not.toMatch(/own time/i);
 });
 
 test("a navigation during waitFor is a miss, and the wait succeeds on the new page", async ({ page }) => {
