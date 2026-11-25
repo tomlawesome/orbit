@@ -48,9 +48,8 @@ test.describe("the sign-in card says which card is ready", () => {
   });
 });
 
-/** Opens the phone's due-date sheet on /create and answers its panel, unsettled or not. @param {Page} page */
+/** Opens the phone's due-date sheet (the page is on /create) and answers its panel, unsettled or not. @param {Page} page */
 async function openDueSheet(page) {
-  await page.goto(`${APP}/create`, { waitUntil: "load" });
   await page.getByRole("textbox", { name: "name", exact: true }).fill("Readiness proving");
   await page.locator('[id$="-due"]').click();
   const sheet = page.getByRole("dialog", { name: /^Choose due date/i });
@@ -58,13 +57,45 @@ async function openDueSheet(page) {
   return sheet;
 }
 
-/** Opens the first manifest row of pocket home (its drawer) with a tap. @param {Page} page */
+/** Opens the first manifest row of pocket home (its drawer) with a tap, home already shown. @param {Page} page */
 async function openDrawer(page) {
-  await signedIn("/home", "rest")(page);
   const face = page.locator(".pocket .pk-below [data-row] [data-row-face]").first();
   await face.click();
   await expect(page.locator(OPEN_ROW)).toHaveCount(1);
   return face;
+}
+
+/** Starts counting the most animations the page has running at once, from before the open press. @param {Page} page */
+async function countAnimations(page) {
+  await page.evaluate(() => {
+    const w = /** @type {any} */ (window);
+    w.__mostAnimations = 0;
+    const look = () => { w.__mostAnimations = Math.max(w.__mostAnimations, document.getAnimations().length); requestAnimationFrame(look); };
+    look();
+  });
+}
+
+/** The most animations the page had running at once since countAnimations. @param {Page} page */
+const mostAnimations = (page) => page.evaluate(() => /** @type {any} */ (window).__mostAnimations);
+
+/**
+ * Waits for `marker` to wear data-settled and answers how many animations on
+ * it (and under it) were still running at the first look that saw the marker.
+ * @param {import("@playwright/test").Locator} marker
+ * @returns {Promise<number>}
+ */
+async function runningWhenSettled(marker) {
+  /** @type {number | undefined} */
+  let running;
+  await expect.poll(async () => {
+    const seen = await marker.first().evaluate((el) => ({
+      settled: el.hasAttribute("data-settled"),
+      running: el.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length,
+    })).catch(() => ({ settled: false, running: 0 }));
+    if (seen.settled && running === undefined) running = seen.running;
+    return running !== undefined;
+  }).toBe(true);
+  return /** @type {number} */ (running);
 }
 
 for (const motion of /** @type {const} */ (["reduce", "no-preference"])) {
@@ -75,20 +106,24 @@ for (const motion of /** @type {const} */ (["reduce", "no-preference"])) {
     });
 
     test("the sheet is settled once opened, and not after it closes", async ({ page }) => {
+      await page.goto(`${APP}/create`, { waitUntil: "load" });
+      await countAnimations(page);
       const sheet = await openDueSheet(page);
-      /* the first look, right after opening: with motion on the panel is still rising */
-      if (motion === "no-preference") await expect(sheet).not.toHaveAttribute("data-settled", /.*/);
-      await expect(sheet).toHaveAttribute("data-settled", /.*/);
+      expect(await runningWhenSettled(sheet), "an animation was still running when the sheet was marked settled").toBe(0);
+      /* not vacuous: under full motion the opening really animated */
+      if (motion === "no-preference") expect(await mostAnimations(page)).toBeGreaterThan(0);
       await page.keyboard.press("Escape");
       await expect(sheet).toHaveCount(0);
       await expect(page.locator(`${DUE_SHEET}[data-settled]`)).toHaveCount(0);
     });
 
     test("the item drawer is settled once opened, and not after it closes", async ({ page }) => {
+      await signedIn("/home", "rest")(page);
+      await countAnimations(page);
       const face = await openDrawer(page);
       const mark = page.locator(DRAWER_MARK);
-      if (motion === "no-preference") await expect(mark).toHaveCount(0);
-      await expect(mark).toHaveCount(1);
+      expect(await runningWhenSettled(mark), "an animation was still running when the drawer was marked settled").toBe(0);
+      if (motion === "no-preference") expect(await mostAnimations(page)).toBeGreaterThan(0);
       await face.click();
       await expect(page.locator(OPEN_ROW)).toHaveCount(0);
       await expect(mark).toHaveCount(0);
