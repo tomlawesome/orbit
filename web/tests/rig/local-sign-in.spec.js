@@ -2,17 +2,26 @@ import { expect, test } from "@playwright/test";
 
 import { bodyClassSeen, witnessBodyClasses } from "../../../tests/e2e/support/arrival";
 import { cardLayerSamples, watchCardLayer } from "../../../tests/e2e/support/card-layer";
-import { APP, door, RIG_EXPECT_MS } from "./a11y-support.js";
+import { APP, door } from "./a11y-support.js";
+import { installClock, waitFor } from "./clock-support.js";
 
 /** @typedef {import("@playwright/test").Page} Page */
 /** @typedef {import("@playwright/test").Locator} Locator */
 
-/* #1962 (owner 109a): on WebKit the flight holds for up to 8 s while the 3-D
-   world builds (journey.js WORLD_WAIT) before `showwarp`, and a busy runner
-   paints slowly, so the poll for it gets longer there than the rig's 15 s
-   (RIG_EXPECT_MS). The hold is unchanged; only the bound on the wait grows. */
-/** @param {string} browserName */
-const warpWait = (browserName) => (browserName === "webkit" ? 45_000 : RIG_EXPECT_MS);
+/* #1964 step 3: the flight holds for up to 8 s while the 3-D world builds
+   (journey.js WORLD_WAIT) before `showwarp`, and the climb and the arrival run
+   on the page's timers. The climbing tests install Playwright's clock before
+   load and let that time pass in 120 ms steps (clock-support.js), so a busy
+   runner costs nothing but its own slowness. Bounds below are the page's own
+   (faked) milliseconds. */
+const FLIGHT_MS = 45_000;
+
+/** Lets the page's time pass until <body> has worn `name` (witnessBodyClasses).
+ *  @param {Page} page @param {string} name */
+async function untilBodyClassSeen(page, name) {
+  await waitFor(page, (wanted) => Boolean(window.__orbitBodyClasses?.has(wanted)), name, { timeout: FLIGHT_MS });
+  expect(await bodyClassSeen(page, name)).toBe(true);
+}
 
 /*
  * NO SIGN-IN CARD OVER ANY ARRIVAL STAGE (#1271), moved to the rig
@@ -86,8 +95,14 @@ async function expectClickReaches(page, control, where) {
   }), { message: `${where}: a click at the control's centre`, timeout: 10_000 }).toBe("the control");
 }
 
-test("no sign-in card sits over the climb, or the drawer it lands on", async ({ page, browserName }) => {
+test("no sign-in card sits over the climb, or the drawer it lands on", async ({ page }) => {
+  /* Left on its own limit (#1964 step 3): stepped on the faked clock, the
+     climb still ran past 60 s to `belong` on rig-webkit-desktop in the CI
+     image. Its frames cost real drawing, and while the world draws the journey
+     counts a slow frame as 64 ms (journey.js `stalls`), which no faked clock
+     shortens. */
   test.setTimeout(120_000);
+  await installClock(page);
   await watchCardLayer(page);
   await witnessBodyClasses(page);
 
@@ -104,13 +119,14 @@ test("no sign-in card sits over the climb, or the drawer it lands on", async ({ 
   await page.locator("#idbtn").click();
 
   await expect(page).toHaveURL(/\/\?arrival=newcomer/, { timeout: 30_000 });
-  await expect.poll(() => bodyClassSeen(page, "showwarp"), { timeout: warpWait(browserName) }).toBe(true);
+  await untilBodyClassSeen(page, "showwarp");
   await expect(page.locator(".nf")).toBeAttached();
   /* mid-climb */
   await expectNoCardLayer(page, "the climb");
 
   /* landed: the card with the drawer open */
-  await expect(page.locator("body")).toHaveClass(/\bbelong\b/, { timeout: 40_000 });
+  await waitFor(page, () => document.body.classList.contains("belong"), undefined, { timeout: FLIGHT_MS });
+  await expect(page.locator("body")).toHaveClass(/\bbelong\b/);
   await expectNoCardLayer(page, "the landing");
   await expectClickReaches(page, page.locator(".nf .belong #hhname"), "the drawer's name field");
   await expectClickReaches(page, page.locator("#gobtn"), "the drawer's Create");
@@ -118,12 +134,13 @@ test("no sign-in card sits over the climb, or the drawer it lands on", async ({ 
 });
 
 test("no sign-in card sits over the arrival with no climb owed", async ({ page }) => {
-  test.setTimeout(120_000); // as its siblings: the arrival runs past 30 s on a busy WebKit runner (#1962)
+  await installClock(page);
   await watchCardLayer(page);
   await door("login", "local-card")(page);
   await page.goto("/?arrival=newcomer&drawer=1");
 
-  await expect(page.getByRole("heading", { name: "where do you belong?" })).toBeVisible({ timeout: 30_000 });
+  await waitFor(page, () => document.body.classList.contains("belong"), undefined, { timeout: FLIGHT_MS });
+  await expect(page.getByRole("heading", { name: "where do you belong?" })).toBeVisible();
   await expect(page.locator("body")).toHaveClass(/\bbelong\b/);
   await expectNoCardLayer(page, "the arrival, no climb");
   /* the north star's "create" opens the drawer too; the stars' layer is
@@ -157,8 +174,8 @@ test("no sign-in card sits over the chooser and the count", async ({ page }) => 
   await expectClickReaches(page, page.locator(".nf .belong #hhname"), "the drawer's name field");
 });
 
-test("no sign-in card sits over an invited reader's landing", async ({ page, browserName }) => {
-  test.setTimeout(120_000);
+test("no sign-in card sits over an invited reader's landing", async ({ page }) => {
+  await installClock(page);
   await watchCardLayer(page);
   await witnessBodyClasses(page);
   /* MISSING FIXTURE STATE, by this name (pocket-states.js has none, so this
@@ -175,7 +192,7 @@ test("no sign-in card sits over an invited reader's landing", async ({ page, bro
          is judged before it.
      The arrival it reaches is `/`, landed on and left running (the climb). */
   await door("arrival", "invited-landing-local-only")(page);
-  await expect.poll(() => bodyClassSeen(page, "showwarp"), { timeout: warpWait(browserName) }).toBe(true);
+  await untilBodyClassSeen(page, "showwarp");
   await expect(page.locator(".nf")).toBeAttached();
   await expectNoCardLayer(page, "the invited climb");
 });

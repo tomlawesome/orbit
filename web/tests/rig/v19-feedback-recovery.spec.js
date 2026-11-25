@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import { gotoCreate, tabTo } from "../../../tests/e2e/support/keyboard";
 import { focusHeld, liveRegionFor } from "../../../tests/e2e/support/signed-in";
 import { APP, onPhone } from "./a11y-support.js";
+import { installClock, playFor } from "./clock-support.js";
 import { guardedRoute } from "./workspace-writes.js";
 import { INTERNAL_ERROR, SUGGESTION, rememberMailDecisions } from "./mail-support.js";
 import { pickImportance } from "./importance-support.js";
@@ -318,9 +319,11 @@ for (const journey of JOURNEYS) {
   });
 
   test(`${journey.name} leaves focus where the reader was`, async ({ page }) => {
-    /* each focusHeld read now waits for a paint, seconds apart on a loaded
-       WebKit (#1705), so the poll and the test get room for several reads */
-    test.setTimeout(120_000);
+    /* each focusHeld read waits for a frame (#1705), seconds apart in the
+       paint of a loaded WebKit; on Playwright's clock, installed before load
+       (#1964 step 3), the page's frames are the faked clock's and come round
+       at its own pace however slowly the host paints */
+    await installClock(page);
     await journey.fire(page);
     await expect(shownText(page, journey.words), `${journey.name}: the failure is shown`).toBeVisible();
     /* The end state, not a single read the instant the failure shows: focus may
@@ -508,23 +511,39 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
 /* #1705: proof that focusHeld can fail. It must not return before a painted
    frame has run, or a focus lost inside a requestAnimationFrame callback is
    never seen on a WebKit that paints seconds apart. The page's
-   requestAnimationFrame is replaced by one that delivers its callbacks 3 s
-   late, so the helper's 30 samples at 50 ms (about 1.5 s) end before the first
-   frame. The tests assert where focus ended, not how long it took. */
+   requestAnimationFrame is replaced by one that delivers its callbacks LATE_MS
+   late, so the helper's 30 samples end before the first frame. The page runs
+   on Playwright's clock (#1964 step 3) and the test lets the page's time pass
+   in 120 ms steps (playFor) while the helper reads, so the late frame costs
+   no real seconds. Each step lets one 50 ms sample through, so the 30 samples
+   take 3.6 s of the page's time: the frame is 6 s late (it was 3 s on the
+   real clock, where the samples took about 1.5 s) to come after them still.
+   The tests assert where focus ended, not how long it took. */
 test.describe("focusHeld waits for a painted frame (#1705)", () => {
+  const LATE_MS = 6_000;
+
+  /** focusHeld, read while the page's time passes the late frame and more.
+   * @param {Page} page */
+  async function focusHeldPastLateFrame(page) {
+    const held = focusHeld(page);
+    await playFor(page, LATE_MS + 1_000);
+    return held;
+  }
+
   /** A signed-in page with focus on the name field and every
-   *  requestAnimationFrame callback delivered 3 s late.
+   *  requestAnimationFrame callback delivered LATE_MS late.
    * @param {Page} page */
   async function focusedWithLateFrames(page) {
+    await installClock(page);
     await gotoCreate(page);
     const nameField = page.getByRole("textbox", { name: "name", exact: true }).filter({ visible: true });
     await expect(nameField).toBeVisible();
     await nameField.focus();
     await expect(nameField).toBeFocused();
-    await page.evaluate(() => {
+    await page.evaluate((late) => {
       window.requestAnimationFrame = (callback) =>
-        /** @type {number} */ (/** @type {unknown} */ (setTimeout(() => callback(performance.now()), 3_000)));
-    });
+        /** @type {number} */ (/** @type {unknown} */ (setTimeout(() => callback(performance.now()), late)));
+    }, LATE_MS);
   }
 
   test("focus lost inside a delayed animation frame is seen: body", async ({ page }) => {
@@ -532,12 +551,12 @@ test.describe("focusHeld waits for a painted frame (#1705)", () => {
     await page.evaluate(() => {
       window.requestAnimationFrame(() => /** @type {HTMLElement | null} */ (document.activeElement)?.blur());
     });
-    expect(await focusHeld(page), "focus was dropped to the page in a later frame, which focusHeld did not wait for").toBe("body");
+    expect(await focusHeldPastLateFrame(page), "focus was dropped to the page in a later frame, which focusHeld did not wait for").toBe("body");
   });
 
   test("focus that stays is still reported as the element", async ({ page }) => {
     await focusedWithLateFrames(page);
-    const held = await focusHeld(page);
+    const held = await focusHeldPastLateFrame(page);
     expect(held).not.toMatch(/^(body|moving)$/);
     expect(held).toMatch(/^input/);
   });

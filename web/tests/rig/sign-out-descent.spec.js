@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { APP, onPhone, signedIn } from "./a11y-support.js";
+import { installClock, waitFor } from "./clock-support.js";
 
 /** @typedef {import("@playwright/test").Page} Page */
 
@@ -35,6 +36,26 @@ import { APP, onPhone, signedIn } from "./a11y-support.js";
 /* "With the motion on": the descent is what is judged, so this file opts out
    of the rig's reduced-motion default (#1964). */
 test.use({ baseURL: APP, reducedMotion: "no-preference" });
+
+/* #1964 step 3: the ascent's hold, the descent and the journey's beats run on
+   the page's own clock, so each test installs Playwright's clock before load
+   and lets that time pass in 120 ms steps (clock-support.js) rather than
+   waiting it out in real seconds. The menu's layer and the dusk fade on CSS
+   transitions, on the real document timeline the faked clock does not move,
+   so those waits step at a real PACE. Bounds are the page's own (faked) ms. */
+const JOURNEY_MS = 45_000;
+const PACE = 50;
+
+/** Lets the page's time pass until the menu is closed (desk) or hidden (pocket).
+ *  @param {Page} page @param {boolean} desk @param {string} selector the menu's */
+const untilMenuGone = (page, desk, selector) => waitFor(page, ({ desk, selector }) => {
+  const el = document.querySelector(selector);
+  if (desk) return !el || !el.classList.contains("open");
+  return !el || el.getClientRects().length === 0 || getComputedStyle(el).visibility === "hidden";
+}, { desk, selector }, { timeout: JOURNEY_MS, pace: PACE });
+
+/** Lets the page's time pass until the address is /logout. @param {Page} page */
+const untilLogout = (page) => waitFor(page, () => /\/logout$/.test(location.pathname), undefined, { timeout: JOURNEY_MS, pace: PACE });
 
 /* Desk from 840px (home/+page.svelte DESK); below it the pocket's hatch,
    whose sign-out plays the same descent (owner, 2026-10-07, on an iPhone:
@@ -88,14 +109,14 @@ async function forceWorld(page) {
  */
 async function watchDescent(page) {
   await page.addInitScript(() => {
-    const seen = { world: false, warp: false, withdraw: 0, farewell: 0, step: 0, withdrawStep: 0, farewellStep: 0 };
+    const seen = { world: false, warp: false, step: 0, withdrawStep: 0, farewellStep: 0 };
     /** @type {any} */ (window).__descent = seen;
     /** @param {string} classes one state the body was in */
     const passed = (classes) => {
       const c = ` ${classes} `;
       seen.step += 1;
-      if (!seen.withdrawStep && c.includes(" withdrawing ")) { seen.withdrawStep = seen.step; seen.withdraw = performance.now(); }
-      if (!seen.farewellStep && c.includes(" farewell ")) { seen.farewellStep = seen.step; seen.farewell = performance.now(); }
+      if (!seen.withdrawStep && c.includes(" withdrawing ")) seen.withdrawStep = seen.step;
+      if (!seen.farewellStep && c.includes(" farewell ")) seen.farewellStep = seen.step;
     };
     const watch = () => new MutationObserver((records) => {
       for (const r of records.slice(1)) passed(r.oldValue ?? "");
@@ -121,28 +142,19 @@ async function answerSignOut(page) {
 }
 
 /**
- * Waits until the control is the thing a press at its centre lands on (#2006).
- * `launching` clears at the climb's `land` beat, which puts on `bare`; under it
- * the desk's orb is hidden and takes no pointer (home.css, body.bare .desk
- * .orb) until the `instrument` beat, so the hero beneath takes the press. The
- * journey's clock holds while a software-drawn world catches up, so on a busy
- * runner that beat can be many seconds off: the state is waited for, not a time.
- * @param {Page} page @param {string} selector
- */
-async function reachable(page, selector) {
-  await expect.poll(() => page.locator(selector).first().evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    return !!hit && (hit === el || el.contains(hit));
-  }), { message: `#2006: ${selector} is still covered after the arrival`, timeout: 60_000 }).toBe(true);
-}
-
-/**
  * Opens whichever menu this width draws and returns it and its sign-out control.
  * @param {Page} page @param {boolean} desk @param {string} pocketOrb
  */
 async function openMenu(page, desk, pocketOrb) {
-  await reachable(page, desk ? "button.orb" : pocketOrb);
+  /* the orb takes clicks once the landing's beats hand the chrome back
+     (home.css body.bare / body.instrument): the page's time is let pass until
+     a click at its centre would reach it, as the click's own retries waited */
+  await waitFor(page, (selector) => {
+    const orb = document.querySelector(selector);
+    const box = orb?.getBoundingClientRect();
+    const hit = box && box.width ? document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) : null;
+    return Boolean(orb && hit && (orb === hit || orb.contains(hit)));
+  }, desk ? "button.orb" : pocketOrb, { timeout: 60_000, pace: PACE });
   if (desk) {
     await page.locator("button.orb").click();
     const menu = page.locator("#account");
@@ -156,20 +168,31 @@ async function openMenu(page, desk, pocketOrb) {
 }
 
 /** The dusk itself, drawn (toBeVisible alone ignores opacity: the dusk is on the page from the first beat at opacity 0). @param {Page} page @param {string} tag */
-const duskArrives = (page, tag) => expect.poll(() => page.evaluate(() => {
-  const d = document.getElementById("dusk");
-  return d ? getComputedStyle(d).opacity : "absent";
-}), { message: `${tag}: the dusk never arrived`, timeout: 30_000 }).toBe("1");
+const duskArrives = async (page, tag) => {
+  await waitFor(page, () => {
+    const d = document.getElementById("dusk");
+    return d !== null && getComputedStyle(d).opacity === "1";
+  }, undefined, { timeout: JOURNEY_MS, pace: PACE });
+  await expect.poll(() => page.evaluate(() => {
+    const d = document.getElementById("dusk");
+    return d ? getComputedStyle(d).opacity : "absent";
+  }), { message: `${tag}: the dusk never arrived`, timeout: 30_000 }).toBe("1");
+};
 
 for (const size of WIDTHS) {
   for (const world of [true, false]) {
     test(`sign out from home's menu reaches the dusk (${size.label}, ${world ? "world forced" : "as the browser is"})`, async ({ page }, info) => {
-      test.setTimeout(240_000);
+      /* Left on its own limit (#1964 step 3): with the world forced, this host
+         draws every frame of the ascent and the descent in software, and the
+         journey counts such a frame as 64 ms however long it took (journey.js
+         `stalls`), so the time is real drawing, which no faked clock shortens. */
+      if (world) test.setTimeout(240_000);
       const phone = onPhone(info);
       const desk = size.width >= 840;
       test.skip(phone && desk, "a phone has no desk");
       test.skip(phone && !world, "a phone walks it once");
       if (!phone) await page.setViewportSize({ width: size.width, height: size.height });
+      await installClock(page);
       if (world) await forceWorld(page);
       await watchDescent(page);
       await answerSignOut(page);
@@ -180,12 +203,11 @@ for (const size of WIDTHS) {
          flight's world on that same page, as the owner's had. */
       await page.addInitScript(() => sessionStorage.setItem("orbit-launch", "departed"));
       await signedIn("/home", "rest")(page);
-      await page.waitForFunction(() => !document.body.classList.contains("launching"), null, { timeout: 150_000 });
+      await waitFor(page, () => !document.body.classList.contains("launching"), undefined, { timeout: JOURNEY_MS });
       page.on("pageerror", (e) => errors.push(String(e)));
       const { menu, signOut } = await openMenu(page, desk, "#morb");
       await menu.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
 
-      const clicked = Date.now();
       /* one click (owner, 2026-10-06): the plain sign-out no longer arms */
       await signOut.click();
 
@@ -195,21 +217,21 @@ for (const size of WIDTHS) {
          only moves as frames are drawn: on a busy runner drawing the forced
          world in software that was past the default 5 s (#1716), so the end
          state is waited for as long as the dusk is */
+      await untilMenuGone(page, desk, desk ? "#account" : '.p-sheet-layer:has(nav[aria-label="Go to"])');
       if (desk) await expect.soft(menu, "#1262: the menu is still open after sign-out started").not.toHaveClass(/open/, { timeout: 30_000 });
       else await expect(menu, "#1262: the menu is still open after sign-out started").toBeHidden({ timeout: 30_000 });
       await duskArrives(page, "#1262");
-      const dusk = Date.now() - clicked;
+      await untilLogout(page);
       await expect(page, "#1262: the address never became /logout").toHaveURL(/\/logout$/, { timeout: 30_000 });
-      const away = Date.now() - clicked;
       await expect(page.getByRole("link", { name: "Sign back in" })).toBeVisible();
 
       const drawn = await page.evaluate(() => /** @type {any} */ (window).__descent ?? null);
-      const took = drawn && drawn.withdraw && drawn.farewell ? Math.round(drawn.farewell - drawn.withdraw) : null;
-      console.log(`#1262 ${info.project.name} ${size.label}: descent ${drawn?.warp ? (drawn.world ? "over the WebGL2 world" : "on the canvas") : "not seen"}; dusk ${dusk} ms, /logout ${away} ms after the press; descent ${took ?? "-"} ms`);
+      console.log(`#1262 ${info.project.name} ${size.label}: descent ${drawn?.warp ? (drawn.world ? "over the WebGL2 world" : "on the canvas") : "not seen"}`);
       /* The descent is not timed (#1447): how long its frames take depends on
          the machine, and the behaviour is that it plays, reaches the dusk and
-         leaves for /logout, all asserted above. Its time is logged, not judged.
-         It must still be seen to start and end, in the right order. */
+         leaves for /logout, all asserted above; on the faked clock (#1964) its
+         time is not the machine's anyway. It must still be seen to start and
+         end, in the right order. */
       expect(drawn?.withdrawStep && drawn?.farewellStep, "#1262: the descent was not seen to start and end").toBeTruthy();
       expect((drawn?.farewellStep ?? 0) - (drawn?.withdrawStep ?? 0), "#1262: the descent ended before it started").toBeGreaterThan(0);
       if (desk && world && info.project.name === "rig-desktop") {
@@ -220,6 +242,22 @@ for (const size of WIDTHS) {
   }
 }
 
+/** Whether the page is still drawn over the dusk: "gone", "still showing" or
+ *  "nothing drawn"; given `want`, whether it is that. Runs in the page. @param {string | null} want */
+const pageOverDusk = (want) => {
+  const drawn = [...document.querySelectorAll("main, [role=main], .orb, .p-chrome")]
+    .filter((el) => el.getClientRects().length > 0 && !el.closest("#dusk"));
+  const standing = drawn.filter((el) => {
+    for (let e = /** @type {Element | null} */ (el); e; e = e.parentElement) {
+      const c = getComputedStyle(e);
+      if (c.visibility === "hidden" || c.opacity === "0") return false;
+    }
+    return true;
+  });
+  const state = drawn.length === 0 ? "nothing drawn" : standing.length ? "still showing" : "gone";
+  return want ? state === want : state;
+};
+
 /*
  * #1253: Chrome's menu (every desk page but home) revoked and then walked to
  * /logout with no descent, so the dusk was never flown to. Signed out from
@@ -228,15 +266,11 @@ for (const size of WIDTHS) {
  */
 for (const size of WIDTHS.filter((s) => s.label !== "narrow desk")) {
   test(`sign out from another page's menu plays the descent (${size.label})`, async ({ page }, info) => {
-    /* The stack suite gave this 240 s. Its own waits here are the dusk (30 s),
-       the page leaving (30 s) and /logout (30 s), after a state that settles in
-       a few seconds; the default 30 s cannot hold them, 120 s holds them all
-       and the setup with room on a busy host. */
-    test.setTimeout(120_000);
     const phone = onPhone(info);
     const desk = size.width >= 840;
     test.skip(phone && desk, "a phone has no desk");
     if (!phone) await page.setViewportSize({ width: size.width, height: size.height });
+    await installClock(page);
     await watchDescent(page);
     await answerSignOut(page);
     const errors = /** @type {string[]} */ ([]);
@@ -249,6 +283,7 @@ for (const size of WIDTHS.filter((s) => s.label !== "narrow desk")) {
     await signOut.click();
 
     /* the menu closes as the sign-out starts (#1262) */
+    await untilMenuGone(page, desk, desk ? "#account" : '.p-sheet-layer:has(nav[aria-label="Go to"])');
     if (desk) await expect.soft(menu, "#1253: the menu is still open after sign-out started").not.toHaveClass(/open/);
     else await expect(menu, "#1253: the menu is still open after sign-out started").toBeHidden();
     await duskArrives(page, "#1253");
@@ -257,18 +292,8 @@ for (const size of WIDTHS.filter((s) => s.label !== "narrow desk")) {
        dusk. Its main region and the menu's orb or top bar are looked for where drawn (the desk's
        .page, the phone's main), and at least one must be drawn at all, or
        a width whose other dialect is display:none would pass for nothing. */
-    await expect.poll(() => page.evaluate(() => {
-      const drawn = [...document.querySelectorAll("main, [role=main], .orb, .p-chrome")]
-        .filter((el) => el.getClientRects().length > 0 && !el.closest("#dusk"));
-      const standing = drawn.filter((el) => {
-        for (let e = /** @type {Element | null} */ (el); e; e = e.parentElement) {
-          const c = getComputedStyle(e);
-          if (c.visibility === "hidden" || c.opacity === "0") return false;
-        }
-        return true;
-      });
-      return drawn.length === 0 ? "nothing drawn" : standing.length ? "still showing" : "gone";
-    }), { message: "#1253: the page is still showing over the dusk", timeout: 30_000 }).toBe("gone");
+    await waitFor(page, pageOverDusk, "gone", { timeout: JOURNEY_MS, pace: PACE });
+    await expect.poll(() => page.evaluate(pageOverDusk, null), { message: "#1253: the page is still showing over the dusk", timeout: 30_000 }).toBe("gone");
     await expect(page, "#1253: the address never became /logout").toHaveURL(/\/logout$/, { timeout: 30_000 });
     await expect(page.getByRole("link", { name: "Sign back in" })).toBeVisible();
 
