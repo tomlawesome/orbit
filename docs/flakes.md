@@ -366,6 +366,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/archive-slot.test.mjs "an upload that drips for a long time (#1390) > is never cut while it keeps moving, however long it takes, and the slot stays held until the caller releases it"
 
 - 2026-11-21 · local, fix/1943-audit-h-held on 1c35745f (nothing near the archive slot) · full `npx vitest run` with 8 workers, 1668 s on a shared host · the stall timer fired (`The archive failed to upload`, archive-slot.js:314) while the drip was still moving. The file alone passed right after. First sighting.
+- 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 2/2 (job 67826, a second retry) · the same stall-timer error at archive-slot.js:314 on a loaded runner; the change touches neither. Second sighting.
 
 ## archive-slot.spec.ts:171 "while one archive upload is in progress a second is refused at once, and goes through after it ends" — mobile-webkit
 
@@ -724,3 +725,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.model-and-restarts.test.mjs "install.sh: the confirmed model download (#1456 decision, #1474) > when the download succeeds: it runs through the orbit-ollama-model-pull service"
 
 - 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 2/2 (job 67813, a retry) · `expected 1 to be +0` on a loaded runner, the only failure of 8,874, a different test from the first run's; the change touches none of it. First sighting.
+
+## scripts/repair-held-1915.test.mjs "#1915 O-S2: discard_staging_root counts a timed-out rename that landed as done > the owner's rename lands and then stalls past the limit: the step is done, the staging name is gone"
+
+- 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 2/2 (job 67826, a second retry) · `the owner's rename never ran: expected false to be true` on a loaded runner, one of 2 failures of 8,874; the change touches neither. Same cause as #1954, whose fix (beaebda39) is on batch-b and not yet on batch-a. First sighting.
