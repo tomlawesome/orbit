@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { syntheticOwnerPasswordPdf, syntheticUserPasswordPdf } from "../../../tests/support/encrypted-pdf-documents";
 import { largeFixtureDirectory, removeFixtureDirectory, writeFixtureFile } from "../../../tests/support/large-pdf";
 import {
@@ -224,9 +224,9 @@ describe("the structure check's stops, with a stand-in pdfinfo (§1.5 line 4)", 
     const marker = join(directory, "ran-pdfinfo-slow");
     const tool = writeStubTool(directory, "pdfinfo-slow", `: > "${marker}"\n/bin/sleep 5\n/usr/bin/printf '${ONE_PAGE_PDFINFO.replaceAll("\n", "\\n")}'`);
     setLimits({ pdfinfoPath: tool, wallMs: 300 });
-    const started = Date.now();
-    await expect(sandbox.inspectPdfStructureInSandbox(fileOf("synthetic.pdf"))).resolves.toEqual({ reason: "structure_check_unavailable" });
-    expect(Date.now() - started).toBeLessThan(2_000);
+    // The clock is fake (#1972): the answer comes from the job's own 300 ms budget, whatever the runner's speed.
+    const verdict = await answerAtItsBudget(() => sandbox.inspectPdfStructureInSandbox(fileOf("synthetic.pdf")), 300, () => existsSync(marker));
+    expect(verdict).toEqual({ reason: "structure_check_unavailable" });
     expect(existsSync(marker), "the stand-in never ran, so no clock stopped it").toBe(true);
   }, 10_000);
 
@@ -239,6 +239,33 @@ describe("the structure check's stops, with a stand-in pdfinfo (§1.5 line 4)", 
     expect(inspection.some((record) => record.level === "warn" && record.fields.action === "check_parser")).toBe(true);
   }, 10_000);
 });
+
+/**
+ * #1972: runs `start` (one sandbox job) under a fake clock, so the outcome cannot depend on how fast the runner is.
+ * Only the timers and Date are faked; the real child process and its pipes keep running on real time. Waits (on
+ * events, never on time) until the job has started its child and its own clock (`ready`), checks that the job has not
+ * settled with all but 1 ms of `budgetMs` used up, then lets the last millisecond pass and returns the answer. The
+ * sandbox's exit backstop (a fake timer too) is never advanced: the answer comes when the child has really exited.
+ * The real clock is back before this returns.
+ */
+async function answerAtItsBudget<T>(start: () => Promise<T>, budgetMs: number, ready: () => boolean): Promise<T> {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  try {
+    let settled = false;
+    const answer = start().finally(() => {
+      settled = true;
+    });
+    // The job's own clock is the one fake timer besides the memory watchdog: it exists once the child has started.
+    while (!(ready() && vi.getTimerCount() >= 2)) await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(budgetMs - 1);
+    for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(settled, `the job settled before its ${budgetMs} ms clock was used up`).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    return await answer;
+  } finally {
+    vi.useRealTimers();
+  }
+}
 
 /** Child kill budget for the reported-not-gated render tests: only stops a hang, never a slow host (#1912). */
 const HANG_GUARD_MS = 50_000;
@@ -340,9 +367,10 @@ describe(`page draws are pdftoppm ${NEEDS_POPPLER}`, () => {
 
   popplerIt("§1.5 line 10: the tiny-step tiling pattern is stopped by the clock (500 ms) with stop timeout, the child gone within 1 s", async () => {
     const before = sandbox.lastPdfSandboxChildPidForTests();
-    const started = Date.now();
-    await expect(render(fileOf("tiny-step.pdf"), 1, 500)).resolves.toEqual({ outcome: "failed", stop: "timeout" });
-    expect(Date.now() - started).toBeLessThan(2_000);
+    // The clock is fake (#1972): the stop comes from the job's own 500 ms budget, whatever the runner's speed; the
+    // child is checked on the real clock.
+    const answer = await answerAtItsBudget(() => render(fileOf("tiny-step.pdf"), 1, 500), 500, () => sandbox.lastPdfSandboxChildPidForTests() !== before);
+    expect(answer).toEqual({ outcome: "failed", stop: "timeout" });
     const pid = sandbox.lastPdfSandboxChildPidForTests();
     expect(pid).not.toBe(before);
     await expectPidGoneWithin(pid, 1_000);
