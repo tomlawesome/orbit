@@ -330,15 +330,28 @@ async function openFilm(page, { fakeClock = true } = {}) {
  */
 async function settled(page) {
   if (!CLOCKED.has(page)) { await finiteMotionSettled(page); return; }
-  /* its frames are the faked clock's: clock-settle.js steps it along, and
-     stops early when the page's watch (#1973) says a moment has come */
-  await settledOnClock(page, { stopWhen: WATCH.get(page) ?? null });
+  /* its frames are the faked clock's: clock-settle.js steps it along. When
+     the page's watch (#1973) says its moment has come, the stepping stops,
+     the test acts, and the settle carries on to rest as before */
+  while ((await settledOnClock(page, { stopWhen: WATCH.get(page)?.when ?? null })) === "stopped") await serveWatch(page);
 }
 
-/** A moment a test must act in, per page, that every settle stops for
- *  (#1973): set it before sampling, delete it once the test has acted.
- *  @type {WeakMap<import("@playwright/test").Page, () => unknown>} */
+/** A moment a test must act in, per page (#1973): `when` is an in-page
+ *  predicate, `act` what the test does then. Every settle and every wait on
+ *  the faked clock stops stepping for it, so the film cannot be stepped
+ *  past it. It is served once, then gone.
+ *  @type {WeakMap<import("@playwright/test").Page, { when: () => unknown, act: () => Promise<void> }>} */
 const WATCH = new WeakMap();
+
+/** Acts on the page's watch if its moment is now; whether it did.
+ *  @param {import("@playwright/test").Page} page */
+async function serveWatch(page) {
+  const watch = WATCH.get(page);
+  if (!watch || !(await page.evaluate(watch.when))) return false;
+  WATCH.delete(page);
+  await watch.act();
+  return true;
+}
 
 /**
  * THE FILM RUNS ON THE PAGE'S FAKED CLOCK (#1914). `openFilm` installs
@@ -375,6 +388,7 @@ async function waitFor(page, fn, arg, { timeout = 30_000, pace = 0 } = {}) {
     if (spent >= timeout) throw new Error(`not reached in ${timeout} ms of the film's own time`);
     await page.clock.fastForward(120);
     if (pace) await new Promise((r) => setTimeout(r, pace));
+    await serveWatch(page);
   }
 }
 
@@ -705,15 +719,6 @@ test.describe("the pocket film in WebKit (#1174)", () => {
       });
       const chapterIds = await page.evaluate(() => /** @type {any} */ (window).__chapters.map((/** @type {any} */ c) => c.id));
       const last = chapterIds.indexOf(phone.through);
-      /* #1973: the reader's tap below needs a sample while the film is on the
-         form, and a settle can step the faked clock past its whole stay
-         there; every settle stops when it comes, until the tap is made */
-      WATCH.set(page, () => {
-        const w = /** @type {any} */ (window);
-        const at = w.__reading?.()?.chapter ?? -1;
-        return w.__chapters?.[at]?.id === "add" && location.pathname === "/create"
-          && Boolean(document.querySelector('#pocket-entry .pc-chip[data-imp="low"]'));
-      });
 
       /** @type {Record<string, number>} */
       const faults = {};
@@ -729,6 +734,27 @@ test.describe("the pocket film in WebKit (#1174)", () => {
       let tapTook = false;
       /** @type {string | null} */
       let tapRead = null;
+      const CHIP = '#pocket-entry .pc-chip[data-imp="low"]';
+      const tapChip = async () => {
+        tapped = true;
+        await page.locator(CHIP).tap({ force: true });
+        /* read at once, before the film moves on and off the form; null when
+           the chip is gone, which is asserted below and not read as "not pressed" */
+        tapRead = await page.evaluate((sel) => document.querySelector(sel)?.getAttribute("aria-pressed") ?? null, CHIP);
+        tapTook = tapRead === "true";
+      };
+      /* #1973: a settle or a wait can step the faked clock past the film's
+         whole stay on the form, so the tap is also a watch that every one of
+         them stops for: the reader taps the moment the chip is drawn */
+      WATCH.set(page, {
+        when: () => {
+          const w = /** @type {any} */ (window);
+          const at = w.__reading?.()?.chapter ?? -1;
+          return w.__chapters?.[at]?.id === "add" && location.pathname === "/create"
+            && Boolean(document.querySelector('#pocket-entry .pc-chip[data-imp="low"]'));
+        },
+        act: tapChip,
+      });
       let done = false;
       let samples = 0;
       let barSeen = false;
@@ -822,15 +848,9 @@ test.describe("the pocket film in WebKit (#1174)", () => {
              one can only be the reader's tap getting through. The suggestion
              chip this used went with item types (#1468, ADR-0044). */
           if (!tapped && chapterIds[s.chapter] === "add" && s.url === "/create") {
-            const chip = page.locator('#pocket-entry .pc-chip[data-imp="low"]');
-            if (await chip.count()) {
-              tapped = true;
+            if (await page.locator(CHIP).count()) {
               WATCH.delete(page);
-              await chip.tap({ force: true });
-              /* read at once, before the film moves on and off the form; null when
-                 the chip is gone, which is asserted below and not read as "not pressed" */
-              tapRead = await page.evaluate(() => document.querySelector('#pocket-entry .pc-chip[data-imp="low"]')?.getAttribute("aria-pressed") ?? null);
-              tapTook = tapRead === "true";
+              await tapChip();
               await settled(page);
             }
           }
