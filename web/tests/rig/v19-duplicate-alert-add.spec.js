@@ -128,8 +128,9 @@ test.describe("the card says the file is already held", () => {
   test("the read waits for the answer: nothing is read until the person keeps the file", async ({ page }) => {
     const reads = await stageAnswered(page, HELD_SERVICE);
     const card = await pickFile(page);
+    /* the alert shows a round trip after the stage's answer (the due reckoning): a
+       read that did not wait for the person would have left by then (#1964) */
     await expect(card.getByRole("heading", { name: ALERT_HEAD })).toBeVisible();
-    await page.waitForTimeout(500);
     expect(reads.count, "no read while the alert is up").toBe(0);
     await card.getByRole("button", { name: "keep it anyway" }).click();
     await expect.poll(() => reads.count).toBeGreaterThan(0);

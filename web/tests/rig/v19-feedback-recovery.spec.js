@@ -355,7 +355,14 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
      *  that got through a missing guard shows here, as a second re-read.)
      *  @type {string[]} */
     const rereads = [];
+    /** Those re-reads the page has had answered in full: the event that closes
+     *  the window a wrongly started request would leave in (#1964). @type {string[]} */
+    const reread = [];
     let released = false;
+    page.on("requestfinished", (request) => {
+      const { pathname } = new URL(request.url());
+      if (released && request.method() === "GET" && pathname.endsWith("/api/imap-inbox")) reread.push(pathname);
+    });
     page.on("request", (request) => {
       const { pathname } = new URL(request.url());
       if (released && request.method() === "GET" && pathname.endsWith("/api/imap-inbox")) rereads.push(pathname);
@@ -370,13 +377,14 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
       await gate;
       await route.fallback();
     }));
-    return { sent, rereads, release: () => { released = true; release(); } };
+    return { sent, rereads, reread, release: () => { released = true; release(); } };
   }
 
   /* A request that a press wrongly starts leaves after the page's own reads
-     (assign, review: a few round trips on the fixture server); this is how
-     long "nothing was sent" is watched for. */
-  const NOTHING_FOLLOWS = 1_000;
+     (assign, review: a few round trips on the fixture server). "Nothing was
+     sent" is watched until the approval, let go, has landed and the page's
+     re-read of the inbox that follows it has been answered: more round trips
+     than that, and a positive event (#1964, pattern 5), not a span of time. */
 
   /** A forced press, which Playwright otherwise refuses on an aria-disabled
    *  button. If the press itself removes the control (a guard that is gone and
@@ -384,6 +392,9 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
    *  wait to time out on.
    * @param {import("@playwright/test").Locator} control */
   const press = (control) => control.click({ force: true, timeout: 3_000 }).catch(() => undefined);
+
+  /** Two painted frames: whatever the last press opens synchronously is on the page by then. @param {Page} page */
+  const framesPainted = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(undefined)))));
 
   /** @param {import("@playwright/test").Locator} buttons @param {string} message */
   async function allHeld(buttons, message) {
@@ -396,7 +407,7 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
 
   test("desk /inbox: a press, an Enter, or another receipt's buttons send nothing while an approval is out", async ({ page }) => {
     test.skip(isPocket(), "the desk's inbox");
-    const { sent, release } = await holdApproval(page);
+    const { sent, reread, release } = await holdApproval(page);
     try {
       await page.goto("/inbox");
       const yes = page.locator(".receipt .actions button.yes");
@@ -423,20 +434,19 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
       await press(remove);
       await press(remove);
       await page.keyboard.press("Enter");
-            await page.waitForTimeout(NOTHING_FOLLOWS);
-      expect.soft(sent, "exactly one decision request was sent").toEqual(["approve"]);
       await expect(yes).toHaveAttribute("aria-disabled", "true");
     } finally {
       release();
     }
     /* the one approval lands once it is let go */
     await expect(page.locator(".receipt .actions button.yes")).toHaveCount(0);
-    expect(sent).toEqual(["approve"]);
+    await expect.poll(() => reread.length).toBeGreaterThan(0);
+    expect(sent, "exactly one decision request was sent").toEqual(["approve"]);
   });
 
   test("home drawer: approve, dismiss and review & amend do nothing while an approval is out", async ({ page }) => {
     test.skip(isPocket(), "the desk's drawer");
-    const { sent, rereads, release } = await holdApproval(page);
+    const { sent, rereads, reread, release } = await holdApproval(page);
     try {
       await page.goto(`/home?item=${SUGGESTION.id}`);
       const view = page.locator(`[id="${SUGGESTION.id}-view"]`);
@@ -460,22 +470,23 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
       await press(amend);
       await amend.focus({ timeout: 3_000 }).catch(() => undefined);
       await page.keyboard.press("Enter");
-      await page.waitForTimeout(NOTHING_FOLLOWS);
-      expect.soft(sent, "exactly one decision request was sent").toEqual(["approve"]);
+      await framesPainted(page);
       await expect.soft(page.getByRole("group", { name: /^Amending/ }), "review & amend did not open").toHaveCount(0);
       await expect(view.locator(".actions button.yes")).toHaveAttribute("aria-disabled", "true");
     } finally {
       release();
     }
     await expect(page.locator(`[id="${SUGGESTION.id}-view"] .actions button.yes`)).toHaveCount(0);
-    expect(sent).toEqual(["approve"]);
-    await page.waitForTimeout(NOTHING_FOLLOWS);
+    /* a second press that got through shares the one approval and re-reads
+       beside the first: its request has left by the time the first is answered */
+    await expect.poll(() => reread.length).toBeGreaterThan(0);
+    expect(sent, "exactly one decision request was sent").toEqual(["approve"]);
     expect(rereads, "the approval that landed was followed by one re-read of the inbox").toHaveLength(1);
   });
 
   test("phone /inbox: the review card's buttons and review & amend do nothing while an approval is out", async ({ page }) => {
     test.skip(!isPocket(), "the phone's review card");
-    const { sent, release } = await holdApproval(page);
+    const { sent, reread, release } = await holdApproval(page);
     try {
       await page.goto("/inbox");
       const card = page.locator(".pki-card").filter({ visible: true }).first();
@@ -498,14 +509,14 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
       await press(amend);
       await amend.focus({ timeout: 3_000 }).catch(() => undefined);
       await page.keyboard.press("Enter");
-      await page.waitForTimeout(NOTHING_FOLLOWS);
-      expect.soft(sent, "exactly one decision request was sent").toEqual(["approve"]);
+      await framesPainted(page);
       await expect.soft(page.getByRole("dialog"), "review & amend did not open").toHaveCount(0);
     } finally {
       release();
     }
     await expect(page.locator(".pki-card .rv-yes")).toHaveCount(0);
-    expect(sent).toEqual(["approve"]);
+    await expect.poll(() => reread.length).toBeGreaterThan(0);
+    expect(sent, "exactly one decision request was sent").toEqual(["approve"]);
   });
 });
 

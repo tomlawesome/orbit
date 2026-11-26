@@ -41,7 +41,7 @@ async function openDue(page) {
   await page.locator('[id$="-due"]').click();
   const sheet = page.getByRole("dialog", { name: /^Choose due date/i });
   await expect(sheet.getByRole("grid")).toBeVisible();
-  await page.waitForTimeout(900); // the slide up settles
+  await expect(sheet).toHaveAttribute("data-settled", ""); // the slide up has finished (#1964)
   return sheet;
 }
 
@@ -76,7 +76,7 @@ test.describe("the phone due-date sheet is the desk calendar (#1468)", () => {
     await page.locator('button[aria-label^="Reminders"]').first().click();
     const reminders = page.getByRole("dialog", { name: /^Choose reminders/i });
     await expect(reminders).toBeVisible();
-    await page.waitForTimeout(900);
+    await expect(reminders).toHaveAttribute("data-settled", "");
     const remindBack = await style(reminders, "backgroundColor");
     await page.keyboard.press("Escape");
     await expect(reminders).toHaveCount(0);

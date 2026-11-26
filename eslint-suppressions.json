@@ -10,9 +10,6 @@
     }
   },
   "web/tests/rig/create-no-invalid-before-submit-1468.spec.js": {
-    "no-restricted-properties": {
-      "count": 1
-    },
     "no-restricted-syntax": {
       "count": 1
     }
@@ -23,11 +20,6 @@
     },
     "no-restricted-syntax": {
       "count": 3
-    }
-  },
-  "web/tests/rig/pocket-date-sheet-1468.spec.js": {
-    "no-restricted-properties": {
-      "count": 2
     }
   },
   "web/tests/rig/relay-lows-1810.spec.js": {
@@ -58,11 +50,6 @@
       "count": 1
     }
   },
-  "web/tests/rig/v19-duplicate-alert-add.spec.js": {
-    "no-restricted-properties": {
-      "count": 1
-    }
-  },
   "web/tests/rig/v19-explore-search.spec.js": {
     "no-restricted-syntax": {
       "count": 2
@@ -70,7 +57,7 @@
   },
   "web/tests/rig/v19-feedback-recovery.spec.js": {
     "no-restricted-properties": {
-      "count": 5
+      "count": 1
     },
     "no-restricted-syntax": {
       "count": 5
