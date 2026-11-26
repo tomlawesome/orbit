@@ -713,3 +713,8 @@ timeout on this one case rather than a global raise.
 ## scripts/ci/carry-previous-release.test.mjs "sign_evidence still running: a bounded wait on an in-flight dependency (#1607 note 48548, item 3) > a sign_evidence that stays running past the poll cap fails, saying it is still running and to run this job again" and "... > a sign_evidence that stays scheduled past the poll cap fails, saying it is still running and to run this job again"
 
 - 2026-11-26 · !1504 e4d396ae · pipeline 5563 / fast 2/2 (job 67213) · both: the child was killed at its 30000 ms deadline (31.9 s, 30.1 s) in a 1210 s run on a slow runner; the change is policy and docs only. Passed on retry (job 67274). First sighting.
+
+## web/tests/rig/v19-create.spec.js "on the desk › the quick add's box takes a document by click or by drop, and opens the full form with it" (reported at :360; #1963)
+
+- 2026-11-25 · dev cd403cae9 · nightly pipeline 5441 / rig_chromium 1/2 and rig_webkit 1/4 · `body[data-home-ready]` not attached within the 5 s default at :363, on a loaded runner (Chromium 1/2 hit its job limit; other WebKit tests took 32-35 s). Passed in 5335. First sighting.
+- 2026-11-26 · dev 5730e30b · nightly pipeline 5485 / rig_webkit 1/4 (job 66157) · :360 and :276 hit the 30 s test limit waiting for `#nstar`, with home drawn; 6 other tests in the same job timed out under load. Passed 6 of 6 locally on rig-desktop and rig-webkit-desktop (CI image). Second sighting.
