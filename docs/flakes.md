@@ -615,6 +615,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-21 · !1457 batch-b 1eb93654 · pipeline 5167 / fast (job 61981) · `expected 5194 to be less than 2000` in a 1445 s run on a loaded runner; the change touches none of it. First sighting.
 - 2026-11-25 · !1478 batch-a 767c273f · pipeline 5390 / fast (job 65086) · failed after 2193 ms on a loaded runner, three other pipelines running; the job then hit its 30-minute limit before printing the assertion. The change touches none of it.
+- 2026-11-26 · !1502 c78e0ac0 · pipeline 5554 / fast (job 67054) · failed in a 1600 s run with three other timing-sensitive tests; the change (#1596, knip and jscpd scans) touches none of it. Retried as job 67155, passed.
 
 ## tests/integration/document-kept-previews.test.ts "pages drawn once and kept, encrypted (#1433 §2.6) (real pdftoppm/pdfinfo) > line 5: a view before the worker ran draws on demand ..." (:277)
 
@@ -669,6 +670,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-24 · !1453 fa64d9d8b · pipeline 5319 / fast (job 64034) · `the owner's mv was never run` on a loaded runner: the test gives the owner step 2 s; the change only alters how names are printed in other repair.sh messages. Passed three times in a row locally on the same commit. First sighting.
 - 2026-11-24 · !1453 fffd1ee45 · pipeline 5323 / fast (job 64105) · the file's sibling test, "#1915 O-S2: discard_staging_root counts a timed-out rename that landed as done", failed the same way (`the owner's rename never ran`) in a 30-minute fast job on a loaded runner. Same 2 s step limit; the change touches neither code path. Second sighting of the file.
+- 2026-11-26 · !1502 c78e0ac0 · pipeline 5554 / fast (job 67054) · failed in a 1600 s run with three other timing-sensitive tests; the change (#1596, knip and jscpd scans) touches none of it. Retried as job 67155, passed.
 
 ## tests/unit/v19-create-check-unavailable.test.mjs: the file's `beforeAll` (compiles the pocket component)
 
@@ -690,3 +692,11 @@ timeout on this one case rather than a global raise.
 ## tests/unit/v19-mail-sender-rows-1650.test.mjs (beforeAll: compiles the desk's Svelte files)
 
 - 2026-11-26 · !1500 7c2c7f43 · pipeline 5515 / fast (job 66449) · `Hook timed out in 10000ms` at line 117 in a 1608 s run on a loaded runner; the change (#1774) touches no mail-sender code. Two retries then hit the 30-minute job limit with the host load at 15 to 19 (#1933); the third (job 66741) passed. First sighting of the hook; the file's own test timed out on 2026-11-20 (above).
+
+## scripts/install.update-retire-smtp.test.mjs "install.sh --plain --update: the SMTP undo copy (#1834 slice 1) > the kept copy has mode 600 in a folder with mode 700"
+
+- 2026-11-26 · !1502 c78e0ac0 · pipeline 5554 / fast (job 67054) · failed in a 1600 s run with three other timing-sensitive tests; the change (#1596, knip and jscpd scans) touches none of it. Retried as job 67155, passed. First sighting.
+
+## scripts/repair-owner-writes-1875.test.mjs "#1875 W1: update-config renames the staged password as the owner, under the #1858 limits > an owner rename that floods its output is capped: bounded, the staged file stays, the line is printed, no lock held"
+
+- 2026-11-26 · !1502 c78e0ac0 · pipeline 5554 / fast (job 67054) · failed in a 1600 s run with three other timing-sensitive tests; the change (#1596, knip and jscpd scans) touches none of it. Retried as job 67155, passed. First sighting.
