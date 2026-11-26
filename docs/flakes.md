@@ -688,3 +688,7 @@ timeout on this one case rather than a global raise.
 ## scripts/repair-owner-writes-1875.test.mjs "#1875 W1: update-config renames the staged password as the owner, under the #1858 limits > an owner rename that floods its output is capped: bounded, the staged file stays, the line is printed, no lock held"
 
 - 2026-11-26 · !1502 c78e0ac0 · pipeline 5554 / fast (job 67054) · failed in a 1600 s run with three other timing-sensitive tests; the change (#1596, knip and jscpd scans) touches none of it. Retried as job 67155, passed. First sighting.
+
+## tests/dkim-dns/server.test.mjs "answers NXDOMAIN for example.test" (:112)
+
+- 2026-11-26 · !1503 40dc2c23 · pipeline 5576 / fast (job 67409) · `ETIMEOUT` instead of `ENOTFOUND`: the test's resolver gives the local stand-in DNS server 500 ms and one try, and the answer came too late; the change (flake fixes, a parser bump) touches neither the server nor the test. Passed three times in a row locally on the same commit. First sighting.
