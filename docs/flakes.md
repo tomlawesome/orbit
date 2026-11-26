@@ -716,3 +716,11 @@ timeout on this one case rather than a global raise.
 ## src/cli/orbit.mail-sending-status.test.ts (whole file: a hook, 10 s limit)
 
 - 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 2/2 (job 67705) · `Hook timed out in 10000ms` on a loaded runner (load about 12), the only failure of 8,874; the change touches none of it. Passed twice locally on the same commit. First sighting.
+
+## scripts/check-svelte-server-parse.test.mjs "the client output check (#1267) > passes every component in web/src today"
+
+- 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 1/2 (job 67812, a retry) · `check-svelte-server-parse.mjs over web/src: the child was killed after its 30000ms deadline` on a loaded runner; the change (batch-a's dev catch-up) touches neither. First sighting.
+
+## scripts/install.model-and-restarts.test.mjs "install.sh: the confirmed model download (#1456 decision, #1474) > when the download succeeds: it runs through the orbit-ollama-model-pull service"
+
+- 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 2/2 (job 67813, a retry) · `expected 1 to be +0` on a loaded runner, the only failure of 8,874, a different test from the first run's; the change touches none of it. First sighting.
