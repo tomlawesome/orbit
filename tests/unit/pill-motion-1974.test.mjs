@@ -24,6 +24,16 @@ describe("pillMotion (#1974)", () => {
   it("inline opacity 0 is moving", () => {
     expect(pillMotion(state({ inlineOpacity: "0", opacity: 0 }))).toBe("moving");
   });
+  /* The guards that keep the new rule from hiding a faint pill (review of cce213f7c). */
+  it("a finished fade that ended faint (.38, ends at .38) is still, so it is reported as faint", () => {
+    expect(pillMotion(state({ opacity: 0.38, transitions: [fade({ to: 0.38 })] }))).toBe("still");
+  });
+  it("a finished fade with no readable end value is still", () => {
+    expect(pillMotion(state({ opacity: 0.3, transitions: [fade({ to: null })] }))).toBe("still");
+  });
+  it("a finished transition on another property is ignored", () => {
+    expect(pillMotion(state({ opacity: 0.3, transitions: [fade({ property: "transform" })] }))).toBe("still");
+  });
 });
 
 describe("restedPill (#1974)", () => {
