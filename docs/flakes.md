@@ -595,6 +595,7 @@ timeout on this one case rather than a global raise.
 ## scripts/repair-retire-privdrop-1848.test.mjs "#1848 FIX-S1 addendum 2, item 3: the group is U's own, not the folder's > with the folder in U's own group, the calls are the same shape (U's gid, --init-groups, no --clear-groups)"
 
 - 2026-11-21 · !1454 51b164933 · pipeline 5109 / fast (job 61066) · the repair diagnosed the retirable SMTP lines but executed nothing (`execution result=empty done=0`), so the expected `execute action=retire-smtp-lines ... result=done` line was missing, in a 1557 s full run on a loaded runner (8.4 s for the test). Passed 3 of 3 locally on unchanged code straight after. First sighting.
+- 2026-11-26 · !1503 388d0010 · pipeline 5580 / fast (job 67489) · hit the 30 s test limit on a loaded runner: the file took 711 s against 241 s in a passing batch-b run (job 67155); the change touches only the timeout shim's run-then-stop path, which this file does not use. The file passed locally on the same commit (205 s). Second sighting.
 
 ## scripts/repair.test.mjs "scripts/repair.sh --export-diagnostics (issue #531, ADR-0014 decision 10) > tolerates --plain in either order around --export-diagnostics"
 
@@ -692,3 +693,26 @@ timeout on this one case rather than a global raise.
 ## tests/dkim-dns/server.test.mjs "answers NXDOMAIN for example.test" (:112)
 
 - 2026-11-26 · !1503 40dc2c23 · pipeline 5576 / fast (job 67409) · `ETIMEOUT` instead of `ENOTFOUND`: the test's resolver gives the local stand-in DNS server 500 ms and one try, and the answer came too late; the change (flake fixes, a parser bump) touches neither the server nor the test. Passed three times in a row locally on the same commit. First sighting.
+## scripts/repair-retire-privdrop-1848.test.mjs "#1848 FIX-S1 addendum 2, item 2: the setpriv child inherits nothing from root's process > every child runs in a new session, not the one repair (and its terminal) belongs to"
+
+- 2026-11-26 · !1503 388d0010 · pipeline 5580 / fast (job 67489) · hit the 30 s test limit on a loaded runner: the file took 711 s against 241 s in a passing batch-b run (job 67155); the change touches only the timeout shim's run-then-stop path, which this file does not use. The file passed locally on the same commit (205 s). First sighting.
+
+## scripts/repair-retire-privdrop-1848.test.mjs "#1848 FIX-S1 addendum 2, item 2: the setpriv child inherits nothing from root's process > not root: nothing is wrapped, so the run's children are not recorded under setpriv"
+
+- 2026-11-26 · !1503 388d0010 · pipeline 5580 / fast (job 67489) · hit the 30 s test limit on a loaded runner: the file took 711 s against 241 s in a passing batch-b run (job 67155); the change touches only the timeout shim's run-then-stop path, which this file does not use. The file passed locally on the same commit (205 s). First sighting.
+
+## scripts/repair-retire-privdrop-1848.test.mjs "#1848 FIX-S1 addendum 2, item 3: the group is U's own, not the folder's > with the folder in a group that is not U's primary group, every setpriv call uses U's primary gid and --init-groups"
+
+- 2026-11-26 · !1503 388d0010 · pipeline 5580 / fast (job 67489) · hit the 30 s test limit on a loaded runner: the file took 711 s against 241 s in a passing batch-b run (job 67155); the change touches only the timeout shim's run-then-stop path, which this file does not use. The file passed locally on the same commit (205 s). First sighting.
+
+## scripts/repair.test.mjs "scripts/repair.sh --plan > plans staging-evidence-present as restore-transaction (reversible, backup required)"
+
+- 2026-11-26 · !1503 388d0010 · pipeline 5580 / fast (job 67489) · failed after 8.7 s (800 ms in job 67155) on the same loaded runner as the #1848 timeouts above; the change does not touch repair.sh --plan. First sighting.
+
+## scripts/repair-retire-privdrop-1848.test.mjs "#1848 FIX-S1 acceptance 2: the results are as before > rewrite, secret and overlay gone; no SMTP lines; modes 600; nothing owned by anyone else; no leftovers"
+
+- 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 1/2 (job 67704) · `runRepair: the child was killed after its 30000ms deadline` on a loaded runner (load about 12), after the repair had printed `execution result=complete done=1 failed=0`; the change (batch-a's dev catch-up) touches neither. Passed twice locally on the same commit. First sighting.
+
+## src/cli/orbit.mail-sending-status.test.ts (whole file: a hook, 10 s limit)
+
+- 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 2/2 (job 67705) · `Hook timed out in 10000ms` on a loaded runner (load about 12), the only failure of 8,874; the change touches none of it. Passed twice locally on the same commit. First sighting.
