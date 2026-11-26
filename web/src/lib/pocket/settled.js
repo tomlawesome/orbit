@@ -4,13 +4,15 @@
  *
  * `settleWhenStill(el)` takes it that `el` has just begun to open. It clears
  * data-settled, waits on the Web Animations API (every finite animation on the
- * element and under it, `finished` promises), then lets two frames paint and
- * looks again, until a look finds nothing moving; then it sets data-settled.
- * The two frames are for motion that one motion's end starts: WebKit moves the
- * hover onto what the risen sheet now covers in the frame after the rise, and
- * that cell's transition is still the sheet settling. With nothing moving at
- * the first look (reduced motion) it is set at once. The returned function
- * stops the wait and clears the marker: call it on close. No duration, no timer.
+ * element and under it, `finished` promises), each look taken after two
+ * painted frames, until a look finds nothing moving; then it sets
+ * data-settled. The frames come before every look, the first too: a motion
+ * the opening starts a frame late (a mount's slide) is seen, not missed, and
+ * so is motion that one motion's end starts (WebKit moves the hover onto what
+ * the risen sheet now covers in the frame after the rise, and that cell's
+ * transition is still the sheet settling). With nothing moving (reduced
+ * motion) it is set two frames after opening. The returned function stops the
+ * wait and clears the marker: call it on close. No duration, no timer.
  *
  * Only running, finite animations are waited on, the rule of the specs' own
  * finite-motion.js: an infinite one (a spinner) never finishes; a paused one
@@ -33,14 +35,14 @@ export function settleWhenStill(el) {
   el.removeAttribute("data-settled");
   (async () => {
     for (;;) {
-      const running = el.getAnimations({ subtree: true }).filter(moving);
-      if (!running.length) break;
-      await Promise.allSettled(running.map((a) => a.finished));
       await nextFrame();
       await nextFrame();
       if (!live) return;
+      const running = el.getAnimations({ subtree: true }).filter(moving);
+      if (!running.length) break;
+      await Promise.allSettled(running.map((a) => a.finished));
     }
-    if (live) el.setAttribute("data-settled", "");
+    el.setAttribute("data-settled", "");
   })();
   return () => {
     live = false;
