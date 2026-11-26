@@ -56,6 +56,7 @@ const slide = (/** @type {import("@playwright/test").Page} */ page, /** @type {s
     else await new Promise((r) => setTimeout(r, 200));
   }, { id, finish });
 
+/** @returns {Promise<string[]>} */
 const faults = (/** @type {import("@playwright/test").Page} */ page) =>
   page.evaluate(() => /** @type {any} */ (window).__ringFaults());
 

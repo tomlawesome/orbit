@@ -507,7 +507,11 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-26 · !1498 test/1964-step1-release 1b1c9ea6 (rig config and a dev merge; no installer or document code) · pipeline 5549 / fast 1/2 (job 66944, 1292 s) and fast 2/2 (job 66945, 1636 s, against about 900 s normally) · about a dozen unrelated failures, nearly all "killed after its 30000ms deadline ... a hang or a slow runner", "Test timed out in 45000ms" or ECONNREFUSED to a test server, across install, repair and document-preview tests. !1499's pipeline 5547 ran its own fast shards at the same time. Retried as jobs 67058 and 67059. First sighting.
 
-## tour-pocket-webkit.spec.js:685 "the pocket film in WebKit (#1174) › plays end to end at 430x932 under normal motion" — pocket-webkit
+## Test flake, fixed by #1973: tour-pocket-webkit.spec.js "the pocket film in WebKit (#1174) › plays end to end at 430x932 under normal motion", the reader's tap on /create — pocket-webkit
+
+- 2026-11-26 · 1733f7b87 (fix/1960-ring-in-moving-sheet) · local run in the Playwright image, `--repeat-each=3`, host load about 6-7, no pipeline · the tap was never made (:856 `tapped` false, :857 chip read null): no sample landed while the film was on /create in chapter add, 716 samples against 810 and 815 in the two passing runs. No mark or pill fault. First sighting of this symptom.
+
+## tour-pocket-webkit.spec.js:685 "the pocket film in WebKit (#1174) › plays end to end at 430x932 under normal motion" — pocket-webkit (#1960)
 
 - 2026-11-19 · bed6d036 (batch-b) · local run in the Playwright image, no pipeline · `locator.tap` on `#pocket-entry .pc-chip[data-imp="low"]` (line 818) retried "element was detached from the DOM" until the 600 s test timeout. 27 others passed. Rerun of the same case on unchanged code: passed (3.4m). First sighting.
 - 2026-11-25 · dev cd403cae · nightly 5441 / `film_webkit` 1/2 (job 65559) · pocket-webkit 430x932, failed at :854 with faults `{"pill faint (dim top) · /home · ch7": 1}`; no trace kept and the key holds no figures. #1960 (pill faint, diagnostics): diagnostics added; no fix yet. First sighting of this symptom.

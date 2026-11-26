@@ -4,6 +4,7 @@ import { THEME_PACKS } from "../../src/lib/theme.js";
 import { installFilmEnded } from "./film-ended.js";
 import { finiteMotionSettled } from "./finite-motion.js";
 import { installRingFaults } from "./ring-faults.js";
+import { settledOnClock } from "./clock-settle.js";
 import { APP } from "./pocket-states.js";
 
 
@@ -329,20 +330,15 @@ async function openFilm(page, { fakeClock = true } = {}) {
  */
 async function settled(page) {
   if (!CLOCKED.has(page)) { await finiteMotionSettled(page); return; }
-  /* its frames are the faked clock's: step it along until the wait ends. The
-     steps outlast the page-side 20 s bound (finite-motion.js) by 2 s, so a
-     wait that cannot end ends by that bound's own answer, not a test timeout */
-  let done = false;
-  const wait = finiteMotionSettled(page).finally(() => { done = true; });
-  for (let i = 0; i < 440 && !done; i++) {
-    await page.clock.fastForward(50);
-    /* CSS animations and transitions run on the real document timeline, which
-       the faked clock does not move: a few real ms between steps lets them
-       finish without the film running far ahead of what the sampler sees */
-    await new Promise((r) => setTimeout(r, 20));
-  }
-  await wait;
+  /* its frames are the faked clock's: clock-settle.js steps it along, and
+     stops early when the page's watch (#1973) says a moment has come */
+  await settledOnClock(page, { stopWhen: WATCH.get(page) ?? null });
 }
+
+/** A moment a test must act in, per page, that every settle stops for
+ *  (#1973): set it before sampling, delete it once the test has acted.
+ *  @type {WeakMap<import("@playwright/test").Page, () => unknown>} */
+const WATCH = new WeakMap();
 
 /**
  * THE FILM RUNS ON THE PAGE'S FAKED CLOCK (#1914). `openFilm` installs
@@ -709,6 +705,15 @@ test.describe("the pocket film in WebKit (#1174)", () => {
       });
       const chapterIds = await page.evaluate(() => /** @type {any} */ (window).__chapters.map((/** @type {any} */ c) => c.id));
       const last = chapterIds.indexOf(phone.through);
+      /* #1973: the reader's tap below needs a sample while the film is on the
+         form, and a settle can step the faked clock past its whole stay
+         there; every settle stops when it comes, until the tap is made */
+      WATCH.set(page, () => {
+        const w = /** @type {any} */ (window);
+        const at = w.__reading?.()?.chapter ?? -1;
+        return w.__chapters?.[at]?.id === "add" && location.pathname === "/create"
+          && Boolean(document.querySelector('#pocket-entry .pc-chip[data-imp="low"]'));
+      });
 
       /** @type {Record<string, number>} */
       const faults = {};
@@ -820,6 +825,7 @@ test.describe("the pocket film in WebKit (#1174)", () => {
             const chip = page.locator('#pocket-entry .pc-chip[data-imp="low"]');
             if (await chip.count()) {
               tapped = true;
+              WATCH.delete(page);
               await chip.tap({ force: true });
               /* read at once, before the film moves on and off the form; null when
                  the chip is gone, which is asserted below and not read as "not pressed" */

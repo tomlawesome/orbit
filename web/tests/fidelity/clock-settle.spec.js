@@ -16,6 +16,7 @@ import { settledOnClock } from "./clock-settle.js";
 const URL_ = "http://clock-settle.test/fixture.html";
 const SEEN = () => !!document.querySelector("#chip");
 
+/** @param {import("@playwright/test").Page} page */
 async function load(page) {
   await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
   /* held still before the page exists: only the steps move it */
