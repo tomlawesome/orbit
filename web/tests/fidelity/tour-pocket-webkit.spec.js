@@ -5,6 +5,7 @@ import { installFilmEnded } from "./film-ended.js";
 import { finiteMotionSettled } from "./finite-motion.js";
 import { installRingFaults } from "./ring-faults.js";
 import { settledOnClock } from "./clock-settle.js";
+import { installPillMotion, PILL_ARRIVE_MS, restedPill } from "./pill-motion.js";
 import { APP } from "./pocket-states.js";
 
 
@@ -301,6 +302,7 @@ async function openFilm(page, { fakeClock = true } = {}) {
   page.on("pageerror", (error) => errors.push(error.message));
   await installFilmEnded(page);
   await installRingFaults(page);
+  await installPillMotion(page);
   /* #1895: this headless WebKit has no push service, and on a desk context
      (which, unlike an isMobile one, exposes PushManager) the first
      `pushManager.getSubscription()` blocks the page's main thread for good.
@@ -412,17 +414,17 @@ async function runClockToHold(page, mark, cap = 400_000) {
   }
 }
 
-/** The pill at rest: not between places (20s at most for a move that never
- *  arrives, which the sample after it then reports as a fault), then the
- *  page settled.
+/** The pill at rest: not between places (pill-motion.js, PILL_ARRIVE_MS at
+ *  most for a move that never arrives, which the sample after it then
+ *  reports as a fault), then the page settled.
  *  @param {import("@playwright/test").Page} page */
 async function pillSettled(page) {
   await waitFor(page, () => {
     const pill = document.getElementById("orbit-tour-transport");
     if (!pill) return true;
-    return pill.style.opacity !== "0"
-      && !pill.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === "opacity" && (a.playState === "running" || a.pending));
-  }, null, { timeout: 20_000, pace: 20 }).catch(() => {});
+    const w = /** @type {any} */ (window);
+    return w.__pillMotion(w.__readPill(pill)) === "still";
+  }, null, { timeout: PILL_ARRIVE_MS, pace: 20 }).catch(() => {});
   await settled(page);
 }
 
@@ -474,9 +476,10 @@ function sampleTransport() {
   const state = `${pill.className || "home"}`;
   /* A pill fading between its places (transport.js's moveDock: out at the
      old place, in at the new) is moving, not faint — unless it stays that
-     way, which the caller times. */
-  const moving = pill.style.opacity === "0"
-    || pill.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === "opacity" && (a.playState === "running" || a.pending));
+     way, which the caller times. pill-motion.js says which (#1974). */
+  const motion = /** @type {any} */ (window).__pillMotion;
+  if (typeof motion !== "function") faults.push("the pill check is not installed (installPillMotion)");
+  const moving = typeof motion === "function" && motion(/** @type {any} */ (window).__readPill(pill)) === "moving";
   if (opacity < 0.95) faults.push(`pill ${moving ? "moving between places" : "faint"} (opacity ${opacity.toFixed(2)}, ${state})`);
   /* In front: whatever answers a hit test on the pill must be the pill. */
   /** @type {[number, number, string][]} */
@@ -804,13 +807,14 @@ test.describe("the pocket film in WebKit (#1174)", () => {
           /** @type {any} */
           let restedDetail = null;
           if (!s.ended && s.faults.some((f) => !isOver(f))) {
-            for (let round = 0; round < 3; round++) {
-              await pillSettled(page);
-              const rested = await page.evaluate(sampleTransport);
-              pillFaults = rested && !rested.ended ? rested.faults.filter((f) => !isOver(f)) : [];
-              restedDetail = rested && !rested.ended ? rested.detail : null;
-              if (!pillFaults.some((f) => f.startsWith("pill moving"))) break;
-            }
+            pillFaults = await restedPill({
+              settle: () => pillSettled(page),
+              sample: async () => {
+                const rested = await page.evaluate(sampleTransport);
+                restedDetail = rested && !rested.ended ? rested.detail : null;
+                return { faults: rested && !rested.ended ? rested.faults.filter((f) => !isOver(f)) : [] };
+              },
+            });
           }
           pillFaults = [...over, ...pillFaults];
           const seen = [...pillFaults, ...(m?.faults ?? [])];
