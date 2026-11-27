@@ -302,6 +302,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-10-23 · c1d9a453 (!1088, which changes no installer code) · pipeline 2932 / `fast` job 38895 · the output carried "Docker did not finish within": the fake's 4 s `compose down` overran its 6 s cap. The `fast` job took 584 s, near its limit, so the runner was loaded. Wall-clock-under-load shape (#1447). First sighting.
 - 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 1/2 (job 67897) · the same "Docker did not finish within" overrun in a 1033 s shard on a loaded runner; the change touches no installer code. Second sighting.
+- 2026-11-27 · !1508 7dca4ebe0 · pipeline for !1508 / fast 1/2 (job 68028, a retry) · the same overrun, with the two "hung `compose down`" tests in the same file, in a 1213 s shard on a loaded runner. Third sighting: needs an issue and a fix.
 
 ## document-lifecycle.test.ts "recovers an outage-staged upload after the bounded retry delay without re-upload" (integration)
 
@@ -738,3 +739,15 @@ timeout on this one case rather than a global raise.
 ## tests/unit/v19-tour-chapter-other-households.test.mjs (whole file: an uncaught error after its tests)
 
 - 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 1/2 (job 67897) · `ReferenceError: window is not defined` from a veil.js timer (removeListeners, veil.js:282, via teardownOverlay's setTimeout at veil.js:405) firing after the file's window stub was gone; vitest counted it as an unhandled error. The change touches neither. First sighting.
+
+## src/server/boot.test.ts "scanner readiness diagnostics > reports a failed first ping as starting and temporarily blocks uploads"
+
+- 2026-11-27 · !1508 7dca4ebe0 (test-only) · pipeline for !1508 / fast 1/2 (job 68028, a retry) · `expected "vi.fn()" to be called 2 times, but got 14 times` in a 1213 s shard on a loaded runner; the change touches neither. First sighting.
+
+## scripts/repair-retire-privdrop-1848.test.mjs "#1848 FIX-S1 addendum 3, item 1: a failure as the owner says why > a stderr larger than 4 KiB comes out cut to 4 KiB or less (and some of it is shown)"
+
+- 2026-11-27 · !1508 7dca4ebe0 (test-only) · pipeline for !1508 / fast 1/2 (job 68028, a retry) · failed in a 1213 s shard on a loaded runner, beside four other timing failures; the change touches neither. First sighting.
+
+## scripts/install.readiness.test.mjs "install.sh: printed recovery commands are safe to paste (#1456) > B24: with a space in the folder name, the single command a failed `down` prints parses, creates no stray file run from elsewhere"
+
+- 2026-11-27 · !1508 7dca4ebe0 (test-only) · pipeline for !1508 / fast 2/2 (job 68029, a retry) · the printed command lacked ` && docker volume rm -- `, in a 1202 s shard on a loaded runner; the change touches neither. First sighting.
