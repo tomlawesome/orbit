@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   DOOR, FAILED, LOCKED, STARTING, UNCONFIGURED, UNREACHED,
-  doorMessageFor, nextDoorState,
+  availabilityOf, doorMessageFor, doorModeOf, nextDoorState, phaseOf, readinessOf,
 } from "$lib/flight/door-state.js";
 
 /*
@@ -100,5 +100,40 @@ describe("SignIn.svelte's fetchJson (#1978)", () => {
   it("gives the parsed body for JSON", async () => {
     const fetchJson = liftFetchJson(async () => new Response(JSON.stringify({ status: "ready" }), { status: 200 }));
     expect(await fetchJson("/api/health")).toEqual({ status: "ready" });
+  });
+});
+
+/** Lifts `fetchJson` and `checkOnce` together, with door-state.js's imports injected. */
+function liftCheckOnce(fakeFetch) {
+  const grab = (name) => {
+    const match = new RegExp(`async function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n {2}\\}\\n`, "u").exec(signInSource);
+    if (!match) throw new Error(`${name} not found in SignIn.svelte`);
+    return match[0];
+  };
+  return new Function(
+    "fetch", "UNREACHED", "phaseOf", "availabilityOf", "readinessOf", "nextDoorState", "doorModeOf",
+    `${grab("fetchJson")}\n${grab("checkOnce")}\nreturn checkOnce;`,
+  )(fakeFetch, UNREACHED, phaseOf, availabilityOf, readinessOf, nextDoorState, doorModeOf);
+}
+
+const json = (body) => new Response(JSON.stringify(body), { status: 200 });
+
+describe("SignIn.svelte's checkOnce (#1978)", () => {
+  it("is UNREACHED when the availability fetch rejects", async () => {
+    const checkOnce = liftCheckOnce(() => Promise.reject(new TypeError("Failed to fetch")));
+    expect((await checkOnce()).state).toBe(UNREACHED);
+  });
+
+  it("is FAILED when availability answers running and configured but the health fetch rejects", async () => {
+    const checkOnce = liftCheckOnce(async (url) => {
+      if (url === "/api/auth/availability") return json({ phase: "running", configured: true });
+      throw new TypeError("Failed to fetch");
+    });
+    expect((await checkOnce()).state).toBe(FAILED);
+  });
+
+  it("is FAILED when availability answers with a body that is not JSON", async () => {
+    const checkOnce = liftCheckOnce(async () => new Response("<html>nope</html>", { status: 200 }));
+    expect((await checkOnce()).state).toBe(FAILED);
   });
 });
