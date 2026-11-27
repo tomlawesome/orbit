@@ -323,15 +323,28 @@ function compose() {
     if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/measure-oneoff.jsonl", JSON.stringify({ argv: argv.slice(1), orbitImage: env.ORBIT_IMAGE, composeFile: env.COMPOSE_FILE }) + "\\n");
     const measureExit = Number(env.FAKE_MEASURE_EXIT ?? 0);
     const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    // Written synchronously, all of it: process.stdout queues what a full pipe will not take, and exit() would drop
+    // the queue (everything past the first 64 KB the installer's reader had not yet taken).
+    const put = (text) => {
+      const bytes = Buffer.from(text);
+      for (let at = 0; at < bytes.length; ) {
+        try {
+          at += fs.writeSync(1, bytes, at);
+        } catch (error) {
+          if (error.code !== "EAGAIN") throw error;
+          sleep(5);
+        }
+      }
+    };
     if (env.FAKE_MEASURE_SCRIPT) {
       for (const step of JSON.parse(env.FAKE_MEASURE_SCRIPT)) {
-        if (step.out !== undefined) out(step.out);
-        if (step.fill !== undefined) out(String(step.fill.text).repeat(step.fill.times));
+        if (step.out !== undefined) put(step.out);
+        if (step.fill !== undefined) put(String(step.fill.text).repeat(step.fill.times));
         if (step.sleepMs) sleep(step.sleepMs);
         if (step.hang) hang("measure");
       }
     } else {
-      out(env.FAKE_MEASURE_STDOUT ?? (measureExit !== 0 ? "update-measure: database\\n" : "update-measure: database\\nupdate-measure: sizes database=1048576 documents=1048576\\n"));
+      put(env.FAKE_MEASURE_STDOUT ?? (measureExit !== 0 ? "update-measure: database\\n" : "update-measure: database\\nupdate-measure: sizes database=1048576 documents=1048576\\n"));
     }
     if (env.FAKE_MEASURE_STDERR) process.stderr.write(env.FAKE_MEASURE_STDERR);
     exit(measureExit);
