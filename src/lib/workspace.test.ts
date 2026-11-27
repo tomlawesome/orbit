@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AppError } from "./errors";
-import { activeHousehold, createEmptyWorkspace, createHousehold, initialScheduleKind, parseWorkspaceCommand, workspaceCommandSchema, workspaceItemSchema, workspaceSchema } from "./workspace";
+import { activeHousehold, createEmptyWorkspace, createHousehold, householdWorkspaceSchema, initialScheduleKind, parseWorkspaceCommand, workspaceCommandSchema, workspaceItemSchema, workspaceSchema } from "./workspace";
 import { COST_MINOR_MAX, NOTES_MAX, RECURRENCE_MAX, REMINDER_DAYS_MAX, REMINDER_MAX, TITLE_MAX, defaultSections } from "./domain";
 
 const defaultSectionsForTest = () => defaultSections.map((section) => ({ ...section }));
@@ -401,5 +401,54 @@ describe("household workspace", () => {
       expect([TITLE_MAX, NOTES_MAX, COST_MINOR_MAX, RECURRENCE_MAX, REMINDER_MAX, REMINDER_DAYS_MAX])
         .toEqual([100, 2_000, 100_000_000, 120, 8, 365]);
     });
+  });
+});
+
+describe("the twelve-section limit (#1391)", () => {
+  // Four shipped plus eight of the household's own. Behaviour at the line, at
+  // every boundary the engine enforces it; that the line is one shared
+  // constant is section-limit-constant.test.ts and tests/unit/section-limit.test.mjs.
+  const sectionsOf = (count: number) => Array.from({ length: count }, (_, index) => ({
+    id: `section-${index}`, name: `Section ${index}`, icon: "home", accent: "sage", visible: true,
+  }));
+  const accepted = (input: unknown) => {
+    try {
+      parseWorkspaceCommand(input);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const householdWith = (count: number) => ({
+    id: "our-home", name: "Home", timezone: "Europe/London", currency: "GBP", memberCount: 1, canManage: true,
+    onboardingComplete: true, sections: sectionsOf(count), items: [],
+  });
+
+  it("household.create takes 12 sections and refuses 13", () => {
+    expect(accepted({ type: "household.create", household: householdWith(12) })).toBe(true);
+    expect(accepted({ type: "household.create", household: householdWith(13) })).toBe(false);
+  });
+
+  it("household.setup takes 12 sections and refuses 13", () => {
+    const setup = (count: number) => ({ type: "household.setup", householdId: "our-home", name: "Home", timezone: "Europe/London", currency: "GBP", sections: sectionsOf(count) });
+    expect(accepted(setup(12))).toBe(true);
+    expect(accepted(setup(13))).toBe(false);
+  });
+
+  it("sections.replace takes 12 sections and refuses 13", () => {
+    const replace = (count: number) => ({ type: "sections.replace", householdId: "our-home", sections: sectionsOf(count) });
+    expect(accepted(replace(12))).toBe(true);
+    expect(accepted(replace(13))).toBe(false);
+  });
+
+  it("a household as a write carries it takes 12 sections and refuses 13", () => {
+    expect(householdWorkspaceSchema.safeParse(householdWith(12)).success).toBe(true);
+    expect(householdWorkspaceSchema.safeParse(householdWith(13)).success).toBe(false);
+  });
+
+  it("the workspace a read returns takes a household of 12 sections and refuses 13", () => {
+    const workspaceWith = (count: number) => ({ version: 1, householdLanding: "active", activeHouseholdId: "our-home", households: [householdWith(count)] });
+    expect(workspaceSchema.safeParse(workspaceWith(12)).success).toBe(true);
+    expect(workspaceSchema.safeParse(workspaceWith(13)).success).toBe(false);
   });
 });

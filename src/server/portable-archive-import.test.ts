@@ -437,6 +437,36 @@ describe("portable archive import keeps the household within the reader's 12 liv
     await importPortableArchive({ userId, householdId, archive: archiveWithSections(1), passphrase, conflictItemIds: [] });
     expect(mocks.insertCalls.filter((call) => call.table === "sections")).toHaveLength(1);
   });
+
+  // #1391: the limit stays at 12 and is one constant; these pin the line itself.
+  it("takes a household to exactly 12 live sections", async () => {
+    seedHouseholdAccess();
+    queue(mocks.selectQueues, "sections", liveRows(8));
+    queue(mocks.selectQueues, "items", []);
+    await importPortableArchive({ userId, householdId, archive: archiveWithSections(4), passphrase, conflictItemIds: [] });
+    expect(mocks.insertCalls.filter((call) => call.table === "sections")).toHaveLength(4);
+  });
+
+  it("refuses the one section that would make 13, with the limit in its words (#1391)", async () => {
+    seedHouseholdAccess();
+    queue(mocks.selectQueues, "sections", liveRows(12));
+    const error = await importPortableArchive({ userId, householdId, archive: archiveWithSections(2), passphrase, conflictItemIds: [] })
+      .then(() => undefined, (caught: unknown) => caught);
+    expect(error).toMatchObject({ code: "archive_sections_over_limit", status: 422 });
+    expect((error as AppError).message).toBe("This archive would give the household more than 12 sections; remove or merge some first");
+    expect(mocks.insertCalls).toEqual([]);
+  });
+
+  it("an archive file that itself carries 13 sections is refused before anything is written, and one with 12 is read (#1391)", async () => {
+    seedHouseholdAccess();
+    const error = await previewPortableImport(userId, householdId, archiveWithSections(13), passphrase).then(() => undefined, (caught: unknown) => caught);
+    expect(error).toMatchObject({ status: 422 });
+    expect(mocks.insertCalls).toEqual([]);
+
+    seedHouseholdAccess();
+    queue(mocks.selectQueues, "sections", []);
+    await expect(previewPortableImport(userId, householdId, archiveWithSections(12), passphrase)).resolves.toBeDefined();
+  });
 });
 
 describe("portable archive import (#1151 A2-F3, A2-S2)", () => {
