@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "../../scripts/process-budget.mjs";
 import { APPLIED_MIGRATIONS_QUERY } from "../db/migration-integrity";
-import { createInContainerAdapter, preflightPostgresClient, REPORT_TERMINATOR } from "./in-container-adapter";
+import { createInContainerAdapter, migrationJournalRestoreList, preflightPostgresClient, REPORT_TERMINATOR } from "./in-container-adapter";
 import { RecoveryBundleRefusal } from "./recovery-bundle";
 import { CORRESPONDENCE_QUERIES, RestoreEngineRefusal, SCAN_RECOVERY_LEASES_STATEMENT } from "./restore-engine";
 
@@ -65,7 +65,7 @@ function newFixture(overrides: NodeJS.ProcessEnv = {}): Fixture {
   writeFileSync(log, "");
 
   writeFileSync(join(bin, "pg_dump"), fakeTool("pg_dump", 'if [[ "${1:-}" == --version ]]; then printf "pg_dump (PostgreSQL) %s\\n" "${FAKE_PG_DUMP_VERSION:-18.6}"; exit 0; fi\nprintf "PGDMP-fake"\nexit "${FAKE_PG_DUMP_STATUS:-0}"'), { mode: 0o755 });
-  writeFileSync(join(bin, "pg_restore"), fakeTool("pg_restore", 'exit "${FAKE_PG_RESTORE_STATUS:-0}"'), { mode: 0o755 });
+  writeFileSync(join(bin, "pg_restore"), fakeTool("pg_restore", 'if [[ "${1:-}" == --list ]]; then printf "%b" "${FAKE_PG_RESTORE_LIST:-}"; fi\nfor a in "$@"; do if [[ "$a" == --use-list=* && -n "${FAKE_USE_LIST_COPY:-}" ]]; then cp "${a#--use-list=}" "$FAKE_USE_LIST_COPY"; fi; done\nexit "${FAKE_PG_RESTORE_STATUS:-0}"'), { mode: 0o755 });
   writeFileSync(
     join(bin, "psql"),
     fakeTool(
@@ -238,6 +238,63 @@ describe("createInContainerAdapter: exact argv, password only in the environment
     setFake(fixture, values);
     expect(() => fixture.adapter.queryReport("s", CORRESPONDENCE_QUERIES.crypto)).toThrow(RestoreEngineRefusal);
     expect(() => fixture.adapter.queryActiveReport(CORRESPONDENCE_QUERIES.crypto)).toThrow(RestoreEngineRefusal);
+  });
+
+  // A pg_restore --list of an Orbit dump: the drizzle schema's entries are
+  // the journal; everything else is product data the early check never loads.
+  const DUMP_TOC = [
+    ";",
+    "; Archive created at 2026-11-27 10:00:00 UTC",
+    ";",
+    "6; 2615 16385 SCHEMA - drizzle orbit",
+    "7; 2615 2200 SCHEMA - public orbit",
+    "219; 1259 16386 SEQUENCE drizzle __drizzle_migrations_id_seq orbit",
+    "220; 1259 16387 TABLE drizzle __drizzle_migrations orbit",
+    "230; 1259 16400 TABLE public users orbit",
+    "3300; 2604 16390 DEFAULT drizzle __drizzle_migrations id orbit",
+    "3500; 0 0 SEQUENCE OWNED BY drizzle __drizzle_migrations_id_seq orbit",
+    "3600; 0 16387 TABLE DATA drizzle __drizzle_migrations orbit",
+    "3601; 0 16400 TABLE DATA public users orbit",
+    "3602; 0 16401 TABLE DATA public drizzle orbit",
+    "3700; 0 0 SEQUENCE SET drizzle __drizzle_migrations_id_seq orbit",
+    "3400; 2606 16395 CONSTRAINT drizzle __drizzle_migrations __drizzle_migrations_pkey orbit",
+    "3402; 2606 16410 CONSTRAINT public users users_pkey orbit",
+    "3800; 0 0 COMMENT - SCHEMA public orbit",
+  ];
+  const JOURNAL_ENTRIES = DUMP_TOC.filter((line) => / drizzle (?!orbit)/u.test(line) || line.includes("SCHEMA - drizzle"));
+
+  it("migrationJournalRestoreList keeps the drizzle schema and its objects, and nothing of public (#1965)", () => {
+    expect(migrationJournalRestoreList(DUMP_TOC.join("\n"))).toEqual(JOURNAL_ENTRIES);
+    expect(JOURNAL_ENTRIES).toHaveLength(8);
+  });
+
+  it("restoreMigrationJournalToDatabase lists the dump, then restores only the journal entries into the stage database (#1965)", () => {
+    const fixture = newFixture();
+    const dump = join(fixture.root, "database.dump");
+    writeFileSync(dump, "PGDMP");
+    const copy = join(fixture.root, "used-list");
+    setFake(fixture, { FAKE_PG_RESTORE_LIST: `${DUMP_TOC.join("\\n")}\\n`, FAKE_USE_LIST_COPY: copy });
+    expect(fixture.adapter.restoreMigrationJournalToDatabase("orbit_restore_stage_9", dump)).toBe(true);
+    const calls = fixture.calls();
+    expect(calls.map((call) => call.argv)).toEqual([
+      ["--list"],
+      ["--single-transaction", "--exit-on-error", "--no-owner", "--no-acl", `--use-list=${dump}.journal-list`, ...CONNECTION, "--dbname=orbit_restore_stage_9"],
+    ]);
+    expect(calls.every((call) => call.stdinBytes === 5)).toBe(true);
+    expect(readFileSync(copy, "utf8")).toBe(`${JOURNAL_ENTRIES.join("\n")}\n`);
+    expect(existsSync(`${dump}.journal-list`)).toBe(false);
+  });
+
+  it.each([
+    ["the dump cannot be listed", { FAKE_PG_RESTORE_STATUS: "1" }],
+    ["the dump has no drizzle schema", { FAKE_PG_RESTORE_LIST: "7; 2615 2200 SCHEMA - public orbit\\n" }],
+  ])("restoreMigrationJournalToDatabase returns false when %s (#1965)", (_label, values) => {
+    const fixture = newFixture();
+    const dump = join(fixture.root, "database.dump");
+    writeFileSync(dump, "PGDMP");
+    setFake(fixture, values);
+    expect(fixture.adapter.restoreMigrationJournalToDatabase("orbit_restore_stage_9", dump)).toBe(false);
+    expect(fixture.calls().map((call) => call.argv[0])).toEqual(["--list"]);
   });
 
   it("queryAppliedMigrations reads the stage database's journal with boot's own query (#1965)", () => {

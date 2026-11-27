@@ -261,6 +261,12 @@ class FakeAdapter implements RestoreDockerAdapter {
   queryAppliedMigrations(): string[] | null {
     return this.appliedMigrations;
   }
+  /** #1965: the stage databases the recovery import's early check restored a journal into, in order. */
+  readonly journalRestores: string[] = [];
+  restoreMigrationJournalToDatabase(name: string): boolean {
+    this.journalRestores.push(name);
+    return true;
+  }
   queryReport(name: string, query: string): string {
     const reports = this.stageContents.get(name);
     if (!reports) throw new Error(`no staged content for ${name}`);
@@ -1599,40 +1605,54 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
     expect(existsSync(paths.journalPath)).toBe(true);
   });
 
-  // #1965: the inner restore's preflight refuses a newer backup before its
-  // checkpoint; the import puts the live key back and restarts Orbit.
-  it("refuses a recovery bundle whose backup a newer Orbit made, restoring the live key and Orbit (#1965)", () => {
+  // #1965: the early check restores only the inner backup's migration journal
+  // and refuses a newer backup before the stop, the key swap or any
+  // checkpoint: in the shell's --preflight run (Orbit still up, nothing asked)
+  // and again in the full run, after its prompts.
+  it.each([true, false])("refuses a recovery bundle whose backup a newer Orbit made before Orbit is stopped or the key swapped (preflightOnly %s, #1965)", (preflightOnly) => {
     const passphrase = "correct horse battery staple";
     const { recoveryBundlePath } = buildRecoveryBundle(UPDATED_KEY, 22, UPDATED_KEY, passphrase);
-    const liveDocumentsRoot = join(sandbox, "live-docs-import-1965");
+    const liveDocumentsRoot = join(sandbox, `live-docs-import-1965-${preflightOnly}`);
     buildDocumentTree(liveDocumentsRoot, ORIGINAL_KEY, 10);
-    const liveDocumentKekFile = join(sandbox, "live-document-kek-1965");
+    const liveDocumentKekFile = join(sandbox, `live-document-kek-1965-${preflightOnly}`);
     writeFileSync(liveDocumentKekFile, `${LIVE_KEK}\n`, { mode: 0o600 });
-    const backupDirectory = join(sandbox, "import-target-backups-1965");
+    const backupDirectory = join(sandbox, `import-target-backups-1965-${preflightOnly}`);
     mkdirSync(backupDirectory, { recursive: true, mode: 0o700 });
     const adapter = new FakeAdapter(liveDocumentsRoot, ORIGINAL_KEY, 10);
     adapter.appliedMigrations = [...TEST_IMAGE_MIGRATIONS, "a-later-migration"];
-    let confirmCalled = false;
+    const asked: string[] = [];
 
     expect(() =>
       runImportRecoveryBundle({
         imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         recoveryBundlePath,
-        passphrase,
+        passphrase: () => {
+          asked.push("passphrase");
+          return passphrase;
+        },
         liveDocumentKekFile,
         backupDirectory,
         adapter,
-        importConfirmed: true,
+        preflightOnly,
+        importConfirmed: () => {
+          asked.push("import");
+          return true;
+        },
         confirmRestore: () => {
-          confirmCalled = true;
+          asked.push("restore");
           return true;
         },
       }),
     ).toThrow(expect.objectContaining({ code: "backup-newer-than-orbit" }));
-    expect(confirmCalled).toBe(false);
+    expect(asked).toEqual(preflightOnly ? [] : ["passphrase", "import"]);
+    expect(adapter.stopCalls).toBe(0);
+    expect(adapter.appRunning).toBe(true);
     expect(readFileSync(liveDocumentKekFile, "utf8").trim()).toBe(LIVE_KEK);
     expect(existsSync(`${liveDocumentKekFile}.import-rollback`)).toBe(false);
-    expect(adapter.appRunning).toBe(true);
+    // Only the journal was restored, into one stage database that is gone again.
+    expect(adapter.journalRestores).toHaveLength(1);
+    expect(adapter.stageDatabasesCreated).toBe(1);
+    expect([...adapter.openStageDatabases]).toEqual([]);
     const paths = deriveRestorePaths(backupDirectory, liveDocumentKekFile);
     expect(existsSync(paths.journalPath)).toBe(false);
     expect(existsSync(paths.restoreRoot)).toBe(false);
@@ -2181,6 +2201,7 @@ const adapter = {
   resetScanRecoveryLeases: () => true,
   queryReport: (name, query) => stages.get(name)[field(query)],
   queryAppliedMigrations: () => ["test-migration"],
+  restoreMigrationJournalToDatabase: () => true,
   queryActiveReport: (query) => live[field(query)],
   waitForHealth: () => true,
   measureLiveDatabaseSizeBytes: () => 1024,

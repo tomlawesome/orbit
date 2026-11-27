@@ -155,6 +155,7 @@ describe("preflight lets an older or equal backup through (#1965)", () => {
     ["equal list", [...IMAGE]],
     ["strict prefix", ["h1", "h2"]],
     ["single-entry prefix", ["h1"]],
+    ["empty journal (read, no rows)", []],
   ])("%s proceeds, reads the staged journal, and still drops the stage database", (_name, journal) => {
     const { run, calls } = preflight(journal);
     expect(run).not.toThrow();

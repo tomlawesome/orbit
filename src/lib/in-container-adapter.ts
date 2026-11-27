@@ -1,5 +1,5 @@
 import { type SpawnSyncOptions, spawnSync } from "node:child_process";
-import { closeSync, constants, fchmodSync, fstatSync, openSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, openSync, readFileSync, readdirSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
 import { APPLIED_MIGRATIONS_QUERY } from "../db/migration-integrity";
@@ -167,6 +167,19 @@ function acceptReport(status: number | null, stdout: string): string {
   return lines.length > 0 ? `${lines.join("\n")}\n` : "";
 }
 
+/**
+ * #1965: the `pg_restore --list` entries that make up the migration journal:
+ * the drizzle schema itself and every object in it (the journal table, its id
+ * sequence, default, key and data). A list line reads
+ * `<id>; <tableoid> <oid> <TYPE WORDS> <schema or -> <name> <owner>`.
+ */
+const MIGRATION_JOURNAL_TOC_ENTRY = /^\d+; \d+ \d+ (?:SCHEMA - drizzle(?: |$)|[A-Z][A-Z ]* drizzle )/u;
+
+/** The list `pg_restore --use-list` restores the journal alone from (the documented list-filtering way to restore part of an archive). */
+export function migrationJournalRestoreList(toc: string): string[] {
+  return toc.split("\n").filter((line) => MIGRATION_JOURNAL_TOC_ENTRY.test(line));
+}
+
 function requireStageDatabaseName(name: string): void {
   if (!STAGE_DATABASE_NAME.test(name)) {
     throw new RestoreEngineRefusal("preflight/database-stage failed; a private staging database name was not a plain identifier.", "stage-database-failed");
@@ -324,6 +337,30 @@ export function createInContainerAdapter(options: InContainerAdapterOptions = {}
 
     queryReport(name: string, query: string): string {
       return report(name, query);
+    },
+
+    restoreMigrationJournalToDatabase(name: string, dumpPath: string): boolean {
+      requireStageDatabaseName(name);
+      const listing = withInput(dumpPath, (descriptor) =>
+        tools.run("pg_restore", ["--list"], { stdio: [descriptor, "pipe", "ignore"], encoding: "utf8", maxBuffer: REPORT_MAX_BUFFER, connect: false }),
+      );
+      if (listing.status !== 0 || typeof listing.stdout !== "string") return false;
+      const entries = migrationJournalRestoreList(listing.stdout);
+      if (entries.length === 0) return false;
+      const listPath = `${dumpPath}.journal-list`;
+      try {
+        const descriptor = openPrivateOutput(listPath);
+        try {
+          writeSync(descriptor, `${entries.join("\n")}\n`);
+        } finally {
+          closeSync(descriptor);
+        }
+        return restore(["--single-transaction", "--exit-on-error", "--no-owner", "--no-acl", `--use-list=${listPath}`], name, dumpPath);
+      } catch {
+        return false;
+      } finally {
+        rmSync(listPath, { force: true });
+      }
     },
 
     queryAppliedMigrations(name: string): string[] | null {

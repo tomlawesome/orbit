@@ -1259,6 +1259,9 @@ class RestoreRehearsalFakeAdapter implements RestoreDockerAdapter {
   queryAppliedMigrations(): string[] {
     return [...REHEARSAL_MIGRATION_HASHES];
   }
+  restoreMigrationJournalToDatabase(): boolean {
+    return true;
+  }
   queryActiveReport(query: string): string {
     const blob = JSON.parse(readFileSync(this.liveDatabaseFile, "utf8")) as { reports: CorrespondenceReports };
     return lookupReportField(blob.reports, query);

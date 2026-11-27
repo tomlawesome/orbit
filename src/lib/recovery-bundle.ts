@@ -472,6 +472,26 @@ export function extractTar(
 }
 
 /**
+ * One member of a plain tar, by its exact listed name, with extractTar's own
+ * checks (#1965: the recovery import's early migration check needs only the
+ * inner backup's database dump, not its document archive). The caller has
+ * already checked the archive's member set and types.
+ */
+export function extractTarMember(
+  tarPath: string,
+  member: string,
+  destinationDir: string,
+  measureAvailable: (destinationDir: string) => number = measureAvailableBytes,
+): void {
+  requirePlainTar(tarPath);
+  if (measureAvailable(destinationDir) < measureEnvelopeBytes(tarPath)) {
+    refuse("insufficient-space", "Bundle archive could not be extracted; not enough space to stage its contents.");
+  }
+  const { status } = runTar(["-xf", tarPath, "-C", destinationDir, "--", member]);
+  if (status !== 0) refuse("archive-invalid", "Bundle archive could not be extracted.");
+}
+
+/**
  * `tar -C workDir -cf outputPath <members...>`, in the exact member order
  * given — matches the Bash scripts' own fixed argument order. Pre-creates
  * `outputPath` at SECURE_FILE_MODE before invoking tar: backup.sh:138 and

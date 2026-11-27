@@ -38,6 +38,7 @@ import {
   decryptDocumentKek,
   encryptDocumentKek,
   extractTar,
+  extractTarMember,
   isValidDocumentKekHex,
   publishBundleAtomically,
   requireMatchingPassphrase,
@@ -67,6 +68,7 @@ import {
   type RecoverRestoreOptions,
   filesystemAvailableKib,
   listOrphanedCheckpoints,
+  preflightMigrationJournal,
   preflightValidateBundle,
   recoverRestore,
   refuseIfDocumentKekRotationOpen,
@@ -924,7 +926,13 @@ function importRecoveryBundleUnlocked(options: RunImportRecoveryBundleOptions): 
     try {
       const extractedDir = join(workDir, "extracted");
       preflightRecoveryBundle(options.recoveryBundlePath, extractedDir);
-      if (options.preflightOnly) return { outcome: "preflight-passed" as const };
+      const innerBundlePath = join(extractedDir, "orbit-backup.tar");
+      if (options.preflightOnly) {
+        // #1965: the shell's --preflight run, made while Orbit is still up and
+        // asking nothing: a newer backup is refused before Orbit is touched.
+        preflightRecoveryBackupMigrations(options, innerBundlePath, workDir);
+        return { outcome: "preflight-passed" as const };
+      }
 
       const passphrase = typeof options.passphrase === "function" ? options.passphrase() : options.passphrase;
       const envelope = readFileSync(join(extractedDir, "document-kek.enc"));
@@ -953,7 +961,9 @@ function importRecoveryBundleUnlocked(options: RunImportRecoveryBundleOptions): 
         requireRegularNonSymlinkFile(options.liveDocumentKekFile, "The current document KEK must be a regular file.");
       }
       options.beforeRestore?.();
-      return swapKeyAndRestore(options, paths, previousKekPath, recoveredKekHex, join(extractedDir, "orbit-backup.tar"), workDir);
+      // #1965: again in the full run, before this run stops Orbit or swaps the key.
+      preflightRecoveryBackupMigrations(options, innerBundlePath, workDir);
+      return swapKeyAndRestore(options, paths, previousKekPath, recoveredKekHex, innerBundlePath, workDir);
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }
@@ -1067,6 +1077,30 @@ function preflightRecoveryBundle(recoveryBundlePath: string, extractedDir: strin
   );
   asImportRefusal(() => validateRecoveryManifestFormatVersion(extractedDir), {}, "preflight/manifest failed; the recovery bundle format is unsupported.");
   asImportRefusal(() => verifyRecoveryBundleChecksums(extractedDir), {}, "preflight/checksum failed; a recovery bundle member is corrupt.");
+}
+
+/**
+ * #1965: the inner backup's migration journal alone, checked against this
+ * image before a recovery import touches anything. Only the plaintext
+ * database dump is unpacked (no key is needed for it) and only its journal
+ * is restored, into a private stage database; the inner restore repeats the
+ * check on the whole database before its checkpoint.
+ */
+function preflightRecoveryBackupMigrations(options: RunImportRecoveryBundleOptions, innerBundlePath: string, workDir: string): void {
+  validateBackupBundleLayout(innerBundlePath);
+  const journalDir = join(workDir, "migration-journal");
+  mkdirSync(journalDir, { recursive: true });
+  try {
+    extractTarMember(innerBundlePath, "database.dump", journalDir);
+    preflightMigrationJournal({
+      adapter: options.adapter,
+      databaseDumpPath: join(journalDir, "database.dump"),
+      stagingId: `${Date.now()}_${process.pid}_journal`,
+      imageMigrationHashes: options.imageMigrationHashes,
+    });
+  } finally {
+    rmSync(journalDir, { recursive: true, force: true });
+  }
 }
 
 function swapKeyAndRestore(

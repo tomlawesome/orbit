@@ -159,6 +159,9 @@ class FakeRestoreAdapter implements RestoreDockerAdapter {
   queryAppliedMigrations(): string[] {
     return [...TEST_IMAGE_MIGRATIONS];
   }
+  restoreMigrationJournalToDatabase(): boolean {
+    return true;
+  }
   queryReport(name: string, query: string): string {
     const reports = this.stageContents.get(name);
     if (!reports) throw new Error(`no staged content for ${name}`);

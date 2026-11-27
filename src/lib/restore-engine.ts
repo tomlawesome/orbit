@@ -801,6 +801,8 @@ export interface RestoreDockerAdapter extends Pick<BackupDockerAdapter, "dumpDat
   queryReport(databaseName: string, query: string): string;
   /** #1965: a named (private stage) database's applied migration journal hashes, in order; null, or a throw, when the journal cannot be read. */
   queryAppliedMigrations(databaseName: string): string[] | null;
+  /** #1965: restores only the dump's migration journal (the drizzle schema) into a private stage database; false when it cannot. */
+  restoreMigrationJournalToDatabase(databaseName: string, dumpPath: string): boolean;
   /** restore.sh:196-203 — the same report shape against the live database; throws on failure. */
   queryActiveReport(query: string): string;
   /** restore.sh:738-750 — polls the app's health endpoint for up to 45s. */
@@ -1074,6 +1076,8 @@ export interface PreflightValidateBundleOptions {
   imageMigrationHashes: readonly string[];
 }
 
+const MIGRATIONS_UNREADABLE = "preflight/migrations failed; the backup's migration record couldn't be read. Nothing was changed.";
+
 /**
  * #1965: a backup whose applied migrations this image cannot account for
  * would restore, then fail at boot's integrity check with only a generic
@@ -1088,11 +1092,9 @@ function refuseUnaccountedMigrations(adapter: Pick<RestoreDockerAdapter, "queryA
   } catch {
     applied = null;
   }
-  // Every Orbit database records at least its first migration; an empty
-  // journal is as unaccountable as a missing one (boot refuses it too when
-  // product tables exist).
-  if (applied === null || applied.length === 0) {
-    refuse("backup-migrations-unreadable", "preflight/migrations failed; the backup's migration record couldn't be read. Nothing was changed.");
+  // An empty journal was read: it is a prefix of any image's list, so it passes.
+  if (applied === null) {
+    refuse("backup-migrations-unreadable", MIGRATIONS_UNREADABLE);
   }
   const divergence = firstMigrationDivergence(applied, imageHashes);
   if (divergence < 0) return;
@@ -1123,6 +1125,33 @@ export function preflightValidateBundle(options: PreflightValidateBundleOptions)
     if (!checkCorrespondence(reports, options.stagedDocumentsRoot)) {
       refuse("preflight-correspondence-failed", "preflight/correspondence failed; the staged database and document tree do not correspond; use a complete backup and retry.");
     }
+  } finally {
+    options.adapter.dropStageDatabase(stage);
+  }
+}
+
+export interface PreflightMigrationJournalOptions {
+  adapter: Pick<RestoreDockerAdapter, "createStageDatabase" | "dropStageDatabase" | "restoreMigrationJournalToDatabase" | "queryAppliedMigrations">;
+  databaseDumpPath: string;
+  /** As PreflightValidateBundleOptions.stagingId. */
+  stagingId: string;
+  imageMigrationHashes: readonly string[];
+}
+
+/**
+ * #1965: the migration check alone, restoring only the dump's journal into a
+ * small private stage database: cheap enough to run before a recovery import
+ * stops Orbit, swaps the key or asks for the passphrase. preflightValidateBundle
+ * repeats it on the whole database inside the restore.
+ */
+export function preflightMigrationJournal(options: PreflightMigrationJournalOptions): void {
+  const stage = `orbit_restore_stage_${options.stagingId}`;
+  try {
+    options.adapter.createStageDatabase(stage);
+    if (!options.adapter.restoreMigrationJournalToDatabase(stage, options.databaseDumpPath)) {
+      refuse("backup-migrations-unreadable", MIGRATIONS_UNREADABLE);
+    }
+    refuseUnaccountedMigrations(options.adapter, stage, options.imageMigrationHashes);
   } finally {
     options.adapter.dropStageDatabase(stage);
   }
