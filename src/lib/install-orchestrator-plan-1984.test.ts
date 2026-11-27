@@ -8,7 +8,7 @@ import { DEPLOYMENT_ASSETS, deploymentAssetSource } from "./deployment-assets";
 import type { EngineEvent } from "./engine-event";
 import { type HostFacts, parseHostFacts } from "./host-facts";
 import { type ConfigurationAnswers, type InstallContext, type InstallDependencies, runInstall } from "./install-orchestrator";
-import { InstallPromptStop } from "./install-terminal";
+import { InstallPromptStop, declined } from "./install-terminal";
 import { scriptedTerminal } from "../../tests/support/scripted-terminal";
 
 // #1984 (slice 1 of #1573): `planOnly` on the existing engine run, and the
@@ -227,6 +227,137 @@ describe("the review screen on an update at a terminal (#1984)", () => {
     const { outcome } = await run(target, { interactive: true, plainMode: false, requestedAction: "update", planOnly: true }, { terminal });
     expect(terminal.output()).toContain(fixture);
     expect(outcome.status).toBe("ok");
+    expect(snapshot(target)).toEqual(before);
+  });
+});
+
+// #1984 follow-up: an update whose folder is missing a required setting. The
+// plan run (which has the terminal) asks nothing about it and names it in its
+// outcome; install.sh then gives the apply run the terminal, and the apply run
+// (`planned`) asks only for that setting, without showing the review again.
+// Without a terminal the apply run refuses with today's guidance.
+describe("an update missing a required setting (#1984)", () => {
+  const editEnv = (target: string, edit: (text: string) => string) =>
+    writeFileSync(join(target, ".env-orbit"), edit(readFileSync(join(target, ".env-orbit"), "utf8")), { mode: 0o600 });
+  const withoutAppUrl = () => {
+    const target = recognised();
+    editEnv(target, (text) => text.replace("APP_URL=https://orbit.example.invalid\n", ""));
+    return target;
+  };
+  const reviewsShown = (...terminals: Array<ReturnType<typeof scriptedTerminal>>) =>
+    terminals.map((terminal) => terminal.output().split("Start the update?").length - 1).reduce((a, b) => a + b, 0);
+  const VALID_DISCOVERY = JSON.stringify({
+    issuer: "https://issuer.example.invalid",
+    authorization_endpoint: "https://issuer.example.invalid/authorize",
+    token_endpoint: "https://issuer.example.invalid/token",
+    jwks_uri: "https://issuer.example.invalid/jwks",
+  });
+
+  it("asks a missing APP_URL once, in the apply run, writes the answer, and shows the review once", async () => {
+    const target = withoutAppUrl();
+    const before = snapshot(target);
+    let asked = 0;
+    const answers: ConfigurationAnswers = {
+      ...noAnswers,
+      guidedInit: () => {
+        asked += 1;
+        return { appUrl: "https://asked.example.invalid", authMode: "local" };
+      },
+    };
+    const planTerminal = scriptedTerminal(["yes"]);
+    const plan = await run(target, { interactive: true, plainMode: false, planOnly: true }, { terminal: planTerminal, answers });
+    expect(plan.outcome).toMatchObject({ status: "ok", plan: true, missingConfig: ["APP_URL"] });
+    expect(asked).toBe(0);
+    expect(snapshot(target)).toEqual(before);
+
+    const applyTerminal = scriptedTerminal([]);
+    const apply = await run(target, { interactive: true, plainMode: false, planned: true }, { terminal: applyTerminal, answers });
+    expect(apply.outcome.status).toBe("ok");
+    expect(asked).toBe(1);
+    expect(readFileSync(join(target, ".env-orbit"), "utf8")).toContain("APP_URL=https://asked.example.invalid\n");
+    expect(reviewsShown(planTerminal, applyTerminal)).toBe(1);
+  });
+
+  it("asks an OIDC update's missing client secret the same way, once, in the apply run", async () => {
+    const target = recognised();
+    editEnv(target, (text) =>
+      text.replace(
+        "ORBIT_AUTH_OIDC=false\n",
+        [
+          "ORBIT_AUTH_OIDC=true",
+          "OIDC_ISSUER=https://issuer.example.invalid",
+          "OIDC_CLIENT_ID=orbit-client",
+          "OIDC_CALLBACK_URL=https://orbit.example.invalid/api/auth/callback",
+          "OIDC_CLIENT_SECRET_FILE=/run/orbit-secrets/orbit-oidc-client-secret",
+          "",
+        ].join("\n"),
+      ),
+    );
+    // The state today's update asks in: the secret file is there but empty
+    // (a placeholder). A missing file is refused instead, before any question.
+    mkdirSync(join(target, ".orbit-secrets"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(target, ".orbit-secrets", "oidc-client-secret"), "", { mode: 0o600 });
+    const before = snapshot(target);
+    let asked = 0;
+    const answers: ConfigurationAnswers = {
+      guidedInit: () => {
+        throw new Error("only the secret is missing");
+      },
+      oidcSecret: () => {
+        asked += 1;
+        return "s3cr3t-asked";
+      },
+    };
+    const fetchImpl: typeof fetch = async () => new Response(VALID_DISCOVERY, { status: 200 });
+    const planTerminal = scriptedTerminal(["yes"]);
+    const plan = await run(target, { interactive: true, plainMode: false, planOnly: true }, { terminal: planTerminal, answers, fetchImpl });
+    expect(plan.outcome).toMatchObject({ status: "ok", plan: true, missingConfig: ["OIDC_CLIENT_SECRET"] });
+    expect(asked).toBe(0);
+    expect(snapshot(target)).toEqual(before);
+
+    const applyTerminal = scriptedTerminal([]);
+    const apply = await run(target, { interactive: true, plainMode: false, planned: true }, { terminal: applyTerminal, answers, fetchImpl });
+    expect(apply.outcome.status).toBe("ok");
+    expect(asked).toBe(1);
+    expect(readFileSync(join(target, ".orbit-secrets", "oidc-client-secret"), "utf8")).toContain("s3cr3t-asked");
+    expect(reviewsShown(planTerminal, applyTerminal)).toBe(1);
+  });
+
+  it("a plain update without a terminal refuses with today's guidance, and asks nothing", async () => {
+    const target = withoutAppUrl();
+    const before = snapshot(target);
+    const answers: ConfigurationAnswers = {
+      guidedInit: () => {
+        throw new Error("no terminal: nothing is asked");
+      },
+      oidcSecret: () => {
+        throw new Error("no terminal: nothing is asked");
+      },
+    };
+    const plan = await run(target, { planOnly: true }, { answers });
+    expect(plan.outcome).toMatchObject({ status: "ok", plan: true, missingConfig: ["APP_URL"] });
+    const apply = await run(target, { planned: true }, { answers });
+    expect(apply.outcome).toMatchObject({ status: "failed", phase: "configuration", reason: "configuration-failure" });
+    expect(apply.outcome.status === "failed" && apply.outcome.guidance).toContain("Orbit installer: configuration fields requiring attention: APP_URL.");
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("a Ctrl-C at the missing-setting question ends the run as a stop (130), with nothing changed", async () => {
+    // TODO(#1985, slice 2): once the backup is taken before the apply run, also
+    // assert that the end message names the backup that was made.
+    const target = withoutAppUrl();
+    const before = snapshot(target);
+    const answers: ConfigurationAnswers = {
+      ...noAnswers,
+      guidedInit: () => {
+        // What the engine's terminal throws on Ctrl-C (src/cli/orbit.ts installTerminal).
+        throw declined();
+      },
+    };
+    const { outcome } = await run(target, { interactive: true, plainMode: false, planned: true }, { terminal: scriptedTerminal([]), answers });
+    expect(outcome).toEqual({ status: "stopped", exitCode: 130, message: "Cancelled; no deployment files or services were changed." });
+    expect(stagingNames(target)).toEqual([]);
     expect(snapshot(target)).toEqual(before);
   });
 });

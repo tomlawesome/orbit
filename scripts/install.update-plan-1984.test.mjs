@@ -9,7 +9,7 @@
 // base64 is NOT what the issue describes. In this slice needs, free and
 // rollback-room are `unknown` and resume=no.
 
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -163,7 +163,9 @@ describe("install.sh --update --plan refusals (#1984, #1570)", () => {
     // Harness fix: the two runs are in different folders, and the message names the folder it was run in.
     const ownFolder = (lines, dir) => lines.map((line) => line.replaceAll(realPath(dir), "<this folder>"));
     expect(ownFolder(orbitLines(result.stderr), targetDir)).toEqual(ownFolder(orbitLines(full.stderr), fullDir));
-    expect(eventLines(result.stdout).filter((event) => event.includes("state=failed"))).toEqual(eventLines(full.stdout).filter((event) => event.includes("state=failed")));
+    // Harness fix: the elapsed time differs between two runs; the event is the same.
+    const failedEvents = (stdout) => eventLines(stdout).filter((event) => event.includes("state=failed")).map((event) => event.replace(/ elapsed=\d+s$/u, ""));
+    expect(failedEvents(result.stdout)).toEqual(failedEvents(full.stdout));
     expect(planLines(result.stdout)).toEqual([]);
     expect(stagingLeftovers(targetDir)).toEqual([]);
     expect(targetEntries(targetDir)).toEqual(entriesBefore);
@@ -197,5 +199,52 @@ describe("install.sh --plain --update prints the plan before any change (#1984)"
     expect(result.status, result.stderr).toBe(0);
     expect(result.engineRuns).toHaveLength(2);
     expect(result.engineRuns[1].env.ORBIT_INSTALL_PROFILE).toBe("standard");
+  });
+});
+
+// #1984 follow-up: missing required config found by the plan. Without a
+// terminal (these shims have none), the apply run refuses as today.
+describe("install.sh --update with missing required config (#1984)", () => {
+  const dropAppUrl = (targetDir) => {
+    const path = join(targetDir, ".env-orbit");
+    writeFileSync(path, readFileSync(path, "utf8").split("\n").filter((line) => !line.startsWith("APP_URL=")).join("\n"));
+  };
+
+  it("a plain update refuses with today's guidance in the apply run, after a plan that named the setting", () => {
+    const targetDir = installed();
+    dropAppUrl(targetDir);
+    const before = targetEntries(targetDir);
+    const result = update(targetDir, ["--plain", "--update"]);
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain("configuration fields requiring attention: APP_URL");
+    expect(result.engineRuns).toHaveLength(2);
+    expect(result.engineRuns[0].rest).toContain("--plan");
+    expect(result.engineRuns[1].rest).toContain("--planned");
+    expect(targetEntries(targetDir)).toEqual(before);
+    expect(stagingLeftovers(targetDir)).toEqual([]);
+  });
+
+  it("an apply run stopped at a missing-config question (130) ends with nothing changed, exit 130", () => {
+    // TODO(#1985, slice 2): once the backup is taken before the apply run, also
+    // assert that the end message names the backup that was made.
+    const targetDir = installed();
+    dropAppUrl(targetDir);
+    const before = targetEntries(targetDir);
+    // The plan run is the real engine; the apply run is canned as the engine
+    // ends when the person presses Ctrl-C at the question (the engine test
+    // "a Ctrl-C at the missing-setting question" covers that outcome itself).
+    const result = update(targetDir, ["--plain", "--update"], {
+      FAKE_ENGINE_EXIT: "130",
+      FAKE_ENGINE_OUTCOME: "status=stopped\nmessage=Cancelled; no deployment files or services were changed.\n",
+    });
+    expect(result.status, result.stderr).toBe(130);
+    // The "nothing was changed" line is the engine's own (src/cli/orbit.ts, on
+    // a stopped outcome), which this canned run does not print; the engine
+    // test above checks that message. Here: install.sh adds no failure of its own.
+    expect(orbitLines(result.stderr)).toEqual([]);
+    expect(result.engineRuns).toHaveLength(2);
+    expect(changingCalls(result)).toEqual({ compose: [], otherRuns: 0, removals: [], oneOffs: [] });
+    expect(targetEntries(targetDir)).toEqual(before);
+    expect(stagingLeftovers(targetDir)).toEqual([]);
   });
 });

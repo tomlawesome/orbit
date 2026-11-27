@@ -983,6 +983,9 @@ engine_host_identity() {
 # run_engine apply: the update's apply run after a plan, non-interactive:
 # the plan's choices come in the environment (ORBIT_INSTALL_PROFILE,
 # ORBIT_INSTALL_FOLDER_MOVED), and only machine prompts are passed on.
+# run_engine apply-ask: the same apply run, given the terminal because the
+# plan found required settings missing; the engine asks only for those.
+# Both pass `--planned`, so the review is not shown again.
 run_engine() {
   local -a docker_args=(run --rm --init)
   local action="${requested_action:-auto}" tree reason="" stage="${1:-}"
@@ -1004,7 +1007,10 @@ run_engine() {
   fi
   [[ "$plain_mode" == 1 ]] && docker_args+=(-e ORBIT_INSTALLER_PLAIN=1)
   [[ -n "${COMPOSE_PROJECT_NAME:-}" ]] && docker_args+=(-e COMPOSE_PROJECT_NAME)
-  [[ "$stage" != plan ]] || stage_args+=(--plan)
+  case "$stage" in
+    plan) stage_args+=(--plan) ;;
+    apply | apply-ask) stage_args+=(--planned) ;;
+  esac
 
   if [[ -n "$launcher_config_tree" ]]; then
     tree="$launcher_config_tree"
@@ -1089,6 +1095,7 @@ read_engine_outcome() {
       from-version|to-version) [[ "$value" =~ ^(none|v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]] || return 1 ;;
       from-digest|to-digest) [[ "$value" =~ ^(none|sha256:[0-9a-f]{64})$ ]] || return 1 ;;
       folder|backup-dir) [[ "$value" =~ ^/[A-Za-z0-9/._~%-]*$ && ${#value} -le 4096 ]] || return 1 ;;
+      missing-config) [[ "$value" =~ ^([A-Z][A-Z0-9_]{0,63}( [A-Z][A-Z0-9_]{0,63}){0,15})?$ ]] || return 1 ;;
       profile) [[ "$value" =~ ^(standard|processing|ai|full)$ ]] || return 1 ;;
       scanner) [[ "$value" =~ ^(on|off)$ ]] || return 1 ;;
       database-volume) [[ -z "$value" || "$value" =~ ^[a-z0-9][a-z0-9_-]*_orbit-db-data$ ]] || return 1 ;;
@@ -3775,6 +3782,15 @@ if [[ "$requested_action" == update ]]; then
   esac
   [[ "${engine_outcome[recreate]:-0}" != 1 ]] || export ORBIT_INSTALL_FOLDER_MOVED=recreate
   engine_stage=apply
+  # A deliberate exception to "the apply run is non-interactive": the plan
+  # cannot ask for a missing setting and pass the answer on, because the OIDC
+  # client secret cannot travel in the environment. So when the plan names
+  # missing settings and there is a terminal, the apply run gets it, as an
+  # update did before the plan stage, and asks only for those. Without a
+  # terminal it refuses with the usual guidance.
+  if [[ -n "${engine_outcome[missing-config]:-}" && "${ORBIT_CONFIGURE_PROMPTS:-}" != machine ]] && has_controlling_terminal; then
+    engine_stage=apply-ask
+  fi
 fi
 
 snapshot_fresh_target

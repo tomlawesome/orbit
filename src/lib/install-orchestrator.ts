@@ -125,6 +125,12 @@ export interface InstallContext {
    * then the run ends with an InstallOutcomePlan and stages nothing.
    */
   planOnly?: boolean;
+  /**
+   * `--planned` (#1984): the apply run after a passed plan. The review was
+   * answered in the plan run, so it is not shown again; the plan's other
+   * choices come in the requests above.
+   */
+  planned?: boolean;
   /** Where the update's backup goes, as a host path (ORBIT_INSTALL_BACKUP_DIR from install.sh); `backups/` in the folder when unset. */
   backupDir?: string;
 }
@@ -222,6 +228,13 @@ export interface InstallOutcomePlan {
   databaseVolume: string | undefined;
   /** The folder-moved choice (#1576), for the apply run's ORBIT_INSTALL_FOLDER_MOVED. */
   recreate: boolean;
+  /**
+   * The required settings the apply run will ask for (names only, never
+   * values): the guided fields and OIDC_CLIENT_SECRET the live folder's
+   * readiness report names as missing. install.sh gives the apply run the
+   * terminal only when this is not empty.
+   */
+  missingConfig: string[];
 }
 
 export type InstallOutcome = InstallOutcomeOk | InstallOutcomePlan | InstallOutcomeFailed | InstallOutcomeStopped | InstallOutcomeRepair;
@@ -387,6 +400,15 @@ function readinessText(deployDir: string): { ok: boolean; text: string } {
   return { ok: outcome.ok, text: outcome.lines.join("\n") };
 }
 
+/** The settings an update's apply run would ask for (#1984), read from the live folder: the same tests as the questions below. */
+function plannedMissingSettings(deployDir: string): string[] {
+  const readiness = readinessText(deployDir);
+  if (readiness.ok || missingRequiredFields(readiness.text).length === 0) return [];
+  const missing = missingGuidedFields(readiness.text);
+  if (readiness.text.split("\n").includes("missing OIDC_CLIENT_SECRET")) missing.push("OIDC_CLIENT_SECRET");
+  return missing;
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -418,6 +440,22 @@ export function updateReviewText(folder: string, installed: { version: string; d
 }
 
 export async function runInstall(context: InstallContext, dependencies: InstallDependencies, onEvent: OnEvent): Promise<InstallOutcome> {
+  const cancel: PromptCancel = { restored: false };
+  const outcome = await runInstallSteps(context, dependencies, onEvent, cancel);
+  // #1984: the person stopped (Ctrl-C) at a question for a missing setting
+  // after the transaction began. Once it is rolled back, nothing was changed,
+  // so the run ends as any other stop (130), not as a configuration failure.
+  if (outcome.status === "failed" && cancel.stop && cancel.restored) return { status: "stopped", exitCode: cancel.stop.exitCode, message: cancel.stop.message };
+  return outcome;
+}
+
+/** A stop at a missing-setting question inside the transaction, and whether the rollback then succeeded. */
+interface PromptCancel {
+  stop?: InstallPromptStop;
+  restored: boolean;
+}
+
+async function runInstallSteps(context: InstallContext, dependencies: InstallDependencies, onEvent: OnEvent, cancel: PromptCancel): Promise<InstallOutcome> {
   let lastFailure: InstallOutcomeFailed | undefined;
   const terminal = context.interactive ? dependencies.terminal : undefined;
 
@@ -433,7 +471,7 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
       guidance,
     };
     // Before the caller returns and the transaction rolls back (#1225).
-    if (lastFailure.reason === "configuration-failure" && !launcherTreeOffered) {
+    if (lastFailure.reason === "configuration-failure" && !launcherTreeOffered && !cancel.stop) {
       launcherTreeOffered = true;
       dependencies.onConfigurationFailure?.();
     }
@@ -623,7 +661,7 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
     const folder = context.facts.targetFolder ?? context.targetDir;
     const backupDir = context.backupDir ?? join(folder, "backups");
     const installed = installedIdentity(context.targetDir);
-    if (!context.plainMode && terminal) {
+    if (!context.plainMode && terminal && !context.planned) {
       terminal.write(`\n${updateReviewText(folder, installed, { version: context.facts.imageVersion, digest: context.facts.appliedDigest }, backupDir)}`);
       terminal.write(
         `${updateIdentityLines(context.targetDir, profileResult.profile, {
@@ -658,6 +696,7 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
         backupDir,
         databaseVolume: volumeState.databaseVolumeSeen ? volumeState.databaseVolumeName : undefined,
         recreate,
+        missingConfig: plannedMissingSettings(context.targetDir),
       };
     }
   }
@@ -985,7 +1024,8 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
             const hint = existingMode === "true" ? "oidc" : existingMode === "false" ? "local" : undefined;
             try {
               say(dependencies, [transaction.shareLock(() => applyGuidedInit(context.targetDir, dependencies.answers.guidedInit(hint)))]);
-            } catch {
+            } catch (error) {
+              if (error instanceof InstallPromptStop && error.exitCode === 130) cancel.stop = error;
               return configurationFailure("Guided configuration was cancelled or invalid; restoring the previous deployment.");
             }
             readiness = readinessText(context.targetDir);
@@ -993,7 +1033,8 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
           if (readiness.text.split("\n").includes("missing OIDC_CLIENT_SECRET")) {
             try {
               say(dependencies, [transaction.shareLock(() => applySetOidcSecret(context.targetDir, dependencies.answers.oidcSecret()))]);
-            } catch {
+            } catch (error) {
+              if (error instanceof InstallPromptStop && error.exitCode === 130) cancel.stop = error;
               return configurationFailure("OIDC client secret collection was cancelled or invalid; restoring the previous deployment.");
             }
             readiness = readinessText(context.targetDir);
@@ -1066,6 +1107,7 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
     } finally {
       interruptCleanups.delete(disposeTransaction);
       const disposal = transaction.dispose();
+      cancel.restored = !committed && disposal.rollbackSucceeded;
       if (!committed && !disposal.rollbackSucceeded) {
         onEvent({ phase: "rollback", component: "installer", state: "blocked", reason: "rollback", action: "repair" });
         if (disposal.preservedStagingDirectory && lastFailure) {

@@ -167,13 +167,23 @@ stages nothing. On a terminal it also shows the review screen and asks
 "Start the update?"; No ends the run with exit 130 and nothing changed. A
 refusal is the same refusal, event and exit status as a full run's, before
 any backup. When the plan passes, `install.sh` prints the plan line once,
-then the apply run, a second engine run, makes the change non-interactively
-with the plan's choices: `ORBIT_INSTALL_PROFILE` (standard or processing;
+then the apply run, a second engine run (`--planned`: the review is not
+shown again), makes the change non-interactively with the plan's choices: `ORBIT_INSTALL_PROFILE` (standard or processing;
 a local-model profile is kept by leaving it unset) and
 `ORBIT_INSTALL_FOLDER_MOVED=recreate` when the plan accepted it. `--install`,
 and a run whose action is chosen at the engine's menu, stay one engine run;
 on a terminal update the menu's run shows the same review screen before its
 first write.
+
+One exception to a non-interactive apply run: when the plan names missing
+required settings (`missing-config`, names only) and the run has a terminal
+and is not the launcher's machine-prompt run, the apply run gets the
+terminal and asks only for those settings, as an update did before the
+plan stage; the OIDC client secret cannot travel by environment variable.
+Ctrl-C at one of those questions ends the run with exit 130 and
+"Cancelled; no deployment files or services were changed.", the folder
+restored. Without a terminal, missing settings are refused as before, with
+the same guidance.
 
 The plan line, on stdout, once per run, before the backup phase:
 
@@ -1010,7 +1020,7 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   -v "<host-deployment-dir>:/orbit-deploy:rw" \
   -v "<private-temp-dir>:/orbit-install-result:rw" \
   --entrypoint node "$resolved_reference" /opt/orbit/cli/orbit.js \
-  install --action <install|update|auto> [--plan] --dir /orbit-deploy \
+  install --action <install|update|auto> [--plan|--planned] --dir /orbit-deploy \
   --outcome /orbit-install-result/outcome
 ```
 
@@ -1018,9 +1028,14 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   plan (v0)" above): it stages nothing, and its outcome is `status=ok
   plan=1` with `action`, `profile`, `scanner`, `from-version`,
   `from-digest`, `to-version`, `to-digest`, `folder`, `backup-dir`
-  (both percent-encoded), `database-volume` and `recreate`. Its stdin is a
+  (both percent-encoded), `database-volume`, `recreate` and
+  `missing-config` (the names of required settings the folder lacks,
+  space-separated, empty when none; never a value). Its stdin is a
   terminal or closed, never the machine-prompt pipe, so the launcher's
-  answers are left for the apply run, which is run without a terminal.
+  answers are left for the apply run, which is run without a terminal
+  unless `missing-config` is non-empty (see "Update plan (v0)").
+- `--planned` (with `--action update` only) is the apply run after a plan
+  that passed: the review screen is not shown again.
   `ORBIT_INSTALL_BACKUP_DIR` is the absolute host path the review screen
   and the plan show.
 

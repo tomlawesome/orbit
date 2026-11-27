@@ -1465,6 +1465,7 @@ function outcomeLines(outcome: InstallOutcome): string[] {
           `backup-dir=${percentEncodePlanValue(outcome.backupDir)}`,
           `database-volume=${outcome.databaseVolume ?? ""}`,
           `recreate=${outcome.recreate ? 1 : 0}`,
+          `missing-config=${outcome.missingConfig.join(" ")}`,
         ];
       }
       return [
@@ -1570,7 +1571,8 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
   let requestedAction: "install" | "update" | undefined = command === "update" ? "update" : "install";
   let outcomePath: string | undefined;
   let planOnly = false;
-  const usage = `orbit: usage: orbit ${command} --dir <deployment> [--action install|update|auto] [--plan] [--outcome FILE]`;
+  let planned = false;
+  const usage = `orbit: usage: orbit ${command} --dir <deployment> [--action install|update|auto] [--plan|--planned] [--outcome FILE]`;
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
     const value = args[index + 1];
@@ -1582,12 +1584,14 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       index += 1;
     } else if (flag === "--plan") {
       planOnly = true;
+    } else if (flag === "--planned") {
+      planned = true;
     } else {
       usageExit(usage);
     }
   }
   // #1984: a plan is an update's plan stage only.
-  if (planOnly && requestedAction !== "update") usageExit(usage);
+  if ((planOnly || planned) && (requestedAction !== "update" || (planOnly && planned))) usageExit(usage);
   // The update's backup folder as a host path, which install.sh resolved; shown, never opened here.
   const backupDir = process.env.ORBIT_INSTALL_BACKUP_DIR;
   if (backupDir !== undefined && backupDir !== "" && (!backupDir.startsWith("/") || /[\u0000-\u001f\u007f]/u.test(backupDir))) {
@@ -1655,6 +1659,7 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       assetsRoot,
       launcherConfigTree: process.env[LAUNCHER_CONFIG_TREE_ENV] || undefined,
       planOnly,
+      planned,
       backupDir: backupDir || undefined,
     },
     {
