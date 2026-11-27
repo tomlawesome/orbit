@@ -70,21 +70,24 @@ export function linkCheckedWords(relay) {
 export const LINK_FAILED =
   "that link didn't work — it may have lapsed, been used already, or belong to another sign-in. send a new check email";
 
-const NOT_REACHED = "not sent — Orbit could not reach your relay. try again";
-
-/** What a refused press says: the engine's own words, exactly as they arrived (ADR-0034
- *  decision 4). Only when there is no answer, or none with usable words, is it the browser's.
+/** What a refused press says (#1991): the engine's own words, led by `what` ("not sent",
+ *  "not added", "not removed", "not paused", "not resumed") unless they already say what did
+ *  not happen; with none, only what Orbit saw: an answer it could not read, a status with no
+ *  reason, or no answer at all. Orbit never asked the relay, so none of these names it.
+ *  @param {string} what
  *  @param {unknown} error
- *  @param {string} [unreached]  the browser's words for this press, when the engine said none
  *  @returns {string} */
-export function refusalWords(error, unreached = NOT_REACHED) {
-  const spoken = error instanceof WorkspaceError ? error.message.trim() : "";
-  return spoken || unreached;
+export function notDoneWords(what, error) {
+  if (error instanceof WorkspaceError) {
+    const spoken = error.message.trim();
+    if (spoken) return /^not [a-z]+ —/iu.test(spoken) ? spoken : `${what} — ${spoken}`;
+    const status = error.status;
+    if (typeof status !== "number") return `${what} — Orbit didn't answer. try again`;
+    if (status < 400) return `${what} — Orbit's answer couldn't be read. try again`;
+    return `${what} — Orbit answered ${status} but didn't say why. try again`;
+  }
+  return `${what} — Orbit didn't answer. try again`;
 }
-
-/** The browser's words when an add or a remove (#1650) got no worded answer. */
-export const NOT_ADDED = "not added — Orbit could not reach your relay. try again";
-export const NOT_REMOVED = "not removed — Orbit could not reach your relay. try again";
 
 /** The engine's word that the address is checked already, as a status line (good news, not a
  *  refusal), or null for any other answer. Its own words; the constant only stands in when it sent none.

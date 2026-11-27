@@ -2866,7 +2866,8 @@ export async function rotateRelay(action) {
     ...(action === "rotate" ? { signal: AbortSignal.timeout(STAGED_PAGE_TIMEOUT_MS) } : {}),
   });
   /** @type {{ relay?: { address?: string, listening?: string, lastReceived?: string, ingest?: string, adminPaused?: boolean, sender?: RelaySender | null, senders?: RelaySenderRow[] } }} */
-  const body = await json(response);
+  /* Pause and resume (#1991): an unworded refusal is shown as what Orbit saw, not json's stand-in. */
+  const body = await (action === "pause" || action === "resume" ? jsonSpokenOnly(response) : json(response));
   keepRelayTag(response);
   const relay = body.relay ?? {};
   return {
@@ -2937,6 +2938,28 @@ export const ROTATE_ALREADY_CHANGED = "not rotated — your address had already 
 export const ROTATE_UNKNOWN = "rotate not confirmed — Orbit didn't answer. reload to see your address";
 
 /**
+ * `json`, but a refusal the engine did not word carries an empty message (and
+ * its status): `json` fills in a "didn't say why" sentence of its own when the
+ * engine sent none, and that is not the engine's to show as if it were (#1991).
+ * @template T
+ * @param {Response} response
+ * @returns {Promise<T>}
+ */
+async function jsonSpokenOnly(response) {
+  const spoken = response.ok
+    ? ""
+    : await response.clone().json().then((body) => body?.error?.message, () => "");
+  try {
+    return await json(response);
+  } catch (error) {
+    if (error instanceof WorkspaceError && !(typeof spoken === "string" && spoken.trim())) {
+      throw new WorkspaceError("", { status: error.status, code: error.code });
+    }
+    throw error;
+  }
+}
+
+/**
  * Sends the check email to the signed-in member's registered address (#1410,
  * ADR-0017 decision 7c).
  *
@@ -2956,20 +2979,7 @@ export const ROTATE_UNKNOWN = "rotate not confirmed — Orbit didn't answer. rel
  */
 export async function sendSenderCheck(id) {
   const response = await csrfFetch("/api/settings/mail-relay/verification", id === undefined ? {} : { body: { id } });
-  /* Whether the engine actually worded the refusal: `json` fills in a "could
-     not be reached" sentence of its own when it did not, and that is not the
-     engine's to show as if it were. */
-  const spoken = response.ok
-    ? ""
-    : await response.clone().json().then((body) => body?.error?.message, () => "");
-  try {
-    return await json(response);
-  } catch (error) {
-    if (error instanceof WorkspaceError && !(typeof spoken === "string" && spoken.trim())) {
-      throw new WorkspaceError("", { status: error.status, code: error.code });
-    }
-    throw error;
-  }
+  return jsonSpokenOnly(response);
 }
 
 /**
@@ -2985,7 +2995,7 @@ export async function sendSenderCheck(id) {
  */
 export async function addSender(address) {
   /** @type {{ senders?: RelaySenderRow[] }} */
-  const body = await json(await csrfFetch("/api/settings/mail-relay/senders", { body: { address } }));
+  const body = await jsonSpokenOnly(await csrfFetch("/api/settings/mail-relay/senders", { body: { address } }));
   return body.senders ?? [];
 }
 
@@ -2999,7 +3009,7 @@ export async function addSender(address) {
  */
 export async function removeSender(id) {
   /** @type {{ senders?: RelaySenderRow[] }} */
-  const body = await json(await csrfFetch(`/api/settings/mail-relay/senders/${encodeURIComponent(id)}`, { method: "DELETE" }));
+  const body = await jsonSpokenOnly(await csrfFetch(`/api/settings/mail-relay/senders/${encodeURIComponent(id)}`, { method: "DELETE" }));
   return body.senders ?? [];
 }
 

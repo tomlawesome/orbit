@@ -18,8 +18,8 @@
   } from "$lib/data/workspace.js";
   import { ADMIN_PAUSED_WORDS, copyRelayAddress, relayAddressLabel } from "$lib/relay-address.js";
   import {
-    alreadyCheckedWords, checkRow, linkCheckedWords, LINK_FAILED, refusalWords, SENDING, SENT_WAKE, sentWords, withLearnt,
-    ADD, ADD_PLACEHOLDER, AT_LIMIT, atLimit, extraRow, extrasOf, NOT_ADDED, NOT_REMOVED, REMOVE, SEND_CHECK, removeArmedWords, withCheckSent,
+    alreadyCheckedWords, checkRow, linkCheckedWords, LINK_FAILED, notDoneWords, SENDING, SENT_WAKE, sentWords, withLearnt,
+    ADD, ADD_PLACEHOLDER, AT_LIMIT, atLimit, extraRow, extrasOf, REMOVE, SEND_CHECK, removeArmedWords, withCheckSent,
   } from "./mail/sender.js";
   import {
     ARMED_WORDS, NO_MAILBOX_ADMIN, NO_MAILBOX_LINK, NO_MAILBOX_MEMBER, NOTHING_YET, READY_WORDS, RELAY_NOT_READ, relayShape,
@@ -271,7 +271,7 @@
         relaySaid = already;
         focusOn = "field";
       } else {
-        relayProblem = refusalWords(error);
+        relayProblem = notDoneWords("not sent", error);
         focusOn = "alert";
       }
     } finally {
@@ -295,7 +295,7 @@
       keepSenders(await addSender(address));
       typed = "";
     } catch (error) {
-      await refuse(refusalWords(error, NOT_ADDED));
+      await refuse(notDoneWords("not added", error));
     } finally {
       senderBusy = null;
     }
@@ -329,7 +329,7 @@
     try {
       keepSenders(await removeSender(extra.id));
     } catch (error) {
-      await refuse(refusalWords(error, NOT_REMOVED));
+      await refuse(notDoneWords("not removed", error));
     } finally {
       senderBusy = null;
     }
@@ -352,7 +352,7 @@
         wake(already);
         relaySaid = already;
       } else {
-        await refuse(refusalWords(error));
+        await refuse(notDoneWords("not sent", error));
       }
     } finally {
       senderBusy = null;
@@ -380,7 +380,7 @@
       /* #1848 W-R1: over the limits says so; any other refusal is the plain one. */
       await refuse(action === "rotate"
         ? error instanceof WorkspaceError && error.code === "relay_rotation_limited" ? ROTATE_LIMITED : ROTATE_UNCHANGED
-        : `not ${action === "pause" ? "paused" : "resumed"} — Orbit could not reach your relay`);
+        : notDoneWords(action === "pause" ? "not paused" : "not resumed", error));
     } finally {
       working = null;
     }
