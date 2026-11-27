@@ -938,11 +938,26 @@ export const EXIT_ONLY_PACKAGE_UPDATES = 3;
 export const PACKAGE_UPDATE_MARKER = "sidecar-pins-package-updates: ";
 
 /**
+ * The statuses each axis may hold beside an unexcepted package update for the
+ * run to count as "only package updates" (#1996). An allow-list: a status not
+ * listed here, including one added later or one that means "not checked"
+ * (`no-platform-entry`, `skipped`), is never read as a pass. The tag axis must
+ * be `current`: the tag was resolved and still matches its pin.
+ */
+const WARNABLE_AXIS_STATUSES = {
+  drift: new Set(["aligned"]),
+  tag: new Set(["current"]),
+  release: new Set(["current", "cooling", "rolling", "not-versioned"]),
+  packages: new Set(["current", "excepted", "stale"]),
+};
+
+/**
  * The unexcepted package updates in `result`, when nothing else is wrong:
- * every behind status is `stale` on the package axis (so no moved tag, index
- * pin, drift or newer release), nothing is blind, and every pending upgrade
- * line parses into a package and two versions. Anything else returns null, so
- * a caller can never read another failure as a warning.
+ * every axis holds a status from WARNABLE_AXIS_STATUSES (so a checked,
+ * unmoved tag, aligned files and no newer required release), nothing is
+ * blind, and every pending upgrade line parses into a package and two
+ * versions. Anything else returns null, so a caller can never read another
+ * failure as a warning.
  */
 export function onlyPackageUpdates(result) {
   if (!result.behind || result.blind) {
@@ -950,11 +965,8 @@ export function onlyPackageUpdates(result) {
   }
   const updates = [];
   for (const image of result.images) {
-    for (const [axisName, axis] of Object.entries(image.axes)) {
-      if (axisName === "packages" && axis.status === "stale") {
-        continue;
-      }
-      if (BEHIND_STATUSES.has(axis.status) || BLIND_STATUSES.has(axis.status)) {
+    for (const [axisName, allowed] of Object.entries(WARNABLE_AXIS_STATUSES)) {
+      if (!allowed.has(image.axes[axisName]?.status)) {
         return null;
       }
     }
