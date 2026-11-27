@@ -348,6 +348,49 @@ describe("an update missing a required setting (#1984)", () => {
     expect(snapshot(target)).toEqual(before);
   });
 
+  it("a folder lacking only ORBIT_IMAGE, which the migration writes, plans with no missing config, with no terminal and no machine prompts", async () => {
+    // A pre-provisioned file: no ORBIT_IMAGE and no applied stamps, all of
+    // which the migration writes itself. (A stamped file without
+    // ORBIT_IMAGE is refused by the preflight, configuration_provenance.)
+    const unstamped = (dir: string) =>
+      editEnv(dir, (text) =>
+        text
+          .split("\n")
+          .filter((line) => !/^(ORBIT_IMAGE|ORBIT_CONFIG_APPLIED_VERSION|ORBIT_CONFIG_APPLIED_DIGEST)=/u.test(line))
+          .join("\n"),
+      );
+    const target = recognised();
+    unstamped(target);
+    const before = snapshot(target);
+    // No containers or volume yet: with running containers the volume proof
+    // compares their image with ORBIT_IMAGE and refuses first, as a full update does.
+    const noDocker = parseHostFacts(
+      JSON.stringify({
+        targetBasename: b64("orbit"),
+        targetFolder: b64(FOLDER),
+        targetFolderLogical: b64(FOLDER),
+        cosignUsable: false,
+        imageVersion: "v1.2.3",
+        imageRevision: "b".repeat(40),
+        appliedDigest: DIGEST,
+        volumeList: b64(""),
+        volumes: [],
+        projects: [],
+        images: [],
+      }),
+    );
+    const plan = await run(target, { planOnly: true, facts: noDocker });
+    expect(plan.outcome).toMatchObject({ status: "ok", plan: true, missingConfig: [] });
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+    // The same folder updates without a question: nothing was really missing.
+    const full = recognised();
+    unstamped(full);
+    const { outcome } = await run(full, { facts: noDocker });
+    expect(outcome.status).toBe("ok");
+    expect(readFileSync(join(full, ".env-orbit"), "utf8")).toMatch(/^ORBIT_IMAGE=/mu);
+  });
+
   it("with machine prompts the plan passes, naming the setting, for the apply run to ask over them", async () => {
     // #1984 re-review: the plan run has no pipe, but the apply run will.
     const target = withoutAppUrl();

@@ -2,7 +2,7 @@ import { chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, l
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { type ConfigurationMigrationTarget, runConfigurationMigration, runConfigurationPreflight } from "./configuration-migration";
+import { type ConfigurationMigrationTarget, MIGRATION_MANAGED_KEYS, runConfigurationMigration, runConfigurationPreflight } from "./configuration-migration";
 import {
   ConfigureEngineRefusal,
   type GuidedInitInput,
@@ -407,9 +407,13 @@ function readinessText(deployDir: string): { ok: boolean; text: string } {
 /** The plan's missing required settings (#1984), read from the live folder with the same tests as the questions below: `asked`, the names the apply run asks for at a terminal; `required`, what its refusal without one names. */
 function plannedMissingSettings(deployDir: string): { asked: string[]; required: string[] } {
   const readiness = readinessText(deployDir);
-  const required = readiness.ok ? [] : missingRequiredFields(readiness.text);
+  // The live file is read before the apply run's migration, which writes its
+  // managed values (ORBIT_IMAGE and the stamps) itself: a file lacking one
+  // of those is not missing it.
+  const unmanaged = (names: string[]) => names.filter((name) => !MIGRATION_MANAGED_KEYS.includes(name));
+  const required = readiness.ok ? [] : unmanaged(missingRequiredFields(readiness.text));
   if (required.length === 0) return { asked: [], required };
-  const asked = missingGuidedFields(readiness.text);
+  const asked = unmanaged(missingGuidedFields(readiness.text));
   if (readiness.text.split("\n").includes("missing OIDC_CLIENT_SECRET")) asked.push("OIDC_CLIENT_SECRET");
   return { asked, required };
 }
