@@ -559,6 +559,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/v19-tour-chapter-done.test.mjs "the chapter played for real > played on from chapter 8, closes the drawer chapter 8 opened and leaves home exactly as it found it"
 
 - 2026-11-20 · !1441 68d651e2f · pipeline 4980 / fast (job 59718) · took 5652 ms against the 5 s limit; locally 1.5 to 1.8 s, 3 of 3 passed. Passed in the retry (job 59854). First sighting.
+- 2026-11-27 · #1619 branch 36d0c4208 · local unit run (not CI) · timed out at 5 s on a loaded host (load average about 20); the change touches no tour code. Passed on rerun. Second sighting.
 
 ## scripts/repair-lock-rw-1890.test.mjs "#1890 L1: no open of the lock waits, read-only lock or not > a lock the user can only read (0444): swapped for a link to a regular file between the lstat and the open, the link is not followed"
 
@@ -690,3 +691,11 @@ timeout on this one case rather than a global raise.
 ## tests/unit/v19-mail-sender-rows-1650.test.mjs (beforeAll: compiles the desk's Svelte files)
 
 - 2026-11-26 · !1500 7c2c7f43 · pipeline 5515 / fast (job 66449) · `Hook timed out in 10000ms` at line 117 in a 1608 s run on a loaded runner; the change (#1774) touches no mail-sender code. Two retries then hit the 30-minute job limit with the host load at 15 to 19 (#1933); the third (job 66741) passed. First sighting of the hook; the file's own test timed out on 2026-11-20 (above).
+
+## tests/unit/document-preview-page-route.test.mjs "preview routes: ?page=N and X-Orbit-Page-Count (#1300) > draws page one when no page is asked for, and carries the page count" (5 s test limit)
+
+- 2026-11-27 · #1619 branch 36d0c4208 · local unit run (not CI) · timed out at 5 s on a loaded host (load average about 20); the change touches no preview code. Passed on rerun. First sighting.
+
+## tests/unit/mail-admin-paused-and-copy.test.mjs "#1654: the address while the administrator has paused ingest > desk: shows the address, copyable, with the paused line" (5 s test limit)
+
+- 2026-11-27 · #1957 branch f489d5da7 · local unit run of 60 files (not CI) · timed out at 5 s at line 262 on a loaded host (load average about 20); the change touches no mail code. The file passed on its own on the same commit. First sighting.
