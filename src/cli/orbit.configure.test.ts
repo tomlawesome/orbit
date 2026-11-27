@@ -209,15 +209,43 @@ describe("orbit configure --set-deployment-profile", () => {
     expect(readFileSync(join(sandbox, ".env-orbit"), "utf8")).toContain("COMPOSE_PROFILES=\n");
   });
 
-  it("ai sets the profile and model, and requires one", () => {
-    const missingModel = runCli(["configure", "--set-deployment-profile", "ai", "--dir", sandbox]);
-    expect(missingModel.status).toBe(2);
+  // #1999 (note 73480): no route offered to a person moves a deployment onto a local-model profile. The refusal is in
+  // this command, not in setDeploymentProfile (the install engine calls that for an existing local-model deployment).
+  // The ai/full tests that were here ("ai sets the profile and model, and requires one") are superseded by these.
+  const REFUSAL = "orbit: local-model profiles are not offered yet; choose standard or processing.";
 
-    const result = runCli(["configure", "--set-deployment-profile", "ai", "llama3:8b", "--dir", sandbox]);
+  it("processing sets the profile and Tika's address", () => {
+    const result = runCli(["configure", "--set-deployment-profile", "processing", "--dir", sandbox]);
     expect(result.status).toBe(0);
     const content = readFileSync(join(sandbox, ".env-orbit"), "utf8");
-    expect(content).toContain("COMPOSE_PROFILES=ai\n");
-    expect(content).toContain("OLLAMA_MODEL=llama3:8b\n");
+    expect(content).toContain("COMPOSE_PROFILES=processing\n");
+    expect(content).toContain("TIKA_URL=http://orbit-tika:9998\n");
+  });
+
+  it.each([
+    ["ai", ["ai", "llama3:8b"]],
+    ["full", ["full", "llama3.2:3b"]],
+  ])("%s with a model is refused with one plain line: exit 1, nothing written (#1999)", (_name, args) => {
+    const before = readFileSync(join(sandbox, ".env-orbit"), "utf8");
+    const result = runCli(["configure", "--set-deployment-profile", ...args, "--dir", sandbox]);
+    expect(result.status).toBe(1);
+    expect(result.stderr.split("\n")).toContain(REFUSAL);
+    expect(result.stdout).toBe("");
+    expect(readFileSync(join(sandbox, ".env-orbit"), "utf8")).toBe(before);
+  });
+
+  it.each([
+    ["ai with no model", ["ai"]],
+    ["full with no model", ["full"]],
+    ["ai with a bad model", ["ai", "bad model!"]],
+    ["full with a hostile model", ["full", "private-model;print-secret"]],
+  ])("%s gets the refusal first, not a model complaint: exit 1, the exact line, nothing written, the value not echoed (#1999)", (_name, args) => {
+    const before = readFileSync(join(sandbox, ".env-orbit"), "utf8");
+    const result = runCli(["configure", "--set-deployment-profile", ...args, "--dir", sandbox]);
+    expect(result.status).toBe(1);
+    expect(result.stderr.split("\n")).toContain(REFUSAL);
+    expect(`${result.stdout}${result.stderr}`).not.toContain("print-secret");
+    expect(readFileSync(join(sandbox, ".env-orbit"), "utf8")).toBe(before);
   });
 
   it("an unknown preset exits 2 (usage error), not 1", () => {
@@ -229,6 +257,9 @@ describe("orbit configure --set-deployment-profile", () => {
     const result = runCli(["configure", "--set-deployment-profile", "--dir", sandbox]);
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("usage");
+    // #1999: the usage line offers only what the command accepts.
+    expect(result.stderr).toContain("orbit configure --set-deployment-profile <standard|processing>");
+    expect(result.stderr).not.toContain("ai|full");
   });
 });
 
@@ -275,17 +306,19 @@ describe("orbit configure (ported from scripts/configure.test.mjs)", () => {
     writeFileSync(envFile(), content, { mode: 0o600 });
   }
 
-  it("rejects missing or hostile local-model identifiers without mutation or disclosure", () => {
+  // #1999: superseded. The command now refuses a local-model profile before looking at the model (exit 1, not 2); what
+  // this ported case protected -- no mutation and no disclosure of the identifier -- still holds and is asserted.
+  it("rejects missing or hostile local-model identifiers without mutation or disclosure (#1999: by the refusal, exit 1)", () => {
     const initial = "COMPOSE_PROFILES=\nTIKA_URL=\nOLLAMA_MODEL=\n";
     seed(initial);
 
     const missing = runCli(["configure", "--set-deployment-profile", "full", "--dir", sandbox], { env: bareEnv() });
-    expect(missing.status).toBe(2);
+    expect(missing.status).toBe(1);
     expect(readFileSync(envFile(), "utf8")).toBe(initial);
 
     const hostileValue = "private-model;print-secret";
     const hostile = runCli(["configure", "--set-deployment-profile", "full", hostileValue, "--dir", sandbox], { env: bareEnv() });
-    expect(hostile.status).toBe(2);
+    expect(hostile.status).toBe(1);
     expect(`${hostile.stdout}${hostile.stderr}`).not.toContain(hostileValue);
     expect(readFileSync(envFile(), "utf8")).toBe(initial);
   });
