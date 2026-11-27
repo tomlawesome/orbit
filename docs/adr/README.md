@@ -14,6 +14,11 @@ changing implementation status.
 - Do not rewrite accepted history to make an old decision appear current.
   Supersede it with a new ADR.
 
+## Working notes
+
+[`docs/adr-notes/`](../adr-notes/) holds design notes and recorded parameters that
+are not ADRs. For example, [#1391: twelve sections](../adr-notes/1391-twelve-sections.md).
+
 ## Index
 
 - [ADR-0001: Self-hosted single-instance deployment](0001-self-hosted-single-instance.md)
