@@ -180,7 +180,8 @@ const FAILURE_SCENARIOS = [
 ];
 
 function failureInput(mode, presses) {
-  const first = mode === "update" ? "\x1b[B\r" : "\r";
+  // #1998: Configure is the third entry, so two presses reach it; the rehearsal plays it as it plays Update.
+  const first = mode === "update" ? "\x1b[B\r" : mode === "configure" ? "\x1b[B\x1b[B\r" : "\r";
   return `${first}\rnote\rsecret\r\r${"\x1b[B".repeat(presses)}\r`;
 }
 
@@ -282,16 +283,38 @@ describe("scripts/installer-simulation.sh", () => {
   it("exits cleanly from the top-level Exit choice", async () => {
     const cwd = scratchDir();
 
-    const result = await runPty(cwd, "\x1b[B\x1b[B\x1b[B\r");
+    // #1998: Exit moved from the fourth entry to the fifth (four presses), Configure sitting between Update and Repair.
+    const result = await runPty(cwd, "\x1b[B\x1b[B\x1b[B\x1b[B\r");
 
     expect(result.status).toBe(130);
+  }, PTY_TEST_TIMEOUT_MS);
+
+  it("lists Configure between Update and Repair on the top-level menu (#1998)", async () => {
+    const result = await runPty(scratchDir(), "\x1b");
+    const text = result.stdout.replace(/\x1b\[[0-9;?]*[A-Za-z]/gu, "").replace(/\r/gu, "");
+    const menu = text.slice(text.indexOf("Simulation: Greetings"));
+    const at = (label) => menu.search(new RegExp(`\\b${label}\\b`, "u"));
+    const labels = ["Install", "Update", "Configure", "Repair", "Exit"];
+    labels.forEach((label) => expect(at(label), label).toBeGreaterThan(-1));
+    expect(labels.map(at)).toEqual([...labels.map(at)].sort((a, b) => a - b));
+  }, PTY_TEST_TIMEOUT_MS);
+
+  it("Configure is rehearsed as Update is: the same exercises, nothing deployed (#1998)", async () => {
+    const cwd = scratchDir();
+    const before = readdirSync(cwd);
+    const result = await runPty(cwd, "\x1b[B\x1b[B\r\rnote\rsecret\r\r\r");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("No deployment occurred.");
+    expect(result.stdout).not.toContain("repair_unavailable");
+    expect(readdirSync(cwd)).toEqual(before);
   }, PTY_TEST_TIMEOUT_MS);
 
   it("keeps Repair presentation-only", async () => {
     const cwd = scratchDir();
     const before = readdirSync(cwd);
 
-    const result = await runPty(cwd, "\x1b[B\x1b[B\r");
+    // #1998: Repair moved from the third entry to the fourth (three presses).
+    const result = await runPty(cwd, "\x1b[B\x1b[B\x1b[B\r");
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("repair_unavailable");
@@ -402,6 +425,22 @@ describe("scripts/installer-simulation.sh", () => {
 
     it(`never rolls back a failed Update (${scenario.name}) and keeps the repair action`, async () => {
       const result = await runPty(scratchDir(), failureInput("update", scenario.presses));
+      const events = eventLines(result.stdout);
+
+      expect(result.status).toBe(0);
+      expect(events.some((e) => e.phase === "rollback")).toBe(false);
+      const failed = events.filter((e) => e.state === "failed");
+      expect(failed).toHaveLength(1);
+      expect(failed[0].phase).toBe(scenario.phase);
+      expect(failed[0].component).toBe(scenario.component);
+      expect(failed[0].reason).toBe(scenario.reason);
+      expect(failed[0].action).toBe("repair");
+      expect(result.stdout).toContain("No deployment occurred.");
+    }, PTY_TEST_TIMEOUT_MS);
+  }
+  for (const scenario of FAILURE_SCENARIOS) {
+    it(`#1998: never rolls back a failed Configure (${scenario.name}) and keeps the repair action, as Update does`, async () => {
+      const result = await runPty(scratchDir(), failureInput("configure", scenario.presses));
       const events = eventLines(result.stdout);
 
       expect(result.status).toBe(0);

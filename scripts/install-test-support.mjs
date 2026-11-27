@@ -319,10 +319,15 @@ function runEngine() {
     const outcomeAt = rest.indexOf("--outcome");
     const file = translate(rest[outcomeAt + 1]);
     const patch = JSON.parse(outcomePatch);
+    const present = new Set();
     const lines = fs.readFileSync(file, "utf8").split("\\n").filter(Boolean).map((line) => {
       const key = line.slice(0, line.indexOf("="));
+      present.add(key);
       return key in patch ? key + "=" + patch[key] : line;
     });
+    // #1998: a key the engine did not write is appended, so a test can stand in for a plan run that asked Configure's questions
+    // (configure=1, with the chosen profile and scanner) while the real engine does the rest. Rewriting an existing key is unchanged.
+    for (const key of Object.keys(patch)) if (!present.has(key)) lines.push(key + "=" + patch[key]);
     fs.writeFileSync(file, lines.join("\\n") + "\\n", { mode: 0o600 });
   }
   personWrites();

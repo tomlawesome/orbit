@@ -1,0 +1,536 @@
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { DEPLOYMENT_ASSETS, deploymentAssetSource } from "./deployment-assets";
+import type { EngineEvent } from "./engine-event";
+import { type HostFacts, parseHostFacts } from "./host-facts";
+import { type ConfigurationAnswers, type InstallContext, type InstallDependencies, runInstall } from "./install-orchestrator";
+import { InstallPromptStop } from "./install-terminal";
+import { scriptedTerminal } from "../../tests/support/scripted-terminal";
+
+// #1998: Configure, a fifth entry on the installer's menu. Written from the
+// issue's specification alone (owner decision 127c; the issue's own words for
+// every message and label), before the change. It drives the engine's menu
+// with a scripted terminal, answers by name, as the #1984/#1985 plan tests do.
+// Choices made here where the issue gives no form:
+// - A Configure plan's TypeScript outcome carries `configure: true` beside the
+//   update plan's fields (the outcome FILE's `configure=1` is src/cli's side);
+//   `profile` and `scanner` hold the chosen values.
+// - The "is ignored: Configure asks instead." notes are said through the say
+//   dependency, as today's "ORBIT_INSTALL_SCANNER is ignored on an update" line is
+//   (coordinator, 2026-11-27); "Nothing to change" is written to the terminal.
+// - The refusal outside a plan run is a host failure (phase and component host).
+
+const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
+const DIGEST = `sha256:${"a".repeat(64)}`;
+const OLD_DIGEST = `sha256:${"9".repeat(64)}`;
+const REFERENCE = `ghcr.io/tomlawesome/orbit@${DIGEST}`;
+const OLD_REFERENCE = `ghcr.io/tomlawesome/orbit@${OLD_DIGEST}`;
+const FOLDER = "/srv/orbit";
+const DB_LINE = `${"c".repeat(12)}|orbit|orbit-db`;
+const APP_LINE = `${"d".repeat(12)}|orbit|orbit-app`;
+
+const sandboxes: string[] = [];
+afterEach(() => {
+  for (const sandbox of sandboxes.splice(0)) rmSync(sandbox, { recursive: true, force: true });
+});
+function sandbox(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  sandboxes.push(dir);
+  return dir;
+}
+function assetsRoot(): string {
+  const root = sandbox("orbit-plan-assets-");
+  for (const asset of DEPLOYMENT_ASSETS) {
+    mkdirSync(dirname(join(root, asset)), { recursive: true });
+    copyFileSync(join(repoRoot, deploymentAssetSource(asset)), join(root, asset));
+    chmodSync(join(root, asset), 0o755);
+  }
+  return root;
+}
+const b64 = (value: string) => Buffer.from(value, "utf8").toString("base64");
+
+function facts(options: { workingDir?: string; workingDirExists?: boolean; workingDirPhysical?: string } = {}): HostFacts {
+  const label = options.workingDir;
+  const line = (base: string) => (label === undefined ? base : `${base}|${label}`);
+  return parseHostFacts(
+    JSON.stringify({
+      targetBasename: b64("orbit"),
+      targetFolder: b64(FOLDER),
+      targetFolderLogical: b64(FOLDER),
+      ...(label === undefined ? {} : { workingDirs: [{ label: b64(label), exists: options.workingDirExists ?? true, physical: b64(options.workingDirPhysical ?? label) }] }),
+      cosignUsable: false,
+      imageVersion: "v1.2.3",
+      imageRevision: "b".repeat(40),
+      appliedDigest: DIGEST,
+      volumeList: b64("orbit_orbit-db-data"),
+      volumes: [{ name: b64("orbit_orbit-db-data"), labels: b64("orbit|orbit-db-data"), containers: b64(line(DB_LINE)) }],
+      projects: [{ name: b64("orbit"), containers: b64(`${line(DB_LINE)}\n${line(APP_LINE)}`) }],
+      images: [{ container: b64("d".repeat(12)), image: b64(OLD_REFERENCE) }],
+    }),
+  );
+}
+
+/** A recognised deployment on the old image, with its applied version and digest recorded. */
+function recognised(extraEnv: string[] = []): string {
+  const target = sandbox("orbit-plan-target-");
+  writeFileSync(join(target, "docker-compose.yml"), readFileSync(join(repoRoot, "docker-compose.yml")));
+  writeFileSync(
+    join(target, ".env-orbit"),
+    [
+      `ORBIT_IMAGE=${OLD_REFERENCE}`,
+      "ORBIT_CONFIG_SCHEMA_VERSION=1",
+      "ORBIT_CONFIG_APPLIED_VERSION=v1.2.0",
+      `ORBIT_CONFIG_APPLIED_DIGEST=${OLD_DIGEST}`,
+      "COMPOSE_PROJECT_NAME=orbit",
+      "APP_URL=https://orbit.example.invalid",
+      "ORBIT_AUTH_OIDC=false",
+      ...extraEnv,
+      "",
+    ].join("\n"),
+    { mode: 0o600 },
+  );
+  mkdirSync(join(target, ".orbit-secrets"), { mode: 0o700 });
+  for (const name of ["session-secret", "postgres-password", "document-kek"]) {
+    writeFileSync(join(target, ".orbit-secrets", name), `${"e".repeat(64)}\n`, { mode: 0o600 });
+  }
+  return target;
+}
+
+function snapshot(dir: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  const walk = (relative: string) => {
+    for (const entry of readdirSync(join(dir, relative)).sort()) {
+      const path = join(relative, entry);
+      const stat = lstatSync(join(dir, path));
+      if (stat.isDirectory()) {
+        result[`${path}/`] = (stat.mode & 0o777).toString(8);
+        walk(path);
+      } else {
+        result[path] = `${(stat.mode & 0o777).toString(8)}:${readFileSync(join(dir, path), "utf8")}`;
+      }
+    }
+  };
+  walk("");
+  return result;
+}
+
+const noAnswers: ConfigurationAnswers = {
+  guidedInit: () => {
+    throw new InstallPromptStop(1, "no terminal");
+  },
+  oidcSecret: () => {
+    throw new InstallPromptStop(1, "no terminal");
+  },
+};
+const discoveryFetch: typeof fetch = async () => new Response("{}", { status: 200 });
+
+async function run(target: string, overrides: Record<string, unknown> = {}, dependencies: Partial<InstallDependencies> = {}) {
+  const events: EngineEvent[] = [];
+  const said: string[] = [];
+  const context = {
+    targetDir: target,
+    requestedAction: "update",
+    plainMode: true,
+    interactive: false,
+    resolvedReference: REFERENCE,
+    channel: "latest",
+    facts: facts(),
+    assetsRoot: assetsRoot(),
+    ...overrides,
+  } as InstallContext;
+  const outcome = await runInstall(context, { answers: noAnswers, fetchImpl: discoveryFetch, capacity: () => "sufficient", say: (line) => said.push(line), ...dependencies }, (event) => events.push(event));
+  return { outcome, events, said };
+}
+
+const stagingNames = (target: string) => readdirSync(target).filter((name) => name.startsWith(".orbit-install-staging"));
+
+/** Host facts of a machine with no Orbit volume or container: a fresh install is allowed. */
+const freshFacts = () =>
+  parseHostFacts(
+    JSON.stringify({
+      targetBasename: b64("orbit"),
+      targetFolder: b64(FOLDER),
+      targetFolderLogical: b64(FOLDER),
+      cosignUsable: false,
+      imageVersion: "v1.2.3",
+      imageRevision: "b".repeat(40),
+      appliedDigest: DIGEST,
+      volumeList: b64(""),
+      volumes: [],
+      projects: [],
+      images: [],
+    }),
+  );
+
+const PROCESSING = ["COMPOSE_PROFILES=processing", "TIKA_URL=http://orbit-tika:9998"];
+const AI = ["COMPOSE_PROFILES=ai", "OLLAMA_MODEL=llama3.2:3b"];
+const FULL = ["COMPOSE_PROFILES=processing,ai", "TIKA_URL=http://orbit-tika:9998", "OLLAMA_MODEL=llama3.2:3b"];
+const SCANNER_OFF = ["DOCUMENT_SCAN_MODE=disabled"];
+
+const STANDARD_LABEL = "Standard Orbit - required core and private scanning; standard relative resources";
+const PROCESSING_LABEL = "Document processing - optional local Tika; medium relative resources";
+const KEEP_LABEL = "Keep the current services, including the local model server (current)";
+const INTRO = "Configure changes this Orbit's optional services and document scanner. It runs as an update: Orbit stops for a few minutes and a backup is taken first.";
+const NOTHING_TO_CHANGE = "Nothing to change: this Orbit already has these choices. Nothing was changed.";
+const NOT_A_PLAN_RUN = "Configure runs through scripts/install.sh, which takes the backup first; run it at a terminal and choose Configure. Nothing was changed.";
+const SCANNER_ON_ENTRIES = [
+  "  1) Keep ClamAV (recommended): uploaded and mailed documents are virus-scanned (about CLAMAV_MEMORY_LIMIT of memory) (default)",
+  "  2) Run without ClamAV: documents are not virus-scanned. Turn it back on later with scripts/configure.sh --set-scanner on",
+];
+const SCANNER_OFF_ENTRIES = [
+  "  1) Keep running without ClamAV (current): documents are not virus-scanned (default)",
+  "  2) Turn ClamAV on (recommended): uploaded and mailed documents are virus-scanned (about CLAMAV_MEMORY_LIMIT of memory)",
+];
+
+/** The review the issue gives, with the rows that vary filled in. */
+function reviewText(rows: { services: string; scanner: string; backupDir: string }): string {
+  return [
+    "Configure Orbit\n\n",
+    `  Folder      ${FOLDER}\n`,
+    `  Installed   v1.2.0  (build ${OLD_DIGEST})\n`,
+    `  Update to   v1.2.3  (build ${DIGEST})\n`,
+    `  Services    ${rows.services}\n`,
+    `  Scanner     ${rows.scanner}\n`,
+    `  Backup to   ${rows.backupDir}\n`,
+    "\n",
+    "Orbit stops for a few minutes while a backup is taken and checked, then starts\n",
+    "with these choices on the version shown. If it is not healthy within five\n",
+    "minutes, the update puts the old version back, with your settings and data as\n",
+    "they were.\n",
+  ].join("");
+}
+
+/** The engine's first run of an update the menu chooses (a plan run, `--action auto --plan`), at a terminal, answers by name. */
+async function atTheMenu(target: string, answers: Array<string | undefined>, overrides: Record<string, unknown> = {}) {
+  const terminal = scriptedTerminal(answers);
+  const result = await run(target, { interactive: true, plainMode: false, requestedAction: undefined, planOnly: true, ...overrides }, { terminal });
+  // Lines that are said rather than drawn (the ignored-variable notes) count as shown.
+  const shown = `${terminal.output()}\n${result.said.join("\n")}`;
+  return { ...result, terminal, shown };
+}
+
+const backupDirOf = (outcome: unknown) => (outcome as { backupDir: string }).backupDir;
+
+describe("the installer menu offers Configure (#1998)", () => {
+  it("on a folder that holds Orbit: Install, Update, Configure, Repair, Exit, in that order, with Update still the default", async () => {
+    const terminal = scriptedTerminal(["exit"]);
+    const { outcome } = await run(recognised(), { interactive: true, plainMode: false, requestedAction: undefined, planOnly: true }, { terminal });
+    expect(terminal.output()).toContain("Greetings, what can we do for you today?\n  1) Install\n  2) Update (default)\n  3) Configure\n  4) Repair\n  5) Exit\n");
+    expect(terminal.output()).toContain("Choose [install/update/configure/repair/exit] (default: update): ");
+    expect(outcome).toMatchObject({ status: "stopped", exitCode: 130 });
+  });
+
+  it("on an empty folder: the four entries it has today, no Configure, Install the default", async () => {
+    const empty = sandbox("orbit-configure-empty-");
+    const terminal = scriptedTerminal(["exit"]);
+    const { outcome } = await run(empty, { facts: freshFacts(), interactive: true, plainMode: false, requestedAction: undefined, planOnly: true }, { terminal });
+    expect(terminal.output()).toContain("Greetings, what can we do for you today?\n  1) Install (default)\n  2) Update\n  3) Repair\n  4) Exit\n");
+    expect(terminal.output()).toContain("Choose [install/update/repair/exit] (default: install): ");
+    expect(terminal.output()).not.toContain("Configure");
+    expect(outcome).toMatchObject({ status: "stopped", exitCode: 130 });
+  });
+
+  it("on an empty folder the answer configure is not one of the choices", async () => {
+    const empty = sandbox("orbit-configure-empty-");
+    const terminal = scriptedTerminal(["configure", "exit"]);
+    await run(empty, { facts: freshFacts(), interactive: true, plainMode: false, requestedAction: undefined, planOnly: true }, { terminal });
+    expect(terminal.output()).toContain("Enter one of install/update/repair/exit, or its number.");
+    expect(terminal.output()).not.toContain("Configure changes");
+  });
+});
+
+describe("Configure: the two questions (#1998)", () => {
+  it("writes its one line, then asks Optional services and the scanner question, in that order", async () => {
+    const { terminal } = await atTheMenu(recognised(), ["configure", "processing", "^C"]);
+    const output = terminal.output();
+    expect(output).toContain(INTRO);
+    const at = (text: string) => output.indexOf(text);
+    expect(at("Greetings, what can we do for you today?")).toBeLessThan(at(INTRO));
+    expect(at(INTRO)).toBeLessThan(at("Optional services"));
+    expect(at("Optional services")).toBeLessThan(at("Private document scanner (ClamAV)"));
+  });
+
+  it("question 1 on a standard deployment: standard (current) is the default, then processing, then back", async () => {
+    const { terminal } = await atTheMenu(recognised(), ["configure", "^C"]);
+    expect(terminal.output()).toContain(`Optional services\n  1) ${STANDARD_LABEL} (current) (default)\n  2) ${PROCESSING_LABEL}\n  3) Back\n`);
+    expect(terminal.output()).toContain("Choose [standard/processing/back] (default: standard): ");
+  });
+
+  it("question 1 on a document-processing deployment: processing (current) is the default", async () => {
+    const { terminal } = await atTheMenu(recognised(PROCESSING), ["configure", "^C"]);
+    expect(terminal.output()).toContain(`Optional services\n  1) ${STANDARD_LABEL}\n  2) ${PROCESSING_LABEL} (current) (default)\n  3) Back\n`);
+    expect(terminal.output()).toContain("Choose [standard/processing/back] (default: processing): ");
+  });
+
+  it.each([
+    ["full", FULL],
+    ["ai", AI],
+  ])("question 1 on a %s deployment: keep (current) is the default, then standard, processing, back", async (_name, lines) => {
+    const { terminal } = await atTheMenu(recognised(lines), ["configure", "^C"]);
+    expect(terminal.output()).toContain(`Optional services\n  1) ${KEEP_LABEL} (default)\n  2) ${STANDARD_LABEL}\n  3) ${PROCESSING_LABEL}\n  4) Back\n`);
+    expect(terminal.output()).toContain("Choose [keep/standard/processing/back] (default: keep): ");
+  });
+
+  it("never offers a local-model profile on a standard deployment, and never asks for a model or a download", async () => {
+    const { terminal } = await atTheMenu(recognised(), ["configure", "processing", "", "no"]);
+    const output = terminal.output();
+    expect(output).not.toMatch(/Full local stack|Local Ollama|Custom/u);
+    expect(output).not.toContain("model identifier");
+    expect(output).not.toContain("Prepare the selected local model");
+    expect(output).not.toContain("download");
+  });
+
+  it("asks the install wizard's scanner question exactly, for a deployment with the scanner on", async () => {
+    const { terminal } = await atTheMenu(recognised(), ["configure", "processing", "^C"]);
+    expect(terminal.output()).toContain(`Private document scanner (ClamAV)\n${SCANNER_ON_ENTRIES.join("\n")}\n`);
+    expect(terminal.output()).toContain("Choose [keep/off] (default: keep): ");
+  });
+
+  it("asks the install wizard's scanner question exactly, for a deployment with the scanner off", async () => {
+    const { terminal } = await atTheMenu(recognised(SCANNER_OFF), ["configure", "processing", "^C"]);
+    expect(terminal.output()).toContain(`Private document scanner (ClamAV)\n${SCANNER_OFF_ENTRIES.join("\n")}\n`);
+    expect(terminal.output()).toContain("Choose [keep/on] (default: keep): ");
+  });
+
+  it("on a local-model deployment asks no model or download question, whatever is chosen", async () => {
+    for (const answers of [
+      ["configure", "keep", "off", "yes"],
+      ["configure", "standard", "", "yes"],
+      ["configure", "processing", "", "yes"],
+    ]) {
+      const { terminal } = await atTheMenu(recognised(FULL), answers);
+      expect(terminal.output()).not.toContain("model identifier");
+      expect(terminal.output()).not.toContain("Prepare the selected local model");
+      expect(terminal.remaining()).toBe(0);
+    }
+  });
+});
+
+describe("Configure: a plan, with nothing staged (#1998)", () => {
+  it("standard to processing, scanner kept, yes: a plan with configure, profile processing, scanner unchanged, and the Services and Scanner rows", async () => {
+    const target = recognised();
+    const before = snapshot(target);
+    const { outcome, terminal } = await atTheMenu(target, ["configure", "processing", "", "yes"]);
+    expect(terminal.remaining()).toBe(0);
+    expect(outcome).toMatchObject({
+      status: "ok",
+      plan: true,
+      action: "update",
+      configure: true,
+      profile: "processing",
+      scanner: "on",
+      fromVersion: "v1.2.0",
+      fromDigest: OLD_DIGEST,
+      toVersion: "v1.2.3",
+      toDigest: DIGEST,
+      folder: FOLDER,
+    });
+    expect(terminal.output()).toContain(reviewText({ services: "Document processing  (was Standard)", scanner: "ClamAV on  (unchanged)", backupDir: backupDirOf(outcome) }));
+    // The Current: and Target: lines follow the review, as on the update's review, and the question comes last.
+    const after = terminal.output().slice(terminal.output().indexOf("Configure Orbit"));
+    expect(after).toMatch(/Current: schema=v1 version=v1\.2\.0 digest=sha256:9{64} optional-profile=standard\nTarget: schema=v1 version=v1\.2\.3 digest=sha256:a{64} channel=latest\n/u);
+    expect(after.indexOf("Target:")).toBeLessThan(after.indexOf("Apply these choices?"));
+    expect(terminal.output()).toContain("Apply these choices?\n  1) Yes (default)\n  2) No\n");
+    expect(terminal.output()).toContain("Choose [yes/no] (default: yes): ");
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("the review question's default is yes: Enter applies the choices", async () => {
+    const { outcome, terminal } = await atTheMenu(recognised(), ["configure", "processing", "", ""]);
+    expect(outcome).toMatchObject({ status: "ok", plan: true, configure: true, profile: "processing" });
+    expect(terminal.remaining()).toBe(0);
+  });
+
+  it("scanner only: the profile kept, the scanner turned off, yes", async () => {
+    const target = recognised();
+    const before = snapshot(target);
+    const { outcome, terminal } = await atTheMenu(target, ["configure", "", "off", "yes"]);
+    expect(outcome).toMatchObject({ status: "ok", plan: true, action: "update", configure: true, profile: "standard", scanner: "off" });
+    expect(terminal.output()).toContain(reviewText({ services: "Standard  (unchanged)", scanner: "ClamAV off  (was ClamAV on)", backupDir: backupDirOf(outcome) }));
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("scanner off to on: the review says it was off", async () => {
+    const target = recognised(SCANNER_OFF);
+    const before = snapshot(target);
+    const { outcome, terminal } = await atTheMenu(target, ["configure", "", "on", "yes"]);
+    expect(outcome).toMatchObject({ status: "ok", plan: true, configure: true, profile: "standard", scanner: "on" });
+    expect(terminal.output()).toContain(reviewText({ services: "Standard  (unchanged)", scanner: "ClamAV on  (was ClamAV off)", backupDir: backupDirOf(outcome) }));
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("processing to standard, with the scanner off kept", async () => {
+    const { outcome, terminal } = await atTheMenu(recognised([...PROCESSING, ...SCANNER_OFF]), ["configure", "standard", "", "yes"]);
+    expect(outcome).toMatchObject({ status: "ok", plan: true, configure: true, profile: "standard", scanner: "off" });
+    expect(terminal.output()).toContain(reviewText({ services: "Standard  (was Document processing)", scanner: "ClamAV off  (unchanged)", backupDir: backupDirOf(outcome) }));
+  });
+
+  it("on full: keep plus a scanner change plans with the profile still full, named Local model services", async () => {
+    const target = recognised(FULL);
+    const before = snapshot(target);
+    const { outcome, terminal } = await atTheMenu(target, ["configure", "keep", "off", "yes"]);
+    expect(outcome).toMatchObject({ status: "ok", plan: true, action: "update", configure: true, profile: "full", scanner: "off" });
+    expect(terminal.output()).toContain(reviewText({ services: "Local model services  (unchanged)", scanner: "ClamAV off  (was ClamAV on)", backupDir: backupDirOf(outcome) }));
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("on ai: keep plus a scanner change plans with the profile still ai", async () => {
+    const { outcome } = await atTheMenu(recognised(AI), ["configure", "keep", "off", "yes"]);
+    expect(outcome).toMatchObject({ status: "ok", plan: true, configure: true, profile: "ai", scanner: "off" });
+  });
+
+  it("on full: standard plans a move to standard", async () => {
+    const target = recognised(FULL);
+    const before = snapshot(target);
+    const { outcome, terminal } = await atTheMenu(target, ["configure", "standard", "", "yes"]);
+    expect(outcome).toMatchObject({ status: "ok", plan: true, action: "update", configure: true, profile: "standard", scanner: "on" });
+    expect(terminal.output()).toContain(reviewText({ services: "Standard  (was Local model services)", scanner: "ClamAV on  (unchanged)", backupDir: backupDirOf(outcome) }));
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("on full: processing plans a move to document processing", async () => {
+    const { outcome } = await atTheMenu(recognised(FULL), ["configure", "processing", "", "yes"]);
+    expect(outcome).toMatchObject({ status: "ok", plan: true, configure: true, profile: "processing", scanner: "on" });
+  });
+
+  it("an update the menu chooses is not a Configure plan", async () => {
+    const { outcome } = await atTheMenu(recognised(), ["update", "yes"]);
+    expect(outcome).toMatchObject({ status: "ok", plan: true, action: "update" });
+    expect((outcome as { configure?: boolean }).configure).toBeFalsy();
+  });
+});
+
+describe("Configure: nothing to change (#1998)", () => {
+  it.each([
+    ["a standard deployment", [], ["configure", "", ""]],
+    ["a deployment with the scanner off", SCANNER_OFF, ["configure", "", ""]],
+    ["a document-processing deployment", PROCESSING, ["configure", "", ""]],
+    ["a full deployment", FULL, ["configure", "keep", ""]],
+    ["a full deployment, choosing keep by number", FULL, ["configure", "1", "1"]],
+  ])("%s, both answers leave it as it is: says so, ends as Exit does, asks no review", async (_name, lines, answers) => {
+    const target = recognised(lines);
+    const before = snapshot(target);
+    const { outcome, terminal } = await atTheMenu(target, answers);
+    expect(terminal.output()).toContain(NOTHING_TO_CHANGE);
+    expect(terminal.output()).not.toContain("Configure Orbit");
+    expect(terminal.output()).not.toContain("Apply these choices?");
+    expect(terminal.remaining()).toBe(0);
+    expect(outcome).toMatchObject({ status: "stopped", exitCode: 130 });
+    expect("plan" in outcome).toBe(false);
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+});
+
+describe("Configure: stopping (#1998)", () => {
+  it.each([
+    ["Back at question 1", ["configure", "back"], 130],
+    ["Ctrl-C at question 1", ["configure", "^C"], 130],
+    ["end of input at question 1", ["configure", undefined], 1],
+    ["Ctrl-C at the scanner question", ["configure", "processing", "^C"], 130],
+    ["end of input at the scanner question", ["configure", "processing", undefined], 1],
+    ["No at the review", ["configure", "processing", "", "no"], 130],
+    ["Ctrl-C at the review", ["configure", "processing", "", "^C"], 130],
+    ["end of input at the review", ["configure", "processing", "", undefined], 1],
+  ])("%s: stopped (%s), no plan, nothing staged, nothing changed", async (_name, answers, exitCode) => {
+    const target = recognised();
+    const before = snapshot(target);
+    const { outcome } = await atTheMenu(target, answers);
+    expect(outcome).toMatchObject({ status: "stopped", exitCode });
+    expect("plan" in outcome).toBe(false);
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("Back at question 1 on a full deployment ends as Exit does", async () => {
+    const target = recognised(FULL);
+    const before = snapshot(target);
+    const { outcome } = await atTheMenu(target, ["configure", "back"]);
+    expect(outcome).toMatchObject({ status: "stopped", exitCode: 130 });
+    expect(snapshot(target)).toEqual(before);
+  });
+});
+
+describe("Configure and the ORBIT_INSTALL_PROFILE and ORBIT_INSTALL_SCANNER requests (#1998)", () => {
+  it("ORBIT_INSTALL_PROFILE set: the plan run says it is ignored, and the answers win", async () => {
+    const { outcome, said } = await atTheMenu(recognised(), ["configure", "standard", "off", "yes"], { requestedProfile: "processing" });
+    expect(said).toContain("ORBIT_INSTALL_PROFILE is ignored: Configure asks instead.");
+    expect(said.join("\n")).not.toContain("ORBIT_INSTALL_SCANNER is ignored");
+    expect(outcome).toMatchObject({ status: "ok", plan: true, configure: true, profile: "standard", scanner: "off" });
+  });
+
+  it("ORBIT_INSTALL_SCANNER set: the plan run says it is ignored, and the answers win", async () => {
+    const { outcome, said } = await atTheMenu(recognised(), ["configure", "processing", "off", "yes"], { requestedScanner: "on" });
+    expect(said).toContain("ORBIT_INSTALL_SCANNER is ignored: Configure asks instead.");
+    expect(said.join("\n")).not.toContain("ORBIT_INSTALL_PROFILE is ignored");
+    expect(outcome).toMatchObject({ status: "ok", plan: true, configure: true, profile: "processing", scanner: "off" });
+  });
+
+  it("over a local-model deployment the request is ignored too, not refused", async () => {
+    const { outcome, said, shown } = await atTheMenu(recognised(FULL), ["configure", "keep", "off", "yes"], { requestedProfile: "standard" });
+    expect(said).toContain("ORBIT_INSTALL_PROFILE is ignored: Configure asks instead.");
+    expect(shown).not.toContain("cannot change a deployment that uses a local model");
+    expect(outcome).toMatchObject({ status: "ok", plan: true, configure: true, profile: "full", scanner: "off" });
+  });
+
+  it("neither set: no ignored line", async () => {
+    const { shown } = await atTheMenu(recognised(), ["configure", "processing", "", "yes"]);
+    expect(shown).not.toContain("is ignored");
+  });
+
+  it("an update the menu chooses keeps today's rules: ORBIT_INSTALL_PROFILE over a local-model deployment is still refused", async () => {
+    const { outcome } = await atTheMenu(recognised(FULL), ["update", "yes"], { requestedProfile: "standard" });
+    expect(outcome).toMatchObject({ status: "failed", message: "ORBIT_INSTALL_PROFILE cannot change a deployment that uses a local model; use the installer at a terminal." });
+  });
+});
+
+describe("Configure outside a plan run (#1998)", () => {
+  it("is refused before any question, with nothing changed", async () => {
+    const target = recognised();
+    const before = snapshot(target);
+    const terminal = scriptedTerminal(["configure"]);
+    const { outcome } = await run(target, { interactive: true, plainMode: false, requestedAction: undefined }, { terminal });
+    expect(outcome).toMatchObject({ status: "failed", phase: "host", component: "host", message: NOT_A_PLAN_RUN });
+    expect(terminal.output()).not.toContain("Optional services");
+    expect(terminal.output()).not.toContain("Private document scanner");
+    expect(terminal.output()).not.toContain(INTRO);
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+});
+
+describe("a menu Update asks only Start the update? (#1998)", () => {
+  it("in a run that is not a plan run: Optional services is not asked", async () => {
+    const target = recognised();
+    const terminal = scriptedTerminal(["update", "yes"]);
+    const { outcome } = await run(target, { interactive: true, plainMode: false, requestedAction: undefined }, { terminal });
+    expect(terminal.output()).toContain("Start the update?");
+    expect(terminal.output()).not.toContain("Optional services");
+    expect(terminal.output()).not.toContain("Private document scanner");
+    expect(terminal.remaining()).toBe(0);
+    expect(outcome).toMatchObject({ status: "ok", fresh: false, selectedProfile: "standard" });
+  });
+
+  it("in a plan run: the same", async () => {
+    const terminal = scriptedTerminal(["update", "yes"]);
+    const { outcome } = await run(recognised(), { interactive: true, plainMode: false, requestedAction: undefined, planOnly: true }, { terminal });
+    expect(terminal.output()).toContain("Start the update?");
+    expect(terminal.output()).not.toContain("Optional services");
+    expect(terminal.remaining()).toBe(0);
+    expect(outcome).toMatchObject({ status: "ok", plan: true });
+  });
+
+  it("over a local-model deployment too, and the profile is kept", async () => {
+    const terminal = scriptedTerminal(["update", "yes"]);
+    const { outcome } = await run(recognised(FULL), { interactive: true, plainMode: false, requestedAction: undefined, planOnly: true }, { terminal });
+    expect(terminal.output()).not.toContain("Optional services");
+    expect(outcome).toMatchObject({ status: "ok", plan: true, profile: "full" });
+  });
+});
