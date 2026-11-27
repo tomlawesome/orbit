@@ -434,10 +434,16 @@ function say(dependencies: InstallDependencies, messages: readonly string[]): vo
  * One install or update. Never throws for an expected refusal: every
  * failure is an outcome, and only a programming error propagates.
  */
-/** The backup's room (#1986): `needsBytes` is twice the data's size, `freeBytes` the backup folder's filesystem's free space. */
+/**
+ * The backup's room (#1986): `needsBytes` is twice the data's size,
+ * `freeBytes` the backup folder's filesystem's free space, and
+ * `rollbackNeedsBytes` the free space below which a rollback would run out,
+ * as install.sh worked it out (the engine never derives it from `needsBytes`).
+ */
 export interface BackupRoom {
   needsBytes: number;
   freeBytes: number;
+  rollbackNeedsBytes: number;
 }
 
 const MIB = 1024 * 1024;
@@ -460,11 +466,12 @@ export function formatBackupSize(bytes: number, rounding: "up" | "down" = "up"):
  * The update's review rows and paragraph (#1984, the #1573 design's exact
  * words), each line ending in a newline, then a blank line. With the room
  * figures (#1986) the backup row names them, and a line follows when a
- * rollback would not have room (free below twice the backup's needs).
+ * rollback would not have room (free below the rollback figure it was handed),
+ * saying by how much (that figure less free).
  */
 export function updateReviewText(folder: string, installed: { version: string; digest: string }, target: { version: string; digest: string }, backupDir: string, room?: BackupRoom): string {
   const row = (label: string, value: string) => `  ${label.padEnd(12)}${value}\n`;
-  const rollbackShort = room !== undefined && room.freeBytes < 2 * room.needsBytes;
+  const rollbackShort = room !== undefined && room.freeBytes < room.rollbackNeedsBytes;
   return [
     "Update Orbit\n\n",
     row("Folder", folder),
@@ -472,7 +479,7 @@ export function updateReviewText(folder: string, installed: { version: string; d
     row("Update to", `${target.version}  (build ${target.digest})`),
     row("Backup to", room ? `${backupDir} (needs about ${formatBackupSize(room.needsBytes)}; ${formatBackupSize(room.freeBytes, "down")} free)` : backupDir),
     rollbackShort
-      ? `  If the update had to be rolled back, about ${formatBackupSize(2 * room.needsBytes - room.freeBytes)} more would be needed here; the rollback would then stop and say what to do instead.\n`
+      ? `  If the update had to be rolled back, about ${formatBackupSize(room.rollbackNeedsBytes - room.freeBytes)} more would be needed here; the rollback would then stop and say what to do instead.\n`
       : "",
     "\n",
     "Orbit stops for a few minutes while a backup is taken and checked, then starts\n",

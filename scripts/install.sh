@@ -230,6 +230,9 @@ update_sizes_state=skipped
 update_data_bytes=""
 update_room_needs=""
 update_room_free=""
+# The free room below which a rollback would run out (#1986): worked out
+# once, in check_backup_room, for the plan line and the engine alike.
+update_room_rollback_needs=""
 # The backup folder, and its parents up to update_backup_dir_made_below, as
 # make_backup_dir made them once the plan passed: a run that then stops
 # removes them while still empty.
@@ -1085,6 +1088,7 @@ run_engine() {
     -e ORBIT_INSTALL_BACKUP_DIR="$update_backup_dir"
     -e ORBIT_INSTALL_BACKUP_NEEDS="${update_room_free:+$update_room_needs}"
     -e ORBIT_INSTALL_BACKUP_FREE="$update_room_free"
+    -e ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS="${update_room_free:+$update_room_rollback_needs}"
     -e ORBIT_CONFIGURE_PROMPTS
     -e ORBIT_CONFIGURE_APP_URL
     -e ORBIT_CONFIGURE_OIDC_ISSUER
@@ -3500,13 +3504,16 @@ remove_unused_backup_dir() {
 # emitted the backup's starting event): measures the free space of the
 # backup folder, or of its nearest existing parent while it is missing,
 # into update_room_free, making nothing, and refuses when it is below the
-# backup's needs. Before
+# backup's needs. It also works out update_room_rollback_needs, the free
+# room below which a rollback would run out: twice the needs, capped like
+# the free space so it is always a byte count the engine reads. Before
 # the plan run, so a person short of room is never asked "Start the
 # update?" first; a refusal leaves nothing behind.
 check_backup_room() {
   installer_ui_phase=backup
   installer_ui_component=backup
   update_room_needs=$((2 * update_data_bytes))
+  update_room_rollback_needs="$(backup_room_capped_product "$update_room_needs" 2)"
   update_room_free="$(backup_room_free_bytes "$update_backup_dir")" ||
     fail_with backup-space retry "Could not measure the free space in ${update_backup_dir}, so the update cannot check there is room for its backup. Check that it is a folder this user can read, or set ORBIT_BACKUP_DIR to one, then run the update again."
   ((update_room_free >= update_room_needs)) ||
@@ -4151,10 +4158,16 @@ if [[ "$requested_action" == update ]]; then
   plan_line="update plan folder=${engine_outcome[folder]} from=${engine_outcome[from-version]} from-digest=${engine_outcome[from-digest]}"
   plan_line+=" to=${engine_outcome[to-version]} to-digest=${engine_outcome[to-digest]} backup-dir=${engine_outcome[backup-dir]}"
   rollback_room=no
-  ((update_room_free < 2 * update_room_needs)) || rollback_room=yes
+  ((update_room_free < update_room_rollback_needs)) || rollback_room=yes
   plan_line+=" needs=${update_room_needs} free=${update_room_free} rollback-room=${rollback_room}"
   # Filled by a later slice of #1573: resuming.
   plan_line+=" resume=no"
+  # The rollback figure, then the settings the folder lacks (names only, in
+  # the outcome's order), percent-encoded like the other values: the names
+  # are [A-Z0-9_] by read_engine_outcome, so the space between them is the
+  # only character that encoding changes.
+  plan_missing_config="${engine_outcome[missing-config]:-}"
+  plan_line+=" rollback-needs=${update_room_rollback_needs} missing-config=${plan_missing_config// /%20}"
   if ! printf '%s\n' "$plan_line"; then
     # A --plan run never exits 0 without its plan line.
     [[ "$plan_only" != 1 ]] || exit 1

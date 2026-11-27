@@ -67,7 +67,7 @@ import {
 } from "../lib/restore-engine";
 import { formatEngineEventLine } from "../lib/engine-event";
 import { displayHostPaths } from "../lib/host-paths";
-import { type InstallOutcome, REPAIR_SIGNPOST, runInstall, runInterruptCleanups } from "../lib/install-orchestrator";
+import { type BackupRoom, type InstallOutcome, REPAIR_SIGNPOST, runInstall, runInterruptCleanups } from "../lib/install-orchestrator";
 import { type HostFacts, HostFactsRefusal, parseHostFacts } from "../lib/host-facts";
 import { HostOwnershipError, applyHostOwnership } from "../lib/host-ownership";
 import { type InstallTerminal, declined } from "../lib/install-terminal";
@@ -1626,17 +1626,18 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
   if (backupDir !== undefined && backupDir !== "" && (!backupDir.startsWith("/") || /[\u0000-\u001f\u007f]/u.test(backupDir))) {
     fail("orbit: ORBIT_INSTALL_BACKUP_DIR must be an absolute path.");
   }
-  // The backup's room figures (#1986), which install.sh measured, for the
-  // review screen: both or neither, each a plain decimal byte count.
-  const roomNeeds = process.env.ORBIT_INSTALL_BACKUP_NEEDS;
-  const roomFree = process.env.ORBIT_INSTALL_BACKUP_FREE;
-  let backupRoom: { needsBytes: number; freeBytes: number } | undefined;
-  if (roomNeeds || roomFree) {
+  // The backup's room figures (#1986), which install.sh measured and worked
+  // out, for the review screen: all three or none, each a plain decimal byte
+  // count. The rollback figure is install.sh's; the engine never derives it.
+  const roomFigures = [process.env.ORBIT_INSTALL_BACKUP_NEEDS, process.env.ORBIT_INSTALL_BACKUP_FREE, process.env.ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS];
+  let backupRoom: BackupRoom | undefined;
+  if (roomFigures.some((figure) => figure !== undefined && figure !== "")) {
     const decimal = /^(0|[1-9][0-9]{0,17})$/u;
-    if (!roomNeeds || !roomFree || !decimal.test(roomNeeds) || !decimal.test(roomFree)) {
-      fail("orbit: ORBIT_INSTALL_BACKUP_NEEDS and ORBIT_INSTALL_BACKUP_FREE must both be byte counts.");
+    if (!roomFigures.every((figure) => figure !== undefined && decimal.test(figure))) {
+      fail("orbit: ORBIT_INSTALL_BACKUP_NEEDS, ORBIT_INSTALL_BACKUP_FREE and ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS must all be byte counts.");
     }
-    backupRoom = { needsBytes: Number(roomNeeds), freeBytes: Number(roomFree) };
+    const [needsBytes, freeBytes, rollbackNeedsBytes] = roomFigures.map(Number);
+    backupRoom = { needsBytes, freeBytes, rollbackNeedsBytes };
   }
   // The plan's facts, which the apply run checks are still true (#1984 review); the folder comes percent-encoded, as the plan wrote it.
   let plannedFacts: { fromVersion: string; fromDigest: string; toDigest: string; folder: string } | undefined;

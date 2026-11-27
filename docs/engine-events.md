@@ -193,7 +193,7 @@ run also makes the apply run's read-only configuration checks (the
 The plan line, on stdout, once per run, after the backup room check (#1986) and before the backup is taken:
 
 ```
-update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> to-digest=<sha256:...> backup-dir=<path> needs=<bytes> free=<bytes> rollback-room=yes|no resume=yes|no
+update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> to-digest=<sha256:...> backup-dir=<path> needs=<bytes> free=<bytes> rollback-room=yes|no resume=yes|no rollback-needs=<bytes> missing-config=<names>
 ```
 
 - Every value is percent-encoded: UTF-8, every byte outside `A-Z a-z 0-9`
@@ -211,9 +211,20 @@ update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> t
   so it measures the nearest existing parent while `backup-dir` does not
   exist yet). The run
   refuses when `free` is below `needs`; `rollback-room=no` when `free` is
-  below twice `needs`: the update goes on, but a rollback would run out of
+  below `rollback-needs`: the update goes on, but a rollback would run out of
   room. `resume` is `no` until the update-record stage lands (#1573
   slice 5).
+- `rollback-needs` and `missing-config` come after `resume`, in that order,
+  on every plan line (`--update --plan` and a full `--update` alike).
+  `rollback-needs` is a plain decimal byte count: the free room, at plan
+  time, below which a rollback would run out, today twice `needs` (capped at
+  999999999999999999, as `free` is). A reader takes `rollback-needs - free`
+  for the amount short and does not work it out from `needs`.
+  `missing-config` is the plan outcome's `missing-config`: the names of the
+  required settings the folder lacks, in the outcome's order, joined by
+  single spaces and then percent-encoded like the other values, so a space
+  is `%20` (`OIDC_ISSUER%20APP_URL`). Names only, never a value; empty
+  (`missing-config=` and nothing after) when the folder lacks none.
 - A consumer tolerates unknown trailing `key=value` fields. The line is
   the authoritative statement of what the run acts on.
 
@@ -1096,6 +1107,8 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   -e ORBIT_INSTALLER_ELAPSED=<seconds> -e ORBIT_INSTALL_HOST_FACTS \
   -e ORBIT_INSTALL_PROFILE -e ORBIT_INSTALL_SCANNER -e ORBIT_INSTALL_FOLDER_MOVED \
   -e ORBIT_INSTALL_BACKUP_DIR=<host backups folder> \
+  -e ORBIT_INSTALL_BACKUP_NEEDS=<bytes> -e ORBIT_INSTALL_BACKUP_FREE=<bytes> \
+  -e ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS=<bytes> \
   -e ORBIT_CONFIGURE_PROMPTS -e ORBIT_CONFIGURE_APP_URL \
   -e ORBIT_CONFIGURE_OIDC_ISSUER -e ORBIT_CONFIGURE_OIDC_CLIENT_ID \
   -e ORBIT_CONFIGURE_AUTH_MODE \
@@ -1123,7 +1136,14 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   anything is staged, `phase=host`, naming each value that changed, when the
   deployment no longer matches them (another update ran in between, say).
   `ORBIT_INSTALL_BACKUP_DIR` is the absolute host path the review screen
-  and the plan show.
+  and the plan show. On an update, the plan run and the apply run are both
+  handed the backup's room figures, as the plan line gives them:
+  `ORBIT_INSTALL_BACKUP_NEEDS` (`needs`), `ORBIT_INSTALL_BACKUP_FREE`
+  (`free`) and `ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS` (`rollback-needs`).
+  The three travel together: all three or none (empty is none), each a
+  plain decimal byte count of at most 18 digits; any other mix is refused
+  before anything is read. The review screen's rollback line uses the
+  handed `rollback-needs`; the engine never works it out from `needs`.
 
 - Unlike `configure`, the default network: OIDC discovery runs in here,
   over the network the application itself will use.
