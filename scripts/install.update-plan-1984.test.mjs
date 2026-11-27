@@ -15,7 +15,22 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { eventLines, makePreprovisionedDeployment, makeTarget, realPath, recognisedVolume, runInstall, runInstallOnTerminal, stagingLeftovers, targetEntries } from "./install-test-support.mjs";
+import { runGuidedFlow } from "./engine-prompt-renderer.fixture.mjs";
+import {
+  baseEnvironment,
+  eventLines,
+  installScript,
+  makeFakeBin,
+  makePreprovisionedDeployment,
+  makeTarget,
+  readOptional,
+  realPath,
+  recognisedVolume,
+  runInstall,
+  runInstallOnTerminal,
+  stagingLeftovers,
+  targetEntries,
+} from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
@@ -232,14 +247,11 @@ describe("install.sh --update with missing required config, no terminal (#1984)"
     expect(stagingLeftovers(targetDir)).toEqual([]);
   });
 
-  it.each([
-    ["no terminal", {}],
-    ["machine prompts", { ORBIT_CONFIGURE_PROMPTS: "machine" }],
-  ])("--plan with missing config and %s ends with the apply run's refusal and exit status, not 0", (_label, extra) => {
+  it("--plan with missing config and no terminal (and no machine prompts) ends with the apply run's refusal and exit status, not 0", () => {
     const targetDir = installed();
     dropAppUrl(targetDir);
     const before = targetEntries(targetDir);
-    const result = update(targetDir, ["--plain", "--update", "--plan"], extra);
+    const result = update(targetDir, ["--plain", "--update", "--plan"]);
     expect(result.status, result.stderr).toBe(1);
     expect(planLines(result.stdout)).toEqual([]);
     expect(failedEvents(result.stdout)).toEqual([CONFIG_REFUSAL_EVENT]);
@@ -331,5 +343,67 @@ describe("install.sh --update: the apply run checks the plan still holds (#1984 
     expect(changingCalls(result)).toEqual({ compose: [], otherRuns: 0, removals: [], oneOffs: [] });
     expect(targetEntries(targetDir)).toEqual(before);
     expect(stagingLeftovers(targetDir)).toEqual([]);
+  });
+});
+
+// #1984 re-review: the launcher's machine prompts. The plan run has no pipe,
+// but it is told (ORBIT_CONFIGURE_PROMPTS, already passed to the engine) that
+// the apply run will have one, so it passes; the apply run then gets the pipe
+// and asks over the machine-prompt grammar, only when settings are missing.
+describe("install.sh --update with missing required config, machine prompts (#1984)", () => {
+  /** install.sh, its machine prompts answered from `answers` by the protocol's demonstration consumer. */
+  async function updateByMachine(targetDir, answers, args = ["--plain", "--update"]) {
+    const binDir = makeFakeBin();
+    const logDir = mkdtempSync(join(tmpdir(), "orbit-install-log-"));
+    const result = await runGuidedFlow({
+      command: "bash",
+      args: [installScript, ...args],
+      cwd: targetDir,
+      env: { ...baseEnvironment(binDir, logDir), ...ownEnv(), ORBIT_CONFIGURE_PROMPTS: "machine" },
+      answers,
+    });
+    const engineRuns = readOptional(join(logDir, "engine.log")).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    return { ...result, engineRuns };
+  }
+
+  it("--plan passes, naming no refusal, when the apply run will ask over machine prompts", async () => {
+    const targetDir = installed();
+    dropAppUrl(targetDir);
+    const before = targetEntries(targetDir);
+    const result = await updateByMachine(targetDir, {}, ["--plain", "--update", "--plan"]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(planLines(result.stdout)).toHaveLength(1);
+    expect(result.engineRuns).toHaveLength(1);
+    expect(result.engineRuns[0].argv).not.toContain("-i");
+    expect(result.events).toEqual([]);
+    expect(targetEntries(targetDir)).toEqual(before);
+  });
+
+  it("an update asks the missing APP_URL once, over machine prompts in the apply run, and writes it", async () => {
+    const targetDir = installed();
+    dropAppUrl(targetDir);
+    const result = await updateByMachine(targetDir, { APP_URL: "https://asked.machine-prompt-test.internal" });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(planLines(result.stdout)).toHaveLength(1);
+    expect(result.engineRuns).toHaveLength(2);
+    expect(result.engineRuns[0].rest).toContain("--plan");
+    expect(result.engineRuns[0].argv).not.toContain("-i");
+    expect(result.engineRuns[1].rest).toContain("--planned");
+    expect(result.engineRuns[1].argv).toContain("-i");
+    expect(result.engineRuns[1].argv).not.toContain("-t");
+    expect(result.engineRuns[1].env.ORBIT_INSTALL_INTERACTIVE).toBe("1");
+    expect(result.events.filter((event) => event.type === "prompt" && event.field === "APP_URL")).toHaveLength(1);
+    expect(result.events).toContainEqual({ type: "prompt-accept", field: "APP_URL" });
+    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toContain("APP_URL=https://asked.machine-prompt-test.internal\n");
+  });
+
+  it("an update with nothing missing gives the apply run no machine-prompt pipe", async () => {
+    const targetDir = installed();
+    const result = await updateByMachine(targetDir, {});
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.engineRuns).toHaveLength(2);
+    expect(result.engineRuns[1].argv).not.toContain("-i");
+    expect(result.engineRuns[1].env.ORBIT_INSTALL_INTERACTIVE).toBeUndefined();
+    expect(result.events).toEqual([]);
   });
 });

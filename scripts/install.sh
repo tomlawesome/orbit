@@ -982,9 +982,10 @@ engine_host_identity() {
 # are left for the apply run.
 # run_engine apply: the update's apply run after a plan, non-interactive:
 # the plan's choices come in the environment (ORBIT_INSTALL_PROFILE,
-# ORBIT_INSTALL_FOLDER_MOVED), and only machine prompts are passed on.
-# run_engine apply-ask: the same apply run, given the terminal because the
-# plan found required settings missing; the engine asks only for those.
+# ORBIT_INSTALL_FOLDER_MOVED), with no terminal and no machine-prompt pipe.
+# run_engine apply-ask: the same apply run, given the terminal (or, with
+# machine prompts, the pipe) because the plan found required settings
+# missing; the engine asks only for those.
 # Both pass `--planned`, so the review is not shown again.
 run_engine() {
   local -a docker_args=(run --rm --init)
@@ -1003,7 +1004,7 @@ run_engine() {
   chmod 700 "$engine_work_dir" || fail "Could not restrict the install engine's temporary directory."
 
   if [[ "${ORBIT_CONFIGURE_PROMPTS:-}" == machine ]]; then
-    if [[ "$stage" != plan ]]; then
+    if [[ "$stage" != plan && "$stage" != apply ]]; then
       input=pipe
       docker_args+=(-i -e ORBIT_INSTALL_INTERACTIVE=1)
     fi
@@ -3801,10 +3802,11 @@ if [[ "$requested_action" == update ]]; then
   # A deliberate exception to "the apply run is non-interactive": the plan
   # cannot ask for a missing setting and pass the answer on, because the OIDC
   # client secret cannot travel in the environment. So when the plan names
-  # missing settings and there is a terminal, the apply run gets it, as an
-  # update did before the plan stage, and asks only for those. Without a
-  # terminal it refuses with the usual guidance.
-  if [[ -n "${engine_outcome[missing-config]:-}" && "${ORBIT_CONFIGURE_PROMPTS:-}" != machine ]] && has_controlling_terminal; then
+  # missing settings, the apply run gets the terminal, or the launcher's
+  # machine-prompt pipe, as an update did before the plan stage, and asks
+  # only for those. With neither, the plan run has already refused.
+  if [[ -n "${engine_outcome[missing-config]:-}" ]] &&
+    { [[ "${ORBIT_CONFIGURE_PROMPTS:-}" == machine ]] || has_controlling_terminal; }; then
     engine_stage=apply-ask
   fi
 fi

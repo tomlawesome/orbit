@@ -176,13 +176,14 @@ on a terminal update the menu's run shows the same review screen before its
 first write.
 
 One exception to a non-interactive apply run: when the plan names missing
-required settings (`missing-config`, names only) and the run has a terminal
-and is not the launcher's machine-prompt run, the apply run gets the
-terminal and asks only for those settings, as an update did before the
-plan stage; the OIDC client secret cannot travel by environment variable.
-Ctrl-C at one of those questions ends the run with exit 130 and
-"Cancelled; no deployment files or services were changed.", the folder
-restored. Without a terminal (or with machine prompts), the plan run itself
+required settings (`missing-config`, names only), the apply run gets the
+terminal, or with `ORBIT_CONFIGURE_PROMPTS=machine` the machine-prompt
+pipe, and asks only for those settings, as an update did before the plan
+stage; the OIDC client secret cannot travel by environment variable. The
+plan run itself has no pipe; it reads `ORBIT_CONFIGURE_PROMPTS` to know the
+apply run will. Ctrl-C at one of those questions ends the run with exit 130
+and "Cancelled; no deployment files or services were changed.", the folder
+restored. With neither a terminal nor machine prompts, the plan run itself
 ends with the refusal the apply run would give (`phase=configuration
 reason=configuration-failure`, the same guidance and exit status), so
 `--plan` never exits 0 for an update that would be refused there. The plan
@@ -1039,8 +1040,8 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   `missing-config` (the names of required settings the folder lacks,
   space-separated, empty when none; never a value). Its stdin is a
   terminal or closed, never the machine-prompt pipe, so the launcher's
-  answers are left for the apply run, which is run without a terminal
-  unless `missing-config` is non-empty (see "Update plan (v0)").
+  answers are left for the apply run, which is run without a terminal or
+  pipe unless `missing-config` is non-empty (see "Update plan (v0)").
 - `--planned` (with `--action update` only) is the apply run after a plan
   that passed: the review screen is not shown again. It needs what the plan
   saw, `-e ORBIT_INSTALL_PLANNED_FROM_VERSION`, `_FROM_DIGEST`, `_TO_DIGEST`

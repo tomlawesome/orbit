@@ -133,6 +133,8 @@ export interface InstallContext {
   planned?: boolean;
   /** Where the update's backup goes, as a host path (ORBIT_INSTALL_BACKUP_DIR from install.sh); `backups/` in the folder when unset. */
   backupDir?: string;
+  /** The launcher's machine-prompt run (ORBIT_CONFIGURE_PROMPTS=machine). A plan run has no pipe, but the update's apply run is then given one to ask over (#1984 review). */
+  machinePrompts?: boolean;
   /** With `planned`: what the plan run saw (#1984 review). The apply run refuses before its first write when any of it differs now. */
   plannedFacts?: { fromVersion: string; fromDigest: string; toDigest: string; folder: string };
 }
@@ -722,10 +724,11 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
     }
     if (context.planOnly) {
       const missingConfig = plannedMissingSettings(context.targetDir);
-      // Without a terminal here there is none for the apply run either
-      // (install.sh gives both the same one), so the plan ends with the
-      // refusal the apply run would give, before any change (#1984 review).
-      if (missingConfig.required.length > 0 && !context.interactive) {
+      // The apply run can ask over a terminal (install.sh gives it the same
+      // one this run has) or over the launcher's machine prompts. With
+      // neither, the plan ends with the refusal the apply run would give,
+      // before any change (#1984 review).
+      if (missingConfig.required.length > 0 && !context.interactive && !context.machinePrompts) {
         return fail(
           "configuration",
           "configuration",

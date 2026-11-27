@@ -348,6 +348,15 @@ describe("an update missing a required setting (#1984)", () => {
     expect(snapshot(target)).toEqual(before);
   });
 
+  it("with machine prompts the plan passes, naming the setting, for the apply run to ask over them", async () => {
+    // #1984 re-review: the plan run has no pipe, but the apply run will.
+    const target = withoutAppUrl();
+    const before = snapshot(target);
+    const plan = await run(target, { planOnly: true, machinePrompts: true });
+    expect(plan.outcome).toMatchObject({ status: "ok", plan: true, missingConfig: ["APP_URL"] });
+    expect(snapshot(target)).toEqual(before);
+  });
+
   it("a Ctrl-C at the missing-setting question ends the run as a stop (130), with nothing changed", async () => {
     // TODO(#1985, slice 2): once the backup is taken before the apply run, also
     // assert that the end message names the backup that was made.

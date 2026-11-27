@@ -1679,6 +1679,7 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       planOnly,
       planned,
       plannedFacts,
+      machinePrompts,
       backupDir: backupDir || undefined,
     },
     {
