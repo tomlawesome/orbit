@@ -1,5 +1,5 @@
 import { json } from "@sveltejs/kit";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 import { getDb } from "orbit/db";
 import { notificationDeliveries, userPreferences } from "orbit/db/schema";
@@ -23,16 +23,33 @@ export const PUT = write(async (event, session) => {
     ...(preference.skyDriver !== undefined && { skyDriver: preference.skyDriver }),
     ...(preference.planetSize !== undefined && { planetSize: preference.planetSize }),
     ...(preference.importanceOfferDismissed !== undefined && { importanceOfferDismissed: preference.importanceOfferDismissed }),
-    ...(preference.recoveryBundleWarningDismissedAt !== undefined && { recoveryBundleWarningDismissedAt: new Date(preference.recoveryBundleWarningDismissedAt) }),
   };
+  /* The server decides what time a dismissal carries (#1508): never later than
+     the server's own clock, so a rotation completing after the save always
+     brings the line back, and never earlier than the one already stored, so
+     an older save from another device cannot undo a newer dismissal. The
+     later-of is done by the database in the same statement, so two saves at
+     once cannot cross. A request that leaves the field out does not name it.
+     The time goes in through the column's own encoder: the driver refuses a
+     bare Date inside an SQL expression. */
+  const incomingDismissal = preference.recoveryBundleWarningDismissedAt === undefined
+    ? undefined
+    : new Date(Math.min(Date.parse(preference.recoveryBundleWarningDismissedAt), Date.now()));
   await getDb().transaction(async (transaction) => {
     await transaction.insert(userPreferences).values({
       userId: session.user.id,
       ...carried,
+      ...(incomingDismissal && { recoveryBundleWarningDismissedAt: incomingDismissal }),
       updatedAt: new Date(),
     }).onConflictDoUpdate({
       target: userPreferences.userId,
-      set: { ...carried, updatedAt: new Date() },
+      set: {
+        ...carried,
+        ...(incomingDismissal && {
+          recoveryBundleWarningDismissedAt: sql`greatest(${userPreferences.recoveryBundleWarningDismissedAt}, ${sql.param(incomingDismissal, userPreferences.recoveryBundleWarningDismissedAt)})`,
+        }),
+        updatedAt: new Date(),
+      },
     });
 
     /** @type {Array<"email" | "web_push">} */

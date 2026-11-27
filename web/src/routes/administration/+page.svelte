@@ -266,6 +266,18 @@
     return dismissRecoveryBundleWarning();
   };
 
+  /* When the line goes, focus goes to the heading of the section that now
+     follows the spot it filled, not to the top of the page. The desk draws its
+     grid in document order, so that is the grid's first heading. */
+  const focusAfterBundleLine = () => {
+    tick().then(() => {
+      const heading = /** @type {HTMLElement | null} */ (document.querySelector(".page .grid h2"));
+      if (!heading) return;
+      if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+      heading.focus();
+    });
+  };
+
   /* The two-tap protocol (lib/arm.js): the first tap arms the button and does
      nothing else; the second fires. An unfired arm relaxes after 4 seconds,
      on scroll, on Escape and on a tap elsewhere. */
@@ -945,10 +957,13 @@
             <h2>No recovery bundle exported</h2>
             <span class="spacer"></span>
             <a href="https://github.com/tomlawesome/orbit/blob/main/docs/administrator-operations.md#exporting-a-recovery-bundle" target="_blank" rel="noopener noreferrer">how to export one →</a>
-            <button class:armed={bundleArmed} onclick={(event) => bundleArm.tap(true, event.currentTarget) && dismissBundleLine()}>
+            <button class:armed={bundleArmed}
+                    aria-label={bundleArmed ? "Press again to dismiss the recovery bundle warning until the next key rotation" : "Dismiss the recovery bundle warning"}
+                    onclick={(event) => { if (bundleArm.tap(true, event.currentTarget)) { dismissBundleLine(); focusAfterBundleLine(); } }}>
               {bundleArmed ? "dismiss until the next key rotation" : "dismiss"}</button>
           </div>
           <p>Without one, a lost encryption key takes every document and every encrypted detail with it, for good.</p>
+          <span class="sr" role="status">{#if bundleArmed}Press again to dismiss the recovery bundle warning until the next key rotation.{/if}</span>
         </div>
       {/if}
 
@@ -1041,7 +1056,7 @@
              always open under this head. So the button takes the reader to
              it rather than opening anything — the one thing left to do is
              type the address. -->
-        <div class="cardhead"><h2>People</h2>
+        <div class="cardhead"><h2 tabindex="-1">People</h2>
           <button onclick={() => document.getElementById("localuser-email")?.focus()}>invite someone</button></div>
 
         <!-- ADD A LOCAL USER (#915, ADR-0023 §3; composition §2.7): the row

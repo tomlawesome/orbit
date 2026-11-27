@@ -123,6 +123,13 @@
   });
   /** @type {Alert | null} */
   let reading = $state(null);
+  /* The sheet's dismiss is armed: said aloud by a status line, as settings says its own (#1508). */
+  let bundleArmed = $state(false);
+  /* When the alert goes, focus goes to the first section after the alerts, by its heading.
+     The sheet gives focus back to its opener as it closes, so this waits for that. */
+  const focusAfterBundleLine = () => {
+    tick().then(() => setTimeout(() => document.getElementById("ad-people-head")?.focus(), 0));
+  };
   let readingOpen = $state(false);
 
   /* ── the tells: failures further down the page, said at the top (#1071) ─ */
@@ -794,7 +801,7 @@
       <section class="p-card ad-card ad-flush" class:proposed={!view.failed.users && people.length <= 1} style:--i="3"
                id="ad-people" tabindex="-1" aria-labelledby="ad-people-head" data-ad="people" data-row-group>
         <div class="ad-cardhead">
-          <h2 class="p-caps" id="ad-people-head">People{#if view.users}<span class="p-count">{people.length}</span>{/if}</h2>
+          <h2 class="p-caps" id="ad-people-head" tabindex="-1">People{#if view.users}<span class="p-count">{people.length}</span>{/if}</h2>
           <button class="p-pill act-accent" onclick={openInvite}>invite someone</button>
         </div>
         {#if delivery?.sendError}
@@ -1300,7 +1307,9 @@
       <p class="p-prose ad-sheet-say">Keep the bundle file and its passphrase apart.</p>
       <p class="p-prose ad-sheet-say"><a class="ad-link" href={BUNDLE_GUIDE} target="_blank" rel="noopener noreferrer">Exporting a recovery bundle, in the administrator guide</a></p>
       <ArmButton label="dismiss" armedLabel="dismiss until the next key rotation" danger={false} class="act-warm"
-                 onfire={() => { readingOpen = false; dismissBundleLine(); }} />
+                 onarm={(on) => (bundleArmed = on)}
+                 onfire={() => { readingOpen = false; dismissBundleLine(); focusAfterBundleLine(); }} />
+      <p class="p-sub" role="status">{#if bundleArmed}Press again to dismiss the recovery bundle warning until the next key rotation.{/if}</p>
     {/if}
   </Sheet>
 
