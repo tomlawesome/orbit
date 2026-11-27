@@ -1562,6 +1562,15 @@ function commandUpdatePreflight(deployDirArg: string | undefined, args: string[]
 
 const UPDATE_MEASURE_USAGE = "orbit: usage: orbit update --measure --dir <deployment>";
 
+/** One measurement of `orbit update --measure`, any failure of it refused with `reason` (#1986). */
+function measuredOrRefused(measurement: () => number, reason: string): number {
+  try {
+    return measurement();
+  } catch {
+    throw new RestoreEngineRefusal(reason, "capacity-measurement-invalid");
+  }
+}
+
 /**
  * `orbit update --measure --dir <deployment>` (#1986, the note "measuring
  * becomes its own step"): run by install.sh as a second compose one-off on
@@ -1581,8 +1590,13 @@ function commandUpdateMeasure(deployDirArg: string | undefined, args: string[]):
   if (!deployDirArg) usageExit(`orbit: update --measure requires --dir <deployment> (${UPDATE_MEASURE_USAGE.slice("orbit: ".length)})`);
   const targetDir = resolve(deployDirArg);
   if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) usageExit("orbit: update --measure: the deployment directory is not a directory.");
+  const adapter = createInContainerAdapter({ env: { ...process.env, PGOPTIONS: "-c default_transaction_read_only=on" }, strictDocumentWalk: true });
   runUpdateMeasure({
-    capacity: createInContainerAdapter({ env: { ...process.env, PGOPTIONS: "-c default_transaction_read_only=on" }, strictDocumentWalk: true }),
+    // The measuring run's own words: the adapter's refusals are the restore capacity check's ("preflight/capacity failed; ...").
+    capacity: {
+      measureLiveDatabaseSizeBytes: () => measuredOrRefused(() => adapter.measureLiveDatabaseSizeBytes(), "the database's size could not be read."),
+      measureLiveDocumentTreeKib: (onEntries) => measuredOrRefused(() => adapter.measureLiveDocumentTreeKib(onEntries), "a document folder could not be read."),
+    },
     emit: (line) => process.stdout.write(`${line}\n`),
   }).then(
     (result) => process.exit(result.exitCode),

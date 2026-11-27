@@ -429,11 +429,12 @@ installer's events queued before them, are written as they happen, not after
 the engine has run. There is no stall message: a measurement that has
 stopped moving shows no more events, and an interrupt (Ctrl-C, TERM, HUP)
 stops and removes the one-off and exits with the signal's status, nothing
-changed. On a terminal, where the events are shown in the terminal's own
-form as before, they also read in plain words on stderr as they happen:
+changed. On a terminal they read in plain words on stderr as they happen:
 `Orbit installer: Measuring Orbit's database and documents for the backup.`
 and `Orbit installer: Still measuring Orbit's database and documents for the
-backup (<n> s).` However long it runs, what the installer keeps of the
+backup (<n> s).` There the starting event is also shown once in the
+terminal's own form, as before; a waiting event is its plain words only, so
+no heartbeat is shown again later. However long it runs, what the installer keeps of the
 one-off's output is bounded and the sizes line is never lost. A one-off that
 exits non-zero, because the measuring failed (a document folder it cannot
 read fails it rather than counting short), ends the run before the plan run

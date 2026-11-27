@@ -3245,8 +3245,8 @@ check_update_readiness() {
 # with no time limit (measure_update_sizes); the backup needs about twice their
 # sum (the bundle and its scratch), a rollback about that again. Free space
 # in the backup folder's filesystem below the backup's needs refuses the
-# update before anything changes; below twice them, the plan line says
-# rollback-room=no.
+# update before anything changes; below `rollback-needs` (twice them,
+# check_backup_room), the plan line says rollback-room=no.
 
 readonly backup_database_not_running="Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again."
 readonly backup_sizes_not_measured="Orbit couldn't measure its database and documents, so the update cannot check there is room for its backup. Nothing has changed. Run the update again; if it stops here again, keep these lines when you ask for help."
@@ -3297,50 +3297,75 @@ read_update_sizes() {
 # progress). An interrupt stops and removes the one-off as the readiness
 # check does, and nothing has changed. What the installer keeps of the
 # one-off's stdout stays bounded however long it runs, and no amount of
-# progress can push the sizes line out: each line is cut to
-# update_measure_line_cap bytes as it streams, and the reader keeps a count
-# of the lines, the first two sizes-shaped lines (a second makes them
-# unreadable) and, for a failure, the first 20 lines as notes, as the
-# readiness check keeps its own.
+# progress can push the sizes line out: the reader keeps at most
+# update_measure_line_cap bytes of each line, and a count of the lines, the
+# first two sizes-shaped lines (a second makes them unreadable) and, for a
+# failure, the first 20 lines as notes, as the readiness check keeps its
+# own. Nothing stands between the one-off and the reader: a filter writing
+# to a pipe holds its output back (`cut` until about 4 KB), and the
+# heartbeat would not move.
 
 readonly update_measure_line_cap=1024
 
 # update_measure_event <state> <action> <words>: the measuring step's
-# backup-space event, out as it happens. installer-ui.sh is sourced only from
-# the deployment the engine commits, so until then events are queued and
-# come out after the engine has run; a heartbeat that waits for the engine
-# is no heartbeat. So on a plain stream the queue (this event last) is
-# written now, in the order and form it would have had. On a terminal the
-# event stays queued, to be shown in the terminal's own form as before, and
-# its plain words are written now.
+# backup-space event, out as it happens. The measuring step always comes
+# before the engine runs, so installer-ui.sh is not loaded yet (it is
+# sourced only from the deployment the engine commits) and events are
+# queued, to come out after the engine has run; a heartbeat that waits for
+# the engine is no heartbeat. So on a plain stream the queue (this event
+# last) is written now, in the order and form it would have had. On a
+# terminal the event's plain words are written now, on stderr; the starting
+# event is also queued once, to be shown in the terminal's own form as
+# before, and a heartbeat is never queued, so no stale heartbeat is
+# replayed later.
 update_measure_event() {
-  installer_ui_event backup backup "$1" backup-space "$2"
-  [[ "$installer_ui_loaded" != 1 ]] || return 0
   if [[ "$plain_mode" != 1 && "${ORBIT_INSTALLER_PLAIN:-0}" != 1 && -t 1 && ! -v NO_COLOR && "${TERM:-}" != dumb ]]; then
+    [[ "$1" == waiting ]] || installer_ui_event backup backup "$1" backup-space "$2"
     printf 'Orbit installer: %s\n' "$3" >&2 || true
   else
+    installer_ui_event backup backup "$1" backup-space "$2"
     flush_pending_ui_events 2>/dev/null || true
   fi
 }
 
 # update_measure_reader <work-dir>: the end of the measuring one-off's
-# pipeline. Writes `seen` (lines so far), `sizes` and `notes` there.
+# pipeline, reading its stdout straight from the pipe, so each line is acted
+# on as it arrives. Writes `seen` (lines begun so far), `sizes` and `notes`
+# there; returns 1 when it cannot write one of them. A line is read in
+# pieces: `read -n` under LC_ALL=C returns after update_measure_line_cap
+# bytes, or at a newline, which it consumes and does not keep. The first
+# piece is the line as kept; a full-length piece may have more behind it,
+# which is read and thrown away piece by piece up to the newline, so a line
+# of any length is never held whole and costs no more than its bytes. A
+# piece shorter than the cap ended its line (an empty one: the newline just
+# after a full piece). At the end of input with no newline, read fails with
+# what it read, which still counts as a line. bash drops a NUL byte without
+# counting it, so a NUL neither ends a piece nor shortens one.
 update_measure_reader() {
-  local dir="$1" line seen=0 sizes=0 notes=0
-  while IFS= read -r line || [[ -n "$line" ]]; do
+  local dir="$1" piece line more=1 rest=0 seen=0 sizes=0 notes=0
+  local LC_ALL=C
+  while ((more)); do
+    piece=""
+    IFS= read -r -n "$update_measure_line_cap" piece || more=0
+    if ((rest)); then
+      ((${#piece} == update_measure_line_cap)) || rest=0
+      continue
+    fi
+    ((more)) || [[ -n "$piece" ]] || break
+    ((${#piece} < update_measure_line_cap)) || rest=1
     seen=$((seen + 1))
-    if [[ "$line" == "update-measure: sizes"* ]] && ((sizes < 2)); then
-      printf '%s\n' "$line" >>"$dir/sizes"
+    if [[ "$piece" == "update-measure: sizes"* ]] && ((sizes < 2)); then
+      printf '%s\n' "$piece" >>"$dir/sizes" || return 1
       sizes=$((sizes + 1))
     fi
     if ((notes < 20)); then
-      line="${line//[[:cntrl:]]/}"
+      line="${piece//[[:cntrl:]]/}"
       if [[ -n "$line" ]]; then
-        printf '%s\n' "${line:0:400}" >>"$dir/notes"
+        printf '%s\n' "${line:0:400}" >>"$dir/notes" || return 1
         notes=$((notes + 1))
       fi
     fi
-    printf '%s\n' "$seen" >"$dir/seen"
+    printf '%s\n' "$seen" >"$dir/seen" || return 1
   done
 }
 
@@ -3357,6 +3382,7 @@ measure_update_sizes() {
   installer_ui_phase=backup
   installer_ui_component=backup
   local compose_project_name overlay status=0 measure_pid interrupted="" line sizes=""
+  local -a statuses
   local measure_name="orbit-update-measure-$$" ticks=0 beat=$((10#$readiness_poll_seconds * 10)) seen snapshot=0 reported=0
   local started="$SECONDS"
   update_measure_event starting check "Measuring Orbit's database and documents for the backup."
@@ -3375,14 +3401,18 @@ measure_update_sizes() {
   trap 'interrupted=130' INT; trap 'interrupted=143' TERM; trap 'interrupted=129' HUP
   (
     trap - INT TERM HUP
-    set +e # the one-off's own status, not the reader's
+    set +e # the one-off's own status, then the reader's
     # The first element writes its own pid and becomes the compose client,
-    # so an interrupt can reach it; no `timeout` (#1986).
+    # so an interrupt can reach it; no `timeout` (#1986). Its stdout goes
+    # straight to the reader. A reader that fails is a failed measurement.
     { printf '%s' "$BASHPID" >"$update_readiness_work_dir/one-off.pid"
       exec "${compose_argv[@]}" run --rm --no-deps -T --name "$measure_name" -v "${target_dir}:/orbit-deploy:ro" \
         --entrypoint node orbit-app /opt/orbit/cli/orbit.js update --measure --dir /orbit-deploy </dev/null; } |
-      LC_ALL=C cut -b "1-${update_measure_line_cap}" | update_measure_reader "$update_readiness_work_dir" 2>/dev/null
-    exit "${PIPESTATUS[0]}"
+      update_measure_reader "$update_readiness_work_dir"
+    statuses=("${PIPESTATUS[@]}")
+    ((statuses[0] == 0)) || exit "${statuses[0]}"
+    ((statuses[1] == 0)) || exit 1
+    exit 0
   ) &
   measure_pid=$!
   while [[ -z "$interrupted" ]] && kill -0 "$measure_pid" 2>/dev/null; do
@@ -3405,8 +3435,12 @@ measure_update_sizes() {
   wait "$measure_pid" || status=$?
   trap - INT TERM HUP
   eval "$(<"$update_readiness_work_dir/traps")"
-  # A signal between the loop and the restore: nothing is running now.
-  [[ -z "$interrupted" ]] || exit "$interrupted"
+  # A signal between the loop and the restore: the client has ended, but
+  # the one-off may outlive it, so its container is removed too.
+  if [[ -n "$interrupted" ]]; then
+    remove_update_readiness_one_off "$measure_name"
+    exit "$interrupted"
+  fi
   if ((status == 0)); then
     [[ ! -f "$update_readiness_work_dir/sizes" ]] || sizes="$(<"$update_readiness_work_dir/sizes")" || sizes=""
     rm -rf -- "$update_readiness_work_dir" || true
