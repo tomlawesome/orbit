@@ -12,8 +12,11 @@
 //  - lock file unusable (symlink, not a regular file, ...): skipped as above, the line
 //    names the lock file, which is never opened, followed or replaced;
 //  - no `flock` on PATH: retirement goes ahead without the lock, one line says so;
-//  - a fresh install, or a run with no retirement due, never touches the lock and
-//    never creates the backups folder.
+//  - a fresh install, or a run with no retirement due, never touches the lock; a
+//    fresh install never creates the backups folder.
+// Since #1986 every update makes the backups folder for its own backup once its
+// plan has passed, and refuses (backup-space) before the retirement when that
+// path is there but is not a folder; the cases below that touch either say so.
 // The lock is probed from outside with a second, independent `flock -n`, from
 // `mv` / `rm` shims placed ahead of the real ones on PATH.
 
@@ -346,15 +349,29 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expectUntouched(targetDir, snap);
   });
 
-  it("3: a backups folder that cannot hold the lock file (a regular file in its place): skipped, exit 0, nothing changed", () => {
+  it("3: a backups folder that cannot hold the lock file (not writable): skipped, the line names the lock file, exit 0, nothing changed", () => {
+    const targetDir = withSmtpLines(installedFolder());
+    const snap = before(targetDir);
+    mkdirSync(backupsDir(targetDir), { mode: 0o500 });
+    const result = update(targetDir);
+    expect(result.status).toBe(0);
+    expect(stdoutLines(result).some((entry) => entry.includes("can't be used") && entry.includes(lockOf(targetDir)))).toBe(true);
+    expect(result.stdout).not.toContain(COMPLETION_LINE);
+    expect(readdirSync(backupsDir(targetDir))).toEqual([]);
+    expectUntouched(targetDir, snap);
+  });
+
+  it("3: a regular file where the backups folder goes: the update refuses for its own backup before the retirement (#1986), nothing changed", () => {
     const targetDir = withSmtpLines(installedFolder());
     const snap = before(targetDir);
     writeFileSync(backupsDir(targetDir), "not a folder\n");
     const result = update(targetDir);
-    expect(result.status).toBe(0);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toContain("reason=backup-space");
     expect(result.stdout).not.toContain(COMPLETION_LINE);
     expect(readFileSync(backupsDir(targetDir), "utf8")).toBe("not a folder\n");
     expectUntouched(targetDir, snap);
+    expect(upCalls(result)).toHaveLength(0);
   });
 
   it("the backups folder follows ORBIT_BACKUP_DIR, relative to the target: a lock held there stops the retirement", () => {
@@ -404,12 +421,12 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expect(result.stdout).not.toContain(HELD_LINE);
   });
 
-  it("6: a deployment with no SMTP artefacts: no lock file and no backups folder appear", () => {
+  it("6: a deployment with no SMTP artefacts: no lock file appears, and the backups folder the update makes for its backup (#1986) stays empty", () => {
     const targetDir = installedFolder();
     const result = update(targetDir);
     expect(result.status).toBe(0);
-    expect(existsSync(backupsDir(targetDir))).toBe(false);
     expect(existsSync(lockOf(targetDir))).toBe(false);
+    expect(readdirSync(backupsDir(targetDir))).toEqual([]);
   });
 
   it("6: a fresh install does not touch the lock or create the backups folder", () => {
