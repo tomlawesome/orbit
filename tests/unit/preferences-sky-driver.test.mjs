@@ -129,7 +129,7 @@ describe("PUT /api/preferences skyDriver", () => {
     stubDatabase();
     const response = await put(whole({ theme: "dawn", textSize: "large", emailNotifications: false, labelDays: 7, skyDriver: "warning" }));
     expect((await response.json()).preference).toEqual({
-      theme: "dawn", textSize: "large", emailNotifications: false, pushNotifications: true, labelDays: 7, skyDriver: "warning", planetSize: "cost", importanceOfferDismissed: false,
+      theme: "dawn", textSize: "large", emailNotifications: false, pushNotifications: true, labelDays: 7, skyDriver: "warning", planetSize: "cost", importanceOfferDismissed: false, recoveryBundleWarningDismissedAt: null,
     });
   });
 });
