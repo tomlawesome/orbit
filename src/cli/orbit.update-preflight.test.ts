@@ -220,99 +220,70 @@ describe("runUpdatePreflight, the function the command calls", () => {
   });
 });
 
-// #1986 (slice 3 of #1573): the preflight also reports the sizes the backup's
-// room check needs, as one more stdout line,
-// `update-preflight: sizes database=<bytes> documents=<bytes>`, from the same
-// two measurements the restore capacity check uses. Naming choice (the issue
-// names no TypeScript API): runUpdatePreflight takes an optional `capacity`
-// port with the adapter's own method names, measureLiveDatabaseSizeBytes()
-// (bytes) and measureLiveDocumentTreeKib() (KiB, printed as bytes, x 1024);
-// the command passes the in-container adapter. The CLI process cannot be run
-// with a database here (the password secret path is fixed), so the line is
-// proven on the function the command calls.
-describe("runUpdatePreflight, the sizes line (#1986)", () => {
-  const ready = async (capacity?: unknown) => {
+// #1986 (measure note, section 1): the preflight is readiness only again. It
+// measures nothing and prints no sizes line: the sizes come from
+// `orbit update --measure` (src/cli/orbit.update-measure-1986.test.ts). This
+// replaces the earlier tests that had the preflight print
+// `update-preflight: sizes ...` through an optional `capacity` port, which
+// nothing released ever printed. The old port is still passed below, as a
+// caller that had not been updated would, to see that it is never asked.
+describe("runUpdatePreflight prints no sizes line and measures nothing (#1986)", () => {
+  const asked: string[] = [];
+  const capacity = {
+    measureLiveDatabaseSizeBytes: () => {
+      asked.push("database");
+      return 123456;
+    },
+    measureLiveDocumentTreeKib: () => {
+      asked.push("documents");
+      return 2048;
+    },
+  };
+  const ready = async (options: Record<string, unknown> = {}) => {
     const applied = await readExpectedMigrationHashes(MIGRATIONS);
     return (runUpdatePreflight as (options: unknown) => Promise<{ ready: boolean; exitCode: number; lines: string[] }>)({
       migrationsFolder: MIGRATIONS,
       preconditions: [],
-      capacity,
       query: async (sql: string) => (sql.includes("__drizzle_migrations") ? applied.map((entry) => [entry.hash]) : [["0"]]),
+      ...options,
     });
   };
-  const measuring = (databaseBytes: number | Error, documentKib: number | Error) => ({
-    measureLiveDatabaseSizeBytes: () => {
-      if (databaseBytes instanceof Error) throw databaseBytes;
-      return databaseBytes;
-    },
-    measureLiveDocumentTreeKib: () => {
-      if (documentKib instanceof Error) throw documentKib;
-      return documentKib;
-    },
+
+  it("a ready answer is the ready line alone, and neither measurement is called", async () => {
+    asked.length = 0;
+    const result = await ready({ capacity });
+    expect(result).toMatchObject({ ready: true, exitCode: 0, lines: ["update-preflight: ready"] });
+    expect(result.lines.join("\n")).not.toContain("sizes");
+    expect(asked, "no measurement was called").toEqual([]);
   });
 
-  it("prints the sizes line with the measured values, documents in bytes, beside the ready line", async () => {
-    const result = await ready(measuring(123456, 2048));
-    expect(result).toMatchObject({ ready: true, exitCode: 0 });
-    expect(result.lines).toContain("update-preflight: ready");
-    expect(result.lines).toContain(`update-preflight: sizes database=123456 documents=${2048 * 1024}`);
-    expect(result.lines.filter((line) => line.startsWith("update-preflight: sizes "))).toHaveLength(1);
-  });
-
-  it("prints zero sizes as 0, not as a missing line", async () => {
-    const result = await ready(measuring(0, 0));
-    expect(result.lines).toContain("update-preflight: sizes database=0 documents=0");
-  });
-
-  it("a database measurement failure prints no sizes line: the preflight rejects, as it does when a query fails", async () => {
-    await expect(ready(measuring(new Error("capacity-measurement-invalid"), 10))).rejects.toThrow();
-  });
-
-  it("a document measurement failure prints no sizes line: the preflight rejects", async () => {
-    await expect(ready(measuring(10, new Error("capacity-measurement-invalid")))).rejects.toThrow();
-  });
-
-  it("without a capacity port the lines are exactly as before (no sizes line)", async () => {
-    const result = await ready(undefined);
-    expect(result.lines).toEqual(["update-preflight: ready"]);
-  });
-  it("hands over the ready line before measuring starts, so a failed measurement still leaves it out (#1986)", async () => {
-    const applied = await readExpectedMigrationHashes(MIGRATIONS);
+  it("what it hands to emit is the ready line alone", async () => {
+    asked.length = 0;
     const emitted: string[] = [];
-    const seenBeforeMeasuring: string[][] = [];
-    const capacity = {
-      measureLiveDatabaseSizeBytes: () => {
-        seenBeforeMeasuring.push([...emitted]);
-        return 10;
-      },
-      measureLiveDocumentTreeKib: () => {
-        throw new Error("EACCES");
-      },
-    };
-    await expect(
-      runUpdatePreflight({
-        migrationsFolder: MIGRATIONS,
-        preconditions: [],
-        capacity,
-        emit: (line) => emitted.push(line),
-        query: async (sql: string) => (sql.includes("__drizzle_migrations") ? applied.map((entry) => [entry.hash]) : [["0"]]),
-      }),
-    ).rejects.toThrow();
-    expect(seenBeforeMeasuring).toEqual([["update-preflight: ready"]]);
+    const result = await ready({ capacity, emit: (line: string) => emitted.push(line) });
     expect(emitted).toEqual(["update-preflight: ready"]);
+    expect(emitted).toEqual(result.lines);
+    expect(asked).toEqual([]);
   });
 
-  it("with emit, a ready answer hands over the ready line and then the sizes line, as the result lists them", async () => {
-    const applied = await readExpectedMigrationHashes(MIGRATIONS);
-    const emitted: string[] = [];
-    const result = await runUpdatePreflight({
-      migrationsFolder: MIGRATIONS,
-      preconditions: [],
-      capacity: measuring(5, 1),
-      emit: (line) => emitted.push(line),
-      query: async (sql: string) => (sql.includes("__drizzle_migrations") ? applied.map((entry) => [entry.hash]) : [["0"]]),
+  it("a blocked answer is unchanged and measures nothing either", async () => {
+    asked.length = 0;
+    const result = await ready({
+      capacity,
+      preconditions: [{ migrationTag: "9999_pending_contract", column: "documents.content_sha256", description: "plain content hashes", pendingSql: "SELECT count(*) FROM documents", remedy: ["Run the update again later."] }],
+      migrationsFolder: imageCarrying(["9999_pending_contract"]),
+      query: async (sql: string) => {
+        const applied = await readExpectedMigrationHashes(MIGRATIONS);
+        if (sql.includes("__drizzle_migrations")) return applied.map((entry) => [entry.hash]);
+        return [["3"]];
+      },
     });
-    expect(emitted).toEqual(result.lines);
-    expect(emitted).toEqual(["update-preflight: ready", "update-preflight: sizes database=5 documents=1024"]);
+    expect(result.lines).toEqual(["update-preflight: blocked documents.content_sha256 rows=3", "Run the update again later."]);
+    expect(asked).toEqual([]);
+  });
+
+  it("with no capacity port the lines are exactly the ready line", async () => {
+    const result = await ready();
+    expect(result.lines).toEqual(["update-preflight: ready"]);
   });
 });

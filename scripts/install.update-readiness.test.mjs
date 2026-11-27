@@ -78,8 +78,8 @@ describe("install.sh --update: the update readiness check (#1779, guarantee 69)"
   });
 
   it("runs the one-off once on an update with the database answering, and goes on to the engine when it exits 0", () => {
-    // #1986: the ready answer carries the sizes line the backup's room check reads.
-    const result = update({}, { FAKE_READINESS_EXIT: "0", FAKE_READINESS_STDOUT: "update-preflight: ready\nupdate-preflight: sizes database=1024 documents=1024\n" });
+    // #1986 (measure-1986 note, section 1): the ready answer is the ready line alone; the sizes come from the measuring one-off.
+    const result = update({}, { FAKE_READINESS_EXIT: "0", FAKE_READINESS_STDOUT: "update-preflight: ready\n" });
     expect(preflightCalls(result)).toHaveLength(1);
     expect(result.stdout).not.toContain("reason=update-readiness");
     expect(result.engineRuns, "the engine ran").toHaveLength(2); // #1984: the plan run, then the apply run

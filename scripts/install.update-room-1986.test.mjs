@@ -1,8 +1,9 @@
 // #1986 (slice 3 of #1573): an update refuses when there is no room for its
 // backup, and says how much is needed. Written from the issue's specification
 // alone, before the change. install.sh reads the sizes line the new image's
-// `orbit update --preflight` prints (the fake docker's readiness one-off:
-// FAKE_READINESS_STDOUT), measures the free space of the backup folder's
+// `orbit update --measure` prints (the fake docker's measuring one-off:
+// FAKE_MEASURE_STDOUT; moved there from the readiness one-off by the note on
+// #1986, "measuring becomes its own step", sections 1 and 2), measures the free space of the backup folder's
 // filesystem (the fake bin's df and stat answer FAKE_FREE_BYTES, #1986), and
 // compares: needs = 2 x (database + documents), refuse below needs, rollback
 // room short below 2 x needs. The real engine runs against the fake docker.
@@ -27,11 +28,10 @@ vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
 const MIB = 1024 * 1024;
 const NEEDS = 300 * MIB;
-const sizes = (database, documents) => `update-preflight: ready\nupdate-preflight: sizes database=${database} documents=${documents}\n`;
+const sizes = (database, documents) => `update-measure: database\nupdate-measure: sizes database=${database} documents=${documents}\n`;
 const STANDARD_SIZES = sizes(100 * MIB, 50 * MIB);
 const UNREADABLE = "Orbit could not read the size of its data, so the update cannot check there is room for its backup. Check that Orbit is running from this folder (or run Repair), then run the update again.";
 const NOT_MEASURED = "Orbit couldn't measure its database and documents, so the update cannot check there is room for its backup. Nothing has changed. Run the update again; if it stops here again, keep these lines when you ask for help.";
-const NOT_MEASURED_EVENT = "phase=backup component=backup state=failed reason=backup-space action=retry";
 const NOT_RUNNING = "Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again.";
 
 function installed() {
@@ -68,7 +68,7 @@ describe("install.sh --update: not enough room for the backup (#1986)", () => {
   it("refuses with the exact message, the backup-space event and exit 1, running no backup.sh and changing nothing", () => {
     const { targetDir, marker } = installed();
     const before = targetEntries(targetDir);
-    const result = update(targetDir, ["--plain", "--update"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(200 * MIB) });
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(200 * MIB) });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(
       `Not enough room for the backup: about 300.0 MB is needed in ${realPath(targetDir)}/backups and 200.0 MB is free. Free some space, or set ORBIT_BACKUP_DIR to a folder with room, then run the update again.`,
@@ -83,10 +83,10 @@ describe("install.sh --update: not enough room for the backup (#1986)", () => {
   // the plan has passed. So a room refusal leaves no backup folder behind.
   it("a room refusal leaves no backup folder; an update that goes on makes it mode 0700, as backup.sh does", () => {
     const short = installed();
-    expect(update(short.targetDir, ["--plain", "--update"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(200 * MIB) }).status).toBe(1);
+    expect(update(short.targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(200 * MIB) }).status).toBe(1);
     expect(existsSync(join(short.targetDir, "backups"))).toBe(false);
     const { targetDir } = installed();
-    const result = update(targetDir, ["--plain", "--update"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB) });
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB) });
     expect(result.status, result.stderr).toBe(0);
     expect(statSync(join(targetDir, "backups")).mode & 0o777).toBe(0o700);
   });
@@ -94,7 +94,7 @@ describe("install.sh --update: not enough room for the backup (#1986)", () => {
   it("a --plan run refuses the same way (the room check comes before the plan run, before anything changes)", () => {
     const { targetDir, marker } = installed();
     const before = targetEntries(targetDir);
-    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(200 * MIB) });
+    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(200 * MIB) });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("Not enough room for the backup: about 300.0 MB is needed");
     expect(refusalEvents(result.stdout)).toHaveLength(1);
@@ -103,7 +103,7 @@ describe("install.sh --update: not enough room for the backup (#1986)", () => {
 
   it("free exactly equal to needs is room enough (the refusal is free < needs)", () => {
     const { targetDir } = installed();
-    const result = update(targetDir, ["--plain", "--update"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(NEEDS) });
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(NEEDS) });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).not.toContain("Not enough room");
     expect(planFields(planLines(result.stdout)[0])).toMatchObject({ needs: String(NEEDS), free: String(NEEDS), "rollback-room": "no" });
@@ -112,7 +112,7 @@ describe("install.sh --update: not enough room for the backup (#1986)", () => {
   it("reads sizes as a person does in the message: 1234567890 bytes needed reads 1.2 GB, 52428800 free reads 50.0 MB", () => {
     const { targetDir } = installed();
     // 2 x (600000000 + 17283945) = 1234567890.
-    const result = update(targetDir, ["--plain", "--update"], { FAKE_READINESS_STDOUT: sizes(600000000, 17283945), FAKE_FREE_BYTES: "52428800" });
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: sizes(600000000, 17283945), FAKE_FREE_BYTES: "52428800" });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("about 1.2 GB is needed in ");
     expect(result.stderr).toContain(" and 50.0 MB is free. ");
@@ -130,7 +130,7 @@ describe("install.sh --update on a terminal: the review question and the room (#
   it("short of room: refuses before the plan run, and the review question is never shown", async () => {
     const { targetDir, marker } = installed();
     const before = targetEntries(targetDir);
-    const result = await runInstallOnTerminal(targetDir, { ...own(), FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(200 * MIB) }, [], ["--update"]);
+    const result = await runInstallOnTerminal(targetDir, { ...own(), FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(200 * MIB) }, [], ["--update"]);
     const output = result.stdout + result.stderr;
     expect(result.status, output).toBe(1);
     expect(output).toContain("Not enough room for the backup: about 300.0 MB is needed");
@@ -146,7 +146,7 @@ describe("install.sh --update on a terminal: the review question and the room (#
     const { targetDir } = installed();
     const result = await runInstallOnTerminal(
       targetDir,
-      { ...own(), FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB) },
+      { ...own(), FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB) },
       [{ after: "Choose [yes/no]", input: "2\r" }],
       ["--update"],
     );
@@ -163,7 +163,7 @@ describe("install.sh --update on a terminal: the review question and the room (#
 describe("install.sh --update: room for the backup, short or ample room for a rollback (#1986)", () => {
   it("between needs and 2 x needs: proceeds, with needs, free and rollback-room=no in the plan line", () => {
     const { targetDir } = installed();
-    const result = update(targetDir, ["--plain", "--update"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB) });
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB) });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).not.toContain("Not enough room");
     expect(refusalEvents(result.stdout)).toEqual([]);
@@ -175,7 +175,7 @@ describe("install.sh --update: room for the backup, short or ample room for a ro
   it("at 2 x needs and above: proceeds with rollback-room=yes", () => {
     for (const free of [2 * NEEDS, 4 * 1024 * MIB]) {
       const { targetDir } = installed();
-      const result = update(targetDir, ["--plain", "--update"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(free) });
+      const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(free) });
       expect(result.status, result.stderr).toBe(0);
       const [line] = planLines(result.stdout);
       expect(planFields(line)).toMatchObject({ needs: String(NEEDS), free: String(free), "rollback-room": "yes" });
@@ -184,7 +184,7 @@ describe("install.sh --update: room for the backup, short or ample room for a ro
 
   it("a --plan run with room exits 0 and the plan line carries the figures", () => {
     const { targetDir } = installed();
-    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB) });
+    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB) });
     expect(result.status, result.stderr).toBe(0);
     expect(planFields(planLines(result.stdout)[0])).toMatchObject({ needs: String(NEEDS), free: String(400 * MIB), "rollback-room": "no" });
   });
@@ -193,7 +193,7 @@ describe("install.sh --update: room for the backup, short or ample room for a ro
   // which measures before the plan run.
   it("the plan run is given the figures for its review screen", () => {
     const { targetDir } = installed();
-    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB) });
+    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB) });
     expect(result.status, result.stderr).toBe(0);
     const [plan] = result.engineRuns;
     expect(plan.rest).toContain("--plan");
@@ -202,7 +202,7 @@ describe("install.sh --update: room for the backup, short or ample room for a ro
 
   it("the figures use the sizes line the one-off printed, not a fixed number (zero documents)", () => {
     const { targetDir } = installed();
-    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_READINESS_STDOUT: sizes(10 * MIB, 0), FAKE_FREE_BYTES: String(1024 * MIB) });
+    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_MEASURE_STDOUT: sizes(10 * MIB, 0), FAKE_FREE_BYTES: String(1024 * MIB) });
     expect(result.status, result.stderr).toBe(0);
     expect(planFields(planLines(result.stdout)[0])).toMatchObject({ needs: String(20 * MIB), "rollback-room": "yes" });
   });
@@ -212,7 +212,7 @@ describe("install.sh --update: the sizes line is missing or unreadable (#1986)",
   it("absent: the update stops as 'database not running', before anything changes", () => {
     const { targetDir, marker } = installed();
     const before = targetEntries(targetDir);
-    const result = update(targetDir, ["--plain", "--update"], { FAKE_READINESS_STDOUT: "update-preflight: ready\n", FAKE_FREE_BYTES: String(4096 * MIB) });
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: "update-measure: database\n", FAKE_FREE_BYTES: String(4096 * MIB) });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain(NOT_RUNNING);
     expect(result.stderr).not.toContain("Not enough room");
@@ -225,21 +225,23 @@ describe("install.sh --update: the sizes line is missing or unreadable (#1986)",
     const result = update(targetDir, ["--plain", "--update"], { FAKE_PROBE_FAIL: "orbit-db", FAKE_FREE_BYTES: String(4096 * MIB) });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain(NOT_RUNNING);
+    expect(result.measureOneOffs, "a database that is not running is not measured").toEqual([]);
     expectNothingChanged(result, targetDir, before, marker);
   });
 
   it.each([
-    ["a non-numeric database size", "update-preflight: sizes database=lots documents=5\n"],
-    ["a non-numeric documents size", "update-preflight: sizes database=5 documents=\n"],
-    ["a size in exponent form", "update-preflight: sizes database=1e9 documents=5\n"],
-    ["a negative size", "update-preflight: sizes database=-5 documents=5\n"],
-    ["a field longer than 40 characters", `update-preflight: sizes database=${"1".repeat(41)} documents=5\n`],
-    ["a third field", "update-preflight: sizes database=5 documents=5 extra=1\n"],
-    ["a missing field", "update-preflight: sizes database=5\n"],
+    ["a non-numeric database size", "update-measure: sizes database=lots documents=5\n"],
+    ["a non-numeric documents size", "update-measure: sizes database=5 documents=\n"],
+    ["a size in exponent form", "update-measure: sizes database=1e9 documents=5\n"],
+    ["a negative size", "update-measure: sizes database=-5 documents=5\n"],
+    ["a field longer than 40 characters", `update-measure: sizes database=${"1".repeat(41)} documents=5\n`],
+    ["a third field", "update-measure: sizes database=5 documents=5 extra=1\n"],
+    ["a missing field", "update-measure: sizes database=5\n"],
+    ["a repeated sizes line", "update-measure: sizes database=5 documents=5\nupdate-measure: sizes database=5 documents=5\n"],
   ])("%s: refused as unreadable, nothing changed, no room figure invented", (_name, line) => {
     const { targetDir, marker } = installed();
     const before = targetEntries(targetDir);
-    const result = update(targetDir, ["--plain", "--update"], { FAKE_READINESS_STDOUT: `update-preflight: ready\n${line}`, FAKE_FREE_BYTES: String(4096 * MIB) });
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: `update-measure: database\n${line}`, FAKE_FREE_BYTES: String(4096 * MIB) });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain(UNREADABLE);
     expect(refusalEvents(result.stdout)).toHaveLength(1);
@@ -259,7 +261,7 @@ describe("install.sh --update: where and how the free space is measured (#1986)"
     const log = freeLog();
     const before = targetEntries(targetDir);
     const result = update(targetDir, ["--plain", "--update", "--plan"], {
-      FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), FAKE_FREE_LOG: log, ORBIT_BACKUP_DIR: "deep/nested/backups",
+      FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), FAKE_FREE_LOG: log, ORBIT_BACKUP_DIR: "deep/nested/backups",
     });
     expect(result.status, result.stderr).toBe(0);
     expect(asked(log).length).toBeGreaterThan(0);
@@ -271,7 +273,7 @@ describe("install.sh --update: where and how the free space is measured (#1986)"
     const { targetDir } = installed();
     const before = targetEntries(targetDir);
     const result = update(targetDir, ["--plain", "--update"], {
-      FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), ORBIT_BACKUP_DIR: "deep/nested/backups",
+      FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), ORBIT_BACKUP_DIR: "deep/nested/backups",
       // The application fails its health check once the services are up: the apply run fails.
       FAKE_PROBE_FAIL: "orbit-app", FAKE_PROBE_FAIL_AFTER_UP: "1",
     });
@@ -283,7 +285,7 @@ describe("install.sh --update: where and how the free space is measured (#1986)"
 
   it("the control: an update that finishes keeps the folder it made, mode 0700, and its parents", () => {
     const { targetDir } = installed();
-    const result = update(targetDir, ["--plain", "--update"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), ORBIT_BACKUP_DIR: "deep/nested/backups" });
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), ORBIT_BACKUP_DIR: "deep/nested/backups" });
     expect(result.status, result.stderr).toBe(0);
     expect(statSync(join(targetDir, "deep", "nested", "backups")).mode & 0o777).toBe(0o700);
   });
@@ -292,7 +294,7 @@ describe("install.sh --update: where and how the free space is measured (#1986)"
     const { targetDir } = installed();
     const log = freeLog();
     const result = update(targetDir, ["--plain", "--update", "--plan"], {
-      FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), FAKE_FREE_LOG: log,
+      FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), FAKE_FREE_LOG: log,
       FAKE_STAT_FS_FAIL: "1", FAKE_DF_DEVICE: "my backup disk", FAKE_DF_MOUNT: "/mnt/my backups",
     });
     expect(result.status, result.stderr).toBe(0);
@@ -303,7 +305,7 @@ describe("install.sh --update: where and how the free space is measured (#1986)"
   it("rounds the free figure down and the needs up, so a refusal never reads the same figure twice", () => {
     const { targetDir } = installed();
     // needs = 2 x 644245094 = 1288490188 (just under 1.2 GB); free 3276 bytes less.
-    const result = update(targetDir, ["--plain", "--update"], { FAKE_READINESS_STDOUT: sizes(644245094, 0), FAKE_FREE_BYTES: "1288486912" });
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: sizes(644245094, 0), FAKE_FREE_BYTES: "1288486912" });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("about 1.2 GB is needed in ");
     expect(result.stderr).toContain(" and 1.1 GB is free. ");
@@ -312,7 +314,7 @@ describe("install.sh --update: where and how the free space is measured (#1986)"
   it("emits the starting event before it measures, so a folder that cannot be measured still shows it first", () => {
     const { targetDir } = installed();
     writeFileSync(join(targetDir, "not-a-folder"), "");
-    const result = update(targetDir, ["--plain", "--update"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), ORBIT_BACKUP_DIR: "not-a-folder" });
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), ORBIT_BACKUP_DIR: "not-a-folder" });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("Could not measure the free space in ");
     const backupEvents = eventLines(result.stdout).filter((line) => line.startsWith("phase=backup "));
@@ -323,31 +325,36 @@ describe("install.sh --update: where and how the free space is measured (#1986)"
   });
 });
 
-// Added by the build (coordinator, with the review of d31f64051): the preflight
-// prints its ready line before it measures, so a measuring failure is never
-// reported as a readiness doubt.
-describe("install.sh --update: the ready line came, the sizes did not (#1986)", () => {
+// Changed by the note on #1986 ("measuring becomes its own step", sections 2
+// and 4.8): the preflight no longer measures, so a failure or a timeout after
+// its ready line is a readiness failure, never `backup-space`. The special case
+// that turned it into "could not measure" is gone. (The measuring one-off's own
+// failures are in scripts/install.update-measure-1986.test.mjs.)
+describe("install.sh --update: the ready line came, then the readiness check failed (#1986)", () => {
+  const READINESS_TERMINAL = "phase=identity component=image state=failed reason=update-readiness action=retry";
   it.each([
-    ["the preflight ran out of time while measuring", { FAKE_READINESS_EXIT: "124" }],
-    ["the document walk failed", {
+    ["the preflight ran out of time after its ready line", { FAKE_READINESS_EXIT: "124" }, true],
+    ["the preflight failed after its ready line", {
       FAKE_READINESS_EXIT: "1",
-      FAKE_READINESS_STDERR: "orbit: update --preflight: the database and documents could not be measured; preflight/capacity failed; current document usage could not be measured.\n",
-    }],
-  ])("%s: refused as not measured, with backup-space, before anything changes", (_name, env) => {
+      FAKE_READINESS_STDERR: "orbit: update --preflight: the database could not be reached.\n",
+    }, false],
+  ])("%s: refused as update-readiness, not backup-space, with no measuring and nothing changed", (_name, env, timedOut) => {
     const { targetDir, marker } = installed();
     const before = targetEntries(targetDir);
     const result = update(targetDir, ["--plain", "--update"], { FAKE_READINESS_STDOUT: "update-preflight: ready\n", FAKE_FREE_BYTES: String(4096 * MIB), ...env });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(NOT_MEASURED);
-    expect(result.stderr).not.toContain("could not check whether the database is ready");
-    expect(eventLines(result.stdout).filter((line) => line.startsWith(NOT_MEASURED_EVENT))).toHaveLength(1);
-    expect(result.stdout).not.toContain("reason=update-readiness");
+    expect(result.stderr).toContain("Orbit could not check whether the database is ready for this release");
+    expect(result.stderr).not.toContain(NOT_MEASURED);
+    if (timedOut) expect(result.stderr).toContain("did not finish within 60 s");
+    expect(eventLines(result.stdout).filter((line) => line.startsWith(READINESS_TERMINAL))).toHaveLength(1);
+    expect(result.stdout).not.toContain("reason=backup-space");
+    expect(result.measureOneOffs, "the measuring step never started").toEqual([]);
     expect(result.engineRuns, "no engine run").toEqual([]);
     expect(existsSync(marker)).toBe(false);
     expect(targetEntries(targetDir)).toEqual(before);
   });
 
-  it("the control: no ready line at all keeps today's readiness refusal", () => {
+  it("the control: no ready line at all is the same refusal", () => {
     const { targetDir } = installed();
     const result = update(targetDir, ["--plain", "--update"], { FAKE_READINESS_STDOUT: "", FAKE_READINESS_EXIT: "124", FAKE_FREE_BYTES: String(4096 * MIB) });
     expect(result.status).toBe(1);
@@ -370,7 +377,7 @@ describe("install.sh --update: an enormous free space is capped, not wrapped (#1
   const CAP = "999999999999999999";
   const run = (env) => {
     const { targetDir } = installed();
-    return update(targetDir, ["--plain", "--update", "--plan"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), ...env });
+    return update(targetDir, ["--plain", "--update", "--plan"], { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), ...env });
   };
   const expectRoomEnough = (result) => {
     expect(result.status, result.stderr).toBe(0);

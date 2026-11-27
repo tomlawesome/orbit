@@ -313,14 +313,35 @@ function compose() {
     }
     exit(0);
   }
+  // #1986: the measuring one-off (compose run, orbit-app, update --measure). It records its argv in measure-oneoff.jsonl and
+  // exits FAKE_MEASURE_EXIT (default 0). Its stdout is FAKE_MEASURE_SCRIPT, a JSON list of steps run in order
+  // ({"out": text} prints, {"sleepMs": n} waits, {"hang": true} blocks until a signal kills it, after writing hung-measure to the state dir),
+  // else FAKE_MEASURE_STDOUT, else the database line and 1 MiB each of database and documents (a non-zero exit: the database line only).
+  // FAKE_MEASURE_STDERR is printed to stderr at the end.
+  if (sub === "run" && argv.includes("orbit-app") && argv.includes("--measure")) {
+    if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/measure-oneoff.jsonl", JSON.stringify({ argv: argv.slice(1), orbitImage: env.ORBIT_IMAGE, composeFile: env.COMPOSE_FILE }) + "\\n");
+    const measureExit = Number(env.FAKE_MEASURE_EXIT ?? 0);
+    const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    if (env.FAKE_MEASURE_SCRIPT) {
+      for (const step of JSON.parse(env.FAKE_MEASURE_SCRIPT)) {
+        if (step.out !== undefined) out(step.out);
+        if (step.sleepMs) sleep(step.sleepMs);
+        if (step.hang) hang("measure");
+      }
+    } else {
+      out(env.FAKE_MEASURE_STDOUT ?? (measureExit !== 0 ? "update-measure: database\\n" : "update-measure: database\\nupdate-measure: sizes database=1048576 documents=1048576\\n"));
+    }
+    if (env.FAKE_MEASURE_STDERR) process.stderr.write(env.FAKE_MEASURE_STDERR);
+    exit(measureExit);
+  }
   // #1779: the update readiness one-off (compose run, orbit-app, update --preflight).
   // It records its argv and the ORBIT_IMAGE it was given, prints FAKE_READINESS_STDOUT / FAKE_READINESS_STDERR and exits FAKE_READINESS_EXIT (default 0).
   if (sub === "run" && argv.includes("orbit-app")) {
     if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/readiness-oneoff.jsonl", JSON.stringify({ argv: argv.slice(1), orbitImage: env.ORBIT_IMAGE, composeFile: env.COMPOSE_FILE }) + "\\n");
-    // #1986: unset, the one-off answers ready and, as the new image's orbit does, the sizes of the data (1 MiB each);
+    // #1986: unset, the one-off answers ready and nothing more (the preflight measures nothing; the sizes come from the measuring one-off);
     // unset with a non-zero FAKE_READINESS_EXIT, it prints nothing, as a preflight that failed before its ready line.
     const readinessFailed = Number(env.FAKE_READINESS_EXIT ?? 0) !== 0;
-    out(env.FAKE_READINESS_STDOUT ?? (readinessFailed ? "" : "update-preflight: ready\\nupdate-preflight: sizes database=1048576 documents=1048576\\n"));
+    out(env.FAKE_READINESS_STDOUT ?? (readinessFailed ? "" : "update-preflight: ready\\n"));
     if (env.FAKE_READINESS_STDERR) process.stderr.write(env.FAKE_READINESS_STDERR);
     exit(Number(env.FAKE_READINESS_EXIT ?? 0));
   }
@@ -802,6 +823,11 @@ export function runInstall(targetDir, envOverrides = {}, args = []) {
     ...result,
     calls: readOptional(join(logDir, "calls.log")),
     engineRuns: readOptional(join(logDir, "engine.log"))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line)),
+    // #1986: the measuring one-offs (update --measure) the fake docker recorded.
+    measureOneOffs: readOptional(join(logDir, "measure-oneoff.jsonl"))
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line)),

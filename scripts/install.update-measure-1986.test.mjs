@@ -1,0 +1,416 @@
+// #1986: measuring the database and documents for the update's backup is its
+// own installer step with no time limit. Written from the note on #1986
+// ("Ruling: measuring becomes its own step", sections 1, 2 and 4) alone,
+// before the change. After the readiness check (60 s, unchanged) and only when
+// it got a ready answer, install.sh runs `orbit update --measure` as a second
+// named one-off with no `timeout`; the room check then reads its one sizes line.
+//
+// The fake docker answers the measuring one-off from FAKE_MEASURE_SCRIPT (steps:
+// print, sleep, hang), FAKE_MEASURE_STDOUT, FAKE_MEASURE_EXIT and
+// FAKE_MEASURE_STDERR (scripts/install-test-support.mjs). The poll interval in
+// these tests is ORBIT_INSTALLER_POLL_INTERVAL_SECONDS=1 (the support file's
+// base environment), so "several poll intervals" is a few seconds of the fake
+// sleeping; no test waits for the 60 s limit: the readiness one-off's bound is
+// read from a wrapper `timeout` that records how it was called.
+//
+// Choices made here (not in the note):
+//  - Event names are the existing ones: starting/check once, waiting/wait while
+//    the engine prints something new, failed/retry on a refusal.
+//  - The engine's lines before a failed measurement come out on stderr as
+//    notes, as the readiness check's do today.
+//  - A measuring one-off that exits 0 with no sizes line at all is "database
+//    not running" (the absent case, as today); that case is in
+//    install.update-room-1986.test.mjs.
+//  - The terminal wording is checked loosely: every line that says "measur..."
+//    on a terminal also names the database, the documents and the backup.
+
+import { spawn } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+
+import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import {
+  baseEnvironment,
+  eventLines,
+  installScript,
+  makeFakeBin,
+  makePreprovisionedDeployment,
+  makeTarget,
+  pidAlive,
+  readOptional,
+  recognisedVolume,
+  runInstall,
+  runInstallOnTerminal,
+  stagingLeftovers,
+  targetEntries,
+  treeSnapshot,
+} from "./install-test-support.mjs";
+
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
+
+const MIB = 1024 * 1024;
+const NEEDS = 300 * MIB;
+const NOT_MEASURED = "Orbit couldn't measure its database and documents, so the update cannot check there is room for its backup. Nothing has changed. Run the update again; if it stops here again, keep these lines when you ask for help.";
+const STARTING = "phase=backup component=backup state=starting reason=backup-space action=check";
+const WAITING = "phase=backup component=backup state=waiting reason=backup-space action=wait";
+const REFUSAL = "phase=backup component=backup state=failed reason=backup-space action=retry";
+const DATABASE_LINE = "update-measure: database\n";
+const sizesLine = (database, documents) => `update-measure: sizes database=${database} documents=${documents}\n`;
+const STANDARD = sizesLine(100 * MIB, 50 * MIB);
+const script = (steps) => JSON.stringify(steps);
+
+function installed() {
+  const targetDir = makeTarget();
+  makePreprovisionedDeployment(targetDir);
+  expect(runInstall(targetDir, {}, ["--plain", "--install"]).status).toBe(0);
+  // A backup.sh that records that it ran, so "it never ran" can be seen to mean something.
+  mkdirSync(join(targetDir, "scripts"), { recursive: true });
+  const marker = join(tmpdir(), `orbit-backup-ran-${process.pid}-${Math.random().toString(36).slice(2)}`);
+  writeFileSync(join(targetDir, "scripts", "backup.sh"), `#!/bin/sh\necho ran >> "${marker}"\nexit 0\n`);
+  chmodSync(join(targetDir, "scripts", "backup.sh"), 0o755);
+  return { targetDir, marker };
+}
+
+const recognised = () => {
+  const own = recognisedVolume("orbit");
+  return { FAKE_VOLUMES: own.volume, FAKE_PS: JSON.stringify(own.ps), FAKE_CONTAINER_IMAGES: JSON.stringify(own.images) };
+};
+
+function update(targetDir, args, extraEnv = {}) {
+  return runInstall(targetDir, { ...recognised(), FAKE_FREE_BYTES: String(400 * MIB), ...extraEnv }, args);
+}
+
+/** The backup events of a run, without their elapsed field. */
+const backupEvents = (stdout) =>
+  eventLines(stdout)
+    .filter((line) => line.startsWith("phase=backup "))
+    .map((line) => line.split(" elapsed=")[0]);
+const count = (events, event) => events.filter((line) => line === event).length;
+const planLines = (stdout) => stdout.split("\n").filter((line) => line.startsWith("update plan "));
+const planFields = (line) => Object.fromEntries(line.slice("update plan ".length).split(" ").map((part) => [part.slice(0, part.indexOf("=")), part.slice(part.indexOf("=") + 1)]));
+const removals = (calls) => calls.split("\n").filter((line) => /^docker rm /u.test(line));
+const measureCall = (calls) => calls.split("\n").find((line) => line.includes("update --measure"));
+const oneOffName = (line) => /--name (\S+)/u.exec(line ?? "")?.[1];
+
+/** A wrapper `timeout` first on PATH that records how it was called and then runs the real one. */
+function timeoutWrapper() {
+  const dir = mkdtempSync(join(tmpdir(), "orbit-measure-1986-timeout-"));
+  const log = join(dir, "timeout.log");
+  const real = ["/usr/bin/timeout", "/bin/timeout"].find((path) => existsSync(path));
+  writeFileSync(join(dir, "timeout"), ["#!/usr/bin/env bash", `printf '%s\\n' "$*" >> '${log}'`, `exec ${real} "$@"`, ""].join("\n"));
+  chmodSync(join(dir, "timeout"), 0o755);
+  return { path: `${dir}:${makeFakeBin()}:${process.env.PATH}`, calls: () => readOptional(log).split("\n").filter(Boolean) };
+}
+
+describe("install.sh --update: the measuring step runs as its own one-off (#1986)", () => {
+  it("runs the readiness one-off under a 60 s timeout and the measuring one-off under none, after it and before the plan run", () => {
+    const { targetDir } = installed();
+    const wrapper = timeoutWrapper();
+    const result = update(targetDir, ["--plain", "--update"], { PATH: wrapper.path });
+    expect(result.status, result.stderr).toBe(0);
+    const bounded = wrapper.calls();
+    const preflight = bounded.filter((line) => line.includes("update --preflight"));
+    expect(preflight).toHaveLength(1);
+    expect(preflight[0]).toMatch(/(^| )60s /u);
+    // The measuring one-off ran (so its absence from the bounded calls means something) ...
+    expect(result.measureOneOffs, "the measuring one-off ran").toHaveLength(1);
+    // ... and no bounded command is it: no `update --measure` argument, and the readiness one-off is the only bounded orbit-app run.
+    expect(bounded.filter((line) => line.includes("update --measure"))).toEqual([]);
+    expect(bounded.filter((line) => / run /u.test(line) && line.includes("orbit-app"))).toHaveLength(1);
+    const lines = result.calls.split("\n");
+    const readiness = lines.findIndex((line) => line.includes("update --preflight"));
+    const measuring = lines.findIndex((line) => line.includes("update --measure"));
+    expect(readiness).toBeGreaterThanOrEqual(0);
+    expect(measuring, "measuring comes after the readiness check").toBeGreaterThan(readiness);
+    expect(result.engineRuns.length, "and the plan run came after").toBeGreaterThan(0);
+  });
+
+  it("is a second named one-off on the same image, run for the deployment folder", () => {
+    const { targetDir } = installed();
+    const result = update(targetDir, ["--plain", "--update"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.oneOffs).toHaveLength(1);
+    expect(result.measureOneOffs).toHaveLength(1);
+    const [readiness] = result.oneOffs;
+    const [measuring] = result.measureOneOffs;
+    expect(measuring.argv).toEqual(expect.arrayContaining(["run", "--name", "orbit-app", "update", "--measure", "--dir"]));
+    expect(oneOffName(measuring.argv.join(" ")), "named").toBeTruthy();
+    expect(oneOffName(measuring.argv.join(" "))).not.toBe(oneOffName(readiness.argv.join(" ")));
+    expect(measuring.orbitImage).toBe(readiness.orbitImage);
+  });
+
+  it("emits starting/check exactly once, before the measuring one-off, and no waiting event for a measurement that is over at once", () => {
+    const { targetDir } = installed();
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: DATABASE_LINE + STANDARD });
+    expect(result.status, result.stderr).toBe(0);
+    expect(backupEvents(result.stdout)).toEqual([STARTING]);
+    expect(planFields(planLines(result.stdout)[0])).toMatchObject({ needs: String(NEEDS) });
+  });
+});
+
+describe("install.sh --update: the measuring step keeps the seconds moving while the engine moves (#1986)", () => {
+  // Slow: three 1.3 s sleeps over a 1 s poll interval. Each progress line is new, so each is answered by a waiting event.
+  const PROGRESS = [
+    { out: DATABASE_LINE },
+    { sleepMs: 1300 },
+    { out: "update-measure: documents entries=100\n" },
+    { sleepMs: 1300 },
+    { out: "update-measure: documents entries=250\n" },
+    { sleepMs: 1300 },
+    { out: STANDARD },
+  ];
+
+  it("a measurement of several poll intervals that prints progress: waiting events fall between the one starting event and the room check's refusal", () => {
+    const { targetDir } = installed();
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_SCRIPT: script(PROGRESS), FAKE_FREE_BYTES: String(200 * MIB) });
+    expect(result.status).toBe(1);
+    const events = backupEvents(result.stdout);
+    expect(count(events, STARTING), "starting/check once in the run").toBe(1);
+    expect(events[0]).toBe(STARTING);
+    expect(events.at(-1), "the room check's result comes last").toBe(REFUSAL);
+    const between = events.slice(1, -1);
+    expect(between.length, "at least one waiting event while it measured").toBeGreaterThanOrEqual(1);
+    expect(between.every((event) => event === WAITING), between.join("\n")).toBe(true);
+    // Only when the engine printed something new: it printed four times, so never more than four.
+    expect(between.length).toBeLessThanOrEqual(4);
+    expect(result.stderr).toContain("Not enough room for the backup: about 300.0 MB is needed");
+  });
+
+  it("the same run with room ends in the plan run, and starting/check is still emitted once", () => {
+    const { targetDir } = installed();
+    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_MEASURE_SCRIPT: script([...PROGRESS.slice(0, 5), { out: STANDARD }]) });
+    expect(result.status, result.stderr).toBe(0);
+    const events = backupEvents(result.stdout);
+    expect(count(events, STARTING)).toBe(1);
+    expect(events.filter((event) => event === WAITING).length).toBeGreaterThanOrEqual(1);
+    expect(events).not.toContain(REFUSAL);
+    expect(planFields(planLines(result.stdout)[0])).toMatchObject({ needs: String(NEEDS) });
+  });
+
+  it("a measurement that is slow and silent emits no waiting event", () => {
+    const { targetDir } = installed();
+    // Nothing is printed for over three poll intervals; everything comes at the end.
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_SCRIPT: script([{ sleepMs: 3300 }, { out: DATABASE_LINE + STANDARD }]) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(backupEvents(result.stdout)).toEqual([STARTING]);
+  });
+
+  it("a measurement that stops moving after one line stops emitting: no event for each poll interval it stood still", () => {
+    const { targetDir } = installed();
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_SCRIPT: script([{ out: DATABASE_LINE }, { sleepMs: 3300 }, { out: STANDARD }]) });
+    expect(result.status, result.stderr).toBe(0);
+    const events = backupEvents(result.stdout);
+    // The one line is new once (one event); a heartbeat of the installer's own would give three or four. The second
+    // allowed event is the sizes line arriving just before the exit.
+    expect(events.filter((event) => event === WAITING).length).toBeLessThanOrEqual(2);
+    expect(count(events, STARTING)).toBe(1);
+  });
+});
+
+describe("install.sh --update: the sizes line survives any amount of progress (#1986)", () => {
+  it("more than 16 KB of progress lines before the sizes line: the sizes are still read and the room check uses them", () => {
+    const { targetDir } = installed();
+    const progress = Array.from({ length: 2500 }, (_, index) => `update-measure: documents entries=${100000 + index}\n`).join("");
+    expect(progress.length).toBeGreaterThan(16384 * 5);
+    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_MEASURE_STDOUT: DATABASE_LINE + progress + STANDARD });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).not.toContain("could not read the size of its data");
+    expect(result.stderr).not.toContain("database is not running");
+    expect(planFields(planLines(result.stdout)[0])).toMatchObject({ needs: String(NEEDS), free: String(400 * MIB) });
+  });
+
+  it("the same flood, with room too short: the refusal's figure is the measured one, not a guess", () => {
+    const { targetDir } = installed();
+    const progress = Array.from({ length: 2500 }, (_, index) => `update-measure: documents entries=${100000 + index}\n`).join("");
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: DATABASE_LINE + progress + STANDARD, FAKE_FREE_BYTES: String(200 * MIB) });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Not enough room for the backup: about 300.0 MB is needed");
+  });
+});
+
+describe("install.sh --update: the measuring one-off fails (#1986)", () => {
+  it.each([
+    ["exits 1 after some progress", { FAKE_MEASURE_EXIT: "1", FAKE_MEASURE_STDOUT: `${DATABASE_LINE}update-measure: documents entries=12\n`, FAKE_MEASURE_STDERR: "orbit: update --measure: preflight/capacity failed; current document usage could not be measured.\n" }],
+    ["exits 2 with the database line only", { FAKE_MEASURE_EXIT: "2", FAKE_MEASURE_STDOUT: DATABASE_LINE }],
+    ["exits non-zero even though a sizes line was printed (a failed run's figures are never used)", { FAKE_MEASURE_EXIT: "1", FAKE_MEASURE_STDOUT: DATABASE_LINE + STANDARD }],
+  ])("%s: backup-space with the could-not-measure message, before the plan run, nothing changed", (_name, env) => {
+    const { targetDir, marker } = installed();
+    const before = targetEntries(targetDir);
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_FREE_BYTES: String(4096 * MIB), ...env });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(NOT_MEASURED);
+    expect(result.stderr).not.toContain("Not enough room");
+    expect(result.stderr).not.toContain("could not check whether the database is ready");
+    expect(result.measureOneOffs).toHaveLength(1);
+    expect(count(backupEvents(result.stdout), REFUSAL)).toBe(1);
+    expect(backupEvents(result.stdout).at(-1)).toBe(REFUSAL);
+    expect(result.stdout).not.toContain("reason=update-readiness");
+    expect(planLines(result.stdout)).toEqual([]);
+    expect(result.engineRuns, "before the plan run").toEqual([]);
+    expect(existsSync(marker)).toBe(false);
+    expect(existsSync(join(targetDir, "backups"))).toBe(false);
+    expect(stagingLeftovers(targetDir)).toEqual([]);
+    expect(targetEntries(targetDir)).toEqual(before);
+  });
+
+  it("the engine's own lines before the failure come out as notes", () => {
+    const { targetDir } = installed();
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_EXIT: "1", FAKE_MEASURE_STDOUT: `${DATABASE_LINE}update-measure: documents entries=12\n` });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("update-measure: documents entries=12");
+  });
+
+  it("the notes stay bounded however much the failed run printed", () => {
+    const { targetDir } = installed();
+    const progress = Array.from({ length: 2500 }, (_, index) => `update-measure: documents entries=${100000 + index}\n`).join("");
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_EXIT: "1", FAKE_MEASURE_STDOUT: DATABASE_LINE + progress });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(NOT_MEASURED);
+    expect(result.stderr.split("\n").filter((line) => line.includes("update-measure: documents entries=")).length).toBeLessThanOrEqual(20);
+  });
+});
+
+describe("install.sh --update --plan: measures the same way and still creates nothing (#1986)", () => {
+  it("runs the measuring one-off once, emits its events, makes no backup folder and changes nothing", () => {
+    const { targetDir, marker } = installed();
+    const before = targetEntries(targetDir);
+    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_MEASURE_STDOUT: DATABASE_LINE + STANDARD });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.measureOneOffs).toHaveLength(1);
+    expect(count(backupEvents(result.stdout), STARTING)).toBe(1);
+    expect(planFields(planLines(result.stdout)[0])).toMatchObject({ needs: String(NEEDS), free: String(400 * MIB) });
+    expect(result.engineRuns.every((run) => run.rest.includes("--plan"))).toBe(true);
+    expect(existsSync(join(targetDir, "backups"))).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+    expect(stagingLeftovers(targetDir)).toEqual([]);
+    expect(targetEntries(targetDir)).toEqual(before);
+  });
+
+  it("a measurement that fails refuses a --plan run too", () => {
+    const { targetDir } = installed();
+    const before = targetEntries(targetDir);
+    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_MEASURE_EXIT: "1" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(NOT_MEASURED);
+    expect(result.engineRuns).toEqual([]);
+    expect(targetEntries(targetDir)).toEqual(before);
+  });
+});
+
+/**
+ * Runs an update whose measuring one-off hangs; once it is hanging, sends `signal` to the installer alone.
+ * Reports what was left: the exit code, whether the one-off process still lives, the docker calls, the engine runs, the folder.
+ */
+function interruptedWhileMeasuring(signal) {
+  const { targetDir } = installed();
+  const before = treeSnapshot(targetDir);
+  const binDir = makeFakeBin();
+  const logDir = mkdtempSync(join(tmpdir(), "orbit-measure-1986-log-"));
+  const env = {
+    ...baseEnvironment(binDir, logDir),
+    ...recognised(),
+    FAKE_FREE_BYTES: String(400 * MIB),
+    FAKE_MEASURE_SCRIPT: script([{ out: DATABASE_LINE }, { hang: true }]),
+  };
+  return new Promise((resolve, reject) => {
+    const child = spawn("bash", [installScript, "--plain", "--update"], { cwd: targetDir, env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    let sentAt = 0;
+    const poll = setInterval(() => {
+      if (!sentAt && existsSync(join(logDir, "hung-measure"))) {
+        sentAt = Date.now();
+        try {
+          child.kill(signal);
+        } catch {
+          // already gone
+        }
+      }
+    }, 10);
+    const hungPid = () => Number(readOptional(join(logDir, "hung-measure"))) || 0;
+    const watchdog = setTimeout(() => {
+      const pid = hungPid();
+      if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+      child.kill("SIGKILL");
+    }, PROCESS_DEADLINE_MS - 5000);
+    child.on("error", reject);
+    child.on("close", (code) => {
+      clearInterval(poll);
+      clearTimeout(watchdog);
+      const pid = hungPid();
+      const oneOffAlive = pid > 0 && pidAlive(pid);
+      if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+      resolve({
+        code,
+        started: sentAt > 0,
+        elapsedMs: sentAt ? Date.now() - sentAt : -1,
+        oneOffAlive,
+        stdout,
+        stderr,
+        calls: readOptional(join(logDir, "calls.log")),
+        engineRuns: readOptional(join(logDir, "engine.log")).split("\n").filter(Boolean),
+        backupsFolder: existsSync(join(targetDir, "backups")),
+        before,
+        after: treeSnapshot(targetDir),
+      });
+    });
+  });
+}
+
+describe("install.sh --update: an interrupt while measuring is acted on at once (#1986)", () => {
+  it.each([
+    ["SIGTERM", 143],
+    ["SIGINT", 130],
+    ["SIGHUP", 129],
+  ])("%s: the one-off is stopped and removed, the exit status is the signal's, no plan run, no backup folder, nothing changed", async (signal, status) => {
+    const result = await interruptedWhileMeasuring(signal);
+    expect(result.started, "the signal was sent while the one-off hung").toBe(true);
+    expect(result.elapsedMs, "ended within a few seconds, with no time limit to wait for").toBeLessThan(8000);
+    expect(result.code).toBe(status);
+    const name = oneOffName(measureCall(result.calls));
+    expect(name, "the measuring one-off was named").toBeTruthy();
+    expect(removals(result.calls)).toEqual([`docker rm -f ${name}`]);
+    expect(result.oneOffAlive, "the one-off process was stopped").toBe(false);
+    expect(result.engineRuns, "no plan run").toEqual([]);
+    expect(result.calls).not.toMatch(/^docker compose .* (up|down|stop|rm|kill|restart)\b/mu);
+    expect(result.backupsFolder, "no backup folder made").toBe(false);
+    expect(result.after).toEqual(result.before);
+  });
+});
+
+describe("install.sh --update on a terminal: the measuring step says what it is doing (#1986)", () => {
+  it("every starting and waiting line that mentions measuring names the database, the documents and the backup", async () => {
+    const { targetDir } = installed();
+    const result = await runInstallOnTerminal(
+      targetDir,
+      {
+        ...recognised(),
+        FAKE_FREE_BYTES: String(400 * MIB),
+        FAKE_MEASURE_SCRIPT: script([
+          { out: DATABASE_LINE },
+          { sleepMs: 1300 },
+          { out: "update-measure: documents entries=100\n" },
+          { sleepMs: 1300 },
+          { out: STANDARD },
+        ]),
+      },
+      [{ after: "Choose [yes/no]", input: "2\r" }],
+      ["--update"],
+    );
+    const text = (result.stdout + result.stderr).replace(/\u001b\[[0-9;?]*[A-Za-z]/gu, "");
+    const lines = text.split(/\r?\n/u).filter((line) => /measur/iu.test(line));
+    // At least the starting line and one waiting line, each in words.
+    expect(lines.length, text).toBeGreaterThanOrEqual(2);
+    for (const line of lines) {
+      expect(line, "names the database").toMatch(/database/iu);
+      expect(line, "names the documents").toMatch(/documents/iu);
+      expect(line, "names the backup").toMatch(/backup/iu);
+    }
+  });
+});
