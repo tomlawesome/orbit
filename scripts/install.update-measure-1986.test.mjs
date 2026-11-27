@@ -23,11 +23,19 @@
 //    install.update-room-1986.test.mjs.
 //  - The terminal wording is checked loosely: every line that says "measur..."
 //    on a terminal also names the database, the documents and the backup.
+//
+// Second round (rules from brief-1986-measure-r2-tests, also written before the
+// change): the heartbeat is timed (the installer's stdout read as it is
+// written, to a pipe and to a file), a progress line of 1 MiB does not hold up
+// the sizes line, and on a terminal no measuring `waiting` event is replayed
+// or flushed later. The fake docker's `fill` step (install-test-support.mjs)
+// makes the long lines: an environment variable cannot carry 1 MiB.
 
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
@@ -412,5 +420,154 @@ describe("install.sh --update on a terminal: the measuring step says what it is 
       expect(line, "names the documents").toMatch(/documents/iu);
       expect(line, "names the backup").toMatch(/backup/iu);
     }
+  });
+});
+
+/**
+ * Runs `install.sh --plain --update` and reads its stdout while it is being written, not when the run is over, so
+ * each output line carries the time it reached us (ms since the start). `sink` is where the installer's stdout goes:
+ * a "pipe" read as data arrives, or a "file" read every 20 ms; neither is a terminal.
+ */
+function runStreaming(targetDir, extraEnv, sink) {
+  const binDir = makeFakeBin();
+  const logDir = mkdtempSync(join(tmpdir(), "orbit-measure-1986-stream-"));
+  const outFile = join(logDir, "installer-stdout.txt");
+  const fd = sink === "file" ? openSync(outFile, "w") : undefined;
+  const env = { ...baseEnvironment(binDir, logDir), ...recognised(), FAKE_FREE_BYTES: String(400 * MIB), ...extraEnv };
+  return new Promise((resolve, reject) => {
+    const child = spawn("bash", [installScript, "--plain", "--update"], { cwd: targetDir, env, stdio: ["ignore", sink === "file" ? fd : "pipe", "pipe"] });
+    if (fd !== undefined) closeSync(fd);
+    const started = performance.now();
+    const seen = [];
+    let carry = "";
+    let consumed = 0;
+    let stderr = "";
+    const take = (text) => {
+      carry += text;
+      const parts = carry.split("\n");
+      carry = parts.pop();
+      const at = performance.now() - started;
+      for (const line of parts) seen.push({ line, at });
+    };
+    const readFile = () => {
+      const text = readOptional(outFile);
+      take(text.slice(consumed));
+      consumed = text.length;
+    };
+    if (sink === "pipe") {
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", take);
+    }
+    const poll = sink === "file" ? setInterval(readFile, 20) : undefined;
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    const watchdog = setTimeout(() => child.kill("SIGKILL"), PROCESS_DEADLINE_MS - 5000);
+    child.on("error", reject);
+    child.on("close", (status) => {
+      clearTimeout(watchdog);
+      if (poll) clearInterval(poll);
+      if (sink === "file") readFile();
+      if (carry) take("\n");
+      resolve({ status, stderr, seen });
+    });
+  });
+}
+
+/** The backup events of a streamed run, each with the time it reached us. */
+const timedBackupEvents = (seen) =>
+  seen.filter(({ line }) => line.startsWith("phase=backup ")).map(({ line, at }) => ({ event: line.split(" elapsed=")[0], at }));
+
+describe("install.sh --update: the heartbeat moves while the run is still going (#1986)", () => {
+  // Short lines (well under 100 bytes), 1.5 s apart: further apart than the 1 s poll. The engine's last line, the sizes
+  // line, is printed 1.5 s after the last progress line, about 6 s after it started.
+  const SPACED = [
+    { out: DATABASE_LINE },
+    { sleepMs: 1500 },
+    { out: "update-measure: documents entries=100\n" },
+    { sleepMs: 1500 },
+    { out: "update-measure: documents entries=250\n" },
+    { sleepMs: 1500 },
+    { out: "update-measure: documents entries=400\n" },
+    { sleepMs: 1500 },
+    { out: STANDARD },
+  ];
+
+  it.each(["pipe", "file"])("with stdout going to a %s, a waiting event reaches it long before the run ends, not all together at the end", async (sink) => {
+    const { targetDir } = installed();
+    expect(SPACED.every((step) => (step.out ?? "").length < 100)).toBe(true);
+    // Too little room, so the run ends at the room check's refusal, which can only come after the engine's last line.
+    const result = await runStreaming(targetDir, { FAKE_MEASURE_SCRIPT: script(SPACED), FAKE_FREE_BYTES: String(200 * MIB) }, sink);
+    expect(result.status, result.stderr).toBe(1);
+    const events = timedBackupEvents(result.seen);
+    const refusal = events.find(({ event }) => event === REFUSAL);
+    expect(refusal, JSON.stringify(events)).toBeDefined();
+    const waiting = events.filter(({ event }) => event === WAITING);
+    expect(waiting.length, "at least one waiting event").toBeGreaterThanOrEqual(1);
+    const report = JSON.stringify(events);
+    // The engine ran about 6 s after its first line: a waiting event that came with the refusal came with the end of the run.
+    expect(waiting[0].at, `the first waiting event, ms into the run, against the refusal: ${report}`).toBeLessThan(refusal.at - 2500);
+    // And it keeps moving: more than one event came well before the end.
+    expect(waiting.filter(({ at }) => at < refusal.at - 1000).length, report).toBeGreaterThanOrEqual(2);
+    // Order is still the run's own: the one starting event, the waiting events, then the room check's result.
+    expect(events.map(({ event }) => event)[0]).toBe(STARTING);
+    expect(events.at(-1).event).toBe(REFUSAL);
+  });
+});
+
+describe("install.sh --update: one very long progress line does not hold up the sizes line (#1986)", () => {
+  const LONG = 1024 * 1024;
+  const PREFIX = "update-measure: documents entries=";
+  it.each([
+    ["1 MiB line ending in a newline, then the sizes line", [{ out: DATABASE_LINE }, { out: PREFIX }, { fill: { text: "7", times: LONG } }, { out: "\n" + STANDARD }]],
+    ["1 MiB with no newline in it, the newline and the sizes line arriving in a later write", [{ out: DATABASE_LINE }, { fill: { text: "x", times: LONG } }, { sleepMs: 300 }, { out: "\n" + STANDARD }]],
+    ["four 1 MiB lines in a row, then the sizes line", [{ out: DATABASE_LINE }, ...Array.from({ length: 4 }, () => ({ fill: { text: "9", times: LONG } })).flatMap((step) => [step, { out: "\n" }]), { out: STANDARD }]],
+    ["a 1 MiB line straight after the database line and again just before the sizes line", [{ fill: { text: "a", times: LONG } }, { out: "\n" + DATABASE_LINE }, { fill: { text: "b", times: LONG } }, { out: "\n" + STANDARD }]],
+  ])("%s: the update goes on and the room check uses the sizes", (_name, steps) => {
+    const { targetDir, marker } = installed();
+    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_MEASURE_SCRIPT: script(steps) });
+    expect(result.status, result.stderr.slice(0, 2000)).toBe(0);
+    expect(result.stderr).not.toContain("could not read the size of its data");
+    expect(result.stderr).not.toContain("database is not running");
+    expect(result.stderr).not.toContain(NOT_MEASURED);
+    expect(planFields(planLines(result.stdout)[0])).toMatchObject({ needs: String(NEEDS), free: String(400 * MIB) });
+    expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe("install.sh --update on a terminal: the measuring heartbeat is plain words and is never replayed (#1986)", () => {
+  const SLOW = script([
+    { out: DATABASE_LINE },
+    { sleepMs: 1300 },
+    { out: "update-measure: documents entries=100\n" },
+    { sleepMs: 1300 },
+    { out: "update-measure: documents entries=250\n" },
+    { sleepMs: 1300 },
+    { out: STANDARD },
+  ]);
+  const clean = (result) => (result.stdout + result.stderr).replace(/\u001b\[[0-9;?]*[A-Za-z]/gu, "");
+  const startings = (text) => text.match(/state=starting reason=backup-space|starting\s+backup-space/gu) ?? [];
+  // Anything that shows a waiting event for the measuring step: its raw form, or the terminal's own rendering of it.
+  const waitings = (text) => text.match(/phase=backup [^\n]*state=waiting|waiting\s+backup-space/gu) ?? [];
+  const plainWords = (text) => text.split(/\r?\n/u).filter((line) => /measur/iu.test(line) && !/backup-space|phase=|state=/u.test(line));
+
+  it("the run ends early (--update --plan): plain words while it measured, no waiting event shown afterwards, no raw phase= waiting line", async () => {
+    const { targetDir } = installed();
+    const result = await runInstallOnTerminal(targetDir, { ...recognised(), FAKE_FREE_BYTES: String(400 * MIB), FAKE_MEASURE_SCRIPT: SLOW }, [], ["--update", "--plan"]);
+    const text = clean(result);
+    expect(result.status, text).toBe(0);
+    expect(plainWords(text).length, "the heartbeat's plain words were written").toBeGreaterThanOrEqual(1);
+    expect(waitings(text), text).toEqual([]);
+    expect(startings(text).length, "the starting event is not recorded twice").toBeLessThanOrEqual(1);
+  });
+
+  it("a refusal straight after measuring: plain words, then the refusal; no waiting event as a raw phase= line or in the replay, starting once", async () => {
+    const { targetDir } = installed();
+    const result = await runInstallOnTerminal(targetDir, { ...recognised(), FAKE_FREE_BYTES: String(200 * MIB), FAKE_MEASURE_SCRIPT: SLOW }, [], ["--update"]);
+    const text = clean(result);
+    expect(result.status, text).toBe(1);
+    expect(text).toContain("Not enough room for the backup: about 300.0 MB is needed");
+    expect(plainWords(text).length, "the heartbeat's plain words were written").toBeGreaterThanOrEqual(1);
+    expect(waitings(text), text).toEqual([]);
+    expect(startings(text), text).toHaveLength(1);
   });
 });

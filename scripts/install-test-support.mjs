@@ -315,7 +315,8 @@ function compose() {
   }
   // #1986: the measuring one-off (compose run, orbit-app, update --measure). It records its argv in measure-oneoff.jsonl and
   // exits FAKE_MEASURE_EXIT (default 0). Its stdout is FAKE_MEASURE_SCRIPT, a JSON list of steps run in order
-  // ({"out": text} prints, {"sleepMs": n} waits, {"hang": true} blocks until a signal kills it, after writing hung-measure to the state dir),
+  // ({"out": text} prints, {"fill": {"text": t, "times": n}} prints t n times (a line too long for an environment variable), {"sleepMs": n} waits,
+  // {"hang": true} blocks until a signal kills it, after writing hung-measure to the state dir),
   // else FAKE_MEASURE_STDOUT, else the database line and 1 MiB each of database and documents (a non-zero exit: the database line only).
   // FAKE_MEASURE_STDERR is printed to stderr at the end.
   if (sub === "run" && argv.includes("orbit-app") && argv.includes("--measure")) {
@@ -325,6 +326,7 @@ function compose() {
     if (env.FAKE_MEASURE_SCRIPT) {
       for (const step of JSON.parse(env.FAKE_MEASURE_SCRIPT)) {
         if (step.out !== undefined) out(step.out);
+        if (step.fill !== undefined) out(String(step.fill.text).repeat(step.fill.times));
         if (step.sleepMs) sleep(step.sleepMs);
         if (step.hang) hang("measure");
       }
