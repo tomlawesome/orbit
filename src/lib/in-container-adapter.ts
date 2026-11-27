@@ -2,6 +2,8 @@ import { type SpawnSyncOptions, spawnSync } from "node:child_process";
 import { closeSync, constants, fchmodSync, fstatSync, openSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
+import { APPLIED_MIGRATIONS_QUERY } from "../db/migration-integrity";
+
 import { formatEngineEventLine } from "./engine-event";
 import { applyHostOwnership } from "./host-ownership";
 import { type BackupDockerAdapter, RecoveryBundleRefusal, SECURE_FILE_MODE } from "./recovery-bundle";
@@ -322,6 +324,19 @@ export function createInContainerAdapter(options: InContainerAdapterOptions = {}
 
     queryReport(name: string, query: string): string {
       return report(name, query);
+    },
+
+    queryAppliedMigrations(name: string): string[] | null {
+      // #1965: boot's own journal query, through the same terminated report;
+      // a missing table or a cut-short report is unreadable, never an empty list.
+      let output: string;
+      try {
+        output = report(name, APPLIED_MIGRATIONS_QUERY);
+      } catch {
+        return null;
+      }
+      const hashes = output.split("\n").filter((line) => line !== "");
+      return hashes.every((hash) => /^[0-9a-f]{64}$/u.test(hash)) ? hashes : null;
     },
 
     queryActiveReport(query: string): string {

@@ -447,8 +447,10 @@ export function stageAndPreflightRestoreBundle(
   backupTarPath: string,
   documentKekHex: string,
   workDir: string,
-  adapter: Pick<RestoreDockerAdapter, "pgRestoreListOk" | "createStageDatabase" | "dropStageDatabase" | "listStageDatabases" | "restoreDumpToDatabase" | "queryReport">,
+  adapter: Pick<RestoreDockerAdapter, "pgRestoreListOk" | "createStageDatabase" | "dropStageDatabase" | "listStageDatabases" | "restoreDumpToDatabase" | "queryReport" | "queryAppliedMigrations">,
   stagingId: string,
+  /** #1965: this image's migration hashes, in order (PreflightValidateBundleOptions.imageMigrationHashes). */
+  imageMigrationHashes: readonly string[],
   /** Only under the lock: a preflight holds none. */
   dropLeftovers = false,
 ): StagedRestoreBundle {
@@ -464,7 +466,7 @@ export function stageAndPreflightRestoreBundle(
     refuse("staging-failed", "preflight/staging failed; the document tree could not be staged privately.");
   }
   if (dropLeftovers) dropLeftoverStageDatabases(adapter);
-  preflightValidateBundle({ adapter, databaseDumpPath: join(extractedDir, "database.dump"), stagedDocumentsRoot, stagingId });
+  preflightValidateBundle({ adapter, databaseDumpPath: join(extractedDir, "database.dump"), stagedDocumentsRoot, stagingId, imageMigrationHashes });
   return { extractedDir, stagedDocumentsRoot, manifestFields };
 }
 
@@ -490,6 +492,8 @@ export interface RunRestoreOptions {
   documentKekHex: string;
   paths: RestorePaths;
   adapter: RestoreDockerAdapter;
+  /** #1965: this image's migration hashes, in order, from migration-integrity.ts's reader; the staged backup's journal must be a prefix of them. */
+  imageMigrationHashes: readonly string[];
   /** Caller-owned scratch directory for this whole run (staging, capacity probing, and RestoreRun's own workDir all live under it); removed by the caller after this function returns or throws. */
   workDir: string;
   /**
@@ -566,7 +570,7 @@ function runRestoreLocked(options: RunRestoreOptions): RunRestoreResult {
   const stagingWorkDir = join(options.workDir, "staging");
   mkdirSync(stagingWorkDir, { recursive: true });
   const stagingId = `${Date.now()}_${process.pid}`;
-  const staged = stageAndPreflightRestoreBundle(options.backupTarPath, options.documentKekHex, stagingWorkDir, options.adapter, stagingId, !options.preflightOnly);
+  const staged = stageAndPreflightRestoreBundle(options.backupTarPath, options.documentKekHex, stagingWorkDir, options.adapter, stagingId, options.imageMigrationHashes, !options.preflightOnly);
 
   checkRestoreCapacity({
     stagedDocumentsKib: directoryUsageKib(staged.stagedDocumentsRoot),
@@ -804,6 +808,8 @@ export interface RunImportRecoveryBundleOptions {
   liveDocumentKekFile: string;
   backupDirectory: string;
   adapter: RestoreDockerAdapter;
+  /** #1965: passed to the inner restore's preflight (RunRestoreOptions.imageMigrationHashes). */
+  imageMigrationHashes: readonly string[];
   /** import-recovery-bundle.sh guarantee #19: "Type IMPORT RECOVERY to continue". A callback is asked only once the recovered key has decrypted. */
   importConfirmed: boolean | (() => boolean);
   /** Runs once confirmed, before anything is changed (the CLI's PostgreSQL client check). */
@@ -1102,6 +1108,7 @@ function swapKeyAndRestore(
       documentKekHex: recoveredKekHex,
       paths,
       adapter: options.adapter,
+      imageMigrationHashes: options.imageMigrationHashes,
       workDir: restoreWorkDir,
       confirm: options.confirmRestore,
       ...(noPreviousKek ? { noPreviousDocumentKek: true, noKeyImportMarkerFile: markerFile } : { rollbackDocumentKekFile: previousKekPath }),

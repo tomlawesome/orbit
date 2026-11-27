@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { firstMigrationDivergence } from "../db/migration-integrity";
 import { applyHostOwnership } from "./host-ownership";
 import {
   type BackupDockerAdapter,
@@ -85,6 +86,9 @@ export type RestoreEngineRefusalCode =
   | "active-correspondence-failed"
   | "health-check-failed"
   | "preflight-correspondence-failed"
+  | "backup-newer-than-orbit"
+  | "backup-migrations-mismatch"
+  | "backup-migrations-unreadable"
   | "query-report-failed"
   | "recovery-restore-failed"
   | "recovery-health-failed"
@@ -795,6 +799,8 @@ export interface RestoreDockerAdapter extends Pick<BackupDockerAdapter, "dumpDat
   resetScanRecoveryLeases(): boolean;
   /** restore.sh:187-194 — a `psql --tuples-only --no-align --field-separator="|"` report against a named (private stage) database; throws on failure. */
   queryReport(databaseName: string, query: string): string;
+  /** #1965: a named (private stage) database's applied migration journal hashes, in order; null, or a throw, when the journal cannot be read. */
+  queryAppliedMigrations(databaseName: string): string[] | null;
   /** restore.sh:196-203 — the same report shape against the live database; throws on failure. */
   queryActiveReport(query: string): string;
   /** restore.sh:738-750 — polls the app's health endpoint for up to 45s. */
@@ -1058,12 +1064,45 @@ export function checkRestoreCapacity(facts: RestoreCapacityFacts): void {
 // ---------------------------------------------------------------------------
 
 export interface PreflightValidateBundleOptions {
-  adapter: Pick<RestoreDockerAdapter, "createStageDatabase" | "dropStageDatabase" | "restoreDumpToDatabase" | "queryReport">;
+  adapter: Pick<RestoreDockerAdapter, "createStageDatabase" | "dropStageDatabase" | "restoreDumpToDatabase" | "queryReport" | "queryAppliedMigrations">;
   databaseDumpPath: string;
   /** Already-extracted document tar (caller's responsibility, matching recovery-bundle.ts's extractedDir convention). */
   stagedDocumentsRoot: string;
   /** A caller-generated, non-attacker-controlled identifier (e.g. a timestamp+pid), used only to namespace the private database. */
   stagingId: string;
+  /** #1965: this image's migration hashes, in order, read by the caller with migration-integrity.ts's own reader (the list boot checks against). */
+  imageMigrationHashes: readonly string[];
+}
+
+/**
+ * #1965: a backup whose applied migrations this image cannot account for
+ * would restore, then fail at boot's integrity check with only a generic
+ * recovery line. Refuse it here instead, before Orbit is touched, using boot's
+ * own comparison. A prefix (an older backup) passes: boot applies the rest.
+ * The database's own error text never reaches the line.
+ */
+function refuseUnaccountedMigrations(adapter: Pick<RestoreDockerAdapter, "queryAppliedMigrations">, stage: string, imageHashes: readonly string[]): void {
+  let applied: string[] | null;
+  try {
+    applied = adapter.queryAppliedMigrations(stage);
+  } catch {
+    applied = null;
+  }
+  // Every Orbit database records at least its first migration; an empty
+  // journal is as unaccountable as a missing one (boot refuses it too when
+  // product tables exist).
+  if (applied === null || applied.length === 0) {
+    refuse("backup-migrations-unreadable", "preflight/migrations failed; the backup's migration record couldn't be read. Nothing was changed.");
+  }
+  const divergence = firstMigrationDivergence(applied, imageHashes);
+  if (divergence < 0) return;
+  if (divergence < imageHashes.length) {
+    refuse("backup-migrations-mismatch", "preflight/migrations failed; this backup's database history doesn't match this Orbit's. Restore it with the Orbit release that made it. Nothing was changed.");
+  }
+  refuse(
+    "backup-newer-than-orbit",
+    "preflight/migrations failed; this backup was made by a newer Orbit than this one. Update Orbit to the release that made the backup, or newer, then restore again. Nothing was changed.",
+  );
 }
 
 export function preflightValidateBundle(options: PreflightValidateBundleOptions): void {
@@ -1077,6 +1116,9 @@ export function preflightValidateBundle(options: PreflightValidateBundleOptions)
     if (!options.adapter.restoreDumpToDatabase(stage, options.databaseDumpPath)) {
       refuse("checkpoint-verification-failed", "preflight/database-stage failed; the PostgreSQL archive could not be restored transactionally.");
     }
+    // Before correspondence: a newer schema could make those reports fail
+    // and be refused under the wrong name.
+    refuseUnaccountedMigrations(options.adapter, stage, options.imageMigrationHashes);
     const reports = fetchCorrespondenceReports(options.adapter, stage, "preflight");
     if (!checkCorrespondence(reports, options.stagedDocumentsRoot)) {
       refuse("preflight-correspondence-failed", "preflight/correspondence failed; the staged database and document tree do not correspond; use a complete backup and retry.");

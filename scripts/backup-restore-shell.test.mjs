@@ -42,7 +42,8 @@ function scratchDir(prefix) {
 // FAKE_ENGINE_STDOUT, creates FAKE_ENGINE_JOURNAL (an unfinished restore)
 // when set, and exits FAKE_ENGINE_STATUS. A `--preflight` run does none of
 // that: it exits FAKE_PREFLIGHT_STATUS (default 0), as the engine's
-// preflight leaves no journal and prints nothing on success. Every run
+// preflight leaves no journal and prints nothing on success; it writes
+// FAKE_PREFLIGHT_STDERR, when set, to standard error first, as a refusal does. Every run
 // appends to FAKE_ENGINE_STDIN_KIND_LOG whether its standard input was
 // /dev/null. FAKE_ENGINE_IMPORT_ROLLBACK, when set, is a path the full run
 // creates: the previous key an interrupted import leaves beside the live
@@ -101,7 +102,10 @@ if (verb === "run") {
     const devNull = statSync("/dev/null");
     appendFileSync(process.env.FAKE_ENGINE_STDIN_KIND_LOG, (stdin.isCharacterDevice() && stdin.rdev === devNull.rdev ? "devnull" : "other") + "\\n");
   }
-  if (argv.includes("--preflight")) process.exit(Number(process.env.FAKE_PREFLIGHT_STATUS || 0));
+  if (argv.includes("--preflight")) {
+    if (process.env.FAKE_PREFLIGHT_STDERR) process.stderr.write(process.env.FAKE_PREFLIGHT_STDERR);
+    process.exit(Number(process.env.FAKE_PREFLIGHT_STATUS || 0));
+  }
   if (argv.includes("--finish") && process.env.FAKE_FINISH_STATUS) process.exit(Number(process.env.FAKE_FINISH_STATUS));
   if (process.env.FAKE_ENGINE_STDIN_LOG) {
     let input = "";
@@ -1141,6 +1145,21 @@ describe("validate the bundle before stopping Orbit (E3a)", () => {
     expect(result.status).toBe(1);
     expect(verbs(result.calls)).toEqual(["run"]);
     expect(result.probes).toEqual([]);
+  });
+
+  // #1965: the engine's refusal line (here, a backup from a newer Orbit)
+  // reaches the person as the engine wrote it, and nothing follows it: no
+  // stop, no full run, no checkpoint.
+  it.each(PREFLIGHT_CASES)("%s %j: shows the preflight's refusal line unchanged and stops there (#1965)", (script, flags) => {
+    const deployment = makeDeployment();
+    const bundle = join(deployment.deployDir, "b.tar");
+    writeFileSync(bundle, "bundle");
+    const line =
+      "orbit: preflight/migrations failed; this backup was made by a newer Orbit than this one. Update Orbit to the release that made the backup, or newer, then restore again. Nothing was changed.\n";
+    const result = run(deployment, script, [...flags, bundle], { env: { ...yesEnv(flags), FAKE_PREFLIGHT_STATUS: "1", FAKE_PREFLIGHT_STDERR: line } });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(line);
+    expect(verbs(result.calls)).toEqual(["run"]);
   });
 
   it.each(PREFLIGHT_CASES)("%s %j: a preflight that finds the lock held (exit 75) touches nothing", (script, flags) => {

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "../../scripts/process-budget.mjs";
+import { APPLIED_MIGRATIONS_QUERY } from "../db/migration-integrity";
 import { createInContainerAdapter, preflightPostgresClient, REPORT_TERMINATOR } from "./in-container-adapter";
 import { RecoveryBundleRefusal } from "./recovery-bundle";
 import { CORRESPONDENCE_QUERIES, RestoreEngineRefusal, SCAN_RECOVERY_LEASES_STATEMENT } from "./restore-engine";
@@ -237,6 +238,35 @@ describe("createInContainerAdapter: exact argv, password only in the environment
     setFake(fixture, values);
     expect(() => fixture.adapter.queryReport("s", CORRESPONDENCE_QUERIES.crypto)).toThrow(RestoreEngineRefusal);
     expect(() => fixture.adapter.queryActiveReport(CORRESPONDENCE_QUERIES.crypto)).toThrow(RestoreEngineRefusal);
+  });
+
+  it("queryAppliedMigrations reads the stage database's journal with boot's own query (#1965)", () => {
+    const fixture = newFixture();
+    const [a, b] = ["a".repeat(64), "b".repeat(64)];
+    setFake(fixture, { FAKE_PSQL_STDOUT: `${a}\\n${b}\\n${REPORT_TERMINATOR}\\n` });
+    expect(fixture.adapter.queryAppliedMigrations("orbit_restore_stage_9")).toEqual([a, b]);
+    expect(fixture.calls().map((call) => call.argv)).toEqual([
+      [
+        ...CONNECTION,
+        "--dbname=orbit_restore_stage_9",
+        "--tuples-only",
+        "--no-align",
+        "--field-separator=|",
+        "--set=ON_ERROR_STOP=1",
+        `--command=${APPLIED_MIGRATIONS_QUERY}`,
+        `--command=SELECT '${REPORT_TERMINATOR}';`,
+      ],
+    ]);
+  });
+
+  it.each([
+    ["a failed query (no journal table)", { FAKE_PSQL_STATUS: "1", FAKE_PSQL_STDOUT: "" }],
+    ["a report cut short", { FAKE_PSQL_STDOUT: "abc" }],
+    ["a row that is not a hash", { FAKE_PSQL_STDOUT: `not-a-hash\\n${REPORT_TERMINATOR}\\n` }],
+  ])("queryAppliedMigrations returns null for %s (#1965)", (_label, values) => {
+    const fixture = newFixture();
+    setFake(fixture, values);
+    expect(fixture.adapter.queryAppliedMigrations("orbit_restore_stage_9")).toBeNull();
   });
 
   // #383: a correspondence report is one ~120-byte row per document, so
