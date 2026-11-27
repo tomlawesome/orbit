@@ -816,6 +816,8 @@ export interface RunImportRecoveryBundleOptions {
   importConfirmed: boolean | (() => boolean);
   /** Runs once confirmed, before anything is changed (the CLI's PostgreSQL client check). */
   beforeRestore?: () => void;
+  /** #1965: the CLI's PostgreSQL client check for the --preflight run, before its migration check reads the dump (the full run has it in beforeRestore). */
+  checkPostgresClient?: () => void;
   /** restore.sh guarantee #46, re-prompted by the inner restore.sh invocation (import-recovery-bundle.sh's `run_engine`, in its shared block, passes no `--yes`; it forwards `ORBIT_NONINTERACTIVE_RESTORE` only when the caller exported it, and one flag alone is never enough, so the inner script always re-confirms interactively) — a genuinely separate gate from `importConfirmed`, not a duplicate of it; see runRestore's `confirm` for why this is a callback, not a precomputed boolean. */
   confirmRestore: () => boolean;
   hooks?: RestoreDurabilityHooks;
@@ -930,6 +932,9 @@ function importRecoveryBundleUnlocked(options: RunImportRecoveryBundleOptions): 
       if (options.preflightOnly) {
         // #1965: the shell's --preflight run, made while Orbit is still up and
         // asking nothing: a newer backup is refused before Orbit is touched.
+        // The client check comes first, as for a restore, so a missing or
+        // mismatched pg_restore is named rather than read as no journal.
+        options.checkPostgresClient?.();
         preflightRecoveryBackupMigrations(options, innerBundlePath, workDir);
         return { outcome: "preflight-passed" as const };
       }

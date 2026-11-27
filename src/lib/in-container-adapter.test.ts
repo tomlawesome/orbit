@@ -316,6 +316,22 @@ describe("createInContainerAdapter: exact argv, password only in the environment
     ]);
   });
 
+  // Boot reads a NULL or empty hash as "null" / "" (String(row.hash)), which
+  // matches no image hash, so boot diverges at that row; psql prints both as
+  // an empty line, which must be kept so the preflight diverges there too.
+  it("queryAppliedMigrations keeps an empty (NULL or blank) hash row in place, as boot reads it (#1965)", () => {
+    const fixture = newFixture();
+    const [a, b] = ["a".repeat(64), "b".repeat(64)];
+    setFake(fixture, { FAKE_PSQL_STDOUT: `${a}\\n\\n${b}\\n${REPORT_TERMINATOR}\\n` });
+    expect(fixture.adapter.queryAppliedMigrations("orbit_restore_stage_9")).toEqual([a, "", b]);
+  });
+
+  it("queryAppliedMigrations reads a journal with no rows as an empty list (#1965)", () => {
+    const fixture = newFixture();
+    setFake(fixture, { FAKE_PSQL_STDOUT: `${REPORT_TERMINATOR}\\n` });
+    expect(fixture.adapter.queryAppliedMigrations("orbit_restore_stage_9")).toEqual([]);
+  });
+
   it.each([
     ["a failed query (no journal table)", { FAKE_PSQL_STATUS: "1", FAKE_PSQL_STDOUT: "" }],
     ["a report cut short", { FAKE_PSQL_STDOUT: "abc" }],

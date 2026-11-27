@@ -1059,6 +1059,7 @@ function commandImportRecoveryBundle(deployDir: string, args: string[], director
     importConfirmed: () => collectImportConfirmation(recoveryBundlePath),
     confirmRestore: makeRestoreConfirmer(false),
     beforeRestore: preflightPostgresClient,
+    checkPostgresClient: preflightPostgresClient,
     hooks,
     testHooks,
     preflightOnly,

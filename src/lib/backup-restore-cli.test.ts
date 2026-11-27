@@ -1658,6 +1658,42 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
     expect(existsSync(paths.restoreRoot)).toBe(false);
   });
 
+  // #1965 review: the --preflight run now reads the dump with pg_restore and
+  // psql, so the PostgreSQL client check runs first, as for a restore: a
+  // missing or mismatched client is named, never read as an unreadable journal.
+  it("checks the PostgreSQL client in the --preflight run before the early migration check (#1965)", () => {
+    const passphrase = "correct horse battery staple";
+    const { recoveryBundlePath } = buildRecoveryBundle(UPDATED_KEY, 22, UPDATED_KEY, passphrase);
+    const liveDocumentKekFile = join(sandbox, "live-document-kek-1965-client");
+    writeFileSync(liveDocumentKekFile, `${LIVE_KEK}\n`, { mode: 0o600 });
+    const backupDirectory = join(sandbox, "import-target-backups-1965-client");
+    mkdirSync(backupDirectory, { recursive: true, mode: 0o700 });
+    const adapter = new FakeAdapter(join(sandbox, "live-docs-import-1965-client"), ORIGINAL_KEY, 10);
+    const clientLine = "preflight/tools failed; pg_dump is not available in this image.";
+
+    expect(() =>
+      runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
+        recoveryBundlePath,
+        passphrase: () => {
+          throw new Error("no passphrase in a preflight");
+        },
+        liveDocumentKekFile,
+        backupDirectory,
+        adapter,
+        preflightOnly: true,
+        importConfirmed: true,
+        confirmRestore: () => true,
+        checkPostgresClient: () => {
+          throw new RestoreEngineRefusal(clientLine, "postgres-client-mismatch");
+        },
+      }),
+    ).toThrow(clientLine);
+    expect(adapter.journalRestores).toEqual([]);
+    expect(adapter.stageDatabasesCreated).toBe(0);
+    expect(adapter.stopCalls).toBe(0);
+  });
+
   // #1316 O2-S2: the full import must already hold the shared backup/restore
   // flock when it asks for the passphrase (a person may take minutes to
   // type it), so a backup or restore started in that window is refused

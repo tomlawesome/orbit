@@ -372,8 +372,12 @@ export function createInContainerAdapter(options: InContainerAdapterOptions = {}
       } catch {
         return null;
       }
-      const hashes = output.split("\n").filter((line) => line !== "");
-      return hashes.every((hash) => /^[0-9a-f]{64}$/u.test(hash)) ? hashes : null;
+      if (output === "") return [];
+      // An empty line is a NULL or blank hash. Boot reads it as "null" / ""
+      // (String(row.hash)), which matches no image hash, so it is kept in
+      // place: the comparison then diverges at the same row boot's does.
+      const hashes = output.replace(/\n$/u, "").split("\n");
+      return hashes.every((hash) => hash === "" || /^[0-9a-f]{64}$/u.test(hash)) ? hashes : null;
     },
 
     queryActiveReport(query: string): string {
