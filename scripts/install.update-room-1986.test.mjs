@@ -356,3 +356,53 @@ describe("install.sh --update: the ready line came, the sizes did not (#1986)", 
     expect(result.stderr).not.toContain(NOT_MEASURED);
   });
 });
+
+// The free figure is capped (#1986): the engine accepts at most 18 digits in
+// ORBIT_INSTALL_BACKUP_FREE, so a filesystem that reports enormous free space
+// is read as 999999999999999999 bytes, never wrapped in bash arithmetic and
+// never refused as "must both be byte counts". "Got past the room check" is
+// what the tests above look at: exit 0, no "Not enough room", no backup-space
+// refusal event, and the plan line carries the figure.
+// Choice: the shims are extended (FAKE_STAT_BLOCKS, FAKE_STAT_BSIZE,
+// FAKE_DF_AVAIL_KIB) so stat and df can report figures that FAKE_FREE_BYTES
+// alone cannot express.
+describe("install.sh --update: an enormous free space is capped, not wrapped (#1986)", () => {
+  const CAP = "999999999999999999";
+  const run = (env) => {
+    const { targetDir } = installed();
+    return update(targetDir, ["--plain", "--update", "--plan"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), ...env });
+  };
+  const expectRoomEnough = (result) => {
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).not.toContain("Not enough room");
+    expect(result.stderr).not.toContain("must both be byte counts");
+    expect(result.stdout).not.toContain("must both be byte counts");
+    expect(refusalEvents(result.stdout)).toEqual([]);
+  };
+
+  it("stat: 999999999999999 blocks of 9999999 bytes (the product overflows 64 bits) is capped at 999999999999999999", () => {
+    const result = run({ FAKE_STAT_BLOCKS: "999999999999999", FAKE_STAT_BSIZE: "9999999" });
+    expectRoomEnough(result);
+    expect(planFields(planLines(result.stdout)[0])).toMatchObject({ needs: String(NEEDS), free: CAP, "rollback-room": "yes" });
+    expect(result.engineRuns[0].env).toMatchObject({ ORBIT_INSTALL_BACKUP_FREE: CAP });
+  });
+
+  // 1000000000000000 blocks is 16 digits, outside what install.sh accepts from
+  // stat, so it may fall back to df; df here reports the same space (4096 x 10^15
+  // bytes is 4 x 10^15 KiB, also 16 digits). The product, 4.096e18, does not
+  // overflow, so this is not a wrap case; only "no refusal" is asserted.
+  it("stat: 1000000000000000 blocks of 4096 bytes (16 digits) does not refuse for room or byte counts", () => {
+    const result = run({ FAKE_STAT_BLOCKS: "1000000000000000", FAKE_STAT_BSIZE: "4096", FAKE_DF_AVAIL_KIB: "4000000000000000" });
+    expectRoomEnough(result);
+    const free = planFields(planLines(result.stdout)[0]).free;
+    expect(free).toMatch(/^[0-9]{1,18}$/u);
+    expect(BigInt(free) >= BigInt(NEEDS)).toBe(true);
+  });
+
+  it("stat unavailable, df reports 999999999999999 KiB available: capped at 999999999999999999", () => {
+    const result = run({ FAKE_STAT_FS_FAIL: "1", FAKE_DF_AVAIL_KIB: "999999999999999" });
+    expectRoomEnough(result);
+    expect(planFields(planLines(result.stdout)[0])).toMatchObject({ needs: String(NEEDS), free: CAP, "rollback-room": "yes" });
+    expect(result.engineRuns[0].env).toMatchObject({ ORBIT_INSTALL_BACKUP_FREE: CAP });
+  });
+});

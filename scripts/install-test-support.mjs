@@ -678,6 +678,7 @@ exec /usr/bin/cp "$@"
     // #1986: FAKE_FREE_BYTES makes the free space of any folder this installer asks about that many bytes (df and stat -f); unset, the real tools answer.
     // FAKE_FREE_LOG gets the folder each was asked about; FAKE_STAT_FS_FAIL=1 makes stat -f fail (so df answers);
     // FAKE_DF_DEVICE and FAKE_DF_MOUNT name df's device and mount point (spaces allowed).
+    // FAKE_DF_AVAIL_KIB sets df's Avail column as written; FAKE_STAT_BLOCKS and FAKE_STAT_BSIZE set stat -f's %a and %S as written.
     df: `#!/bin/sh
 if [ -z "\${FAKE_FREE_BYTES:-}" ]; then exec /usr/bin/df "$@"; fi
 for last in "$@"; do :; done
@@ -687,6 +688,7 @@ for a in "$@"; do
   case "$a" in -B1|--block-size=1) unit=1 ;; -m) unit=1048576 ;; --output=*) output="$a" ;; esac
 done
 avail=$(( FAKE_FREE_BYTES / unit ))
+if [ -n "\${FAKE_DF_AVAIL_KIB:-}" ]; then avail="$FAKE_DF_AVAIL_KIB"; fi
 if [ -n "$output" ]; then printf 'Avail\\n%s\\n' "$avail"; exit 0; fi
 printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n%s 999999999 1 %s 1%% %s\\n' "\${FAKE_DF_DEVICE:-fake}" "$avail" "\${FAKE_DF_MOUNT:-/fake}"
 `,
@@ -702,8 +704,10 @@ if [ "$filesystem" = 0 ]; then exec /usr/bin/stat "$@"; fi
 for last in "$@"; do :; done
 if [ -n "\${FAKE_FREE_LOG:-}" ]; then printf 'stat %s\\n' "$last" >> "$FAKE_FREE_LOG"; fi
 if [ "\${FAKE_STAT_FS_FAIL:-}" = 1 ]; then exit 1; fi
-blocks=$(( FAKE_FREE_BYTES / 4096 ))
-printf '%s\\n' "$format" | sed -e "s/%a/$blocks/g" -e "s/%f/$blocks/g" -e "s/%S/4096/g" -e "s/%s/4096/g" -e "s/%b/999999999/g"
+blocks=$(( FAKE_FREE_BYTES / 4096 )); bsize=4096
+if [ -n "\${FAKE_STAT_BLOCKS:-}" ]; then blocks="$FAKE_STAT_BLOCKS"; fi
+if [ -n "\${FAKE_STAT_BSIZE:-}" ]; then bsize="$FAKE_STAT_BSIZE"; fi
+printf '%s\\n' "$format" | sed -e "s/%a/$blocks/g" -e "s/%f/$blocks/g" -e "s/%S/$bsize/g" -e "s/%s/$bsize/g" -e "s/%b/999999999/g"
 `,
     timeout: `#!/bin/sh
 # FAKE_TIMEOUT_LOG: one line per bounded command.
