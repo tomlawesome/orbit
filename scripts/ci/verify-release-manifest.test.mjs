@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -308,6 +308,24 @@ describe("verify-release-manifest.sh and which key it trusts (#1231)", () => {
     }
   });
 
+  // Amendment to the ruling (2026-11-27): one sourced helper decides the key,
+  // so a rehearsal in a push pipeline is refused here as well.
+  it("refuses the rehearsal pair in a push pipeline, naming the flag and the push", () => {
+    const { manifestPath, sigPath, publicPem } = signedFixture();
+    const result = run({ manifestPath, sigPath, env: { ...rehearsalKey(publicPem), CI_PIPELINE_SOURCE: "push" } });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("ORBIT_PUBLISH_REHEARSAL");
+    expect(result.stderr).toMatch(/push/u);
+    expect(result.stdout).not.toContain("verified");
+  });
+
+  it("accepts the rehearsal pair in a merge request pipeline", () => {
+    const { manifestPath, sigPath, publicPem } = signedFixture();
+    const result = run({ manifestPath, sigPath, env: { ...rehearsalKey(publicPem), CI_PIPELINE_SOURCE: "merge_request_event" } });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
   it("refuses COSIGN_PUBLIC_KEY whenever it is set, even with a key that would verify, pointing at docs/releasing.md", () => {
     const { manifestPath, sigPath, publicPem } = signedFixture();
     const result = run({ manifestPath, sigPath, env: { COSIGN_PUBLIC_KEY: publicPem } });
@@ -326,5 +344,103 @@ describe("verify-release-manifest.sh and which key it trusts (#1231)", () => {
       expect(result.stderr).toContain("do not create any COSIGN_* variables");
       expect(result.stdout).not.toContain("verified");
     }
+  });
+});
+
+/*
+ * Amendment to the ruling (2026-11-27), C: a retired key is chosen by an
+ * argument, never by a variable:
+ *   verify-release-manifest.sh <manifest> <signature> --retired-key <file name>
+ * The name is a bare file name ending .pub, looked up in cosign-retired/ beside
+ * the trusted key (in a rehearsal, beside the rehearsal key). Only
+ * carry-previous-release.sh passes it. The cosign stub accepts any key, so the
+ * openssl half decides, against a real signature.
+ */
+describe("verify-release-manifest.sh --retired-key (#1231)", () => {
+  const NAME = "2026-01-15.pub";
+  // A trust root as a rehearsal has it: cosign.pub (the trusted key) and
+  // cosign-retired/ beside it holding the retired key under NAME, plus a copy
+  // under names the option must not accept.
+  const fixture = () => {
+    const dir = makeDir("retired-");
+    const trusted = generateKeyPair(dir, "trusted");
+    const retired = generateKeyPair(dir, "retired");
+    const root = join(dir, "root");
+    mkdirSync(join(root, "cosign-retired", "sub"), { recursive: true });
+    copyFileSync(trusted.publicPem, join(root, "cosign.pub"));
+    for (const name of [NAME, "2026-01-15.pem", "sub/2026-01-15.pub"]) {
+      copyFileSync(retired.publicPem, join(root, "cosign-retired", name));
+    }
+    // A key that would verify, one directory up from cosign-retired/, for the traversal cases.
+    copyFileSync(retired.publicPem, join(root, "escaped.pub"));
+    const manifestPath = join(dir, "orbit-release-manifest.json");
+    writeFileSync(manifestPath, JSON.stringify({ hello: "orbit" }));
+    const sigPath = `${manifestPath}.sig`;
+    return {
+      manifestPath,
+      sigPath,
+      env: rehearsalKey(join(root, "cosign.pub")),
+      signWith: (key) => writeSignature(sigPath, sign(manifestPath, key.privateKey ?? key.privatePem)),
+      retired,
+      trusted,
+    };
+  };
+
+  it("accepts a manifest signed by cosign-retired/<name> beside the trusted key", () => {
+    const f = fixture();
+    f.signWith(f.retired);
+    const result = run({ args: [f.manifestPath, f.sigPath, "--retired-key", NAME], env: f.env });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("verified");
+  });
+
+  it("refuses that same manifest without the option: the trusted key alone does not verify it", () => {
+    const f = fixture();
+    f.signWith(f.retired);
+    const result = run({ args: [f.manifestPath, f.sigPath], env: f.env });
+    expect(result.status).toBe(1);
+    expect(result.stdout).not.toContain("verified");
+  });
+
+  // The option picks the one key the call verifies against; it does not add a
+  // second key to try. The caller learns which key verified from which call
+  // passed, so carry-previous-release.sh can name it.
+  it("refuses a manifest signed by the trusted key when the option names a retired key", () => {
+    const f = fixture();
+    f.signWith(f.trusted);
+    const result = run({ args: [f.manifestPath, f.sigPath, "--retired-key", NAME], env: f.env });
+    expect(result.status, result.stderr).not.toBe(0);
+    expect(result.stdout).not.toContain("verified");
+  });
+
+  const refused = [
+    ["a name with a slash", "sub/2026-01-15.pub"],
+    ["a name that climbs out of the directory", "../escaped.pub"],
+    ["a name that is only ..", ".."],
+    ["a name that does not end in .pub", "2026-01-15.pem"],
+    ["a file that is not there", "2099-01-01.pub"],
+  ];
+  for (const [what, name] of refused) {
+    it(`refuses ${what} (${name}), even though the signature is by a key that would verify`, () => {
+      const f = fixture();
+      f.signWith(f.retired);
+      const result = run({ args: [f.manifestPath, f.sigPath, "--retired-key", name], env: f.env });
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).not.toContain("verified");
+      expect(result.stderr).toContain("verify-release-manifest:");
+      expect(result.stderr).toMatch(/retired/iu);
+    });
+  }
+
+  it("takes no retired key from a variable: COSIGN_PUBLIC_KEY is refused, not honoured", () => {
+    const f = fixture();
+    f.signWith(f.retired);
+    const result = run({
+      args: [f.manifestPath, f.sigPath],
+      env: { ...f.env, COSIGN_PUBLIC_KEY: join(dirname(f.env.ORBIT_REHEARSAL_PUBLIC_KEY), "cosign-retired", NAME) },
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("docs/releasing.md");
   });
 });

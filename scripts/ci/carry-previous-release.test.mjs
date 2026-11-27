@@ -44,7 +44,8 @@ import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "..
  * (a script that accepts, or rejects per STUB_COSIGN_REJECT /
  * STUB_COSIGN_REJECT_MATCH, and keeps a copy of every pair it was asked to
  * verify), and its openssl check runs for real against a throwaway P-256 key
- * (COSIGN_PUBLIC_KEY), so a "good" pair carries a genuine signature.
+ * (the rehearsal pair, ORBIT_PUBLISH_REHEARSAL=true and
+ * ORBIT_REHEARSAL_PUBLIC_KEY, #1231), so a "good" pair carries a genuine signature.
  */
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
@@ -468,7 +469,9 @@ function start({ routes = {}, endless, ref = "main", env = {}, gap, shims = {}, 
           STUB_CONFIG: configFile,
           STUB_COSIGN_DIR: cosignDir,
           ORBIT_COSIGN: cosignStub,
-          COSIGN_PUBLIC_KEY: PUBLIC_KEY,
+          // #1231: the only way a test names its key; COSIGN_PUBLIC_KEY is refused by the key rule.
+          ORBIT_PUBLISH_REHEARSAL: "true",
+          ORBIT_REHEARSAL_PUBLIC_KEY: PUBLIC_KEY,
           // No pause between attempts of a retried call (#1607 note 48797), unless a case sets it.
           ORBIT_CARRY_RETRY_SECONDS: "0",
           ...env,
@@ -1250,8 +1253,8 @@ const pairSignedBy = (key, digest) => {
 const RETIRED_NAME = "2026-01-15.pub";
 
 // A trust root as the repository has it: cosign.pub (the test key, so pairs from pair() verify)
-// and, when asked, cosign-retired/<date>.pub beside it. The carry finds the directory next to
-// COSIGN_PUBLIC_KEY, so no other setting is needed.
+// and, when asked, cosign-retired/<date>.pub beside it. In a rehearsal the carry finds the
+// directory next to ORBIT_REHEARSAL_PUBLIC_KEY (#1231), so no other setting is needed.
 const trustRoot = (retired) => {
   const dir = testTempDir("carry-previous-root-");
   copyFileSync(PUBLIC_KEY, join(dir, "cosign.pub"));
@@ -1259,7 +1262,7 @@ const trustRoot = (retired) => {
     mkdirSync(join(dir, "cosign-retired"));
     for (const [name, file] of retired) copyFileSync(file, join(dir, "cosign-retired", name));
   }
-  return { COSIGN_PUBLIC_KEY: join(dir, "cosign.pub") };
+  return { ORBIT_REHEARSAL_PUBLIC_KEY: join(dir, "cosign.pub") };
 };
 
 describe("key rotation: retired public keys verify old builds (#1607 note 48548, item 1)", () => {
@@ -1297,6 +1300,59 @@ describe("key rotation: retired public keys verify old builds (#1607 note 48548,
       expectPrepareFailure(r, /does not verify against cosign\.pub/);
       expect(output(r.prepare)).not.toContain("cosign-retired");
     });
+  });
+});
+
+/*
+ * Amendment to the #1231 ruling (2026-11-27), C: the rule for which public key
+ * is trusted is one sourced helper, so the carry, which verifies the build
+ * before this one on a push, answers to it like the two verifiers. The carry
+ * drops its own COSIGN_PUBLIC_KEY default and no longer hands the variable on;
+ * retired keys reach the verifier as `--retired-key <file name>`, never as a
+ * variable.
+ */
+describe("which public key the carry trusts (#1231)", () => {
+  const own = () => pair(OLDER);
+  const fails = (env, ...mentions) => {
+    const r = carry({ routes: world(own()), env });
+    expect(r.prepare.status, r.prepare.stderr + r.prepare.stdout).not.toBe(0);
+    expect(r.final).toBeNull();
+    for (const text of mentions) expect(output(r.prepare)).toContain(text);
+    expect(r.hasPrevious()).toBe(false);
+    expectNoToken(r.prepare);
+    return r;
+  };
+
+  it("no longer reads or passes COSIGN_PUBLIC_KEY itself: the key rule is a helper it sources", () => {
+    expect(readFileSync(script, "utf8")).not.toContain("COSIGN_PUBLIC_KEY");
+  });
+
+  it("refuses COSIGN_PUBLIC_KEY whenever it is set, even empty, pointing at docs/releasing.md", () => {
+    for (const value of [PUBLIC_KEY, ""]) {
+      fails({ COSIGN_PUBLIC_KEY: value }, "docs/releasing.md", "do not create any COSIGN_* variables");
+    }
+  });
+
+  it("refuses ORBIT_REHEARSAL_PUBLIC_KEY without ORBIT_PUBLISH_REHEARSAL=true, naming both", () => {
+    for (const flag of [undefined, "false", "1", ""]) {
+      fails({ ORBIT_PUBLISH_REHEARSAL: flag }, "ORBIT_REHEARSAL_PUBLIC_KEY", "ORBIT_PUBLISH_REHEARSAL");
+    }
+  });
+
+  it("refuses the rehearsal pair in a push pipeline, naming the flag", () => {
+    fails({ CI_PIPELINE_SOURCE: "push" }, "ORBIT_PUBLISH_REHEARSAL");
+  });
+
+  it("accepts the rehearsal pair in a merge request pipeline", () => {
+    const r = carry({ routes: world(own()), env: { CI_PIPELINE_SOURCE: "merge_request_event" } });
+    expect(r.result.status, r.result.stderr + r.result.stdout).toBe(0);
+  });
+
+  it("still takes a retired key from cosign-retired/ beside the rehearsal key (the verifier is asked with --retired-key)", () => {
+    const signed = pairSignedBy(RETIRED_KEY, OLDER);
+    const r = carry({ routes: world(signed), env: trustRoot([[RETIRED_NAME, RETIRED_KEY.publicKey]]) });
+    expect(r.result.status, r.result.stderr + r.result.stdout).toBe(0);
+    expect(output(r.prepare)).toContain(RETIRED_NAME);
   });
 });
 

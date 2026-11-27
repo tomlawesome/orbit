@@ -746,6 +746,29 @@ describe("verify-validation-evidence.sh", () => {
       }
     });
 
+    // Amendment to the ruling (2026-11-27): the rule is one sourced helper, so a
+    // rehearsal in a push pipeline is refused here too, not only in publish-channel.sh.
+    it("refuses the rehearsal pair in a push pipeline, naming the flag and the push", () => {
+      const { result, calls } = run({ env: { CI_PIPELINE_SOURCE: "push" } });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("ORBIT_PUBLISH_REHEARSAL");
+      expect(result.stderr).toMatch(/push/u);
+      expect(calls()).toEqual([]);
+    });
+
+    it("accepts the rehearsal pair in a merge request pipeline", () => {
+      const { result } = run({ env: { CI_PIPELINE_SOURCE: "merge_request_event" } });
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+    });
+
+    it("a release in a push pipeline, with no rehearsal variable, still trusts the committed key", () => {
+      const { result, calls } = run({ env: { ...noOverride, CI_PIPELINE_SOURCE: "push" } });
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+      expect(keyOf(calls)).toBe(releaseKey);
+    });
+
     it("refuses COSIGN_PUBLIC_KEY whenever it is set, pointing at docs/releasing.md", () => {
       const { result, calls } = run({ env: { ...noOverride, COSIGN_PUBLIC_KEY: releaseKey } });
       expect(result.status).not.toBe(0);

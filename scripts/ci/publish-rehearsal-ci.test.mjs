@@ -2,17 +2,21 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { OTHER_EVENTS, verdictOf } from "../test-support/ci-simulate.mjs";
+import { BATCH_EVENTS, OTHER_EVENTS, verdictOf } from "../test-support/ci-simulate.mjs";
 import { effectiveRules, jobBlock, ruleEntries, readCi } from "../test-support/gitlab-ci.mjs";
 
 /*
- * #1231, architecture ruling 2026-11-27: the publish rehearsal is one job,
+ * #1231, architecture ruling 2026-11-27 and its amendment (same day): the publish rehearsal is one job,
  * `publish_rehearsal`, that runs the real publish scripts end to end against a
  * disposable loopback registry and a throwaway key. It runs on merge request
  * pipelines only (into `preview` and `hotfix/*` always; into `dev` only when
  * the publish path changed) and never on a push, so it never sits in the
  * pipeline that publishes. The publish path is one shared list,
  * `*publish_path`, used by this job and by `build_launcher_branch`.
+ *
+ * Amendment A: never on a merge request into batch-a or batch-b (no image is
+ * built there). Amendment B: no `when: manual` fallback; wherever the job is
+ * present, build_image and build_launcher_branch are present too.
  *
  * Same shape as the other CI rule tests (dev-landing-ci.test.mjs): the rules
  * are read from .gitlab-ci.yml and its pinned templates and simulated with
@@ -32,12 +36,19 @@ const backmerge = readFileSync(new URL("../test-support/fixtures/backmerge-skip-
 const templates = [landing, backmerge];
 
 // Variables the workflow:rules would set for the event (DEV_LANDING on a push
-// to dev, BACKMERGE_EMPTY on an empty back-merge).
+// to dev, BATCH_INTAKE on a merge request into a batch, BACKMERGE_EMPTY on an
+// empty back-merge) are added by `withVariables`.
 const verdict = (env, job = JOB) => verdictOf(effectiveRules(job, ci, templates), env);
+const withVariables = (env) => {
+  const batch = env.CI_PIPELINE_SOURCE === "merge_request_event" && /^batch-[ab]$/u.test(env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME ?? "");
+  const landing = env.CI_PIPELINE_SOURCE === "push" && env.CI_COMMIT_BRANCH === "dev";
+  return { ...env, ...(batch ? { BATCH_INTAKE: "true" } : {}), ...(landing ? { DEV_LANDING: "true" } : {}) };
+};
+const EVENTS = Object.entries({ ...OTHER_EVENTS, ...BATCH_EVENTS }).map(([name, env]) => [name, withVariables(env)]);
 const PUSH_TO = {
   preview: OTHER_EVENTS.pushPreview,
   "hotfix/*": OTHER_EVENTS.pushHotfix,
-  dev: { ...OTHER_EVENTS.pushDev, DEV_LANDING: "true" },
+  dev: withVariables(OTHER_EVENTS.pushDev),
   main: OTHER_EVENTS.pushMain,
 };
 
@@ -76,6 +87,12 @@ describe("publish_rehearsal never runs on a push (#1231)", () => {
     });
   }
 
+  it("is in no push pipeline and no scheduled pipeline, on any branch", () => {
+    const sourced = EVENTS.filter(([, env]) => ["push", "schedule"].includes(env.CI_PIPELINE_SOURCE));
+    expect(sourced.length).toBeGreaterThanOrEqual(12);
+    for (const [name, env] of sourced) expect(verdict(env), name).toBe("never");
+  });
+
   it("is absent from every scheduled pipeline", () => {
     const schedules = Object.entries(OTHER_EVENTS).filter(([name]) => name.startsWith("schedule"));
     expect(schedules.length).toBeGreaterThan(5);
@@ -104,9 +121,8 @@ describe("publish_rehearsal runs on merge requests (#1231)", () => {
     expect(verdict(OTHER_EVENTS.mrIntoDev)).toBe("run");
   });
 
-  it("does not run by itself on a merge request into dev when the publish path did not change", () => {
-    // `manual` (a button, allowed to fail) is not running by itself.
-    expect(verdict({ ...OTHER_EVENTS.mrIntoDev, EMPTY_DIFF: "true" })).not.toBe("run");
+  it("is absent from a merge request into dev when the publish path did not change", () => {
+    expect(verdict({ ...OTHER_EVENTS.mrIntoDev, EMPTY_DIFF: "true" })).toBe("never");
   });
 
   it("starts its rules with the same skips as the other full-pipeline jobs, in the ruled order", () => {
@@ -116,6 +132,79 @@ describe("publish_rehearsal runs on merge requests (#1231)", () => {
     expect(third).toEqual({ alias: "batch_intake_skip" });
     expect(fourth).toEqual({ alias: "not_on_main_push" });
     expect(fifth).toEqual({ alias: "not_scheduled" });
+  });
+});
+
+describe("publish_rehearsal and the merge requests into a batch (amendment A)", () => {
+  for (const [name, env] of Object.entries(BATCH_EVENTS)) {
+    it(`is absent from ${name}`, () => {
+      expect(verdict(withVariables(env))).toBe("never");
+    });
+  }
+
+  it("is absent from a merge request into a batch even when the publish path changed", () => {
+    expect(verdict(withVariables(BATCH_EVENTS.mrIntoBatchA))).toBe("never");
+    expect(verdict(withVariables(BATCH_EVENTS.mrIntoBatchB))).toBe("never");
+  });
+
+  it("is present on the merge request that carries a batch into dev", () => {
+    expect(verdict(OTHER_EVENTS.mrFromBatchIntoDev)).toBe("run");
+    expect(verdict(OTHER_EVENTS.mrFromBatchBIntoDev)).toBe("run");
+  });
+});
+
+describe("publish_rehearsal has no manual fallback, and never outlives its needs (amendment B)", () => {
+  it("has no rule with `when: manual`, and no rule without an `if`", () => {
+    const rules = effectiveRules(JOB, ci, templates);
+    expect(rules.filter((rule) => rule.when === "manual")).toEqual([]);
+    expect(rules.filter((rule) => rule.if === undefined)).toEqual([]);
+    expect(jobBlock(JOB, ci)).not.toMatch(/when:\s*manual/u);
+  });
+
+  it("is never a manual job, in any simulated pipeline", () => {
+    for (const [name, env] of EVENTS) expect(verdict(env), name).not.toBe("manual");
+  });
+
+  it("wherever it is present, build_image and build_launcher_branch are present too", () => {
+    const present = EVENTS.filter(([, env]) => verdict(env) !== "never");
+    expect(present.length).toBeGreaterThan(2);
+    for (const [name, env] of present) {
+      expect(verdict(env, "build_image"), `${name}: build_image`).not.toBe("never");
+      expect(verdict(env, "build_launcher_branch"), `${name}: build_launcher_branch`).not.toBe("never");
+    }
+  });
+
+  // The cover the coordinator named, each event with and without a changed publish path.
+  const COVER = {
+    "a merge request into preview": OTHER_EVENTS.mrIntoPreview,
+    "a merge request into hotfix/x": OTHER_EVENTS.mrIntoHotfix,
+    "a merge request into dev that changes the publish path": OTHER_EVENTS.mrIntoDev,
+    "a merge request into dev that does not": { ...OTHER_EVENTS.mrIntoDev, EMPTY_DIFF: "true" },
+    "a merge request into a batch": withVariables(BATCH_EVENTS.mrIntoBatchA),
+    "a push to preview": OTHER_EVENTS.pushPreview,
+    "a push to hotfix/x": OTHER_EVENTS.pushHotfix,
+    "a schedule": OTHER_EVENTS.scheduleRenovate,
+  };
+  for (const [name, env] of Object.entries(COVER)) {
+    for (const empty of [false, true]) {
+      const event = empty ? { ...env, EMPTY_DIFF: "true" } : env;
+      it(`${name}${empty ? " (empty diff)" : ""}: the job is present only with both of its needs`, () => {
+        const job = verdict(event);
+        if (job === "never") return;
+        expect(["merge_request_event"], name).toContain(event.CI_PIPELINE_SOURCE);
+        expect(verdict(event, "build_image"), "build_image").not.toBe("never");
+        expect(verdict(event, "build_launcher_branch"), "build_launcher_branch").not.toBe("never");
+      });
+    }
+  }
+
+  it("build_launcher_branch runs on a merge request into hotfix/*, whether or not any file changed", () => {
+    expect(verdict(OTHER_EVENTS.mrIntoHotfix, "build_launcher_branch")).toBe("run");
+    expect(verdict({ ...OTHER_EVENTS.mrIntoHotfix, EMPTY_DIFF: "true" }, "build_launcher_branch")).toBe("run");
+  });
+
+  it("build_launcher_branch still runs on a merge request into preview whether or not any file changed", () => {
+    expect(verdict({ ...OTHER_EVENTS.mrIntoPreview, EMPTY_DIFF: "true" }, "build_launcher_branch")).toBe("run");
   });
 });
 
@@ -161,39 +250,26 @@ describe("the publish_rehearsal job (#1231)", () => {
     expect(block()).not.toContain("/etc/orbit-signing");
   });
 
-  it("runs the real publish scripts in the ruled order", () => {
-    const script = block();
-    const ordered = [
-      "docker load",
-      "scripts/ci/publish-image.sh",
-      "scripts/ci/gitlab-record-tested-image.sh",
-      "generate-key-pair",
-      "scripts/ci/attest-tested-image.sh",
-      "scripts/ci/read-launcher-pin.sh",
-      "scripts/ci/write-release-manifest.sh",
-      "scripts/ci/sign-release-manifest.sh",
-      "scripts/ci/publish-channel.sh",
-    ];
-    let from = 0;
-    for (const step of ordered) {
-      const found = script.indexOf(step, from);
-      expect(found, `${step} missing or out of order`).toBeGreaterThanOrEqual(0);
-      from = found + step.length;
+  // Amendment: scripts/ci/publish-rehearsal.sh stays and holds the six steps;
+  // they are driven by scripts/ci/publish-rehearsal.test.mjs, not by this text.
+  it("has one script line: scripts/ci/publish-rehearsal.sh", () => {
+    const lines = block().split("\n");
+    const at = lines.findIndex((line) => /^ {2}script:\s*$/u.test(line));
+    expect(at, "no own `script:` in publish_rehearsal").toBeGreaterThanOrEqual(0);
+    const items = [];
+    for (const line of lines.slice(at + 1)) {
+      if (/^\s*(#.*)?$/u.test(line)) continue;
+      if (/^ {2}\S/u.test(line)) break;
+      if (/^ {4}- /u.test(line)) items.push(line.trim());
     }
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatch(/^- (?:bash )?(?:\.\/)?scripts\/ci\/publish-rehearsal\.sh\b/u);
   });
 
-  it("publishes in rehearsal mode, against a loopback registry, trusting only the throwaway public key", () => {
-    const script = block();
-    expect(script).toContain("ORBIT_PUBLISH_REHEARSAL=true");
-    expect(script).toContain("ORBIT_REHEARSAL_PUBLIC_KEY=");
-    expect(script).toContain("CI_REGISTRY_IMAGE=");
-    expect(script).toMatch(/127\.0\.0\.1|localhost/u);
-    expect(script).not.toContain("ORBIT_PUBLISH_DRY_RUN");
-    expect(script).not.toContain("COSIGN_PUBLIC_KEY");
-  });
-
-  it("fakes CI_COMMIT_BRANCH=preview for exactly two scripts: the manifest writer and publish-channel", () => {
-    expect(block().match(/CI_COMMIT_BRANCH=preview/gu)).toHaveLength(2);
+  it("sets no rehearsal variable itself: the script does", () => {
+    expect(block()).not.toContain("ORBIT_PUBLISH_DRY_RUN");
+    expect(block()).not.toContain("COSIGN_PUBLIC_KEY");
+    expect(block()).not.toContain("CI_COMMIT_BRANCH=preview");
   });
 
   it("keeps the throwaway key out of artifacts", () => {

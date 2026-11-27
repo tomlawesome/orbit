@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
+import { sourcedFiles } from "./test-support/sourced-files.mjs";
 
 /*
  * The shape of the #661 split, asserted over .gitlab-ci.yml and the scripts
@@ -29,6 +30,9 @@ const verifyScript = readFileSync(
   "utf8",
 );
 const ensureCosign = readFileSync(new URL("./ci/ensure-cosign.sh", import.meta.url), "utf8");
+// #1231: the rule for which public key is trusted lives in a helper the
+// verifier sources, so what the verifier holds is its own text plus that.
+const verifierWithHelpers = [verifyScript, ...sourcedFiles(new URL("./ci/verify-validation-evidence.sh", import.meta.url).pathname).map((file) => readFileSync(file, "utf8"))].join("\n");
 
 /**
  * One top-level job's configuration: from its unindented key to the next
@@ -171,7 +175,7 @@ describe("the validation/publication split (#661)", () => {
     expect(publishChannelScript).not.toContain("COSIGN_PASSWORD");
     expect(verifyScript).not.toContain("COSIGN_PRIVATE");
     expect(verifyScript).not.toContain("COSIGN_PASSWORD");
-    expect(verifyScript).toContain("COSIGN_PUBLIC_KEY");
+    expect(verifierWithHelpers).toContain("COSIGN_PUBLIC_KEY");
   });
 
   it("pins cosign by version and release-binary checksum in one place", () => {
