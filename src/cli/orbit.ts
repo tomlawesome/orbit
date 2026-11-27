@@ -1590,8 +1590,14 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       usageExit(usage);
     }
   }
-  // #1984: a plan is an update's plan stage only.
-  if ((planOnly || planned) && (requestedAction !== "update" || (planOnly && planned))) usageExit(usage);
+  // #1984: a plan is an update's plan stage only. #1985 decision 1: with
+  // --action auto the plan is made if the menu or auto-detect chooses update.
+  if (planOnly && planned) usageExit(usage);
+  if (planOnly && requestedAction === "install") usageExit(usage);
+  if (planned && requestedAction !== "update") usageExit(usage);
+  // #1985 decision 4: the apply run is told where to keep the previous files.
+  const updateFilesDir = process.env.ORBIT_INSTALL_UPDATE_FILES_DIR;
+  if (planned && (updateFilesDir === undefined || updateFilesDir === "")) usageExit(usage);
   // The update's backup folder as a host path, which install.sh resolved; shown, never opened here.
   const backupDir = process.env.ORBIT_INSTALL_BACKUP_DIR;
   if (backupDir !== undefined && backupDir !== "" && (!backupDir.startsWith("/") || /[\u0000-\u001f\u007f]/u.test(backupDir))) {
@@ -1679,6 +1685,7 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       planOnly,
       planned,
       plannedFacts,
+      updateFilesDir: planned ? updateFilesDir : undefined,
       machinePrompts,
       backupDir: backupDir || undefined,
     },

@@ -493,7 +493,6 @@ describe("commit({ keepOriginalsAt }) keeps the previous managed files (#1985)",
   /** A commit that fails leaves nothing committed, whether commit() threw or rolled back and returned. */
   function failedCommit(tx: InstallTransaction, keepOriginalsAt: string) {
     try {
-      // @ts-expect-error -- the option is what #1985 adds
       tx.commit({ keepOriginalsAt });
     } catch {
       // either way, the check below is what counts
@@ -504,7 +503,6 @@ describe("commit({ keepOriginalsAt }) keeps the previous managed files (#1985)",
 
   it("moves every previously existing managed path to the destination, byte for byte, with its mode", () => {
     const tx = updatedFolder();
-    // @ts-expect-error -- the option is what #1985 adds
     tx.commit({ keepOriginalsAt: keepAt });
     const kept = join(targetDir, keepAt);
     expect(readFileSync(join(kept, ".env-orbit"), "utf8")).toBe(previousEnv);
@@ -522,7 +520,6 @@ describe("commit({ keepOriginalsAt }) keeps the previous managed files (#1985)",
 
   it("moves the rollback copy by rename: it is no longer under the staging directory", () => {
     const tx = updatedFolder();
-    // @ts-expect-error -- the option is what #1985 adds
     tx.commit({ keepOriginalsAt: keepAt });
     expect(existsSync(tx.originalDir)).toBe(false);
     tx.dispose();

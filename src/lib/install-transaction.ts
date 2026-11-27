@@ -61,6 +61,7 @@ export type InstallTransactionRefusalCode =
   | "unsafe-final-type"
   | "unsafe-backup-source"
   | "staging-directory-unavailable"
+  | "unsafe-keep-destination"
   | "locked";
 
 /**
@@ -406,12 +407,67 @@ export class InstallTransaction {
    * transaction, and repair.sh's restore-transaction would silently revert
    * a successful install. repair.sh refuses when this marker is present.
    */
-  commit(): void {
+  commit(options: { keepOriginalsAt?: string } = {}): void {
     this.requireActive();
+    const keepAt = options.keepOriginalsAt;
+    const keptAbsolute = keepAt === undefined ? undefined : this.checkKeepDestination(keepAt);
+    // #1985 decision 4: on an update the previous managed files are kept,
+    // by one rename within the folder, as part of the commit. A refusal or a
+    // failed rename throws before anything is marked committed, so
+    // dispose() rolls back once and nothing has changed.
+    if (keptAbsolute !== undefined) {
+      try {
+        renameSync(this.originalDir, keptAbsolute);
+      } catch {
+        throw new InstallTransactionRefusal(
+          `The previous files could not be kept at ${keepAt}; nothing was changed.`,
+          "unsafe-keep-destination",
+          keepAt,
+        );
+      }
+    }
     const marker = join(this.stagingDir, "committed");
-    writeFileSync(marker, "");
-    applyHostOwnership(marker);
+    try {
+      writeFileSync(marker, "");
+      applyHostOwnership(marker);
+    } catch (error) {
+      // Put the copy back where rollback() looks for it before refusing.
+      if (keptAbsolute !== undefined) {
+        try {
+          renameSync(keptAbsolute, this.originalDir);
+        } catch {
+          // rollback() then reports the paths it could not restore and
+          // dispose() keeps the staging directory as evidence.
+        }
+      }
+      rmSync(marker, { force: true });
+      throw error;
+    }
     this.committed = true;
+  }
+
+  /**
+   * The destination for the kept files: relative to the folder, no `..`,
+   * not existing, and every directory from the folder down to its parent a
+   * real directory (no symlink can carry the copy out of the folder). The
+   * parent is never created here.
+   */
+  private checkKeepDestination(keepAt: string): string {
+    const refuse = (why: string): never => {
+      throw new InstallTransactionRefusal(`The previous files cannot be kept at ${keepAt}: ${why}; nothing was changed.`, "unsafe-keep-destination", keepAt);
+    };
+    if (keepAt === "" || keepAt.startsWith("/") || /[\u0000-\u001f\u007f\\]/u.test(keepAt)) refuse("it must be a path inside the folder");
+    const parts = keepAt.split("/");
+    if (parts.some((part) => part === "" || part === "." || part === "..")) refuse("it must be a plain path inside the folder");
+    let current = this.targetDir;
+    for (const part of parts.slice(0, -1)) {
+      current = join(current, part);
+      if (!isRealNonSymlinkDirectory(current)) refuse("its parent is not a real directory inside the folder");
+    }
+    const absolute = join(this.targetDir, keepAt);
+    if (existsAsAnyType(absolute)) refuse("it already exists");
+    if (!isRealNonSymlinkDirectory(this.originalDir)) refuse("the rollback copy is missing");
+    return absolute;
   }
 
   /**

@@ -137,6 +137,12 @@ export interface InstallContext {
   machinePrompts?: boolean;
   /** With `planned`: what the plan run saw (#1984 review). The apply run refuses before its first write when any of it differs now. */
   plannedFacts?: { fromVersion: string; fromDigest: string; toDigest: string; folder: string };
+  /**
+   * With `planned` (#1985 decision 4): ORBIT_INSTALL_UPDATE_FILES_DIR, where
+   * the commit keeps the previous managed files, relative to the folder
+   * (`orbit-install-backups/<stamp>/files`). Unset, the commit releases them.
+   */
+  updateFilesDir?: string;
 }
 
 /** What a guided configuration step needs answered: the configure engine's own sources, in its own order (src/cli/orbit.ts). */
@@ -663,7 +669,10 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
   // The update's review screen and plan (#1984): after every check that
   // changes nothing, before the first write. A terminal run shows the
   // folder, both releases and the backup folder, and asks; No changes nothing.
-  if (action !== "update" && context.planOnly) {
+  // #1985 decision 1: with no requested action, planOnly applies only once
+  // the menu or auto-detect has chosen an update; a chosen install carries
+  // on in this run, as without it.
+  if (action !== "update" && context.planOnly && context.requestedAction !== undefined) {
     return fail("host", "host", "A plan is made only for an update.");
   }
   if (action === "update") {
@@ -1157,7 +1166,8 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
 
       // The switch (F1, F8): from here a failure no longer restores files.
       try {
-        transaction.commit();
+        // #1985 decision 4: an update's apply run keeps the previous files.
+        transaction.commit(action === "update" && context.updateFilesDir ? { keepOriginalsAt: context.updateFilesDir } : {});
       } catch (error) {
         if (!(error instanceof Error)) throw error;
         return fail("compose", "compose", error.message);
