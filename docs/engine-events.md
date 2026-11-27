@@ -206,9 +206,10 @@ update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> t
   (made absolute against the folder) or `backups/` in the folder.
 - `needs` is the backup's room in bytes, twice the size of the database
   and the document tree that the new image's `orbit update --preflight`
-  measured (#1986); `free` is the free space, in bytes, of the filesystem
-  `backup-dir` is on (a `--plan` run makes no folder, so it measures the
-  nearest existing parent while `backup-dir` does not exist yet). The run
+  measured (#1986); `free` is the free space available to this user, in
+  bytes, of the filesystem `backup-dir` is on (the check makes no folder,
+  so it measures the nearest existing parent while `backup-dir` does not
+  exist yet). The run
   refuses when `free` is below `needs`; `rollback-room=no` when `free` is
   below twice `needs`: the update goes on, but a rollback would run out of
   room. `resume` is `no` until the update-record stage lands (#1573
@@ -395,26 +396,38 @@ makes the same check when it starts.
 
 `phase=backup component=backup` (#1986, the #1573 design's backup phase).
 Every update (`--update`, with or without the applied stamp) asks the new
-image's preflight, and its ready answer reports the database and document
-sizes. The room check comes before the plan run, so a person short of room
-is never asked "Start the update?": `state=starting reason=backup-space
-action=check` begins it. When the backup folder's free space is below what
-the backup needs (twice the two sizes), the run ends with `state=failed
-reason=backup-space action=retry`, before the plan run and with no plan
-line, and one stderr line: `Not enough room for the backup: about <needs> is
-needed in <dir> and <free> is free. Free some space, or set ORBIT_BACKUP_DIR
-to a folder with room, then run the update again.` Sizes read as a person
-reads them: binary units labelled `MB` and `GB`, rounded up to one decimal
-(`1.2 GB`, `50.0 MB`). A backup folder that cannot be made or measured ends
-the run the same way. A full update makes the backup folder (mode 0700, as
-`backup.sh` does) before it measures; a `--plan` run makes nothing and
-refuses the same way. After the plan run, so the engine's own refusals come
-first, and before the plan line: an unreadable sizes line ends the run with
-the same `backup-space` failure, and no sizes line at all (Orbit's database
-did not answer, or the image reported none) with `state=failed
-reason=backup-failure action=retry` and `Orbit's database is not running, so
-the update cannot take its backup. Start Orbit from this folder (or run
-Repair), then run the update again.` In every case nothing else has changed.
+image's preflight, which prints its ready line and then measures the
+database and the document tree for its sizes line. A ready line followed by
+no sizes line, because the measuring failed (a document folder it cannot
+read fails it rather than counting short) or ran out of time, ends the run
+before the engine with `state=failed reason=backup-space action=retry` and
+`Orbit couldn't measure its database and documents, so the update cannot
+check there is room for its backup. Nothing has changed. Run the update
+again; if it stops here again, keep these lines when you ask for help.`; no
+ready line at all keeps the `update-readiness` refusal. The room check
+comes before the plan run, so a person short of room is never asked "Start
+the update?": `state=starting reason=backup-space action=check` is emitted
+first, then the free space of the backup folder, or of its nearest
+existing parent while it is missing, is measured, making nothing. When it
+is below what the backup needs (twice the two sizes), the run ends with
+`state=failed reason=backup-space action=retry`, before the plan run and
+with no plan line, and one stderr line: `Not enough room for the backup:
+about <needs> is needed in <dir> and <free> is free. Free some space, or set
+ORBIT_BACKUP_DIR to a folder with room, then run the update again.` Sizes
+read as a person reads them: binary units labelled `MB` and `GB`, to one
+decimal, needs rounded up and free rounded down (`1.2 GB`, `50.0 MB`). A
+backup folder that cannot be measured ends the run the same way. Once the
+plan has passed, a full update makes the backup folder (mode 0700, as
+`backup.sh` does) before the apply run, and one that cannot be made ends
+the run the same way; a run that then stops removes the folder, and the
+parents it made, while still empty. After the plan run, so the engine's
+own refusals come first, and before the plan line: an unreadable sizes line
+ends the run with the same `backup-space` failure, and no sizes line at all
+after a ready answer (Orbit's database did not answer, or the image
+reported none) with `state=failed reason=backup-failure action=retry` and
+`Orbit's database is not running, so the update cannot take its backup.
+Start Orbit from this folder (or run Repair), then run the update again.`
+In every case nothing else has changed.
 
 ### recovery
 

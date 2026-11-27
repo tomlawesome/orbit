@@ -37,6 +37,7 @@ export const PHASE_VOCABULARY = [
   "optional",
   "complete",
   "rollback",
+  "backup",
 ] as const;
 
 export const COMPONENT_VOCABULARY = [
@@ -52,6 +53,7 @@ export const COMPONENT_VOCABULARY = [
   "clamav",
   "tika",
   "ollama",
+  "backup",
 ] as const;
 
 export const STATE_VOCABULARY = ["waiting", "starting", "running", "healthy", "skipped", "completed", "blocked", "failed"] as const;
@@ -97,6 +99,8 @@ export const REASON_VOCABULARY = [
   "update-path",
   "update-readiness",
   "folder-moved",
+  "backup-space",
+  "backup-failure",
   "unknown",
 ] as const;
 

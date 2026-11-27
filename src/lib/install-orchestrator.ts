@@ -444,11 +444,13 @@ const MIB = 1024 * 1024;
 
 /**
  * A size as a person reads it (#1986, note 72693): binary units labelled MB
- * and GB, rounded up to one decimal, GB from 1024.0 MB. install.sh's
- * human_size gives the same words.
+ * and GB, to one decimal, GB from 1024.0 MB; rounded up, or down for free
+ * space, so needs and free never read the same when free is short.
+ * install.sh's human_size gives the same words.
  */
-export function formatBackupSize(bytes: number): string {
-  const tenthsOf = (unit: number) => Math.floor(bytes / unit) * 10 + Math.ceil(((bytes % unit) * 10) / unit);
+export function formatBackupSize(bytes: number, rounding: "up" | "down" = "up"): string {
+  const round = rounding === "up" ? Math.ceil : Math.floor;
+  const tenthsOf = (unit: number) => Math.floor(bytes / unit) * 10 + round(((bytes % unit) * 10) / unit);
   const megabytes = tenthsOf(MIB);
   const [tenths, label] = megabytes >= 10240 ? [tenthsOf(1024 * MIB), "GB"] : [megabytes, "MB"];
   return `${Math.floor(tenths / 10)}.${tenths % 10} ${label}`;
@@ -468,7 +470,7 @@ export function updateReviewText(folder: string, installed: { version: string; d
     row("Folder", folder),
     row("Installed", `${installed.version}  (build ${installed.digest})`),
     row("Update to", `${target.version}  (build ${target.digest})`),
-    row("Backup to", room ? `${backupDir} (needs about ${formatBackupSize(room.needsBytes)}; ${formatBackupSize(room.freeBytes)} free)` : backupDir),
+    row("Backup to", room ? `${backupDir} (needs about ${formatBackupSize(room.needsBytes)}; ${formatBackupSize(room.freeBytes, "down")} free)` : backupDir),
     rollbackShort
       ? `  If the update had to be rolled back, about ${formatBackupSize(2 * room.needsBytes - room.freeBytes)} more would be needed here; the rollback would then stop and say what to do instead.\n`
       : "",

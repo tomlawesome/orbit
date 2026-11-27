@@ -1547,18 +1547,26 @@ function commandUpdatePreflight(deployDirArg: string | undefined, args: string[]
   const targetDir = resolve(deployDirArg);
   if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) usageExit("orbit: update --preflight: the deployment directory is not a directory.");
   const unchecked = (reason: string): never => usageExit(`orbit: the database's readiness for this release could not be checked; ${reason}`);
+  // #1986: each line goes out as it is decided (a pipe write is synchronous
+  // on Linux), so the ready line is out before the measuring starts, and a
+  // failure after it is a measuring failure, not a readiness doubt.
+  let readyPrinted = false;
+  const emit = (line: string): void => {
+    process.stdout.write(`${line}\n`);
+    if (line === "update-preflight: ready") readyPrinted = true;
+  };
   runUpdatePreflight({
     query: createReadOnlyQuery(),
     migrationsFolder: resolve(process.env.DRIZZLE_MIGRATIONS_PATH ?? "drizzle"),
     // #1986: the sizes the backup's room check needs, measured as the
     // restore capacity check measures them, in a read-only session.
-    capacity: createInContainerAdapter({ env: { ...process.env, PGOPTIONS: "-c default_transaction_read_only=on" } }),
+    // A document folder it cannot read fails the measurement, never shortens it.
+    capacity: createInContainerAdapter({ env: { ...process.env, PGOPTIONS: "-c default_transaction_read_only=on" }, strictDocumentWalk: true }),
+    emit,
   }).then(
-    (result) => {
-      process.stdout.write(`${result.lines.join("\n")}\n`);
-      process.exit(result.exitCode);
-    },
+    (result) => process.exit(result.exitCode),
     (error: unknown) => {
+      if (readyPrinted) fail(`orbit: update --preflight: the database and documents could not be measured; ${error instanceof RestoreEngineRefusal ? error.message : "a measurement did not return a whole number."}`);
       if (error instanceof RestoreEngineRefusal) unchecked(error.message);
       if (error instanceof MigrationIntegrityError) unchecked("this image's migrations could not be read.");
       unchecked("a query did not return the expected answer.");

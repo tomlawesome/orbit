@@ -116,6 +116,12 @@ export async function runUpdatePreflight(options: {
   preconditions?: readonly ContractPrecondition[];
   /** With it, a ready answer also carries `update-preflight: sizes database=<bytes> documents=<bytes>` (#1986). */
   capacity?: UpdatePreflightCapacity;
+  /**
+   * With it, each line is also handed over as soon as it is decided, so a
+   * caller can print the ready line before the measuring starts (#1986): a
+   * measurement that then fails or runs out of time is not a readiness doubt.
+   */
+  emit?: (line: string) => void;
 }): Promise<UpdatePreflightResult> {
   const preconditions = options.preconditions ?? CONTRACT_PRECONDITIONS;
   const expected = new Map((await readExpectedMigrationHashes(options.migrationsFolder)).map((entry) => [entry.tag, entry.hash]));
@@ -130,10 +136,17 @@ export async function runUpdatePreflight(options: {
     const rows = pendingCount(await options.query(precondition.pendingSql));
     if (rows > 0) lines.push(`update-preflight: blocked ${precondition.column} rows=${rows}`, ...precondition.remedy);
   }
-  if (lines.length > 0) return { ready: false, exitCode: 1, lines };
-  if (!options.capacity) return { ready: true, exitCode: 0, lines: ["update-preflight: ready"] };
+  if (lines.length > 0) {
+    for (const line of lines) options.emit?.(line);
+    return { ready: false, exitCode: 1, lines };
+  }
+  const ready = "update-preflight: ready";
+  options.emit?.(ready);
+  if (!options.capacity) return { ready: true, exitCode: 0, lines: [ready] };
   // A measurement that fails throws, so the preflight rejects with no sizes line (#1986).
   const databaseBytes = measuredSize(options.capacity.measureLiveDatabaseSizeBytes());
   const documentBytes = measuredSize(options.capacity.measureLiveDocumentTreeKib()) * 1024;
-  return { ready: true, exitCode: 0, lines: ["update-preflight: ready", `update-preflight: sizes database=${databaseBytes} documents=${documentBytes}`] };
+  const sizes = `update-preflight: sizes database=${databaseBytes} documents=${documentBytes}`;
+  options.emit?.(sizes);
+  return { ready: true, exitCode: 0, lines: [ready, sizes] };
 }

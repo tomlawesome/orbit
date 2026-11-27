@@ -228,11 +228,9 @@ update_data_bytes=""
 update_room_needs=""
 update_room_free=""
 # The backup folder, and its parents up to update_backup_dir_made_below, as
-# made by check_backup_room. A run that fails after the room check passed
-# (the plan run's refusals, an interruption) removes them while still
-# empty; a room refusal keeps the folder it names, as made.
+# make_backup_dir made them once the plan passed: a run that then stops
+# removes them while still empty.
 update_backup_dir_made=0
-update_backup_room_passed=0
 update_backup_dir_made_below=""
 cosign_usable=0
 compose_project_name=""
@@ -631,9 +629,8 @@ cleanup() {
     printf 'Orbit installer: could not remove a temporary directory: %s.\n' "$engine_work_dir" >&2 || true
     exit_status=1
   fi
-  # #1986: a run that stops after the room check leaves no backup folder it
-  # made and never used.
-  if [[ "$update_backup_dir_made" == 1 && "$update_backup_room_passed" == 1 && "$exit_status" != 0 ]]; then
+  # #1986: a run that stops leaves no backup folder it made and never used.
+  if [[ "$update_backup_dir_made" == 1 && "$exit_status" != 0 ]]; then
     remove_unused_backup_dir
   fi
   if [[ -n "$update_readiness_work_dir" ]]; then
@@ -3212,6 +3209,14 @@ check_update_readiness() {
     installer_failure_notes+=("${line:0:400}")
     count=$((count + 1))
   done <<< "$output"
+  # #1986: the preflight prints its ready line before it measures, so a
+  # failure or a timeout after that line is the measuring, not a readiness
+  # doubt: the backup cannot be sized.
+  if [[ $'\n'"$output"$'\n' == *$'\n'"update-preflight: ready"$'\n'* ]]; then
+    installer_ui_phase=backup
+    installer_ui_component=backup
+    fail_with backup-space retry "$backup_sizes_not_measured"
+  fi
   if ((status == 1 && count > 0)) && [[ "${installer_failure_notes[0]}" == "update-preflight: blocked "* ]]; then
     local last="${installer_failure_notes[count - 1]}"
     unset 'installer_failure_notes[count - 1]'
@@ -3231,6 +3236,7 @@ check_update_readiness() {
 # rollback-room=no.
 
 readonly backup_database_not_running="Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again."
+readonly backup_sizes_not_measured="Orbit couldn't measure its database and documents, so the update cannot check there is room for its backup. Nothing has changed. Run the update again; if it stops here again, keep these lines when you ask for help."
 readonly backup_sizes_unreadable="Orbit could not read the size of its data, so the update cannot check there is room for its backup. Check that Orbit is running from this folder (or run Repair), then run the update again."
 
 # read_update_sizes <preflight-stdout>
@@ -3262,14 +3268,16 @@ read_update_sizes() {
   fi
 }
 
-# human_size <bytes>: as a person reads it (note 72693): binary units
-# labelled MB and GB, rounded up to one decimal, GB from 1024.0 MB. The
-# engine's formatBackupSize gives the same words.
+# human_size <bytes> [down]: as a person reads it (note 72693): binary
+# units labelled MB and GB, to one decimal, GB from 1024.0 MB; rounded up,
+# or down with "down" (free space, so a refusal never reads "1.2 GB needed,
+# 1.2 GB free"). The engine's formatBackupSize gives the same words.
 human_size() {
-  local bytes="$1" tenths label=MB
-  tenths=$(((bytes / 1048576) * 10 + ((bytes % 1048576) * 10 + 1048575) / 1048576))
+  local bytes="$1" tenths label=MB up=1
+  [[ "${2:-}" != down ]] || up=0
+  tenths=$(((bytes / 1048576) * 10 + ((bytes % 1048576) * 10 + up * 1048575) / 1048576))
   if ((tenths >= 10240)); then
-    tenths=$(((bytes / 1073741824) * 10 + ((bytes % 1073741824) * 10 + 1073741823) / 1073741824))
+    tenths=$(((bytes / 1073741824) * 10 + ((bytes % 1073741824) * 10 + up * 1073741823) / 1073741824))
     label=GB
   fi
   printf '%d.%d %s' "$((tenths / 10))" "$((tenths % 10))" "$label"
@@ -3277,25 +3285,37 @@ human_size() {
 
 # backup_room_free_bytes <folder>
 #
-# The free space, in bytes, of the filesystem the folder is on (`df -Pk`'s
-# Avail column), or of its nearest existing parent while it does not exist
+# The free space, in bytes, available to this user on the filesystem the
+# folder is on, or its nearest existing parent's while it does not exist
 # yet: a folder not yet made is not a mount point, so it will be made on
-# that filesystem. Returns 1 when it cannot be measured, or when the path is
-# there but is not a folder.
+# that filesystem. `stat -f`'s available blocks times its block size (GNU,
+# and BusyBox where it has it); else `df -Pk`'s Avail, found as the number
+# before the first Capacity-shaped field ("NN%") after three numbers, so a
+# space in the device name or the mount point cannot shift it. Returns 1
+# when it cannot be measured, or when the path is there but is not a folder.
 backup_room_free_bytes() {
-  local folder="$1" kib
+  local folder="$1" kib answer blocks size
   while [[ ! -e "$folder" && ! -L "$folder" ]]; do
     folder="$(dirname -- "$folder")"
   done
   [[ -d "$folder" ]] || return 1
-  kib="$(df -Pk -- "$folder" 2>/dev/null | awk 'NR == 2 { print $4 }')" || return 1
+  if answer="$(stat -f -c '%a %S' -- "$folder" 2>/dev/null)" &&
+    [[ "$answer" =~ ^(0|[1-9][0-9]{0,14})\ ([1-9][0-9]{0,6})$ ]]; then
+    blocks="${BASH_REMATCH[1]}"
+    size="${BASH_REMATCH[2]}"
+    printf '%s' "$((blocks * size))"
+    return 0
+  fi
+  kib="$(df -Pk -- "$folder" 2>/dev/null | awk 'NR == 2 {
+    for (i = 5; i <= NF; i++) if ($i ~ /^[0-9]+%$/ && $(i - 1) ~ /^[0-9]+$/ && $(i - 2) ~ /^[0-9]+$/ && $(i - 3) ~ /^[0-9]+$/) { print $(i - 1); exit }
+  }')" || return 1
   [[ "$kib" =~ ^(0|[1-9][0-9]{0,14})$ ]] || return 1
   printf '%s' "$((kib * 1024))"
 }
 
 # remove_unused_backup_dir
 #
-# Removes the backup folder check_backup_room made, and the parents it made,
+# Removes the backup folder make_backup_dir made, and the parents it made,
 # while each is still empty (rmdir refuses otherwise, so a backup is kept).
 remove_unused_backup_dir() {
   local dir="$update_backup_dir"
@@ -3307,33 +3327,40 @@ remove_unused_backup_dir() {
 
 # check_backup_room
 #
-# Before the plan run, with the sizes read (#1986): makes the backup folder
-# (mode 0700, as backup.sh does; its parents with the usual mode) on a full
-# update -- a --plan run makes nothing -- measures its free space into
-# update_room_free, emits the room check's starting event, and refuses when
-# the free space is below the backup's needs. Before the plan run, so a
-# person short of room is never asked "Start the update?" first.
+# Before the plan run, with the sizes read (#1986): emits the room check's
+# starting event, measures the free space of the backup folder, or of its
+# nearest existing parent while it is missing, into update_room_free,
+# making nothing, and refuses when it is below the backup's needs. Before
+# the plan run, so a person short of room is never asked "Start the
+# update?" first; a refusal leaves nothing behind.
 check_backup_room() {
   installer_ui_phase=backup
   installer_ui_component=backup
   update_room_needs=$((2 * update_data_bytes))
-  if [[ "$plan_only" != 1 && ! -e "$update_backup_dir" && ! -L "$update_backup_dir" ]]; then
-    update_backup_dir_made_below="$(dirname -- "$update_backup_dir")"
-    while [[ ! -e "$update_backup_dir_made_below" && "$update_backup_dir_made_below" != / ]]; do
-      update_backup_dir_made_below="$(dirname -- "$update_backup_dir_made_below")"
-    done
-    update_backup_dir_made=1
-  fi
-  if [[ "$update_backup_dir_made" == 1 ]] &&
-    ! { mkdir -p -- "$(dirname -- "$update_backup_dir")" && mkdir -m 700 -- "$update_backup_dir"; }; then
-    fail_with backup-space retry "Could not create the backup folder ${update_backup_dir}. Check that its parent folder is writable by this user, or set ORBIT_BACKUP_DIR to a folder that is, then run the update again."
-  fi
+  installer_ui_event backup backup starting backup-space check
   update_room_free="$(backup_room_free_bytes "$update_backup_dir")" ||
     fail_with backup-space retry "Could not measure the free space in ${update_backup_dir}, so the update cannot check there is room for its backup. Check that it is a folder this user can read, or set ORBIT_BACKUP_DIR to one, then run the update again."
-  installer_ui_event backup backup starting backup-space check
   ((update_room_free >= update_room_needs)) ||
-    fail_with backup-space retry "Not enough room for the backup: about $(human_size "$update_room_needs") is needed in ${update_backup_dir} and $(human_size "$update_room_free") is free. Free some space, or set ORBIT_BACKUP_DIR to a folder with room, then run the update again."
-  update_backup_room_passed=1
+    fail_with backup-space retry "Not enough room for the backup: about $(human_size "$update_room_needs") is needed in ${update_backup_dir} and $(human_size "$update_room_free" down) is free. Free some space, or set ORBIT_BACKUP_DIR to a folder with room, then run the update again."
+}
+
+# make_backup_dir
+#
+# Once the plan has passed, before the apply run (#1986): makes the backup
+# folder mode 0700, as backup.sh does, and its parents with the usual mode,
+# remembering what it made so a run that then stops removes them again
+# while still empty.
+make_backup_dir() {
+  [[ ! -e "$update_backup_dir" && ! -L "$update_backup_dir" ]] || return 0
+  installer_ui_phase=backup
+  installer_ui_component=backup
+  update_backup_dir_made_below="$(dirname -- "$update_backup_dir")"
+  while [[ ! -e "$update_backup_dir_made_below" && ! -L "$update_backup_dir_made_below" && "$update_backup_dir_made_below" != / ]]; do
+    update_backup_dir_made_below="$(dirname -- "$update_backup_dir_made_below")"
+  done
+  update_backup_dir_made=1
+  { mkdir -p -- "$(dirname -- "$update_backup_dir")" && mkdir -m 700 -- "$update_backup_dir"; } ||
+    fail_with backup-space retry "Could not create the backup folder ${update_backup_dir}. Check that its parent folder is writable by this user, or set ORBIT_BACKUP_DIR to a folder that is, then run the update again."
 }
 
 # refuse_without_sizes
@@ -3964,6 +3991,12 @@ if [[ "$requested_action" == update ]]; then
     flush_pending_ui_events
     exit 0
   fi
+  # The plan passed: now the backup folder may be made (#1986).
+  room_saved_phase="$installer_ui_phase"
+  room_saved_component="$installer_ui_component"
+  make_backup_dir
+  installer_ui_phase="$room_saved_phase"
+  installer_ui_component="$room_saved_component"
   # The apply run takes the plan's choices as the launcher passes them. A
   # local-model profile is only ever kept (ORBIT_INSTALL_PROFILE cannot name
   # it on an update), so it is kept by leaving the request unset.

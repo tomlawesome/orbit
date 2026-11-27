@@ -47,6 +47,8 @@ export interface InContainerAdapterOptions {
   env?: NodeJS.ProcessEnv;
   /** The mounted document volume (defaults to DOCUMENTS_ROOT, then /var/lib/orbit/documents, as docker-compose.yml mounts it). */
   documentsRoot?: string;
+  /** #1986: the document walk throws on a folder it cannot read, rather than skipping it (the update's preflight; restore keeps skipping). */
+  strictDocumentWalk?: boolean;
   /** The compose secret holding the database password. */
   passwordFile?: string;
   /** Where the one "the shell owns the app lifecycle" event line goes (defaults to stderr: stdout carries the command's result). */
@@ -338,7 +340,7 @@ export function createInContainerAdapter(options: InContainerAdapterOptions = {}
     },
 
     measureLiveDocumentTreeKib(): number {
-      return measure(() => directoryUsageKib(documentsRoot), "preflight/capacity failed; current document usage could not be measured.");
+      return measure(() => directoryUsageKib(documentsRoot, { failOnUnreadable: options.strictDocumentWalk === true }), "preflight/capacity failed; current document usage could not be measured.");
     },
 
     measureDocumentVolumeAvailableKib(): number {

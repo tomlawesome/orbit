@@ -317,8 +317,10 @@ function compose() {
   // It records its argv and the ORBIT_IMAGE it was given, prints FAKE_READINESS_STDOUT / FAKE_READINESS_STDERR and exits FAKE_READINESS_EXIT (default 0).
   if (sub === "run" && argv.includes("orbit-app")) {
     if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/readiness-oneoff.jsonl", JSON.stringify({ argv: argv.slice(1), orbitImage: env.ORBIT_IMAGE, composeFile: env.COMPOSE_FILE }) + "\\n");
-    // #1986: unset, the one-off answers ready and, as the new image's orbit does, the sizes of the data (1 MiB each).
-    out(env.FAKE_READINESS_STDOUT ?? "update-preflight: ready\\nupdate-preflight: sizes database=1048576 documents=1048576\\n");
+    // #1986: unset, the one-off answers ready and, as the new image's orbit does, the sizes of the data (1 MiB each);
+    // unset with a non-zero FAKE_READINESS_EXIT, it prints nothing, as a preflight that failed before its ready line.
+    const readinessFailed = Number(env.FAKE_READINESS_EXIT ?? 0) !== 0;
+    out(env.FAKE_READINESS_STDOUT ?? (readinessFailed ? "" : "update-preflight: ready\\nupdate-preflight: sizes database=1048576 documents=1048576\\n"));
     if (env.FAKE_READINESS_STDERR) process.stderr.write(env.FAKE_READINESS_STDERR);
     exit(Number(env.FAKE_READINESS_EXIT ?? 0));
   }
@@ -674,15 +676,19 @@ fi
 exec /usr/bin/cp "$@"
 `,
     // #1986: FAKE_FREE_BYTES makes the free space of any folder this installer asks about that many bytes (df and stat -f); unset, the real tools answer.
+    // FAKE_FREE_LOG gets the folder each was asked about; FAKE_STAT_FS_FAIL=1 makes stat -f fail (so df answers);
+    // FAKE_DF_DEVICE and FAKE_DF_MOUNT name df's device and mount point (spaces allowed).
     df: `#!/bin/sh
 if [ -z "\${FAKE_FREE_BYTES:-}" ]; then exec /usr/bin/df "$@"; fi
+for last in "$@"; do :; done
+if [ -n "\${FAKE_FREE_LOG:-}" ]; then printf 'df %s\\n' "$last" >> "$FAKE_FREE_LOG"; fi
 unit=1024; output=""
 for a in "$@"; do
   case "$a" in -B1|--block-size=1) unit=1 ;; -m) unit=1048576 ;; --output=*) output="$a" ;; esac
 done
 avail=$(( FAKE_FREE_BYTES / unit ))
 if [ -n "$output" ]; then printf 'Avail\\n%s\\n' "$avail"; exit 0; fi
-printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfake 999999999 1 %s 1%% /fake\\n' "$avail"
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n%s 999999999 1 %s 1%% %s\\n' "\${FAKE_DF_DEVICE:-fake}" "$avail" "\${FAKE_DF_MOUNT:-/fake}"
 `,
     stat: `#!/bin/sh
 if [ -z "\${FAKE_FREE_BYTES:-}" ]; then exec /usr/bin/stat "$@"; fi
@@ -693,6 +699,9 @@ for a in "$@"; do
   previous="$a"
 done
 if [ "$filesystem" = 0 ]; then exec /usr/bin/stat "$@"; fi
+for last in "$@"; do :; done
+if [ -n "\${FAKE_FREE_LOG:-}" ]; then printf 'stat %s\\n' "$last" >> "$FAKE_FREE_LOG"; fi
+if [ "\${FAKE_STAT_FS_FAIL:-}" = 1 ]; then exit 1; fi
 blocks=$(( FAKE_FREE_BYTES / 4096 ))
 printf '%s\\n' "$format" | sed -e "s/%a/$blocks/g" -e "s/%f/$blocks/g" -e "s/%S/4096/g" -e "s/%s/4096/g" -e "s/%b/999999999/g"
 `,

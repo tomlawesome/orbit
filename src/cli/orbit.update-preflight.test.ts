@@ -276,4 +276,43 @@ describe("runUpdatePreflight, the sizes line (#1986)", () => {
     const result = await ready(undefined);
     expect(result.lines).toEqual(["update-preflight: ready"]);
   });
+  it("hands over the ready line before measuring starts, so a failed measurement still leaves it out (#1986)", async () => {
+    const applied = await readExpectedMigrationHashes(MIGRATIONS);
+    const emitted: string[] = [];
+    const seenBeforeMeasuring: string[][] = [];
+    const capacity = {
+      measureLiveDatabaseSizeBytes: () => {
+        seenBeforeMeasuring.push([...emitted]);
+        return 10;
+      },
+      measureLiveDocumentTreeKib: () => {
+        throw new Error("EACCES");
+      },
+    };
+    await expect(
+      runUpdatePreflight({
+        migrationsFolder: MIGRATIONS,
+        preconditions: [],
+        capacity,
+        emit: (line) => emitted.push(line),
+        query: async (sql: string) => (sql.includes("__drizzle_migrations") ? applied.map((entry) => [entry.hash]) : [["0"]]),
+      }),
+    ).rejects.toThrow();
+    expect(seenBeforeMeasuring).toEqual([["update-preflight: ready"]]);
+    expect(emitted).toEqual(["update-preflight: ready"]);
+  });
+
+  it("with emit, a ready answer hands over the ready line and then the sizes line, as the result lists them", async () => {
+    const applied = await readExpectedMigrationHashes(MIGRATIONS);
+    const emitted: string[] = [];
+    const result = await runUpdatePreflight({
+      migrationsFolder: MIGRATIONS,
+      preconditions: [],
+      capacity: measuring(5, 1),
+      emit: (line) => emitted.push(line),
+      query: async (sql: string) => (sql.includes("__drizzle_migrations") ? applied.map((entry) => [entry.hash]) : [["0"]]),
+    });
+    expect(emitted).toEqual(result.lines);
+    expect(emitted).toEqual(["update-preflight: ready", "update-preflight: sizes database=5 documents=1024"]);
+  });
 });

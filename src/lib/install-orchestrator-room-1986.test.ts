@@ -50,3 +50,13 @@ describe("updateReviewText with the room figures (#1986)", () => {
     expect(review({ needsBytes: bytes, freeBytes: 100 * 1024 * 1024 * 1024 })).toContain(`(needs about ${words};`);
   });
 });
+
+// Added by the build (review of d31f64051): free space is rounded down, needs up,
+// so a short folder never reads as if it had the room asked for.
+describe("updateReviewText: the free figure rounds down (#1986)", () => {
+  it("free just under 1.2 GB reads 1.1 GB free, while needs of the same bytes read 1.2 GB", () => {
+    const bytes = 1288490188; // 1.19999999 GB
+    expect(review({ needsBytes: bytes, freeBytes: 4 * bytes })).toContain("(needs about 1.2 GB;");
+    expect(review({ needsBytes: 1, freeBytes: bytes })).toContain("; 1.1 GB free)");
+  });
+});

@@ -942,14 +942,23 @@ function applyCheckpointState(
  * size) under `root`, including `root` itself. Symlinks are not followed —
  * counted at their own (small) allocation, never descended into — matching
  * `du`'s default (non-`-L`) behavior.
+ *
+ * A folder or entry it cannot read is skipped, as restore has always done;
+ * with `failOnUnreadable` (the update's preflight, #1986) it throws instead,
+ * so a short count never passes for the real size. An entry removed during
+ * the walk is skipped either way: it no longer needs room.
  */
-export function directoryUsageKib(root: string): number {
+export function directoryUsageKib(root: string, options: { failOnUnreadable?: boolean } = {}): number {
   let blocks = 0;
+  const skip = (error: unknown): void => {
+    if (options.failOnUnreadable && (error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") throw error;
+  };
   const walk = (directory: string): void => {
     let entries;
     try {
       entries = readdirSync(directory, { withFileTypes: true });
-    } catch {
+    } catch (error) {
+      skip(error);
       return;
     }
     for (const entry of entries) {
@@ -957,7 +966,8 @@ export function directoryUsageKib(root: string): number {
       let stat;
       try {
         stat = lstatSync(entryPath);
-      } catch {
+      } catch (error) {
+        skip(error);
         continue;
       }
       blocks += stat.blocks ?? 0;
