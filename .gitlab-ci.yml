@@ -5340,11 +5340,11 @@ publish_channel:
 # until the job's first run: `*docker_in_job` had only run on Debian-based
 # images before this one.
 #
-# No signing key, no environment and no registry login: it is given no real
-# key and no token, and the only registry it writes to is thrown away with
-# the job. Project variables that are neither protected nor scoped to an
-# environment still reach it, as they reach every job; nothing here reads
-# them. The registry image is the pipeline-wide ORBIT_INSTALLER_REGISTRY_IMAGE,
+# No signing key, no environment and no registry login, and the only
+# registry it writes to is thrown away with the job. The job's own
+# short-lived token and project variables that are neither protected nor
+# scoped to an environment still reach it, as they reach every job; nothing
+# here reads them. The registry image is the pipeline-wide ORBIT_INSTALLER_REGISTRY_IMAGE,
 # which the driver requires rather than holding a pin of its own.
 publish_rehearsal:
   stage: publish

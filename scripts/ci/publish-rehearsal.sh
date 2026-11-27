@@ -35,8 +35,9 @@
 #     environment cannot reach a step; the only key any step sees is the one
 #     generated here, which is removed on exit.
 #   - it refuses to run where the signing runner's key mount exists.
-#   - it refuses to run in a push pipeline. So do the trusted-key rule
-#     (scripts/ci/lib-trusted-key.sh) and publish-channel.sh, each on its own.
+#   - it refuses to run in a push pipeline, and so does publish-channel.sh.
+#     The trusted-key rule (scripts/ci/lib-trusted-key.sh) is stricter: it
+#     honours the rehearsal key in a merge-request pipeline and nowhere else.
 #
 # Fails closed: the first step that fails stops the run with
 # "publish-rehearsal: step <name> failed", and nothing after it runs.

@@ -376,10 +376,10 @@ which run in the job, cannot reach it.
 
 Why it cannot publish or sign for real:
 
-- It is given no signing key, no environment and no registry login, so it
-  holds no real key and no token. Project CI/CD variables that are neither
-  protected nor scoped to an environment still reach it, as they reach every
-  job; nothing in it reads them. Before any step runs, the script removes
+- It is given no signing key and no environment, and it logs in to no
+  registry. The job's own short-lived token and project CI/CD variables that
+  are neither protected nor scoped to an environment still reach it, as they
+  reach every job; nothing in it reads them. Before any step runs, the script removes
   every `COSIGN_*` and `SIGSTORE_*` variable and `ORBIT_SIGNING_DIR`, and it
   refuses to run where the signing key mount `/etc/orbit-signing` exists.
 - Every step is told that the registry is the throwaway one

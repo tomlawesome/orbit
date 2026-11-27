@@ -504,7 +504,10 @@ for the same thing.
 those scripts are the acceptance stage's own checks, so a change confined to
 the CI-definition lane's own merge request does not exercise them: that lane
 runs `fast`, `fast_checks`, `fast_docker`, `gitleaks`, `supply_chain_source`, `code_scanners` and `knip_scan` only, and
-skips the acceptance stage entirely. `scripts/ci/` matches no path in
+skips the acceptance stage entirely. One exception (#1231): where a merge
+request changes the publish path, `build_image` and `build_launcher_branch`
+build in this lane too, so that `publish_rehearsal` has an image to publish;
+the jobs that test the image still skip. `scripts/ci/` matches no path in
 `classifyCiRisk`'s `fastPatterns`, `systemPatterns` or `integrationPatterns`,
 so it falls through to the function's catch-all default, `CI_RISK.SYSTEM`
 (`scripts/classify-changed-paths.mjs`) — the same default `.gitleaksignore`
