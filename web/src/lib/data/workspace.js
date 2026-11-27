@@ -76,6 +76,7 @@
  * @property {"due" | "warning"} [skyDriver]  what sets a planet's distance from the sun (#1462); "due" when never set
  * @property {"cost" | "importance"} [planetSize]  what a planet's size shows (#1463); "cost" when never set
  * @property {boolean} [importanceOfferDismissed]  "not now" on the one-time importance pass (#1463); false when never set
+ * @property {?string} [recoveryBundleWarningDismissedAt]  when this administrator dismissed the "No recovery bundle exported" line (#1508), ISO; null when never
  * @property {?number} [firstWarningDays]  the reader's first-warning days (#1462); null with no preferences row
  */
 
@@ -903,7 +904,7 @@ async function csrfFetch(path, { method = "POST", body, signal, headers = {} } =
  * latest local picks merged over the fresh session, so two quick picks cannot
  * send the first one's old value.
  *
- * @param {{ theme?: string, textSize?: string, labelDays?: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", importanceOfferDismissed?: boolean }} change
+ * @param {{ theme?: string, textSize?: string, labelDays?: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", importanceOfferDismissed?: boolean, recoveryBundleWarningDismissedAt?: string }} change
  */
 export function savePreferences(change) {
   Object.assign(picked, change);
@@ -913,7 +914,7 @@ export function savePreferences(change) {
 }
 
 /** Picks not yet saved, merged over the fresh session when a save runs. */
-const picked = /** @type {{ theme?: string, textSize?: string, labelDays?: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", importanceOfferDismissed?: boolean }} */ ({});
+const picked = /** @type {{ theme?: string, textSize?: string, labelDays?: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", importanceOfferDismissed?: boolean, recoveryBundleWarningDismissedAt?: string }} */ ({});
 /** Saves run one at a time, so a later body never carries an older pick. */
 let saveChain = /** @type {Promise<unknown>} */ (Promise.resolve());
 
@@ -921,6 +922,7 @@ async function sendPicked() {
   const session = await readSession({ refresh: true });
   const user = /** @type {any} */ (session.user ?? {});
   const sent = { ...picked };
+  const dismissedAt = sent.recoveryBundleWarningDismissedAt ?? user.recoveryBundleWarningDismissedAt;
   const body = {
     theme: themeOrDefault(sent.theme ?? user.themeId),
     textSize: textSizeOrDefault(sent.textSize ?? user.textSize),
@@ -928,9 +930,11 @@ async function sendPicked() {
     skyDriver: sent.skyDriver ?? user.skyDriver ?? "due",
     planetSize: sent.planetSize ?? user.planetSize ?? "cost",
     importanceOfferDismissed: sent.importanceOfferDismissed ?? user.importanceOfferDismissed ?? false,
+    /* #1508: the stored dismissal rides along unchanged; a user who never dismissed sends none. */
+    ...(dismissedAt ? { recoveryBundleWarningDismissedAt: dismissedAt } : {}),
   };
   const result = await json(await csrfFetch("/api/preferences", { method: "PUT", body }));
-  for (const key of /** @type {Array<"theme" | "textSize" | "labelDays" | "skyDriver" | "planetSize" | "importanceOfferDismissed">} */ (Object.keys(sent))) {
+  for (const key of /** @type {Array<"theme" | "textSize" | "labelDays" | "skyDriver" | "planetSize" | "importanceOfferDismissed" | "recoveryBundleWarningDismissedAt">} */ (Object.keys(sent))) {
     if (picked[key] === sent[key]) delete picked[key];
   }
   /* The next read must show what was just saved. */
@@ -1962,7 +1966,7 @@ export async function readAdminScreen() {
        screen. */
     settle(adminRead("/api/admin/recovery-bundle", tally).then((response) => json(response))
       .then(
-        (/** @type {{ recoveryBundle?: { exported: boolean, exportedAt: string | null } }} */ body) =>
+        (/** @type {{ recoveryBundle?: { exported: boolean, exportedAt: string | null, rotationCompletedAt?: string | null } }} */ body) =>
           body.recoveryBundle ?? null,
       ),
     ),

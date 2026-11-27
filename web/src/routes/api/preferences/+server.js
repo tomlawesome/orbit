@@ -23,6 +23,7 @@ export const PUT = write(async (event, session) => {
     ...(preference.skyDriver !== undefined && { skyDriver: preference.skyDriver }),
     ...(preference.planetSize !== undefined && { planetSize: preference.planetSize }),
     ...(preference.importanceOfferDismissed !== undefined && { importanceOfferDismissed: preference.importanceOfferDismissed }),
+    ...(preference.recoveryBundleWarningDismissedAt !== undefined && { recoveryBundleWarningDismissedAt: new Date(preference.recoveryBundleWarningDismissedAt) }),
   };
   await getDb().transaction(async (transaction) => {
     await transaction.insert(userPreferences).values({
@@ -64,6 +65,7 @@ export const PUT = write(async (event, session) => {
         skyDriver: saved.skyDriver,
         planetSize: saved.planetSize,
         importanceOfferDismissed: saved.importanceOfferDismissed,
+        recoveryBundleWarningDismissedAt: saved.recoveryBundleWarningDismissedAt ? new Date(saved.recoveryBundleWarningDismissedAt).toISOString() : null,
       },
     },
     { headers: { "cache-control": "no-store" } },

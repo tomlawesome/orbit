@@ -28,11 +28,21 @@ export interface RecoveryBundleStatus {
   exported: boolean;
   /** ISO timestamp of the most recent qualifying export, or null when none does. */
   exportedAt: string | null;
+  /**
+   * ISO time of the latest completed document-key rotation, or null when there
+   * has never been one (#1508). A dismissal of the warning older than this no
+   * longer counts, so the warning comes back after a rotation.
+   */
+  rotationCompletedAt: string | null;
 }
 
 interface StatusRow {
   exportedAt: Date | string | null;
+  rotationCompletedAt?: Date | string | null;
 }
+
+const isoOrNull = (value: Date | string | null | undefined): string | null =>
+  value ? (value instanceof Date ? value : new Date(value)).toISOString() : null;
 
 /** The same raw-`execute` shape `rewrap-worker.ts`'s `AuditExecutor` uses, so a fake for tests needs only this. */
 type StatusExecutor = Pick<ReturnType<typeof getDb>, "execute">;
@@ -44,7 +54,12 @@ type StatusExecutor = Pick<ReturnType<typeof getDb>, "execute">;
  */
 export async function computeRecoveryBundleStatus(executor: StatusExecutor): Promise<RecoveryBundleStatus> {
   const rows = await executor.execute(sql<StatusRow>`
-    select max(created_at) as "exportedAt"
+    select max(created_at) as "exportedAt",
+      (
+        select max(created_at) from audit_log
+        where entity_type = 'document_kek'
+          and action = 'document_kek_rotation_completed'
+      ) as "rotationCompletedAt"
     from audit_log
     where entity_type = 'recovery_bundle'
       and action = 'recovery_bundle_exported'
@@ -55,10 +70,10 @@ export async function computeRecoveryBundleStatus(executor: StatusExecutor): Pro
       ), '-infinity')
   `);
   const row = (rows as unknown as StatusRow[])[0];
-  const exportedAt = row?.exportedAt ?? null;
-  if (!exportedAt) return { exported: false, exportedAt: null };
-  const date = exportedAt instanceof Date ? exportedAt : new Date(exportedAt);
-  return { exported: true, exportedAt: date.toISOString() };
+  const rotationCompletedAt = isoOrNull(row?.rotationCompletedAt);
+  const exportedAt = isoOrNull(row?.exportedAt);
+  if (!exportedAt) return { exported: false, exportedAt: null, rotationCompletedAt };
+  return { exported: true, exportedAt, rotationCompletedAt };
 }
 
 /**
@@ -79,6 +94,8 @@ export async function getRecoveryBundleStatus(): Promise<RecoveryBundleStatus> {
   try {
     return await computeRecoveryBundleStatus(getDb());
   } catch {
-    return { exported: false, exportedAt: null };
+    /* A failed read must not bring the line back for an administrator who
+       dismissed it (#1508): null counts every dismissal. */
+    return { exported: false, exportedAt: null, rotationCompletedAt: null };
   }
 }
