@@ -412,36 +412,33 @@ export class InstallTransaction {
     const keepAt = options.keepOriginalsAt;
     const keptAbsolute = keepAt === undefined ? undefined : this.checkKeepDestination(keepAt);
     // #1985 decision 4: on an update the previous managed files are kept,
-    // by one rename within the folder, as part of the commit. A refusal or a
-    // failed rename throws before anything is marked committed, so
-    // dispose() rolls back once and nothing has changed.
+    // by one rename within the folder, as part of the commit. The commit
+    // point comes first: the marker is written, then the copy is moved. So
+    // every kill point leaves either an uncommitted transaction with its
+    // rollback copy still in staging, or a committed one (marker written;
+    // the copy in staging or already at its destination). A refusal before
+    // the marker, or a failed rename (the marker removed again), throws with
+    // nothing marked committed, so dispose() rolls back once, from the copy
+    // still in place, and nothing has changed.
+    const marker = join(this.stagingDir, "committed");
+    try {
+      writeFileSync(marker, "");
+      applyHostOwnership(marker);
+    } catch (error) {
+      rmSync(marker, { force: true });
+      throw error;
+    }
     if (keptAbsolute !== undefined) {
       try {
         renameSync(this.originalDir, keptAbsolute);
       } catch {
+        rmSync(marker, { force: true });
         throw new InstallTransactionRefusal(
           `The previous files could not be kept at ${keepAt}; nothing was changed.`,
           "unsafe-keep-destination",
           keepAt,
         );
       }
-    }
-    const marker = join(this.stagingDir, "committed");
-    try {
-      writeFileSync(marker, "");
-      applyHostOwnership(marker);
-    } catch (error) {
-      // Put the copy back where rollback() looks for it before refusing.
-      if (keptAbsolute !== undefined) {
-        try {
-          renameSync(keptAbsolute, this.originalDir);
-        } catch {
-          // rollback() then reports the paths it could not restore and
-          // dispose() keeps the staging directory as evidence.
-        }
-      }
-      rmSync(marker, { force: true });
-      throw error;
     }
     this.committed = true;
   }
