@@ -195,6 +195,8 @@ describe("sign-release-manifest.sh", () => {
       env: {
         ...process.env,
         ORBIT_COSIGN: realCosign,
+        // The process environment may carry any pipeline source (a push in CI); the rehearsal key counts only in a merge request's (#1231 amendment 2 F).
+        CI_PIPELINE_SOURCE: "merge_request_event",
         ORBIT_PUBLISH_REHEARSAL: "true",
         ORBIT_REHEARSAL_PUBLIC_KEY: join(dir, "cosign.pub"),
       },

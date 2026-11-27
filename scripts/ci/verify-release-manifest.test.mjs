@@ -90,7 +90,12 @@ function writeSignature(sigPath, derBuffer) {
  * can replace it; ORBIT_REHEARSAL_PUBLIC_KEY counts only beside
  * ORBIT_PUBLISH_REHEARSAL=true.
  */
-const rehearsalKey = (publicPem) => ({ ORBIT_PUBLISH_REHEARSAL: "true", ORBIT_REHEARSAL_PUBLIC_KEY: publicPem });
+const rehearsalKey = (publicPem) => ({
+  // #1231 amendment 2 F: the rehearsal key counts only in a merge request pipeline.
+  CI_PIPELINE_SOURCE: "merge_request_event",
+  ORBIT_PUBLISH_REHEARSAL: "true",
+  ORBIT_REHEARSAL_PUBLIC_KEY: publicPem,
+});
 
 function run({ manifestPath, sigPath, args, env = {}, dropEnv = [] } = {}) {
   const dir = makeDir("verify-release-manifest-");
@@ -317,6 +322,17 @@ describe("verify-release-manifest.sh and which key it trusts (#1231)", () => {
     expect(result.stderr).toContain("ORBIT_PUBLISH_REHEARSAL");
     expect(result.stderr).toMatch(/push/u);
     expect(result.stdout).not.toContain("verified");
+  });
+
+  // Amendment 2, F: the rehearsal key is honoured in a merge request pipeline only.
+  it("refuses the rehearsal pair in every pipeline but a merge request's: unset or empty source, schedule, web, api", () => {
+    const { manifestPath, sigPath, publicPem } = signedFixture();
+    for (const source of [undefined, "", "schedule", "web", "api"]) {
+      const result = run({ manifestPath, sigPath, env: { ...rehearsalKey(publicPem), CI_PIPELINE_SOURCE: source } });
+      expect(result.status, `CI_PIPELINE_SOURCE=${JSON.stringify(source)}`).not.toBe(0);
+      expect(result.stderr).toContain("ORBIT_PUBLISH_REHEARSAL");
+      expect(result.stdout).not.toContain("verified");
+    }
   });
 
   it("accepts the rehearsal pair in a merge request pipeline", () => {

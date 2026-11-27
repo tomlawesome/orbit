@@ -177,6 +177,8 @@ function run({ lines = [envelope()], sbomLines = null, cosignFail = null, env = 
         ORBIT_REF: "preview",
         ORBIT_POLICY_VERSION: POLICY,
         ORBIT_COSIGN: cosign,
+        // #1231 amendment 2 F: the rehearsal key counts only in a merge request pipeline.
+        CI_PIPELINE_SOURCE: "merge_request_event",
         ORBIT_PUBLISH_REHEARSAL: "true",
         ORBIT_REHEARSAL_PUBLIC_KEY: publicKey,
         STUB_LOG: logFile,
@@ -754,6 +756,16 @@ describe("verify-validation-evidence.sh", () => {
       expect(result.stderr).toContain("ORBIT_PUBLISH_REHEARSAL");
       expect(result.stderr).toMatch(/push/u);
       expect(calls()).toEqual([]);
+    });
+
+    // Amendment 2, F: the rehearsal key is honoured in a merge request pipeline only.
+    it("refuses the rehearsal pair in every pipeline but a merge request's: unset or empty source, schedule, web, api", () => {
+      for (const source of [undefined, "", "schedule", "web", "api"]) {
+        const { result, calls } = run({ env: { CI_PIPELINE_SOURCE: source } });
+        expect(result.status, `CI_PIPELINE_SOURCE=${JSON.stringify(source)}`).not.toBe(0);
+        expect(result.stderr).toContain("ORBIT_PUBLISH_REHEARSAL");
+        expect(calls()).toEqual([]);
+      }
     });
 
     it("accepts the rehearsal pair in a merge request pipeline", () => {

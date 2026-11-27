@@ -1,12 +1,13 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "../process-budget.mjs";
+import { sourcedFiles } from "../test-support/sourced-files.mjs";
 
 /*
  * scripts/ci/carry-previous-release.sh (#1480) saves the previous build's
@@ -432,7 +433,16 @@ function start({ routes = {}, endless, ref = "main", env = {}, gap, shims = {}, 
   if (gap !== undefined) {
     const copyDir = join(work, "scripts", "ci");
     mkdirSync(copyDir, { recursive: true });
-    for (const name of ["carry-previous-release.sh", "verify-release-manifest.sh", "ensure-cosign.sh"]) copyFileSync(join(repoRoot, "scripts", "ci", name), join(copyDir, name));
+    const copied = ["carry-previous-release.sh", "verify-release-manifest.sh", "ensure-cosign.sh"];
+    for (const name of copied) copyFileSync(join(repoRoot, "scripts", "ci", name), join(copyDir, name));
+    // Every file the copied scripts source, and those source in turn (the key rule, lib-trusted-key.sh).
+    for (const name of copied) {
+      for (const file of sourcedFiles(join(repoRoot, "scripts", "ci", name))) {
+        const target = join(work, relative(repoRoot, file));
+        mkdirSync(dirname(target), { recursive: true });
+        copyFileSync(file, target);
+      }
+    }
     writeFileSync(join(copyDir, "carry-accepted-gap"), gap);
     copyFileSync(join(repoRoot, "scripts", "release-metadata-patterns.sh"), join(work, "scripts", "release-metadata-patterns.sh"));
     scriptPath = join(copyDir, "carry-previous-release.sh");
@@ -470,6 +480,8 @@ function start({ routes = {}, endless, ref = "main", env = {}, gap, shims = {}, 
           STUB_COSIGN_DIR: cosignDir,
           ORBIT_COSIGN: cosignStub,
           // #1231: the only way a test names its key; COSIGN_PUBLIC_KEY is refused by the key rule.
+          // Amendment 2 F: the rehearsal key counts only in a merge request pipeline.
+          CI_PIPELINE_SOURCE: "merge_request_event",
           ORBIT_PUBLISH_REHEARSAL: "true",
           ORBIT_REHEARSAL_PUBLIC_KEY: PUBLIC_KEY,
           // No pause between attempts of a retried call (#1607 note 48797), unless a case sets it.
@@ -1341,6 +1353,13 @@ describe("which public key the carry trusts (#1231)", () => {
 
   it("refuses the rehearsal pair in a push pipeline, naming the flag", () => {
     fails({ CI_PIPELINE_SOURCE: "push" }, "ORBIT_PUBLISH_REHEARSAL");
+  });
+
+  // Amendment 2, F: the rehearsal key is honoured in a merge request pipeline only.
+  it("refuses the rehearsal pair in every other pipeline too: unset or empty source, schedule, web, api", () => {
+    for (const source of [undefined, "", "schedule", "web", "api"]) {
+      fails({ CI_PIPELINE_SOURCE: source }, "ORBIT_PUBLISH_REHEARSAL");
+    }
   });
 
   it("accepts the rehearsal pair in a merge request pipeline", () => {

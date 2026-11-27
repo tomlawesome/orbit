@@ -42,6 +42,8 @@ const realScript = new URL("./publish-rehearsal.sh", import.meta.url).pathname;
 const realCi = dirname(realScript);
 const DIGEST = `sha256:${"1".repeat(64)}`;
 const POLICY = `sha256:${"3".repeat(64)}`;
+// The registry image the job hands the driver (amendment 2): a made-up reference, never a real digest.
+const REGISTRY_IMAGE = `registry.example.test/registry:test-pin@sha256:${"5".repeat(64)}`;
 const COMMIT = "a".repeat(40);
 const PROJECT_REGISTRY = "registry.example.test/ai/orbit";
 const LOOPBACK = /^(127\.0\.0\.1|localhost):\d+\//u;
@@ -99,6 +101,11 @@ exit 0
 const DOCKER = `#!/usr/bin/env bash
 printf 'step=docker\\x1fargs=%s\\x1e' "$*" >> "$STUB_LOG"
 case "$*" in *inspect*) printf 'v0.4.8' ;; esac
+# A registry container whose start fails (the call is logged first, as a real daemon would have seen it).
+if [ "$1" = "run" ] && [ -n "\${STUB_DOCKER_RUN_FAIL:-}" ]; then
+  echo "shim refusal: run" >&2
+  exit 1
+fi
 exit 0
 `;
 const CRANE = `#!/usr/bin/env bash
@@ -119,7 +126,7 @@ printf 'PRIVATE-KEY-SHIM' > cosign.key
 printf 'PUBLIC-KEY-SHIM' > cosign.pub
 `;
 
-function run({ failStep, sbom = false, env = {} } = {}) {
+function run({ failStep, sbom = false, env = {}, omit = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), "publish-rehearsal-"));
   const tmp = join(root, "..", `${root.split("/").pop()}-tmp`);
   mkdirSync(tmp);
@@ -152,11 +159,13 @@ function run({ failStep, sbom = false, env = {} } = {}) {
   }
   const log = join(root, "calls.log");
   writeFileSync(log, "");
+  // Variables the job would not hand the driver at all (not set to empty: absent).
+  const withoutOmitted = (variables) => Object.fromEntries(Object.entries(variables).filter(([name]) => !omit.includes(name)));
   const result = failOnProcessDeadline(
     spawnSync("bash", ["scripts/ci/publish-rehearsal.sh"], {
       encoding: "utf8",
       cwd: root,
-      env: {
+      env: withoutOmitted({
         PATH: `${join(root, "bin")}:${process.env.PATH}`,
         TMPDIR: tmp,
         HOME: tmp,
@@ -171,12 +180,13 @@ function run({ failStep, sbom = false, env = {} } = {}) {
         ORBIT_IMAGE_TAG: "orbit:ci",
         ORBIT_IMAGE_ID: `sha256:${"4".repeat(64)}`,
         ORBIT_COSIGN: join(root, "bin", "cosign"),
+        ORBIT_INSTALLER_REGISTRY_IMAGE: REGISTRY_IMAGE,
         GITHUB_OUTPUT: join(root, "github-output"),
         STUB_LOG: log,
         STUB_DIGEST: DIGEST,
         ...(failStep ? { STUB_FAIL_STEP: failStep } : {}),
         ...env,
-      },
+      }),
       ...processGuard(),
     }),
     { label: "publish-rehearsal" },
@@ -320,6 +330,104 @@ describe("publish-rehearsal.sh fails closed", () => {
     const { result, stepCalls } = run({ failStep: "generate-key-pair" });
     expect(result.status).not.toBe(0);
     expect(stepCalls().map((call) => call.step)).toEqual(["publish-image", "gitlab-record-tested-image"]);
+  });
+});
+
+/*
+ * Amendment 2, E: the driver still fails when it is handed no image, because a
+ * green rehearsal that published nothing is what #1231 exists to stop. build_image
+ * leaves a placeholder build.env with only ORBIT_IMAGE_BUILT=false (no
+ * ORBIT_IMAGE_TAG) when it built nothing. The driver checks that an image was
+ * built before it asks for the tag, and its message names no lane.
+ */
+describe("publish-rehearsal.sh handed a placeholder build.env (amendment 2 E)", () => {
+  const placeholder = (extra = {}) => ({ env: { ORBIT_IMAGE_BUILT: "false", ...extra }, omit: ["ORBIT_IMAGE_TAG", "ORBIT_IMAGE_ID"] });
+
+  it("fails, says no image was built, and does not complain about ORBIT_IMAGE_TAG", () => {
+    const { result, stepCalls, calls } = run(placeholder());
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/no image was built/iu);
+    expect(result.stderr).not.toContain("ORBIT_IMAGE_TAG");
+    expect(stepCalls(), "no publish step ran").toEqual([]);
+    expect(calls().filter((call) => call.step === "docker"), "no docker call was made").toEqual([]);
+  });
+
+  it("names no lane in the message", () => {
+    const { result } = run(placeholder({ ORBIT_LANE: "ci" }));
+    expect(result.stderr).not.toMatch(/lane/iu);
+  });
+
+  it("gives the same message whatever ORBIT_LANE is", () => {
+    const messages = ["ci", "ignore_policy", "full", "no_change", "nightly_idle", undefined].map((lane) => {
+      const { result } = run(placeholder(lane === undefined ? {} : { ORBIT_LANE: lane }));
+      expect(result.status, `ORBIT_LANE=${lane}`).not.toBe(0);
+      return result.stderr;
+    });
+    expect(new Set(messages).size, messages.join("\n---\n")).toBe(1);
+  });
+
+  it("fails the same way when the tag and image id are there as well: ORBIT_IMAGE_BUILT=false is what decides", () => {
+    const { result, stepCalls } = run({ env: { ORBIT_IMAGE_BUILT: "false" } });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/no image was built/iu);
+    expect(stepCalls()).toEqual([]);
+  });
+
+  it("still names the missing tag when an image was built: ORBIT_IMAGE_BUILT=true and no ORBIT_IMAGE_TAG", () => {
+    const { result } = run({ env: { ORBIT_IMAGE_BUILT: "true" }, omit: ["ORBIT_IMAGE_TAG"] });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("ORBIT_IMAGE_TAG");
+    expect(result.stderr).not.toMatch(/no image was built/iu);
+  });
+});
+
+/*
+ * Amendment 2, smaller: the registry image comes from ORBIT_INSTALLER_REGISTRY_IMAGE,
+ * which the job sets from the pin it already holds, so the pin is not written a
+ * third time; and the registry container is removed on exit even when its start
+ * failed half-way.
+ */
+describe("publish-rehearsal.sh and its registry container (amendment 2)", () => {
+  it("refuses to start without ORBIT_INSTALLER_REGISTRY_IMAGE, naming it: no registry is started and no publish step runs", () => {
+    for (const absent of [{ omit: ["ORBIT_INSTALLER_REGISTRY_IMAGE"] }, { env: { ORBIT_INSTALLER_REGISTRY_IMAGE: "" } }]) {
+      const { result, calls, stepCalls } = run(absent);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("ORBIT_INSTALLER_REGISTRY_IMAGE");
+      expect(stepCalls()).toEqual([]);
+      expect(calls().filter((call) => call.step === "docker" && /^run\b/u.test(call.args)), "no container was started").toEqual([]);
+    }
+  });
+
+  it("starts the registry container from exactly the image it is given", () => {
+    const { calls } = run();
+    const start = calls().find((call) => call.step === "docker" && /^run\b/u.test(call.args));
+    expect(start, "a docker run call").toBeDefined();
+    expect(start.args.split(" ")).toContain(REGISTRY_IMAGE);
+  });
+
+  it("holds no registry image digest of its own", () => {
+    expect(readFileSync(realScript, "utf8")).not.toMatch(/sha256:[0-9a-f]{64}/u);
+  });
+
+  it("removes the registry container on exit when its start failed half-way", () => {
+    const { result, calls, stepCalls } = run({ env: { STUB_DOCKER_RUN_FAIL: "1" } });
+    expect(result.status).not.toBe(0);
+    expect(stepCalls(), "no step after the failed start ran").toEqual([]);
+    const docker = calls().filter((call) => call.step === "docker");
+    const start = docker.find((call) => /^run\b/u.test(call.args));
+    const name = /--name[= ](\S+)/u.exec(start?.args ?? "")?.[1];
+    expect(name, "the container is named when it is started").toBeDefined();
+    const removal = docker.find((call) => /^(?:rm|container rm)\b/u.test(call.args));
+    expect(removal, "docker rm was called").toBeDefined();
+    expect(removal.args.split(" ")).toContain(name);
+  });
+
+  it("removes the registry container on exit after a good run too", () => {
+    const { calls } = run();
+    const start = calls().find((call) => call.step === "docker" && /^run\b/u.test(call.args));
+    const name = /--name[= ](\S+)/u.exec(start.args)[1];
+    const removals = calls().filter((call) => call.step === "docker" && /^(?:rm|container rm)\b/u.test(call.args) && call.args.split(" ").includes(name));
+    expect(removals.length).toBeGreaterThanOrEqual(1);
   });
 });
 
