@@ -794,25 +794,61 @@ export async function checkCommand(command) {
 }
 
 /**
+ * Whether a send's outcome is unknown: no answer came (the network, or an
+ * answer lost on the way back) or Orbit failed (5xx). Such a send may have
+ * landed. A 4xx is a verdict: it did not.
+ * @param {unknown} error
+ */
+function outcomeUnknown(error) {
+  if (!(error instanceof WorkspaceError)) return true;
+  const status = error.status ?? 0;
+  return status < 400 || status >= 500;
+}
+
+/**
  * The catch of a create sent under a draft id (#1406, #1977). `sent` is the
- * JSON of the command just sent; `lost` is the JSON of this form's previous
- * send, whose answer never came, or null. A draft id new to the server is
- * answered version_required only when that send landed. When nothing was
- * changed since, the save is done. When the member edited since, the edits
- * go again as an edit of the item just created: it is at version 1, so this
- * write becomes version 2. Had another device changed it in between, the
- * server answers version_conflict, and the save fails in its words rather
- * than claiming the edits were kept. Anything else is thrown as it came.
+ * JSON of the command just sent. `unknown` is the form's own list of sends
+ * whose outcome it never learned, each with the version it would make; this
+ * adds to it.
+ *
+ * version_required means the item exists, so one of those sends landed. The
+ * item is read back (re-read on a failed precondition) to learn its version:
+ * - every unknown send was this very send: saved, done, with no read;
+ * - no unknown send of this form would make that version: another device
+ *   changed it, so the save fails in the conflict words;
+ * - every one that would is this very send: saved, done;
+ * - otherwise the fields go again as an edit, at that version plus one.
+ * Limit: another device writing the same version number as one of these
+ * sends, in the same window, is taken as ours (#1977 note 72389).
  *
  * @param {unknown} error
  * @param {string} sent
- * @param {string | null} lost
+ * @param {{ json: string, makes: number }[]} unknown
  */
-export async function keepEditsAfterLostAnswer(error, sent, lost) {
-  if (!(error instanceof WorkspaceError && error.code === "version_required")) throw error;
-  if (lost === null || lost === sent) return;
+export async function keepEditsAfterLostAnswer(error, sent, unknown) {
+  if (!(error instanceof WorkspaceError && error.code === "version_required")) {
+    if (outcomeUnknown(error)) unknown.push({ json: sent, makes: 1 });
+    throw error;
+  }
+  /* No send of this form is unknown (a draft id kept over a reload), or every
+     one was this very send: whichever landed holds these fields. Saved. */
+  if (unknown.every((one) => one.json === sent)) return;
   const command = JSON.parse(sent);
-  await applyCommand({ ...command, item: { ...command.item, version: 2 } });
+  const workspace = await readWorkspace();
+  const current = workspace.households
+    .flatMap((household) => household.items ?? [])
+    .find((one) => one.id === command.item.id)?.version;
+  const ours = unknown.filter((one) => one.makes === current);
+  if (ours.length === 0) {
+    throw new WorkspaceError("This item changed on another device; refresh and try again", { status: 409, code: "version_conflict" });
+  }
+  if (ours.every((one) => one.json === sent)) return;
+  try {
+    await applyCommand({ ...command, item: { ...command.item, version: current + 1 } });
+  } catch (failure) {
+    if (outcomeUnknown(failure)) unknown.push({ json: sent, makes: current + 1 });
+    throw failure;
+  }
 }
 
 /**

@@ -59,7 +59,8 @@
   let saving = $state(false);
   let saved = $state(false);
   /** This form's last send, as JSON, for a retry after its answer was lost (#1977). @type {string | null} */
-  let lastSent = null;
+  /** This form's sends whose outcome it never learned (#1977). */
+  const unknownSends = [];
   /** @type {string | null} */
   let problem = $state(null);
   /** Minted once per household chosen, not per save attempt (#1151 W1-R3):
@@ -490,10 +491,9 @@
          What was typed since goes again as an edit (#1977, workspace.js
          keepEditsAfterLostAnswer). A send whose file the landed item does not
          hold is refused in the server's own words instead, and shown as not saved. */
-      const lost = lastSent;
-      const sent = lastSent = JSON.stringify(held ? { ...command, documentIds: [documentIdOf(held)] } : command);
+      const sent = JSON.stringify(held ? { ...command, documentIds: [documentIdOf(held)] } : command);
       await applyCommand(held ? { ...command, documentIds: [documentIdOf(held)] } : command)
-        .catch((error) => keepEditsAfterLostAnswer(error, sent, lost));
+        .catch((error) => keepEditsAfterLostAnswer(error, sent, unknownSends));
       saved = true;
       wake(`added to your orbit · ${entry.name.trim()}`);
       /* #1319 (§34): the new item, its drawer open on home, as the desk's

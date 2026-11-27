@@ -180,7 +180,8 @@ export function mountCreate({
   /** @type {string | null} */
   let refusal = "";
   /** This form's last send, as JSON, for a retry after its answer was lost (#1977). @type {string | null} */
-  let lastSent = null;
+  /** This form's sends whose outcome it never learned (#1977). */
+  const unknownSends = [];
   /** Why the server refused the file held now, or null (#1406, owner's
       answer 6a): a refused file stays in the entry, marked with the
       server's words, and holds the save until it is replaced or removed,
@@ -900,10 +901,9 @@ export function mountCreate({
          pocket.svelte's save). What was typed since goes again as an edit
          (#1977, workspace.js keepEditsAfterLostAnswer). A changed file is
          refused in the server's own words instead, and shown as not saved. */
-      const lost = lastSent;
-      const sent = lastSent = JSON.stringify(held.attachment ? { ...command, documentIds: [held.attachmentId] } : command);
+      const sent = JSON.stringify(held.attachment ? { ...command, documentIds: [held.attachmentId] } : command);
       await applyCommand(held.attachment ? { ...command, documentIds: [held.attachmentId] } : command)
-        .catch((error) => keepEditsAfterLostAnswer(error, sent, lost));
+        .catch((error) => keepEditsAfterLostAnswer(error, sent, unknownSends));
 
       /* The server holds the entry, and its document, from here, so leaving
          must not ask about discarding them (#1151 W1-S1). */
