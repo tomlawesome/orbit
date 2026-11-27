@@ -301,6 +301,7 @@ timeout on this one case rather than a global raise.
 ## install.backups.test.mjs:358 "a slow but healthy `compose down` (4 s) is not a timeout: the rollback completes, no cause line, all three volumes removed (guards FR2)"
 
 - 2026-10-23 · c1d9a453 (!1088, which changes no installer code) · pipeline 2932 / `fast` job 38895 · the output carried "Docker did not finish within": the fake's 4 s `compose down` overran its 6 s cap. The `fast` job took 584 s, near its limit, so the runner was loaded. Wall-clock-under-load shape (#1447). First sighting.
+- 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 1/2 (job 67897) · the same "Docker did not finish within" overrun in a 1033 s shard on a loaded runner; the change touches no installer code. Second sighting.
 
 ## document-lifecycle.test.ts "recovers an outage-staged upload after the bounded retry delay without re-upload" (integration)
 
@@ -729,3 +730,11 @@ timeout on this one case rather than a global raise.
 ## scripts/repair-held-1915.test.mjs "#1915 O-S2: discard_staging_root counts a timed-out rename that landed as done > the owner's rename lands and then stalls past the limit: the step is done, the staging name is gone"
 
 - 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 2/2 (job 67826, a second retry) · `the owner's rename never ran: expected false to be true` on a loaded runner, one of 2 failures of 8,874; the change touches neither. Same cause as #1954, whose fix (beaebda39) is on batch-b and not yet on batch-a. First sighting.
+
+## tests/unit/v19-mail-sender-rows-1650.test.mjs (whole file: its beforeAll, 10 s limit)
+
+- 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 2/2 (job 67898) · `Hook timed out in 10000ms` in the beforeAll that compiles the desk with Svelte's compiler, in a 1235 s shard on a loaded runner; the change touches neither. First sighting.
+
+## tests/unit/v19-tour-chapter-other-households.test.mjs (whole file: an uncaught error after its tests)
+
+- 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 1/2 (job 67897) · `ReferenceError: window is not defined` from a veil.js timer (removeListeners, veil.js:282, via teardownOverlay's setTimeout at veil.js:405) firing after the file's window stub was gone; vitest counted it as an unhandled error. The change touches neither. First sighting.
