@@ -766,6 +766,15 @@ describe("install.sh: the closing lines say what to do about the obstacle, and t
     }
   });
 
+  // #1990 O-F1: since O-S1 (#1943) a lone aside stops the next fresh install.
+  it("O-F1: guarantee 58 says a lone aside stops a fresh install, not that a leftover aside never does", () => {
+    const guarantees = readFileSync(join(repositoryRoot, "docs", "installer-guarantees.md"), "utf8");
+    const row = guarantees.split("\n").find((line) => line.startsWith("58. "));
+    expect(row).toBeDefined();
+    expect(row).not.toContain("does not stop a folder counting as fresh");
+    expect(row).toContain("lone aside");
+  });
+
   it("R6-7: a failed start after the commit leaves an earlier run's folder byte-identical, releases this run's own originals, and keeps its moved files", () => {
     const { targetDir, environment } = recoveryFixture();
     const old = join(backupsDir(targetDir), "20200101T000000Z");

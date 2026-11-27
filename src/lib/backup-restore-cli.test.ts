@@ -680,38 +680,86 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
       return { ...context, rollbackFile };
     }
 
-    // #1943 A-S1: during a recovery import the checkpoint reads the key from the
-    // rollback copy; when that fails the mode check, the operator's fix is the
-    // live key file the message must name, not the rollback copy.
-    it("a key-mode refusal during a recovery import names the live key file, not the rollback copy (#1943 A-S1)", () => {
+    // #1990 A-F1 (supersedes #1943 A-S1's "name the live key"): the refusal
+    // names the file that was actually rejected. During a recovery import the
+    // checkpoint reads the rollback copy (the stashed previous key), so that is
+    // the file named; the live key only when it is the one rejected.
+    const refusalOf = (run: () => unknown): RestoreEngineRefusal => {
+      let refusal: unknown;
+      try {
+        run();
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal).toBeInstanceOf(RestoreEngineRefusal);
+      return refusal as RestoreEngineRefusal;
+    };
+
+    it("a key-mode refusal on the rollback copy names the rollback copy, not the live key (#1990 A-F1)", () => {
       const { documentKekFile, restorePaths, adapter } = setup();
       const rollbackFile = join(sandbox, "document-kek.import-rollback");
       writeFileSync(rollbackFile, `${PRE_RESTORE_KEY}\n`, { mode: 0o600 });
       chmodSync(rollbackFile, 0o644);
-      const updateBundlePath = buildBundle(join(sandbox, "update-source-a-s1"), UPDATED_KEY, 22, LIVE_KEK, join(sandbox, "update-backups-a-s1"));
-
-      let refusal: unknown;
-      try {
+      const updateBundlePath = buildBundle(join(sandbox, "update-source-a-f1a"), UPDATED_KEY, 22, LIVE_KEK, join(sandbox, "update-backups-a-f1a"));
+      const { code, message } = refusalOf(() =>
         runRestore({
           backupTarPath: updateBundlePath,
           documentKekHex: LIVE_KEK,
           paths: restorePaths,
           adapter,
-          workDir: mkdtempSync(join(sandbox, "restore-run-a-s1-")),
+          workDir: mkdtempSync(join(sandbox, "restore-run-a-f1a-")),
           confirm: () => true,
           rollbackDocumentKekFile: rollbackFile,
-        });
-      } catch (error) {
-        refusal = error;
-      }
-
-      expect(refusal).toBeInstanceOf(RestoreEngineRefusal);
-      const { code, message } = refusal as RestoreEngineRefusal;
+        }),
+      );
       expect(code).toBe("checkpoint-key-invalid");
       expect(message).toContain("mode 0600");
-      // The rollback path starts with the live path, so a bare contains is not enough.
-      expect(message.replaceAll(rollbackFile, "")).toContain(documentKekFile);
-      expect(message).not.toContain(rollbackFile);
+      expect(message).toContain(rollbackFile);
+      // The rollback path starts with the live path, so strip it before checking the live path is absent.
+      expect(message.replaceAll(rollbackFile, "")).not.toContain(documentKekFile);
+    });
+
+    it("a rollback copy that is a symlink is refused naming the rollback copy (#1990 A-F1)", () => {
+      const { documentKekFile, restorePaths, adapter } = setup();
+      const rollbackFile = join(sandbox, "document-kek.import-rollback");
+      const target = join(sandbox, "rollback-target");
+      writeFileSync(target, `${PRE_RESTORE_KEY}\n`, { mode: 0o600 });
+      symlinkSync(target, rollbackFile);
+      const updateBundlePath = buildBundle(join(sandbox, "update-source-a-f1b"), UPDATED_KEY, 22, LIVE_KEK, join(sandbox, "update-backups-a-f1b"));
+      const { code, message } = refusalOf(() =>
+        runRestore({
+          backupTarPath: updateBundlePath,
+          documentKekHex: LIVE_KEK,
+          paths: restorePaths,
+          adapter,
+          workDir: mkdtempSync(join(sandbox, "restore-run-a-f1b-")),
+          confirm: () => true,
+          rollbackDocumentKekFile: rollbackFile,
+        }),
+      );
+      expect(code).toBe("checkpoint-key-invalid");
+      expect(message).toContain(rollbackFile);
+      expect(message.replaceAll(rollbackFile, "")).not.toContain(documentKekFile);
+    });
+
+    it("a key-mode refusal with no rollback copy names the live key (#1990 A-F1)", () => {
+      const { documentKekFile, restorePaths, adapter } = setup();
+      chmodSync(documentKekFile, 0o644);
+      const updateBundlePath = buildBundle(join(sandbox, "update-source-a-f1c"), UPDATED_KEY, 22, LIVE_KEK, join(sandbox, "update-backups-a-f1c"));
+      const { code, message } = refusalOf(() =>
+        runRestore({
+          backupTarPath: updateBundlePath,
+          documentKekHex: LIVE_KEK,
+          paths: restorePaths,
+          adapter,
+          workDir: mkdtempSync(join(sandbox, "restore-run-a-f1c-")),
+          confirm: () => true,
+        }),
+      );
+      expect(code).toBe("checkpoint-key-invalid");
+      expect(message).toContain("mode 0600");
+      expect(message).toContain(documentKekFile);
+      expect(message).not.toContain("import-rollback");
     });
 
     it("a successful runRestore leaves the journal and the checkpoint directory on disk", () => {
