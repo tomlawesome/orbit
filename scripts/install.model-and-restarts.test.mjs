@@ -159,6 +159,8 @@ describe("install.sh: an update's failures are unchanged by the decision (#1456 
         FAKE_PS: JSON.stringify(own.ps),
         FAKE_CONTAINER_IMAGES: JSON.stringify(own.images),
         FAKE_PROBE_FAIL: service,
+        // #1986: the service fails during the update; one down beforehand is refused before any change.
+        FAKE_PROBE_FAIL_AFTER_UP: "1",
         FAKE_CONTAINERS: JSON.stringify({ [service]: facts }),
       },
       ["--update"],

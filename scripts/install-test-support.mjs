@@ -450,7 +450,8 @@ function compose() {
     // FAKE_HANG_PROBE_AFTER_UP=1 hangs the probe only once up has been called, so a pre-engine readiness probe (#1779) is not caught.
     if (env.FAKE_HANG_PROBE && env.FAKE_HANG_PROBE === probe && (env.FAKE_HANG_PROBE_AFTER_UP !== "1" || fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/up-called"))) hang("probe");
     if (after.at(-1) === "true") exit(env.FAKE_APP_RUNNING === "1" ? 0 : 1);
-    if ((env.FAKE_PROBE_FAIL ?? "").split(",").includes(probe)) exit(1);
+    // FAKE_PROBE_FAIL_AFTER_UP=1 fails FAKE_PROBE_FAIL's probes only once up has been called, so the pre-engine readiness probe (#1779, #1986) still answers.
+    if ((env.FAKE_PROBE_FAIL ?? "").split(",").includes(probe) && (env.FAKE_PROBE_FAIL_AFTER_UP !== "1" || fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/up-called"))) exit(1);
     const transient = json("FAKE_PROBE_FAIL_TIMES", {})[probe];
     if (transient !== undefined && env.FAKE_STATE_DIR) {
       const counter = env.FAKE_STATE_DIR + "/probe-" + probe;

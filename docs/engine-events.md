@@ -190,7 +190,7 @@ reason=configuration-failure`, the same guidance and exit status), so
 run also makes the apply run's read-only configuration checks (the
 `.env-orbit` preflight and the Compose project name), with their refusals.
 
-The plan line, on stdout, once per run, before the backup phase:
+The plan line, on stdout, once per run, after the backup room check (#1986) and before the backup is taken:
 
 ```
 update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> to-digest=<sha256:...> backup-dir=<path> needs=<bytes> free=<bytes> rollback-room=yes|no resume=yes|no
@@ -211,9 +211,8 @@ update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> t
   nearest existing parent while `backup-dir` does not exist yet). The run
   refuses when `free` is below `needs`; `rollback-room=no` when `free` is
   below twice `needs`: the update goes on, but a rollback would run out of
-  room. All three are `unknown` only for a folder with no applied release
-  stamp, which has nothing to back up. `resume` is `no` until the
-  update-record stage lands (#1573 slice 5).
+  room. `resume` is `no` until the update-record stage lands (#1573
+  slice 5).
 - A consumer tolerates unknown trailing `key=value` fields. The line is
   the authoritative statement of what the run acts on.
 
@@ -390,29 +389,32 @@ run, the last line is `Orbit installer: Orbit could not check whether the
 database is ready for this release; see the lines above.` Nothing was changed
 and the running version keeps running, so the next step is to run the update
 again later. A database that is not running is not asked. An update
-(`--update`) then stops at its room check (below); a run whose action the
+(`--update`) then stops (below); a run whose action the
 engine's menu chooses says so on one line and goes on, and the new version
 makes the same check when it starts.
 
-`phase=backup component=backup` (#1986, the #1573 design's backup phase)
-follows the plan line on an update. `state=starting reason=backup-space
-action=check` begins the room check. When the backup folder's free space is
-below what the backup needs (twice the database and document sizes the new
-image's preflight reported), the run ends with `state=failed
-reason=backup-space action=retry` and one stderr line: `Not enough room for
-the backup: about <needs> is needed in <dir> and <free> is free. Free some
-space, or set ORBIT_BACKUP_DIR to a folder with room, then run the update
-again.` Sizes read as a person reads them: binary units labelled `MB` and
-`GB`, rounded up to one decimal (`1.2 GB`, `50.0 MB`). The same
-`backup-space` failure, before the plan line, ends a run whose preflight
-sizes line is unreadable, or whose backup folder cannot be made or measured.
-When there is no sizes line (Orbit's database did not answer, or the image
-reported none) the run ends before the plan line with `state=failed
+`phase=backup component=backup` (#1986, the #1573 design's backup phase).
+Every update (`--update`, with or without the applied stamp) asks the new
+image's preflight, and its ready answer reports the database and document
+sizes. The room check comes before the plan run, so a person short of room
+is never asked "Start the update?": `state=starting reason=backup-space
+action=check` begins it. When the backup folder's free space is below what
+the backup needs (twice the two sizes), the run ends with `state=failed
+reason=backup-space action=retry`, before the plan run and with no plan
+line, and one stderr line: `Not enough room for the backup: about <needs> is
+needed in <dir> and <free> is free. Free some space, or set ORBIT_BACKUP_DIR
+to a folder with room, then run the update again.` Sizes read as a person
+reads them: binary units labelled `MB` and `GB`, rounded up to one decimal
+(`1.2 GB`, `50.0 MB`). A backup folder that cannot be made or measured ends
+the run the same way. A full update makes the backup folder (mode 0700, as
+`backup.sh` does) before it measures; a `--plan` run makes nothing and
+refuses the same way. After the plan run, so the engine's own refusals come
+first, and before the plan line: an unreadable sizes line ends the run with
+the same `backup-space` failure, and no sizes line at all (Orbit's database
+did not answer, or the image reported none) with `state=failed
 reason=backup-failure action=retry` and `Orbit's database is not running, so
 the update cannot take its backup. Start Orbit from this folder (or run
-Repair), then run the update again.` A full update makes the backup folder
-(mode 0700, as `backup.sh` does) before it measures; a `--plan` run makes
-nothing and refuses the same way. In every case nothing else has changed.
+Repair), then run the update again.` In every case nothing else has changed.
 
 ### recovery
 

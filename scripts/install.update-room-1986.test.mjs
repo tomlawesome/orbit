@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { eventLines, makePreprovisionedDeployment, makeTarget, realPath, recognisedVolume, runInstall, stagingLeftovers, targetEntries } from "./install-test-support.mjs";
+import { eventLines, makePreprovisionedDeployment, makeTarget, realPath, recognisedVolume, runInstall, runInstallOnTerminal, stagingLeftovers, targetEntries } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
@@ -84,7 +84,7 @@ describe("install.sh --update: not enough room for the backup (#1986)", () => {
     expect(statSync(join(targetDir, "backups")).mode & 0o777).toBe(0o700);
   });
 
-  it("a --plan run refuses the same way (the room check follows the plan, before anything changes)", () => {
+  it("a --plan run refuses the same way (the room check comes before the plan run, before anything changes)", () => {
     const { targetDir, marker } = installed();
     const before = entriesWithoutBackups(targetDir);
     const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(200 * MIB) });
@@ -109,6 +109,47 @@ describe("install.sh --update: not enough room for the backup (#1986)", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("about 1.2 GB is needed in ");
     expect(result.stderr).toContain(" and 50.0 MB is free. ");
+  });
+});
+
+// Added by the build (coordinator, on decision 1): the room check comes before
+// the plan run, so a person short of room is never asked "Start the update?".
+describe("install.sh --update on a terminal: the review question and the room (#1986)", () => {
+  const own = () => {
+    const volume = recognisedVolume("orbit");
+    return { FAKE_VOLUMES: volume.volume, FAKE_PS: JSON.stringify(volume.ps), FAKE_CONTAINER_IMAGES: JSON.stringify(volume.images) };
+  };
+
+  it("short of room: refuses before the plan run, and the review question is never shown", async () => {
+    const { targetDir, marker } = installed();
+    const before = entriesWithoutBackups(targetDir);
+    const result = await runInstallOnTerminal(targetDir, { ...own(), FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(200 * MIB) }, [], ["--update"]);
+    const output = result.stdout + result.stderr;
+    expect(result.status, output).toBe(1);
+    expect(output).toContain("Not enough room for the backup: about 300.0 MB is needed");
+    expect(output).not.toContain("Start the update?");
+    expect(output).not.toContain("Update Orbit");
+    expect(result.engineRuns, "no engine run at all").toEqual([]);
+    expect(existsSync(marker)).toBe(false);
+    expect(stagingLeftovers(targetDir)).toEqual([]);
+    expect(entriesWithoutBackups(targetDir)).toEqual(before);
+  });
+
+  it("with room: the review screen shows the figures and asks (the control for the test above)", async () => {
+    const { targetDir } = installed();
+    const result = await runInstallOnTerminal(
+      targetDir,
+      { ...own(), FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB) },
+      [{ after: "Choose [yes/no]", input: "2\r" }],
+      ["--update"],
+    );
+    const output = result.stdout + result.stderr;
+    expect(output).toContain("Start the update?");
+    expect(output).toContain("(needs about 300.0 MB; 400.0 MB free)");
+    expect(output).toContain("If the update had to be rolled back, about 200.0 MB more would be needed here");
+    expect(result.status, output).toBe(130);
+    expect(result.engineRuns.filter((run) => !run.rest.includes("--plan")), "no apply run after a No").toEqual([]);
+    expect(existsSync(join(targetDir, "backups")), "a run stopped after the room check removes the empty backup folder it made").toBe(false);
   });
 });
 
