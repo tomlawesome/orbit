@@ -1,7 +1,7 @@
 import { uuid } from "$lib/uuid.js";
 import { goto } from "$app/navigation";
 import {
-  WorkspaceError, activeHousehold, bindRefused, applyCommand, checkDraftCommand, discardStagedDocument, readReminders, refusesFile, stageDocument, unsavedWords,
+  activeHousehold, applyCommand, bindRefused, checkDraftCommand, keepEditsAfterLostAnswer, discardStagedDocument, readReminders, refusesFile, stageDocument, unsavedWords,
   wordsOf, notSavedWords, readDueReckoning,
 } from "$lib/data/workspace.js";
 import {
@@ -179,6 +179,8 @@ export function mountCreate({
       section refusal (#1058b) held it before. */
   /** @type {string | null} */
   let refusal = "";
+  /** This form's last send, as JSON, for a retry after its answer was lost (#1977). @type {string | null} */
+  let lastSent = null;
   /** Why the server refused the file held now, or null (#1406, owner's
       answer 6a): a refused file stays in the entry, marked with the
       server's words, and holds the save until it is replaced or removed,
@@ -892,15 +894,16 @@ export function mountCreate({
           }
         }
       }
-      await applyCommand(held.attachment ? { ...command, documentIds: [held.attachmentId] } : command).catch((error) => {
-        /* This draft id is new to the server, so "this item changed on another
-           device" can only mean the earlier send landed -- the item and the
-           same document together -- and its answer was lost (same reading as
-           pocket.svelte's save). A changed file is refused in the server's
-           own words instead, and shown as not saved. */
-        if (error instanceof WorkspaceError && error.code === "version_required") return;
-        throw error;
-      });
+      /* This draft id is new to the server, so "this item changed on another
+         device" can only mean the earlier send landed -- the item and the
+         same document together -- and its answer was lost (same reading as
+         pocket.svelte's save). What was typed since goes again as an edit
+         (#1977, workspace.js keepEditsAfterLostAnswer). A changed file is
+         refused in the server's own words instead, and shown as not saved. */
+      const lost = lastSent;
+      const sent = lastSent = JSON.stringify(held.attachment ? { ...command, documentIds: [held.attachmentId] } : command);
+      await applyCommand(held.attachment ? { ...command, documentIds: [held.attachmentId] } : command)
+        .catch((error) => keepEditsAfterLostAnswer(error, sent, lost));
 
       /* The server holds the entry, and its document, from here, so leaving
          must not ask about discarding them (#1151 W1-S1). */

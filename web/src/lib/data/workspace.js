@@ -794,6 +794,28 @@ export async function checkCommand(command) {
 }
 
 /**
+ * The catch of a create sent under a draft id (#1406, #1977). `sent` is the
+ * JSON of the command just sent; `lost` is the JSON of this form's previous
+ * send, whose answer never came, or null. A draft id new to the server is
+ * answered version_required only when that send landed. When nothing was
+ * changed since, the save is done. When the member edited since, the edits
+ * go again as an edit of the item just created: it is at version 1, so this
+ * write becomes version 2. Had another device changed it in between, the
+ * server answers version_conflict, and the save fails in its words rather
+ * than claiming the edits were kept. Anything else is thrown as it came.
+ *
+ * @param {unknown} error
+ * @param {string} sent
+ * @param {string | null} lost
+ */
+export async function keepEditsAfterLostAnswer(error, sent, lost) {
+  if (!(error instanceof WorkspaceError && error.code === "version_required")) throw error;
+  if (lost === null || lost === sent) return;
+  const command = JSON.parse(sent);
+  await applyCommand({ ...command, item: { ...command.item, version: 2 } });
+}
+
+/**
  * checkCommand for a create under a draft id. A draft id new to the server
  * can only be answered version_required when an earlier send landed and its
  * answer was lost, so that refuses nothing: the save swallows it the same way

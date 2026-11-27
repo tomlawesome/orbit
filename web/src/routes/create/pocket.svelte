@@ -7,7 +7,7 @@
   import { page } from "$app/state";
   import { resolve } from "$app/paths";
   import {
-    WorkspaceError, applyCommand, bindRefused, checkDraftCommand, discardStagedDocument, notSavedWords, readReminders, readWorkspace, refusesFile, stageDocument,
+    WorkspaceError, applyCommand, bindRefused, keepEditsAfterLostAnswer, checkDraftCommand, discardStagedDocument, notSavedWords, readReminders, readWorkspace, refusesFile, stageDocument,
     unsavedWords, wordsOf, readDueReckoning,
   } from "$lib/data/workspace.js";
   import { renewalDays } from "$lib/data/already-held.js";
@@ -58,6 +58,8 @@
   let attachment = $state(null);
   let saving = $state(false);
   let saved = $state(false);
+  /** This form's last send, as JSON, for a retry after its answer was lost (#1977). @type {string | null} */
+  let lastSent = null;
   /** @type {string | null} */
   let problem = $state(null);
   /** Minted once per household chosen, not per save attempt (#1151 W1-R3):
@@ -481,16 +483,17 @@
         });
         staging = false;
       }
-      await applyCommand(held ? { ...command, documentIds: [documentIdOf(held)] } : command).catch((error) => {
-        /* This draft id is new to the server, so "this item changed on another
-           device" can only mean the earlier send landed -- the item and the
-           same document together -- and its answer was lost; refreshing would
-           mint a new id and create the duplicate the retry exists to avoid.
-           A send whose file the landed item does not hold is refused in the
-           server's own words instead, and shown as not saved. */
-        if (error instanceof WorkspaceError && error.code === "version_required") return;
-        throw error;
-      });
+      /* This draft id is new to the server, so "this item changed on another
+         device" can only mean the earlier send landed -- the item and the
+         same document together -- and its answer was lost; refreshing would
+         mint a new id and create the duplicate the retry exists to avoid.
+         What was typed since goes again as an edit (#1977, workspace.js
+         keepEditsAfterLostAnswer). A send whose file the landed item does not
+         hold is refused in the server's own words instead, and shown as not saved. */
+      const lost = lastSent;
+      const sent = lastSent = JSON.stringify(held ? { ...command, documentIds: [documentIdOf(held)] } : command);
+      await applyCommand(held ? { ...command, documentIds: [documentIdOf(held)] } : command)
+        .catch((error) => keepEditsAfterLostAnswer(error, sent, lost));
       saved = true;
       wake(`added to your orbit · ${entry.name.trim()}`);
       /* #1319 (§34): the new item, its drawer open on home, as the desk's
