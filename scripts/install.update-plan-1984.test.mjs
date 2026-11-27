@@ -286,8 +286,6 @@ describe("install.sh --update with missing required config, on a terminal (#1984
   });
 
   it("an apply run stopped at a missing-config question (130) ends with nothing changed, exit 130", async () => {
-    // TODO(#1985, slice 2): once the backup is taken before the apply run, also
-    // assert that the end message names the backup that was made.
     const targetDir = installed();
     dropAppUrl(targetDir);
     const before = targetEntries(targetDir);

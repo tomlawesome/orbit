@@ -108,6 +108,38 @@ for (const asset of deploymentAssets) {
   copyFileSync(join(repositoryRoot, deploymentAssetSource(asset)), join(assetsRoot, asset));
 }
 
+// #1985: what the update's records and files copy look like right now, read
+// from the folder the process runs in. Shared by the fake docker and the fake
+// backup.sh (plain JavaScript, no backticks or template syntax: it is pasted
+// into both). FAKE_RECORD_TRACE=1 makes the fake docker append this to
+// record-trace.jsonl on every call, so a test reads the states in order.
+const recordSnapshotSource = `
+function recordSnapshot() {
+  const root = "orbit-install-backups";
+  const found = {};
+  let stamps = [];
+  try { stamps = fs.readdirSync(root); } catch { return found; }
+  for (const stamp of stamps) {
+    const dir = root + "/" + stamp;
+    let names = [];
+    try { names = fs.readdirSync(dir).sort(); } catch { continue; }
+    const entry = { names, files: null, filesEnv: null };
+    for (const name of names) {
+      if (!name.startsWith("update-record")) continue;
+      try {
+        entry[name] = { content: fs.readFileSync(dir + "/" + name, "utf8"), mode: (fs.lstatSync(dir + "/" + name).mode & 0o777).toString(8) };
+      } catch {}
+    }
+    if (names.includes("files")) {
+      try { entry.files = fs.readdirSync(dir + "/files").sort(); } catch {}
+      try { entry.filesEnv = fs.readFileSync(dir + "/files/.env-orbit", "utf8"); } catch {}
+    }
+    found[stamp] = entry;
+  }
+  return found;
+}
+`;
+
 // The fake docker. Every call is appended to FAKE_CALL_LOG as
 // "docker <args>"; the engine run's own argv and environment go to
 // FAKE_ENGINE_LOG as JSON.
@@ -119,6 +151,11 @@ const argv = process.argv.slice(2);
 if (argv[0] === "--") argv.shift();
 const env = process.env;
 if (env.FAKE_CALL_LOG) fs.appendFileSync(env.FAKE_CALL_LOG, "docker " + argv.join(" ") + "\\n");
+${recordSnapshotSource}
+// #1985 (opt-in): the update record and files copy as they stood at this call.
+if (env.FAKE_RECORD_TRACE === "1" && env.FAKE_STATE_DIR) {
+  fs.appendFileSync(env.FAKE_STATE_DIR + "/record-trace.jsonl", JSON.stringify({ call: "docker " + argv.join(" "), records: recordSnapshot() }) + "\\n");
+}
 const out = (text) => process.stdout.write(text);
 const json = (name, fallback) => (env[name] ? JSON.parse(env[name]) : fallback);
 const flagValue = (flag) => {
@@ -156,7 +193,18 @@ function runEngine() {
     }
   }
   const image = argv[index];
-  const rest = argv.slice(index + 1);
+  let rest = argv.slice(index + 1);
+  // #1985: install.sh reads a bundled deployment asset out of the image (a folder that lacks scripts/backup.sh gets this release's copy).
+  // Served from FAKE_ASSETS_ROOT as plain bytes; not an engine run, so it is not in the engine log.
+  if (["cat", "/bin/cat", "/usr/bin/cat"].includes(entrypoint ?? "") && (rest[0] ?? "").startsWith("/opt/orbit/deploy/")) {
+    const file = env.FAKE_ASSETS_ROOT + rest[0].slice("/opt/orbit/deploy".length);
+    if (!fs.existsSync(file)) {
+      process.stderr.write("cat: " + rest[0] + ": No such file or directory\\n");
+      exit(1);
+    }
+    process.stdout.write(fs.readFileSync(file));
+    exit(0);
+  }
   const translate = (value) => {
     for (const [target, source] of mounts) {
       if (value === target) return source;
@@ -167,6 +215,14 @@ function runEngine() {
   for (const key of Object.keys(engineEnv)) engineEnv[key] = translate(engineEnv[key]);
   Object.assign(engineEnv, json("FAKE_ENGINE_EXTRA_ENV", {}));
   if (env.FAKE_ENGINE_LOG) fs.appendFileSync(env.FAKE_ENGINE_LOG, JSON.stringify({ argv, entrypoint, image, rest, env: engineEnv }) + "\\n");
+  // #1985 (opt-in) FAKE_ENGINE_MARKS=1: a line on stdout at the start of each engine run, so a test can order install.sh's own stdout lines against the runs.
+  const stageOf = (args) => (args.includes("--plan") ? "plan" : args.includes("--planned") ? "apply" : "full");
+  if (env.FAKE_ENGINE_MARKS === "1") process.stdout.write("fake-engine-run: " + stageOf(rest) + "\\n");
+  // #1985 (opt-in) FAKE_AUTO_PLAN_RESOLVES=update|install: the engine's menu (or auto-detect) answering a first run given
+  // --action auto --plan. update: the run is the update's plan run; install: it carries on and installs, as one run.
+  if (env.FAKE_AUTO_PLAN_RESOLVES && rest.includes("--plan") && rest[rest.indexOf("--action") + 1] === "auto") {
+    rest = rest.filter((arg) => !(env.FAKE_AUTO_PLAN_RESOLVES === "install" && arg === "--plan")).map((arg, at, all) => (all[at - 1] === "--action" ? env.FAKE_AUTO_PLAN_RESOLVES : arg));
+  }
   if (entrypoint !== "node" || rest[0] !== "/opt/orbit/cli/orbit.js") {
     process.stderr.write("fake docker: unexpected run\\n");
     exit(125);
@@ -331,6 +387,8 @@ function compose() {
     if (services.includes("orbit-ollama-model-pull")) fs.writeFileSync(env.FAKE_STATE_DIR + "/model-pull-running", "");
     exit(0);
   }
+  // #1985: install.sh starts Orbit again itself after a failed backup (compose start orbit-app).
+  if (sub === "start") exit(env.FAKE_COMPOSE_START_FAIL === "1" ? 1 : 0);
   if (sub === "logs") {
     // Container logs carry secrets (the claim code, database passwords): the installer must never ask.
     out("SECRET-LOG-LINE\\n");
@@ -541,6 +599,20 @@ switch (argv[0]) {
     exit(0);
     break;
   }
+  // #1985: a bundled asset read out of a container made from the image (docker create, then docker cp <id>:/opt/orbit/deploy/<file> <dest>).
+  case "create":
+    out("fake-bundle-container\\n");
+    exit(0);
+    break;
+  case "cp": {
+    const [source, destination] = argv.slice(1).filter((arg) => !arg.startsWith("-"));
+    const parts = (source ?? "").split(":/opt/orbit/deploy/");
+    const file = parts.length === 2 && parts[1] ? env.FAKE_ASSETS_ROOT + "/" + parts[1] : "";
+    if (!file || !fs.existsSync(file) || !destination) exit(1);
+    fs.copyFileSync(file, destination);
+    exit(0);
+    break;
+  }
   case "logs":
     out("SECRET-LOG-LINE\\n");
     exit(0);
@@ -671,6 +743,18 @@ if [ "\${FAKE_CP_FAIL_RESTORE:-}" = 1 ]; then
 fi
 exec /usr/bin/cp "$@"
 `,
+    mv: `#!/bin/sh
+# FAKE_MV_LOG (#1985): just before a move onto an update record, one JSON line: the temporary file and its mode and content, and what the record holds at that moment.
+if [ -n "\${FAKE_MV_LOG:-}" ]; then
+  last=""; prev=""
+  for a in "$@"; do prev="$last"; last="$a"; done
+  case "$last" in
+    update-record | */update-record)
+      node -e 'const fs=require("node:fs"),path=require("node:path");const [src,dest]=process.argv.slice(1);const read=(p)=>{try{return fs.readFileSync(p,"utf8")}catch{return null}};const mode=(p)=>{try{return (fs.lstatSync(p).mode&0o777).toString(8)}catch{return null}};fs.appendFileSync(process.env.FAKE_MV_LOG,JSON.stringify({src:path.resolve(src),dest:path.resolve(dest),srcContent:read(src),srcMode:mode(src),destBefore:read(dest),destBeforeMode:mode(dest)})+"\\n");' "$prev" "$last" ;;
+  esac
+fi
+exec /usr/bin/mv "$@"
+`,
     timeout: `#!/bin/sh
 # FAKE_TIMEOUT_LOG: one line per bounded command.
 if [ -n "\${FAKE_TIMEOUT_LOG:-}" ]; then printf '%s\\n' "$*" >> "$FAKE_TIMEOUT_LOG"; fi
@@ -762,6 +846,7 @@ export function runInstall(targetDir, envOverrides = {}, args = []) {
   );
   return {
     ...result,
+    logDir,
     calls: readOptional(join(logDir, "calls.log")),
     engineRuns: readOptional(join(logDir, "engine.log"))
       .split("\n")
@@ -817,6 +902,7 @@ export function runInstallOnTerminal(targetDir, envOverrides = {}, interactions 
         signal,
         stdout,
         stderr,
+        logDir,
         calls: readOptional(join(logDir, "calls.log")),
         engineRuns: readOptional(join(logDir, "engine.log"))
           .split("\n")
@@ -846,6 +932,81 @@ export function recognisedVolume(project, image = resolvedReference, dbId = "c".
 
 export function realPath(path) {
   return execFileSync("realpath", [path], { encoding: "utf8" }).trim();
+}
+
+// ---------------------------------------------------------------------------
+// #1985: the update's own backup. The deployment's scripts/backup.sh is, in
+// these suites, a fake that logs how it was run and makes a bundle file; it
+// reaches a folder as the image's bundled copy (the install writes it, and an
+// update's apply run writes it again). Opt-in: a suite that wants it passes
+// fakeBackupAssetsEnv() as FAKE_ASSETS_ROOT; every other suite keeps the real
+// script and never runs it (a plain install does not).
+//
+// Knobs (environment, read by the fake backup.sh):
+//   FAKE_BACKUP_EXIT          exit status of a backup run (default 0); 75 reads as another run holding the lock
+//   FAKE_BACKUP_STDERR        the one line a failed backup run prints on stderr
+//   FAKE_BACKUP_VERIFY_EXIT   exit status of `--verify <file>` (default 0)
+//   FAKE_BACKUP_VERIFY_STDERR the one line a failed check prints on stderr
+//   FAKE_BACKUP_LOG           where each run is logged, as JSON lines (default: backup.log in the state directory)
+// Other opt-in knobs in the fakes above: FAKE_RECORD_TRACE=1 (the update record and
+// files copy at every docker call, record-trace.jsonl), FAKE_MV_LOG (every move onto
+// an update record), FAKE_ENGINE_MARKS=1 (a stdout line at the start of each engine
+// run), FAKE_AUTO_PLAN_RESOLVES=update|install (what the engine's menu answers on a
+// first run given --action auto --plan), FAKE_COMPOSE_START_FAIL=1.
+// ---------------------------------------------------------------------------
+/** The fake scripts/backup.sh; `tag` names the release whose copy it is, and every run logs it. */
+export const fakeBackupScript = (tag) => String.raw`#!/usr/bin/env bash
+# The fake scripts/backup.sh of the install suites (#1985): see install-test-support.mjs.
+exec node - "$0" "$@" <<'JS'
+const fs = require("node:fs");
+const path = require("node:path");
+const env = process.env;
+const [script, ...args] = process.argv.slice(2);
+const release = ${JSON.stringify(tag)};
+${recordSnapshotSource}
+const log = env.FAKE_BACKUP_LOG || env.FAKE_STATE_DIR + "/backup.log";
+fs.appendFileSync(log, JSON.stringify({ argv: args, script, release, scriptMode: (fs.statSync(script).mode & 0o777).toString(8), backupDir: env.ORBIT_BACKUP_DIR ?? null, cwd: process.cwd(), records: recordSnapshot() }) + "\n");
+if (env.FAKE_CALL_LOG) fs.appendFileSync(env.FAKE_CALL_LOG, "backup.sh " + args.join(" ") + "\n");
+if (args[0] === "--verify") {
+  const code = Number(env.FAKE_BACKUP_VERIFY_EXIT || 0);
+  if (code !== 0) {
+    process.stderr.write((env.FAKE_BACKUP_VERIFY_STDERR || "backup.sh: the backup could not be verified: checksum mismatch in the fake bundle") + "\n");
+    process.exit(code);
+  }
+  if (!args[1] || !fs.existsSync(args[1])) {
+    process.stderr.write("backup.sh: no such backup: " + args[1] + "\n");
+    process.exit(1);
+  }
+  process.stdout.write("Orbit backup verified: " + args[1] + "\n");
+  process.exit(0);
+}
+const code = Number(env.FAKE_BACKUP_EXIT || 0);
+if (code !== 0) {
+  const refusal = "backup.sh: another backup or restore is running (pid 4242); wait for it to finish, then run the backup again.";
+  process.stderr.write((env.FAKE_BACKUP_STDERR || (code === 75 ? refusal : "backup.sh: the backup failed: no space left on device")) + "\n");
+  process.exit(code);
+}
+const dir = path.resolve(env.ORBIT_BACKUP_DIR || "backups");
+fs.mkdirSync(dir, { recursive: true });
+const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+const file = dir + "/orbit-" + stamp + ".tar";
+fs.writeFileSync(file, "fake Orbit backup bundle\n", { mode: 0o600 });
+process.stdout.write("Stopping Orbit for the copy (fake)\n");
+process.stdout.write("Orbit backup created: " + file + "\n");
+process.stdout.write("Starting Orbit again (fake)\n");
+JS
+`;
+
+const backupAssetsRoots = new Map();
+/** A copy of the bundled assets whose scripts/backup.sh is the fake above, tagged `tag`: pass it as FAKE_ASSETS_ROOT. */
+export function fakeBackupAssetsEnv(tag = "installed") {
+  if (!backupAssetsRoots.has(tag)) {
+    const root = mkdtempSync(join(tmpdir(), "orbit-install-assets-fakebackup-"));
+    execFileSync("cp", ["-a", `${assetsRoot}/.`, root]);
+    writeFileSync(join(root, "scripts", "backup.sh"), fakeBackupScript(tag));
+    backupAssetsRoots.set(tag, root);
+  }
+  return { FAKE_ASSETS_ROOT: backupAssetsRoots.get(tag) };
 }
 
 // ---------------------------------------------------------------------------
