@@ -58,8 +58,8 @@
   let attachment = $state(null);
   let saving = $state(false);
   let saved = $state(false);
-  /** This form's last send, as JSON, for a retry after its answer was lost (#1977). @type {string | null} */
-  /** This form's sends whose outcome it never learned (#1977). */
+  /** This form's sends whose outcome it never learned (#1977, workspace.js keepEditsAfterLostAnswer).
+      @type {{ json: string, makes: number }[]} */
   const unknownSends = [];
   /** @type {string | null} */
   let problem = $state(null);

@@ -179,8 +179,8 @@ export function mountCreate({
       section refusal (#1058b) held it before. */
   /** @type {string | null} */
   let refusal = "";
-  /** This form's last send, as JSON, for a retry after its answer was lost (#1977). @type {string | null} */
-  /** This form's sends whose outcome it never learned (#1977). */
+  /** This form's sends whose outcome it never learned (#1977, workspace.js keepEditsAfterLostAnswer).
+      @type {{ json: string, makes: number }[]} */
   const unknownSends = [];
   /** Why the server refused the file held now, or null (#1406, owner's
       answer 6a): a refused file stays in the entry, marked with the
