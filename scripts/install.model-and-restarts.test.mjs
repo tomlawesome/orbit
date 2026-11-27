@@ -3,7 +3,7 @@
 // parts run in parallel (#1377). Fixtures and helpers: install-test-support.mjs.
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
@@ -35,6 +35,7 @@ import {
   componentEvents,
   recoveryCommands,
   modelUpdateFixture,
+  appendLocalModelProfile,
 } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
@@ -47,7 +48,7 @@ describe("install.sh: the confirmed model download (#1456 decision, #1474)", () 
   function modelFixture() {
     const fixture = recoveryFixture();
     expect(runInstall(fixture.targetDir, fixture.environment).status).toBe(0);
-    appendFileSync(join(fixture.targetDir, ".env-orbit"), "OLLAMA_MODEL=llama3.2:1b\n");
+    appendLocalModelProfile(fixture.targetDir);
     const own = recognisedVolume("orbit");
     return {
       ...fixture,
@@ -127,7 +128,8 @@ describe("install.sh: audit Lows on the model download", () => {
     const downloadWorked = continues({});
     const downloadFailed = continues({ FAKE_MODEL_PULL_FAIL: "1" });
     expect(downloadFailed).toBeLessThanOrEqual(downloadWorked);
-  });
+    // Two whole updates, each waiting out the readiness limit of a service that never gets ready; an update's plan run and backup made each longer.
+  }, PROCESS_TEST_TIMEOUT_MS * 2);
 
   it("O-R2: the ready screen and claim line are already printed when the model download starts", async () => {
     const { targetDir, environment } = modelUpdateFixture();
@@ -158,7 +160,9 @@ describe("install.sh: an update's failures are unchanged by the decision (#1456 
         FAKE_VOLUMES: own.volume,
         FAKE_PS: JSON.stringify(own.ps),
         FAKE_CONTAINER_IMAGES: JSON.stringify(own.images),
-        FAKE_PROBE_FAIL: service,
+        // After the start: a database that is already down before the plan is refused earlier, before any backup (#1985 decision 2).
+        FAKE_PROBE_FAIL_AFTER_UP: service,
+        FAKE_STATE_DIR: scratchDir("state"),
         FAKE_CONTAINERS: JSON.stringify({ [service]: facts }),
       },
       ["--update"],

@@ -44,6 +44,7 @@ import {
   readOptional,
   recognisedVolume,
   runInstall,
+  treeSnapshot,
 } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
@@ -346,15 +347,32 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expectUntouched(targetDir, snap);
   });
 
-  it("3: a backups folder that cannot hold the lock file (a regular file in its place): skipped, exit 0, nothing changed", () => {
+  // Since #1985 the update takes its own backup into the same backups folder before the retirement can
+  // run, so a folder that cannot hold the lock file cannot hold the backup either: the update is refused
+  // at the backup, before the retirement is reached (the lock follows ORBIT_BACKUP_DIR, see the next test).
+  it("3: a regular file in place of the backups folder: the update's own backup fails first, the update is refused, nothing changed", () => {
     const targetDir = withSmtpLines(installedFolder());
-    const snap = before(targetDir);
     writeFileSync(backupsDir(targetDir), "not a folder\n");
+    const snap = treeSnapshot(targetDir);
     const result = update(targetDir);
-    expect(result.status).toBe(0);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toMatch(/state=failed reason=backup-failure action=retry/u);
     expect(result.stdout).not.toContain(COMPLETION_LINE);
     expect(readFileSync(backupsDir(targetDir), "utf8")).toBe("not a folder\n");
-    expectUntouched(targetDir, snap);
+    expect(upCalls(result)).toEqual([]);
+    expect(treeSnapshot(targetDir)).toEqual(snap);
+    expect(existsSync(join(targetDir, RECORD))).toBe(false);
+  });
+
+  it("3: with ORBIT_BACKUP_DIR at a good folder the update's backup and the lock both live there: a regular file at the default backups path is never touched, exit 0, the retirement completes", () => {
+    const targetDir = withSmtpLines(installedFolder());
+    writeFileSync(backupsDir(targetDir), "not a folder\n");
+    const result = update(targetDir, imported, { env: { ORBIT_BACKUP_DIR: "elsewhere" } });
+    expect(result.status).toBe(0);
+    expect(readFileSync(backupsDir(targetDir), "utf8")).toBe("not a folder\n");
+    expect(readdirSync(join(targetDir, "elsewhere")).some((name) => /^orbit-\d{8}-\d{6}\.tar$/u.test(name))).toBe(true);
+    expect(stdoutLines(result)).toContain(COMPLETION_LINE);
+    expect(existsSync(secretPath(targetDir))).toBe(false);
   });
 
   it("the backups folder follows ORBIT_BACKUP_DIR, relative to the target: a lock held there stops the retirement", () => {

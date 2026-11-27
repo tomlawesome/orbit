@@ -257,6 +257,12 @@ function runEngine() {
   }
   if (writing.FAKE_ENGINE_EXIT !== undefined) {
     // A canned engine: leave the files asked for in the target, write the outcome asked for, if any, and exit.
+    // FAKE_ENGINE_DROP_ENV_KEY=APP_URL: the run that writes removes that key's lines from .env-orbit (the plan run, which writes nothing, never does).
+    if (writing.FAKE_ENGINE_DROP_ENV_KEY !== undefined) {
+      const environmentFile = targetRoot() + "/.env-orbit";
+      const kept = fs.readFileSync(environmentFile, "utf8").split("\\n").filter((line) => !line.startsWith(writing.FAKE_ENGINE_DROP_ENV_KEY + "="));
+      fs.writeFileSync(environmentFile, kept.join("\\n"));
+    }
     // Redesign r2: first, the journal of the names it may write, beside the outcome; unset, no journal (an engine that died first, or an older image).
     const journalAt = rest.indexOf("--outcome");
     if (env.FAKE_ENGINE_WRITTEN !== undefined && journalAt >= 0) {
@@ -516,6 +522,8 @@ function compose() {
     if (env.FAKE_HANG_PROBE && env.FAKE_HANG_PROBE === probe && (env.FAKE_HANG_PROBE_AFTER_UP !== "1" || fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/up-called"))) hang("probe");
     if (after.at(-1) === "true") exit(env.FAKE_APP_RUNNING === "1" ? 0 : 1);
     if ((env.FAKE_PROBE_FAIL ?? "").split(",").includes(probe)) exit(1);
+    // FAKE_PROBE_FAIL_AFTER_UP: the same, only once up has been called, so the probes that run before the engine (the plan's database check) still pass.
+    if ((env.FAKE_PROBE_FAIL_AFTER_UP ?? "").split(",").includes(probe) && fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/up-called")) exit(1);
     const transient = json("FAKE_PROBE_FAIL_TIMES", {})[probe];
     if (transient !== undefined && env.FAKE_STATE_DIR) {
       const counter = env.FAKE_STATE_DIR + "/probe-" + probe;
@@ -1384,11 +1392,34 @@ export function containersLeft(stateDir) {
     .filter(Boolean);
 }
 
+/**
+ * What the engine's profile wizard saves for the local-model ("ai") deployment: the COMPOSE_PROFILES /
+ * TIKA_URL / OLLAMA_MODEL triple together, as .env-orbit.example lays them out. The keys are already there,
+ * empty, so each line is replaced in place (the configuration preflight refuses a repeated key); a model on
+ * its own is a triple no real plan accepts (src/lib/deployment-profile.ts).
+ */
+export function appendLocalModelProfile(targetDir, model = "llama3.2:1b") {
+  const environmentFile = join(targetDir, ".env-orbit");
+  const wanted = { COMPOSE_PROFILES: "ai", TIKA_URL: "", OLLAMA_MODEL: model };
+  const seen = new Set();
+  const lines = readFileSync(environmentFile, "utf8")
+    .split("\n")
+    .map((line) => {
+      const key = Object.keys(wanted).find((name) => line.startsWith(`${name}=`));
+      if (key === undefined || seen.has(key)) return line;
+      seen.add(key);
+      return `${key}=${wanted[key]}`;
+    });
+  const missing = Object.keys(wanted).filter((name) => !seen.has(name));
+  const body = lines.join("\n");
+  writeFileSync(environmentFile, `${body}${body.endsWith("\n") || missing.length === 0 ? "" : "\n"}${missing.map((name) => `${name}=${wanted[name]}\n`).join("")}`);
+}
+
 export function modelUpdateFixture() {
   // As the model-download tests above: install first, then ask for the download on an update.
   const fixture = recoveryFixture();
   expect(runInstall(fixture.targetDir, fixture.environment).status).toBe(0);
-  appendFileSync(join(fixture.targetDir, ".env-orbit"), "OLLAMA_MODEL=llama3.2:1b\n");
+  appendLocalModelProfile(fixture.targetDir);
   const own = recognisedVolume("orbit");
   const stateDir = scratchDir("state");
   return {
