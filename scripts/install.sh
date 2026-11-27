@@ -3383,7 +3383,7 @@ measure_update_sizes() {
   installer_ui_component=backup
   local compose_project_name overlay status=0 measure_pid interrupted="" line sizes=""
   local -a statuses
-  local measure_name="orbit-update-measure-$$" ticks=0 beat=$((10#$readiness_poll_seconds * 10)) seen snapshot=0 reported=0
+  local measure_name="orbit-update-measure-$$" beat_at seen snapshot=0 reported=0
   local started="$SECONDS"
   update_measure_event starting check "Measuring Orbit's database and documents for the backup."
   compose_project_name="$(update_readiness_project_name)" ||
@@ -3415,11 +3415,16 @@ measure_update_sizes() {
     exit 0
   ) &
   measure_pid=$!
+  # The beat is timed by the clock, not by counting the 0.1 s polls: on a
+  # busy host each `sleep` takes longer, and counted polls would stretch a
+  # beat past a short measurement. SECONDS, as the installer's other
+  # deadlines: a beat comes at the first poll after the whole second it is
+  # due, so beats keep one poll interval apart on average and never drift.
+  beat_at="$SECONDS"
   while [[ -z "$interrupted" ]] && kill -0 "$measure_pid" 2>/dev/null; do
     sleep 0.1
-    ticks=$((ticks + 1))
-    ((ticks >= beat)) || continue
-    ticks=0
+    ((SECONDS - beat_at >= 10#$readiness_poll_seconds)) || continue
+    beat_at="$SECONDS"
     if ((snapshot > reported)) && [[ -z "$interrupted" ]] && kill -0 "$measure_pid" 2>/dev/null; then
       update_measure_event waiting wait "Still measuring Orbit's database and documents for the backup ($((SECONDS - started)) s)."
       reported="$snapshot"
