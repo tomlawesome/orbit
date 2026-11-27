@@ -34,6 +34,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parseVersion } from "./calculate-version.mjs";
+import { EXIT_ONLY_PACKAGE_UPDATES, PACKAGE_UPDATE_MARKER } from "./sidecar-pins.mjs";
 import { FETCH_TIMEOUT_MS, MAX_JSON_BYTES, errorText, fetchJson } from "./bounded-fetch.mjs";
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -283,13 +284,26 @@ export async function runReadiness({ target, repoDir, lookups }) {
             ok: false,
             message: "the base image pin is not current (scripts/check-base-image-current.sh): re-pin the Dockerfile's FROM on dev, or rebuild orbit-base-image, then re-run",
           },
-    "sidecar-pins": async () =>
-      (await lookups.sidecarPinsCurrent())
+    "sidecar-pins": async () => {
+      const current = await lookups.sidecarPinsCurrent();
+      // #1996: a lookup may report `{ packageUpdates }` -- unexcepted package
+      // updates inside unmoved tags and nothing else -- which passes with a
+      // warning. `true` is current and anything else fails, as before.
+      if (current && typeof current === "object" && Array.isArray(current.packageUpdates) && current.packageUpdates.length > 0) {
+        const named = current.packageUpdates.map((update) => `${update.package} ${update.installedVersion} -> ${update.availableVersion} in ${update.image}`).join("; ");
+        return {
+          ok: true,
+          warning: true,
+          message: `WARNING: ${current.packageUpdates.length} package update(s) inside unmoved pinned tags have no named exception: ${named}. The pinned images are unchanged, so this does not block the promotion (the image scan blocks known vulnerabilities); the scheduled sidecar freshness check will fail until each has a stale-package exception in .github/supply-chain-policy.json`,
+        };
+      }
+      return current === true
         ? { ok: true, message: "the sidecar pins are current" }
         : {
             ok: false,
             message: "the sidecar pins are not current (node scripts/sidecar-pins.mjs check --packages): run node scripts/sidecar-pins.mjs sync on dev and merge the re-pin",
-          },
+          };
+    },
     "upgrade-matrix": async () => checkUpgradeMatrix((await lookups.upgradeMatrix()) ?? {}),
     "slow-gates-green": async () => checkSlowGates(await lookups.slowGates()),
     "release-record": async () => {
@@ -324,8 +338,8 @@ export async function runReadiness({ target, repoDir, lookups }) {
   const results = [];
   for (const id of ids) {
     try {
-      const { ok, message } = await checks[id]();
-      results.push({ id, ok: ok === true, message: String(message) });
+      const { ok, message, warning } = await checks[id]();
+      results.push({ id, ok: ok === true, message: String(message), ...(ok === true && warning === true ? { warning: true } : {}) });
     } catch (error) {
       results.push({ id, ok: false, message: `could not check: ${errorText(error) || "unknown error"}` });
     }
@@ -577,8 +591,14 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
       return result.status === 0;
     },
     sidecarPinsCurrent: async () => {
-      const result = runWithLimit(process.execPath, [join(repoDir, "scripts", "sidecar-pins.mjs"), "check", "--packages"], { cwd: repoDir, env: scriptEnv() });
+      const result = runWithLimit(process.execPath, [join(repoDir, "scripts", "sidecar-pins.mjs"), "check", "--packages", "--warn-package-updates"], { cwd: repoDir, env: scriptEnv() });
       if (result.status === 2) throw new Error(`sidecar-pins.mjs could not check every image: ${scriptTail(result)}`);
+      if (result.status === EXIT_ONLY_PACKAGE_UPDATES) {
+        // Exit 3 only ever means unexcepted package updates in unmoved tags (#1996). A missing or unreadable findings line is a failure, never a pass.
+        const line = String(result.stdout ?? "").split("\n").find((text) => text.startsWith(PACKAGE_UPDATE_MARKER));
+        const updates = line ? parsePackageUpdates(line.slice(PACKAGE_UPDATE_MARKER.length)) : null;
+        if (updates) return { packageUpdates: updates };
+      }
       if (result.status !== 0) process.stderr.write(`sidecar pins: ${scriptTail(result)}\n`);
       return result.status === 0;
     },
@@ -672,6 +692,20 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
   };
 }
 
+/** The findings line behind sidecar-pins exit 3, or null unless every entry names an image, a package and both versions. */
+function parsePackageUpdates(text) {
+  try {
+    const updates = JSON.parse(text);
+    const valid =
+      Array.isArray(updates) &&
+      updates.length > 0 &&
+      updates.every((update) => ["image", "package", "installedVersion", "availableVersion"].every((key) => typeof update?.[key] === "string" && update[key] !== ""));
+    return valid ? updates : null;
+  } catch {
+    return null;
+  }
+}
+
 // --- CLI ----------------------------------------------------------------------
 
 export function parseCliArguments(argv) {
@@ -694,9 +728,19 @@ export function renderReport(report) {
   const lines = [`Release readiness for a promotion into ${report.target}${report.version ? ` (${report.version})` : ""}:`];
   for (const result of report.results) lines.push(`  ${result.ok ? "ok  " : "FAIL"} ${result.id}: ${result.message}`);
   const failed = report.results.filter((result) => !result.ok);
+  const warned = report.results.filter((result) => result.warning === true);
+  // A warning must not scroll past unseen (#1996): repeat it apart from the check lines, and carry it into the summary.
+  if (warned.length > 0) {
+    lines.push("", "!!! WARNING !!!");
+    for (const result of warned) lines.push(`  ${result.id}: ${result.message}`);
+    lines.push("");
+  }
+  const count = `${warned.length} warning${warned.length === 1 ? "" : "s"}`;
   lines.push(
     failed.length === 0
-      ? "Ready: every check passed."
+      ? warned.length === 0
+        ? "Ready: every check passed."
+        : `Ready, with ${count} (${warned.map((result) => result.id).join(", ")}): every check passed, but read the WARNING above.`
       : `Not ready: ${failed.length} of ${report.results.length} checks failed (${failed.map((result) => result.id).join(", ")}). Fix each and run again; do not open the promotion until this passes.`,
   );
   return `${lines.join("\n")}\n`;

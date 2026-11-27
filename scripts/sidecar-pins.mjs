@@ -926,6 +926,53 @@ export async function checkPins({
   };
 }
 
+/**
+ * Exit code under `--warn-package-updates` (#1996) when the only reason the
+ * check would exit 1 is a package update, with no named exception, inside a
+ * pinned tag that has not moved. Without the flag that case is still exit 1,
+ * so the scheduled freshness job keeps failing and filing its issue.
+ */
+export const EXIT_ONLY_PACKAGE_UPDATES = 3;
+
+/** Prefix of the one machine-readable stdout line that carries the findings behind exit 3. */
+export const PACKAGE_UPDATE_MARKER = "sidecar-pins-package-updates: ";
+
+/**
+ * The unexcepted package updates in `result`, when nothing else is wrong:
+ * every behind status is `stale` on the package axis (so no moved tag, index
+ * pin, drift or newer release), nothing is blind, and every pending upgrade
+ * line parses into a package and two versions. Anything else returns null, so
+ * a caller can never read another failure as a warning.
+ */
+export function onlyPackageUpdates(result) {
+  if (!result.behind || result.blind) {
+    return null;
+  }
+  const updates = [];
+  for (const image of result.images) {
+    for (const [axisName, axis] of Object.entries(image.axes)) {
+      if (axisName === "packages" && axis.status === "stale") {
+        continue;
+      }
+      if (BEHIND_STATUSES.has(axis.status) || BLIND_STATUSES.has(axis.status)) {
+        return null;
+      }
+    }
+    const axis = image.axes.packages;
+    if (axis.status !== "stale") {
+      continue;
+    }
+    for (const line of axis.pending) {
+      const parsed = parseUpgradeLine(axis.manager, line);
+      if (!parsed) {
+        return null;
+      }
+      updates.push({ image: image.tag, ...parsed });
+    }
+  }
+  return updates.length > 0 ? updates : null;
+}
+
 const DRIFT_FILE_WORDING = {
   aligned: "holds the pinned reference",
   "different-digest": "pins a different digest",
@@ -1172,7 +1219,7 @@ export async function syncPins({
 // --- CLI ---------------------------------------------------------------------
 
 const VALUE_FLAGS = new Set(["policy", "only", "report"]);
-const BOOLEAN_FLAGS = new Set(["packages", "offline", "red"]);
+const BOOLEAN_FLAGS = new Set(["packages", "offline", "red", "warn-package-updates"]);
 
 export function parseArguments(argv) {
   const [command, ...rest] = argv;
@@ -1438,6 +1485,14 @@ export async function runSidecarPins(argv, deps = {}) {
     writeFileSync(options.report, report, "utf8");
   }
 
+  const updatesOnly = options["warn-package-updates"] === true ? onlyPackageUpdates(result) : null;
+  if (updatesOnly) {
+    write(`${PACKAGE_UPDATE_MARKER}${JSON.stringify(updatesOnly)}\n`);
+    writeError(
+      `sidecar pins: WARNING: ${updatesOnly.length} package update(s) inside unmoved pinned tags have no named exception. Every tag still resolves to its pin. The scheduled freshness check (\`check --packages\` without --warn-package-updates) still exits 1 on them until each has a \`stale-package\` exception (#1996).\n`,
+    );
+    return EXIT_ONLY_PACKAGE_UPDATES;
+  }
   if (result.exitCode === 1) {
     writeError(
       "sidecar pins: at least one pin is behind. A moved tag, or a tag behind on releases, is re-pinned with `node scripts/sidecar-pins.mjs sync`; stale packages inside a current pin have no re-pin remedy and need upstream or a named expiring `stale-package` exception naming image, package, installedVersion and availableVersion (#740, #1950).\n",
