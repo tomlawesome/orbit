@@ -125,7 +125,8 @@ export async function issueSetupLink(userId, days, password, { card, lock, actor
     else wake(`setup link sent · lapses ${lapsesShort(answer.expiresAt)}`);
   } catch (error) {
     card.problem = setupWords(error, actorHasPassword);
-    wake(card.problem, { failure: true });
+    /* With no password the band closes on a refusal, so the wake is where it is said. */
+    if (!actorHasPassword) wake(card.problem, { failure: true });
     refused();
   } finally {
     card.busy = false;
