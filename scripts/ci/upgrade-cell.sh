@@ -60,7 +60,7 @@ cell_init() {
   OUT="$LOGDIR/step.out"
   slot_var="ORBIT_UPGRADE_SLOT_$(printf '%s' "$SLOT" | tr 'a-z-' 'A-Z_')"
   VERSION="${!slot_var:-}"
-  V_KIND='' V_LINE='' REGISTRY_NAME='' REGISTRY_ID=''
+  V_KIND='' V_LINE='' REGISTRY_NAME='' REGISTRY_ID='' BACKUPS_BEFORE=''
   # The oidc cell's stand-in provider (#1750); empty for every other shape.
   OIDC_CONTAINER='' OIDC_IMAGE='' SHIM_DIR=''
   # Port from the provisioned .env-orbit when there is one; the example's default otherwise.
@@ -223,6 +223,20 @@ cell_seed() {
   "$SEED" seed "$TARGET" "$BASE_URL" >"$OUT" 2>&1 || fail_from_out seed seed-exited-0
 }
 
+# The folder's backups/orbit-*.tar names, one per line.
+cell_list_backups() {
+  local file
+  for file in "$TARGET"/backups/orbit-*.tar; do
+    [[ ! -f $file ]] || printf '%s\n' "${file##*/}"
+  done
+}
+
+# Before step 7: the backups already there, so step 8 finds the one the update
+# took itself (#1985).
+cell_backups_before() {
+  BACKUPS_BEFORE="$(cell_list_backups)"
+}
+
 # Step 7: ORBIT_CHANNEL=preview because any other channel counts as stable, and
 # with cosign on PATH install.sh then refuses the candidate's missing
 # countersignature (spike, #1647). install.sh builds the image name from
@@ -247,6 +261,15 @@ cell_assert() {
   [[ $env_image == "$want" ]] || fail assert image-is-candidate "ORBIT_IMAGE differs from the candidate"
   "$SHAPES_DIR/${SHAPE_SCRIPT:-$SHAPE}.sh" assert "$TARGET" "$OLD_TREE" >"$OUT" 2>&1 || fail_from_out assert assert-exited-0
   "$SEED" readback "$TARGET" "$BASE_URL" >"$OUT" 2>&1 || fail_from_out assert readback-exited-0
+  # #1985: the update took exactly one backup of its own, and it verifies.
+  local name
+  local -a taken=()
+  while IFS= read -r name; do
+    [[ -n $name ]] || continue
+    grep -qxF -- "$name" <<<"$BACKUPS_BEFORE" || taken+=("$name")
+  done < <(cell_list_backups)
+  ((${#taken[@]} == 1)) || fail assert update-backup-taken "the update left ${#taken[@]} new backups/orbit-*.tar files, not exactly one"
+  in_target bash scripts/backup.sh --verify "$TARGET/backups/${taken[0]}" || fail_from_out assert update-backup-verifies
 }
 
 # Clean-up, whatever the outcome; its own failures never change the verdict.
@@ -296,6 +319,7 @@ main() {
   cell_old_install
   cell_seed
   cell_shape after_install
+  cell_backups_before
   cell_update
   cell_assert
 }
