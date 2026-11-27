@@ -18,7 +18,7 @@ import { APP, onPhone } from "./a11y-support.js";
 test.use({ baseURL: APP });
 
 const HELD_PAPER = { item: "i-svc", file: "held-proving.pdf" };
-const HELD_LINE = "The scanner couldn't be reached, Admin have been notified";
+const HELD_LINE = "The scanner couldn't be reached. The file is held until it's back.";
 
 test("a held paper's card shows the held plate and the line, and its foot is empty", async ({ page }, testInfo) => {
   await page.goto(`/home?item=${HELD_PAPER.item}`);

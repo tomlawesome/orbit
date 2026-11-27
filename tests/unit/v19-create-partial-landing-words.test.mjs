@@ -59,7 +59,7 @@ vi.mock("$app/navigation", () => ({ goto: (...args) => goto(...args), beforeNavi
 /** The server's own words for a file it will not keep. */
 const FILE_WORDS = "That file is not a PDF or image we can keep";
 const ENGINE_WORDS = "not yet — give it a name";
-const NETWORK_WORDS = "not saved — couldn't reach Orbit; check the connection and try again";
+const NETWORK_WORDS = "not saved — Orbit didn't answer; try again";
 const SERVER_WORDS = "not saved — Orbit had a problem; try again";
 
 const workspace = {

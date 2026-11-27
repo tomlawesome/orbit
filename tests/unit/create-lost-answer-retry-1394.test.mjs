@@ -206,7 +206,7 @@ const loseFirstAnswer = async (form) => {
   await form.pressAdd();
   expect(commands, "the first press reached the server").toHaveLength(1);
   expect(goto, "no verdict, so the form stays open").not.toHaveBeenCalled();
-  expect(form.note(), "the form shows its no-verdict message").toMatch(/couldn.t reach Orbit/u);
+  expect(form.note(), "the form shows its no-verdict message").toMatch(/Orbit didn.t answer/u);
   const draftId = itemOf(commands[0]).id;
   expect([...stored.keys()]).toEqual([draftId]);
   expect(stored.get(draftId)).toEqual({ version: 1, title: "Boiler cover" });
