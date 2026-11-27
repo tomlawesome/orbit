@@ -219,3 +219,61 @@ describe("runUpdatePreflight, the function the command calls", () => {
     expect(result.lines[0]).toBe("update-preflight: blocked documents.content_sha256 rows=4");
   });
 });
+
+// #1986 (slice 3 of #1573): the preflight also reports the sizes the backup's
+// room check needs, as one more stdout line,
+// `update-preflight: sizes database=<bytes> documents=<bytes>`, from the same
+// two measurements the restore capacity check uses. Naming choice (the issue
+// names no TypeScript API): runUpdatePreflight takes an optional `capacity`
+// port with the adapter's own method names, measureLiveDatabaseSizeBytes()
+// (bytes) and measureLiveDocumentTreeKib() (KiB, printed as bytes, x 1024);
+// the command passes the in-container adapter. The CLI process cannot be run
+// with a database here (the password secret path is fixed), so the line is
+// proven on the function the command calls.
+describe("runUpdatePreflight, the sizes line (#1986)", () => {
+  const ready = async (capacity?: unknown) => {
+    const applied = await readExpectedMigrationHashes(MIGRATIONS);
+    return (runUpdatePreflight as (options: unknown) => Promise<{ ready: boolean; exitCode: number; lines: string[] }>)({
+      migrationsFolder: MIGRATIONS,
+      preconditions: [],
+      capacity,
+      query: async (sql: string) => (sql.includes("__drizzle_migrations") ? applied.map((entry) => [entry.hash]) : [["0"]]),
+    });
+  };
+  const measuring = (databaseBytes: number | Error, documentKib: number | Error) => ({
+    measureLiveDatabaseSizeBytes: () => {
+      if (databaseBytes instanceof Error) throw databaseBytes;
+      return databaseBytes;
+    },
+    measureLiveDocumentTreeKib: () => {
+      if (documentKib instanceof Error) throw documentKib;
+      return documentKib;
+    },
+  });
+
+  it("prints the sizes line with the measured values, documents in bytes, beside the ready line", async () => {
+    const result = await ready(measuring(123456, 2048));
+    expect(result).toMatchObject({ ready: true, exitCode: 0 });
+    expect(result.lines).toContain("update-preflight: ready");
+    expect(result.lines).toContain(`update-preflight: sizes database=123456 documents=${2048 * 1024}`);
+    expect(result.lines.filter((line) => line.startsWith("update-preflight: sizes "))).toHaveLength(1);
+  });
+
+  it("prints zero sizes as 0, not as a missing line", async () => {
+    const result = await ready(measuring(0, 0));
+    expect(result.lines).toContain("update-preflight: sizes database=0 documents=0");
+  });
+
+  it("a database measurement failure prints no sizes line: the preflight rejects, as it does when a query fails", async () => {
+    await expect(ready(measuring(new Error("capacity-measurement-invalid"), 10))).rejects.toThrow();
+  });
+
+  it("a document measurement failure prints no sizes line: the preflight rejects", async () => {
+    await expect(ready(measuring(10, new Error("capacity-measurement-invalid")))).rejects.toThrow();
+  });
+
+  it("without a capacity port the lines are exactly as before (no sizes line)", async () => {
+    const result = await ready(undefined);
+    expect(result.lines).toEqual(["update-preflight: ready"]);
+  });
+});
