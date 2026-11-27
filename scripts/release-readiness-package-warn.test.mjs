@@ -476,3 +476,90 @@ describe("readiness: everything else the pin check reports still fails it (#1996
     expect(text).not.toMatch(/^Ready/mu);
   });
 });
+
+describe("readiness: a tag nobody checked cannot sit beside the warning (#1996 point 2, review gap)", () => {
+  // The real reader hands back no linux/amd64 entry (platformDigest null) for a
+  // single-architecture image: checkTag reports `no-platform-entry`, so nobody
+  // looked at whether the tag moved.
+  const noPlatformEntry = { indexDigest: null, platformDigest: null };
+  const withUpdate = { [POSTGRES_TAG]: APK(LIBXML2_LINE) };
+
+  const cases = [
+    ["in another image than the update", { packages: withUpdate, tags: { [NODE_TAG]: noPlatformEntry } }],
+    ["in the same image as the update", { packages: withUpdate, tags: { [POSTGRES_TAG]: noPlatformEntry } }],
+    ["beside updates in two images", { packages: UNEXCEPTED_UPDATES.packages, tags: { [TIKA_TAG]: noPlatformEntry } }],
+  ];
+
+  for (const [name, options] of cases) {
+    it(`preview: a tag with no linux/amd64 entry ${name} fails sidecar-pins`, async () => {
+      const report = await readinessWith(makeRepo(options), "preview");
+      const result = byId(report, "sidecar-pins");
+      expect(result, "sidecar-pins present").toBeDefined();
+      expect(result.ok).toBe(false);
+      expect(result.warning).not.toBe(true);
+      expect(report.ok).toBe(false);
+      expect(renderReport(report)).toMatch(/^ *FAIL sidecar-pins:/mu);
+    });
+
+    it(`check --packages --warn-package-updates does not exit 3 for a tag with no linux/amd64 entry ${name}`, () => {
+      const { status } = checkAlone(makeRepo(options), ["--warn-package-updates"]);
+      expect(status).not.toBe(3);
+    });
+  }
+});
+
+describe("readiness: exit 3 with a bad findings line fails the check (#1996 point 2, review gap)", () => {
+  const MARKER = "sidecar-pins-package-updates: ";
+  const goodEntry = { image: POSTGRES_TAG, package: "libxml2", installedVersion: "2.13.9-r2", availableVersion: "2.13.9-r3" };
+  const without = (key) => {
+    const copy = { ...goodEntry };
+    delete copy[key];
+    return copy;
+  };
+
+  /** A repository whose sidecar-pins.mjs prints `stdout` and exits 3. */
+  function repoPrinting(stdout) {
+    const dir = makeRepo();
+    writeFileSync(
+      join(dir, "scripts", "sidecar-pins.mjs"),
+      `process.stdout.write(${JSON.stringify(stdout)});\nprocess.exitCode = 3;\n`,
+    );
+    return dir;
+  }
+
+  const cases = [
+    ["a missing findings line", "sidecar pins: WARNING: something\n"],
+    ["no output at all", ""],
+    ["truncated JSON", `${MARKER}[{"image":"${POSTGRES_TAG}","package":"libxml2","installedVers\n`],
+    ["an empty marker payload", `${MARKER}\n`],
+    ["a JSON object, not an array", `${MARKER}${JSON.stringify(goodEntry)}\n`],
+    ["a JSON string", `${MARKER}"libxml2"\n`],
+    ["an empty array", `${MARKER}[]\n`],
+    ["an entry missing the package", `${MARKER}${JSON.stringify([without("package")])}\n`],
+    ["an entry missing the versions", `${MARKER}${JSON.stringify([without("installedVersion"), without("availableVersion")])}\n`],
+    ["an entry missing the image", `${MARKER}${JSON.stringify([without("image")])}\n`],
+    ["a good entry beside a bad one", `${MARKER}${JSON.stringify([goodEntry, without("availableVersion")])}\n`],
+    ["an entry that is not an object", `${MARKER}${JSON.stringify([goodEntry, "libxml2"])}\n`],
+    ["an entry with an empty package name", `${MARKER}${JSON.stringify([{ ...goodEntry, package: "" }])}\n`],
+    ["the marker not at the start of its line", `noise ${MARKER}${JSON.stringify([goodEntry])}\n`],
+  ];
+
+  for (const [name, stdout] of cases) {
+    it(`preview: exit 3 with ${name} fails sidecar-pins`, async () => {
+      const report = await readinessWith(repoPrinting(stdout), "preview");
+      const result = byId(report, "sidecar-pins");
+      expect(result, "sidecar-pins present").toBeDefined();
+      expect(result.ok).toBe(false);
+      expect(result.warning).not.toBe(true);
+      expect(report.ok).toBe(false);
+      expect(renderReport(report)).toMatch(/^ *FAIL sidecar-pins:/mu);
+    });
+  }
+
+  it("preview: exit 3 with a well-formed findings line is the one case that passes with a warning", async () => {
+    const report = await readinessWith(repoPrinting(`${MARKER}${JSON.stringify([goodEntry])}\n`), "preview");
+    const result = byId(report, "sidecar-pins");
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain("libxml2");
+  });
+});
