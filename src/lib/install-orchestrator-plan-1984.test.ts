@@ -470,3 +470,101 @@ describe("the apply run checks the plan still holds (#1984 review)", () => {
     expect(snapshot(target)).toEqual(before);
   });
 });
+
+// #1985 (note 72862, decision 1): an update the menu or auto-detect chooses.
+// The first run is given planOnly whenever the action is not an explicit
+// install; with no requested action the engine resolves it as before. If the
+// answer is update, the run ends as a plan (nothing staged, nothing written,
+// no transaction committed); if it is install, the same run carries on and
+// installs, as today (its answers cannot travel to a second run).
+describe("planOnly with no requested action (#1985 decision 1)", () => {
+  /** Host facts of a machine with no Orbit volume or container: a fresh install is allowed. */
+  const freshFacts = () =>
+    parseHostFacts(
+      JSON.stringify({
+        targetBasename: b64("orbit"),
+        targetFolder: b64(FOLDER),
+        targetFolderLogical: b64(FOLDER),
+        cosignUsable: false,
+        imageVersion: "v1.2.3",
+        imageRevision: "b".repeat(40),
+        appliedDigest: DIGEST,
+        volumeList: b64(""),
+        volumes: [],
+        projects: [],
+        images: [],
+      }),
+    );
+  /** is_preprovisioned_input's shape: the unattended install path. */
+  const preprovisioned = () => {
+    const target = sandbox("orbit-plan-fresh-");
+    writeFileSync(join(target, ".env-orbit"), "APP_URL=https://orbit.example.invalid\nORBIT_AUTH_OIDC=false\n", { mode: 0o600 });
+    mkdirSync(join(target, ".orbit-secrets"), { mode: 0o700 });
+    writeFileSync(join(target, ".orbit-secrets", "oidc-client-secret"), "s3cr3t", { mode: 0o600 });
+    return target;
+  };
+
+  it("a menu answer of Update ends as a plan, with nothing written to the folder", async () => {
+    const target = recognised();
+    const before = snapshot(target);
+    const terminal = scriptedTerminal(["update", "yes"]);
+    const { outcome } = await run(target, { interactive: true, plainMode: false, requestedAction: undefined, planOnly: true }, { terminal });
+    expect(outcome).toMatchObject({
+      status: "ok",
+      plan: true,
+      action: "update",
+      fromVersion: "v1.2.0",
+      fromDigest: OLD_DIGEST,
+      toDigest: DIGEST,
+      folder: FOLDER,
+    });
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("auto-detect (no terminal, no menu) of a recognised folder ends as a plan, with nothing written", async () => {
+    const target = recognised();
+    const before = snapshot(target);
+    const { outcome } = await run(target, { requestedAction: undefined, planOnly: true });
+    expect(outcome).toMatchObject({ status: "ok", plan: true, action: "update", toDigest: DIGEST });
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("the plan of an auto-detected update is the plan an explicit update makes", async () => {
+    const explicit = await run(recognised(), { requestedAction: "update", planOnly: true });
+    const auto = await run(recognised(), { requestedAction: undefined, planOnly: true });
+    expect(auto.outcome).toEqual(explicit.outcome);
+  });
+
+  it("auto-detect of a folder ready for a fresh install carries on and installs, as it does without planOnly", async () => {
+    const target = preprovisioned();
+    const { outcome } = await run(target, { facts: freshFacts(), requestedAction: undefined, planOnly: true });
+    expect(outcome).toMatchObject({ status: "ok", fresh: true });
+    expect("plan" in outcome).toBe(false);
+    expect(readFileSync(join(target, ".env-orbit"), "utf8")).toContain(`ORBIT_IMAGE=${REFERENCE}\n`);
+    expect(stagingNames(target)).toEqual([]);
+  });
+
+  it("a menu answer of Install carries on and installs in the same run", async () => {
+    const target = sandbox("orbit-plan-empty-");
+    const terminal = scriptedTerminal(["install", "standard", "", "apply", "apply"]);
+    const answers: ConfigurationAnswers = {
+      guidedInit: () => ({ appUrl: "https://guided.example.invalid", authMode: "local" }),
+      oidcSecret: () => {
+        throw new Error("local-only: no secret is asked");
+      },
+    };
+    const { outcome } = await run(target, { facts: freshFacts(), interactive: true, plainMode: false, requestedAction: undefined, planOnly: true }, { terminal, answers });
+    expect(outcome).toMatchObject({ status: "ok", fresh: true, selectedProfile: "standard" });
+    expect("plan" in outcome).toBe(false);
+    expect(readFileSync(join(target, ".env-orbit"), "utf8")).toContain("APP_URL=https://guided.example.invalid\n");
+    expect(terminal.remaining()).toBe(0);
+  });
+
+  it("an explicit update plan is unchanged (neighbour)", async () => {
+    const target = recognised();
+    const { outcome } = await run(target, { requestedAction: "update", planOnly: true });
+    expect(outcome).toMatchObject({ status: "ok", plan: true, action: "update" });
+  });
+});
