@@ -43,8 +43,21 @@ const lookups = (jobs) => ({
 });
 const ok = (job) => ({ job, status: "success" });
 const GREEN = [ok("screens_chromium"), ok("smoke"), ok("fast 1/2"), ok("fast 2/2"), ok("fast_coverage")];
+// #1953: the lookup returns one object; a same-tree pipeline that ran these
+// jobs settles each kind whose gates it ran (fast_coverage missing leaves the
+// fast gates unsettled).
+const pipeline = { id: 77, url: "https://gitlab.example.test/p/77", sha: "a".repeat(40) };
+const ran = (jobs, names) => names.every((name) => jobs.some((j) => j.job.replace(/ \d+\/\d+$/u, "") === name));
+const shape = (jobs) =>
+  jobs === null
+    ? null
+    : {
+        browser: ran(jobs, ["screens_chromium", "smoke"]) ? { pipeline, match: "exact", unreachable: [], jobs } : null,
+        fast: ran(jobs, ["fast", "fast_coverage"]) ? { pipeline, jobs } : null,
+        rejected: null,
+      };
 async function gate(jobs) {
-  const report = await runReadiness({ target: "preview", repoDir: repoDir(), lookups: lookups(jobs) });
+  const report = await runReadiness({ target: "preview", repoDir: repoDir(), lookups: lookups(shape(jobs)) });
   return report.results.find((r) => r.id === "slow-gates-green");
 }
 
@@ -62,20 +75,23 @@ describe("release-readiness slow gates with sharded fast (#1933)", () => {
   it("fails when fast 1/2 is green but fast 2/2 failed", async () => {
     const r = await gate([ok("screens_chromium"), ok("smoke"), ok("fast 1/2"), { job: "fast 2/2", status: "failed" }, ok("fast_coverage")]);
     expect(r.ok).toBe(false);
-    expect(r.message).toContain("fast is failed");
+    expect(r.message).toMatch(/\bfast\b(?!_)/u);
+    expect(r.message).toContain("Fix it on dev");
     expect(SLOW_GATES).toContain("fast_coverage");
   });
 
   it("fails when fast_coverage did not run", async () => {
     const r = await gate(GREEN.filter((j) => j.job !== "fast_coverage"));
     expect(r.ok).toBe(false);
-    expect(r.message).toContain("fast_coverage did not run");
+    expect(r.message).toContain("fast_coverage");
+    expect(r.message).toContain("unproven");
   });
 
   it("fails when fast_coverage failed", async () => {
     const r = await gate(GREEN.map((j) => (j.job === "fast_coverage" ? { ...j, status: "failed" } : j)));
     expect(r.ok).toBe(false);
-    expect(r.message).toContain("fast_coverage is failed");
+    expect(r.message).toContain("fast_coverage");
+    expect(r.message).toContain("Fix it on dev");
   });
 
   it("names fast_coverage in its success and no-pipeline messages", async () => {
