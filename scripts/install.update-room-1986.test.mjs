@@ -141,6 +141,17 @@ describe("install.sh --update: room for the backup, short or ample room for a ro
     expect(planFields(planLines(result.stdout)[0])).toMatchObject({ needs: String(NEEDS), free: String(400 * MIB), "rollback-room": "no" });
   });
 
+  // Added by the build: the review screen's figures come from install.sh,
+  // which measures before the plan run.
+  it("the plan run is given the figures for its review screen", () => {
+    const { targetDir } = installed();
+    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_READINESS_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB) });
+    expect(result.status, result.stderr).toBe(0);
+    const [plan] = result.engineRuns;
+    expect(plan.rest).toContain("--plan");
+    expect(plan.env).toMatchObject({ ORBIT_INSTALL_BACKUP_NEEDS: String(NEEDS), ORBIT_INSTALL_BACKUP_FREE: String(400 * MIB) });
+  });
+
   it("the figures use the sizes line the one-off printed, not a fixed number (zero documents)", () => {
     const { targetDir } = installed();
     const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_READINESS_STDOUT: sizes(10 * MIB, 0), FAKE_FREE_BYTES: String(1024 * MIB) });

@@ -157,6 +157,9 @@ const oneOffName = (result) => {
 const removals = (calls) => calls.split("\n").filter((line) => /^docker rm /u.test(line));
 const orbitLines = (stderr) => stderr.split("\n").filter((line) => line.startsWith("Orbit installer: "));
 
+// #1986: a passing answer carries the sizes line the backup room check reads; without it an update stops as "database not running".
+const READY_WITH_SIZES = "update-preflight: ready\nupdate-preflight: sizes database=1024 documents=1024\n";
+
 describe("#1842 item 1: the one-off's stdout is capped at 16384 bytes", () => {
   it("drops output past the cap: a blocked line after 16384 bytes of blank lines is never read", () => {
     const result = update(installedFolder(), {
@@ -193,13 +196,13 @@ describe("#1842 item 1: the one-off's stdout is capped at 16384 bytes", () => {
   });
 
   it("exit 0 with 100 KB of output still passes to the engine", () => {
-    const result = update(installedFolder(), { FAKE_ONEOFF_MODE: "huge", FAKE_ONEOFF_PREFIX: "update-preflight: ready\n", FAKE_ONEOFF_BLANK: "100000", FAKE_READINESS_EXIT: "0" });
+    const result = update(installedFolder(), { FAKE_ONEOFF_MODE: "huge", FAKE_ONEOFF_PREFIX: READY_WITH_SIZES, FAKE_ONEOFF_BLANK: "100000", FAKE_READINESS_EXIT: "0" });
     expect(result.stdout).not.toContain("reason=update-readiness");
     expect(result.engineRuns).toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
   it("a one-off that dies on a failed write (EPIPE) with exit 0 and 100 KB of output still passes: output past the cap is drained", () => {
-    const result = update(installedFolder(), { FAKE_ONEOFF_MODE: "huge", FAKE_ONEOFF_PREFIX: "update-preflight: ready\n", FAKE_ONEOFF_BLANK: "100000", FAKE_READINESS_EXIT: "0", FAKE_EPIPE_EXIT: "1" });
+    const result = update(installedFolder(), { FAKE_ONEOFF_MODE: "huge", FAKE_ONEOFF_PREFIX: READY_WITH_SIZES, FAKE_ONEOFF_BLANK: "100000", FAKE_READINESS_EXIT: "0", FAKE_EPIPE_EXIT: "1" });
     expect(result.stdout).not.toContain("reason=update-readiness");
     expect(result.engineRuns).toHaveLength(2); // #1984: the plan run, then the apply run
   });
@@ -351,7 +354,7 @@ describe("#1842 item 4: INT, TERM and HUP during the check act at once", () => {
   });
 
   it("the traps in force before the check are back after it: a SIGTERM to the group during the engine step, after a passing check, ends with 143", async () => {
-    const result = await interrupted("SIGTERM", { mode: "huge", trigger: "hung-engine", extraEnv: { FAKE_ONEOFF_BLANK: "10", FAKE_READINESS_EXIT: "0", FAKE_ENGINE_HANG_BEFORE: "1" }, group: true });
+    const result = await interrupted("SIGTERM", { mode: "huge", trigger: "hung-engine", extraEnv: { FAKE_ONEOFF_PREFIX: READY_WITH_SIZES, FAKE_ONEOFF_BLANK: "10", FAKE_READINESS_EXIT: "0", FAKE_ENGINE_HANG_BEFORE: "1" }, group: true });
     expect(result.started, "the engine was reached").toBe(true);
     expect(result.code).toBe(143);
     expect(result.elapsedMs).toBeLessThan(8000);

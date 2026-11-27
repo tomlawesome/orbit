@@ -204,8 +204,16 @@ update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> t
   `.env-orbit` records it (`none` when it does not); `to` and `to-digest`
   the release this update installs. `backup-dir` is `ORBIT_BACKUP_DIR`
   (made absolute against the folder) or `backups/` in the folder.
-- `needs`, `free` and `rollback-room` are `unknown` and `resume` is `no`
-  until the backup and update-record stages land (#1573 slices 3 and 5).
+- `needs` is the backup's room in bytes, twice the size of the database
+  and the document tree that the new image's `orbit update --preflight`
+  measured (#1986); `free` is the free space, in bytes, of the filesystem
+  `backup-dir` is on (a `--plan` run makes no folder, so it measures the
+  nearest existing parent while `backup-dir` does not exist yet). The run
+  refuses when `free` is below `needs`; `rollback-room=no` when `free` is
+  below twice `needs`: the update goes on, but a rollback would run out of
+  room. All three are `unknown` only for a folder with no applied release
+  stamp, which has nothing to back up. `resume` is `no` until the
+  update-record stage lands (#1573 slice 5).
 - A consumer tolerates unknown trailing `key=value` fields. The line is
   the authoritative statement of what the run acts on.
 
@@ -239,6 +247,7 @@ application
 optional
 complete
 rollback
+backup
 ```
 
 ### component
@@ -256,6 +265,7 @@ application
 clamav
 tika
 ollama
+backup
 ```
 
 ### state
@@ -318,6 +328,8 @@ repair-unavailable
 update-path
 update-readiness
 folder-moved
+backup-space
+backup-failure
 unknown
 ```
 
@@ -377,9 +389,30 @@ engine's lines follow on stderr as `Orbit installer: <line>`, the first
 run, the last line is `Orbit installer: Orbit could not check whether the
 database is ready for this release; see the lines above.` Nothing was changed
 and the running version keeps running, so the next step is to run the update
-again later. A database that is not running is not asked: the installer says
-so on one line and goes on, and the new version makes the same check when it
-starts.
+again later. A database that is not running is not asked. An update
+(`--update`) then stops at its room check (below); a run whose action the
+engine's menu chooses says so on one line and goes on, and the new version
+makes the same check when it starts.
+
+`phase=backup component=backup` (#1986, the #1573 design's backup phase)
+follows the plan line on an update. `state=starting reason=backup-space
+action=check` begins the room check. When the backup folder's free space is
+below what the backup needs (twice the database and document sizes the new
+image's preflight reported), the run ends with `state=failed
+reason=backup-space action=retry` and one stderr line: `Not enough room for
+the backup: about <needs> is needed in <dir> and <free> is free. Free some
+space, or set ORBIT_BACKUP_DIR to a folder with room, then run the update
+again.` Sizes read as a person reads them: binary units labelled `MB` and
+`GB`, rounded up to one decimal (`1.2 GB`, `50.0 MB`). The same
+`backup-space` failure, before the plan line, ends a run whose preflight
+sizes line is unreadable, or whose backup folder cannot be made or measured.
+When there is no sizes line (Orbit's database did not answer, or the image
+reported none) the run ends before the plan line with `state=failed
+reason=backup-failure action=retry` and `Orbit's database is not running, so
+the update cannot take its backup. Start Orbit from this folder (or run
+Repair), then run the update again.` A full update makes the backup folder
+(mode 0700, as `backup.sh` does) before it measures; a `--plan` run makes
+nothing and refuses the same way. In every case nothing else has changed.
 
 ### recovery
 

@@ -220,6 +220,14 @@ fi
 release_manifest_work_dir=""
 engine_work_dir=""
 update_readiness_work_dir=""
+# The backup's room (#1986). update_sizes_state: skipped (no applied stamp,
+# so check_update_readiness asked nothing), absent (no sizes line: the
+# database did not answer, or the one-off printed none), unreadable, or ok.
+update_sizes_state=skipped
+update_data_bytes=""
+update_room_needs=""
+update_room_free=""
+update_room_free_estimate=""
 cosign_usable=0
 compose_project_name=""
 installer_ui_loaded=0
@@ -1064,6 +1072,8 @@ run_engine() {
     -e ORBIT_INSTALL_SCANNER
     -e ORBIT_INSTALL_FOLDER_MOVED
     -e ORBIT_INSTALL_BACKUP_DIR="$update_backup_dir"
+    -e ORBIT_INSTALL_BACKUP_NEEDS="${update_room_free_estimate:+$update_room_needs}"
+    -e ORBIT_INSTALL_BACKUP_FREE="$update_room_free_estimate"
     -e ORBIT_CONFIGURE_PROMPTS
     -e ORBIT_CONFIGURE_APP_URL
     -e ORBIT_CONFIGURE_OIDC_ISSUER
@@ -3100,6 +3110,10 @@ check_update_readiness() {
   compose_project_name="$(update_readiness_project_name)" ||
     fail_with update-readiness retry "$update_readiness_could_not_check"
   if ! probe_database_health; then
+    # An update stops at its room check (#1986): without the database there
+    # is no backup. A run whose action the engine's menu chooses goes on.
+    update_sizes_state=absent
+    [[ "$requested_action" == update ]] && return 0
     printf 'Orbit installer: the database did not answer its health check, so the update readiness check will run when Orbit starts.\n' >&2 || true
     return 0
   fi
@@ -3168,7 +3182,10 @@ check_update_readiness() {
   output="$(<"$update_readiness_work_dir/output")" || output=""
   rm -rf -- "$update_readiness_work_dir" || true
   update_readiness_work_dir=""
-  ((status != 0)) || return 0
+  if ((status == 0)); then
+    read_update_sizes "$output"
+    return 0
+  fi
   ((status < 128 && status != 124)) || remove_update_readiness_one_off "$preflight_name"
   ((status != 124)) ||
     installer_failure_notes+=("The update readiness check did not finish within ${update_readiness_timeout_seconds} s, so it was stopped.")
@@ -3186,6 +3203,103 @@ check_update_readiness() {
     fail_with update-readiness retry "$last"
   fi
   fail_with update-readiness retry "$update_readiness_could_not_check"
+}
+
+# --- the backup's room (#1986) ------------------------------------------------
+#
+# The #1573 design's "Room", in restore.sh's check_capacity shape: a capacity
+# check before the checkpoint. The new image's preflight reports the size of
+# the database and of the document tree; the backup needs about twice their
+# sum (the bundle and its scratch), a rollback about that again. Free space
+# in the backup folder's filesystem below the backup's needs refuses the
+# update before anything changes; below twice them, the plan line says
+# rollback-room=no.
+
+readonly backup_database_not_running="Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again."
+readonly backup_sizes_unreadable="Orbit could not read the size of its data, so the update cannot check there is room for its backup. Check that Orbit is running from this folder (or run Repair), then run the update again."
+
+# read_update_sizes <preflight-stdout>
+#
+# The one `update-preflight: sizes database=<bytes> documents=<bytes>` line:
+# two plain decimals of at most 18 digits (below 1 EB, so twice their sum
+# fits in bash's arithmetic). Any other line that starts like it, or a
+# second one, is unreadable.
+read_update_sizes() {
+  local line found=0 database="" documents=""
+  local pattern='^update-preflight: sizes database=(0|[1-9][0-9]{0,17}) documents=(0|[1-9][0-9]{0,17})$'
+  while IFS= read -r line; do
+    [[ "$line" == "update-preflight: sizes"* ]] || continue
+    found=$((found + 1))
+    if ((found == 1)) && [[ "$line" =~ $pattern ]]; then
+      database="${BASH_REMATCH[1]}"
+      documents="${BASH_REMATCH[2]}"
+    else
+      database=""
+    fi
+  done <<< "$1"
+  if ((found == 0)); then
+    update_sizes_state=absent
+  elif [[ -z "$database" ]] || ((found > 1)); then
+    update_sizes_state=unreadable
+  else
+    update_sizes_state=ok
+    update_data_bytes=$((database + documents))
+  fi
+}
+
+# human_size <bytes>: as a person reads it (note 72693): binary units
+# labelled MB and GB, rounded up to one decimal, GB from 1024.0 MB. The
+# engine's formatBackupSize gives the same words.
+human_size() {
+  local bytes="$1" tenths label=MB
+  tenths=$(((bytes / 1048576) * 10 + ((bytes % 1048576) * 10 + 1048575) / 1048576))
+  if ((tenths >= 10240)); then
+    tenths=$(((bytes / 1073741824) * 10 + ((bytes % 1073741824) * 10 + 1073741823) / 1073741824))
+    label=GB
+  fi
+  printf '%d.%d %s' "$((tenths / 10))" "$((tenths % 10))" "$label"
+}
+
+# backup_room_free_bytes <folder>
+#
+# The free space, in bytes, of the filesystem the folder is on (`df -Pk`'s
+# Avail column), or of its nearest existing parent while it does not exist
+# yet: a folder not yet made is not a mount point, so it will be made on
+# that filesystem. Returns 1 when it cannot be measured, or when the path is
+# there but is not a folder.
+backup_room_free_bytes() {
+  local folder="$1" kib
+  while [[ ! -e "$folder" && ! -L "$folder" ]]; do
+    folder="$(dirname -- "$folder")"
+  done
+  [[ -d "$folder" ]] || return 1
+  kib="$(df -Pk -- "$folder" 2>/dev/null | awk 'NR == 2 { print $4 }')" || return 1
+  [[ "$kib" =~ ^(0|[1-9][0-9]{0,14})$ ]] || return 1
+  printf '%s' "$((kib * 1024))"
+}
+
+# check_backup_room
+#
+# After the plan, before its line: refuses when the sizes line was missing
+# or unreadable, makes the backup folder (mode 0700, as backup.sh does; its
+# parents with the usual mode) on a full update -- a --plan run makes nothing -- and measures its free space
+# into update_room_free. An install with no applied stamp has nothing to
+# back up, and asked nothing: its figures stay unknown.
+check_backup_room() {
+  [[ "$update_sizes_state" != skipped ]] || return 0
+  installer_ui_phase=backup
+  installer_ui_component=backup
+  case "$update_sizes_state" in
+    absent) fail_with backup-failure retry "$backup_database_not_running" ;;
+    unreadable) fail_with backup-space retry "$backup_sizes_unreadable" ;;
+  esac
+  update_room_needs=$((2 * update_data_bytes))
+  if [[ "$plan_only" != 1 && ! -e "$update_backup_dir" && ! -L "$update_backup_dir" ]] &&
+    ! { mkdir -p -- "$(dirname -- "$update_backup_dir")" && mkdir -m 700 -- "$update_backup_dir"; }; then
+    fail_with backup-space retry "Could not create the backup folder ${update_backup_dir}. Check that its parent folder is writable by this user, or set ORBIT_BACKUP_DIR to a folder that is, then run the update again."
+  fi
+  update_room_free="$(backup_room_free_bytes "$update_backup_dir")" ||
+    fail_with backup-space retry "Could not measure the free space in ${update_backup_dir}, so the update cannot check there is room for its backup. Check that it is a folder this user can read, or set ORBIT_BACKUP_DIR to one, then run the update again."
 }
 
 # --- retiring the SMTP lines (#1817) ----------------------------------------
@@ -3750,6 +3864,12 @@ engine_host_identity
 # engine run.
 engine_stage=""
 if [[ "$requested_action" == update ]]; then
+  # The room figures for the review screen (#1986), measured without making
+  # anything; check_backup_room measures again after the plan.
+  if [[ "$update_sizes_state" == ok ]]; then
+    update_room_needs=$((2 * update_data_bytes))
+    update_room_free_estimate="$(backup_room_free_bytes "$update_backup_dir")" || update_room_free_estimate=""
+  fi
   run_engine plan
   if ! read_engine_outcome; then
     if [[ "$engine_status" == 130 ]]; then
@@ -3778,14 +3898,33 @@ if [[ "$requested_action" == update ]]; then
       fail_with failure retry "The install engine did not return a plan for this update; nothing was changed."
       ;;
   esac
+  # The backup's room (#1986): its figures go in the plan line, and the
+  # check follows it, before anything changes.
+  room_saved_phase="$installer_ui_phase"
+  room_saved_component="$installer_ui_component"
+  check_backup_room
   plan_line="update plan folder=${engine_outcome[folder]} from=${engine_outcome[from-version]} from-digest=${engine_outcome[from-digest]}"
   plan_line+=" to=${engine_outcome[to-version]} to-digest=${engine_outcome[to-digest]} backup-dir=${engine_outcome[backup-dir]}"
-  # Filled by later slices of #1573: the backup's size and room, and resuming.
-  plan_line+=" needs=unknown free=unknown rollback-room=unknown resume=no"
+  if [[ -n "$update_room_free" ]]; then
+    rollback_room=no
+    ((update_room_free < 2 * update_room_needs)) || rollback_room=yes
+    plan_line+=" needs=${update_room_needs} free=${update_room_free} rollback-room=${rollback_room}"
+  else
+    plan_line+=" needs=unknown free=unknown rollback-room=unknown"
+  fi
+  # Filled by a later slice of #1573: resuming.
+  plan_line+=" resume=no"
   if ! printf '%s\n' "$plan_line"; then
     # A --plan run never exits 0 without its plan line.
     [[ "$plan_only" != 1 ]] || exit 1
   fi
+  if [[ -n "$update_room_free" ]]; then
+    installer_ui_event backup backup starting backup-space check
+    ((update_room_free >= update_room_needs)) ||
+      fail_with backup-space retry "Not enough room for the backup: about $(human_size "$update_room_needs") is needed in ${update_backup_dir} and $(human_size "$update_room_free") is free. Free some space, or set ORBIT_BACKUP_DIR to a folder with room, then run the update again."
+  fi
+  installer_ui_phase="$room_saved_phase"
+  installer_ui_component="$room_saved_component"
   if [[ "$plan_only" == 1 ]]; then
     flush_pending_ui_events
     exit 0

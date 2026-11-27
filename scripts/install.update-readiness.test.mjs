@@ -78,19 +78,22 @@ describe("install.sh --update: the update readiness check (#1779, guarantee 69)"
   });
 
   it("runs the one-off once on an update with the database answering, and goes on to the engine when it exits 0", () => {
-    const result = update({}, { FAKE_READINESS_EXIT: "0", FAKE_READINESS_STDOUT: "update-preflight: ready\n" });
+    // #1986: the ready answer carries the sizes line the backup's room check reads.
+    const result = update({}, { FAKE_READINESS_EXIT: "0", FAKE_READINESS_STDOUT: "update-preflight: ready\nupdate-preflight: sizes database=1024 documents=1024\n" });
     expect(preflightCalls(result)).toHaveLength(1);
     expect(result.stdout).not.toContain("reason=update-readiness");
     expect(result.engineRuns, "the engine ran").toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
-  it("with pg_isready failing, prints the skip line, runs no one-off, and reaches the engine", () => {
+  // #1986 (the #1573 design's "Database not running"): an update no longer
+  // goes on without its database; it stops before the apply run.
+  it("with pg_isready failing, runs no one-off, and an update stops at its room check before the apply run", () => {
     const result = update({}, { FAKE_PROBE_FAIL: "orbit-db" });
-    expect(orbitLines(result.stderr)).toContain(SKIP_LINE);
-    expect(result.stderr).not.toContain("the database is not running");
+    expect(orbitLines(result.stderr)).not.toContain(SKIP_LINE);
+    expect(result.stderr).toContain("Orbit's database is not running, so the update cannot take its backup.");
     expect(preflightCalls(result)).toEqual([]);
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns).toHaveLength(2); // #1984: the plan run, then the apply run
+    expect(result.engineRuns).toHaveLength(1); // #1984: the plan run only
   });
 
   it("exit 1 ends the run before the engine with reason=update-readiness action=retry and the engine's own text", () => {

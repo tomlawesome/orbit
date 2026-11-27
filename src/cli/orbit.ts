@@ -1534,8 +1534,9 @@ const UPDATE_PREFLIGHT_USAGE = "orbit: usage: orbit update --preflight --dir <de
  * `orbit update --preflight --dir <deployment>` (#1779, note 58520 A): run by
  * install.sh as a compose one-off on orbit-app, from the new image, while the
  * old version still runs. Asks the live database whether this release's
- * contract migrations would refuse. stdout: `update-preflight: ready` (exit
- * 0), or a blocked line per precondition and its remedy (exit 1). Anything
+ * contract migrations would refuse. stdout: `update-preflight: ready` and
+ * `update-preflight: sizes database=<bytes> documents=<bytes>` (exit 0,
+ * #1986), or a blocked line per precondition and its remedy (exit 1). Anything
  * else is exit 2 with a bounded reason: no SQL, no connection string. Sends
  * only reads.
  */
@@ -1549,6 +1550,9 @@ function commandUpdatePreflight(deployDirArg: string | undefined, args: string[]
   runUpdatePreflight({
     query: createReadOnlyQuery(),
     migrationsFolder: resolve(process.env.DRIZZLE_MIGRATIONS_PATH ?? "drizzle"),
+    // #1986: the sizes the backup's room check needs, measured as the
+    // restore capacity check measures them, in a read-only session.
+    capacity: createInContainerAdapter({ env: { ...process.env, PGOPTIONS: "-c default_transaction_read_only=on" } }),
   }).then(
     (result) => {
       process.stdout.write(`${result.lines.join("\n")}\n`);
@@ -1596,6 +1600,18 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
   const backupDir = process.env.ORBIT_INSTALL_BACKUP_DIR;
   if (backupDir !== undefined && backupDir !== "" && (!backupDir.startsWith("/") || /[\u0000-\u001f\u007f]/u.test(backupDir))) {
     fail("orbit: ORBIT_INSTALL_BACKUP_DIR must be an absolute path.");
+  }
+  // The backup's room figures (#1986), which install.sh measured, for the
+  // review screen: both or neither, each a plain decimal byte count.
+  const roomNeeds = process.env.ORBIT_INSTALL_BACKUP_NEEDS;
+  const roomFree = process.env.ORBIT_INSTALL_BACKUP_FREE;
+  let backupRoom: { needsBytes: number; freeBytes: number } | undefined;
+  if (roomNeeds || roomFree) {
+    const decimal = /^(0|[1-9][0-9]{0,17})$/u;
+    if (!roomNeeds || !roomFree || !decimal.test(roomNeeds) || !decimal.test(roomFree)) {
+      fail("orbit: ORBIT_INSTALL_BACKUP_NEEDS and ORBIT_INSTALL_BACKUP_FREE must both be byte counts.");
+    }
+    backupRoom = { needsBytes: Number(roomNeeds), freeBytes: Number(roomFree) };
   }
   // The plan's facts, which the apply run checks are still true (#1984 review); the folder comes percent-encoded, as the plan wrote it.
   let plannedFacts: { fromVersion: string; fromDigest: string; toDigest: string; folder: string } | undefined;
@@ -1681,6 +1697,7 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       plannedFacts,
       machinePrompts,
       backupDir: backupDir || undefined,
+      backupRoom,
     },
     {
       terminal,

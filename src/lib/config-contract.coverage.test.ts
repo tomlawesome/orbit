@@ -93,6 +93,9 @@ const PLATFORM_KEYS = new Set([
   "ORBIT_INSTALL_FOLDER_MOVED",
   // The update's backup folder as a host path, which install.sh resolves and passes to the engine for its review and plan (#1984). Never written to .env-orbit.
   "ORBIT_INSTALL_BACKUP_DIR",
+  // The backup's room figures (#1986), which install.sh measures and passes to the plan run for its review screen. Never written to .env-orbit.
+  "ORBIT_INSTALL_BACKUP_NEEDS",
+  "ORBIT_INSTALL_BACKUP_FREE",
   // What the update's plan run saw, passed by install.sh to the apply run, which refuses when the folder no longer matches (#1984). Never written to .env-orbit.
   "ORBIT_INSTALL_PLANNED_FROM_VERSION",
   "ORBIT_INSTALL_PLANNED_FROM_DIGEST",

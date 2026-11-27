@@ -106,7 +106,10 @@ describe("install.sh --plain --update --plan (#1984)", () => {
     expect(fields["from-digest"]).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(fields["to-digest"]).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(decodeURIComponent(fields["backup-dir"])).not.toBe("");
-    expect([fields.needs, fields.free, fields["rollback-room"]]).toEqual(["unknown", "unknown", "unknown"]);
+    // #1986 fills the room figures from the readiness one-off's sizes line.
+    expect(fields.needs).toMatch(/^[0-9]+$/u);
+    expect(fields.free).toMatch(/^[0-9]+$/u);
+    expect(fields["rollback-room"]).toMatch(/^(yes|no)$/u);
     expect(fields.resume).toBe("no");
     expect(stagingLeftovers(targetDir)).toEqual([]);
     expect(targetEntries(targetDir)).toEqual(entriesBefore);
@@ -309,7 +312,8 @@ describe("install.sh --update with missing required config, on a terminal (#1984
     expect(orbitLines(result.stdout + result.stderr)).toEqual([]);
     // runInstallOnTerminal does not return the one-off log; the readiness one-off is read-only in any case.
     expect(changingCalls({ ...result, oneOffs: [] })).toEqual({ compose: [], otherRuns: 0, removals: [], oneOffs: [] });
-    expect(targetEntries(targetDir)).toEqual(before);
+    // #1986: a full update makes the backup folder before the apply run (as backup.sh does); that is not a change.
+    expect(targetEntries(targetDir).filter((name) => name !== "backups")).toEqual(before);
     expect(stagingLeftovers(targetDir)).toEqual([]);
   });
 });
@@ -341,7 +345,8 @@ describe("install.sh --update: the apply run checks the plan still holds (#1984 
     expect(result.stderr).toContain("nothing was changed. Run the update again to plan it afresh.");
     expect(failedEvents(result.stdout)).toEqual([expect.stringMatching(/^phase=host component=host state=failed /u)]);
     expect(changingCalls(result)).toEqual({ compose: [], otherRuns: 0, removals: [], oneOffs: [] });
-    expect(targetEntries(targetDir)).toEqual(before);
+    // #1986: a full update makes the backup folder before the apply run (as backup.sh does); that is not a change.
+    expect(targetEntries(targetDir).filter((name) => name !== "backups")).toEqual(before);
     expect(stagingLeftovers(targetDir)).toEqual([]);
   });
 });

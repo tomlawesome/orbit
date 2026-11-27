@@ -133,6 +133,8 @@ export interface InstallContext {
   planned?: boolean;
   /** Where the update's backup goes, as a host path (ORBIT_INSTALL_BACKUP_DIR from install.sh); `backups/` in the folder when unset. */
   backupDir?: string;
+  /** The backup's room, as install.sh measured it before the plan run (#1986): shown on the review screen's backup row. */
+  backupRoom?: BackupRoom;
   /** The launcher's machine-prompt run (ORBIT_CONFIGURE_PROMPTS=machine). A plan run has no pipe, but the update's apply run is then given one to ask over (#1984 review). */
   machinePrompts?: boolean;
   /** With `planned`: what the plan run saw (#1984 review). The apply run refuses before its first write when any of it differs now. */
@@ -432,15 +434,44 @@ function say(dependencies: InstallDependencies, messages: readonly string[]): vo
  * One install or update. Never throws for an expected refusal: every
  * failure is an outcome, and only a programming error propagates.
  */
-/** The update's review rows and paragraph (#1984, the #1573 design's exact words), each line ending in a newline, then a blank line. */
-export function updateReviewText(folder: string, installed: { version: string; digest: string }, target: { version: string; digest: string }, backupDir: string): string {
+/** The backup's room (#1986): `needsBytes` is twice the data's size, `freeBytes` the backup folder's filesystem's free space. */
+export interface BackupRoom {
+  needsBytes: number;
+  freeBytes: number;
+}
+
+const MIB = 1024 * 1024;
+
+/**
+ * A size as a person reads it (#1986, note 72693): binary units labelled MB
+ * and GB, rounded up to one decimal, GB from 1024.0 MB. install.sh's
+ * human_size gives the same words.
+ */
+export function formatBackupSize(bytes: number): string {
+  const tenthsOf = (unit: number) => Math.floor(bytes / unit) * 10 + Math.ceil(((bytes % unit) * 10) / unit);
+  const megabytes = tenthsOf(MIB);
+  const [tenths, label] = megabytes >= 10240 ? [tenthsOf(1024 * MIB), "GB"] : [megabytes, "MB"];
+  return `${Math.floor(tenths / 10)}.${tenths % 10} ${label}`;
+}
+
+/**
+ * The update's review rows and paragraph (#1984, the #1573 design's exact
+ * words), each line ending in a newline, then a blank line. With the room
+ * figures (#1986) the backup row names them, and a line follows when a
+ * rollback would not have room (free below twice the backup's needs).
+ */
+export function updateReviewText(folder: string, installed: { version: string; digest: string }, target: { version: string; digest: string }, backupDir: string, room?: BackupRoom): string {
   const row = (label: string, value: string) => `  ${label.padEnd(12)}${value}\n`;
+  const rollbackShort = room !== undefined && room.freeBytes < 2 * room.needsBytes;
   return [
     "Update Orbit\n\n",
     row("Folder", folder),
     row("Installed", `${installed.version}  (build ${installed.digest})`),
     row("Update to", `${target.version}  (build ${target.digest})`),
-    row("Backup to", backupDir),
+    row("Backup to", room ? `${backupDir} (needs about ${formatBackupSize(room.needsBytes)}; ${formatBackupSize(room.freeBytes)} free)` : backupDir),
+    rollbackShort
+      ? `  If the update had to be rolled back, about ${formatBackupSize(2 * room.needsBytes - room.freeBytes)} more would be needed here; the rollback would then stop and say what to do instead.\n`
+      : "",
     "\n",
     "Orbit stops for a few minutes while a backup is taken and checked, then starts\n",
     "on the new version. If the new version is not healthy within five minutes, the\n",
@@ -707,7 +738,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
       }
     }
     if (!context.plainMode && terminal && !context.planned) {
-      terminal.write(`\n${updateReviewText(folder, installed, { version: context.facts.imageVersion, digest: context.facts.appliedDigest }, backupDir)}`);
+      terminal.write(`\n${updateReviewText(folder, installed, { version: context.facts.imageVersion, digest: context.facts.appliedDigest }, backupDir, context.backupRoom)}`);
       terminal.write(
         `${updateIdentityLines(context.targetDir, profileResult.profile, {
           version: context.facts.imageVersion,

@@ -80,6 +80,17 @@ export interface UpdatePreflightResult {
   lines: string[];
 }
 
+/**
+ * The two measurements the restore capacity check makes (restore.sh's
+ * check_capacity; the in-container adapter's methods of the same names),
+ * which the update's backup room check needs (#1986). Each throws when it
+ * cannot measure.
+ */
+export interface UpdatePreflightCapacity {
+  measureLiveDatabaseSizeBytes(): number;
+  measureLiveDocumentTreeKib(): number;
+}
+
 export const MIGRATION_JOURNAL_SQL = 'SELECT "hash" FROM "drizzle"."__drizzle_migrations"';
 
 function pendingCount(rows: string[][]): number {
@@ -90,6 +101,11 @@ function pendingCount(rows: string[][]): number {
   return Number(cell.trim());
 }
 
+function measuredSize(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error("A capacity measurement was not a whole number of units.");
+  return value;
+}
+
 /**
  * The preflight `orbit update --preflight` prints. Rejects when the journal
  * or a count cannot be read: an unanswered question is never "ready".
@@ -98,6 +114,8 @@ export async function runUpdatePreflight(options: {
   query: PreflightQuery;
   migrationsFolder: string;
   preconditions?: readonly ContractPrecondition[];
+  /** With it, a ready answer also carries `update-preflight: sizes database=<bytes> documents=<bytes>` (#1986). */
+  capacity?: UpdatePreflightCapacity;
 }): Promise<UpdatePreflightResult> {
   const preconditions = options.preconditions ?? CONTRACT_PRECONDITIONS;
   const expected = new Map((await readExpectedMigrationHashes(options.migrationsFolder)).map((entry) => [entry.tag, entry.hash]));
@@ -112,6 +130,10 @@ export async function runUpdatePreflight(options: {
     const rows = pendingCount(await options.query(precondition.pendingSql));
     if (rows > 0) lines.push(`update-preflight: blocked ${precondition.column} rows=${rows}`, ...precondition.remedy);
   }
-  if (lines.length === 0) return { ready: true, exitCode: 0, lines: ["update-preflight: ready"] };
-  return { ready: false, exitCode: 1, lines };
+  if (lines.length > 0) return { ready: false, exitCode: 1, lines };
+  if (!options.capacity) return { ready: true, exitCode: 0, lines: ["update-preflight: ready"] };
+  // A measurement that fails throws, so the preflight rejects with no sizes line (#1986).
+  const databaseBytes = measuredSize(options.capacity.measureLiveDatabaseSizeBytes());
+  const documentBytes = measuredSize(options.capacity.measureLiveDocumentTreeKib()) * 1024;
+  return { ready: true, exitCode: 0, lines: ["update-preflight: ready", `update-preflight: sizes database=${databaseBytes} documents=${documentBytes}`] };
 }
