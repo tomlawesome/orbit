@@ -44,13 +44,29 @@ const workspace = {
   }],
 };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
+/** The workspace as the server holds it now: every stored item with its id, version and title. */
+const currentWorkspace = () => ({
+  ...workspace,
+  households: [{
+    ...workspace.households[0],
+    items: [...stored].map(([id, held]) => ({ id, version: held.version, title: held.title, name: held.title, sectionId: "s-home" })),
+  }],
+});
 
 /** Real (non-dry-run) commands the server received, in order. */
 let commands = [];
 /** Items the server holds, by id: the title and version it stored. */
 let stored = new Map();
-/** Whether the next applied command's answer is lost on the way back. */
-let loseNextAnswer = true;
+/**
+ * Outcomes for successive real commands (an empty queue means "ok"):
+ *   "ok"        the server answers normally;
+ *   "lose"      the server decides (applies or refuses), then fetch throws TypeError;
+ *   "unreached" not applied, fetch throws TypeError;
+ *   "fault"     not applied, 503 with no error code.
+ */
+let outcomes = [];
+/** Every real send the client made, including unreached and faulted ones. */
+let attempts = [];
 
 const itemOf = (body) => body.item ?? body.entry ?? body;
 
@@ -61,36 +77,40 @@ beforeEach(() => {
   document.body.className = "";
   commands = [];
   stored = new Map();
-  loseNextAnswer = true;
+  outcomes = ["lose"];
+  attempts = [];
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     const href = String(url);
     if (href.includes("/api/auth/session")) return json({ user: { id: "u1" }, csrfToken: "t1" });
-    if (href.endsWith("/api/workspace") && !init?.method) return json({ workspace });
+    if (href.endsWith("/api/workspace") && !init?.method) return json({ workspace: currentWorkspace() });
     if (href.includes("/api/workspace/commands") && init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       if (body.dryRun) return json({});
+      attempts.push(body);
+      const outcome = outcomes.shift() ?? "ok";
+      if (outcome === "unreached") throw new TypeError("Failed to fetch");
+      if (outcome === "fault") return json({}, 503);
       commands.push(body);
       const item = itemOf(body);
       // The real rule (workspace-repository.ts:765-797): an existing item needs item.version v,
       // accepted only while the stored version is v-1; a new item is stored at version 1.
       const held = stored.get(item.id);
+      /** @type {Response} */
+      let answer = json({ workspace: currentWorkspace() });
       if (held) {
         if (item.version === undefined) {
-          return json({ error: { code: "version_required", message: "This item changed on another device; refresh and try again" } }, 409);
+          answer = json({ error: { code: "version_required", message: "This item changed on another device; refresh and try again" } }, 409);
+        } else if (held.version !== item.version - 1) {
+          answer = json({ error: { code: "version_conflict", message: "This item changed on another device; refresh and try again" } }, 409);
+        } else {
+          held.version = item.version;
+          held.title = item.title ?? item.name;
         }
-        if (held.version !== item.version - 1) {
-          return json({ error: { code: "version_conflict", message: "This item changed on another device; refresh and try again" } }, 409);
-        }
-        held.version = item.version;
-        held.title = item.title ?? item.name;
       } else {
         stored.set(item.id, { version: 1, title: item.title ?? item.name });
       }
-      if (loseNextAnswer) {
-        loseNextAnswer = false;
-        throw new TypeError("Failed to fetch"); // applied, but the answer never arrives
-      }
-      return json({ workspace });
+      if (outcome === "lose") throw new TypeError("Failed to fetch"); // decided, but the answer never arrives
+      return answer;
     }
     return json({ error: { code: "unavailable", message: "not today" } }, 503);
   }));
@@ -290,3 +310,56 @@ describe("#1977: the phone form after a lost answer", () => {
     expect(form.note(), "the form says it was not saved").not.toBe("");
   });
 });
+
+/* ---- two failed sends in a row (#1977 note 72389): the form must not guess what the server holds ---- */
+
+const CHANGED_ELSEWHERE = /another device/iu;
+
+const twoFailures = (name, makeDriver) => describe(`#1977 note 72389: ${name} after two failed sends`, () => {
+  for (const [label, failure] of [["unreached", "unreached"], ["503 with no code", "fault"]]) {
+    it(`does not say saved with the lost first title stored when the edited send was ${label}`, async () => {
+      const form = await makeDriver();
+      const draftId = await loseFirstAnswer(form);
+      outcomes = [failure];
+      await form.setTitle("Boiler cover B");
+      await form.pressAdd();
+      expect(goto, "the failed send is not a save").not.toHaveBeenCalled();
+      await form.pressAdd(); // unchanged retry
+      if (goto.mock.calls.length > 0) {
+        expect(stored.get(draftId)?.title, "saved was claimed, so the server holds B").toBe("Boiler cover B");
+      } else {
+        expect(form.note(), "the form stays open and says so").not.toBe("");
+      }
+      expect(stored.get(draftId)?.title === "Boiler cover" && goto.mock.calls.length > 0, "never saved with A stored").toBe(false);
+    });
+  }
+
+  it("ends holding the latest edit when an edit's own answer is lost too, without blaming another device", async () => {
+    const form = await makeDriver();
+    const draftId = await loseFirstAnswer(form);
+    outcomes = ["ok", "lose"]; // B: version_required, then the resent edit lands but its answer is lost
+    await form.setTitle("Boiler cover B");
+    await form.pressAdd();
+    expect(stored.get(draftId)?.title, "B's edit landed").toBe("Boiler cover B");
+    expect(goto).not.toHaveBeenCalled();
+    await form.setTitle("Boiler cover C");
+    await form.pressAdd();
+    expect(stored.get(draftId)?.title, "the server holds C").toBe("Boiler cover C");
+    expect(form.note(), "nobody else wrote").not.toMatch(CHANGED_ELSEWHERE);
+  });
+
+  it("ends holding B when B's version_required answer is dropped and Add is pressed again unchanged", async () => {
+    const form = await makeDriver();
+    const draftId = await loseFirstAnswer(form);
+    outcomes = ["lose"]; // B arrives create-shaped, gets version_required, the answer is dropped
+    await form.setTitle("Boiler cover B");
+    await form.pressAdd();
+    expect(attempts.at(-1) && itemOf(attempts.at(-1)).id, "B went under the draft id").toBe(draftId);
+    expect(goto).not.toHaveBeenCalled();
+    await form.pressAdd();
+    expect(stored.get(draftId)?.title, "the server holds B").toBe("Boiler cover B");
+  });
+});
+
+twoFailures("the desk form", deskDriver);
+twoFailures("the phone form", phoneDriver);
