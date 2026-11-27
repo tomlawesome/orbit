@@ -1595,7 +1595,7 @@ function commandUpdateMeasure(deployDirArg: string | undefined, args: string[]):
     // The measuring run's own words: the adapter's refusals are the restore capacity check's ("preflight/capacity failed; ...").
     capacity: {
       measureLiveDatabaseSizeBytes: () => measuredOrRefused(() => adapter.measureLiveDatabaseSizeBytes(), "the database's size could not be read."),
-      measureLiveDocumentTreeKib: (onEntries) => measuredOrRefused(() => adapter.measureLiveDocumentTreeKib(onEntries), "a document folder could not be read."),
+      measureLiveDocumentTreeKib: (onEntries) => measuredOrRefused(() => adapter.measureLiveDocumentTreeKib(onEntries), "the documents could not be measured."),
     },
     emit: (line) => process.stdout.write(`${line}\n`),
   }).then(
