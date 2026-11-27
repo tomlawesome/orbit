@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { fixtureApi } from "../support/fixture-api.mjs";
@@ -85,6 +85,12 @@ describe("the recovery-bundle line, desk and phone, mounted (#1508)", () => {
   const $$ = (/** @type {string} */ selector, /** @type {ParentNode} */ scope = document) =>
     /** @type {HTMLElement[]} */ ([...scope.querySelectorAll(selector)]);
   const text = (/** @type {Element | null} */ el) => (el?.textContent ?? "").replace(/\s+/gu, " ").trim();
+  /** The words shown on an element: its text without what `.sr-only` hides from the eye. */
+  const shown = (/** @type {Element | null} */ el) => {
+    const copy = /** @type {Element | null} */ (el?.cloneNode(true) ?? null);
+    for (const hidden of copy?.querySelectorAll(".sr-only") ?? []) hidden.remove();
+    return text(copy);
+  };
 
   /** The desk's line, if drawn. */
   const deskLine = () => $(".page .warncard");
@@ -156,7 +162,9 @@ describe("the recovery-bundle line, desk and phone, mounted (#1508)", () => {
       /* opens the way the install-guide link beside it does: a new tab, no opener */
       expect(link.getAttribute("target")).toBe("_blank");
       expect(link.getAttribute("rel")).toContain("noopener");
-      expect($$("button", first).map(text)).toEqual(["dismiss"]);
+      expect($$("button", first).map(shown)).toEqual(["dismiss"]);
+      /* the spoken name: the words shown, a space, then which warning (WCAG 2.5.3) */
+      expect($$("button", first).map(text)).toEqual(["dismiss (recovery bundle warning)"]);
     });
 
     it("keeps the danger line's markup: the triangle, the heading, then the acts on the heading line, link before button", async () => {
@@ -190,7 +198,7 @@ describe("the recovery-bundle line, desk and phone, mounted (#1508)", () => {
       const { settle, saves } = await mountAdmin();
       click(deskDismiss());
       await settle();
-      expect(text(deskDismiss())).toBe(ARMED_WORDS);
+      expect(shown(deskDismiss())).toBe(ARMED_WORDS);
       expect(deskLine(), "still drawn after one tap").not.toBeNull();
       expect(saves(), "no preference call after one tap").toHaveLength(0);
 
@@ -211,13 +219,13 @@ describe("the recovery-bundle line, desk and phone, mounted (#1508)", () => {
       const { settle, saves } = await mountAdmin();
       click(deskDismiss());
       await settle();
-      expect(text(deskDismiss())).toBe(ARMED_WORDS);
+      expect(shown(deskDismiss())).toBe(ARMED_WORDS);
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       await settle();
-      expect(text(deskDismiss())).toBe("dismiss");
+      expect(shown(deskDismiss())).toBe("dismiss");
       click(deskDismiss());
       await settle();
-      expect(text(deskDismiss()), "the tap after the fall-back arms again, it does not fire").toBe(ARMED_WORDS);
+      expect(shown(deskDismiss()), "the tap after the fall-back arms again, it does not fire").toBe(ARMED_WORDS);
       expect(saves()).toHaveLength(0);
       expect(deskLine()).not.toBeNull();
     });
@@ -369,7 +377,7 @@ describe("the dismiss control keeps the phone's 44px floor (§4; ADR-0039 §6)",
  */
 describe("the line's announcements and focus, read from the sources (#1508 second round)", () => {
   const read = (/** @type {string} */ name) =>
-    readFileSync(fileURLToPath(new URL(`../../web/src/routes/administration/${name}`, import.meta.url)), "utf8");
+    readFileSync(resolve(import.meta.dirname, "../../web/src/routes/administration", name), "utf8");
   const desk = read("+page.svelte");
   const pocket = read("pocket.svelte");
 
@@ -446,7 +454,7 @@ describe("the line's announcements and focus, read from the sources (#1508 secon
   /** Whether some markup has a heading with this id and tabindex="-1" (attributes in any order). */
   const headingTakingFocus = (/** @type {string} */ markup, /** @type {string} */ id) =>
     [...markup.matchAll(/<h[1-6]\b[^>]*>/gu)].some((m) =>
-      new RegExp(`\\bid=["']${id.replace(/[$()*+.?[\\\]^{|}-]/gu, "\\$&")}["']`, "u").test(m[0]) && /\btabindex=["']-1["']/u.test(m[0]));
+      new RegExp(`\\bid=["']${id.replace(/[$()*+.?[\\\]^{|}]/gu, "\\$&")}["']`, "u").test(m[0]) && /\btabindex=["']-1["']/u.test(m[0]));
   /** The opening tag at the start of some markup: up to the first `>` outside braces and quotes. */
   const openingTag = (/** @type {string} */ markup) => {
     let depth = 0;

@@ -113,12 +113,22 @@ const swap = (/** @type {string} */ text) => text.replaceAll("--overdue-text", "
 
 describe("the warm line's styles are the danger line's, with the warm tokens (#1508 §2)", () => {
   const dangerLines = HOUSEHOLD_CSS.split("\n").slice(378, 406).join("\n"); /* household.css lines 379-406 */
-  const danger = rulesOf(dangerLines).filter((rule) => /danger(card|head)/.test(rule.selector));
+  // The danger card also styles bold text and its two mono lines (.said, .problem). The amber line draws
+  // none of those (one sentence, a link and a button), so it carries no rule for them; the case below holds that.
+  const NOT_DRAWN = /\bp b\b|\.said\b|\.problem\b/u;
+  const danger = rulesOf(dangerLines).filter((rule) => /danger(card|head)/.test(rule.selector) && !NOT_DRAWN.test(rule.selector));
   const warn = rulesOf(ADMIN_CSS);
 
   it("starts from the danger line's rules (the fixture that the ruling's lines still hold them)", () => {
     expect(danger.length).toBeGreaterThanOrEqual(10);
     expect(danger.some((rule) => rule.declarations.some((one) => one.includes("--overdue")))).toBe(true);
+  });
+
+  it("draws no bold text and neither mono line, so it needs no rule for them", () => {
+    const from = ADMINISTRATION.indexOf('class="card wide warncard"');
+    expect(from).toBeGreaterThan(-1);
+    const block = ADMINISTRATION.slice(from, ADMINISTRATION.indexOf("{/if}", from));
+    expect(block).not.toMatch(/<b[\s>]|class="[^"]*\b(said|problem)\b/u);
   });
 
   it.each(danger.map((rule) => [rule.selector, rule]))("has a counterpart for %s", (_selector, rule) => {
