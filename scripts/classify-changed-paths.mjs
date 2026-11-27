@@ -483,10 +483,14 @@ function composeTextDoubt(lines) {
     if (isCommentOrBlank(line)) continue;
     const at = ` (line ${number + 1})`;
     let rest = line.trimStart();
+    // The column a block text's lines must be indented past: the key's when
+    // the header follows a key (`- K: |`), else the innermost dash's (`- |`).
+    let column = indentOf(line);
     for (;;) {
       const doubt = valueStartDoubt(rest);
       if (doubt) return `${doubt}${at}`;
       if (rest === "-" || rest.startsWith("- ")) {
+        column = line.length - rest.length;
         rest = rest.slice(1).trimStart();
         continue;
       }
@@ -494,6 +498,7 @@ function composeTextDoubt(lines) {
     }
     const key = PLAIN_KEY.exec(rest);
     if (key) {
+      column = line.length - rest.length;
       const name = key[1].trim();
       if (name === "<<") return `a merge key${at}`;
       if (name === "extends" || name === "include") return `an ${name}: key${at}`;
@@ -510,7 +515,7 @@ function composeTextDoubt(lines) {
       const doubt = quotedDoubt(rest);
       if (doubt) return `${doubt}${at}`;
     } else if (/^[|>][0-9+-]*\s*(?:#.*)?$/u.test(rest)) {
-      blockIndent = indentOf(line);
+      blockIndent = column;
     } else if (/^[|>]/u.test(rest)) {
       return `a block scalar header this reader does not know${at}`;
     }
