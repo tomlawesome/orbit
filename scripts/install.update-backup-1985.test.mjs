@@ -370,6 +370,41 @@ describe("install.sh --update stops before the apply run when the backup fails (
     expect(callLines(result).filter(isVerifyRun)).toEqual([]);
     expectNothingChanged(targetDir, before, result);
   });
+
+  // A path install.sh may not trust: it would hand a file it did not make, or one outside the backup folder, to the check and the record.
+  function expectRefusedPath(knobs, plant) {
+    const targetDir = installed();
+    if (plant) plant(targetDir);
+    const before = folderState(targetDir);
+    const result = update(targetDir, ["--plain", "--update"], knobs);
+    expect(result.status).toBe(1);
+    expect(eventsOf(result.stdout).filter((event) => event.includes("state=failed"))).toEqual([failedEvent("backup-failure")]);
+    expect(orbitLines(result.stderr).length).toBeGreaterThan(0);
+    expect(outputLines(result.stdout).filter((line) => line.startsWith("update backup path="))).toEqual([]);
+    const lines = callLines(result);
+    expect(lines.findIndex(isComposeStart)).toBeGreaterThan(lines.findIndex(isBackupRun));
+    expect(lines.findIndex(isBackupRun)).toBeGreaterThanOrEqual(0);
+    // A bundle the fake made outside the backup folder is the fake's own doing: count it, then set it aside before comparing the folder.
+    const outside = readdirSync(targetDir).filter((name) => name.startsWith("orbit-outside-"));
+    for (const name of outside) rmSync(join(targetDir, name));
+    expectNothingChanged(targetDir, before, result);
+    return { targetDir, result, outside };
+  }
+
+  it("a `Orbit backup created:` path outside the backup folder is refused like a failed backup", () => {
+    const { outside } = expectRefusedPath({ FAKE_BACKUP_PRINTS_OUTSIDE: "1" });
+    // The bundle was made outside the backup folder; the update does not take it for its backup.
+    expect(outside).toHaveLength(1);
+  });
+
+  it("a `Orbit backup created:` path naming a file already in the backup folder before the run is refused like a failed backup", () => {
+    const old = "orbit-20200101-000000.tar";
+    const { targetDir } = expectRefusedPath({ FAKE_BACKUP_PRINTS_EXISTING: old }, (dir) => {
+      mkdirSync(join(dir, "backups"), { recursive: true });
+      writeFileSync(join(dir, "backups", old), "an older backup\n", { mode: 0o600 });
+    });
+    expect(readFileSync(join(targetDir, "backups", old), "utf8")).toBe("an older backup\n");
+  });
 });
 
 // --- the database is not running ----------------------------------------------------
@@ -546,6 +581,26 @@ describe("a record left by an earlier run (#1985 decision 6)", () => {
 });
 
 // --- an update the menu or auto-detect chooses (decision 1, note 72859) --------------------
+
+describe("an engine that answers --action auto --plan with an update that is not a plan (#1985 decision 1)", () => {
+  it("is refused by install.sh: non-zero exit, no backup, no second engine run, nothing started", () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    const result = update(targetDir, ["--plain"], {
+      FAKE_AUTO_PLAN_NO_PLAN: "1",
+      FAKE_ENGINE_EXIT: "0",
+      FAKE_ENGINE_OUTCOME: "status=ok\nfresh=0\nprofile=standard\nscanner=on\nmodel-pull=0\ndatabase-volume=\nrecreate=0\n",
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.engineRuns).toHaveLength(1);
+    expect(result.engineRuns[0].rest).toContain("--plan");
+    expect(callLines(result).filter((line) => line.startsWith("backup.sh"))).toEqual([]);
+    expect(readOptional(join(result.logDir, "backup.log"))).toBe("");
+    expect(callLines(result).filter(isComposeUp)).toEqual([]);
+    expect(callLines(result).filter(isApplyRun)).toEqual([]);
+    expect(folderState(targetDir)).toEqual(before);
+  });
+});
 
 describe("an update chosen at the menu, or by auto-detect, is the same two runs as --update (#1985 decision 1, note 72859)", () => {
   function expectTwoRunsWithBackup(result, requireTerminal) {

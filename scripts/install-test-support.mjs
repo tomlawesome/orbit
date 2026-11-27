@@ -218,10 +218,15 @@ function runEngine() {
   // #1985 (opt-in) FAKE_ENGINE_MARKS=1: a line on stdout at the start of each engine run, so a test can order install.sh's own stdout lines against the runs.
   const stageOf = (args) => (args.includes("--plan") ? "plan" : args.includes("--planned") ? "apply" : "full");
   if (env.FAKE_ENGINE_MARKS === "1") process.stdout.write("fake-engine-run: " + stageOf(rest) + "\\n");
-  // #1985 (opt-in) FAKE_AUTO_PLAN_RESOLVES=update|install: the engine's menu (or auto-detect) answering a first run given
-  // --action auto --plan. update: the run is the update's plan run; install: it carries on and installs, as one run.
-  if (env.FAKE_AUTO_PLAN_RESOLVES && rest.includes("--plan") && rest[rest.indexOf("--action") + 1] === "auto") {
-    rest = rest.filter((arg) => !(env.FAKE_AUTO_PLAN_RESOLVES === "install" && arg === "--plan")).map((arg, at, all) => (all[at - 1] === "--action" ? env.FAKE_AUTO_PLAN_RESOLVES : arg));
+  // #1985 decision 1: what the engine does with a first run given --action auto --plan: the menu or auto-detect chooses.
+  // An update ends the run as a plan (nothing written, so no write-run knob applies; the knobs apply to the --planned run
+  // after); an install carries on in the same run. FAKE_AUTO_PLAN_RESOLVES=update|install says which; unset, a canned
+  // outcome (FAKE_ENGINE_EXIT) decides: fresh=0 is an update, anything else is the run that writes, as before.
+  // FAKE_AUTO_PLAN_NO_PLAN=1 is a misbehaving engine: it goes on to a canned update outcome in that run, without plan=1.
+  const cannedUpdate = env.FAKE_ENGINE_EXIT !== undefined && /^fresh=0$/m.test(env.FAKE_ENGINE_OUTCOME ?? "");
+  const autoPlanResolves = env.FAKE_AUTO_PLAN_NO_PLAN === "1" ? undefined : (env.FAKE_AUTO_PLAN_RESOLVES ?? (cannedUpdate ? "update" : undefined));
+  if (autoPlanResolves && rest.includes("--plan") && rest[rest.indexOf("--action") + 1] === "auto") {
+    rest = rest.filter((arg) => !(autoPlanResolves === "install" && arg === "--plan")).map((arg, at, all) => (all[at - 1] === "--action" ? autoPlanResolves : arg));
   }
   if (entrypoint !== "node" || rest[0] !== "/opt/orbit/cli/orbit.js") {
     process.stderr.write("fake docker: unexpected run\\n");
@@ -230,8 +235,8 @@ function runEngine() {
   const targetRoot = () => translate(rest[rest.indexOf("--dir") + 1]);
   // #1984: an update runs the engine twice, a plan run (--plan) that writes nothing, then the apply run.
   // The canned and hard-stop knobs below stand in for the run that writes, so the plan run is always the real engine.
-  // #1985 decision 1: a run still given --action auto --plan here (no FAKE_AUTO_PLAN_RESOLVES) is the one run of an
-  // action the menu chooses, the run that writes on an install, so the knobs stand in for it as before.
+  // #1985 decision 1: a run still given --action auto --plan here was not resolved to an update above: it is the one run
+  // of an install the menu chose (or a canned engine that is not an update), the run that writes, so the knobs apply.
   const planRun = rest.includes("--plan") && rest[rest.indexOf("--action") + 1] !== "auto";
   const writing = planRun ? {} : env;
   // A file the person saved in the folder while the engine was still running (redesign r2): written once, just before the engine hangs or exits.
@@ -952,12 +957,15 @@ export function realPath(path) {
 //   FAKE_BACKUP_STDERR        the one line a failed backup run prints on stderr
 //   FAKE_BACKUP_VERIFY_EXIT   exit status of `--verify <file>` (default 0)
 //   FAKE_BACKUP_VERIFY_STDERR the one line a failed check prints on stderr
+//   FAKE_BACKUP_PRINTS_OUTSIDE=1       the "Orbit backup created:" line names a bundle outside the backup folder
+//   FAKE_BACKUP_PRINTS_EXISTING=<name> the line names that file, already in the backup folder before the run
 //   FAKE_BACKUP_LOG           where each run is logged, as JSON lines (default: backup.log in the state directory)
 // Other opt-in knobs in the fakes above: FAKE_RECORD_TRACE=1 (the update record and
 // files copy at every docker call, record-trace.jsonl), FAKE_MV_LOG (every move onto
 // an update record), FAKE_ENGINE_MARKS=1 (a stdout line at the start of each engine
 // run), FAKE_AUTO_PLAN_RESOLVES=update|install (what the engine's menu answers on a
-// first run given --action auto --plan), FAKE_COMPOSE_START_FAIL=1.
+// first run given --action auto --plan; unset, a canned fresh=0 outcome is an update, a plan run), FAKE_AUTO_PLAN_NO_PLAN=1
+// (an engine that answers --action auto --plan with an update outcome that is not a plan), FAKE_COMPOSE_START_FAIL=1.
 // ---------------------------------------------------------------------------
 /** The fake scripts/backup.sh; `tag` names the release whose copy it is, and every run logs it. */
 export const fakeBackupScript = (tag) => String.raw`#!/usr/bin/env bash
@@ -994,8 +1002,12 @@ if (code !== 0) {
 const dir = path.resolve(env.ORBIT_BACKUP_DIR || "backups");
 fs.mkdirSync(dir, { recursive: true });
 const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
-const file = dir + "/orbit-" + stamp + ".tar";
-fs.writeFileSync(file, "fake Orbit backup bundle\n", { mode: 0o600 });
+let file = dir + "/orbit-" + stamp + ".tar";
+// FAKE_BACKUP_PRINTS_OUTSIDE=1: the bundle is made, and named, outside the backup folder (a path install.sh may not trust).
+if (env.FAKE_BACKUP_PRINTS_OUTSIDE === "1") file = path.resolve(dir, "..") + "/orbit-outside-" + stamp + ".tar";
+// FAKE_BACKUP_PRINTS_EXISTING=<name>: no bundle is made; the line names a file already in the backup folder before the run.
+if (env.FAKE_BACKUP_PRINTS_EXISTING) file = dir + "/" + env.FAKE_BACKUP_PRINTS_EXISTING;
+else fs.writeFileSync(file, "fake Orbit backup bundle\n", { mode: 0o600 });
 process.stdout.write("Stopping Orbit for the copy (fake)\n");
 process.stdout.write("Orbit backup created: " + file + "\n");
 process.stdout.write("Starting Orbit again (fake)\n");

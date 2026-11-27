@@ -3881,6 +3881,26 @@ describe("scripts/repair.sh --execute --safe-only", () => {
     expect(readdirSync(targetDir).filter((name) => name.includes(".pre-restore."))).toEqual([]);
   });
 
+  // #1985: an update's commit moves rollback/original to orbit-install-backups/<stamp>/files, so an update killed after
+  // its commit and before dispose leaves a committed staging folder whose rollback/ holds no original/.
+  it("#1985: a staging folder marked committed with no rollback/original (the previous files were kept elsewhere) is removed, and nothing live changes", () => {
+    const targetDir = makeFixture({ withConfigure: false });
+    const stagingDir = join(targetDir, ".orbit-install-staging.abc123");
+    mkdirSync(join(stagingDir, "rollback"), { recursive: true, mode: 0o700 });
+    chmodSync(stagingDir, 0o700);
+    chmodSync(join(stagingDir, "rollback"), 0o700);
+    writeFileSync(join(stagingDir, "committed"), "");
+    const before = liveState(targetDir);
+
+    const result = runRepair(targetDir, ["--execute", "--safe-only"]);
+
+    expect(result.status, result.stderr + result.stdout).toBe(0);
+    expect(result.stdout).toContain("execute action=restore-transaction resolves=staging-evidence-present result=done");
+    expect(stagingLeft(targetDir)).toBe("");
+    expect(liveState(targetDir)).toEqual(before);
+    expect(readdirSync(targetDir).filter((name) => name.includes(".pre-restore."))).toEqual([]);
+  });
+
   it("slice 4 (#1834): an unmarked staging folder whose originals match the live files byte for byte is removed unattended, with no restore and no .pre-restore copy", () => {
     const targetDir = makeFixture({ withConfigure: false });
     makeMatchingStaging(targetDir, { committed: false });

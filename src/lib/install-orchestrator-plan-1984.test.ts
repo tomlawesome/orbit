@@ -507,8 +507,12 @@ describe("planOnly with no requested action (#1985 decision 1)", () => {
   it("a menu answer of Update ends as a plan, with nothing written to the folder", async () => {
     const target = recognised();
     const before = snapshot(target);
-    const terminal = scriptedTerminal(["update", "yes"]);
+    // Only the menu answer is scripted: the plan run asks nothing after it (the review and its question belong to the apply run's
+    // terminal), so a stray question would meet the end of input and stop the run instead of eating a spare answer.
+    const terminal = scriptedTerminal(["update"]);
     const { outcome } = await run(target, { interactive: true, plainMode: false, requestedAction: undefined, planOnly: true }, { terminal });
+    expect(terminal.output()).not.toContain("Start the update?");
+    expect(terminal.remaining()).toBe(0);
     expect(outcome).toMatchObject({
       status: "ok",
       plan: true,

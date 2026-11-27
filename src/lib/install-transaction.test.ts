@@ -455,15 +455,16 @@ describe("commit({ keepOriginalsAt }) keeps the previous managed files (#1985)",
   const previousEnv = "APP_URL=https://old.example.invalid\nOLD_ONLY=1\n";
   const previousSecret = "previous-secret-bytes\n";
 
-  /** A folder with an installed state, a begun transaction over it and every managed path replaced by new content. */
+  /** A folder with an installed state, a begun transaction over it and every managed path changed (the files by staged rename, the secrets directory in place). */
   function updatedFolder(options: { backupsParent?: boolean } = {}) {
     writeFileSync(join(targetDir, ".env-orbit"), previousEnv, { mode: 0o600 });
     mkdirSync(join(targetDir, ".orbit-secrets"), { mode: 0o700 });
     writeFileSync(join(targetDir, ".orbit-secrets", "document-kek"), previousSecret, { mode: 0o600 });
     if (options.backupsParent !== false) mkdirSync(join(targetDir, "orbit-install-backups", stamp), { recursive: true, mode: 0o700 });
     const tx = InstallTransaction.begin(targetDir, [envManaged, secretsManaged, { path: "docker-compose.yml", type: "file" }]);
-    tx.writeStagedFile(".orbit-secrets/document-kek", "new-secret-bytes\n", 0o600);
-    tx.commitMove(".orbit-secrets", "directory");
+    // An existing, non-empty directory cannot be renamed over (ENOTEMPTY; the engine commits .orbit-secrets by rename only on a
+    // fresh install), so the update's change to it is made in place, as the engine's own writes into it are.
+    writeFileSync(join(targetDir, ".orbit-secrets", "document-kek"), "new-secret-bytes\n", { mode: 0o600 });
     tx.writeStagedFile(".env-orbit", "APP_URL=https://new.example.invalid\n", 0o600);
     tx.commitMove(".env-orbit", "file");
     tx.writeStagedFile("docker-compose.yml", "services: {}\n", 0o644);
