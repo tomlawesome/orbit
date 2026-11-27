@@ -152,9 +152,17 @@ without it:
 To turn it on or off, run the installer in the deployment directory and
 choose **Configure** (it runs as an update, with a backup first), or run
 `scripts/configure.sh --set-deployment-profile processing` (or `standard`
-to turn it off) and then update. Tika cannot be reached from outside the
-machine, cannot reach the internet or the database, and is limited to 1 GiB
-of memory by default.
+to turn it off) and then update. Configure stops and removes Tika when you
+turn it off; after `configure.sh --set-deployment-profile standard` and the
+update, stop and remove it yourself:
+
+```sh
+docker compose --env-file .env-orbit --profile processing \
+  rm --stop --force orbit-tika
+```
+
+Tika cannot be reached from outside the machine, cannot reach the internet
+or the database, and is limited to 1 GiB of memory by default.
 
 ### A deployment that already runs a local model
 
@@ -166,7 +174,16 @@ With its model, Orbit also asks the model to suggest a document's provider,
 reference, type, cost, how often it recurs and its dates, and checks the
 answer against its own rules; nothing is added until you review it. The
 installer's **Configure** can keep it or move the deployment to Standard or
-Document processing, which stops and removes the model server.
+Document processing, which stops and removes the model server. Moved with
+`scripts/configure.sh --set-deployment-profile` instead, the model server
+keeps running after the update until you remove it (and so does Tika, if
+the deployment ran it and you chose `standard`: add `--profile processing`
+and `orbit-tika`):
+
+```sh
+docker compose --env-file .env-orbit --profile ai \
+  rm --stop --force orbit-ollama
+```
 
 Ollama cannot be reached from outside the machine, cannot reach the internet
 or the database, and is limited to 2 CPUs and 6 GiB of memory by default.

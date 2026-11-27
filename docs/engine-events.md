@@ -249,7 +249,9 @@ other question. Nothing is staged in the plan run.
 - The apply run gets the answers in two variables that only `install.sh`
   sets, and only for the apply run of a Configure plan; it unsets both at
   start, so a value from the caller never reaches the engine, and unsets
-  `ORBIT_INSTALL_PROFILE` for that apply run. A launcher never sets them.
+  `ORBIT_INSTALL_PROFILE` and `ORBIT_INSTALL_SCANNER` for that apply run; an
+  apply run carrying `ORBIT_INSTALL_CONFIGURE_SCANNER` never says the
+  scanner request is ignored. A launcher never sets them.
   - `ORBIT_INSTALL_CONFIGURE_PROFILE`: `standard` or `processing`; unset
     when a local-model profile is kept. It selects the profile on the
     update, over a local-model deployment too, and is written by the
@@ -1147,7 +1149,9 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   plan (v0)" above): it stages nothing, and its outcome is `status=ok
   plan=1` with `action`, `configure=1` for a Configure plan only ("Configure
   (v0)" above), `profile`, `scanner`, `from-version`,
-  `from-digest`, `to-version`, `to-digest`, `folder`, `backup-dir`
+  `from-digest`, `from-profile` and `from-scanner` (the deployment's
+  profile and scanner as the plan found them, before any Configure
+  answer), `to-version`, `to-digest`, `folder`, `backup-dir`
   (both percent-encoded), `database-volume`, `recreate` and
   `missing-config` (the names of required settings the folder lacks,
   space-separated, empty when none; never a value). Its stdin is a
@@ -1156,10 +1160,14 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   pipe unless `missing-config` is non-empty (see "Update plan (v0)").
 - `--planned` (with `--action update` only) is the apply run after a plan
   that passed: the review screen is not shown again. It needs what the plan
-  saw, `-e ORBIT_INSTALL_PLANNED_FROM_VERSION`, `_FROM_DIGEST`, `_TO_DIGEST`
-  and `_FOLDER` (percent-encoded, as the plan wrote it), and refuses before
-  anything is staged, `phase=host`, naming each value that changed, when the
-  deployment no longer matches them (another update ran in between, say).
+  saw, `-e ORBIT_INSTALL_PLANNED_FROM_VERSION`, `_FROM_DIGEST`, `_TO_DIGEST`,
+  `_FOLDER` (percent-encoded, as the plan wrote it), `_FROM_PROFILE` and
+  `_FROM_SCANNER`, and refuses before anything is staged, `phase=host`,
+  naming each value that changed, when the deployment no longer matches
+  them (another update ran in between, or `configure.sh` changed the
+  profile or scanner during the backup, say): for example `The deployment
+  changed after this update was planned (from-scanner was on, is now off);
+  nothing was changed. Run the update again to plan it afresh.`
   `ORBIT_INSTALL_BACKUP_DIR` is the absolute host path the review screen
   and the plan show.
 
