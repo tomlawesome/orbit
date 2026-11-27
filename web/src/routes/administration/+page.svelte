@@ -960,7 +960,7 @@
             <!-- The name a screen reader hears starts with the words on the button, in both states. -->
             <button class:armed={bundleArmed}
                     onclick={(event) => { if (bundleArm.tap(true, event.currentTarget)) { dismissBundleLine(); focusAfterBundleLine(); } }}>
-              {bundleArmed ? "dismiss until the next key rotation" : "dismiss"}<span class="sr-only"> (recovery bundle warning)</span></button>
+              {bundleArmed ? "dismiss until the next key rotation" : "dismiss"} <span class="sr-only">(recovery bundle warning)</span></button>
           </div>
           <p>Without one, a lost encryption key takes every document and every encrypted detail with it, for good.</p>
           <span class="sr-only" role="status">{#if bundleArmed}Press again to dismiss the recovery bundle warning until the next key rotation.{/if}</span>
