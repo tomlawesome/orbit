@@ -957,13 +957,13 @@
             <h2>No recovery bundle exported</h2>
             <span class="spacer"></span>
             <a href="https://github.com/tomlawesome/orbit/blob/main/docs/administrator-operations.md#exporting-a-recovery-bundle" target="_blank" rel="noopener noreferrer">how to export one →</a>
+            <!-- The name a screen reader hears starts with the words on the button, in both states. -->
             <button class:armed={bundleArmed}
-                    aria-label={bundleArmed ? "Press again to dismiss the recovery bundle warning until the next key rotation" : "Dismiss the recovery bundle warning"}
                     onclick={(event) => { if (bundleArm.tap(true, event.currentTarget)) { dismissBundleLine(); focusAfterBundleLine(); } }}>
-              {bundleArmed ? "dismiss until the next key rotation" : "dismiss"}</button>
+              {bundleArmed ? "dismiss until the next key rotation" : "dismiss"}<span class="sr-only"> (recovery bundle warning)</span></button>
           </div>
           <p>Without one, a lost encryption key takes every document and every encrypted detail with it, for good.</p>
-          <span class="sr" role="status">{#if bundleArmed}Press again to dismiss the recovery bundle warning until the next key rotation.{/if}</span>
+          <span class="sr-only" role="status">{#if bundleArmed}Press again to dismiss the recovery bundle warning until the next key rotation.{/if}</span>
         </div>
       {/if}
 

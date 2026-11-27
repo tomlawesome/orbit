@@ -342,8 +342,6 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
 .mission-page .warnhead .spacer{margin-left:auto}
 
 .mission-page .warncard p{font-size:0.8125rem;color:var(--ink-mid);max-width:none;line-height:1.62}
-/* said to a screen reader only: the armed step */
-.mission-page .warncard .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
 /* the acts: amber on the outside at rest, a wash under the words once armed.
    Both keep the 44px floor (ADR-0039 §6). */

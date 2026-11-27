@@ -985,7 +985,7 @@ themselves (press "dismiss", then press again to confirm); it stays away until
 the next completed key rotation brings it back, unless a bundle has been
 recorded by then.
 
-![The "No recovery bundle exported" card, persistent until a bundle is recorded](images/admin-no-recovery-bundle.png)
+![The "No recovery bundle exported" warning on the administration page](images/admin-no-recovery-bundle.png)
 
 To use a recovery bundle, run `bash scripts/import-recovery-bundle.sh
 <recovery.tar>` (it asks for the passphrase, then for `IMPORT RECOVERY`, then
