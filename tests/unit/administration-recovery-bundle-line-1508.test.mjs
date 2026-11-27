@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { fixtureApi } from "../support/fixture-api.mjs";
@@ -347,5 +349,94 @@ describe("the dismiss control keeps the phone's 44px floor (§4; ADR-0039 §6)",
   it("leaves the whole pocket, the new sheet's controls included, with no tap-floor finding", () => {
     const problems = tapFloorProblems(sources);
     expect(problems, problems.join("\n")).toEqual([]);
+  });
+});
+
+/*
+ * #1508, second round (review note 1508-review, item 2): the line speaks to a
+ * screen reader and keeps focus. Read from the sources as text, the way the
+ * tap-floor reads above do, and kept loose: any wiring that puts the armed
+ * step into a live region, names the desk's button for what it dismisses, and
+ * moves focus to a following heading on dismissal passes. Variable and
+ * function names are not pinned. The shape to expect for the announcement is
+ * settings/pocket.svelte's: an arm-change handler (`onarm`) sets state, and a
+ * `role="status"` line reads it out.
+ */
+describe("the line's announcements and focus, read from the sources (#1508 second round)", () => {
+  const read = (/** @type {string} */ name) =>
+    readFileSync(fileURLToPath(new URL(`../../web/src/routes/administration/${name}`, import.meta.url)), "utf8");
+  const desk = read("+page.svelte");
+  const pocket = read("pocket.svelte");
+
+  /** The text of every live region in some markup: role="status", aria-live, or an output element. */
+  const liveRegions = (/** @type {string} */ markup) => [
+    ...[...markup.matchAll(/<(?!button\b)([a-z][\w-]*)\b[^>]*?(?:\brole=["']status["']|\baria-live=)[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => m[2]),
+    ...[...markup.matchAll(/<output\b[^>]*>([\s\S]*?)<\/output>/g)].map((m) => m[1]),
+  ];
+  /** A live region that reads out the arm: it holds an expression, or says the armed words. */
+  const readsOutTheArm = (/** @type {string} */ inner) => /\{|dismiss|again|press|arm/iu.test(inner);
+  /** From a definition's start to the end of that function: the next line that closes at two spaces of indent. */
+  const bodyAt = (/** @type {string} */ src, /** @type {number} */ start) => {
+    const end = src.indexOf("\n  }", start);
+    return src.slice(start, end === -1 ? start + 800 : end + 4);
+  };
+  /** Whether a snippet calls `.focus(` itself or calls a function of the same file that does. */
+  const focuses = (/** @type {string} */ src, /** @type {string} */ snippet) => {
+    if (/\.focus\(/u.test(snippet)) return true;
+    for (const [, name] of snippet.matchAll(/\b([A-Za-z_$][\w$]*)\(/gu)) {
+      const escaped = name.replace(/\$/gu, "\\$");
+      const at = src.search(new RegExp(`(?:function\\s+${escaped}\\b|(?:const|let)\\s+${escaped}\\s*=)`, "u"));
+      if (at !== -1 && /\.focus\(/u.test(bodyAt(src, at))) return true;
+    }
+    return false;
+  };
+
+  const lineStart = desk.indexOf("{#if bundleLineShown(view)}");
+  const deskBlock = desk.slice(lineStart, desk.indexOf("{#if view.failed.rotation}", lineStart));
+  const sheetStart = pocket.indexOf('reading?.id === "bundle"');
+  const sheetBlock = pocket.slice(sheetStart, pocket.indexOf("</Sheet>", sheetStart));
+  const deskButton = (() => {
+    const tap = desk.indexOf("bundleArm.tap(");
+    return desk.slice(desk.lastIndexOf("<button", tap), desk.indexOf("</button>", tap) + "</button>".length);
+  })();
+
+  it("finds the line on the desk and the bundle branch of the phone's sheet", () => {
+    expect(lineStart, "the desk's {#if bundleLineShown(view)} block").toBeGreaterThanOrEqual(0);
+    expect(sheetStart, "the phone sheet's bundle branch").toBeGreaterThanOrEqual(0);
+    expect(deskButton).toContain("bundleArm.tap(");
+  });
+
+  it("names the desk's dismiss button for the warning it dismisses, not only 'dismiss'", () => {
+    const openTag = deskButton.slice(0, deskButton.search(/[^=]>/u) + 2);
+    const inner = deskButton.slice(openTag.length);
+    const labelled = /aria-label\s*=\s*(?:"[^"]*recovery bundle[^"]*"|\{[^}]*recovery bundle[^}]*\})/iu.test(openTag);
+    const labelledBy = /aria-labelledby\s*=/u.test(openTag);
+    const hiddenText = /recovery bundle/iu.test(inner);
+    expect(labelled || labelledBy || hiddenText, `an accessible name that names the recovery-bundle warning:\n${deskButton}`).toBe(true);
+  });
+
+  it("announces the armed step on the desk: a live region in the line that reads out the arm", () => {
+    const regions = [...liveRegions(deskBlock), ...liveRegions(desk).filter((one) => /bundle|dismiss/iu.test(one))];
+    expect(regions.some(readsOutTheArm), "a role=status or aria-live element tied to the armed dismissal").toBe(true);
+  });
+
+  it("announces the armed step on the phone: the sheet's arm button reports its arm, and a live region reads it out", () => {
+    expect(sheetBlock, "an arm-change handler on the dismiss button").toMatch(/\bonarm\s*=|bind:armed\b/u);
+    const regions = [...liveRegions(sheetBlock), ...liveRegions(pocket).filter((one) => /bundle|dismiss/iu.test(one))];
+    expect(regions.some(readsOutTheArm), "a role=status or aria-live element tied to the armed dismissal").toBe(true);
+  });
+
+  it("moves focus on the desk when the line is dismissed, and a heading after the line can take it", () => {
+    const handler = bodyAt(desk, desk.search(/(?:const|let)\s+dismissBundleLine\b|function\s+dismissBundleLine\b/u));
+    expect(focuses(desk, handler + deskButton), "the dismissal calls .focus() on something").toBe(true);
+    expect(desk.slice(lineStart), "a heading after the line with tabindex=\"-1\"").toMatch(/<h[1-6]\b[^>]*\btabindex=["']-1["']/u);
+  });
+
+  it("moves focus on the phone when the line is dismissed, and a heading after the alerts can take it", () => {
+    const arm = sheetBlock.slice(sheetBlock.indexOf("<ArmButton"), sheetBlock.indexOf("/>", sheetBlock.indexOf("<ArmButton")) + 2);
+    expect(arm, "the sheet's ArmButton").toContain("<ArmButton");
+    const sharedHandler = bodyAt(desk, desk.search(/(?:const|let)\s+dismissBundleLine\b|function\s+dismissBundleLine\b/u));
+    expect(focuses(pocket, arm) || focuses(desk, sharedHandler), "the dismissal calls .focus() on something").toBe(true);
+    expect(pocket.slice(pocket.indexOf('data-ad="alerts"')), "a heading after the alerts with tabindex=\"-1\"").toMatch(/<h[1-6]\b[^>]*\btabindex=["']-1["']/u);
   });
 });
