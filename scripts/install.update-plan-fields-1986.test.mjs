@@ -143,8 +143,8 @@ describe("rollback-needs is twice needs (#1986)", () => {
       FAKE_STAT_BLOCKS: "999999999999999",
       FAKE_STAT_BSIZE: "9999999",
     });
-    expect(result.stderr).not.toContain("must both be byte counts");
-    expect(result.stdout).not.toContain("must both be byte counts");
+    expect(result.stderr).not.toContain("be byte counts");
+    expect(result.stdout).not.toContain("be byte counts");
     const { fields } = onlyPlan(result);
     expect(fields.needs).toBe("999999999999999998");
     expect(fields.free).toBe(String(CAP));

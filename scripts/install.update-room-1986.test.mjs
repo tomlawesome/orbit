@@ -367,7 +367,7 @@ describe("install.sh --update: the ready line came, then the readiness check fai
 // The free figure is capped (#1986): the engine accepts at most 18 digits in
 // ORBIT_INSTALL_BACKUP_FREE, so a filesystem that reports enormous free space
 // is read as 999999999999999999 bytes, never wrapped in bash arithmetic and
-// never refused as "must both be byte counts". "Got past the room check" is
+// never refused for figures that are not byte counts. "Got past the room check" is
 // what the tests above look at: exit 0, no "Not enough room", no backup-space
 // refusal event, and the plan line carries the figure.
 // Choice: the shims are extended (FAKE_STAT_BLOCKS, FAKE_STAT_BSIZE,
@@ -382,8 +382,8 @@ describe("install.sh --update: an enormous free space is capped, not wrapped (#1
   const expectRoomEnough = (result) => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).not.toContain("Not enough room");
-    expect(result.stderr).not.toContain("must both be byte counts");
-    expect(result.stdout).not.toContain("must both be byte counts");
+    expect(result.stderr).not.toContain("be byte counts");
+    expect(result.stdout).not.toContain("be byte counts");
     expect(refusalEvents(result.stdout)).toEqual([]);
   };
 
