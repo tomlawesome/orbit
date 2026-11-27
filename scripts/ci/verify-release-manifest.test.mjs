@@ -1,6 +1,6 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -84,6 +84,14 @@ function writeSignature(sigPath, derBuffer) {
   writeFileSync(sigPath, derBuffer.toString("base64"));
 }
 
+/**
+ * The rehearsal's way of naming a throwaway key (#1231, architecture ruling
+ * 2026-11-27). The release key is the committed cosign.pub and nothing else
+ * can replace it; ORBIT_REHEARSAL_PUBLIC_KEY counts only beside
+ * ORBIT_PUBLISH_REHEARSAL=true.
+ */
+const rehearsalKey = (publicPem) => ({ ORBIT_PUBLISH_REHEARSAL: "true", ORBIT_REHEARSAL_PUBLIC_KEY: publicPem });
+
 function run({ manifestPath, sigPath, args, env = {}, dropEnv = [] } = {}) {
   const dir = makeDir("verify-release-manifest-");
   const cosign = join(dir, "cosign");
@@ -96,6 +104,7 @@ function run({ manifestPath, sigPath, args, env = {}, dropEnv = [] } = {}) {
     ...env,
   };
   for (const name of dropEnv) delete fullEnv[name];
+  for (const [name, value] of Object.entries(fullEnv)) if (value === undefined) delete fullEnv[name];
 
   const finalArgs = args ?? [manifestPath, sigPath];
   return failOnProcessDeadline(
@@ -113,7 +122,7 @@ describe("verify-release-manifest.sh", () => {
     const sigPath = `${manifestPath}.sig`;
     writeSignature(sigPath, sign(manifestPath, privatePem));
 
-    const result = run({ manifestPath, sigPath, env: { COSIGN_PUBLIC_KEY: publicPem } });
+    const result = run({ manifestPath, sigPath, env: rehearsalKey(publicPem) });
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("verified");
@@ -132,7 +141,7 @@ describe("verify-release-manifest.sh", () => {
     // signed, the way a corrupted or substituted download would look.
     writeFileSync(manifestPath, JSON.stringify({ hello: "tampered" }));
 
-    const result = run({ manifestPath, sigPath, env: { COSIGN_PUBLIC_KEY: publicPem } });
+    const result = run({ manifestPath, sigPath, env: rehearsalKey(publicPem) });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("openssl could not verify");
   });
@@ -146,7 +155,7 @@ describe("verify-release-manifest.sh", () => {
     const sigPath = `${manifestPath}.sig`;
     writeSignature(sigPath, sign(manifestPath, otherPrivate));
 
-    const result = run({ manifestPath, sigPath, env: { COSIGN_PUBLIC_KEY: publicPem } });
+    const result = run({ manifestPath, sigPath, env: rehearsalKey(publicPem) });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("openssl could not verify");
   });
@@ -158,7 +167,7 @@ describe("verify-release-manifest.sh", () => {
     writeFileSync(manifestPath, JSON.stringify({ hello: "orbit" }));
     const sigPath = join(dir, "orbit-release-manifest.json.sig");
 
-    const result = run({ manifestPath, sigPath, env: { COSIGN_PUBLIC_KEY: publicPem } });
+    const result = run({ manifestPath, sigPath, env: rehearsalKey(publicPem) });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("no signature at");
   });
@@ -171,7 +180,7 @@ describe("verify-release-manifest.sh", () => {
     const sigPath = `${manifestPath}.sig`;
     writeFileSync(sigPath, "");
 
-    const result = run({ manifestPath, sigPath, env: { COSIGN_PUBLIC_KEY: publicPem } });
+    const result = run({ manifestPath, sigPath, env: rehearsalKey(publicPem) });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("is empty");
   });
@@ -182,7 +191,7 @@ describe("verify-release-manifest.sh", () => {
     const result = run({
       manifestPath: join(dir, "missing.json"),
       sigPath: join(dir, "missing.json.sig"),
-      env: { COSIGN_PUBLIC_KEY: publicPem },
+      env: rehearsalKey(publicPem),
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("no manifest at");
@@ -195,7 +204,7 @@ describe("verify-release-manifest.sh", () => {
     writeFileSync(manifestPath, JSON.stringify({ hello: "orbit" }));
     writeSignature(`${manifestPath}.sig`, sign(manifestPath, privatePem));
 
-    const result = run({ args: [manifestPath], env: { COSIGN_PUBLIC_KEY: publicPem } });
+    const result = run({ args: [manifestPath], env: rehearsalKey(publicPem) });
     expect(result.status).toBe(0);
   });
 
@@ -210,7 +219,7 @@ describe("verify-release-manifest.sh", () => {
     const result = run({
       manifestPath,
       sigPath,
-      env: { COSIGN_PUBLIC_KEY: publicPem, STUB_COSIGN_EXIT: "1" },
+      env: { ...rehearsalKey(publicPem), STUB_COSIGN_EXIT: "1" },
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("cosign could not verify");
@@ -224,7 +233,7 @@ describe("verify-release-manifest.sh", () => {
     const sigPath = `${manifestPath}.sig`;
     writeFileSync(sigPath, "not valid base64 !!! @@@");
 
-    const result = run({ manifestPath, sigPath, env: { COSIGN_PUBLIC_KEY: publicPem } });
+    const result = run({ manifestPath, sigPath, env: rehearsalKey(publicPem) });
     expect(result.status).toBe(1);
   });
 
@@ -237,9 +246,85 @@ describe("verify-release-manifest.sh", () => {
     const result = run({
       manifestPath,
       sigPath: `${manifestPath}.sig`,
-      env: { COSIGN_PUBLIC_KEY: join(dir, "nonexistent.pub") },
+      env: rehearsalKey(join(dir, "nonexistent.pub")),
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("validation public key is not at");
+  });
+});
+
+/*
+ * #1231, architecture ruling 2026-11-27 (key split): which public key the
+ * verifier trusts. The cosign stub accepts any key, so what is proved here is
+ * the openssl half, which fails unless the right key verified the signature.
+ */
+describe("verify-release-manifest.sh and which key it trusts (#1231)", () => {
+  const releaseKey = realpathSync(join(dirname(script), "..", "..", "cosign.pub"));
+  const signedFixture = () => {
+    const dir = makeDir("fixture-");
+    const { privatePem, publicPem } = generateKeyPair(dir);
+    const manifestPath = join(dir, "orbit-release-manifest.json");
+    writeFileSync(manifestPath, JSON.stringify({ hello: "orbit" }));
+    const sigPath = `${manifestPath}.sig`;
+    writeSignature(sigPath, sign(manifestPath, privatePem));
+    return { manifestPath, sigPath, publicPem };
+  };
+
+  it("trusts the committed cosign.pub when no variable names a key: a throwaway signature is refused", () => {
+    const { manifestPath, sigPath } = signedFixture();
+    const result = run({ manifestPath, sigPath });
+    expect(result.status).toBe(1);
+    expect(result.stdout).not.toContain("verified");
+  });
+
+  it("honours ORBIT_REHEARSAL_PUBLIC_KEY when ORBIT_PUBLISH_REHEARSAL=true is also set", () => {
+    const { manifestPath, sigPath, publicPem } = signedFixture();
+    const result = run({ manifestPath, sigPath, env: rehearsalKey(publicPem) });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
+  it("refuses ORBIT_REHEARSAL_PUBLIC_KEY on its own, naming both variables, before verifying anything", () => {
+    const { manifestPath, sigPath, publicPem } = signedFixture();
+    const result = run({ manifestPath, sigPath, env: { ORBIT_REHEARSAL_PUBLIC_KEY: publicPem } });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("ORBIT_REHEARSAL_PUBLIC_KEY");
+    expect(result.stderr).toContain("ORBIT_PUBLISH_REHEARSAL");
+    expect(result.stdout).not.toContain("verified");
+  });
+
+  it("refuses ORBIT_REHEARSAL_PUBLIC_KEY when ORBIT_PUBLISH_REHEARSAL is anything but true", () => {
+    const { manifestPath, sigPath, publicPem } = signedFixture();
+    for (const value of ["false", "1", ""]) {
+      const result = run({
+        manifestPath,
+        sigPath,
+        env: { ORBIT_PUBLISH_REHEARSAL: value, ORBIT_REHEARSAL_PUBLIC_KEY: publicPem },
+      });
+      expect(result.status, `ORBIT_PUBLISH_REHEARSAL=${value}`).not.toBe(0);
+      // A refusal of the pair, not a signature that failed against the committed key.
+      expect(result.stderr, `ORBIT_PUBLISH_REHEARSAL=${value}`).toContain("ORBIT_REHEARSAL_PUBLIC_KEY");
+      expect(result.stdout).not.toContain("verified");
+    }
+  });
+
+  it("refuses COSIGN_PUBLIC_KEY whenever it is set, even with a key that would verify, pointing at docs/releasing.md", () => {
+    const { manifestPath, sigPath, publicPem } = signedFixture();
+    const result = run({ manifestPath, sigPath, env: { COSIGN_PUBLIC_KEY: publicPem } });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("COSIGN_PUBLIC_KEY");
+    expect(result.stderr).toContain("docs/releasing.md");
+    expect(result.stderr).toContain("do not create any COSIGN_* variables");
+    expect(result.stdout).not.toContain("verified");
+  });
+
+  it("refuses COSIGN_PUBLIC_KEY beside the rehearsal pair, and when it is empty, and when it names the committed key", () => {
+    const { manifestPath, sigPath, publicPem } = signedFixture();
+    for (const value of [publicPem, "", releaseKey]) {
+      const result = run({ manifestPath, sigPath, env: { ...rehearsalKey(publicPem), COSIGN_PUBLIC_KEY: value } });
+      expect(result.status, `COSIGN_PUBLIC_KEY=${JSON.stringify(value)}`).not.toBe(0);
+      expect(result.stderr).toContain("do not create any COSIGN_* variables");
+      expect(result.stdout).not.toContain("verified");
+    }
   });
 });

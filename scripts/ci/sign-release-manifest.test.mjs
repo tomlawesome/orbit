@@ -192,7 +192,12 @@ describe("sign-release-manifest.sh", () => {
     expect(signed.status, signed.stderr).toBe(0);
     const verified = spawnSync("bash", [join(repoRoot, "scripts", "ci", "verify-release-manifest.sh"), manifestPath], {
       cwd: repoRoot,
-      env: { ...process.env, ORBIT_COSIGN: realCosign, COSIGN_PUBLIC_KEY: join(dir, "cosign.pub") },
+      env: {
+        ...process.env,
+        ORBIT_COSIGN: realCosign,
+        ORBIT_PUBLISH_REHEARSAL: "true",
+        ORBIT_REHEARSAL_PUBLIC_KEY: join(dir, "cosign.pub"),
+      },
       encoding: "utf8",
     });
     expect(verified.status, verified.stderr).toBe(0);
