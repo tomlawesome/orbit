@@ -730,9 +730,10 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 2/2 (job 67898) · `Hook timed out in 10000ms` in the beforeAll that compiles the desk with Svelte's compiler, in a 1235 s shard on a loaded runner; the change touches neither. First sighting.
 
-## tests/unit/v19-tour-chapter-other-households.test.mjs (whole file: an uncaught error after its tests)
+## tests/unit/v19-tour-chapter-other-households.test.mjs and tests/unit/v19-film-destroy-race.test.mjs (whole file: an uncaught error after its tests)
 
 - 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 1/2 (job 67897) · `ReferenceError: window is not defined` from a veil.js timer (removeListeners, veil.js:282, via teardownOverlay's setTimeout at veil.js:405) firing after the file's window stub was gone; vitest counted it as an unhandled error. The change touches neither. First sighting.
+- 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 2/2 (job 68775) · the same `ReferenceError: window is not defined` from the veil.js timer (removeListeners, veil.js:282, via teardownOverlay at veil.js:343 and the setTimeout at veil.js:405), this time counted against `v19-film-destroy-race.test.mjs`, in a 1268 s shard on a loaded runner; no test failed for it. Second sighting.
 
 ## src/server/boot.test.ts "scanner readiness diagnostics > reports a failed first ping as starting and temporarily blocks uploads"
 
@@ -757,3 +758,15 @@ timeout on this one case rather than a global raise.
 ## scripts/installer-ui.test.mjs "installer semantic UI > survives a signal storm across live menu redraws without a parse error (#625)"
 
 - 2026-11-27 · !1510 fix/1982-image-pins 68afc7808 (image pins and policy only) · pipeline for !1510 / fast 1/2 (job 68405) · the output lacked `STATUS=130 RESTORED=yes`: the menu was still redrawing when the test's read ended, on a loaded runner; the change touches no installer code. First sighting.
+
+## scripts/install.rollback.test.mjs "install.sh: an interrupt rolls a fresh install back (#1456) > on SIGINT: exits non-zero, restores the folder, removes the attempt's volumes by exact name, and a retry installs"
+
+- 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 1/2 (job 68774) · `expected [ 'orbit_orbit-db-data', …(1) ] to deeply equal [ 'orbit_orbit-clamav-data', …(2) ]`: two volume names were removed where three were expected, after 22.8 s in a 1016 s shard on a loaded runner. Load is the likely cause, not proven: a second failure on retry is treated as a real fault and gets an issue. First sighting.
+
+## src/cli/orbit.configure.test.ts "orbit configure --set-deployment-profile > wrong argument count exits 2 with a usage message"
+
+- 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 1/2 (job 68774) · `runCli: the child was killed after its 30000ms deadline without exiting`, in a 1016 s shard on a loaded runner. Second sighting: the first is in batch-a's copy of this file (2026-11-26, !1487, pipeline 5489, job 66191, `Hook timed out in 10000ms`) and joins this heading when batch-a lands.
+
+## scripts/release-readiness-limits-1866.test.mjs "every wait is bounded (R6) > times out when fetch ignores the signal and never settles"
+
+- 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 2/2 (job 68775) · `Test timed out in 5000ms`, in a 1268 s shard on a loaded runner. First sighting.
