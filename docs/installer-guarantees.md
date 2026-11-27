@@ -1188,7 +1188,7 @@ and a separate `--recover` manual-recovery mode for crash safety.
 2. Requires `git` to be present before doing anything.
    `update-and-start.sh:8` — category: input-validation — criticality: LOW
 3. Updates via `git pull --ff-only` — refuses to perform a merge/rebase if local and remote history have diverged, instead of silently creating a merge commit or discarding state.
-   `update-and-start.sh:10` — category: refusal / provenance-immutability — criticality: HIGH
+   `update-and-start.sh:10`, `scripts/update-and-start.test.mjs` — category: refusal / provenance-immutability — criticality: HIGH
 4. Delegates to `deploy-container.sh --build`, inheriting all of that script's guarantees (immutable image tagging, pre-update backup, health-gated cutover).
    `update-and-start.sh:11` — category: deployment-correctness — criticality: MEDIUM
 
