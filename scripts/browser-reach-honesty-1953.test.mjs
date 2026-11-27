@@ -21,13 +21,27 @@ const TREE = execFileSync("git", ["ls-tree", "-r", "--name-only", "-z", "HEAD"],
   .split("\0")
   .filter(Boolean);
 
+// Each whole-tree walk or file read below runs once per file run and is shared
+// by every test that needs it: the scan reads about a thousand files.
+const once = (compute) => {
+  let value;
+  let done = false;
+  return () => {
+    if (!done) {
+      value = compute();
+      done = true;
+    }
+    return value;
+  };
+};
+
 const plain = (pattern) => new RegExp(pattern.source, pattern.flags.replaceAll("g", "").replaceAll("y", ""));
 const classes = () => classifier.BROWSER_UNREACHABLE_CLASSES.map(({ name, pattern }) => ({ name, pattern: plain(pattern) }));
 
 // --- .dockerignore, as Docker reads it (later lines win, ! re-includes) ---------
 
-function dockerignoreRules() {
-  return read(".dockerignore")
+const dockerignoreRules = once(() =>
+  read(".dockerignore")
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith("#"))
@@ -46,8 +60,8 @@ function dockerignoreRules() {
       }
       // A pattern naming a directory excludes everything below it.
       return { negate, regex: new RegExp(`^${source}(?:/.*)?$`, "u") };
-    });
-}
+    }),
+);
 
 function dockerignored(path, rules) {
   let ignored = false;
@@ -58,7 +72,7 @@ function dockerignored(path, rules) {
 // --- the Dockerfile's runtime stage ----------------------------------------------
 
 /** The build-context sources of every COPY in the last stage (no --from=). */
-function runtimeCopySources() {
+const runtimeCopySources = once(() => {
   const lines = read("Dockerfile").replace(/\\\r?\n/gu, " ").split("\n");
   const lastFrom = lines.reduce((at, line, index) => (/^\s*FROM\s/iu.test(line) ? index : at), -1);
   expect(lastFrom).toBeGreaterThan(-1);
@@ -72,7 +86,7 @@ function runtimeCopySources() {
     sources.push(...operands.slice(0, -1).map((source) => source.replace(/^\.\//u, "").replace(/\/+$/u, "")));
   }
   return sources;
-}
+});
 
 function coveredBy(path, source) {
   if (source === "." || source === "") return true;
@@ -133,9 +147,7 @@ function codeLines(path, text) {
   return code.split("\n");
 }
 
-let scanSetCache = null;
-function scanSet() {
-  if (scanSetCache) return scanSetCache;
+const scanSet = once(() => {
   const sources = runtimeCopySources();
   const runtimeScripts = TREE.filter(
     (path) => /\.(?:sh|[cm]?js)$/u.test(path) && sources.some((source) => coveredBy(path, source)),
@@ -159,9 +171,8 @@ function scanSet() {
       (/^src\//u.test(path) && !/\.test\.[^/]+$/u.test(path)) ||
       /^drizzle\//u.test(path),
   );
-  scanSetCache = [...new Set([...files, "scripts/test-frontend.sh", ...runtimeScripts, ...composeFiles])].filter((path) => CODE.test(path));
-  return scanSetCache;
-}
+  return [...new Set([...files, "scripts/test-frontend.sh", ...runtimeScripts, ...composeFiles])].filter((path) => CODE.test(path));
+});
 
 function referencePatterns() {
   const rootMarkdown = TREE.filter((path) => /^[^/]+\.md$/u.test(path)).map((path) => path.replaceAll(".", "\\."));
@@ -213,10 +224,8 @@ function coverage(hits, allowed) {
   };
 }
 
-let hitsCache = null;
 /** Every reference on a code line of the scanned files: { file, line, name, text }. */
-function scanHits() {
-  if (hitsCache) return hitsCache;
+const scanHits = once(() => {
   const patterns = referencePatterns();
   const hits = [];
   for (const path of scanSet()) {
@@ -226,9 +235,8 @@ function scanHits() {
       }
     });
   }
-  hitsCache = hits;
   return hits;
-}
+});
 
 describe("honesty 2: no browser-run file refers to an unreachable class", () => {
   it("scans the files the ruling lists", () => {
