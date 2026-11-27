@@ -47,7 +47,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 
 /** Real (non-dry-run) commands the server received, in order. */
 let commands = [];
-/** Items the server holds, by id: the title it stored. */
+/** Items the server holds, by id: the title and version it stored. */
 let stored = new Map();
 /** Whether the next applied command's answer is lost on the way back. */
 let loseNextAnswer = true;
@@ -71,10 +71,21 @@ beforeEach(() => {
       if (body.dryRun) return json({});
       commands.push(body);
       const item = itemOf(body);
-      if (stored.has(item.id)) {
-        return json({ error: { code: "version_required", message: "This item changed on another device; refresh and try again" } }, 409);
+      // The real rule (workspace-repository.ts:765-797): an existing item needs item.version v,
+      // accepted only while the stored version is v-1; a new item is stored at version 1.
+      const held = stored.get(item.id);
+      if (held) {
+        if (item.version === undefined) {
+          return json({ error: { code: "version_required", message: "This item changed on another device; refresh and try again" } }, 409);
+        }
+        if (held.version !== item.version - 1) {
+          return json({ error: { code: "version_conflict", message: "This item changed on another device; refresh and try again" } }, 409);
+        }
+        held.version = item.version;
+        held.title = item.title ?? item.name;
+      } else {
+        stored.set(item.id, { version: 1, title: item.title ?? item.name });
       }
-      stored.set(item.id, item.title ?? item.name);
       if (loseNextAnswer) {
         loseNextAnswer = false;
         throw new TypeError("Failed to fetch"); // applied, but the answer never arrives
@@ -118,45 +129,99 @@ let mounted = null;
 const settle = async () => { await vi.advanceTimersByTimeAsync(400); };
 const text = (id) => document.getElementById(id)?.textContent ?? "";
 
+/**
+ * Surface drivers: each returns { start, setTitle, pressAdd, note }.
+ * start(title) fills the form so Add is ready to press.
+ */
+const deskDriver = async () => {
+  document.body.innerHTML = MARKUP;
+  const { mountCreate } = await import("../../web/src/routes/create/create.behaviour.js");
+  mounted = mountCreate({ importance: { get: () => "normal", setColour: () => {} } });
+  await settle();
+  const setTitle = async (/** @type {string} */ value) => {
+    const field = document.getElementById("f-name");
+    field.value = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+  };
+  const card = document.getElementById("card");
+  return {
+    start: async (/** @type {string} */ title) => {
+      await setTitle(title);
+      document.querySelector("#sections button")?.dispatchEvent(new Event("click", { bubbles: true }));
+      await settle();
+    },
+    setTitle,
+    pressAdd: async () => { card.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true })); await settle(); },
+    note: () => text("save-note"),
+  };
+};
+
+const phoneDriver = async () => {
+  const { mount, unmount, flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
+  const { default: Pocket } = await import(/* @vite-ignore */ compiledPocket);
+  const component = mount(Pocket, { target: document.body });
+  unmountPocket = () => unmount(component);
+  await settle();
+  expect(entryForm.props, "the form is on screen").not.toBeNull();
+  const setTitle = async (/** @type {string} */ name) => {
+    entryForm.props.entry = { ...entryForm.props.entry, importance: "normal", name, sectionId: "s-home" };
+    flushSync();
+    await settle();
+  };
+  return {
+    start: setTitle,
+    setTitle,
+    pressAdd: async () => {
+      document.getElementById("pocket-entry")?.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+      await settle();
+    },
+    note: () => document.querySelector(".pk-problem")?.textContent ?? "",
+  };
+};
+
+/** Press Add once with the answer lost; returns the draft id the server now holds. */
+const loseFirstAnswer = async (form) => {
+  await form.start("Boiler cover");
+  await form.pressAdd();
+  expect(commands, "the first press reached the server").toHaveLength(1);
+  expect(goto, "no verdict, so the form stays open").not.toHaveBeenCalled();
+  expect(form.note(), "the form shows its no-verdict message").toMatch(/couldn.t reach Orbit/u);
+  const draftId = itemOf(commands[0]).id;
+  expect([...stored.keys()]).toEqual([draftId]);
+  expect(stored.get(draftId)).toEqual({ version: 1, title: "Boiler cover" });
+  return draftId;
+};
+
 describe("#1394 note 72224: the desk form after a lost answer", () => {
-  it("does not claim success on the retry while the member's edited title was never stored", async () => {
-    document.body.innerHTML = MARKUP;
-    const { mountCreate } = await import("../../web/src/routes/create/create.behaviour.js");
-    mounted = mountCreate({ importance: { get: () => "normal", setColour: () => {} } });
-    await settle();
-    const type = (id, value) => {
-      const field = document.getElementById(id);
-      field.value = value;
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-    };
-    const card = document.getElementById("card");
-    const pressAdd = async () => { card.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true })); await settle(); };
+  it("saves the member's edit as an edit under version 2 after a lost answer", async () => {
+    const form = await deskDriver();
+    const draftId = await loseFirstAnswer(form);
+    await form.setTitle("Boiler cover (edited)");
+    await form.pressAdd();
+    expect(itemOf(commands[1]).id, "the retry reuses the draft id").toBe(draftId);
+    expect(goto, "the form went to /home").toHaveBeenCalled();
+    expect(stored.get(draftId)?.title, "the server holds the edited title").toBe("Boiler cover (edited)");
+    expect(stored.get(draftId)?.version, "saved as an edit").toBe(2);
+  });
 
-    type("f-name", "Boiler cover");
-    document.querySelector("#sections button")?.dispatchEvent(new Event("click", { bubbles: true }));
-    await settle();
+  it("goes to /home with exactly 2 commands when nothing changed since the lost send", async () => {
+    const form = await deskDriver();
+    const draftId = await loseFirstAnswer(form);
+    await form.pressAdd();
+    expect(commands, "the retry was sent once and no third command followed").toHaveLength(2);
+    expect(goto, "the form went to /home").toHaveBeenCalled();
+    expect(stored.get(draftId)?.title).toBe("Boiler cover");
+  });
 
-    // 1. First press: the server stores the item, the answer is lost.
-    await pressAdd();
-    expect(commands, "the first press reached the server").toHaveLength(1);
-    expect(goto, "no verdict, so the form stays open").not.toHaveBeenCalled();
-    expect(text("save-note"), "the form shows its no-verdict message").toMatch(/couldn.t reach Orbit/u);
-    const draftId = itemOf(commands[0]).id;
-    expect([...stored.keys()]).toEqual([draftId]);
-
-    // 2. The member edits the title.
-    type("f-name", "Boiler cover (edited)");
-    await settle();
-
-    // 3. Second press: refused version_required, because the draft id exists.
-    await pressAdd();
-    expect(commands, "the retry was sent and refused version_required").toHaveLength(2);
-    expect(itemOf(commands[1]).id).toBe(draftId);
-
-    // Edits are not silently lost: if the form says it saved, the server holds the edit.
-    if (goto.mock.calls.length > 0) {
-      expect(stored.get(draftId), "the form went to /home as saved, so the server must hold the edited title").toBe("Boiler cover (edited)");
-    }
+  it("does not claim it saved when another device edited the item in between", async () => {
+    const form = await deskDriver();
+    const draftId = await loseFirstAnswer(form);
+    stored.get(draftId).version = 2; // another device edited it
+    await form.setTitle("Boiler cover (edited)");
+    await form.pressAdd();
+    expect(goto, "not saved, so the form stays open").not.toHaveBeenCalled();
+    expect(form.note(), "the form says it was not saved").not.toBe("");
   });
 });
 
@@ -195,44 +260,33 @@ let unmountPocket = null;
 afterEach(() => { unmountPocket?.(); unmountPocket = null; entryForm.props = null; });
 
 describe("#1977: the phone form after a lost answer", () => {
-  it("does not claim success on the retry while the member's edited title was never stored", async () => {
-    const { mount, unmount, flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
-    const { default: Pocket } = await import(/* @vite-ignore */ compiledPocket);
-    const component = mount(Pocket, { target: document.body });
-    unmountPocket = () => unmount(component);
-    await settle();
-    expect(entryForm.props, "the form is on screen").not.toBeNull();
-    const setTitle = async (/** @type {string} */ name) => {
-      entryForm.props.entry = { ...entryForm.props.entry, importance: "normal", name, sectionId: "s-home" };
-      flushSync();
-      await settle();
-    };
-    const pressAdd = async () => {
-      document.getElementById("pocket-entry")?.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-      await settle();
-    };
+  it("saves the member's edit as an edit under version 2 after a lost answer", async () => {
+    const form = await phoneDriver();
+    const draftId = await loseFirstAnswer(form);
+    await form.setTitle("Boiler cover (edited)");
+    await form.pressAdd();
+    expect(itemOf(commands[1]).id, "the retry reuses the draft id").toBe(draftId);
+    expect(goto, "the form went to /home").toHaveBeenCalled();
+    expect(stored.get(draftId)?.title, "the server holds the edited title").toBe("Boiler cover (edited)");
+    expect(stored.get(draftId)?.version, "saved as an edit").toBe(2);
+  });
 
-    await setTitle("Boiler cover");
+  it("goes to /home with exactly 2 commands when nothing changed since the lost send", async () => {
+    const form = await phoneDriver();
+    const draftId = await loseFirstAnswer(form);
+    await form.pressAdd();
+    expect(commands, "the retry was sent once and no third command followed").toHaveLength(2);
+    expect(goto, "the form went to /home").toHaveBeenCalled();
+    expect(stored.get(draftId)?.title).toBe("Boiler cover");
+  });
 
-    // 1. First press: the server stores the item, the answer is lost.
-    await pressAdd();
-    expect(commands, "the first press reached the server").toHaveLength(1);
-    expect(goto, "no verdict, so the form stays open").not.toHaveBeenCalled();
-    expect(document.querySelector(".pk-problem")?.textContent ?? "", "the form shows its no-verdict message").toMatch(/couldn.t reach Orbit/u);
-    const draftId = itemOf(commands[0]).id;
-    expect([...stored.keys()]).toEqual([draftId]);
-
-    // 2. The member edits the title.
-    await setTitle("Boiler cover (edited)");
-
-    // 3. Second press: refused version_required, because the draft id exists.
-    await pressAdd();
-    expect(commands, "the retry was sent and refused version_required").toHaveLength(2);
-    expect(itemOf(commands[1]).id).toBe(draftId);
-
-    // Edits are not silently lost: if the form says it saved, the server holds the edit.
-    if (goto.mock.calls.length > 0) {
-      expect(stored.get(draftId), "the form went to /home as saved, so the server must hold the edited title").toBe("Boiler cover (edited)");
-    }
+  it("does not claim it saved when another device edited the item in between", async () => {
+    const form = await phoneDriver();
+    const draftId = await loseFirstAnswer(form);
+    stored.get(draftId).version = 2; // another device edited it
+    await form.setTitle("Boiler cover (edited)");
+    await form.pressAdd();
+    expect(goto, "not saved, so the form stays open").not.toHaveBeenCalled();
+    expect(form.note(), "the form says it was not saved").not.toBe("");
   });
 });
