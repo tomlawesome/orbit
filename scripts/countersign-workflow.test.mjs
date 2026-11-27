@@ -330,7 +330,7 @@ describe("countersign workflow: evidence window from the tag date", () => {
 // D-S6 43a addendum 1, item 2: the verifier's bytes are pinned again, so an
 // unreviewed edit to it fails a test. The hash is of the final verifier and is
 // filled in as the last step of the build; until then this fails by design.
-const VERIFIER_SHA256 = "4728d0819ba9595fdb33e1137c829ba95fddb6b20fb6af072ff9f52c6d10aabc";
+const VERIFIER_SHA256 = "ecf7787c9d25516f8ad1b9ef4bea7ba7a6cbb2002f0b1555e7e127962d25094b";
 
 describe("the shared verifier's byte pin (D-S6 43a addendum 1)", () => {
   it("pins scripts/ci/verify-validation-evidence.sh by sha256", () => {

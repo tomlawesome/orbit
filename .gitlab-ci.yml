@@ -4433,6 +4433,23 @@ repair_journeys:
     expire_in: 7 days
     when: on_success
 
+# The publish path (#1231): every file the publish stage's scripts are, read
+# or check. A merge request into `dev` that changes one of them runs
+# publish_rehearsal, and build_launcher_branch with it so its archives exist
+# (merge requests into `preview` and `hotfix/*` run both whatever they change).
+# One list, used by both jobs' rules, so they cannot disagree.
+.publish_path: &publish_path
+  - ".gitlab-ci.yml"
+  - "scripts/ci/**/*"
+  - "scripts/release-metadata-patterns.sh"
+  - "scripts/supply-chain-policy.mjs"
+  - ".github/supply-chain-policy.json"
+  - "launcher/pin.json"
+  - "cosign.pub"
+  - "scripts/install.sh"
+  - "scripts/get-orbit.sh"
+  - "Dockerfile"
+
 # Ports .github/workflows/launcher-install-compat.yml (#819), retired because
 # GitHub receives no merge requests since the mirror flip (#801) and so never
 # ran the check that watches this repository's *production API*: orbit-launcher
@@ -4568,7 +4585,9 @@ build_launcher:
 # into `preview`, whatever it changes, because upgrade_cell_launcher runs there
 # and needs this build (#1727 D-F2/D-F5). The rule sits here rather than in
 # the shared .launcher_branch_rules, so launcher_install_compat does not start
-# running on every promotion.
+# running on every promotion. The next two rules are publish_rehearsal's
+# (#1231): it needs these archives on every merge request into `hotfix/*`, and
+# on any other merge request that changes the publish path.
 build_launcher_branch:
   extends: .build_launcher
   rules:
@@ -4576,6 +4595,10 @@ build_launcher_branch:
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME =~ /^hotfix\//
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *publish_path
     - *launcher_branch_rules
 
 launcher_install_compat:
@@ -5226,6 +5249,59 @@ publish_channel:
       set -eu
       echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
       bash scripts/ci/publish-channel.sh
+
+# The publish rehearsal (#1231, architecture ruling 2026-11-27 and its
+# amendment): the publish stage's own scripts -- publish-image,
+# gitlab-record-tested-image, attest-tested-image, write-release-manifest,
+# sign-release-manifest, publish-channel -- run end to end, unchanged, against
+# a disposable registry on loopback and a throwaway key made in the job, so a
+# preview push is never the first run of any of them (v0.3.0 failed twice in
+# scripts only that push ran, #1228, #1230). Everything is in
+# scripts/ci/publish-rehearsal.sh, driven by scripts/ci/publish-rehearsal.test.mjs.
+#
+# Merge requests only, and never a push, so it never sits in a pipeline that
+# publishes: into `preview` and `hotfix/*` always, and into anything else
+# (`dev`) when the publish path changed. Never on a merge request into a
+# batch, where no image is built (amendment A), and no manual fallback
+# (amendment B): build_image and build_launcher_branch run wherever this does.
+# No signing runner, no environment, no registry login and no CI/CD variable:
+# it can reach no real key and no token, and the only registry it writes to
+# is thrown away with the job.
+publish_rehearsal:
+  stage: publish
+  extends: .dind
+  timeout: 15m
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - *not_on_main_push
+    - *not_scheduled
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME =~ /^hotfix\//
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *publish_path
+  needs:
+    - job: build_image
+      artifacts: true
+    - job: build_launcher_branch
+      artifacts: true
+    # Its SBOM goes into the attestation when it ran, as in sign_evidence.
+    - job: supply_chain_image
+      artifacts: true
+      optional: true
+  variables:
+    # The manifest writer lists the stable tags (#1667), as in record_image.
+    GIT_DEPTH: 0
+  before_script:
+    - *apk_retry
+    # openssl for the manifest's second signature check; curl for the
+    # registry's readiness and the pinned cosign; nodejs and git for the
+    # writer's stable-tag lists and the evidence verifier.
+    - apk_add bash curl jq openssl nodejs git
+  script:
+    - bash scripts/ci/publish-rehearsal.sh
 
 # The release handoff (#1824): GitLab pushes what GitHub needs to publish this
 # commit, so GitHub's workflows never connect to GitLab (owner ruling

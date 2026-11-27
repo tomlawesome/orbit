@@ -293,6 +293,82 @@ its own `.gitlab-ci.yml`, so a CI/CD variable would in the end be readable by
 any job in a protected-branch pipeline (ADR-0020). The runner is registered as protected (it
 refuses jobs from unprotected refs) and locked to this project.
 
+### Which public key is trusted (#1231)
+
+Every script that checks a release signature -- `verify-validation-evidence.sh`,
+`verify-release-manifest.sh` and `carry-previous-release.sh`, all in
+`scripts/ci/` -- takes the key from one shared rule,
+`scripts/ci/lib-trusted-key.sh`:
+
+- The release key is the committed `cosign.pub` at the repository root. No
+  variable can name another one.
+- `COSIGN_PUBLIC_KEY` is refused whenever it is set, even empty. It used to
+  name a key; now a variable of that name would only look as if it changed the
+  trusted key. Do not create any `COSIGN_*` variables.
+- A publish rehearsal names its throwaway key in `ORBIT_REHEARSAL_PUBLIC_KEY`.
+  That counts only beside `ORBIT_PUBLISH_REHEARSAL=true`, exactly. On its own,
+  or beside any other value, it is refused, not ignored.
+- `ORBIT_PUBLISH_REHEARSAL=true` is refused in a push pipeline, and so is the
+  flag without a rehearsal key. Every real publication runs on a push, so a
+  push only ever trusts `cosign.pub`.
+
+Retired keys are not a variable either. `verify-release-manifest.sh <manifest>
+<signature> --retired-key <file name>` checks against that one file in
+`cosign-retired/` beside the trusted key, and nothing else: a manifest signed
+by the trusted key fails that call. The name must be a bare file name ending
+`.pub`; a slash, `..`, another ending or a missing file is refused. Only the
+carry passes it (see the key rotation steps below).
+
+### The publish rehearsal (#1231)
+
+The publish stage's scripts used to run for the first time on a `preview`
+push, and the v0.3.0 train failed twice in them (#1228, #1230). The
+`publish_rehearsal` job runs them first, on the merge request, end to end and
+unchanged, through `scripts/ci/publish-rehearsal.sh`:
+
+1. It loads the image `build_image` built and starts a throwaway registry on
+   the job's own loopback address. `publish-image.sh` pushes `sha-<commit>`
+   there, and `gitlab-record-tested-image.sh` records the digest it got back.
+2. It makes a throwaway cosign key pair, with a random password, in a fresh
+   directory outside the checkout. The key is deleted when the job ends.
+3. `attest-tested-image.sh` attests the digest with that key (with the SBOM,
+   when `supply_chain_image` ran).
+4. `write-release-manifest.sh` writes the release manifest, from the image's
+   version label, `launcher/pin.json` and `build_launcher_branch`'s archives.
+5. `sign-release-manifest.sh` signs it with the same key.
+6. `publish-channel.sh` verifies everything and creates the channel tag, in
+   the throwaway registry, with `ORBIT_PUBLISH_REHEARSAL=true` and
+   `ORBIT_REHEARSAL_PUBLIC_KEY` set to the throwaway public key.
+
+`write-release-manifest.sh` and `publish-channel.sh` take only a publishing
+branch, so the script tells those two, and no other step, that the branch is
+`preview`. The first step that fails stops the job and names itself.
+
+When it runs: on every merge request into `preview` or a `hotfix/*` branch,
+and on any other merge request that changes the publish path (the
+`.publish_path` list in `.gitlab-ci.yml`: the CI file, `scripts/ci/`, the
+policy, the launcher pin, `cosign.pub`, the installers and the `Dockerfile`).
+Never on a merge request into `batch-a` or `batch-b`, never on a push and
+never on a schedule, so it is never in a pipeline that publishes. It is never a
+manual job: wherever it runs, `build_image` and `build_launcher_branch` run
+too.
+
+Why it cannot publish or sign for real:
+
+- It has no signing runner, no environment, no registry login and no CI/CD
+  variable. Before any step runs, the script removes every `COSIGN_*` and
+  `SIGSTORE_*` variable and `ORBIT_SIGNING_DIR`, and it refuses to run where
+  the signing key mount `/etc/orbit-signing` exists.
+- Every step is told that the registry is the throwaway one
+  (`127.0.0.1:5000/<project path>`), never the project registry.
+- `publish-channel.sh` keeps the two apart itself: with the rehearsal flag it
+  refuses a push pipeline and any registry that is not `127.0.0.1:<port>/` or
+  `localhost:<port>/` (a lookalike host is refused too); without the flag it
+  refuses a loopback registry.
+
+`ORBIT_PUBLISH_REHEARSAL` and `ORBIT_REHEARSAL_PUBLIC_KEY` are set by the
+script for its own steps only. Never create them as CI/CD variables.
+
 ### The release handoff (#1824)
 
 GitHub's workflows never connect to GitLab. GitLab pushes what they need, as
@@ -512,8 +588,10 @@ git add cosign.pub
 ```
 
 `scripts/ci/carry-previous-release.sh` verifies a predecessor's pair against
-`cosign.pub` first, then against each file in `cosign-retired/` in name order,
-and the log names the file that verified. A retired key is a public key: keep
+`cosign.pub` first, then against each file in `cosign-retired/` in name order
+(asking the verifier with `--retired-key <file name>`, one key per call; see
+"Which public key is trusted" above), and the log names the file that
+verified. A retired key is a public key: keep
 it. Delete one only if it is compromised. A deleted key blocks only the next
 release's own predecessor pair, which then fails verification and needs an entry
 in `scripts/ci/carry-accepted-gap` (see "Carrying the previous build's manifest"
@@ -1114,6 +1192,15 @@ The signing key material is stricter still. It is not a CI/CD variable at
 all, but files on the `orbit-signing` runner's host that only the signing
 job's runner mounts; see "Validation evidence and the publication split"
 above.
+
+Never create these, and delete any that exist:
+
+- `COSIGN_PUBLIC_KEY`, or any other `COSIGN_*` variable. The release key is
+  the committed `cosign.pub`; every verifier refuses to run while
+  `COSIGN_PUBLIC_KEY` is set, even empty (see "Which public key is trusted").
+- `ORBIT_PUBLISH_REHEARSAL` or `ORBIT_REHEARSAL_PUBLIC_KEY`. Only
+  `scripts/ci/publish-rehearsal.sh` sets them, for its own steps; set
+  anywhere else they make the verifiers refuse.
 
 ## Supported install targets
 
