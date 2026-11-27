@@ -95,6 +95,10 @@ print_usage() {
   printf 'Usage: %s [--plain] [--install|--update [--plan]|--repair] [--remove-old-undo-copies] | [--plain] --simulate\n' "$0" >&2
 }
 
+# #1998: Configure's answers reach the engine only from this script, for
+# the apply run of a Configure plan; a value from the caller never does.
+unset ORBIT_INSTALL_CONFIGURE_PROFILE ORBIT_INSTALL_CONFIGURE_SCANNER
+
 plain_mode=0
 simulate_mode=0
 # --plan (#1984): an update's plan stage only. The checks that change
@@ -999,7 +1003,8 @@ engine_host_identity() {
 # prompts it asks none, and stdin stays closed so the launcher's answers
 # are left for the apply run.
 # run_engine apply: the update's apply run after a plan, non-interactive:
-# the plan's choices come in the environment (ORBIT_INSTALL_PROFILE,
+# the plan's choices come in the environment (ORBIT_INSTALL_PROFILE, or a
+# Configure plan's ORBIT_INSTALL_CONFIGURE_PROFILE and _SCANNER, and
 # ORBIT_INSTALL_FOLDER_MOVED), with no terminal and no machine-prompt pipe.
 # run_engine apply-ask: the same apply run, given the terminal (or, with
 # machine prompts, the pipe) because the plan found required settings
@@ -1036,7 +1041,13 @@ run_engine() {
     # auto-plan (#1985 decision 1): the first run of an action the menu or
     # auto-detect chooses, with the input a full run has; an update it
     # chooses ends as a plan, an install carries on.
-    plan | auto-plan) stage_args+=(--plan) ;;
+    plan) stage_args+=(--plan) ;;
+    auto-plan)
+      stage_args+=(--plan)
+      # #1998: the menu's Configure is refused at once, before its questions,
+      # when the database is not running (#1985 decision 2).
+      [[ "$update_database_down" != 1 ]] || docker_args+=(-e ORBIT_INSTALL_DATABASE_DOWN=1)
+      ;;
     apply | apply-ask)
       # No apply run of an update without a verified backup (#1985).
       [[ "$update_record_state" == backed-up && -n "$update_backup_path" && -n "$update_files_dir" ]] ||
@@ -1052,6 +1063,9 @@ run_engine() {
         -e ORBIT_INSTALL_PLANNED_TO_DIGEST="${engine_outcome[to-digest]}"
         -e ORBIT_INSTALL_PLANNED_FOLDER="${engine_outcome[folder]}"
       )
+      # #1998: a Configure plan's answers, set by the main script for this run only.
+      [[ -z "${ORBIT_INSTALL_CONFIGURE_PROFILE+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_PROFILE)
+      [[ -z "${ORBIT_INSTALL_CONFIGURE_SCANNER+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_SCANNER)
       ;;
   esac
 
@@ -1133,7 +1147,7 @@ read_engine_outcome() {
     [[ "$line" == *=* ]] || return 1
     case "$key" in
       status) [[ "$value" =~ ^(ok|failed|stopped|repair)$ ]] || return 1 ;;
-      fresh|model-pull|recreate|plan) [[ "$value" =~ ^[01]$ ]] || return 1 ;;
+      fresh|model-pull|recreate|plan|configure) [[ "$value" =~ ^[01]$ ]] || return 1 ;;
       # The plan's facts (#1984); folder and backup-dir come percent-encoded.
       from-version|to-version) [[ "$value" =~ ^(none|v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]] || return 1 ;;
       from-digest|to-digest) [[ "$value" =~ ^(none|sha256:[0-9a-f]{64})$ ]] || return 1 ;;
@@ -4172,13 +4186,26 @@ if [[ "$requested_action" == update ]]; then
     flush_pending_ui_events
     exit 0
   fi
-  # The apply run takes the plan's choices as the launcher passes them. A
-  # local-model profile is only ever kept (ORBIT_INSTALL_PROFILE cannot name
-  # it on an update), so it is kept by leaving the request unset.
-  case "${engine_outcome[profile]}" in
-    standard | processing) export ORBIT_INSTALL_PROFILE="${engine_outcome[profile]}" ;;
-    *) unset ORBIT_INSTALL_PROFILE ;;
-  esac
+  if [[ "${engine_outcome[configure]:-0}" == 1 ]]; then
+    # #1998: a Configure plan, which only the menu's first run makes. Its
+    # answers go to the apply run in the two variables only this script
+    # sets; a kept local-model profile leaves the profile one unset.
+    [[ "$menu_plan" == 1 && "${engine_outcome[scanner]:-}" =~ ^(on|off)$ ]] ||
+      fail_with failure retry "The install engine returned a Configure plan this run did not ask for; nothing was changed."
+    unset ORBIT_INSTALL_PROFILE
+    case "${engine_outcome[profile]}" in
+      standard | processing) export ORBIT_INSTALL_CONFIGURE_PROFILE="${engine_outcome[profile]}" ;;
+    esac
+    export ORBIT_INSTALL_CONFIGURE_SCANNER="${engine_outcome[scanner]}"
+  else
+    # The apply run takes the plan's choices as the launcher passes them. A
+    # local-model profile is only ever kept (ORBIT_INSTALL_PROFILE cannot name
+    # it on an update), so it is kept by leaving the request unset.
+    case "${engine_outcome[profile]}" in
+      standard | processing) export ORBIT_INSTALL_PROFILE="${engine_outcome[profile]}" ;;
+      *) unset ORBIT_INSTALL_PROFILE ;;
+    esac
+  fi
   [[ "${engine_outcome[recreate]:-0}" != 1 ]] || export ORBIT_INSTALL_FOLDER_MOVED=recreate
   engine_stage=apply
   # A deliberate exception to "the apply run is non-interactive": the plan

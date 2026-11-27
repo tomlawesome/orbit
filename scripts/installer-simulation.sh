@@ -96,6 +96,7 @@ top_choice="$(installer_ui_select "$terminal_fd" \
   'Simulation: Greetings, what can we do for you today? This is a safe rehearsal; nothing will be installed, updated or repaired.' install \
   install Install \
   update Update \
+  configure Configure \
   repair Repair \
   exit Exit)" || cancel "$?"
 
@@ -114,18 +115,7 @@ fi
 profile_choice="$(installer_ui_select "$terminal_fd" \
   'Simulation: choose a deployment profile (synthetic; nothing is applied)' standard \
   standard 'Standard Orbit - required core and private scanning' \
-  processing 'Document processing - optional local Tika' \
-  full 'Full local stack - optional Tika and local Ollama' \
-  custom 'Custom - choose one fixed supported optional-service combination')" || cancel "$?"
-
-if [[ "$profile_choice" == custom ]]; then
-  profile_choice="$(installer_ui_select "$terminal_fd" \
-    'Simulation: custom optional services (synthetic; nothing is applied)' standard \
-    standard 'No optional service' \
-    processing 'Document processing only' \
-    ai 'Local Ollama infrastructure only' \
-    full 'Document processing and local Ollama infrastructure')" || cancel "$?"
-fi
+  processing 'Document processing - optional local Tika')" || cancel "$?"
 
 printf '\nBounded text-editing exercise: nothing typed here is saved, applied or logged.\n' >&"$terminal_fd"
 sample_note="$(installer_ui_read_text "$terminal_fd" 'Sample deployment note (discarded immediately): ' 128)" || cancel "$?"
