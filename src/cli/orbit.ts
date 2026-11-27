@@ -712,7 +712,16 @@ function commandConfigureSetOidcSecret(deployDir: string): never {
   }
 }
 
+const SET_DEPLOYMENT_PROFILE_USAGE = "orbit: usage: orbit configure --set-deployment-profile <standard|processing>";
+
+/**
+ * `orbit configure --set-deployment-profile`: standard or processing. #1999
+ * (note 73480): a local-model profile is refused here, before its model is
+ * looked at, and not in setDeploymentProfile, which the install engine still
+ * calls for a deployment already on one.
+ */
 function commandConfigureSetDeploymentProfile(deployDir: string, preset: string, model: string | undefined): never {
+  if (preset === "ai" || preset === "full") fail("orbit: local-model profiles are not offered yet; choose standard or processing.");
   try {
     const message = setDeploymentProfile(deployDir, preset, model);
     process.stdout.write(`${message}\n`);
@@ -722,7 +731,7 @@ function commandConfigureSetDeploymentProfile(deployDir: string, preset: string,
       // Mirrors configure.sh's own `return 2` (usage error) for an invalid
       // preset/model shape, distinct from every other refusal's exit 1.
       if (error.code === "deployment-profile-invalid") {
-        usageExit("orbit: usage: orbit configure --set-deployment-profile <standard|processing|ai|full> [MODEL]");
+        usageExit(SET_DEPLOYMENT_PROFILE_USAGE);
       }
       fail(`orbit: ${error.message}`);
     }
@@ -772,9 +781,7 @@ function commandConfigure(deployDir: string, args: string[]): never {
       commandConfigureSetOidcSecret(deployDir);
       break;
     case "--set-deployment-profile": {
-      if (rest.length < 1 || rest.length > 2) {
-        usageExit("orbit: usage: orbit configure --set-deployment-profile <standard|processing|ai|full> [MODEL]");
-      }
+      if (rest.length < 1 || rest.length > 2) usageExit(SET_DEPLOYMENT_PROFILE_USAGE);
       const [preset, model] = rest;
       commandConfigureSetDeploymentProfile(deployDir, preset, model);
       break;
@@ -785,7 +792,7 @@ function commandConfigure(deployDir: string, args: string[]): never {
       break;
     default:
       usageExit(
-        `orbit: unknown option ${first} (usage: orbit configure [--init|--set-oidc-secret|--set-deployment-profile PRESET [MODEL]|--set-scanner on|off|--preflight ...|--migrate ...])`,
+        `orbit: unknown option ${first} (usage: orbit configure [--init|--set-oidc-secret|--set-deployment-profile PRESET|--set-scanner on|off|--preflight ...|--migrate ...])`,
       );
   }
 }
@@ -1457,6 +1464,8 @@ function outcomeLines(outcome: InstallOutcome): string[] {
           `action=${outcome.action}`,
           `profile=${outcome.profile}`,
           `scanner=${outcome.scanner}`,
+          // #1998: a Configure's plan; profile and scanner are its answers.
+          ...(outcome.configure ? ["configure=1"] : []),
           `from-version=${outcome.fromVersion}`,
           `from-digest=${outcome.fromDigest}`,
           `to-version=${outcome.toVersion}`,
@@ -1598,6 +1607,21 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
   // #1985 decision 4: the apply run is told where to keep the previous files.
   const updateFilesDir = process.env.ORBIT_INSTALL_UPDATE_FILES_DIR;
   if (planned && (updateFilesDir === undefined || updateFilesDir === "")) usageExit(usage);
+  // #1998: Configure's answers, which install.sh sets only for the apply run
+  // of a Configure plan. Anywhere else, or with another value, a usage error.
+  const configureProfile = process.env.ORBIT_INSTALL_CONFIGURE_PROFILE;
+  const configureScanner = process.env.ORBIT_INSTALL_CONFIGURE_SCANNER;
+  for (const [name, value, allowed] of [
+    ["ORBIT_INSTALL_CONFIGURE_PROFILE", configureProfile, ["standard", "processing"]],
+    ["ORBIT_INSTALL_CONFIGURE_SCANNER", configureScanner, ["on", "off"]],
+  ] as const) {
+    if (value === undefined) continue;
+    if (!planned) usageExit(`orbit: ${name} is set only by scripts/install.sh, for the apply run of a Configure plan (--planned).\n${usage}`);
+    if (!(allowed as readonly string[]).includes(value)) usageExit(`orbit: ${name} must be ${allowed.join(" or ")}.`);
+  }
+  if (configureProfile !== undefined && process.env.ORBIT_INSTALL_PROFILE !== undefined) {
+    usageExit("orbit: ORBIT_INSTALL_CONFIGURE_PROFILE and ORBIT_INSTALL_PROFILE cannot both be set.");
+  }
   // The update's backup folder as a host path, which install.sh resolved; shown, never opened here.
   const backupDir = process.env.ORBIT_INSTALL_BACKUP_DIR;
   if (backupDir !== undefined && backupDir !== "" && (!backupDir.startsWith("/") || /[\u0000-\u001f\u007f]/u.test(backupDir))) {
@@ -1686,6 +1710,10 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       planned,
       plannedFacts,
       updateFilesDir: planned ? updateFilesDir : undefined,
+      configureProfile: configureProfile as "standard" | "processing" | undefined,
+      configureScanner: configureScanner as "on" | "off" | undefined,
+      // #1998: install.sh's own finding, given to the first run of an action the menu chooses.
+      databaseDown: process.env.ORBIT_INSTALL_DATABASE_DOWN === "1",
       machinePrompts,
       backupDir: backupDir || undefined,
     },
@@ -2077,7 +2105,7 @@ function main(): void {
 
 function failUsage(): never {
   fail(
-    "orbit: supported commands: check, configure [--init|--set-oidc-secret|--set-deployment-profile PRESET [MODEL]|--set-scanner on|off], backup, restore, export-recovery-bundle, import-recovery-bundle, end-maintenance, mail-sending-status, rewrap-kek --next-key-file <path>, auth recovery-link [--dir <deployment>] | install --dir <deployment> | update --dir <deployment> | update --preflight --dir <deployment>",
+    "orbit: supported commands: check, configure [--init|--set-oidc-secret|--set-deployment-profile PRESET|--set-scanner on|off], backup, restore, export-recovery-bundle, import-recovery-bundle, end-maintenance, mail-sending-status, rewrap-kek --next-key-file <path>, auth recovery-link [--dir <deployment>] | install --dir <deployment> | update --dir <deployment> | update --preflight --dir <deployment>",
   );
 }
 

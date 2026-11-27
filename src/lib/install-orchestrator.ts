@@ -31,8 +31,10 @@ import {
   type LocalAiCapacity,
   type ProfileWizardResult,
   type ScannerChoice,
+  chooseConfiguration,
   chooseDeploymentProfile,
   checkLocalAiCapacity,
+  configureServicesName,
   currentDeploymentProfile,
   prepareLocalAiModel,
   resolveNonInteractiveProfileSelection,
@@ -143,6 +145,22 @@ export interface InstallContext {
    * (`orbit-install-backups/<stamp>/files`). Unset, the commit releases them.
    */
   updateFilesDir?: string;
+  /**
+   * With `planned` (#1998): ORBIT_INSTALL_CONFIGURE_PROFILE, the profile a
+   * Configure plan chose. Selects the profile on the update, a local-model
+   * deployment included (the person chose it at the terminal); written by the
+   * existing profile change. src/cli/orbit.ts refuses it anywhere else.
+   */
+  configureProfile?: "standard" | "processing";
+  /** With `planned` (#1998): ORBIT_INSTALL_CONFIGURE_SCANNER, applied as an install's scanner answer is. */
+  configureScanner?: ScannerChoice;
+  /**
+   * ORBIT_INSTALL_DATABASE_DOWN=1 (#1998): install.sh found the database not
+   * running before this run. An update chosen at the menu is refused for it
+   * by install.sh after the plan; Configure is refused here, right after it is
+   * chosen and before any question.
+   */
+  databaseDown?: boolean;
 }
 
 /** What a guided configuration step needs answered: the configure engine's own sources, in its own order (src/cli/orbit.ts). */
@@ -224,6 +242,8 @@ export interface InstallOutcomePlan {
   status: "ok";
   plan: true;
   action: "update";
+  /** #1998: the plan of a Configure chosen at the menu; profile and scanner hold its answers. */
+  configure?: true;
   profile: DeploymentProfile;
   scanner: ScannerChoice;
   /** The installed release (`none` for a value .env-orbit does not record). */
@@ -263,6 +283,16 @@ function applyScannerChoice(targetDir: string, choice: ScannerChoice | undefined
   }
   syncScannerOverlay(targetDir);
 }
+
+/** #1998: the one line Configure writes before its questions. */
+export const CONFIGURE_INTRO =
+  "Configure changes this Orbit's optional services and document scanner. It runs as an update: Orbit stops for a few minutes and a backup is taken first.";
+const CONFIGURE_NOTHING_TO_CHANGE = "Nothing to change: this Orbit already has these choices. Nothing was changed.";
+const CONFIGURE_NOT_A_PLAN_RUN =
+  "Configure runs through scripts/install.sh, which takes the backup first; run it at a terminal and choose Configure. Nothing was changed.";
+/** #1985 decision 2: the same words as install.sh's refuse_update_database_down. */
+const UPDATE_DATABASE_DOWN =
+  "Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again.";
 
 export const REPAIR_SIGNPOST =
   'Orbit installer: repair_unavailable; this installer does not perform repair. Run "bash scripts/repair.sh --check" from this directory to diagnose, then "--plan" to see what it would do. No deployment files or services were changed.';
@@ -454,6 +484,31 @@ export function updateReviewText(folder: string, installed: { version: string; d
   ].join("");
 }
 
+/** #1998: the update's review with Configure's title, its Services and Scanner rows and its own paragraph. */
+export function configureReviewText(
+  folder: string,
+  installed: { version: string; digest: string },
+  target: { version: string; digest: string },
+  rows: { services: string; scanner: string },
+  backupDir: string,
+): string {
+  const row = (label: string, value: string) => `  ${label.padEnd(12)}${value}\n`;
+  return [
+    "Configure Orbit\n\n",
+    row("Folder", folder),
+    row("Installed", `${installed.version}  (build ${installed.digest})`),
+    row("Update to", `${target.version}  (build ${target.digest})`),
+    row("Services", rows.services),
+    row("Scanner", rows.scanner),
+    row("Backup to", backupDir),
+    "\n",
+    "Orbit stops for a few minutes while a backup is taken and checked, then starts\n",
+    "with these choices on the version shown. If it is not healthy within five\n",
+    "minutes, the update puts the old version back, with your settings and data as\n",
+    "they were.\n\n",
+  ].join("");
+}
+
 export async function runInstall(context: InstallContext, dependencies: InstallDependencies, onEvent: OnEvent): Promise<InstallOutcome> {
   const cancel: PromptCancel = { restored: false };
   const outcome = await runInstallSteps(context, dependencies, onEvent, cancel);
@@ -515,14 +570,18 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
   // operator at a terminal who named no action.
   let action = context.requestedAction;
   let menuShown = false;
+  // #1998: Configure, chosen at the menu, is an update whose plan run asks two more questions.
+  let configure = false;
   if (action === undefined) {
     const defaultAction = targetWasEmpty ? "install" : "update";
     if (!context.plainMode && terminal) {
       let choice: string;
       try {
+        // Configure is listed only when the folder holds something: the test that makes Update the default.
         choice = selectChoice(terminal, "Greetings, what can we do for you today?", defaultAction, [
           ["install", "Install"],
           ["update", "Update"],
+          ...(targetWasEmpty ? [] : [["configure", "Configure"] as const]),
           ["repair", "Repair"],
           ["exit", "Exit"],
         ]);
@@ -537,7 +596,15 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
         return { status: "repair" };
       }
       if (choice === "exit") return stopped(declined());
-      action = choice as "install" | "update";
+      if (choice === "configure") {
+        // Applied only through install.sh's plan, verified backup and apply run (#1985).
+        if (context.planOnly !== true) return fail("host", "host", CONFIGURE_NOT_A_PLAN_RUN);
+        if (context.databaseDown === true) return fail("backup", "backup", UPDATE_DATABASE_DOWN, "backup-failure", "retry");
+        configure = true;
+        action = "update";
+      } else {
+        action = choice as "install" | "update";
+      }
       menuShown = true;
     } else {
       action = defaultAction;
@@ -633,38 +700,60 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
   }
   let profile: ProfileWizardResult;
   const capacity = () => (dependencies.capacity ?? checkLocalAiCapacity)(context.targetDir);
-  // #1985 decision 1: an update the menu chose in a plan run (`--action auto
-  // --plan`) asks nothing more than `--action update --plan` does: no profile
-  // wizard, the review question only, then the plan.
-  const menuPlanOfUpdate = menuShown && action === "update" && context.planOnly === true;
-  if (menuShown && terminal && !menuPlanOfUpdate) {
+  // #1998: an update never asks about optional services, from the menu or
+  // not, in a plan run or not: the wizard is the install's. Configure asks
+  // its own two questions in its plan run; its apply run takes the answers in
+  // configureProfile and configureScanner.
+  if ((context.configureProfile !== undefined || context.configureScanner !== undefined) && (context.planned !== true || action !== "update")) {
+    return fail("host", "host", "ORBIT_INSTALL_CONFIGURE_PROFILE and ORBIT_INSTALL_CONFIGURE_SCANNER are read only by an update's apply run (--planned).");
+  }
+  if (configure && terminal) {
+    for (const [name, value] of [
+      ["ORBIT_INSTALL_PROFILE", context.requestedProfile],
+      ["ORBIT_INSTALL_SCANNER", context.requestedScanner],
+    ] as const) {
+      if (value !== undefined) say(dependencies, [`${name} is ignored: Configure asks instead.`]);
+    }
+    const existingScanner = readScannerMode(context.targetDir);
+    terminal.write(`\n${CONFIGURE_INTRO}\n`);
+    let chosen: { profile: DeploymentProfile; scanner: ScannerChoice };
+    try {
+      chosen = chooseConfiguration(terminal, profileResult.profile, existingScanner);
+    } catch (error) {
+      if (error instanceof InstallPromptStop) return stopped(error);
+      throw error;
+    }
+    if (chosen.profile === profileResult.profile && chosen.scanner === existingScanner) {
+      // Ends as Exit does: no review, no backup, no update.
+      terminal.write(`\n${CONFIGURE_NOTHING_TO_CHANGE}\n`);
+      return stopped(declined());
+    }
+    profile = { selectedProfile: chosen.profile, profileChange: chosen.profile !== profileResult.profile, selectedModel: undefined, modelPullRequested: false, scanner: chosen.scanner };
+  } else if (menuShown && terminal && action === "install") {
     try {
       profile = chooseDeploymentProfile(terminal, {
         installerAction: action,
         existingProfile: profileResult.profile,
         existingScanner: readScannerMode(context.targetDir),
         capacity,
-        identityLines:
-          action === "update"
-            ? updateIdentityLines(context.targetDir, profileResult.profile, {
-                version: context.facts.imageVersion,
-                digest: context.facts.appliedDigest,
-                channel: context.channel,
-              })
-            : undefined,
       });
     } catch (error) {
       if (error instanceof InstallPromptStop) return stopped(error);
       throw error;
     }
   } else {
-    const selection = resolveNonInteractiveProfileSelection(action, profileResult.profile, context.requestedProfile);
-    if ("refused" in selection) return fail("host", "host", selection.message);
-    profile = { ...selection, selectedModel: undefined, modelPullRequested: false };
+    if (context.configureProfile !== undefined) {
+      // The person chose it at the terminal, so a local-model deployment may be moved off its profile here.
+      profile = { selectedProfile: context.configureProfile, profileChange: context.configureProfile !== profileResult.profile, selectedModel: undefined, modelPullRequested: false };
+    } else {
+      const selection = resolveNonInteractiveProfileSelection(action, profileResult.profile, context.requestedProfile);
+      if ("refused" in selection) return fail("host", "host", selection.message);
+      profile = { ...selection, selectedModel: undefined, modelPullRequested: false };
+    }
     // #1170: the scanner request, on the same terms as the profile one.
     const scannerSelection = resolveNonInteractiveScannerSelection(action, context.requestedScanner);
     if ("refused" in scannerSelection) return fail("host", "host", scannerSelection.message);
-    profile = { ...profile, scanner: scannerSelection.scanner };
+    profile = { ...profile, scanner: context.configureScanner ?? scannerSelection.scanner };
     if (action === "update" && context.requestedScanner !== undefined) {
       say(dependencies, ["ORBIT_INSTALL_SCANNER is ignored on an update; the existing scanner setting is kept (scripts/configure.sh --set-scanner changes it)."]);
     }
@@ -720,7 +809,18 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
       }
     }
     if (!context.plainMode && terminal && !context.planned) {
-      terminal.write(`\n${updateReviewText(folder, installed, { version: context.facts.imageVersion, digest: context.facts.appliedDigest }, backupDir)}`);
+      const target = { version: context.facts.imageVersion, digest: context.facts.appliedDigest };
+      if (configure) {
+        const was = (now: string, before: string) => (now === before ? `${now}  (unchanged)` : `${now}  (was ${before})`);
+        const scannerName = (choice: ScannerChoice | undefined) => (choice === "off" ? "ClamAV off" : "ClamAV on");
+        const rows = {
+          services: was(configureServicesName(profile.selectedProfile), configureServicesName(profileResult.profile)),
+          scanner: was(scannerName(profile.scanner), scannerName(readScannerMode(context.targetDir))),
+        };
+        terminal.write(`\n${configureReviewText(folder, installed, target, rows, backupDir)}`);
+      } else {
+        terminal.write(`\n${updateReviewText(folder, installed, target, backupDir)}`);
+      }
       terminal.write(
         `${updateIdentityLines(context.targetDir, profileResult.profile, {
           version: context.facts.imageVersion,
@@ -729,7 +829,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
         }).join("\n")}\n`,
       );
       try {
-        const start = selectChoice(terminal, "Start the update?", "yes", [
+        const start = selectChoice(terminal, configure ? "Apply these choices?" : "Start the update?", "yes", [
           ["yes", "Yes"],
           ["no", "No"],
         ]);
@@ -759,6 +859,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
         status: "ok",
         plan: true,
         action: "update",
+        ...(configure ? { configure: true as const } : {}),
         profile: profile.selectedProfile,
         scanner: profile.scanner ?? readScannerMode(context.targetDir),
         fromVersion: installed.version,
