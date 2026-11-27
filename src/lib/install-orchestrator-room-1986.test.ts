@@ -17,7 +17,10 @@ const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, imp
 const MIB = 1024 * 1024;
 const installed = { version: "v1.2.0", digest: `sha256:${"9".repeat(64)}` };
 const target = { version: "v1.2.3", digest: `sha256:${"a".repeat(64)}` };
-const review = (room?: { needsBytes: number; freeBytes: number }) => (updateReviewText as (...args: unknown[]) => string)("/srv/orbit", installed, target, "/srv/orbit/backups", room);
+// The rollback figure is the installer's to work out and hand over (#1573 note
+// 72942); these cases hand over twice the needs, the installer's rule today.
+const review = (room?: { needsBytes: number; freeBytes: number }) =>
+  (updateReviewText as (...args: unknown[]) => string)("/srv/orbit", installed, target, "/srv/orbit/backups", room && { ...room, rollbackNeedsBytes: 2 * room.needsBytes });
 
 describe("updateReviewText with the room figures (#1986)", () => {
   it("without the figures, is #1984's text byte for byte", () => {
