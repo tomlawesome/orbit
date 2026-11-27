@@ -205,7 +205,7 @@ update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> t
   the release this update installs. `backup-dir` is `ORBIT_BACKUP_DIR`
   (made absolute against the folder) or `backups/` in the folder.
 - `needs` is the backup's room in bytes, twice the size of the database
-  and the document tree that the new image's `orbit update --preflight`
+  and the document tree that the new image's `orbit update --measure`
   measured (#1986); `free` is the free space available to this user, in
   bytes, of the filesystem `backup-dir` is on (the check makes no folder,
   so it measures the nearest existing parent while `backup-dir` does not
@@ -381,13 +381,18 @@ consumer should show that line as written and stop.
 migrations would refuse, or one whose database could not be asked:
 `phase=identity component=image state=failed reason=update-readiness
 action=retry`. With Orbit's database running, the installer runs the new
-image's `orbit update --preflight` as a one-off before anything is changed.
+image's `orbit update --preflight` as a one-off before anything is changed,
+under a 60-second time limit. It checks readiness only and measures nothing
+(#1986): its answer is `update-preflight: ready` or the blocked lines.
 When it reports that the running version has not finished preparing the data
 (for example, documents still being moved under the household key), the
 engine's lines follow on stderr as `Orbit installer: <line>`, the first
 `update-preflight: blocked <table.column> rows=<n>`; when the check could not
 run, the last line is `Orbit installer: Orbit could not check whether the
-database is ready for this release; see the lines above.` Nothing was changed
+database is ready for this release; see the lines above.`, after `Orbit
+installer: The update readiness check did not finish within 60 s, so it was
+stopped.` when it ran out of time. That holds after a ready line too: a
+failure or a timeout of this check is always `update-readiness`. Nothing was changed
 and the running version keeps running, so the next step is to run the update
 again later. A database that is not running is not asked. An update
 (`--update`) then stops (below); a run whose action the
@@ -395,20 +400,41 @@ engine's menu chooses says so on one line and goes on, and the new version
 makes the same check when it starts.
 
 `phase=backup component=backup` (#1986, the #1573 design's backup phase).
-Every update (`--update`, with or without the applied stamp) asks the new
-image's preflight, which prints its ready line and then measures the
-database and the document tree for its sizes line. A ready line followed by
-no sizes line, because the measuring failed (a document folder it cannot
-read fails it rather than counting short) or ran out of time, ends the run
-before the engine with `state=failed reason=backup-space action=retry` and
-`Orbit couldn't measure its database and documents, so the update cannot
-check there is room for its backup. Nothing has changed. Run the update
-again; if it stops here again, keep these lines when you ask for help.`; no
-ready line at all keeps the `update-readiness` refusal. The room check
+Every update (`--update`, with or without the applied stamp, `--plan`
+included) measures what its backup needs room for as a step of its own,
+after a ready readiness check and the image and host facts, before the room
+check and the plan run; a database that is not running is not measured. The
+new image's `orbit update --measure` runs as a second named one-off with
+**no time limit**: on its stdout, `update-measure: database`, then
+`update-measure: documents entries=<n>` while it walks the document tree (at
+most one line every 2 seconds, and only when the count has grown), then
+`update-measure: sizes database=<bytes> documents=<bytes>`. The step emits
+`state=starting reason=backup-space action=check` once, before the one-off
+starts, and while it runs `state=waiting reason=backup-space action=wait` at
+most once a poll interval, and only when the engine has printed something
+new since the last event: the seconds keep moving while the measuring moves
+and stop when it has stopped. On a plain stream these events, and the
+installer's events queued before them, are written as they happen, not after
+the engine has run. There is no stall message: a measurement that has
+stopped moving shows no more events, and an interrupt (Ctrl-C, TERM, HUP)
+stops and removes the one-off and exits with the signal's status, nothing
+changed. On a terminal, where the events are shown in the terminal's own
+form as before, they also read in plain words on stderr as they happen:
+`Orbit installer: Measuring Orbit's database and documents for the backup.`
+and `Orbit installer: Still measuring Orbit's database and documents for the
+backup (<n> s).` However long it runs, what the installer keeps of the
+one-off's output is bounded and the sizes line is never lost. A one-off that
+exits non-zero, because the measuring failed (a document folder it cannot
+read fails it rather than counting short), ends the run before the plan run
+with `state=failed reason=backup-space action=retry`, the engine's first
+lines as `Orbit installer: <line>` notes (at most 20), and `Orbit couldn't
+measure its database and documents, so the update cannot check there is
+room for its backup. Nothing has changed. Run the update again; if it stops
+here again, keep these lines when you ask for help.` The room check
 comes before the plan run, so a person short of room is never asked "Start
-the update?": `state=starting reason=backup-space action=check` is emitted
-first, then the free space of the backup folder, or of its nearest
-existing parent while it is missing, is measured, making nothing. When it
+the update?": after the measuring step's `starting` event, the free space of
+the backup folder, or of its nearest existing parent while it is missing, is
+measured, making nothing. When it
 is below what the backup needs (twice the two sizes), the run ends with
 `state=failed reason=backup-space action=retry`, before the plan run and
 with no plan line, and one stderr line: `Not enough room for the backup:
@@ -422,9 +448,9 @@ plan has passed, a full update makes the backup folder (mode 0700, as
 the run the same way; a run that then stops removes the folder, and the
 parents it made, while still empty. After the plan run, so the engine's
 own refusals come first, and before the plan line: an unreadable sizes line
-ends the run with the same `backup-space` failure, and no sizes line at all
-after a ready answer (Orbit's database did not answer, or the image
-reported none) with `state=failed reason=backup-failure action=retry` and
+(malformed, or more than one) ends the run with the same `backup-space`
+failure, and no sizes line at all (Orbit's database did not answer, or the
+measuring one-off exited 0 and reported none) with `state=failed reason=backup-failure action=retry` and
 `Orbit's database is not running, so the update cannot take its backup.
 Start Orbit from this folder (or run Repair), then run the update again.`
 In every case nothing else has changed.

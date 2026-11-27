@@ -801,8 +801,8 @@ export interface RestoreDockerAdapter extends Pick<BackupDockerAdapter, "dumpDat
   waitForHealth(): boolean;
   /** restore.sh:368-373 (check_capacity, #11-12) — `pg_database_size(current_database())`; throws on failure or non-numeric output. */
   measureLiveDatabaseSizeBytes(): number;
-  /** restore.sh:375-379 (check_capacity, #11-12) — `du -sk /var/lib/orbit/documents` inside a one-off app container; throws on failure or non-numeric output. */
-  measureLiveDocumentTreeKib(): number;
+  /** restore.sh:375-379 (check_capacity, #11-12) — `du -sk /var/lib/orbit/documents` inside a one-off app container; throws on failure or non-numeric output. `onEntries` hears the running entry count (the update's measuring step, #1986). */
+  measureLiveDocumentTreeKib(onEntries?: (entries: number) => void): number;
   /** restore.sh:390-394 (check_capacity, #11-12) — `df -Pk /var/lib/orbit/documents`'s Avail column inside a one-off app container; throws on failure or non-numeric output. */
   measureDocumentVolumeAvailableKib(): number;
 }
@@ -944,12 +944,15 @@ function applyCheckpointState(
  * `du`'s default (non-`-L`) behavior.
  *
  * A folder or entry it cannot read is skipped, as restore has always done;
- * with `failOnUnreadable` (the update's preflight, #1986) it throws instead,
+ * with `failOnUnreadable` (the update's measuring step, #1986) it throws instead,
  * so a short count never passes for the real size. An entry removed during
- * the walk is skipped either way: it no longer needs room.
+ * the walk is skipped either way: it no longer needs room. `onEntries`, when
+ * given, is told after each entry how many it has counted so far (the
+ * update's measuring step prints progress from it, #1986).
  */
-export function directoryUsageKib(root: string, options: { failOnUnreadable?: boolean } = {}): number {
+export function directoryUsageKib(root: string, options: { failOnUnreadable?: boolean; onEntries?: (entries: number) => void } = {}): number {
   let blocks = 0;
+  let counted = 0;
   const skip = (error: unknown): void => {
     if (options.failOnUnreadable && (error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") throw error;
   };
@@ -971,6 +974,8 @@ export function directoryUsageKib(root: string, options: { failOnUnreadable?: bo
         continue;
       }
       blocks += stat.blocks ?? 0;
+      counted += 1;
+      options.onEntries?.(counted);
       if (stat.isDirectory()) walk(entryPath);
     }
   };

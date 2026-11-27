@@ -84,11 +84,12 @@ export interface UpdatePreflightResult {
  * The two measurements the restore capacity check makes (restore.sh's
  * check_capacity; the in-container adapter's methods of the same names),
  * which the update's backup room check needs (#1986). Each throws when it
- * cannot measure.
+ * cannot measure. The document walk reports how many entries it has counted
+ * so far through `onEntries`, as it goes.
  */
-export interface UpdatePreflightCapacity {
+export interface UpdateMeasureCapacity {
   measureLiveDatabaseSizeBytes(): number;
-  measureLiveDocumentTreeKib(): number;
+  measureLiveDocumentTreeKib(onEntries?: (entries: number) => void): number;
 }
 
 export const MIGRATION_JOURNAL_SQL = 'SELECT "hash" FROM "drizzle"."__drizzle_migrations"';
@@ -114,13 +115,7 @@ export async function runUpdatePreflight(options: {
   query: PreflightQuery;
   migrationsFolder: string;
   preconditions?: readonly ContractPrecondition[];
-  /** With it, a ready answer also carries `update-preflight: sizes database=<bytes> documents=<bytes>` (#1986). */
-  capacity?: UpdatePreflightCapacity;
-  /**
-   * With it, each line is also handed over as soon as it is decided, so a
-   * caller can print the ready line before the measuring starts (#1986): a
-   * measurement that then fails or runs out of time is not a readiness doubt.
-   */
+  /** With it, each line is also handed over as soon as it is decided. */
   emit?: (line: string) => void;
 }): Promise<UpdatePreflightResult> {
   const preconditions = options.preconditions ?? CONTRACT_PRECONDITIONS;
@@ -142,11 +137,57 @@ export async function runUpdatePreflight(options: {
   }
   const ready = "update-preflight: ready";
   options.emit?.(ready);
-  if (!options.capacity) return { ready: true, exitCode: 0, lines: [ready] };
-  // A measurement that fails throws, so the preflight rejects with no sizes line (#1986).
+  // Readiness only: the sizes the backup's room check needs come from
+  // `orbit update --measure` (runUpdateMeasure), a step of its own (#1986).
+  return { ready: true, exitCode: 0, lines: [ready] };
+}
+
+export interface UpdateMeasureResult {
+  exitCode: 0;
+  lines: string[];
+}
+
+/** At most one `update-measure: documents` line in this many milliseconds (#1986). */
+export const UPDATE_MEASURE_PROGRESS_INTERVAL_MS = 2000;
+
+/**
+ * What `orbit update --measure` prints (#1986, the note "measuring becomes
+ * its own step"), each line handed to `emit` as it is decided:
+ *   update-measure: database                  before the database is asked its size;
+ *   update-measure: documents entries=<n>     while the document tree is walked, at most
+ *                                             one line every 2 seconds and only when the
+ *                                             count has grown since the last line;
+ *   update-measure: sizes database=<bytes> documents=<bytes>   last.
+ * The progress lines are the installer's heartbeat: a walk that has stopped
+ * moving prints nothing, so the seconds a person sees stop too. A
+ * measurement that fails throws, so the promise rejects with no sizes line:
+ * it never counts short. `now` is the clock the throttle reads (Date.now
+ * when left out).
+ */
+export async function runUpdateMeasure(options: {
+  capacity: UpdateMeasureCapacity;
+  emit: (line: string) => void;
+  now?: () => number;
+}): Promise<UpdateMeasureResult> {
+  const now = options.now ?? Date.now;
+  const lines: string[] = [];
+  const emit = (line: string): void => {
+    lines.push(line);
+    options.emit(line);
+  };
+  emit("update-measure: database");
   const databaseBytes = measuredSize(options.capacity.measureLiveDatabaseSizeBytes());
-  const documentBytes = measuredSize(options.capacity.measureLiveDocumentTreeKib()) * 1024;
-  const sizes = `update-preflight: sizes database=${databaseBytes} documents=${documentBytes}`;
-  options.emit?.(sizes);
-  return { ready: true, exitCode: 0, lines: [ready, sizes] };
+  let printedEntries = 0;
+  let printedAt: number | undefined;
+  const onEntries = (entries: number): void => {
+    if (!Number.isSafeInteger(entries) || entries <= printedEntries) return;
+    const at = now();
+    if (printedAt !== undefined && at - printedAt < UPDATE_MEASURE_PROGRESS_INTERVAL_MS) return;
+    printedEntries = entries;
+    printedAt = at;
+    emit(`update-measure: documents entries=${entries}`);
+  };
+  const documentBytes = measuredSize(options.capacity.measureLiveDocumentTreeKib(onEntries)) * 1024;
+  emit(`update-measure: sizes database=${databaseBytes} documents=${documentBytes}`);
+  return { exitCode: 0, lines };
 }
