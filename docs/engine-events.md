@@ -102,17 +102,21 @@ never appears on a command line.
 | `standard` or `processing` over an `ai` or `full` deployment | (no existing deployment) | refused before the engine writes anything: `phase=host component=host state=failed`, message `ORBIT_INSTALL_PROFILE cannot change a deployment that uses a local model; use the installer at a terminal.` |
 | anything else, empty included | refused before the engine writes anything: `phase=host component=host state=failed`, message `ORBIT_INSTALL_PROFILE must be standard or processing.` | refused the same way, with the same message, whatever the deployment's profile |
 
-`ai` and `full` are refused here on purpose: the local model's choice and
-download stay with the terminal wizard (guarantee #20), and so does a change
-away from a deployment that has a local model. The request is read only on a
-run that shows no wizard: an interactive run takes the wizard's answer. The
-outcome file's `profile=` names the profile now in place. Requesting the
-profile a deployment already has changes nothing.
+`ai` and `full` are refused here on purpose: no installer route offers a
+local model (#1999), and a change away from a deployment that has one is made
+only by Configure at the installer's menu ("Configure (v0)" below). On a fresh
+install the request is read only on a run that shows no wizard: an
+interactive install takes the wizard's answer. An update never asks about
+optional services (#1998), so on an update it is read on every run, except
+that Configure ignores it: the plan run says `ORBIT_INSTALL_PROFILE is
+ignored: Configure asks instead.` and asks. The outcome file's `profile=`
+names the profile now in place. Requesting the profile a deployment already
+has changes nothing.
 
 Compose does not treat a service behind a now-inactive profile as an orphan,
 so `up -d --remove-orphans` leaves it running (checked with Compose v5.7.0,
 #1542). When a profile change drops an optional service -- from this
-variable or the wizard's change path -- the engine names it in the outcome
+variable or Configure -- the engine names it in the outcome
 file's `drop-services=` line, and `install.sh` stops and removes it by name
 after `up`; its named volumes stay. Failing to stop it does not fail the
 run: the completion screen names the command to run by hand.
@@ -130,11 +134,13 @@ installing without a terminal can set `ORBIT_INSTALL_SCANNER` before it runs
 | `off` | `DOCUMENT_SCAN_MODE=disabled` and `docker-compose.scanner-off.yml` in `COMPOSE_FILE`; `orbit-clamav` is not pulled, started or waited on |
 | anything else, empty included | refused before the engine writes anything: `phase=host component=host state=failed`, message `ORBIT_INSTALL_SCANNER must be on or off.` |
 
-An interactive run asks instead (after the profile; Enter keeps it on). An
-update never reads the variable and keeps the deployment's choice; to change
-it, run `scripts/configure.sh --set-scanner on|off` and then update. The
-engine's outcome carries `scanner=on|off`, the choice in the final
-`.env-orbit`.
+An interactive install asks instead (after the profile; Enter keeps it on).
+An update never asks and never reads the variable, and keeps the
+deployment's choice; to change it, choose Configure at the installer's menu
+("Configure (v0)" below), which asks and says `ORBIT_INSTALL_SCANNER is
+ignored: Configure asks instead.` when the variable is set, or run
+`scripts/configure.sh --set-scanner on|off` and then update. The engine's
+outcome carries `scanner=on|off`, the choice in the final `.env-orbit`.
 
 ## Folder-moved request (v0)
 
@@ -219,6 +225,51 @@ run never exits 0 without a plan line), otherwise the usual terminal
 `failed` event and exit status. Nothing in the folder or in Docker is
 changed. `--plan` with `--install`, `--repair`, `--simulate` or no action
 is a usage error (exit 2).
+
+## Configure (v0)
+
+Configure is an entry on the installer's terminal menu (#1998), between
+Update and Repair, listed only when the folder already holds something. It
+has no flag, no plain-mode form and no launcher vocabulary: a launcher uses
+its own Configure, `ORBIT_INSTALL_PROFILE` on an update ("Profile request
+(v0)" above). It is an update whose plan run asks two questions, Optional
+services (`standard`, `processing`, and `keep` first on an `ai` or `full`
+deployment; never a local-model profile, a model name or a download) and the
+install wizard's scanner question, then the update's review under the title
+`Configure Orbit`, with `Services` and `Scanner` rows, and `Apply these
+choices?`. Answers that leave the deployment as it is end the run as Exit
+does (130) with `Nothing to change: this Orbit already has these choices.
+Nothing was changed.`; Back, No, Ctrl-C and end of input end it as at any
+other question. Nothing is staged in the plan run.
+
+- The plan outcome is an update's (`plan=1`, `action=update`) with one more
+  line, `configure=1`; `profile=` and `scanner=` hold the answers.
+  `install.sh` then goes on exactly as for an update: plan line, record,
+  backup, verify, apply run ("Update backup (v0)" below).
+- The apply run gets the answers in two variables that only `install.sh`
+  sets, and only for the apply run of a Configure plan; it unsets both at
+  start, so a value from the caller never reaches the engine, and unsets
+  `ORBIT_INSTALL_PROFILE` for that apply run. A launcher never sets them.
+  - `ORBIT_INSTALL_CONFIGURE_PROFILE`: `standard` or `processing`; unset
+    when a local-model profile is kept. It selects the profile on the
+    update, over a local-model deployment too, and is written by the
+    existing profile change (`drop-services=` included).
+  - `ORBIT_INSTALL_CONFIGURE_SCANNER`: `on` or `off`, always set for a
+    Configure plan; applied as an install's scanner answer is.
+- The engine reads them only on a `--planned` run. Either one set without
+  `--planned`, either one with another value (empty included), or
+  `ORBIT_INSTALL_CONFIGURE_PROFILE` together with `ORBIT_INSTALL_PROFILE`, is
+  a usage error (exit 2) naming the variable; nothing is changed.
+- Configure chosen in a run that is not a plan run (the engine started by
+  hand) is refused before any question: `phase=host component=host
+  state=failed`, `Configure runs through scripts/install.sh, which takes the
+  backup first; run it at a terminal and choose Configure. Nothing was
+  changed.`
+- With the database not running, Configure is refused right after it is
+  chosen, before any question, with the update's refusal ("Update backup
+  (v0)" below). `install.sh` tells the menu's run by
+  `-e ORBIT_INSTALL_DATABASE_DOWN=1`, set only on that run and only when its
+  health probe found the database down.
 
 ## Update backup (v0)
 
@@ -1080,6 +1131,8 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   -e ORBIT_INSTALLER_ELAPSED=<seconds> -e ORBIT_INSTALL_HOST_FACTS \
   -e ORBIT_INSTALL_PROFILE -e ORBIT_INSTALL_SCANNER -e ORBIT_INSTALL_FOLDER_MOVED \
   -e ORBIT_INSTALL_BACKUP_DIR=<host backups folder> \
+  [-e ORBIT_INSTALL_DATABASE_DOWN=1] \
+  [-e ORBIT_INSTALL_CONFIGURE_PROFILE] [-e ORBIT_INSTALL_CONFIGURE_SCANNER] \
   -e ORBIT_CONFIGURE_PROMPTS -e ORBIT_CONFIGURE_APP_URL \
   -e ORBIT_CONFIGURE_OIDC_ISSUER -e ORBIT_CONFIGURE_OIDC_CLIENT_ID \
   -e ORBIT_CONFIGURE_AUTH_MODE \
@@ -1092,7 +1145,8 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
 
 - `--plan` (with `--action update` only) is the update's plan run ("Update
   plan (v0)" above): it stages nothing, and its outcome is `status=ok
-  plan=1` with `action`, `profile`, `scanner`, `from-version`,
+  plan=1` with `action`, `configure=1` for a Configure plan only ("Configure
+  (v0)" above), `profile`, `scanner`, `from-version`,
   `from-digest`, `to-version`, `to-digest`, `folder`, `backup-dir`
   (both percent-encoded), `database-volume`, `recreate` and
   `missing-config` (the names of required settings the folder lacks,
@@ -1284,7 +1338,7 @@ no opt-in variable and no bash fallback. With no image to run,
 | (no flag) | `configure` | `:rw` |
 | `--init` | `configure --init` | `:rw` |
 | `--set-oidc-secret` | `configure --set-oidc-secret` | `:rw` |
-| `--set-deployment-profile PRESET [MODEL]` | `configure --set-deployment-profile PRESET [MODEL]` | `:rw` |
+| `--set-deployment-profile standard\|processing` | `configure --set-deployment-profile PRESET [MODEL]`; `ai` and `full` are refused before the model is read: `orbit: local-model profiles are not offered yet; choose standard or processing.`, exit 1, nothing written (#1999) | `:rw` |
 | `--check` | `check` | `:ro` |
 | `--check-rollback` | `check --rollback` | `:ro` |
 | `--preflight`, `--migrate` | `configure --preflight`, `configure --migrate` (with `--file`; the arguments install.sh passed before #1212) | the file's directory, `:ro` and `:rw` |
