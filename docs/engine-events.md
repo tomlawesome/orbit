@@ -182,8 +182,12 @@ terminal and asks only for those settings, as an update did before the
 plan stage; the OIDC client secret cannot travel by environment variable.
 Ctrl-C at one of those questions ends the run with exit 130 and
 "Cancelled; no deployment files or services were changed.", the folder
-restored. Without a terminal, missing settings are refused as before, with
-the same guidance.
+restored. Without a terminal (or with machine prompts), the plan run itself
+ends with the refusal the apply run would give (`phase=configuration
+reason=configuration-failure`, the same guidance and exit status), so
+`--plan` never exits 0 for an update that would be refused there. The plan
+run also makes the apply run's read-only configuration checks (the
+`.env-orbit` preflight and the Compose project name), with their refusals.
 
 The plan line, on stdout, once per run, before the backup phase:
 
@@ -1000,8 +1004,11 @@ docker run --rm --network none [-i [-t]] \
   hand a file over it refuses rather than leave one behind (#1258).
 
 **`install`/`update`: the install engine one-off.** `scripts/install.sh`
-runs the engine once, from the image it has just pulled and verified, as a
-plain `docker run` with the deployment directory mounted (#1212):
+runs the engine from the image it has just pulled and verified, as a plain
+`docker run` with the deployment directory mounted (#1212): once for an
+install, a repair or a run whose action is chosen at the engine's menu, and
+twice for `--update`, the plan run (`--plan`) then the apply run
+(`--planned`, "Update plan (v0)" above):
 
 ```
 docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
@@ -1035,7 +1042,11 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   answers are left for the apply run, which is run without a terminal
   unless `missing-config` is non-empty (see "Update plan (v0)").
 - `--planned` (with `--action update` only) is the apply run after a plan
-  that passed: the review screen is not shown again.
+  that passed: the review screen is not shown again. It needs what the plan
+  saw, `-e ORBIT_INSTALL_PLANNED_FROM_VERSION`, `_FROM_DIGEST`, `_TO_DIGEST`
+  and `_FOLDER` (percent-encoded, as the plan wrote it), and refuses before
+  anything is staged, `phase=host`, naming each value that changed, when the
+  deployment no longer matches them (another update ran in between, say).
   `ORBIT_INSTALL_BACKUP_DIR` is the absolute host path the review screen
   and the plan show.
 

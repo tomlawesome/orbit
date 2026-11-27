@@ -334,11 +334,16 @@ describe("an update missing a required setting (#1984)", () => {
         throw new Error("no terminal: nothing is asked");
       },
     };
-    const plan = await run(target, { planOnly: true }, { answers });
-    expect(plan.outcome).toMatchObject({ status: "ok", plan: true, missingConfig: ["APP_URL"] });
+    // The apply run's own refusal, on its own (a run given no plan facts).
     const apply = await run(target, { planned: true }, { answers });
     expect(apply.outcome).toMatchObject({ status: "failed", phase: "configuration", reason: "configuration-failure" });
     expect(apply.outcome.status === "failed" && apply.outcome.guidance).toContain("Orbit installer: configuration fields requiring attention: APP_URL.");
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+    // #1984 review: with no terminal there is none for the apply run, so the
+    // plan ends with that same refusal, and --plan never exits 0 for it.
+    const plan = await run(target, { planOnly: true }, { answers });
+    expect(plan.outcome).toEqual(apply.outcome);
     expect(stagingNames(target)).toEqual([]);
     expect(snapshot(target)).toEqual(before);
   });
@@ -357,6 +362,58 @@ describe("an update missing a required setting (#1984)", () => {
     };
     const { outcome } = await run(target, { interactive: true, plainMode: false, planned: true }, { terminal: scriptedTerminal([]), answers });
     expect(outcome).toEqual({ status: "stopped", exitCode: 130, message: "Cancelled; no deployment files or services were changed." });
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+});
+
+describe("the plan makes the apply run's read-only checks (#1984 review)", () => {
+  it("a .env-orbit the preflight refuses fails the plan with the full update's refusal, before any change", async () => {
+    const full = recognised();
+    const target = recognised();
+    for (const dir of [full, target]) {
+      writeFileSync(join(dir, ".env-orbit"), `${readFileSync(join(dir, ".env-orbit"), "utf8")}NOT_AN_ORBIT_SETTING=1\n`, { mode: 0o600 });
+    }
+    const today = await run(full);
+    expect(today.outcome).toMatchObject({ status: "failed", phase: "configuration" });
+    expect(today.outcome.status === "failed" && today.outcome.message).toContain("NOT_AN_ORBIT_SETTING");
+    const before = snapshot(target);
+    const plan = await run(target, { planOnly: true });
+    expect(plan.outcome).toEqual(today.outcome);
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+});
+
+describe("the apply run checks the plan still holds (#1984 review)", () => {
+  const planFacts = async (target: string) => {
+    const { outcome } = await run(target, { planOnly: true });
+    if (outcome.status !== "ok" || !("plan" in outcome) || !outcome.plan) throw new Error(`no plan: ${JSON.stringify(outcome)}`);
+    return { fromVersion: outcome.fromVersion, fromDigest: outcome.fromDigest, toDigest: outcome.toDigest, folder: outcome.folder };
+  };
+
+  it("applies when nothing changed since the plan", async () => {
+    const target = recognised();
+    const plannedFacts = await planFacts(target);
+    const { outcome } = await run(target, { planned: true, plannedFacts });
+    expect(outcome.status).toBe("ok");
+  });
+
+  it.each([
+    ["from-version", { fromVersion: "v1.1.0" }, "from-version was v1.1.0, is now v1.2.0"],
+    ["from-digest", { fromDigest: `sha256:${"0".repeat(64)}` }, `from-digest was sha256:${"0".repeat(64)}, is now`],
+    ["to-digest", { toDigest: `sha256:${"1".repeat(64)}` }, `to-digest was sha256:${"1".repeat(64)}, is now`],
+    ["folder", { folder: "/elsewhere/orbit" }, "folder was /elsewhere/orbit, is now"],
+  ])("refuses before staging when the %s changed since the plan, saying what changed", async (_label, change, said) => {
+    const target = recognised();
+    const plannedFacts = { ...(await planFacts(target)), ...change };
+    const before = snapshot(target);
+    const { outcome, events } = await run(target, { planned: true, plannedFacts });
+    expect(outcome).toMatchObject({ status: "failed", phase: "host" });
+    expect(outcome.status === "failed" && outcome.message).toContain("The deployment changed after this update was planned (");
+    expect(outcome.status === "failed" && outcome.message).toContain(said);
+    expect(outcome.status === "failed" && outcome.message).toContain("nothing was changed. Run the update again to plan it afresh.");
+    expect(events.some((event) => event.phase === "assets")).toBe(false);
     expect(stagingNames(target)).toEqual([]);
     expect(snapshot(target)).toEqual(before);
   });

@@ -1597,6 +1597,24 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
   if (backupDir !== undefined && backupDir !== "" && (!backupDir.startsWith("/") || /[\u0000-\u001f\u007f]/u.test(backupDir))) {
     fail("orbit: ORBIT_INSTALL_BACKUP_DIR must be an absolute path.");
   }
+  // The plan's facts, which the apply run checks are still true (#1984 review); the folder comes percent-encoded, as the plan wrote it.
+  let plannedFacts: { fromVersion: string; fromDigest: string; toDigest: string; folder: string } | undefined;
+  if (planned) {
+    const fromVersion = process.env.ORBIT_INSTALL_PLANNED_FROM_VERSION;
+    const fromDigest = process.env.ORBIT_INSTALL_PLANNED_FROM_DIGEST;
+    const toDigest = process.env.ORBIT_INSTALL_PLANNED_TO_DIGEST;
+    const encodedFolder = process.env.ORBIT_INSTALL_PLANNED_FOLDER;
+    let folder: string | undefined;
+    try {
+      folder = encodedFolder ? decodeURIComponent(encodedFolder) : undefined;
+    } catch {
+      folder = undefined;
+    }
+    if (!fromVersion || !fromDigest || !toDigest || folder === undefined || !folder.startsWith("/")) {
+      fail("orbit: --planned needs the plan's facts (ORBIT_INSTALL_PLANNED_FROM_VERSION, _FROM_DIGEST, _TO_DIGEST and _FOLDER).");
+    }
+    plannedFacts = { fromVersion, fromDigest, toDigest, folder };
+  }
   const targetDir = resolve(deployDirArg);
   if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) fail(`orbit: ${targetDir} is not a directory.`);
 
@@ -1660,6 +1678,7 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       launcherConfigTree: process.env[LAUNCHER_CONFIG_TREE_ENV] || undefined,
       planOnly,
       planned,
+      plannedFacts,
       backupDir: backupDir || undefined,
     },
     {

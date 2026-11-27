@@ -242,11 +242,13 @@ function runEngine() {
     exit(Number(env.FAKE_ENGINE_EXIT));
   }
   const result = spawnSync("node", ["--require", ${JSON.stringify(engineStdio)}, ${JSON.stringify(engineCli)}, ...rest.slice(1).map(translate)], { stdio: "inherit", env: engineEnv });
-  if (writing.FAKE_OUTCOME_PATCH) {
+  // FAKE_PLAN_OUTCOME_PATCH: the same, for the plan run only (#1984: a plan that no longer matches the folder).
+  const outcomePatch = rest.includes("--plan") ? env.FAKE_PLAN_OUTCOME_PATCH : writing.FAKE_OUTCOME_PATCH;
+  if (outcomePatch) {
     // Make the real engine's outcome name another profile / ask for the model download.
     const outcomeAt = rest.indexOf("--outcome");
     const file = translate(rest[outcomeAt + 1]);
-    const patch = JSON.parse(env.FAKE_OUTCOME_PATCH);
+    const patch = JSON.parse(outcomePatch);
     const lines = fs.readFileSync(file, "utf8").split("\\n").filter(Boolean).map((line) => {
       const key = line.slice(0, line.indexOf("="));
       return key in patch ? key + "=" + patch[key] : line;

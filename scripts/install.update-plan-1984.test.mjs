@@ -9,13 +9,13 @@
 // base64 is NOT what the issue describes. In this slice needs, free and
 // rollback-room are `unknown` and resume=no.
 
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { eventLines, makePreprovisionedDeployment, makeTarget, realPath, recognisedVolume, runInstall, stagingLeftovers, targetEntries } from "./install-test-support.mjs";
+import { eventLines, makePreprovisionedDeployment, makeTarget, realPath, recognisedVolume, runInstall, runInstallOnTerminal, stagingLeftovers, targetEntries } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
@@ -203,28 +203,77 @@ describe("install.sh --plain --update prints the plan before any change (#1984)"
 });
 
 // #1984 follow-up: missing required config found by the plan. Without a
-// terminal (these shims have none), the apply run refuses as today.
-describe("install.sh --update with missing required config (#1984)", () => {
-  const dropAppUrl = (targetDir) => {
-    const path = join(targetDir, ".env-orbit");
-    writeFileSync(path, readFileSync(path, "utf8").split("\n").filter((line) => !line.startsWith("APP_URL=")).join("\n"));
-  };
+// terminal (runInstall has none), or with machine prompts, the plan run ends
+// with the apply run's own refusal; on a terminal (runInstallOnTerminal, a
+// pty from `script`) the apply run is given it to ask.
+const CONFIG_REFUSAL_EVENT = "phase=configuration component=configuration state=failed reason=configuration-failure action=retry";
+const dropAppUrl = (targetDir) => {
+  const path = join(targetDir, ".env-orbit");
+  writeFileSync(path, readFileSync(path, "utf8").split("\n").filter((line) => !line.startsWith("APP_URL=")).join("\n"));
+};
+const failedEvents = (stdout) => eventLines(stdout).filter((event) => event.includes("state=failed")).map((event) => event.replace(/ elapsed=\d+s$/u, ""));
+const ownEnv = () => {
+  const own = recognisedVolume("orbit");
+  return { FAKE_VOLUMES: own.volume, FAKE_PS: JSON.stringify(own.ps), FAKE_CONTAINER_IMAGES: JSON.stringify(own.images) };
+};
 
-  it("a plain update refuses with today's guidance in the apply run, after a plan that named the setting", () => {
+describe("install.sh --update with missing required config, no terminal (#1984)", () => {
+  it("a plain update refuses with today's guidance, at the plan run, before any change", () => {
     const targetDir = installed();
     dropAppUrl(targetDir);
     const before = targetEntries(targetDir);
     const result = update(targetDir, ["--plain", "--update"]);
     expect(result.status, result.stderr).toBe(1);
     expect(result.stderr).toContain("configuration fields requiring attention: APP_URL");
-    expect(result.engineRuns).toHaveLength(2);
+    expect(failedEvents(result.stdout)).toEqual([CONFIG_REFUSAL_EVENT]);
+    expect(result.engineRuns).toHaveLength(1);
     expect(result.engineRuns[0].rest).toContain("--plan");
-    expect(result.engineRuns[1].rest).toContain("--planned");
     expect(targetEntries(targetDir)).toEqual(before);
     expect(stagingLeftovers(targetDir)).toEqual([]);
   });
 
-  it("an apply run stopped at a missing-config question (130) ends with nothing changed, exit 130", () => {
+  it.each([
+    ["no terminal", {}],
+    ["machine prompts", { ORBIT_CONFIGURE_PROMPTS: "machine" }],
+  ])("--plan with missing config and %s ends with the apply run's refusal and exit status, not 0", (_label, extra) => {
+    const targetDir = installed();
+    dropAppUrl(targetDir);
+    const before = targetEntries(targetDir);
+    const result = update(targetDir, ["--plain", "--update", "--plan"], extra);
+    expect(result.status, result.stderr).toBe(1);
+    expect(planLines(result.stdout)).toEqual([]);
+    expect(failedEvents(result.stdout)).toEqual([CONFIG_REFUSAL_EVENT]);
+    expect(result.stderr).toContain("Orbit installer: configuration fields requiring attention: APP_URL.");
+    expect(result.engineRuns).toHaveLength(1);
+    expect(changingCalls(result)).toEqual({ compose: [], otherRuns: 0, removals: [], oneOffs: [] });
+    expect(targetEntries(targetDir)).toEqual(before);
+    expect(stagingLeftovers(targetDir)).toEqual([]);
+  });
+});
+
+describe("install.sh --update with missing required config, on a terminal (#1984)", () => {
+  it("gives the apply run the terminal (apply-ask), and only when the plan names missing settings", async () => {
+    const missing = installed();
+    dropAppUrl(missing);
+    // The apply run is canned (stopped, as at a Ctrl-C) so no guided answers are needed here;
+    // the engine tests cover what it asks.
+    const canned = { FAKE_ENGINE_EXIT: "130", FAKE_ENGINE_OUTCOME: "status=stopped\nmessage=Cancelled; no deployment files or services were changed.\n" };
+    const asks = await runInstallOnTerminal(missing, { ...ownEnv(), ...canned }, [], ["--plain", "--update"]);
+    expect(asks.engineRuns, asks.stdout).toHaveLength(2);
+    expect(asks.engineRuns[0].rest).toContain("--plan");
+    expect(asks.engineRuns[1].rest).toContain("--planned");
+    expect(asks.engineRuns[1].argv).toContain("-t");
+    expect(asks.engineRuns[1].env.ORBIT_INSTALL_INTERACTIVE).toBe("1");
+
+    const complete = installed();
+    const quiet = await runInstallOnTerminal(complete, { ...ownEnv(), ...canned }, [], ["--plain", "--update"]);
+    expect(quiet.engineRuns, quiet.stdout).toHaveLength(2);
+    expect(quiet.engineRuns[1].rest).toContain("--planned");
+    expect(quiet.engineRuns[1].argv).not.toContain("-t");
+    expect(quiet.engineRuns[1].env.ORBIT_INSTALL_INTERACTIVE).toBeUndefined();
+  });
+
+  it("an apply run stopped at a missing-config question (130) ends with nothing changed, exit 130", async () => {
     // TODO(#1985, slice 2): once the backup is taken before the apply run, also
     // assert that the end message names the backup that was made.
     const targetDir = installed();
@@ -233,16 +282,52 @@ describe("install.sh --update with missing required config (#1984)", () => {
     // The plan run is the real engine; the apply run is canned as the engine
     // ends when the person presses Ctrl-C at the question (the engine test
     // "a Ctrl-C at the missing-setting question" covers that outcome itself).
-    const result = update(targetDir, ["--plain", "--update"], {
-      FAKE_ENGINE_EXIT: "130",
-      FAKE_ENGINE_OUTCOME: "status=stopped\nmessage=Cancelled; no deployment files or services were changed.\n",
-    });
-    expect(result.status, result.stderr).toBe(130);
+    const result = await runInstallOnTerminal(
+      targetDir,
+      { ...ownEnv(), FAKE_ENGINE_EXIT: "130", FAKE_ENGINE_OUTCOME: "status=stopped\nmessage=Cancelled; no deployment files or services were changed.\n" },
+      [],
+      ["--plain", "--update"],
+    );
+    expect(result.status, result.stdout).toBe(130);
+    expect(result.engineRuns).toHaveLength(2);
+    expect(result.engineRuns[1].argv).toContain("-t");
     // The "nothing was changed" line is the engine's own (src/cli/orbit.ts, on
     // a stopped outcome), which this canned run does not print; the engine
-    // test above checks that message. Here: install.sh adds no failure of its own.
-    expect(orbitLines(result.stderr)).toEqual([]);
+    // test checks that message. Here: install.sh adds no failure of its own.
+    expect(orbitLines(result.stdout + result.stderr)).toEqual([]);
+    // runInstallOnTerminal does not return the one-off log; the readiness one-off is read-only in any case.
+    expect(changingCalls({ ...result, oneOffs: [] })).toEqual({ compose: [], otherRuns: 0, removals: [], oneOffs: [] });
+    expect(targetEntries(targetDir)).toEqual(before);
+    expect(stagingLeftovers(targetDir)).toEqual([]);
+  });
+});
+
+describe("install.sh --update: the engine's work directories (#1984 review)", () => {
+  it.each([
+    ["--plan", ["--plain", "--update", "--plan"]],
+    ["a full update", ["--plain", "--update"]],
+  ])("leaves no orbit-install-engine.* directory in TMPDIR after %s", (_label, args) => {
+    const targetDir = installed();
+    const tmp = mkdtempSync(join(tmpdir(), "orbit-plan-tmpdir-"));
+    const result = update(targetDir, args, { TMPDIR: tmp });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.engineRuns).toHaveLength(args.includes("--plan") ? 1 : 2);
+    expect(readdirSync(tmp).filter((name) => name.startsWith("orbit-install-engine."))).toEqual([]);
+  });
+});
+
+describe("install.sh --update: the apply run checks the plan still holds (#1984 review)", () => {
+  it("refuses before staging, naming what changed, when the folder no longer matches the plan", () => {
+    const targetDir = installed();
+    const before = targetEntries(targetDir);
+    // As if another update had run between the plan and the apply run: the
+    // plan saw an older installed release than the folder now holds.
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_PLAN_OUTCOME_PATCH: JSON.stringify({ "from-version": "v0.0.1" }) });
+    expect(result.status, result.stderr).toBe(1);
     expect(result.engineRuns).toHaveLength(2);
+    expect(result.stderr).toContain("The deployment changed after this update was planned (from-version was v0.0.1, is now ");
+    expect(result.stderr).toContain("nothing was changed. Run the update again to plan it afresh.");
+    expect(failedEvents(result.stdout)).toEqual([expect.stringMatching(/^phase=host component=host state=failed /u)]);
     expect(changingCalls(result)).toEqual({ compose: [], otherRuns: 0, removals: [], oneOffs: [] });
     expect(targetEntries(targetDir)).toEqual(before);
     expect(stagingLeftovers(targetDir)).toEqual([]);

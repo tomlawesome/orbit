@@ -992,6 +992,12 @@ run_engine() {
   local input=none
   local -a stage_args=()
 
+  # The plan run's directory (#1984): its outcome has been read, and the exit
+  # trap removes only the last run's.
+  if [[ -n "$engine_work_dir" ]]; then
+    rm -rf -- "$engine_work_dir" || fail "Could not remove a temporary directory: ${engine_work_dir}."
+    engine_work_dir=""
+  fi
   engine_work_dir="$(mktemp -d "${TMPDIR:-/tmp}/orbit-install-engine.XXXXXX")" ||
     fail "Could not create a private temporary directory for the install engine."
   chmod 700 "$engine_work_dir" || fail "Could not restrict the install engine's temporary directory."
@@ -1009,7 +1015,17 @@ run_engine() {
   [[ -n "${COMPOSE_PROJECT_NAME:-}" ]] && docker_args+=(-e COMPOSE_PROJECT_NAME)
   case "$stage" in
     plan) stage_args+=(--plan) ;;
-    apply | apply-ask) stage_args+=(--planned) ;;
+    apply | apply-ask)
+      stage_args+=(--planned)
+      # What the plan saw, still in engine_outcome: the apply run refuses
+      # when the deployment no longer matches it (#1984 review).
+      docker_args+=(
+        -e ORBIT_INSTALL_PLANNED_FROM_VERSION="${engine_outcome[from-version]}"
+        -e ORBIT_INSTALL_PLANNED_FROM_DIGEST="${engine_outcome[from-digest]}"
+        -e ORBIT_INSTALL_PLANNED_TO_DIGEST="${engine_outcome[to-digest]}"
+        -e ORBIT_INSTALL_PLANNED_FOLDER="${engine_outcome[folder]}"
+      )
+      ;;
   esac
 
   if [[ -n "$launcher_config_tree" ]]; then

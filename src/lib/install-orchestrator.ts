@@ -133,6 +133,8 @@ export interface InstallContext {
   planned?: boolean;
   /** Where the update's backup goes, as a host path (ORBIT_INSTALL_BACKUP_DIR from install.sh); `backups/` in the folder when unset. */
   backupDir?: string;
+  /** With `planned`: what the plan run saw (#1984 review). The apply run refuses before its first write when any of it differs now. */
+  plannedFacts?: { fromVersion: string; fromDigest: string; toDigest: string; folder: string };
 }
 
 /** What a guided configuration step needs answered: the configure engine's own sources, in its own order (src/cli/orbit.ts). */
@@ -400,13 +402,14 @@ function readinessText(deployDir: string): { ok: boolean; text: string } {
   return { ok: outcome.ok, text: outcome.lines.join("\n") };
 }
 
-/** The settings an update's apply run would ask for (#1984), read from the live folder: the same tests as the questions below. */
-function plannedMissingSettings(deployDir: string): string[] {
+/** The plan's missing required settings (#1984), read from the live folder with the same tests as the questions below: `asked`, the names the apply run asks for at a terminal; `required`, what its refusal without one names. */
+function plannedMissingSettings(deployDir: string): { asked: string[]; required: string[] } {
   const readiness = readinessText(deployDir);
-  if (readiness.ok || missingRequiredFields(readiness.text).length === 0) return [];
-  const missing = missingGuidedFields(readiness.text);
-  if (readiness.text.split("\n").includes("missing OIDC_CLIENT_SECRET")) missing.push("OIDC_CLIENT_SECRET");
-  return missing;
+  const required = readiness.ok ? [] : missingRequiredFields(readiness.text);
+  if (required.length === 0) return { asked: [], required };
+  const asked = missingGuidedFields(readiness.text);
+  if (readiness.text.split("\n").includes("missing OIDC_CLIENT_SECRET")) asked.push("OIDC_CLIENT_SECRET");
+  return { asked, required };
 }
 
 function messageOf(error: unknown): string {
@@ -661,6 +664,42 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
     const folder = context.facts.targetFolder ?? context.targetDir;
     const backupDir = context.backupDir ?? join(folder, "backups");
     const installed = installedIdentity(context.targetDir);
+    if (context.planned && context.plannedFacts) {
+      // An optimistic check: the plan was made without a lock, so what it
+      // reviewed is compared with what is here now, and a mismatch (another
+      // update ran in between, say) refuses before anything is staged.
+      const now = { fromVersion: installed.version, fromDigest: installed.digest, toDigest: context.facts.appliedDigest, folder };
+      const labels = { fromVersion: "from-version", fromDigest: "from-digest", toDigest: "to-digest", folder: "folder" } as const;
+      const changed = (Object.keys(labels) as Array<keyof typeof labels>)
+        .filter((key) => context.plannedFacts?.[key] !== now[key])
+        .map((key) => `${labels[key]} was ${context.plannedFacts?.[key]}, is now ${now[key]}`);
+      if (changed.length > 0) {
+        return fail(
+          "host",
+          "host",
+          `The deployment changed after this update was planned (${changed.join("; ")}); nothing was changed. Run the update again to plan it afresh.`,
+        );
+      }
+    }
+    if (!context.planned) {
+      // The read-only refusals the apply run would make before its first
+      // migration (#1984 review): a .env-orbit the preflight refuses, and the
+      // project name the bundled compose file would give a provisional guess.
+      // Same messages and phases as the apply run's own checks below.
+      if (volumeState.composeProjectNameProvisional) {
+        try {
+          deriveComposeProjectName(context.targetDir, context.requestedComposeProjectName, context.facts.targetBasename, join(context.assetsRoot, COMPOSE_FILE));
+        } catch (error) {
+          if (!(error instanceof ComposeProjectNameRefusal)) throw error;
+          return fail("compose", "compose", error.message);
+        }
+      }
+      const environmentFile = join(context.targetDir, ENVIRONMENT_FILE);
+      if (existsSync(environmentFile)) {
+        const preflight = runConfigurationPreflight(environmentFile);
+        if (!preflight.ok) return fail("configuration", "configuration", preflight.message);
+      }
+    }
     if (!context.plainMode && terminal && !context.planned) {
       terminal.write(`\n${updateReviewText(folder, installed, { version: context.facts.imageVersion, digest: context.facts.appliedDigest }, backupDir)}`);
       terminal.write(
@@ -682,6 +721,20 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
       }
     }
     if (context.planOnly) {
+      const missingConfig = plannedMissingSettings(context.targetDir);
+      // Without a terminal here there is none for the apply run either
+      // (install.sh gives both the same one), so the plan ends with the
+      // refusal the apply run would give, before any change (#1984 review).
+      if (missingConfig.required.length > 0 && !context.interactive) {
+        return fail(
+          "configuration",
+          "configuration",
+          "Required configuration fields require attention; refusing to start Compose.",
+          "configuration-failure",
+          "retry",
+          noninteractiveConfigurationGuidance(missingConfig.required),
+        );
+      }
       return {
         status: "ok",
         plan: true,
@@ -696,7 +749,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
         backupDir,
         databaseVolume: volumeState.databaseVolumeSeen ? volumeState.databaseVolumeName : undefined,
         recreate,
-        missingConfig: plannedMissingSettings(context.targetDir),
+        missingConfig: missingConfig.asked,
       };
     }
   }
