@@ -1,0 +1,172 @@
+// #1984 (slice 1 of #1573): the plan stage of `install.sh --update`. Written from
+// the specification alone (issue #1984), before the change. `--plan` runs the
+// engine's pre-commit checks, prints one `update plan ...` line and changes
+// nothing; a full update runs the plan engine run first, then the apply run.
+// The real engine runs against the fake docker. Fixtures: install-test-support.mjs.
+//
+// Choices made here: the plan line's values are percent-encoded (the issue's
+// words), so the round trip uses decodeURIComponent; `encoded_fact`'s own
+// base64 is NOT what the issue describes. In this slice needs, free and
+// rollback-room are `unknown` and resume=no.
+
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { eventLines, makePreprovisionedDeployment, makeTarget, realPath, recognisedVolume, runInstall, stagingLeftovers, targetEntries } from "./install-test-support.mjs";
+
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
+
+const FIELDS = ["folder", "from", "from-digest", "to", "to-digest", "backup-dir", "needs", "free", "rollback-room", "resume"];
+
+/** An installed deployment, made by a real plain install, in `targetDir` (a fresh one when omitted). */
+function installed(targetDir = makeTarget()) {
+  makePreprovisionedDeployment(targetDir);
+  expect(runInstall(targetDir, {}, ["--plain", "--install"]).status).toBe(0);
+  return targetDir;
+}
+
+function update(targetDir, args, extraEnv = {}) {
+  const own = recognisedVolume("orbit");
+  return runInstall(targetDir, { FAKE_VOLUMES: own.volume, FAKE_PS: JSON.stringify(own.ps), FAKE_CONTAINER_IMAGES: JSON.stringify(own.images), ...extraEnv }, args);
+}
+
+const planLines = (stdout) => stdout.split("\n").filter((line) => line.startsWith("update plan "));
+function parsePlan(line) {
+  const fields = {};
+  const keys = [];
+  for (const part of line.slice("update plan ".length).split(" ")) {
+    const eq = part.indexOf("=");
+    keys.push(part.slice(0, eq));
+    fields[part.slice(0, eq)] = part.slice(eq + 1);
+  }
+  return { fields, keys };
+}
+const orbitLines = (stderr) => stderr.split("\n").filter((line) => line.startsWith("Orbit installer: "));
+
+describe("install.sh --plain --update --plan (#1984)", () => {
+  it("exits 0 with one plan line carrying every field, and changes nothing", () => {
+    const targetDir = installed();
+    const entriesBefore = targetEntries(targetDir);
+    const envBefore = readFileSync(join(targetDir, ".env-orbit"), "utf8");
+    const result = update(targetDir, ["--plain", "--update", "--plan"]);
+    expect(result.status, result.stderr).toBe(0);
+    const lines = planLines(result.stdout);
+    expect(lines).toHaveLength(1);
+    const { fields, keys } = parsePlan(lines[0]);
+    expect(keys.slice(0, FIELDS.length)).toEqual(FIELDS);
+    expect(decodeURIComponent(fields.folder)).toBe(realPath(targetDir));
+    expect(fields.from).toMatch(/^v\d+\.\d+\.\d+$/);
+    expect(fields.to).toBe("v1.2.0");
+    expect(fields["from-digest"]).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(fields["to-digest"]).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(decodeURIComponent(fields["backup-dir"])).not.toBe("");
+    expect([fields.needs, fields.free, fields["rollback-room"]]).toEqual(["unknown", "unknown", "unknown"]);
+    expect(fields.resume).toBe("no");
+    expect(stagingLeftovers(targetDir)).toEqual([]);
+    expect(targetEntries(targetDir)).toEqual(entriesBefore);
+    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe(envBefore);
+  });
+
+  it("asks the engine to plan only, and starts nothing: no compose and no docker run beyond the pull and the engine run", () => {
+    const targetDir = installed();
+    const result = update(targetDir, ["--plain", "--update", "--plan"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.engineRuns).toHaveLength(1);
+    expect(result.engineRuns[0].rest).toContain("--plan");
+    const calls = result.calls.split("\n").filter(Boolean);
+    expect(calls.filter((line) => /^docker compose (?!version)/u.test(line))).toEqual([]);
+    expect(calls.filter((line) => /^docker run /u.test(line))).toHaveLength(result.engineRuns.length);
+    expect(calls.filter((line) => /^docker (volume rm|rm|stop|kill) /u.test(line))).toEqual([]);
+    expect(result.oneOffs).toEqual([]);
+  });
+
+  it("round-trips a folder path with a space and a percent sign through the plan line's encoding", () => {
+    const parent = mkdtempSync(join(tmpdir(), "orbit-plan-folder-"));
+    const targetDir = join(parent, "my orbit 100%41");
+    mkdirSync(targetDir);
+    installed(targetDir);
+    const result = update(targetDir, ["--plain", "--update", "--plan"]);
+    expect(result.status, result.stderr).toBe(0);
+    const [line] = planLines(result.stdout);
+    expect(line).toBeDefined();
+    // One space between fields, so the encoded value has none of its own, and the percent sign is itself encoded.
+    const folder = parsePlan(line).fields.folder;
+    expect(folder).not.toMatch(/[ ]/u);
+    expect(folder).toContain("%20");
+    expect(folder).toContain("%25");
+    expect(decodeURIComponent(folder)).toBe(realPath(targetDir));
+  });
+});
+
+describe("install.sh --plan with other modes (#1984)", () => {
+  it.each([
+    ["--install", ["--plan", "--install"]],
+    ["--simulate", ["--plan", "--simulate"]],
+    ["--plain --install", ["--plain", "--plan", "--install"]],
+  ])("is a usage error (exit 2) with %s", (_name, args) => {
+    const result = runInstall(makeTarget(), {}, args);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toMatch(/Usage:/u);
+    expect(result.stderr).toContain("--plan");
+    expect(result.calls).not.toMatch(/^docker (pull|run|compose (?!version))/mu);
+    expect(planLines(result.stdout)).toEqual([]);
+  });
+});
+
+describe("install.sh --update --plan refusals (#1984, #1570)", () => {
+  it("a wrong-folder refusal ends a --plan run before any change, with the message a full update gives", () => {
+    const elsewhere = mkdtempSync(join(tmpdir(), "orbit-plan-other-folder-"));
+    const rows = `${"c".repeat(64)}|orbit|orbit-db|${elsewhere}\n`;
+    const both = `${rows}${"d".repeat(64)}|orbit|orbit-app|${elsewhere}\n`;
+    const own = recognisedVolume("orbit");
+    const env = { FAKE_PS: JSON.stringify({ [`volume=${own.volume}`]: rows, [`label=com.docker.compose.project=orbit`]: both }) };
+
+    const fullDir = installed();
+    const full = update(fullDir, ["--plain", "--update"], env);
+    expect(full.status).not.toBe(0);
+    expect(orbitLines(full.stderr).join("\n")).toContain(elsewhere);
+
+    const targetDir = installed();
+    const entriesBefore = targetEntries(targetDir);
+    const result = update(targetDir, ["--plain", "--update", "--plan"], env);
+    expect(result.status).toBe(full.status);
+    expect(orbitLines(result.stderr)).toEqual(orbitLines(full.stderr));
+    expect(eventLines(result.stdout).filter((event) => event.includes("state=failed"))).toEqual(eventLines(full.stdout).filter((event) => event.includes("state=failed")));
+    expect(planLines(result.stdout)).toEqual([]);
+    expect(stagingLeftovers(targetDir)).toEqual([]);
+    expect(targetEntries(targetDir)).toEqual(entriesBefore);
+    expect(result.calls).not.toMatch(/^docker compose (?!version)/mu);
+  });
+});
+
+describe("install.sh --plain --update prints the plan before any change (#1984)", () => {
+  it("runs the plan engine run first, prints the plan line once before the apply run's work, then applies", () => {
+    const targetDir = installed();
+    const result = update(targetDir, ["--plain", "--update"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.engineRuns).toHaveLength(2);
+    expect(result.engineRuns[0].rest).toContain("--plan");
+    expect(result.engineRuns[1].rest).not.toContain("--plan");
+    const lines = planLines(result.stdout);
+    expect(lines).toHaveLength(1);
+    expect(parsePlan(lines[0]).keys.slice(0, FIELDS.length)).toEqual(FIELDS);
+    // Before the apply run's own events and before Compose starts the new version.
+    const planAt = result.stdout.indexOf(lines[0]);
+    expect(planAt).toBeGreaterThanOrEqual(0);
+    const firstEngineEvent = result.stdout.indexOf("phase=assets");
+    if (firstEngineEvent >= 0) expect(planAt).toBeLessThan(firstEngineEvent);
+    expect(planAt).toBeLessThan(result.stdout.indexOf("Optional profiles:"));
+    expect(stagingLeftovers(targetDir)).toEqual([]);
+  });
+
+  it("passes the plan's choices to the apply run the way the launcher does (ORBIT_INSTALL_PROFILE)", () => {
+    const targetDir = installed();
+    const result = update(targetDir, ["--plain", "--update"], { ORBIT_INSTALL_PROFILE: "standard" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.engineRuns).toHaveLength(2);
+    expect(result.engineRuns[1].env.ORBIT_INSTALL_PROFILE).toBe("standard");
+  });
+});
