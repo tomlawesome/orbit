@@ -16,9 +16,13 @@
 #     ORBIT_PUBLISH_REHEARSAL=true, exactly; the variable on its own, or beside
 #     any other flag value, is refused rather than ignored, because it means
 #     something is set up wrong.
-#   - ORBIT_PUBLISH_REHEARSAL=true is refused in a push pipeline: a rehearsal
-#     runs in merge request pipelines only, and every real publication runs on
-#     a push, so a push can never be talked into trusting a rehearsal key.
+#   - ORBIT_PUBLISH_REHEARSAL=true is honoured only when CI_PIPELINE_SOURCE is
+#     exactly merge_request_event (amendment 2 F). Every other value, and an
+#     unset or empty one, is refused: an allow-list, not a refusal of push
+#     alone. A rehearsal runs in merge request pipelines only, every real
+#     publication runs on a push, and GitHub's workflows run the verifiers with
+#     no pipeline source at all, so none of them can be talked into trusting a
+#     rehearsal key.
 #   - ORBIT_PUBLISH_REHEARSAL=true without ORBIT_REHEARSAL_PUBLIC_KEY is
 #     refused too: a rehearsal always names its own key.
 #
@@ -44,8 +48,8 @@ resolve_trusted_key() {
     return 1
   fi
   if [[ "${ORBIT_PUBLISH_REHEARSAL:-}" == "true" ]]; then
-    if [[ "${CI_PIPELINE_SOURCE:-}" == "push" ]]; then
-      trusted_key_refusal="ORBIT_PUBLISH_REHEARSAL=true in a push pipeline: a publish rehearsal runs only in merge request pipelines, and a push trusts only the committed cosign.pub (docs/releasing.md)"
+    if [[ "${CI_PIPELINE_SOURCE:-}" != "merge_request_event" ]]; then
+      trusted_key_refusal="ORBIT_PUBLISH_REHEARSAL=true outside a merge request pipeline (CI_PIPELINE_SOURCE is '${CI_PIPELINE_SOURCE:-<unset>}'): a publish rehearsal runs only where CI_PIPELINE_SOURCE is merge_request_event, and everywhere else only the committed cosign.pub is trusted (docs/releasing.md)"
       return 1
     fi
     if [[ -z "${ORBIT_REHEARSAL_PUBLIC_KEY:-}" ]]; then

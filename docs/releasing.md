@@ -308,9 +308,12 @@ Every script that checks a release signature -- `verify-validation-evidence.sh`,
 - A publish rehearsal names its throwaway key in `ORBIT_REHEARSAL_PUBLIC_KEY`.
   That counts only beside `ORBIT_PUBLISH_REHEARSAL=true`, exactly. On its own,
   or beside any other value, it is refused, not ignored.
-- `ORBIT_PUBLISH_REHEARSAL=true` is refused in a push pipeline, and so is the
-  flag without a rehearsal key. Every real publication runs on a push, so a
-  push only ever trusts `cosign.pub`.
+- `ORBIT_PUBLISH_REHEARSAL=true` is honoured only when `CI_PIPELINE_SOURCE` is
+  exactly `merge_request_event`, where the rehearsal runs. Any other source,
+  and none at all (GitHub's workflows run the verifiers with no pipeline
+  source), is refused with the flag set, and so is the flag without a
+  rehearsal key. Every real publication runs on a push, so a push only ever
+  trusts `cosign.pub`.
 
 Retired keys are not a variable either. `verify-release-manifest.sh <manifest>
 <signature> --retired-key <file name>` checks against that one file in
@@ -327,12 +330,16 @@ push, and the v0.3.0 train failed twice in them (#1228, #1230). The
 unchanged, through `scripts/ci/publish-rehearsal.sh`:
 
 1. It loads the image `build_image` built and starts a throwaway registry on
-   the job's own loopback address. `publish-image.sh` pushes `sha-<commit>`
+   the job's own loopback address, from the pipeline's
+   `ORBIT_INSTALLER_REGISTRY_IMAGE` pin (the script holds none of its own and
+   refuses to start without it). The registry container is removed when the
+   job ends, even when its start failed half-way. `publish-image.sh` pushes `sha-<commit>`
    there, and `gitlab-record-tested-image.sh` records the digest it got back.
 2. It makes a throwaway cosign key pair, with a random password, in a fresh
    directory outside the checkout. The key is deleted when the job ends.
 3. `attest-tested-image.sh` attests the digest with that key (with the SBOM,
-   when `supply_chain_image` ran).
+   when `supply_chain_image` ran; where it skipped it hands over no SBOM, or
+   an empty file, and the attestation is made without one).
 4. `write-release-manifest.sh` writes the release manifest, from the image's
    version label, `launcher/pin.json` and `build_launcher_branch`'s archives.
 5. `sign-release-manifest.sh` signs it with the same key.
@@ -351,14 +358,30 @@ policy, the launcher pin, `cosign.pub`, the installers and the `Dockerfile`).
 Never on a merge request into `batch-a` or `batch-b`, never on a push and
 never on a schedule, so it is never in a pipeline that publishes. It is never a
 manual job: wherever it runs, `build_image` and `build_launcher_branch` run
-too.
+too. The three rules are written once (`.rehearsal_rules`) and taken by the
+two builds as well (`.rehearsal_build_rules`, the same rules setting
+`ORBIT_BUILD_FOR_REHEARSAL=true`), so the builds run in any lane where the
+rehearsal does: a merge request that changes only `.gitlab-ci.yml` or
+`scripts/ci/` is in the `ci` lane, where they would otherwise skip, and is the
+commonest way the publish path changes. The jobs that test the image still
+skip there. If the script is handed no image anyway (`build_image`'s
+placeholder `ORBIT_IMAGE_BUILT=false`), it fails: a green rehearsal that
+published nothing is what #1231 exists to stop.
+
+It runs its own Docker daemon in its own container (`.privileged_runner` and
+`*docker_in_job`, like `acceptance`), on the `docker:29.6.2-dind` image the
+dind service pins. A daemon in a service container would publish the
+registry's loopback port where cosign, `docker buildx imagetools` and curl,
+which run in the job, cannot reach it.
 
 Why it cannot publish or sign for real:
 
-- It has no signing runner, no environment, no registry login and no CI/CD
-  variable. Before any step runs, the script removes every `COSIGN_*` and
-  `SIGSTORE_*` variable and `ORBIT_SIGNING_DIR`, and it refuses to run where
-  the signing key mount `/etc/orbit-signing` exists.
+- It is given no signing key, no environment and no registry login, so it
+  holds no real key and no token. Project CI/CD variables that are neither
+  protected nor scoped to an environment still reach it, as they reach every
+  job; nothing in it reads them. Before any step runs, the script removes
+  every `COSIGN_*` and `SIGSTORE_*` variable and `ORBIT_SIGNING_DIR`, and it
+  refuses to run where the signing key mount `/etc/orbit-signing` exists.
 - Every step is told that the registry is the throwaway one
   (`127.0.0.1:5000/<project path>`), never the project registry.
 - `publish-channel.sh` keeps the two apart itself: with the rehearsal flag it

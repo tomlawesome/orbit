@@ -49,6 +49,10 @@
 #                        archives (build_launcher_branch) and, when
 #                        supply_chain_image ran, .orbit-supply-chain/image.spdx.json
 #                        are read from it.
+#   ORBIT_IMAGE_BUILT    build_image's placeholder dotenv sets it to false when
+#                        no image was built; the driver then stops before
+#                        anything else (amendment 2 E). A real build leaves it
+#                        unset.
 #   ORBIT_IMAGE_TAG, ORBIT_IMAGE_ID  The tested image's local tag and identity
 #                        (build_image's dotenv).
 #   CI_REGISTRY_IMAGE    Only its project path is kept, under the loopback
@@ -57,8 +61,10 @@
 #   CI_PIPELINE_SOURCE   Passed through to the steps.
 #   ORBIT_COSIGN         Optional; the cosign command. Default: the pin from
 #                        scripts/ci/ensure-cosign.sh.
-#   ORBIT_INSTALLER_REGISTRY_IMAGE  Optional; the registry image, the same
-#                        pinned one scripts/ci/start-installer-registry.sh uses.
+#   ORBIT_INSTALLER_REGISTRY_IMAGE  Required; the registry image, the
+#                        pipeline-wide pin scripts/ci/start-installer-registry.sh
+#                        also uses. This script holds no image reference of its
+#                        own, so the pin is written in one place.
 set -Eeuo pipefail
 
 repo_root="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -90,15 +96,18 @@ unset CI_COMMIT_BRANCH
 : "${CI_PROJECT_DIR:?CI_PROJECT_DIR is not set; this script runs inside the publish_rehearsal job}"
 : "${CI_COMMIT_SHA:?CI_COMMIT_SHA is not set; this script runs inside the publish_rehearsal job}"
 : "${CI_REGISTRY_IMAGE:?CI_REGISTRY_IMAGE is not set; this script runs inside the publish_rehearsal job}"
+# build_image leaves a placeholder image.tar and a build.env holding only
+# ORBIT_IMAGE_BUILT=false when it built nothing. Asked before the tag, so the
+# failure says what happened rather than which variable is missing. A green
+# rehearsal that published nothing is what #1231 exists to stop.
+[[ "${ORBIT_IMAGE_BUILT:-}" != "false" ]] ||
+  fail "no image was built in this pipeline (build_image handed over ORBIT_IMAGE_BUILT=false), so there is nothing to rehearse with; nothing was rehearsed"
 : "${ORBIT_IMAGE_TAG:?ORBIT_IMAGE_TAG is not set; build_image hands it over in its dotenv}"
 : "${ORBIT_IMAGE_ID:?ORBIT_IMAGE_ID is not set; build_image hands it over in its dotenv}"
+: "${ORBIT_INSTALLER_REGISTRY_IMAGE:?ORBIT_INSTALLER_REGISTRY_IMAGE is not set; the job hands the driver the pipeline-wide registry image pin}"
 [[ "$CI_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "CI_COMMIT_SHA is not an exact commit SHA: ${CI_COMMIT_SHA}"
 
 image_archive="${CI_PROJECT_DIR}/image.tar"
-# build_image leaves a placeholder image.tar and ORBIT_IMAGE_BUILT=false when
-# its lane gate skips the build. Fail rather than pass with nothing rehearsed.
-[[ "${ORBIT_IMAGE_BUILT:-}" != "false" ]] ||
-  fail "build_image skipped the build in this pipeline (ORBIT_IMAGE_BUILT=false, ${ORBIT_LANE:-full} lane), so there is no image to rehearse with; nothing was rehearsed"
 [[ -f "$image_archive" ]] ||
   fail "no image.tar at ${image_archive}: build_image did not hand over an image, so there is nothing to rehearse with"
 
@@ -114,12 +123,15 @@ image_tag="${loopback_repository}:sha-${CI_COMMIT_SHA}"
 export CI_REGISTRY_IMAGE="$loopback_repository"
 export CI_REGISTRY="$loopback_registry"
 
+# Named up front and removed by that name, so a `docker run` that created the
+# container and then failed (a port already bound, a start that died after the
+# create) still leaves nothing behind. "No such container" is ignored.
 registry_name="orbit-rehearsal-registry-${CI_PIPELINE_ID:-local}-${CI_JOB_ID:-$$}"
-registry_started=""
+registry_attempted=""
 key_dir=""
 step_output=""
 cleanup() {
-  [[ -z "$registry_started" ]] || docker rm --force "$registry_name" > /dev/null 2>&1 || :
+  [[ -z "$registry_attempted" ]] || docker rm --force "$registry_name" > /dev/null 2>&1 || :
   [[ -z "$key_dir" ]] || rm -rf -- "$key_dir"
   [[ -z "$step_output" ]] || rm -f -- "$step_output"
 }
@@ -130,10 +142,10 @@ docker load --input "$image_archive" > /dev/null || step_failed 'docker load'
 
 # Bound to loopback only, like scripts/ci/start-installer-registry.sh's: this
 # registry exists for this job and is thrown away with it.
+registry_attempted=1
 docker run --detach --name "$registry_name" --publish "${loopback_registry}:5000" \
-  "${ORBIT_INSTALLER_REGISTRY_IMAGE:-registry:3.1.2@sha256:be9a7062dd7e3316e5c0368e42740dc991a9ceb5d382317675a8738db0112af0}" > /dev/null ||
+  "$ORBIT_INSTALLER_REGISTRY_IMAGE" > /dev/null ||
   step_failed 'start the disposable registry'
-registry_started=1
 ready=""
 for _ in $(seq 1 30); do
   if curl --silent --fail --output /dev/null "http://${loopback_registry}/v2/"; then
@@ -178,8 +190,11 @@ throwaway_password="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
 [[ -f "${key_dir}/cosign.key" && -f "${key_dir}/cosign.pub" ]] || step_failed generate-key-pair
 
 # --- 3. The attestation ------------------------------------------------------
+# supply_chain_image is an optional need. Where it skipped (a lane, a reuse
+# verdict) it hands over no SBOM, or at most an empty file: both are "no SBOM",
+# and the attestation is made without one.
 sbom_file="${CI_PROJECT_DIR}/.orbit-supply-chain/image.spdx.json"
-if [[ -f "$sbom_file" ]]; then
+if [[ -s "$sbom_file" ]]; then
   COSIGN_PRIVATE_KEY="${key_dir}/cosign.key" COSIGN_PASSWORD="$throwaway_password" ORBIT_SBOM_FILE="$sbom_file" \
     bash "${repo_root}/scripts/ci/attest-tested-image.sh" "${loopback_repository}@${digest}" "$digest" ||
     step_failed attest-tested-image

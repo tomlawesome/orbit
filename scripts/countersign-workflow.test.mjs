@@ -344,7 +344,7 @@ describe("the shared verifier's byte pin (D-S6 43a addendum 1)", () => {
 // bytes are pinned the same way: an unreviewed edit to it fails a test. The
 // build that last edits the helper re-pins both hashes, and that is the only
 // edit to this file it may make.
-const TRUST_HELPER_SHA256 = "7ec15649c85a586976d3878cc764090e40d51775bbb0865c55f82ff944aa9a28";
+const TRUST_HELPER_SHA256 = "6dabb1f1077a48a5db327cdfb601dd876c0b3620a5bcb40d690fbaf48b4709ff";
 
 describe("the trusted-key helper's byte pin (#1231 amendment 2 G)", () => {
   it("pins scripts/ci/lib-trusted-key.sh by sha256", () => {
