@@ -302,11 +302,17 @@ describe("sign-release-manifest.sh", () => {
       delete env.ORBIT_COSIGN;
       delete env.CI;
       if (ci) env.CI = "true";
+      const report = join(home, "report.json");
       const out = spawnSync(
         "npx",
-        ["vitest", "run", "scripts/ci/sign-release-manifest.test.mjs", "-t", "real pinned cosign", "--reporter=json"],
+        ["vitest", "run", "scripts/ci/sign-release-manifest.test.mjs", "-t", "real pinned cosign", "--reporter=json", `--outputFile.json=${report}`],
         { cwd: repoRoot, env, encoding: "utf8", timeout: 120000 },
       );
+      try {
+        out.stdout = readFileSync(report, "utf8");
+      } catch {
+        out.stdout = out.stdout ?? "";
+      }
       rmSync(home, { recursive: true, force: true });
       return out;
     };
