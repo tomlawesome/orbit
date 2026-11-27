@@ -150,6 +150,7 @@ body.lit[data-state="starting"] #dawn .sunpt{opacity:.6}
    (#1253 ruling 2); the night side (`.pre`) stays fully in */
 body.lit[data-state="unconfigured"] #dawn .earth .up.in,
 body.lit[data-state="failed"] #dawn .earth .up.in,
+body.lit[data-state="unreached"] #dawn .earth .up.in,
 body.lit[data-state="incomplete"] #dawn .earth .up.in,
 body.lit[data-state="refused"] #dawn .earth .up.in{opacity:.35}
 body.lit[data-state="starting"] #dawn .earth .up.in{opacity:.45;
