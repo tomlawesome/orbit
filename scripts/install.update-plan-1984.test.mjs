@@ -46,6 +46,34 @@ function parsePlan(line) {
 }
 const orbitLines = (stderr) => stderr.split("\n").filter((line) => line.startsWith("Orbit installer: "));
 
+// What a --plan run may not do: change something. Stage 1 (the checks that
+// change nothing) belongs to --plan, so the banner run and the #1779
+// readiness exec/run one-off are allowed: a plan that passes then means the
+// update will not refuse at readiness. Forbidden: a Compose command that
+// changes containers, any other `docker run` of the deployment image, a
+// container or volume removal, and any write to the folder (checked by the
+// callers with targetEntries and the staging check).
+const COMPOSE_OPTIONS_WITH_VALUE = new Set(["--project-name", "-p", "--env-file", "-f", "--file", "--project-directory", "--profile", "--ansi", "--progress", "--parallel"]);
+function composeSubcommand(line) {
+  const tokens = line.split(" ").slice(2);
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (COMPOSE_OPTIONS_WITH_VALUE.has(tokens[index])) index += 1;
+    else if (!tokens[index].startsWith("-")) return tokens[index];
+  }
+  return undefined;
+}
+const CHANGING_COMPOSE = new Set(["up", "start", "stop", "restart", "kill", "rm", "down", "create"]);
+const isBannerRun = (line) => /^docker run --rm --entrypoint \/opt\/orbit\/scripts\/container-entrypoint\.sh \S+ --banner$/u.test(line);
+function changingCalls(result) {
+  const calls = result.calls.split("\n").filter(Boolean);
+  const compose = calls.filter((line) => line.startsWith("docker compose ") && CHANGING_COMPOSE.has(composeSubcommand(line)));
+  const runs = calls.filter((line) => /^docker run /u.test(line) && !isBannerRun(line));
+  const removals = calls.filter((line) => /^docker (volume rm|rm|stop|kill) /u.test(line));
+  // The readiness one-off is read-only: `update --preflight` with the folder mounted :ro.
+  const oneOffs = result.oneOffs.filter((oneOff) => !(oneOff.argv.includes("--preflight") && oneOff.argv.some((arg) => arg.endsWith(":/orbit-deploy:ro"))));
+  return { compose, otherRuns: runs.length - result.engineRuns.length, removals, oneOffs };
+}
+
 describe("install.sh --plain --update --plan (#1984)", () => {
   it("exits 0 with one plan line carrying every field, and changes nothing", () => {
     const targetDir = installed();
@@ -72,15 +100,14 @@ describe("install.sh --plain --update --plan (#1984)", () => {
 
   it("asks the engine to plan only, and starts nothing: no compose and no docker run beyond the pull and the engine run", () => {
     const targetDir = installed();
+    const entriesBefore = targetEntries(targetDir);
     const result = update(targetDir, ["--plain", "--update", "--plan"]);
     expect(result.status, result.stderr).toBe(0);
     expect(result.engineRuns).toHaveLength(1);
     expect(result.engineRuns[0].rest).toContain("--plan");
-    const calls = result.calls.split("\n").filter(Boolean);
-    expect(calls.filter((line) => /^docker compose (?!version)/u.test(line))).toEqual([]);
-    expect(calls.filter((line) => /^docker run /u.test(line))).toHaveLength(result.engineRuns.length);
-    expect(calls.filter((line) => /^docker (volume rm|rm|stop|kill) /u.test(line))).toEqual([]);
-    expect(result.oneOffs).toEqual([]);
+    expect(changingCalls(result)).toEqual({ compose: [], otherRuns: 0, removals: [], oneOffs: [] });
+    expect(stagingLeftovers(targetDir)).toEqual([]);
+    expect(targetEntries(targetDir)).toEqual(entriesBefore);
   });
 
   it("round-trips a folder path with a space and a percent sign through the plan line's encoding", () => {
@@ -140,7 +167,7 @@ describe("install.sh --update --plan refusals (#1984, #1570)", () => {
     expect(planLines(result.stdout)).toEqual([]);
     expect(stagingLeftovers(targetDir)).toEqual([]);
     expect(targetEntries(targetDir)).toEqual(entriesBefore);
-    expect(result.calls).not.toMatch(/^docker compose (?!version)/mu);
+    expect(changingCalls(result)).toEqual({ compose: [], otherRuns: 0, removals: [], oneOffs: [] });
   });
 });
 
