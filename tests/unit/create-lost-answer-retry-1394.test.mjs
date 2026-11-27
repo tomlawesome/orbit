@@ -1,5 +1,9 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
  * #1394 note 72224: a lost answer must not cost the member their edit.
@@ -22,6 +26,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * real workspace.js and a stubbed server that really applies commands.
  */
 
+/** What the stand-in EntryForm was handed: the pocket's `entry`. */
+const entryForm = vi.hoisted(() => ({ props: /** @type {any} */ (null) }));
+vi.mock("../../web/src/routes/create/EntryForm.svelte", () => ({
+  default: (/** @type {unknown} */ _anchor, /** @type {any} */ props) => { entryForm.props = props; },
+}));
 vi.mock("../../web/src/lib/pocket/Sheet.svelte", () => ({ default: () => {} }));
 vi.mock("../../web/src/lib/pocket/Sky.svelte", () => ({ default: () => {} }));
 const goto = vi.fn(async () => {});
@@ -138,6 +147,83 @@ describe("#1394 note 72224: the desk form after a lost answer", () => {
     // 2. The member edits the title.
     type("f-name", "Boiler cover (edited)");
     await settle();
+
+    // 3. Second press: refused version_required, because the draft id exists.
+    await pressAdd();
+    expect(commands, "the retry was sent and refused version_required").toHaveLength(2);
+    expect(itemOf(commands[1]).id).toBe(draftId);
+
+    // Edits are not silently lost: if the form says it saved, the server holds the edit.
+    if (goto.mock.calls.length > 0) {
+      expect(stored.get(draftId), "the form went to /home as saved, so the server must hold the edited title").toBe("Boiler cover (edited)");
+    }
+  });
+});
+
+/* ---- the phone's form: same scenario (#1977), harness from v19-create-bind-refusal ---- */
+
+const web = resolve(import.meta.dirname, "../../web");
+const svelteSrc = join(web, "node_modules/svelte/src");
+/** @type {string} */
+let compiledDir;
+/** @type {string} */
+let compiledPocket;
+
+beforeAll(async () => {
+  const { compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href);
+  const file = join(web, "src/routes/create/pocket.svelte");
+  const quoted = (/** @type {string} */ path) => JSON.stringify(path);
+  const js = compile(readFileSync(file, "utf8"), { filename: file, generate: "client", dev: false }).js.code
+    .replaceAll("'svelte/internal/client'", quoted(join(svelteSrc, "internal/client/index.js")))
+    .replaceAll("'svelte/internal/disclose-version'", quoted(join(svelteSrc, "internal/disclose-version.js")))
+    .replaceAll('from "svelte"', `from ${quoted(join(svelteSrc, "index-client.js"))}`)
+    .replaceAll('"./entry.js"', quoted(join(web, "src/routes/create/entry.js")))
+    .replaceAll('"./read-controller.svelte.js"', quoted(join(web, "src/routes/create/read-controller.svelte.js")))
+    .replaceAll('"./EntryForm.svelte"', quoted(join(web, "src/routes/create/EntryForm.svelte")))
+    .replaceAll('"$lib/pocket/Sheet.svelte"', quoted(join(web, "src/lib/pocket/Sheet.svelte")))
+    .replaceAll('"$lib/pocket/Sky.svelte"', quoted(join(web, "src/lib/pocket/Sky.svelte")));
+  mkdirSync(resolve(import.meta.dirname, "../../tmp"), { recursive: true });
+  compiledDir = mkdtempSync(resolve(import.meta.dirname, "../../tmp/pocket-lost-answer-"));
+  writeFileSync(join(compiledDir, "state.mjs"), 'export const page = { url: new URL("http://localhost/create") };');
+  compiledPocket = join(compiledDir, "pocket.mjs");
+  writeFileSync(compiledPocket, js.replaceAll('"$app/state"', quoted(join(compiledDir, "state.mjs"))));
+});
+afterAll(() => { rmSync(compiledDir, { recursive: true, force: true }); });
+
+/** @type {(() => void) | null} */
+let unmountPocket = null;
+afterEach(() => { unmountPocket?.(); unmountPocket = null; entryForm.props = null; });
+
+describe("#1977: the phone form after a lost answer", () => {
+  it("does not claim success on the retry while the member's edited title was never stored", async () => {
+    const { mount, unmount, flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
+    const { default: Pocket } = await import(/* @vite-ignore */ compiledPocket);
+    const component = mount(Pocket, { target: document.body });
+    unmountPocket = () => unmount(component);
+    await settle();
+    expect(entryForm.props, "the form is on screen").not.toBeNull();
+    const setTitle = async (/** @type {string} */ name) => {
+      entryForm.props.entry = { ...entryForm.props.entry, importance: "normal", name, sectionId: "s-home" };
+      flushSync();
+      await settle();
+    };
+    const pressAdd = async () => {
+      document.getElementById("pocket-entry")?.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+      await settle();
+    };
+
+    await setTitle("Boiler cover");
+
+    // 1. First press: the server stores the item, the answer is lost.
+    await pressAdd();
+    expect(commands, "the first press reached the server").toHaveLength(1);
+    expect(goto, "no verdict, so the form stays open").not.toHaveBeenCalled();
+    expect(document.querySelector(".pk-problem")?.textContent ?? "", "the form shows its no-verdict message").toMatch(/couldn.t reach Orbit/u);
+    const draftId = itemOf(commands[0]).id;
+    expect([...stored.keys()]).toEqual([draftId]);
+
+    // 2. The member edits the title.
+    await setTitle("Boiler cover (edited)");
 
     // 3. Second press: refused version_required, because the draft id exists.
     await pressAdd();
