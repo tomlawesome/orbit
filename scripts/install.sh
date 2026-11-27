@@ -3291,26 +3291,40 @@ human_size() {
 # that filesystem. `stat -f`'s available blocks times its block size (GNU,
 # and BusyBox where it has it); else `df -Pk`'s Avail, found as the number
 # before the first Capacity-shaped field ("NN%") after three numbers, so a
-# space in the device name or the mount point cannot shift it. Returns 1
-# when it cannot be measured, or when the path is there but is not a folder.
+# space in the device name or the mount point cannot shift it. The answer
+# is capped at 999999999999999999 bytes (18 digits, what the engine reads),
+# without bash arithmetic wrapping. Returns 1 when it cannot be measured, or
+# when the path is there but is not a folder.
 backup_room_free_bytes() {
-  local folder="$1" kib answer blocks size
+  local folder="$1" kib answer
   while [[ ! -e "$folder" && ! -L "$folder" ]]; do
     folder="$(dirname -- "$folder")"
   done
   [[ -d "$folder" ]] || return 1
   if answer="$(stat -f -c '%a %S' -- "$folder" 2>/dev/null)" &&
-    [[ "$answer" =~ ^(0|[1-9][0-9]{0,14})\ ([1-9][0-9]{0,6})$ ]]; then
-    blocks="${BASH_REMATCH[1]}"
-    size="${BASH_REMATCH[2]}"
-    printf '%s' "$((blocks * size))"
+    [[ "$answer" =~ ^(0|[1-9][0-9]*)\ ([1-9][0-9]{0,6})$ ]]; then
+    backup_room_capped_product "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
     return 0
   fi
   kib="$(df -Pk -- "$folder" 2>/dev/null | awk 'NR == 2 {
     for (i = 5; i <= NF; i++) if ($i ~ /^[0-9]+%$/ && $(i - 1) ~ /^[0-9]+$/ && $(i - 2) ~ /^[0-9]+$/ && $(i - 3) ~ /^[0-9]+$/) { print $(i - 1); exit }
   }')" || return 1
-  [[ "$kib" =~ ^(0|[1-9][0-9]{0,14})$ ]] || return 1
-  printf '%s' "$((kib * 1024))"
+  [[ "$kib" =~ ^(0|[1-9][0-9]*)$ ]] || return 1
+  backup_room_capped_product "$kib" 1024
+}
+
+# backup_room_capped_product <count> <size>
+#
+# Prints count times size (both plain decimal, size at most 7 digits),
+# or 999999999999999999 when the product would be larger. A count of 19
+# digits or more is capped before any arithmetic, so nothing wraps.
+backup_room_capped_product() {
+  local count="$1" size="$2" cap=999999999999999999
+  if (( ${#count} > 18 )) || (( count > cap / size )); then
+    printf '%s' "$cap"
+  else
+    printf '%s' "$((count * size))"
+  fi
 }
 
 # remove_unused_backup_dir
