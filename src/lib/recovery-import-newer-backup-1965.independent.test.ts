@@ -214,7 +214,7 @@ describe("recovery import: backup newer than this Orbit (#1965)", () => {
     ["--preflight run", true],
     ["full run", false],
   ])("refuses in the %s with backup-newer-than-orbit and the exact line", (_name, preflightOnly) => {
-    const { adapter, run } = setup(newer);
+    const { run } = setup(newer);
     const e = refusal(() => run(preflightOnly));
     expect(e.code).toBe("backup-newer-than-orbit");
     expect(e.message).toContain(NEWER_LINE);
