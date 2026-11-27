@@ -27,6 +27,7 @@ export const PHASE_VOCABULARY = [
   "bootstrap",
   "host",
   "identity",
+  "backup",
   "assets",
   "configuration",
   "oidc",
@@ -43,6 +44,7 @@ export const COMPONENT_VOCABULARY = [
   "installer",
   "host",
   "image",
+  "backup",
   "assets",
   "configuration",
   "oidc",
@@ -97,6 +99,10 @@ export const REASON_VOCABULARY = [
   "update-path",
   "update-readiness",
   "folder-moved",
+  "backup-point",
+  "backup-verified",
+  "backup-failure",
+  "backup-unverified",
   "unknown",
 ] as const;
 

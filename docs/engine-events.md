@@ -170,10 +170,14 @@ any backup. When the plan passes, `install.sh` prints the plan line once,
 then the apply run, a second engine run (`--planned`: the review is not
 shown again), makes the change non-interactively with the plan's choices: `ORBIT_INSTALL_PROFILE` (standard or processing;
 a local-model profile is kept by leaving it unset) and
-`ORBIT_INSTALL_FOLDER_MOVED=recreate` when the plan accepted it. `--install`,
-and a run whose action is chosen at the engine's menu, stay one engine run;
-on a terminal update the menu's run shows the same review screen before its
-first write.
+`ORBIT_INSTALL_FOLDER_MOVED=recreate` when the plan accepted it. `--install`
+stays one engine run. A run with no action is given `--action auto --plan`
+(#1985): when the engine's menu or auto-detect chooses an update, that run
+ends as the plan (`plan=1`, `action=update`, nothing staged) and the update
+goes on exactly as `--update` does, with the apply run given `--action
+update --planned`; when it chooses an install, the same run carries on and
+installs. So the engine never applies an update in a run that was not
+`--planned`.
 
 One exception to a non-interactive apply run: when the plan names missing
 required settings (`missing-config`, names only), the apply run gets the
@@ -216,6 +220,54 @@ run never exits 0 without a plan line), otherwise the usual terminal
 changed. `--plan` with `--install`, `--repair`, `--simulate` or no action
 is a usage error (exit 2).
 
+## Update backup (v0)
+
+An update takes and checks its own backup after the plan line and before
+the apply run (#1985; checkpoint before apply, with a write-ahead record).
+`install.sh` runs the folder's own `scripts/backup.sh` from the folder, with
+`ORBIT_BACKUP_DIR` set to the plan line's `backup-dir`, then `bash
+scripts/backup.sh --verify <path>` on the file it names. The events:
+
+```
+phase=backup component=backup state=running reason=backup-point action=start
+phase=backup component=backup state=completed reason=backup-verified action=verify
+```
+
+then one stdout line naming the backup:
+
+```
+update backup path=<path>
+```
+
+A backup that fails ends `phase=backup component=backup state=failed
+reason=backup-failure action=retry`, a check that fails `reason=backup-unverified
+action=retry`, each with `backup.sh`'s own last stderr line forwarded as
+`Orbit installer: <line>`. The apply run does not start, nothing in the
+folder was changed, and Orbit is running: `install.sh` starts `orbit-app`
+itself, except after `backup.sh` exit 75, when another backup or restore owns
+it. An update whose database is not running is refused before its plan run
+(right after the menu's choice, for an update the menu chooses), with
+`reason=backup-failure action=retry` and `Orbit installer: Orbit's database is
+not running, so the update cannot take its backup. Start Orbit from this
+folder (or run Repair), then run the update again.` A folder with no
+`scripts/backup.sh` (an older deployment) first gets this release's copy from
+the image, said on one stderr line.
+
+The update record, `orbit-install-backups/<stamp>/update-record` (0600, each
+write a temporary file renamed over it), holds `from-image`, `to-image`,
+`backup` once the check passed, and `state`: `backing-up`, `backed-up`,
+`committed` (the apply run committed), `started` (just before `compose up`).
+The apply run is told `ORBIT_INSTALL_UPDATE_FILES_DIR=orbit-install-backups/<stamp>/files`
+and keeps the previous managed files there; a `--planned` run without it
+is a usage error. A healthy update removes the record and `files/` and keeps
+the backup; the completion screen names it. An apply run that changed
+nothing (refused because the plan no longer holds, cancelled at a question,
+or a failure it rolled back) removes the record, keeps the backup, and ends
+stderr with `Orbit installer: the update changed nothing. The backup it took
+first is <path>.`, with the exit status that failure has. A record left by an
+earlier run is renamed in place to `update-record.stopped` and named on one
+stderr line.
+
 ## Vocabulary
 
 Additions to a field's vocabulary are allowed within v0 and must update
@@ -229,6 +281,7 @@ breaking change requiring a version bump and coordination with consumers.
 bootstrap
 host
 identity
+backup
 assets
 configuration
 oidc
@@ -247,6 +300,7 @@ rollback
 installer
 host
 image
+backup
 assets
 configuration
 oidc
@@ -318,6 +372,10 @@ repair-unavailable
 update-path
 update-readiness
 folder-moved
+backup-point
+backup-verified
+backup-failure
+backup-unverified
 unknown
 ```
 
@@ -377,9 +435,9 @@ engine's lines follow on stderr as `Orbit installer: <line>`, the first
 run, the last line is `Orbit installer: Orbit could not check whether the
 database is ready for this release; see the lines above.` Nothing was changed
 and the running version keeps running, so the next step is to run the update
-again later. A database that is not running is not asked: the installer says
-so on one line and goes on, and the new version makes the same check when it
-starts.
+again later. A database that is not running is not asked, and the update then
+cannot take its backup: it is refused before its plan run with
+`reason=backup-failure` ("Update backup (v0)", #1985).
 
 ### recovery
 
