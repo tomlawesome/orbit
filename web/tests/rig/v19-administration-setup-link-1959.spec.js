@@ -27,6 +27,9 @@ test.use({ serviceWorkers: "block" });
  * answers the reads the real page makes itself: the sign-in methods (no
  * password), the roster, the step-up start (a hand-over that comes straight
  * back to the page, as the provider's return does) and the setup-link POST.
+ *
+ * The desk's real clicks after a step-up are #1981's test: the phone's sheet
+ * resumes the same errand and its scrim covers the desk's band.
  */
 
 const WRONG_PASSWORD = /that isn[’']t your current password/;
@@ -98,8 +101,7 @@ test("a refused setup link after a step-up closes the band, or the next press st
   };
   const band = () => (phone ? phoneSheet(page) : deskBand(page));
   const send = () => (phone ? phoneSheet(page).getByRole("button", { name: "send it" }) : deskBand(page).getByRole("button", { name: "send it" }));
-  /* The desk's page also mounts the phone's layout, whose sheet resumes the same errand and its scrim covers the desk's band: the desk's button is pressed by its own click event. */
-  const sendIt = () => (phone ? send().click() : send().dispatchEvent("click"));
+  const sendIt = () => send().click();
 
   await press();
   await expect(band(), "the step-up came back and the band is open").toBeVisible();
@@ -112,7 +114,15 @@ test("a refused setup link after a step-up closes the band, or the next press st
   if (!phone) await expect(page.getByText(GONE_WORDS).first()).toBeVisible();
 
   /* The band closed, or (the other accepted answer) a press starts a fresh step-up. */
-  if (await band().count() > 0) {
+  /* A closing sheet stays in the page while its transition runs: it is still open only if it stays visible well past that. */
+  const stillOpen = async () => {
+    for (let i = 0; i < 12; i += 1) {
+      if (!(await band().isVisible())) return false;
+      await page.waitForTimeout(250);
+    }
+    return true;
+  };
+  if (await stillOpen()) {
     await sendIt();
     await expect.poll(() => events.length).toBeGreaterThan(2);
   } else {
@@ -140,7 +150,7 @@ test("after a refused setup link the band is closed, and on the desk the row's c
   }
   await deskOpener(page).click();
   await expect(deskBand(page)).toBeVisible();
-  await deskBand(page).getByRole("button", { name: "send it" }).dispatchEvent("click");
+  await deskBand(page).getByRole("button", { name: "send it" }).click();
   await expect.poll(() => events).toEqual(["step-up", "setup-link"]);
   await expect(deskBand(page), "the refusal closes the band").toHaveCount(0);
   await expect.poll(() => deskOpener(page).evaluate((el) => el === document.activeElement), { message: "focus goes back to the row's control" }).toBe(true);
