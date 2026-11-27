@@ -302,7 +302,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-10-23 · c1d9a453 (!1088, which changes no installer code) · pipeline 2932 / `fast` job 38895 · the output carried "Docker did not finish within": the fake's 4 s `compose down` overran its 6 s cap. The `fast` job took 584 s, near its limit, so the runner was loaded. Wall-clock-under-load shape (#1447). First sighting.
 - 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 1/2 (job 67897) · the same "Docker did not finish within" overrun in a 1033 s shard on a loaded runner; the change touches no installer code. Second sighting.
-- 2026-11-27 · !1508 7dca4ebe0 · pipeline for !1508 / fast 1/2 (job 68028, a retry) · the same overrun, with the two "hung `compose down`" tests in the same file, in a 1213 s shard on a loaded runner. Third sighting: needs an issue and a fix.
+- 2026-11-27 · !1508 7dca4ebe0 · pipeline for !1508 / fast 1/2 (job 68028, a retry) · the same overrun, with the two "hung `compose down`" tests in the same file, in a 1213 s shard on a loaded runner. Third sighting: #1976.
 
 ## document-lifecycle.test.ts "recovers an outage-staged upload after the bounded retry delay without re-upload" (integration)
 
