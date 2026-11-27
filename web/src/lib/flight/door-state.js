@@ -16,6 +16,11 @@ export const DOOR = "door";
 export const UNCONFIGURED = "unconfigured";
 export const STARTING = "starting";
 export const FAILED = "failed";
+/* #1978: nothing answered at all -- the fetch itself was refused, so the
+   reader may have no route to Orbit. FAILED keeps its words for every case
+   where something did answer. Also the marker SignIn.svelte's fetchJson
+   gives for a refused fetch, and so the `phase` nextDoorState reads. */
+export const UNREACHED = "unreached";
 /* #1405: Orbit holds no usable encryption key, so nobody can sign in; the
    door hands the reader to the locked screen at /maintenance instead. */
 export const LOCKED = "locked";
@@ -57,15 +62,32 @@ export function failedMessage(contactAddress) {
 }
 
 /**
+ * "Orbit couldn't be reached." (#1978, #1384 row 10): nothing answered, so
+ * this does not say whose fault it is. The contact tail is failedMessage's.
+ *
+ * @param {string | null | undefined} contactAddress
+ */
+export function unreachedMessage(contactAddress) {
+  const address = typeof contactAddress === "string" ? contactAddress.trim() : "";
+  return {
+    primary: "Orbit couldn’t be reached.",
+    sub: address
+      ? `Nothing answered. Try again in a moment. If it keeps happening, let us know at ${address}.`
+      : "Nothing answered. Try again in a moment.",
+  };
+}
+
+/**
  * The words for a given state — Orbit's own, always; nothing here can ever
  * echo a provider's or a network response's own text.
  *
- * @param {typeof DOOR | typeof UNCONFIGURED | typeof STARTING | typeof FAILED | typeof LOCKED} state
+ * @param {typeof DOOR | typeof UNCONFIGURED | typeof STARTING | typeof FAILED | typeof UNREACHED | typeof LOCKED} state
  * @param {string | null} [contactAddress]
  * @returns {{ primary: string, sub: string }}
  */
 export function doorMessageFor(state, contactAddress) {
   if (state === FAILED) return failedMessage(contactAddress);
+  if (state === UNREACHED) return unreachedMessage(contactAddress);
   if (state === UNCONFIGURED || state === STARTING) return FIXED_MESSAGES[state];
   return { primary: "", sub: "" };
 }
@@ -140,7 +162,8 @@ export function availabilityOf(body) {
  * starting" — read that way, a dead database looked identical to a slow
  * boot and the door waited on it forever.
  *
- * Precedence, in order: an unreadable phase fails closed to `FAILED`;
+ * Precedence, in order: a phase of `UNREACHED` (#1978: the availability
+ * fetch itself was refused) is `UNREACHED`, whatever else was read; an unreadable phase fails closed to `FAILED`;
  * `"starting"` is always `STARTING`, whatever readiness or availability say
  * — there is nothing to report as broken yet. Once `"running"`, a degraded
  * or unreadable readiness read is a genuine fault and fails immediately to
@@ -152,10 +175,11 @@ export function availabilityOf(body) {
  * unusable encryption key wins over readiness and over `configured`, because
  * nobody can sign in at all and the key is the more basic fault.
  *
- * @param {{ phase: "starting" | "running" | null, readiness: "ready" | "degraded" | "maintenance" | null, availability: { configured: boolean, contactAddress: string | null, encryptionKey?: "usable" | "unusable" } | null }} read
- * @returns {typeof DOOR | typeof UNCONFIGURED | typeof STARTING | typeof FAILED | typeof LOCKED}
+ * @param {{ phase: "starting" | "running" | typeof UNREACHED | null, readiness: "ready" | "degraded" | "maintenance" | null, availability: { configured: boolean, contactAddress: string | null, encryptionKey?: "usable" | "unusable" } | null }} read
+ * @returns {typeof DOOR | typeof UNCONFIGURED | typeof STARTING | typeof FAILED | typeof UNREACHED | typeof LOCKED}
  */
 export function nextDoorState(read) {
+  if (read.phase === UNREACHED) return UNREACHED;
   if (read.phase === null) return FAILED;
   if (read.phase === "starting") return STARTING;
   if (read.availability?.encryptionKey === "unusable") return LOCKED;
