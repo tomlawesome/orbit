@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -286,5 +287,42 @@ describe("sign-release-manifest.sh", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(`cosign could not sign ${manifestPath}`);
     expect(existsSync(`${manifestPath}.sig`)).toBe(false);
+  });
+
+  /*
+   * #1231 item 2: a skip proves nothing in CI. With CI set, a missing cosign
+   * must fail the real round trip instead of skipping it, so a pinned-tool
+   * bump fails the MR. Outside CI it may still skip. Checked by running this
+   * very file in a child vitest with an empty HOME and no ORBIT_COSIGN.
+   */
+  (process.env.ORBIT_SIGN_TEST_NESTED ? describe.skip : describe)("real-cosign round trip when cosign is absent (#1231)", () => {
+    const child = (ci) => {
+      const home = mkdtempSync(join(tmpdir(), "no-cosign-home-"));
+      const env = { ...process.env, HOME: home, ORBIT_SIGN_TEST_NESTED: "1" };
+      delete env.ORBIT_COSIGN;
+      delete env.CI;
+      if (ci) env.CI = "true";
+      const out = spawnSync(
+        "npx",
+        ["vitest", "run", "scripts/ci/sign-release-manifest.test.mjs", "-t", "real pinned cosign", "--reporter=json"],
+        { cwd: repoRoot, env, encoding: "utf8", timeout: 120000 },
+      );
+      rmSync(home, { recursive: true, force: true });
+      return out;
+    };
+
+    it("fails the round trip when CI is set", () => {
+      const out = child(true);
+      expect(out.status, out.stdout + out.stderr).not.toBe(0);
+      expect(out.stdout).toContain("real pinned cosign");
+      expect(out.stdout).toMatch(/cosign/i);
+    });
+
+    // Passes before the fix: today the round trip skips without cosign, which
+    // is exactly the behaviour to keep outside CI.
+    it("still skips the round trip outside CI", () => {
+      const out = child(false);
+      expect(out.status, out.stdout + out.stderr).toBe(0);
+    });
   });
 });

@@ -343,3 +343,61 @@ describe("publish-channel.sh", () => {
     expect(result.stderr).toContain(`resolves to ${OTHER_DIGEST}, expected ${DIGEST}`);
   });
 });
+
+/*
+ * #1231 item 1: dry-run mode (ORBIT_PUBLISH_DRY_RUN=1). Resolves and checks
+ * everything a real run would, prints what it would tag, and changes nothing:
+ * no imagetools create, no push, no attest. It refuses on exactly the inputs
+ * that make a real run refuse.
+ */
+describe("publish-channel.sh in dry-run mode (#1231)", () => {
+  const dry = { ORBIT_PUBLISH_DRY_RUN: "1" };
+  const writes = (calls) =>
+    calls.filter(
+      (call) =>
+        call[1]?.includes("imagetools create") || call[1]?.startsWith("push") || call[1]?.includes("attest") || call[1]?.includes("tag "),
+    );
+
+  it("exits 0, says what it would tag, and creates no tag", () => {
+    const { result, calls } = run({ env: dry });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`${IMAGE}:preview`);
+    expect(result.stdout.toLowerCase()).toContain("would");
+    expect(result.stdout).not.toContain("published");
+    expect(writes(calls())).toEqual([]);
+  });
+
+  it("still runs the evidence and manifest verifiers and the cheap checks", () => {
+    const { calls } = run({ env: dry });
+    const recorded = calls();
+    expect(recorded.find((call) => call[0] === "verify")).toEqual(["verify", IMAGE, DIGEST, COMMIT, "preview"]);
+    expect(recorded.some((call) => call[0] === "manifest-verify")).toBe(true);
+    expect(recorded.some((call) => call[1]?.includes("image inspect"))).toBe(true);
+  });
+
+  it("names the hotfix tag it would create", () => {
+    const { result, calls } = run({ branch: "hotfix/urgent fix#1", env: dry });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`${IMAGE}:hotfix-urgent-fix-1`);
+    expect(writes(calls())).toEqual([]);
+  });
+
+  const refusals = [
+    ["a non-publishing branch", { branch: "dev" }],
+    ["a missing evidence file", { noEvidenceFile: true }],
+    ["a revision label that is not the commit", { labelRevision: "c".repeat(40) }],
+    ["mismatched embedded versions", { embeddedVersion: "v9.9.9" }],
+    ["an evidence verifier refusal", { env: { STUB_VERIFY_FAIL: "mismatch", STUB_VERIFY_EXIT: "13" } }],
+    ["a manifest verifier refusal", { env: { STUB_MANIFEST_VERIFY_FAIL: "bad signature" } }],
+  ];
+  for (const [name, overrides] of refusals) {
+    it(`exits non-zero on ${name}, as a real run does`, () => {
+      const real = run(overrides);
+      expect(real.result.status).not.toBe(0);
+      const { result, calls } = run({ ...overrides, env: { ...overrides.env, ...dry } });
+      expect(result.status).toBe(real.result.status);
+      expect(writes(calls())).toEqual([]);
+    });
+  }
+});
