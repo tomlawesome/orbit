@@ -1556,6 +1556,8 @@ fast:
     # `vitest --changed` (#1414): with a commit the clone lacks, Vitest runs
     # nothing and exits 0.
     GIT_DEPTH: 0
+    # The cap on Vitest workers, kept below the lane's CPU count so the job does not take the whole runner (#1993); the number is in this one place.
+    ORBIT_TEST_WORKERS: "4"
   script:
     - *reach_helpers
     - orbit_lane_admits fast || exit 0
@@ -1592,13 +1594,13 @@ fast:
           && { [ "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" = "batch-a" ] || [ "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" = "batch-b" ]; }; } \
         && git cat-file -e "${CI_MERGE_REQUEST_DIFF_BASE_SHA}^{commit}" 2> /dev/null; then
         export ORBIT_TEST_CHANGED_BASE="$CI_MERGE_REQUEST_DIFF_BASE_SHA"
-        orbit_as_node "ORBIT_TEST_CHANGED_BASE='$ORBIT_TEST_CHANGED_BASE' ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
+        orbit_as_node "ORBIT_TEST_CHANGED_BASE='$ORBIT_TEST_CHANGED_BASE' ORBIT_TEST_WORKERS='$ORBIT_TEST_WORKERS' ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
       else
         if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then
           echo "the merge base is not in the clone: the whole suite runs"
         fi
         unset ORBIT_TEST_CHANGED_BASE
-        orbit_as_node 'ORBIT_TEST_COVERAGE=true ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh'
+        orbit_as_node "ORBIT_TEST_WORKERS='$ORBIT_TEST_WORKERS' ORBIT_TEST_COVERAGE=true ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
       fi
     # A narrowed run is never reuse evidence (#1414): the key does not carry
     # the run mode, so the dev push with the same tree would stand on it and
