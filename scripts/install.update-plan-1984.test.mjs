@@ -303,8 +303,10 @@ describe("install.sh --update with missing required config, on a terminal (#1984
     expect(result.engineRuns[1].argv).toContain("-t");
     // The "nothing was changed" line is the engine's own (src/cli/orbit.ts, on
     // a stopped outcome), which this canned run does not print; the engine
-    // test checks that message. Here: install.sh adds no failure of its own.
-    expect(orbitLines(result.stdout + result.stderr)).toEqual([]);
+    // test checks that message. Here: install.sh adds no failure of its own,
+    // only, since #1985 (decision 5), the closing line naming the backup the
+    // update took first.
+    expect(orbitLines(result.stdout + result.stderr)).toEqual([expect.stringMatching(/^Orbit installer: the update changed nothing\. The backup it took first is .+\.\r?$/u)]);
     // runInstallOnTerminal does not return the one-off log; the readiness one-off is read-only in any case.
     expect(changingCalls({ ...result, oneOffs: [] })).toEqual({ compose: [], otherRuns: 0, removals: [], oneOffs: [] });
     expect(targetEntries(targetDir)).toEqual(before);

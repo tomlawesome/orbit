@@ -230,7 +230,10 @@ function runEngine() {
   const targetRoot = () => translate(rest[rest.indexOf("--dir") + 1]);
   // #1984: an update runs the engine twice, a plan run (--plan) that writes nothing, then the apply run.
   // The canned and hard-stop knobs below stand in for the run that writes, so the plan run is always the real engine.
-  const writing = rest.includes("--plan") ? {} : env;
+  // #1985 decision 1: a run still given --action auto --plan here (no FAKE_AUTO_PLAN_RESOLVES) is the one run of an
+  // action the menu chooses, the run that writes on an install, so the knobs stand in for it as before.
+  const planRun = rest.includes("--plan") && rest[rest.indexOf("--action") + 1] !== "auto";
+  const writing = planRun ? {} : env;
   // A file the person saved in the folder while the engine was still running (redesign r2): written once, just before the engine hangs or exits.
   let personWrote = false;
   const personWrites = () => {
@@ -299,7 +302,7 @@ function runEngine() {
   }
   const result = spawnSync("node", ["--require", ${JSON.stringify(engineStdio)}, ${JSON.stringify(engineCli)}, ...rest.slice(1).map(translate)], { stdio: "inherit", env: engineEnv });
   // FAKE_PLAN_OUTCOME_PATCH: the same, for the plan run only (#1984: a plan that no longer matches the folder).
-  const outcomePatch = rest.includes("--plan") ? env.FAKE_PLAN_OUTCOME_PATCH : writing.FAKE_OUTCOME_PATCH;
+  const outcomePatch = planRun ? env.FAKE_PLAN_OUTCOME_PATCH : writing.FAKE_OUTCOME_PATCH;
   if (outcomePatch) {
     // Make the real engine's outcome name another profile / ask for the model download.
     const outcomeAt = rest.indexOf("--outcome");
@@ -823,7 +826,8 @@ export function baseEnvironment(binDir, logDir) {
     ORBIT_INSTALLER_POLL_INTERVAL_SECONDS: "1",
     FAKE_DOCKER_REVISION: revision,
     FAKE_DOCKER_VERSION: "v1.2.0",
-    FAKE_ASSETS_ROOT: assetsRoot,
+    // #1985: every update takes its backup, so the bundled scripts/backup.sh is the fake below by default.
+    FAKE_ASSETS_ROOT: fakeBackupAssetsEnv("installed").FAKE_ASSETS_ROOT,
     FAKE_CALL_LOG: join(logDir, "calls.log"),
     FAKE_ENGINE_LOG: join(logDir, "engine.log"),
     FAKE_STATE_DIR: logDir,
@@ -938,9 +942,10 @@ export function realPath(path) {
 // #1985: the update's own backup. The deployment's scripts/backup.sh is, in
 // these suites, a fake that logs how it was run and makes a bundle file; it
 // reaches a folder as the image's bundled copy (the install writes it, and an
-// update's apply run writes it again). Opt-in: a suite that wants it passes
-// fakeBackupAssetsEnv() as FAKE_ASSETS_ROOT; every other suite keeps the real
-// script and never runs it (a plain install does not).
+// update's apply run writes it again). The default for every suite
+// (baseEnvironment, tag "installed"), since every update now runs it; a suite
+// that wants another tag passes fakeBackupAssetsEnv(tag) as FAKE_ASSETS_ROOT.
+// assetsRoot keeps this checkout's real script.
 //
 // Knobs (environment, read by the fake backup.sh):
 //   FAKE_BACKUP_EXIT          exit status of a backup run (default 0); 75 reads as another run holding the lock

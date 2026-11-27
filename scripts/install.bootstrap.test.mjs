@@ -33,6 +33,7 @@ import {
   deploymentAssets,
   releaseManifestPath,
   assetsRoot,
+  fakeBackupAssetsEnv,
   makeTarget,
   makePreprovisionedDeployment,
   targetEntries,
@@ -1106,7 +1107,11 @@ describe("install.sh: identity, volumes and readiness across the seam", () => {
     rmSync(join(targetDir, "scripts", "restore.sh"));
     const result = runInstall(targetDir, {}, ["--update"]);
     expect(result.status).toBe(0);
-    expect(readFileSync(join(targetDir, "scripts", "backup.sh"))).toEqual(readFileSync(join(assetsRoot, "scripts", "backup.sh")));
+    // #1985 decision 3: the update adds this release's backup.sh before its backup, says so, and takes the backup with it.
+    expect(result.stderr.split("\n")).toContain("Orbit installer: this folder had no scripts/backup.sh; this release's copy was added to take the update's backup.");
+    expect(result.calls.split("\n").some((line) => line.trimEnd() === "backup.sh")).toBe(true);
+    // The bundled backup.sh is the suites' fake (install-test-support.mjs, fakeBackupAssetsEnv).
+    expect(readFileSync(join(targetDir, "scripts", "backup.sh"))).toEqual(readFileSync(join(fakeBackupAssetsEnv().FAKE_ASSETS_ROOT, "scripts", "backup.sh")));
     expect(readFileSync(join(targetDir, "scripts", "restore.sh"))).toEqual(readFileSync(join(assetsRoot, "scripts", "restore.sh")));
   });
 
