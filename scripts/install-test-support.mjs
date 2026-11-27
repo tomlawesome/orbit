@@ -551,8 +551,7 @@ function compose() {
   }
   if (sub === "down") {
     if (env.FAKE_HANG_DOWN === "1") hang("down");
-    // A slow but healthy down: answers after this many seconds.
-    if (env.FAKE_DOWN_DELAY) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.FAKE_DOWN_DELAY) * 1000);
+    // FAKE_DOWN_DELAY (a slow but healthy down) burns no real time here: the timeout shim holds it against the installer's bound on a simulated clock (#1976).
     if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/down-log", (fs.existsSync("docker-compose.yml") ? "compose-file-present" : "compose-file-missing") + "\\n");
     if (env.FAKE_COMPOSE_DOWN_FAIL === "1") exit(1);
     if (env.FAKE_STATE_DIR) fs.writeFileSync(env.FAKE_STATE_DIR + "/model-pull-running", "");
@@ -868,6 +867,18 @@ printf '%s\\n' "$format" | sed -e "s/%a/$blocks/g" -e "s/%f/$blocks/g" -e "s/%S/
     timeout: `#!/bin/sh
 # FAKE_TIMEOUT_LOG: one line per bounded command.
 if [ -n "\${FAKE_TIMEOUT_LOG:-}" ]; then printf '%s\\n' "$*" >> "$FAKE_TIMEOUT_LOG"; fi
+# FAKE_DOWN_DELAY=<s>: a \`compose down\` that takes that many seconds, on a simulated clock (#1976). Real sleeping would race the
+# bound under runner load. The bound the installer set is compared with the delay: a delay inside it runs the command with no
+# clock (so a loaded runner cannot cut it short); a delay at or past it is the timeout, status 124, as the real tool would give.
+if [ -n "\${FAKE_DOWN_DELAY:-}" ]; then
+  case " $* " in *" docker compose "*" down "*|*" docker "*" compose "*" down "*)
+    bound=""
+    for a in "$@"; do case "$a" in -*) ;; *) bound="\${a%s}"; break ;; esac; done
+    if [ -n "$bound" ] && [ "$FAKE_DOWN_DELAY" -ge "$bound" ]; then exit 124; fi
+    while [ "$#" -gt 0 ]; do case "$1" in -*) shift ;; *) shift; break ;; esac; done
+    exec "$@" ;;
+  esac
+fi
 exec /usr/bin/timeout "$@"
 `,
   };
