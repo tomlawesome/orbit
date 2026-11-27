@@ -174,7 +174,7 @@
    * @param {{ id: string, name: string }} household
    */
   const placeNow = (person, household) =>
-    placePerson(person, household, { card: peopleCard, reread, landed: () => (placing = null) });
+    (peopleSaid = null, placePerson(person, household, { card: peopleCard, reread, landed: () => (placing = null) }));
 
   /* A NEW SYSTEM, MADE FOR SOMEBODY ELSE (#1052, Fable's decision of
      2026-09-19). The Systems card's head button was drawn from the mockup and
@@ -453,7 +453,7 @@
     if (event.key === "Escape") { event.preventDefault(); closeAdmin(personId); }
   };
   /** Opens the band for one person, behind its own challenge. @param {{ id: string }} person */
-  const openAdmin = (person) => { adminCard.problem = null; return challengeThen("administrator_set", () => {
+  const openAdmin = (person) => { adminCard.problem = null; peopleSaid = null; return challengeThen("administrator_set", () => {
     adminFor = adminFor === person.id ? null : person.id;
     adminPassword = "";
     adminSaid = null;
@@ -502,7 +502,7 @@
    */
   async function challengeThen(intent, openField, report = (message) => (localCard.problem = message), about = {}) {
     localCard.problem = null;
-    resendCard.problem = null;
+    resendCard.problem = null; peopleSaid = null;
     if (actorHasPassword || provenIntent === intent) { openField(); return; }
     try {
       stashDraft(intent, about);
@@ -530,7 +530,7 @@
   });
 
   /** Opens the address form for one person, behind its own challenge (#1869). @param {{ id: string }} person */
-  const openAddress = (person) => { addressCard.problem = null; return challengeThen("email_address_set", () => {
+  const openAddress = (person) => { addressCard.problem = null; peopleSaid = null; return challengeThen("email_address_set", () => {
     addressFor = addressFor === person.id ? null : person.id;
     addressDraft = "";
     addressPassword = "";
