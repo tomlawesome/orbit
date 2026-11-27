@@ -326,6 +326,33 @@ describe("composeServiceChange (fixture texts)", () => {
     expectReaches(change(anchored, BASE), { wholeFile: true });
   });
 
+  it("reaches as a whole file for an anchor on a list item's key after a block text in that item", () => {
+    // `- K: |` starts a block text; the sibling key two columns in from the
+    // dash ends it. The anchor on that sibling must still be seen.
+    const before = [
+      "name: orbit",
+      "",
+      "services:",
+      "  orbit-app:",
+      '    image: "${ORBIT_IMAGE:?Set ORBIT_IMAGE}"',
+      "    configs:",
+      "      - K: |",
+      "          a line of text",
+      "        V: *a",
+      "  orbit-ollama:",
+      "    image: ollama/ollama:0.40.18",
+      '    profiles: ["ai"]',
+      "    configs:",
+      "      - K: |",
+      "          a line of text",
+      "        W: &a one",
+      "",
+    ].join("\n");
+    const after = before.replace("        W: &a one", "        W: &a two");
+    expect(after).not.toBe(before);
+    expectReaches(change(before, after), { wholeFile: true });
+  });
+
   it("reaches as a whole file for a merge key", () => {
     const merged = repinOllama(BASE).replace("    environment:\n      OLLAMA_NO_CLOUD", "    environment:\n      <<: {}\n      OLLAMA_NO_CLOUD");
     expect(merged).toContain("<<:");
