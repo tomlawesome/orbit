@@ -569,11 +569,11 @@ describe("slowGates (GitLab API stubbed)", () => {
         "",
       ].join("\n");
       const OVERLAY = "services:\n  orbit-app:\n    cpus: \"0.6\"\n";
-      function composeRun(next) {
+      function composeRun(next, { omit = [] } = {}) {
         const dir = repoForGates();
         write(dir, "docker-compose.yml", COMPOSE);
         for (const path of ["docker-compose.mail.yml", "compose/docker-compose.acceptance.yml", "compose/docker-compose.ci-cap.yml", "compose/docker-compose.local-only.yml"]) {
-          write(dir, path, OVERLAY);
+          if (!omit.includes(path)) write(dir, path, OVERLAY);
         }
         const c1 = commit(dir, "compose");
         write(dir, "docker-compose.yml", next);
@@ -586,6 +586,20 @@ describe("slowGates (GitLab API stubbed)", () => {
         stubGitlab({ repos: [dir], pipelines: [{ id: 30, sha: c1, ref: "dev", jobs: GREEN }] });
         const gates = await lookupsFor(dir).slowGates();
         expect(gates.browser.pipeline).toEqual(pipelineOf(30, c1));
+        expect(gates.browser.unreachable).toEqual(["docker-compose.yml [orbit-ollama]"]);
+      });
+
+      it("still accepts an earlier run when a CI compose file exists at neither tree (it adds no text)", async () => {
+        const { dir, c1, source } = composeRun(COMPOSE.replace("ollama/ollama:0.40.18", "ollama/ollama:0.40.19"), {
+          omit: ["compose/docker-compose.ci-cap.yml"],
+        });
+        for (const sha of [c1, source]) {
+          expect(spawnSync("git", ["cat-file", "-e", `${sha}:compose/docker-compose.ci-cap.yml`], { cwd: dir }).status).not.toBe(0);
+        }
+        stubGitlab({ repos: [dir], pipelines: [{ id: 30, sha: c1, ref: "dev", jobs: GREEN }] });
+        const gates = await lookupsFor(dir).slowGates();
+        expect(gates.browser.pipeline).toEqual(pipelineOf(30, c1));
+        expect(gates.browser.match).toBe("relaxed");
         expect(gates.browser.unreachable).toEqual(["docker-compose.yml [orbit-ollama]"]);
       });
 

@@ -133,11 +133,23 @@ function codeLines(path, text) {
   return code.split("\n");
 }
 
+let scanSetCache = null;
 function scanSet() {
+  if (scanSetCache) return scanSetCache;
+  const sources = runtimeCopySources();
   const runtimeScripts = TREE.filter(
-    (path) => /\.(?:sh|[cm]?js)$/u.test(path) && runtimeCopySources().some((source) => coveredBy(path, source)),
+    (path) => /\.(?:sh|[cm]?js)$/u.test(path) && sources.some((source) => coveredBy(path, source)),
   );
-  const composeFiles = ["docker-compose.yml", ...classifier.CI_COMPOSE_FILES];
+  // The compose files CI uses, spelled out (the build note fixes them as
+  // CI_COMPOSE_FILES; classify-browser-reach-1953.test.mjs pins the export), so
+  // the scan runs before the build.
+  const composeFiles = [
+    "docker-compose.yml",
+    "docker-compose.mail.yml",
+    "compose/docker-compose.acceptance.yml",
+    "compose/docker-compose.ci-cap.yml",
+    "compose/docker-compose.local-only.yml",
+  ];
   const files = TREE.filter(
     (path) =>
       /^web\/src\//u.test(path) ||
@@ -147,7 +159,8 @@ function scanSet() {
       (/^src\//u.test(path) && !/\.test\.[^/]+$/u.test(path)) ||
       /^drizzle\//u.test(path),
   );
-  return [...new Set([...files, "scripts/test-frontend.sh", ...runtimeScripts, ...composeFiles])].filter((path) => CODE.test(path));
+  scanSetCache = [...new Set([...files, "scripts/test-frontend.sh", ...runtimeScripts, ...composeFiles])].filter((path) => CODE.test(path));
+  return scanSetCache;
 }
 
 function referencePatterns() {
@@ -167,6 +180,56 @@ function referencePatterns() {
   ];
 }
 
+// The named exceptions (ruling on #1953, note 73432): mentions on code lines
+// that read no file in an unreachable class. A hit is covered when its file is
+// `file` and its line contains `text`. Every entry must still cover a hit.
+const ALLOWED_MENTIONS = Object.freeze([
+  Object.freeze({ file: "scripts/repair.sh", text: "docs/adr/0016", why: "a message to the operator naming a page to read" }),
+  Object.freeze({
+    file: "src/lib/config-contract.ts",
+    text: "docs/administrator-operations.md",
+    why: "a message to the operator naming a page to read",
+  }),
+  Object.freeze({
+    file: "web/tests/fidelity/capture-docs-screenshots.mjs",
+    text: "docs/images",
+    why: "the hand-run tool that writes the docs pictures; no spec reads them",
+  }),
+  Object.freeze({
+    file: "src/lib/__fixtures__/target-identity/validate-unrecognizable-non-empty-directory.json",
+    text: '"path": "README.md"',
+    why: "test data naming a file inside a made-up directory",
+  }),
+]);
+
+/** Hits not covered by an entry, and entries that cover no hit, each as a line of text. */
+function coverage(hits, allowed) {
+  const covers = (entry, hit) => hit.file === entry.file && hit.text.includes(entry.text);
+  return {
+    uncovered: hits
+      .filter((hit) => !allowed.some((entry) => covers(entry, hit)))
+      .map((hit) => `${hit.file}:${hit.line}: ${hit.name}: ${hit.text.trim().slice(0, 140)}`),
+    unused: allowed.filter((entry) => !hits.some((hit) => covers(entry, hit))).map((entry) => `${entry.file}: ${entry.text}`),
+  };
+}
+
+let hitsCache = null;
+/** Every reference on a code line of the scanned files: { file, line, name, text }. */
+function scanHits() {
+  if (hitsCache) return hitsCache;
+  const patterns = referencePatterns();
+  const hits = [];
+  for (const path of scanSet()) {
+    codeLines(path, read(path)).forEach((line, index) => {
+      for (const { name, regex } of patterns) {
+        if (regex.test(line)) hits.push({ file: path, line: index + 1, name, text: line });
+      }
+    });
+  }
+  hitsCache = hits;
+  return hits;
+}
+
 describe("honesty 2: no browser-run file refers to an unreachable class", () => {
   it("scans the files the ruling lists", () => {
     const files = scanSet();
@@ -179,25 +242,39 @@ describe("honesty 2: no browser-run file refers to an unreachable class", () => 
     expect(files.some((path) => /^src\/.*\.test\./u.test(path))).toBe(false);
   });
 
-  it("finds no string reference to docs/, .github/, .agents/, .gitleaksignore, a root *.md or a .test. import on a code line", () => {
+  it("treats a mention inside a comment as no hit and a code line as a hit", () => {
     const patterns = referencePatterns();
-    // The scanner itself: a mention inside a comment does not count, a code line does.
     const comments = codeLines("x.ts", "// see docs/flakes.md\nconst a = 1; /* docs/x.md\n README.md */\nconst b = \"https://example.test/docs/\";\n");
     expect(comments.filter((line) => patterns.some(({ regex }) => regex.test(line)))).toEqual([]);
     const shell = codeLines("x.sh", "# docs/flakes.md\necho ok # docs/x.md\ncat docs/x.md\n");
     expect(shell.filter((line) => patterns.some(({ regex }) => regex.test(line)))).toEqual(["cat docs/x.md"]);
     const imports = ['import { a } from "./a.test.mjs";', 'const b = "user@example.test";'];
     expect(imports.filter((line) => patterns.some(({ regex }) => regex.test(line)))).toEqual([imports[0]]);
+  });
 
-    const hits = [];
-    for (const path of scanSet()) {
-      codeLines(path, read(path)).forEach((line, index) => {
-        for (const { name, regex } of patterns) {
-          if (regex.test(line)) hits.push(`${path}:${index + 1}: ${name}: ${line.trim().slice(0, 140)}`);
-        }
-      });
-    }
-    expect(hits).toEqual([]);
+  it("covers every hit on a code line with a named exception", () => {
+    expect(coverage(scanHits(), ALLOWED_MENTIONS).uncovered).toEqual([]);
+  });
+
+  it("uses every named exception: a stale entry fails", () => {
+    expect(coverage(scanHits(), ALLOWED_MENTIONS).unused).toEqual([]);
+  });
+
+  it("fails an uncovered hit and an unused entry (made-up lists)", () => {
+    const hits = [
+      { file: "web/src/a.js", line: 3, name: "docs/", text: 'fetch("/x/docs/a.md")' },
+      { file: "web/src/b.js", line: 9, name: "docs/", text: 'const page = "docs/b.md";' },
+    ];
+    const allowed = [
+      { file: "web/src/a.js", text: "docs/a.md", why: "made up" },
+      { file: "web/src/c.js", text: "docs/c.md", why: "made up, matches nothing" },
+      // Right text, wrong file: covers nothing.
+      { file: "web/src/a.js", text: "docs/b.md", why: "made up" },
+    ];
+    const { uncovered, unused } = coverage(hits, allowed);
+    expect(uncovered).toEqual(["web/src/b.js:9: docs/: const page = \"docs/b.md\";"]);
+    expect(unused).toEqual(["web/src/c.js: docs/c.md", "web/src/a.js: docs/b.md"]);
+    expect(coverage(hits.slice(0, 1), allowed.slice(0, 1))).toEqual({ uncovered: [], unused: [] });
   });
 });
 
