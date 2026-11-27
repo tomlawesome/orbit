@@ -404,11 +404,13 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expect(result.stdout).not.toContain(HELD_LINE);
   });
 
-  it("6: a deployment with no SMTP artefacts: no lock file and no backups folder appear", () => {
+  it("6: a deployment with no SMTP artefacts: no lock file appears, and the backups folder holds only the update's own backup", () => {
     const targetDir = installedFolder();
     const result = update(targetDir);
     expect(result.status).toBe(0);
-    expect(existsSync(backupsDir(targetDir))).toBe(false);
+    // #1985: an update takes a backup first, so the backups folder now exists; the retirement adds nothing to it (no lock file, nothing about mail).
+    expect(readdirSync(backupsDir(targetDir)).filter((name) => !/^orbit-\d{8}-\d{6}\.tar$/u.test(name))).toEqual([]);
+    expect(readdirSync(backupsDir(targetDir))).toHaveLength(1);
     expect(existsSync(lockOf(targetDir))).toBe(false);
   });
 

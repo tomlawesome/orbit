@@ -161,7 +161,20 @@ describe("install.sh: an engine killed hard on a fresh install is rolled back (O
       ["--update"],
     );
     expect(result.status).toBe(1);
-    expect(treeSnapshot(targetDir)).toEqual(before);
+    // #1985: the update took its backup before the engine ran, and with no outcome install.sh cannot know the engine
+    // changed nothing, so the update's record stays (state=backed-up). Everything else is as the update found it.
+    const after = treeSnapshot(targetDir);
+    for (const [path, state] of Object.entries(before)) expect(after[path], path).toBe(state);
+    const added = Object.keys(after).filter((path) => !(path in before));
+    expect(added).toHaveLength(5);
+    expect(added[0]).toBe("backups/");
+    expect(added[1]).toMatch(/^backups\/orbit-\d{8}-\d{6}\.tar$/u);
+    expect(added[2]).toBe("orbit-install-backups/");
+    expect(added[3]).toMatch(/^orbit-install-backups\/\d{8}T\d{6}Z(-\d+)?\/$/u);
+    expect(added[4]).toBe(`${added[3]}update-record`);
+    const record = readFileSync(join(targetDir, added[4]), "utf8");
+    expect(record).toMatch(/^state=backed-up$/mu);
+    expect(record.split("\n").find((line) => line.startsWith("backup="))?.endsWith(`/${added[1]}`)).toBe(true);
     expect(result.stderr).toContain("A hard interruption leaves its staging directory for review");
     expect(result.stderr).not.toContain("rolled back");
   });

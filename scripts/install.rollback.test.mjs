@@ -309,7 +309,35 @@ describe("install.sh: a failed fresh install leaves its folder as it found it (#
       const [mode, content] = [entry.slice(0, entry.indexOf(":")), entry.slice(entry.indexOf(":") + 1)];
       return { mode, text: Buffer.from(content, "base64").toString("utf8") };
     };
-    const { [".env-orbit"]: committedEnvironment, ...otherEntries } = after;
+    // #1985: an update that did not finish keeps what it took: its backup, its record and the files copy of the
+    // previous managed files. Those are the only additions; nothing else differs from before.
+    const added = Object.keys(after).filter((path) => !(path in before));
+    const kept = added.filter((path) => /^orbit-install-backups\/[^/]+\/(files(\/|$)|update-record$)/u.test(path));
+    const backupEntries = added.filter((path) => !kept.includes(path));
+    expect(backupEntries).toHaveLength(4);
+    expect(backupEntries[0]).toBe("backups/");
+    expect(backupEntries[1]).toMatch(/^backups\/orbit-\d{8}-\d{6}\.tar$/u);
+    expect(backupEntries[2]).toBe("orbit-install-backups/");
+    expect(backupEntries[3]).toMatch(/^orbit-install-backups\/\d{8}T\d{6}Z(-\d+)?\/$/u);
+    const stampDir = backupEntries[3];
+    // The record says the start was reached (state=started: written just before compose up) and names the backup.
+    const record = readFileSync(join(targetDir, stampDir, "update-record"), "utf8");
+    expect(record).toMatch(/^state=started$/mu);
+    expect(record.split("\n").find((line) => line.startsWith("backup="))?.endsWith(`/${backupEntries[1]}`)).toBe(true);
+    // The files copy holds the previous managed files, byte for byte and mode for mode, and only files that were there before.
+    const copied = kept.filter((path) => path.startsWith(`${stampDir}files`));
+    expect(copied).toContain(`${stampDir}files/`);
+    expect(copied).toContain(`${stampDir}files/.env-orbit`);
+    for (const path of copied) {
+      // Folders in the copy are the private (0700) parents the rollback area makes; the files are what is kept.
+      if (path.endsWith("/")) {
+        expect(after[path], path).toBe("700");
+        continue;
+      }
+      expect(after[path], path).toBe(before[path.slice(`${stampDir}files/`.length)]);
+    }
+    expect(kept.filter((path) => !copied.includes(path))).toEqual([`${stampDir}update-record`]);
+    const { [".env-orbit"]: committedEnvironment, ...otherEntries } = Object.fromEntries(Object.entries(after).filter(([path]) => path in before));
     const { [".env-orbit"]: previousEnvironment, ...otherEntriesBefore } = before;
     expect(otherEntries).toEqual(otherEntriesBefore);
     expect(decode(committedEnvironment).mode).toBe(decode(previousEnvironment).mode);
