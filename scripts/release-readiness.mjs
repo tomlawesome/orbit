@@ -34,6 +34,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parseVersion } from "./calculate-version.mjs";
+import { FETCH_TIMEOUT_MS, MAX_JSON_BYTES, errorText, fetchJson } from "./bounded-fetch.mjs";
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -64,8 +65,7 @@ export const SLOW_GATES = Object.freeze(["screens_chromium", "smoke", "fast", "f
 // Time limits (#1860 review): a hung registry, API or script fails its check.
 export const SCRIPT_TIMEOUT_MS = 10 * 60 * 1000;
 export const GIT_TIMEOUT_MS = 2 * 60 * 1000;
-export const FETCH_TIMEOUT_MS = 30 * 1000;
-export const MAX_JSON_BYTES = 8 * 1024 * 1024;
+export { FETCH_TIMEOUT_MS, MAX_JSON_BYTES, fetchJson };
 // The GitHub mirror whose owner holds GHCR's image and the handoff repository.
 export const GITHUB_REPOSITORY = "tomlawesome/orbit";
 export const EVIDENCE_WINDOW_DAYS = 7;
@@ -74,8 +74,6 @@ export const RECORD_DIR = "docs/releases";
 export const GUIDE_CHANGED = "guide changed; re-read docs/releasing.md and regenerate the record";
 
 const STEP_STATUSES = new Set(["done", "not-needed", "after-merge"]);
-
-const errorText = (error) => (error instanceof Error ? error.message : String(error));
 
 // --- checks -----------------------------------------------------------------
 
@@ -459,75 +457,6 @@ function pickRemote(repoDir, requested) {
 
 function scriptTail(result) {
   return `${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim().split("\n").filter(Boolean).slice(-3).join(" | ");
-}
-
-/**
- * GET a JSON body with a time limit that runs until the body is read and a size
- * cap counted as bytes arrive. `what` names the call in errors; the URL's query
- * and the headers are never in them.
- */
-export async function fetchJson(url, headers, what, { timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_JSON_BYTES } = {}) {
-  const signal = AbortSignal.timeout(timeoutMs);
-  const timedOut = () => new Error(`${what} did not answer within ${timeoutMs / 1000}s`);
-  const tooBig = () => new Error(`${what} sent more than the ${maxBytes}-byte cap`);
-  // A stub or a stalled socket may ignore the signal, so every wait also races it.
-  const limited = (promise) =>
-    new Promise((resolve, reject) => {
-      if (signal.aborted) return reject(timedOut());
-      const onAbort = () => reject(timedOut());
-      signal.addEventListener("abort", onAbort, { once: true });
-      promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
-    });
-  const notJson = () => new Error(`${what} sent a body that is not JSON`);
-  const isTimeout = (error) => error?.name === "TimeoutError" || error?.name === "AbortError";
-  let response;
-  try {
-    response = await limited(fetch(url, { headers, signal }));
-  } catch (error) {
-    if (isTimeout(error) || signal.aborted) throw timedOut();
-    throw new Error(`${what} could not be reached: ${errorText(error)}`);
-  }
-  if (!response.ok) throw new Error(`${what} answered ${response.status}`);
-  const declared = Number(response.headers?.get?.("content-length"));
-  if (declared > maxBytes) throw new Error(`${what} sent ${declared} bytes, over the ${maxBytes}-byte cap`);
-  if (!response.body || typeof response.body.getReader !== "function") {
-    // No body stream (a stub that only parses): check the size after parsing.
-    let body;
-    try {
-      body = await limited(response.json());
-    } catch (error) {
-      if (error instanceof SyntaxError) throw notJson();
-      if (isTimeout(error) || signal.aborted || error?.message === timedOut().message) throw timedOut();
-      throw new Error(`${what} could not be read: ${errorText(error)}`);
-    }
-    if (Buffer.byteLength(JSON.stringify(body) ?? "") > maxBytes) throw tooBig();
-    return body;
-  }
-  const reader = response.body.getReader();
-  const chunks = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await limited(reader.read());
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        reader.cancel().catch(() => {});
-        throw tooBig();
-      }
-      chunks.push(value);
-    }
-  } catch (error) {
-    if (error?.message === tooBig().message) throw error;
-    reader.cancel().catch(() => {});
-    if (isTimeout(error) || signal.aborted || error?.message === timedOut().message) throw timedOut();
-    throw new Error(`${what} could not be read: ${errorText(error)}`);
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } catch {
-    throw notJson();
-  }
 }
 
 /** The handoff repository's name, from the publish workflow (a non-secret source; #1824). */

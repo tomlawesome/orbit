@@ -74,6 +74,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { fetchJson } from "./bounded-fetch.mjs";
 import { ORBIT_DIGEST_PATTERN, ORBIT_DIGEST_TOKEN_PATTERN } from "./release-metadata-patterns.mjs";
 import { validateSupplyChainPolicy } from "./supply-chain-policy.mjs";
 
@@ -387,15 +388,16 @@ function nextTagsPageUrl(linkHeader, registryHost) {
  * Works against Docker Hub and GHCR.
  */
 async function anonymousRegistryToken(repository, tokenUrl) {
-  const tokenResponse = await fetch(tokenUrl, {
-    signal: AbortSignal.timeout(REGISTRY_FETCH_TIMEOUT_MS),
+  const tokenBody = await fetchJson(tokenUrl, undefined, `${repository} anonymous token request`, {
+    timeoutMs: REGISTRY_FETCH_TIMEOUT_MS,
+    onResponse: (response) => {
+      if (!response.ok) {
+        throw new Error(
+          `could not get an anonymous token for ${repository}: HTTP ${response.status}`,
+        );
+      }
+    },
   });
-  if (!tokenResponse.ok) {
-    throw new Error(
-      `could not get an anonymous token for ${repository}: HTTP ${tokenResponse.status}`,
-    );
-  }
-  const tokenBody = await tokenResponse.json();
   const token = tokenBody.token ?? tokenBody.access_token;
   if (!token) {
     throw new Error(`registry did not return an anonymous token for ${repository}`);
@@ -411,16 +413,18 @@ export async function dockerListTags(repository) {
   let url = `${registryHost}/v2/${repoPath}/tags/list?n=100`;
   let pages = 0;
   while (url && pages < MAX_TAG_LIST_PAGES) {
-    const response = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(REGISTRY_FETCH_TIMEOUT_MS),
+    let link = null;
+    const body = await fetchJson(url, { Authorization: `Bearer ${token}` }, `${repository} tag list request`, {
+      timeoutMs: REGISTRY_FETCH_TIMEOUT_MS,
+      onResponse: (response) => {
+        if (!response.ok) {
+          throw new Error(`${repository} tag list request failed: HTTP ${response.status}`);
+        }
+        link = response.headers.get("link");
+      },
     });
-    if (!response.ok) {
-      throw new Error(`${repository} tag list request failed: HTTP ${response.status}`);
-    }
-    const body = await response.json();
     if (Array.isArray(body.tags)) tags.push(...body.tags);
-    url = nextTagsPageUrl(response.headers.get("link"), registryHost);
+    url = nextTagsPageUrl(link, registryHost);
     pages += 1;
   }
   return tags;
@@ -437,16 +441,20 @@ export async function dockerListTags(repository) {
 export async function dockerTagPublishedAt(repository, tag) {
   const { repoPath, registryHost, tokenUrl } = registryForRepository(repository);
   const token = await anonymousRegistryToken(repository, tokenUrl);
-  const getJson = async (path, what) => {
-    const response = await fetch(`${registryHost}/v2/${repoPath}/${path}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: MANIFEST_ACCEPT },
-      signal: AbortSignal.timeout(REGISTRY_FETCH_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      throw new Error(`${repository}:${tag} ${what} request failed: HTTP ${response.status}`);
-    }
-    return response.json();
-  };
+  const getJson = (path, what) =>
+    fetchJson(
+      `${registryHost}/v2/${repoPath}/${path}`,
+      { Authorization: `Bearer ${token}`, Accept: MANIFEST_ACCEPT },
+      `${repository}:${tag} ${what} request`,
+      {
+        timeoutMs: REGISTRY_FETCH_TIMEOUT_MS,
+        onResponse: (response) => {
+          if (!response.ok) {
+            throw new Error(`${repository}:${tag} ${what} request failed: HTTP ${response.status}`);
+          }
+        },
+      },
+    );
 
   let manifest = await getJson(`manifests/${encodeURIComponent(tag)}`, "manifest");
   if (Array.isArray(manifest?.manifests)) {
