@@ -15,13 +15,15 @@ import { denyGlobs, jobNames, readConfig, selects } from "./job-inputs.mjs";
  * job sets; `vitest list` reads vitest.config.ts), plus the node:test files
  * scripts/test-backend.sh runs with `node --test` in the same `tests` phase.
  * A docs path is a literal `docs/<name>.<ext>` in the file's text, or the split
- * form `"docs", "<name>.<ext>"`, that names a file that exists in the repo.
+ * form `"docs", "<name>.<ext>"`, that names a file that exists in the repo. A path
+ * built from a variable, such as `join(root, "docs", name)`, is not seen.
  */
 /*
  * Paths a fast test names only as text: a sample string, a comment, a test title.
  * Checked by hand (#1979): none of these is opened by a test, so none belongs in
- * the key. Each lists every mention as file:line. The scan skips them, and the
- * last test below fails if a mention is gone, so a stale entry cannot hide a
+ * the key. Each lists every mention as file:line. The scan skips only those
+ * mentions, so another test that reads the same path is still caught; the
+ * a test below fails if a mention is gone, so a stale entry cannot hide a
  * path that later starts being read.
  */
 const NAMED_NOT_READ = [
@@ -149,15 +151,26 @@ function fastTestFiles() {
   return [...files].sort();
 }
 
-function docsPathsRead(text) {
+// Only the literal forms are seen: a path built from a variable, such as
+// join(root, "docs", name), is not found.
+const lineOf = (text, index) => text.slice(0, index).split("\n").length;
+const isCited = (path, file, line) =>
+  NAMED_NOT_READ.some((entry) => entry.path === path && entry.mentions.includes(`${file}:${line}`));
+
+// The docs paths `text` (the content of `file`) reads. A mention is skipped only
+// at a file:line NAMED_NOT_READ cites; the same path anywhere else still counts.
+function docsPathsRead(text, file) {
   const found = new Set();
+  const note = (match, path) => {
+    if (!isCited(path, file, lineOf(text, match.index))) found.add(path);
+  };
   for (const match of text.matchAll(/(?<![\w-])docs\/([\w.-]+(?:\/[\w.-]+)*\.[A-Za-z0-9]+)/gu)) {
-    found.add(`docs/${match[1]}`);
+    note(match, `docs/${match[1]}`);
   }
   for (const match of text.matchAll(/["'`]docs["'`]\s*,\s*["'`]([\w.-]+(?:\/[\w.-]+)*\.[A-Za-z0-9]+)["'`]/gu)) {
-    found.add(`docs/${match[1]}`);
+    note(match, `docs/${match[1]}`);
   }
-  return [...found].filter((path) => existsSync(repoPath(path)) && !NAMED_NOT_READ.some((entry) => entry.path === path));
+  return [...found].filter((path) => existsSync(repoPath(path)));
 }
 
 describe("fast's reuse key and the docs its tests read (#1979)", () => {
@@ -168,7 +181,7 @@ describe("fast's reuse key and the docs its tests read (#1979)", () => {
   for (const file of files) {
     // This file names docs paths in its own expectations; it reads none.
     if (file === "scripts/ci/job-inputs-docs-1979.test.mjs") continue;
-    for (const path of docsPathsRead(readFileSync(repoPath(file), "utf8"))) {
+    for (const path of docsPathsRead(readFileSync(repoPath(file), "utf8"), file)) {
       readers.set(path, [...(readers.get(path) ?? []), file]);
     }
   }
@@ -200,6 +213,18 @@ describe("fast's reuse key and the docs its tests read (#1979)", () => {
         expect(text, `${mention} no longer mentions ${path}`).toContain(path);
       }
     }
+  });
+
+  it("skips a listed path only at its cited file:line", () => {
+    const cited = "scripts/classify-changed-paths.test.mjs";
+    const path = "docs/adr/0007-dual-pipeline-agent-governance.md";
+    const text = `${"\n".repeat(33)}  "${path}",`; // line 34, as cited
+    expect(docsPathsRead(text, cited)).toEqual([]);
+    // The same text in an uncited file, or at an uncited line, is a read.
+    expect(docsPathsRead(text, "scripts/other.test.mjs")).toEqual([path]);
+    expect(docsPathsRead(`\n${text}`, cited)).toEqual([path]);
+    const arch = 'readFileSync("docs/architecture.md", "utf8")';
+    expect(docsPathsRead(arch, "scripts/ci/job-inputs.test.mjs")).toEqual(["docs/architecture.md"]);
   });
 
   it("denies none of the docs files a fast test reads, in fast's or fast_coverage's inputs", () => {
