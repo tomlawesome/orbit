@@ -17,6 +17,119 @@ import { denyGlobs, jobNames, readConfig, selects } from "./job-inputs.mjs";
  * A docs path is a literal `docs/<name>.<ext>` in the file's text, or the split
  * form `"docs", "<name>.<ext>"`, that names a file that exists in the repo.
  */
+/*
+ * Paths a fast test names only as text: a sample string, a comment, a test title.
+ * Checked by hand (#1979): none of these is opened by a test, so none belongs in
+ * the key. Each lists every mention as file:line. The scan skips them, and the
+ * last test below fails if a mention is gone, so a stale entry cannot hide a
+ * path that later starts being read.
+ */
+const NAMED_NOT_READ = [
+  {
+    path: "docs/adr/0007-dual-pipeline-agent-governance.md",
+    mentions: [
+      "scripts/classify-changed-paths.test.mjs:34",
+    ],
+    reason: "a sample path handed to pathRisk(); never opened",
+  },
+  {
+    path: "docs/adr-notes/1210-bash-test-retirement.md",
+    mentions: [
+      "src/cli/orbit.check.test.ts:14",
+      "src/cli/configure-sh-terminal.test.ts:12",
+    ],
+    reason: "named in a code comment as background; never opened",
+  },
+  {
+    path: "docs/adr-notes/1211-bash-test-retirement.md",
+    mentions: [
+      "src/lib/backup-restore-cli.characterisation.test.ts:17",
+    ],
+    reason: "named in a code comment as background; never opened",
+  },
+  {
+    path: "docs/adr-notes/1212-bash-test-retirement.md",
+    mentions: [
+      "scripts/install.bootstrap.test.mjs:1034",
+    ],
+    reason: "named in a code comment as background; never opened",
+  },
+  {
+    path: "docs/adr-notes/295-install-port-plan.md",
+    mentions: [
+      "src/lib/target-identity.test.ts:18",
+      "src/lib/install-transaction.test.ts:29",
+      "src/lib/database-volume-safety.test.ts:19",
+    ],
+    reason: "named in a code comment as background; never opened",
+  },
+  {
+    path: "docs/adr-notes/296-backup-port-plan.md",
+    mentions: [
+      "src/lib/backup-restore-cli.test.ts:78",
+      "src/lib/backup-restore-cli.parity.test.ts:14",
+      "src/lib/recovery-bundle.test.ts:63",
+      "src/lib/restore-engine.capacity.test.ts:17",
+    ],
+    reason: "named in a code comment as background; never opened",
+  },
+  {
+    path: "docs/architecture.md",
+    mentions: [
+      "scripts/classify-changed-paths.test.mjs:129",
+      "scripts/classify-changed-paths.test.mjs:133",
+      "scripts/classify-changed-paths.test.mjs:147",
+      "scripts/classify-changed-paths.test.mjs:187",
+      "scripts/classify-changed-paths.test.mjs:190",
+      "scripts/classify-changed-paths.test.mjs:212",
+      "scripts/classify-changed-paths.test.mjs:224",
+      "scripts/classify-changed-paths.test.mjs:280",
+      "scripts/classify-changed-paths.test.mjs:441",
+      "scripts/classify-changed-paths.test.mjs:442",
+      "scripts/ci/job-inputs.test.mjs:79",
+      "scripts/ci/job-inputs.test.mjs:115",
+      "scripts/ci/job-inputs.test.mjs:171",
+      "scripts/ci/job-inputs.test.mjs:192",
+      "scripts/ci/job-inputs.test.mjs:209",
+      "scripts/ci/job-inputs.test.mjs:309",
+      "tests/integration/document-read-memory.test.ts:14",
+    ],
+    reason: "a sample path string in classifier and key tests (job-inputs.test.mjs:192 asserts fast does NOT cover it); a comment elsewhere",
+  },
+  {
+    path: "docs/extraction-method.md",
+    mentions: [
+      "scripts/scratch-dir-ignored.test.mjs:4",
+    ],
+    reason: "named in a comment; never opened",
+  },
+  {
+    path: "docs/feature-register.md",
+    mentions: [
+      "scripts/classify-changed-paths.test.mjs:33",
+      "scripts/classify-changed-paths.test.mjs:687",
+    ],
+    reason: "a sample path handed to pathRisk() and classifyCiRisk(); never opened",
+  },
+  {
+    path: "docs/flakes.md",
+    mentions: [
+      "scripts/ci/write-test-manifest.test.mjs:191",
+      "scripts/ci/backmerge-skip-adoption.test.mjs:173",
+      "scripts/ci/rig-flaky-report.test.mjs:12",
+      "scripts/ci/rig-flaky-report.test.mjs:156",
+    ],
+    reason: "named in comments and a test title; the report writes sighting text for it but never opens it",
+  },
+  {
+    path: "docs/plans/m7-local-accounts.md",
+    mentions: [
+      "tests/unit/door-state.test.mjs:206",
+    ],
+    reason: "named in a code comment; never opened",
+  },
+];
+
 const root = new URL("../../", import.meta.url);
 const repoPath = (path) => new URL(path, root);
 
@@ -38,13 +151,13 @@ function fastTestFiles() {
 
 function docsPathsRead(text) {
   const found = new Set();
-  for (const match of text.matchAll(/(?<![\w./-])docs\/([\w.-]+(?:\/[\w.-]+)*\.[A-Za-z0-9]+)/gu)) {
+  for (const match of text.matchAll(/(?<![\w-])docs\/([\w.-]+(?:\/[\w.-]+)*\.[A-Za-z0-9]+)/gu)) {
     found.add(`docs/${match[1]}`);
   }
   for (const match of text.matchAll(/["'`]docs["'`]\s*,\s*["'`]([\w.-]+(?:\/[\w.-]+)*\.[A-Za-z0-9]+)["'`]/gu)) {
     found.add(`docs/${match[1]}`);
   }
-  return [...found].filter((path) => existsSync(repoPath(path)));
+  return [...found].filter((path) => existsSync(repoPath(path)) && !NAMED_NOT_READ.some((entry) => entry.path === path));
 }
 
 describe("fast's reuse key and the docs its tests read (#1979)", () => {
@@ -75,6 +188,17 @@ describe("fast's reuse key and the docs its tests read (#1979)", () => {
     ];
     for (const [doc, test] of expected) {
       expect(readers.get(doc) ?? [], `${test} reading ${doc}`).toContain(test);
+    }
+  });
+
+  it("lists only paths that really are mentioned where NAMED_NOT_READ says", () => {
+    for (const { path, mentions } of NAMED_NOT_READ) {
+      expect(mentions.length, `${path} lists no mention`).toBeGreaterThan(0);
+      for (const mention of mentions) {
+        const [file, line] = mention.split(":");
+        const text = readFileSync(repoPath(file), "utf8").split("\n")[Number(line) - 1] ?? "";
+        expect(text, `${mention} no longer mentions ${path}`).toContain(path);
+      }
     }
   });
 
