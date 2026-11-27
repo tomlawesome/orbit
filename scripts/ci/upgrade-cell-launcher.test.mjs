@@ -72,6 +72,27 @@ function exe(path, body) {
 }
 
 /* Each fake logs "<name> <args>" to $CALLS and obeys FAKE_FAIL_* variables. */
+// What a real update now leaves (#1985): scripts/backup.sh in the folder, and
+// the backup it took first, backups/orbit-*.tar (FAKE_BACKUPS_TAKEN of them,
+// default one; the cell must find exactly one). `backup.sh --verify <file>`
+// exits 0 unless FAKE_VERIFY_FAIL=1.
+const updateLeavesBackup = (dir) => `
+mkdir -p "${dir}/scripts" "${dir}/backups"
+cat > "${dir}/scripts/backup.sh" <<'BACKUP'
+#!/usr/bin/env bash
+printf 'backup.sh %s\\n' "$*" >> "\${CALLS:-/dev/null}"
+if [ "\${1:-}" = --verify ]; then
+  [ -f "\${2:-}" ] || { echo "backup.sh: no such backup: \${2:-}" >&2; exit 1; }
+  if [ "\${FAKE_VERIFY_FAIL:-0}" = 1 ]; then echo "backup.sh: the backup could not be verified: checksum mismatch" >&2; exit 1; fi
+  echo "Orbit backup verified: $2"
+  exit 0
+fi
+exit 0
+BACKUP
+taken="\${FAKE_BACKUPS_TAKEN:-1}"
+n=0
+while [ "$n" -lt "$taken" ]; do n=$((n + 1)); printf 'fake Orbit backup bundle %s\\n' "$n" > "${dir}/backups/orbit-20260101-00000$n.tar"; done`;
+
 function buildWorld() {
   const root = tmp();
   const bin = join(root, "bin");
@@ -93,6 +114,7 @@ function buildWorld() {
     join(fakes, "old-install.sh"),
     `printf 'old-install %s | ORBIT_CHANNEL=%s uid=%s\\n' "$*" "\${ORBIT_CHANNEL:-}" "$(id -u)" >> "$CALLS"
 echo "claim code: ${CLAIM_CODE}"
+if [ "\${FAKE_OLD_BACKUP:-0}" = 1 ]; then mkdir -p "\${UPGRADE_CELL_TARGET:?}/backups"; printf 'older\\n' > "\${UPGRADE_CELL_TARGET}/backups/orbit-20200101-000000.tar"; fi
 if [ "\${FAKE_FAIL_INSTALL:-0}" = 1 ]; then
   echo "first line of a noisy failure with ${SECRET} inside"
   exit 3
@@ -163,6 +185,7 @@ if [ "\${FAKE_FAIL_GO:-0}" = 1 ]; then
 fi
 digest="\${FAKE_IMAGE_DIGEST:-${DIGEST}}"
 printf 'ORBIT_IMAGE=%s/%s@%s\\n' "\${ORBIT_REGISTRY:-x}" "\${ORBIT_REPOSITORY:-x}" "$digest" > "\${ORBIT_LIVE_EXISTING_DIR:?}/.env-orbit"
+${updateLeavesBackup("$ORBIT_LIVE_EXISTING_DIR")}
 echo "--- PASS: TestLive_UpdateExistingDeployment (3.2s)"
 echo "PASS"
 exit 0`,
@@ -308,6 +331,22 @@ describe("upgrade-cell-launcher.sh: PASS", () => {
     const w = buildWorld();
     runCell(w);
     expect(callLog(w).filter((l) => l.startsWith("new-install"))).toEqual([]);
+  });
+
+  it("checks the backup the launcher's update took: exactly one new backups/orbit-*.tar, verified by the folder's scripts/backup.sh --verify, after go test (#1985)", () => {
+    const w = buildWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    const log = callLog(w);
+    expect(log.filter((l) => l.startsWith("backup.sh "))).toEqual([`backup.sh --verify ${w.env.UPGRADE_CELL_TARGET}/backups/orbit-20260101-000001.tar`]);
+    expect(log.findIndex((l) => l.startsWith("backup.sh "))).toBeGreaterThan(log.findIndex((l) => l === "go test" || l.startsWith("go test")));
+  });
+
+  it("does not count a backup that was in the folder before the update (#1985)", () => {
+    const w = buildWorld();
+    const r = runCell(w, { FAKE_OLD_BACKUP: "1" });
+    expect(r.status, r.all).toBe(0);
+    expect(callLog(w).filter((l) => l.startsWith("backup.sh "))).toEqual([`backup.sh --verify ${w.env.UPGRADE_CELL_TARGET}/backups/orbit-20260101-000001.tar`]);
   });
 
   it("tears the stack down with compose down -v after a pass", () => {
@@ -471,6 +510,28 @@ describe("upgrade-cell-launcher.sh: FAIL", () => {
     const w = buildWorld();
     const r = runCell(w, { FAKE_RUNNING_DIGEST: WRONG_DIGEST });
     expectFail(r, w, { step: "assert", assertion: "image-is-candidate" });
+  });
+
+  it("the update left no new backup: update-backup-taken (#1985)", () => {
+    const w = buildWorld();
+    const r = runCell(w, { FAKE_BACKUPS_TAKEN: "0", FAKE_OLD_BACKUP: "1" });
+    expectFail(r, w, { step: "assert", assertion: "update-backup-taken" });
+    expect(r.last).toContain("the update left 0 new backups/orbit-*.tar files, not exactly one");
+    expect(callLog(w).filter((l) => l.startsWith("backup.sh "))).toEqual([]);
+  });
+
+  it("the update left two new backups: update-backup-taken (#1985)", () => {
+    const w = buildWorld();
+    const r = runCell(w, { FAKE_BACKUPS_TAKEN: "2" });
+    expectFail(r, w, { step: "assert", assertion: "update-backup-taken" });
+    expect(r.last).toContain("the update left 2 new backups/orbit-*.tar files, not exactly one");
+  });
+
+  it("the backup's --verify exiting non-zero: update-backup-verifies, with backup.sh's own line as detail (#1985)", () => {
+    const w = buildWorld();
+    const r = runCell(w, { FAKE_VERIFY_FAIL: "1" });
+    expectFail(r, w, { step: "assert", assertion: "update-backup-verifies" });
+    expect(r.last).toContain("backup.sh: the backup could not be verified: checksum mismatch");
   });
 
   it("shape assert failure is passed through, readback never runs", () => {

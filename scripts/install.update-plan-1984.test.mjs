@@ -30,6 +30,7 @@ import {
   runInstallOnTerminal,
   stagingLeftovers,
   targetEntries,
+  treeSnapshot,
 } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
@@ -60,6 +61,24 @@ function parsePlan(line) {
   return { fields, keys };
 }
 const orbitLines = (stderr) => stderr.split("\n").filter((line) => line.startsWith("Orbit installer: "));
+
+/**
+ * #1985: an update that ended with nothing changed has still taken its backup,
+ * and that is all it left. Against the folder's tree from before the run:
+ * every entry that was there is unchanged (content and mode), the only new
+ * entries are the backup folder and the one orbit-*.tar in it, and no update
+ * record, files copy or staging folder remains.
+ */
+function expectOnlyTheBackupAdded(targetDir, snapshotBefore) {
+  const after = treeSnapshot(targetDir);
+  for (const [path, state] of Object.entries(snapshotBefore)) expect(after[path], path).toBe(state);
+  const added = Object.keys(after).filter((path) => !(path in snapshotBefore));
+  expect(added).toHaveLength(2);
+  expect(added[0]).toBe("backups/");
+  expect(added[1]).toMatch(/^backups\/orbit-\d{8}-\d{6}\.tar$/u);
+  expect(added.filter((path) => /orbit-install-backups|update-record|\.orbit-install-staging/u.test(path))).toEqual([]);
+  expect(stagingLeftovers(targetDir)).toEqual([]);
+}
 
 // What a --plan run may not do: change something. Stage 1 (the checks that
 // change nothing) belongs to --plan, so the banner run and the #1779
@@ -288,7 +307,7 @@ describe("install.sh --update with missing required config, on a terminal (#1984
   it("an apply run stopped at a missing-config question (130) ends with nothing changed, exit 130", async () => {
     const targetDir = installed();
     dropAppUrl(targetDir);
-    const before = targetEntries(targetDir);
+    const before = treeSnapshot(targetDir);
     // The plan run is the real engine; the apply run is canned as the engine
     // ends when the person presses Ctrl-C at the question (the engine test
     // "a Ctrl-C at the missing-setting question" covers that outcome itself).
@@ -309,8 +328,7 @@ describe("install.sh --update with missing required config, on a terminal (#1984
     expect(orbitLines(result.stdout + result.stderr)).toEqual([expect.stringMatching(/^Orbit installer: the update changed nothing\. The backup it took first is .+\.\r?$/u)]);
     // runInstallOnTerminal does not return the one-off log; the readiness one-off is read-only in any case.
     expect(changingCalls({ ...result, oneOffs: [] })).toEqual({ compose: [], otherRuns: 0, removals: [], oneOffs: [] });
-    expect(targetEntries(targetDir)).toEqual(before);
-    expect(stagingLeftovers(targetDir)).toEqual([]);
+    expectOnlyTheBackupAdded(targetDir, before);
   });
 });
 
@@ -331,7 +349,7 @@ describe("install.sh --update: the engine's work directories (#1984 review)", ()
 describe("install.sh --update: the apply run checks the plan still holds (#1984 review)", () => {
   it("refuses before staging, naming what changed, when the folder no longer matches the plan", () => {
     const targetDir = installed();
-    const before = targetEntries(targetDir);
+    const before = treeSnapshot(targetDir);
     // As if another update had run between the plan and the apply run: the
     // plan saw an older installed release than the folder now holds.
     const result = update(targetDir, ["--plain", "--update"], { FAKE_PLAN_OUTCOME_PATCH: JSON.stringify({ "from-version": "v0.0.1" }) });
@@ -341,8 +359,7 @@ describe("install.sh --update: the apply run checks the plan still holds (#1984 
     expect(result.stderr).toContain("nothing was changed. Run the update again to plan it afresh.");
     expect(failedEvents(result.stdout)).toEqual([expect.stringMatching(/^phase=host component=host state=failed /u)]);
     expect(changingCalls(result)).toEqual({ compose: [], otherRuns: 0, removals: [], oneOffs: [] });
-    expect(targetEntries(targetDir)).toEqual(before);
-    expect(stagingLeftovers(targetDir)).toEqual([]);
+    expectOnlyTheBackupAdded(targetDir, before);
   });
 });
 
