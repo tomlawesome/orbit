@@ -1,5 +1,6 @@
 <script>
   import { onMount, tick } from "svelte";
+  import { isPocket } from "$lib/pocket/media.js";
   import ArmButton from "$lib/pocket/ArmButton.svelte";
   import Row from "$lib/pocket/Row.svelte";
   import Sheet from "$lib/pocket/Sheet.svelte";
@@ -681,6 +682,10 @@
   function resumeProvenErrand() {
     if (!view || resumedProof) return;
     resumedProof = true;
+    /* The desk resumes its own errand in its own band; this layout's sheets
+       are portalled out of its hidden column, so one opened here would cover
+       the desk's band with its scrim. */
+    if (!isPocket()) return;
     if (provenIntent === "local_user_create") inviteOpen = true;
     if (provenIntent === "system_create") { systemName = ""; systemOpen = true; }
     if (provenIntent === "setup_link_issue" && resumedResendPersonId) {
