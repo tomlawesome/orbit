@@ -512,6 +512,32 @@ describe("install.sh --update: the heartbeat moves while the run is still going 
     expect(events.map(({ event }) => event)[0]).toBe(STARTING);
     expect(events.at(-1).event).toBe(REFUSAL);
   });
+
+  // A `sleep` first on PATH that sleeps six times as long as `sleep 0.1` asks and passes every other call through. Only
+  // install.sh's own `sleep 0.1` calls are slowed: the fake docker waits inside node, and the test harness does not shell out to sleep.
+  function slowSleepShim() {
+    const dir = mkdtempSync(join(tmpdir(), "orbit-measure-1986-sleep-"));
+    const real = ["/usr/bin/sleep", "/bin/sleep"].find((path) => existsSync(path));
+    writeFileSync(join(dir, "sleep"), ["#!/bin/sh", `if [ "$#" -eq 1 ] && [ "$1" = "0.1" ]; then exec ${real} 0.6; fi`, `exec ${real} "$@"`, ""].join("\n"));
+    chmodSync(join(dir, "sleep"), 0o755);
+    return `${dir}:${makeFakeBin()}:${process.env.PATH}`;
+  }
+
+  it("the beat is timed by the clock, not by counting sleeps: with every `sleep 0.1` six times slower, waiting events still come about once a second", async () => {
+    const { targetDir } = installed();
+    // A new progress line about every 0.5 s for about 5 s (the fake docker's own waits are not slowed), then the sizes line.
+    const steps = [{ out: DATABASE_LINE }];
+    for (let line = 1; line <= 10; line += 1) steps.push({ sleepMs: 500 }, { out: `update-measure: documents entries=${line * 100}\n` });
+    steps.push({ out: STANDARD });
+    // Too little room, so the run ends at the room check's refusal, which can only come after the engine's last line.
+    const result = await runStreaming(targetDir, { PATH: slowSleepShim(), ORBIT_INSTALLER_POLL_INTERVAL_SECONDS: "1", FAKE_MEASURE_SCRIPT: script(steps), FAKE_FREE_BYTES: String(200 * MIB) }, "pipe");
+    expect(result.status, result.stderr).toBe(1);
+    const events = timedBackupEvents(result.seen);
+    const report = JSON.stringify(events);
+    expect(events.at(-1)?.event, report).toBe(REFUSAL);
+    // Counting ten slowed sleeps a beat is about 6 s a beat, so at most one waiting event could come; the clock gives about five.
+    expect(events.filter(({ event }) => event === WAITING).length, `waiting events (a beat each poll interval of 1 s): ${report}`).toBeGreaterThanOrEqual(3);
+  });
 });
 
 describe("install.sh --update: one very long progress line does not hold up the sizes line (#1986)", () => {
@@ -550,11 +576,12 @@ describe("install.sh --update on a terminal: the measuring heartbeat is plain wo
   const waitings = (text) => text.match(/phase=backup [^\n]*state=waiting|waiting\s+backup-space/gu) ?? [];
   const plainWords = (text) => text.split(/\r?\n/u).filter((line) => /measur/iu.test(line) && !/backup-space|phase=|state=/u.test(line));
 
+  // On a terminal a plan run asks "Start the update?" (#1984); the test answers 2, which is "No", so the run ends at once.
   it("the run ends early (--update --plan): plain words while it measured, no waiting event shown afterwards, no raw phase= waiting line", async () => {
     const { targetDir } = installed();
-    const result = await runInstallOnTerminal(targetDir, { ...recognised(), FAKE_FREE_BYTES: String(400 * MIB), FAKE_MEASURE_SCRIPT: SLOW }, [], ["--update", "--plan"]);
+    const result = await runInstallOnTerminal(targetDir, { ...recognised(), FAKE_FREE_BYTES: String(400 * MIB), FAKE_MEASURE_SCRIPT: SLOW }, [{ after: "Choose [yes/no]", input: "2\r" }], ["--update", "--plan"]);
     const text = clean(result);
-    expect(result.status, text).toBe(0);
+    expect(result.status, text).toBe(130);
     expect(plainWords(text).length, "the heartbeat's plain words were written").toBeGreaterThanOrEqual(1);
     expect(waitings(text), text).toEqual([]);
     expect(startings(text).length, "the starting event is not recorded twice").toBeLessThanOrEqual(1);
