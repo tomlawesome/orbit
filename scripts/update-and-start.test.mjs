@@ -121,6 +121,8 @@ describe("update-and-start.sh (#725)", () => {
     const result = runUpdate();
 
     expect(result.status).not.toBe(0);
+    // The refusal is git's own fast-forward check, not some other failure.
+    expect(result.stderr).toMatch(/fast-forward/i);
     expect(deployCalls()).toEqual([]);
     expect(git(clone, "rev-parse", "HEAD")).toBe(localHead);
     expect(git(clone, "rev-list", "--merges", "--count", "HEAD")).toBe("0");
