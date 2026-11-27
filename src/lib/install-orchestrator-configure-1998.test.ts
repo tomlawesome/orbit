@@ -534,3 +534,164 @@ describe("a menu Update asks only Start the update? (#1998)", () => {
     expect(outcome).toMatchObject({ status: "ok", plan: true, profile: "full" });
   });
 });
+
+// --- from the review of the build (coordinator, 2026-11-27) ---------------------
+// Written from the review's specification, not from the code. Choices made here:
+// - The plan outcome's new fields are `fromProfile` and `fromScanner` (the file
+//   lines `from-profile=` and `from-scanner=`), and the apply run's context
+//   carries them in plannedFacts beside fromVersion, fromDigest, toDigest and
+//   folder. Their values are the ones `profile` and `scanner` take: standard,
+//   processing, ai or full; on or off.
+// - With both changed, the message lists from-profile first, then from-scanner.
+
+/** What a plan run of an update saw, as the apply run is handed it. */
+const PLAN_FACTS = { fromVersion: "v1.2.0", fromDigest: OLD_DIGEST, toDigest: DIGEST, folder: FOLDER };
+/** The apply run of a Configure that moves standard to processing and the scanner on to off. */
+const configureApply = { planned: true, configureProfile: "processing", configureScanner: "off", plannedFacts: { ...PLAN_FACTS, fromProfile: "standard", fromScanner: "on" } };
+const OVERLAY_FILE = "docker-compose.scanner-off.yml";
+const changedAfterPlan = (what: string) =>
+  `The deployment changed after this update was planned (${what}); nothing was changed. Run the update again to plan it afresh.`;
+
+/** A recognised deployment that signs in through an identity provider, so a run that gets as far as discovery can fail there, after its writes. */
+function recognisedWithProvider(): string {
+  const target = recognised();
+  const environment = join(target, ".env-orbit");
+  writeFileSync(
+    environment,
+    readFileSync(environment, "utf8").replace(
+      "ORBIT_AUTH_OIDC=false",
+      [
+        "ORBIT_AUTH_OIDC=true",
+        "OIDC_ISSUER=https://issuer.example.invalid",
+        "OIDC_CLIENT_ID=orbit-client",
+        "OIDC_CALLBACK_URL=https://orbit.example.invalid/api/auth/callback",
+        "OIDC_CLIENT_SECRET_FILE=/run/orbit-secrets/orbit-oidc-client-secret",
+      ].join("\n"),
+    ),
+    { mode: 0o600 },
+  );
+  writeFileSync(join(target, ".orbit-secrets", "oidc-client-secret"), "s3cr3t", { mode: 0o600 });
+  return target;
+}
+
+describe("a Configure's apply run that fails after its writes puts the files back (#1998 review)", () => {
+  it("profile and scanner both written, then discovery refuses before the commit: .env-orbit and the scanner overlay are byte for byte as they were", async () => {
+    const target = recognisedWithProvider();
+    // A deployment that has had the overlay file for a while: an older copy, so the restore is of bytes the run would replace.
+    writeFileSync(join(target, OVERLAY_FILE), `# an older copy of the overlay\n${readFileSync(join(repoRoot, OVERLAY_FILE), "utf8")}`, { mode: 0o644 });
+    const before = snapshot(target);
+    const environmentBefore = readFileSync(join(target, ".env-orbit"), "utf8");
+    const overlayBefore = readFileSync(join(target, OVERLAY_FILE), "utf8");
+    expect(environmentBefore).not.toMatch(/^COMPOSE_PROFILES=/mu);
+    expect(environmentBefore).not.toMatch(/^DOCUMENT_SCAN_MODE=/mu);
+    expect(environmentBefore).not.toMatch(/^COMPOSE_FILE=/mu);
+
+    let atFailure: { environment: string } | undefined;
+    const { outcome } = await run(target, configureApply, {
+      fetchImpl: async () => new Response("not here", { status: 404 }),
+      // Called while the transaction still holds the run's changes: before the rollback.
+      onConfigurationFailure: () => {
+        atFailure = { environment: readFileSync(join(target, ".env-orbit"), "utf8") };
+      },
+    });
+
+    expect(outcome).toMatchObject({ status: "failed", phase: "oidc" });
+    // Both changes had been written when the run failed: the failure is after them, not before.
+    expect(atFailure?.environment).toMatch(/^COMPOSE_PROFILES=processing$/mu);
+    expect(atFailure?.environment).toMatch(/^DOCUMENT_SCAN_MODE=disabled$/mu);
+    expect(atFailure?.environment).toMatch(/^COMPOSE_FILE=.*docker-compose\.scanner-off\.yml/mu);
+
+    expect(readFileSync(join(target, ".env-orbit"), "utf8")).toBe(environmentBefore);
+    expect(readFileSync(join(target, OVERLAY_FILE), "utf8")).toBe(overlayBefore);
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("neighbour: the same run with discovery answering is applied, so the failure above is the only reason nothing changed", async () => {
+    const target = recognisedWithProvider();
+    const { outcome } = await run(target, configureApply, {
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            issuer: "https://issuer.example.invalid",
+            authorization_endpoint: "https://issuer.example.invalid/authorize",
+            token_endpoint: "https://issuer.example.invalid/token",
+            jwks_uri: "https://issuer.example.invalid/jwks",
+          }),
+          { status: 200 },
+        ),
+    });
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({ status: "ok", scanner: "off" });
+    expect(readFileSync(join(target, ".env-orbit"), "utf8")).toMatch(/^COMPOSE_PROFILES=processing$/mu);
+    expect(readFileSync(join(target, ".env-orbit"), "utf8")).toMatch(/^DOCUMENT_SCAN_MODE=disabled$/mu);
+  });
+});
+
+describe("no contradictory scanner line on a Configure's apply run (#1998 review)", () => {
+  it("ORBIT_INSTALL_SCANNER=on exported and Configure turning the scanner off: the run never says the request is ignored on an update", async () => {
+    const target = recognised();
+    const { outcome, said } = await run(target, { ...configureApply, requestedScanner: "on" });
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({ status: "ok", scanner: "off" });
+    expect(said.join("\n")).not.toContain("ORBIT_INSTALL_SCANNER is ignored");
+    expect(readFileSync(join(target, ".env-orbit"), "utf8")).toMatch(/^DOCUMENT_SCAN_MODE=disabled$/mu);
+  });
+
+  it("neighbour: an update's apply run that is not a Configure still says it, as today", async () => {
+    const { said } = await run(recognised(), { planned: true, requestedScanner: "on" });
+    expect(said).toContain("ORBIT_INSTALL_SCANNER is ignored on an update; the existing scanner setting is kept (scripts/configure.sh --set-scanner changes it).");
+  });
+});
+
+describe("choices changed during the backup: the apply run refuses (#1998 review)", () => {
+  it.each([
+    ["a standard deployment with the scanner on", [], { fromProfile: "standard", fromScanner: "on" }],
+    ["a processing deployment", PROCESSING, { fromProfile: "processing", fromScanner: "on" }],
+    ["a processing deployment with the scanner off", [...PROCESSING, ...SCANNER_OFF], { fromProfile: "processing", fromScanner: "off" }],
+    ["a deployment on a local-model profile", FULL, { fromProfile: "full", fromScanner: "on" }],
+    ["a deployment on the ai profile with the scanner off", [...AI, ...SCANNER_OFF], { fromProfile: "ai", fromScanner: "off" }],
+  ])("every update's plan outcome says the deployment's profile and scanner: %s", async (_name, extraEnv, expected) => {
+    const { outcome } = await run(recognised(extraEnv), { planOnly: true });
+    expect(outcome).toMatchObject({ status: "ok", plan: true, ...expected });
+  });
+
+  it("applies when nothing changed since the plan, a Configure's apply run included", async () => {
+    const plan = await run(recognised(), { planOnly: true });
+    const { fromProfile, fromScanner } = plan.outcome as unknown as { fromProfile: string; fromScanner: string };
+    expect([fromProfile, fromScanner]).toEqual(["standard", "on"]);
+    const plain = await run(recognised(), { planned: true, plannedFacts: { ...PLAN_FACTS, fromProfile, fromScanner } });
+    expect(plain.outcome.status).toBe("ok");
+    const configure = await run(recognised(), { ...configureApply, plannedFacts: { ...PLAN_FACTS, fromProfile, fromScanner } });
+    expect(configure.outcome.status).toBe("ok");
+  });
+
+  it.each([
+    ["the scanner was turned off", SCANNER_OFF, { fromProfile: "standard", fromScanner: "on" }, "from-scanner was on, is now off"],
+    ["the scanner was turned on", [], { fromProfile: "standard", fromScanner: "off" }, "from-scanner was off, is now on"],
+    ["the profile was changed", PROCESSING, { fromProfile: "standard", fromScanner: "on" }, "from-profile was standard, is now processing"],
+    ["the profile was changed to a local-model one", FULL, { fromProfile: "processing", fromScanner: "on" }, "from-profile was processing, is now full"],
+    ["both were changed", [...PROCESSING, ...SCANNER_OFF], { fromProfile: "standard", fromScanner: "on" }, "from-profile was standard, is now processing; from-scanner was on, is now off"],
+  ])("%s: refused before staging, saying what changed and nothing else", async (_name, extraEnv, planned, what) => {
+    const target = recognised(extraEnv);
+    const before = snapshot(target);
+    const { outcome, events } = await run(target, { ...configureApply, plannedFacts: { ...PLAN_FACTS, ...planned } });
+    expect(outcome).toMatchObject({ status: "failed", phase: "host", component: "host", message: changedAfterPlan(what) });
+    expect(events.some((event) => event.phase === "assets")).toBe(false);
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("the same for an update that is not a Configure", async () => {
+    const target = recognised(SCANNER_OFF);
+    const before = snapshot(target);
+    const { outcome } = await run(target, { planned: true, plannedFacts: { ...PLAN_FACTS, fromProfile: "standard", fromScanner: "on" } });
+    expect(outcome).toMatchObject({ status: "failed", phase: "host", message: changedAfterPlan("from-scanner was on, is now off") });
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("a changed version is listed first, as before, with the new facts after it", async () => {
+    const target = recognised(SCANNER_OFF);
+    const { outcome } = await run(target, { planned: true, plannedFacts: { ...PLAN_FACTS, fromVersion: "v1.1.0", fromProfile: "standard", fromScanner: "on" } });
+    expect(outcome.status === "failed" && outcome.message).toContain("(from-version was v1.1.0, is now v1.2.0; ");
+    expect(outcome.status === "failed" && outcome.message).toContain("from-scanner was on, is now off)");
+  });
+});

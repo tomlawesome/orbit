@@ -154,14 +154,29 @@ const plannedEnvironment = {
   ORBIT_INSTALL_PLANNED_FROM_DIGEST: OLD_DIGEST,
   ORBIT_INSTALL_PLANNED_TO_DIGEST: DIGEST,
   ORBIT_INSTALL_PLANNED_FOLDER: FOLDER,
+  // The deployment's profile and scanner when planned (#1998 review); applyRun sets them from the folder it is given.
+  ORBIT_INSTALL_PLANNED_FROM_PROFILE: "standard",
+  ORBIT_INSTALL_PLANNED_FROM_SCANNER: "on",
   ORBIT_INSTALL_UPDATE_FILES_DIR: FILES_DIR,
 };
+
+/** What a plan of this folder would have recorded as its profile and scanner: the fixtures above set them by COMPOSE_PROFILES and DOCUMENT_SCAN_MODE only. */
+function plannedFrom(target: string): NodeJS.ProcessEnv {
+  const text = readFileSync(join(target, ".env-orbit"), "utf8");
+  const profiles = /^COMPOSE_PROFILES=(.*)$/mu.exec(text)?.[1] ?? "";
+  const processing = profiles.split(",").includes("processing");
+  const ai = profiles.split(",").includes("ai");
+  return {
+    ORBIT_INSTALL_PLANNED_FROM_PROFILE: processing && ai ? "full" : ai ? "ai" : processing ? "processing" : "standard",
+    ORBIT_INSTALL_PLANNED_FROM_SCANNER: /^DOCUMENT_SCAN_MODE=disabled$/mu.test(text) ? "off" : "on",
+  };
+}
 
 function applyRun(target: string, env: NodeJS.ProcessEnv) {
   // install.sh has made the update's backup folder before the apply run; the previous files are kept inside it.
   mkdirSync(join(target, "orbit-install-backups", "20260101T000000Z"), { recursive: true, mode: 0o700 });
   const outcome = join(newSandbox("orbit-cli-configure-outcome-"), "outcome");
-  const result = runCli(["install", "--action", "update", "--planned", "--dir", target, "--outcome", outcome], { ...plannedEnvironment, ...env });
+  const result = runCli(["install", "--action", "update", "--planned", "--dir", target, "--outcome", outcome], { ...plannedEnvironment, ...plannedFrom(target), ...env });
   let outcomeText = "";
   try {
     outcomeText = readFileSync(outcome, "utf8");
@@ -329,5 +344,74 @@ describe("orbit install: the Configure variables are a usage error outside their
       expect(result.status).not.toBe(2);
       expect(result.stderr).not.toContain("usage");
     }
+  });
+});
+
+describe("orbit install --planned and the deployment's profile and scanner when planned (#1998 review)", () => {
+  const MESSAGE = (what: string) =>
+    `The deployment changed after this update was planned (${what}); nothing was changed. Run the update again to plan it afresh.`;
+
+  it.each([["ORBIT_INSTALL_PLANNED_FROM_PROFILE"], ["ORBIT_INSTALL_PLANNED_FROM_SCANNER"]])("%s missing is refused as a missing planned fact is: exit 1, the shared message, nothing changed, no docker", (name) => {
+    const target = recognised();
+    const before = snapshot(target);
+    const facts = { ...plannedEnvironment, ...plannedFrom(target) };
+    delete (facts as Record<string, unknown>)[name];
+    const outcome = join(newSandbox("orbit-cli-configure-outcome-"), "outcome");
+    const result = runCli(["install", "--action", "update", "--planned", "--dir", target, "--outcome", outcome], facts);
+    // The same check, exit and message as a missing ORBIT_INSTALL_PLANNED_FROM_VERSION gets: one shared refusal (coordinator, 2026-11-27).
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("orbit: --planned needs the plan's facts (ORBIT_INSTALL_PLANNED_FROM_VERSION, _FROM_DIGEST, _TO_DIGEST, _FOLDER, _FROM_PROFILE and _FROM_SCANNER).");
+    expect(result.dockerCalls).toBe("");
+    expect(snapshot(target)).toEqual(before);
+    expect(readdirSync(target).filter((entry) => entry.startsWith(".orbit-install-staging"))).toEqual([]);
+  });
+
+  it("neighbour: a missing ORBIT_INSTALL_PLANNED_FROM_VERSION is refused the same way", () => {
+    const target = recognised();
+    const facts = { ...plannedEnvironment, ...plannedFrom(target) };
+    delete (facts as Record<string, unknown>).ORBIT_INSTALL_PLANNED_FROM_VERSION;
+    const result = runCli(["install", "--action", "update", "--planned", "--dir", target], facts);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("orbit: --planned needs the plan's facts (");
+  });
+
+  it("neighbour: with both given and matching, the apply run goes on and applies", () => {
+    const target = recognised();
+    const { result, outcome } = applyRun(target, {});
+    expect(result.status, `${result.stdout}\n${result.stderr}\n${outcome}`).toBe(0);
+    expect(outcome).toContain("status=ok\n");
+  });
+
+  it.each([
+    ["from-scanner", { ORBIT_INSTALL_PLANNED_FROM_SCANNER: "off" }, "from-scanner was off, is now on"],
+    ["from-profile", { ORBIT_INSTALL_PLANNED_FROM_PROFILE: "processing" }, "from-profile was processing, is now standard"],
+    [
+      "both",
+      { ORBIT_INSTALL_PLANNED_FROM_PROFILE: "processing", ORBIT_INSTALL_PLANNED_FROM_SCANNER: "off" },
+      "from-profile was processing, is now standard; from-scanner was off, is now on",
+    ],
+  ])("a %s that differs from the folder: refused before staging with the message, nothing changed", (_name, from, what) => {
+    const target = recognised();
+    const before = snapshot(target);
+    const { result, outcome } = applyRun(target, { ...from, ORBIT_INSTALL_CONFIGURE_PROFILE: "processing", ORBIT_INSTALL_CONFIGURE_SCANNER: "off" });
+    expect(result.status).not.toBe(0);
+    expect(`${result.stdout}\n${result.stderr}\n${outcome}`).toContain(MESSAGE(what));
+    expect(outcome).toContain("status=failed\n");
+    expect(readdirSync(target).filter((entry) => entry.startsWith(".orbit-install-staging"))).toEqual([]);
+    // Only the update's own backup folder, made by applyRun as install.sh makes it, is new.
+    const after = snapshot(target);
+    for (const name of Object.keys(after)) if (name.startsWith("orbit-install-backups")) delete after[name];
+    expect(after).toEqual(before);
+  });
+
+  it("the plan run's outcome file says the deployment's profile and scanner", () => {
+    const target = recognised([...PROCESSING, ...SCANNER_OFF]);
+    const outcome = join(newSandbox("orbit-cli-configure-outcome-"), "outcome");
+    const result = runCli(["install", "--action", "update", "--plan", "--dir", target, "--outcome", outcome], {});
+    const text = readFileSync(outcome, "utf8");
+    expect(result.status, `${result.stdout}\n${result.stderr}\n${text}`).toBe(0);
+    expect(text).toContain("plan=1\n");
+    expect(text).toContain("from-profile=processing\n");
+    expect(text).toContain("from-scanner=off\n");
   });
 });

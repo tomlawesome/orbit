@@ -657,6 +657,9 @@ describe("orbit install: --planned and --action auto --plan (#1985)", () => {
     ORBIT_INSTALL_PLANNED_FROM_DIGEST: `sha256:${"9".repeat(64)}`,
     ORBIT_INSTALL_PLANNED_TO_DIGEST: DIGEST,
     ORBIT_INSTALL_PLANNED_FOLDER: "/srv/orbit",
+    // #1998: the deployment's profile and scanner when planned, the apply run's other two facts.
+    ORBIT_INSTALL_PLANNED_FROM_PROFILE: "standard",
+    ORBIT_INSTALL_PLANNED_FROM_SCANNER: "on",
   };
   const filesDir = "orbit-install-backups/20260101T000000Z/files";
 

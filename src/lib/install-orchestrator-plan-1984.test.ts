@@ -441,7 +441,9 @@ describe("the apply run checks the plan still holds (#1984 review)", () => {
   const planFacts = async (target: string) => {
     const { outcome } = await run(target, { planOnly: true });
     if (outcome.status !== "ok" || !("plan" in outcome) || !outcome.plan) throw new Error(`no plan: ${JSON.stringify(outcome)}`);
-    return { fromVersion: outcome.fromVersion, fromDigest: outcome.fromDigest, toDigest: outcome.toDigest, folder: outcome.folder };
+    // #1998: the plan also says the deployment's profile and scanner, which the apply run checks too.
+    const { fromProfile, fromScanner } = outcome as unknown as { fromProfile: string; fromScanner: string };
+    return { fromVersion: outcome.fromVersion, fromDigest: outcome.fromDigest, toDigest: outcome.toDigest, folder: outcome.folder, fromProfile, fromScanner };
   };
 
   it("applies when nothing changed since the plan", async () => {

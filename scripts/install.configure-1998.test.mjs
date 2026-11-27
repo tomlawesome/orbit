@@ -215,6 +215,67 @@ describe("install.sh: an update that is not a Configure sets neither variable (#
   });
 });
 
+// From the review of the build: no contradictory scanner line, and the facts the
+// apply run checks against the folder (the deployment's profile and scanner when planned).
+const FROM_PROFILE = "ORBIT_INSTALL_PLANNED_FROM_PROFILE";
+const FROM_SCANNER = "ORBIT_INSTALL_PLANNED_FROM_SCANNER";
+const changedAfterPlan = (what) =>
+  `The deployment changed after this update was planned (${what}); nothing was changed. Run the update again to plan it afresh.`;
+
+describe("install.sh: ORBIT_INSTALL_SCANNER and a Configure's apply run (#1998 review)", () => {
+  it("exported by the caller, it reaches the plan run (which says it is ignored) and not the apply run", () => {
+    const result = run(installed(), ["--plain"], configureEnv({}, { ORBIT_INSTALL_SCANNER: "on" }));
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const [plan, apply] = result.engineRuns;
+    expect(plan.env.ORBIT_INSTALL_SCANNER).toBe("on");
+    expect(apply.rest).toContain("--planned");
+    expect(apply.env).not.toHaveProperty("ORBIT_INSTALL_SCANNER");
+    expect(apply.env[CONFIGURE_SCANNER]).toBe("off");
+  });
+
+  it("neighbour: an update that is not a Configure still passes it to the apply run, as today", () => {
+    const result = run(installed(), ["--plain", "--update"], baseEnv({ ORBIT_INSTALL_SCANNER: "on" }));
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.engineRuns[1].env.ORBIT_INSTALL_SCANNER).toBe("on");
+  });
+});
+
+describe("install.sh passes the plan's profile and scanner to the apply run (#1998 review)", () => {
+  it.each([
+    ["a plain update", ["--plain", "--update"], baseEnv()],
+    ["an update the menu chooses", ["--plain"], baseEnv({ FAKE_AUTO_PLAN_RESOLVES: "update" })],
+    ["a Configure", ["--plain"], configureEnv()],
+  ])("%s: the plan's from-profile and from-scanner become the apply run's planned facts", (_name, args, env) => {
+    const result = run(installed(), args, env);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const [plan, apply] = result.engineRuns;
+    expect(plan.env).not.toHaveProperty(FROM_PROFILE);
+    expect(plan.env).not.toHaveProperty(FROM_SCANNER);
+    // The installed folder is on the standard profile with the scanner on.
+    expect(apply.env[FROM_PROFILE]).toBe("standard");
+    expect(apply.env[FROM_SCANNER]).toBe("on");
+  });
+
+  it("the values are the plan outcome's, whatever they are: a plan that says processing and off is passed as that, and the real apply run refuses the folder that differs", () => {
+    const result = run(installed(), ["--plain", "--update"], baseEnv({ FAKE_PLAN_OUTCOME_PATCH: JSON.stringify({ "from-profile": "processing", "from-scanner": "off" }) }));
+    const apply = result.engineRuns[1];
+    expect(apply, result.stdout + result.stderr).toBeDefined();
+    expect(apply.env[FROM_PROFILE]).toBe("processing");
+    expect(apply.env[FROM_SCANNER]).toBe("off");
+    expect(result.status).not.toBe(0);
+    expect(result.stdout + result.stderr).toContain(changedAfterPlan("from-profile was processing, is now standard; from-scanner was off, is now on"));
+  });
+
+  it("a Configure whose plan says the scanner was off when the folder has it on: the apply run refuses, and the folder is as it was", () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    const result = run(targetDir, ["--plain"], configureEnv({ "from-scanner": "off" }));
+    expect(result.status).not.toBe(0);
+    expect(result.stdout + result.stderr).toContain(changedAfterPlan("from-scanner was off, is now on"));
+    expect(folderState(targetDir)).toEqual(before);
+  });
+});
+
 describe("install.sh unsets both Configure variables at start (#1998)", () => {
   const exported = { [CONFIGURE_PROFILE]: "standard", [CONFIGURE_SCANNER]: "off" };
 
