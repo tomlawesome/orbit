@@ -633,7 +633,11 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
   }
   let profile: ProfileWizardResult;
   const capacity = () => (dependencies.capacity ?? checkLocalAiCapacity)(context.targetDir);
-  if (menuShown && terminal) {
+  // #1985 decision 1: an update the menu chose in a plan run (`--action auto
+  // --plan`) asks nothing more than `--action update --plan` does: no profile
+  // wizard, the review question only, then the plan.
+  const menuPlanOfUpdate = menuShown && action === "update" && context.planOnly === true;
+  if (menuShown && terminal && !menuPlanOfUpdate) {
     try {
       profile = chooseDeploymentProfile(terminal, {
         installerAction: action,

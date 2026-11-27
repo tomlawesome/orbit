@@ -53,6 +53,8 @@ readonly database_volume_key="orbit-db-data"
 readonly -a deployment_volume_keys=(orbit-db-data orbit-documents-data orbit-clamav-data orbit-ollama-data)
 # Docker's words in a failure: at most this many characters (#1455), from the last docker_capture_bytes it wrote.
 readonly docker_output_bound=500 docker_capture_bytes=16384
+# This release's scripts/backup.sh, added to a folder without one (#1985): at most this many bytes.
+readonly update_backup_script_cap=1048576
 readonly image_repository="${registry}/${repository}"
 # ADR-0031 #7: byte-identical to cosign.pub (scripts/get-orbit.test.mjs also
 # checks this, and the copy embedded in scripts/get-orbit.sh, against the
@@ -1038,7 +1040,7 @@ run_engine() {
     apply | apply-ask)
       # No apply run of an update without a verified backup (#1985).
       [[ "$update_record_state" == backed-up && -n "$update_backup_path" && -n "$update_files_dir" ]] ||
-        fail_with backup-unverified retry "The update has no verified backup, so it was not applied; nothing was changed. Run the update again."
+        fail_with backup-unverified retry "The update has no verified backup, so it was not applied. Run the update again."
       update_apply_started=1
       docker_args+=(-e ORBIT_INSTALL_UPDATE_FILES_DIR="$update_files_dir")
       stage_args+=(--planned)
@@ -2996,17 +2998,33 @@ update_start_app_again() {
     docker compose --project-name "$project" --env-file "$environment_file" start orbit-app </dev/null >/dev/null 2>&1
 }
 
+# update_backup_tail <file>: at most docker_capture_bytes from the end of a
+# file backup.sh wrote, NUL bytes dropped, and without the line the cut
+# began part way through. Never reads the whole of a large file.
+update_backup_tail() {
+  local file="$1" size text
+  [[ -f "$file" && ! -L "$file" ]] || return 0
+  size="$(wc -c <"$file" 2>/dev/null)" || return 0
+  text="$({ tail -c "$docker_capture_bytes" -- "$file" | tr -d '\000'; } 2>/dev/null; printf x)" || return 0
+  text="${text%x}"
+  if [[ "$size" =~ ^[0-9]+$ ]] && ((size > docker_capture_bytes)); then
+    text="${text#*$'\n'}"
+  fi
+  printf '%s' "$text"
+}
+
 # update_backup_refused <reason> <backup.sh status> <message>: the update
 # stops before the apply run. backup.sh's own last stderr line is forwarded,
-# the record goes (nothing was changed), and Orbit is started again unless
-# another backup or restore owns it (exit 75).
+# the record goes (the update was not applied), and Orbit is started again
+# unless another backup or restore owns it (exit 75).
 update_backup_refused() {
-  local reason="$1" status="$2" message="$3" line="" last=""
-  if [[ -n "$update_backup_work_dir" && -f "${update_backup_work_dir}/err" ]]; then
+  local reason="$1" status="$2" message="$3" line="" last="" text=""
+  if [[ -n "$update_backup_work_dir" ]]; then
+    text="$(update_backup_tail "${update_backup_work_dir}/err")"
     while IFS= read -r line || [[ -n "$line" ]]; do
       line="${line//[[:cntrl:]]/}"
       [[ -z "$line" ]] || last="$line"
-    done <"${update_backup_work_dir}/err"
+    done <<<"$text"
   fi
   [[ -z "$last" ]] || installer_failure_notes+=("${last:0:400}")
   update_remove_record || true
@@ -3037,7 +3055,7 @@ update_keep_earlier_records() {
       fi
     done
     if [[ -z "$stopped" ]] || ! mv -- "$path" "$stopped"; then
-      fail_with failure retry "An earlier update's record, $(printf '%q' "$path"), could not be kept aside, so the update did not start; nothing was changed. Rename it yourself, then run the update again."
+      fail_with failure retry "An earlier update's record, $(printf '%q' "$path"), could not be kept aside, so the update was not applied. Rename it yourself, then run the update again."
     fi
     printf 'Orbit installer: an earlier update in this folder did not finish; its record is kept as %s.\n' "$(printf '%q' "$stopped")" >&2 || true
   done
@@ -3047,15 +3065,20 @@ update_keep_earlier_records() {
 # (an older deployment) gets this release's copy from the image's bundled
 # assets, at the mode the apply run writes it, and says so.
 update_add_backup_script() {
-  local added="" refusal="This folder has no scripts/backup.sh, and this release's copy could not be added to take the update's backup; nothing was changed."
+  local added="" refusal="This folder has no scripts/backup.sh, and this release's copy could not be added to take the update's backup, so the update was not applied."
   [[ ! -e scripts/backup.sh && ! -L scripts/backup.sh ]] || return 0
   if [[ ! -e scripts && ! -L scripts ]]; then
     mkdir -- scripts || fail_with backup-failure retry "$refusal"
   fi
   [[ -d scripts && ! -L scripts ]] || fail_with backup-failure retry "$refusal"
   added="$(mktemp "scripts/.backup.sh.XXXXXX")" || fail_with backup-failure retry "$refusal"
-  if ! docker run --rm --network none --entrypoint cat "$resolved_reference" "${bundled_assets_root}/scripts/backup.sh" >"$added" </dev/null 2>/dev/null ||
-    [[ ! -s "$added" ]] || ! chmod 644 -- "$added" || ! mv -f -- "$added" scripts/backup.sh; then
+  # Bounded in time like the other one-off docker calls here, and in bytes:
+  # a copy longer than update_backup_script_cap is refused, never cut short.
+  if ! timeout --signal=TERM --kill-after=10s 60s \
+    docker run --rm --network none --entrypoint cat "$resolved_reference" "${bundled_assets_root}/scripts/backup.sh" </dev/null 2>/dev/null |
+    head -c "$((update_backup_script_cap + 1))" >"$added" ||
+    [[ ! -s "$added" ]] || (($(wc -c <"$added") > update_backup_script_cap)) ||
+    ! chmod 644 -- "$added" || ! mv -f -- "$added" scripts/backup.sh; then
     rm -f -- "$added" || true
     fail_with backup-failure retry "$refusal"
   fi
@@ -3067,7 +3090,8 @@ update_add_backup_script() {
 # every other way out refuses the update.
 take_update_backup() {
   local saved_phase="$installer_ui_phase" saved_component="$installer_ui_component" saved_backup_dir="$backup_dir"
-  local status=0 line path="" work
+  local status=0 line path="" work text="" saved_options existing name="" path_folder="" backup_folder=""
+  local -A backups_before=()
   installer_ui_phase=backup
   installer_ui_component=backup
 
@@ -3084,43 +3108,60 @@ take_update_backup() {
   update_keep_earlier_records
   update_add_backup_script
   is_regular_non_symlink_file scripts/backup.sh ||
-    fail_with backup-failure retry "This folder's scripts/backup.sh is not a regular file, so the update cannot take its backup; nothing was changed."
+    fail_with backup-failure retry "This folder's scripts/backup.sh is not a regular file; the update's backup could not be taken, so the update was not applied."
 
   update_record_from_image="$(read_environment_value ORBIT_IMAGE 2>/dev/null || true)"
   update_record_from_image="${update_record_from_image//[[:cntrl:]]/}"
   update_record="${update_record_dir}/update-record"
   update_files_dir="orbit-install-backups/${update_record_dir##*/}/files"
   update_write_record backing-up ||
-    fail_with backup-failure retry "The update's record could not be written in $(printf '%q' "$update_record_dir"), so the update did not take its backup; nothing was changed."
+    fail_with backup-failure retry "The update's record could not be written in $(printf '%q' "$update_record_dir") before its backup, so the update was not applied."
 
   update_backup_work_dir="$(mktemp -d "${TMPDIR:-/tmp}/orbit-update-backup.XXXXXX")" ||
-    fail_with backup-failure retry "Could not create a private temporary directory for the update's backup; nothing was changed."
+    fail_with backup-failure retry "Could not create a private temporary directory for the update's backup, so the update was not applied."
   work="$update_backup_work_dir"
   chmod 700 -- "$work" ||
-    fail_with backup-failure retry "Could not restrict the update backup's temporary directory; nothing was changed."
+    fail_with backup-failure retry "Could not restrict the update backup's temporary directory, so the update was not applied."
+
+  # The backups already in the folder: the one this run takes must be new.
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  for existing in "$update_backup_dir"/orbit-*.tar; do
+    backups_before["${existing##*/}"]=1
+  done
+  eval "$saved_options"
 
   # The installed release's copy, run from this folder as a person would. Its
   # output goes to files, never to a stream a launcher may have closed.
   ORBIT_BACKUP_DIR="$update_backup_dir" bash scripts/backup.sh >"${work}/out" 2>"${work}/err" </dev/null || status=$?
   if [[ "$status" == 75 ]]; then
-    update_backup_refused backup-failure 75 "Another backup or restore is running in this folder, so the update cannot take its backup; nothing was changed. Wait for it to finish, then run the update again."
+    update_backup_refused backup-failure 75 "Another backup or restore is running in this folder; the update's backup could not be taken, so the update was not applied. Wait for it to finish, then run the update again."
   elif [[ "$status" != 0 ]]; then
-    update_backup_refused backup-failure "$status" "The update's backup could not be taken (backup.sh exit status ${status}), so the update stopped before changing anything. Fix the cause above, then run the update again."
+    update_backup_refused backup-failure "$status" "The update's backup could not be taken (backup.sh exit status ${status}), so the update was not applied. Fix the cause above, then run the update again."
   fi
+  text="$(update_backup_tail "${work}/out")"
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     [[ "$line" != "Orbit backup created: "* ]] || path="${line#Orbit backup created: }"
-  done <"${work}/out"
-  if [[ "$path" != /* || "$path" == *[[:cntrl:]]* ]] || ! is_regular_non_symlink_file "$path"; then
-    update_backup_refused backup-failure 1 "backup.sh did not name a backup file it made, so the update stopped before changing anything. Run the update again; if this repeats, run bash scripts/backup.sh yourself to see why."
+  done <<<"$text"
+  # The file it names must be a new orbit-*.tar directly in the folder this
+  # run gave it (physical paths compared), and a regular file.
+  name="${path##*/}"
+  if [[ "$path" == /* && "$path" != *[[:cntrl:]]* && "$name" == orbit-*.tar ]]; then
+    path_folder="$(cd -P -- "${path%/*}/" 2>/dev/null && pwd -P)" || path_folder=""
+    backup_folder="$(cd -P -- "$update_backup_dir" 2>/dev/null && pwd -P)" || backup_folder=""
+  fi
+  if [[ -z "$path_folder" || "$path_folder" != "$backup_folder" || -n "${backups_before["$name"]:-}" ]] ||
+    ! is_regular_non_symlink_file "$path"; then
+    update_backup_refused backup-failure 1 "backup.sh did not name a new backup file in $(printf '%q' "$update_backup_dir"), so the update was not applied. Run the update again; if this repeats, run bash scripts/backup.sh yourself to see why."
   fi
 
   status=0
   ORBIT_BACKUP_DIR="$update_backup_dir" bash scripts/backup.sh --verify "$path" >"${work}/verify-out" 2>"${work}/err" </dev/null || status=$?
   if [[ "$status" == 75 ]]; then
-    update_backup_refused backup-unverified 75 "Another backup or restore is running in this folder, so the update's backup $(printf '%q' "$path") could not be checked; nothing was changed. Wait for it to finish, then run the update again."
+    update_backup_refused backup-unverified 75 "Another backup or restore is running in this folder; the update's backup $(printf '%q' "$path") could not be checked, so the update was not applied. Wait for it to finish, then run the update again."
   elif [[ "$status" != 0 ]]; then
-    update_backup_refused backup-unverified "$status" "The update's backup $(printf '%q' "$path") did not pass its check (backup.sh --verify exit status ${status}), so the update stopped before changing anything. Fix the cause above, then run the update again."
+    update_backup_refused backup-unverified "$status" "The update's backup $(printf '%q' "$path") did not pass its check (backup.sh --verify exit status ${status}), so the update was not applied. Fix the cause above, then run the update again."
   fi
 
   update_backup_path="$path"
@@ -4058,11 +4099,14 @@ engine_host_identity
 engine_stage=""
 engine_ran=0
 menu_plan=0
+auto_outcome_read=0
 if [[ -z "$requested_action" ]]; then
   snapshot_fresh_target
   run_engine auto-plan
   engine_ran=1
-  if read_engine_outcome && [[ "${engine_outcome[status]}" == ok && "${engine_outcome[plan]:-}" == 1 ]]; then
+  auto_outcome_read=0
+  read_engine_outcome && auto_outcome_read=1
+  if [[ "$auto_outcome_read" == 1 && "${engine_outcome[status]}" == ok && "${engine_outcome[plan]:-}" == 1 ]]; then
     [[ "${engine_outcome[action]:-}" == update && "$engine_status" == 0 ]] ||
       fail_with failure retry "The install engine returned a plan that is not an update's (exit status ${engine_status}); nothing was changed."
     # A plan changed nothing: a start record taken for a fresh install is
@@ -4076,7 +4120,16 @@ if [[ -z "$requested_action" ]]; then
     menu_plan=1
     engine_ran=0
     [[ "$update_database_down" != 1 ]] || refuse_update_database_down
+  elif [[ "$auto_outcome_read" == 1 && "${engine_outcome[status]}" == ok && "${engine_outcome[fresh]:-}" != 1 ]]; then
+    # Fail closed: a run with no action finishes only a fresh install. Any
+    # other success (an update applied without a plan and a backup) goes no
+    # further: Compose is not started and nothing here is rolled back.
+    rollback_armed=0
+    fail_with failure retry "The install engine reported a finished update from a run that was only to plan one, so Orbit's services were not changed. Run the update again."
   fi
+  # Anything else (a fresh install this run finished, a failure, a stop, a
+  # Repair choice or no outcome at all) is handled below, as for a run with
+  # an action.
 fi
 if [[ "$requested_action" == update ]]; then
   [[ "$menu_plan" == 1 ]] || run_engine plan
