@@ -230,14 +230,6 @@ const label = (/** @type {Element} */ button) => text(button.querySelector(".res
 const buttonSaying = (/** @type {string} */ words) => buttons().find((one) => label(one) === words) ?? null;
 const allText = () => text(document.body);
 
-/** What a labelled row of the card says: the desk's `.kv`, the phone's `.rl-field`. */
-function rowSays(/** @type {string} */ label) {
-  const leaf = [...document.querySelectorAll("body *")].find((one) => one.children.length === 0 && text(one) === label);
-  if (!leaf) return null;
-  const row = leaf.closest(".kv, .rl-field") ?? leaf.parentElement;
-  return text(row).replace(label, "").trim();
-}
-
 const alerts = () => [...document.querySelectorAll('[role="alert"]')];
 const alertSaying = (/** @type {string} */ words) => alerts().find((one) => text(one) === words) ?? null;
 
@@ -248,9 +240,6 @@ const press = async (/** @type {string} */ label) => {
   /** @type {HTMLButtonElement} */ (button).click();
   await settle();
 };
-
-const isHeld = (/** @type {Element} */ button) =>
-  /** @type {HTMLButtonElement} */ (button).disabled || button.getAttribute("aria-disabled") === "true";
 
 
 /* ---- reading the rows ------------------------------------------------------ */
