@@ -180,3 +180,65 @@ describe("publish-rehearsal.sh", () => {
     });
   }
 });
+
+/*
+ * Hard limit on #1231: the rehearsal never touches a real signing key. A real
+ * key, password and key mount in the environment must not reach any step;
+ * the only key any step sees is the throwaway one under TMPDIR.
+ */
+describe("publish-rehearsal.sh with real signing variables in the environment", () => {
+  it("unsets every ambient signing variable before any step runs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "publish-rehearsal-ambient-"));
+    const realDir = join(dir, "real-signing");
+    mkdirSync(realDir);
+    writeFileSync(join(realDir, "cosign.key"), "REAL-KEY-PLACEHOLDER-NOT-A-KEY\n");
+    writeFileSync(join(realDir, "password"), "REAL-PASSWORD-PLACEHOLDER\n");
+    const dumps = join(dir, "dumps");
+    mkdirSync(dumps);
+    const dumper = (name) => {
+      const file = join(dir, `${name}-dump`);
+      writeFileSync(file, `#!/usr/bin/env bash\nenv > "${dumps}/${name}.env"\n${name === "sign-release-manifest" ? '[ -f "$COSIGN_PRIVATE_KEY" ] || exit 1\n' : ""}exit 0\n`);
+      chmodSync(file, 0o755);
+      return file;
+    };
+    const ambient = {
+      ORBIT_SIGNING_DIR: realDir,
+      COSIGN_PRIVATE_KEY: join(realDir, "cosign.key"),
+      COSIGN_PASSWORD: "REAL-PASSWORD-PLACEHOLDER",
+      COSIGN_KEY: join(realDir, "cosign.key"),
+      COSIGN_PUBLIC_KEY: join(realDir, "cosign.pub"),
+      SIGSTORE_ID_TOKEN: "REAL-TOKEN-PLACEHOLDER",
+    };
+    const { result, tmp } = run({
+      env: {
+        ...ambient,
+        ORBIT_REHEARSAL_WRITE_SCRIPT: dumper("write-release-manifest"),
+        ORBIT_REHEARSAL_SIGN_SCRIPT: dumper("sign-release-manifest"),
+        ORBIT_REHEARSAL_VERIFY_SCRIPT: dumper("verify-release-manifest"),
+        ORBIT_REHEARSAL_PUBLISH_SCRIPT: dumper("publish-channel"),
+      },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    for (const step of STEPS) {
+      const env = Object.fromEntries(
+        readFileSync(join(dumps, `${step}.env`), "utf8")
+          .split("\n")
+          .filter((line) => line.includes("="))
+          .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+      );
+      const text = JSON.stringify(env);
+      expect(text, step).not.toContain(realDir);
+      expect(text, step).not.toContain("REAL-PASSWORD-PLACEHOLDER");
+      expect(text, step).not.toContain("REAL-TOKEN-PLACEHOLDER");
+      expect(env.ORBIT_SIGNING_DIR, step).toBeUndefined();
+      expect(env.COSIGN_KEY, step).toBeUndefined();
+      expect(env.SIGSTORE_ID_TOKEN, step).toBeUndefined();
+      if (step === "sign-release-manifest") {
+        expect(env.COSIGN_PRIVATE_KEY.startsWith(tmp)).toBe(true);
+        expect(env.COSIGN_PASSWORD).toBeTruthy();
+      } else {
+        expect(env.COSIGN_PRIVATE_KEY, step).toBeUndefined();
+      }
+    }
+  });
+});

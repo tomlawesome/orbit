@@ -1042,6 +1042,39 @@ so an older release can only be installed by asking for it by name, never
 served silently in place of a newer one. See `docs/installer-guarantees.md`
 for the full list of what is and is not checked.
 
+### Orbit and launcher release order (#1231)
+
+Orbit and orbit-launcher each release from their own pipeline, and each reads
+something the other produced. Release them in this order, every time, so
+neither side waits for the other (the v0.3.0 train lost an evening to each
+waiting for the other's release):
+
+1. **The Orbit change the launcher needs lands on Orbit's `dev` first.** The
+   launcher does not wait for an Orbit release.
+2. **The launcher tags from its own `dev`** (`vX.Y.Z`) once that change is on
+   Orbit's `dev`.
+3. **Orbit pins the tag.** `scripts/bump-launcher-pin.sh` writes the tag and
+   its commit into `launcher/pin.json`; that change lands on Orbit's `dev`
+   like any other. `build_launcher` builds the two archives from the pinned
+   tag, and `record_image` copies the pin's tag and commit into the manifest.
+4. **One `dev` -> `preview` run.** It produces the pair the launcher proves
+   against.
+5. **The launcher proves against that preview's manifest and signature**: its
+   live job reads them from that `preview` pipeline, not from a release.
+
+What each side reads:
+
+| Side | Reads | From |
+| --- | --- | --- |
+| Orbit | the launcher tag and its commit | `launcher/pin.json` (written by `scripts/bump-launcher-pin.sh` from the launcher's tag) |
+| Orbit | `orbit-launcher_linux_amd64.tar.gz`, `orbit-launcher_linux_arm64.tar.gz` | `build_launcher`, built from the pinned tag |
+| Launcher | `orbit-release-manifest.json` | the `record_image` job artifact of the `preview` pipeline (`.orbit-supply-chain/orbit-release-manifest.json`) |
+| Launcher | `orbit-release-manifest.json.sig` | the `sign_evidence` job artifact of the same pipeline (`.orbit-supply-chain/orbit-release-manifest.json.sig`) |
+
+The launcher never needs an Orbit release to tag, and Orbit never needs a
+launcher run to promote: the launcher's proof follows the preview run rather
+than gating it.
+
 ## Required CI/CD variables
 
 The owner creates these under GitLab Settings > CI/CD > Variables, masked,

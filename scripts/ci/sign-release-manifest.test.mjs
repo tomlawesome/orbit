@@ -156,14 +156,21 @@ describe("sign-release-manifest.sh", () => {
    * refused --output-signature on the first preview run of v0.3.0 while this
    * file stayed green (#1230). So, where the pinned binary is already on the
    * host (ensure-cosign.sh's install path, or ORBIT_COSIGN), sign a fixture
-   * with a throwaway key and run the real verifier over it. Skipped, and
-   * named as skipped, where no cosign is present: the download is not this
-   * suite's to make.
+   * with a throwaway key and run the real verifier over it. Outside CI it is
+   * skipped, and named as skipped, where no cosign is present: the download
+   * is not this suite's to make. In CI it fails instead (#1231 item 2): a
+   * skip there proves nothing, and the `fast` job puts the pin on
+   * ORBIT_COSIGN via ensure-cosign.sh.
    */
   const realCosign = [process.env.ORBIT_COSIGN, join(homedir(), ".local", "bin", "cosign")].find(
     (candidate) => candidate && existsSync(candidate),
   );
-  (realCosign ? it : it.skip)("signs with the real pinned cosign and verify-release-manifest.sh accepts the .sig", () => {
+  (realCosign || process.env.CI ? it : it.skip)("signs with the real pinned cosign and verify-release-manifest.sh accepts the .sig", () => {
+    if (!realCosign) {
+      throw new Error(
+        "CI is set but no cosign was found (ORBIT_COSIGN or ~/.local/bin/cosign): the real-cosign round trip must run in CI. Set ORBIT_COSIGN from scripts/ci/ensure-cosign.sh.",
+      );
+    }
     const dir = mkdtempSync(join(tmpdir(), "sign-fixture-"));
     const manifestPath = manifestFixture(dir);
     const keygen = spawnSync(realCosign, ["generate-key-pair"], {

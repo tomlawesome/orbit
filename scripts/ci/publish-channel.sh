@@ -53,9 +53,16 @@
 #                         only so tests can give it one that cannot expire
 #                         (#1828). Real use always takes
 #                         .github/supply-chain-policy.json.
+#   ORBIT_PUBLISH_DRY_RUN Optional; "1" for the publish rehearsal (#1231,
+#                         scripts/ci/publish-rehearsal.sh): every check and
+#                         refusal below runs exactly as in a real run, then it
+#                         prints the tag it would create and stops before the
+#                         one command that writes to the registry. Unset, empty
+#                         or "0" is a real run; any other value is refused.
 #
 # The caller must already be logged in to the registry; this script only ever
-# reads image content and creates tags, never pushes bytes.
+# reads image content and creates tags, never pushes bytes. In dry-run it only
+# reads.
 set -Eeuo pipefail
 
 repo_root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -72,6 +79,14 @@ fail() { printf 'publish-channel: %s\n' "$1" >&2; exit 1; }
 : "${CI_COMMIT_BRANCH:?CI_COMMIT_BRANCH is not set; publication runs only on branch pipelines}"
 
 [[ "$CI_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "CI_COMMIT_SHA is not an exact commit SHA: ${CI_COMMIT_SHA}"
+
+# Read once, here, and refused if it is neither a clear yes nor a clear no: a
+# typo must not silently turn a rehearsal into a real publication.
+case "${ORBIT_PUBLISH_DRY_RUN:-}" in
+  1) dry_run=true ;;
+  '' | 0) dry_run=false ;;
+  *) fail "ORBIT_PUBLISH_DRY_RUN must be 1 (rehearse) or unset/0 (publish), not ${ORBIT_PUBLISH_DRY_RUN}" ;;
+esac
 
 # The mapping itself lives in scripts/ci/channel-name.sh, shared with
 # write-release-manifest.sh's "channel" field (ADR-0031 #1) so it cannot fork
@@ -140,6 +155,17 @@ bash "${ORBIT_VERIFY_MANIFEST_SCRIPT:-${repo_root}/scripts/ci/verify-release-man
 # --- Publication: the tag is the only thing this script creates ------------
 
 channel_reference="${CI_REGISTRY_IMAGE}:${channel_tag}"
+
+# ===== DRY-RUN BRANCH (#1231) ================================================
+# Everything above has run as in a real publication. In dry-run, stop here:
+# nothing below this point may run, because `imagetools create` is the one
+# registry write this script makes. Nothing in a dry run creates a tag.
+if [[ "$dry_run" == true ]]; then
+  printf 'publish-channel: dry run: would tag %s as %s; nothing was tagged\n' "$digest" "$channel_reference"
+  exit 0
+fi
+# ===== END DRY-RUN BRANCH: only a real publication gets past this line =======
+
 # --prefer-index=false copies the validated manifest as it is. By default buildx
 # wraps a single-manifest source in a new OCI index, which has a new digest, so
 # the tag would land on something nobody validated or signed (#1179). The check
