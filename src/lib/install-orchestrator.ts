@@ -37,6 +37,7 @@ import {
   prepareLocalAiModel,
   resolveNonInteractiveProfileSelection,
   droppedProfileServices,
+  installedIdentity,
   resolveNonInteractiveScannerSelection,
   updateIdentityLines,
 } from "./deployment-profile";
@@ -118,6 +119,14 @@ export interface InstallContext {
   assetsRoot: string;
   /** ORBIT_LAUNCHER_CONFIG_TREE as mounted: the launcher's tree, which may hand in a configuration (#1519). */
   launcherConfigTree?: string;
+  /**
+   * `--plan` (#1984): an update's plan stage. Every check before the first
+   * write runs as on a full run, the review screen included on a terminal,
+   * then the run ends with an InstallOutcomePlan and stages nothing.
+   */
+  planOnly?: boolean;
+  /** Where the update's backup goes, as a host path (ORBIT_INSTALL_BACKUP_DIR from install.sh); `backups/` in the folder when unset. */
+  backupDir?: string;
 }
 
 /** What a guided configuration step needs answered: the configure engine's own sources, in its own order (src/cli/orbit.ts). */
@@ -155,6 +164,7 @@ export type OnEvent = (event: EngineEvent) => void;
 
 export interface InstallOutcomeOk {
   status: "ok";
+  plan?: false;
   /** install.sh's target_was_empty: a fresh install, whose failed first start is torn down. */
   fresh: boolean;
   selectedProfile: DeploymentProfile;
@@ -193,7 +203,28 @@ export interface InstallOutcomeRepair {
   status: "repair";
 }
 
-export type InstallOutcome = InstallOutcomeOk | InstallOutcomeFailed | InstallOutcomeStopped | InstallOutcomeRepair;
+/** A passed plan (#1984): what the update would act on, and the choices made at the review; nothing was changed. */
+export interface InstallOutcomePlan {
+  status: "ok";
+  plan: true;
+  action: "update";
+  profile: DeploymentProfile;
+  scanner: ScannerChoice;
+  /** The installed release (`none` for a value .env-orbit does not record). */
+  fromVersion: string;
+  fromDigest: string;
+  /** The release this update installs. */
+  toVersion: string;
+  toDigest: string;
+  /** The deployment folder's physical host path: the one folder the update acts on. */
+  folder: string;
+  backupDir: string;
+  databaseVolume: string | undefined;
+  /** The folder-moved choice (#1576), for the apply run's ORBIT_INSTALL_FOLDER_MOVED. */
+  recreate: boolean;
+}
+
+export type InstallOutcome = InstallOutcomeOk | InstallOutcomePlan | InstallOutcomeFailed | InstallOutcomeStopped | InstallOutcomeRepair;
 
 /**
  * The scanner choice applied to a deployment (#1170): `off` writes
@@ -370,6 +401,22 @@ function say(dependencies: InstallDependencies, messages: readonly string[]): vo
  * One install or update. Never throws for an expected refusal: every
  * failure is an outcome, and only a programming error propagates.
  */
+/** The update's review rows and paragraph (#1984, the #1573 design's exact words), each line ending in a newline, then a blank line. */
+export function updateReviewText(folder: string, installed: { version: string; digest: string }, target: { version: string; digest: string }, backupDir: string): string {
+  const row = (label: string, value: string) => `  ${label.padEnd(12)}${value}\n`;
+  return [
+    "Update Orbit\n\n",
+    row("Folder", folder),
+    row("Installed", `${installed.version}  (build ${installed.digest})`),
+    row("Update to", `${target.version}  (build ${target.digest})`),
+    row("Backup to", backupDir),
+    "\n",
+    "Orbit stops for a few minutes while a backup is taken and checked, then starts\n",
+    "on the new version. If the new version is not healthy within five minutes, the\n",
+    "update puts the old version back, with your settings and data as they were.\n\n",
+  ].join("");
+}
+
 export async function runInstall(context: InstallContext, dependencies: InstallDependencies, onEvent: OnEvent): Promise<InstallOutcome> {
   let lastFailure: InstallOutcomeFailed | undefined;
   const terminal = context.interactive ? dependencies.terminal : undefined;
@@ -563,6 +610,55 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
     profile = { ...profile, scanner: scannerSelection.scanner };
     if (action === "update" && context.requestedScanner !== undefined) {
       say(dependencies, ["ORBIT_INSTALL_SCANNER is ignored on an update; the existing scanner setting is kept (scripts/configure.sh --set-scanner changes it)."]);
+    }
+  }
+
+  // The update's review screen and plan (#1984): after every check that
+  // changes nothing, before the first write. A terminal run shows the
+  // folder, both releases and the backup folder, and asks; No changes nothing.
+  if (action !== "update" && context.planOnly) {
+    return fail("host", "host", "A plan is made only for an update.");
+  }
+  if (action === "update") {
+    const folder = context.facts.targetFolder ?? context.targetDir;
+    const backupDir = context.backupDir ?? join(folder, "backups");
+    const installed = installedIdentity(context.targetDir);
+    if (!context.plainMode && terminal) {
+      terminal.write(`\n${updateReviewText(folder, installed, { version: context.facts.imageVersion, digest: context.facts.appliedDigest }, backupDir)}`);
+      terminal.write(
+        `${updateIdentityLines(context.targetDir, profileResult.profile, {
+          version: context.facts.imageVersion,
+          digest: context.facts.appliedDigest,
+          channel: context.channel,
+        }).join("\n")}\n`,
+      );
+      try {
+        const start = selectChoice(terminal, "Start the update?", "yes", [
+          ["yes", "Yes"],
+          ["no", "No"],
+        ]);
+        if (start !== "yes") return stopped(declined());
+      } catch (error) {
+        if (error instanceof InstallPromptStop) return stopped(error);
+        throw error;
+      }
+    }
+    if (context.planOnly) {
+      return {
+        status: "ok",
+        plan: true,
+        action: "update",
+        profile: profile.selectedProfile,
+        scanner: profile.scanner ?? readScannerMode(context.targetDir),
+        fromVersion: installed.version,
+        fromDigest: installed.digest,
+        toVersion: context.facts.imageVersion,
+        toDigest: context.facts.appliedDigest,
+        folder,
+        backupDir,
+        databaseVolume: volumeState.databaseVolumeSeen ? volumeState.databaseVolumeName : undefined,
+        recreate,
+      };
     }
   }
 

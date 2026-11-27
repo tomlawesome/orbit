@@ -851,7 +851,7 @@ describe("runInstall: at the operator's terminal (F4)", () => {
         return { appUrl: "https://asked.example.invalid", authMode: "local" };
       },
     };
-    const { outcome } = await run(target, { interactive: true, requestedAction: "update" }, { answers, terminal: scriptedTerminal([]) });
+    const { outcome } = await run(target, { interactive: true, requestedAction: "update" }, { answers, terminal: scriptedTerminal(["yes"]) });
     expect(outcome.status).toBe("ok");
     expect(hint).toBe("local");
     expect(readFileSync(join(target, ".env-orbit"), "utf8")).toContain("APP_URL=https://asked.example.invalid\n");
@@ -859,7 +859,7 @@ describe("runInstall: at the operator's terminal (F4)", () => {
 
   it("records a confirmed model download for the shell, with the model in .env-orbit (#20)", async () => {
     const target = recognised();
-    const terminal = scriptedTerminal(["update", "change", "full", "llama3.2:3b", "pull", "", "apply"]);
+    const terminal = scriptedTerminal(["update", "change", "full", "llama3.2:3b", "pull", "", "apply", "yes"]);
     const { outcome } = await run(target, { interactive: true }, { terminal });
     expect(outcome).toMatchObject({ status: "ok", selectedProfile: "full", modelPullRequested: true });
     expect(readFileSync(join(target, ".env-orbit"), "utf8")).toContain("OLLAMA_MODEL=llama3.2:3b\n");
@@ -1055,14 +1055,14 @@ describe("runInstall: services a profile change drops (#1542)", () => {
 
   it("names orbit-tika and orbit-ollama when the wizard changes full to standard", async () => {
     const target = recognised(["COMPOSE_PROFILES=processing,ai", "TIKA_URL=http://orbit-tika:9998", "OLLAMA_MODEL=llama3.2:3b"]);
-    const terminal = scriptedTerminal(["update", "change", "standard", "", "apply"]);
+    const terminal = scriptedTerminal(["update", "change", "standard", "", "apply", "yes"]);
     const { outcome } = await run(target, { interactive: true, facts }, { terminal });
     expect(outcome).toMatchObject({ status: "ok", selectedProfile: "standard", droppedServices: ["orbit-tika", "orbit-ollama"] });
   });
 
   it("names only orbit-ollama, outside the processing profile, when the wizard preserves it", async () => {
     const target = recognised(["COMPOSE_PROFILES=processing", "TIKA_URL=http://orbit-tika:9998"]);
-    const terminal = scriptedTerminal(["update", "preserve", "apply"]);
+    const terminal = scriptedTerminal(["update", "preserve", "apply", "yes"]);
     const { outcome } = await run(target, { interactive: true, facts }, { terminal });
     expect(outcome).toMatchObject({ status: "ok", selectedProfile: "processing", droppedServices: ["orbit-ollama"] });
   });
@@ -1169,7 +1169,7 @@ describe("runInstall: scanner choice (#1170)", () => {
   // choice, so Enter after "change" never turns a disabled scanner back on.
   it("interactive update of a disabled install: Enter at the scanner step keeps it off", async () => {
     const target = recognised(["DOCUMENT_SCAN_MODE=disabled"]);
-    const terminal = scriptedTerminal(["update", "change", "standard", "", "apply"]);
+    const terminal = scriptedTerminal(["update", "change", "standard", "", "apply", "yes"]);
     const { outcome } = await run(target, { interactive: true, facts: provenVolumeFacts("orbit", OLD_REFERENCE) }, { terminal });
     expect(outcome).toMatchObject({ status: "ok", fresh: false, scanner: "off" });
     expect(envOf(target)).toMatch(/^DOCUMENT_SCAN_MODE=disabled$/mu);
@@ -1180,7 +1180,7 @@ describe("runInstall: scanner choice (#1170)", () => {
 
   it("interactive update of a disabled install: choosing on turns scanning back on", async () => {
     const target = recognised(["DOCUMENT_SCAN_MODE=disabled"]);
-    const terminal = scriptedTerminal(["update", "change", "standard", "on", "apply"]);
+    const terminal = scriptedTerminal(["update", "change", "standard", "on", "apply", "yes"]);
     const { outcome } = await run(target, { interactive: true, facts: provenVolumeFacts("orbit", OLD_REFERENCE) }, { terminal });
     expect(outcome).toMatchObject({ status: "ok", fresh: false, scanner: "on" });
     expect(envOf(target)).toMatch(/^DOCUMENT_SCAN_MODE=required$/mu);
@@ -1826,7 +1826,7 @@ describe("runInstall: an update from a moved folder (#1576)", () => {
     });
 
     it("'Run from this folder' goes on, and the outcome says recreate", async () => {
-      const terminal = scriptedTerminal(["1"]);
+      const terminal = scriptedTerminal(["1", "yes"]);
       const { outcome } = await run(recognised(), { interactive: true, requestedAction: "update", facts: moved() }, { terminal });
       expect(outcome).toMatchObject({ status: "ok", fresh: false, recreate: true });
       expect(terminal.remaining()).toBe(0);
@@ -1857,7 +1857,7 @@ describe("runInstall: an update from a moved folder (#1576)", () => {
     });
 
     it("does not ask when requestedFolderMoved=recreate: recreate, no prompt", async () => {
-      const terminal = scriptedTerminal([]);
+      const terminal = scriptedTerminal(["yes"]);
       const { outcome } = await run(recognised(), { interactive: true, requestedAction: "update", facts: moved(), requestedFolderMoved: "recreate" } as Partial<InstallContext>, { terminal });
       expect(outcome).toMatchObject({ status: "ok", recreate: true });
       expect(terminal.output()).not.toMatch(choiceText);

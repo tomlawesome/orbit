@@ -133,7 +133,9 @@ describe("install.sh --update --plan refusals (#1984, #1570)", () => {
     const entriesBefore = targetEntries(targetDir);
     const result = update(targetDir, ["--plain", "--update", "--plan"], env);
     expect(result.status).toBe(full.status);
-    expect(orbitLines(result.stderr)).toEqual(orbitLines(full.stderr));
+    // Harness fix: the two runs are in different folders, and the message names the folder it was run in.
+    const ownFolder = (lines, dir) => lines.map((line) => line.replaceAll(realPath(dir), "<this folder>"));
+    expect(ownFolder(orbitLines(result.stderr), targetDir)).toEqual(ownFolder(orbitLines(full.stderr), fullDir));
     expect(eventLines(result.stdout).filter((event) => event.includes("state=failed"))).toEqual(eventLines(full.stdout).filter((event) => event.includes("state=failed")));
     expect(planLines(result.stdout)).toEqual([]);
     expect(stagingLeftovers(targetDir)).toEqual([]);

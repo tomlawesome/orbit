@@ -89,8 +89,15 @@ readonly tika_readiness_probe='fetch("http://orbit-tika:9998/version", { cache: 
   .then((response) => process.exit(response.status === 200 ? 0 : 1))
   .catch(() => process.exit(1));'
 
+print_usage() {
+  printf 'Usage: %s [--plain] [--install|--update [--plan]|--repair] [--remove-old-undo-copies] | [--plain] --simulate\n' "$0" >&2
+}
+
 plain_mode=0
 simulate_mode=0
+# --plan (#1984): an update's plan stage only. The checks that change
+# nothing and the engine's plan run, then the plan line, and exit.
+plan_only=0
 requested_action=""
 # --remove-old-undo-copies, or ORBIT_REMOVE_OLD_UNDO_COPIES=yes (exactly
 # that value; ./update.sh passes no arguments): an update removes the old
@@ -107,13 +114,17 @@ while [[ $# -gt 0 ]]; do
       simulate_mode=1
       shift
       ;;
+    --plan)
+      plan_only=1
+      shift
+      ;;
     --remove-old-undo-copies)
       remove_old_undo_copies=1
       shift
       ;;
     --install|--update|--repair)
       [[ -z "$requested_action" ]] || {
-        printf 'Usage: %s [--plain] [--install|--update|--repair] [--remove-old-undo-copies] | [--plain] --simulate\n' "$0" >&2
+        print_usage
         exit 2
       }
       requested_action="${1#--}"
@@ -124,17 +135,22 @@ while [[ $# -gt 0 ]]; do
       break
       ;;
     *)
-      printf 'Usage: %s [--plain] [--install|--update|--repair] [--remove-old-undo-copies] | [--plain] --simulate\n' "$0" >&2
+      print_usage
       exit 2
       ;;
   esac
 done
 [[ $# -eq 0 ]] || {
-  printf 'Usage: %s [--plain] [--install|--update|--repair] [--remove-old-undo-copies] | [--plain] --simulate\n' "$0" >&2
+  print_usage
   exit 2
 }
+if [[ "$plan_only" == 1 && ( "$simulate_mode" == 1 || "$requested_action" != update ) ]]; then
+  print_usage
+  printf 'Orbit installer: --plan is only for --update, and cannot be combined with --simulate.\n' >&2
+  exit 2
+fi
 if [[ "$simulate_mode" == 1 && -n "$requested_action" ]]; then
-  printf 'Usage: %s [--plain] [--install|--update|--repair] [--remove-old-undo-copies] | [--plain] --simulate\n' "$0" >&2
+  print_usage
   printf 'Orbit installer: --simulate cannot be combined with --install, --update or --repair.\n' >&2
   exit 2
 fi
@@ -959,24 +975,36 @@ engine_host_identity() {
 # (D3) when there is one; machine prompts read stdin; otherwise stdin is
 # closed, so a piped `curl | bash` never feeds the rest of this script to
 # the engine. Sets engine_status.
+#
+# run_engine plan: the update's plan run (#1984): `--plan`, so the engine
+# stages nothing. It asks its questions on a terminal only: with machine
+# prompts it asks none, and stdin stays closed so the launcher's answers
+# are left for the apply run.
+# run_engine apply: the update's apply run after a plan, non-interactive:
+# the plan's choices come in the environment (ORBIT_INSTALL_PROFILE,
+# ORBIT_INSTALL_FOLDER_MOVED), and only machine prompts are passed on.
 run_engine() {
   local -a docker_args=(run --rm --init)
-  local action="${requested_action:-auto}" tree reason=""
+  local action="${requested_action:-auto}" tree reason="" stage="${1:-}"
   local input=none
+  local -a stage_args=()
 
   engine_work_dir="$(mktemp -d "${TMPDIR:-/tmp}/orbit-install-engine.XXXXXX")" ||
     fail "Could not create a private temporary directory for the install engine."
   chmod 700 "$engine_work_dir" || fail "Could not restrict the install engine's temporary directory."
 
   if [[ "${ORBIT_CONFIGURE_PROMPTS:-}" == machine ]]; then
-    input=pipe
-    docker_args+=(-i -e ORBIT_INSTALL_INTERACTIVE=1)
-  elif has_controlling_terminal; then
+    if [[ "$stage" != plan ]]; then
+      input=pipe
+      docker_args+=(-i -e ORBIT_INSTALL_INTERACTIVE=1)
+    fi
+  elif [[ "$stage" != apply ]] && has_controlling_terminal; then
     input=terminal
     docker_args+=(-i -t -e ORBIT_INSTALL_INTERACTIVE=1)
   fi
   [[ "$plain_mode" == 1 ]] && docker_args+=(-e ORBIT_INSTALLER_PLAIN=1)
   [[ -n "${COMPOSE_PROJECT_NAME:-}" ]] && docker_args+=(-e COMPOSE_PROJECT_NAME)
+  [[ "$stage" != plan ]] || stage_args+=(--plan)
 
   if [[ -n "$launcher_config_tree" ]]; then
     tree="$launcher_config_tree"
@@ -1012,6 +1040,7 @@ run_engine() {
     -e ORBIT_INSTALL_PROFILE
     -e ORBIT_INSTALL_SCANNER
     -e ORBIT_INSTALL_FOLDER_MOVED
+    -e ORBIT_INSTALL_BACKUP_DIR="$update_backup_dir"
     -e ORBIT_CONFIGURE_PROMPTS
     -e ORBIT_CONFIGURE_APP_URL
     -e ORBIT_CONFIGURE_OIDC_ISSUER
@@ -1020,7 +1049,7 @@ run_engine() {
     -v "${target_dir}:${engine_mount}:rw"
     -v "${engine_work_dir}:${engine_result_mount}:rw"
     --entrypoint node
-    "$resolved_reference" "$engine_cli" install --action "$action"
+    "$resolved_reference" "$engine_cli" install --action "$action" ${stage_args[@]+"${stage_args[@]}"}
     --dir "$engine_mount" --outcome "${engine_result_mount}/outcome"
   )
 
@@ -1055,7 +1084,11 @@ read_engine_outcome() {
     [[ "$line" == *=* ]] || return 1
     case "$key" in
       status) [[ "$value" =~ ^(ok|failed|stopped|repair)$ ]] || return 1 ;;
-      fresh|model-pull|recreate) [[ "$value" =~ ^[01]$ ]] || return 1 ;;
+      fresh|model-pull|recreate|plan) [[ "$value" =~ ^[01]$ ]] || return 1 ;;
+      # The plan's facts (#1984); folder and backup-dir come percent-encoded.
+      from-version|to-version) [[ "$value" =~ ^(none|v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]] || return 1 ;;
+      from-digest|to-digest) [[ "$value" =~ ^(none|sha256:[0-9a-f]{64})$ ]] || return 1 ;;
+      folder|backup-dir) [[ "$value" =~ ^/[A-Za-z0-9/._~%-]*$ && ${#value} -le 4096 ]] || return 1 ;;
       profile) [[ "$value" =~ ^(standard|processing|ai|full)$ ]] || return 1 ;;
       scanner) [[ "$value" =~ ^(on|off)$ ]] || return 1 ;;
       database-volume) [[ -z "$value" || "$value" =~ ^[a-z0-9][a-z0-9_-]*_orbit-db-data$ ]] || return 1 ;;
@@ -2853,6 +2886,13 @@ fi
 target_dir="$(pwd -P)" || fail "Could not resolve the installation directory."
 [[ "$target_dir" != *:* ]] ||
   fail "The installation directory's path contains a character Docker cannot mount; choose a directory without ':'."
+# Where an update's backup goes (#1984): ORBIT_BACKUP_DIR as backup.sh reads
+# it from this folder, else backups/ here; the engine shows it and the plan
+# line names it.
+update_backup_dir="${ORBIT_BACKUP_DIR:-${target_dir}/backups}"
+[[ "$update_backup_dir" == /* ]] || update_backup_dir="${target_dir}/${update_backup_dir}"
+[[ "$update_backup_dir" != *[[:cntrl:]]* ]] ||
+  fail "ORBIT_BACKUP_DIR contains a control character; set it to the backups folder's path."
 
 command -v docker >/dev/null 2>&1 || fail "Docker is required."
 docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required."
@@ -3676,11 +3716,72 @@ installer_ui_event identity image completed image-identity verify
 
 gather_host_facts
 engine_host_identity
+
+# The update's plan (#1984, the #1573 design's stage 2): a first engine run
+# makes every check the update makes before its first write (and, on a
+# terminal, asks the review screen's question) and stages nothing. A refusal
+# here is the same refusal as a full run's, and nothing has changed yet.
+# The plan line is the authoritative statement of what the run acts on.
+# --install, and a run whose action the engine's menu chooses, stay one
+# engine run.
+engine_stage=""
+if [[ "$requested_action" == update ]]; then
+  run_engine plan
+  if ! read_engine_outcome; then
+    if [[ "$engine_status" == 130 ]]; then
+      flush_pending_ui_events
+      exit 130
+    fi
+    fail_with failure retry "The install engine's plan stopped without reporting a result (docker run exit status ${engine_status}); nothing was changed."
+  fi
+  case "${engine_outcome[status]}" in
+    ok)
+      [[ "${engine_outcome[plan]:-}" == 1 && "$engine_status" == 0 ]] ||
+        fail_with failure retry "The install engine did not return a plan for this update (exit status ${engine_status}); nothing was changed."
+      ;;
+    failed)
+      installer_ui_phase="${engine_outcome[phase]:-host}"
+      installer_ui_component="${engine_outcome[component]:-host}"
+      fail_with "${engine_outcome[reason]:-failure}" "${engine_outcome[action]:-retry}" \
+        "${engine_outcome[message]:-The install engine failed.}"
+      ;;
+    stopped)
+      flush_pending_ui_events
+      [[ "$engine_status" =~ ^(1|2|130)$ ]] || engine_status=1
+      exit "$engine_status"
+      ;;
+    *)
+      fail_with failure retry "The install engine did not return a plan for this update; nothing was changed."
+      ;;
+  esac
+  plan_line="update plan folder=${engine_outcome[folder]} from=${engine_outcome[from-version]} from-digest=${engine_outcome[from-digest]}"
+  plan_line+=" to=${engine_outcome[to-version]} to-digest=${engine_outcome[to-digest]} backup-dir=${engine_outcome[backup-dir]}"
+  # Filled by later slices of #1573: the backup's size and room, and resuming.
+  plan_line+=" needs=unknown free=unknown rollback-room=unknown resume=no"
+  if ! printf '%s\n' "$plan_line"; then
+    # A --plan run never exits 0 without its plan line.
+    [[ "$plan_only" != 1 ]] || exit 1
+  fi
+  if [[ "$plan_only" == 1 ]]; then
+    flush_pending_ui_events
+    exit 0
+  fi
+  # The apply run takes the plan's choices as the launcher passes them. A
+  # local-model profile is only ever kept (ORBIT_INSTALL_PROFILE cannot name
+  # it on an update), so it is kept by leaving the request unset.
+  case "${engine_outcome[profile]}" in
+    standard | processing) export ORBIT_INSTALL_PROFILE="${engine_outcome[profile]}" ;;
+    *) unset ORBIT_INSTALL_PROFILE ;;
+  esac
+  [[ "${engine_outcome[recreate]:-0}" != 1 ]] || export ORBIT_INSTALL_FOLDER_MOVED=recreate
+  engine_stage=apply
+fi
+
 snapshot_fresh_target
 
 # The engine: everything that reads or writes the deployment (F1). It prints
 # its own events and questions; what happened comes back in its outcome.
-run_engine
+run_engine "$engine_stage"
 if ! read_engine_outcome; then
   installer_ui_phase=configuration
   installer_ui_component=configuration
