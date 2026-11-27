@@ -34,6 +34,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parseVersion } from "./calculate-version.mjs";
+import { CI_COMPOSE_FILES, browserUnreachable, composeServiceChange } from "./classify-changed-paths.mjs";
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -59,8 +60,15 @@ export const MAIN_CHECKS = Object.freeze([
   "evidence-window",
 ]);
 
-/** The jobs that must be green on a dev pipeline with the source branch's tree. */
-export const SLOW_GATES = Object.freeze(["screens_chromium", "smoke", "fast", "fast_coverage"]);
+/**
+ * The jobs that must be green before a promotion into preview, in two kinds
+ * judged separately (#1953, ADR-0050): the browser gates may stand on an
+ * earlier dev pipeline whose tree differs only in paths the browsers cannot
+ * reach; the fast gates need a dev pipeline with exactly the source tree.
+ */
+export const BROWSER_GATES = Object.freeze(["screens_chromium", "smoke"]);
+export const FAST_GATES = Object.freeze(["fast", "fast_coverage"]);
+export const SLOW_GATES = Object.freeze([...BROWSER_GATES, ...FAST_GATES]);
 // Time limits (#1860 review): a hung registry, API or script fails its check.
 export const SCRIPT_TIMEOUT_MS = 10 * 60 * 1000;
 export const GIT_TIMEOUT_MS = 2 * 60 * 1000;
@@ -157,34 +165,99 @@ function checkUpgradeMatrix(state) {
     : { ok: false, message: problems.join("; ") };
 }
 
-function checkSlowGates(jobs) {
-  if (!Array.isArray(jobs)) {
-    return {
-      ok: false,
-      message:
-        "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, fast and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly) on this exact commit, then re-run this check",
-    };
-  }
-  // A parallel job is named "name i/n"; every shard counts.
-  const base = (name) => String(name).replace(/ \d+\/\d+$/u, "");
+const NO_SLOW_GATES_PIPELINE =
+  "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, fast and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly) on this exact commit, then re-run this check";
+
+// A parallel job is named "name i/n"; every shard counts.
+const jobBase = (name) => String(name).replace(/ \d+\/\d+$/u, "");
+const ranGates = (jobs, gates) => gates.every((gate) => jobs.some((job) => jobBase(job.job) === gate));
+const listed = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join(""));
+const pipelineText = (pipeline) => `pipeline ${pipeline.id} (${pipeline.url})`;
+
+function isSettled(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    value.pipeline !== null &&
+    typeof value.pipeline === "object" &&
+    Array.isArray(value.jobs)
+  );
+}
+
+/** What is wrong with the gates on one settled pipeline, as short phrases. */
+function gateProblems(jobs, gates, { rig }) {
   const problems = [];
-  for (const gate of SLOW_GATES) {
-    const runs = jobs.filter((job) => base(job.job) === gate);
+  for (const gate of gates) {
+    const runs = jobs.filter((job) => jobBase(job.job) === gate);
     if (runs.length === 0) problems.push(`${gate} did not run`);
     else {
       const bad = runs.filter((job) => job.status !== "success");
       if (bad.length > 0) problems.push(`${gate} is ${[...new Set(bad.map((job) => job.status))].join("/")}`);
     }
   }
-  for (const job of jobs) {
-    if (/^rig_/u.test(base(job.job)) && job.status === "failed") problems.push(`${job.job} failed`);
+  if (rig) {
+    for (const job of jobs) {
+      if (/^rig_/u.test(jobBase(job.job)) && job.status === "failed") problems.push(`${job.job} failed`);
+    }
   }
-  return problems.length === 0
-    ? { ok: true, message: "screens_chromium, smoke, fast and fast_coverage are green on a dev pipeline with this tree" }
-    : {
-        ok: false,
-        message: `the newest dev pipeline with this tree is not green: ${problems.join(", ")}. Fix it on dev and re-run the nightly browser pipeline on the new commit`,
-      };
+  return problems;
+}
+
+/**
+ * Judges the slow-gates lookup: `{ browser, fast, rejected }`, each settled
+ * kind naming the pipeline it stands on (#1953 build note). Anything else is
+ * "no pipeline found".
+ */
+function checkSlowGates(gates) {
+  const shaped =
+    gates !== null &&
+    typeof gates === "object" &&
+    !Array.isArray(gates) &&
+    ["browser", "fast", "rejected"].every((key) => Object.hasOwn(gates, key)) &&
+    (gates.browser === null || isSettled(gates.browser)) &&
+    (gates.fast === null || isSettled(gates.fast));
+  if (!shaped) return { ok: false, message: NO_SLOW_GATES_PIPELINE };
+  const { browser, fast, rejected } = gates;
+  const rejectedText =
+    rejected && typeof rejected === "object" && rejected.pipeline
+      ? `the newest earlier dev pipeline, ${pipelineText(rejected.pipeline)} at ${rejected.pipeline.sha}, was not accepted for the browser gates because ${rejected.reaching} can reach them`
+      : null;
+  if (!browser && !fast) {
+    return { ok: false, message: rejectedText ? `${NO_SLOW_GATES_PIPELINE}; ${rejectedText}` : NO_SLOW_GATES_PIPELINE };
+  }
+
+  const failures = [];
+  if (browser) {
+    const problems = gateProblems(browser.jobs, BROWSER_GATES, { rig: true });
+    if (problems.length > 0) failures.push(`${pipelineText(browser.pipeline)}, accepted for ${listed(BROWSER_GATES)}, is not green: ${problems.join(", ")}`);
+  }
+  if (fast) {
+    const problems = gateProblems(fast.jobs, FAST_GATES, { rig: false });
+    if (problems.length > 0) failures.push(`${pipelineText(fast.pipeline)}, accepted for ${listed(FAST_GATES)}, is not green: ${problems.join(", ")}`);
+  }
+  const unproven = [];
+  if (!browser) {
+    unproven.push(
+      `${listed(BROWSER_GATES)} are unproven: no dev pipeline has this tree, or an earlier one from the last ${EVIDENCE_WINDOW_DAYS} days differing only in paths the browsers cannot reach (ADR-0050), and ran them; run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly)${rejectedText ? `; ${rejectedText}` : ""}`,
+    );
+  }
+  if (!fast) {
+    unproven.push(`${listed(FAST_GATES)} are unproven: no dev pipeline with exactly this tree ran them; run a pipeline on dev on this exact commit`);
+  }
+  if (failures.length > 0 || unproven.length > 0) {
+    const parts = [];
+    if (failures.length > 0) parts.push(`${failures.join("; ")}. Fix it on dev and re-run the nightly browser pipeline on the new commit`);
+    if (unproven.length > 0) parts.push(`${unproven.join("; ")}, then re-run this check`);
+    return { ok: false, message: parts.join(". ") };
+  }
+  if (browser.match === "exact") {
+    return { ok: true, message: "screens_chromium, smoke, fast and fast_coverage are green on a dev pipeline with this tree" };
+  }
+  const paths = Array.isArray(browser.unreachable) ? browser.unreachable : [];
+  return {
+    ok: true,
+    message: `${listed(BROWSER_GATES)} are green on the earlier dev ${pipelineText(browser.pipeline)} at ${browser.pipeline.sha}, whose tree differs from this one only in paths the browsers cannot reach (ADR-0050): ${paths.join(", ")}; ${listed(FAST_GATES)} are green on dev ${pipelineText(fast.pipeline)} with this tree`,
+  };
 }
 
 function checkReleaseRecord(version, record, guideBlob, guideSteps) {
@@ -559,7 +632,49 @@ function gitlabApi(repoDir, remote) {
   return { get };
 }
 
-async function newestSameTreeDevPipelineJobs({ repoDir, remote, sourceSha }) {
+const COMMIT_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
+
+/** A file's text at a commit, or null when the commit's tree has no such file. Git failing throws. */
+function fileAt(repoDir, sha, path) {
+  if (git(repoDir, ["ls-tree", "--name-only", sha, "--", path]) === "") return null;
+  const result = runWithLimit("git", ["show", `${sha}:${path}`], { cwd: repoDir, timeout: GIT_TIMEOUT_MS });
+  if (result.status !== 0) throw new Error(`git show ${path} failed at ${sha}`);
+  return result.stdout;
+}
+
+/**
+ * Whether the browser gates can tell `candidateSha`'s tree from the source's
+ * (#1953): every differing path, from git, judged by browserUnreachable, with
+ * docker-compose.yml judged per service. Returns { unreachable, reaching },
+ * both ready to print; `reaching` is the first reaching path or null.
+ */
+function browserReach(repoDir, candidateSha, sourceSha) {
+  const paths = git(repoDir, ["diff", "--no-renames", "--name-only", candidateSha, sourceSha]).split("\n").filter(Boolean);
+  let compose;
+  if (paths.includes("docker-compose.yml")) {
+    const otherComposeTexts = [candidateSha, sourceSha].flatMap((sha) => CI_COMPOSE_FILES.map((path) => fileAt(repoDir, sha, path)));
+    compose = composeServiceChange(fileAt(repoDir, candidateSha, "docker-compose.yml"), fileAt(repoDir, sourceSha, "docker-compose.yml"), {
+      otherComposeTexts: otherComposeTexts.filter((text) => text !== null),
+    });
+  }
+  const verdict = browserUnreachable(paths, { compose });
+  const first = verdict.reaching[0];
+  return {
+    unreachable: verdict.unreachable.map((path) => (path === "docker-compose.yml" ? `${path} [${compose.services.join(", ")}]` : path)),
+    reaching: first === undefined ? null : first === "docker-compose.yml" && compose ? `${first} (${compose.reason})` : first,
+  };
+}
+
+/**
+ * The slow-gates evidence for the source tree (#1953 build note): dev's recent
+ * pipelines, newest first, each kind of gate settled by the first pipeline
+ * that ran it and whose tree that kind cannot tell from the source's. Same
+ * tree (ref dev, or a merge request into dev): either kind. Different tree:
+ * the browser gates only, from a ref-dev pipeline created within
+ * EVIDENCE_WINDOW_DAYS whose commit is in the checkout and whose every
+ * differing path the browsers cannot reach.
+ */
+async function slowGateEvidence({ repoDir, remote, sourceSha }) {
   const api = gitlabApi(repoDir, remote);
   const [onDev, onMergeRequests] = await Promise.all([
     api.get("/pipelines?ref=dev&order_by=id&sort=desc&per_page=40"),
@@ -567,30 +682,56 @@ async function newestSameTreeDevPipelineJobs({ repoDir, remote, sourceSha }) {
   ]);
   const candidates = [...onDev, ...onMergeRequests].sort((a, b) => b.id - a.id);
   const targets = new Map();
-  for (const pipeline of candidates) {
-    const mr = /^refs\/merge-requests\/(\d+)\//u.exec(pipeline.ref ?? "");
-    if (mr) {
-      if (!targets.has(mr[1])) targets.set(mr[1], (await api.get(`/merge_requests/${mr[1]}`)).target_branch);
-      if (targets.get(mr[1]) !== "dev") continue;
-    } else if (pipeline.ref !== "dev") continue;
-    const compare = await api.get(
-      `/repository/compare?from=${pipeline.sha}&to=${sourceSha}&straight=true`,
-    );
-    if ((compare.diffs ?? []).length > 0) continue;
+  const readJobs = async (pipeline) => {
     const jobs = [];
     for (let page = 1; page <= 10; page += 1) {
       const batch = await api.get(`/pipelines/${pipeline.id}/jobs?per_page=100&page=${page}`);
       jobs.push(...batch);
       if (batch.length < 100) break;
     }
-    const named = jobs.map((job) => ({ job: job.name, status: job.status }));
-    // A same-tree pipeline that never ran the slow gates (an ordinary merge
-    // request into dev) is no evidence either way: look further back.
-    if (!SLOW_GATES.every((gate) => named.some((job) => job.job.replace(/ \d+\/\d+$/u, "") === gate))) continue;
     process.stderr.write(`slow gates: read pipeline ${pipeline.id} (${pipeline.web_url ?? pipeline.sha})\n`);
-    return named;
+    return jobs.map((job) => ({ job: job.name, status: job.status }));
+  };
+  let browser = null;
+  let fast = null;
+  let rejected = null;
+  for (const pipeline of candidates) {
+    if (browser && fast) break;
+    const mr = /^refs\/merge-requests\/(\d+)\//u.exec(pipeline.ref ?? "");
+    if (mr) {
+      if (!targets.has(mr[1])) targets.set(mr[1], (await api.get(`/merge_requests/${mr[1]}`)).target_branch);
+      if (targets.get(mr[1]) !== "dev") continue;
+    } else if (pipeline.ref !== "dev") continue;
+    const ref = { id: pipeline.id, url: pipeline.web_url ?? `pipeline ${pipeline.id}`, sha: pipeline.sha };
+    const compare = await api.get(
+      `/repository/compare?from=${pipeline.sha}&to=${sourceSha}&straight=true`,
+    );
+    if ((compare.diffs ?? []).length === 0) {
+      // A same-tree pipeline that ran neither kind (an ordinary merge request
+      // into dev) is no evidence either way: look further back.
+      const jobs = await readJobs(pipeline);
+      if (!browser && ranGates(jobs, BROWSER_GATES)) browser = { pipeline: ref, match: "exact", unreachable: [], jobs };
+      if (!fast && ranGates(jobs, FAST_GATES)) fast = { pipeline: ref, jobs };
+      continue;
+    }
+    // A merge-request pipeline runs the branch's own CI file (ADR-0042 section
+    // 1), so only a pipeline on dev itself counts for the relaxed match.
+    if (browser || mr) continue;
+    if (!(daysSince(pipeline.created_at) <= EVIDENCE_WINDOW_DAYS)) continue;
+    if (!COMMIT_SHA.test(String(pipeline.sha)) || !gitSucceeds(repoDir, ["cat-file", "-e", `${pipeline.sha}^{commit}`])) {
+      process.stderr.write(`slow gates: skipped pipeline ${pipeline.id}: its commit ${pipeline.sha} is not in this checkout\n`);
+      continue;
+    }
+    const reach = browserReach(repoDir, pipeline.sha, sourceSha);
+    if (reach.reaching !== null) {
+      process.stderr.write(`slow gates: pipeline ${pipeline.id} not accepted for the browser gates: ${reach.reaching} can reach them\n`);
+      rejected ??= { pipeline: ref, reaching: reach.reaching };
+      continue;
+    }
+    const jobs = await readJobs(pipeline);
+    if (ranGates(jobs, BROWSER_GATES)) browser = { pipeline: ref, match: "relaxed", unreachable: reach.unreachable, jobs };
   }
-  return null;
+  return { browser, fast, rejected };
 }
 
 function resolveDigest(reference) {
@@ -673,7 +814,7 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
         newestStable: stableTags(remoteTags).slice(0, 3),
       };
     },
-    slowGates: async () => newestSameTreeDevPipelineJobs({ repoDir, remote, sourceSha }),
+    slowGates: async () => slowGateEvidence({ repoDir, remote, sourceSha }),
     releaseRecord: async (version) => {
       const path = `${RECORD_DIR}/${version}.md`;
       const text = show(path);
