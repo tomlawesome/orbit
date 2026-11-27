@@ -48,10 +48,11 @@ export const sendWords = (reason) =>
         ? "the mail server refused the message, so nothing was sent"
         : "the message could not be sent";
 
-/** What a refused action means here, from the bounded code. @param {unknown} error */
-export function setupWords(error) {
+/** What a refused action means here, from the bounded code. @param {unknown} error @param {boolean} [hasPassword] */
+export function setupWords(error, hasPassword = true) {
   const code = /** @type {{ code?: string, message?: string }} */ (error)?.code;
-  if (code === "recent_authentication_required") return "that isn't your current password — nothing was created";
+  /* #1959: with no password none was typed, so none can be wrong: the server's own words. */
+  if (code === "recent_authentication_required") return hasPassword ? "that isn't your current password — nothing was created" : wordsOf(error);
   if (code === "too_many_attempts") return "too many attempts at once; try again shortly";
   if (code === "provider_handover_unreadable") {
     return "not started — Orbit could not hand you to your identity provider";

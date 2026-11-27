@@ -105,9 +105,12 @@ export async function inviteLocalUser(draft, password, { card, actorHasPassword,
  * send. Issuing one kills the earlier link (ADR-0023 §3). `lock` is another
  * card held busy alongside, as the desk holds its add-a-user form.
  * @param {string} userId @param {number} days @param {string} password
- * @param {{ card: Card, lock?: Card, actorHasPassword: boolean, landed: (delivery: Delivery) => void, wake?: Wake }} on
+ * `refused` hears any refusal: with no password the step-up proof was spent
+ * by the request whatever the answer, so the layout must not send another on
+ * it (#1959, the #1633 shape).
+ * @param {{ card: Card, lock?: Card, actorHasPassword: boolean, landed: (delivery: Delivery) => void, refused?: () => void, wake?: Wake }} on
  */
-export async function issueSetupLink(userId, days, password, { card, lock, actorHasPassword, landed, wake = quiet }) {
+export async function issueSetupLink(userId, days, password, { card, lock, actorHasPassword, landed, refused = quiet, wake = quiet }) {
   if (card.busy || lock?.busy) return;
   card.busy = true;
   if (lock) lock.busy = true;
@@ -121,7 +124,9 @@ export async function issueSetupLink(userId, days, password, { card, lock, actor
     if (answer.sendError) wake(sendWords(answer.sendError), { failure: true });
     else wake(`setup link sent · lapses ${lapsesShort(answer.expiresAt)}`);
   } catch (error) {
-    card.problem = setupWords(error);
+    card.problem = setupWords(error, actorHasPassword);
+    wake(card.problem, { failure: true });
+    refused();
   } finally {
     card.busy = false;
     if (lock) lock.busy = false;

@@ -547,7 +547,15 @@
    * @param {number} days
    * @param {string} password
    */
-  const sendSetupLinkNow = (userId, days, password) => issueSetupLink(userId, days, password, {
+  const sendSetupLinkNow = (userId, days, password) => {
+    /* #1959: never a POST with neither a password nor a live proof: it can
+       only be refused. Once the proof is spent, the press starts a fresh
+       step-up, as the administrator-access band does (#1633). */
+    if (!actorHasPassword && provenIntent !== "setup_link_issue") {
+      return challengeThen("setup_link_issue", () => {}, (message) => (resendCard.problem = message),
+        { resend: { personId: userId, days: Number(days) } });
+    }
+    return issueSetupLink(userId, days, password, {
     card: resendCard, lock: localCard, actorHasPassword,
     landed: (answer) => {
       resendDelivery = answer;
@@ -556,7 +564,16 @@
       resendPassword = "";
       provenIntent = "";
     },
-  });
+    /* With no password the proof was spent by that request: close the band,
+       so the next try starts a fresh step-up. The refusal line stays, and
+       focus goes back to the row's control, as cancel does. */
+    refused: () => {
+      if (actorHasPassword) return;
+      provenIntent = ""; resendFor = null;
+      tick().then(() => document.getElementById(`resend-${userId}`)?.focus());
+    },
+    });
+  };
 
   /* SIGN-IN PROVIDERS (#1676, ADR-0041 §6, design/v19/provider-removal/round-3/
      t-the-one-line.html, ratified).
@@ -1130,7 +1147,7 @@
                    asked for. It is the same button, the same step-up and the
                    same `setup_link_issue` intent; nothing new was built for
                    it, which is the point. -->
-              <button class="place" onclick={() => challengeThen("setup_link_issue", () => {
+              <button class="place" id={`resend-${person.id}`} onclick={() => challengeThen("setup_link_issue", () => {
                         resendFor = resendFor === person.id ? null : person.id;
                         resendDays = SETUP_LINK_DAYS.fallback;
                         resendPassword = "";
