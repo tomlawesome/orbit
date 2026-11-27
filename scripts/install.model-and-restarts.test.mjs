@@ -117,19 +117,27 @@ describe("install.sh: audit Lows on the model download", () => {
     expect(`${result.stdout}\n${result.stderr}`).toContain(dockerReason);
   });
 
-  it("O-R3: a failed download on a service that was also not ready adds no waiting event of its own", () => {
-    const { targetDir, environment } = modelUpdateFixture();
+  // One update per test: an update now has a plan run and a backup, so two updates no longer fit one test.
+  describe("a download on a service that was also not ready", () => {
+    let waitingWhenDownloadWorked;
     const notReady = { FAKE_PROBE_FAIL: "orbit-ollama", FAKE_CONTAINERS: JSON.stringify({ "orbit-ollama": { status: "running", health: "starting" } }) };
-    const continues = (extra) => {
+    const waitingEvents = (extra) => {
+      const { targetDir, environment } = modelUpdateFixture();
       const result = runInstall(targetDir, { ...environment, ...notReady, ...extra });
       expect(result.status).toBe(0);
       return componentEvents(result.stdout, "ollama").filter((line) => / state=waiting .* action=continue /.test(line)).length;
     };
-    const downloadWorked = continues({});
-    const downloadFailed = continues({ FAKE_MODEL_PULL_FAIL: "1" });
-    expect(downloadFailed).toBeLessThanOrEqual(downloadWorked);
-    // Two whole updates, each waiting out the readiness limit of a service that never gets ready; an update's plan run and backup made each longer.
-  }, PROCESS_TEST_TIMEOUT_MS * 2);
+
+    it("when the download worked: counts the waiting events", () => {
+      waitingWhenDownloadWorked = waitingEvents({});
+      expect(waitingWhenDownloadWorked).toBeGreaterThanOrEqual(0);
+    });
+
+    it("O-R3: a failed download on a service that was also not ready adds no waiting event of its own", () => {
+      expect(waitingWhenDownloadWorked, "the download-worked test must run first").toBeDefined();
+      expect(waitingEvents({ FAKE_MODEL_PULL_FAIL: "1" })).toBeLessThanOrEqual(waitingWhenDownloadWorked);
+    });
+  });
 
   it("O-R2: the ready screen and claim line are already printed when the model download starts", async () => {
     const { targetDir, environment } = modelUpdateFixture();
