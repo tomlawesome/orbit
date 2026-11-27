@@ -27,11 +27,14 @@ const page = read("+page.svelte");
 const pocket = read("pocket.svelte");
 const acts = read("acts.svelte.js");
 
-/** The desk markup from the nearest `{#if` before the disable button to the button itself. */
+/** The desk markup from the row guard before the disable button to the button itself. */
 const guardOfDisable = () => {
   const at = page.search(/Disable \$\{person\.displayName\}|aria-label=\{[^}]*Disable/u);
   expect(at, "the desk has a disable control").toBeGreaterThan(-1);
-  return page.slice(page.lastIndexOf("{#if", at), at);
+  /* The row guard's own condition: the {#if that opens on the session read,
+     not the inner {#if that picks enable or disable. */
+  const start = page.lastIndexOf("{#if !view.failed.session", at);
+  return page.slice(start, page.indexOf("}", start) + 1);
 };
 
 describe("the phone's rule, held fixed (#1957)", () => {
