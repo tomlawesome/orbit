@@ -15,7 +15,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * in JavaScript from a read of the stored row, or an SQL expression in the
  * conflict update (GREATEST, CASE). For the SQL spelling the stand-in takes
  * the later of the stored time and every date the expression carries, which
- * is what any "later of" expression yields. Same other stand-ins as
+ * is what any "later of" expression yields. Like the real driver (postgres-js
+ * under drizzle), the stand-in throws when a bare Date sits directly among
+ * the expression's chunks; a Date given as sql.param(value, column), or an
+ * ISO string, is taken. Same other stand-ins as
  * preferences-recovery-bundle-dismissal-1508.test.mjs.
  */
 const mocks = vi.hoisted(() => ({
@@ -47,13 +50,37 @@ const NEWER = "2026-11-26T18:45:00.000Z";
 
 const isDate = (/** @type {unknown} */ v) => Object.prototype.toString.call(v) === "[object Date]";
 
-/** Every date an SQL expression (drizzle's `sql` template) carries, however deeply nested. */
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u;
+
+/**
+ * Every date an SQL expression (drizzle's `sql` template) carries, however
+ * deeply nested, read the way the real driver would take it. postgres-js under
+ * drizzle refuses a bare JavaScript Date placed straight among an expression's
+ * chunks: it throws at run time. So a Date there is an error here. A date
+ * wrapped as a drizzle parameter (`sql.param(value, column)`, a Param with
+ * `.value` and `.encoder`) goes through the encoder first, and what comes out
+ * must not be a Date; an ISO string is taken as it is.
+ */
 function datesIn(/** @type {any} */ node, /** @type {Date[]} */ found = []) {
-  if (isDate(node)) found.push(node);
-  else if (Array.isArray(node)) for (const one of node) datesIn(one, found);
-  else if (node && typeof node === "object") {
-    if (isDate(node.value)) found.push(node.value);
-    if (node.queryChunks) datesIn(node.queryChunks, found);
+  if (isDate(node)) {
+    throw new Error("the driver refuses a bare Date in an SQL expression: wrap it with sql.param(value, column) or send an ISO string");
+  }
+  if (typeof node === "string") {
+    if (ISO.test(node)) found.push(new Date(node));
+  } else if (Array.isArray(node)) {
+    for (const one of node) datesIn(one, found);
+  } else if (node && typeof node === "object") {
+    if (node.queryChunks) {
+      datesIn(node.queryChunks, found);
+    } else if ("value" in node && "encoder" in node) {
+      /* a drizzle Param: the driver is handed what its encoder makes of the value */
+      const encoded = typeof node.encoder?.mapToDriverValue === "function" ? node.encoder.mapToDriverValue(node.value) : node.value;
+      if (isDate(encoded)) {
+        throw new Error("the driver refuses a bare Date in an SQL expression: this parameter's encoder leaves the Date as it is");
+      }
+      if (isDate(node.value)) found.push(node.value);
+      else datesIn(encoded, found);
+    }
   }
   return found;
 }
@@ -222,6 +249,14 @@ describe("PUT /api/preferences: the server's clock bounds a dismissal (#1508)", 
     /* a rotation completes a minute after that save: the dismissal must be before it */
     expect(Date.parse(/** @type {string} */ (db.storedAt()))).toBeLessThan(Date.parse(NOW) + 60_000);
     expect(Date.parse(/** @type {string} */ (db.storedAt()))).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("saves a dismissal over a stored one without handing the database a bare Date", async () => {
+    const db = stubDatabase(STORED);
+    /* the stand-in throws if the conflict update carries a bare Date in an SQL expression, as the driver does */
+    const response = await put(whole({ recoveryBundleWarningDismissedAt: NEWER }));
+    expect(response.status, "the write the driver would refuse is a 500 here").toBe(200);
+    expect(db.storedAt()).toBe(NEWER);
   });
 
   it("leaves the stored time as it is when the request leaves the field out, and does not empty it", async () => {

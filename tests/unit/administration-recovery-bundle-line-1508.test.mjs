@@ -355,12 +355,17 @@ describe("the dismiss control keeps the phone's 44px floor (§4; ADR-0039 §6)",
 /*
  * #1508, second round (review note 1508-review, item 2): the line speaks to a
  * screen reader and keeps focus. Read from the sources as text, the way the
- * tap-floor reads above do, and kept loose: any wiring that puts the armed
- * step into a live region, names the desk's button for what it dismisses, and
- * moves focus to a following heading on dismissal passes. Variable and
- * function names are not pinned. The shape to expect for the announcement is
- * settings/pocket.svelte's: an arm-change handler (`onarm`) sets state, and a
- * `role="status"` line reads it out.
+ * tap-floor reads above do. Variable and function names are not pinned; what
+ * is pinned is the behaviour, each side on its own:
+ *   - armed (first press): a status line inside the warning line itself (desk)
+ *     and inside the bundle branch of the phone's sheet says, in words, that
+ *     pressing again dismisses the warning until the next key rotation; not
+ *     armed, it says nothing (the words sit inside an {#if});
+ *   - the desk button's accessible name holds the words shown on the button,
+ *     in both states, and names the recovery bundle warning (WCAG 2.5.3);
+ *   - dismissed, focus moves to the heading of the section that follows, on
+ *     the desk and on the phone separately; on the phone the move waits until
+ *     the sheet has closed.
  */
 describe("the line's announcements and focus, read from the sources (#1508 second round)", () => {
   const read = (/** @type {string} */ name) =>
@@ -368,30 +373,115 @@ describe("the line's announcements and focus, read from the sources (#1508 secon
   const desk = read("+page.svelte");
   const pocket = read("pocket.svelte");
 
-  /** The text of every live region in some markup: role="status", aria-live, or an output element. */
+  const ARMED_PHRASE = /dismiss until the next key rotation/iu;
+  const saysTheArmedStep = (/** @type {string} */ text) => /\bagain\b/iu.test(text) && /until the next key rotation/iu.test(text);
+
+  /** Every live region in some markup: role="status", aria-live, or an output element, with where it starts and its inner text. */
   const liveRegions = (/** @type {string} */ markup) => [
-    ...[...markup.matchAll(/<(?!button\b)([a-z][\w-]*)\b[^>]*?(?:\brole=["']status["']|\baria-live=)[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => m[2]),
-    ...[...markup.matchAll(/<output\b[^>]*>([\s\S]*?)<\/output>/g)].map((m) => m[1]),
+    ...[...markup.matchAll(/<(?!button\b)([a-z][\w-]*)\b[^>]*?(?:\brole=["']status["']|\baria-live=)[^>]*>([\s\S]*?)<\/\1>/g)]
+      .map((m) => ({ at: m.index ?? 0, inner: m[2] })),
+    ...[...markup.matchAll(/<output\b[^>]*>([\s\S]*?)<\/output>/g)].map((m) => ({ at: m.index ?? 0, inner: m[1] })),
   ];
-  /** A live region that reads out the arm: it holds an expression, or says the armed words. */
-  const readsOutTheArm = (/** @type {string} */ inner) => /\{|dismiss|again|press|arm/iu.test(inner);
+  /** How many {#if blocks are still open at the end of some markup. */
+  const openIfs = (/** @type {string} */ markup) => (markup.match(/\{#if\b/gu) ?? []).length - (markup.match(/\{\/if\}/gu) ?? []).length;
+  /**
+   * Whether a block holds a live region that says the armed step only while armed: the words sit inside an {#if}
+   * in the region, or the region sits inside an {#if} that is itself inside the block (not the one the block opens with).
+   * @param {string} block
+   * @param {number} ownIfLength the length of an {#if ...} the block itself opens with, if any
+   */
+  const announcesTheArmedStepOnlyWhenArmed = (block, ownIfLength) =>
+    liveRegions(block).some(({ at, inner }) => {
+      const wordsInsideAnIf = [...inner.matchAll(/\{#if\b[^}]*\}([\s\S]*?)(?:\{:else|\{\/if\})/gu)].some((m) => saysTheArmedStep(m[1]));
+      const regionInsideAnIf = openIfs(block.slice(ownIfLength, at)) > 0 && saysTheArmedStep(inner);
+      return wordsInsideAnIf || regionInsideAnIf;
+    });
+
   /** From a definition's start to the end of that function: the next line that closes at two spaces of indent. */
   const bodyAt = (/** @type {string} */ src, /** @type {number} */ start) => {
     const end = src.indexOf("\n  }", start);
     return src.slice(start, end === -1 ? start + 800 : end + 4);
   };
-  /** Whether a snippet calls `.focus(` itself or calls a function of the same file that does. */
-  const focuses = (/** @type {string} */ src, /** @type {string} */ snippet) => {
-    if (/\.focus\(/u.test(snippet)) return true;
-    for (const [, name] of snippet.matchAll(/\b([A-Za-z_$][\w$]*)\(/gu)) {
-      const escaped = name.replace(/\$/gu, "\\$");
-      const at = src.search(new RegExp(`(?:function\\s+${escaped}\\b|(?:const|let)\\s+${escaped}\\s*=)`, "u"));
-      if (at !== -1 && /\.focus\(/u.test(bodyAt(src, at))) return true;
+  const definitionAt = (/** @type {string} */ src, /** @type {string} */ name) => {
+    const escaped = name.replace(/\$/gu, "\\$");
+    return src.search(new RegExp(`(?:function\\s+${escaped}\\b|(?:const|let)\\s+${escaped}\\s*=)`, "u"));
+  };
+  /** The functions a snippet calls by bare name (not methods). */
+  const calledIn = (/** @type {string} */ snippet) =>
+    [...snippet.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\(/gu)].map((m) => m[1]).filter((name) => !["if", "for", "while", "switch", "function"].includes(name));
+  /**
+   * The code, from the snippet itself and through functions that `src` itself defines (up to `hops` calls deep),
+   * that holds a `.focus(` call. Each entry is the text of one such snippet or function body.
+   */
+  const reachesFocus = (/** @type {string} */ src, /** @type {string} */ snippet, hops = 2) => {
+    /** @type {string[]} */
+    const found = [];
+    const seen = new Set();
+    const walk = (/** @type {string} */ text, /** @type {number} */ left) => {
+      if (/\.focus\(/u.test(text)) found.push(text);
+      if (left === 0) return;
+      for (const name of calledIn(text)) {
+        if (seen.has(name)) continue;
+        seen.add(name);
+        const at = definitionAt(src, name);
+        if (at !== -1) walk(bodyAt(src, at), left - 1);
+      }
+    };
+    walk(snippet, hops);
+    return found;
+  };
+  /** What each `.focus(` call in some code is aimed at: the nearest getElementById / querySelector argument behind it. */
+  const focusTargets = (/** @type {string} */ code) => {
+    const lookups = (/** @type {string} */ text) =>
+      [...text.matchAll(/(getElementById|querySelector)\(\s*(["'`])((?:(?!\2)[^\\])*)\2/gu)].map((m) => ({ kind: m[1], value: m[3] }));
+    return [...code.matchAll(/(?:([A-Za-z_$][\w$]*)\s*\??|\)\s*\??)\.focus\(/gu)].map((m) => {
+      const before = code.slice(0, m.index);
+      if (m[1]) {
+        const assigned = new RegExp(`\\b${m[1].replace(/\$/gu, "\\$")}\\s*=\\s*([^;]*);`, "u").exec(code);
+        return assigned ? lookups(assigned[1]).at(-1) ?? null : null;
+      }
+      return lookups(before.slice(Math.max(before.lastIndexOf(";"), 0))).at(-1) ?? null;
+    });
+  };
+  /** Whether some markup has a heading with this id and tabindex="-1" (attributes in any order). */
+  const headingTakingFocus = (/** @type {string} */ markup, /** @type {string} */ id) =>
+    [...markup.matchAll(/<h[1-6]\b[^>]*>/gu)].some((m) =>
+      new RegExp(`\\bid=["']${id.replace(/[$()*+.?[\\\]^{|}-]/gu, "\\$&")}["']`, "u").test(m[0]) && /\btabindex=["']-1["']/u.test(m[0]));
+  /** The opening tag at the start of some markup: up to the first `>` outside braces and quotes. */
+  const openingTag = (/** @type {string} */ markup) => {
+    let depth = 0;
+    /** @type {string | null} */
+    let quote = null;
+    for (let i = 0; i < markup.length; i += 1) {
+      const c = markup[i];
+      if (quote) { if (c === quote) quote = null; continue; }
+      if (depth === 0 && (c === '"' || c === "'")) quote = c;
+      else if (c === "{") depth += 1;
+      else if (c === "}") depth -= 1;
+      else if (c === ">" && depth === 0) return markup.slice(0, i + 1);
     }
-    return false;
+    return markup;
+  };
+  /** An attribute's value in an opening tag: the text inside its braces, or inside its quotes. */
+  const attribute = (/** @type {string} */ tag, /** @type {string} */ name) => {
+    const at = tag.search(new RegExp(`\\s${name}\\s*=`, "u"));
+    if (at === -1) return null;
+    const start = tag.indexOf("=", at) + 1;
+    const rest = tag.slice(start).trimStart();
+    if (rest[0] === "{") {
+      let depth = 0;
+      for (let i = 0; i < rest.length; i += 1) {
+        if (rest[i] === "{") depth += 1;
+        else if (rest[i] === "}" && (depth -= 1) === 0) return rest.slice(1, i);
+      }
+      return rest.slice(1);
+    }
+    const quote = rest[0];
+    return quote === '"' || quote === "'" ? rest.slice(1, rest.indexOf(quote, 1)) : null;
   };
 
-  const lineStart = desk.indexOf("{#if bundleLineShown(view)}");
+  const ownIf = "{#if bundleLineShown(view)}";
+  const lineStart = desk.indexOf(ownIf);
   const deskBlock = desk.slice(lineStart, desk.indexOf("{#if view.failed.rotation}", lineStart));
   const sheetStart = pocket.indexOf('reading?.id === "bundle"');
   const sheetBlock = pocket.slice(sheetStart, pocket.indexOf("</Sheet>", sheetStart));
@@ -399,44 +489,97 @@ describe("the line's announcements and focus, read from the sources (#1508 secon
     const tap = desk.indexOf("bundleArm.tap(");
     return desk.slice(desk.lastIndexOf("<button", tap), desk.indexOf("</button>", tap) + "</button>".length);
   })();
+  const deskOpenTag = openingTag(deskButton);
+  const deskInner = deskButton.slice(deskOpenTag.length, deskButton.lastIndexOf("</button>"));
+  const phoneArmTag = openingTag(sheetBlock.slice(sheetBlock.indexOf("<ArmButton")));
 
   it("finds the line on the desk and the bundle branch of the phone's sheet", () => {
     expect(lineStart, "the desk's {#if bundleLineShown(view)} block").toBeGreaterThanOrEqual(0);
     expect(sheetStart, "the phone sheet's bundle branch").toBeGreaterThanOrEqual(0);
+    expect(deskBlock, "the desk's line block runs to the dismiss button").toContain("bundleArm.tap(");
+    expect(sheetBlock, "the phone's sheet bundle branch holds the dismiss button").toContain("<ArmButton");
     expect(deskButton).toContain("bundleArm.tap(");
   });
 
-  it("names the desk's dismiss button for the warning it dismisses, not only 'dismiss'", () => {
-    const openTag = deskButton.slice(0, deskButton.search(/[^=]>/u) + 2);
-    const inner = deskButton.slice(openTag.length);
-    const labelled = /aria-label\s*=\s*(?:"[^"]*recovery bundle[^"]*"|\{[^}]*recovery bundle[^}]*\})/iu.test(openTag);
-    const labelledBy = /aria-labelledby\s*=/u.test(openTag);
-    const hiddenText = /recovery bundle/iu.test(inner);
-    expect(labelled || labelledBy || hiddenText, `an accessible name that names the recovery-bundle warning:\n${deskButton}`).toBe(true);
+  it("names the desk's dismiss button with the words on it, in both states, and for the warning it dismisses", () => {
+    const labels = attribute(deskOpenTag, "aria-label");
+    expect(attribute(deskOpenTag, "aria-labelledby"), "a name taken from elsewhere cannot be checked against the words on the button").toBeNull();
+    if (labels !== null) {
+      /* an aria-label: every string in it (the whole value, or each literal in an expression) */
+      const strings = /aria-label\s*=\s*\{/u.test(deskOpenTag)
+        ? [...labels.matchAll(/(["'`])((?:(?!\1)[^\\])*)\1/gu)].map((m) => m[2])
+        : [labels];
+      expect(strings.length, `strings in the aria-label:\n${deskOpenTag}`).toBeGreaterThan(0);
+      for (const one of strings) {
+        expect(one, "the label holds the visible word").toMatch(/\bdismiss\b/iu);
+        expect(one, "the label names the warning").toMatch(/recovery bundle/iu);
+        /* a label for the armed state holds the armed words as shown, in that order */
+        if (/key rotation/iu.test(one)) expect(one, "the armed label starts from the words shown").toMatch(ARMED_PHRASE);
+      }
+      expect(strings.some((one) => ARMED_PHRASE.test(one)), "a label for the armed state that holds the words shown").toBe(true);
+    } else {
+      /* no aria-label: the button's own text, visually hidden text included */
+      const hidden = /<span\b[^>]*class=["'][^"']*(?:sr-only|visually-hidden)[^"']*["'][^>]*>[\s\S]*?<\/span>/gu;
+      const visible = deskInner.replace(hidden, "");
+      expect(visible, "the visible words, armed").toMatch(ARMED_PHRASE);
+      expect(visible.replace(/dismiss until the next key rotation/giu, ""), "the visible word, not armed").toMatch(/\bdismiss\b/iu);
+      expect(deskInner, "the button's text names the recovery bundle warning").toMatch(/recovery bundle/iu);
+    }
   });
 
-  it("announces the armed step on the desk: a live region in the line that reads out the arm", () => {
-    const regions = [...liveRegions(deskBlock), ...liveRegions(desk).filter((one) => /bundle|dismiss/iu.test(one))];
-    expect(regions.some(readsOutTheArm), "a role=status or aria-live element tied to the armed dismissal").toBe(true);
+  it("announces the armed step on the desk: a status line in the line itself says press again, until the next key rotation, only while armed", () => {
+    expect(announcesTheArmedStepOnlyWhenArmed(deskBlock, ownIf.length),
+      "a role=status or aria-live element inside the desk's line, whose words (\"again\", \"until the next key rotation\") sit inside an {#if}").toBe(true);
   });
 
-  it("announces the armed step on the phone: the sheet's arm button reports its arm, and a live region reads it out", () => {
+  it("announces the armed step on the phone: the sheet's arm button reports its arm, and a status line in the bundle branch says it only while armed", () => {
     expect(sheetBlock, "an arm-change handler on the dismiss button").toMatch(/\bonarm\s*=|bind:armed\b/u);
-    const regions = [...liveRegions(sheetBlock), ...liveRegions(pocket).filter((one) => /bundle|dismiss/iu.test(one))];
-    expect(regions.some(readsOutTheArm), "a role=status or aria-live element tied to the armed dismissal").toBe(true);
+    expect(announcesTheArmedStepOnlyWhenArmed(sheetBlock, 0),
+      "a role=status or aria-live element inside the sheet's bundle branch, whose words (\"again\", \"until the next key rotation\") sit inside an {#if}").toBe(true);
   });
 
-  it("moves focus on the desk when the line is dismissed, and a heading after the line can take it", () => {
-    const handler = bodyAt(desk, desk.search(/(?:const|let)\s+dismissBundleLine\b|function\s+dismissBundleLine\b/u));
-    expect(focuses(desk, handler + deskButton), "the dismissal calls .focus() on something").toBe(true);
-    expect(desk.slice(lineStart), "a heading after the line with tabindex=\"-1\"").toMatch(/<h[1-6]\b[^>]*\btabindex=["']-1["']/u);
+  it("moves focus on the desk to a heading when the line is dismissed", () => {
+    const click = attribute(deskOpenTag, "onclick");
+    expect(click, "an onclick on the desk's dismiss button").not.toBeNull();
+    const bodies = reachesFocus(desk, /** @type {string} */ (click));
+    expect(bodies.length, "the click handler reaches a .focus() call").toBeGreaterThan(0);
+    for (const body of bodies) {
+      const targets = focusTargets(body);
+      expect(targets.length).toBeGreaterThan(0);
+      for (const target of targets) {
+        expect(target, `what the .focus() call is aimed at, in:\n${body}`).not.toBeNull();
+        const { kind, value } = /** @type {{ kind: string, value: string }} */ (target);
+        const id = kind === "getElementById" ? value : /^#([\w-]+)$/u.exec(value)?.[1];
+        if (id) {
+          expect(headingTakingFocus(desk, id), `a heading with id="${id}" and tabindex="-1"`).toBe(true);
+        } else {
+          expect(value, "a selector that ends on a heading").toMatch(/(?:^|[\s>+~])h[1-6](?![\w-])[^\s>+~]*$/u);
+          expect(body + value, "a heading taking focus needs tabindex=\"-1\"").toMatch(/setAttribute\(\s*["']tabindex["']|\.tabIndex\s*=|\[tabindex/u);
+        }
+      }
+    }
   });
 
-  it("moves focus on the phone when the line is dismissed, and a heading after the alerts can take it", () => {
-    const arm = sheetBlock.slice(sheetBlock.indexOf("<ArmButton"), sheetBlock.indexOf("/>", sheetBlock.indexOf("<ArmButton")) + 2);
-    expect(arm, "the sheet's ArmButton").toContain("<ArmButton");
-    const sharedHandler = bodyAt(desk, desk.search(/(?:const|let)\s+dismissBundleLine\b|function\s+dismissBundleLine\b/u));
-    expect(focuses(pocket, arm) || focuses(desk, sharedHandler), "the dismissal calls .focus() on something").toBe(true);
-    expect(pocket.slice(pocket.indexOf('data-ad="alerts"')), "a heading after the alerts with tabindex=\"-1\"").toMatch(/<h[1-6]\b[^>]*\btabindex=["']-1["']/u);
+  it("moves focus on the phone to a heading when the line is dismissed, from code in pocket.svelte, after the sheet has closed", () => {
+    const fire = attribute(phoneArmTag, "onfire");
+    expect(fire, "an onfire on the sheet's ArmButton").not.toBeNull();
+    const bodies = reachesFocus(pocket, /** @type {string} */ (fire), 3);
+    expect(bodies.length, "the onfire handler reaches a .focus() call through functions defined in pocket.svelte").toBeGreaterThan(0);
+    for (const body of bodies) {
+      const targets = focusTargets(body);
+      expect(targets.length).toBeGreaterThan(0);
+      for (const target of targets) {
+        expect(target, `what the .focus() call is aimed at, in:\n${body}`).not.toBeNull();
+        const { kind, value } = /** @type {{ kind: string, value: string }} */ (target);
+        const id = kind === "getElementById" ? value : /^#([\w-]+)$/u.exec(value)?.[1];
+        expect(id, "the call is aimed at an element by id").toBeTruthy();
+        expect(headingTakingFocus(pocket, /** @type {string} */ (id)), `a heading in pocket.svelte with id="${id}" and tabindex="-1"`).toBe(true);
+      }
+      /* the sheet closes with a history step: focus waits for it, never straight in the handler */
+      const firstFocus = body.search(/\.focus\(/u);
+      expect(body.slice(0, firstFocus), "the focus call comes after an awaited tick() or inside a timer").toMatch(
+        /await\s+tick\(\)|\btick\(\)\s*\.then\(|\bsetTimeout\(|\brequestAnimationFrame\(/u,
+      );
+    }
   });
 });

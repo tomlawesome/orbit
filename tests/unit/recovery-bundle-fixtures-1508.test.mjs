@@ -32,6 +32,11 @@ describe("the docs screenshot script no longer looks for the recovery-bundle car
   it("does not find it by .card.wide.rotation", () => {
     for (const statement of bundleStatements) expect(statement).not.toContain(".card.wide.rotation");
   });
+
+  it("finds it by a selector that includes warncard, the class the line carries", () => {
+    expect(bundleStatements.length).toBeGreaterThan(0);
+    for (const statement of bundleStatements) expect(statement).toMatch(/\.warncard\b/u);
+  });
 });
 
 describe("the recovery-bundle stubs carry the shape the route answers", () => {
@@ -43,6 +48,10 @@ describe("the recovery-bundle stubs carry the shape the route answers", () => {
   ])("%s answers rotationCompletedAt", (_file, source) => {
     const stubs = stubsIn(source);
     expect(stubs.length, "a stub of /api/admin/recovery-bundle").toBeGreaterThan(0);
-    for (const stub of stubs) expect(stub).toContain("rotationCompletedAt");
+    for (const stub of stubs) {
+      /* the answer's own key, not a comment that mentions the name */
+      const code = stub.replace(/\/\*[\s\S]*?\*\//gu, "").replace(/\/\/[^\n]*/gu, "");
+      expect(code, "the stub answers the key, as a property of the recovery-bundle status").toMatch(/\brotationCompletedAt\s*:/u);
+    }
   });
 });
