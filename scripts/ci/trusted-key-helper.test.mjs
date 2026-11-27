@@ -74,7 +74,10 @@ describe("the rehearsal key is trusted in merge request pipelines only (#1231 am
 
   // A repository root with a committed cosign.pub, and a rehearsal key outside it.
   // `source` undefined leaves CI_PIPELINE_SOURCE unset; `flag` and `rehearsalKey` say what the rehearsal variables are.
-  const resolve = ({ source, flag = "true", rehearsalKey = true } = {}) => {
+  const resolve = (options = {}) => {
+    const { source, rehearsalKey = true } = options;
+    // An explicit `flag: undefined` means the flag is unset. A default in the parameter list would turn it back into "true".
+    const flag = "flag" in options ? options.flag : "true";
     const root = mkdtempSync(join(tmpdir(), "trusted-key-"));
     roots.push(root);
     mkdirSync(join(root, "repo"));
