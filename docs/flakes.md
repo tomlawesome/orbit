@@ -745,3 +745,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.readiness.test.mjs "install.sh: printed recovery commands are safe to paste (#1456) > B24: with a space in the folder name, the single command a failed `down` prints parses, creates no stray file run from elsewhere"
 
 - 2026-11-27 · !1508 7dca4ebe0 (test-only) · pipeline for !1508 / fast 2/2 (job 68029, a retry) · the printed command lacked ` && docker volume rm -- `, in a 1202 s shard on a loaded runner; the change touches neither. First sighting.
+
+## tests/unit/pocket-inbox.test.mjs "the inbox on a phone, mounted > review & amend opens create's form pre-filled, and approves"
+
+- 2026-11-27 · !1507 batch-a 24c0caf22 · pipeline 5628 / fast 1/2 (job 68170) · `expected 'true' not to be 'true'` in a 1014 s shard on a loaded runner; batch-a's last change (#1975) is test-only and touches neither. First sighting.
