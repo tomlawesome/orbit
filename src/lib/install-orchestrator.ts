@@ -138,7 +138,7 @@ export interface InstallContext {
   /** The launcher's machine-prompt run (ORBIT_CONFIGURE_PROMPTS=machine). A plan run has no pipe, but the update's apply run is then given one to ask over (#1984 review). */
   machinePrompts?: boolean;
   /** With `planned`: what the plan run saw (#1984 review). The apply run refuses before its first write when any of it differs now. */
-  plannedFacts?: { fromVersion: string; fromDigest: string; toDigest: string; folder: string };
+  plannedFacts?: { fromVersion: string; fromDigest: string; toDigest: string; folder: string; fromProfile: DeploymentProfile; fromScanner: ScannerChoice };
   /**
    * With `planned` (#1985 decision 4): ORBIT_INSTALL_UPDATE_FILES_DIR, where
    * the commit keeps the previous managed files, relative to the folder
@@ -249,6 +249,9 @@ export interface InstallOutcomePlan {
   /** The installed release (`none` for a value .env-orbit does not record). */
   fromVersion: string;
   fromDigest: string;
+  /** The deployment's profile and scanner as the plan saw them, before any Configure answer (#1998 review). */
+  fromProfile: DeploymentProfile;
+  fromScanner: ScannerChoice;
   /** The release this update installs. */
   toVersion: string;
   toDigest: string;
@@ -754,7 +757,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
     const scannerSelection = resolveNonInteractiveScannerSelection(action, context.requestedScanner);
     if ("refused" in scannerSelection) return fail("host", "host", scannerSelection.message);
     profile = { ...profile, scanner: context.configureScanner ?? scannerSelection.scanner };
-    if (action === "update" && context.requestedScanner !== undefined) {
+    if (action === "update" && context.requestedScanner !== undefined && context.configureScanner === undefined) {
       say(dependencies, ["ORBIT_INSTALL_SCANNER is ignored on an update; the existing scanner setting is kept (scripts/configure.sh --set-scanner changes it)."]);
     }
   }
@@ -775,9 +778,25 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
     if (context.planned && context.plannedFacts) {
       // An optimistic check: the plan was made without a lock, so what it
       // reviewed is compared with what is here now, and a mismatch (another
-      // update ran in between, say) refuses before anything is staged.
-      const now = { fromVersion: installed.version, fromDigest: installed.digest, toDigest: context.facts.appliedDigest, folder };
-      const labels = { fromVersion: "from-version", fromDigest: "from-digest", toDigest: "to-digest", folder: "folder" } as const;
+      // update ran in between, say) refuses before anything is staged. The
+      // profile and scanner too (#1998 review): a configure.sh change made
+      // during the backup is never silently undone by the apply run.
+      const now = {
+        fromVersion: installed.version,
+        fromDigest: installed.digest,
+        toDigest: context.facts.appliedDigest,
+        folder,
+        fromProfile: profileResult.profile,
+        fromScanner: readScannerMode(context.targetDir),
+      };
+      const labels = {
+        fromVersion: "from-version",
+        fromDigest: "from-digest",
+        toDigest: "to-digest",
+        folder: "folder",
+        fromProfile: "from-profile",
+        fromScanner: "from-scanner",
+      } as const;
       const changed = (Object.keys(labels) as Array<keyof typeof labels>)
         .filter((key) => context.plannedFacts?.[key] !== now[key])
         .map((key) => `${labels[key]} was ${context.plannedFacts?.[key]}, is now ${now[key]}`);
@@ -864,6 +883,8 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
         scanner: profile.scanner ?? readScannerMode(context.targetDir),
         fromVersion: installed.version,
         fromDigest: installed.digest,
+        fromProfile: profileResult.profile,
+        fromScanner: readScannerMode(context.targetDir),
         toVersion: context.facts.imageVersion,
         toDigest: context.facts.appliedDigest,
         folder,

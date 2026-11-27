@@ -72,6 +72,7 @@ import { type HostFacts, HostFactsRefusal, parseHostFacts } from "../lib/host-fa
 import { HostOwnershipError, applyHostOwnership } from "../lib/host-ownership";
 import { type InstallTerminal, declined } from "../lib/install-terminal";
 import { DEPLOYMENT_ASSETS, DEPLOYMENT_ASSETS_ROOT, buildManagedPaths } from "../lib/deployment-assets";
+import type { DeploymentProfile, ScannerChoice } from "../lib/deployment-profile";
 import { LAUNCHER_CONFIG_TREE_ENV, LAUNCHER_CONFIG_TREE_UNAVAILABLE_ENV, handOverLauncherConfigTree } from "../lib/launcher-config-tree";
 import {
   ConfigureEngineRefusal,
@@ -1468,6 +1469,8 @@ function outcomeLines(outcome: InstallOutcome): string[] {
           ...(outcome.configure ? ["configure=1"] : []),
           `from-version=${outcome.fromVersion}`,
           `from-digest=${outcome.fromDigest}`,
+          `from-profile=${outcome.fromProfile}`,
+          `from-scanner=${outcome.fromScanner}`,
           `to-version=${outcome.toVersion}`,
           `to-digest=${outcome.toDigest}`,
           `folder=${percentEncodePlanValue(outcome.folder)}`,
@@ -1628,22 +1631,34 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
     fail("orbit: ORBIT_INSTALL_BACKUP_DIR must be an absolute path.");
   }
   // The plan's facts, which the apply run checks are still true (#1984 review); the folder comes percent-encoded, as the plan wrote it.
-  let plannedFacts: { fromVersion: string; fromDigest: string; toDigest: string; folder: string } | undefined;
+  let plannedFacts:
+    | { fromVersion: string; fromDigest: string; toDigest: string; folder: string; fromProfile: DeploymentProfile; fromScanner: ScannerChoice }
+    | undefined;
   if (planned) {
     const fromVersion = process.env.ORBIT_INSTALL_PLANNED_FROM_VERSION;
     const fromDigest = process.env.ORBIT_INSTALL_PLANNED_FROM_DIGEST;
     const toDigest = process.env.ORBIT_INSTALL_PLANNED_TO_DIGEST;
     const encodedFolder = process.env.ORBIT_INSTALL_PLANNED_FOLDER;
+    const fromProfile = process.env.ORBIT_INSTALL_PLANNED_FROM_PROFILE;
+    const fromScanner = process.env.ORBIT_INSTALL_PLANNED_FROM_SCANNER;
     let folder: string | undefined;
     try {
       folder = encodedFolder ? decodeURIComponent(encodedFolder) : undefined;
     } catch {
       folder = undefined;
     }
-    if (!fromVersion || !fromDigest || !toDigest || folder === undefined || !folder.startsWith("/")) {
-      fail("orbit: --planned needs the plan's facts (ORBIT_INSTALL_PLANNED_FROM_VERSION, _FROM_DIGEST, _TO_DIGEST and _FOLDER).");
+    if (
+      !fromVersion ||
+      !fromDigest ||
+      !toDigest ||
+      folder === undefined ||
+      !folder.startsWith("/") ||
+      (fromProfile !== "standard" && fromProfile !== "processing" && fromProfile !== "ai" && fromProfile !== "full") ||
+      (fromScanner !== "on" && fromScanner !== "off")
+    ) {
+      fail("orbit: --planned needs the plan's facts (ORBIT_INSTALL_PLANNED_FROM_VERSION, _FROM_DIGEST, _TO_DIGEST, _FOLDER, _FROM_PROFILE and _FROM_SCANNER).");
     }
-    plannedFacts = { fromVersion, fromDigest, toDigest, folder };
+    plannedFacts = { fromVersion, fromDigest, toDigest, folder, fromProfile, fromScanner };
   }
   const targetDir = resolve(deployDirArg);
   if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) fail(`orbit: ${targetDir} is not a directory.`);

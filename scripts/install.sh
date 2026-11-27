@@ -1062,6 +1062,8 @@ run_engine() {
         -e ORBIT_INSTALL_PLANNED_FROM_DIGEST="${engine_outcome[from-digest]}"
         -e ORBIT_INSTALL_PLANNED_TO_DIGEST="${engine_outcome[to-digest]}"
         -e ORBIT_INSTALL_PLANNED_FOLDER="${engine_outcome[folder]}"
+        -e ORBIT_INSTALL_PLANNED_FROM_PROFILE="${engine_outcome[from-profile]:-}"
+        -e ORBIT_INSTALL_PLANNED_FROM_SCANNER="${engine_outcome[from-scanner]:-}"
       )
       # #1998: a Configure plan's answers, set by the main script for this run only.
       [[ -z "${ORBIT_INSTALL_CONFIGURE_PROFILE+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_PROFILE)
@@ -1153,8 +1155,8 @@ read_engine_outcome() {
       from-digest|to-digest) [[ "$value" =~ ^(none|sha256:[0-9a-f]{64})$ ]] || return 1 ;;
       folder|backup-dir) [[ "$value" =~ ^/[A-Za-z0-9/._~%-]*$ && ${#value} -le 4096 ]] || return 1 ;;
       missing-config) [[ "$value" =~ ^([A-Z][A-Z0-9_]{0,63}( [A-Z][A-Z0-9_]{0,63}){0,15})?$ ]] || return 1 ;;
-      profile) [[ "$value" =~ ^(standard|processing|ai|full)$ ]] || return 1 ;;
-      scanner) [[ "$value" =~ ^(on|off)$ ]] || return 1 ;;
+      profile | from-profile) [[ "$value" =~ ^(standard|processing|ai|full)$ ]] || return 1 ;;
+      scanner | from-scanner) [[ "$value" =~ ^(on|off)$ ]] || return 1 ;;
       database-volume) [[ -z "$value" || "$value" =~ ^[a-z0-9][a-z0-9_-]*_orbit-db-data$ ]] || return 1 ;;
       drop-services) [[ "$value" =~ ^((orbit-tika|orbit-ollama)( (orbit-tika|orbit-ollama))?)?$ ]] || return 1 ;;
       phase|component|reason|action) [[ "$value" =~ ^[a-z][a-z-]{0,63}$ ]] || return 1 ;;
@@ -4189,10 +4191,11 @@ if [[ "$requested_action" == update ]]; then
   if [[ "${engine_outcome[configure]:-0}" == 1 ]]; then
     # #1998: a Configure plan, which only the menu's first run makes. Its
     # answers go to the apply run in the two variables only this script
-    # sets; a kept local-model profile leaves the profile one unset.
+    # sets; a kept local-model profile leaves the profile one unset. The
+    # caller's own profile and scanner requests do not reach that run.
     [[ "$menu_plan" == 1 && "${engine_outcome[scanner]:-}" =~ ^(on|off)$ ]] ||
       fail_with failure retry "The install engine returned a Configure plan this run did not ask for; nothing was changed."
-    unset ORBIT_INSTALL_PROFILE
+    unset ORBIT_INSTALL_PROFILE ORBIT_INSTALL_SCANNER
     case "${engine_outcome[profile]}" in
       standard | processing) export ORBIT_INSTALL_CONFIGURE_PROFILE="${engine_outcome[profile]}" ;;
     esac
