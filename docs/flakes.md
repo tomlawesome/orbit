@@ -731,7 +731,9 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 2/2 (job 67898) · `Hook timed out in 10000ms` in the beforeAll that compiles the desk with Svelte's compiler, in a 1235 s shard on a loaded runner; the change touches neither. First sighting.
 
-## tests/unit/v19-tour-chapter-other-households.test.mjs and tests/unit/v19-film-destroy-race.test.mjs (whole file: an uncaught error after its tests)
+## tests/unit/v19-tour-chapter-other-households.test.mjs and tests/unit/v19-film-destroy-race.test.mjs (whole file: an uncaught error after its tests) (#1994)
+
+Cause known: #1234's fix cancels the veil's fade timer in one test file only; any other tour test file can leave it running. The files named here are where the error landed, not where the timer started.
 
 - 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 1/2 (job 67897) · `ReferenceError: window is not defined` from a veil.js timer (removeListeners, veil.js:282, via teardownOverlay's setTimeout at veil.js:405) firing after the file's window stub was gone; vitest counted it as an unhandled error. The change touches neither. First sighting.
 - 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 2/2 (job 68775) · the same `ReferenceError: window is not defined` from the veil.js timer (removeListeners, veil.js:282, via teardownOverlay at veil.js:343 and the setTimeout at veil.js:405), this time counted against `v19-film-destroy-race.test.mjs`, in a 1268 s shard on a loaded runner; no test failed for it. Second sighting.
