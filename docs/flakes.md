@@ -749,3 +749,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/pocket-inbox.test.mjs "the inbox on a phone, mounted > review & amend opens create's form pre-filled, and approves"
 
 - 2026-11-27 · !1507 batch-a 24c0caf22 · pipeline 5628 / fast 1/2 (job 68170) · `expected 'true' not to be 'true'` in a 1014 s shard on a loaded runner; batch-a's last change (#1975) is test-only and touches neither. First sighting.
+
+## src/server/documents/image-sandbox.test.ts "the open check decodes in the sandbox child (#1572) > legitimate images are accepted, by a child, leaving none behind" and "the image check given a file (#1567 pattern, #1572) > accepts an image upload through classifyDocumentStructure ..."
+
+- 2026-11-27 · !1507 batch-a 24c0caf22 · pipeline 5628 / fast 1/2 (job 68369, a retry) · both got `structure_check_unavailable` for `supported_structure`: the sandbox child did not answer in time, in a 982 s shard on a loaded runner. Batch-a's last change (#1975) is test-only. First sighting.
