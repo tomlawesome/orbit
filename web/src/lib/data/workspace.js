@@ -388,8 +388,8 @@ export function wordsOf(error, fallback = "Something went wrong.") {
   return fallback;
 }
 
-/** #1406: a create save that never reached Orbit, or whose answer was lost. */
-export const UNREACHED_WORDS = "not saved — couldn't reach Orbit; check the connection and try again";
+/** #1406, #1384: a create save that got no answer it could read. */
+export const UNREACHED_WORDS = "not saved — Orbit didn't answer; try again";
 /** #1406: a create save Orbit failed (5xx) without words of its own. */
 export const SERVER_FAULT_WORDS = "not saved — Orbit had a problem; try again";
 
@@ -602,7 +602,7 @@ export async function json(response) {
       });
     }
     const message =
-      body?.error?.message ?? `Orbit could not be reached (${response.status})`;
+      body?.error?.message ?? `Orbit answered ${response.status} but didn't say why`;
     throw new WorkspaceError(message, {
       status: response.status,
       code: body?.error?.code,
@@ -615,7 +615,7 @@ export async function json(response) {
        a non-2xx with no body. Every caller here already expects a decoded
        object back and dereferences it immediately, so without this they hit
        their own bare TypeError instead of the message above (#1151 W2-R3). */
-    throw new WorkspaceError(`Orbit could not be reached (${response.status})`, {
+    throw new WorkspaceError(`Orbit's answer couldn't be read (${response.status})`, {
       status: response.status,
     });
   }
@@ -2687,12 +2687,12 @@ export async function previewPickedDocument(householdId, file, { signal, onStage
     { signal },
   );
   if (!response.ok) await json(response); /* throws the server's own words */
-  const unreachable = () => new WorkspaceError(`Orbit could not be reached (${response.status})`, { status: response.status });
+  const unreachable = () => new WorkspaceError(`Orbit's answer couldn't be read (${response.status})`, { status: response.status });
   let scanned = false;
   for await (const event of ndjsonLines(response, unreachable)) {
     if (event.error) {
       throw new WorkspaceError(
-        typeof event.error.message === "string" ? event.error.message : `Orbit could not be reached (${response.status})`,
+        typeof event.error.message === "string" ? event.error.message : `Orbit answered ${response.status} but didn't say why`,
         { status: response.status, code: typeof event.error.code === "string" ? event.error.code : undefined },
       );
     }
@@ -2934,7 +2934,7 @@ export const ROTATE_NOT_CONFIRMED = "rotate not confirmed — your address still
 /** What a rotate says when this press did not rotate but the address shown now differs from the one before it (#1879). */
 export const ROTATE_ALREADY_CHANGED = "not rotated — your address had already changed, so this is the new one. nothing more to do";
 /** What a rotate says when neither it nor the re-read after it answered. */
-export const ROTATE_UNKNOWN = "rotate not confirmed — Orbit could not reach your relay. reload to see your address";
+export const ROTATE_UNKNOWN = "rotate not confirmed — Orbit didn't answer. reload to see your address";
 
 /**
  * Sends the check email to the signed-in member's registered address (#1410,
@@ -3015,7 +3015,7 @@ export async function removeSender(id) {
 /** @type {Relay} */
 const UNAVAILABLE_RELAY = {
   address: NO_ADDRESS,
-  status: "relay unavailable",
+  status: "relay not read",
   lastReceived: "unknown",
   ingest: "unknown",
   unavailable: true,

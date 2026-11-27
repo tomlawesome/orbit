@@ -166,16 +166,16 @@ describe("unsavedWords (#1384 row 5)", () => {
     const { WorkspaceError, unsavedWords, UNREACHED_WORDS } = await import("../../web/src/lib/data/workspace.js");
     expect(UNREACHED_WORDS).toBe(WORDS);
     expect(unsavedWords(new TypeError("Failed to fetch"))).toBe(WORDS);
-    expect(unsavedWords(new WorkspaceError("Orbit's answer couldn't be read (200)", 200))).toBe(WORDS);
+    expect(unsavedWords(new WorkspaceError("Orbit's answer couldn't be read (200)", { status: 200 }))).toBe(WORDS);
   });
 
   it("5xx and 4xx are unchanged", async () => {
     const { WorkspaceError, unsavedWords, notSavedWords, SERVER_FAULT_WORDS } = await import("../../web/src/lib/data/workspace.js");
-    expect(unsavedWords(new WorkspaceError("boom", 500))).toBe(SERVER_FAULT_WORDS);
+    expect(unsavedWords(new WorkspaceError("boom", { status: 500 }))).toBe(SERVER_FAULT_WORDS);
     expect(SERVER_FAULT_WORDS).toBe("not saved — Orbit had a problem; try again");
-    const coded = new WorkspaceError("boom", 500, "some_code");
+    const coded = new WorkspaceError("boom", { status: 500, code: "some_code" });
     expect(unsavedWords(coded)).toBe(notSavedWords(coded));
-    expect(unsavedWords(new WorkspaceError("nope", 422, "name_taken"))).toBeNull();
+    expect(unsavedWords(new WorkspaceError("nope", { status: 422, code: "name_taken" }))).toBeNull();
   });
 });
 

@@ -16,6 +16,8 @@
   img { width: 72px; height: 72px; }
   h1 { margin: 1rem 0 .5rem; font-size: 1.5rem; font-weight: 600; }
   p { margin: 0 0 1.5rem; color: #8b95b6; }
+  p.note { margin-top: -1rem; font-size: .875rem; }
+  [hidden] { display: none; }
   button {
     font: inherit; color: #060b1c; background: #d8b45a;
     border: 0; border-radius: .5rem; padding: .6rem 1.4rem; cursor: pointer;
@@ -27,8 +29,36 @@
 <main>
   <img src="/icon.svg" alt="" width="72" height="72" />
   <h1>Orbit</h1>
-  <p>Orbit needs a connection to show your household, and will carry on when it is back.</p>
-  <button type="button" onclick="location.reload()">try again</button>
+  <!-- #1384: say only what the browser saw. Offline when it says so; any
+       other failed navigation (server down, a refused certificate, DNS, a
+       proxy) looks the same to the worker, so the page says it doesn't know. -->
+  <section id="offline" hidden>
+    <p>You're offline. Orbit will carry on when the connection is back.</p>
+    <button type="button" id="reload">try again</button>
+  </section>
+  <section id="unknown" hidden>
+    <p>Orbit couldn't reach its server, and doesn't know why. It may be down, or something between you and it may be in the way.</p>
+    <p class="note">Trying again asks the browser directly, so it can show its own message if it has one.</p>
+    <button type="button" id="direct">try again</button>
+  </section>
 </main>
+<script>
+  (function () {
+    var offline = navigator.onLine === false;
+    document.getElementById(offline ? "offline" : "unknown").hidden = false;
+    document.getElementById("reload").onclick = function () { location.reload(); };
+    /* With no worker in control the browser shows its own page (a
+       certificate warning, "server not found"); the next good load
+       registers the worker again. */
+    document.getElementById("direct").onclick = function () {
+      var sw = navigator.serviceWorker;
+      if (!sw || typeof sw.getRegistrations !== "function") { location.reload(); return; }
+      sw.getRegistrations()
+        .then(function (all) { return Promise.all(all.map(function (one) { return one.unregister(); })); })
+        .catch(function () {})
+        .then(function () { location.reload(); });
+    };
+  })();
+</script>
 </body>
 </html>
