@@ -2,7 +2,7 @@ import { isValidLocalModel } from "./config-contract";
 import { readFileSync, statfsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 
-import { type InstallTerminal, InstallPromptStop, declined, selectChoice } from "./install-terminal";
+import { type InstallChoice, type InstallTerminal, declined, selectChoice } from "./install-terminal";
 import { readEnvironmentValue } from "./target-identity";
 
 // Deployment profiles for install/update, ported from scripts/install.sh's
@@ -206,18 +206,17 @@ export function updateIdentityLines(targetDir: string, existingProfile: Deployme
 }
 
 export interface ProfileWizardContext {
-  installerAction: "install" | "update";
+  /** The install wizard only (#1998): an update never asks about optional services; Configure asks its own questions (chooseConfiguration). */
+  installerAction: "install";
   existingProfile: DeploymentProfile;
   /** The deployment's current scanner choice (#1170); unset means on. The scanner step's default keeps it. */
   existingScanner?: ScannerChoice;
   capacity: () => LocalAiCapacity;
-  /** updateIdentityLines' output, shown before an update's first question. */
-  identityLines?: readonly string[];
 }
 
 export interface ProfileWizardResult extends ProfileSelection {
   selectedModel: string | undefined;
-  /** The scanner step's answer (#1170); undefined when the update wizard preserved the current configuration. */
+  /** The scanner step's answer (#1170); undefined when no question was asked (no terminal, or an update). */
   scanner?: ScannerChoice;
   /** Guarantee #20: true only after the separate download confirmation. */
   modelPullRequested: boolean;
@@ -230,11 +229,12 @@ const CAPACITY_LINES: Record<LocalAiCapacity, string> = {
 };
 
 /**
- * The local-AI step of a chosen ai or full profile, however it was chosen
- * (the wizard, or a handed-in profile kept, #1536 G2-R2): the host capacity
- * advisory, then the separate download confirmation (guarantee #20) where a
- * terminal can answer it. With no terminal nothing confirms a download, so
- * none is requested. Any other profile has no local-AI step. Cancel declines.
+ * The local-AI step of a handed-in ai or full profile that is kept (#1536
+ * G2-R2): the host capacity advisory, then the separate download
+ * confirmation (guarantee #20) where a terminal can answer it. With no
+ * terminal nothing confirms a download, so none is requested. Any other
+ * profile has no local-AI step. Cancel declines. No wizard offers a local
+ * model since #1999; only a configuration that already names one gets here.
  */
 export function prepareLocalAiModel(
   profile: DeploymentProfile,
@@ -255,81 +255,50 @@ export function prepareLocalAiModel(
 }
 
 /**
- * choose_deployment_profile: on an update, preserve the current profile
- * (the default) or choose another; otherwise a preset or one of the four
- * custom combinations, a local model for ai/full with the capacity advisory
- * and a separate download confirmation (guarantee #20), then a review.
- * Back, Cancel and Ctrl-C decline (exit 130); end of input is an input
- * failure (exit 1); an invalid model is refused (exit 2).
+ * The scanner question (#1170), as the install wizard and Configure (#1998)
+ * both ask it: the default keeps the deployment's current choice -- on for a
+ * new install, and off for one already running without ClamAV, which is
+ * never turned back on by Enter ("never forced").
+ */
+export function chooseScanner(terminal: InstallTerminal, existingScanner: ScannerChoice | undefined): ScannerChoice {
+  if (existingScanner === "off") {
+    return selectChoice(terminal, "Private document scanner (ClamAV)", "keep", [
+      ["keep", "Keep running without ClamAV (current): documents are not virus-scanned"],
+      ["on", "Turn ClamAV on (recommended): uploaded and mailed documents are virus-scanned (about CLAMAV_MEMORY_LIMIT of memory)"],
+    ]) === "on"
+      ? "on"
+      : "off";
+  }
+  return selectChoice(terminal, "Private document scanner (ClamAV)", "keep", [
+    ["keep", "Keep ClamAV (recommended): uploaded and mailed documents are virus-scanned (about CLAMAV_MEMORY_LIMIT of memory)"],
+    ["off", "Run without ClamAV: documents are not virus-scanned. Turn it back on later with scripts/configure.sh --set-scanner on"],
+  ]) === "off"
+    ? "off"
+    : "on";
+}
+
+const STANDARD_ENTRY = "Standard Orbit - required core and private scanning; standard relative resources";
+const PROCESSING_ENTRY = "Document processing - optional local Tika; medium relative resources";
+
+/**
+ * choose_deployment_profile, the install wizard: Standard or Document
+ * processing (#1999: no local-model profile is offered), the scanner step,
+ * then a review. Back, Cancel and Ctrl-C decline (exit 130); end of input is
+ * an input failure (exit 1).
  */
 export function chooseDeploymentProfile(terminal: InstallTerminal, context: ProfileWizardContext): ProfileWizardResult {
-  if (context.installerAction === "update") {
-    terminal.write(`\n${(context.identityLines ?? []).join("\n")}\n`);
-    terminal.write("\nCurrent optional-service configuration is valid. Preserve it unless you deliberately choose to change it.\n");
-    const choice = selectChoice(terminal, "Optional services", "preserve", [
-      ["preserve", "Preserve current profile (recommended)"],
-      ["change", "Choose a different supported profile"],
-      ["back", "Back"],
-    ]);
-    if (choice === "back") throw declined();
-    if (choice === "preserve") {
-      const review = selectChoice(terminal, `Review: preserve the current ${context.existingProfile} profile and OIDC configuration.`, "apply", [
-        ["apply", "Continue without changing optional-service choices"],
-        ["cancel", "Cancel without changing files or services"],
-      ]);
-      if (review !== "apply") throw declined();
-      return { selectedProfile: context.existingProfile, selectedModel: undefined, profileChange: false, modelPullRequested: false };
-    }
-  }
-
   terminal.write("\nProfiles keep data inside the private Compose network. Resource classes are fixed relative labels: standard, medium, and high; they are not hardware guarantees.\n");
-  terminal.write("Required Orbit core stays enabled; private scanning (ClamAV) is on by default and optional; document processing and local AI are optional services.\n");
+  terminal.write("Required Orbit core stays enabled; private scanning (ClamAV) is on by default and optional; document processing is an optional service.\n");
   terminal.write("Sign-in is chosen separately: local accounts always work, and an identity provider (OIDC) is optional (configure.sh --init).\n");
-  terminal.write("Ollama is optional local infrastructure and is not yet consumed by Orbit product workflows.\n");
-  let choice = selectChoice(terminal, "Choose a deployment profile", "standard", [
-    ["standard", "Standard Orbit - required core and private scanning; standard relative resources"],
-    ["processing", "Document processing - optional local Tika; medium relative resources"],
-    ["full", "Full local stack - optional Tika and local Ollama; high relative resources"],
-    ["custom", "Custom - choose one fixed supported optional-service combination"],
+  const choice = selectChoice(terminal, "Choose a deployment profile", "standard", [
+    ["standard", STANDARD_ENTRY],
+    ["processing", PROCESSING_ENTRY],
     ["back", "Back"],
   ]);
   if (choice === "back") throw declined();
-  if (choice === "custom") {
-    choice = selectChoice(terminal, "Custom optional services", "standard", [
-      ["standard", "No optional service"],
-      ["processing", "Document processing only"],
-      ["ai", "Local Ollama infrastructure only"],
-      ["full", "Document processing and local Ollama infrastructure"],
-      ["back", "Back"],
-    ]);
-    if (choice === "back") throw declined();
-  }
   const selectedProfile = choice as DeploymentProfile;
 
-  let selectedModel: string | undefined;
-  let modelPullRequested = false;
-  if (selectedProfile === "ai" || selectedProfile === "full") {
-    terminal.write("\nA model choice is saved now. Model preparation will require a separate confirmation before any large download.\n");
-    const model = terminal.readLine("Bounded local model identifier: ");
-    if (model === undefined) throw new InstallPromptStop(1, "The terminal closed before a local model was named; no deployment files or services were changed.");
-    if (!isValidLocalModel(model)) throw new InstallPromptStop(2, "The local model identifier is not valid; no deployment files or services were changed.");
-    selectedModel = model;
-    modelPullRequested = prepareLocalAiModel(selectedProfile, context.capacity, (line) => terminal.write(`${line}\n`), terminal);
-  }
-
-  // #1170: the default keeps the deployment's current choice -- on for a
-  // new install, and off for one already running without ClamAV, which is
-  // never turned back on by Enter ("never forced").
-  const scanner: ScannerChoice =
-    context.existingScanner === "off"
-      ? selectChoice(terminal, "Private document scanner (ClamAV)", "keep", [
-          ["keep", "Keep running without ClamAV (current): documents are not virus-scanned"],
-          ["on", "Turn ClamAV on (recommended): uploaded and mailed documents are virus-scanned (about CLAMAV_MEMORY_LIMIT of memory)"],
-        ]) === "on" ? "on" : "off"
-      : selectChoice(terminal, "Private document scanner (ClamAV)", "keep", [
-          ["keep", "Keep ClamAV (recommended): uploaded and mailed documents are virus-scanned (about CLAMAV_MEMORY_LIMIT of memory)"],
-          ["off", "Run without ClamAV: documents are not virus-scanned. Turn it back on later with scripts/configure.sh --set-scanner on"],
-        ]) === "off" ? "off" : "on";
+  const scanner = chooseScanner(terminal, context.existingScanner);
 
   const review = selectChoice(
     terminal,
@@ -341,5 +310,41 @@ export function chooseDeploymentProfile(terminal: InstallTerminal, context: Prof
     ],
   );
   if (review !== "apply") throw declined();
-  return { selectedProfile, selectedModel, profileChange: true, modelPullRequested, scanner };
+  return { selectedProfile, selectedModel: undefined, profileChange: true, modelPullRequested: false, scanner };
+}
+
+/** What Configure's two questions chose (#1998). */
+export interface ConfigureChoice {
+  profile: DeploymentProfile;
+  scanner: ScannerChoice;
+}
+
+/** The name the Configure review gives a profile (#1998). */
+export function configureServicesName(profile: DeploymentProfile): string {
+  if (profile === "standard") return "Standard";
+  if (profile === "processing") return "Document processing";
+  return "Local model services";
+}
+
+/**
+ * Configure's two questions (#1998): Optional services, then the install
+ * wizard's own scanner question. Question 1 offers Standard and Document
+ * processing, the current one marked and the default; a local-model
+ * deployment gets `keep` first, as the default. No local-model profile, model
+ * name or download is ever offered. Back and Ctrl-C decline (130); end of
+ * input is an input failure (1).
+ */
+export function chooseConfiguration(terminal: InstallTerminal, existingProfile: DeploymentProfile, existingScanner: ScannerChoice): ConfigureChoice {
+  const localModel = existingProfile === "ai" || existingProfile === "full";
+  const mark = (profile: DeploymentProfile, label: string) => (profile === existingProfile ? `${label} (current)` : label);
+  const choices: InstallChoice[] = [
+    ...(localModel ? [["keep", "Keep the current services, including the local model server (current)"] as const] : []),
+    ["standard", mark("standard", STANDARD_ENTRY)],
+    ["processing", mark("processing", PROCESSING_ENTRY)],
+    ["back", "Back"],
+  ];
+  const choice = selectChoice(terminal, "Optional services", localModel ? "keep" : existingProfile, choices);
+  if (choice === "back") throw declined();
+  const profile = choice === "keep" ? existingProfile : (choice as DeploymentProfile);
+  return { profile, scanner: chooseScanner(terminal, existingScanner) };
 }

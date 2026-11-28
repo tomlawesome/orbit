@@ -3,7 +3,7 @@
 // parts run in parallel (#1377). Fixtures and helpers: install-test-support.mjs.
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
@@ -35,6 +35,7 @@ import {
   componentEvents,
   recoveryCommands,
   modelUpdateFixture,
+  appendLocalModelProfile,
 } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
@@ -47,7 +48,7 @@ describe("install.sh: the confirmed model download (#1456 decision, #1474)", () 
   function modelFixture() {
     const fixture = recoveryFixture();
     expect(runInstall(fixture.targetDir, fixture.environment).status).toBe(0);
-    appendFileSync(join(fixture.targetDir, ".env-orbit"), "OLLAMA_MODEL=llama3.2:1b\n");
+    appendLocalModelProfile(fixture.targetDir);
     const own = recognisedVolume("orbit");
     return {
       ...fixture,
@@ -116,17 +117,26 @@ describe("install.sh: audit Lows on the model download", () => {
     expect(`${result.stdout}\n${result.stderr}`).toContain(dockerReason);
   });
 
-  it("O-R3: a failed download on a service that was also not ready adds no waiting event of its own", () => {
-    const { targetDir, environment } = modelUpdateFixture();
+  // One update per test: an update now has a plan run and a backup, so two updates no longer fit one test.
+  describe("a download on a service that was also not ready", () => {
+    let waitingWhenDownloadWorked;
     const notReady = { FAKE_PROBE_FAIL: "orbit-ollama", FAKE_CONTAINERS: JSON.stringify({ "orbit-ollama": { status: "running", health: "starting" } }) };
-    const continues = (extra) => {
+    const waitingEvents = (extra) => {
+      const { targetDir, environment } = modelUpdateFixture();
       const result = runInstall(targetDir, { ...environment, ...notReady, ...extra });
       expect(result.status).toBe(0);
       return componentEvents(result.stdout, "ollama").filter((line) => / state=waiting .* action=continue /.test(line)).length;
     };
-    const downloadWorked = continues({});
-    const downloadFailed = continues({ FAKE_MODEL_PULL_FAIL: "1" });
-    expect(downloadFailed).toBeLessThanOrEqual(downloadWorked);
+
+    it("when the download worked: counts the waiting events", () => {
+      waitingWhenDownloadWorked = waitingEvents({});
+      expect(waitingWhenDownloadWorked).toBeGreaterThanOrEqual(0);
+    });
+
+    it("O-R3: a failed download on a service that was also not ready adds no waiting event of its own", () => {
+      expect(waitingWhenDownloadWorked, "the download-worked test must run first").toBeDefined();
+      expect(waitingEvents({ FAKE_MODEL_PULL_FAIL: "1" })).toBeLessThanOrEqual(waitingWhenDownloadWorked);
+    });
   });
 
   it("O-R2: the ready screen and claim line are already printed when the model download starts", async () => {
@@ -158,7 +168,9 @@ describe("install.sh: an update's failures are unchanged by the decision (#1456 
         FAKE_VOLUMES: own.volume,
         FAKE_PS: JSON.stringify(own.ps),
         FAKE_CONTAINER_IMAGES: JSON.stringify(own.images),
-        FAKE_PROBE_FAIL: service,
+        // After the start: a database that is already down before the plan is refused earlier, before any backup (#1985 decision 2, #1986).
+        FAKE_PROBE_FAIL_AFTER_UP: service,
+        FAKE_STATE_DIR: scratchDir("state"),
         FAKE_CONTAINERS: JSON.stringify({ [service]: facts }),
       },
       ["--update"],

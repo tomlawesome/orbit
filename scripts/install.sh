@@ -53,6 +53,8 @@ readonly database_volume_key="orbit-db-data"
 readonly -a deployment_volume_keys=(orbit-db-data orbit-documents-data orbit-clamav-data orbit-ollama-data)
 # Docker's words in a failure: at most this many characters (#1455), from the last docker_capture_bytes it wrote.
 readonly docker_output_bound=500 docker_capture_bytes=16384
+# This release's scripts/backup.sh, added to a folder without one (#1985): at most this many bytes.
+readonly update_backup_script_cap=1048576
 readonly image_repository="${registry}/${repository}"
 # ADR-0031 #7: byte-identical to cosign.pub (scripts/get-orbit.test.mjs also
 # checks this, and the copy embedded in scripts/get-orbit.sh, against the
@@ -92,6 +94,11 @@ readonly tika_readiness_probe='fetch("http://orbit-tika:9998/version", { cache: 
 print_usage() {
   printf 'Usage: %s [--plain] [--install|--update [--plan]|--repair] [--remove-old-undo-copies] | [--plain] --simulate\n' "$0" >&2
 }
+
+# #1998: Configure's answers reach the engine only from this script, for
+# the plan run and the apply run of a Configure (#2001); a value from the
+# caller never does.
+unset ORBIT_INSTALL_CONFIGURE_PROFILE ORBIT_INSTALL_CONFIGURE_SCANNER
 
 plain_mode=0
 simulate_mode=0
@@ -220,6 +227,24 @@ fi
 release_manifest_work_dir=""
 engine_work_dir=""
 update_readiness_work_dir=""
+# 1 once the readiness check got a ready answer: only then is the backup
+# measured (#1986, the note "measuring becomes its own step").
+update_readiness_ready=0
+# The backup's room (#1986). update_sizes_state: skipped (a run that is
+# not an --update, on a folder with no applied stamp, asks nothing), absent (no sizes line: the
+# database did not answer, or the measuring one-off printed none), unreadable, or ok.
+update_sizes_state=skipped
+update_data_bytes=""
+update_room_needs=""
+update_room_free=""
+# The free room below which a rollback would run out (#1986): worked out
+# once, in check_backup_room, for the plan line and the engine alike.
+update_room_rollback_needs=""
+# The backup folder, and its parents up to update_backup_dir_made_below, as
+# make_backup_dir made them once the plan passed: a run that then stops
+# removes them while still empty.
+update_backup_dir_made=0
+update_backup_dir_made_below=""
 cosign_usable=0
 compose_project_name=""
 installer_ui_loaded=0
@@ -326,6 +351,20 @@ stop_status=""
 failure_outlived_stop=0
 container_restarts=""
 declare -A restarts_before=()
+# An update's own backup and its write-ahead record (#1985): checkpoint
+# before apply. The record is orbit-install-backups/<stamp>/update-record in
+# its own dated folder (update_record_dir), the backup the file backup.sh
+# made and --verify accepted, and the files copy the apply run keeps there.
+update_record_dir=""
+update_record=""
+update_record_state=""
+update_record_from_image=""
+update_backup_path=""
+update_backup_work_dir=""
+update_files_dir=""
+update_apply_started=0
+update_database_down=0
+update_changed_nothing=0
 
 # installer-ui.sh renders this script's own phases (build note F6). It is
 # sourced only from the deployment the engine has just committed, which the
@@ -617,6 +656,10 @@ cleanup() {
     printf 'Orbit installer: could not remove a temporary directory: %s.\n' "$engine_work_dir" >&2 || true
     exit_status=1
   fi
+  # #1986: a run that stops leaves no backup folder it made and never used.
+  if [[ "$update_backup_dir_made" == 1 && "$exit_status" != 0 ]]; then
+    remove_unused_backup_dir
+  fi
   if [[ -n "$update_readiness_work_dir" ]]; then
     rm -rf -- "$update_readiness_work_dir" || true
   fi
@@ -624,6 +667,8 @@ cleanup() {
     printf 'Orbit installer: could not remove a temporary directory: %s.\n' "$release_manifest_work_dir" >&2 || true
     exit_status=1
   fi
+  # #1985: last, so its closing line is the last stderr line.
+  if declare -F update_record_at_exit >/dev/null; then update_record_at_exit || true; fi
   # #1915 O-R1: stty on the terminal from a background job stops it
   # (SIGTTOU), so only the terminal's foreground group restores it; TTOU is
   # ignored for a group that could not be told or that moves mid-restore.
@@ -976,12 +1021,18 @@ engine_host_identity() {
 # closed, so a piped `curl | bash` never feeds the rest of this script to
 # the engine. Sets engine_status.
 #
+# run_engine choose: the first run of an action the menu or auto-detect
+# chooses (#2001): `--action auto --choose`, with the input a full run has.
+# An update it chooses (Configure included) ends at the choice, before the
+# review; an install carries on in that run.
 # run_engine plan: the update's plan run (#1984): `--plan`, so the engine
 # stages nothing. It asks its questions on a terminal only: with machine
 # prompts it asks none, and stdin stays closed so the launcher's answers
-# are left for the apply run.
+# are left for the apply run. A Configure's plan run is given its two
+# answers (ORBIT_INSTALL_CONFIGURE_PROFILE and _SCANNER, #2001).
 # run_engine apply: the update's apply run after a plan, non-interactive:
-# the plan's choices come in the environment (ORBIT_INSTALL_PROFILE,
+# the plan's choices come in the environment (ORBIT_INSTALL_PROFILE, or a
+# Configure plan's ORBIT_INSTALL_CONFIGURE_PROFILE and _SCANNER, and
 # ORBIT_INSTALL_FOLDER_MOVED), with no terminal and no machine-prompt pipe.
 # run_engine apply-ask: the same apply run, given the terminal (or, with
 # machine prompts, the pipe) because the plan found required settings
@@ -1015,8 +1066,27 @@ run_engine() {
   [[ "$plain_mode" == 1 ]] && docker_args+=(-e ORBIT_INSTALLER_PLAIN=1)
   [[ -n "${COMPOSE_PROJECT_NAME:-}" ]] && docker_args+=(-e COMPOSE_PROJECT_NAME)
   case "$stage" in
-    plan) stage_args+=(--plan) ;;
+    plan)
+      stage_args+=(--plan)
+      # #2001: a Configure's answers, set by the main script after the choosing run.
+      [[ -z "${ORBIT_INSTALL_CONFIGURE_PROFILE+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_PROFILE)
+      [[ -z "${ORBIT_INSTALL_CONFIGURE_SCANNER+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_SCANNER)
+      ;;
+    # choose (#2001, replacing #1985 decision 1's auto-plan): the first run
+    # of an action the menu or auto-detect chooses, with the input a full
+    # run has; an update it chooses ends at the choice, an install carries on.
+    choose)
+      stage_args+=(--choose)
+      # #1998: the menu's Configure is refused at once, before its questions,
+      # when the database is not running (#1985 decision 2).
+      [[ "$update_database_down" != 1 ]] || docker_args+=(-e ORBIT_INSTALL_DATABASE_DOWN=1)
+      ;;
     apply | apply-ask)
+      # No apply run of an update without a verified backup (#1985).
+      [[ "$update_record_state" == backed-up && -n "$update_backup_path" && -n "$update_files_dir" ]] ||
+        fail_with backup-unverified retry "The update has no verified backup, so it was not applied. Run the update again."
+      update_apply_started=1
+      docker_args+=(-e ORBIT_INSTALL_UPDATE_FILES_DIR="$update_files_dir")
       stage_args+=(--planned)
       # What the plan saw, still in engine_outcome: the apply run refuses
       # when the deployment no longer matches it (#1984 review).
@@ -1025,7 +1095,12 @@ run_engine() {
         -e ORBIT_INSTALL_PLANNED_FROM_DIGEST="${engine_outcome[from-digest]}"
         -e ORBIT_INSTALL_PLANNED_TO_DIGEST="${engine_outcome[to-digest]}"
         -e ORBIT_INSTALL_PLANNED_FOLDER="${engine_outcome[folder]}"
+        -e ORBIT_INSTALL_PLANNED_FROM_PROFILE="${engine_outcome[from-profile]:-}"
+        -e ORBIT_INSTALL_PLANNED_FROM_SCANNER="${engine_outcome[from-scanner]:-}"
       )
+      # #1998: a Configure plan's answers, set by the main script for the plan run and this run only.
+      [[ -z "${ORBIT_INSTALL_CONFIGURE_PROFILE+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_PROFILE)
+      [[ -z "${ORBIT_INSTALL_CONFIGURE_SCANNER+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_SCANNER)
       ;;
   esac
 
@@ -1064,6 +1139,9 @@ run_engine() {
     -e ORBIT_INSTALL_SCANNER
     -e ORBIT_INSTALL_FOLDER_MOVED
     -e ORBIT_INSTALL_BACKUP_DIR="$update_backup_dir"
+    -e ORBIT_INSTALL_BACKUP_NEEDS="${update_room_free:+$update_room_needs}"
+    -e ORBIT_INSTALL_BACKUP_FREE="$update_room_free"
+    -e ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS="${update_room_free:+$update_room_rollback_needs}"
     -e ORBIT_CONFIGURE_PROMPTS
     -e ORBIT_CONFIGURE_APP_URL
     -e ORBIT_CONFIGURE_OIDC_ISSUER
@@ -1107,14 +1185,14 @@ read_engine_outcome() {
     [[ "$line" == *=* ]] || return 1
     case "$key" in
       status) [[ "$value" =~ ^(ok|failed|stopped|repair)$ ]] || return 1 ;;
-      fresh|model-pull|recreate|plan) [[ "$value" =~ ^[01]$ ]] || return 1 ;;
+      fresh|model-pull|recreate|plan|configure|choice) [[ "$value" =~ ^[01]$ ]] || return 1 ;;
       # The plan's facts (#1984); folder and backup-dir come percent-encoded.
       from-version|to-version) [[ "$value" =~ ^(none|v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]] || return 1 ;;
       from-digest|to-digest) [[ "$value" =~ ^(none|sha256:[0-9a-f]{64})$ ]] || return 1 ;;
       folder|backup-dir) [[ "$value" =~ ^/[A-Za-z0-9/._~%-]*$ && ${#value} -le 4096 ]] || return 1 ;;
       missing-config) [[ "$value" =~ ^([A-Z][A-Z0-9_]{0,63}( [A-Z][A-Z0-9_]{0,63}){0,15})?$ ]] || return 1 ;;
-      profile) [[ "$value" =~ ^(standard|processing|ai|full)$ ]] || return 1 ;;
-      scanner) [[ "$value" =~ ^(on|off)$ ]] || return 1 ;;
+      profile | from-profile) [[ "$value" =~ ^(standard|processing|ai|full)$ ]] || return 1 ;;
+      scanner | from-scanner) [[ "$value" =~ ^(on|off)$ ]] || return 1 ;;
       database-volume) [[ -z "$value" || "$value" =~ ^[a-z0-9][a-z0-9_-]*_orbit-db-data$ ]] || return 1 ;;
       drop-services) [[ "$value" =~ ^((orbit-tika|orbit-ollama)( (orbit-tika|orbit-ollama))?)?$ ]] || return 1 ;;
       phase|component|reason|action) [[ "$value" =~ ^[a-z][a-z-]{0,63}$ ]] || return 1 ;;
@@ -2296,6 +2374,7 @@ prune_old_undo_copies() {
   [[ -d "$root" && ! -L "$root" ]] || return 0
   ! stopping || return 0
   if [[ -n "$backup_dir" ]]; then live["${backup_dir##*/}"]=1; fi
+  if [[ -n "$update_record_dir" ]]; then live["${update_record_dir##*/}"]=1; fi
   smtp_read_record
   if [[ -n "$smtp_copy_dir" ]]; then live["${smtp_copy_dir##*/}"]=1; fi
 
@@ -2446,6 +2525,11 @@ start_services() {
   if [[ "$target_was_empty" != 1 && "${engine_outcome[recreate]:-0}" == 1 ]]; then
     printf 'Orbit installer: the containers were made in another folder; making them again from this folder.\n' || true
     recreate=(--force-recreate)
+  fi
+  # #1985: an update's record says started before `compose up` changes the
+  # running services.
+  if [[ -n "$update_record" ]] && ! update_write_record started; then
+    fail_with failure retry "The update's record could not be written before Orbit's services were started, so they were not changed; nothing was undone. Run the update again."
   fi
   compose_started=1
   local -a compose_argv
@@ -2877,6 +2961,9 @@ print_completion_screen() {
   for note in "${optional_notes[@]}"; do
     printf '%s\n' "$note"
   done
+  if [[ -n "$update_backup_path" ]]; then
+    printf 'The backup taken before this update is %s. Keep it until you are sure the new version is right; it is an ordinary Orbit backup.\n' "$update_backup_path"
+  fi
   printf 'Status: docker compose --env-file %s ps\n' "$environment_file"
   printf 'Logs: docker compose --env-file %s logs --tail 200\n' "$environment_file"
   # ADR-0022 section 1: the claim is generated in the running process's
@@ -2890,6 +2977,305 @@ print_completion_screen() {
   # gate. The administration screen carries its own persistent reminder
   # until a bundle is actually recorded.
   printf 'Export a recovery bundle now: run "bash scripts/backup.sh" then "bash scripts/export-recovery-bundle.sh <backup.tar>" in the deployment directory -- see "Exporting a recovery bundle" in the administrator guide. It is the only way back in if the encryption key is ever lost.\n'
+}
+
+# --- the update's own backup (#1985) ------------------------------------------
+#
+# Checkpoint before apply, with a write-ahead record (#1573 design, "The
+# backup" and "The update record"). After the plan run and before the apply
+# run, an update writes orbit-install-backups/<stamp>/update-record
+# (state=backing-up), runs the folder's own scripts/backup.sh, checks the
+# file it made with --verify, and records it (state=backed-up). Only then
+# does the apply run start, told to keep the previous files in
+# orbit-install-backups/<stamp>/files; the record then reads committed, and
+# started just before `compose up`. A healthy update removes the record and
+# the files copy and keeps the backup. Any doubt about the backup refuses the
+# update before the apply run, with Orbit running.
+
+# update_write_record <state>: the record, written to a temporary file beside
+# it and renamed over it (smtp_write_record's pattern), 0600.
+update_write_record() {
+  local tmp=""
+  [[ -n "$update_record" ]] || return 1
+  if tmp="$(mktemp "${update_record}.XXXXXX")" &&
+    ( umask 077 && {
+        printf 'from-image=%s\n' "$update_record_from_image" &&
+          printf 'to-image=%s\n' "$resolved_reference" &&
+          if [[ -n "$update_backup_path" ]]; then printf 'backup=%s\n' "$update_backup_path"; fi &&
+          printf 'state=%s\n' "$1"
+      } > "$tmp" ) &&
+    chmod 600 -- "$tmp" &&
+    mv -f -- "$tmp" "$update_record"; then
+    update_record_state="$1"
+    return 0
+  fi
+  [[ -z "$tmp" ]] || rm -f -- "$tmp" || true
+  return 1
+}
+
+# update_release_record_dir: this run's dated folder, once empty, and the
+# root this run made, each with rmdir, which removes nothing that is in them.
+update_release_record_dir() {
+  [[ -n "$update_record_dir" ]] || return 0
+  if rmdir -- "$update_record_dir" 2>/dev/null; then
+    update_record_dir=""
+    if [[ "$backup_root_created" == 1 ]]; then rmdir -- "$backup_root" 2>/dev/null || true; fi
+  fi
+  return 0
+}
+
+# update_remove_record: the record goes (nothing was changed, or the update
+# finished), then its emptied folder.
+update_remove_record() {
+  [[ -n "$update_record" ]] || return 0
+  rm -f -- "$update_record" || return 1
+  update_record=""
+  update_record_state=""
+  update_release_record_dir
+}
+
+refuse_update_database_down() {
+  installer_ui_phase=backup
+  installer_ui_component=backup
+  fail_with backup-failure retry "Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again."
+}
+
+# update_start_app_again: decision 7, after a failed backup or check that
+# another run does not own: Orbit is started whatever backup.sh's own trap
+# did. Bounded; stdin closed, as the probes'.
+update_start_app_again() {
+  local project
+  project="$(update_readiness_project_name)" || return 1
+  timeout --signal=TERM --kill-after=5s 120s \
+    docker compose --project-name "$project" --env-file "$environment_file" start orbit-app </dev/null >/dev/null 2>&1
+}
+
+# update_backup_tail <file>: at most docker_capture_bytes from the end of a
+# file backup.sh wrote, NUL bytes dropped, and without the line the cut
+# began part way through. Never reads the whole of a large file.
+update_backup_tail() {
+  local file="$1" size text
+  [[ -f "$file" && ! -L "$file" ]] || return 0
+  size="$(wc -c <"$file" 2>/dev/null)" || return 0
+  text="$({ tail -c "$docker_capture_bytes" -- "$file" | tr -d '\000'; } 2>/dev/null; printf x)" || return 0
+  text="${text%x}"
+  if [[ "$size" =~ ^[0-9]+$ ]] && ((size > docker_capture_bytes)); then
+    text="${text#*$'\n'}"
+  fi
+  printf '%s' "$text"
+}
+
+# update_backup_refused <reason> <backup.sh status> <message>: the update
+# stops before the apply run. backup.sh's own last stderr line is forwarded,
+# the record goes (the update was not applied), and Orbit is started again
+# unless another backup or restore owns it (exit 75).
+update_backup_refused() {
+  local reason="$1" status="$2" message="$3" line="" last="" text=""
+  if [[ -n "$update_backup_work_dir" ]]; then
+    text="$(update_backup_tail "${update_backup_work_dir}/err")"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      line="${line//[[:cntrl:]]/}"
+      [[ -z "$line" ]] || last="$line"
+    done <<<"$text"
+  fi
+  [[ -z "$last" ]] || installer_failure_notes+=("${last:0:400}")
+  update_remove_record || true
+  if [[ "$status" != 75 ]] && ! update_start_app_again; then
+    installer_failure_notes+=("Orbit could not be started again after the backup; start it from this folder (or run Repair).")
+  fi
+  fail_with "$reason" retry "$message"
+}
+
+# update_keep_earlier_records: decision 6. A record an earlier run left is
+# renamed in place to update-record.stopped (.2.stopped and on when that is
+# taken) and named; one that cannot be kept aside refuses the update.
+update_keep_earlier_records() {
+  local saved_options path stopped suffix
+  local -a records=()
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  records=("$backup_root"/*/update-record)
+  eval "$saved_options"
+  for path in "${records[@]}"; do
+    [[ "${path%/update-record}" != "$update_record_dir" ]] || continue
+    [[ -d "${path%/update-record}" && ! -L "${path%/update-record}" ]] || continue
+    stopped=""
+    for suffix in "" .2 .3 .4 .5 .6 .7 .8 .9; do
+      if [[ ! -e "${path}${suffix}.stopped" && ! -L "${path}${suffix}.stopped" ]]; then
+        stopped="${path}${suffix}.stopped"
+        break
+      fi
+    done
+    if [[ -z "$stopped" ]] || ! mv -- "$path" "$stopped"; then
+      fail_with failure retry "An earlier update's record, $(printf '%q' "$path"), could not be kept aside, so the update was not applied. Rename it yourself, then run the update again."
+    fi
+    printf 'Orbit installer: an earlier update in this folder did not finish; its record is kept as %s.\n' "$(printf '%q' "$stopped")" >&2 || true
+  done
+}
+
+# update_add_backup_script: decision 3. A folder with no scripts/backup.sh
+# (an older deployment) gets this release's copy from the image's bundled
+# assets, at the mode the apply run writes it, and says so.
+update_add_backup_script() {
+  local added="" refusal="This folder has no scripts/backup.sh, and this release's copy could not be added to take the update's backup, so the update was not applied."
+  [[ ! -e scripts/backup.sh && ! -L scripts/backup.sh ]] || return 0
+  if [[ ! -e scripts && ! -L scripts ]]; then
+    mkdir -- scripts || fail_with backup-failure retry "$refusal"
+  fi
+  [[ -d scripts && ! -L scripts ]] || fail_with backup-failure retry "$refusal"
+  added="$(mktemp "scripts/.backup.sh.XXXXXX")" || fail_with backup-failure retry "$refusal"
+  # Bounded in time like the other one-off docker calls here, and in bytes:
+  # a copy longer than update_backup_script_cap is refused, never cut short.
+  if ! timeout --signal=TERM --kill-after=10s 60s \
+    docker run --rm --network none --entrypoint cat "$resolved_reference" "${bundled_assets_root}/scripts/backup.sh" </dev/null 2>/dev/null |
+    head -c "$((update_backup_script_cap + 1))" >"$added" ||
+    [[ ! -s "$added" ]] || (($(wc -c <"$added") > update_backup_script_cap)) ||
+    ! chmod 644 -- "$added" || ! mv -f -- "$added" scripts/backup.sh; then
+    rm -f -- "$added" || true
+    fail_with backup-failure retry "$refusal"
+  fi
+  printf "Orbit installer: this folder had no scripts/backup.sh; this release's copy was added to take the update's backup.\n" >&2 || true
+}
+
+# take_update_backup: the backup phase, after the plan run and before the
+# apply run. Returns only with a verified backup recorded as backed-up;
+# every other way out refuses the update.
+take_update_backup() {
+  local saved_phase="$installer_ui_phase" saved_component="$installer_ui_component" saved_backup_dir="$backup_dir"
+  local status=0 line path="" work text="" saved_options existing name="" path_folder="" backup_folder=""
+  local -A backups_before=()
+  installer_ui_phase=backup
+  installer_ui_component=backup
+
+  # This update's own dated folder, made like a fresh install's.
+  backup_root="${target_dir}/orbit-install-backups"
+  backup_dir=""
+  prepare_backup_dir required
+  update_record_dir="$backup_dir"
+  backup_dir="$saved_backup_dir"
+  installer_ui_phase=backup
+  installer_ui_component=backup
+  installer_ui_event backup backup running backup-point start
+
+  update_keep_earlier_records
+  update_add_backup_script
+  is_regular_non_symlink_file scripts/backup.sh ||
+    fail_with backup-failure retry "This folder's scripts/backup.sh is not a regular file; the update's backup could not be taken, so the update was not applied."
+
+  update_record_from_image="$(read_environment_value ORBIT_IMAGE 2>/dev/null || true)"
+  update_record_from_image="${update_record_from_image//[[:cntrl:]]/}"
+  update_record="${update_record_dir}/update-record"
+  update_files_dir="orbit-install-backups/${update_record_dir##*/}/files"
+  update_write_record backing-up ||
+    fail_with backup-failure retry "The update's record could not be written in $(printf '%q' "$update_record_dir") before its backup, so the update was not applied."
+
+  update_backup_work_dir="$(mktemp -d "${TMPDIR:-/tmp}/orbit-update-backup.XXXXXX")" ||
+    fail_with backup-failure retry "Could not create a private temporary directory for the update's backup, so the update was not applied."
+  work="$update_backup_work_dir"
+  chmod 700 -- "$work" ||
+    fail_with backup-failure retry "Could not restrict the update backup's temporary directory, so the update was not applied."
+
+  # The backups already in the folder: the one this run takes must be new.
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  for existing in "$update_backup_dir"/orbit-*.tar; do
+    backups_before["${existing##*/}"]=1
+  done
+  eval "$saved_options"
+
+  # The installed release's copy, run from this folder as a person would. Its
+  # output goes to files, never to a stream a launcher may have closed.
+  ORBIT_BACKUP_DIR="$update_backup_dir" bash scripts/backup.sh >"${work}/out" 2>"${work}/err" </dev/null || status=$?
+  if [[ "$status" == 75 ]]; then
+    update_backup_refused backup-failure 75 "Another backup or restore is running in this folder; the update's backup could not be taken, so the update was not applied. Wait for it to finish, then run the update again."
+  elif [[ "$status" != 0 ]]; then
+    update_backup_refused backup-failure "$status" "The update's backup could not be taken (backup.sh exit status ${status}), so the update was not applied. Fix the cause above, then run the update again."
+  fi
+  text="$(update_backup_tail "${work}/out")"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" != "Orbit backup created: "* ]] || path="${line#Orbit backup created: }"
+  done <<<"$text"
+  # The file it names must be a new orbit-*.tar directly in the folder this
+  # run gave it (physical paths compared), and a regular file.
+  name="${path##*/}"
+  if [[ "$path" == /* && "$path" != *[[:cntrl:]]* && "$name" == orbit-*.tar ]]; then
+    path_folder="$(cd -P -- "${path%/*}/" 2>/dev/null && pwd -P)" || path_folder=""
+    backup_folder="$(cd -P -- "$update_backup_dir" 2>/dev/null && pwd -P)" || backup_folder=""
+  fi
+  if [[ -z "$path_folder" || "$path_folder" != "$backup_folder" || -n "${backups_before["$name"]:-}" ]] ||
+    ! is_regular_non_symlink_file "$path"; then
+    update_backup_refused backup-failure 1 "backup.sh did not name a new backup file in $(printf '%q' "$update_backup_dir"), so the update was not applied. Run the update again; if this repeats, run bash scripts/backup.sh yourself to see why."
+  fi
+
+  status=0
+  ORBIT_BACKUP_DIR="$update_backup_dir" bash scripts/backup.sh --verify "$path" >"${work}/verify-out" 2>"${work}/err" </dev/null || status=$?
+  if [[ "$status" == 75 ]]; then
+    update_backup_refused backup-unverified 75 "Another backup or restore is running in this folder; the update's backup $(printf '%q' "$path") could not be checked, so the update was not applied. Wait for it to finish, then run the update again."
+  elif [[ "$status" != 0 ]]; then
+    update_backup_refused backup-unverified "$status" "The update's backup $(printf '%q' "$path") did not pass its check (backup.sh --verify exit status ${status}), so the update was not applied. Fix the cause above, then run the update again."
+  fi
+
+  update_backup_path="$path"
+  update_write_record backed-up ||
+    fail_with backup-failure retry "The update's record could not be written in $(printf '%q' "$update_record_dir") after its backup, so the update was not applied."
+  rm -rf -- "$work" || true
+  update_backup_work_dir=""
+  installer_ui_event backup backup completed backup-verified verify
+  printf 'update backup path=%s\n' "$update_backup_path" || true
+  installer_ui_phase="$saved_phase"
+  installer_ui_component="$saved_component"
+}
+
+# update_apply_changed_nothing: decision 5. An apply run that failed or was
+# cancelled, leaving no files copy and no staging directory, changed nothing
+# here: the record goes and the backup is kept; the exit names it.
+update_apply_changed_nothing() {
+  local saved_options
+  local -a staging=()
+  [[ -n "$update_record" && "$update_apply_started" == 1 ]] || return 0
+  [[ ! -e "${update_record_dir}/files" && ! -L "${update_record_dir}/files" ]] || return 0
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  staging=(.orbit-install-staging*)
+  eval "$saved_options"
+  ((${#staging[@]} == 0)) || return 0
+  update_remove_record || return 0
+  update_changed_nothing=1
+}
+
+# finish_update_record: a healthy update. The record and the files copy go;
+# the backup stays. One that cannot be removed is named, and does not fail a
+# finished update.
+finish_update_record() {
+  [[ -n "$update_record" ]] || return 0
+  if rm -rf -- "${update_record_dir:?}/files" && rm -f -- "$update_record"; then
+    update_record=""
+    update_record_state=""
+    update_release_record_dir
+    return 0
+  fi
+  printf "Orbit installer: the update finished, but its record or its copy of the previous files could not be removed from %s; remove them yourself.\n" "$(printf '%q' "$update_record_dir")" >&2 || true
+  return 0
+}
+
+# update_record_at_exit: from the exit trap. A record whose apply run never
+# started goes (nothing was changed); one an apply run may have acted on
+# stays for the next run. When the update changed nothing after its backup,
+# the last stderr line names the backup.
+update_record_at_exit() {
+  if [[ -n "$update_backup_work_dir" ]]; then
+    rm -rf -- "$update_backup_work_dir" || true
+    update_backup_work_dir=""
+  fi
+  if [[ -n "$update_record" && "$update_apply_started" != 1 ]]; then
+    if update_remove_record && [[ -n "$update_backup_path" ]]; then update_changed_nothing=1; fi
+  elif [[ -z "$update_record" ]]; then
+    update_release_record_dir
+  fi
+  if [[ "$update_changed_nothing" == 1 && -n "$update_backup_path" ]]; then
+    printf 'Orbit installer: the update changed nothing. The backup it took first is %s.\n' "$(printf '%q' "$update_backup_path")" >&2 || true
+  fi
 }
 
 # --- the bootstrap ------------------------------------------------------------
@@ -3062,14 +3448,16 @@ remove_update_readiness_one_off() {
   timeout --signal=TERM --kill-after=1s 10s docker rm -f "$1" </dev/null >/dev/null 2>&1 || true
 }
 
-# stop_update_readiness_one_off <subshell-pid> <name>: after an interrupt.
-# TERM to timeout, which passes it on to the one-off; a one-off still there
-# after 10 s is killed; then its container is removed. Every step bounded.
+# stop_update_readiness_one_off <subshell-pid> <name> [<pid-file>]: after an
+# interrupt. TERM to timeout, which passes it on to the one-off (or, for the
+# measuring one-off, which runs under no timeout, to its compose client, whose
+# pid is in <pid-file>); a one-off still there after 10 s is killed; then its
+# container is removed. Every step bounded.
 stop_update_readiness_one_off() {
-  local subshell_pid="$1" name="$2" timeout_pid="" tries
+  local subshell_pid="$1" name="$2" pid_file="${3:-$update_readiness_work_dir/timeout.pid}" timeout_pid="" tries
   # The subshell writes timeout's pid first thing; give it a moment.
   for ((tries = 0; tries < 20; tries++)); do
-    timeout_pid="$(cat -- "$update_readiness_work_dir/timeout.pid" 2>/dev/null || true)"
+    timeout_pid="$(cat -- "$pid_file" 2>/dev/null || true)"
     [[ ! "$timeout_pid" =~ ^[0-9]+$ ]] || break
     kill -0 "$subshell_pid" 2>/dev/null || break
     sleep 0.1
@@ -3090,8 +3478,30 @@ stop_update_readiness_one_off() {
 
 readonly update_readiness_could_not_check="Orbit could not check whether the database is ready for this release; see the lines above."
 
+# update_one_off_compose_file: as restore.sh's run_engine: Docker will not
+# mount a missing secret file, so without the key file an update one-off
+# (the readiness check, the measuring step) adds the overlay that points it
+# at /dev/null, keeping the compose files Compose would use otherwise. Prints
+# that COMPOSE_FILE; returns 1, printing nothing, when the key file is there.
+update_one_off_compose_file() {
+  [[ ! -e .orbit-secrets/document-kek && ! -L .orbit-secrets/document-kek ]] || return 1
+  local compose_files="${COMPOSE_FILE:-}" separator="${COMPOSE_PATH_SEPARATOR:-}"
+  [[ -n "$compose_files" ]] || compose_files="$(read_environment_value COMPOSE_FILE 2>/dev/null || true)"
+  [[ -n "$separator" ]] || separator="$(read_environment_value COMPOSE_PATH_SEPARATOR 2>/dev/null || true)"
+  if [[ -z "$compose_files" ]]; then
+    compose_files=docker-compose.yml
+    [[ ! -e docker-compose.override.yml ]] || compose_files+="${separator:-:}docker-compose.override.yml"
+  fi
+  printf '%s' "${compose_files}${separator:-:}docker-compose.no-document-key.yml"
+}
+
 check_update_readiness() {
-  [[ -n "$(read_environment_value ORBIT_CONFIG_APPLIED_VERSION 2> /dev/null || true)" ||
+  # Every --update asks, stamped or not (#1986): an install from before the
+  # applied stamp holds real data, and its backup is measured only after a
+  # ready answer. Otherwise only an install with the stamp: a fresh one
+  # never runs it.
+  [[ "$requested_action" == update ||
+    -n "$(read_environment_value ORBIT_CONFIG_APPLIED_VERSION 2> /dev/null || true)" ||
     -n "$(read_environment_value ORBIT_CONFIG_APPLIED_DIGEST 2> /dev/null || true)" ]] ||
     return 0 # a fresh install
   # Local: compose() and the probe read it; the name install.sh uses after
@@ -3100,22 +3510,27 @@ check_update_readiness() {
   compose_project_name="$(update_readiness_project_name)" ||
     fail_with update-readiness retry "$update_readiness_could_not_check"
   if ! probe_database_health; then
+    # #1985 decision 2: an update cannot take its backup from a database that
+    # is not running, so it stops here, before the plan run (and before the
+    # measuring step and the room check of #1986, which then measure
+    # nothing). An action the menu or auto-detect will choose is refused
+    # once it is known to be an update.
+    update_sizes_state=absent
+    case "$requested_action" in
+      update) refuse_update_database_down ;;
+      "")
+        update_database_down=1
+        return 0
+        ;;
+    esac
     printf 'Orbit installer: the database did not answer its health check, so the update readiness check will run when Orbit starts.\n' >&2 || true
     return 0
   fi
-  # As restore.sh's run_engine: Docker will not mount a missing secret file,
-  # so without the key file this one call adds the overlay that points it at
-  # /dev/null, keeping the compose files Compose would use otherwise.
+  # Without the key file, the overlay that points it at /dev/null.
   local -x ORBIT_IMAGE="$resolved_reference"
-  if [[ ! -e .orbit-secrets/document-kek && ! -L .orbit-secrets/document-kek ]]; then
-    local compose_files="${COMPOSE_FILE:-}" separator="${COMPOSE_PATH_SEPARATOR:-}"
-    [[ -n "$compose_files" ]] || compose_files="$(read_environment_value COMPOSE_FILE 2>/dev/null || true)"
-    [[ -n "$separator" ]] || separator="$(read_environment_value COMPOSE_PATH_SEPARATOR 2>/dev/null || true)"
-    if [[ -z "$compose_files" ]]; then
-      compose_files=docker-compose.yml
-      [[ ! -e docker-compose.override.yml ]] || compose_files+="${separator:-:}docker-compose.override.yml"
-    fi
-    local -x COMPOSE_FILE="${compose_files}${separator:-:}docker-compose.no-document-key.yml"
+  local overlay
+  if overlay="$(update_one_off_compose_file)"; then
+    local -x COMPOSE_FILE="$overlay"
   fi
   # stdout is the engine's answer; its stderr (and Compose's) passes through.
   # Bounded like the other probes: a database that accepts the connection and
@@ -3168,7 +3583,11 @@ check_update_readiness() {
   output="$(<"$update_readiness_work_dir/output")" || output=""
   rm -rf -- "$update_readiness_work_dir" || true
   update_readiness_work_dir=""
-  ((status != 0)) || return 0
+  if ((status == 0)); then
+    # Ready: the measuring step comes later, as its own one-off (#1986).
+    update_readiness_ready=1
+    return 0
+  fi
   ((status < 128 && status != 124)) || remove_update_readiness_one_off "$preflight_name"
   ((status != 124)) ||
     installer_failure_notes+=("The update readiness check did not finish within ${update_readiness_timeout_seconds} s, so it was stopped.")
@@ -3186,6 +3605,365 @@ check_update_readiness() {
     fail_with update-readiness retry "$last"
   fi
   fail_with update-readiness retry "$update_readiness_could_not_check"
+}
+
+# --- the backup's room (#1986) ------------------------------------------------
+#
+# The #1573 design's "Room", in restore.sh's check_capacity shape: a capacity
+# check before the checkpoint. The new image's `orbit update --measure`
+# reports the size of the database and of the document tree, as its own step
+# with no time limit (measure_update_sizes); the backup needs about twice their
+# sum (the bundle and its scratch), a rollback about that again. Free space
+# in the backup folder's filesystem below the backup's needs refuses the
+# update before anything changes; below `rollback-needs` (twice them,
+# check_backup_room), the plan line says rollback-room=no.
+
+readonly backup_database_not_running="Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again."
+readonly backup_sizes_not_measured="Orbit couldn't measure its database and documents, so the update cannot check there is room for its backup. Nothing has changed. Run the update again; if it stops here again, keep these lines when you ask for help."
+readonly backup_sizes_unreadable="Orbit could not read the size of its data, so the update cannot check there is room for its backup. Check that Orbit is running from this folder (or run Repair), then run the update again."
+
+# read_update_sizes <sizes-lines>
+#
+# The one `update-measure: sizes database=<bytes> documents=<bytes>` line:
+# two plain decimals of at most 18 digits (below 1 EB, so twice their sum
+# fits in bash's arithmetic). Any other line that starts like it, or a
+# second one, is unreadable. Given the measuring one-off's sizes-shaped
+# lines, at most two (update_measure_reader keeps no more).
+read_update_sizes() {
+  local line found=0 database="" documents=""
+  local pattern='^update-measure: sizes database=(0|[1-9][0-9]{0,17}) documents=(0|[1-9][0-9]{0,17})$'
+  while IFS= read -r line; do
+    [[ "$line" == "update-measure: sizes"* ]] || continue
+    found=$((found + 1))
+    if ((found == 1)) && [[ "$line" =~ $pattern ]]; then
+      database="${BASH_REMATCH[1]}"
+      documents="${BASH_REMATCH[2]}"
+    else
+      database=""
+    fi
+  done <<< "$1"
+  if ((found == 0)); then
+    update_sizes_state=absent
+  elif [[ -z "$database" ]] || ((found > 1)); then
+    update_sizes_state=unreadable
+  else
+    update_sizes_state=ok
+    update_data_bytes=$((database + documents))
+  fi
+}
+
+# --- measuring the backup's sizes (#1986) ------------------------------------
+#
+# The note on #1986, "measuring becomes its own step": a bounded readiness
+# probe (check_update_readiness, 60 s), then a separate unbounded job that
+# reports a heartbeat and can be interrupted. After a ready answer, the new
+# image's `orbit update --measure` runs as a second named one-off with no
+# time limit: measuring a large document tree takes as long as it takes.
+# The heartbeat is the engine's own progress lines, not the installer's
+# clock, so a measurement that has hung is one a person can see stop: a
+# waiting event at most once a poll interval, and only for output the
+# engine printed since the last event, counted at the poll before (so a
+# burst of output just before the one-off exits is not mistaken for
+# progress). An interrupt stops and removes the one-off as the readiness
+# check does, and nothing has changed. What the installer keeps of the
+# one-off's stdout stays bounded however long it runs, and no amount of
+# progress can push the sizes line out: the reader keeps at most
+# update_measure_line_cap bytes of each line, and a count of the lines, the
+# first two sizes-shaped lines (a second makes them unreadable) and, for a
+# failure, the first 20 lines as notes, as the readiness check keeps its
+# own. Nothing stands between the one-off and the reader: a filter writing
+# to a pipe holds its output back (`cut` until about 4 KB), and the
+# heartbeat would not move.
+
+readonly update_measure_line_cap=1024
+
+# update_measure_event <state> <action> <words>: the measuring step's
+# backup-space event, out as it happens. The measuring step always comes
+# before the engine runs, so installer-ui.sh is not loaded yet (it is
+# sourced only from the deployment the engine commits) and events are
+# queued, to come out after the engine has run; a heartbeat that waits for
+# the engine is no heartbeat. So on a plain stream the queue (this event
+# last) is written now, in the order and form it would have had. On a
+# terminal the event's plain words are written now, on stderr; the starting
+# event is also queued once, to be shown in the terminal's own form as
+# before, and a heartbeat is never queued, so no stale heartbeat is
+# replayed later.
+update_measure_event() {
+  if [[ "$plain_mode" != 1 && "${ORBIT_INSTALLER_PLAIN:-0}" != 1 && -t 1 && ! -v NO_COLOR && "${TERM:-}" != dumb ]]; then
+    [[ "$1" == waiting ]] || installer_ui_event backup backup "$1" backup-space "$2"
+    printf 'Orbit installer: %s\n' "$3" >&2 || true
+  else
+    installer_ui_event backup backup "$1" backup-space "$2"
+    flush_pending_ui_events 2>/dev/null || true
+  fi
+}
+
+# update_measure_reader <work-dir>: the end of the measuring one-off's
+# pipeline, reading its stdout straight from the pipe, so each line is acted
+# on as it arrives. Writes `seen` (lines begun so far), `sizes` and `notes`
+# there; returns 1 when it cannot write one of them. A line is read in
+# pieces: `read -n` under LC_ALL=C returns after update_measure_line_cap
+# bytes, or at a newline, which it consumes and does not keep. The first
+# piece is the line as kept; a full-length piece may have more behind it,
+# which is read and thrown away piece by piece up to the newline, so a line
+# of any length is never held whole and costs no more than its bytes. A
+# piece shorter than the cap ended its line (an empty one: the newline just
+# after a full piece). At the end of input with no newline, read fails with
+# what it read, which still counts as a line. bash drops a NUL byte without
+# counting it, so a NUL neither ends a piece nor shortens one.
+update_measure_reader() {
+  local dir="$1" piece line more=1 rest=0 seen=0 sizes=0 notes=0
+  local LC_ALL=C
+  while ((more)); do
+    piece=""
+    IFS= read -r -n "$update_measure_line_cap" piece || more=0
+    if ((rest)); then
+      ((${#piece} == update_measure_line_cap)) || rest=0
+      continue
+    fi
+    ((more)) || [[ -n "$piece" ]] || break
+    ((${#piece} < update_measure_line_cap)) || rest=1
+    seen=$((seen + 1))
+    if [[ "$piece" == "update-measure: sizes"* ]] && ((sizes < 2)); then
+      printf '%s\n' "$piece" >>"$dir/sizes" || return 1
+      sizes=$((sizes + 1))
+    fi
+    if ((notes < 20)); then
+      line="${piece//[[:cntrl:]]/}"
+      if [[ -n "$line" ]]; then
+        printf '%s\n' "${line:0:400}" >>"$dir/notes" || return 1
+        notes=$((notes + 1))
+      fi
+    fi
+    printf '%s\n' "$seen" >"$dir/seen" || return 1
+  done
+}
+
+# measure_update_sizes
+#
+# On an update whose readiness check got a ready answer (an --update, or
+# one the menu chose, after its choosing run, #2001), before the room
+# check and the plan run: emits the backup's starting event once, runs the
+# measuring one-off and reads its sizes line into update_sizes_state. A
+# one-off that exits 0 leaves the sizes (ok, unreadable or absent) to the
+# room check and refuse_without_sizes, as before; one that fails refuses
+# here, before the plan run, with its lines as notes.
+measure_update_sizes() {
+  [[ "$update_readiness_ready" == 1 ]] || return 0
+  installer_ui_phase=backup
+  installer_ui_component=backup
+  local compose_project_name overlay status=0 measure_pid interrupted="" line sizes=""
+  local -a statuses
+  local measure_name="orbit-update-measure-$$" beat_at seen snapshot=0 reported=0
+  local started="$SECONDS"
+  update_measure_event starting check "Measuring Orbit's database and documents for the backup."
+  compose_project_name="$(update_readiness_project_name)" ||
+    fail_with backup-space retry "$backup_sizes_not_measured"
+  local -x ORBIT_IMAGE="$resolved_reference"
+  if overlay="$(update_one_off_compose_file)"; then
+    local -x COMPOSE_FILE="$overlay"
+  fi
+  local -a compose_argv
+  compose_command_line
+  update_readiness_work_dir="$(mktemp -d "${TMPDIR:-/tmp}/orbit-update-measure.XXXXXX")" ||
+    fail_with backup-space retry "$backup_sizes_not_measured"
+  trap -p INT TERM HUP >"$update_readiness_work_dir/traps" ||
+    fail_with backup-space retry "$backup_sizes_not_measured"
+  trap 'interrupted=130' INT; trap 'interrupted=143' TERM; trap 'interrupted=129' HUP
+  (
+    trap - INT TERM HUP
+    set +e # the one-off's own status, then the reader's
+    # The first element writes its own pid and becomes the compose client,
+    # so an interrupt can reach it; no `timeout` (#1986). Its stdout goes
+    # straight to the reader. A reader that fails is a failed measurement.
+    { printf '%s' "$BASHPID" >"$update_readiness_work_dir/one-off.pid"
+      exec "${compose_argv[@]}" run --rm --no-deps -T --name "$measure_name" -v "${target_dir}:/orbit-deploy:ro" \
+        --entrypoint node orbit-app /opt/orbit/cli/orbit.js update --measure --dir /orbit-deploy </dev/null; } |
+      update_measure_reader "$update_readiness_work_dir"
+    statuses=("${PIPESTATUS[@]}")
+    ((statuses[0] == 0)) || exit "${statuses[0]}"
+    ((statuses[1] == 0)) || exit 1
+    exit 0
+  ) &
+  measure_pid=$!
+  # The beat is timed by the clock, not by counting the 0.1 s polls: on a
+  # busy host each `sleep` takes longer, and counted polls would stretch a
+  # beat past a short measurement. SECONDS, as the installer's other
+  # deadlines: a beat comes at the first poll after the whole second it is
+  # due, so beats keep one poll interval apart on average and never drift.
+  beat_at="$SECONDS"
+  while [[ -z "$interrupted" ]] && kill -0 "$measure_pid" 2>/dev/null; do
+    sleep 0.1
+    ((SECONDS - beat_at >= 10#$readiness_poll_seconds)) || continue
+    beat_at="$SECONDS"
+    if ((snapshot > reported)) && [[ -z "$interrupted" ]] && kill -0 "$measure_pid" 2>/dev/null; then
+      update_measure_event waiting wait "Still measuring Orbit's database and documents for the backup ($((SECONDS - started)) s)."
+      reported="$snapshot"
+    fi
+    seen=""
+    { read -r seen <"$update_readiness_work_dir/seen"; } 2>/dev/null || true
+    [[ ! "$seen" =~ ^[0-9]{1,18}$ ]] || snapshot="$seen"
+  done
+  if [[ -n "$interrupted" ]]; then
+    stop_update_readiness_one_off "$measure_pid" "$measure_name" "$update_readiness_work_dir/one-off.pid"
+    exit "$interrupted"
+  fi
+  wait "$measure_pid" || status=$?
+  trap - INT TERM HUP
+  eval "$(<"$update_readiness_work_dir/traps")"
+  # A signal between the loop and the restore: the client has ended, but
+  # the one-off may outlive it, so its container is removed too.
+  if [[ -n "$interrupted" ]]; then
+    remove_update_readiness_one_off "$measure_name"
+    exit "$interrupted"
+  fi
+  if ((status == 0)); then
+    [[ ! -f "$update_readiness_work_dir/sizes" ]] || sizes="$(<"$update_readiness_work_dir/sizes")" || sizes=""
+    rm -rf -- "$update_readiness_work_dir" || true
+    update_readiness_work_dir=""
+    read_update_sizes "$sizes"
+    return 0
+  fi
+  # A failed run's figures are never used. The one-off may outlive its
+  # client, so its container is removed (bounded, failure ignored).
+  remove_update_readiness_one_off "$measure_name"
+  if [[ -f "$update_readiness_work_dir/notes" ]]; then
+    while IFS= read -r line; do
+      installer_failure_notes+=("$line")
+    done <"$update_readiness_work_dir/notes"
+  fi
+  rm -rf -- "$update_readiness_work_dir" || true
+  update_readiness_work_dir=""
+  fail_with backup-space retry "$backup_sizes_not_measured"
+}
+
+# human_size <bytes> [down]: as a person reads it (note 72693): binary
+# units labelled MB and GB, to one decimal, GB from 1024.0 MB; rounded up,
+# or down with "down" (free space, so a refusal never reads "1.2 GB needed,
+# 1.2 GB free"). The engine's formatBackupSize gives the same words.
+human_size() {
+  local bytes="$1" tenths label=MB up=1
+  [[ "${2:-}" != down ]] || up=0
+  tenths=$(((bytes / 1048576) * 10 + ((bytes % 1048576) * 10 + up * 1048575) / 1048576))
+  if ((tenths >= 10240)); then
+    tenths=$(((bytes / 1073741824) * 10 + ((bytes % 1073741824) * 10 + up * 1073741823) / 1073741824))
+    label=GB
+  fi
+  printf '%d.%d %s' "$((tenths / 10))" "$((tenths % 10))" "$label"
+}
+
+# backup_room_free_bytes <folder>
+#
+# The free space, in bytes, available to this user on the filesystem the
+# folder is on, or its nearest existing parent's while it does not exist
+# yet: a folder not yet made is not a mount point, so it will be made on
+# that filesystem. `stat -f`'s available blocks times its block size (GNU,
+# and BusyBox where it has it); else `df -Pk`'s Avail, found as the number
+# before the first Capacity-shaped field ("NN%") after three numbers, so a
+# space in the device name or the mount point cannot shift it. The answer
+# is capped at 999999999999999999 bytes (18 digits, what the engine reads),
+# without bash arithmetic wrapping. Returns 1 when it cannot be measured, or
+# when the path is there but is not a folder.
+backup_room_free_bytes() {
+  local folder="$1" kib answer
+  while [[ ! -e "$folder" && ! -L "$folder" ]]; do
+    folder="$(dirname -- "$folder")"
+  done
+  [[ -d "$folder" ]] || return 1
+  if answer="$(stat -f -c '%a %S' -- "$folder" 2>/dev/null)" &&
+    [[ "$answer" =~ ^(0|[1-9][0-9]*)\ ([1-9][0-9]{0,6})$ ]]; then
+    backup_room_capped_product "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+    return 0
+  fi
+  kib="$(df -Pk -- "$folder" 2>/dev/null | awk 'NR == 2 {
+    for (i = 5; i <= NF; i++) if ($i ~ /^[0-9]+%$/ && $(i - 1) ~ /^[0-9]+$/ && $(i - 2) ~ /^[0-9]+$/ && $(i - 3) ~ /^[0-9]+$/) { print $(i - 1); exit }
+  }')" || return 1
+  [[ "$kib" =~ ^(0|[1-9][0-9]*)$ ]] || return 1
+  backup_room_capped_product "$kib" 1024
+}
+
+# backup_room_capped_product <count> <size>
+#
+# Prints count times size (both plain decimal, size at most 7 digits),
+# or 999999999999999999 when the product would be larger. A count of 19
+# digits or more is capped before any arithmetic, so nothing wraps.
+backup_room_capped_product() {
+  local count="$1" size="$2" cap=999999999999999999
+  if (( ${#count} > 18 )) || (( count > cap / size )); then
+    printf '%s' "$cap"
+  else
+    printf '%s' "$((count * size))"
+  fi
+}
+
+# remove_unused_backup_dir
+#
+# Removes the backup folder make_backup_dir made, and the parents it made,
+# while each is still empty (rmdir refuses otherwise, so a backup is kept).
+remove_unused_backup_dir() {
+  local dir="$update_backup_dir"
+  while [[ "$dir" != "$update_backup_dir_made_below" && "$dir" != / ]] && rmdir -- "$dir" 2>/dev/null; do
+    dir="$(dirname -- "$dir")"
+  done
+  return 0
+}
+
+# check_backup_room
+#
+# Before the plan run, with the sizes read (#1986; the measuring step has
+# emitted the backup's starting event): measures the free space of the
+# backup folder, or of its nearest existing parent while it is missing,
+# into update_room_free, making nothing, and refuses when it is below the
+# backup's needs. It also works out update_room_rollback_needs, the free
+# room below which a rollback would run out: twice the needs, capped like
+# the free space so it is always a byte count the engine reads. Before
+# the plan run, so a person short of room is never asked "Start the
+# update?" (or a Configure's "Apply these choices?") first, however the
+# update was chosen (#2001); a refusal leaves nothing behind.
+check_backup_room() {
+  installer_ui_phase=backup
+  installer_ui_component=backup
+  update_room_needs=$((2 * update_data_bytes))
+  update_room_rollback_needs="$(backup_room_capped_product "$update_room_needs" 2)"
+  update_room_free="$(backup_room_free_bytes "$update_backup_dir")" ||
+    fail_with backup-space retry "Could not measure the free space in ${update_backup_dir}, so the update cannot check there is room for its backup. Check that it is a folder this user can read, or set ORBIT_BACKUP_DIR to one, then run the update again."
+  ((update_room_free >= update_room_needs)) ||
+    fail_with backup-space retry "Not enough room for the backup: about $(human_size "$update_room_needs") is needed in ${update_backup_dir} and $(human_size "$update_room_free" down) is free. Free some space, or set ORBIT_BACKUP_DIR to a folder with room, then run the update again."
+}
+
+# make_backup_dir
+#
+# Once the plan has passed, before the apply run (#1986): makes the backup
+# folder mode 0700, as backup.sh does, and its parents with the usual mode,
+# remembering what it made so a run that then stops removes them again
+# while still empty.
+make_backup_dir() {
+  [[ ! -e "$update_backup_dir" && ! -L "$update_backup_dir" ]] || return 0
+  installer_ui_phase=backup
+  installer_ui_component=backup
+  update_backup_dir_made_below="$(dirname -- "$update_backup_dir")"
+  while [[ ! -e "$update_backup_dir_made_below" && ! -L "$update_backup_dir_made_below" && "$update_backup_dir_made_below" != / ]]; do
+    update_backup_dir_made_below="$(dirname -- "$update_backup_dir_made_below")"
+  done
+  update_backup_dir_made=1
+  { mkdir -p -- "$(dirname -- "$update_backup_dir")" && mkdir -m 700 -- "$update_backup_dir"; } ||
+    fail_with backup-space retry "Could not create the backup folder ${update_backup_dir}. Check that its parent folder is writable by this user, or set ORBIT_BACKUP_DIR to a folder that is, then run the update again."
+}
+
+# refuse_without_sizes
+#
+# After the plan run, so the engine's own refusals (a folder that is not a
+# deployment, say) come first: an update with no sizes line (the measuring
+# one-off printed none; a database that did not answer was refused earlier)
+# or an unreadable one stops here, before the plan line. An update the menu
+# chose has had those refusals in its choosing run, so it stops here before
+# its plan run (#2001).
+refuse_without_sizes() {
+  [[ "$update_sizes_state" != ok ]] || return 0
+  installer_ui_phase=backup
+  installer_ui_component=backup
+  [[ "$update_sizes_state" != unreadable ]] || fail_with backup-space retry "$backup_sizes_unreadable"
+  fail_with backup-failure retry "$backup_database_not_running"
 }
 
 # --- retiring the SMTP lines (#1817) ----------------------------------------
@@ -3746,11 +4524,95 @@ engine_host_identity
 # terminal, asks the review screen's question) and stages nothing. A refusal
 # here is the same refusal as a full run's, and nothing has changed yet.
 # The plan line is the authoritative statement of what the run acts on.
-# --install, and a run whose action the engine's menu chooses, stay one
-# engine run.
+# --install stays one engine run. A run whose action the engine's menu or
+# auto-detect chooses is first a choosing run (--choose, #2001, replacing
+# #1985 decision 1): an update it chooses ends at the choice, before the
+# review, and goes on exactly as --update does (readiness, measuring, room
+# check, plan run), so every update is room-checked before its one question
+# and the engine never applies an update in a run that was not --planned;
+# an install it chooses carries on in that same run.
 engine_stage=""
+engine_ran=0
+menu_chosen=0
+configure_asked=0
+auto_outcome_read=0
+if [[ -z "$requested_action" ]]; then
+  snapshot_fresh_target
+  run_engine choose
+  engine_ran=1
+  auto_outcome_read=0
+  read_engine_outcome && auto_outcome_read=1
+  if [[ "$auto_outcome_read" == 1 && "${engine_outcome[status]}" == ok && "${engine_outcome[choice]:-}" == 1 ]]; then
+    # Only an update's choice, with no plan: a Configure's carries its scanner answer.
+    [[ "${engine_outcome[action]:-}" == update && "$engine_status" == 0 && -z "${engine_outcome[plan]+set}" ]] &&
+      [[ "${engine_outcome[configure]:-0}" != 1 || "${engine_outcome[scanner]:-}" =~ ^(on|off)$ ]] ||
+      fail_with failure retry "The install engine returned a choice that is not an update's (exit status ${engine_status}); nothing was changed."
+    # A choice changed nothing: a start record taken for a fresh install is
+    # not needed.
+    rollback_armed=0
+    release_rollback_copies || true
+    backup_dir=""
+    rollback_snapshot_taken=0
+    rollback_original_entries=()
+    requested_action=update
+    menu_chosen=1
+    engine_ran=0
+    [[ "$update_database_down" != 1 ]] || refuse_update_database_down
+    # #1986: every update's backup is measured after a ready readiness
+    # check. A folder without the applied stamp was not asked before the
+    # menu chose; now it is known to be an update, it is.
+    [[ "$update_readiness_ready" == 1 ]] || check_update_readiness
+    # What was chosen goes to the plan run: the folder-moved answer, and a
+    # Configure's answers in the two variables only this script sets (a kept
+    # local-model profile leaves the profile one unset). The caller's own
+    # profile and scanner requests reach neither the plan run nor the apply run.
+    [[ "${engine_outcome[recreate]:-0}" != 1 ]] || export ORBIT_INSTALL_FOLDER_MOVED=recreate
+    if [[ "${engine_outcome[configure]:-0}" == 1 ]]; then
+      configure_asked=1
+      unset ORBIT_INSTALL_PROFILE ORBIT_INSTALL_SCANNER
+      case "${engine_outcome[profile]:-}" in
+        standard | processing) export ORBIT_INSTALL_CONFIGURE_PROFILE="${engine_outcome[profile]}" ;;
+      esac
+      export ORBIT_INSTALL_CONFIGURE_SCANNER="${engine_outcome[scanner]}"
+    fi
+  elif [[ "$auto_outcome_read" == 1 && "${engine_outcome[status]}" == ok && "${engine_outcome[fresh]:-}" != 1 ]]; then
+    # Fail closed: a run with no action finishes only a fresh install. Any
+    # other success (an update applied without a plan and a backup) goes no
+    # further: Compose is not started and nothing here is rolled back.
+    rollback_armed=0
+    fail_with failure retry "The install engine reported a finished update from a run that was only to choose one, so Orbit's services were not changed. Run the update again."
+  fi
+  # Anything else (a fresh install this run finished, a failure, a stop, a
+  # Repair choice or no outcome at all) is handled below, as for a run with
+  # an action.
+fi
 if [[ "$requested_action" == update ]]; then
-  run_engine plan
+  # The backup's room (#1986), before the plan run: a refusal comes before
+  # the review screen's question, and the figures go on that screen. The
+  # measuring is its own step with no time limit, after the image and host
+  # facts. Every update, however chosen, is measured here: an update the
+  # menu chose (#2001) after its choosing run, before its one plan run.
+  room_saved_phase="$installer_ui_phase"
+  room_saved_component="$installer_ui_component"
+  measure_update_sizes
+  [[ "$update_sizes_state" != ok ]] || check_backup_room
+  installer_ui_phase="$room_saved_phase"
+  installer_ui_component="$room_saved_component"
+  # The choosing run has made the engine's own refusals already, so an
+  # update the menu chose with no sizes, or unreadable ones, stops here,
+  # before its plan run.
+  [[ "$menu_chosen" != 1 ]] || refuse_without_sizes
+  if [[ "$menu_chosen" == 1 && -n "${ORBIT_INSTALL_SCANNER+set}" ]]; then
+    # The choosing run has said the caller's scanner request is ignored on an
+    # update, so its plan run is not handed the request and does not say it
+    # again; the apply run still is (#2001).
+    menu_scanner_request="$ORBIT_INSTALL_SCANNER"
+    unset ORBIT_INSTALL_SCANNER
+    run_engine plan
+    export ORBIT_INSTALL_SCANNER="$menu_scanner_request"
+  else
+    run_engine plan
+  fi
   if ! read_engine_outcome; then
     if [[ "$engine_status" == 130 ]]; then
       flush_pending_ui_events
@@ -3778,10 +4640,28 @@ if [[ "$requested_action" == update ]]; then
       fail_with failure retry "The install engine did not return a plan for this update; nothing was changed."
       ;;
   esac
+  # #1998, #2001: a Configure plan only when this run asked for one, and,
+  # when it did, no other plan.
+  if [[ "$configure_asked" == 1 && "${engine_outcome[configure]:-0}" != 1 ]]; then
+    fail_with failure retry "The install engine returned a plan that is not the Configure this run asked for; nothing was changed."
+  elif [[ "$configure_asked" != 1 && "${engine_outcome[configure]:-0}" == 1 ]]; then
+    fail_with failure retry "The install engine returned a Configure plan this run did not ask for; nothing was changed."
+  fi
+  # No sizes, or unreadable ones (#1986): the update cannot take its backup.
+  refuse_without_sizes
   plan_line="update plan folder=${engine_outcome[folder]} from=${engine_outcome[from-version]} from-digest=${engine_outcome[from-digest]}"
   plan_line+=" to=${engine_outcome[to-version]} to-digest=${engine_outcome[to-digest]} backup-dir=${engine_outcome[backup-dir]}"
-  # Filled by later slices of #1573: the backup's size and room, and resuming.
-  plan_line+=" needs=unknown free=unknown rollback-room=unknown resume=no"
+  rollback_room=no
+  ((update_room_free < update_room_rollback_needs)) || rollback_room=yes
+  plan_line+=" needs=${update_room_needs} free=${update_room_free} rollback-room=${rollback_room}"
+  # Filled by a later slice of #1573: resuming.
+  plan_line+=" resume=no"
+  # The rollback figure, then the settings the folder lacks (names only, in
+  # the outcome's order), percent-encoded like the other values: the names
+  # are [A-Z0-9_] by read_engine_outcome, so the space between them is the
+  # only character that encoding changes.
+  plan_missing_config="${engine_outcome[missing-config]:-}"
+  plan_line+=" rollback-needs=${update_room_rollback_needs} missing-config=${plan_missing_config// /%20}"
   if ! printf '%s\n' "$plan_line"; then
     # A --plan run never exits 0 without its plan line.
     [[ "$plan_only" != 1 ]] || exit 1
@@ -3790,13 +4670,34 @@ if [[ "$requested_action" == update ]]; then
     flush_pending_ui_events
     exit 0
   fi
-  # The apply run takes the plan's choices as the launcher passes them. A
-  # local-model profile is only ever kept (ORBIT_INSTALL_PROFILE cannot name
-  # it on an update), so it is kept by leaving the request unset.
-  case "${engine_outcome[profile]}" in
-    standard | processing) export ORBIT_INSTALL_PROFILE="${engine_outcome[profile]}" ;;
-    *) unset ORBIT_INSTALL_PROFILE ;;
-  esac
+  # The plan passed: now the backup folder may be made (#1986).
+  room_saved_phase="$installer_ui_phase"
+  room_saved_component="$installer_ui_component"
+  make_backup_dir
+  installer_ui_phase="$room_saved_phase"
+  installer_ui_component="$room_saved_component"
+  if [[ "${engine_outcome[configure]:-0}" == 1 ]]; then
+    # #1998: a Configure plan, made only after the menu's choosing run chose
+    # Configure (#2001). Its answers go to the apply run in the two variables
+    # only this script sets, from the plan; a kept local-model profile leaves
+    # the profile one unset. The caller's own profile and scanner requests do
+    # not reach that run.
+    [[ "$configure_asked" == 1 && "${engine_outcome[scanner]:-}" =~ ^(on|off)$ ]] ||
+      fail_with failure retry "The install engine returned a Configure plan this run did not ask for; nothing was changed."
+    unset ORBIT_INSTALL_PROFILE ORBIT_INSTALL_SCANNER
+    case "${engine_outcome[profile]}" in
+      standard | processing) export ORBIT_INSTALL_CONFIGURE_PROFILE="${engine_outcome[profile]}" ;;
+    esac
+    export ORBIT_INSTALL_CONFIGURE_SCANNER="${engine_outcome[scanner]}"
+  else
+    # The apply run takes the plan's choices as the launcher passes them. A
+    # local-model profile is only ever kept (ORBIT_INSTALL_PROFILE cannot name
+    # it on an update), so it is kept by leaving the request unset.
+    case "${engine_outcome[profile]}" in
+      standard | processing) export ORBIT_INSTALL_PROFILE="${engine_outcome[profile]}" ;;
+      *) unset ORBIT_INSTALL_PROFILE ;;
+    esac
+  fi
   [[ "${engine_outcome[recreate]:-0}" != 1 ]] || export ORBIT_INSTALL_FOLDER_MOVED=recreate
   engine_stage=apply
   # A deliberate exception to "the apply run is non-interactive": the plan
@@ -3809,13 +4710,16 @@ if [[ "$requested_action" == update ]]; then
     { [[ "${ORBIT_CONFIGURE_PROMPTS:-}" == machine ]] || has_controlling_terminal; }; then
     engine_stage=apply-ask
   fi
+  # #1985: the update's own backup, taken and checked before the apply run.
+  take_update_backup
 fi
-
-snapshot_fresh_target
 
 # The engine: everything that reads or writes the deployment (F1). It prints
 # its own events and questions; what happened comes back in its outcome.
-run_engine "$engine_stage"
+if [[ "$engine_ran" != 1 ]]; then
+  snapshot_fresh_target
+  run_engine "$engine_stage"
+fi
 if ! read_engine_outcome; then
   installer_ui_phase=configuration
   installer_ui_component=configuration
@@ -3852,10 +4756,16 @@ case "${engine_outcome[status]}" in
       trap 'stop_status=130' INT; trap 'stop_status=143' TERM; trap 'stop_status=129' HUP
       rolling_forward=1
     fi
+    # #1985: the update's files are committed, the previous ones kept in
+    # the record's folder.
+    if [[ -n "$update_record" ]] && ! update_write_record committed; then
+      fail_with failure retry "The update's files were committed, but its record could not be written, so Orbit's services were not changed; nothing was undone. Run the update again."
+    fi
     [[ "$engine_status" == 0 ]] ||
       fail_with failure retry "The install engine reported success but exited with status ${engine_status}."
     ;;
   failed)
+    update_apply_changed_nothing
     # The engine has already rolled back, and handed the launcher its tree
     # on a configuration-failure; the terminal event is this script's.
     installer_ui_phase="${engine_outcome[phase]:-configuration}"
@@ -3866,6 +4776,7 @@ case "${engine_outcome[status]}" in
   stopped)
     # Cancelled (130), the terminal closed (1) or an answer was refused (2);
     # the engine said which, and nothing was changed.
+    update_apply_changed_nothing
     flush_pending_ui_events
     [[ "$engine_status" =~ ^(1|2|130)$ ]] || engine_status=1
     exit "$engine_status"
@@ -3925,6 +4836,7 @@ start_services
 stop_disabled_scanner
 stop_dropped_services
 wait_for_deployment_readiness
+finish_update_record
 retire_smtp_lines
 prune_old_undo_copies || true
 

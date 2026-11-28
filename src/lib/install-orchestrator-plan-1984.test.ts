@@ -441,7 +441,9 @@ describe("the apply run checks the plan still holds (#1984 review)", () => {
   const planFacts = async (target: string) => {
     const { outcome } = await run(target, { planOnly: true });
     if (outcome.status !== "ok" || !("plan" in outcome) || !outcome.plan) throw new Error(`no plan: ${JSON.stringify(outcome)}`);
-    return { fromVersion: outcome.fromVersion, fromDigest: outcome.fromDigest, toDigest: outcome.toDigest, folder: outcome.folder };
+    // #1998: the plan also says the deployment's profile and scanner, which the apply run checks too.
+    const { fromProfile, fromScanner } = outcome as unknown as { fromProfile: string; fromScanner: string };
+    return { fromVersion: outcome.fromVersion, fromDigest: outcome.fromDigest, toDigest: outcome.toDigest, folder: outcome.folder, fromProfile, fromScanner };
   };
 
   it("applies when nothing changed since the plan", async () => {
@@ -468,5 +470,188 @@ describe("the apply run checks the plan still holds (#1984 review)", () => {
     expect(events.some((event) => event.phase === "assets")).toBe(false);
     expect(stagingNames(target)).toEqual([]);
     expect(snapshot(target)).toEqual(before);
+  });
+});
+
+// #1985 (note 72862, decision 1), replaced by #2001: an update the menu or auto-detect chooses.
+// The first run is given chooseOnly (not planOnly) whenever the action is not an explicit
+// install; with no requested action the engine resolves it as before. If the
+// answer is update, the run ends at the choice (nothing staged, nothing written,
+// no review, no plan: the "chooseOnly" describe below holds those); if it is install, the same run carries on and
+// installs, as today (its answers cannot travel to a second run).
+describe("a run with no requested action: the choosing run, and the plan run after it (#2001, replacing #1985 decision 1)", () => {
+  /** Host facts of a machine with no Orbit volume or container: a fresh install is allowed. */
+  const freshFacts = () =>
+    parseHostFacts(
+      JSON.stringify({
+        targetBasename: b64("orbit"),
+        targetFolder: b64(FOLDER),
+        targetFolderLogical: b64(FOLDER),
+        cosignUsable: false,
+        imageVersion: "v1.2.3",
+        imageRevision: "b".repeat(40),
+        appliedDigest: DIGEST,
+        volumeList: b64(""),
+        volumes: [],
+        projects: [],
+        images: [],
+      }),
+    );
+  /** is_preprovisioned_input's shape: the unattended install path. */
+  const preprovisioned = () => {
+    const target = sandbox("orbit-plan-fresh-");
+    writeFileSync(join(target, ".env-orbit"), "APP_URL=https://orbit.example.invalid\nORBIT_AUTH_OIDC=false\n", { mode: 0o600 });
+    mkdirSync(join(target, ".orbit-secrets"), { mode: 0o700 });
+    writeFileSync(join(target, ".orbit-secrets", "oidc-client-secret"), "s3cr3t", { mode: 0o600 });
+    return target;
+  };
+
+  it("a menu answer of Update, then No at the plan run's review question: nothing changed and no plan", async () => {
+    const target = recognised();
+    const before = snapshot(target);
+    const choosing = scriptedTerminal(["update"]);
+    const chosen = await run(target, { interactive: true, plainMode: false, requestedAction: undefined, chooseOnly: true }, { terminal: choosing });
+    expect(chosen.outcome).toMatchObject({ status: "ok", choice: true, action: "update" });
+    expect(choosing.output()).not.toContain("Start the update?");
+    const terminal = scriptedTerminal(["no"]);
+    const { outcome } = await run(target, { interactive: true, plainMode: false, requestedAction: "update", planOnly: true }, { terminal });
+    expect(terminal.output()).toContain("Start the update?");
+    expect(outcome).toMatchObject({ status: "stopped", exitCode: 130 });
+    expect("plan" in outcome).toBe(false);
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("auto-detect of a folder ready for a fresh install carries on and installs, as it does without chooseOnly", async () => {
+    const target = preprovisioned();
+    const { outcome } = await run(target, { facts: freshFacts(), requestedAction: undefined, chooseOnly: true });
+    expect(outcome).toMatchObject({ status: "ok", fresh: true });
+    expect("plan" in outcome).toBe(false);
+    expect(readFileSync(join(target, ".env-orbit"), "utf8")).toContain(`ORBIT_IMAGE=${REFERENCE}\n`);
+    expect(stagingNames(target)).toEqual([]);
+  });
+
+  it("a menu answer of Install carries on and installs in the same run", async () => {
+    const target = sandbox("orbit-plan-empty-");
+    const terminal = scriptedTerminal(["install", "standard", "", "apply", "apply"]);
+    const answers: ConfigurationAnswers = {
+      guidedInit: () => ({ appUrl: "https://guided.example.invalid", authMode: "local" }),
+      oidcSecret: () => {
+        throw new Error("local-only: no secret is asked");
+      },
+    };
+    const { outcome } = await run(target, { facts: freshFacts(), interactive: true, plainMode: false, requestedAction: undefined, chooseOnly: true }, { terminal, answers });
+    expect(outcome).toMatchObject({ status: "ok", fresh: true, selectedProfile: "standard" });
+    expect("plan" in outcome).toBe(false);
+    expect(readFileSync(join(target, ".env-orbit"), "utf8")).toContain("APP_URL=https://guided.example.invalid\n");
+    expect(terminal.remaining()).toBe(0);
+  });
+
+  it("an explicit update plan is unchanged (neighbour)", async () => {
+    const target = recognised();
+    const { outcome } = await run(target, { requestedAction: "update", planOnly: true });
+    expect(outcome).toMatchObject({ status: "ok", plan: true, action: "update" });
+  });
+});
+
+// #2001: the menu's first run is a choosing run. Written from the issue's "Tests" section alone.
+// Naming choices (the issue names no TypeScript API): the context flag is `chooseOnly` (the issue's own name for what
+// `--choose` sets); the outcome is `{ status: "ok", choice: true, action: "update", recreate }`, camelCase like the
+// plan's fields, with no `plan` key and none of the plan's facts. The menu's answer is the first scripted line.
+describe("chooseOnly: the menu's choosing run (#2001)", () => {
+  const MENU_TITLE = "Greetings, what can we do for you today?";
+  const choose = (target: string, terminal: ReturnType<typeof scriptedTerminal>, overrides: Record<string, unknown> = {}) =>
+    run(target, { interactive: true, plainMode: false, requestedAction: undefined, chooseOnly: true, ...overrides }, { terminal });
+
+  it("a menu answer of Update ends at the choice: the review and its question are never written, nothing is staged", async () => {
+    const target = recognised();
+    const before = snapshot(target);
+    const terminal = scriptedTerminal(["update"]);
+    const { outcome } = await choose(target, terminal);
+    expect(outcome).toMatchObject({ status: "ok", choice: true, action: "update", recreate: false });
+    expect("plan" in outcome).toBe(false);
+    for (const planFact of ["fromVersion", "fromDigest", "toVersion", "toDigest", "folder", "backupDir"]) expect(planFact in outcome, planFact).toBe(false);
+    expect(terminal.output()).toContain(MENU_TITLE);
+    expect(terminal.output()).not.toContain("Start the update?");
+    expect(terminal.output()).not.toContain("Backup to");
+    expect(terminal.output()).not.toContain("Optional services");
+    expect(terminal.remaining()).toBe(0);
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("with no terminal and no action (auto-detect) it ends at the choice too, with nothing written", async () => {
+    const target = recognised();
+    const before = snapshot(target);
+    const { outcome } = await run(target, { requestedAction: undefined, chooseOnly: true });
+    expect(outcome).toMatchObject({ status: "ok", choice: true, action: "update", recreate: false });
+    expect("plan" in outcome).toBe(false);
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("the engine's own refusals still come in the choosing run: the other-folder refusal is the full update's, at once", async () => {
+    const elsewhere = sandbox("orbit-plan-elsewhere-");
+    const hostFacts = facts({ workingDir: elsewhere });
+    const full = await run(recognised(), { facts: hostFacts });
+    expect(full.outcome).toMatchObject({ status: "failed", phase: "host" });
+    const target = recognised();
+    const before = snapshot(target);
+    const terminal = scriptedTerminal(["update"]);
+    const chosen = await choose(target, terminal, { facts: hostFacts });
+    expect(chosen.outcome).toEqual(full.outcome);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("a .env-orbit the preflight refuses is refused in the choosing run, before any review", async () => {
+    const full = recognised();
+    const target = recognised();
+    for (const dir of [full, target]) {
+      writeFileSync(join(dir, ".env-orbit"), `${readFileSync(join(dir, ".env-orbit"), "utf8")}NOT_AN_ORBIT_SETTING=1\n`, { mode: 0o600 });
+    }
+    const today = await run(full);
+    expect(today.outcome).toMatchObject({ status: "failed", phase: "configuration" });
+    const terminal = scriptedTerminal(["update"]);
+    const chosen = await choose(target, terminal);
+    expect(chosen.outcome).toEqual(today.outcome);
+    expect(terminal.output()).not.toContain("Start the update?");
+  });
+
+  it("an explicit update is not a choosing run: the plan run after the choice shows the review and asks once, with no menu again", async () => {
+    const target = recognised();
+    const first = scriptedTerminal(["update"]);
+    const chosen = await choose(target, first);
+    expect(chosen.outcome).toMatchObject({ status: "ok", choice: true });
+    const second = scriptedTerminal(["yes"]);
+    const planned = await run(target, { interactive: true, plainMode: false, requestedAction: "update", planOnly: true }, { terminal: second });
+    expect(planned.outcome).toMatchObject({ status: "ok", plan: true, action: "update" });
+    expect(second.output()).not.toContain(MENU_TITLE);
+    // Across the whole menu-chosen update, the menu title and the question each appear once.
+    const everything = first.output() + second.output();
+    expect(everything.split(MENU_TITLE)).toHaveLength(2);
+    expect(everything.split("Start the update?")).toHaveLength(2);
+  });
+});
+
+// #2001: the folder-moved question is asked in the choosing run only; the plan run is handed the answer.
+describe("the folder-moved question and the choosing run (#2001)", () => {
+  const GONE = "/gone/orbit";
+  const movedFacts = () => facts({ workingDir: GONE, workingDirExists: false });
+  const CHOICE_TEXT = /Run from this folder \(containers made again; data kept\)/;
+
+  it("asked in the choosing run: its answer is reported as recreate, and the review is not shown", async () => {
+    const terminal = scriptedTerminal(["update", "recreate"]);
+    const { outcome } = await run(recognised(), { interactive: true, plainMode: false, requestedAction: undefined, chooseOnly: true, facts: movedFacts() }, { terminal });
+    expect(terminal.output()).toMatch(CHOICE_TEXT);
+    expect(outcome).toMatchObject({ status: "ok", choice: true, action: "update", recreate: true });
+    expect(terminal.output()).not.toContain("Start the update?");
+  });
+
+  it("a plan run handed ORBIT_INSTALL_FOLDER_MOVED=recreate does not ask again", async () => {
+    const terminal = scriptedTerminal(["yes"]);
+    const { outcome } = await run(recognised(), { interactive: true, plainMode: false, requestedAction: "update", planOnly: true, facts: movedFacts(), requestedFolderMoved: "recreate" }, { terminal });
+    expect(terminal.output()).not.toMatch(CHOICE_TEXT);
+    expect(terminal.remaining()).toBe(0);
+    expect(outcome).toMatchObject({ status: "ok", plan: true, recreate: true });
   });
 });

@@ -4922,7 +4922,7 @@ do_restore_transaction() {
   local -a staging_matches=()
   local -a touched=()
   local staging_root path parent backup_path live_backup_path had_backup have_live
-  local live_secret_path live_secret_backup_path dated_backup_path changed
+  local live_secret_path live_secret_backup_path dated_backup_path changed committed_without_original
 
   # #1872 V1/V2: as root in a folder another user owns, every folder, copy,
   # move and removal below is the owner's (as_folder_owner): the recovery
@@ -4940,13 +4940,29 @@ do_restore_transaction() {
   is_real_non_symlink_directory "$staging_root" || return 1
   is_real_non_symlink_directory "$staging_root/rollback" || return 1
   has_mode "$staging_root/rollback" 700 || return 1
-  is_real_non_symlink_directory "$staging_root/rollback/original" || return 1
-  has_mode "$staging_root/rollback/original" 700 || return 1
+  # #1985: an update's commit writes the committed marker and then moves
+  # rollback/original into the update's own folder, so an update killed
+  # after its commit and before its clean-up leaves a committed staging
+  # folder with no rollback/original. It holds nothing to restore from.
+  committed_without_original=0
+  if [[ ! -e "$staging_root/rollback/original" && ! -L "$staging_root/rollback/original" &&
+    -f "$staging_root/committed" && ! -L "$staging_root/committed" ]]; then
+    committed_without_original=1
+  else
+    is_real_non_symlink_directory "$staging_root/rollback/original" || return 1
+    has_mode "$staging_root/rollback/original" 700 || return 1
+  fi
 
   # #1834 slice 4: with no engine transaction live, a staging folder whose
   # restore would change nothing (committed or not) is removed rather than
-  # refused; anything else falls through to the refusals and the restore.
-  if engine_lock_idle && restore_transaction_originals_match_live "$staging_root"; then
+  # refused, and so is a committed one with nothing to restore from (#1985);
+  # anything else falls through to the refusals and the restore.
+  if [[ "$committed_without_original" == 1 ]] && engine_lock_idle; then
+    discard_staging_root "$staging_root" || return 1
+    printf 'Orbit repair: removed %s; no install is running and it was left by an update that had already committed its files, so it held nothing to restore.\n' "$(clean_name "$staging_root")" >&2
+    return 0
+  fi
+  if [[ "$committed_without_original" != 1 ]] && engine_lock_idle && restore_transaction_originals_match_live "$staging_root"; then
     discard_staging_root "$staging_root" || return 1
     printf 'Orbit repair: removed %s; no install is running and restoring from it would change nothing (every saved file matches the live one).\n' "$(clean_name "$staging_root")" >&2
     return 0

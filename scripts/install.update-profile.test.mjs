@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { makePreprovisionedDeployment, makeTarget, recognisedVolume, runInstall, targetEntries } from "./install-test-support.mjs";
+import { appendLocalModelProfile, makePreprovisionedDeployment, makeTarget, recognisedVolume, runInstall, targetEntries } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
@@ -142,5 +142,47 @@ describe("install.sh --plain --update: dropped services that cannot be stopped, 
     expect(result.calls).not.toContain("orbit-db -");
     expect(result.calls).not.toContain("pwned");
     expect(result.calls).not.toContain("$(id)");
+  });
+});
+
+// #1999: the install wizard no longer offers a local model, but a deployment already on one keeps updating, its
+// services unchanged. The deployment is set up in the fixture (never through the wizard) and updated by a real
+// engine run, with no profile request.
+describe("install.sh --plain --update of a deployment already on a local-model profile (#1999)", () => {
+  const PROFILE_KEYS = /^(COMPOSE_PROFILES|TIKA_URL|OLLAMA_MODEL)=/u;
+  const profileLines = (targetDir) =>
+    readFileSync(join(targetDir, ".env-orbit"), "utf8")
+      .split("\n")
+      .filter((line) => PROFILE_KEYS.test(line));
+
+  function localModelDeployment(profile) {
+    const targetDir = installed("standard");
+    if (profile === "ai") {
+      appendLocalModelProfile(targetDir, "llama3.2:3b");
+      return targetDir;
+    }
+    // full: the three keys are already in the file, empty; set them in place.
+    const envPath = join(targetDir, ".env-orbit");
+    const wanted = { COMPOSE_PROFILES: "processing,ai", TIKA_URL: "http://orbit-tika:9998", OLLAMA_MODEL: "llama3.2:3b" };
+    const lines = readFileSync(envPath, "utf8")
+      .split("\n")
+      .map((line) => {
+        const key = Object.keys(wanted).find((name) => line.startsWith(`${name}=`));
+        return key === undefined ? line : `${key}=${wanted[key]}`;
+      });
+    writeFileSync(envPath, lines.join("\n"));
+    return targetDir;
+  }
+
+  it.each([["ai"], ["full"]])("%s: completes, with COMPOSE_PROFILES, TIKA_URL and OLLAMA_MODEL unchanged and the model server neither stopped nor removed", (profile) => {
+    const targetDir = localModelDeployment(profile);
+    const before = profileLines(targetDir);
+    expect(before.some((line) => line === "OLLAMA_MODEL=llama3.2:3b")).toBe(true);
+    const own = recognisedVolume("orbit");
+    const result = runInstall(targetDir, { FAKE_VOLUMES: own.volume, FAKE_PS: JSON.stringify(own.ps), FAKE_CONTAINER_IMAGES: JSON.stringify(own.images) }, ["--plain", "--update"]);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(profileLines(targetDir)).toEqual(before);
+    const ollamaDropped = callLines(result).filter((line) => /\bcompose\b/.test(line) && /\s(stop|rm|kill)\s/.test(line) && /\sorbit-ollama\b/.test(line));
+    expect(ollamaDropped).toEqual([]);
   });
 });

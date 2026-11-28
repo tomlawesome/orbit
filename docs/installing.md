@@ -108,8 +108,8 @@ flowchart LR
 | `orbit` | Orbit itself: the web app, plus the background work that sends reminders, processes documents and collects mail. | Always. |
 | `orbit-postgres` | The database (PostgreSQL 18). | Always. |
 | `orbit-clamav` | The malware scanner. Uploads are scanned before they are kept. | Unless you turn it off (on by default and recommended): the installer asks, and `scripts/configure.sh --set-scanner off` turns it off later. |
-| `orbit-tika` | Reads the text in documents so Orbit can suggest an item's details. | Only with the Document processing or Full local stack profile. |
-| `orbit-ollama` | A private AI model server on your own machine. | Only with the Full local stack profile, or Custom, Local Ollama infrastructure only. |
+| `orbit-tika` | Reads the text in documents so Orbit can suggest an item's details. | Only with the Document processing profile, or on a deployment that already runs a local model with it. |
+| `orbit-ollama` | A private AI model server on your own machine. | Only on a deployment that already runs a local model. The installer does not offer one: local models are not offered yet. |
 
 Things worth knowing:
 
@@ -177,12 +177,13 @@ does not have it yet; run the install line in its directory once, and choose
 
 ### What the installer asks
 
-The installer shows a menu: Install, Update, Repair or Exit.
+The installer shows a menu: Install, Update, Configure, Repair or Exit.
+Configure is listed only when the directory already holds an Orbit.
 
 - **Install** sets up a new Orbit in an empty directory. It first asks which
-  profile you want: Standard (Orbit, its database and the malware scanner),
-  Document processing (adds a local document text reader), Full local stack
-  (adds a private AI model server as well), or Custom. It then asks whether
+  profile you want: Standard (Orbit, its database and the malware scanner) or
+  Document processing (adds a local document text reader), and whether to run
+  the malware scanner. It then asks whether
   people will sign in with Orbit's own accounts only (the default) or also
   through an identity provider, an external sign-in service such as
   Authentik. With Orbit's own accounts, it needs only Orbit's public address.
@@ -192,9 +193,18 @@ The installer shows a menu: Install, Update, Repair or Exit.
   the final review screen.
 - **Update** moves an existing Orbit to the new release. If the current
   settings are complete, it keeps them and your secrets as they are and does
-  not ask for them again. From a terminal, it asks whether to keep the
-  current profile, then shows a review screen before it changes anything. Back up first: see
+  not ask for them again. It keeps the optional services and the scanner as
+  they are, and from a terminal it shows a review screen and asks only
+  whether to start the update. Back up first: see
   [Upgrades and backups](upgrades-and-backups.md#update).
+- **Configure** changes an existing Orbit's optional services and malware
+  scanner. It asks two questions: the optional services (Standard or
+  Document processing, the current choice marked; a deployment that already
+  runs a local model can also keep it), then whether to run the scanner. It
+  does not offer a local model. It then runs as an update: it shows a review
+  screen, and when you accept, Orbit stops for a few minutes, a backup is
+  taken and checked first, and Orbit starts with the new choices on the new
+  release. When your answers change nothing, it says so and stops.
 - **Repair** changes nothing. It tells you to run
   `bash scripts/repair.sh --check` to find what is wrong, then `--plan` to
   see what a repair would do.

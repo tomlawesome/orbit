@@ -102,17 +102,21 @@ never appears on a command line.
 | `standard` or `processing` over an `ai` or `full` deployment | (no existing deployment) | refused before the engine writes anything: `phase=host component=host state=failed`, message `ORBIT_INSTALL_PROFILE cannot change a deployment that uses a local model; use the installer at a terminal.` |
 | anything else, empty included | refused before the engine writes anything: `phase=host component=host state=failed`, message `ORBIT_INSTALL_PROFILE must be standard or processing.` | refused the same way, with the same message, whatever the deployment's profile |
 
-`ai` and `full` are refused here on purpose: the local model's choice and
-download stay with the terminal wizard (guarantee #20), and so does a change
-away from a deployment that has a local model. The request is read only on a
-run that shows no wizard: an interactive run takes the wizard's answer. The
-outcome file's `profile=` names the profile now in place. Requesting the
-profile a deployment already has changes nothing.
+`ai` and `full` are refused here on purpose: no installer route offers a
+local model (#1999), and a change away from a deployment that has one is made
+only by Configure at the installer's menu ("Configure (v0)" below). On a fresh
+install the request is read only on a run that shows no wizard: an
+interactive install takes the wizard's answer. An update never asks about
+optional services (#1998), so on an update it is read on every run, except
+that Configure ignores it: the menu's choosing run says `ORBIT_INSTALL_PROFILE is
+ignored: Configure asks instead.` and asks. The outcome file's `profile=`
+names the profile now in place. Requesting the profile a deployment already
+has changes nothing.
 
 Compose does not treat a service behind a now-inactive profile as an orphan,
 so `up -d --remove-orphans` leaves it running (checked with Compose v5.7.0,
 #1542). When a profile change drops an optional service -- from this
-variable or the wizard's change path -- the engine names it in the outcome
+variable or Configure -- the engine names it in the outcome
 file's `drop-services=` line, and `install.sh` stops and removes it by name
 after `up`; its named volumes stay. Failing to stop it does not fail the
 run: the completion screen names the command to run by hand.
@@ -130,11 +134,16 @@ installing without a terminal can set `ORBIT_INSTALL_SCANNER` before it runs
 | `off` | `DOCUMENT_SCAN_MODE=disabled` and `docker-compose.scanner-off.yml` in `COMPOSE_FILE`; `orbit-clamav` is not pulled, started or waited on |
 | anything else, empty included | refused before the engine writes anything: `phase=host component=host state=failed`, message `ORBIT_INSTALL_SCANNER must be on or off.` |
 
-An interactive run asks instead (after the profile; Enter keeps it on). An
-update never reads the variable and keeps the deployment's choice; to change
-it, run `scripts/configure.sh --set-scanner on|off` and then update. The
-engine's outcome carries `scanner=on|off`, the choice in the final
-`.env-orbit`.
+An interactive install asks instead (after the profile; Enter keeps it on).
+An update never asks and never reads the variable, and keeps the
+deployment's choice; to change it, choose Configure at the installer's menu
+("Configure (v0)" below), which asks and says `ORBIT_INSTALL_SCANNER is
+ignored: Configure asks instead.` when the variable is set, or run
+`scripts/configure.sh --set-scanner on|off` and then update. The engine's
+outcome carries `scanner=on|off`, the choice in the final `.env-orbit`.
+An update the menu chooses (#2001) passes the variable to its choosing run
+and its apply run but not its plan run, so the engine's note that it is
+ignored on an update is not repeated by the plan run.
 
 ## Folder-moved request (v0)
 
@@ -170,10 +179,24 @@ any backup. When the plan passes, `install.sh` prints the plan line once,
 then the apply run, a second engine run (`--planned`: the review is not
 shown again), makes the change non-interactively with the plan's choices: `ORBIT_INSTALL_PROFILE` (standard or processing;
 a local-model profile is kept by leaving it unset) and
-`ORBIT_INSTALL_FOLDER_MOVED=recreate` when the plan accepted it. `--install`,
-and a run whose action is chosen at the engine's menu, stay one engine run;
-on a terminal update the menu's run shows the same review screen before its
-first write.
+`ORBIT_INSTALL_FOLDER_MOVED=recreate` when the plan accepted it. `--install`
+stays one engine run. A run with no action is first a choosing run,
+`--action auto --choose` (#2001, replacing #1985 decision 1): it shows the
+menu (or auto-detects), makes the engine's read-only checks, asks
+Configure's two questions and the folder-moved question where they apply,
+and, when an update is chosen, ends just before the review with `status=ok
+choice=1 action=update recreate=0|1` (and, for Configure, `configure=1`,
+`profile=` and `scanner=`): no `plan` key, no plan facts, nothing staged.
+The update then goes on exactly as `--update` does, in this order: choose,
+measure, room check, plan run (`--action update --plan`, given the room
+figures, `ORBIT_INSTALL_FOLDER_MOVED=recreate` for `recreate=1` and a
+Configure's two answers), plan line, backup, apply run (`--action update
+--planned`). When it chooses an install, the same run carries on and
+installs. So every update is room-checked before its one question, and the
+engine never applies an update in a run that was not `--planned`.
+`install.sh` refuses, with nothing changed, a choosing run's outcome that
+carries `choice=1` with a `plan` key, an action other than `update` or a
+non-zero exit status, and any other success than a fresh install.
 
 One exception to a non-interactive apply run: when the plan names missing
 required settings (`missing-config`, names only), the apply run gets the
@@ -190,10 +213,10 @@ reason=configuration-failure`, the same guidance and exit status), so
 run also makes the apply run's read-only configuration checks (the
 `.env-orbit` preflight and the Compose project name), with their refusals.
 
-The plan line, on stdout, once per run, before the backup phase:
+The plan line, on stdout, once per run, after the backup room check (#1986) and before the backup is taken:
 
 ```
-update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> to-digest=<sha256:...> backup-dir=<path> needs=<bytes> free=<bytes> rollback-room=yes|no resume=yes|no
+update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> to-digest=<sha256:...> backup-dir=<path> needs=<bytes> free=<bytes> rollback-room=yes|no resume=yes|no rollback-needs=<bytes> missing-config=<names>
 ```
 
 - Every value is percent-encoded: UTF-8, every byte outside `A-Z a-z 0-9`
@@ -204,8 +227,27 @@ update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> t
   `.env-orbit` records it (`none` when it does not); `to` and `to-digest`
   the release this update installs. `backup-dir` is `ORBIT_BACKUP_DIR`
   (made absolute against the folder) or `backups/` in the folder.
-- `needs`, `free` and `rollback-room` are `unknown` and `resume` is `no`
-  until the backup and update-record stages land (#1573 slices 3 and 5).
+- `needs` is the backup's room in bytes, twice the size of the database
+  and the document tree that the new image's `orbit update --measure`
+  measured (#1986); `free` is the free space available to this user, in
+  bytes, of the filesystem `backup-dir` is on (the check makes no folder,
+  so it measures the nearest existing parent while `backup-dir` does not
+  exist yet). The run
+  refuses when `free` is below `needs`; `rollback-room=no` when `free` is
+  below `rollback-needs`: the update goes on, but a rollback would run out of
+  room. `resume` is `no` until the update-record stage lands (#1573
+  slice 5).
+- `rollback-needs` and `missing-config` come after `resume`, in that order,
+  on every plan line (`--update --plan` and a full `--update` alike).
+  `rollback-needs` is a plain decimal byte count: the free room, at plan
+  time, below which a rollback would run out, today twice `needs` (capped at
+  999999999999999999, as `free` is). A reader takes `rollback-needs - free`
+  for the amount short and does not work it out from `needs`.
+  `missing-config` is the plan outcome's `missing-config`: the names of the
+  required settings the folder lacks, in the outcome's order, joined by
+  single spaces and then percent-encoded like the other values, so a space
+  is `%20` (`OIDC_ISSUER%20APP_URL`). Names only, never a value; empty
+  (`missing-config=` and nothing after) when the folder lacks none.
 - A consumer tolerates unknown trailing `key=value` fields. The line is
   the authoritative statement of what the run acts on.
 
@@ -215,6 +257,112 @@ run never exits 0 without a plan line), otherwise the usual terminal
 `failed` event and exit status. Nothing in the folder or in Docker is
 changed. `--plan` with `--install`, `--repair`, `--simulate` or no action
 is a usage error (exit 2).
+
+## Configure (v0)
+
+Configure is an entry on the installer's terminal menu (#1998), between
+Update and Repair, listed only when the folder already holds something. It
+has no flag, no plain-mode form and no launcher vocabulary: a launcher uses
+its own Configure, `ORBIT_INSTALL_PROFILE` on an update ("Profile request
+(v0)" above). It is an update whose choosing run (#2001) asks two
+questions, Optional services (`standard`, `processing`, and `keep` first on
+an `ai` or `full` deployment; never a local-model profile, a model name or a
+download) and the install wizard's scanner question, and ends there. Answers
+that leave the deployment as it is end the run as Exit does (130) with
+`Nothing to change: this Orbit already has these choices. Nothing was
+changed.`, with no measuring; Back, Ctrl-C and end of input end it as at any
+other question. Otherwise `install.sh` measures, checks the room, and the
+plan run shows the update's review under the title `Configure Orbit`, with
+`Services` and `Scanner` rows (`(was ...)`) and the room figures, and asks
+`Apply these choices?` once; No ends it with nothing changed. Nothing is
+staged in either run.
+
+- The choosing run's outcome is an update's choice (`choice=1`,
+  `action=update`) with `configure=1`; `profile=` and `scanner=` hold the
+  answers. The plan run handed them asks no question but the review's, and
+  its outcome is an update's plan (`plan=1`) with `configure=1`, `profile=`
+  and `scanner=`. `install.sh` then goes on exactly as for an update: plan
+  line, record, backup, verify, apply run ("Update backup (v0)" below). A
+  Configure plan is accepted only when the choosing run chose Configure, and
+  a run that chose Configure accepts no other plan.
+- The plan run and the apply run get the answers in two variables that only
+  `install.sh` sets, and only for a Configure; it unsets both at start, so a
+  value from the caller never reaches the engine, and unsets
+  `ORBIT_INSTALL_PROFILE` and `ORBIT_INSTALL_SCANNER` for those runs; an
+  apply run carrying `ORBIT_INSTALL_CONFIGURE_SCANNER` never says the
+  scanner request is ignored. A launcher never sets them.
+  - `ORBIT_INSTALL_CONFIGURE_PROFILE`: `standard` or `processing`; unset
+    when a local-model profile is kept. It selects the profile on the
+    update, over a local-model deployment too, and is written by the
+    existing profile change (`drop-services=` included).
+  - `ORBIT_INSTALL_CONFIGURE_SCANNER`: `on` or `off`, always set for a
+    Configure plan; applied as an install's scanner answer is.
+- The engine reads them only on a plan run (`--plan`) or an apply run
+  (`--planned`) of an update. Either one set on any other run (a choosing
+  run included), either one with another value (empty included), or
+  `ORBIT_INSTALL_CONFIGURE_PROFILE` together with `ORBIT_INSTALL_PROFILE`, is
+  a usage error (exit 2) naming the variable; nothing is changed.
+- Configure chosen in a run that is not a choosing run (the engine started
+  by hand) is refused before any question: `phase=host component=host
+  state=failed`, `Configure runs through scripts/install.sh, which takes the
+  backup first; run it at a terminal and choose Configure. Nothing was
+  changed.`
+- With the database not running, Configure is refused right after it is
+  chosen, before any question, with the update's refusal ("Update backup
+  (v0)" below), inside the choosing run. `install.sh` tells the menu's
+  choosing run by `-e ORBIT_INSTALL_DATABASE_DOWN=1`, set only on that run
+  and only when its health probe found the database down.
+
+## Update backup (v0)
+
+An update takes and checks its own backup after its room check (#1986,
+"Vocabulary" below, `phase=backup component=backup`) and its plan line, and
+before the apply run (#1985; checkpoint before apply, with a write-ahead
+record).
+`install.sh` runs the folder's own `scripts/backup.sh` from the folder, with
+`ORBIT_BACKUP_DIR` set to the plan line's `backup-dir`, then `bash
+scripts/backup.sh --verify <path>` on the file it names. The events:
+
+```
+phase=backup component=backup state=running reason=backup-point action=start
+phase=backup component=backup state=completed reason=backup-verified action=verify
+```
+
+then one stdout line naming the backup:
+
+```
+update backup path=<path>
+```
+
+A backup that fails ends `phase=backup component=backup state=failed
+reason=backup-failure action=retry`, a check that fails `reason=backup-unverified
+action=retry`, each with `backup.sh`'s own last stderr line forwarded as
+`Orbit installer: <line>`. The apply run does not start, nothing in the
+folder was changed, and Orbit is running: `install.sh` starts `orbit-app`
+itself, except after `backup.sh` exit 75, when another backup or restore owns
+it. An update whose database is not running is refused before its plan run
+(right after the choosing run, with no measuring, for an update the menu
+chooses), with
+`reason=backup-failure action=retry` and `Orbit installer: Orbit's database is
+not running, so the update cannot take its backup. Start Orbit from this
+folder (or run Repair), then run the update again.` A folder with no
+`scripts/backup.sh` (an older deployment) first gets this release's copy from
+the image, said on one stderr line.
+
+The update record, `orbit-install-backups/<stamp>/update-record` (0600, each
+write a temporary file renamed over it), holds `from-image`, `to-image`,
+`backup` once the check passed, and `state`: `backing-up`, `backed-up`,
+`committed` (the apply run committed), `started` (just before `compose up`).
+The apply run is told `ORBIT_INSTALL_UPDATE_FILES_DIR=orbit-install-backups/<stamp>/files`
+and keeps the previous managed files there; a `--planned` run without it
+is a usage error. A healthy update removes the record and `files/` and keeps
+the backup; the completion screen names it. An apply run that changed
+nothing (refused because the plan no longer holds, cancelled at a question,
+or a failure it rolled back) removes the record, keeps the backup, and ends
+stderr with `Orbit installer: the update changed nothing. The backup it took
+first is <path>.`, with the exit status that failure has. A record left by an
+earlier run is renamed in place to `update-record.stopped` and named on one
+stderr line.
 
 ## Vocabulary
 
@@ -229,6 +377,7 @@ breaking change requiring a version bump and coordination with consumers.
 bootstrap
 host
 identity
+backup
 assets
 configuration
 oidc
@@ -247,6 +396,7 @@ rollback
 installer
 host
 image
+backup
 assets
 configuration
 oidc
@@ -318,6 +468,11 @@ repair-unavailable
 update-path
 update-readiness
 folder-moved
+backup-point
+backup-verified
+backup-failure
+backup-unverified
+backup-space
 unknown
 ```
 
@@ -369,17 +524,87 @@ consumer should show that line as written and stop.
 migrations would refuse, or one whose database could not be asked:
 `phase=identity component=image state=failed reason=update-readiness
 action=retry`. With Orbit's database running, the installer runs the new
-image's `orbit update --preflight` as a one-off before anything is changed.
+image's `orbit update --preflight` as a one-off before anything is changed,
+under a 60-second time limit. It checks readiness only and measures nothing
+(#1986): its answer is `update-preflight: ready` or the blocked lines.
 When it reports that the running version has not finished preparing the data
 (for example, documents still being moved under the household key), the
 engine's lines follow on stderr as `Orbit installer: <line>`, the first
 `update-preflight: blocked <table.column> rows=<n>`; when the check could not
 run, the last line is `Orbit installer: Orbit could not check whether the
-database is ready for this release; see the lines above.` Nothing was changed
+database is ready for this release; see the lines above.`, after `Orbit
+installer: The update readiness check did not finish within 60 s, so it was
+stopped.` when it ran out of time. That holds after a ready line too: a
+failure or a timeout of this check is always `update-readiness`. Nothing was changed
 and the running version keeps running, so the next step is to run the update
-again later. A database that is not running is not asked: the installer says
-so on one line and goes on, and the new version makes the same check when it
-starts.
+again later. A database that is not running is not asked, and the update then
+cannot take its backup: it is refused before its plan run with
+`reason=backup-failure` ("Update backup (v0)", #1985).
+
+`phase=backup component=backup` (#1986, the #1573 design's backup phase).
+Every update (`--update`, with or without the applied stamp, `--plan`
+included) measures what its backup needs room for as a step of its own,
+after a ready readiness check and the image and host facts, before the room
+check and the plan run; a database that is not running is not measured (the
+update has already been refused, above). An update the engine's menu
+chooses is measured and its room checked in the same way, after its
+choosing run and before its one plan run (#2001), so its review shows the
+room figures too. The
+new image's `orbit update --measure` runs as a second named one-off with
+**no time limit**: on its stdout, `update-measure: database`, then
+`update-measure: documents entries=<n>` while it walks the document tree (at
+most one line every 2 seconds, and only when the count has grown), then
+`update-measure: sizes database=<bytes> documents=<bytes>`. The step emits
+`state=starting reason=backup-space action=check` once, before the one-off
+starts, and while it runs `state=waiting reason=backup-space action=wait` at
+most once a poll interval, and only when the engine has printed something
+new since the last event: the seconds keep moving while the measuring moves
+and stop when it has stopped. On a plain stream these events, and the
+installer's events queued before them, are written as they happen, not after
+the engine has run. There is no stall message: a measurement that has
+stopped moving shows no more events, and an interrupt (Ctrl-C, TERM, HUP)
+stops and removes the one-off and exits with the signal's status, nothing
+changed. On a terminal they read in plain words on stderr as they happen:
+`Orbit installer: Measuring Orbit's database and documents for the backup.`
+and `Orbit installer: Still measuring Orbit's database and documents for the
+backup (<n> s).` There the starting event is also shown once in the
+terminal's own form, as before; a waiting event is its plain words only, so
+no heartbeat is shown again later. However long it runs, what the installer
+keeps of the one-off's output is bounded and the sizes line is never lost. A
+reader that cannot record that output is a failed measurement too. A one-off that
+exits non-zero, because the measuring failed (a document folder it cannot
+read fails it rather than counting short), ends the run before the plan run
+with `state=failed reason=backup-space action=retry`, the engine's first
+lines as `Orbit installer: <line>` notes (at most 20), and `Orbit couldn't
+measure its database and documents, so the update cannot check there is
+room for its backup. Nothing has changed. Run the update again; if it stops
+here again, keep these lines when you ask for help.` The room check
+comes before the plan run, so a person short of room is never asked "Start
+the update?": after the measuring step's `starting` event, the free space of
+the backup folder, or of its nearest existing parent while it is missing, is
+measured, making nothing. When it
+is below what the backup needs (twice the two sizes), the run ends with
+`state=failed reason=backup-space action=retry`, before the plan run and
+with no plan line, and one stderr line: `Not enough room for the backup:
+about <needs> is needed in <dir> and <free> is free. Free some space, or set
+ORBIT_BACKUP_DIR to a folder with room, then run the update again.` Sizes
+read as a person reads them: binary units labelled `MB` and `GB`, to one
+decimal, needs rounded up and free rounded down (`1.2 GB`, `50.0 MB`). A
+backup folder that cannot be measured ends the run the same way. Once the
+plan has passed, a full update makes the backup folder (mode 0700, as
+`backup.sh` does) before it takes its backup there ("Update backup (v0)")
+and before the apply run, and one that cannot be made ends
+the run the same way; a run that then stops removes the folder, and the
+parents it made, while still empty (a folder holding the update's backup
+is kept). After the plan run of `--update`, so the engine's
+own refusals come first, and before the plan line (before the plan run for
+an update the menu chose, whose choosing run made those refusals): an unreadable sizes line
+(malformed, or more than one) ends the run with the same `backup-space`
+failure, and no sizes line at all (the measuring one-off exited 0 and
+reported none) with `state=failed reason=backup-failure action=retry` and
+`Orbit's database is not running, so the update cannot take its backup.
+Start Orbit from this folder (or run Repair), then run the update again.`
+In every case nothing else has changed.
 
 ### recovery
 
@@ -1007,9 +1232,11 @@ docker run --rm --network none [-i [-t]] \
 **`install`/`update`: the install engine one-off.** `scripts/install.sh`
 runs the engine from the image it has just pulled and verified, as a plain
 `docker run` with the deployment directory mounted (#1212): once for an
-install, a repair or a run whose action is chosen at the engine's menu, and
-twice for `--update`, the plan run (`--plan`) then the apply run
-(`--planned`, "Update plan (v0)" above):
+install, a repair or a run whose action is chosen at the engine's menu and
+is not an update, twice for `--update`, the plan run (`--plan`) then the
+apply run (`--planned`, "Update plan (v0)" above), and three times for an
+update the menu or auto-detect chooses: the choosing run (`--choose`), then
+those two:
 
 ```
 docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
@@ -1022,20 +1249,34 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   -e ORBIT_INSTALLER_ELAPSED=<seconds> -e ORBIT_INSTALL_HOST_FACTS \
   -e ORBIT_INSTALL_PROFILE -e ORBIT_INSTALL_SCANNER -e ORBIT_INSTALL_FOLDER_MOVED \
   -e ORBIT_INSTALL_BACKUP_DIR=<host backups folder> \
+  -e ORBIT_INSTALL_BACKUP_NEEDS=<bytes> -e ORBIT_INSTALL_BACKUP_FREE=<bytes> \
+  -e ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS=<bytes> \
+  [-e ORBIT_INSTALL_DATABASE_DOWN=1] \
+  [-e ORBIT_INSTALL_CONFIGURE_PROFILE] [-e ORBIT_INSTALL_CONFIGURE_SCANNER] \
   -e ORBIT_CONFIGURE_PROMPTS -e ORBIT_CONFIGURE_APP_URL \
   -e ORBIT_CONFIGURE_OIDC_ISSUER -e ORBIT_CONFIGURE_OIDC_CLIENT_ID \
   -e ORBIT_CONFIGURE_AUTH_MODE \
   -v "<host-deployment-dir>:/orbit-deploy:rw" \
   -v "<private-temp-dir>:/orbit-install-result:rw" \
   --entrypoint node "$resolved_reference" /opt/orbit/cli/orbit.js \
-  install --action <install|update|auto> [--plan|--planned] --dir /orbit-deploy \
+  install --action <install|update|auto> [--plan|--planned|--choose] --dir /orbit-deploy \
   --outcome /orbit-install-result/outcome
 ```
 
+- `--choose` (with `--action auto` only; with `--plan`, `--planned` or a
+  named action it is a usage error) is the menu's choosing run (#2001,
+  "Update plan (v0)" above). An update chosen ends before the review, and
+  its outcome is `status=ok choice=1 action=update recreate=0|1`, with
+  `configure=1`, `profile` and `scanner` for a Configure only: no `plan`
+  key, no plan facts, nothing staged. An install chosen carries on in the
+  same run. `-e ORBIT_INSTALL_DATABASE_DOWN=1` is set on this run only.
 - `--plan` (with `--action update` only) is the update's plan run ("Update
   plan (v0)" above): it stages nothing, and its outcome is `status=ok
-  plan=1` with `action`, `profile`, `scanner`, `from-version`,
-  `from-digest`, `to-version`, `to-digest`, `folder`, `backup-dir`
+  plan=1` with `action`, `configure=1` for a Configure plan only ("Configure
+  (v0)" above), `profile`, `scanner`, `from-version`,
+  `from-digest`, `from-profile` and `from-scanner` (the deployment's
+  profile and scanner as the plan found them, before any Configure
+  answer), `to-version`, `to-digest`, `folder`, `backup-dir`
   (both percent-encoded), `database-volume`, `recreate` and
   `missing-config` (the names of required settings the folder lacks,
   space-separated, empty when none; never a value). Its stdin is a
@@ -1044,12 +1285,24 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   pipe unless `missing-config` is non-empty (see "Update plan (v0)").
 - `--planned` (with `--action update` only) is the apply run after a plan
   that passed: the review screen is not shown again. It needs what the plan
-  saw, `-e ORBIT_INSTALL_PLANNED_FROM_VERSION`, `_FROM_DIGEST`, `_TO_DIGEST`
-  and `_FOLDER` (percent-encoded, as the plan wrote it), and refuses before
-  anything is staged, `phase=host`, naming each value that changed, when the
-  deployment no longer matches them (another update ran in between, say).
+  saw, `-e ORBIT_INSTALL_PLANNED_FROM_VERSION`, `_FROM_DIGEST`, `_TO_DIGEST`,
+  `_FOLDER` (percent-encoded, as the plan wrote it), `_FROM_PROFILE` and
+  `_FROM_SCANNER`, and refuses before anything is staged, `phase=host`,
+  naming each value that changed, when the deployment no longer matches
+  them (another update ran in between, or `configure.sh` changed the
+  profile or scanner during the backup, say): for example `The deployment
+  changed after this update was planned (from-scanner was on, is now off);
+  nothing was changed. Run the update again to plan it afresh.`
   `ORBIT_INSTALL_BACKUP_DIR` is the absolute host path the review screen
-  and the plan show.
+  and the plan show. On an update, the plan run and the apply run are both
+  handed the backup's room figures, as the plan line gives them (and, for
+  a Configure, both are handed its two answers, "Configure (v0)" above):
+  `ORBIT_INSTALL_BACKUP_NEEDS` (`needs`), `ORBIT_INSTALL_BACKUP_FREE`
+  (`free`) and `ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS` (`rollback-needs`).
+  The three travel together: all three or none (empty is none), each a
+  plain decimal byte count of at most 18 digits; any other mix is refused
+  before anything is read. The review screen's rollback line uses the
+  handed `rollback-needs`; the engine never works it out from `needs`.
 
 - Unlike `configure`, the default network: OIDC discovery runs in here,
   over the network the application itself will use.
@@ -1226,7 +1479,7 @@ no opt-in variable and no bash fallback. With no image to run,
 | (no flag) | `configure` | `:rw` |
 | `--init` | `configure --init` | `:rw` |
 | `--set-oidc-secret` | `configure --set-oidc-secret` | `:rw` |
-| `--set-deployment-profile PRESET [MODEL]` | `configure --set-deployment-profile PRESET [MODEL]` | `:rw` |
+| `--set-deployment-profile standard\|processing` | `configure --set-deployment-profile PRESET [MODEL]`; `ai` and `full` are refused before the model is read: `orbit: local-model profiles are not offered yet; choose standard or processing.`, exit 1, nothing written (#1999) | `:rw` |
 | `--check` | `check` | `:ro` |
 | `--check-rollback` | `check --rollback` | `:ro` |
 | `--preflight`, `--migrate` | `configure --preflight`, `configure --migrate` (with `--file`; the arguments install.sh passed before #1212) | the file's directory, `:ro` and `:rw` |
