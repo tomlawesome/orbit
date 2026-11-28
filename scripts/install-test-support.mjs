@@ -740,6 +740,8 @@ switch (argv[0]) {
       out("ORBIT FAKE BANNER\\n");
       exit(0);
     }
+    // #1988: FAKE_HANG_ENGINE_RUN=plan|planned stops the installer at its plan run, or at its apply run, until a signal kills it.
+    if ((env.FAKE_HANG_ENGINE_RUN === "plan" && argv.includes("--plan")) || (env.FAKE_HANG_ENGINE_RUN === "planned" && argv.includes("--planned"))) hang("engine-run");
     runEngine();
     break;
   case "volume":
@@ -988,6 +990,17 @@ fi
 exec /usr/bin/cp "$@"
 `,
     mv: `#!/bin/sh
+# #1988: FAKE_MV_HANG_RECORD_WRITE=<n> stops the run just before its n-th move onto an update record (counted in FAKE_STATE_DIR),
+# writing hung-record-write there, until a signal kills it.
+if [ -n "\${FAKE_MV_HANG_RECORD_WRITE:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ]; then
+  last=""
+  for a in "$@"; do last="$a"; done
+  case "$last" in
+    update-record | */update-record)
+      n=$(cat "$FAKE_STATE_DIR/record-writes" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FAKE_STATE_DIR/record-writes"
+      if [ "$n" = "$FAKE_MV_HANG_RECORD_WRITE" ]; then echo "$$" > "$FAKE_STATE_DIR/hung-record-write"; sleep 120; fi ;;
+  esac
+fi
 # FAKE_MV_LOG (#1985): just before a move onto an update record, one JSON line: the temporary file and its mode and content, and what the record holds at that moment.
 if [ -n "\${FAKE_MV_LOG:-}" ]; then
   last=""; prev=""
@@ -1053,6 +1066,17 @@ if [ -n "$output" ]; then printf 'Avail\\n%s\\n' "$avail"; exit 0; fi
 printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n%s 999999999 1 %s 1%% %s\\n' "\${FAKE_DF_DEVICE:-fake}" "$avail" "\${FAKE_DF_MOUNT:-/fake}"
 `,
     stat: `#!/bin/sh
+# #1988: FAKE_STAT_DEVICE=differ answers the device number (%d) of anything under rollback/original as 111 and of anything else as 222;
+# FAKE_STAT_DEVICE=unreadable makes a %d query fail; unset, the real tool answers.
+if [ -n "\${FAKE_STAT_DEVICE:-}" ]; then
+  device=0; last=""
+  for a in "$@"; do case "$a" in *%d*) device=1 ;; esac; last="$a"; done
+  if [ "$device" = 1 ]; then
+    if [ "$FAKE_STAT_DEVICE" = unreadable ]; then exit 1; fi
+    case "$last" in */rollback/original | */rollback/original/* | rollback/original | rollback/original/*) echo 111 ;; *) echo 222 ;; esac
+    exit 0
+  fi
+fi
 if [ -z "\${FAKE_FREE_BYTES:-}" ]; then exec /usr/bin/stat "$@"; fi
 filesystem=0; format=""; previous=""
 for a in "$@"; do

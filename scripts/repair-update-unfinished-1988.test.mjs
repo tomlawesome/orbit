@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { runOwner } from "./repair-owner-fixtures.mjs";
+import { privShims } from "./repair-priv-shims.mjs";
 import { FIXTURE_IMAGE, makeFixture, runRepair, stderrLines, treeSnapshot } from "./repair-test-harness.mjs";
 
 // #1988 (Repair side): a new finding, `update-unfinished` (severity fail, target
@@ -239,5 +241,101 @@ describe("the finding is documented (#1988)", () => {
   ])("%s names update-unfinished", (_label, path) => {
     const text = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
     expect(text).toContain("update-unfinished");
+  });
+});
+
+describe("a live record raises the finding in any state (#1988, plain fix)", () => {
+  it.each([
+    ["backing-up"],
+    ["backed-up"],
+  ])("a live `%s` record with nothing else in the folder: update-unfinished and the running line", (state) => {
+    const targetDir = makeFixture();
+    const owner = liveProcess();
+    plant(targetDir, { state, pid: String(owner.pid), "pid-start": owner.start });
+    const result = runRepair(targetDir, ["--plan"], RUNNING);
+    expect(runRepair(targetDir, ["--check"], RUNNING).stdout).toContain(FINDING);
+    expect(stderrLines(result)).toContain(LIVE(owner.pid));
+  });
+});
+
+describe("a stale record is not an unfinished update (#1988, plain fix: install.sh renames it aside)", () => {
+  it("a `committed` record whose from-image is neither the live image nor the previous one: no finding", () => {
+    const targetDir = makeFixture();
+    plant(targetDir, { state: "committed", "from-image": `ghcr.io/tomlawesome/orbit@sha256:${"9".repeat(64)}`, "to-image": FIXTURE_IMAGE });
+    expect(runRepair(targetDir, ["--check"], RUNNING).stdout).not.toContain("class=update-unfinished");
+  });
+});
+
+describe("a pid= that is not a process number is dead (#1988, O)", () => {
+  it.each([["empty", ""], ["non-numeric", "abc"], ["zero", "0"], ["eleven digits", "12345678901"], ["with a space", "12 34"]])(
+    "`committed` with a pid that is %s: the dead record's guidance, never the running line",
+    (_label, value) => {
+      const targetDir = makeFixture();
+      plant(targetDir, { state: "committed", pid: value });
+      expect(runRepair(targetDir, ["--check"], RUNNING).stdout).toContain(FINDING);
+      const text = stderrLines(runRepair(targetDir, ["--plan"], RUNNING)).join("\n");
+      expect(text).toContain("did not finish");
+      expect(text).not.toContain("An update is running");
+      expect(text).not.toContain("(process )");
+    },
+  );
+
+  it.each([["empty", ""], ["non-numeric", "abc"], ["zero", "0"], ["eleven digits", "12345678901"], ["with a space", "12 34"]])(
+    "`backing-up` with a pid that is %s: no running line",
+    (_label, value) => {
+      const targetDir = makeFixture();
+      plant(targetDir, { state: "backing-up", pid: value });
+      const result = runRepair(targetDir, ["--plan"], RUNNING);
+      expect(result.stdout).not.toContain("class=update-unfinished");
+      expect(stderrLines(result).join("\n")).not.toContain("An update is running");
+    },
+  );
+});
+
+describe("an unmarked staging folder under a dead `committed` record: restore-transaction is the next step (#1988, M b)", () => {
+  const ENV_BYTES = "APP_URL=https://orbit.committed-by-first-run.internal\nCOMPOSE_PROJECT_NAME=repairtest\n";
+  const COMPOSE_BYTES = "services:\n  orbit-app:\n    image: first-run\n";
+  const GUIDANCE =
+    "An update in this folder was stopped while it was writing its files. Repair puts them back as that update left them; then run the update again from this folder, which carries that update on or puts the previous version back.";
+  function folderWithStaging() {
+    const targetDir = makeFixture();
+    plant(targetDir, { state: "committed" });
+    const original = join(targetDir, ".orbit-install-staging.abc123", "rollback", "original");
+    mkdirSync(original, { recursive: true, mode: 0o700 });
+    for (const dir of [join(targetDir, ".orbit-install-staging.abc123"), join(targetDir, ".orbit-install-staging.abc123", "rollback"), original]) chmodSync(dir, 0o700);
+    writeFileSync(join(original, ".env-orbit"), ENV_BYTES, { mode: 0o600 });
+    writeFileSync(join(original, "docker-compose.yml"), COMPOSE_BYTES);
+    return targetDir;
+  }
+
+  it("--plan: update-unfinished stands, restore-transaction is planned, every other action is manual, and the guidance is the stopped-while-writing one", () => {
+    const targetDir = folderWithStaging();
+    chmodSync(join(targetDir, ".orbit-secrets", "postgres-password"), 0o644);
+    const result = runRepair(targetDir, ["--plan"], RUNNING);
+    expect(runRepair(targetDir, ["--check"], RUNNING).stdout).toContain(FINDING);
+    expect(planned(result).some((line) => line.startsWith("plan action=restore-transaction"))).toBe(true);
+    expect(planned(result).filter((line) => !line.startsWith("plan action=manual") && !line.startsWith("plan action=restore-transaction"))).toEqual([]);
+    expect(stderrLines(result).join("\n")).toContain(GUIDANCE);
+  });
+
+  it("--execute: the files are back byte for byte, the staging folder is gone, the record is untouched, and update-unfinished still stands with the run-again guidance", () => {
+    const targetDir = folderWithStaging();
+    const record = join(targetDir, "orbit-install-backups", STAMP, "update-record");
+    const recordBefore = readFileSync(record, "utf8");
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60 });
+    expect(result.stdout + result.stderr).toContain("execute action=restore-transaction");
+    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe(ENV_BYTES);
+    expect(readFileSync(join(targetDir, "docker-compose.yml"), "utf8")).toBe(COMPOSE_BYTES);
+    expect(existsSync(join(targetDir, ".orbit-install-staging.abc123"))).toBe(false);
+    expect(readFileSync(record, "utf8")).toBe(recordBefore);
+    expect(runRepair(targetDir, ["--check"], RUNNING).stdout).toContain(FINDING);
+  });
+});
+
+describe("the update-unfinished guidance mentions a newer release (#1988, N)", () => {
+  it.each(["committed", "started"])("a `%s` record: `If the update says a newer version has been released, run the command it prints.`", (state) => {
+    const targetDir = makeFixture();
+    plant(targetDir, { state });
+    expect(stderrLines(runRepair(targetDir, ["--plan"], RUNNING)).join("\n")).toContain("If the update says a newer version has been released, run the command it prints.");
   });
 });

@@ -32,7 +32,7 @@
 // - The missing-backup refusal's wording is the builder's: checked for the
 //   file's path, exit 1 and that nothing was touched.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -43,6 +43,7 @@ import {
   installScript,
   makeFakeBin,
   readOptional,
+  releaseManifestPath,
   runInstallOnTerminal,
   runInstallSignalled,
   repositoryRoot,
@@ -52,6 +53,8 @@ import {
   treeSnapshot,
   terminalFailure,
 } from "./install-test-support.mjs";
+import { runOwner } from "./repair-owner-fixtures.mjs";
+import { privShims } from "./repair-priv-shims.mjs";
 import { runRepair } from "./repair-test-harness.mjs";
 import { NOT_READY, FROM, TO, REPAIR_LINE, WAITING_LINE, envImage, installed, leftoverRecords, recordWrites, restoreRuns, update, updateEnv } from "./install-update-1987-fixture.mjs";
 import {
@@ -801,6 +804,8 @@ function expectRecordStayed(folder, state) {
 describe("a resumed update that is itself killed (#1988, L)", () => {
   it.each([
     ["during the gate's wait", "hung-probe", HANG_NEW_APP],
+    ["after the take-over and before the plan run", "hung-engine-run", { FAKE_HANG_ENGINE_RUN: "plan" }],
+    ["after the Yes, before the record is written `started` for the `up` (the third record write)", "hung-record-write", { FAKE_MV_HANG_RECORD_WRITE: "3" }],
   ])("killed %s: the record stays in its own folder with files/, and a third run resumes it, same backup and same from", async (_label, marker, env) => {
     const folder = stoppedFolder();
     await killResumed(folder, marker, env);
@@ -813,12 +818,15 @@ describe("a resumed update that is itself killed (#1988, L)", () => {
     expect(fields.resume).toBe("yes");
     expect(fields.backup).toBe(folder.backup);
     expect(fields.from).toBe(FROM);
-    expect(leftoverRecords(folder.dir)).toEqual([]);
+    // A run killed just before a rename leaves its temporary record file behind; that is not a record.
+    expect(leftoverRecords(folder.dir).filter((path) => !/update-record\.[A-Za-z0-9]+$/u.test(path))).toEqual([]);
     expect(envImage(folder.dir)).toBe(NEW_IMAGE);
   });
 
   it.each([
     ["during the gate's wait", "hung-probe", HANG_NEW_APP],
+    ["after the take-over and before the plan run", "hung-engine-run", { FAKE_HANG_ENGINE_RUN: "plan" }],
+    ["after the Yes, before the record is written `started` for the `up` (the third record write)", "hung-record-write", { FAKE_MV_HANG_RECORD_WRITE: "3" }],
   ])("killed %s, then a third run whose new build is unhealthy: the previous files from the original files/ are put back and the record's backup is restored", async (_label, marker, env) => {
     const folder = stoppedFolder();
     await killResumed(folder, marker, env);
@@ -908,5 +916,226 @@ describe("a No at the resume review leaves the update unfinished and resumable (
     expect(stderrOrbit(again).filter((line) => line.includes(RESUME_LINE(TO)))).toHaveLength(1);
     expect(planFields(again.stdout).fields.resume).toBe("yes");
     expect(exactBackupRuns(again)).toEqual([]);
+  });
+});
+
+describe("a resumed run killed between its own record and the take-over (#1988, L)", () => {
+  it("the earlier record is untouched, the run's own `backing-up` record is set aside by the next run, and the earlier one is resumed", async () => {
+    const folder = stoppedFolder();
+    const recordBefore = recordText(folder);
+    await killResumed(folder, "hung-record-write", { FAKE_MV_HANG_RECORD_WRITE: "2" });
+    expect(recordText(folder), "the earlier record is not yet rewritten").toBe(recordBefore);
+    expect(existsSync(folder.filesDir)).toBe(true);
+    const own = updateRecords(folder.dir).filter((path) => path !== `${folder.stamp}/update-record`);
+    expect(own, "the run's own record").toHaveLength(1);
+    expect(readRecord(folder, join(dated(folder.dir), own[0])).state).toBe("backing-up");
+    const third = update(folder.dir);
+    expect(third.status, third.stderr).toBe(0);
+    expect(stoppedRecords(folder.dir), "the `backing-up` record set aside").toHaveLength(1);
+    expect(stderrOrbit(third).filter((line) => line.includes(RESUME_LINE(TO)))).toHaveLength(1);
+    expect(stderrOrbit(third).join("\n")).not.toContain(DOES_NOT_MATCH);
+    expect(exactBackupRuns(third)).toEqual([]);
+    expect(updateRecords(folder.dir)).toEqual([]);
+  });
+});
+
+// --- ruling M: a next step for every unfinished update -----------------------------
+
+const STOPPED_AGAIN =
+  "Orbit installer: an earlier update in this folder was stopped again while it was writing its files, so this update did not start. Run Repair from this folder, which puts those files back as that update left them, then run the update again.";
+/** A staging folder the way an apply run leaves it: `rollback/original` holds `content` (file name to text), `files/` is left where it is. */
+function stagingHolding(folder, { marker, content }) {
+  const staging = join(folder.dir, ".orbit-install-staging.abc123");
+  const original = join(staging, "rollback", "original");
+  mkdirSync(original, { recursive: true, mode: 0o700 });
+  for (const [name, text] of Object.entries(content)) writeFileSync(join(original, name), text, { mode: 0o600 });
+  if (marker) writeFileSync(join(staging, "committed"), "");
+  return staging;
+}
+const COMMITTED_COPY = { ".env-orbit": `ORBIT_IMAGE=${NEW_IMAGE}\n# the files as the first run committed them\n`, "docker-compose.yml": "services: {}\n# first run's copy\n" };
+
+describe("a marked staging folder under a `committed` or `started` record is removed and the update resumed (#1988, M a)", () => {
+  it.each(["committed", "started"])("%s: staging removed, files/ left, the resume line, resumed to the end", (state) => {
+    const folder = stoppedFolder();
+    writeRecord(folder, { state });
+    const files = treeSnapshot(folder.filesDir);
+    stagingHolding(folder, { marker: true, content: COMMITTED_COPY });
+    const result = update(folder.dir, NOT_READY);
+    expect(stderrOrbit(result).filter((line) => line.includes(RESUME_LINE(TO)))).toHaveLength(1);
+    expect(stderrOrbit(result).join("\n")).not.toContain(DOES_NOT_MATCH);
+    expect(stagingLeftovers(folder.dir)).toEqual([]);
+    // Unhealthy new build: the rollback puts back the previous files from files/, which only works if files/ was left whole.
+    expect(result.status).toBe(1);
+    expect(envImage(folder.dir)).toBe(OLD_IMAGE);
+    expect(folderState(folder.dir)).toEqual(stateBeforeUpdate());
+    expect(Object.keys(files).length).toBeGreaterThan(0);
+  });
+
+  it("a healthy run ends exit 0 with the record and files/ gone", () => {
+    const folder = stoppedFolder();
+    stagingHolding(folder, { marker: true, content: COMMITTED_COPY });
+    const result = update(folder.dir);
+    expect(result.status, result.stderr).toBe(0);
+    expect(stagingLeftovers(folder.dir)).toEqual([]);
+    expect(planFields(result.stdout).fields.resume).toBe("yes");
+    expect(updateRecords(folder.dir)).toEqual([]);
+  });
+});
+
+describe("an unmarked staging folder under a `committed` record: Repair is the next step (#1988, M b)", () => {
+  it("install.sh prints the stopped-again line, action=repair, and changes nothing", () => {
+    const folder = stoppedFolder();
+    writeRecord(folder, { state: "committed" });
+    stagingHolding(folder, { marker: false, content: COMMITTED_COPY });
+    const before = filesOnly(folder.dir);
+    const recordBefore = recordText(folder);
+    const result = update(folder.dir);
+    expectUntouched(result, folder, { before, recordBefore });
+    expect(stderrOrbit(result)).toContain(STOPPED_AGAIN);
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
+    expect(terminalOf(result)).toMatch(/ action=repair .*recovery=command$/u);
+  });
+
+  it("the journey: update refuses, Repair --execute puts those files back and removes the staging folder, the next update resumes", () => {
+    const folder = stoppedFolder();
+    writeRecord(folder, { state: "committed" });
+    stagingHolding(folder, { marker: false, content: COMMITTED_COPY });
+    expect(update(folder.dir).status).toBe(1);
+    const recordBefore = recordText(folder);
+    const repaired = runOwner(folder.dir, { shims: privShims(folder.dir, { root: false }), state: { db: "running", app: "running" }, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60 });
+    expect(repaired.stdout, repaired.stderr).toContain("execute action=restore-transaction");
+    expect(stagingLeftovers(folder.dir)).toEqual([]);
+    expect(readFileSync(join(folder.dir, ".env-orbit"), "utf8")).toBe(COMMITTED_COPY[".env-orbit"]);
+    expect(readFileSync(join(folder.dir, "docker-compose.yml"), "utf8")).toBe(COMMITTED_COPY["docker-compose.yml"]);
+    expect(recordText(folder), "the record untouched").toBe(recordBefore);
+    const again = update(folder.dir);
+    expect(again.status, again.stderr).toBe(0);
+    expect(stderrOrbit(again).filter((line) => line.includes(RESUME_LINE(TO)))).toHaveLength(1);
+  });
+});
+
+// --- ruling N: a newer release since the interrupted update ----------------------
+
+const NEWER = "v1.3.0";
+function newerManifest() {
+  const manifest = JSON.parse(readFileSync(releaseManifestPath, "utf8"));
+  manifest.version = NEWER;
+  manifest.image.digest = `sha256:${"f".repeat(64)}`;
+  manifest.updateFrom = [FROM, TO];
+  manifest.releases = [FROM, TO, NEWER];
+  const path = join(scratchDir("manifest-1988"), "orbit-release-manifest.json");
+  writeFileSync(path, JSON.stringify(manifest, null, 2));
+  return path;
+}
+
+describe("a newer release since the interrupted update (#1988, N)", () => {
+  it.each(["committed", "started"])("a `%s` record whose to-image is the live image, the manifest naming another build: the two lines, the pinned command, nothing changed, the record not renamed", (state) => {
+    const folder = stoppedFolder();
+    writeRecord(folder, { state });
+    expect(readRecord(folder)["to-version"], "the record carries to-version").toBe(TO);
+    const before = filesOnly(folder.dir);
+    const recordBefore = recordText(folder);
+    const result = update(folder.dir, { ORBIT_RELEASE_MANIFEST: newerManifest() });
+    expectUntouched(result, folder, { before, recordBefore });
+    const said = stderrOrbit(result);
+    expect(said).toContain(`Orbit installer: an earlier update in this folder, to ${TO}, did not finish, and a newer version has been released since. Finish that update first: run the command below from this folder, then update again for the newer version.`);
+    expect(said).toContain(`Orbit installer:   ORBIT_VERSION=${TO} ./update.sh`);
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ORBIT_VERSION=${TO} ./update.sh`]);
+    expect(terminalOf(result)).toMatch(/ action=retry /u);
+  });
+
+  it("the same folder with the manifest of the record's version resumes", () => {
+    const folder = stoppedFolder();
+    const result = update(folder.dir);
+    expect(result.status, result.stderr).toBe(0);
+    expect(stderrOrbit(result).filter((line) => line.includes(RESUME_LINE(TO)))).toHaveLength(1);
+  });
+
+  it("a live image that is not the record's to-image at all: the `does not match its record` refusal stands", () => {
+    const folder = stoppedFolder();
+    setLiveImage(folder.dir, STRANGER);
+    const result = update(folder.dir, { ORBIT_RELEASE_MANIFEST: newerManifest() });
+    expect(result.status).toBe(1);
+    expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
+  });
+
+  it("every write of the record carries to-version: a resumed run and a fresh update", () => {
+    const folder = stoppedFolder();
+    const resumed = update(folder.dir);
+    expect(resumed.status, resumed.stderr).toBe(0);
+    const writes = recordWrites(resumed.mvLog);
+    expect(writes.length).toBeGreaterThan(0);
+    for (const fields of writes) expect(fields["to-version"], JSON.stringify(fields)).toBe(TO);
+    const fresh = update(installed());
+    expect(fresh.status, fresh.stderr).toBe(0);
+    const freshWrites = recordWrites(fresh.mvLog);
+    expect(freshWrites.length).toBeGreaterThan(0);
+    for (const fields of freshWrites) expect(fields["to-version"], JSON.stringify(fields)).toBe(TO);
+  });
+
+  it("update.sh run with ORBIT_VERSION set hands that version to the installer (and none when it is unset)", () => {
+    const dir = scratchDir("update-sh-1988");
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const out = join(dir, "seen");
+    writeFileSync(join(dir, "update.sh"), readFileSync(join(repositoryRoot, "scripts", "update.sh")), { mode: 0o755 });
+    writeFileSync(join(dir, "stub.sh"), `#!/usr/bin/env bash\nprintf '%s' "\${ORBIT_VERSION-unset}" > ${out}\n`);
+    writeFileSync(join(bin, "curl"), `#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = -o ]; then o="$2"; fi; shift; done\ncat ${join(dir, "stub.sh")} > "$o"\n`, { mode: 0o755 });
+    const run = (extra) => spawnSync("bash", [join(dir, "update.sh")], { cwd: dir, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: dir, ORBIT_UPDATE_SELF_REPLACED: "1", ...extra } });
+    expect(run({ ORBIT_VERSION: TO }).status).toBe(0);
+    expect(readFileSync(out, "utf8")).toBe(TO);
+    expect(run({}).status).toBe(0);
+    expect(readFileSync(out, "utf8")).toBe("unset");
+  });
+});
+
+// --- ruling O: a pid= that is not a process number is dead ----------------------
+
+const BAD_PIDS = [["empty", ""], ["non-numeric", "abc"], ["zero", "0"], ["eleven digits", "12345678901"], ["with a space", "12 34"]];
+
+describe("a pid= that is not a process number is dead (#1988, O)", () => {
+  it.each(BAD_PIDS)("`committed` with a pid that is %s: resumed, never the running line", (_label, value) => {
+    const folder = stoppedFolder();
+    writeRecord(folder, { state: "committed", pid: value, "pid-start": null });
+    const result = update(folder.dir);
+    expect(result.status, result.stderr).toBe(0);
+    expect(stderrOrbit(result).some((line) => line.includes(RESUME_LINE(TO)))).toBe(true);
+    expect(result.stderr).not.toContain("(process )");
+    expect(result.stderr).not.toContain("another update is running");
+  });
+
+  it.each(BAD_PIDS)("`backing-up` with a pid that is %s: set aside, a fresh run, never the running line", (_label, value) => {
+    const folder = uncommittedFolder("backing-up");
+    writeRecord(folder, { pid: value }, folder.recordPath);
+    const result = update(folder.dir);
+    expect(result.status, result.stderr).toBe(0);
+    expect(stoppedRecords(folder.dir)).toHaveLength(1);
+    expect(result.stderr).not.toContain("(process )");
+    expect(result.stderr).not.toContain("another update is running");
+  });
+});
+
+// --- ruling P: the finishing move is a single rename -----------------------------
+
+describe("the finishing move only when it is one rename (#1988, P)", () => {
+  it.each([
+    ["different devices", "differ"],
+    ["an unreadable device number", "unreadable"],
+  ])("%s: nothing moved, the marker removed, the stopped-while-writing refusal, the record still `backed-up`", (_label, mode) => {
+    const folder = stoppedFolder();
+    writeRecord(folder, { state: "backed-up" });
+    const staging = stagingFolder(folder, { marker: true, original: true });
+    const original = treeSnapshot(join(staging, "rollback", "original"));
+    const recordBefore = recordText(folder);
+    const result = update(folder.dir, { FAKE_STAT_DEVICE: mode });
+    expect(result.status).toBe(1);
+    expect(treeSnapshot(join(staging, "rollback", "original")), "rollback/original not touched").toEqual(original);
+    expect(existsSync(folder.filesDir), "no files/ created").toBe(false);
+    expect(existsSync(join(staging, "committed")), "the marker removed").toBe(false);
+    expect(stderrOrbit(result)).toContain(STOPPED_WRITING);
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
+    expect(recordText(folder)).toBe(recordBefore);
+    expect(readRecord(folder).state).toBe("backed-up");
+    expect(changesMade(result)).toEqual([]);
   });
 });
