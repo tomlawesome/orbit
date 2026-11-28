@@ -33,6 +33,6 @@ It has one allowlisted entry. `door-state.js` keeps "It's not you, it's us" for 
 
 ## Consequences
 
-- The offline page picks one of two texts at load. `navigator.onLine === false` gives "You're offline". Anything else gives "Orbit couldn't reach its server, and doesn't know why", and its "try again" unregisters the service worker so the browser can show its own error. That costs one re-registration on the next good load.
+- The offline page picks one of two texts at load. `navigator.onLine === false` gives "You're offline". Anything else gives "Orbit couldn't reach its server, and doesn't know why", and its "try again" asks the worker to leave the next navigation to the browser, so the browser can show its own error. The worker and the push subscription stay (audit B, W-F1).
 - A browser holding the old worker shows the old offline page until the worker updates.
 - The ruled amendments to ratified wording, held paper (row 6) and the door (row 10), are recorded on #1384. The owner may overrule them.
