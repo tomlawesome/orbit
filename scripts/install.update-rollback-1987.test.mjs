@@ -277,7 +277,10 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
       data: `not restored; the backup is ${backup}`,
       command,
     });
-    expect(callLines(result).filter((line) => line.startsWith("docker pull "))).toEqual([]);
+    // Never pulled during the rollback (note 74182, decision 5): from the stop after the update's start on.
+    const stop = rollbackStart(result);
+    expect(stop, "Orbit stopped after the update's start").toBeGreaterThanOrEqual(0);
+    expect(callLines(result).slice(stop).filter((line) => /^docker (compose .* )?pull\b/u.test(line))).toEqual([]);
     expect(recordLeft(targetDir).state).toBe("started");
   });
 

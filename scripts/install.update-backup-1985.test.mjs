@@ -239,12 +239,12 @@ describe("install.sh --plain --update takes and verifies a backup before the app
 // --- the update record ------------------------------------------------------------
 
 describe("the update record (#1985)", () => {
-  it("moves through backing-up, backed-up, committed and started in that order, each state written before its step", () => {
+  it("moves through backing-up, backed-up, committed, started and healthy in that order, each state written before its step (#1987 decision 8 adds healthy)", () => {
     const { envBefore, mvLog, result } = successfulUpdate();
     expect(result.status, result.stderr).toBe(0);
     const writes = jsonLines(mvLog);
     const states = writes.map((write) => parseRecord(write.srcContent).state);
-    expect(states.filter((state, index) => state !== states[index - 1])).toEqual(["backing-up", "backed-up", "committed", "started"]);
+    expect(states.filter((state, index) => state !== states[index - 1])).toEqual(["backing-up", "backed-up", "committed", "started", "healthy"]);
 
     const path = backupPathOf(result.stdout);
     const first = parseRecord(writes[0].srcContent);
@@ -318,13 +318,9 @@ describe("the update record (#1985)", () => {
     const events = eventsOf(result.stdout);
     expect(events.some((event) => /^phase=rollback component=installer state=completed /u.test(event)), "a completed rollback").toBe(true);
     expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe(envBefore);
-    const stamps = readdirSync(join(targetDir, "orbit-install-backups"));
-    for (const stamp of stamps) {
-      const folder = join(targetDir, "orbit-install-backups", stamp);
-      expect(existsSync(join(folder, "update-record")), "the record is removed").toBe(false);
-      expect(existsSync(join(folder, "files")), "the files copy is removed").toBe(false);
-    }
-    expect(existsSync(backupPathOf(result.stdout))).toBe(true);
+    // The record and files/ go; the dated folder may go too when nothing else (update-added/) is in it.
+    expect(leftoverRecords(targetDir), "the record and the files copy are removed").toEqual([]);
+    expect(existsSync(backupPathOf(result.stdout)), "the backup stays").toBe(true);
   });
 });
 
