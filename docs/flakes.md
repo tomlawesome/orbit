@@ -789,7 +789,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## scripts/repair-owner-producer-1935.test.mjs "#1935: the owner step's limit excludes root's producer > control: the same run with no encryption delay rotates as before"
 
 - 2026-11-28 · !1516 a8bc7928 (CI and readiness scripts, a policy JSON, a test harness and the changelog; touches neither test) · pipeline 5705 / fast 1/2 (job 69568, a 1054 s run) · the step smtp-owner-write "timed out after 2 s and was stopped", so the checkpoint was reported as failed; host load about 34-100 after a reboot. Retried as job 69686. Second sighting: the first is in batch-a's copy of this file (2026-11-26, !1497, pipeline 5496, job 66225) and joins this heading when batch-a lands.
-- 2026-11-28 · !1519 a228319a (batch-a into dev; same tree as !1518) · pipeline 5754 / job 70211, retried as job 70324 · `AssertionError` whose message is the repair's "pre-rotation checkpoint created and verified" output; host load about 5 to 8. Third sighting: needs an issue.
+- 2026-11-28 · !1519 a228319a (batch-a into dev; same tree as !1518) · pipeline 5754 / job 70211, retried as job 70324 · `AssertionError` whose message is the repair's "pre-rotation checkpoint created and verified" output; host load about 5 to 8. Second sighting.
 
 ## scripts/install.backups.test.mjs "install.sh: the rollback lists first, stops briefly and names the real cause (R1) > a slow but healthy `compose down` (4 s) is not a timeout: the rollback completes, no cause line, all three volumes removed (guards FR2)"
 
