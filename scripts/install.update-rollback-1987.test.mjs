@@ -24,7 +24,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { imageRepository, realPath, repositoryRoot, scratchDir } from "./install-test-support.mjs";
+import { imageRepository, realPath, recognisedVolume, repositoryRoot, scratchDir } from "./install-test-support.mjs";
 import {
   FROM,
   NEW_IMAGE,
@@ -69,9 +69,20 @@ import {
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const APP_TIMEOUT = /^phase=application component=application state=failed reason=health-timeout /u;
+const VOLUME = recognisedVolume("orbit", OLD_IMAGE).volume;
+const VOLUME_LS = `docker volume ls --filter name=^${VOLUME}$ --format {{.Name}}`;
+const DB_GONE = `Orbit's database volume, ${VOLUME}, is missing or could not be checked, and an empty one was not created`;
+const SERVICE_IMAGE = "docker.io/library/postgres:16-fake";
+const DIGEST_IMAGE = `registry.example/orbit-db@sha256:${"a".repeat(64)}`;
 const STRANGER_IMAGE = `${imageRepository}@sha256:${"f".repeat(64)}`;
 const isRollbackMove = (line) => line.startsWith("mv ") && line.includes(".orbit-rollback.");
 const isRestore = (line) => line.startsWith("restore.sh ");
+const isInspect = (image) => (line) => line.startsWith("docker image inspect ") && line.endsWith(` ${image}`);
+const isConfig = (what) => (line) => line.startsWith("docker compose ") && composeRest(line) === `config ${what}`;
+/** The `compose stop <service>...` lines after index `from` (the stops that name services). */
+const serviceStops = (result, from) => callLines(result).slice(from + 1).filter((line) => line.startsWith("docker compose ") && /^stop\b/u.test(composeRest(line)) && /\borbit-/u.test(composeRest(line)));
+const servicesNamed = (line) => composeRest(line).split(" ").filter((word) => /^orbit-/u.test(word)).sort();
+const restoreCommandOf = (result) => `ORBIT_BACKUP_DIR=${planOf(result.stdout)["backup-dir"]} bash scripts/restore.sh ${backupPathOf(result.stdout)}`;
 const rollbackStart = (result) => {
   const calls = callLines(result);
   return callIndex(calls, isStackStop, callIndex(calls, isUpdateUp));
@@ -381,7 +392,7 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
       message: "Orbit did not report ready within 5 s",
       whatFailed: "the backup could not be restored",
       files: "the previous version's",
-      containers: "stopped",
+      containers: "stopped, except the database",
       data: `not restored; the backup is ${backup}`,
       command,
     });
@@ -403,7 +414,7 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
         message: "Orbit did not report ready within 5 s",
         whatFailed: "the restore of the backup did not finish",
         files: "the previous version's",
-        containers: "stopped",
+        containers: "stopped, except the database",
         data: `the restore of ${backup} was interrupted; after the command, restore it with ORBIT_BACKUP_DIR=${plan["backup-dir"]} bash scripts/restore.sh ${backup}`,
         command: RECOVER_LINE,
       });
@@ -444,7 +455,7 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
       message: "Orbit did not report ready within 3 s",
       whatFailed: "the previous version did not report ready within 3 s",
       files: "the previous version's",
-      containers: "stopped",
+      containers: "stopped, except the database",
       data: `restored from ${backup}`,
       command: REPAIR_LINE,
     });
@@ -557,18 +568,279 @@ describe("install.sh --update: rollback faults found in review (#1987)", () => {
       message: "Orbit did not report ready within 5 s",
       whatFailed: "the backup could not be restored",
       files: "the previous version's",
-      containers: "stopped",
+      containers: "stopped, except the database",
       data: `not restored; the backup is ${backup}`,
       command,
     });
     expect(restoreRuns(result)).toEqual([]);
   });
+});
 
-  it("containers: the rollback's create-only up carries --pull never", () => {
+describe("install.sh --update: the rollback never creates the database volume (#1987 decision A)", () => {
+  const stopAtVolume = (result, targetDir, before) => {
+    const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: DB_GONE,
+      files: "the previous version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "containers", reached: "started" });
+    const calls = callLines(result);
+    expect(calls.some(isStackStop), "Orbit is stopped").toBe(true);
+    expect(calls.some(isNoStartUp), "no up: nothing is created").toBe(false);
+    expect(restoreRuns(result)).toEqual([]);
+    expect(envImage(targetDir)).toBe(OLD_IMAGE);
+    expect(folderState(targetDir)).toEqual(before);
+  };
+
+  it("step 3: the database volume is gone: no up, everything stopped, the containers row, the repair line", () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    stopAtVolume(update(targetDir, { ...NOT_READY, FAKE_VOLUME_GONE_IN_ROLLBACK: "1" }), targetDir, before);
+  });
+
+  it("step 3: the volume listing fails: the same stop", () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    stopAtVolume(update(targetDir, { ...NOT_READY, FAKE_VOLUME_LS_FAIL_IN_ROLLBACK: "1" }), targetDir, before);
+  });
+
+  it("step 3: the volume is there: it is listed by exact name before the create-only up", () => {
     const result = update(installed(), NOT_READY);
     expect(result.status).toBe(1);
-    const ups = callLines(result).filter(isNoStartUp);
-    expect(ups).toHaveLength(1);
-    expect(composeRest(ups[0])).toMatch(/(^|\s)--pull never(\s|$)/u);
+    const calls = callLines(result);
+    const stop = rollbackStart(result);
+    const listing = callIndex(calls, (line) => line === VOLUME_LS, stop);
+    const create = callIndex(calls, isNoStartUp, stop);
+    expect(listing, "the listing after the rollback's stop").toBeGreaterThan(stop);
+    expect(create).toBeGreaterThan(listing);
+  });
+
+  it("step 3: the outcome named no volume: no listing, the up runs", () => {
+    const result = update(installed(), { ...NOT_READY, FAKE_OUTCOME_PATCH: JSON.stringify({ "database-volume": "" }), FAKE_VOLUME_LS_FAIL_IN_ROLLBACK: "1" });
+    expect(result.status).toBe(1);
+    expectCompleteRollback(result, APP_TIMEOUT);
+    const calls = callLines(result);
+    const stop = rollbackStart(result);
+    expect(calls.slice(stop).filter((line) => line.startsWith("docker volume ls"))).toEqual([]);
+    expect(callIndex(calls, isNoStartUp, stop)).toBeGreaterThan(stop);
+  });
+});
+
+describe("install.sh --update: the two messages the build added (#1987 decision B)", () => {
+  it("a command that fails after the commit (exit status 7): `it stopped before it finished (exit status 7)`, then the rollback's lines, exit 1", () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    const result = update(targetDir, { FAKE_FAIL_ONCE_AFTER_UP: "7" });
+    expect(result.status).toBe(1);
+    const backup = expectCompleteRollback(result, /^phase=\S+ component=\S+ state=failed reason=failure /u);
+    expectRolledBackLines(result, "it stopped before it finished (exit status 7)", backup);
+    expect(orbitLines(result.stderr)).toContain(`Orbit installer: the update to ${TO} failed: it stopped before it finished (exit status 7).`);
+    expect(folderState(targetDir)).toEqual(before);
+  });
+});
+
+describe("install.sh --update: a path the update added cannot be moved aside (#1987 decision C)", () => {
+  it("files=restored, both new texts with the path, the previous files back, no up, exit 1, action=repair", () => {
+    const targetDir = installed();
+    rmSync(join(targetDir, "scripts", "end-maintenance.sh"));
+    const before = folderState(targetDir);
+    const result = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_ADDED: "1" });
+    const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "a file the update added, scripts/end-maintenance.sh, could not be moved out of the folder",
+      files: "the previous version's, with files the update added still in place",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "files" });
+    const after = folderState(targetDir);
+    delete after["scripts/end-maintenance.sh"];
+    expect(after, "every previous file is byte-for-byte back").toEqual(before);
+    expect(envImage(targetDir)).toBe(OLD_IMAGE);
+    expect(callLines(result).some(isNoStartUp)).toBe(false);
+    expect(result.stderr).not.toContain("partly put back");
+  });
+});
+
+describe("install.sh --update: a rollback that stops at step 4 or 5 stops everything but the database (#1987 decision D)", () => {
+  it("step 4 (the restore fails): one stop naming every listed service but orbit-db, none started after", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1" });
+    const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: restoreCommandOf(result), terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the backup could not be restored",
+      files: "the previous version's",
+      containers: "stopped, except the database",
+      data: `not restored; the backup is ${backup}`,
+      command: restoreCommandOf(result),
+    });
+    const calls = callLines(result);
+    const restore = callIndex(calls, isRestore);
+    expect(callIndex(calls, isConfig("--services"), rollbackStart(result)), "the services are listed").toBeGreaterThan(rollbackStart(result));
+    const stops = serviceStops(result, restore);
+    expect(stops).toHaveLength(1);
+    expect(servicesNamed(stops[0])).toEqual(["orbit-app", "orbit-clamav", "orbit-mail"]);
+    expectAppStoppedDatabaseLeft(result, restore);
+  });
+
+  it("step 5 (the previous build never reports ready): the same one stop", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { FAKE_HEALTH_ANSWERS: JSON.stringify({ "*": [answer(503, { status: "starting", service: "orbit" })] }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3" });
+    expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=restored", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    const calls = callLines(result);
+    const start = callIndex(calls, isStackStart, callIndex(calls, isRestore));
+    const stops = serviceStops(result, start);
+    expect(stops).toHaveLength(1);
+    expect(servicesNamed(stops[0])).toEqual(["orbit-app", "orbit-clamav", "orbit-mail"]);
+    expectAppStoppedDatabaseLeft(result, start);
+  });
+
+  it("orbit-app is always in the stop, listed or not; a line that is not a plain service name is dropped", () => {
+    const result = update(installed(), { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_COMPOSE_SERVICES: "orbit-db,orbit-clamav,WARN something odd;rm,$(touch x)" });
+    expect(result.status).toBe(1);
+    const stops = serviceStops(result, callIndex(callLines(result), isRestore));
+    expect(stops).toHaveLength(1);
+    expect(servicesNamed(stops[0])).toEqual(["orbit-app", "orbit-clamav"]);
+    expect(composeRest(stops[0])).not.toMatch(/[;$()]|WARN|something/u);
+  });
+
+  it("the services cannot be listed: containers=unknown and `may still be running`", () => {
+    const result = update(installed(), { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_COMPOSE_SERVICES_FAIL: "1" });
+    const backup = expectIncompleteRollback(result, { fields: "files=restored containers=unknown data=unchanged", command: restoreCommandOf(result), terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the backup could not be restored",
+      files: "the previous version's",
+      containers: "may still be running",
+      data: `not restored; the backup is ${backup}`,
+      command: restoreCommandOf(result),
+    });
+  });
+
+  it("the stop fails: containers=unknown and `may still be running`", () => {
+    const result = update(installed(), { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_COMPOSE_STOP_SERVICES_FAIL: "1" });
+    const backup = expectIncompleteRollback(result, { fields: "files=restored containers=unknown data=unchanged", command: restoreCommandOf(result), terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the backup could not be restored",
+      files: "the previous version's",
+      containers: "may still be running",
+      data: `not restored; the backup is ${backup}`,
+      command: restoreCommandOf(result),
+    });
+  });
+
+  it("at the checks and steps 1 to 3 the text stays `stopped`: a failed create-only up", () => {
+    const result = update(installed(), { ...NOT_READY, FAKE_COMPOSE_UP_NO_START_FAIL: "1" });
+    expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expect(orbitLines(result.stderr).filter((line) => line.includes("except the database"))).toEqual([]);
+  });
+});
+
+describe("install.sh --update: the rollback's up carries no --pull; the images are checked first (#1987 decision E)", () => {
+  it("config --images, an image inspect for each image it gave, then an up with no --pull anywhere", () => {
+    const result = update(installed(), NOT_READY);
+    expect(result.status).toBe(1);
+    const calls = callLines(result);
+    const config = callIndex(calls, isConfig("--images"), rollbackStart(result));
+    expect(config, "config --images in the rollback").toBeGreaterThan(rollbackStart(result));
+    const first = callIndex(calls, isInspect(OLD_IMAGE), config);
+    const second = callIndex(calls, isInspect(SERVICE_IMAGE), config);
+    const create = callIndex(calls, isNoStartUp, config);
+    expect(first).toBeGreaterThan(config);
+    expect(second).toBeGreaterThan(first);
+    expect(create).toBeGreaterThan(second);
+    expect(calls[create]).not.toContain("--pull");
+    expect(calls.slice(rollbackStart(result)).filter((line) => line.includes("--pull"))).toEqual([]);
+    expect(composeTrace(result).find((entry) => entry.sub === "up" && entry.argv.includes("--no-start")).argv).toEqual(expect.arrayContaining(["-d", "--no-build", "--no-start", "--remove-orphans"]));
+  });
+
+  it("an image missing, named by a tag: no up, the containers row, the repair line, the first missing image named", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_CONFIG_IMAGES: `${OLD_IMAGE},${SERVICE_IMAGE},${DIGEST_IMAGE}`, FAKE_IMAGE_GONE_AFTER_UP: `${SERVICE_IMAGE},${DIGEST_IMAGE}` });
+    const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: `an image the previous version needs, ${SERVICE_IMAGE}, is no longer on this machine`,
+      files: "the previous version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "containers" });
+    expect(callLines(result).some(isNoStartUp)).toBe(false);
+    expect(callLines(result).slice(rollbackStart(result)).filter((line) => /\bpull\b/u.test(line))).toEqual([]);
+  });
+
+  it("an image missing, named by a digest reference: the command is docker pull <image>", () => {
+    const targetDir = installed();
+    const command = `docker pull ${DIGEST_IMAGE}`;
+    const result = update(targetDir, { ...NOT_READY, FAKE_CONFIG_IMAGES: `${OLD_IMAGE},${DIGEST_IMAGE}`, FAKE_IMAGE_GONE_AFTER_UP: DIGEST_IMAGE });
+    const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: `an image the previous version needs, ${DIGEST_IMAGE}, is no longer on this machine`,
+      files: "the previous version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command,
+    });
+    expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "containers" });
+    expect(callLines(result).some(isNoStartUp)).toBe(false);
+  });
+
+  it("the images cannot be listed: no up, the second text, the repair line", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_CONFIG_IMAGES_FAIL: "1" });
+    const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the images the previous version needs could not be listed",
+      files: "the previous version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "containers" });
+    expect(callLines(result).some(isNoStartUp)).toBe(false);
+  });
+});
+
+describe("install.sh --update: a file only the old release managed (#1987 decision F)", () => {
+  // The old release's .orbit-files lists scripts/old-only.sh; the new release does not manage it.
+  const planted = () => {
+    const targetDir = installed();
+    writeFileSync(join(targetDir, "scripts", "old-only.sh"), "#!/bin/sh\n# only the old release managed this\n");
+    const listed = readFileSync(join(targetDir, ".orbit-files"), "utf8");
+    writeFileSync(join(targetDir, ".orbit-files"), `${listed}${listed.endsWith("\n") ? "" : "\n"}scripts/old-only.sh\n`);
+    return targetDir;
+  };
+  const AT_START = 'cp -p scripts/old-only.sh "$FAKE_STATE_DIR/old-only-at-start"';
+
+  it("the update leaves it byte-for-byte in place after the commit (seen at the start, before the gate)", () => {
+    const targetDir = planted();
+    const original = readFileSync(join(targetDir, "scripts", "old-only.sh"));
+    const result = update(targetDir, { ...NOT_READY, FAKE_UP_HOOK: AT_START });
+    expect(result.status).toBe(1);
+    expect(readFileSync(join(result.logDir, "old-only-at-start"))).toEqual(original);
+  });
+
+  it("a complete rollback leaves it in place, unchanged, and not in update-added/", () => {
+    const targetDir = planted();
+    const before = folderState(targetDir);
+    const original = readFileSync(join(targetDir, "scripts", "old-only.sh"));
+    const result = update(targetDir, NOT_READY);
+    expect(result.status).toBe(1);
+    expectCompleteRollback(result, APP_TIMEOUT);
+    expect(readFileSync(join(targetDir, "scripts", "old-only.sh"))).toEqual(original);
+    expect(listAll(join(targetDir, "orbit-install-backups")).filter((path) => path.includes("update-added") && path.includes("old-only"))).toEqual([]);
+    expect(folderState(targetDir)).toEqual(before);
   });
 });

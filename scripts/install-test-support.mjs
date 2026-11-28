@@ -487,6 +487,10 @@ function compose() {
   }
   // #1170: the scanner-off stop of a hidden orbit-clamav (compose rm -s -f).
   if (sub === "rm" && env.FAKE_COMPOSE_RM_FAIL === "1") exit(1);
+  // #1987: the rollback's own stop of the whole stack (after the update's start) marks the rollback for the knobs below.
+  if (sub === "stop" && env.FAKE_STATE_DIR && fs.existsSync(stateFile("up-called")) && !after.some((arg) => arg.startsWith("orbit-"))) fs.writeFileSync(stateFile("rollback-stop"), "");
+  // #1987 (decision D): once the rollback has begun, a stop that names services fails.
+  if (sub === "stop" && env.FAKE_COMPOSE_STOP_SERVICES_FAIL === "1" && fs.existsSync(stateFile("rollback-stop")) && after.some((arg) => arg.startsWith("orbit-"))) exit(1);
   // #1542: a dropped service that cannot be stopped.
   if (sub === "stop" && env.FAKE_COMPOSE_STOP_FAIL === "1") exit(1);
   // #1987: only a stop of the whole stack (no service named) fails.
@@ -510,6 +514,19 @@ function compose() {
       const container = json("FAKE_CONTAINERS", {})[service];
       if (service && !(container && container.status === "missing")) out(flagValue("--project-name") + "-" + service + "-1\\n");
     }
+    exit(0);
+  }
+  // #1987 (decisions D, E): config --services answers FAKE_COMPOSE_SERVICES (comma-separated; default the four below),
+  // config --images answers FAKE_CONFIG_IMAGES (comma-separated; default the ORBIT_IMAGE the call was given and one other).
+  // FAKE_COMPOSE_SERVICES_FAIL=1 and FAKE_CONFIG_IMAGES_FAIL=1 fail the listing once the rollback has begun.
+  if (sub === "config" && after.includes("--services")) {
+    if (env.FAKE_COMPOSE_SERVICES_FAIL === "1" && fs.existsSync(stateFile("rollback-stop"))) exit(1);
+    out((env.FAKE_COMPOSE_SERVICES ?? "orbit-db,orbit-app,orbit-clamav,orbit-mail").split(",").join("\\n") + "\\n");
+    exit(0);
+  }
+  if (sub === "config" && after.includes("--images")) {
+    if (env.FAKE_CONFIG_IMAGES_FAIL === "1" && fs.existsSync(stateFile("rollback-stop"))) exit(1);
+    out((env.FAKE_CONFIG_IMAGES ?? composeImage() + ",docker.io/library/postgres:16-fake").split(",").join("\\n") + "\\n");
     exit(0);
   }
   if (sub === "config") exit(env.FAKE_COMPOSE_CONFIG_FAIL === "1" ? 1 : 0);
@@ -718,6 +735,9 @@ switch (argv[0]) {
     if (argv[1] === "ls") {
       if (env.FAKE_HANG_VOLUME_LS_AFTER_UP === "1" && fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/up-called")) hang("volume-ls");
       if (env.FAKE_VOLUME_LS_FAIL === "1") exit(1);
+      // #1987 (decision A): the listing the rollback makes (after its own stop of the stack) fails, or finds the volume gone.
+      const inRollback = fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/rollback-stop");
+      if (inRollback && env.FAKE_VOLUME_LS_FAIL_IN_ROLLBACK === "1") exit(1);
       if (env.FAKE_VOLUME_LS_FAIL_AFTER_UP === "1" && fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/up-called")) exit(1);
       const filter = (flagValue("--filter") ?? "").replace(/^name=/, "");
       const createdPath = (env.FAKE_STATE_DIR ?? "/nonexistent") + "/created-volume";
@@ -726,7 +746,7 @@ switch (argv[0]) {
       if (fs.existsSync(createdAllPath)) volumes.push(...fs.readFileSync(createdAllPath, "utf8").split("\\n").filter(Boolean));
       if (filter.startsWith("^")) {
         const exact = filter.slice(1, -1);
-        if (env.FAKE_VOLUME_GONE !== "1" && volumes.includes(exact)) out(exact + "\\n");
+        if (env.FAKE_VOLUME_GONE !== "1" && !(inRollback && env.FAKE_VOLUME_GONE_IN_ROLLBACK === "1") && volumes.includes(exact)) out(exact + "\\n");
       } else {
         for (const volume of volumes) if (volume.includes(filter)) out(volume + "\\n");
       }
@@ -968,6 +988,12 @@ if [ -n "\${FAKE_MV_FAIL_RECORD_STEP:-}" ]; then
     update-record | */update-record) if grep -qx "step=\${FAKE_MV_FAIL_RECORD_STEP}" "$prev" 2>/dev/null; then exit 1; fi ;;
   esac
 fi
+# #1987 (decision C): FAKE_MV_FAIL_ADDED=1 fails a move into the backup's update-added folder (a path the update added, moved aside).
+if [ "\${FAKE_MV_FAIL_ADDED:-}" = 1 ]; then
+  for a in "$@"; do
+    case "$a" in */update-added | */update-added/* | update-added/*) exit 1 ;; esac
+  done
+fi
 # #1987: FAKE_MV_FAIL_SECRETS_SWITCH=1 fails the move of the staged .orbit-secrets copy into place.
 if [ "\${FAKE_MV_FAIL_SECRETS_SWITCH:-}" = 1 ]; then
   for a in "$@"; do
@@ -1032,6 +1058,17 @@ if [ -n "\${FAKE_TIMEOUT_LOG:-}" ]; then printf '%s\\n' "$*" >> "$FAKE_TIMEOUT_L
 exec /usr/bin/timeout "$@"
 `,
   };
+  // #1987 (decision B): FAKE_FAIL_ONCE_AFTER_UP=<status> makes the first call of each of these commands, once the update's
+  // `compose up` has been called (state file up-called), exit with that status: an unexpected command failure after the commit.
+  for (const name of ["date", "mktemp", "basename", "dirname", "readlink", "head", "tr", "wc"]) {
+    shims[name] = `#!/bin/sh
+if [ -n "\${FAKE_FAIL_ONCE_AFTER_UP:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ] && [ -e "$FAKE_STATE_DIR/up-called" ] && [ ! -e "$FAKE_STATE_DIR/failed-once-${name}" ]; then
+  : > "$FAKE_STATE_DIR/failed-once-${name}"
+  exit "$FAKE_FAIL_ONCE_AFTER_UP"
+fi
+exec /usr/bin/${name} "$@"
+`;
+  }
   for (const [name, source] of Object.entries(shims)) {
     writeFileSync(join(binDir, name), source);
     chmodSync(join(binDir, name), 0o755);

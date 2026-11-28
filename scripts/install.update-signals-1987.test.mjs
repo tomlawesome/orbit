@@ -80,6 +80,18 @@ describe("install.sh --update: an interrupt after the commit runs the rollback, 
     expect(result.hungAlive).toBe(false);
   });
 
+  it("SIGTERM during the gate's wait: `failed: it was interrupted.` and no `Orbit did not report ready.` anywhere on stderr (#1987 decision B)", async () => {
+    const targetDir = installed();
+    const result = await signalled(
+      targetDir,
+      { FAKE_HANG_PROBE_FOR_IMAGE: JSON.stringify({ [NEW_IMAGE]: "orbit-app" }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60" },
+      { signal: "SIGTERM", marker: "hung-probe" },
+    );
+    expect(result.status).toBe(143);
+    expect(orbitLines(result.stderr)).toContain("Orbit installer: the update to v1.2.0 failed: it was interrupted.");
+    expect(result.stderr).not.toContain("Orbit did not report ready.");
+  });
+
   it("SIGTERM during the new build's database wait: rolled back, exit 143", async () => {
     const targetDir = installed();
     const result = await signalled(
