@@ -3993,6 +3993,36 @@ rollback_stop_app() {
   rb_containers_text="may still be running"
 }
 
+# rollback_check_images: decision E. The image: line of each service in the
+# put-back files' plain `compose config`, each looked up with `docker image
+# inspect`. A listing that fails, gives no image or a line that is not a
+# plain reference cannot be read; the first missing image is named, with
+# `docker pull <image>` as the command for a digest reference.
+rollback_check_images() {
+  local line image seen=" " what="$rb_what_failed"
+  local -a images=()
+  rb_what_failed="the images the previous version needs could not be listed"
+  held_capture 60 docker compose --project-name "$compose_project_name" --env-file "$environment_file" \
+    config 2>/dev/null || return 1
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[[:space:]]+image:[[:space:]]*(.*)$ ]] || continue
+    image="${BASH_REMATCH[1]%"${BASH_REMATCH[1]##*[![:space:]]}"}"
+    [[ "$image" =~ ^\"(.*)\"$ || "$image" =~ ^\'(.*)\'$ ]] && image="${BASH_REMATCH[1]}"
+    [[ "$image" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] || return 1
+    [[ "$seen" != *" ${image} "* ]] || continue
+    seen+="${image} "
+    images+=("$image")
+  done <<<"$held_out"
+  ((${#images[@]} > 0)) || return 1
+  for image in "${images[@]}"; do
+    held_run 60 docker image inspect --format '{{.Id}}' "$image" >/dev/null 2>&1 && continue
+    rb_what_failed="an image the previous version needs, ${image}, is no longer on this machine"
+    [[ "$image" != *@sha256:* ]] || printf -v rb_command 'docker pull %q' "$image"
+    return 1
+  done
+  rb_what_failed="$what"
+}
+
 # rollback_stop_all: at the checks and steps 1 to 3 everything is stopped.
 rollback_stop_all() {
   rollback_compose "$compose_up_timeout_seconds" stop && return 0
@@ -4078,6 +4108,10 @@ update_roll_back() {
       return 1
     fi
   fi
+  # Decision E: a rollback never pulls, so the images the previous files
+  # need are checked first. They are the image: lines of plain `compose
+  # config` (Compose v2.0/v2.1 have no `config --images`).
+  rollback_check_images || { rollback_stop_all; return 1; }
   if ! rollback_compose "$compose_up_timeout_seconds" up -d --no-build --no-start --remove-orphans ||
     ! rollback_compose "$compose_up_timeout_seconds" start orbit-db || ! quiet_wait_database; then
     rollback_stop_all
