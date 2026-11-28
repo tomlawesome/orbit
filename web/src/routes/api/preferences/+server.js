@@ -6,7 +6,7 @@ import { notificationDeliveries, userPreferences } from "orbit/db/schema";
 import { themePreferenceSchema, themePreferenceUpdateSchema } from "orbit/lib/preferences";
 
 import { write } from "$lib/server/api.js";
-import { keepImportanceOfferDismissed, keepLabelDays, keepPlanetSize, keepSkyDriver } from "$lib/server/fixture-scenes.js";
+import { keepImportanceOfferDismissed, keepLabelDays, keepRecoveryBundleWarningDismissedAt, keepPlanetSize, keepSkyDriver } from "$lib/server/fixture-scenes.js";
 
 /** Theme, text size, planet-name days, sky driver, planet size, the importance offer and notification-channel preferences (#735 port). */
 export const PUT = write(async (event, session) => {
@@ -97,6 +97,7 @@ export const PUT = write(async (event, session) => {
     keepSkyDriver(event.cookies, preference.skyDriver);
     keepPlanetSize(event.cookies, preference.planetSize);
     keepImportanceOfferDismissed(event.cookies, preference.importanceOfferDismissed);
+    keepRecoveryBundleWarningDismissedAt(event.cookies, preference.recoveryBundleWarningDismissedAt);
     return json(
       { preference: { theme: preference.theme, textSize: preference.textSize, emailNotifications: preference.emailNotifications, pushNotifications: preference.pushNotifications, labelDays: preference.labelDays, skyDriver: preference.skyDriver, planetSize: preference.planetSize, importanceOfferDismissed: preference.importanceOfferDismissed } },
       { headers: { "cache-control": "no-store" } },
