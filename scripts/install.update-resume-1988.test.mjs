@@ -34,7 +34,7 @@
 
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
@@ -43,6 +43,7 @@ import {
   installScript,
   makeFakeBin,
   readOptional,
+  runInstallSignalled,
   repositoryRoot,
   runInstall,
   scratchDir,
@@ -68,6 +69,7 @@ import {
   filesOnly,
   folderState,
   liveProcess,
+  parseFields,
   planFields,
   processStart,
   readRecord,
@@ -96,6 +98,7 @@ const STALE_SECONDS =
     .split("*")
     .reduce((product, factor) => product * Number(factor.trim()), 1) / 1000;
 
+const parseFieldsOf = (path) => parseFields(readFileSync(path, "utf8"));
 const dated = (dir) => join(dir, "orbit-install-backups");
 /** A folder where nothing was committed: the installed v1.1.0, with a record the killed run could have left in its backup. */
 function uncommittedFolder(state, { files = false } = {}) {
@@ -541,7 +544,8 @@ describe("install.sh --update: a running update is not a stopped one (#1988 ruli
 
   it("a record with no pid= line is dead (written before this slice): a `committed` record is resumed", () => {
     const folder = stoppedFolder();
-    writeRecord(folder, { state: "committed" });
+    // Ruling I: the built run writes pid= on every record, so a record from before it is made by taking the lines out.
+    writeRecord(folder, { state: "committed", pid: null, "pid-start": null });
     expect(readRecord(folder).pid).toBeUndefined();
     const result = update(folder.dir);
     expect(result.status, result.stderr).toBe(0);
@@ -757,5 +761,54 @@ describe("install.sh --update: stopped records and their files/ are offered with
     expect(result.status, result.stderr).toBe(0);
     expect(readFileSync(join(root(dir), "20250203T040506Z", "files", ".orbit-secrets", "session-secret"), "utf8")).toBe(before);
     expect(readdirSync(root(dir))).toEqual(expect.arrayContaining(Object.keys(FOLDERS)));
+  });
+});
+
+describe("a resumed update that is itself killed (#1988)", () => {
+  it("the record the second run left (a dead pid) is resumed again by a third run; the backup and the previous files are still there and the third run completes", async () => {
+    const folder = stoppedFolder();
+    const second = await runInstallSignalled(
+      folder.dir,
+      updateEnv({
+        FAKE_STATE_DIR: scratchDir("state-1988-second"),
+        FAKE_HANG_PROBE_FOR_IMAGE: JSON.stringify({ [NEW_IMAGE]: "orbit-app" }),
+        ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60",
+      }),
+      { signal: "SIGKILL", marker: "hung-probe", args: ["--plain", "--update"] },
+    );
+    expect(second.signalSent, "the resumed run was killed while the new build was starting").toBe(true);
+    expect(existsSync(folder.backup), "the backup survives the second kill").toBe(true);
+    const records = updateRecords(folder.dir).map((path) => join(dated(folder.dir), path));
+    expect(records, "one record left by the killed resumed run").toHaveLength(1);
+    const left = parseFieldsOf(records[0]);
+    expect(left.state).toBe("started");
+    expect(left.backup).toBe(folder.backup);
+    expect(existsSync(join(dirname(records[0]), "files", ".env-orbit")), "the previous files are still held").toBe(true);
+    const third = update(folder.dir);
+    expect(third.status, third.stderr).toBe(0);
+    expect(exactBackupRuns(third), "no new backup").toEqual([]);
+    expect(stderrOrbit(third).filter((line) => line.includes(RESUME_LINE(TO)))).toHaveLength(1);
+    expect(leftoverRecords(folder.dir)).toEqual([]);
+    expect(envImage(folder.dir)).toBe(NEW_IMAGE);
+  });
+
+  it("a third run whose new build is unhealthy puts the previous files back and restores the recorded backup", async () => {
+    const folder = stoppedFolder();
+    const second = await runInstallSignalled(
+      folder.dir,
+      updateEnv({
+        FAKE_STATE_DIR: scratchDir("state-1988-second-b"),
+        FAKE_HANG_PROBE_FOR_IMAGE: JSON.stringify({ [NEW_IMAGE]: "orbit-app" }),
+        ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60",
+      }),
+      { signal: "SIGKILL", marker: "hung-probe", args: ["--plain", "--update"] },
+    );
+    expect(second.signalSent).toBe(true);
+    const third = update(folder.dir, NOT_READY);
+    expect(third.status).toBe(1);
+    expect(restoreRuns(third)).toHaveLength(1);
+    expect(restoreRuns(third)[0].argv).toEqual(["--yes", folder.backup]);
+    expect(envImage(folder.dir)).toBe(OLD_IMAGE);
+    expect(folderState(folder.dir)).toEqual(stateBeforeUpdate());
   });
 });

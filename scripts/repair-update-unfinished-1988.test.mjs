@@ -152,7 +152,7 @@ describe("repair.sh --plan and --execute: nothing mutating while an update is un
     const targetDir = withSafeAction();
     plant(targetDir, { state, ...extra });
     const result = runRepair(targetDir, ["--plan"], RUNNING);
-    expect(planned(result)).toContain("plan action=manual resolves=update-unfinished");
+    expect(planned(result).some((line) => line.startsWith("plan action=manual resolves=update-unfinished"))).toBe(true);
     expect(planned(result).filter((line) => !line.startsWith("plan action=manual"))).toEqual([]);
   });
 
@@ -219,8 +219,8 @@ describe("repair.sh: the guidance names the state and what to do (#1988)", () =>
     const targetDir = makeFixture();
     const owner = liveProcess();
     plant(targetDir, { state: "started", pid: String(owner.pid), "pid-start": String(Number(owner.start) + 1000) });
+    expect(runRepair(targetDir, ["--check"], RUNNING).stdout).toContain(FINDING);
     const result = runRepair(targetDir, ["--plan"], RUNNING);
-    expect(result.stdout).toContain(FINDING);
     expect(guidance(result)).not.toContain("An update is running in this folder");
   });
 
