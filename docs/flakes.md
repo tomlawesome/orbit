@@ -360,7 +360,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-23 · !1453 9338b5a3f · pipeline 5244 / fast (job 62788) · `installer rehearsal never reached the pause`, then the file's clean-up hit `ENOTEMPTY` removing its temp root, on a loaded runner; the change touches no installer code. First sighting.
 
-## tests/unit/archive-slot.test.mjs "an upload that drips for a long time (#1390) > is never cut while it keeps moving, however long it takes, and the slot stays held until the caller releases it"
+## tests/unit/archive-slot.test.mjs "an upload that drips for a long time (#1390) > is never cut while it keeps moving, however long it takes, and the slot stays held until the caller releases it" — #2003
 
 - 2026-11-21 · local, fix/1943-audit-h-held on 1c35745f (nothing near the archive slot) · full `npx vitest run` with 8 workers, 1668 s on a shared host · the stall timer fired (`The archive failed to upload`, archive-slot.js:314) while the drip was still moving. The file alone passed right after. First sighting.
 - 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 2/2 (job 67826, a second retry) · the same stall-timer error at archive-slot.js:314 on a loaded runner; the change touches neither. Second sighting.
@@ -499,7 +499,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-15 · fix/1834-undo-copies 605f583e (a one-line change in install.sh's SMTP undo copy, not on the interrupt path) · pipeline 4220 / fast (job 51469) · failed in the same loaded job that hit the 20-minute limit; it passed in pipeline 4212 / fast (job 51358) on cb70f4e1, and passed twice locally on 605f583e. First sighting.
 
-## src/server/documents/image-sandbox.test.ts "accepts a 1x1 JPEG/PNG padded to the size limit ..." (:185)
+## src/server/documents/image-sandbox.test.ts "accepts a 1x1 JPEG/PNG padded to the size limit ..." (:185) — #2003
 
 - 2026-11-18 · !1371 batch-a 5866edd4 (the batch-a dev gate: pins and exceptions only, nowhere near the image sandbox) · pipeline 4563 / fast (job 55116) · "expected 'structure_check_unavailable' to be 'supported_structure'" in a 1320 s job on a loaded runner: the child decode did not answer in time. The image-sandbox files are unchanged since, and the fast job passed on !1371's next pipeline and on !1395. First sighting.
 
@@ -536,7 +536,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-20 · !1439 7b273238 · pipeline 4965 / classify (job 59524) · the step after `fast_checks: stands on job 59091` exited 1 with nothing printed. Retried as job 59552, passed. First sighting.
 
-## scripts/check-svelte-server-parse.test.mjs "the client output check (#1267) > passes every component in web/src today"
+## scripts/check-svelte-server-parse.test.mjs "the client output check (#1267) > passes every component in web/src today" — #2003
 
 - 2026-11-20 · !1433 80582f500 · pipeline 4912 / fast (job 58965) · the check was killed at its 30 s deadline without exiting on a loaded runner. Passed in the retry (job 59031). First sighting.
 
@@ -719,7 +719,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 2/2 (job 67705) · `Hook timed out in 10000ms` on a loaded runner (load about 12), the only failure of 8,874; the change touches none of it. Passed twice locally on the same commit. First sighting.
 
-## scripts/check-svelte-server-parse.test.mjs "the client output check (#1267) > passes every component in web/src today"
+## scripts/check-svelte-server-parse.test.mjs "the client output check (#1267) > passes every component in web/src today" — #2003
 
 - 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 1/2 (job 67812, a retry) · `check-svelte-server-parse.mjs over web/src: the child was killed after its 30000ms deadline` on a loaded runner; the change (batch-a's dev catch-up) touches neither. First sighting.
 - 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · `check-svelte-server-parse.mjs over web/src: the child was killed after its 30000ms deadline`; host load about 6. Third sighting (the first two are under the earlier heading of this name and the line above: 2026-11-20, !1433, pipeline 4912, job 58965; 2026-11-26, !1507, pipeline for !1507, job 67812): needs an issue.
@@ -759,7 +759,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 
 - 2026-11-27 · !1507 batch-a 24c0caf22 · pipeline 5628 / fast 1/2 (job 68170) · `expected 'true' not to be 'true'` in a 1014 s shard on a loaded runner; batch-a's last change (#1975) is test-only and touches neither. First sighting.
 
-## src/server/documents/image-sandbox.test.ts "the open check decodes in the sandbox child (#1572) > legitimate images are accepted, by a child, leaving none behind" and "the image check given a file (#1567 pattern, #1572) > accepts an image upload through classifyDocumentStructure ..."
+## src/server/documents/image-sandbox.test.ts "the open check decodes in the sandbox child (#1572) > legitimate images are accepted, by a child, leaving none behind" and "the image check given a file (#1567 pattern, #1572) > accepts an image upload through classifyDocumentStructure ..." — #2003
 
 - 2026-11-27 · !1507 batch-a 24c0caf22 · pipeline 5628 / fast 1/2 (job 68369, a retry) · both got `structure_check_unavailable` for `supported_structure`: the sandbox child did not answer in time, in a 982 s shard on a loaded runner. Batch-a's last change (#1975) is test-only. First sighting.
 - 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · `accepts a 1x1 PNG padded to the size…` got `structure_check_unavailable`, expected `supported_structure`: the sandbox child did not answer in time; host load about 6. Third sighting (the first two: 2026-11-18, !1371, pipeline 4563, job 55116, under the `:185` heading above; 2026-11-27, !1507, pipeline 5628, job 68369): needs an issue.
