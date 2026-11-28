@@ -96,7 +96,8 @@ print_usage() {
 }
 
 # #1998: Configure's answers reach the engine only from this script, for
-# the apply run of a Configure plan; a value from the caller never does.
+# the plan run and the apply run of a Configure (#2001); a value from the
+# caller never does.
 unset ORBIT_INSTALL_CONFIGURE_PROFILE ORBIT_INSTALL_CONFIGURE_SCANNER
 
 plain_mode=0
@@ -1020,10 +1021,15 @@ engine_host_identity() {
 # closed, so a piped `curl | bash` never feeds the rest of this script to
 # the engine. Sets engine_status.
 #
+# run_engine choose: the first run of an action the menu or auto-detect
+# chooses (#2001): `--action auto --choose`, with the input a full run has.
+# An update it chooses (Configure included) ends at the choice, before the
+# review; an install carries on in that run.
 # run_engine plan: the update's plan run (#1984): `--plan`, so the engine
 # stages nothing. It asks its questions on a terminal only: with machine
 # prompts it asks none, and stdin stays closed so the launcher's answers
-# are left for the apply run.
+# are left for the apply run. A Configure's plan run is given its two
+# answers (ORBIT_INSTALL_CONFIGURE_PROFILE and _SCANNER, #2001).
 # run_engine apply: the update's apply run after a plan, non-interactive:
 # the plan's choices come in the environment (ORBIT_INSTALL_PROFILE, or a
 # Configure plan's ORBIT_INSTALL_CONFIGURE_PROFILE and _SCANNER, and
@@ -1060,12 +1066,17 @@ run_engine() {
   [[ "$plain_mode" == 1 ]] && docker_args+=(-e ORBIT_INSTALLER_PLAIN=1)
   [[ -n "${COMPOSE_PROJECT_NAME:-}" ]] && docker_args+=(-e COMPOSE_PROJECT_NAME)
   case "$stage" in
-    # auto-plan (#1985 decision 1): the first run of an action the menu or
-    # auto-detect chooses, with the input a full run has; an update it
-    # chooses ends as a plan, an install carries on.
-    plan) stage_args+=(--plan) ;;
-    auto-plan)
+    plan)
       stage_args+=(--plan)
+      # #2001: a Configure's answers, set by the main script after the choosing run.
+      [[ -z "${ORBIT_INSTALL_CONFIGURE_PROFILE+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_PROFILE)
+      [[ -z "${ORBIT_INSTALL_CONFIGURE_SCANNER+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_SCANNER)
+      ;;
+    # choose (#2001, replacing #1985 decision 1's auto-plan): the first run
+    # of an action the menu or auto-detect chooses, with the input a full
+    # run has; an update it chooses ends at the choice, an install carries on.
+    choose)
+      stage_args+=(--choose)
       # #1998: the menu's Configure is refused at once, before its questions,
       # when the database is not running (#1985 decision 2).
       [[ "$update_database_down" != 1 ]] || docker_args+=(-e ORBIT_INSTALL_DATABASE_DOWN=1)
@@ -1087,7 +1098,7 @@ run_engine() {
         -e ORBIT_INSTALL_PLANNED_FROM_PROFILE="${engine_outcome[from-profile]:-}"
         -e ORBIT_INSTALL_PLANNED_FROM_SCANNER="${engine_outcome[from-scanner]:-}"
       )
-      # #1998: a Configure plan's answers, set by the main script for this run only.
+      # #1998: a Configure plan's answers, set by the main script for the plan run and this run only.
       [[ -z "${ORBIT_INSTALL_CONFIGURE_PROFILE+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_PROFILE)
       [[ -z "${ORBIT_INSTALL_CONFIGURE_SCANNER+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_SCANNER)
       ;;
@@ -1174,7 +1185,7 @@ read_engine_outcome() {
     [[ "$line" == *=* ]] || return 1
     case "$key" in
       status) [[ "$value" =~ ^(ok|failed|stopped|repair)$ ]] || return 1 ;;
-      fresh|model-pull|recreate|plan|configure) [[ "$value" =~ ^[01]$ ]] || return 1 ;;
+      fresh|model-pull|recreate|plan|configure|choice) [[ "$value" =~ ^[01]$ ]] || return 1 ;;
       # The plan's facts (#1984); folder and backup-dir come percent-encoded.
       from-version|to-version) [[ "$value" =~ ^(none|v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]] || return 1 ;;
       from-digest|to-digest) [[ "$value" =~ ^(none|sha256:[0-9a-f]{64})$ ]] || return 1 ;;
@@ -3730,7 +3741,8 @@ update_measure_reader() {
 
 # measure_update_sizes
 #
-# On an --update whose readiness check got a ready answer, before the room
+# On an update whose readiness check got a ready answer (an --update, or
+# one the menu chose, after its choosing run, #2001), before the room
 # check and the plan run: emits the backup's starting event once, runs the
 # measuring one-off and reads its sizes line into update_sizes_state. A
 # one-off that exits 0 leaves the sizes (ok, unreadable or absent) to the
@@ -3906,7 +3918,8 @@ remove_unused_backup_dir() {
 # room below which a rollback would run out: twice the needs, capped like
 # the free space so it is always a byte count the engine reads. Before
 # the plan run, so a person short of room is never asked "Start the
-# update?" first; a refusal leaves nothing behind.
+# update?" (or a Configure's "Apply these choices?") first, however the
+# update was chosen (#2001); a refusal leaves nothing behind.
 check_backup_room() {
   installer_ui_phase=backup
   installer_ui_component=backup
@@ -3942,7 +3955,9 @@ make_backup_dir() {
 # After the plan run, so the engine's own refusals (a folder that is not a
 # deployment, say) come first: an update with no sizes line (the measuring
 # one-off printed none; a database that did not answer was refused earlier)
-# or an unreadable one stops here, before the plan line.
+# or an unreadable one stops here, before the plan line. An update the menu
+# chose has had those refusals in its choosing run, so it stops here before
+# its plan run (#2001).
 refuse_without_sizes() {
   [[ "$update_sizes_state" != ok ]] || return 0
   installer_ui_phase=backup
@@ -4510,24 +4525,29 @@ engine_host_identity
 # here is the same refusal as a full run's, and nothing has changed yet.
 # The plan line is the authoritative statement of what the run acts on.
 # --install stays one engine run. A run whose action the engine's menu or
-# auto-detect chooses (#1985 decision 1) is given --plan: an update it
-# chooses ends as a plan and goes on exactly as --update does, so the engine
-# never applies an update in a run that was not --planned; an install it
-# chooses carries on in that same run.
+# auto-detect chooses is first a choosing run (--choose, #2001, replacing
+# #1985 decision 1): an update it chooses ends at the choice, before the
+# review, and goes on exactly as --update does (readiness, measuring, room
+# check, plan run), so every update is room-checked before its one question
+# and the engine never applies an update in a run that was not --planned;
+# an install it chooses carries on in that same run.
 engine_stage=""
 engine_ran=0
-menu_plan=0
+menu_chosen=0
+configure_asked=0
 auto_outcome_read=0
 if [[ -z "$requested_action" ]]; then
   snapshot_fresh_target
-  run_engine auto-plan
+  run_engine choose
   engine_ran=1
   auto_outcome_read=0
   read_engine_outcome && auto_outcome_read=1
-  if [[ "$auto_outcome_read" == 1 && "${engine_outcome[status]}" == ok && "${engine_outcome[plan]:-}" == 1 ]]; then
-    [[ "${engine_outcome[action]:-}" == update && "$engine_status" == 0 ]] ||
+  if [[ "$auto_outcome_read" == 1 && "${engine_outcome[status]}" == ok && "${engine_outcome[choice]:-}" == 1 ]]; then
+    # Only an update's choice, with no plan: a Configure's carries its scanner answer.
+    [[ "${engine_outcome[action]:-}" == update && "$engine_status" == 0 && -z "${engine_outcome[plan]+set}" ]] &&
+      [[ "${engine_outcome[configure]:-0}" != 1 || "${engine_outcome[scanner]:-}" =~ ^(on|off)$ ]] ||
       fail_with failure retry "The install engine returned a plan that is not an update's (exit status ${engine_status}); nothing was changed."
-    # A plan changed nothing: a start record taken for a fresh install is
+    # A choice changed nothing: a start record taken for a fresh install is
     # not needed.
     rollback_armed=0
     release_rollback_copies || true
@@ -4535,13 +4555,26 @@ if [[ -z "$requested_action" ]]; then
     rollback_snapshot_taken=0
     rollback_original_entries=()
     requested_action=update
-    menu_plan=1
+    menu_chosen=1
     engine_ran=0
     [[ "$update_database_down" != 1 ]] || refuse_update_database_down
     # #1986: every update's backup is measured after a ready readiness
     # check. A folder without the applied stamp was not asked before the
     # menu chose; now it is known to be an update, it is.
     [[ "$update_readiness_ready" == 1 ]] || check_update_readiness
+    # What was chosen goes to the plan run: the folder-moved answer, and a
+    # Configure's answers in the two variables only this script sets (a kept
+    # local-model profile leaves the profile one unset). The caller's own
+    # profile and scanner requests reach neither the plan run nor the apply run.
+    [[ "${engine_outcome[recreate]:-0}" != 1 ]] || export ORBIT_INSTALL_FOLDER_MOVED=recreate
+    if [[ "${engine_outcome[configure]:-0}" == 1 ]]; then
+      configure_asked=1
+      unset ORBIT_INSTALL_PROFILE ORBIT_INSTALL_SCANNER
+      case "${engine_outcome[profile]:-}" in
+        standard | processing) export ORBIT_INSTALL_CONFIGURE_PROFILE="${engine_outcome[profile]}" ;;
+      esac
+      export ORBIT_INSTALL_CONFIGURE_SCANNER="${engine_outcome[scanner]}"
+    fi
   elif [[ "$auto_outcome_read" == 1 && "${engine_outcome[status]}" == ok && "${engine_outcome[fresh]:-}" != 1 ]]; then
     # Fail closed: a run with no action finishes only a fresh install. Any
     # other success (an update applied without a plan and a backup) goes no
@@ -4557,16 +4590,19 @@ if [[ "$requested_action" == update ]]; then
   # The backup's room (#1986), before the plan run: a refusal comes before
   # the review screen's question, and the figures go on that screen. The
   # measuring is its own step with no time limit, after the image and host
-  # facts. An update the menu chose (#1985 decision 1) has had its plan run
-  # already, so it is measured here, after that run and before its plan
-  # line, its backup and its apply run.
+  # facts. Every update, however chosen, is measured here: an update the
+  # menu chose (#2001) after its choosing run, before its one plan run.
   room_saved_phase="$installer_ui_phase"
   room_saved_component="$installer_ui_component"
   measure_update_sizes
   [[ "$update_sizes_state" != ok ]] || check_backup_room
   installer_ui_phase="$room_saved_phase"
   installer_ui_component="$room_saved_component"
-  [[ "$menu_plan" == 1 ]] || run_engine plan
+  # The choosing run has made the engine's own refusals already, so an
+  # update the menu chose with no sizes, or unreadable ones, stops here,
+  # before its plan run.
+  [[ "$menu_chosen" != 1 ]] || refuse_without_sizes
+  run_engine plan
   if ! read_engine_outcome; then
     if [[ "$engine_status" == 130 ]]; then
       flush_pending_ui_events
@@ -4594,6 +4630,10 @@ if [[ "$requested_action" == update ]]; then
       fail_with failure retry "The install engine did not return a plan for this update; nothing was changed."
       ;;
   esac
+  # #1998, #2001: a Configure plan only when this run asked for one, and,
+  # when it did, no other plan.
+  [[ "${engine_outcome[configure]:-0}" == "$configure_asked" ]] ||
+    fail_with failure retry "The install engine returned a Configure plan this run did not ask for; nothing was changed."
   # No sizes, or unreadable ones (#1986): the update cannot take its backup.
   refuse_without_sizes
   plan_line="update plan folder=${engine_outcome[folder]} from=${engine_outcome[from-version]} from-digest=${engine_outcome[from-digest]}"
@@ -4624,11 +4664,12 @@ if [[ "$requested_action" == update ]]; then
   installer_ui_phase="$room_saved_phase"
   installer_ui_component="$room_saved_component"
   if [[ "${engine_outcome[configure]:-0}" == 1 ]]; then
-    # #1998: a Configure plan, which only the menu's first run makes. Its
-    # answers go to the apply run in the two variables only this script
-    # sets; a kept local-model profile leaves the profile one unset. The
-    # caller's own profile and scanner requests do not reach that run.
-    [[ "$menu_plan" == 1 && "${engine_outcome[scanner]:-}" =~ ^(on|off)$ ]] ||
+    # #1998: a Configure plan, made only after the menu's choosing run chose
+    # Configure (#2001). Its answers go to the apply run in the two variables
+    # only this script sets, from the plan; a kept local-model profile leaves
+    # the profile one unset. The caller's own profile and scanner requests do
+    # not reach that run.
+    [[ "$configure_asked" == 1 && "${engine_outcome[scanner]:-}" =~ ^(on|off)$ ]] ||
       fail_with failure retry "The install engine returned a Configure plan this run did not ask for; nothing was changed."
     unset ORBIT_INSTALL_PROFILE ORBIT_INSTALL_SCANNER
     case "${engine_outcome[profile]}" in

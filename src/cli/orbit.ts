@@ -1458,6 +1458,16 @@ function outcomeLines(outcome: InstallOutcome): string[] {
   const clean = (value: string) => value.replace(/[\r\n]+/g, " ");
   switch (outcome.status) {
     case "ok":
+      if (outcome.choice) {
+        // #2001: a choosing run's update: what was chosen, no plan and no plan facts.
+        return [
+          "status=ok",
+          "choice=1",
+          `action=${outcome.action}`,
+          `recreate=${outcome.recreate ? 1 : 0}`,
+          ...(outcome.configure ? ["configure=1", `profile=${outcome.profile}`, `scanner=${outcome.scanner}`] : []),
+        ];
+      }
       if (outcome.plan) {
         return [
           "status=ok",
@@ -1627,7 +1637,8 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
   let outcomePath: string | undefined;
   let planOnly = false;
   let planned = false;
-  const usage = `orbit: usage: orbit ${command} --dir <deployment> [--action install|update|auto] [--plan|--planned] [--outcome FILE]`;
+  let chooseOnly = false;
+  const usage = `orbit: usage: orbit ${command} --dir <deployment> [--action install|update|auto] [--plan|--planned|--choose] [--outcome FILE]`;
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
     const value = args[index + 1];
@@ -1641,20 +1652,25 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       planOnly = true;
     } else if (flag === "--planned") {
       planned = true;
+    } else if (flag === "--choose") {
+      chooseOnly = true;
     } else {
       usageExit(usage);
     }
   }
-  // #1984: a plan is an update's plan stage only. #1985 decision 1: with
-  // --action auto the plan is made if the menu or auto-detect chooses update.
+  // #1984: a plan is an update's plan stage only, always `--action update`
+  // (#2001). #2001 (replacing #1985 decision 1): the first run of an action
+  // the menu or auto-detect chooses is `--action auto --choose`, and nothing else.
   if (planOnly && planned) usageExit(usage);
-  if (planOnly && requestedAction === "install") usageExit(usage);
+  if (planOnly && requestedAction !== "update") usageExit(usage);
   if (planned && requestedAction !== "update") usageExit(usage);
+  if (chooseOnly && (planOnly || planned || requestedAction !== undefined)) usageExit(usage);
   // #1985 decision 4: the apply run is told where to keep the previous files.
   const updateFilesDir = process.env.ORBIT_INSTALL_UPDATE_FILES_DIR;
   if (planned && (updateFilesDir === undefined || updateFilesDir === "")) usageExit(usage);
-  // #1998: Configure's answers, which install.sh sets only for the apply run
-  // of a Configure plan. Anywhere else, or with another value, a usage error.
+  // #1998: Configure's answers, which install.sh sets only for the plan run
+  // and the apply run of a Configure (#2001). Anywhere else (a choosing run
+  // included), or with another value, a usage error.
   const configureProfile = process.env.ORBIT_INSTALL_CONFIGURE_PROFILE;
   const configureScanner = process.env.ORBIT_INSTALL_CONFIGURE_SCANNER;
   for (const [name, value, allowed] of [
@@ -1662,7 +1678,7 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
     ["ORBIT_INSTALL_CONFIGURE_SCANNER", configureScanner, ["on", "off"]],
   ] as const) {
     if (value === undefined) continue;
-    if (!planned) usageExit(`orbit: ${name} is set only by scripts/install.sh, for the apply run of a Configure plan (--planned).\n${usage}`);
+    if (!planned && !planOnly) usageExit(`orbit: ${name} is set only by scripts/install.sh, for the plan or apply run of a Configure (--plan or --planned).\n${usage}`);
     if (!(allowed as readonly string[]).includes(value)) usageExit(`orbit: ${name} must be ${allowed.join(" or ")}.`);
   }
   if (configureProfile !== undefined && process.env.ORBIT_INSTALL_PROFILE !== undefined) {
@@ -1778,12 +1794,13 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       assetsRoot,
       launcherConfigTree: process.env[LAUNCHER_CONFIG_TREE_ENV] || undefined,
       planOnly,
+      chooseOnly,
       planned,
       plannedFacts,
       updateFilesDir: planned ? updateFilesDir : undefined,
       configureProfile: configureProfile as "standard" | "processing" | undefined,
       configureScanner: configureScanner as "on" | "off" | undefined,
-      // #1998: install.sh's own finding, given to the first run of an action the menu chooses.
+      // #1998: install.sh's own finding, given to the choosing run of an action the menu chooses (#2001).
       databaseDown: process.env.ORBIT_INSTALL_DATABASE_DOWN === "1",
       machinePrompts,
       backupDir: backupDir || undefined,

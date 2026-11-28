@@ -124,9 +124,18 @@ export interface InstallContext {
   /**
    * `--plan` (#1984): an update's plan stage. Every check before the first
    * write runs as on a full run, the review screen included on a terminal,
-   * then the run ends with an InstallOutcomePlan and stages nothing.
+   * then the run ends with an InstallOutcomePlan and stages nothing. Handed
+   * configureProfile or configureScanner (#2001), it is a Configure's plan.
    */
   planOnly?: boolean;
+  /**
+   * `--choose` (#2001): the first run of an action the menu or auto-detect
+   * chooses. An update chosen (Configure included) ends just before the
+   * review with an InstallOutcomeChoice: the menu, the read-only checks and
+   * Configure's questions run, nothing is reviewed, asked or staged. An
+   * install chosen carries on in this run.
+   */
+  chooseOnly?: boolean;
   /**
    * `--planned` (#1984): the apply run after a passed plan. The review was
    * answered in the plan run, so it is not shown again; the plan's other
@@ -148,19 +157,20 @@ export interface InstallContext {
    */
   updateFilesDir?: string;
   /**
-   * With `planned` (#1998): ORBIT_INSTALL_CONFIGURE_PROFILE, the profile a
-   * Configure plan chose. Selects the profile on the update, a local-model
-   * deployment included (the person chose it at the terminal); written by the
-   * existing profile change. src/cli/orbit.ts refuses it anywhere else.
+   * With `planOnly` or `planned` (#1998, #2001): ORBIT_INSTALL_CONFIGURE_PROFILE,
+   * the profile a Configure chose in the choosing run. Selects the profile on
+   * the update, a local-model deployment included (the person chose it at the
+   * terminal); written by the existing profile change. src/cli/orbit.ts
+   * refuses it anywhere else.
    */
   configureProfile?: "standard" | "processing";
-  /** With `planned` (#1998): ORBIT_INSTALL_CONFIGURE_SCANNER, applied as an install's scanner answer is. */
+  /** With `planOnly` or `planned` (#1998, #2001): ORBIT_INSTALL_CONFIGURE_SCANNER, applied as an install's scanner answer is. */
   configureScanner?: ScannerChoice;
   /**
    * ORBIT_INSTALL_DATABASE_DOWN=1 (#1998): install.sh found the database not
    * running before this run. An update chosen at the menu is refused for it
-   * by install.sh after the plan; Configure is refused here, right after it is
-   * chosen and before any question.
+   * by install.sh right after the choosing run; Configure is refused here,
+   * right after it is chosen and before any question.
    */
   databaseDown?: boolean;
 }
@@ -201,6 +211,7 @@ export type OnEvent = (event: EngineEvent) => void;
 export interface InstallOutcomeOk {
   status: "ok";
   plan?: false;
+  choice?: false;
   /** install.sh's target_was_empty: a fresh install, whose failed first start is torn down. */
   fresh: boolean;
   selectedProfile: DeploymentProfile;
@@ -243,6 +254,7 @@ export interface InstallOutcomeRepair {
 export interface InstallOutcomePlan {
   status: "ok";
   plan: true;
+  choice?: false;
   action: "update";
   /** #1998: the plan of a Configure chosen at the menu; profile and scanner hold its answers. */
   configure?: true;
@@ -272,7 +284,25 @@ export interface InstallOutcomePlan {
   missingConfig: string[];
 }
 
-export type InstallOutcome = InstallOutcomeOk | InstallOutcomePlan | InstallOutcomeFailed | InstallOutcomeStopped | InstallOutcomeRepair;
+/**
+ * A choosing run's update (#2001): what the menu or auto-detect chose, before
+ * any review; no plan and no plan facts, nothing was changed. install.sh goes
+ * on as for `--update` (measure, room check, plan run) with these.
+ */
+export interface InstallOutcomeChoice {
+  status: "ok";
+  choice: true;
+  plan?: false;
+  action: "update";
+  /** The folder-moved choice (#1576), for the plan run's ORBIT_INSTALL_FOLDER_MOVED. */
+  recreate: boolean;
+  /** #1998: Configure was chosen; profile and scanner hold its answers, for the plan and apply runs. */
+  configure?: true;
+  profile?: DeploymentProfile;
+  scanner?: ScannerChoice;
+}
+
+export type InstallOutcome = InstallOutcomeOk | InstallOutcomePlan | InstallOutcomeChoice | InstallOutcomeFailed | InstallOutcomeStopped | InstallOutcomeRepair;
 
 /**
  * The scanner choice applied to a deployment (#1170): `off` writes
@@ -625,7 +655,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
   // operator at a terminal who named no action.
   let action = context.requestedAction;
   let menuShown = false;
-  // #1998: Configure, chosen at the menu, is an update whose plan run asks two more questions.
+  // #1998: Configure, chosen at the menu, is an update whose choosing run asks two more questions (#2001).
   let configure = false;
   if (action === undefined) {
     const defaultAction = targetWasEmpty ? "install" : "update";
@@ -652,8 +682,8 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
       }
       if (choice === "exit") return stopped(declined());
       if (choice === "configure") {
-        // Applied only through install.sh's plan, verified backup and apply run (#1985).
-        if (context.planOnly !== true) return fail("host", "host", CONFIGURE_NOT_A_PLAN_RUN);
+        // Applied only through install.sh's choosing run, plan, verified backup and apply run (#1985, #2001).
+        if (context.chooseOnly !== true) return fail("host", "host", CONFIGURE_NOT_A_PLAN_RUN);
         if (context.databaseDown === true) return fail("backup", "backup", UPDATE_DATABASE_DOWN, "backup-failure", "retry");
         configure = true;
         action = "update";
@@ -757,10 +787,11 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
   const capacity = () => (dependencies.capacity ?? checkLocalAiCapacity)(context.targetDir);
   // #1998: an update never asks about optional services, from the menu or
   // not, in a plan run or not: the wizard is the install's. Configure asks
-  // its own two questions in its plan run; its apply run takes the answers in
-  // configureProfile and configureScanner.
-  if ((context.configureProfile !== undefined || context.configureScanner !== undefined) && (context.planned !== true || action !== "update")) {
-    return fail("host", "host", "ORBIT_INSTALL_CONFIGURE_PROFILE and ORBIT_INSTALL_CONFIGURE_SCANNER are read only by an update's apply run (--planned).");
+  // its own two questions in the menu's choosing run (#2001); its plan run
+  // and apply run take the answers in configureProfile and configureScanner.
+  const configureAnswered = context.configureProfile !== undefined || context.configureScanner !== undefined;
+  if (configureAnswered && ((context.planned !== true && context.planOnly !== true) || action !== "update")) {
+    return fail("host", "host", "ORBIT_INSTALL_CONFIGURE_PROFILE and ORBIT_INSTALL_CONFIGURE_SCANNER are read only by an update's plan or apply run (--plan or --planned).");
   }
   if (configure && terminal) {
     for (const [name, value] of [
@@ -817,12 +848,15 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
   // The update's review screen and plan (#1984): after every check that
   // changes nothing, before the first write. A terminal run shows the
   // folder, both releases and the backup folder, and asks; No changes nothing.
-  // #1985 decision 1: with no requested action, planOnly applies only once
-  // the menu or auto-detect has chosen an update; a chosen install carries
-  // on in this run, as without it.
-  if (action !== "update" && context.planOnly && context.requestedAction !== undefined) {
+  // #2001: a choosing run ends just before the review once the menu or
+  // auto-detect has chosen an update; a chosen install carries on in this
+  // run. A plan is always an explicit update's.
+  if (action !== "update" && context.planOnly) {
     return fail("host", "host", "A plan is made only for an update.");
   }
+  // #2001: a plan run handed a Configure's answers is a Configure's plan: its
+  // review has the (was ...) rows and asks "Apply these choices?".
+  const configurePlan = configure || (context.planOnly === true && configureAnswered);
   if (action === "update") {
     const folder = context.facts.targetFolder ?? context.targetDir;
     const backupDir = context.backupDir ?? join(folder, "backups");
@@ -879,9 +913,21 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
         if (!preflight.ok) return fail("configuration", "configuration", preflight.message);
       }
     }
+    if (context.chooseOnly) {
+      // #2001: the choosing run ends here, before the review: what was chosen,
+      // and nothing reviewed, asked or staged. The plan run comes after
+      // install.sh has measured the backup and checked its room.
+      return {
+        status: "ok",
+        choice: true,
+        action: "update",
+        recreate,
+        ...(configure ? { configure: true as const, profile: profile.selectedProfile, scanner: profile.scanner ?? readScannerMode(context.targetDir) } : {}),
+      };
+    }
     if (!context.plainMode && terminal && !context.planned) {
       const target = { version: context.facts.imageVersion, digest: context.facts.appliedDigest };
-      if (configure) {
+      if (configurePlan) {
         const was = (now: string, before: string) => (now === before ? `${now}  (unchanged)` : `${now}  (was ${before})`);
         const scannerName = (choice: ScannerChoice | undefined) => (choice === "off" ? "ClamAV off" : "ClamAV on");
         const rows = {
@@ -900,7 +946,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
         }).join("\n")}\n`,
       );
       try {
-        const start = selectChoice(terminal, configure ? "Apply these choices?" : "Start the update?", "yes", [
+        const start = selectChoice(terminal, configurePlan ? "Apply these choices?" : "Start the update?", "yes", [
           ["yes", "Yes"],
           ["no", "No"],
         ]);
@@ -930,7 +976,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
         status: "ok",
         plan: true,
         action: "update",
-        ...(configure ? { configure: true as const } : {}),
+        ...(configurePlan ? { configure: true as const } : {}),
         profile: profile.selectedProfile,
         scanner: profile.scanner ?? readScannerMode(context.targetDir),
         fromVersion: installed.version,
