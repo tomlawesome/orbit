@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -519,21 +519,169 @@ describe("slowGates (GitLab API stubbed)", () => {
         mrPipelines: [{ id: 40, sha: c1, ref: "refs/merge-requests/7/head", jobs: GREEN }],
         mergeRequests: { 7: "dev" },
       });
-      expect(await lookupsFor(dir).slowGates()).toEqual({ browser: null, fast: null, rejected: null });
+      expect(await lookupsFor(dir).slowGates()).toEqual({ browser: null, fast: null, rejected: null, unread: null });
     });
 
-    it("skips a candidate whose commit is not in the checkout, and goes on to an older one", async () => {
-      const { dir, c1, source } = earlierRun({ "docs/x.md": "# x\n" });
-      // A commit GitLab knows and this checkout does not: made in a clone, never fetched back.
+    // A commit GitLab knows and this checkout does not: made in a clone, never fetched back.
+    function withAbsentCommit(dir, source, file = "docs/y.md") {
       const elsewhere = join(root, `elsewhere-${counter++}`);
       git(root, ["clone", "-q", dir, elsewhere]);
       git(elsewhere, ["config", "user.name", "Ada Agent"]);
       git(elsewhere, ["config", "user.email", "ada@example.test"]);
       git(elsewhere, ["config", "commit.gpgsign", "false"]);
-      write(elsewhere, "docs/y.md", "# y\n");
+      write(elsewhere, file, "# y\n");
       const absent = commit(elsewhere, "not fetched");
       expect(spawnSync("git", ["cat-file", "-e", `${absent}^{commit}`], { cwd: dir }).status).not.toBe(0);
-      expect(git(elsewhere, ["diff", "--name-only", absent, source])).toBe("docs/y.md");
+      expect(git(elsewhere, ["diff", "--name-only", absent, source])).toBe(file);
+      return { elsewhere, absent };
+    }
+
+    it("stops at a newer candidate whose commit is not in the checkout: no browser evidence from an older run, which is never read, and says so on stderr", async () => {
+      const { dir, c1, source } = earlierRun({ "docs/x.md": "# x\n" });
+      const { elsewhere, absent } = withAbsentCommit(dir, source);
+      const requested = stubGitlab({
+        repos: [dir, elsewhere],
+        pipelines: [
+          { id: 31, sha: absent, ref: "dev", jobs: GREEN },
+          { id: 30, sha: c1, ref: "dev", jobs: GREEN },
+        ],
+      });
+      const written = [];
+      vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+        written.push(String(chunk));
+        return true;
+      });
+      let gates;
+      try {
+        gates = await lookupsFor(dir).slowGates();
+      } finally {
+        vi.restoreAllMocks();
+      }
+      expect(gates.browser).toBeNull();
+      expect(gates.unread).toEqual({ pipeline: pipelineOf(31, absent) });
+      expect(gates.rejected).toBeNull();
+      expect(requested.some((r) => r.startsWith("/pipelines/30/jobs"))).toBe(false);
+      expect(requested.some((r) => r.startsWith("/pipelines/31/jobs"))).toBe(false);
+      const line = written.find((w) => w.includes("stopped at pipeline 31 for the browser gates"));
+      expect(line, written.join("")).toBeDefined();
+      expect(line).toContain(absent);
+      expect(line).toContain("is not in this checkout");
+      expect(written.join("")).not.toContain("skipped pipeline");
+    });
+
+    it("an unread newer run also blocks an older run with exactly the source tree for the browser gates; the fast gates still come from the older run", async () => {
+      const { dir, source } = earlierRun({ "docs/x.md": "# x\n" });
+      const { elsewhere, absent } = withAbsentCommit(dir, source);
+      stubGitlab({
+        repos: [dir, elsewhere],
+        pipelines: [
+          { id: 31, sha: absent, ref: "dev", jobs: GREEN },
+          { id: 30, sha: source, ref: "dev", jobs: GREEN },
+        ],
+      });
+      const gates = await lookupsFor(dir).slowGates();
+      expect(gates.browser).toBeNull();
+      expect(gates.unread).toEqual({ pipeline: pipelineOf(31, absent) });
+      expect(gates.fast.pipeline).toEqual(pipelineOf(30, source));
+      expect(gates.fast.jobs).toEqual(expect.arrayContaining(asJobs(FAST_ONLY)));
+    });
+
+    it("records only the first unread candidate", async () => {
+      const { dir, source } = earlierRun({ "docs/x.md": "# x\n" });
+      const { elsewhere, absent } = withAbsentCommit(dir, source);
+      const second = git(elsewhere, ["commit-tree", "-m", "second", "HEAD^{tree}", "-p", absent]);
+      stubGitlab({
+        repos: [dir, elsewhere],
+        pipelines: [
+          { id: 32, sha: absent, ref: "dev", jobs: GREEN },
+          { id: 31, sha: second, ref: "dev", jobs: GREEN },
+        ],
+      });
+      const gates = await lookupsFor(dir).slowGates();
+      expect(gates.unread).toEqual({ pipeline: pipelineOf(32, absent) });
+    });
+
+    it("ignores a missing-commit run older than the run that settled the browser gates", async () => {
+      const { dir, c1, source } = earlierRun({ "docs/x.md": "# x\n" });
+      const { elsewhere, absent } = withAbsentCommit(dir, source);
+      stubGitlab({
+        repos: [dir, elsewhere],
+        pipelines: [
+          { id: 31, sha: c1, ref: "dev", jobs: GREEN },
+          { id: 30, sha: absent, ref: "dev", jobs: GREEN },
+        ],
+      });
+      const gates = await lookupsFor(dir).slowGates();
+      expect(gates.browser.pipeline).toEqual(pipelineOf(31, c1));
+      expect(gates.unread).toBeNull();
+    });
+
+    it("ignores a missing-commit run older than a same-tree run that settled the browser gates", async () => {
+      const { dir, source } = earlierRun({ "docs/x.md": "# x\n" });
+      const { elsewhere, absent } = withAbsentCommit(dir, source);
+      stubGitlab({
+        repos: [dir, elsewhere],
+        pipelines: [
+          { id: 31, sha: source, ref: "dev", jobs: GREEN },
+          { id: 30, sha: absent, ref: "dev", jobs: GREEN },
+        ],
+      });
+      const gates = await lookupsFor(dir).slowGates();
+      expect(gates.browser.match).toBe("exact");
+      expect(gates.unread).toBeNull();
+    });
+
+    describe("a missing-commit run that never reaches the commit test is passed over, and an older qualifying run is accepted", () => {
+      const cases = {
+        "a merge-request pipeline": ({ absent, c1 }) => ({
+          pipelines: [{ id: 30, sha: c1, ref: "dev", jobs: GREEN }],
+          mrPipelines: [{ id: 33, sha: absent, ref: "refs/merge-requests/7/head", jobs: GREEN }],
+          mergeRequests: { 7: "dev" },
+        }),
+        "a pipeline on another ref": ({ absent, c1 }) => ({
+          pipelines: [
+            { id: 33, sha: absent, ref: "feature/x", jobs: GREEN },
+            { id: 30, sha: c1, ref: "dev", jobs: GREEN },
+          ],
+        }),
+        "a pipeline older than the window": ({ absent, c1 }) => ({
+          pipelines: [
+            { id: 33, sha: absent, ref: "dev", created_at: hoursAgo(24 * 8), jobs: GREEN },
+            { id: 30, sha: c1, ref: "dev", jobs: GREEN },
+          ],
+        }),
+      };
+      for (const [name, build] of Object.entries(cases)) {
+        it(name, async () => {
+          const { dir, c1, source } = earlierRun({ "docs/x.md": "# x\n" });
+          const { elsewhere, absent } = withAbsentCommit(dir, source);
+          stubGitlab({ repos: [dir, elsewhere], ...build({ absent, c1 }) });
+          const gates = await lookupsFor(dir).slowGates();
+          expect(gates.unread).toBeNull();
+          expect(gates.browser.pipeline).toEqual(pipelineOf(30, c1));
+          expect(gates.browser.match).toBe("relaxed");
+        });
+      }
+    });
+
+    it("treats a sha that is not a commit id as missing, even when git could resolve it", async () => {
+      const { dir } = earlierRun({ "docs/x.md": "# x\n" });
+      // "dev~1" is the earlier commit, which git resolves; it is not a commit id.
+      stubGitlab({
+        repos: [dir],
+        pipelines: [
+          { id: 31, sha: "dev~1", ref: "dev", jobs: GREEN },
+          { id: 30, sha: git(dir, ["rev-parse", "dev~1"]), ref: "dev", jobs: GREEN },
+        ],
+      });
+      const gates = await lookupsFor(dir).slowGates();
+      expect(gates.browser).toBeNull();
+      expect(gates.unread).toEqual({ pipeline: pipelineOf(31, "dev~1") });
+    });
+
+    it("never runs git fetch (or any git call that writes the checkout) while stopping at an unread run", async () => {
+      const { dir, c1, source } = earlierRun({ "docs/x.md": "# x\n" });
+      const { elsewhere, absent } = withAbsentCommit(dir, source);
       stubGitlab({
         repos: [dir, elsewhere],
         pipelines: [
@@ -541,16 +689,30 @@ describe("slowGates (GitLab API stubbed)", () => {
           { id: 30, sha: c1, ref: "dev", jobs: GREEN },
         ],
       });
-      const gates = await lookupsFor(dir).slowGates();
-      expect(gates.browser.pipeline).toEqual(pipelineOf(30, c1));
-      expect(gates.browser.match).toBe("relaxed");
-      expect(gates.rejected).toBeNull();
+      // A recording git in front of the real one on PATH.
+      const realGit = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+      const bin = join(root, `bin-${counter++}`);
+      const log = join(bin, "calls.log");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
+      const savedPath = process.env.PATH;
+      process.env.PATH = `${bin}:${savedPath}`;
+      let gates;
+      try {
+        gates = await lookupsFor(dir).slowGates();
+      } finally {
+        process.env.PATH = savedPath;
+      }
+      expect(gates.unread).toEqual({ pipeline: pipelineOf(31, absent) });
+      const calls = readFileSync(log, "utf8").split("\n").filter(Boolean);
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls.filter((c) => /(^|\s)(fetch|pull|remote update)(\s|$)/u.test(c))).toEqual([]);
     });
 
     it("skips a candidate created more than 7 days ago", async () => {
       const { dir, c1 } = earlierRun({ "docs/x.md": "# x\n" });
       stubGitlab({ repos: [dir], pipelines: [{ id: 30, sha: c1, ref: "dev", created_at: hoursAgo(24 * 8), jobs: GREEN }] });
-      expect(await lookupsFor(dir).slowGates()).toEqual({ browser: null, fast: null, rejected: null });
+      expect(await lookupsFor(dir).slowGates()).toEqual({ browser: null, fast: null, rejected: null, unread: null });
     });
 
     describe("docker-compose.yml, per service", () => {

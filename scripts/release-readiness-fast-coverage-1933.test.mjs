@@ -55,6 +55,7 @@ const shape = (jobs) =>
         browser: ran(jobs, ["screens_chromium", "smoke"]) ? { pipeline, match: "exact", unreachable: [], jobs } : null,
         fast: ran(jobs, ["fast", "fast_coverage"]) ? { pipeline, jobs } : null,
         rejected: null,
+        unread: null,
       };
 async function gate(jobs) {
   const report = await runReadiness({ target: "preview", repoDir: repoDir(), lookups: lookups(shape(jobs)) });
