@@ -714,3 +714,44 @@ describe("orbit install: --planned and --action auto --plan (#1985)", () => {
     expect(runCli(["install", "--action", "install", "--plan", "--dir", target]).status).toBe(2);
   });
 });
+
+// #2001: `--choose` is the menu's choosing run: accepted only with `--action auto`; with `--plan`, `--planned` or a
+// named action it is a usage error, and `--plan` with `--action auto` is a usage error now (a plan is always an update's).
+describe("orbit install: --choose and --plan with --action auto (#2001)", () => {
+  const plannedFacts = {
+    ORBIT_INSTALL_PLANNED_FROM_VERSION: "v1.2.0",
+    ORBIT_INSTALL_PLANNED_FROM_DIGEST: `sha256:${"9".repeat(64)}`,
+    ORBIT_INSTALL_PLANNED_TO_DIGEST: DIGEST,
+    ORBIT_INSTALL_PLANNED_FOLDER: "/srv/orbit",
+    ORBIT_INSTALL_PLANNED_FROM_PROFILE: "standard",
+    ORBIT_INSTALL_PLANNED_FROM_SCANNER: "on",
+    ORBIT_INSTALL_UPDATE_FILES_DIR: "orbit-install-backups/20260101T000000Z/files",
+  };
+
+  it.each([
+    ["--plan with --action auto", ["install", "--action", "auto", "--plan"]],
+    ["--choose with --plan", ["install", "--action", "auto", "--choose", "--plan"]],
+    ["--choose with --planned", ["install", "--action", "auto", "--choose", "--planned"]],
+    ["--choose with --action update", ["install", "--action", "update", "--choose"]],
+    ["--choose with --action install", ["install", "--action", "install", "--choose"]],
+    ["--choose with the default action (install)", ["install", "--choose"]],
+  ])("%s is a usage error that changes nothing", (_name, args) => {
+    const target = preprovisioned();
+    const before = readdirSync(target).sort();
+    const outcome = outcomeFile();
+    const result = runCli([...args, "--dir", target, "--outcome", outcome], plannedFacts);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("orbit: usage:");
+    expect(result.stdout).toBe("");
+    expect(result.dockerCalls).toBe("");
+    expect(existsSync(outcome)).toBe(false);
+    expect(readdirSync(target).sort()).toEqual(before);
+  });
+
+  it("--choose with --action auto is not a usage error (the choosing run's own flag)", () => {
+    const target = preprovisioned();
+    const result = runCli(["install", "--action", "auto", "--choose", "--dir", target, "--outcome", outcomeFile()], { ORBIT_INSTALLER_ELAPSED: "7" });
+    expect(result.status).not.toBe(2);
+    expect(result.stderr).not.toContain("orbit: usage:");
+  });
+});

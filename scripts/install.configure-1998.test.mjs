@@ -447,3 +447,170 @@ describe("Configure with the database not running (#1998 section 2, #1985 decisi
     expect(stagingLeftovers(targetDir)).toEqual([]);
   });
 });
+
+// --- #2001: Configure through the menu's choosing run ---------------------------------------------------------
+//
+// The menu's first run is a choosing run (--choose): for Configure it asks the two questions and ends before the
+// review, reporting configure=1, profile and scanner. install.sh measures, checks the room, and gives the plan run
+// both figures and the two answers (ORBIT_INSTALL_CONFIGURE_PROFILE / _SCANNER, never ORBIT_INSTALL_PROFILE / _SCANNER).
+// A stand-in for the choosing run (FAKE_CHOOSE_OUTCOME) where install.sh is under test; the real engine on a terminal
+// where the engine's own behaviour is.
+
+const MIB = 1024 * 1024;
+const SIZES = `update-measure: database\nupdate-measure: sizes database=${100 * MIB} documents=${50 * MIB}\n`;
+const NEEDS = 300 * MIB;
+const CONFIGURE_CHOICE = "status=ok\nchoice=1\naction=update\nrecreate=0\nconfigure=1\nprofile=processing\nscanner=off\n";
+const isChooseRun = (run) => run.rest.includes("--choose");
+const isPlanningRun = (run) => run.rest.includes("--plan");
+const isMeasureCall = (line) => line.includes("update --measure");
+const isChooseCall = (line) => isEngineCall(line) && /(^| )--choose( |$)/u.test(line);
+const chooseEnv = (extraEnv = {}) => baseEnv({ FAKE_AUTO_PLAN_RESOLVES: "update", FAKE_CHOOSE_OUTCOME: CONFIGURE_CHOICE, FAKE_MEASURE_STDOUT: SIZES, FAKE_FREE_BYTES: String(1024 * MIB), ...extraEnv });
+
+describe("a menu-chosen Configure: measured and room-checked before its plan run (#2001)", () => {
+  it("the plan run has both figures and the two answers, and neither ORBIT_INSTALL_PROFILE nor ORBIT_INSTALL_SCANNER", () => {
+    const targetDir = installed();
+    const result = run(targetDir, ["--plain"], chooseEnv({ ORBIT_INSTALL_PROFILE: "standard", ORBIT_INSTALL_SCANNER: "on" }));
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.engineRuns).toHaveLength(3);
+    const [choose, plan, apply] = result.engineRuns;
+    expect(isChooseRun(choose)).toBe(true);
+    expect(plan.rest).toContain("--plan");
+    expect(plan.rest[plan.rest.indexOf("--action") + 1]).toBe("update");
+    expect(plan.env).toMatchObject({ ORBIT_INSTALL_BACKUP_NEEDS: String(NEEDS), ORBIT_INSTALL_BACKUP_FREE: String(1024 * MIB), [CONFIGURE_PROFILE]: "processing", [CONFIGURE_SCANNER]: "off" });
+    expect(plan.env).toHaveProperty("ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS");
+    expect(plan.env).not.toHaveProperty("ORBIT_INSTALL_PROFILE");
+    expect(plan.env).not.toHaveProperty("ORBIT_INSTALL_SCANNER");
+    expect(apply.rest).toContain("--planned");
+    expect(apply.env[CONFIGURE_PROFILE]).toBe("processing");
+    expect(apply.env[CONFIGURE_SCANNER]).toBe("off");
+    const lines = callLines(result);
+    expect(lines.findIndex(isMeasureCall)).toBeGreaterThan(lines.findIndex(isChooseCall));
+    expect(lines.findIndex(isPlanRun)).toBeGreaterThan(lines.findIndex(isMeasureCall));
+  });
+
+  it("the scanner answer alone (a kept local-model profile) gives only ORBIT_INSTALL_CONFIGURE_SCANNER to the plan run", () => {
+    const targetDir = installed();
+    const result = run(targetDir, ["--plain"], chooseEnv({ FAKE_CHOOSE_OUTCOME: "status=ok\nchoice=1\naction=update\nrecreate=0\nconfigure=1\nprofile=ai\nscanner=on\n" }));
+    expect(result.engineRuns.length).toBeGreaterThanOrEqual(2);
+    expect(isChooseRun(result.engineRuns[0])).toBe(true);
+    const plan = result.engineRuns[1];
+    expect(plan.rest).toContain("--plan");
+    expect(plan.env[CONFIGURE_SCANNER]).toBe("on");
+    expect(plan.env).not.toHaveProperty(CONFIGURE_PROFILE);
+  });
+
+  it("too little room: refused before any plan run, nothing changed, no backup", () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    const result = run(targetDir, ["--plain"], chooseEnv({ FAKE_FREE_BYTES: String(200 * MIB) }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Not enough room for the backup: about 300.0 MB is needed");
+    expect(result.engineRuns).toHaveLength(1);
+    expect(isChooseRun(result.engineRuns[0])).toBe(true);
+    expect(result.engineRuns.filter(isPlanningRun)).toEqual([]);
+    expect(callLines(result).filter(isBackupRun)).toEqual([]);
+    expect(existsSync(join(targetDir, "backups"))).toBe(false);
+    expect(folderState(targetDir)).toEqual(before);
+  });
+
+  it("at the real terminal menu: the two questions come first, then the measuring, then the review with the figures, asked once", async () => {
+    const targetDir = installed();
+    const result = await onTerminal(targetDir, baseEnv({ FAKE_MEASURE_STDOUT: SIZES, FAKE_FREE_BYTES: String(1024 * MIB) }), [
+      { after: MENU, input: "configure\r" },
+      { after: SERVICES, input: "processing\r" },
+      { after: SCANNER, input: "off\r" },
+      { after: REVIEW, input: "yes\r" },
+    ]);
+    const text = clean(result.stdout + result.stderr);
+    expect(result.status, text).toBe(0);
+    expect(result.engineRuns).toHaveLength(3);
+    expect(isChooseRun(result.engineRuns[0])).toBe(true);
+    expect(isPlanningRun(result.engineRuns[0])).toBe(false);
+    const [, plan, apply] = result.engineRuns;
+    expect(plan.rest).toContain("--plan");
+    expect(plan.env).toMatchObject({ ORBIT_INSTALL_BACKUP_NEEDS: String(NEEDS), [CONFIGURE_PROFILE]: "processing", [CONFIGURE_SCANNER]: "off" });
+    expect(plan.env).not.toHaveProperty("ORBIT_INSTALL_PROFILE");
+    expect(apply.env[CONFIGURE_PROFILE]).toBe("processing");
+    expect(text).toContain("(needs about 300.0 MB; 1.0 GB free)");
+    expect(text.split("Apply these choices?")).toHaveLength(2);
+    expect(text.split("Optional services")).toHaveLength(2);
+    expect(text.split("Greetings, what can we do for you today?")).toHaveLength(2);
+    expect(text.split(INTRO)).toHaveLength(2);
+  });
+});
+
+describe("what is chosen at the menu without an update's backup measures nothing and plans nothing (#2001)", () => {
+  function expectChoiceOnly(result) {
+    expect(callLines(result).filter(isMeasureCall), "no measuring").toEqual([]);
+    expect(result.engineRuns.length).toBeGreaterThanOrEqual(1);
+    expect(isChooseRun(result.engineRuns[0]), "the engine's one run is a choosing run").toBe(true);
+    expect(result.engineRuns.filter(isPlanningRun), "no plan run").toEqual([]);
+    expect(callLines(result).filter(isBackupRun)).toEqual([]);
+  }
+
+  it("Repair", async () => {
+    const result = await onTerminal(installed(), baseEnv(), [{ after: MENU, input: "repair\r" }]);
+    expectChoiceOnly(result);
+  });
+
+  it("Exit", async () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    const result = await onTerminal(targetDir, baseEnv(), [{ after: MENU, input: "exit\r" }]);
+    expect(result.status).toBe(130);
+    expectChoiceOnly(result);
+    expect(folderState(targetDir)).toEqual(before);
+  });
+
+  it("Install (an install the menu chooses carries on in the same run)", () => {
+    const targetDir = makeTarget();
+    makePreprovisionedDeployment(targetDir);
+    const result = runInstall(targetDir, { ...fakeBackupAssetsEnv("installed"), FAKE_AUTO_PLAN_RESOLVES: "install" }, ["--plain"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.engineRuns).toHaveLength(1);
+    expectChoiceOnly(result);
+  });
+
+  it("Configure, then Back at the first question", async () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    const result = await onTerminal(targetDir, baseEnv(), [
+      { after: MENU, input: "configure\r" },
+      { after: SERVICES, input: "back\r" },
+    ]);
+    expect(result.status).toBe(130);
+    expectChoiceOnly(result);
+    expect(folderState(targetDir)).toEqual(before);
+  });
+
+  it("Configure with nothing to change", async () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    const result = await onTerminal(targetDir, baseEnv(), [
+      { after: MENU, input: "configure\r" },
+      { after: SERVICES, input: "\r" },
+      { after: SCANNER, input: "\r" },
+    ]);
+    expect(result.status).toBe(130);
+    expectChoiceOnly(result);
+    expect(clean(result.stdout + result.stderr)).toContain(NOTHING_TO_CHANGE);
+    expect(folderState(targetDir)).toEqual(before);
+  });
+});
+
+describe("Configure with the database not running: refused inside the choosing run (#2001)", () => {
+  it("the one engine run is the choosing run; it refuses before Configure's questions; nothing is measured", async () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    const result = await onTerminal(targetDir, baseEnv({ FAKE_PROBE_FAIL: "orbit-db" }), [{ after: MENU, input: "configure\r" }]);
+    const text = clean(result.stdout + result.stderr);
+    expect(result.status, text).toBe(1);
+    expect(orbitLines(text)).toContain(`Orbit installer: ${DATABASE_DOWN}`);
+    expect(text).not.toContain("Optional services");
+    expect(result.engineRuns).toHaveLength(1);
+    expect(isChooseRun(result.engineRuns[0])).toBe(true);
+    expect(result.engineRuns[0].env.ORBIT_INSTALL_DATABASE_DOWN).toBe("1");
+    expect(callLines(result).filter(isMeasureCall)).toEqual([]);
+    expect(folderState(targetDir)).toEqual(before);
+  });
+});

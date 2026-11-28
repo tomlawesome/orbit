@@ -448,6 +448,18 @@ describe("install.sh refuses an update whose database is not running, before any
     expectRefusedBeforeBackup(targetDir, before, result, 1);
     expect(result.engineRuns[0].rest).toContain("--plan");
   });
+
+  // #2001: the menu's first run is a choosing run (--choose); the refusal follows it at once, with no measuring.
+  it("an update the menu chooses (#2001): refused right after the choice, with no measuring, no plan run and the one engine run a choosing run", () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    const result = update(targetDir, ["--plain"], { ...down, FAKE_AUTO_PLAN_RESOLVES: "update" });
+    expectRefusedBeforeBackup(targetDir, before, result, 1);
+    expect(result.engineRuns[0].rest).toContain("--choose");
+    expect(result.engineRuns[0].rest).not.toContain("--plan");
+    expect(result.engineRuns[0].env.ORBIT_INSTALL_DATABASE_DOWN).toBe("1");
+    expect(result.measureOneOffs, "a database that is not running is not measured").toEqual([]);
+  });
 });
 
 // --- a folder with no scripts/backup.sh -----------------------------------------------
@@ -682,5 +694,84 @@ describe("what takes no backup (#1985 decision 1: an install stays one engine ru
     expect(result.engineRuns).toHaveLength(1);
     nothingBackedUp(result, targetDir);
     expect(existsSync(join(targetDir, "orbit-install-backups"))).toBe(false);
+  });
+});
+
+// --- #2001: the menu's choosing run, and what install.sh does with what it reports ------------------------
+
+const CHOOSE_MENU = "Choose [install/update/configure/repair/exit]";
+const CHOOSE_REVIEW = "Choose [yes/no]";
+const isChooseRun = (run) => run.rest.includes("--choose");
+const isPlanningRun = (run) => run.rest.includes("--plan");
+const menuUpdate = (targetDir, extraEnv = {}) => update(targetDir, ["--plain"], { FAKE_AUTO_PLAN_RESOLVES: "update", ...extraEnv });
+const CHOICE = "status=ok\nchoice=1\naction=update\nrecreate=0\n";
+
+describe("the folder-moved answer reaches the plan run (#2001)", () => {
+  it("recreate=1 from the choosing run reaches the plan run as ORBIT_INSTALL_FOLDER_MOVED=recreate", () => {
+    const targetDir = installed();
+    const result = menuUpdate(targetDir, { FAKE_CHOOSE_OUTCOME: "status=ok\nchoice=1\naction=update\nrecreate=1\n" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.engineRuns).toHaveLength(3);
+    expect(isChooseRun(result.engineRuns[0])).toBe(true);
+    expect(result.engineRuns[1].rest).toContain("--plan");
+    expect(result.engineRuns[1].env.ORBIT_INSTALL_FOLDER_MOVED).toBe("recreate");
+  });
+
+  it("recreate=0: the variable is not set for the plan run", () => {
+    const targetDir = installed();
+    const result = menuUpdate(targetDir, { FAKE_CHOOSE_OUTCOME: CHOICE });
+    expect(result.status, result.stderr).toBe(0);
+    expect(isChooseRun(result.engineRuns[0])).toBe(true);
+    expect(result.engineRuns[1].rest).toContain("--plan");
+    expect(result.engineRuns[1].env).not.toHaveProperty("ORBIT_INSTALL_FOLDER_MOVED");
+  });
+});
+
+describe("install.sh fails closed on a choosing run that reports anything but an update's choice (#2001)", () => {
+  it.each([
+    ["a choice that carries a plan (plan=1)", { FAKE_CHOOSE_OUTCOME: "status=ok\nchoice=1\naction=update\nplan=1\nrecreate=0\n" }, /nothing was changed/u],
+    ["a choice whose action is not update", { FAKE_CHOOSE_OUTCOME: "status=ok\nchoice=1\naction=install\nrecreate=0\n" }, /nothing was changed/u],
+    ["a choice with a non-zero exit status", { FAKE_CHOOSE_OUTCOME: CHOICE, FAKE_CHOOSE_EXIT: "3" }, /nothing was changed/u],
+    ["a Configure plan when none was asked for", { FAKE_CHOOSE_OUTCOME: CHOICE, FAKE_PLAN_OUTCOME_PATCH: JSON.stringify({ configure: "1", profile: "processing", scanner: "off" }) }, /nothing was changed/u],
+    [
+      "a finished update from a run that was only to choose",
+      { FAKE_CHOOSE_OUTCOME: "status=ok\nfresh=0\nprofile=standard\nscanner=on\nmodel-pull=0\ndatabase-volume=\nrecreate=0\n" },
+      /reported a finished update/u,
+    ],
+  ])("%s: non-zero exit, no backup, nothing started, nothing changed", (_name, env, message) => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    const result = menuUpdate(targetDir, env);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(message);
+    expect(isChooseRun(result.engineRuns[0]), "the first run is the choosing run").toBe(true);
+    // A refused Configure plan is the one case in which the plan run has happened; nothing past it may.
+    expect(result.engineRuns.filter((run) => run.rest.includes("--planned"))).toEqual([]);
+    expect(callLines(result).filter((line) => line.startsWith("backup.sh"))).toEqual([]);
+    expect(readOptional(join(result.logDir, "backup.log"))).toBe("");
+    expect(callLines(result).filter(isComposeUp)).toEqual([]);
+    expect(folderState(targetDir)).toEqual(before);
+    expect(existsSync(join(targetDir, "backups"))).toBe(false);
+  });
+});
+
+describe("No at the plan run's question after a menu choice (#2001)", () => {
+  it("a cancelled run: no backup, no apply run, the folder as it was; the menu and the question each shown once", async () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    const result = await runInstallOnTerminal(targetDir, updateEnv(), [{ after: CHOOSE_MENU, input: "update\r" }, { after: CHOOSE_REVIEW, input: "no\r" }], []);
+    const text = clean(result.stdout + result.stderr);
+    expect(result.status, text).toBe(130);
+    expect(result.engineRuns).toHaveLength(2);
+    expect(isChooseRun(result.engineRuns[0])).toBe(true);
+    expect(isPlanningRun(result.engineRuns[0])).toBe(false);
+    expect(result.engineRuns[1].rest).toContain("--plan");
+    expect(text.split("Start the update?")).toHaveLength(2);
+    expect(text.split("Greetings, what can we do for you today?")).toHaveLength(2);
+    expect(callLines(result).filter(isApplyRun)).toEqual([]);
+    expect(callLines(result).filter((line) => line.startsWith("backup.sh"))).toEqual([]);
+    expect(readOptional(join(result.logDir, "backup.log"))).toBe("");
+    expect(existsSync(join(targetDir, "backups"))).toBe(false);
+    expect(folderState(targetDir)).toEqual(before);
   });
 });

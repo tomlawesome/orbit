@@ -435,3 +435,176 @@ describe("install.sh --update: an enormous free space is capped, not wrapped (#1
     expect(result.engineRuns[0].env).toMatchObject({ ORBIT_INSTALL_BACKUP_FREE: CAP });
   });
 });
+
+// --- #2001: an update the menu chooses is measured and room-checked before its plan run ------------------
+//
+// The menu's first engine run is a choosing run (`--choose`): it shows the menu and ends at the choice.
+// install.sh then goes on exactly as `--update` does. Written from the issue's "Tests" section alone.
+// Two stand-ins: the real engine's menu on a terminal (script), where the engine's own behaviour matters, and,
+// with no terminal, FAKE_AUTO_PLAN_RESOLVES=update, which ends the choosing run at "update chosen" (the outcome is
+// FAKE_CHOOSE_OUTCOME when a test needs another), so the plan run after it is the real engine, as for --update.
+
+const MENU = "Choose [install/update/configure/repair/exit]";
+const REVIEW_QUESTION = "Choose [yes/no]";
+const engineCall = (line) => line.startsWith("docker run ") && line.includes("/opt/orbit/cli/orbit.js install");
+const isChooseCall = (line) => engineCall(line) && /(^| )--choose( |$)/u.test(line);
+const isPlanCall = (line) => engineCall(line) && line.includes(" --plan ");
+const isApplyCall = (line) => engineCall(line) && line.includes(" --planned ");
+const isMeasureCall = (line) => line.includes("update --measure");
+const isReadinessCall = (line) => line.includes("update --preflight");
+const isBackupCall = (line) => line.trimEnd() === "backup.sh";
+const callList = (result) => result.calls.split("\n").filter(Boolean);
+const actionOf = (run) => run.rest[run.rest.indexOf("--action") + 1];
+const choosing = (run) => run.rest.includes("--choose");
+const planning = (run) => run.rest.includes("--plan");
+const menuUpdate = (targetDir, extraEnv = {}, args = ["--plain"]) => update(targetDir, args, { FAKE_AUTO_PLAN_RESOLVES: "update", ...extraEnv });
+const own = () => {
+  const volume = recognisedVolume("orbit");
+  return { FAKE_VOLUMES: volume.volume, FAKE_PS: JSON.stringify(volume.ps), FAKE_CONTAINER_IMAGES: JSON.stringify(volume.images) };
+};
+const stripStamp = (targetDir) => {
+  const file = join(targetDir, ".env-orbit");
+  writeFileSync(file, readFileSync(file, "utf8").split("\n").filter((line) => !line.startsWith("ORBIT_CONFIG_APPLIED_")).join("\n"));
+};
+
+describe("an update chosen at the menu is room-checked before its plan run (#2001)", () => {
+  it("too little room: the exact refusal, the engine ran once with --choose, no run with --plan, no backup, nothing changed", async () => {
+    const { targetDir, marker } = installed();
+    const before = targetEntries(targetDir);
+    const result = await runInstallOnTerminal(
+      targetDir,
+      { ...own(), FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(200 * MIB) },
+      // The last answer is for a build that still plans first (it asks the review question); the build under test never asks it.
+      [{ after: MENU, input: "update\r" }, { after: REVIEW_QUESTION, input: "no\r" }],
+      [],
+    );
+    const output = result.stdout.replaceAll("\r", "") + result.stderr.replaceAll("\r", "");
+    expect(result.status, output).toBe(1);
+    expect(output).toContain(
+      `Not enough room for the backup: about 300.0 MB is needed in ${realPath(targetDir)}/backups and 200.0 MB is free. Free some space, or set ORBIT_BACKUP_DIR to a folder with room, then run the update again.`,
+    );
+    expect(output).not.toContain("Start the update?");
+    expect(refusalEvents(result.stdout)).toHaveLength(1);
+    expect(result.engineRuns).toHaveLength(1);
+    expect(choosing(result.engineRuns[0])).toBe(true);
+    expect(actionOf(result.engineRuns[0])).toBe("auto");
+    expect(result.engineRuns.filter(planning)).toEqual([]);
+    expect(existsSync(marker), "no backup").toBe(false);
+    expect(existsSync(join(targetDir, "backups")), "no backups folder").toBe(false);
+    expect(stagingLeftovers(targetDir)).toEqual([]);
+    expect(targetEntries(targetDir)).toEqual(before);
+  });
+
+  it("with room: choosing run, measuring one-off, one plan run with the three figures, the plan line once, the backup, the apply run, in that order", async () => {
+    const { targetDir } = installed();
+    const result = await runInstallOnTerminal(
+      targetDir,
+      { ...own(), FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(1024 * MIB) },
+      [{ after: MENU, input: "update\r" }, { after: REVIEW_QUESTION, input: "yes\r" }],
+      [],
+    );
+    const output = result.stdout.replaceAll("\r", "") + result.stderr.replaceAll("\r", "");
+    expect(result.status, output).toBe(0);
+    expect(result.engineRuns).toHaveLength(3);
+    const [choose, plan, apply] = result.engineRuns;
+    expect(choosing(choose)).toBe(true);
+    expect(planning(choose)).toBe(false);
+    expect(actionOf(plan)).toBe("update");
+    expect(planning(plan)).toBe(true);
+    expect(plan.env).toMatchObject({ ORBIT_INSTALL_BACKUP_NEEDS: String(NEEDS), ORBIT_INSTALL_BACKUP_FREE: String(1024 * MIB) });
+    expect(plan.env.ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS).toBe(String(2 * NEEDS));
+    expect(apply.rest).toContain("--planned");
+    const lines = callList(result);
+    const at = { choose: lines.findIndex(isChooseCall), measure: lines.findIndex(isMeasureCall), plan: lines.findIndex(isPlanCall), backup: lines.findIndex(isBackupCall), apply: lines.findIndex(isApplyCall) };
+    expect(at.choose).toBeGreaterThanOrEqual(0);
+    expect(at.measure).toBeGreaterThan(at.choose);
+    expect(at.plan).toBeGreaterThan(at.measure);
+    expect(at.backup).toBeGreaterThan(at.plan);
+    expect(at.apply).toBeGreaterThan(at.backup);
+    expect(lines.filter(isMeasureCall)).toHaveLength(1);
+    expect(planLines(result.stdout)).toHaveLength(1);
+    expect(planFields(planLines(result.stdout)[0])).toMatchObject({ needs: String(NEEDS), free: String(1024 * MIB) });
+    // The review, with the figures, is shown and asked once.
+    expect(output.split("Start the update?")).toHaveLength(2);
+    expect(output).toContain("(needs about 300.0 MB; 1.0 GB free)");
+  });
+
+  it("a folder without the applied stamp: no readiness check before the menu; after the Update choice, readiness, then measuring, then the plan run", () => {
+    const { targetDir } = installed();
+    stripStamp(targetDir);
+    const result = menuUpdate(targetDir, { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(1024 * MIB) });
+    expect(result.status, result.stderr).toBe(0);
+    const lines = callList(result);
+    const choose = lines.findIndex(isChooseCall);
+    const readiness = lines.findIndex(isReadinessCall);
+    const measure = lines.findIndex(isMeasureCall);
+    const plan = lines.findIndex(isPlanCall);
+    expect(choose, "the choosing run").toBeGreaterThanOrEqual(0);
+    expect(lines.filter(isReadinessCall), "asked once").toHaveLength(1);
+    expect(readiness, "not before the menu").toBeGreaterThan(choose);
+    expect(measure).toBeGreaterThan(readiness);
+    expect(plan).toBeGreaterThan(measure);
+  });
+
+  it("measuring that fails after the choice: the refusal, no plan run, nothing changed", () => {
+    const { targetDir, marker } = installed();
+    const before = targetEntries(targetDir);
+    const result = menuUpdate(targetDir, { FAKE_MEASURE_EXIT: "1", FAKE_FREE_BYTES: String(1024 * MIB) });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(NOT_MEASURED);
+    expect(result.engineRuns).toHaveLength(1);
+    expect(choosing(result.engineRuns[0])).toBe(true);
+    expect(result.engineRuns.filter(planning)).toEqual([]);
+    expect(existsSync(marker)).toBe(false);
+    expect(targetEntries(targetDir)).toEqual(before);
+  });
+
+  it("measuring that gives no readable sizes after the choice: refused as unreadable, no plan run", () => {
+    const { targetDir, marker } = installed();
+    const before = targetEntries(targetDir);
+    const result = menuUpdate(targetDir, { FAKE_MEASURE_STDOUT: "update-measure: database\nupdate-measure: sizes database=lots documents=5\n", FAKE_FREE_BYTES: String(1024 * MIB) });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(UNREADABLE);
+    expect(result.engineRuns).toHaveLength(1);
+    expect(choosing(result.engineRuns[0])).toBe(true);
+    expect(result.engineRuns.filter(planning)).toEqual([]);
+    expect(existsSync(marker)).toBe(false);
+    expect(targetEntries(targetDir)).toEqual(before);
+  });
+
+  it("no terminal, no action, an installed folder: the same order, and the plan line once", () => {
+    const { targetDir } = installed();
+    const result = menuUpdate(targetDir, { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.engineRuns).toHaveLength(3);
+    expect(choosing(result.engineRuns[0])).toBe(true);
+    expect(actionOf(result.engineRuns[0])).toBe("auto");
+    expect(result.engineRuns[1].rest).toEqual(expect.arrayContaining(["--plan"]));
+    expect(actionOf(result.engineRuns[1])).toBe("update");
+    expect(result.engineRuns[2].rest).toContain("--planned");
+    const lines = callList(result);
+    expect(lines.findIndex(isChooseCall)).toBeGreaterThanOrEqual(0);
+    expect(lines.findIndex(isMeasureCall)).toBeGreaterThan(lines.findIndex(isChooseCall));
+    expect(lines.findIndex(isPlanCall)).toBeGreaterThan(lines.findIndex(isMeasureCall));
+    expect(lines.findIndex(isBackupCall)).toBeGreaterThan(lines.findIndex(isPlanCall));
+    expect(lines.findIndex(isApplyCall)).toBeGreaterThan(lines.findIndex(isBackupCall));
+    expect(planLines(result.stdout)).toHaveLength(1);
+    expect(planFields(planLines(result.stdout)[0])).toMatchObject({ needs: String(NEEDS), free: String(400 * MIB) });
+    expect(result.engineRuns[1].env).toMatchObject({ ORBIT_INSTALL_BACKUP_NEEDS: String(NEEDS), ORBIT_INSTALL_BACKUP_FREE: String(400 * MIB) });
+  });
+
+  it("no terminal, too little room: the one engine run is the choosing run", () => {
+    const { targetDir, marker } = installed();
+    const before = targetEntries(targetDir);
+    const result = menuUpdate(targetDir, { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(200 * MIB) });
+    expect(result.status).toBe(1);
+    expect(refusalEvents(result.stdout)).toHaveLength(1);
+    expect(result.engineRuns).toHaveLength(1);
+    expect(choosing(result.engineRuns[0])).toBe(true);
+    expect(result.engineRuns.filter(planning)).toEqual([]);
+    expect(planLines(result.stdout)).toEqual([]);
+    expect(existsSync(marker)).toBe(false);
+    expect(existsSync(join(targetDir, "backups"))).toBe(false);
+    expect(targetEntries(targetDir)).toEqual(before);
+  });
+});

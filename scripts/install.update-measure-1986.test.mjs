@@ -318,7 +318,7 @@ describe("install.sh --update --plan: measures the same way and still creates no
  * Runs an update whose measuring one-off hangs; once it is hanging, sends `signal` to the installer alone.
  * Reports what was left: the exit code, whether the one-off process still lives, the docker calls, the engine runs, the folder.
  */
-function interruptedWhileMeasuring(signal) {
+function interruptedWhileMeasuring(signal, args = ["--plain", "--update"], extraEnv = {}) {
   const { targetDir } = installed();
   const before = treeSnapshot(targetDir);
   const binDir = makeFakeBin();
@@ -328,9 +328,10 @@ function interruptedWhileMeasuring(signal) {
     ...recognised(),
     FAKE_FREE_BYTES: String(400 * MIB),
     FAKE_MEASURE_SCRIPT: script([{ out: DATABASE_LINE }, { hang: true }]),
+    ...extraEnv,
   };
   return new Promise((resolve, reject) => {
-    const child = spawn("bash", [installScript, "--plain", "--update"], { cwd: targetDir, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("bash", [installScript, ...args], { cwd: targetDir, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8");
@@ -393,6 +394,29 @@ describe("install.sh --update: an interrupt while measuring is acted on at once 
     expect(removals(result.calls)).toEqual([`docker rm -f ${name}`]);
     expect(result.oneOffAlive, "the one-off process was stopped").toBe(false);
     expect(result.engineRuns, "no plan run").toEqual([]);
+    expect(result.calls).not.toMatch(/^docker compose .* (up|down|stop|rm|kill|restart)\b/mu);
+    expect(result.backupsFolder, "no backup folder made").toBe(false);
+    expect(result.after).toEqual(result.before);
+  });
+});
+
+// #2001: an update the menu chooses is measured after the choosing run, so an interrupt there stops with only that run made.
+describe("an interrupt while measuring an update the menu chose (#2001)", () => {
+  it.each([
+    ["SIGTERM", 143],
+    ["SIGINT", 130],
+  ])("%s: the one-off is stopped and removed, the exit status is the signal's, the choosing run was the only engine run, nothing changed", async (signal, status) => {
+    const result = await interruptedWhileMeasuring(signal, ["--plain"], { FAKE_AUTO_PLAN_RESOLVES: "update" });
+    expect(result.started, "the signal was sent while the one-off hung").toBe(true);
+    expect(result.code).toBe(status);
+    const name = oneOffName(measureCall(result.calls));
+    expect(name, "the measuring one-off was named").toBeTruthy();
+    expect(removals(result.calls)).toEqual([`docker rm -f ${name}`]);
+    expect(result.oneOffAlive, "the one-off process was stopped").toBe(false);
+    const runs = result.engineRuns.map((line) => JSON.parse(line));
+    expect(runs, "only the choosing run").toHaveLength(1);
+    expect(runs[0].rest).toContain("--choose");
+    expect(runs.filter((run) => run.rest.includes("--plan"))).toEqual([]);
     expect(result.calls).not.toMatch(/^docker compose .* (up|down|stop|rm|kill|restart)\b/mu);
     expect(result.backupsFolder, "no backup folder made").toBe(false);
     expect(result.after).toEqual(result.before);

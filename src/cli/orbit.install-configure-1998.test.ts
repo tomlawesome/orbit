@@ -415,3 +415,68 @@ describe("orbit install --planned and the deployment's profile and scanner when 
     expect(text).toContain("from-scanner=off\n");
   });
 });
+
+// #2001: the choosing run (--choose) and Configure's answers on a plan run.
+describe("orbit install --choose and Configure's answers (#2001)", () => {
+  const choose = (target: string, env: NodeJS.ProcessEnv = {}) => {
+    const outcome = join(newSandbox("orbit-cli-configure-outcome-"), "outcome");
+    const result = runCli(["install", "--action", "auto", "--choose", "--dir", target, "--outcome", outcome], env);
+    let text = "";
+    try {
+      text = readFileSync(outcome, "utf8");
+    } catch {
+      // no outcome written
+    }
+    return { result, text };
+  };
+
+  it("an auto-detected update ends at the choice: the outcome names it, carries no plan and no plan facts, and nothing changes", () => {
+    const target = recognised();
+    const before = snapshot(target);
+    const { result, text } = choose(target);
+    expect(result.status, `${result.stdout}\n${result.stderr}\n${text}`).toBe(0);
+    const lines = text.split("\n");
+    expect(lines).toEqual(expect.arrayContaining(["status=ok", "choice=1", "action=update", "recreate=0"]));
+    expect(text).not.toContain("plan=");
+    expect(text).not.toContain("from-version=");
+    expect(text).not.toContain("configure=");
+    expect(result.dockerCalls).toBe("");
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it.each([
+    ["ORBIT_INSTALL_CONFIGURE_PROFILE", { ORBIT_INSTALL_CONFIGURE_PROFILE: "processing" }],
+    ["ORBIT_INSTALL_CONFIGURE_SCANNER", { ORBIT_INSTALL_CONFIGURE_SCANNER: "off" }],
+  ])("%s on a --choose run is a usage error saying plan or apply run, nothing changed", (variable, env) => {
+    const target = recognised();
+    const before = snapshot(target);
+    const { result, text } = choose(target, env);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(variable);
+    expect(result.stderr).toContain("plan or apply run");
+    expect(text).toBe("");
+    expect(result.dockerCalls).toBe("");
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("a plan run (--action update --plan) given Configure's answers is accepted and reports a Configure plan", () => {
+    const target = recognised();
+    const before = snapshot(target);
+    const outcome = join(newSandbox("orbit-cli-configure-outcome-"), "outcome");
+    const result = runCli(["install", "--action", "update", "--plan", "--dir", target, "--outcome", outcome], { ORBIT_INSTALL_CONFIGURE_PROFILE: "processing", ORBIT_INSTALL_CONFIGURE_SCANNER: "off" });
+    const text = readFileSync(outcome, "utf8");
+    expect(result.status, `${result.stdout}\n${result.stderr}\n${text}`).toBe(0);
+    expect(text).toContain("plan=1\n");
+    expect(text).toContain("configure=1\n");
+    expect(text).toContain("profile=processing\n");
+    expect(text).toContain("scanner=off\n");
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("the refusal on an install says plan or apply run", () => {
+    const target = recognised();
+    const result = runCli(["install", "--action", "install", "--dir", target], { ORBIT_INSTALL_CONFIGURE_PROFILE: "standard" });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("plan or apply run");
+  });
+});

@@ -215,7 +215,7 @@ function runEngine() {
   Object.assign(engineEnv, json("FAKE_ENGINE_EXTRA_ENV", {}));
   if (env.FAKE_ENGINE_LOG) fs.appendFileSync(env.FAKE_ENGINE_LOG, JSON.stringify({ argv, entrypoint, image, rest, env: engineEnv }) + "\\n");
   // #1985 (opt-in) FAKE_ENGINE_MARKS=1: a line on stdout at the start of each engine run, so a test can order install.sh's own stdout lines against the runs.
-  const stageOf = (args) => (args.includes("--plan") ? "plan" : args.includes("--planned") ? "apply" : "full");
+  const stageOf = (args) => (args.includes("--choose") ? "choose" : args.includes("--plan") ? "plan" : args.includes("--planned") ? "apply" : "full");
   if (env.FAKE_ENGINE_MARKS === "1") process.stdout.write("fake-engine-run: " + stageOf(rest) + "\\n");
   // #1985 decision 1: what the engine does with a first run given --action auto --plan: the menu or auto-detect chooses.
   // An update ends the run as a plan (nothing written, so no write-run knob applies; the knobs apply to the --planned run
@@ -230,6 +230,20 @@ function runEngine() {
   if (entrypoint !== "node" || rest[0] !== "/opt/orbit/cli/orbit.js") {
     process.stderr.write("fake docker: unexpected run\\n");
     exit(125);
+  }
+  // #2001: the menu's first run is a choosing run (--choose, only with --action auto). FAKE_AUTO_PLAN_RESOLVES / a canned update
+  // say what it chose. An install carries on in the same run, as the full run it always was (the flag is dropped). An update
+  // ends the run at the choice: the outcome is FAKE_CHOOSE_OUTCOME, else a plain "update chosen"; FAKE_CHOOSE_EXIT is its exit
+  // status (0). Unresolved, the run goes to the real engine, which has the flag itself. The plan run after it is always the real engine.
+  if (rest.includes("--choose")) {
+    const chosen = env.FAKE_AUTO_PLAN_RESOLVES ?? (cannedUpdate || env.FAKE_CHOOSE_OUTCOME !== undefined ? "update" : undefined);
+    if (chosen === "install") {
+      rest = rest.filter((arg) => arg !== "--choose").map((arg, at, all) => (all[at - 1] === "--action" ? "install" : arg));
+    } else if (chosen === "update") {
+      const outcomeAt = rest.indexOf("--outcome");
+      if (outcomeAt >= 0) fs.writeFileSync(translate(rest[outcomeAt + 1]), env.FAKE_CHOOSE_OUTCOME ?? "status=ok\\nchoice=1\\naction=update\\nrecreate=0\\n", { mode: 0o600 });
+      exit(Number(env.FAKE_CHOOSE_EXIT ?? 0));
+    }
   }
   const targetRoot = () => translate(rest[rest.indexOf("--dir") + 1]);
   // #1984: an update runs the engine twice, a plan run (--plan) that writes nothing, then the apply run.
@@ -1059,6 +1073,8 @@ export function realPath(path) {
 // run), FAKE_AUTO_PLAN_RESOLVES=update|install (what the engine's menu answers on a
 // first run given --action auto --plan; unset, a canned fresh=0 outcome is an update, a plan run), FAKE_AUTO_PLAN_NO_PLAN=1
 // (an engine that answers --action auto --plan with an update outcome that is not a plan), FAKE_COMPOSE_START_FAIL=1.
+// #2001: the menu's first run is --choose (not --plan): FAKE_AUTO_PLAN_RESOLVES=update ends it at the choice, with FAKE_CHOOSE_OUTCOME as its
+// outcome (else a plain update choice) and FAKE_CHOOSE_EXIT as its exit status; the plan run after it is the real engine.
 // ---------------------------------------------------------------------------
 /** The fake scripts/backup.sh; `tag` names the release whose copy it is, and every run logs it. */
 export const fakeBackupScript = (tag) => String.raw`#!/usr/bin/env bash

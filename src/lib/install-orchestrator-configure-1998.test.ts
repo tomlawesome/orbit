@@ -695,3 +695,102 @@ describe("choices changed during the backup: the apply run refuses (#1998 review
     expect(outcome.status === "failed" && outcome.message).toContain("from-scanner was on, is now off)");
   });
 });
+
+// #2001: Configure through the menu's choosing run. Written from the issue's "Tests" section alone.
+// Naming choices (the issue names no TypeScript API): the context flag is `chooseOnly`; the choosing run's outcome is
+// `{ status: "ok", choice: true, action: "update", recreate, configure: true, profile, scanner }`, with no `plan` key; the plan
+// run is handed the answers as `configureProfile` / `configureScanner` (the apply run's own fields) and the room as
+// `backupRoom`, as install.sh hands them over today.
+describe("Configure at the menu's choosing run (#2001)", () => {
+  const DATABASE_DOWN = "Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again.";
+  const choosing = (target: string, answers: Array<string | undefined>, overrides: Record<string, unknown> = {}) => atTheMenu(target, answers, { planOnly: undefined, chooseOnly: true, ...overrides });
+
+  it("asks the two questions and ends there: the outcome carries the answers, there is no review and no question after the second", async () => {
+    const target = recognised();
+    const before = snapshot(target);
+    const { outcome, terminal, shown } = await choosing(target, ["configure", "processing", "off"]);
+    expect(terminal.remaining()).toBe(0);
+    expect(outcome).toMatchObject({ status: "ok", choice: true, action: "update", recreate: false, configure: true, profile: "processing", scanner: "off" });
+    expect("plan" in outcome).toBe(false);
+    expect(shown).toContain(INTRO);
+    expect(shown).toContain("Optional services");
+    expect(shown).not.toContain("Configure Orbit");
+    expect(shown).not.toContain("Apply these choices?");
+    expect(shown).not.toContain("Backup to");
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("unchanged answers end as Exit does, with the Nothing to change line", async () => {
+    const target = recognised();
+    const before = snapshot(target);
+    const { outcome, terminal } = await choosing(target, ["configure", "", ""]);
+    expect(terminal.output()).toContain(NOTHING_TO_CHANGE);
+    expect(terminal.output()).not.toContain("Apply these choices?");
+    expect(outcome).toMatchObject({ status: "stopped", exitCode: 130 });
+    expect("choice" in outcome).toBe(false);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("with the database down, refuses before the questions, as an update does", async () => {
+    const target = recognised();
+    const { outcome, terminal } = await choosing(target, ["configure"], { databaseDown: true });
+    expect(outcome).toMatchObject({ status: "failed", message: DATABASE_DOWN });
+    expect(terminal.output()).not.toContain("Optional services");
+    expect(terminal.output()).not.toContain(INTRO);
+  });
+
+  it("an Update at the same menu asks neither question", async () => {
+    const { outcome, terminal } = await choosing(recognised(), ["update"]);
+    expect(outcome).toMatchObject({ status: "ok", choice: true, action: "update" });
+    expect("configure" in outcome).toBe(false);
+    expect(terminal.output()).not.toContain("Optional services");
+  });
+});
+
+describe("a plan run handed a Configure's answers and the room figures (#2001)", () => {
+  const MIB = 1024 * 1024;
+  const planRun = (target: string, answers: Array<string | undefined>, backupRoom: { needsBytes: number; freeBytes: number; rollbackNeedsBytes: number }, overrides: Record<string, unknown> = {}) => {
+    const terminal = scriptedTerminal(answers);
+    return run(target, { interactive: true, plainMode: false, requestedAction: "update", planOnly: true, configureProfile: "processing", configureScanner: "off", backupRoom, ...overrides }, { terminal }).then((result) => ({ ...result, terminal }));
+  };
+
+  it("is a Configure plan: the review has the (was ...) rows and the room figures, the question is asked once, the Configure questions never", async () => {
+    const target = recognised();
+    const before = snapshot(target);
+    const { outcome, terminal } = await planRun(target, ["yes"], { needsBytes: 300 * MIB, freeBytes: 1024 * MIB, rollbackNeedsBytes: 600 * MIB });
+    const shown = terminal.output();
+    expect(terminal.remaining()).toBe(0);
+    expect(outcome).toMatchObject({ status: "ok", plan: true, action: "update", configure: true, profile: "processing", scanner: "off" });
+    expect(shown).toContain("Configure Orbit");
+    expect(shown).toContain("  Services    Document processing  (was Standard)\n");
+    expect(shown).toContain("  Scanner     ClamAV off  (was ClamAV on)\n");
+    expect(shown).toContain("(needs about 300.0 MB; 1.0 GB free)");
+    expect(shown).not.toContain("If the update had to be rolled back");
+    expect(shown.split("Apply these choices?")).toHaveLength(2);
+    expect(shown).not.toContain("Optional services");
+    expect(shown).not.toContain("Private document scanner");
+    expect(shown).not.toContain(INTRO);
+    expect(stagingNames(target)).toEqual([]);
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("with the free space below the rollback figure, the rollback line follows the backup row", async () => {
+    const { terminal } = await planRun(recognised(), ["yes"], { needsBytes: 300 * MIB, freeBytes: 400 * MIB, rollbackNeedsBytes: 600 * MIB });
+    expect(terminal.output()).toContain("(needs about 300.0 MB; 400.0 MB free)");
+    expect(terminal.output()).toContain("If the update had to be rolled back, about 200.0 MB more would be needed here");
+  });
+
+  it("No at the question ends as a stop with nothing changed", async () => {
+    const target = recognised();
+    const before = snapshot(target);
+    const { outcome } = await planRun(target, ["no"], { needsBytes: 300 * MIB, freeBytes: 1024 * MIB, rollbackNeedsBytes: 600 * MIB });
+    expect(outcome).toMatchObject({ status: "stopped", exitCode: 130 });
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  it("without a terminal it is the same plan, with no question", async () => {
+    const { outcome } = await run(recognised(), { planOnly: true, configureProfile: "processing", configureScanner: "off" });
+    expect(outcome).toMatchObject({ status: "ok", plan: true, action: "update", configure: true, profile: "processing", scanner: "off" });
+  });
+});
