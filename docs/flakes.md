@@ -694,3 +694,11 @@ timeout on this one case rather than a global raise.
 ## scripts/pty-deadline.test.mjs "pty deadline reporting > carries the output captured before the kill, so the stall can be located" (500 ms kill deadline)
 
 - 2026-11-28 · fix/2001-menu-room 28958a5ba · local full gate (not CI) · `script` plus bash had printed nothing before the 500 ms kill, so the expected /reached-the-profile-menu/ text was missing; neither the file nor scripts/pty-deadline.mjs has changed since 2026-11-21. It passed alone three times on the same commit. First sighting.
+
+## scripts/install-undo-copy-1848.test.mjs "FR-S1b (#1848) ... the overlay copy's temporary file: the folder is offered, and removed on an exact ..." (full name not kept)
+
+- 2026-11-28 · feat/1988-resume before 46270914f, with uncommitted round 2 edits · local full gate (not CI), during the v0.3.10 nightly · failed; the error line was not kept. The file passed in the 16-file run on 8ae868106. First sighting.
+
+## scripts/install.update-rollback-1987.test.mjs, one test under "a complete rollback (#1987)" (name not kept)
+
+- 2026-11-28 · feat/1988-resume before 46270914f, with uncommitted round 2 edits · local full gate (not CI), during the v0.3.10 nightly · failed; which test, and its error line, were not kept. The file passed in the 16-file run on 8ae868106. First sighting.
