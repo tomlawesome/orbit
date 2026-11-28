@@ -36,7 +36,7 @@ import { readinessReport } from "../lib/deployment-readiness";
 import { InstallTransaction, type ManagedPath } from "../lib/install-transaction";
 import { createInContainerAdapter, createReadOnlyQuery, preflightPostgresClient } from "../lib/in-container-adapter";
 import { runUpdateMeasure, runUpdatePreflight } from "../db/contract-preconditions";
-import { MigrationIntegrityError } from "../db/migration-integrity";
+import { MigrationIntegrityError, readExpectedMigrationHashesSync } from "../db/migration-integrity";
 import {
   type BackupDockerAdapter,
   RecoveryBundleRefusal,
@@ -924,6 +924,25 @@ function commandBackup(deployDir: string, args: string[], directories: BackupRes
   process.exit(0);
 }
 
+/** Where this image's migrations live: boot's resolveMigrationsFolder (src/server/boot.ts), resolved against the image's working directory. */
+function imageMigrationsFolder(): string {
+  return resolve(process.env.DRIZZLE_MIGRATIONS_PATH ?? "drizzle");
+}
+
+/**
+ * #1965: this image's own migration hashes, read with the reader boot's
+ * integrity check uses, so the restore preflight and boot compare a backup's
+ * journal against the same list. An image whose list cannot be read refuses
+ * before anything is staged.
+ */
+function readImageMigrationHashes(): string[] {
+  try {
+    return readExpectedMigrationHashesSync(imageMigrationsFolder()).map((entry) => entry.hash);
+  } catch {
+    fail("orbit: preflight/migrations failed; this Orbit's own migration list couldn't be read. Nothing was changed.");
+  }
+}
+
 function commandRestore(deployDir: string, args: string[], directories: BackupRestoreDirectories): never {
   requireDeploymentContext("restore");
   const paths = resolveBackupRestorePaths(deployDir, directories);
@@ -982,6 +1001,7 @@ function commandRestore(deployDir: string, args: string[], directories: BackupRe
   }
 
   if (backupFile === undefined) fail(usage);
+  const imageMigrationHashes = readImageMigrationHashes();
   const documentKekHex = readDocumentKekHex(paths.documentKekFile);
   preflightPostgresClient();
   const workDir = mkdtempSync(join(tmpdir(), "orbit-restore-"));
@@ -991,6 +1011,7 @@ function commandRestore(deployDir: string, args: string[], directories: BackupRe
       documentKekHex,
       paths: restorePaths,
       adapter,
+      imageMigrationHashes,
       workDir,
       confirm: makeRestoreConfirmer(yesFlag),
       confirmedByYesFlag: yesFlag,
@@ -1042,9 +1063,11 @@ function commandImportRecoveryBundle(deployDir: string, args: string[], director
     liveDocumentKekFile: paths.documentKekFile,
     backupDirectory: paths.backupDirectory,
     adapter,
+    imageMigrationHashes: readImageMigrationHashes(),
     importConfirmed: () => collectImportConfirmation(recoveryBundlePath),
     confirmRestore: makeRestoreConfirmer(false),
     beforeRestore: preflightPostgresClient,
+    checkPostgresClient: preflightPostgresClient,
     hooks,
     testHooks,
     preflightOnly,
@@ -1175,6 +1198,9 @@ function lookupReportField(reports: CorrespondenceReports, query: string): strin
   return reports[entry[0]];
 }
 
+/** The rehearsal's fake database has no journal of its own: it reports, and the rehearsal's image expects, this one list (#1965). */
+const REHEARSAL_MIGRATION_HASHES: readonly string[] = ["rehearsal-migration"];
+
 class RestoreRehearsalFakeAdapter implements RestoreDockerAdapter {
   private readonly stageContents = new Map<string, CorrespondenceReports>();
   private appRunning = true;
@@ -1238,6 +1264,12 @@ class RestoreRehearsalFakeAdapter implements RestoreDockerAdapter {
     const reports = this.stageContents.get(name);
     if (!reports) throw new Error("orbit: rehearsal fake adapter has no staged content for this database name");
     return lookupReportField(reports, query);
+  }
+  queryAppliedMigrations(): string[] {
+    return [...REHEARSAL_MIGRATION_HASHES];
+  }
+  restoreMigrationJournalToDatabase(): boolean {
+    return true;
   }
   queryActiveReport(query: string): string {
     const blob = JSON.parse(readFileSync(this.liveDatabaseFile, "utf8")) as { reports: CorrespondenceReports };
@@ -1343,6 +1375,7 @@ function commandRestoreEngineRehearse(scenarioPath: string): never {
       documentKekHex,
       paths,
       adapter,
+      imageMigrationHashes: REHEARSAL_MIGRATION_HASHES,
       workDir,
       confirm: () => true,
       testHooks: {
@@ -1570,7 +1603,7 @@ function commandUpdatePreflight(deployDirArg: string | undefined, args: string[]
   const unchecked = (reason: string): never => usageExit(`orbit: the database's readiness for this release could not be checked; ${reason}`);
   runUpdatePreflight({
     query: createReadOnlyQuery(),
-    migrationsFolder: resolve(process.env.DRIZZLE_MIGRATIONS_PATH ?? "drizzle"),
+    migrationsFolder: imageMigrationsFolder(),
     emit: (line) => process.stdout.write(`${line}\n`),
   }).then(
     (result) => process.exit(result.exitCode),
