@@ -49,7 +49,6 @@ export const STAMP = "20261127T101500Z";
 
 let templateDir;
 let beforeState;
-let originDir;
 let stampName;
 
 /** Builds the stopped folder once; call from a `beforeAll`. */
@@ -57,7 +56,6 @@ export async function buildInterruptedTemplate() {
   if (templateDir !== undefined) return;
   const dir = installed();
   beforeState = folderState(dir);
-  originDir = dir;
   const stateDir = scratchDir("state-1988");
   const result = await runInstallSignalled(
     dir,

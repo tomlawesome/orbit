@@ -20,8 +20,10 @@
 // - "Nothing touched" is: no change to the stack, no apply run, no backup.sh
 //   or restore.sh run, and every file in the folder as it was (an empty folder
 //   the run made for its own record is not counted).
-// - The ruling says a `backed-up` record resumed from G's rows never restores
-//   data on a later rollback; that is tested as written (no restore.sh).
+// - A `backed-up` record resumed from G's rows is written `committed`, then the
+//   run is an ordinary update: `started` before its own `up`, so a gate failure
+//   after the `up` restores data from the record's backup, and a failure before
+//   the `up` does not (design reviewer's clarification, note 1988 decisions).
 // - A record with no `pid=` line is what the build's predecessor wrote, so the
 //   stopped folder's own record is a dead one; tests that need another state
 //   of the process write `pid=` and `pid-start=` themselves.
@@ -106,8 +108,8 @@ function uncommittedFolder(state, { files = false } = {}) {
   if (files) mkdirSync(join(dir, "orbit-install-backups", STAMP, "files"));
   return { dir, recordPath, backup };
 }
-/** Dated folders that hold anything (a folder the run made for its own record and emptied again does not count). */
-const heldDated = (dir) => datedFolders(dir).filter((name) => readdirSync(join(dir, "orbit-install-backups", name)).length > 0);
+/** Dated folders left in the folder: a refused or resuming run removes the one it made for its own record. */
+const heldDated = (dir) => datedFolders(dir);
 const exactBackupRuns = (result) => backupRuns(result).filter((line) => line.trim() === "backup.sh");
 const terminalOf = (result) => terminalFailure(result.stdout) ?? "";
 const updateWith = (dir, args, extra = {}) => runInstall(dir, updateEnv(extra), ["--plain", "--update", ...args]);
@@ -119,6 +121,9 @@ function expectUntouched(result, folder, { before, recordBefore }) {
   expect(filesOnly(folder.dir)).toEqual(before);
   expect(recordText(folder)).toBe(recordBefore);
   expect(stoppedRecords(folder.dir)).toEqual([]);
+  // The run's own record and dated folder are gone again: no folder that was not there before.
+  const had = new Set(Object.keys(before).map((name) => name.split("/")[1]).filter(Boolean));
+  expect(datedFolders(folder.dir).filter((name) => !had.has(name)), "a dated folder the refused run made").toEqual([]);
 }
 
 // --- each record state x a re-run --------------------------------------------------
@@ -310,6 +315,21 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
   }
   /** The record states written by a run, in order, from the move log. */
   const writtenStates = (result) => recordWrites(result.mvLog).map((fields) => fields.state);
+  /** A resumed run that failed after its own `up`: `started` was written, then the recorded backup was restored. */
+  function expectRestoredFromRecord(result, folder) {
+    const states = writtenStates(result);
+    expect(states, states.join(",")).toContain("started");
+    expect(states.indexOf("committed")).toBeLessThan(states.indexOf("started"));
+    const runs = restoreRuns(result);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      argv: ["--yes", folder.backup],
+      ORBIT_NONINTERACTIVE_RESTORE: "true",
+      ORBIT_BACKUP_DIR: join(folder.dir, "backups"),
+      ORBIT_RESTORE_HEALTH_SECONDS: "5",
+    });
+    expect(result.stdout).toContain(`update rollback result=complete files=restored containers=previous data=restored backup=${folder.backup}`);
+  }
 
   it("marker written, rollback/original in staging, no files/: the move to files/, the record written `committed`, the staging folder removed, no backup, the resume line, exit 0, the record and files/ gone", () => {
     const folder = backedUp({ staging: { marker: true, original: true }, keepFiles: false });
@@ -330,12 +350,11 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
     expect(existsSync(join(folder.dir, LOCK_NAME))).toBe(false);
   });
 
-  it("the same, with the new build unhealthy: rolled back from that files/, with no restore.sh, the previous files back", () => {
+  it("the same, with the new build unhealthy after the `up`: `started` was written before the `up`, and the rollback restores the data from the record's backup", () => {
     const folder = backedUp({ staging: { marker: true, original: true }, keepFiles: false });
     const result = update(folder.dir, NOT_READY);
     expect(result.status).toBe(1);
-    expect(restoreCalls(result)).toEqual([]);
-    expect(result.stdout).toContain(`update rollback result=complete files=restored containers=previous data=unchanged backup=${folder.backup}`);
+    expectRestoredFromRecord(result, folder);
     expect(envImage(folder.dir)).toBe(OLD_IMAGE);
     expect(folderState(folder.dir)).toEqual(stateBeforeUpdate());
     expect(exactBackupRuns(result)).toEqual([]);
@@ -351,11 +370,21 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
     expect(leftoverRecords(folder.dir)).toEqual([]);
   });
 
-  it("files/ there, `backed-up`, the new build unhealthy: rolled back from files/ with no restore.sh", () => {
+  it("files/ there, `backed-up`, the new build unhealthy after the `up`: rolled back from files/, data restored from the record's backup", () => {
     const folder = backedUp();
     const result = update(folder.dir, NOT_READY);
     expect(result.status).toBe(1);
+    expectRestoredFromRecord(result, folder);
+    expect(envImage(folder.dir)).toBe(OLD_IMAGE);
+    expect(folderState(folder.dir)).toEqual(stateBeforeUpdate());
+  });
+
+  it("files/ there, `backed-up`, the run failing before its own `up` (invalid Compose configuration): rolled back from files/ with no restore.sh, data=unchanged", () => {
+    const folder = backedUp();
+    const result = update(folder.dir, { FAKE_COMPOSE_CONFIG_FAIL: "1" });
+    expect(result.status).toBe(1);
     expect(restoreCalls(result)).toEqual([]);
+    expect(restoreRuns(result)).toEqual([]);
     expect(result.stdout).toContain(`update rollback result=complete files=restored containers=previous data=unchanged backup=${folder.backup}`);
     expect(envImage(folder.dir)).toBe(OLD_IMAGE);
     expect(folderState(folder.dir)).toEqual(stateBeforeUpdate());
