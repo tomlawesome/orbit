@@ -41,6 +41,8 @@ export const ROLLBACK_COMPLETED = /^phase=rollback component=installer state=com
 export const NOTHING_MORE = "Orbit installer: nothing more to do now. Run the update again later; keep the lines above if you ask for help.";
 export const ROOM_LINE = "Orbit installer: the backup folder was short of room for a rollback when the update began.";
 export const WAITING_LINE = "Orbit installer: waiting for another configuration change in this folder to finish.";
+// #1988 ruling S (note 75029): after the four lines, whenever the record is left `rolling-back`.
+export const AGAIN_LINE = "Orbit installer: then run the update again from this folder: it finishes putting the previous version back before it does anything else.";
 
 function manifestFile(edit) {
   const manifest = JSON.parse(readFileSync(releaseManifestPath, "utf8"));
@@ -232,10 +234,14 @@ export function expectIncompleteRollback(result, { fields, command, terminal }) 
   return backup;
 }
 
-/** The four stderr lines after the `failed:` line when the rollback could not finish (decision 7). */
-export function expectStoppedLines(result, { message, whatFailed, files, containers, data, command }) {
+/**
+ * The four stderr lines after the `failed:` line when the rollback could not finish (decision 7), then (#1988 ruling S)
+ * AGAIN_LINE when the record is left `rolling-back` (`again`, the default), and no AGAIN_LINE at all when it is not (the
+ * checks row). `first` is the line the four follow (a finishing run's "could not be undone this time either" line).
+ */
+export function expectStoppedLines(result, { message, whatFailed, files, containers, data, command, again = true, first }) {
   const said = orbitLines(result.stderr);
-  const failedLine = `Orbit installer: the update to ${TO} failed: ${message}.`;
+  const failedLine = first ?? `Orbit installer: the update to ${TO} failed: ${message}.`;
   const at = said.indexOf(failedLine);
   expect(at, `the failed: line in\n${said.join("\n")}`).toBeGreaterThanOrEqual(0);
   expect(said.slice(at + 1, at + 5)).toEqual([
@@ -244,6 +250,8 @@ export function expectStoppedLines(result, { message, whatFailed, files, contain
     "Orbit installer: run this in a terminal, from this folder:",
     `Orbit installer:   ${command}`,
   ]);
+  if (again) expect(said[at + 5], "the line that sends the person back to the update (ruling S)").toBe(AGAIN_LINE);
+  else expect(said, "no AGAIN_LINE where the record is not left rolling-back").not.toContain(AGAIN_LINE);
 }
 
 /** Index of the first call log line matching `pattern` (a RegExp or a predicate) at or after `from`, or -1 (also when `from` is -1: the step before it was not found). */

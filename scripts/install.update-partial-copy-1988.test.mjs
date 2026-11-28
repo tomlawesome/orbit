@@ -13,6 +13,7 @@ import {
   RESUME_LINE,
   backupRuns,
   buildInterruptedTemplate,
+  planFields,
   readRecord,
   recordText,
   stderrOrbit,
@@ -235,6 +236,29 @@ describe("a stopped copy under a `backed-up` record (#1988, Q)", () => {
     expect(stagingOf(dir)).toEqual([]);
     expect(stoppedRecords(dir)).toHaveLength(1);
     expect(backupRuns(result).filter((line) => line.trim() === "backup.sh")).toHaveLength(1);
+  });
+
+  it("a plan-only run removes nothing: exit 0 with the plan, no line sending the person to Repair, the staging folder and the record byte-for-byte", async () => {
+    const dir = installed();
+    await killedInCopy(dir);
+    const [record] = updateRecords(dir);
+    const recordPath = join(dir, "orbit-install-backups", record);
+    expect(readRecord({ recordPath }).state).toBe("backed-up");
+    expect(existsSync(join(dir, "orbit-install-backups", record.split("/")[0], "files"))).toBe(false);
+    expect(stagingOf(dir)).toHaveLength(1);
+    const staging = join(dir, stagingOf(dir)[0]);
+    expect(existsSync(join(staging, "rollback", "original.partial")), "the not-finished shape").toBe(true);
+    expect(existsSync(join(staging, "rollback", "original"))).toBe(false);
+    lockGoneStale(dir);
+    const before = exactTree(staging);
+    const recordBefore = readFileSync(recordPath, "utf8");
+    const result = runInstall(dir, updateEnv(), ["--plain", "--update", "--plan"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(planFields(result.stdout).keys.length).toBeGreaterThan(0);
+    expect(`${result.stdout}\n${result.stderr}`, "never sent to Repair").not.toContain("scripts/repair.sh");
+    expect(stagingOf(dir)).toHaveLength(1);
+    expect(exactTree(staging)).toEqual(before);
+    expect(readFileSync(recordPath, "utf8")).toBe(recordBefore);
   });
 });
 
