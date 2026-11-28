@@ -55,6 +55,10 @@ readonly -a deployment_volume_keys=(orbit-db-data orbit-documents-data orbit-cla
 readonly docker_output_bound=500 docker_capture_bytes=16384
 # This release's scripts/backup.sh, added to a folder without one (#1985): at most this many bytes.
 readonly update_backup_script_cap=1048576
+# A staging copy's .env-orbit read for its ORBIT_IMAGE (#1988 ruling Q): at
+# most this many bytes, as repair.sh's owner_read_cap; a larger one does not
+# name the image.
+readonly update_copy_env_cap=1048576
 readonly image_repository="${registry}/${repository}"
 # ADR-0031 #7: byte-identical to cosign.pub (scripts/get-orbit.test.mjs also
 # checks this, and the copy embedded in scripts/get-orbit.sh, against the
@@ -391,6 +395,9 @@ rb_files_text="" rb_containers_text="" rb_data_text="" rb_restore_line=""
 readonly deploy_lock_name=".orbit-engine.lock" deploy_lock_stale_seconds=600
 deploy_lock_owner=""
 deploy_lock_held=0
+# The lock's temporary file while deploy_lock_take holds one: removed by the
+# exit's clean-up when the run is stopped during the wait (#1988).
+deploy_lock_tmp=""
 update_plan_from="" update_plan_to="" update_rollback_reached="" update_exit_status=1
 gate_reason="" gate_message="" gate_lookup="" rb_room_note=0 rollback_room=""
 declare -a rollback_entries=() rollback_added=()
@@ -709,6 +716,7 @@ cleanup() {
       "it stopped before it finished (exit status ${exit_status})"
     exit_status="$update_exit_status"
   fi
+  deploy_lock_drop_tmp
   deploy_lock_release || true
   # A copy kept because the folder could not be put back is the user's only
   # copy of their original files; print_rollback_obstacles named it.
@@ -1146,11 +1154,13 @@ run_engine() {
           -e ORBIT_INSTALL_RESUME_BACKUP="$update_resume_backup"
           -e ORBIT_INSTALL_RESUME_BACKUP_TAKEN="$(stat -c %Y -- "$update_resume_backup" 2>/dev/null || printf 0)"
         )
-        # A plan-only run claims nothing, so the record's staging folder is
-        # still there: the engine is told its name and leaves it as it is.
-        if [[ "$plan_only" == 1 && -n "$update_resume_staging" ]]; then
-          docker_args+=(-e ORBIT_INSTALL_RESUME_STAGING="${update_resume_staging##*/}")
-        fi
+      fi
+      # A plan-only run claims and removes nothing, so an earlier update's
+      # staging folder install.sh has read is still there (the record's own
+      # on a resume, or Q's unfinished copy before a fresh run): the engine
+      # is told its name and leaves it as it is.
+      if [[ "$plan_only" == 1 && -n "$update_resume_staging" ]]; then
+        docker_args+=(-e ORBIT_INSTALL_RESUME_STAGING="${update_resume_staging##*/}")
       fi
       # #2001: a Configure's answers, set by the main script after the choosing run.
       [[ -z "${ORBIT_INSTALL_CONFIGURE_PROFILE+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_PROFILE)
@@ -3292,10 +3302,12 @@ update_keep_earlier_records() {
 #
 # Write-ahead record read on the next start (the #1573 design, "When the
 # machine stops mid-update"; rulings G-I, note 74625, clarified by note
-# 74757). Before the plan run, changing nothing, an update reads every
+# 74757). Before the plan run an update reads every
 # orbit-install-backups/*/update-record another run left: a live one stops
 # it (I); a dead one is resumed, refused, or set aside, by its state read
-# against the folder (G). The plan run sees no record of this run's (#1985):
+# against the folder (G). That reading changes nothing, but for ruling Q's
+# one step: under a backed-up record, an unfinished copy of the originals
+# is removed there (not on a plan-only run). The plan run sees no record of this run's (#1985):
 # once the plan has passed, this run writes its own record, reads the others
 # again, and only then renames any or takes one over. The ruling's order
 # (own record first, then the others) is kept by that second reading.
@@ -3419,7 +3431,10 @@ update_staging_partial_seen() {
 # copy's .env-orbit is a regular file and its ORBIT_IMAGE the record's
 # to-image, so the copy is as that update left the files.
 update_copy_names_image() {
-  [[ -n "$2" && -d "$1" && ! -L "$1" ]] && is_regular_non_symlink_file "$1/.env-orbit" &&
+  local size
+  [[ -n "$2" && -d "$1" && ! -L "$1" ]] && is_regular_non_symlink_file "$1/.env-orbit" || return 1
+  size="$(stat -c '%s' -- "$1/.env-orbit" 2>/dev/null)" && [[ "$size" =~ ^[0-9]{1,12}$ ]] &&
+    ((10#$size <= update_copy_env_cap)) &&
     read_environment_value_into ORBIT_IMAGE "$1/.env-orbit" 2>/dev/null && [[ "$environment_value" == "$2" ]]
 }
 
@@ -3502,9 +3517,12 @@ update_refuse_rollback_interrupted() {
   update_refuse_earlier repair "The last update's rollback was interrupted. Keep Orbit stopped and run ${command}${finish}, then run the update again."
 }
 
-# update_read_earlier_records: before the plan run, changing nothing. Sets
-# update_others_seen, update_set_aside and, for a record to resume,
-# update_resume=1 with what the resume needs; every refusal ends the run.
+# update_read_earlier_records: before the plan run, changing nothing but
+# for ruling Q: under a dead backed-up record with no files/, the unfinished
+# staging folder is removed here, under the deploy lock (not on a plan-only
+# run, where its name goes to the engine instead). Sets update_others_seen,
+# update_set_aside and, for a record to resume, update_resume=1 with what
+# the resume needs; every refusal ends the run.
 update_read_earlier_records() {
   local root="${target_dir}/orbit-install-backups" saved_options path dir state files from_image live_image="" previous_image="" quoted
   local -a records=() active=()
@@ -3573,7 +3591,13 @@ update_read_earlier_records() {
     # file was changed. The folder goes (not on a plan-only run), and the
     # record is then G's first row: set aside, and this run a fresh one.
     if ((staging_count == 1)) && update_staging_unfinished "$staging_path"; then
-      [[ "$plan_only" == 1 ]] || update_remove_unfinished_copy "$staging_path" "$dir"
+      if [[ "$plan_only" == 1 ]]; then
+        # The plan previews the fresh run: the engine leaves this one
+        # folder, just read, as it is.
+        update_resume_staging="$staging_path"
+      else
+        update_remove_unfinished_copy "$staging_path" "$dir"
+      fi
       update_set_aside+=("$path")
       return 0
     fi
@@ -4393,7 +4417,9 @@ rollback_compose() {
 # exists. A lock last changed more than 600 s ago is reclaimed: renamed to
 # .orbit-engine.lock.stale-<pid> and removed, then one more try. A younger
 # one is waited for, one try per poll, saying so once. The temporary file
-# is made in <folder> when given, else in this run's dated folder.
+# is made in <folder> when given, else in this run's dated folder; its name
+# is kept in deploy_lock_tmp until it is removed, so a run stopped during
+# the wait (the exit's clean-up) leaves none behind in that folder.
 deploy_lock_take() {
   local uuid="" tmp mtime now said=0 stale_name=".orbit-engine.lock.stale-$$"
   if [[ -r /proc/sys/kernel/random/uuid ]]; then
@@ -4409,20 +4435,21 @@ deploy_lock_take() {
   held_capture_line 0 mktemp "${1:-$update_record_dir}/deploy-lock.XXXXXX" || return 1
   tmp="$held_out"
   [[ -n "$tmp" ]] || return 1
+  deploy_lock_tmp="$tmp"
   if ! { printf '%s\n' "$deploy_lock_owner" >"$tmp" && held_or_plain chmod 600 -- "$tmp"; }; then
-    held_or_plain rm -f -- "$tmp" || true
+    deploy_lock_drop_tmp
     return 1
   fi
   while :; do
     if held_or_plain ln -- "$tmp" "$deploy_lock_name" 2>/dev/null; then
-      held_or_plain rm -f -- "$tmp" || true
+      deploy_lock_drop_tmp
       deploy_lock_held=1
       return 0
     fi
     # The link failed with no lock there (no hard links, another
     # filesystem): waiting would never end, so the step fails.
     if [[ ! -e "$deploy_lock_name" && ! -L "$deploy_lock_name" ]]; then
-      held_or_plain rm -f -- "$tmp" || true
+      deploy_lock_drop_tmp
       return 1
     fi
     mtime=""
@@ -4432,7 +4459,7 @@ deploy_lock_take() {
       held_or_plain mv -- "$deploy_lock_name" "$stale_name" 2>/dev/null; then
       held_or_plain rm -f -- "$stale_name" || true
       if held_or_plain ln -- "$tmp" "$deploy_lock_name" 2>/dev/null; then
-        held_or_plain rm -f -- "$tmp" || true
+        deploy_lock_drop_tmp
         deploy_lock_held=1
         return 0
       fi
@@ -4443,6 +4470,14 @@ deploy_lock_take() {
     fi
     held_run 0 sleep "$((10#$readiness_poll_seconds))" || true
   done
+}
+
+# deploy_lock_drop_tmp: the lock's temporary file, when deploy_lock_take
+# still holds one, removed.
+deploy_lock_drop_tmp() {
+  [[ -n "$deploy_lock_tmp" ]] || return 0
+  held_or_plain rm -f -- "$deploy_lock_tmp" || true
+  deploy_lock_tmp=""
 }
 
 # deploy_lock_release: the lock goes only while it still holds this run's line.
@@ -6227,8 +6262,10 @@ if [[ -z "$requested_action" ]]; then
   # an action.
 fi
 if [[ "$requested_action" == update ]]; then
-  # #1988: a record an earlier run left, read first, changing nothing: a
-  # live one stops this run, a dead one is resumed, refused or set aside.
+  # #1988: a record an earlier run left, read first: a live one stops this
+  # run, a dead one is resumed, refused or set aside. Nothing is changed
+  # here but for ruling Q: under a backed-up record, an unfinished staging
+  # folder is removed (not on a plan-only run).
   update_read_earlier_records
   if [[ "$update_resume" == 1 && "$plan_only" != 1 ]]; then
     update_claim_records

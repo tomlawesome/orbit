@@ -225,9 +225,11 @@ export function validateTarget(targetDir: string, options: { resumedStaging?: st
     // originals; a second transaction would snapshot the half-updated tree
     // as its "original" and bury the first. The lone deploy lock is not
     // checked here: it has its own stale-lock handling.
-    // #1988: the plan-only run of a resumed update leaves the record's own
-    // staging folder, which install.sh has read and the full run's take-over
-    // finishes or removes, as it is; that one folder is not a refusal here.
+    // #1988: a plan-only run (and only one: the orchestrator passes the name
+    // only then) leaves the staging folder install.sh has read, and the full
+    // run finishes or removes, as it is: a resumed update's own, or ruling
+    // Q's unfinished copy before a fresh run. That one folder is not a
+    // refusal here.
     const staging = readdirSync(targetDir)
       .filter((entry) => entry.startsWith(".orbit-install-staging.") && entry !== options.resumedStaging)
       .sort();

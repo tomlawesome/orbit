@@ -388,10 +388,27 @@ before the plan run, whose plan line says `resume=yes` and ends
 `backup=<path>`. A No at its review leaves the record unfinished and
 resumable and ends stderr with `Orbit installer: the update to <to> is still
 unfinished. Run the update again to carry on with it; its backup <path> is
-still the way back.` Refusals, each changing nothing: a staging folder with
-no marker (`action=repair`, "stopped while it was writing its files", or
-"stopped again" under a `committed` or `started` record); a folder that
-does not match its record (`action=repair`); an interrupted rollback, with
+still the way back.` An unmarked staging folder in the shape "the copy was
+not finished" (ruling Q, #1988 note 74905: no `committed` marker, holding
+nothing or only a real `rollback` folder, which holds nothing or only a real
+folder `original.partial`) changed no file Orbit uses, and is removed whole
+under the deploy lock, the shape read again under it: under a `committed` or
+`started` record once resume's checks pass, at the take-over, and the run
+resumes; under a `backed-up` record with no `files/`, before the plan run,
+and the record is then set aside and the run is a fresh one with a new
+backup. A lock left by a killed engine is waited out first. A plan-only run
+removes nothing. The removal is named on one stderr line, `Orbit installer:
+an earlier update in this folder was stopped before it had changed any
+file. Its unfinished working copy, <folder>, was removed; nothing else was
+touched.` Refusals, each changing nothing: a staging folder with no marker
+and a whole `rollback/original` (`action=repair`, "stopped while it was
+writing its files", or, under a `committed` or `started` record, "stopped
+again" when that copy's `.env-orbit` is a regular file naming the record's
+`to-image`, else "does not match"); a folder near Q's shape but not it
+(`original.partial` beside `rollback/original` or with a `committed`
+marker, anything else inside the staging folder or `rollback`, a link or
+non-folder there, more than one staging folder) or that otherwise does not
+match its record (`action=repair`); an interrupted rollback, with
 #1987's command for the recorded step; a newer release than the record's
 `to-version` (`action=retry`, `recovery-command: ORBIT_VERSION=<to-version>
 ./update.sh`).
@@ -1710,9 +1727,16 @@ prints.` A `committed` or `started` record whose `from-image` is neither
 `ORBIT_IMAGE` nor `ORBIT_PREVIOUS_IMAGE` is stale, as `install.sh` reads it,
 and raises nothing; a `pid=` that is not a process number is dead. Under a
 dead `committed` or `started` record with exactly one staging folder and no
-`committed` marker (a resumed apply run stopped while writing), the one
-action not held back is `restore-transaction` for `staging-evidence-present`,
-which puts those files back as that update left them; the guidance says so.
+`committed` marker, the one action not held back is `restore-transaction`
+for `staging-evidence-present`, and only for two shapes. With a whole
+`rollback/original` (a resumed apply run stopped while writing) it is
+offered only when that copy's `.env-orbit` is a regular file of at most 1
+MiB whose `ORBIT_IMAGE` is the record's `to-image`; it puts those files back
+as that update left them, and the guidance says so. On ruling Q's shape
+"the copy was not finished" (a resumed apply run stopped inside its copy of
+the originals) it only removes the staging folder, changing no managed
+path, and the guidance is the general "did not finish ... run the update
+again" text. Otherwise every action stays `manual`.
 Read only: the records, the staging folder and `/proc`.
 
 `restore-unfinished` (#1804, `target=restore severity=warn`): a restore left
