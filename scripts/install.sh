@@ -3886,6 +3886,7 @@ rollback_remove_staged() {
 rollback_put_back_files() {
   local files="$1" entry staged switched=0 changed=0 parent added="${update_record_dir}/update-added"
   rb_files_text="the new version's"
+  rb_added_stuck=""
   rollback_keep_staged=""
   rollback_entries=()
   rollback_added_paths || return 1
@@ -3943,8 +3944,11 @@ rollback_put_back_files() {
     [[ -e "$entry" || -L "$entry" ]] || continue
     parent="${added}/${entry}"
     parent="${parent%/*}"
+    # Decision C: every entry was switched, so the files are the previous
+    # version's; the path that would not move is named, and the step stops.
     if ! held_or_plain mkdir -p -- "$parent" || ! held_or_plain mv -- "$entry" "${added}/${entry}"; then
-      rb_files_text="partly put back"
+      rb_added_stuck="$entry"
+      rb_files_text="the previous version's, with files the update added still in place"
       deploy_lock_release
       return 1
     fi
@@ -3966,10 +3970,25 @@ rollback_restore_tail() {
   rb_restore_line="${last:0:400}"
 }
 
-# rollback_stop_app: at steps 4 and 5 orbit-app is stopped and orbit-db is
-# left running for restore.sh.
+# rollback_stop_app: decision D. At steps 4 and 5 every service of the
+# previous files but orbit-db is stopped, in one stop: the services as
+# `compose config --services` lists them, plain names only, orbit-db taken
+# out and orbit-app always in. A listing that cannot be read, or a stop
+# that fails, leaves the containers unknown.
 rollback_stop_app() {
-  rollback_compose "$compose_up_timeout_seconds" stop orbit-app && return 0
+  local line
+  local -a names=(orbit-app)
+  if held_capture 60 docker compose --project-name "$compose_project_name" --env-file "$environment_file" \
+    config --services 2>/dev/null; then
+    while IFS= read -r line; do
+      [[ "$line" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && "$line" != orbit-db && "$line" != orbit-app ]] || continue
+      names+=("$line")
+    done <<<"$held_out"
+    if rollback_compose "$compose_up_timeout_seconds" stop "${names[@]}"; then
+      rb_containers_text="stopped, except the database"
+      return 0
+    fi
+  fi
   rb_containers=unknown
   rb_containers_text="may still be running"
 }
@@ -3985,11 +4004,11 @@ rollback_stop_all() {
 # taken. Sets the rb_* results; returns 0 when the previous version passed
 # its gate.
 update_roll_back() {
-  local reached="$update_record_state" files="${update_files_dir}" from_image="" project="" status=0 work="" quoted_backup quoted_dir
+  local reached="$update_record_state" files="${update_files_dir}" from_image="" project="" status=0 work="" quoted_backup quoted_dir volume
   printf -v quoted_backup '%q' "$update_backup_path"
   printf -v quoted_dir '%q' "$update_backup_dir"
   rb_result=incomplete rb_files=kept rb_containers=stopped rb_data=unchanged
-  rb_command="bash scripts/repair.sh --check" rb_restore_line="" rb_room_note=0
+  rb_command="bash scripts/repair.sh --check" rb_restore_line="" rb_room_note=0 rb_added_stuck=""
   rb_files_text="the new version's" rb_containers_text="stopped" rb_data_text="not restored; the backup is ${quoted_backup}"
   rb_what_failed="the copy of the previous files is missing or does not match the update's record"
   update_rollback_reached="$reached"
@@ -4034,7 +4053,13 @@ update_roll_back() {
   # 2. files
   rb_what_failed="the previous files could not be put back"
   update_write_record rolling-back files || return 1
-  rollback_put_back_files "$files" || return 1
+  if ! rollback_put_back_files "$files"; then
+    if [[ -n "$rb_added_stuck" ]]; then
+      rb_files=restored
+      printf -v rb_what_failed 'a file the update added, %q, could not be moved out of the folder' "$rb_added_stuck"
+    fi
+    return 1
+  fi
   rb_files=restored
   rb_files_text="the previous version's"
 
@@ -4042,6 +4067,17 @@ update_roll_back() {
   rb_what_failed="the previous version's containers could not be created or its database did not start"
   export ORBIT_IMAGE="$from_image"
   update_write_record rolling-back containers || return 1
+  # Decision A: `up` creates a missing volume, so the database volume the
+  # update attached to must still be there, by its exact name, first.
+  volume="${engine_outcome[database-volume]:-}"
+  if [[ -n "$volume" ]]; then
+    if ! held_capture 30 docker volume ls --filter "name=^${volume}\$" --format '{{.Name}}' 2>/dev/null ||
+      [[ "${held_out%$'\n'}" != "$volume" ]]; then
+      rb_what_failed="Orbit's database volume, ${volume}, is missing or could not be checked, and an empty one was not created"
+      rollback_stop_all
+      return 1
+    fi
+  fi
   if ! rollback_compose "$compose_up_timeout_seconds" up -d --no-build --no-start --remove-orphans ||
     ! rollback_compose "$compose_up_timeout_seconds" start orbit-db || ! quiet_wait_database; then
     rollback_stop_all
