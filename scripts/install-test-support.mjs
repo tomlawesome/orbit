@@ -341,6 +341,13 @@ function runEngine() {
       // Directory modes last, deepest first, so a read-only directory still received its files.
       for (const [path, mode] of directoryModes) fs.chmodSync(path, mode);
     }
+    // #1987 (decision J): FAKE_ENGINE_FILES_COPY, {"<name>": content}, writes the previous release's files copy
+    // (<ORBIT_INSTALL_UPDATE_FILES_DIR>/<name>) that a real engine makes before it commits.
+    if (env.FAKE_ENGINE_FILES_COPY && engineEnv.ORBIT_INSTALL_UPDATE_FILES_DIR) {
+      const copyRoot = targetRoot() + "/" + engineEnv.ORBIT_INSTALL_UPDATE_FILES_DIR;
+      fs.mkdirSync(copyRoot, { recursive: true });
+      for (const [name, content] of Object.entries(JSON.parse(env.FAKE_ENGINE_FILES_COPY))) fs.writeFileSync(copyRoot + "/" + name, content);
+    }
     const outcomeIndex = rest.indexOf("--outcome");
     if (env.FAKE_ENGINE_OUTCOME !== undefined && outcomeIndex >= 0) {
       fs.writeFileSync(translate(rest[outcomeIndex + 1]), env.FAKE_ENGINE_OUTCOME, { mode: 0o600 });
@@ -488,7 +495,7 @@ function compose() {
   // #1170: the scanner-off stop of a hidden orbit-clamav (compose rm -s -f).
   if (sub === "rm" && env.FAKE_COMPOSE_RM_FAIL === "1") exit(1);
   // #1987: the rollback's own stop of the whole stack (after the update's start) marks the rollback for the knobs below.
-  if (sub === "stop" && env.FAKE_STATE_DIR && fs.existsSync(stateFile("up-called")) && !after.some((arg) => arg.startsWith("orbit-"))) fs.writeFileSync(stateFile("rollback-stop"), "");
+  if (sub === "stop" && env.FAKE_STATE_DIR && (fs.existsSync(stateFile("up-called")) || env.FAKE_COMPOSE_CONFIG_FAIL === "1") && !after.some((arg) => arg.startsWith("orbit-"))) fs.writeFileSync(stateFile("rollback-stop"), "");
   // #1987 (decision D): once the rollback has begun, a stop that names services fails.
   if (sub === "stop" && env.FAKE_COMPOSE_STOP_SERVICES_FAIL === "1" && fs.existsSync(stateFile("rollback-stop")) && after.some((arg) => arg.startsWith("orbit-"))) exit(1);
   // #1542: a dropped service that cannot be stopped.
@@ -528,12 +535,12 @@ function compose() {
   // rendered file, one service block each. FAKE_CONFIG_IMAGES (comma-separated) names them. Quiet validation prints nothing.
   if (sub === "config" && !after.includes("-q") && !after.includes("--quiet") && !after.some((arg) => arg.startsWith("--") && arg !== "--no-interpolate")) {
     if (env.FAKE_CONFIG_IMAGES_FAIL === "1" && fs.existsSync(stateFile("rollback-stop"))) exit(1);
-    if (env.FAKE_COMPOSE_CONFIG_FAIL === "1") exit(1);
+    if (env.FAKE_COMPOSE_CONFIG_FAIL === "1" && !fs.existsSync(stateFile("rollback-stop"))) exit(1);
     const images = (env.FAKE_CONFIG_IMAGES ?? composeImage() + ",docker.io/library/postgres:16-fake").split(",");
     out("services:\\n" + images.map((image, index) => "  orbit-fake" + index + ":\\n    image: " + image + "\\n    restart: unless-stopped\\n").join(""));
     exit(0);
   }
-  if (sub === "config") exit(env.FAKE_COMPOSE_CONFIG_FAIL === "1" ? 1 : 0);
+  if (sub === "config") exit(env.FAKE_COMPOSE_CONFIG_FAIL === "1" && !fs.existsSync(stateFile("rollback-stop")) ? 1 : 0);
   if (sub === "pull") {
     if ((env.FAKE_HANG_PULL ?? "") === after[0]) hang("pull");
     const failing = (env.FAKE_COMPOSE_PULL_FAIL ?? "") === after[0];

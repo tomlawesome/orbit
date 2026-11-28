@@ -19,8 +19,6 @@ import {
   runInstall,
   runInstallOnTerminal,
   eventLines,
-  recognisedVolume,
-  resolvedReference,
   dockerErrorBound,
   dockerReason,
   controlCharacters,
@@ -60,14 +58,21 @@ describe("install.sh: the UI helper it sources after the commit (guarantee #5)",
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("The deployment's installer UI helper is unavailable.");
-    expect(result.stdout).toMatch(/state=failed reason=failure action=retry/);
+    // #1987 (decisions B, 5, 7, J): the update rolls back; the fake engine leaves no files/ copy, so decision 5 stops it.
+    // Orbit is stopped by a compose stop that ran (J), and the one command is the repair line.
+    expect(result.stdout).toMatch(/^update rollback result=incomplete files=kept containers=stopped data=unchanged backup=/mu);
+    expect(result.stdout).toContain("recovery-command: bash scripts/repair.sh --check");
+    expect(result.stdout).toMatch(/state=failed reason=failure action=repair .*recovery=command/u);
     // Starts nothing: the only compose calls are #1779's pre-engine readiness
-    // check (the read-only pg_isready probe and the single preflight one-off).
-    // No up, start, restart, pull, down or anything after the engine.
+    // check (the read-only pg_isready probe and the single preflight one-off),
+    // and the rollback's one stop of the whole stack. No up, start, restart,
+    // pull, down or anything else after the engine.
     const composeCalls = result.calls.split("\n").filter((line) => line.includes("compose --project-name"));
+    const stops = composeCalls.filter((line) => / stop$/u.test(line));
+    expect(stops, "containers=stopped needs a compose stop that ran").toHaveLength(1);
     const probes = composeCalls.filter((line) => / exec -T orbit-db\b.*pg_isready/u.test(line));
     const preflights = composeCalls.filter((line) => / run --rm --no-deps -T .*--entrypoint node orbit-app \/opt\/orbit\/cli\/orbit\.js update --preflight /u.test(line));
-    expect(composeCalls.filter((line) => !probes.includes(line) && !preflights.includes(line))).toEqual([]);
+    expect(composeCalls.filter((line) => !probes.includes(line) && !preflights.includes(line) && !stops.includes(line))).toEqual([]);
     expect(preflights.length).toBeLessThanOrEqual(1);
     expect(composeCalls.join("\n")).not.toMatch(/ (up|start|restart|down|pull|create) /u);
   });

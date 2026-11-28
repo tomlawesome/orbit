@@ -20,12 +20,12 @@
 //   percent-encoding or `printf %q` would change.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { imageRepository, realPath, recognisedVolume, repositoryRoot, scratchDir } from "./install-test-support.mjs";
+import { assetsRoot, imageRepository, makePreprovisionedDeployment, makeTarget, realPath, recognisedVolume, repositoryRoot, runInstall, scratchDir } from "./install-test-support.mjs";
 import {
   FROM,
   NEW_IMAGE,
@@ -890,5 +890,97 @@ describe("install.sh --update: a file only the old release managed (#1987 decisi
     expect(readFileSync(join(targetDir, "scripts", "old-only.sh"))).toEqual(original);
     expect(listAll(join(targetDir, "orbit-install-backups")).filter((path) => path.includes("update-added") && path.includes("old-only"))).toEqual([]);
     expect(folderState(targetDir)).toEqual(before);
+  });
+});
+
+describe("install.sh --update: the rollback finds the project name itself, and stops Orbit (#1987 decision J)", () => {
+  // The update fails after the commit, before the installer has read the Compose project name: the committed
+  // installer-ui.sh is a link or not valid bash. The fake engine leaves no files copy unless FAKE_ENGINE_FILES_COPY says so.
+  const STRANGER = `${imageRepository}@sha256:${"f".repeat(64)}`;
+  const damages = [
+    ["a symlink", (path) => {
+      rmSync(path);
+      symlinkSync(join(assetsRoot, "scripts", "installer-ui.sh"), path);
+    }],
+    ["not valid bash", (path) => writeFileSync(path, "installer_ui_init() {\n")],
+  ];
+  const withName = (targetDir, name) => {
+    const path = join(targetDir, ".env-orbit");
+    const text = readFileSync(path, "utf8").replace(/^COMPOSE_PROJECT_NAME=.*\n?/mu, "");
+    writeFileSync(path, `${text}${text.endsWith("\n") ? "" : "\n"}COMPOSE_PROJECT_NAME=${name}\n`);
+  };
+  // `engineName` is the name the update's own commit leaves in .env-orbit (unset: the live name stays). The installer reads the live name
+  // before the engine and refuses an invalid one then, so an invalid live name can only be reached by the commit writing it.
+  const run = (damage, { live, previous, engineName, extraEnv = {} }) => {
+    const targetDir = makeTarget();
+    makePreprovisionedDeployment(targetDir);
+    expect(runInstall(targetDir).status).toBe(0);
+    damage(join(targetDir, "scripts", "installer-ui.sh"));
+    withName(targetDir, live);
+    const leaves = engineName === undefined ? {} : { FAKE_ENGINE_LEAVES: JSON.stringify({ ".env-orbit": readFileSync(join(targetDir, ".env-orbit"), "utf8").replace(/^COMPOSE_PROJECT_NAME=.*$/mu, `COMPOSE_PROJECT_NAME=${engineName}`) }) };
+    const copy = previous === undefined ? {} : { FAKE_ENGINE_FILES_COPY: JSON.stringify({ ".env-orbit": `COMPOSE_PROJECT_NAME=${previous}\nORBIT_IMAGE=${STRANGER}\n` }) };
+    return runInstall(targetDir, {
+      FAKE_ENGINE_EXIT: "0",
+      FAKE_ENGINE_OUTCOME: "status=ok\nfresh=0\nprofile=standard\nmodel-pull=0\ndatabase-volume=\n",
+      ...copy,
+      ...leaves,
+      ...extraEnv,
+    });
+  };
+  const stopsOf = (result, name) => callLines(result).filter((line) => line.startsWith(`docker compose --project-name ${name} `) && isStackStop(line));
+  const composeAfterEngine = (result) => {
+    const calls = callLines(result);
+    // The calls before the engine's apply run end with the backup's verification (the earlier ones name the folder's own project).
+    const engine = calls.findLastIndex((line) => line.startsWith("backup.sh --verify "));
+    expect(engine, "the update got as far as its backup").toBeGreaterThanOrEqual(0);
+    return calls.slice(engine + 1).filter((line) => line.startsWith("docker compose "));
+  };
+
+  it.each(damages)("a committed installer-ui.sh that is %s, no files copy: the name comes from the live .env-orbit, compose stop runs, then containers=stopped", (_label, damage) => {
+    const result = run(damage, { live: "live-proj" });
+    expect(result.status).toBe(1);
+    const stops = stopsOf(result, "live-proj");
+    expect(stops, callLines(result).join("\n")).toHaveLength(1);
+    expect(rollbackLineOf(result.stdout)).toMatch(/^update rollback result=incomplete files=kept containers=stopped data=unchanged backup=/u);
+    expect(lines(result.stdout)).toContain(`recovery-command: ${REPAIR_LINE}`);
+    expect(terminalFailure(result.stdout)).toMatch(/ action=repair .* recovery=command$/u);
+    expect(orbitLines(result.stderr)).toContain(`Orbit installer: Orbit is stopped. Files: the new version's. Containers: stopped. Data: not restored; the backup is ${backupPathOf(result.stdout)}.`);
+    // The stop is in the call log before the engine's outcome is reported; nothing is started.
+    expect(composeAfterEngine(result).filter((line) => /^(up|start|restart|down|pull|create)\b/u.test(composeRest(line)))).toEqual([]);
+  });
+
+  it("the name comes from files/.env-orbit first, when it is a regular file: the stop names it, not the live name", () => {
+    const result = run(damages[1][1], { live: "live-proj", previous: "prev-proj" });
+    expect(result.status).toBe(1);
+    expect(stopsOf(result, "prev-proj"), callLines(result).join("\n")).toHaveLength(1);
+    expect(stopsOf(result, "live-proj")).toEqual([]);
+    expect(rollbackLineOf(result.stdout)).toMatch(/^update rollback result=incomplete files=kept containers=stopped data=unchanged backup=/u);
+  });
+
+  it("neither file gives a valid name: no Compose call after the engine, containers=unknown, `may still be running`, the repair line", () => {
+    const result = run(damages[1][1], { live: "live-proj", engineName: "Not A Name!", previous: "-bad" });
+    expect(result.status).toBe(1);
+    expect(composeAfterEngine(result)).toEqual([]);
+    expect(rollbackLineOf(result.stdout)).toMatch(/^update rollback result=incomplete files=kept containers=unknown data=unchanged backup=/u);
+    expect(orbitLines(result.stderr)).toContain(`Orbit installer: Orbit is stopped. Files: the new version's. Containers: may still be running. Data: not restored; the backup is ${backupPathOf(result.stdout)}.`);
+    expect(lines(result.stdout)).toContain(`recovery-command: ${REPAIR_LINE}`);
+    expect(terminalFailure(result.stdout)).toMatch(/ action=repair .* recovery=command$/u);
+  });
+
+  it("no files copy and an invalid live name (written by the commit): the same, no Compose call and containers=unknown", () => {
+    const result = run(damages[0][1], { live: "live-proj", engineName: "UPPER" });
+    expect(result.status).toBe(1);
+    expect(composeAfterEngine(result)).toEqual([]);
+    expect(rollbackLineOf(result.stdout)).toMatch(/ containers=unknown data=unchanged /u);
+    expect(orbitLines(result.stderr).join("\n")).toContain("Containers: may still be running.");
+  });
+
+  it("the stop fails: containers=unknown and `may still be running`, never `stopped`", () => {
+    const result = run(damages[1][1], { live: "live-proj", extraEnv: { FAKE_COMPOSE_STOP_ALL_FAIL: "1" } });
+    expect(result.status).toBe(1);
+    expect(stopsOf(result, "live-proj"), "the stop was tried").toHaveLength(1);
+    expect(rollbackLineOf(result.stdout)).toMatch(/ containers=unknown data=unchanged /u);
+    expect(rollbackLineOf(result.stdout)).not.toMatch(/containers=stopped/u);
+    expect(orbitLines(result.stderr).join("\n")).toContain("Containers: may still be running.");
   });
 });
