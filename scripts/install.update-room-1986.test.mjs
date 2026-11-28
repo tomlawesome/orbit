@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { eventLines, makePreprovisionedDeployment, makeTarget, realPath, recognisedVolume, runInstall, runInstallOnTerminal, stagingLeftovers, targetEntries } from "./install-test-support.mjs";
+import { eventLines, fakeBackupScript, makePreprovisionedDeployment, makeTarget, realPath, recognisedVolume, runInstall, runInstallOnTerminal, stagingLeftovers, targetEntries } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
@@ -38,10 +38,12 @@ function installed() {
   const targetDir = makeTarget();
   makePreprovisionedDeployment(targetDir);
   expect(runInstall(targetDir, {}, ["--plain", "--install"]).status).toBe(0);
-  // A backup.sh that records that it ran (the backup itself is #1985).
+  // A backup.sh that records that it ran. Since #1985 every update that goes
+  // on takes its backup with it, so past the marker it is the suites' fake
+  // backup.sh, which makes and names one.
   mkdirSync(join(targetDir, "scripts"), { recursive: true });
   const marker = join(tmpdir(), `orbit-backup-ran-${process.pid}-${Math.random().toString(36).slice(2)}`);
-  writeFileSync(join(targetDir, "scripts", "backup.sh"), `#!/bin/sh\necho ran >> "${marker}"\nexit 0\n`);
+  writeFileSync(join(targetDir, "scripts", "backup.sh"), fakeBackupScript("installed").replace("\n", `\necho ran >> "${marker}"\n`));
   chmodSync(join(targetDir, "scripts", "backup.sh"), 0o755);
   return { targetDir, marker };
 }
@@ -269,7 +271,25 @@ describe("install.sh --update: where and how the free space is measured (#1986)"
     expect(targetEntries(targetDir)).toEqual(before);
   });
 
+  // Since #1985 the update takes its backup into the folder it made, so the
+  // folder is still empty only when the run stops before the backup is made:
+  // a failed backup.sh is that stop. A run that stops later keeps the folder,
+  // which then holds the backup (the second test).
   it("a full update that stops after making the backup folder removes it and the parents it made", () => {
+    const { targetDir } = installed();
+    const before = targetEntries(targetDir);
+    const result = update(targetDir, ["--plain", "--update"], {
+      FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), ORBIT_BACKUP_DIR: "deep/nested/backups",
+      // backup.sh fails after the folder was made, before anything is in it.
+      FAKE_BACKUP_EXIT: "1",
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.engineRuns.filter((run) => !run.rest.includes("--plan")), "no apply run").toEqual([]);
+    expect(existsSync(join(targetDir, "deep"))).toBe(false);
+    expect(targetEntries(targetDir)).toEqual(before);
+  });
+
+  it("a full update whose apply run fails after the backup keeps the folder, holding only that backup", () => {
     const { targetDir } = installed();
     const before = targetEntries(targetDir);
     const result = update(targetDir, ["--plain", "--update"], {
@@ -279,8 +299,10 @@ describe("install.sh --update: where and how the free space is measured (#1986)"
     });
     expect(result.status).not.toBe(0);
     expect(result.engineRuns.some((run) => !run.rest.includes("--plan")), "the apply run ran").toBe(true);
-    expect(existsSync(join(targetDir, "deep"))).toBe(false);
-    expect(targetEntries(targetDir)).toEqual(before);
+    expect(statSync(join(targetDir, "deep", "nested", "backups")).mode & 0o777).toBe(0o700);
+    expect(targetEntries(join(targetDir, "deep", "nested", "backups"))).toEqual([expect.stringMatching(/^orbit-\d{8}-\d{6}\.tar$/u)]);
+    // The update record the unfinished start keeps (#1985) is not this test's concern.
+    expect(targetEntries(targetDir).filter((entry) => !["deep", "orbit-install-backups"].includes(entry))).toEqual(before);
   });
 
   it("the control: an update that finishes keeps the folder it made, mode 0700, and its parents", () => {

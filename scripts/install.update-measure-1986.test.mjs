@@ -42,6 +42,7 @@ import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS } from "./process-budget.m
 import {
   baseEnvironment,
   eventLines,
+  fakeBackupScript,
   installScript,
   makeFakeBin,
   makePreprovisionedDeployment,
@@ -74,9 +75,11 @@ function installed() {
   makePreprovisionedDeployment(targetDir);
   expect(runInstall(targetDir, {}, ["--plain", "--install"]).status).toBe(0);
   // A backup.sh that records that it ran, so "it never ran" can be seen to mean something.
+  // Since #1985 every update that goes on takes its backup with it, so past the
+  // marker it is the suites' fake backup.sh, which makes and names one.
   mkdirSync(join(targetDir, "scripts"), { recursive: true });
   const marker = join(tmpdir(), `orbit-backup-ran-${process.pid}-${Math.random().toString(36).slice(2)}`);
-  writeFileSync(join(targetDir, "scripts", "backup.sh"), `#!/bin/sh\necho ran >> "${marker}"\nexit 0\n`);
+  writeFileSync(join(targetDir, "scripts", "backup.sh"), fakeBackupScript("installed").replace("\n", `\necho ran >> "${marker}"\n`));
   chmodSync(join(targetDir, "scripts", "backup.sh"), 0o755);
   return { targetDir, marker };
 }
@@ -90,10 +93,14 @@ function update(targetDir, args, extraEnv = {}) {
   return runInstall(targetDir, { ...recognised(), FAKE_FREE_BYTES: String(400 * MIB), ...extraEnv }, args);
 }
 
-/** The backup events of a run, without their elapsed field. */
+/**
+ * The room step's backup events of a run, without their elapsed field. Since
+ * #1985 the backup itself follows in the same phase (backup-point,
+ * backup-verified), which its own suite checks; these are the backup-space ones.
+ */
 const backupEvents = (stdout) =>
   eventLines(stdout)
-    .filter((line) => line.startsWith("phase=backup "))
+    .filter((line) => line.startsWith("phase=backup ") && line.includes(" reason=backup-space "))
     .map((line) => line.split(" elapsed=")[0]);
 const count = (events, event) => events.filter((line) => line === event).length;
 const planLines = (stdout) => stdout.split("\n").filter((line) => line.startsWith("update plan "));
