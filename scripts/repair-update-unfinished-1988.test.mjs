@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
@@ -292,9 +292,24 @@ describe("a pid= that is not a process number is dead (#1988, O)", () => {
   );
 });
 
+const MANAGED_PATHS = [
+  "docker-compose.yml", "docker-compose.mail.yml", "docker-compose.kek-rotation.yml", "docker-compose.no-document-key.yml", "docker-compose.scanner-off.yml",
+  ".env-orbit.example", "config/tika-config.json", "scripts/configure.sh", "scripts/installer-ui.sh", "scripts/backup.sh", "scripts/restore.sh", "scripts/repair.sh",
+  "scripts/export-recovery-bundle.sh", "scripts/import-recovery-bundle.sh", "scripts/end-maintenance.sh", "update.sh", ".env-orbit", ".orbit-secrets", ".orbit-files",
+];
+/** Every managed path the folder has, copied into `original`, as a real engine copy holds them (restore-transaction deletes what the copy lacks). */
+function copyManaged(dir, original) {
+  for (const path of MANAGED_PATHS) {
+    if (!existsSync(join(dir, path))) continue;
+    mkdirSync(dirname(join(original, path)), { recursive: true });
+    cpSync(join(dir, path), join(original, path), { recursive: true, preserveTimestamps: true });
+  }
+}
+
 describe("an unmarked staging folder under a dead `committed` record: restore-transaction is the next step (#1988, M b)", () => {
-  const ENV_BYTES = "APP_URL=https://orbit.committed-by-first-run.internal\nCOMPOSE_PROJECT_NAME=repairtest\n";
-  const COMPOSE_BYTES = "services:\n  orbit-app:\n    image: first-run\n";
+  // The live files with a comment added: a copy that differs and is still a working configuration.
+  const ENV_COMMENT = "# the files as the first run committed them\n";
+  const COMPOSE_COMMENT = "# first run's copy\n";
   const GUIDANCE =
     "An update in this folder was stopped while it was writing its files. Repair puts them back as that update left them; then run the update again from this folder, which carries that update on or puts the previous version back.";
   function folderWithStaging() {
@@ -303,8 +318,9 @@ describe("an unmarked staging folder under a dead `committed` record: restore-tr
     const original = join(targetDir, ".orbit-install-staging.abc123", "rollback", "original");
     mkdirSync(original, { recursive: true, mode: 0o700 });
     for (const dir of [join(targetDir, ".orbit-install-staging.abc123"), join(targetDir, ".orbit-install-staging.abc123", "rollback"), original]) chmodSync(dir, 0o700);
-    writeFileSync(join(original, ".env-orbit"), ENV_BYTES, { mode: 0o600 });
-    writeFileSync(join(original, "docker-compose.yml"), COMPOSE_BYTES);
+    copyManaged(targetDir, original);
+    writeFileSync(join(original, ".env-orbit"), readFileSync(join(targetDir, ".env-orbit"), "utf8") + ENV_COMMENT, { mode: 0o600 });
+    writeFileSync(join(original, "docker-compose.yml"), readFileSync(join(targetDir, "docker-compose.yml"), "utf8") + COMPOSE_COMMENT);
     return targetDir;
   }
 
@@ -322,10 +338,12 @@ describe("an unmarked staging folder under a dead `committed` record: restore-tr
     const targetDir = folderWithStaging();
     const record = join(targetDir, "orbit-install-backups", STAMP, "update-record");
     const recordBefore = readFileSync(record, "utf8");
+    const envBefore = readFileSync(join(targetDir, ".env-orbit"), "utf8");
+    const composeBefore = readFileSync(join(targetDir, "docker-compose.yml"), "utf8");
     const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60 });
     expect(result.stdout + result.stderr).toContain("execute action=restore-transaction");
-    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe(ENV_BYTES);
-    expect(readFileSync(join(targetDir, "docker-compose.yml"), "utf8")).toBe(COMPOSE_BYTES);
+    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe(envBefore + ENV_COMMENT);
+    expect(readFileSync(join(targetDir, "docker-compose.yml"), "utf8")).toBe(composeBefore + COMPOSE_COMMENT);
     expect(existsSync(join(targetDir, ".orbit-install-staging.abc123"))).toBe(false);
     expect(readFileSync(record, "utf8")).toBe(recordBefore);
     expect(runRepair(targetDir, ["--check"], RUNNING).stdout).toContain(FINDING);

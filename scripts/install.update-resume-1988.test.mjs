@@ -33,8 +33,8 @@
 //   file's path, exit 1 and that nothing was touched.
 
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
@@ -943,23 +943,41 @@ describe("a resumed run killed between its own record and the take-over (#1988, 
 
 const STOPPED_AGAIN =
   "Orbit installer: an earlier update in this folder was stopped again while it was writing its files, so this update did not start. Run Repair from this folder, which puts those files back as that update left them, then run the update again.";
+const MANAGED_PATHS = [
+  "docker-compose.yml", "docker-compose.mail.yml", "docker-compose.kek-rotation.yml", "docker-compose.no-document-key.yml", "docker-compose.scanner-off.yml",
+  ".env-orbit.example", "config/tika-config.json", "scripts/configure.sh", "scripts/installer-ui.sh", "scripts/backup.sh", "scripts/restore.sh", "scripts/repair.sh",
+  "scripts/export-recovery-bundle.sh", "scripts/import-recovery-bundle.sh", "scripts/end-maintenance.sh", "update.sh", ".env-orbit", ".orbit-secrets", ".orbit-files",
+];
+/** Every managed path the folder has, copied into `original`, as a real engine copy holds them (restore-transaction deletes what the copy lacks). */
+function copyManaged(dir, original) {
+  for (const path of MANAGED_PATHS) {
+    if (!existsSync(join(dir, path))) continue;
+    mkdirSync(dirname(join(original, path)), { recursive: true });
+    cpSync(join(dir, path), join(original, path), { recursive: true, preserveTimestamps: true });
+  }
+}
 /** A staging folder the way an apply run leaves it: `rollback/original` holds `content` (file name to text), `files/` is left where it is. */
 function stagingHolding(folder, { marker, content }) {
   const staging = join(folder.dir, ".orbit-install-staging.abc123");
   const original = join(staging, "rollback", "original");
   mkdirSync(original, { recursive: true, mode: 0o700 });
+  copyManaged(folder.dir, original);
   for (const [name, text] of Object.entries(content)) writeFileSync(join(original, name), text, { mode: 0o600 });
   if (marker) writeFileSync(join(staging, "committed"), "");
   return staging;
 }
-const COMMITTED_COPY = { ".env-orbit": `ORBIT_IMAGE=${NEW_IMAGE}\n# the files as the first run committed them\n`, "docker-compose.yml": "services: {}\n# first run's copy\n" };
+/** The folder's own two files with a comment added: a copy that differs from the live files and is still a working configuration. */
+const committedCopy = (dir) => ({
+  ".env-orbit": `${readFileSync(join(dir, ".env-orbit"), "utf8")}# the files as the first run committed them\n`,
+  "docker-compose.yml": `${readFileSync(join(dir, "docker-compose.yml"), "utf8")}# first run's copy\n`,
+});
 
 describe("a marked staging folder under a `committed` or `started` record is removed and the update resumed (#1988, M a)", () => {
   it.each(["committed", "started"])("%s: staging removed, files/ left, the resume line, resumed to the end", (state) => {
     const folder = stoppedFolder();
     writeRecord(folder, { state });
     const files = treeSnapshot(folder.filesDir);
-    stagingHolding(folder, { marker: true, content: COMMITTED_COPY });
+    stagingHolding(folder, { marker: true, content: committedCopy(folder.dir) });
     const result = update(folder.dir, NOT_READY);
     expect(stderrOrbit(result).filter((line) => line.includes(RESUME_LINE(TO)))).toHaveLength(1);
     expect(stderrOrbit(result).join("\n")).not.toContain(DOES_NOT_MATCH);
@@ -973,7 +991,7 @@ describe("a marked staging folder under a `committed` or `started` record is rem
 
   it("a healthy run ends exit 0 with the record and files/ gone", () => {
     const folder = stoppedFolder();
-    stagingHolding(folder, { marker: true, content: COMMITTED_COPY });
+    stagingHolding(folder, { marker: true, content: committedCopy(folder.dir) });
     const result = update(folder.dir);
     expect(result.status, result.stderr).toBe(0);
     expect(stagingLeftovers(folder.dir)).toEqual([]);
@@ -986,7 +1004,7 @@ describe("an unmarked staging folder under a `committed` record: Repair is the n
   it("install.sh prints the stopped-again line, action=repair, and changes nothing", () => {
     const folder = stoppedFolder();
     writeRecord(folder, { state: "committed" });
-    stagingHolding(folder, { marker: false, content: COMMITTED_COPY });
+    stagingHolding(folder, { marker: false, content: committedCopy(folder.dir) });
     const before = filesOnly(folder.dir);
     const recordBefore = recordText(folder);
     const result = update(folder.dir);
@@ -999,14 +1017,15 @@ describe("an unmarked staging folder under a `committed` record: Repair is the n
   it("the journey: update refuses, Repair --execute puts those files back and removes the staging folder, the next update resumes", () => {
     const folder = stoppedFolder();
     writeRecord(folder, { state: "committed" });
-    stagingHolding(folder, { marker: false, content: COMMITTED_COPY });
+    const copy = committedCopy(folder.dir);
+    stagingHolding(folder, { marker: false, content: copy });
     expect(update(folder.dir).status).toBe(1);
     const recordBefore = recordText(folder);
     const repaired = runOwner(folder.dir, { shims: privShims(folder.dir, { root: false }), state: { db: "running", app: "running" }, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60 });
     expect(repaired.stdout, repaired.stderr).toContain("execute action=restore-transaction");
     expect(stagingLeftovers(folder.dir)).toEqual([]);
-    expect(readFileSync(join(folder.dir, ".env-orbit"), "utf8")).toBe(COMMITTED_COPY[".env-orbit"]);
-    expect(readFileSync(join(folder.dir, "docker-compose.yml"), "utf8")).toBe(COMMITTED_COPY["docker-compose.yml"]);
+    expect(readFileSync(join(folder.dir, ".env-orbit"), "utf8")).toBe(copy[".env-orbit"]);
+    expect(readFileSync(join(folder.dir, "docker-compose.yml"), "utf8")).toBe(copy["docker-compose.yml"]);
     expect(recordText(folder), "the record untouched").toBe(recordBefore);
     const again = update(folder.dir);
     expect(again.status, again.stderr).toBe(0);
