@@ -11,7 +11,7 @@
 // Choices made here, where the issue gives no wording or form:
 // - The first engine run of an update the menu or auto-detect chooses is stood
 //   in for by FAKE_AUTO_PLAN_RESOLVES (the engine's answer to `--action auto
-//   --plan`); the engine's own menu handling is not under test here.
+//   --choose`, #2001); the engine's own menu handling is not under test here.
 // - Event failures are asserted by phase, component, reason and action; the
 //   database-not-running refusal only by reason and action (the issue gives
 //   just those two).
@@ -441,14 +441,6 @@ describe("install.sh refuses an update whose database is not running, before any
     expect(outputLines(result.stdout).filter((line) => line.startsWith("update plan "))).toEqual([]);
   });
 
-  it("an update the menu chooses: stops right after the choice, which is the one engine run", () => {
-    const targetDir = installed();
-    const before = folderState(targetDir);
-    const result = update(targetDir, ["--plain"], { ...down, FAKE_AUTO_PLAN_RESOLVES: "update" });
-    expectRefusedBeforeBackup(targetDir, before, result, 1);
-    expect(result.engineRuns[0].rest).toContain("--plan");
-  });
-
   // #2001: the menu's first run is a choosing run (--choose); the refusal follows it at once, with no measuring.
   it("an update the menu chooses (#2001): refused right after the choice, with no measuring, no plan run and the one engine run a choosing run", () => {
     const targetDir = installed();
@@ -594,35 +586,18 @@ describe("a record left by an earlier run (#1985 decision 6)", () => {
 
 // --- an update the menu or auto-detect chooses (decision 1, note 72859) --------------------
 
-describe("an engine that answers --action auto --plan with an update that is not a plan (#1985 decision 1)", () => {
-  it("is refused by install.sh: non-zero exit, no backup, no second engine run, nothing started", () => {
-    const targetDir = installed();
-    const before = folderState(targetDir);
-    const result = update(targetDir, ["--plain"], {
-      FAKE_AUTO_PLAN_NO_PLAN: "1",
-      FAKE_ENGINE_EXIT: "0",
-      FAKE_ENGINE_OUTCOME: "status=ok\nfresh=0\nprofile=standard\nscanner=on\nmodel-pull=0\ndatabase-volume=\nrecreate=0\n",
-    });
-    expect(result.status).not.toBe(0);
-    expect(result.engineRuns).toHaveLength(1);
-    expect(result.engineRuns[0].rest).toContain("--plan");
-    expect(callLines(result).filter((line) => line.startsWith("backup.sh"))).toEqual([]);
-    expect(readOptional(join(result.logDir, "backup.log"))).toBe("");
-    expect(callLines(result).filter(isComposeUp)).toEqual([]);
-    expect(callLines(result).filter(isApplyRun)).toEqual([]);
-    expect(folderState(targetDir)).toEqual(before);
-  });
-});
-
-describe("an update chosen at the menu, or by auto-detect, is the same two runs as --update (#1985 decision 1, note 72859)", () => {
-  function expectTwoRunsWithBackup(result, requireTerminal) {
+describe("an update chosen at the menu, or by auto-detect, is a choosing run, then the same two runs as --update (#2001, replacing #1985 decision 1)", () => {
+  function expectChoosePlanApplyWithBackup(result, requireTerminal) {
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    expect(result.engineRuns).toHaveLength(2);
-    // The first run is given --plan whenever the action is not --install; it ends as a plan.
-    expect(result.engineRuns[0].rest).toContain("--plan");
+    expect(result.engineRuns).toHaveLength(3);
+    // The first run is the choosing run: --action auto --choose, never --plan; the plan run is an explicit update.
+    expect(result.engineRuns[0].rest).toContain("--choose");
+    expect(result.engineRuns[0].rest).not.toContain("--plan");
     expect(result.engineRuns[0].rest[result.engineRuns[0].rest.indexOf("--action") + 1]).toBe("auto");
-    expect(result.engineRuns[1].rest).toContain("--planned");
+    expect(result.engineRuns[1].rest).toContain("--plan");
     expect(result.engineRuns[1].rest[result.engineRuns[1].rest.indexOf("--action") + 1]).toBe("update");
+    expect(result.engineRuns[2].rest).toContain("--planned");
+    expect(result.engineRuns[2].rest[result.engineRuns[2].rest.indexOf("--action") + 1]).toBe("update");
     if (requireTerminal) expect(result.engineRuns[0].argv).toContain("-t");
     const lines = callLines(result);
     const planAt = lines.findIndex(isPlanRun);
@@ -640,14 +615,14 @@ describe("an update chosen at the menu, or by auto-detect, is the same two runs 
     expect(applyRecord.fields.backup).toBe(backupRuns(result)[1].argv[1]);
   }
 
-  it("chosen by auto-detect without a terminal: plan run, backup.sh, apply run", () => {
+  it("chosen by auto-detect without a terminal: choosing run, plan run, backup.sh, apply run", () => {
     const result = update(installed(), ["--plain"], { FAKE_AUTO_PLAN_RESOLVES: "update" });
-    expectTwoRunsWithBackup(result, false);
+    expectChoosePlanApplyWithBackup(result, false);
   });
 
-  it("chosen at the menu on a terminal: plan run, backup.sh, apply run (--action update --planned)", async () => {
+  it("chosen at the menu on a terminal: choosing run, plan run, backup.sh, apply run (--action update --planned)", async () => {
     const result = await updateOnTerminal(installed(), ["--plain"], { FAKE_AUTO_PLAN_RESOLVES: "update" });
-    expectTwoRunsWithBackup(result, true);
+    expectChoosePlanApplyWithBackup(result, true);
   });
 });
 
@@ -669,12 +644,13 @@ describe("what takes no backup (#1985 decision 1: an install stays one engine ru
     nothingBackedUp(result, targetDir);
   });
 
-  it("the first engine run of an auto action carries --plan even when it goes on to install", () => {
+  it("the first engine run of an auto action carries --choose, not --plan, even when it goes on to install", () => {
     const targetDir = makeTarget();
     makePreprovisionedDeployment(targetDir);
     const result = runInstall(targetDir, { ...fakeBackupAssetsEnv("installed"), FAKE_AUTO_PLAN_RESOLVES: "install" }, ["--plain"]);
     expect(result.engineRuns[0].rest[result.engineRuns[0].rest.indexOf("--action") + 1]).toBe("auto");
-    expect(result.engineRuns[0].rest).toContain("--plan");
+    expect(result.engineRuns[0].rest).toContain("--choose");
+    expect(result.engineRuns[0].rest).not.toContain("--plan");
   });
 
   it("--install is one engine run, not planned, and takes no backup", () => {

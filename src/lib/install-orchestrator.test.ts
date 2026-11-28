@@ -1175,23 +1175,23 @@ describe("runInstall: scanner choice (#1170)", () => {
 
   // #1170 review, moved by #1998: an update no longer asks about the scanner; Configure does, with the same
   // question, and its default is the deployment's own choice, so Enter never turns a disabled scanner back on.
-  // Configure ends as a plan (nothing written); the apply run's writing is proven in orbit.install-configure-1998.test.ts.
-  it("Configure on a disabled install: Enter at the scanner step keeps it off, and the plan says so", async () => {
+  // Configure ends at the menu's choosing run (#2001; nothing written, no review); the apply run's writing is proven in orbit.install-configure-1998.test.ts.
+  it("Configure on a disabled install: Enter at the scanner step keeps it off, and the choice says so", async () => {
     const target = recognised(["DOCUMENT_SCAN_MODE=disabled"]);
     const before = envOf(target);
-    const terminal = scriptedTerminal(["configure", "processing", "", "yes"]);
-    const { outcome } = await run(target, { interactive: true, planOnly: true, facts: provenVolumeFacts("orbit", OLD_REFERENCE) }, { terminal });
-    expect(outcome).toMatchObject({ status: "ok", plan: true, configure: true, profile: "processing", scanner: "off" });
+    const terminal = scriptedTerminal(["configure", "processing", ""]);
+    const { outcome } = await run(target, { interactive: true, chooseOnly: true, facts: provenVolumeFacts("orbit", OLD_REFERENCE) }, { terminal });
+    expect(outcome).toMatchObject({ status: "ok", choice: true, configure: true, profile: "processing", scanner: "off" });
     expect(envOf(target)).toBe(before);
     expect(terminal.output()).toContain("Keep running without ClamAV (current)");
   });
 
-  it("Configure on a disabled install: choosing on plans scanning back on", async () => {
+  it("Configure on a disabled install: choosing on chooses scanning back on", async () => {
     const target = recognised(["DOCUMENT_SCAN_MODE=disabled"]);
     const before = envOf(target);
-    const terminal = scriptedTerminal(["configure", "processing", "on", "yes"]);
-    const { outcome } = await run(target, { interactive: true, planOnly: true, facts: provenVolumeFacts("orbit", OLD_REFERENCE) }, { terminal });
-    expect(outcome).toMatchObject({ status: "ok", plan: true, configure: true, scanner: "on" });
+    const terminal = scriptedTerminal(["configure", "processing", "on"]);
+    const { outcome } = await run(target, { interactive: true, chooseOnly: true, facts: provenVolumeFacts("orbit", OLD_REFERENCE) }, { terminal });
+    expect(outcome).toMatchObject({ status: "ok", choice: true, configure: true, scanner: "on" });
     expect(envOf(target)).toBe(before);
   });
 

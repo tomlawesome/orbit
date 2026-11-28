@@ -473,13 +473,13 @@ describe("the apply run checks the plan still holds (#1984 review)", () => {
   });
 });
 
-// #1985 (note 72862, decision 1): an update the menu or auto-detect chooses.
-// The first run is given planOnly whenever the action is not an explicit
+// #1985 (note 72862, decision 1), replaced by #2001: an update the menu or auto-detect chooses.
+// The first run is given chooseOnly (not planOnly) whenever the action is not an explicit
 // install; with no requested action the engine resolves it as before. If the
-// answer is update, the run ends as a plan (nothing staged, nothing written,
-// no transaction committed); if it is install, the same run carries on and
+// answer is update, the run ends at the choice (nothing staged, nothing written,
+// no review, no plan: the "chooseOnly" describe below holds those); if it is install, the same run carries on and
 // installs, as today (its answers cannot travel to a second run).
-describe("planOnly with no requested action (#1985 decision 1)", () => {
+describe("a run with no requested action: the choosing run, and the plan run after it (#2001, replacing #1985 decision 1)", () => {
   /** Host facts of a machine with no Orbit volume or container: a fresh install is allowed. */
   const freshFacts = () =>
     parseHostFacts(
@@ -506,34 +506,15 @@ describe("planOnly with no requested action (#1985 decision 1)", () => {
     return target;
   };
 
-  it("a menu answer of Update ends as a plan, with nothing written to the folder", async () => {
+  it("a menu answer of Update, then No at the plan run's review question: nothing changed and no plan", async () => {
     const target = recognised();
     const before = snapshot(target);
-    // After the menu answer the run shows the review and asks "Start the update?", as `--action update --plan` does; the
-    // profile question ("Optional services") is not asked.
-    const terminal = scriptedTerminal(["update", "yes"]);
-    const { outcome } = await run(target, { interactive: true, plainMode: false, requestedAction: undefined, planOnly: true }, { terminal });
-    expect(terminal.output()).toContain("Start the update?");
-    expect(terminal.output()).not.toContain("Optional services");
-    expect(terminal.remaining()).toBe(0);
-    expect(outcome).toMatchObject({
-      status: "ok",
-      plan: true,
-      action: "update",
-      fromVersion: "v1.2.0",
-      fromDigest: OLD_DIGEST,
-      toDigest: DIGEST,
-      folder: FOLDER,
-    });
-    expect(stagingNames(target)).toEqual([]);
-    expect(snapshot(target)).toEqual(before);
-  });
-
-  it("a menu answer of Update and No at the review question ends with nothing changed and no plan", async () => {
-    const target = recognised();
-    const before = snapshot(target);
-    const terminal = scriptedTerminal(["update", "no"]);
-    const { outcome } = await run(target, { interactive: true, plainMode: false, requestedAction: undefined, planOnly: true }, { terminal });
+    const choosing = scriptedTerminal(["update"]);
+    const chosen = await run(target, { interactive: true, plainMode: false, requestedAction: undefined, chooseOnly: true }, { terminal: choosing });
+    expect(chosen.outcome).toMatchObject({ status: "ok", choice: true, action: "update" });
+    expect(choosing.output()).not.toContain("Start the update?");
+    const terminal = scriptedTerminal(["no"]);
+    const { outcome } = await run(target, { interactive: true, plainMode: false, requestedAction: "update", planOnly: true }, { terminal });
     expect(terminal.output()).toContain("Start the update?");
     expect(outcome).toMatchObject({ status: "stopped", exitCode: 130 });
     expect("plan" in outcome).toBe(false);
@@ -541,24 +522,9 @@ describe("planOnly with no requested action (#1985 decision 1)", () => {
     expect(snapshot(target)).toEqual(before);
   });
 
-  it("auto-detect (no terminal, no menu) of a recognised folder ends as a plan, with nothing written", async () => {
-    const target = recognised();
-    const before = snapshot(target);
-    const { outcome } = await run(target, { requestedAction: undefined, planOnly: true });
-    expect(outcome).toMatchObject({ status: "ok", plan: true, action: "update", toDigest: DIGEST });
-    expect(stagingNames(target)).toEqual([]);
-    expect(snapshot(target)).toEqual(before);
-  });
-
-  it("the plan of an auto-detected update is the plan an explicit update makes", async () => {
-    const explicit = await run(recognised(), { requestedAction: "update", planOnly: true });
-    const auto = await run(recognised(), { requestedAction: undefined, planOnly: true });
-    expect(auto.outcome).toEqual(explicit.outcome);
-  });
-
-  it("auto-detect of a folder ready for a fresh install carries on and installs, as it does without planOnly", async () => {
+  it("auto-detect of a folder ready for a fresh install carries on and installs, as it does without chooseOnly", async () => {
     const target = preprovisioned();
-    const { outcome } = await run(target, { facts: freshFacts(), requestedAction: undefined, planOnly: true });
+    const { outcome } = await run(target, { facts: freshFacts(), requestedAction: undefined, chooseOnly: true });
     expect(outcome).toMatchObject({ status: "ok", fresh: true });
     expect("plan" in outcome).toBe(false);
     expect(readFileSync(join(target, ".env-orbit"), "utf8")).toContain(`ORBIT_IMAGE=${REFERENCE}\n`);
@@ -574,7 +540,7 @@ describe("planOnly with no requested action (#1985 decision 1)", () => {
         throw new Error("local-only: no secret is asked");
       },
     };
-    const { outcome } = await run(target, { facts: freshFacts(), interactive: true, plainMode: false, requestedAction: undefined, planOnly: true }, { terminal, answers });
+    const { outcome } = await run(target, { facts: freshFacts(), interactive: true, plainMode: false, requestedAction: undefined, chooseOnly: true }, { terminal, answers });
     expect(outcome).toMatchObject({ status: "ok", fresh: true, selectedProfile: "standard" });
     expect("plan" in outcome).toBe(false);
     expect(readFileSync(join(target, ".env-orbit"), "utf8")).toContain("APP_URL=https://guided.example.invalid\n");

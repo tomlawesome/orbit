@@ -649,9 +649,9 @@ describe("orbit install: the journal of what it may write (redesign r2, r5)", ()
 // made of. A `--planned` run is told where to keep the previous files by
 // ORBIT_INSTALL_UPDATE_FILES_DIR (relative to the deployment folder); without it
 // the run is a usage error that changes nothing and runs no transaction.
-// `--action auto --plan` is accepted, because the menu or auto-detect may choose
-// the update only after the first run has started.
-describe("orbit install: --planned and --action auto --plan (#1985)", () => {
+// The menu or auto-detect may choose the update only after the first run has started: that first run is `--action auto --choose`
+// (#2001; it was `--action auto --plan` in #1985 decision 1, which is now a usage error, below).
+describe("orbit install: --planned and the first run of an auto action (#1985, #2001)", () => {
   const plannedFacts = {
     ORBIT_INSTALL_PLANNED_FROM_VERSION: "v1.2.0",
     ORBIT_INSTALL_PLANNED_FROM_DIGEST: `sha256:${"9".repeat(64)}`,
@@ -697,10 +697,10 @@ describe("orbit install: --planned and --action auto --plan (#1985)", () => {
     expect(result.stderr).not.toContain("orbit: usage:");
   });
 
-  it("--action auto --plan is accepted; when the run goes on to install it is the install it is today", () => {
+  it("--action auto --choose is accepted; when the run goes on to install it is the install it is today", () => {
     const target = preprovisioned();
     const outcome = outcomeFile();
-    const result = runCli(["install", "--action", "auto", "--plan", "--dir", target, "--outcome", outcome], { ORBIT_INSTALLER_ELAPSED: "7" });
+    const result = runCli(["install", "--action", "auto", "--choose", "--dir", target, "--outcome", outcome], { ORBIT_INSTALLER_ELAPSED: "7" });
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     expect(result.dockerCalls).toBe("");

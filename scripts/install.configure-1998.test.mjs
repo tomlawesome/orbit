@@ -1,18 +1,17 @@
 // #1998: the installer menu's Configure entry, as install.sh carries it out.
 // Written from the specification alone (issue #1998, sections 5, 6 and 8 and the
 // `scripts/install.*.test.mjs` list under Tests). Configure is an update whose
-// plan run asked two questions: the plan outcome carries `configure=1` with the
-// chosen `profile=` and `scanner=`, and install.sh goes on as for an update (plan
-// line, record, backup, verify, apply run) but hands the choices to the apply run in
+// choosing run (--choose, #2001, replacing #1998's plan-run questions) asked two questions: its outcome carries
+// `configure=1` with the chosen `profile=` and `scanner=`, and install.sh goes on as for an update (plan
+// run, plan line, record, backup, verify, apply run) but hands the choices to the plan run and the apply run in
 // two variables only it sets. The real engine runs against the fake docker and the
 // folder's backup.sh is the fake of install-test-support.mjs, as in
 // install.update-backup-1985.test.mjs.
 //
 // Two kinds of test:
 // - A stand-in for the menu (no terminal): FAKE_AUTO_PLAN_RESOLVES=update makes the
-//   first run an update plan, and FAKE_PLAN_OUTCOME_PATCH adds `configure=1` and
-//   the chosen values to the real plan's outcome (the shim appends keys the plan did
-//   not write, #1998). What is under test is install.sh, not the engine's menu.
+//   first run a choosing run, whose outcome (FAKE_CHOOSE_OUTCOME) says `configure=1` and
+//   the chosen values; FAKE_PLAN_OUTCOME_PATCH still patches the real plan run's other facts. What is under test is install.sh, not the engine's menu.
 // - A real terminal (`script`) and the real engine's menu, for the end to end journey and for what
 //   only the engine can do (no question before the database refusal).
 //
@@ -61,10 +60,20 @@ const ownEnv = () => {
 };
 const baseEnv = (extraEnv = {}) => ({ ...fakeBackupAssetsEnv("new"), FAKE_RECORD_TRACE: "1", FAKE_ENGINE_MARKS: "1", ...ownEnv(), ...extraEnv });
 
-/** What the plan run of a Configure leaves: an update plan with configure=1 and the chosen values. */
-const configurePlan = (values = {}) => JSON.stringify({ configure: "1", profile: "processing", scanner: "off", ...values });
-/** The stand-in for the menu choosing Configure: the first run resolves to an update, its plan outcome says what was asked. */
-const configureEnv = (values = {}, extraEnv = {}) => baseEnv({ FAKE_AUTO_PLAN_RESOLVES: "update", FAKE_PLAN_OUTCOME_PATCH: configurePlan(values), ...extraEnv });
+/** What the choosing run of a Configure leaves: the update choice with configure=1 and the chosen values (#2001). */
+const configureChoice = ({ profile = "processing", scanner = "off" } = {}) => `status=ok\nchoice=1\naction=update\nrecreate=0\nconfigure=1\nprofile=${profile}\nscanner=${scanner}\n`;
+/** The stand-in for the menu choosing Configure: the first run is a choosing run saying what was asked; any other value (from-scanner...) patches the plan run's outcome. */
+const configureEnv = (values = {}, extraEnv = {}) => {
+  const { profile, scanner, ...planFacts } = values;
+  return baseEnv({
+    FAKE_AUTO_PLAN_RESOLVES: "update",
+    FAKE_CHOOSE_OUTCOME: configureChoice({ profile, scanner }),
+    ...(Object.keys(planFacts).length > 0 ? { FAKE_PLAN_OUTCOME_PATCH: JSON.stringify(planFacts) } : {}),
+    ...extraEnv,
+  });
+};
+/** The plan run and the apply run: the last two whatever came before them (a plain --update has no choosing run). */
+const planAndApply = (result) => result.engineRuns.slice(-2);
 const run = (targetDir, args, env) => runInstall(targetDir, env, args);
 const onTerminal = (targetDir, env, interactions, args = []) => runInstallOnTerminal(targetDir, env, interactions, args);
 
@@ -115,11 +124,11 @@ const INTRO = "Configure changes this Orbit's optional services and document sca
 // --- the apply run of a Configure ----------------------------------------------
 
 describe("install.sh: a Configure plan goes through the update's plan, backup and apply (#1998)", () => {
-  it("plan run, record, backup, verify, then an apply run holding the two variables with the plan's values", () => {
+  it("choosing run, plan run (given the answers), record, backup, verify, then an apply run holding the two variables", () => {
     const targetDir = installed();
     const result = run(targetDir, ["--plain"], configureEnv());
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    expect(result.engineRuns).toHaveLength(2);
+    expect(result.engineRuns).toHaveLength(3);
 
     const lines = callLines(result);
     const planAt = lines.findIndex(isPlanRun);
@@ -131,14 +140,19 @@ describe("install.sh: a Configure plan goes through the update's plan, backup an
     expect(verifyAt).toBeGreaterThan(backupAt);
     expect(applyAt).toBeGreaterThan(verifyAt);
 
-    const [plan, apply] = result.engineRuns;
+    const [choose, plan, apply] = result.engineRuns;
+    expect(choose.rest).toContain("--choose");
+    expect(choose.rest).not.toContain("--plan");
+    expect(plan.rest).toContain("--plan");
     expect(apply.rest).toContain("--planned");
     expect(apply.env[CONFIGURE_PROFILE]).toBe("processing");
     expect(apply.env[CONFIGURE_SCANNER]).toBe("off");
     expect(apply.env).not.toHaveProperty("ORBIT_INSTALL_PROFILE");
-    // The plan run asks the questions itself: it is not handed answers.
-    expect(plan.env).not.toHaveProperty(CONFIGURE_PROFILE);
-    expect(plan.env).not.toHaveProperty(CONFIGURE_SCANNER);
+    // The choosing run asks the questions itself: it is not handed answers. The plan run is (#2001, replacing #1998's plan-run questions).
+    expect(choose.env).not.toHaveProperty(CONFIGURE_PROFILE);
+    expect(choose.env).not.toHaveProperty(CONFIGURE_SCANNER);
+    expect(plan.env[CONFIGURE_PROFILE]).toBe("processing");
+    expect(plan.env[CONFIGURE_SCANNER]).toBe("off");
     expect(plan.env).not.toHaveProperty("ORBIT_INSTALL_PROFILE");
 
     // The record reads backed-up when the apply run starts, and names the backup.
@@ -155,7 +169,8 @@ describe("install.sh: a Configure plan goes through the update's plan, backup an
   it("the scanner variable is set for every Configure plan, on as well as off", () => {
     const result = run(installed(), ["--plain"], configureEnv({ profile: "standard", scanner: "on" }));
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    const apply = result.engineRuns[1];
+    const apply = result.engineRuns[2];
+    expect(apply, result.stdout + result.stderr).toBeDefined();
     expect(apply.env[CONFIGURE_PROFILE]).toBe("standard");
     expect(apply.env[CONFIGURE_SCANNER]).toBe("on");
   });
@@ -163,7 +178,8 @@ describe("install.sh: a Configure plan goes through the update's plan, backup an
   it("a request in the caller's environment does not reach the apply run: ORBIT_INSTALL_PROFILE is unset for it, the plan's values win", () => {
     const result = run(installed(), ["--plain"], configureEnv({}, { ORBIT_INSTALL_PROFILE: "standard", ORBIT_INSTALL_SCANNER: "on", [CONFIGURE_PROFILE]: "standard", [CONFIGURE_SCANNER]: "on" }));
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    const apply = result.engineRuns[1];
+    const apply = result.engineRuns[2];
+    expect(apply, result.stdout + result.stderr).toBeDefined();
     expect(apply.env).not.toHaveProperty("ORBIT_INSTALL_PROFILE");
     expect(apply.env[CONFIGURE_PROFILE]).toBe("processing");
     expect(apply.env[CONFIGURE_SCANNER]).toBe("off");
@@ -171,7 +187,7 @@ describe("install.sh: a Configure plan goes through the update's plan, backup an
 
   it("a kept local-model profile: ORBIT_INSTALL_CONFIGURE_PROFILE is not set on the apply run, the scanner variable is", () => {
     const result = run(installed(), ["--plain"], configureEnv({ profile: "full", scanner: "off" }));
-    const apply = result.engineRuns[1];
+    const apply = result.engineRuns[2];
     expect(apply, result.stdout + result.stderr).toBeDefined();
     expect(apply.env).not.toHaveProperty(CONFIGURE_PROFILE);
     expect(apply.env).not.toHaveProperty("ORBIT_INSTALL_PROFILE");
@@ -180,7 +196,7 @@ describe("install.sh: a Configure plan goes through the update's plan, backup an
 
   it.each([["ai"], ["full"]])("a kept %s profile: the same", (profile) => {
     const result = run(installed(), ["--plain"], configureEnv({ profile, scanner: "on" }));
-    const apply = result.engineRuns[1];
+    const apply = result.engineRuns[2];
     expect(apply, result.stdout + result.stderr).toBeDefined();
     expect(apply.env).not.toHaveProperty(CONFIGURE_PROFILE);
     expect(apply.env[CONFIGURE_SCANNER]).toBe("on");
@@ -198,10 +214,10 @@ describe("install.sh: an update that is not a Configure sets neither variable (#
     }
   });
 
-  it("an update the menu chooses (the plan carries no configure=1)", () => {
+  it("an update the menu chooses (the choosing run carries no configure=1): a choosing run, a plan run, an apply run", () => {
     const result = run(installed(), ["--plain"], baseEnv({ FAKE_AUTO_PLAN_RESOLVES: "update" }));
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    expect(result.engineRuns).toHaveLength(2);
+    expect(result.engineRuns).toHaveLength(3);
     for (const engine of result.engineRuns) {
       expect(engine.env).not.toHaveProperty(CONFIGURE_PROFILE);
       expect(engine.env).not.toHaveProperty(CONFIGURE_SCANNER);
@@ -226,7 +242,8 @@ describe("install.sh: ORBIT_INSTALL_SCANNER and a Configure's apply run (#1998 r
   it("exported by the caller, it reaches the plan run (which says it is ignored) and not the apply run", () => {
     const result = run(installed(), ["--plain"], configureEnv({}, { ORBIT_INSTALL_SCANNER: "on" }));
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    const [plan, apply] = result.engineRuns;
+    const [plan, apply] = planAndApply(result);
+    expect(plan.rest).toContain("--plan");
     expect(plan.env.ORBIT_INSTALL_SCANNER).toBe("on");
     expect(apply.rest).toContain("--planned");
     expect(apply.env).not.toHaveProperty("ORBIT_INSTALL_SCANNER");
@@ -248,7 +265,7 @@ describe("install.sh passes the plan's profile and scanner to the apply run (#19
   ])("%s: the plan's from-profile and from-scanner become the apply run's planned facts", (_name, args, env) => {
     const result = run(installed(), args, env);
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    const [plan, apply] = result.engineRuns;
+    const [plan, apply] = planAndApply(result);
     expect(plan.env).not.toHaveProperty(FROM_PROFILE);
     expect(plan.env).not.toHaveProperty(FROM_SCANNER);
     // The installed folder is on the standard profile with the scanner on.
@@ -315,9 +332,9 @@ describe("an apply run that fails after a Configure's backup (#1998 and #1985)",
     const outcome = "status=failed\nphase=configuration\ncomponent=configuration\nreason=configuration-failure\naction=retry\nmessage=The configuration could not be applied; nothing was changed.\n";
     const result = run(targetDir, ["--plain"], configureEnv({}, { FAKE_ENGINE_EXIT: "1", FAKE_ENGINE_OUTCOME: outcome }));
     expect(result.status, result.stdout + result.stderr).toBe(1);
-    expect(result.engineRuns).toHaveLength(2);
+    expect(result.engineRuns).toHaveLength(3);
     // It was a Configure's apply run that failed, after the backup.
-    expect(result.engineRuns[1].env[CONFIGURE_PROFILE]).toBe("processing");
+    expect(result.engineRuns[2].env[CONFIGURE_PROFILE]).toBe("processing");
     const lines = callLines(result);
     expect(lines.findIndex(isBackupRun)).toBeLessThan(lines.findIndex(isApplyRun));
 
@@ -354,12 +371,15 @@ describe("Configure at the real terminal menu, end to end (#1998)", () => {
     expect(text).toContain(INTRO);
     expect(text).toContain("Configure Orbit");
     expect(text).toContain("Apply these choices?");
-    expect(result.engineRuns).toHaveLength(2);
-    expect(result.engineRuns[0].rest).toContain("--plan");
-    expect(result.engineRuns[1].rest).toContain("--planned");
+    expect(result.engineRuns).toHaveLength(3);
+    expect(result.engineRuns[0].rest).toContain("--choose");
+    expect(result.engineRuns[0].rest).not.toContain("--plan");
+    expect(result.engineRuns[1].rest).toContain("--plan");
     expect(result.engineRuns[1].env[CONFIGURE_PROFILE]).toBe("processing");
-    expect(result.engineRuns[1].env[CONFIGURE_SCANNER]).toBe("off");
-    expect(result.engineRuns[1].env).not.toHaveProperty("ORBIT_INSTALL_PROFILE");
+    expect(result.engineRuns[2].rest).toContain("--planned");
+    expect(result.engineRuns[2].env[CONFIGURE_PROFILE]).toBe("processing");
+    expect(result.engineRuns[2].env[CONFIGURE_SCANNER]).toBe("off");
+    expect(result.engineRuns[2].env).not.toHaveProperty("ORBIT_INSTALL_PROFILE");
 
     const lines = callLines(result);
     expect(lines.findIndex(isBackupRun)).toBeGreaterThan(lines.findIndex(isPlanRun));
@@ -382,7 +402,10 @@ describe("Configure at the real terminal menu, end to end (#1998)", () => {
       { after: REVIEW, input: "no\r" },
     ]);
     expect(result.promptedInteractions).toBe(4);
-    expect(result.engineRuns).toHaveLength(1);
+    // The choosing run asked the two questions; the plan run showed the review, which was declined.
+    expect(result.engineRuns).toHaveLength(2);
+    expect(result.engineRuns[0].rest).toContain("--choose");
+    expect(result.engineRuns[1].rest).toContain("--plan");
     expect(callLines(result).filter(isApplyRun)).toEqual([]);
     expect(callLines(result).filter(isBackupRun)).toEqual([]);
     expect(readOptional(join(result.logDir, "backup.log"))).toBe("");
@@ -403,7 +426,9 @@ describe("Configure at the real terminal menu, end to end (#1998)", () => {
     expect(result.status, text).toBe(130);
     expect(text).toContain(NOTHING_TO_CHANGE);
     expect(text).not.toContain("Apply these choices?");
+    // Nothing to change ends the choosing run: no plan run follows.
     expect(result.engineRuns).toHaveLength(1);
+    expect(result.engineRuns[0].rest).toContain("--choose");
     expect(callLines(result).filter(isBackupRun)).toEqual([]);
     expect(callLines(result).filter(isApplyRun)).toEqual([]);
     expect(folderState(targetDir)).toEqual(before);
@@ -420,7 +445,10 @@ describe("Configure at the real terminal menu, end to end (#1998)", () => {
     expect(result.status, text).toBe(0);
     expect(text).not.toContain("Optional services");
     expect(text).not.toContain("Preserve current profile");
-    expect(result.engineRuns).toHaveLength(2);
+    expect(result.engineRuns).toHaveLength(3);
+    expect(result.engineRuns[0].rest).toContain("--choose");
+    expect(result.engineRuns[1].rest).toContain("--plan");
+    expect(result.engineRuns[2].rest).toContain("--planned");
     for (const engine of result.engineRuns) {
       expect(engine.env).not.toHaveProperty(CONFIGURE_PROFILE);
       expect(engine.env).not.toHaveProperty(CONFIGURE_SCANNER);

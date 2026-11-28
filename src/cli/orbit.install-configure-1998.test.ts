@@ -310,8 +310,8 @@ describe("orbit install: the Configure variables are a usage error outside their
   const cases: Array<[string, string[], NodeJS.ProcessEnv, string]> = [
     ["ORBIT_INSTALL_CONFIGURE_PROFILE without --planned (an update)", ["install", "--action", "update"], { ORBIT_INSTALL_CONFIGURE_PROFILE: "standard" }, "ORBIT_INSTALL_CONFIGURE_PROFILE"],
     ["ORBIT_INSTALL_CONFIGURE_SCANNER without --planned (an update)", ["install", "--action", "update"], { ORBIT_INSTALL_CONFIGURE_SCANNER: "off" }, "ORBIT_INSTALL_CONFIGURE_SCANNER"],
-    ["ORBIT_INSTALL_CONFIGURE_PROFILE on a plan run", ["install", "--action", "update", "--plan"], { ORBIT_INSTALL_CONFIGURE_PROFILE: "standard" }, "ORBIT_INSTALL_CONFIGURE_PROFILE"],
-    ["ORBIT_INSTALL_CONFIGURE_SCANNER on a plan run", ["install", "--action", "auto", "--plan"], { ORBIT_INSTALL_CONFIGURE_SCANNER: "on" }, "ORBIT_INSTALL_CONFIGURE_SCANNER"],
+    // #2001: a plan run (--action update --plan) now takes the answers (see the accepted case below); a menu run still does not.
+    ["ORBIT_INSTALL_CONFIGURE_SCANNER on a menu run (--action auto)", ["install", "--action", "auto"], { ORBIT_INSTALL_CONFIGURE_SCANNER: "on" }, "ORBIT_INSTALL_CONFIGURE_SCANNER"],
     ["ORBIT_INSTALL_CONFIGURE_PROFILE on an install", ["install", "--action", "install"], { ORBIT_INSTALL_CONFIGURE_PROFILE: "standard" }, "ORBIT_INSTALL_CONFIGURE_PROFILE"],
     ["ORBIT_INSTALL_CONFIGURE_PROFILE with another value (full)", ["install", "--action", "update", "--planned"], { ...plannedEnvironment, ORBIT_INSTALL_CONFIGURE_PROFILE: "full" }, "ORBIT_INSTALL_CONFIGURE_PROFILE"],
     ["ORBIT_INSTALL_CONFIGURE_PROFILE with another value (bogus)", ["install", "--action", "update", "--planned"], { ...plannedEnvironment, ORBIT_INSTALL_CONFIGURE_PROFILE: "bogus" }, "ORBIT_INSTALL_CONFIGURE_PROFILE"],
