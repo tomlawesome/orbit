@@ -19,6 +19,7 @@
 //   path=` and the plan's `backup-dir=`; the test folders hold nothing that
 //   percent-encoding or `printf %q` would change.
 
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -642,16 +643,51 @@ describe("install.sh --update: the rollback never creates the database volume (#
   });
 });
 
+/**
+ * The EXIT trap's handler, taken from install.sh as it is, in a small bash harness: the update's state is armed (or
+ * not) as install.sh does after `update_write_record committed`, the rollback is a stub that records it ran, and the
+ * script exits with status 7.
+ */
+function exitTrapHarness(armed) {
+  const source = readFileSync(join(repositoryRoot, "scripts", "install.sh"), "utf8");
+  const functionText = (name) => {
+    const found = new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?^\\}$`, "mu").exec(source);
+    expect(found, `install.sh defines ${name}()`).not.toBeNull();
+    return found[0];
+  };
+  const names = ["cleanup", "update_fail_and_roll_back", "update_rollback_report", "held_signal", "hold_begin", "percent_encode"];
+  return [
+    "set -u",
+    'rollback_armed=0 update_rollback_armed=0 stop_status="" failure_outlived_stop=0 installer_failure_detail="" installer_failure_notes=()',
+    'original_stdout_fd="" original_stderr_fd="" update_backup_dir_made=0 update_readiness_work_dir="" engine_work_dir="" release_manifest_work_dir=""',
+    'rollback_keep_originals=0 saved_stty="" update_holding=0 held_signal_status="" update_record_dir="" installer_ui_loaded=1',
+    'update_plan_to=9.9.9 update_plan_from=1.0.0 update_backup_path=/backup update_exit_status=1 rb_restore_line="" rb_room_note=0',
+    "rb_result=complete rb_files=restored rb_containers=started rb_data=unchanged rb_what_failed=none rb_command=none rb_files_text=- rb_containers_text=- rb_data_text=-",
+    "deploy_lock_release() { :; }; release_rollback_copies() { :; }; emit_terminal_failure() { :; }",
+    'update_roll_back() { echo "ROLLBACK RAN"; }',
+    ...names.map(functionText),
+    "trap cleanup EXIT",
+    `update_rollback_armed=${armed ? 1 : 0}`,
+    "exit 7",
+  ].join("\n");
+}
+
 describe("install.sh --update: the two messages the build added (#1987 decision B)", () => {
-  it("a command that fails after the commit (exit status 7): `it stopped before it finished (exit status 7)`, then the rollback's lines, exit 1", () => {
-    const targetDir = installed();
-    const before = folderState(targetDir);
-    const result = update(targetDir, { FAKE_FAIL_ONCE_AFTER_UP: "7" });
-    expect(result.status).toBe(1);
-    const backup = expectCompleteRollback(result, /^phase=\S+ component=\S+ state=failed reason=failure /u);
-    expectRolledBackLines(result, "it stopped before it finished (exit status 7)", backup);
-    expect(orbitLines(result.stderr)).toContain(`Orbit installer: the update to ${TO} failed: it stopped before it finished (exit status 7).`);
-    expect(folderState(targetDir)).toEqual(before);
+  // Tested on the EXIT trap directly: every command in the armed window is guarded, so no failure injected from
+  // outside reaches this line; it is the trap's safety net for a failure nothing else caught.
+  it("an unexpected exit (status 7) after the commit: `it stopped before it finished (exit status 7)`, the rollback runs, exit 1", () => {
+    const run = spawnSync("bash", ["-c", exitTrapHarness(true)], { encoding: "utf8", timeout: 30000 });
+    expect(run.stdout).toContain("ROLLBACK RAN");
+    expect(orbitLines(run.stderr)).toContain("Orbit installer: the update to 9.9.9 failed: it stopped before it finished (exit status 7).");
+    expect(run.stderr).not.toContain("it was interrupted");
+    expect(run.status).toBe(1);
+  });
+
+  it("the same exit before the commit (not armed): no rollback, no update failure line, the exit status stays 7", () => {
+    const run = spawnSync("bash", ["-c", exitTrapHarness(false)], { encoding: "utf8", timeout: 30000 });
+    expect(run.stdout).not.toContain("ROLLBACK RAN");
+    expect(run.stderr).not.toContain("the update to 9.9.9 failed");
+    expect(run.status).toBe(7);
   });
 });
 
