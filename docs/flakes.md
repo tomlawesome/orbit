@@ -232,10 +232,11 @@ timeout on this one case rather than a global raise.
 
 - 2026-10-10 · 65e369b5 (!1057) · local `scripts/test-e2e-local.sh --ci-cap --reuse`, 6 runs of the spec · failed once in 9.2 s with `apiRequestContext.get: socket hang up`; passed on the other five. First sighting.
 
-## v19-upload-limit.spec.ts:76 "an administrator lowers the upload limit, an over-limit upload is refused, and the default comes back" — desktop-chromium
+## v19-upload-limit.spec.ts:53 (was :76) "an administrator lowers the upload limit, an over-limit upload is refused, and the default comes back" — desktop-chromium — #2012
 
 - 2026-10-13 · 3a297cc8 (!1065) · pipeline 2570 / smoke (job 36067) · failed its first attempt in 1.5 s, passed on the in-job retry. First sighting.
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / smoke (job 70572, retried as job 70648, green; the test is now at :53) · failed both attempts: `#upload-limit-card` never contained "the configured default" within 5000ms (it still read "set by an administrator · default 50 MB" with the 1 MB limit). Second sighting.
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / smoke (job 70994, retried as job 71162, green) · failed both attempts: `#upload-limit-card .kv b` read "50 MB" where "1 MB" was expected, within 5000ms; dev changed nothing in this area since the green pipeline 5718. Third sighting (#2012).
 
 ## v19-tour.spec.ts:170 "a first-time reader gets the film, works its transport, and a second arrival stays silent" — desktop-webkit
 
@@ -304,10 +305,11 @@ timeout on this one case rather than a global raise.
 
 - 2026-10-23 · 14491076 (the !1088 merge; same tree passed `integration` in MR pipeline 2933) · `dev` push pipeline 2934 / `integration` job 38935 · `lifecycle` was `rejected`, expected `available` (`tests/integration/document-lifecycle.test.ts:662`): the retry after the bounded delay had not landed when the test looked. Retried as job 38942: passed. Wall-clock shape (#1447). First sighting.
 
-## sign-out-descent.spec.ts:196 "sign out from home's menu reaches the dusk (narrow desk, world forced)" — desktop-chromium
+## sign-out-descent.spec.ts:196 "sign out from home's menu reaches the dusk (narrow desk, world forced)" — desktop-chromium — #2006
 
 - 2026-10-25 · 9dba0fd1 (dev, !1092 merged; hand-started for browser evidence) · pipeline 2981 / smoke (job 39403) · "#1262: the forced world was not drawn beneath the descent", then "#1253: the dusk never arrived"; passed on the in-job retry. First sighting since the #1447 rewrite (2c37d733).
 - 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_chromium 1/3 (job 69739, then its retry job 69885; the test is now `web/tests/rig/sign-out-descent.spec.js:148`, rig-desktop, narrow desk and wide desk, both world forced) · failed both attempts of both variants in 69739, which hit its 15-minute job limit (three `v19-feedback-recovery.spec.js` tests also failed a first attempt; two had passed on in-job retry when the job was cut off); in 69885, on a quiet host (load under 1), the narrow desk failed both attempts and the wide desk passed on its in-job retry: `page.waitForFunction(() => !document.body.classList.contains("launching"))` timed out at 150 s (:165), and on Playwright's retry the `button.orb` click was intercepted by `#hero` (:167). Pipeline 5718, a later scheduled nightly on the same commit, passed in full. Second sighting (the first is the 2026-10-25 line above, under the old .ts path; the two attempts of one pipeline count as one).
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_chromium 1/3 (job 70977, rig-desktop, retried as job 71104; the test is now `web/tests/rig/sign-out-descent.spec.js:166`) · failed both attempts: `locator.waitFor` on `body[data-home-ready]` timed out at 15 s, as in note 74973 on #2006. Third sighting (#2006).
 
 ## sign-out-descent.spec.ts:267 "sign out from another page's menu plays the descent (phone-narrow)" — desktop-chromium
 
@@ -343,6 +345,7 @@ timeout on this one case rather than a global raise.
 ## v19-mail-sender-check.spec.ts:123 "a member sends the check email from the settings mail screen, opens the link, and the relay starts listening" — desktop-chromium
 
 - 2026-10-31 · 88c445af (`chore/1353-admin-settings-twins`) · local `scripts/test-e2e-local.sh` from a worktree, other sessions' builds on the host · `page.goto: net::ERR_ABORTED` at `/api/auth/login?returnTo=/home`; the spec alone passed. First sighting for this browser (the desktop-webkit heading above is a different symptom).
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / smoke (job 70994, retried as job 71162, green; the test is now at :116) · flaky: the visible "sending from" row never contained `w1-member@example.test` within 5000ms (element not found); passed on the in-job retry. Second sighting for this browser.
 
 ## cleanup-stacks.test.mjs:302 (the image list line "orbit-local:bbb222 (1 day ago, 419MB)")
 
@@ -467,10 +470,11 @@ timeout on this one case rather than a global raise.
 - 2026-11-05 · feat/v037-three-sky 9834d7e8 · local sky-run.sh rig-webkit-desktop, `--cpus=3`, shared host at load 15-18 · `body[data-home-ready]` not reached after a reload within the 5s expect default; passed when the drawer tests were re-run alone. First sighting.
 - 2026-11-05 · feat/v037-three-sky 20d05324 (waits now 20s SETTLE) · same · the test's 60s budget ran out waiting for home after the reload; the next run of the file passed (20 of 20). Second sighting.
 
-## web/tests/rig/v19-screen-reader.spec.js:172 "/home?item=<id>: the item drawer, read and edited" — rig-firefox
+## web/tests/rig/v19-screen-reader.spec.js:172 "/home?item=<id>: the item drawer, read and edited" — rig-firefox — #2013
 
 - 2026-11-05 · 34e87dae (chore/batch-a-intake-1, !1174) · pipeline 3609 / `rig_firefox` job 46352 · in the editing walk, links #9 to #14 (the dial's last body link and the manifest rows, by a local probe of the same state) read an empty accessible name, until the 30 s test timeout. Local rig-firefox on the same commit passed 16 of 16 at eight workers, and every one of those links is named there. Same run, rig-webkit-desktop timed out at `locator.count()` in the same walk. First sighting.
 - 2026-11-05 · dbc2e3ba (chore/batch-a-intake-1, !1174) · pipeline 3615 / `rig_webkit` job 46466 (rig-webkit-desktop; the spec is at :180 now) · `locator.count()` in `assertEveryControlIsNamed` ran to the 30 s test timeout in the same walk. host load; code unchanged since 3614. Second sighting.
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 2/4 (job 70983, rig-webkit-desktop, retried as job 71163) · failed its first attempt after 47.2 s; the job hit its 20-minute limit before the retry or any error text. Third sighting (#2013).
 
 ## web/tests/rig/v19-document-preview.spec.js:278 "each page turn in the reader asks the server for that page's picture once"
 
@@ -728,6 +732,7 @@ timeout on this one case rather than a global raise.
 - 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 1/2 (job 67812, a retry) · `check-svelte-server-parse.mjs over web/src: the child was killed after its 30000ms deadline` on a loaded runner; the change (batch-a's dev catch-up) touches neither. First sighting.
 - 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · `check-svelte-server-parse.mjs over web/src: the child was killed after its 30000ms deadline`; host load about 6. Third sighting (the first two are under the earlier heading of this name and the line above: 2026-11-20, !1433, pipeline 4912, job 58965; 2026-11-26, !1507, pipeline for !1507, job 67812): needs an issue.
 - 2026-11-28 · !1518 4da8d1e1 · pipeline 5735 / fast 1/2 retry (job 70168, retried again as job 70195) · the same 30000ms child deadline over web/src, the only failure in the shard, load average about 4. Fourth sighting (#2003).
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / fast 1/2 (job 70973, retried as job 71083, green) · `check-svelte-server-parse.mjs over web/src: the child was killed after its 30000ms deadline`; the job started at load average 38.55 on 32 CPUs. Fifth sighting (#2003; its fix is built but not yet on dev).
 
 ## scripts/install.model-and-restarts.test.mjs "install.sh: the confirmed model download (#1456 decision, #1474) > when the download succeeds: it runs through the orbit-ollama-model-pull service"
 
@@ -815,6 +820,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## web/tests/rig/v19-invitations.spec.js:34 "an invited reader's arrival never draws the chooser: the sky moves to the household instead (#871)" — rig-webkit-desktop
 
 - 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 2/4 (job 69745) · failed both attempts: the `expect.poll` for the `showwarp` body class at :48 hit its 20 s timeout; host load about 10-35. The retried job 69882 passed. First sighting.
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 2/4 (job 70983, rig-webkit-desktop, retried as job 71163) · failed both attempts (25.5 s, 25.6 s); no error text: the job hit its 20-minute limit before the report. Second sighting.
 
 ## web/tests/rig/local-sign-in.spec.js:89 "no sign-in card sits over the climb, or the drawer it lands on" — rig-webkit-desktop
 
@@ -858,6 +864,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## web/tests/rig/relay-in-settings-1509.spec.js:344 "leaving the tab and coming back › a rotate in flight stays held, and its answer shows once it lands" — rig-webkit-phone
 
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70736, green) · flaky: "the second press fired the write" — the request log did not contain `PUT /api/settings/mail-relay`; passed on the in-job retry. It also flaked in pipeline 5714 / job 69746 (named in the `settings-sign-out.spec.js:107` heading's bullet). First sighting under this heading.
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 3/4 (job 70984, rig-webkit-phone, retried as job 71164) · failed both attempts: "the second press fired the write" — the request log did not contain `PUT /api/settings/mail-relay`. Second sighting under this heading.
 
 ## web/tests/rig/v19-about-loading.spec.js:112 "the loading announcement goes into a live region that was already on the page, empty" — rig-webkit-phone
 
@@ -870,18 +877,22 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## web/tests/rig/archive-card-1354.spec.js:341 "bringing one in: choose the file, look inside, see what stays out, tap twice, confirm, brought in" — rig-webkit-phone
 
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone; the same job also hit the other three archive-card tests, all on the missing dialog) · failed both attempts: the "Confirm it's you" dialog never became visible within 15 s. First sighting.
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 3/4 (job 70984, rig-webkit-phone, retried as job 71164) · flaky: the "Confirm it's you" dialog never became visible within 15 s; passed on the in-job retry. Second sighting.
 
 ## web/tests/rig/archive-card-1354.spec.js:195 "a wrong password is refused in the card's words, the challenge stays, and the right one goes through" — rig-webkit-phone
 
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone; the same job also hit the other three archive-card tests, all on the missing dialog) · flaky: the "Confirm it's you" dialog never became visible (60 s test timeout); passed on the in-job retry. First sighting.
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 3/4 (job 70984, rig-webkit-phone, retried as job 71164) · flaky: the "Confirm it's you" dialog never became visible within 15 s; passed on the in-job retry. Second sighting.
 
 ## web/tests/rig/archive-card-1354.spec.js:219 "leaving the challenge writes nothing and keeps the passphrases, ready to start again" — rig-webkit-phone
 
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone; the same job also hit the other three archive-card tests, all on the missing dialog) · flaky: the "Confirm it's you" dialog never became visible (60 s test timeout); passed on the in-job retry. First sighting.
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 3/4 (job 70984, rig-webkit-phone, retried as job 71164) · flaky: the "Confirm it's you" dialog never became visible within 15 s; passed on the in-job retry. Second sighting.
 
 ## web/tests/rig/relay-lows-1810.spec.js:218 "W-S: remove is arm, then tap again › a second tap within 4 seconds sends the DELETE and the row leaves" — rig-webkit-phone
 
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone) · failed both attempts: `#p-mail` still showed the removed address after 15 s (`toHaveCount(0)`, received 1). First sighting.
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 3/4 (job 70984, rig-webkit-phone, retried as job 71164) · failed both attempts: `#p-mail` still showed the removed address after 15 s (`toHaveCount(0)`, received 1). Second sighting.
 
 ## web/tests/rig/relay-lows-1810.spec.js:238 "W-S: remove is arm, then tap again › Escape relaxes it, and no DELETE is sent" — rig-webkit-phone
 
@@ -895,7 +906,69 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone) · flaky: `locator.click` on `#idbtn` ("Sign in") timed out after 15 s although the button was visible, enabled and stable; passed on the in-job retry. First sighting.
 
-## Rig browser jobs: killed at the 15 min job limit (host)
+## Rig browser jobs: killed at their job time limit (15 or 20 min) (host)
 
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_firefox 2/2 (job 70559, retried as job 70728, green) · "execution took longer than 15m0s" (started 12:32, killed 12:47); the last test reported was `v19-sky-names.spec.js:223`, a failed first attempt at 12:47:32. The retry ran 218 passed in 9.4 m. First sighting.
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_chromium 1/3 (job 70555) · "execution took longer than 15m0s" (started 13:04, killed 13:19); 316 tests had reported, the last `v19-home-held-completion.spec.js:83`. Retried as jobs 70729 and 70735, which each failed on a separate, non-flaky test fault (#2006), not recorded here. Second sighting.
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 2/4 (job 70983, retried as job 71163) · "execution took longer than 20m0s" (started 20:42, killed 21:01); ten tests had failed an attempt, five of them passed on retry before the cut (each under its own heading). Third sighting (this pipeline's two jobs count as one); at the threshold, so it needs an agent-infra issue, not yet filed.
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_firefox 1/2 (job 70980, retried as job 71165) · "execution took longer than 15m0s" (started 20:51, killed 21:06); three tests had failed a first attempt and passed on retry (each under its own heading). Same pipeline as the line above.
+
+## tests/e2e/v19-mail-collection.spec.ts:371 "a message with no readable document lands in a bounded state on the relay" — desktop-chromium
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / smoke (job 70994, retried as job 71162, green) · flaky: `.failures` never appeared, to contain "arrived, but could not be read", within 5000ms; passed on the in-job retry. First sighting.
+
+## tests/e2e/v19-mail-sender-check.spec.ts:166 "the mail settings page shows no relay footer note (#1649)" — mobile-chromium
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / smoke (job 70994, retried as job 71162, green) · flaky: the visible status row (`.kv, .p-row` holding "status") was not found within 5000ms; passed on the in-job retry. First sighting.
+
+## tests/e2e/v19-membership.spec.ts:139 "a newcomer sees the labelled sky, asks, is approved, and enters the system" — desktop-chromium
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / smoke (job 70994, retried as job 71162, green) · flaky: `.card` never became visible within 5000ms; passed on the in-job retry. First sighting.
+
+## web/tests/rig/v19-feedback-recovery.spec.js:309 "a save on /create that cannot reach Orbit is announced, and the act can be repeated by keyboard" — rig-webkit-desktop
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 2/4 (job 70983, rig-webkit-desktop, retried as job 71163) · flaky: failed its first attempt (21.6 s), passed on the in-job retry (8.9 s); no error text: the job hit its 20-minute limit before the report. First sighting.
+
+## web/tests/rig/v19-explore-search.spec.js:181 "clicking the note line's complete act arms then fires, completing the closest item" — rig-webkit-desktop
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 2/4 (job 70983, rig-webkit-desktop, retried as job 71163) · flaky: failed its first attempt (45.5 s), passed on the in-job retry (8.4 s); no error text: the job hit its 20-minute limit before the report. First sighting.
+
+## web/tests/rig/v19-explore-search.spec.js:209 "the strip's complete that lands while the read of home fails says the done line in the wake" — rig-webkit-desktop
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 2/4 (job 70983, rig-webkit-desktop, retried as job 71163) · flaky: failed its first attempt (29.6 s), passed on the in-job retry (13.7 s); no error text: the job hit its 20-minute limit before the report. First sighting.
+
+## web/tests/rig/v19-held-paper-1419.spec.js:24 "a held paper's card shows the held plate and the line, and its foot is empty" — rig-webkit-desktop
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 2/4 (job 70983, rig-webkit-desktop, retried as job 71163) · flaky: failed its first attempt (31.5 s), passed on the in-job retry (20.2 s); no error text: the job hit its 20-minute limit before the report. First sighting.
+
+## web/tests/rig/v19-importance.spec.js:209 "settings: the desk draws the three levels in order and the costliest roof smaller under importance" — rig-webkit-desktop
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 2/4 (job 70983, rig-webkit-desktop, retried as job 71163) · flaky: failed its first attempt (44.7 s), passed on the in-job retry (39.0 s); no error text: the job hit its 20-minute limit before the report. First sighting.
+
+## web/tests/rig/v19-reduced-motion.spec.js:215 "reduced motion › signed-out screens hold still" — rig-webkit-desktop
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 2/4 (job 70983, rig-webkit-desktop, retried as job 71163) · failed both attempts (1.5 m, 8.7 s); no error text: the job hit its 20-minute limit before the report. First sighting.
+
+## web/tests/rig/v19-screen-reader.spec.js:213 "/create" — rig-webkit-desktop
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 2/4 (job 70983, rig-webkit-desktop, retried as job 71163) · failed its first attempt (4.3 s); the job hit its 20-minute limit before the retry or any error text. First sighting.
+
+## web/tests/rig/relay-lows-1810.spec.js:83 "W-R2: a rotate whose answer was lost but which applied › shows the new address and never says the address is unchanged" — rig-webkit-phone
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 3/4 (job 70984, rig-webkit-phone, retried as job 71164) · failed both attempts: "the address the server now holds is shown" — the new address never became visible in `#p-mail` within 15 s. First sighting.
+
+## web/tests/rig/sign-out-descent.spec.js:166 "sign out from home's menu reaches the dusk (wide desk, as the browser is)" — rig-firefox
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_firefox 1/2 (job 70980, retried as job 71165) · flaky: failed its first attempt (35.2 s), passed on the in-job retry (53.6 s); no error text: the job hit its 15-minute limit before the report. First sighting.
+
+## web/tests/rig/v19-duplicate-alert-add.spec.js:128 "the card says the file is already held › the read waits for the answer: nothing is read until the person keeps the file" — rig-firefox
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_firefox 1/2 (job 70980, retried as job 71165) · flaky: failed its first attempt (2.0 s), passed on the in-job retry (6.5 s); no error text: the job hit its 15-minute limit before the report. First sighting.
+
+## web/tests/rig/v19-duplicate-alert-add.spec.js:138 "the card says the file is already held › keep it anyway returns the card to page one with a quiet kept line" — rig-firefox
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_firefox 1/2 (job 70980, retried as job 71165) · flaky: failed its first attempt (755 ms), passed on the in-job retry (5.8 s); no error text: the job hit its 15-minute limit before the report. First sighting.
+
+## scripts/repair-lock-create-1899.test.mjs "#1899: probe_backup_restore_lock's open leaves only an owner's lock > simulated root: the lock removed just before the open: any created lock is the owner's, start-services is refused with exit 4"
+
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / fast 1/2 (job 70973, retried as job 71083, green) · `expect(result.hung).toBe(false)` failed at :173: the child was killed at its deadline; the job started at load average 38.55 on 32 CPUs. First sighting.
