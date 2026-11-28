@@ -1431,10 +1431,43 @@ function guidedIoFor(terminal: InstallTerminal | undefined): GuidedPromptIo | un
   };
 }
 
+/**
+ * A plan value as install.sh prints it on the plan line (#1984): UTF-8,
+ * every byte outside A-Z a-z 0-9 and `/ . _ ~ -` as %XX, so a value has no
+ * space, `=`, `%` or control character of its own; decodeURIComponent
+ * gives it back.
+ */
+function percentEncodePlanValue(value: string): string {
+  let encoded = "";
+  for (const byte of Buffer.from(value, "utf8")) {
+    const char = String.fromCharCode(byte);
+    encoded += /^[A-Za-z0-9/._~-]$/u.test(char) ? char : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+  }
+  return encoded;
+}
+
 function outcomeLines(outcome: InstallOutcome): string[] {
   const clean = (value: string) => value.replace(/[\r\n]+/g, " ");
   switch (outcome.status) {
     case "ok":
+      if (outcome.plan) {
+        return [
+          "status=ok",
+          "plan=1",
+          `action=${outcome.action}`,
+          `profile=${outcome.profile}`,
+          `scanner=${outcome.scanner}`,
+          `from-version=${outcome.fromVersion}`,
+          `from-digest=${outcome.fromDigest}`,
+          `to-version=${outcome.toVersion}`,
+          `to-digest=${outcome.toDigest}`,
+          `folder=${percentEncodePlanValue(outcome.folder)}`,
+          `backup-dir=${percentEncodePlanValue(outcome.backupDir)}`,
+          `database-volume=${outcome.databaseVolume ?? ""}`,
+          `recreate=${outcome.recreate ? 1 : 0}`,
+          `missing-config=${outcome.missingConfig.join(" ")}`,
+        ];
+      }
       return [
         "status=ok",
         `fresh=${outcome.fresh ? 1 : 0}`,
@@ -1537,6 +1570,9 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
   if (!deployDirArg) fail(`orbit: ${command} requires --dir <deployment>`);
   let requestedAction: "install" | "update" | undefined = command === "update" ? "update" : "install";
   let outcomePath: string | undefined;
+  let planOnly = false;
+  let planned = false;
+  const usage = `orbit: usage: orbit ${command} --dir <deployment> [--action install|update|auto] [--plan|--planned] [--outcome FILE]`;
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
     const value = args[index + 1];
@@ -1546,9 +1582,38 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
     } else if (flag === "--outcome" && value) {
       outcomePath = value;
       index += 1;
+    } else if (flag === "--plan") {
+      planOnly = true;
+    } else if (flag === "--planned") {
+      planned = true;
     } else {
-      usageExit(`orbit: usage: orbit ${command} --dir <deployment> [--action install|update|auto] [--outcome FILE]`);
+      usageExit(usage);
     }
+  }
+  // #1984: a plan is an update's plan stage only.
+  if ((planOnly || planned) && (requestedAction !== "update" || (planOnly && planned))) usageExit(usage);
+  // The update's backup folder as a host path, which install.sh resolved; shown, never opened here.
+  const backupDir = process.env.ORBIT_INSTALL_BACKUP_DIR;
+  if (backupDir !== undefined && backupDir !== "" && (!backupDir.startsWith("/") || /[\u0000-\u001f\u007f]/u.test(backupDir))) {
+    fail("orbit: ORBIT_INSTALL_BACKUP_DIR must be an absolute path.");
+  }
+  // The plan's facts, which the apply run checks are still true (#1984 review); the folder comes percent-encoded, as the plan wrote it.
+  let plannedFacts: { fromVersion: string; fromDigest: string; toDigest: string; folder: string } | undefined;
+  if (planned) {
+    const fromVersion = process.env.ORBIT_INSTALL_PLANNED_FROM_VERSION;
+    const fromDigest = process.env.ORBIT_INSTALL_PLANNED_FROM_DIGEST;
+    const toDigest = process.env.ORBIT_INSTALL_PLANNED_TO_DIGEST;
+    const encodedFolder = process.env.ORBIT_INSTALL_PLANNED_FOLDER;
+    let folder: string | undefined;
+    try {
+      folder = encodedFolder ? decodeURIComponent(encodedFolder) : undefined;
+    } catch {
+      folder = undefined;
+    }
+    if (!fromVersion || !fromDigest || !toDigest || folder === undefined || !folder.startsWith("/")) {
+      fail("orbit: --planned needs the plan's facts (ORBIT_INSTALL_PLANNED_FROM_VERSION, _FROM_DIGEST, _TO_DIGEST and _FOLDER).");
+    }
+    plannedFacts = { fromVersion, fromDigest, toDigest, folder };
   }
   const targetDir = resolve(deployDirArg);
   if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) fail(`orbit: ${targetDir} is not a directory.`);
@@ -1611,6 +1676,11 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       facts,
       assetsRoot,
       launcherConfigTree: process.env[LAUNCHER_CONFIG_TREE_ENV] || undefined,
+      planOnly,
+      planned,
+      plannedFacts,
+      machinePrompts,
+      backupDir: backupDir || undefined,
     },
     {
       terminal,

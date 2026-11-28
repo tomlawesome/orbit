@@ -172,10 +172,13 @@ function runEngine() {
     exit(125);
   }
   const targetRoot = () => translate(rest[rest.indexOf("--dir") + 1]);
+  // #1984: an update runs the engine twice, a plan run (--plan) that writes nothing, then the apply run.
+  // The canned and hard-stop knobs below stand in for the run that writes, so the plan run is always the real engine.
+  const writing = rest.includes("--plan") ? {} : env;
   // A file the person saved in the folder while the engine was still running (redesign r2): written once, just before the engine hangs or exits.
   let personWrote = false;
   const personWrites = () => {
-    if (personWrote || !env.FAKE_ENGINE_PERSON_WRITES) return;
+    if (personWrote || !writing.FAKE_ENGINE_PERSON_WRITES) return;
     personWrote = true;
     const { path, content, mode } = JSON.parse(env.FAKE_ENGINE_PERSON_WRITES);
     const written = path.startsWith("/") ? path : targetRoot() + "/" + path;
@@ -184,11 +187,11 @@ function runEngine() {
     if (mode !== undefined) fs.chmodSync(written, mode);
   };
   // An engine still running before it commits anything (O-R4).
-  if (env.FAKE_ENGINE_HANG_BEFORE === "1") {
+  if (writing.FAKE_ENGINE_HANG_BEFORE === "1") {
     personWrites();
     hang("engine");
   }
-  if (env.FAKE_ENGINE_EXIT !== undefined) {
+  if (writing.FAKE_ENGINE_EXIT !== undefined) {
     // A canned engine: leave the files asked for in the target, write the outcome asked for, if any, and exit.
     // Redesign r2: first, the journal of the names it may write, beside the outcome; unset, no journal (an engine that died first, or an older image).
     const journalAt = rest.indexOf("--outcome");
@@ -235,15 +238,17 @@ function runEngine() {
     }
     personWrites();
     // The canned engine committed (files and outcome written) and is still running (redesign r1).
-    if (env.FAKE_ENGINE_HANG_AFTER === "1") hang("engine");
+    if (writing.FAKE_ENGINE_HANG_AFTER === "1") hang("engine");
     exit(Number(env.FAKE_ENGINE_EXIT));
   }
   const result = spawnSync("node", ["--require", ${JSON.stringify(engineStdio)}, ${JSON.stringify(engineCli)}, ...rest.slice(1).map(translate)], { stdio: "inherit", env: engineEnv });
-  if (env.FAKE_OUTCOME_PATCH) {
+  // FAKE_PLAN_OUTCOME_PATCH: the same, for the plan run only (#1984: a plan that no longer matches the folder).
+  const outcomePatch = rest.includes("--plan") ? env.FAKE_PLAN_OUTCOME_PATCH : writing.FAKE_OUTCOME_PATCH;
+  if (outcomePatch) {
     // Make the real engine's outcome name another profile / ask for the model download.
     const outcomeAt = rest.indexOf("--outcome");
     const file = translate(rest[outcomeAt + 1]);
-    const patch = JSON.parse(env.FAKE_OUTCOME_PATCH);
+    const patch = JSON.parse(outcomePatch);
     const lines = fs.readFileSync(file, "utf8").split("\\n").filter(Boolean).map((line) => {
       const key = line.slice(0, line.indexOf("="));
       return key in patch ? key + "=" + patch[key] : line;
@@ -252,9 +257,9 @@ function runEngine() {
   }
   personWrites();
   // The real engine committed (files and outcome written) and is still running (O-R4).
-  if (env.FAKE_ENGINE_HANG_AFTER === "1") hang("engine");
+  if (writing.FAKE_ENGINE_HANG_AFTER === "1") hang("engine");
   // The real engine committed; docker run still exits non-zero (#1456 follow-up).
-  if (env.FAKE_ENGINE_REAL_THEN_EXIT !== undefined) exit(Number(env.FAKE_ENGINE_REAL_THEN_EXIT));
+  if (writing.FAKE_ENGINE_REAL_THEN_EXIT !== undefined) exit(Number(env.FAKE_ENGINE_REAL_THEN_EXIT));
   if (result.signal === "SIGKILL") exit(137);
   exit(result.status === null ? 1 : result.status);
 }

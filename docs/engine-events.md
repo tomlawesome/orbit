@@ -155,6 +155,67 @@ label naming another folder that still exists keeps the other-folder refusal
 (#1570), whatever the variable holds. The engine's outcome always carries
 `recreate=0|1`: 1 only when the update made the containers again.
 
+## Update plan (v0)
+
+An update (`install.sh --update`) has a plan stage before anything changes
+(#1984, the #1573 design). After the checks that change nothing (release
+manifest, update path, image pull and digest, update readiness, host facts),
+a first engine run, `orbit install --action update --plan`, makes every
+check the update makes before its first write (target validation, the
+ownership and folder proofs, an open key rotation, the profile request) and
+stages nothing. On a terminal it also shows the review screen and asks
+"Start the update?"; No ends the run with exit 130 and nothing changed. A
+refusal is the same refusal, event and exit status as a full run's, before
+any backup. When the plan passes, `install.sh` prints the plan line once,
+then the apply run, a second engine run (`--planned`: the review is not
+shown again), makes the change non-interactively with the plan's choices: `ORBIT_INSTALL_PROFILE` (standard or processing;
+a local-model profile is kept by leaving it unset) and
+`ORBIT_INSTALL_FOLDER_MOVED=recreate` when the plan accepted it. `--install`,
+and a run whose action is chosen at the engine's menu, stay one engine run;
+on a terminal update the menu's run shows the same review screen before its
+first write.
+
+One exception to a non-interactive apply run: when the plan names missing
+required settings (`missing-config`, names only), the apply run gets the
+terminal, or with `ORBIT_CONFIGURE_PROMPTS=machine` the machine-prompt
+pipe, and asks only for those settings, as an update did before the plan
+stage; the OIDC client secret cannot travel by environment variable. The
+plan run itself has no pipe; it reads `ORBIT_CONFIGURE_PROMPTS` to know the
+apply run will. Ctrl-C at one of those questions ends the run with exit 130
+and "Cancelled; no deployment files or services were changed.", the folder
+restored. With neither a terminal nor machine prompts, the plan run itself
+ends with the refusal the apply run would give (`phase=configuration
+reason=configuration-failure`, the same guidance and exit status), so
+`--plan` never exits 0 for an update that would be refused there. The plan
+run also makes the apply run's read-only configuration checks (the
+`.env-orbit` preflight and the Compose project name), with their refusals.
+
+The plan line, on stdout, once per run, before the backup phase:
+
+```
+update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> to-digest=<sha256:...> backup-dir=<path> needs=<bytes> free=<bytes> rollback-room=yes|no resume=yes|no
+```
+
+- Every value is percent-encoded: UTF-8, every byte outside `A-Z a-z 0-9`
+  and `/ . _ ~ -` as `%XX`, so a value holds no space, `=`, `%` or control
+  character of its own; `decodeURIComponent` gives it back.
+- `folder` is the deployment folder's physical path, the one folder the
+  update acts on. `from` and `from-digest` are the installed release as
+  `.env-orbit` records it (`none` when it does not); `to` and `to-digest`
+  the release this update installs. `backup-dir` is `ORBIT_BACKUP_DIR`
+  (made absolute against the folder) or `backups/` in the folder.
+- `needs`, `free` and `rollback-room` are `unknown` and `resume` is `no`
+  until the backup and update-record stages land (#1573 slices 3 and 5).
+- A consumer tolerates unknown trailing `key=value` fields. The line is
+  the authoritative statement of what the run acts on.
+
+`bash install.sh --plain --update --plan` runs the stages up to the plan,
+prints the plan line and exits: 0 when the update may proceed (a `--plan`
+run never exits 0 without a plan line), otherwise the usual terminal
+`failed` event and exit status. Nothing in the folder or in Docker is
+changed. `--plan` with `--install`, `--repair`, `--simulate` or no action
+is a usage error (exit 2).
+
 ## Vocabulary
 
 Additions to a field's vocabulary are allowed within v0 and must update
@@ -944,8 +1005,11 @@ docker run --rm --network none [-i [-t]] \
   hand a file over it refuses rather than leave one behind (#1258).
 
 **`install`/`update`: the install engine one-off.** `scripts/install.sh`
-runs the engine once, from the image it has just pulled and verified, as a
-plain `docker run` with the deployment directory mounted (#1212):
+runs the engine from the image it has just pulled and verified, as a plain
+`docker run` with the deployment directory mounted (#1212): once for an
+install, a repair or a run whose action is chosen at the engine's menu, and
+twice for `--update`, the plan run (`--plan`) then the apply run
+(`--planned`, "Update plan (v0)" above):
 
 ```
 docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
@@ -957,15 +1021,35 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   -e ORBIT_IMAGE=<verified digest reference> -e ORBIT_CHANNEL=<channel> \
   -e ORBIT_INSTALLER_ELAPSED=<seconds> -e ORBIT_INSTALL_HOST_FACTS \
   -e ORBIT_INSTALL_PROFILE -e ORBIT_INSTALL_SCANNER -e ORBIT_INSTALL_FOLDER_MOVED \
+  -e ORBIT_INSTALL_BACKUP_DIR=<host backups folder> \
   -e ORBIT_CONFIGURE_PROMPTS -e ORBIT_CONFIGURE_APP_URL \
   -e ORBIT_CONFIGURE_OIDC_ISSUER -e ORBIT_CONFIGURE_OIDC_CLIENT_ID \
   -e ORBIT_CONFIGURE_AUTH_MODE \
   -v "<host-deployment-dir>:/orbit-deploy:rw" \
   -v "<private-temp-dir>:/orbit-install-result:rw" \
   --entrypoint node "$resolved_reference" /opt/orbit/cli/orbit.js \
-  install --action <install|update|auto> --dir /orbit-deploy \
+  install --action <install|update|auto> [--plan|--planned] --dir /orbit-deploy \
   --outcome /orbit-install-result/outcome
 ```
+
+- `--plan` (with `--action update` only) is the update's plan run ("Update
+  plan (v0)" above): it stages nothing, and its outcome is `status=ok
+  plan=1` with `action`, `profile`, `scanner`, `from-version`,
+  `from-digest`, `to-version`, `to-digest`, `folder`, `backup-dir`
+  (both percent-encoded), `database-volume`, `recreate` and
+  `missing-config` (the names of required settings the folder lacks,
+  space-separated, empty when none; never a value). Its stdin is a
+  terminal or closed, never the machine-prompt pipe, so the launcher's
+  answers are left for the apply run, which is run without a terminal or
+  pipe unless `missing-config` is non-empty (see "Update plan (v0)").
+- `--planned` (with `--action update` only) is the apply run after a plan
+  that passed: the review screen is not shown again. It needs what the plan
+  saw, `-e ORBIT_INSTALL_PLANNED_FROM_VERSION`, `_FROM_DIGEST`, `_TO_DIGEST`
+  and `_FOLDER` (percent-encoded, as the plan wrote it), and refuses before
+  anything is staged, `phase=host`, naming each value that changed, when the
+  deployment no longer matches them (another update ran in between, say).
+  `ORBIT_INSTALL_BACKUP_DIR` is the absolute host path the review screen
+  and the plan show.
 
 - Unlike `configure`, the default network: OIDC discovery runs in here,
   over the network the application itself will use.

@@ -195,13 +195,13 @@ describe("#1842 item 1: the one-off's stdout is capped at 16384 bytes", () => {
   it("exit 0 with 100 KB of output still passes to the engine", () => {
     const result = update(installedFolder(), { FAKE_ONEOFF_MODE: "huge", FAKE_ONEOFF_PREFIX: "update-preflight: ready\n", FAKE_ONEOFF_BLANK: "100000", FAKE_READINESS_EXIT: "0" });
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns).toHaveLength(1);
+    expect(result.engineRuns).toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
   it("a one-off that dies on a failed write (EPIPE) with exit 0 and 100 KB of output still passes: output past the cap is drained", () => {
     const result = update(installedFolder(), { FAKE_ONEOFF_MODE: "huge", FAKE_ONEOFF_PREFIX: "update-preflight: ready\n", FAKE_ONEOFF_BLANK: "100000", FAKE_READINESS_EXIT: "0", FAKE_EPIPE_EXIT: "1" });
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns).toHaveLength(1);
+    expect(result.engineRuns).toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
   it("exit 2 with 100 KB of output is the could-not-check refusal, not the reader's status", () => {
@@ -220,7 +220,7 @@ describe("#1842 item 2: the deployment path and the one-off's mount", () => {
     const mount = result.oneOffs[0].argv[result.oneOffs[0].argv.indexOf("-v") + 1];
     expect(mount.endsWith("sub,x:/orbit-deploy:ro")).toBe(true);
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns).toHaveLength(1);
+    expect(result.engineRuns).toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
   it("a ':' in the path is refused with the existing message before any docker compose run", () => {

@@ -81,7 +81,7 @@ describe("install.sh --update: the update readiness check (#1779, guarantee 69)"
     const result = update({}, { FAKE_READINESS_EXIT: "0", FAKE_READINESS_STDOUT: "update-preflight: ready\n" });
     expect(preflightCalls(result)).toHaveLength(1);
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns, "the engine ran").toHaveLength(1);
+    expect(result.engineRuns, "the engine ran").toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
   it("with pg_isready failing, prints the skip line, runs no one-off, and reaches the engine", () => {
@@ -90,7 +90,7 @@ describe("install.sh --update: the update readiness check (#1779, guarantee 69)"
     expect(result.stderr).not.toContain("the database is not running");
     expect(preflightCalls(result)).toEqual([]);
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns).toHaveLength(1);
+    expect(result.engineRuns).toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
   it("exit 1 ends the run before the engine with reason=update-readiness action=retry and the engine's own text", () => {

@@ -2,7 +2,7 @@
 // names a folder that is gone), the operator's answer arrives as ORBIT_INSTALL_FOLDER_MOVED=recreate, and the engine
 // reports recreate=0|1 in its outcome; install.sh adds --force-recreate only for recreate=1. No shell-side label
 // listing, one path.
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -48,7 +48,6 @@ function updateWithOutcome(outcome, env = {}) {
   const targetDir = makeTarget();
   makePreprovisionedDeployment(targetDir);
   expect(runInstall(targetDir).status).toBe(0);
-  appendFileSync(join(targetDir, ".env-orbit"), "OLLAMA_MODEL=llama3.2:1b\n");
   const own = recognisedVolume("orbit");
   const result = runInstall(
     targetDir,

@@ -180,9 +180,8 @@ export interface UpdateTarget {
   channel: string;
 }
 
-/** show_update_identity: what is deployed now and what this update installs, from recorded values only. */
-export function updateIdentityLines(targetDir: string, existingProfile: DeploymentProfile, target: UpdateTarget): string[] {
-  const schema = readEnvironmentValue(targetDir, "ORBIT_CONFIG_SCHEMA_VERSION") === "1" ? "v1" : "none";
+/** The installed release as .env-orbit records it (`none` for a value not recorded): the applied version, and the applied digest or else ORBIT_IMAGE's. */
+export function installedIdentity(targetDir: string): { version: string; digest: string } {
   const appliedVersion = readEnvironmentValue(targetDir, "ORBIT_CONFIG_APPLIED_VERSION") ?? "";
   const version = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(appliedVersion) ? appliedVersion : "none";
   const appliedDigest = readEnvironmentValue(targetDir, "ORBIT_CONFIG_APPLIED_DIGEST") ?? "";
@@ -193,6 +192,13 @@ export function updateIdentityLines(targetDir: string, existingProfile: Deployme
     const imageDigest = /@(sha256:[0-9a-f]{64})$/.exec(readEnvironmentValue(targetDir, "ORBIT_IMAGE") ?? "");
     if (imageDigest) digest = imageDigest[1];
   }
+  return { version, digest };
+}
+
+/** show_update_identity: what is deployed now and what this update installs, from recorded values only. */
+export function updateIdentityLines(targetDir: string, existingProfile: DeploymentProfile, target: UpdateTarget): string[] {
+  const schema = readEnvironmentValue(targetDir, "ORBIT_CONFIG_SCHEMA_VERSION") === "1" ? "v1" : "none";
+  const { version, digest } = installedIdentity(targetDir);
   return [
     `Current: schema=${schema} version=${version} digest=${digest} optional-profile=${existingProfile}`,
     `Target: schema=v1 version=${target.version} digest=${target.digest} channel=${target.channel}`,

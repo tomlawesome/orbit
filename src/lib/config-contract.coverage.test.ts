@@ -91,6 +91,13 @@ const PLATFORM_KEYS = new Set([
   "ORBIT_INSTALL_SCANNER",
   // The operator's answer for an update from a moved folder (#1576): `recreate`. Never written to .env-orbit.
   "ORBIT_INSTALL_FOLDER_MOVED",
+  // The update's backup folder as a host path, which install.sh resolves and passes to the engine for its review and plan (#1984). Never written to .env-orbit.
+  "ORBIT_INSTALL_BACKUP_DIR",
+  // What the update's plan run saw, passed by install.sh to the apply run, which refuses when the folder no longer matches (#1984). Never written to .env-orbit.
+  "ORBIT_INSTALL_PLANNED_FROM_VERSION",
+  "ORBIT_INSTALL_PLANNED_FROM_DIGEST",
+  "ORBIT_INSTALL_PLANNED_TO_DIGEST",
+  "ORBIT_INSTALL_PLANNED_FOLDER",
   // Release metadata baked into the image at build time (Dockerfile's
   // runner stage, from the ORBIT_VERSION/ORBIT_REVISION/ORBIT_CHANNEL
   // ARGs), read back by GET /api/admin/health (#1000,

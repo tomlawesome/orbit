@@ -2,7 +2,7 @@ import { chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, l
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { type ConfigurationMigrationTarget, runConfigurationMigration, runConfigurationPreflight } from "./configuration-migration";
+import { type ConfigurationMigrationTarget, MIGRATION_MANAGED_KEYS, runConfigurationMigration, runConfigurationPreflight } from "./configuration-migration";
 import {
   ConfigureEngineRefusal,
   type GuidedInitInput,
@@ -37,6 +37,7 @@ import {
   prepareLocalAiModel,
   resolveNonInteractiveProfileSelection,
   droppedProfileServices,
+  installedIdentity,
   resolveNonInteractiveScannerSelection,
   updateIdentityLines,
 } from "./deployment-profile";
@@ -118,6 +119,24 @@ export interface InstallContext {
   assetsRoot: string;
   /** ORBIT_LAUNCHER_CONFIG_TREE as mounted: the launcher's tree, which may hand in a configuration (#1519). */
   launcherConfigTree?: string;
+  /**
+   * `--plan` (#1984): an update's plan stage. Every check before the first
+   * write runs as on a full run, the review screen included on a terminal,
+   * then the run ends with an InstallOutcomePlan and stages nothing.
+   */
+  planOnly?: boolean;
+  /**
+   * `--planned` (#1984): the apply run after a passed plan. The review was
+   * answered in the plan run, so it is not shown again; the plan's other
+   * choices come in the requests above.
+   */
+  planned?: boolean;
+  /** Where the update's backup goes, as a host path (ORBIT_INSTALL_BACKUP_DIR from install.sh); `backups/` in the folder when unset. */
+  backupDir?: string;
+  /** The launcher's machine-prompt run (ORBIT_CONFIGURE_PROMPTS=machine). A plan run has no pipe, but the update's apply run is then given one to ask over (#1984 review). */
+  machinePrompts?: boolean;
+  /** With `planned`: what the plan run saw (#1984 review). The apply run refuses before its first write when any of it differs now. */
+  plannedFacts?: { fromVersion: string; fromDigest: string; toDigest: string; folder: string };
 }
 
 /** What a guided configuration step needs answered: the configure engine's own sources, in its own order (src/cli/orbit.ts). */
@@ -155,6 +174,7 @@ export type OnEvent = (event: EngineEvent) => void;
 
 export interface InstallOutcomeOk {
   status: "ok";
+  plan?: false;
   /** install.sh's target_was_empty: a fresh install, whose failed first start is torn down. */
   fresh: boolean;
   selectedProfile: DeploymentProfile;
@@ -193,7 +213,35 @@ export interface InstallOutcomeRepair {
   status: "repair";
 }
 
-export type InstallOutcome = InstallOutcomeOk | InstallOutcomeFailed | InstallOutcomeStopped | InstallOutcomeRepair;
+/** A passed plan (#1984): what the update would act on, and the choices made at the review; nothing was changed. */
+export interface InstallOutcomePlan {
+  status: "ok";
+  plan: true;
+  action: "update";
+  profile: DeploymentProfile;
+  scanner: ScannerChoice;
+  /** The installed release (`none` for a value .env-orbit does not record). */
+  fromVersion: string;
+  fromDigest: string;
+  /** The release this update installs. */
+  toVersion: string;
+  toDigest: string;
+  /** The deployment folder's physical host path: the one folder the update acts on. */
+  folder: string;
+  backupDir: string;
+  databaseVolume: string | undefined;
+  /** The folder-moved choice (#1576), for the apply run's ORBIT_INSTALL_FOLDER_MOVED. */
+  recreate: boolean;
+  /**
+   * The required settings the apply run will ask for (names only, never
+   * values): the guided fields and OIDC_CLIENT_SECRET the live folder's
+   * readiness report names as missing. install.sh gives the apply run the
+   * terminal only when this is not empty.
+   */
+  missingConfig: string[];
+}
+
+export type InstallOutcome = InstallOutcomeOk | InstallOutcomePlan | InstallOutcomeFailed | InstallOutcomeStopped | InstallOutcomeRepair;
 
 /**
  * The scanner choice applied to a deployment (#1170): `off` writes
@@ -356,6 +404,20 @@ function readinessText(deployDir: string): { ok: boolean; text: string } {
   return { ok: outcome.ok, text: outcome.lines.join("\n") };
 }
 
+/** The plan's missing required settings (#1984), read from the live folder with the same tests as the questions below: `asked`, the names the apply run asks for at a terminal; `required`, what its refusal without one names. */
+function plannedMissingSettings(deployDir: string): { asked: string[]; required: string[] } {
+  const readiness = readinessText(deployDir);
+  // The live file is read before the apply run's migration, which writes its
+  // managed values (ORBIT_IMAGE and the stamps) itself: a file lacking one
+  // of those is not missing it.
+  const unmanaged = (names: string[]) => names.filter((name) => !MIGRATION_MANAGED_KEYS.includes(name));
+  const required = readiness.ok ? [] : unmanaged(missingRequiredFields(readiness.text));
+  if (required.length === 0) return { asked: [], required };
+  const asked = unmanaged(missingGuidedFields(readiness.text));
+  if (readiness.text.split("\n").includes("missing OIDC_CLIENT_SECRET")) asked.push("OIDC_CLIENT_SECRET");
+  return { asked, required };
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -370,7 +432,39 @@ function say(dependencies: InstallDependencies, messages: readonly string[]): vo
  * One install or update. Never throws for an expected refusal: every
  * failure is an outcome, and only a programming error propagates.
  */
+/** The update's review rows and paragraph (#1984, the #1573 design's exact words), each line ending in a newline, then a blank line. */
+export function updateReviewText(folder: string, installed: { version: string; digest: string }, target: { version: string; digest: string }, backupDir: string): string {
+  const row = (label: string, value: string) => `  ${label.padEnd(12)}${value}\n`;
+  return [
+    "Update Orbit\n\n",
+    row("Folder", folder),
+    row("Installed", `${installed.version}  (build ${installed.digest})`),
+    row("Update to", `${target.version}  (build ${target.digest})`),
+    row("Backup to", backupDir),
+    "\n",
+    "Orbit stops for a few minutes while a backup is taken and checked, then starts\n",
+    "on the new version. If the new version is not healthy within five minutes, the\n",
+    "update puts the old version back, with your settings and data as they were.\n\n",
+  ].join("");
+}
+
 export async function runInstall(context: InstallContext, dependencies: InstallDependencies, onEvent: OnEvent): Promise<InstallOutcome> {
+  const cancel: PromptCancel = { restored: false };
+  const outcome = await runInstallSteps(context, dependencies, onEvent, cancel);
+  // #1984: the person stopped (Ctrl-C) at a question for a missing setting
+  // after the transaction began. Once it is rolled back, nothing was changed,
+  // so the run ends as any other stop (130), not as a configuration failure.
+  if (outcome.status === "failed" && cancel.stop && cancel.restored) return { status: "stopped", exitCode: cancel.stop.exitCode, message: cancel.stop.message };
+  return outcome;
+}
+
+/** A stop at a missing-setting question inside the transaction, and whether the rollback then succeeded. */
+interface PromptCancel {
+  stop?: InstallPromptStop;
+  restored: boolean;
+}
+
+async function runInstallSteps(context: InstallContext, dependencies: InstallDependencies, onEvent: OnEvent, cancel: PromptCancel): Promise<InstallOutcome> {
   let lastFailure: InstallOutcomeFailed | undefined;
   const terminal = context.interactive ? dependencies.terminal : undefined;
 
@@ -386,7 +480,7 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
       guidance,
     };
     // Before the caller returns and the transaction rolls back (#1225).
-    if (lastFailure.reason === "configuration-failure" && !launcherTreeOffered) {
+    if (lastFailure.reason === "configuration-failure" && !launcherTreeOffered && !cancel.stop) {
       launcherTreeOffered = true;
       dependencies.onConfigurationFailure?.();
     }
@@ -563,6 +657,107 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
     profile = { ...profile, scanner: scannerSelection.scanner };
     if (action === "update" && context.requestedScanner !== undefined) {
       say(dependencies, ["ORBIT_INSTALL_SCANNER is ignored on an update; the existing scanner setting is kept (scripts/configure.sh --set-scanner changes it)."]);
+    }
+  }
+
+  // The update's review screen and plan (#1984): after every check that
+  // changes nothing, before the first write. A terminal run shows the
+  // folder, both releases and the backup folder, and asks; No changes nothing.
+  if (action !== "update" && context.planOnly) {
+    return fail("host", "host", "A plan is made only for an update.");
+  }
+  if (action === "update") {
+    const folder = context.facts.targetFolder ?? context.targetDir;
+    const backupDir = context.backupDir ?? join(folder, "backups");
+    const installed = installedIdentity(context.targetDir);
+    if (context.planned && context.plannedFacts) {
+      // An optimistic check: the plan was made without a lock, so what it
+      // reviewed is compared with what is here now, and a mismatch (another
+      // update ran in between, say) refuses before anything is staged.
+      const now = { fromVersion: installed.version, fromDigest: installed.digest, toDigest: context.facts.appliedDigest, folder };
+      const labels = { fromVersion: "from-version", fromDigest: "from-digest", toDigest: "to-digest", folder: "folder" } as const;
+      const changed = (Object.keys(labels) as Array<keyof typeof labels>)
+        .filter((key) => context.plannedFacts?.[key] !== now[key])
+        .map((key) => `${labels[key]} was ${context.plannedFacts?.[key]}, is now ${now[key]}`);
+      if (changed.length > 0) {
+        return fail(
+          "host",
+          "host",
+          `The deployment changed after this update was planned (${changed.join("; ")}); nothing was changed. Run the update again to plan it afresh.`,
+        );
+      }
+    }
+    if (!context.planned) {
+      // The read-only refusals the apply run would make before its first
+      // migration (#1984 review): a .env-orbit the preflight refuses, and the
+      // project name the bundled compose file would give a provisional guess.
+      // Same messages and phases as the apply run's own checks below.
+      if (volumeState.composeProjectNameProvisional) {
+        try {
+          deriveComposeProjectName(context.targetDir, context.requestedComposeProjectName, context.facts.targetBasename, join(context.assetsRoot, COMPOSE_FILE));
+        } catch (error) {
+          if (!(error instanceof ComposeProjectNameRefusal)) throw error;
+          return fail("compose", "compose", error.message);
+        }
+      }
+      const environmentFile = join(context.targetDir, ENVIRONMENT_FILE);
+      if (existsSync(environmentFile)) {
+        const preflight = runConfigurationPreflight(environmentFile);
+        if (!preflight.ok) return fail("configuration", "configuration", preflight.message);
+      }
+    }
+    if (!context.plainMode && terminal && !context.planned) {
+      terminal.write(`\n${updateReviewText(folder, installed, { version: context.facts.imageVersion, digest: context.facts.appliedDigest }, backupDir)}`);
+      terminal.write(
+        `${updateIdentityLines(context.targetDir, profileResult.profile, {
+          version: context.facts.imageVersion,
+          digest: context.facts.appliedDigest,
+          channel: context.channel,
+        }).join("\n")}\n`,
+      );
+      try {
+        const start = selectChoice(terminal, "Start the update?", "yes", [
+          ["yes", "Yes"],
+          ["no", "No"],
+        ]);
+        if (start !== "yes") return stopped(declined());
+      } catch (error) {
+        if (error instanceof InstallPromptStop) return stopped(error);
+        throw error;
+      }
+    }
+    if (context.planOnly) {
+      const missingConfig = plannedMissingSettings(context.targetDir);
+      // The apply run can ask over a terminal (install.sh gives it the same
+      // one this run has) or over the launcher's machine prompts. With
+      // neither, the plan ends with the refusal the apply run would give,
+      // before any change (#1984 review).
+      if (missingConfig.required.length > 0 && !context.interactive && !context.machinePrompts) {
+        return fail(
+          "configuration",
+          "configuration",
+          "Required configuration fields require attention; refusing to start Compose.",
+          "configuration-failure",
+          "retry",
+          noninteractiveConfigurationGuidance(missingConfig.required),
+        );
+      }
+      return {
+        status: "ok",
+        plan: true,
+        action: "update",
+        profile: profile.selectedProfile,
+        scanner: profile.scanner ?? readScannerMode(context.targetDir),
+        fromVersion: installed.version,
+        fromDigest: installed.digest,
+        toVersion: context.facts.imageVersion,
+        toDigest: context.facts.appliedDigest,
+        folder,
+        backupDir,
+        databaseVolume: volumeState.databaseVolumeSeen ? volumeState.databaseVolumeName : undefined,
+        recreate,
+        missingConfig: missingConfig.asked,
+      };
     }
   }
 
@@ -889,7 +1084,8 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
             const hint = existingMode === "true" ? "oidc" : existingMode === "false" ? "local" : undefined;
             try {
               say(dependencies, [transaction.shareLock(() => applyGuidedInit(context.targetDir, dependencies.answers.guidedInit(hint)))]);
-            } catch {
+            } catch (error) {
+              if (error instanceof InstallPromptStop && error.exitCode === 130) cancel.stop = error;
               return configurationFailure("Guided configuration was cancelled or invalid; restoring the previous deployment.");
             }
             readiness = readinessText(context.targetDir);
@@ -897,7 +1093,8 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
           if (readiness.text.split("\n").includes("missing OIDC_CLIENT_SECRET")) {
             try {
               say(dependencies, [transaction.shareLock(() => applySetOidcSecret(context.targetDir, dependencies.answers.oidcSecret()))]);
-            } catch {
+            } catch (error) {
+              if (error instanceof InstallPromptStop && error.exitCode === 130) cancel.stop = error;
               return configurationFailure("OIDC client secret collection was cancelled or invalid; restoring the previous deployment.");
             }
             readiness = readinessText(context.targetDir);
@@ -970,6 +1167,7 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
     } finally {
       interruptCleanups.delete(disposeTransaction);
       const disposal = transaction.dispose();
+      cancel.restored = !committed && disposal.rollbackSucceeded;
       if (!committed && !disposal.rollbackSucceeded) {
         onEvent({ phase: "rollback", component: "installer", state: "blocked", reason: "rollback", action: "repair" });
         if (disposal.preservedStagingDirectory && lastFailure) {
