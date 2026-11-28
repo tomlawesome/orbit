@@ -35,7 +35,7 @@
 // tmpfs mount inside one). It needs no root.
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -243,6 +243,107 @@ describe("install.sh --update refuses a separately mounted orbit-install-backups
     expect(listAll(join(targetDir, BACKUPS)).filter((path) => path.endsWith(".stopped"))).toEqual([]);
     expect(treeSnapshot(targetDir)).toEqual(before);
   });
+});
+
+// --- the menu-chosen update (review finding 1) ---------------------------------------------
+
+const MENU = ["--plain"];
+const MENU_UPDATE = { FAKE_AUTO_PLAN_RESOLVES: "update" };
+
+describe("an update the menu chose meets the same mount check (#2007)", () => {
+  // Case 1: this behaviour is already in place; these tests are the kept proof, not a fix, and should pass today.
+  it("8. a separately mounted orbit-install-backups: refused with the mount line before any dated folder, record or backup", () => {
+    const targetDir = folderWithBackups();
+    const before = treeSnapshot(targetDir);
+    const result = runShimmed(targetDir, MENU, { ...MENU_UPDATE, FAKE_BACKUPS_DEV: String(deviceOf(join(targetDir, BACKUPS)) + 7), FAKE_MOUNTPOINT: "notmount" });
+    expectRefusedBeforeTheBackup(result, targetDir, before);
+    expect(datedFolders(targetDir)).toEqual([]);
+  });
+
+  it("9. the device matching and not a mount point: the menu's update goes on past the check", () => {
+    const targetDir = folderWithBackups();
+    const result = runShimmed(targetDir, MENU, { ...MENU_UPDATE, FAKE_MOUNTPOINT: "notmount" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(orbitLines(result.stderr).filter((line) => line.includes("different disk or mount"))).toEqual([]);
+    expect(callLines(result).filter(isBackupRun)).toHaveLength(1);
+  });
+
+  it("10. no orbit-install-backups at all: the menu's update goes on", () => {
+    const targetDir = installed();
+    rmSync(join(targetDir, BACKUPS), { recursive: true, force: true });
+    const result = runShimmed(targetDir, MENU, { ...MENU_UPDATE, FAKE_MOUNTPOINT: "notmount" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(callLines(result).filter(isBackupRun)).toHaveLength(1);
+  });
+});
+
+// --- a linked orbit-install-backups (review finding 2) -------------------------------------------
+
+const linkLine = (folder) =>
+  `Orbit installer: orbit-install-backups in ${folder} is a link, so the update cannot keep its copy of the previous files there. Nothing was changed and no backup was taken. Replace it with an ordinary folder, then run the update again. To keep Orbit's backups on another disk, set ORBIT_BACKUP_DIR to a folder on that disk instead.`;
+
+/** A snapshot that does not follow links (a dangling link must not throw): type, mode, content or link target. */
+function looseSnapshot(dir) {
+  const snapshot = {};
+  const walk = (relative) => {
+    for (const name of readdirSync(join(dir, relative)).sort()) {
+      const path = relative === "" ? name : `${relative}/${name}`;
+      const stats = lstatSync(join(dir, path));
+      if (stats.isSymbolicLink()) snapshot[path] = `link:${readlinkSync(join(dir, path))}`;
+      else if (stats.isDirectory()) {
+        snapshot[`${path}/`] = (stats.mode & 0o777).toString(8);
+        walk(path);
+      } else snapshot[path] = `${(stats.mode & 0o777).toString(8)}:${readFileSync(join(dir, path)).toString("base64")}`;
+    }
+  };
+  walk("");
+  return snapshot;
+}
+
+/** An installed folder whose orbit-install-backups is a link: to a real directory (kept empty), or to nothing. */
+function folderWithLinkedBackups(kind) {
+  const targetDir = installed();
+  rmSync(join(targetDir, BACKUPS), { recursive: true, force: true });
+  const elsewhere = mkdtempSync(join(tmpdir(), "orbit-linked-backups-"));
+  const destination = kind === "dangling" ? join(elsewhere, "no-such-folder") : elsewhere;
+  symlinkSync(destination, join(targetDir, BACKUPS));
+  return { targetDir, destination, elsewhere };
+}
+
+describe("a linked orbit-install-backups is refused before the backup (#2007)", () => {
+  const knobs = { FAKE_MOUNTPOINT: "notmount" };
+  const paths = [
+    ["--update", FULL, {}, false],
+    ["--update --plan", PLAN, {}, true],
+    ["the menu's update", MENU, MENU_UPDATE, false],
+  ];
+  for (const kind of ["directory", "dangling"]) {
+    for (const [name, args, extra, plan] of paths) {
+      it(`11. a link to ${kind === "directory" ? "a real directory" : "nothing"}, on ${name}: refused with the link line, nothing made, no backup.sh`, () => {
+        const { targetDir, destination, elsewhere } = folderWithLinkedBackups(kind);
+        const before = looseSnapshot(targetDir);
+        const result = runShimmed(targetDir, args, { ...knobs, ...extra });
+        if (plan) expect(result.status, result.stderr).not.toBe(0);
+        else expect(result.status, result.stderr).toBe(1);
+        expect(orbitLines(result.stderr)).toContain(linkLine(realPath(targetDir)));
+        const terminal = terminalFailure(result.stdout);
+        expect(terminal, "a terminal failed event").toBeDefined();
+        expect(terminal).toMatch(/^phase=host component=host state=failed /u);
+        const calls = callLines(result);
+        expect(calls.filter(isBackupRun)).toEqual([]);
+        expect(calls.filter(isEngineApply)).toEqual([]);
+        expect(calls.filter(isStopping)).toEqual([]);
+        expect(lines(result.stdout).filter((line) => line.startsWith("update backup path="))).toEqual([]);
+        if (plan) expect(lines(result.stdout).filter((line) => line.startsWith("update plan "))).toEqual([]);
+        // No dated folder or record behind the link, the link itself untouched, the folder as it was.
+        if (kind === "directory") expect(readdirSync(destination)).toEqual([]);
+        else expect(existsSync(destination)).toBe(false);
+        expect(readdirSync(elsewhere).filter((entry) => entry !== "no-such-folder")).toEqual([]);
+        expect(lstatSync(join(targetDir, BACKUPS)).isSymbolicLink()).toBe(true);
+        expect(looseSnapshot(targetDir)).toEqual(before);
+      });
+    }
+  }
 });
 
 // --- test 7: a real mount -------------------------------------------------------------------
