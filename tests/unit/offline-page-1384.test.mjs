@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
  * #1384 row 1 (ruling, note 72326): web/static/offline.html says only what the
  * page knows. With navigator.onLine === false it says "You're offline"; any
  * other time it says Orbit could not reach its server and does not know why,
- * and "try again" unregisters every service worker registration before it
- * reloads, so the browser can show its own message. The page's own script
+ * and "try again" (amended, note 74924) asks the worker to step aside for one
+ * navigation and never unregisters it. The page's own script
  * picks the text; the real file is loaded here with scripts running.
  */
 
@@ -16,13 +16,15 @@ const FILE = join(import.meta.dirname, "../../web/static/offline.html");
 const SOURCE = readFileSync(FILE, "utf8");
 const SOURCE_PLAIN = SOURCE.replace(/[’‘]|&rsquo;|&#39;|&#x27;/gu, "'");
 
+const { MessageChannel: NodeMessageChannel } = await import("node:worker_threads");
+
 /** @type {Window[]} */
 const windows = [];
 afterEach(() => { for (const win of windows.splice(0)) win.happyDOM.abort(); });
 
 /**
  * Loads the real file with scripts enabled, after the environment is set.
- * @param {{ onLine: boolean, serviceWorker?: { getRegistrations: () => Promise<{ unregister: () => Promise<boolean> }[]> } }} env
+ * @param {{ onLine: boolean, serviceWorker?: any }} env
  */
 async function load(env, log = /** @type {string[]} */ ([])) {
   const win = new Window({ url: "http://orbit.test/offline.html", settings: { enableJavaScriptEvaluation: true } });
@@ -30,10 +32,11 @@ async function load(env, log = /** @type {string[]} */ ([])) {
   const errors = /** @type {unknown[]} */ ([]);
   win.addEventListener("error", (event) => errors.push(event.error ?? event.message));
   /* the page's script sees the page's own navigator and location, so the stubs are installed from inside the page, ahead of its own script */
-  Object.assign(win, { __env: { onLine: env.onLine, serviceWorker: env.serviceWorker, reload: () => { log.push("reload"); } } });
+  Object.assign(win, { __env: { onLine: env.onLine, serviceWorker: env.serviceWorker, reload: () => { log.push("reload"); }, MessageChannel: NodeMessageChannel } });
   const stubs = `<script>
     Object.defineProperty(navigator, "onLine", { value: window.__env.onLine, configurable: true });
     Object.defineProperty(navigator, "serviceWorker", { value: window.__env.serviceWorker, configurable: true });
+    window.MessageChannel = window.__env.MessageChannel;
     Object.defineProperty(location, "reload", { value: window.__env.reload, configurable: true });
   </script>`;
   win.document.write(SOURCE.replace(/<head>/iu, `<head>${stubs}`));
@@ -93,20 +96,48 @@ describe("the offline page, when the browser does not say offline (#1384 asserti
     expect(text).not.toMatch(/connection/iu);
   });
 
-  it("try again unregisters every registration, then reloads, in that order", async () => {
-    const log = /** @type {string[]} */ ([]);
-    const registration = (name) => ({ unregister: vi.fn(async () => { log.push(`unregister ${name}`); return true; }) });
-    const first = registration("a");
-    const second = registration("b");
-    const getRegistrations = vi.fn(async () => { log.push("getRegistrations"); return [first, second]; });
-    const loaded = await load({ onLine: true, serviceWorker: { getRegistrations } }, log);
+  /** A worker stub: records what the page posts, answers on the port when told to. */
+  const controllerStub = (answer) => {
+    const posted = /** @type {any[]} */ ([]);
+    const controller = { postMessage: vi.fn((message, transfer) => { posted.push(message); if (answer) transfer?.[0]?.postMessage("ok"); }) };
+    return { controller, posted };
+  };
+  const reloads = (log) => log.filter((entry) => entry === "reload").length;
+
+  it("with a controlling worker, try again posts orbit:direct, reloads once on the answer, and never touches the registrations", async () => {
+    const { controller, posted } = controllerStub(true);
+    const getRegistrations = vi.fn(async () => []);
+    const loaded = await load({ onLine: true, serviceWorker: { controller, getRegistrations } });
     tryAgain(loaded.win).click();
-    await until(() => log.includes("reload"));
-    expect(first.unregister).toHaveBeenCalledTimes(1);
-    expect(second.unregister).toHaveBeenCalledTimes(1);
-    expect(log[0]).toBe("getRegistrations");
-    expect(log.at(-1)).toBe("reload");
-    expect(log.slice(1, -1).sort()).toEqual(["unregister a", "unregister b"]);
+    await until(() => loaded.log.includes("reload"));
+    expect(posted).toEqual([{ type: "orbit:direct" }]);
+    await new Promise((resolve) => setTimeout(resolve, 1400));
+    expect(reloads(loaded.log)).toBe(1);
+    expect(getRegistrations).not.toHaveBeenCalled();
+    expect(loaded.errors).toEqual([]);
+  });
+
+  it("with a worker that never answers, it reloads once after the wait, not before", async () => {
+    const { controller, posted } = controllerStub(false);
+    const unregister = vi.fn(async () => true);
+    const getRegistrations = vi.fn(async () => [{ unregister }]);
+    const loaded = await load({ onLine: true, serviceWorker: { controller, getRegistrations } });
+    tryAgain(loaded.win).click();
+    expect(posted).toEqual([{ type: "orbit:direct" }]);
+    expect(reloads(loaded.log)).toBe(0);
+    await vi.waitFor(() => expect(reloads(loaded.log)).toBe(1), { timeout: 3000 });
+    await new Promise((resolve) => setTimeout(resolve, 1400));
+    expect(reloads(loaded.log)).toBe(1);
+    expect(unregister).not.toHaveBeenCalled();
+    expect(getRegistrations).not.toHaveBeenCalled();
+  });
+
+  it("with no controlling worker, it reloads at once and posts nothing", async () => {
+    const getRegistrations = vi.fn(async () => []);
+    const loaded = await load({ onLine: true, serviceWorker: { controller: null, getRegistrations } });
+    tryAgain(loaded.win).click();
+    expect(reloads(loaded.log)).toBe(1);
+    expect(getRegistrations).not.toHaveBeenCalled();
     expect(loaded.errors).toEqual([]);
   });
 });
@@ -128,6 +159,18 @@ describe("the offline page is self-contained (#1384 assertion 4)", () => {
     expect(SOURCE).not.toMatch(/XMLHttpRequest/u);
     const images = [...SOURCE.matchAll(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/giu)].map((m) => m[1]);
     expect(images).toEqual(["/icon.svg"]);
+  });
+
+  it("does not mention unregister anywhere in its source", () => {
+    expect(SOURCE).not.toMatch(/unregister/iu);
+  });
+
+  it("shows exactly the agreed visible text in each state", async () => {
+    const offline = await load({ onLine: false });
+    expect(visibleText(offline.win)).toBe("Orbit You're offline. Orbit will carry on when the connection is back. try again");
+    const unknown = await load({ onLine: true });
+    expect(visibleText(unknown.win)).toBe(
+      "Orbit Orbit couldn't reach its server, and doesn't know why. It may be down, or something between you and it may be in the way. Trying again asks the browser directly, so it can show its own message if it has one. try again");
   });
 
   it("carries both texts in the one file, and picks between them by script", () => {
