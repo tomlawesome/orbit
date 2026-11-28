@@ -307,16 +307,23 @@ describe("the update record (#1985)", () => {
     expect(stagingLeftovers(targetDir)).toEqual([]);
   });
 
-  it("is left with the files copy while the update is unfinished (the start failed), the backup kept", () => {
+  // #1987 replaces the "left unfinished" ending: a start that fails after the commit is rolled back from
+  // the files copy; when step 5 passes the record is written rolled-back, then the copy and the record are
+  // removed, and the backup is kept (#1987 body step 5, note 74182 on the record).
+  it("when the start fails, the files copy is used to roll back, then the copy and the record are removed, the backup kept (#1987)", () => {
     const targetDir = installed();
     const envBefore = readFileSync(join(targetDir, ".env-orbit"), "utf8");
     const result = update(targetDir, ["--plain", "--update"], { FAKE_COMPOSE_UP_FAIL: "1" });
     expect(result.status).toBe(1);
+    const events = eventsOf(result.stdout);
+    expect(events.some((event) => /^phase=rollback component=installer state=completed /u.test(event)), "a completed rollback").toBe(true);
+    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe(envBefore);
     const stamps = readdirSync(join(targetDir, "orbit-install-backups"));
-    expect(stamps).toHaveLength(1);
-    const folder = join(targetDir, "orbit-install-backups", stamps[0]);
-    expect(parseRecord(readFileSync(join(folder, "update-record"), "utf8")).state).toBe("started");
-    expect(readFileSync(join(folder, "files", ".env-orbit"), "utf8")).toBe(envBefore);
+    for (const stamp of stamps) {
+      const folder = join(targetDir, "orbit-install-backups", stamp);
+      expect(existsSync(join(folder, "update-record")), "the record is removed").toBe(false);
+      expect(existsSync(join(folder, "files")), "the files copy is removed").toBe(false);
+    }
     expect(existsSync(backupPathOf(result.stdout))).toBe(true);
   });
 });
