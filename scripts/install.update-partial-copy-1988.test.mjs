@@ -238,8 +238,11 @@ describe("a stopped copy under a `backed-up` record (#1988, Q)", () => {
   });
 });
 
-describe("an install stopped inside the copy, no update record (#1988, Q)", () => {
-  it("Repair --execute removes the staging folder with the Repair line and changes nothing else", async () => {
+// Note 75063 (clarifying Q): for a first install Q's Repair sentence is withdrawn; the way out is the
+// engine's existing refusal on the re-run (#383, #1212). For an installed folder with no update record
+// it stands: Repair removes the unfinished copy with Q's line.
+describe("a first install stopped inside the copy (#1988, Q as clarified by note 75063)", () => {
+  it("the re-run gives the engine's interrupted-install refusal and changes nothing; once the person removes what it names, the install completes", async () => {
     const dir = makeTarget();
     makePreprovisionedDeployment(dir);
     const stateDir = scratchDir("state-1988-install");
@@ -251,17 +254,55 @@ describe("an install stopped inside the copy, no update record (#1988, Q)", () =
     expect(run.signalSent).toBe(true);
     const staging = stagingOf(dir);
     expect(staging).toHaveLength(1);
+    expect(existsSync(join(dir, staging[0], "rollback", "original.partial"))).toBe(true);
+    expect(existsSync(join(dir, staging[0], "rollback", "original"))).toBe(false);
     expect(existsSync(join(dir, "scripts", "repair.sh")), "the stopped first install wrote no file, Repair included").toBe(false);
-    // The person runs this release's Repair from the folder; the stopped install never put it there.
-    mkdirSync(join(dir, "scripts"), { recursive: true, mode: 0o755 });
-    cpSync(join(repositoryRoot, "scripts", "repair.sh"), join(dir, "scripts", "repair.sh"));
+
+    const before = exactTree(dir);
+    const again = runInstall(dir, { FAKE_STATE_DIR: scratchDir("state-1988-install-again") }, ["--plain", "--install"]);
+    expect(again.status).not.toBe(0);
+    const refusal = new RegExp(
+      `A previous install attempt was interrupted and left (?:\\S+ )*${staging[0].replaceAll(".", "\\.")}(?: \\S+)* behind in this directory\\. Review its contents, then remove (?:it|them) \\(safe once you have confirmed no install is still in progress\\) and retry\\.`,
+      "u",
+    );
+    expect(again.stdout + again.stderr).toMatch(refusal);
+    expect(exactTree(dir)).toEqual(before);
+    expect(stagingOf(dir)).toEqual(staging);
+    expect(existsSync(join(dir, LOCK_NAME))).toBe(true);
+    expect(preRestore(dir)).toEqual([]);
+    // No Compose call on the deployment; the installer's read-only `docker compose version` probe is not one.
+    expect(again.calls.split("\n").filter((line) => /\bcompose\b/u.test(line) && line.trim() !== "docker compose version")).toEqual([]);
+
+    rmSync(join(dir, staging[0]), { recursive: true });
+    rmSync(join(dir, LOCK_NAME));
+    const fresh = runInstall(dir, { FAKE_STATE_DIR: scratchDir("state-1988-install-fresh") }, ["--plain", "--install"]);
+    expect(fresh.status, fresh.stderr).toBe(0);
+    expect(stagingOf(dir)).toEqual([]);
+    expect(existsSync(join(dir, "scripts", "repair.sh"))).toBe(true);
+  });
+});
+
+describe("an installed folder with no update record, stopped inside the copy (#1988, Q as clarified by note 75063)", () => {
+  it("Repair --execute removes the staging folder with the Repair line and changes nothing else", async () => {
+    // A configuration run does not go through the engine's copy, so: an update killed there, its
+    // `backed-up` record then removed, the staging folder still the engine's own (note 75063).
+    const dir = installed();
+    await killedInCopy(dir);
+    const records = updateRecords(dir);
+    expect(records).toHaveLength(1);
+    rmSync(join(dir, "orbit-install-backups", records[0]));
+    expect(updateRecords(dir)).toEqual([]);
+    const staging = stagingOf(dir);
+    expect(staging).toHaveLength(1);
+    expect(existsSync(join(dir, staging[0], "rollback", "original.partial"))).toBe(true);
+    expect(existsSync(join(dir, "scripts", "repair.sh"))).toBe(true);
     lockGoneStale(dir);
-    const before = Object.fromEntries(Object.entries(exactTree(dir)).filter(([name]) => !name.startsWith(".orbit-install-staging.") && name !== ".orbit-engine.lock"));
+    const before = managedState(dir);
     const repaired = runOwner(dir, { shims: privShims(dir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60 });
     expect(repaired.stderr, repaired.stdout).toMatch(REPAIR_REMOVED);
     expect(stagingOf(dir)).toEqual([]);
     expect(preRestore(dir)).toEqual([]);
-    expect(Object.fromEntries(Object.entries(exactTree(dir)).filter(([name]) => name !== ".orbit-engine.lock"))).toEqual(before);
+    expect(managedState(dir)).toEqual(before);
   });
 });
 
