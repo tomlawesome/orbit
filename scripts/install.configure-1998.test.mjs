@@ -22,12 +22,13 @@
 //   declined update does today".
 // - "Nothing to change" ends as Exit does: 130.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import {
+  appendLocalModelProfile,
   copyInstalledFolder,
   fakeBackupAssetsEnv,
   makePreprovisionedDeployment,
@@ -53,6 +54,17 @@ function installedTemplate() {
 }
 let template;
 const installed = () => copyInstalledFolder((template ??= installedTemplate()));
+/** The installed folder moved onto another profile's settings, so its plan run reports that profile (#2001: the apply run gets the plan's values). */
+const installedOn = (profile) => {
+  const dir = installed();
+  appendLocalModelProfile(dir, "llama3.2:3b");
+  if (profile === "full") {
+    // As the profile wizard saves the full stack: processing and ai together, with the local Tika (the keys exist already, so replaced in place).
+    const file = join(dir, ".env-orbit");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/^COMPOSE_PROFILES=.*$/mu, "COMPOSE_PROFILES=processing,ai").replace(/^TIKA_URL=.*$/mu, "TIKA_URL=http://orbit-tika:9998"));
+  }
+  return dir;
+};
 
 const ownEnv = () => {
   const own = recognisedVolume("orbit");
@@ -186,7 +198,7 @@ describe("install.sh: a Configure plan goes through the update's plan, backup an
   });
 
   it("a kept local-model profile: ORBIT_INSTALL_CONFIGURE_PROFILE is not set on the apply run, the scanner variable is", () => {
-    const result = run(installed(), ["--plain"], configureEnv({ profile: "full", scanner: "off" }));
+    const result = run(installedOn("full"), ["--plain"], configureEnv({ profile: "full", scanner: "off" }));
     const apply = result.engineRuns[2];
     expect(apply, result.stdout + result.stderr).toBeDefined();
     expect(apply.env).not.toHaveProperty(CONFIGURE_PROFILE);
@@ -195,7 +207,7 @@ describe("install.sh: a Configure plan goes through the update's plan, backup an
   });
 
   it.each([["ai"], ["full"]])("a kept %s profile: the same", (profile) => {
-    const result = run(installed(), ["--plain"], configureEnv({ profile, scanner: "on" }));
+    const result = run(installedOn(profile), ["--plain"], configureEnv({ profile, scanner: "on" }));
     const apply = result.engineRuns[2];
     expect(apply, result.stdout + result.stderr).toBeDefined();
     expect(apply.env).not.toHaveProperty(CONFIGURE_PROFILE);
@@ -239,12 +251,14 @@ const changedAfterPlan = (what) =>
   `The deployment changed after this update was planned (${what}); nothing was changed. Run the update again to plan it afresh.`;
 
 describe("install.sh: ORBIT_INSTALL_SCANNER and a Configure's apply run (#1998 review)", () => {
-  it("exported by the caller, it reaches the plan run (which says it is ignored) and not the apply run", () => {
+  it("exported by the caller, it reaches the choosing run (which says it is ignored) and neither the plan run nor the apply run (#2001)", () => {
     const result = run(installed(), ["--plain"], configureEnv({}, { ORBIT_INSTALL_SCANNER: "on" }));
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    const [plan, apply] = planAndApply(result);
+    const [choose, plan, apply] = result.engineRuns;
+    expect(choose.rest).toContain("--choose");
+    expect(choose.env.ORBIT_INSTALL_SCANNER).toBe("on");
     expect(plan.rest).toContain("--plan");
-    expect(plan.env.ORBIT_INSTALL_SCANNER).toBe("on");
+    expect(plan.env).not.toHaveProperty("ORBIT_INSTALL_SCANNER");
     expect(apply.rest).toContain("--planned");
     expect(apply.env).not.toHaveProperty("ORBIT_INSTALL_SCANNER");
     expect(apply.env[CONFIGURE_SCANNER]).toBe("off");
