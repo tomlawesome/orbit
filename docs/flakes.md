@@ -723,6 +723,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 1/2 (job 67812, a retry) · `check-svelte-server-parse.mjs over web/src: the child was killed after its 30000ms deadline` on a loaded runner; the change (batch-a's dev catch-up) touches neither. First sighting.
 - 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · `check-svelte-server-parse.mjs over web/src: the child was killed after its 30000ms deadline`; host load about 6. Third sighting (the first two are under the earlier heading of this name and the line above: 2026-11-20, !1433, pipeline 4912, job 58965; 2026-11-26, !1507, pipeline for !1507, job 67812): needs an issue.
+- 2026-11-28 · !1518 4da8d1e1 · pipeline 5735 / fast 1/2 retry (job 70168, retried again as job 70195) · the same 30000ms child deadline over web/src, the only failure in the shard, load average about 4. Fourth sighting (#2003).
 
 ## scripts/install.model-and-restarts.test.mjs "install.sh: the confirmed model download (#1456 decision, #1474) > when the download succeeds: it runs through the orbit-ollama-model-pull service"
 
