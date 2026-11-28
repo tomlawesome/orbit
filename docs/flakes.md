@@ -777,3 +777,11 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## src/lib/backup-restore-cli.test.ts "runImportRecoveryBundle > O2-R1: a signal ends the import where it stands; recovery is the next run's job > a SIGTERM while the inner restore is staging ends the import by the signal and leaves the original key in .import-rollback"
 
 - 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 2/2 (job 68926, a second retry) · `Test timed out in 20000ms` at :2171 after 22.1 s, with the host load between 5 and 15; the same commit passed it in jobs 68775 and 68860. The third run of this shard to lose one different process-starting test to a timeout (see #1992). First sighting.
+
+## scripts/repair-owner-producer-1935.test.mjs "#1935: the owner step's limit excludes root's producer > control: the same run with no encryption delay rotates as before"
+
+- 2026-11-28 · !1516 a8bc7928 (CI and readiness scripts, a policy JSON, a test harness and the changelog; touches neither test) · pipeline 5705 / fast 1/2 (job 69568, a 1054 s run) · the step smtp-owner-write "timed out after 2 s and was stopped", so the checkpoint was reported as failed; host load about 34-100 after a reboot. Retried as job 69686. Second sighting: the first is in batch-a's copy of this file (2026-11-26, !1497, pipeline 5496, job 66225) and joins this heading when batch-a lands.
+
+## scripts/install.backups.test.mjs "install.sh: the rollback lists first, stops briefly and names the real cause (R1) > a slow but healthy `compose down` (4 s) is not a timeout: the rollback completes, no cause line, all three volumes removed (guards FR2)"
+
+- 2026-11-28 · !1516 a8bc7928 (CI and readiness scripts, a policy JSON, a test harness and the changelog; no installer code) · pipeline 5705 / fast 1/2 (job 69568, a 1054 s run) · `expected 'Orbit installer: Free space: 53211 MB…' not to contain 'Docker did not finish within'`: the test took 15.9 s and the fake's 4 s `compose down` overran the 8 s limit; host load about 34-100 after a reboot. Third sighting: the first two are in batch-a's copy of this file (2026-10-23, !1088, pipeline 2932, job 38895; 2026-11-26, !1498, pipeline 5558, job 67132), and a third sighting gets an issue, which is not filed yet.
