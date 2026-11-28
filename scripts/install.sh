@@ -395,6 +395,20 @@ update_plan_from="" update_plan_to="" update_rollback_reached="" update_exit_sta
 gate_reason="" gate_message="" gate_lookup="" rb_room_note=0 rollback_room=""
 declare -a rollback_entries=() rollback_added=()
 rollback_keep_staged=""
+# #1988: an earlier run's record, read before the plan run (rulings G and
+# I). update_resume=1 when this run resumes it; update_resume_taken=1 once
+# the record is this run's (its pid written in), after which the exit never
+# removes it. The records set aside (renamed .stopped) once the plan passes,
+# and every other record seen then, compared again after this run's own
+# record is written.
+update_resume=0 update_resume_taken=0
+update_resume_dir="" update_resume_state="" update_resume_from_image="" update_resume_backup=""
+update_resume_from_version="" update_resume_from_digest="" update_resume_staging="" update_resume_staging_action=""
+update_resume_keep_dir="" update_resume_stopped_on="" update_own_pid_start="" update_own_pid_start_read=0 proc_start=""
+declare -a update_set_aside=() update_others_seen=()
+declare -A ur=()
+ur_has_pid=0
+staging_count=0 staging_path="" staging_marked=0 staging_original=0 staging_real=0
 
 # installer-ui.sh renders this script's own phases (build note F6). It is
 # sourced only from the deployment the engine has just committed, which the
@@ -1123,6 +1137,15 @@ run_engine() {
   case "$stage" in
     plan)
       stage_args+=(--plan)
+      # #1988: a resumed update's review is the resume's (note 72943).
+      if [[ "$update_resume" == 1 ]]; then
+        docker_args+=(
+          -e ORBIT_INSTALL_RESUME_FROM_VERSION="$update_resume_from_version"
+          -e ORBIT_INSTALL_RESUME_FROM_DIGEST="$update_resume_from_digest"
+          -e ORBIT_INSTALL_RESUME_BACKUP="$update_resume_backup"
+          -e ORBIT_INSTALL_RESUME_BACKUP_TAKEN="$(stat -c %Y -- "$update_resume_backup" 2>/dev/null || printf 0)"
+        )
+      fi
       # #2001: a Configure's answers, set by the main script after the choosing run.
       [[ -z "${ORBIT_INSTALL_CONFIGURE_PROFILE+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_PROFILE)
       [[ -z "${ORBIT_INSTALL_CONFIGURE_SCANNER+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_SCANNER)
@@ -1137,11 +1160,20 @@ run_engine() {
       [[ "$update_database_down" != 1 ]] || docker_args+=(-e ORBIT_INSTALL_DATABASE_DOWN=1)
       ;;
     apply | apply-ask)
-      # No apply run of an update without a verified backup (#1985).
-      [[ "$update_record_state" == backed-up && -n "$update_backup_path" && -n "$update_files_dir" ]] ||
-        fail_with backup-unverified retry "The update has no verified backup, so it was not applied. Run the update again."
+      # No apply run of an update without a verified backup (#1985). A
+      # resumed one (#1988) has its record's, checked before the plan run,
+      # and its files/ copy already: the apply run keeps the files it
+      # replaces (the new ones, as they are) in a copy of its own.
+      if [[ "$update_resume_taken" == 1 ]]; then
+        [[ "$update_record_state" =~ ^(committed|started)$ && -n "$update_backup_path" && -n "$update_resume_keep_dir" ]] ||
+          fail_with backup-unverified retry "The update has no verified backup, so it was not applied. Run the update again."
+        docker_args+=(-e ORBIT_INSTALL_UPDATE_FILES_DIR="$update_resume_keep_dir")
+      else
+        [[ "$update_record_state" == backed-up && -n "$update_backup_path" && -n "$update_files_dir" ]] ||
+          fail_with backup-unverified retry "The update has no verified backup, so it was not applied. Run the update again."
+        docker_args+=(-e ORBIT_INSTALL_UPDATE_FILES_DIR="$update_files_dir")
+      fi
       update_apply_started=1
-      docker_args+=(-e ORBIT_INSTALL_UPDATE_FILES_DIR="$update_files_dir")
       stage_args+=(--planned)
       # What the plan saw, still in engine_outcome: the apply run refuses
       # when the deployment no longer matches it (#1984 review).
@@ -2383,9 +2415,13 @@ smtp_copy_tmp_name() {
 # undo_copy_folder_qualifies <folder>: <folder> is a real dated folder (not a
 # symlink) directly inside a real orbit-install-backups, readable, holding
 # nothing but the names the installer and repair.sh write there, each a
-# regular file: no symlink, no sub-folder, nothing else.
+# regular file: no symlink, no sub-folder, nothing else. #1988 ruling H: a
+# stopped update's folder qualifies too: update-record*.stopped files, with
+# its files/ and update-added/ folders, which hold only regular files and
+# folders, no link anywhere inside.
 undo_copy_folder_qualifies() {
-  local folder="$1" root="${target_dir}/orbit-install-backups" entry saved_options status=0
+  local folder="$1" root="${target_dir}/orbit-install-backups" entry saved_options status=0 stopped=0 found
+  local -a folders=()
   [[ "${folder%/*}" == "$root" && "${folder##*/}" =~ $undo_copy_folder_pattern ]] || return 1
   [[ -d "$root" && ! -L "$root" && -d "$folder" && ! -L "$folder" && -r "$folder" && -x "$folder" ]] || return 1
   saved_options="$(shopt -p nullglob dotglob)" || true
@@ -2393,20 +2429,39 @@ undo_copy_folder_qualifies() {
   for entry in "$folder"/*; do
     case "${entry##*/}" in
       .env-orbit | "$smtp_overlay_file" | "$smtp_copy_marker" | .env-orbit.smtp-copy.tmp) ;;
+      update-record.stopped | update-record.[2-9].stopped) stopped=1 ;;
+      files | update-added)
+        [[ -d "$entry" && ! -L "$entry" ]] || { status=1; break; }
+        folders+=("$entry")
+        continue
+        ;;
       *) smtp_copy_tmp_name "${entry##*/}" || { status=1; break; } ;;
     esac
     is_regular_non_symlink_file "$entry" || { status=1; break; }
   done
   eval "$saved_options"
-  return "$status"
+  ((status == 0)) || return 1
+  ((${#folders[@]} == 0)) || ((stopped == 1)) || return 1
+  for entry in "${folders[@]}"; do
+    found="$(find "$entry" ! -type f ! -type d -print -quit 2>&1)" || return 1
+    [[ -z "$found" ]] || return 1
+  done
+  return 0
 }
 
-# undo_copy_size <folder>: the total size of its files, for a person to read.
+# undo_copy_size <folder>: the total size of its files, those inside a
+# stopped update's files/ and update-added/ included, for a person to read.
 undo_copy_size() {
   local file bytes total=0 saved_options
   saved_options="$(shopt -p nullglob dotglob)" || true
   shopt -s nullglob dotglob
   for file in "$1"/*; do
+    if [[ -d "$file" && ! -L "$file" ]]; then
+      while IFS= read -r bytes; do
+        [[ "$bytes" =~ ^[0-9]+$ ]] && total=$((total + bytes))
+      done < <(find "$file" -type f -printf '%s\n' 2>/dev/null)
+      continue
+    fi
     bytes="$(wc -c < "$file" 2>/dev/null)" || bytes=0
     total=$((total + ${bytes//[^0-9]/}))
   done
@@ -3073,6 +3128,11 @@ print_completion_screen() {
 update_write_record() {
   local tmp=""
   [[ -n "$update_record" ]] || return 1
+  # #1988 ruling I: this run's pid and its start time, read once.
+  if [[ "$update_own_pid_start_read" != 1 ]]; then
+    update_own_pid_start_read=1
+    if update_process_start "$$"; then update_own_pid_start="$proc_start"; fi
+  fi
   # mktemp makes the file 0600; the lines are written by the shell itself,
   # with no subshell a signal could end part way.
   if held_capture_line 0 mktemp "${update_record}.XXXXXX" && tmp="$held_out" && [[ -n "$tmp" ]] &&
@@ -3081,7 +3141,8 @@ update_write_record() {
         printf 'to-image=%s\n' "$resolved_reference" &&
         if [[ -n "$update_backup_path" ]]; then printf 'backup=%s\n' "$update_backup_path"; fi &&
         printf 'state=%s\n' "$1" &&
-        if [[ "$1" == rolling-back ]]; then printf 'step=%s\nreached=%s\n' "$2" "$update_rollback_reached"; fi
+        if [[ "$1" == rolling-back ]]; then printf 'step=%s\nreached=%s\n' "$2" "$update_rollback_reached"; fi &&
+        printf 'pid=%s\npid-start=%s\n' "$$" "$update_own_pid_start"
     } >"$tmp" &&
     held_or_plain chmod 600 -- "$tmp" &&
     held_or_plain mv -f -- "$tmp" "$update_record"; then
@@ -3179,14 +3240,12 @@ update_backup_refused() {
 # update_keep_earlier_records: decision 6. A record an earlier run left is
 # renamed in place to update-record.stopped (.2.stopped and on when that is
 # taken) and named; one that cannot be kept aside refuses the update.
+#
+# #1988: only the records update_read_earlier_records set aside (dead, and
+# nothing to resume or refuse), never one found later.
 update_keep_earlier_records() {
-  local saved_options path stopped suffix
-  local -a records=()
-  saved_options="$(shopt -p nullglob)" || true
-  shopt -s nullglob
-  records=("$backup_root"/*/update-record)
-  eval "$saved_options"
-  for path in "${records[@]}"; do
+  local path stopped suffix
+  for path in "${update_set_aside[@]}"; do
     [[ "${path%/update-record}" != "$update_record_dir" ]] || continue
     [[ -d "${path%/update-record}" && ! -L "${path%/update-record}" ]] || continue
     stopped=""
@@ -3201,6 +3260,373 @@ update_keep_earlier_records() {
     fi
     printf 'Orbit installer: an earlier update in this folder did not finish; its record is kept as %s.\n' "$(printf '%q' "$stopped")" >&2 || true
   done
+}
+
+# --- an earlier run's record (#1988) ------------------------------------------
+#
+# Write-ahead record read on the next start (the #1573 design, "When the
+# machine stops mid-update"; rulings G-I, note 74625, clarified by note
+# 74757). Before the plan run, changing nothing, an update reads every
+# orbit-install-backups/*/update-record another run left: a live one stops
+# it (I); a dead one is resumed, refused, or set aside, by its state read
+# against the folder (G). The plan run sees no record of this run's (#1985):
+# once the plan has passed, this run writes its own record, reads the others
+# again, and only then renames any or takes one over. The ruling's order
+# (own record first, then the others) is kept by that second reading.
+
+readonly update_stopped_writing_text="an earlier update in this folder was stopped while it was writing its files, so this update did not start. Run Repair from this folder, which puts the previous files back, then run the update again."
+readonly update_does_not_match_text="an earlier update in this folder did not finish, and what it left does not match its record, so nothing was touched. Run Repair from this folder to see what stands."
+
+# update_process_start <pid>: field 22 of /proc/<pid>/stat, the process's
+# start time, into proc_start. Returns 2 when no process has that pid, 1
+# when that cannot be told or the time cannot be read, 0 when read.
+update_process_start() {
+  local stat="" rest
+  local -a fields=()
+  proc_start=""
+  [[ "$1" =~ ^[1-9][0-9]{0,9}$ && -r /proc/self/stat ]] || return 1
+  [[ -e "/proc/$1" ]] || return 2
+  if ! { IFS= read -r stat || [[ -n "$stat" ]]; } <"/proc/$1/stat" 2>/dev/null; then
+    [[ -e "/proc/$1" ]] || return 2
+    return 1
+  fi
+  rest="${stat##*) }"
+  read -ra fields <<<"$rest"
+  proc_start="${fields[19]:-}"
+  [[ "$proc_start" =~ ^[0-9]+$ ]] || { proc_start=""; return 1; }
+  return 0
+}
+
+# update_parse_record <path>: the record's lines into ur (ur_has_pid=1 when
+# it has a pid= line). Returns 1 when it is not a readable regular file.
+update_parse_record() {
+  local line key
+  ur=()
+  ur_has_pid=0
+  [[ -f "$1" && ! -L "$1" && -r "$1" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == ?*=* ]] || continue
+    key="${line%%=*}"
+    case "$key" in
+      from-image | to-image | backup | state | step | reached | pid | pid-start)
+        ur["$key"]="${line#*=}"
+        [[ "$key" != pid ]] || ur_has_pid=1
+        ;;
+    esac
+  done <"$1" || return 1
+  return 0
+}
+
+# update_record_is_live: ruling I, for the record in ur. Dead only when that
+# can be shown: no pid= line (written before #1988), no process with that
+# pid, or that process started at another time. Anything else is live, a
+# start time that cannot be read on either side included.
+update_record_is_live() {
+  local status=0
+  [[ "$ur_has_pid" == 1 ]] || return 1
+  update_process_start "${ur[pid]:-}" || status=$?
+  ((status != 2)) || return 1
+  ((status == 0)) || return 0
+  [[ -z "${ur[pid-start]:-}" || "${ur[pid-start]}" == "$proc_start" ]]
+}
+
+# update_read_staging: the engine's .orbit-install-staging* folders here:
+# how many, and for one, whether it is a real folder, has its `committed`
+# marker and still holds rollback/original.
+update_read_staging() {
+  local saved_options
+  local -a entries=()
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  entries=(.orbit-install-staging*)
+  eval "$saved_options"
+  staging_count=${#entries[@]} staging_path="" staging_marked=0 staging_original=0 staging_real=0
+  ((staging_count == 1)) || return 0
+  staging_path="${target_dir}/${entries[0]}"
+  [[ -d "$staging_path" && ! -L "$staging_path" && ! -L "${staging_path}/rollback" ]] || return 0
+  staging_real=1
+  ! is_regular_non_symlink_file "${staging_path}/committed" || staging_marked=1
+  [[ ! -e "${staging_path}/rollback/original" && ! -L "${staging_path}/rollback/original" ]] || staging_original=1
+  return 0
+}
+
+# update_files_copy_matches <dir> <from-image>: #1987 decision 5's checks on
+# a copy of the previous files: a real folder, a regular .env-orbit, its
+# ORBIT_IMAGE the record's from-image.
+update_files_copy_matches() {
+  [[ -n "$2" && -d "$1" && ! -L "$1" ]] && is_regular_non_symlink_file "$1/.env-orbit" &&
+    read_environment_value_into ORBIT_IMAGE "$1/.env-orbit" 2>/dev/null && [[ "$environment_value" == "$2" ]]
+}
+
+# update_refuse_earlier <action> <message>: the run stops, its own record
+# (when written) and dated folder gone again; nothing else was touched.
+update_refuse_earlier() {
+  installer_ui_phase=backup
+  installer_ui_component=backup
+  update_remove_record || true
+  fail_with failure "$1" "$2"
+}
+
+# update_refuse_repair <message>: a refusal whose one command is Repair's check.
+update_refuse_repair() {
+  rollback_recovery_command="bash scripts/repair.sh --check"
+  update_refuse_earlier repair "$1"
+}
+
+# update_refuse_running <pid>: ruling I's line, before every other rule.
+update_refuse_running() {
+  update_refuse_earlier retry "another update is running in this folder (process ${1//[[:cntrl:]]/}). Nothing was changed. Wait for it to finish, then run the update again if it is still needed."
+}
+
+# update_refuse_rollback_interrupted: a dead rolling-back record (in ur).
+# The body's sentence, with the command #1987's table gives for the step
+# the rollback stopped at (note 1988 decisions, "Found on the way").
+update_refuse_rollback_interrupted() {
+  local backup="${ur[backup]:-}" command="bash scripts/repair.sh --check" finish="" quoted_dir quoted_backup
+  printf -v quoted_dir '%q' "$update_backup_dir"
+  if [[ "${ur[step]:-}" == data ]]; then
+    if [[ -e .orbit-restore-pending || -L .orbit-restore-pending || -e "${update_backup_dir}/.orbit-restore/restore.journal" ]]; then
+      command="bash scripts/restore.sh --recover"
+      [[ "$update_backup_dir" == "${target_dir}/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
+      finish=" (or bash scripts/restore.sh --finish if Orbit is running the restored data)"
+    elif [[ "$backup" == /* && "$backup" != *[[:cntrl:]]* ]]; then
+      printf -v quoted_backup '%q' "$backup"
+      command="ORBIT_BACKUP_DIR=${quoted_dir} bash scripts/restore.sh ${quoted_backup}"
+    fi
+  fi
+  rollback_recovery_command="$command"
+  update_refuse_earlier repair "The last update's rollback was interrupted. Keep Orbit stopped and run ${command}${finish}, then run the update again."
+}
+
+# update_read_earlier_records: before the plan run, changing nothing. Sets
+# update_others_seen, update_set_aside and, for a record to resume,
+# update_resume=1 with what the resume needs; every refusal ends the run.
+update_read_earlier_records() {
+  local root="${target_dir}/orbit-install-backups" saved_options path dir state files from_image live_image="" previous_image="" quoted
+  local -a records=() active=()
+  update_set_aside=() update_others_seen=()
+  update_resume=0
+  [[ -d "$root" && ! -L "$root" ]] || return 0
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  records=("$root"/*/update-record)
+  eval "$saved_options"
+  # I: a live record stops the run first, whatever its state.
+  for path in "${records[@]}"; do
+    dir="${path%/update-record}"
+    [[ "$dir" != "$update_record_dir" && -d "$dir" && ! -L "$dir" ]] || continue
+    update_others_seen+=("$path")
+    if update_parse_record "$path"; then
+      ! update_record_is_live || update_refuse_running "${ur[pid]:-}"
+    elif [[ -f "$path" && ! -L "$path" ]]; then
+      # A record that cannot be read cannot be shown dead.
+      update_refuse_repair "$update_does_not_match_text"
+    fi
+  done
+  if read_environment_value_into ORBIT_IMAGE 2>/dev/null; then live_image="$environment_value"; fi
+  if read_environment_value_into ORBIT_PREVIOUS_IMAGE 2>/dev/null; then previous_image="$environment_value"; fi
+  update_read_staging
+  # G: the dead records, by state. Stale: from-image is neither image here.
+  for path in "${update_others_seen[@]}"; do
+    dir="${path%/update-record}"
+    if ! update_parse_record "$path"; then
+      update_set_aside+=("$path")
+      continue
+    fi
+    from_image="${ur[from-image]:-}"
+    case "${ur[state]:-}" in
+      committed | started)
+        if [[ -n "$from_image" && ("$from_image" == "$live_image" || "$from_image" == "$previous_image") ]]; then
+          active+=("$path")
+        else
+          update_set_aside+=("$path")
+        fi
+        ;;
+      rolling-back) active+=("$path") ;;
+      backed-up)
+        if [[ -e "${dir}/files" || -L "${dir}/files" ]] || ((staging_count > 0)); then
+          active+=("$path")
+        else
+          update_set_aside+=("$path")
+        fi
+        ;;
+      *) update_set_aside+=("$path") ;;
+    esac
+  done
+  ((${#active[@]} > 0)) || return 0
+  # I: more than one: nothing is chosen between them.
+  ((${#active[@]} == 1)) || update_refuse_repair "$update_does_not_match_text"
+  path="${active[0]}"
+  dir="${path%/update-record}"
+  update_parse_record "$path" || update_refuse_repair "$update_does_not_match_text"
+  state="${ur[state]:-}"
+  from_image="${ur[from-image]:-}"
+  [[ "$state" != rolling-back ]] || update_refuse_rollback_interrupted
+  files="${dir}/files"
+  update_resume_staging="" update_resume_staging_action=""
+  if [[ "$state" == backed-up && ! -e "$files" && ! -L "$files" ]]; then
+    # G's rows with no files/ copy: the staging folder says where the
+    # engine stopped. Unmarked: while writing. Marked with the previous
+    # files still in it: inside the commit, after the commit point.
+    if ((staging_count == 1 && staging_real == 1 && staging_marked == 0)); then
+      update_refuse_repair "$update_stopped_writing_text"
+    fi
+    ((staging_count == 1 && staging_real == 1 && staging_original == 1)) &&
+      [[ -d "${staging_path}/rollback/original" && ! -L "${staging_path}/rollback/original" ]] ||
+      update_refuse_repair "$update_does_not_match_text"
+    update_resume_staging_action=finish
+    files="${staging_path}/rollback/original"
+  elif ((staging_count > 0)); then
+    # Only a marked staging folder that holds nothing to restore from goes
+    # (before the apply run, which would refuse it); any other is not known.
+    ((staging_count == 1 && staging_real == 1 && staging_marked == 1 && staging_original == 0)) ||
+      update_refuse_repair "$update_does_not_match_text"
+    update_resume_staging_action=remove
+  fi
+  update_resume_staging="$staging_path"
+  # The copy is the previous files, the folder holds the new ones, and this
+  # run installs the build the record was going to.
+  update_files_copy_matches "$files" "$from_image" || update_refuse_repair "$update_does_not_match_text"
+  [[ -n "${ur[to-image]:-}" && "${ur[to-image]}" == "$live_image" && "${ur[to-image]}" == "$resolved_reference" ]] ||
+    update_refuse_repair "$update_does_not_match_text"
+  # Never resumed without its recovery point.
+  update_resume_backup="${ur[backup]:-}"
+  if [[ "$update_resume_backup" != /* || "$update_resume_backup" == *[[:cntrl:]]* ]] ||
+    ! is_regular_non_symlink_file "$update_resume_backup"; then
+    printf -v quoted '%q' "${update_resume_backup//[[:cntrl:]]/}"
+    update_refuse_repair "an earlier update in this folder did not finish, and the backup its record names, ${quoted}, is not there, so this update did not start and nothing was touched. That backup is the only way back to the version before that update; put it back, or run Repair from this folder to see what stands."
+  fi
+  update_resume_from_version=none
+  if read_environment_value_into ORBIT_CONFIG_APPLIED_VERSION "${files}/.env-orbit" 2>/dev/null &&
+    [[ "$environment_value" =~ $semver_pattern ]]; then
+    update_resume_from_version="$environment_value"
+  fi
+  update_resume_from_digest=none
+  [[ ! "${from_image##*@}" =~ ^sha256:[0-9a-f]{64}$ ]] || update_resume_from_digest="${from_image##*@}"
+  update_resume=1
+  update_resume_dir="$dir"
+  update_resume_state="$state"
+  update_resume_from_image="$from_image"
+  update_resume_when
+}
+
+# update_resume_when: when the interrupted update stopped (its record's
+# last write, in the machine's own zone), read before this run writes it.
+update_resume_when() {
+  local LC_ALL=C mtime
+  update_resume_stopped_on="an unknown time"
+  mtime="$(stat -c %Y -- "${update_resume_dir}/update-record" 2>/dev/null)" || mtime=""
+  [[ ! "$mtime" =~ ^[0-9]{1,12}$ ]] || printf -v update_resume_stopped_on '%(%-d %B %Y, %H:%M)T' "$mtime"
+}
+
+# update_say_resume: the body's line, before the plan run (and its review).
+update_say_resume() {
+  printf 'Orbit installer: Continuing the update to %s that stopped on %s; its backup %s is the way back.\n' \
+    "$(manifest_field "$release_manifest_path" version)" "$update_resume_stopped_on" "$update_resume_backup" >&2 || true
+}
+
+# update_write_own_record: this run's dated folder and its record,
+# backing-up, with its pid (ruling I).
+update_write_own_record() {
+  local saved_backup_dir="$backup_dir" saved_phase="$installer_ui_phase" saved_component="$installer_ui_component"
+  installer_ui_phase=backup
+  installer_ui_component=backup
+  backup_root="${target_dir}/orbit-install-backups"
+  backup_dir=""
+  prepare_backup_dir required
+  update_record_dir="$backup_dir"
+  backup_dir="$saved_backup_dir"
+  update_record_from_image="$(read_environment_value ORBIT_IMAGE 2>/dev/null || true)"
+  update_record_from_image="${update_record_from_image//[[:cntrl:]]/}"
+  update_record="${update_record_dir}/update-record"
+  update_files_dir="orbit-install-backups/${update_record_dir##*/}/files"
+  update_write_record backing-up ||
+    fail_with backup-failure retry "The update's record could not be written in $(printf '%q' "$update_record_dir"), so the update was not applied."
+  installer_ui_phase="$saved_phase"
+  installer_ui_component="$saved_component"
+}
+
+# update_claim_records: once the plan has passed (a resumed update: before
+# its plan run, see update_take_over_record). This run's own record,
+# then the others read again: one live now stops the run, one not there
+# before the plan is not known; only then are the dead ones set aside and a
+# resumed one taken over.
+update_claim_records() {
+  local saved_options path dir
+  local -a records=()
+  local -A seen=()
+  update_write_own_record
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  records=("$backup_root"/*/update-record)
+  eval "$saved_options"
+  for path in "${update_others_seen[@]}"; do seen["$path"]=1; done
+  for path in "${records[@]}"; do
+    dir="${path%/update-record}"
+    [[ "$dir" != "$update_record_dir" && -d "$dir" && ! -L "$dir" ]] || continue
+    if update_parse_record "$path" && update_record_is_live; then update_refuse_running "${ur[pid]:-}"; fi
+  done
+  for path in "${records[@]}"; do
+    dir="${path%/update-record}"
+    [[ "$dir" != "$update_record_dir" && -d "$dir" && ! -L "$dir" ]] || continue
+    [[ -n "${seen[$path]:-}" ]] || update_refuse_repair "$update_does_not_match_text"
+  done
+  update_keep_earlier_records
+  [[ "$update_resume" != 1 ]] || update_take_over_record
+}
+
+# update_take_over_record: G's resume, before the plan run, whose engine
+# refuses a folder with a staging folder in it. Under the deploy lock, each
+# checked again first: the commit's last move (rollback/original to the
+# record's files/, one rename), then the marked staging folder that holds
+# nothing to restore from. Then the record is this run's: written with its
+# pid (backed-up becomes committed), and the record this run wrote for
+# itself removed with its dated folder. The rollback is armed only once the
+# plan has passed: a No at the review, or a refusal, leaves the record for
+# the next run to resume, and never restores anything unasked.
+update_take_over_record() {
+  local own_record="$update_record" own_dir="$update_record_dir" staging="$update_resume_staging" ok=1 quoted new_state="$update_resume_state"
+  local files="${update_resume_dir}/files"
+  if [[ -n "$update_resume_staging_action" ]]; then
+    printf -v quoted '%q' "$staging"
+    deploy_lock_take ||
+      update_refuse_repair "The deploy lock could not be taken to finish an earlier update's files in ${quoted}, so this update did not start. Run Repair from this folder to see what stands."
+    if [[ "$update_resume_staging_action" == finish ]]; then
+      { [[ ! -e "$files" && ! -L "$files" ]] && is_regular_non_symlink_file "${staging}/committed" &&
+        [[ -d "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]] &&
+        mv -- "${staging}/rollback/original" "$files"; } || ok=0
+    fi
+    if ((ok == 1)); then
+      { [[ -d "$staging" && ! -L "$staging" ]] && is_regular_non_symlink_file "${staging}/committed" &&
+        [[ ! -e "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]] && rm -rf -- "$staging"; } || ok=0
+    fi
+    deploy_lock_release
+    ((ok == 1)) ||
+      update_refuse_repair "An earlier update's staging folder, ${quoted}, changed or could not be tidied while this update was finishing its files, so this update did not start. Run Repair from this folder to see what stands."
+  fi
+  # A copy an earlier resumed apply run kept and did not remove: the new
+  # files, as they are in the folder now.
+  update_resume_keep_dir="orbit-install-backups/${update_resume_dir##*/}/resume-files"
+  if [[ -e "$update_resume_keep_dir" || -L "$update_resume_keep_dir" ]] && ! rm -rf -- "$update_resume_keep_dir"; then
+    update_refuse_repair "$(printf '%q' "$update_resume_keep_dir") could not be removed, so the earlier update in this folder was not carried on. Remove it, then run the update again."
+  fi
+  update_record_dir="$update_resume_dir"
+  update_record="${update_resume_dir}/update-record"
+  update_record_from_image="$update_resume_from_image"
+  update_backup_path="$update_resume_backup"
+  update_files_dir="orbit-install-backups/${update_resume_dir##*/}/files"
+  update_record_state="$update_resume_state"
+  update_resume_taken=1
+  [[ "$new_state" != backed-up ]] || new_state=committed
+  if ! update_write_record "$new_state"; then
+    rm -f -- "$own_record" && rmdir -- "$own_dir" 2>/dev/null || true
+    update_record=""
+    installer_ui_phase=backup
+    installer_ui_component=backup
+    rollback_recovery_command="bash scripts/repair.sh --check"
+    fail_with failure repair "The earlier update's record, $(printf '%q' "${update_resume_dir}/update-record"), could not be written, so that update was not carried on. Run Repair from this folder to see what stands."
+  fi
+  rm -f -- "$own_record" && rmdir -- "$own_dir" 2>/dev/null || true
 }
 
 # update_add_backup_script: decision 3. A folder with no scripts/backup.sh
@@ -3231,33 +3657,19 @@ update_add_backup_script() {
 # apply run. Returns only with a verified backup recorded as backed-up;
 # every other way out refuses the update.
 take_update_backup() {
-  local saved_phase="$installer_ui_phase" saved_component="$installer_ui_component" saved_backup_dir="$backup_dir"
+  local saved_phase="$installer_ui_phase" saved_component="$installer_ui_component"
   local status=0 line path="" work text="" saved_options existing name="" path_folder="" backup_folder="" quoted=""
   local -A backups_before=()
   installer_ui_phase=backup
   installer_ui_component=backup
-
-  # This update's own dated folder, made like a fresh install's.
-  backup_root="${target_dir}/orbit-install-backups"
-  backup_dir=""
-  prepare_backup_dir required
-  update_record_dir="$backup_dir"
-  backup_dir="$saved_backup_dir"
-  installer_ui_phase=backup
-  installer_ui_component=backup
   installer_ui_event backup backup running backup-point start
 
-  update_keep_earlier_records
+  # This update's own dated folder and its record (backing-up) were written
+  # by update_claim_records (#1988), and the earlier records set aside.
   update_add_backup_script
   is_regular_non_symlink_file scripts/backup.sh ||
     fail_with backup-failure retry "This folder's scripts/backup.sh is not a regular file; the update's backup could not be taken, so the update was not applied."
 
-  update_record_from_image="$(read_environment_value ORBIT_IMAGE 2>/dev/null || true)"
-  update_record_from_image="${update_record_from_image//[[:cntrl:]]/}"
-  update_record="${update_record_dir}/update-record"
-  update_files_dir="orbit-install-backups/${update_record_dir##*/}/files"
-  update_write_record backing-up ||
-    fail_with backup-failure retry "The update's record could not be written in $(printf '%q' "$update_record_dir") before its backup, so the update was not applied."
   # #1987 decision 9: from backing-up to backed-up the backup is a held step.
   hold_begin
 
@@ -3383,8 +3795,9 @@ update_record_at_exit() {
     rm -rf -- "$update_backup_work_dir" || true
     update_backup_work_dir=""
   fi
-  # A rolling-back record is never removed here (#1987 decision 8).
-  if [[ "$update_record_state" == rolling-back ]]; then
+  # A rolling-back record is never removed here (#1987 decision 8), nor an
+  # earlier run's record this run took over to resume (#1988).
+  if [[ "$update_record_state" == rolling-back ]] || [[ "$update_resume_taken" == 1 && -n "$update_record" ]]; then
     :
   elif [[ -n "$update_record" && "$update_apply_started" != 1 ]]; then
     if update_remove_record && [[ -n "$update_backup_path" ]]; then update_changed_nothing=1; fi
@@ -4938,6 +5351,12 @@ check_backup_room() {
   update_room_rollback_needs="$(backup_room_capped_product "$update_room_needs" 2)"
   update_room_free="$(backup_room_free_bytes "$update_backup_dir")" ||
     fail_with backup-space retry "Could not measure the free space in ${update_backup_dir}, so the update cannot check there is room for its backup. Check that it is a folder this user can read, or set ORBIT_BACKUP_DIR to one, then run the update again."
+  # #1988: a resumed update takes no new backup, so it needs no room for
+  # one; the rollback's own figure stands.
+  if [[ "$update_resume" == 1 ]]; then
+    update_room_needs=0
+    return 0
+  fi
   ((update_room_free >= update_room_needs)) ||
     fail_with backup-space retry "Not enough room for the backup: about $(human_size "$update_room_needs") is needed in ${update_backup_dir} and $(human_size "$update_room_free" down) is free. Free some space, or set ORBIT_BACKUP_DIR to a folder with room, then run the update again."
 }
@@ -5598,6 +6017,13 @@ if [[ -z "$requested_action" ]]; then
   # an action.
 fi
 if [[ "$requested_action" == update ]]; then
+  # #1988: a record an earlier run left, read first, changing nothing: a
+  # live one stops this run, a dead one is resumed, refused or set aside.
+  update_read_earlier_records
+  if [[ "$update_resume" == 1 && "$plan_only" != 1 ]]; then
+    update_claim_records
+    update_say_resume
+  fi
   # The backup's room (#1986), before the plan run: a refusal comes before
   # the review screen's question, and the figures go on that screen. The
   # measuring is its own step with no time limit, after the image and host
@@ -5657,22 +6083,31 @@ if [[ "$requested_action" == update ]]; then
     fail_with failure retry "The install engine returned a Configure plan this run did not ask for; nothing was changed."
   # No sizes, or unreadable ones (#1986): the update cannot take its backup.
   refuse_without_sizes
-  plan_line="update plan folder=${engine_outcome[folder]} from=${engine_outcome[from-version]} from-digest=${engine_outcome[from-digest]}"
+  # #1988 (note 72943): a resumed update's from and from-digest are the
+  # release the interrupted update was leaving, from its record.
+  if [[ "$update_resume" == 1 ]]; then
+    plan_line="update plan folder=${engine_outcome[folder]} from=${update_resume_from_version} from-digest=${update_resume_from_digest}"
+  else
+    plan_line="update plan folder=${engine_outcome[folder]} from=${engine_outcome[from-version]} from-digest=${engine_outcome[from-digest]}"
+  fi
   plan_line+=" to=${engine_outcome[to-version]} to-digest=${engine_outcome[to-digest]} backup-dir=${engine_outcome[backup-dir]}"
   rollback_room=no
   ((update_room_free < update_room_rollback_needs)) || rollback_room=yes
   # The versions the rollback's lines name (#1987 decision 7).
   update_plan_from="${engine_outcome[from-version]}"
+  [[ "$update_resume" != 1 ]] || update_plan_from="$update_resume_from_version"
   update_plan_to="${engine_outcome[to-version]}"
   plan_line+=" needs=${update_room_needs} free=${update_room_free} rollback-room=${rollback_room}"
-  # Filled by a later slice of #1573: resuming.
-  plan_line+=" resume=no"
+  # #1988: resume=yes when an interrupted update is carried on.
+  if [[ "$update_resume" == 1 ]]; then plan_line+=" resume=yes"; else plan_line+=" resume=no"; fi
   # The rollback figure, then the settings the folder lacks (names only, in
   # the outcome's order), percent-encoded like the other values: the names
   # are [A-Z0-9_] by read_engine_outcome, so the space between them is the
   # only character that encoding changes.
   plan_missing_config="${engine_outcome[missing-config]:-}"
   plan_line+=" rollback-needs=${update_room_rollback_needs} missing-config=${plan_missing_config// /%20}"
+  # #1988: a resumed update's recovery point, the record's backup, last.
+  [[ "$update_resume" != 1 ]] || plan_line+=" backup=$(percent_encode "$update_resume_backup")"
   if ! printf '%s\n' "$plan_line"; then
     # A --plan run never exits 0 without its plan line.
     [[ "$plan_only" != 1 ]] || exit 1
@@ -5681,10 +6116,18 @@ if [[ "$requested_action" == update ]]; then
     flush_pending_ui_events
     exit 0
   fi
+  # #1988: this run's own record, the others read again and the dead ones
+  # set aside (a resumed update did so before its plan run). A resumed
+  # update is rolled back from here until healthy (#1987).
+  if [[ "$update_resume" == 1 ]]; then
+    update_rollback_armed=1
+  else
+    update_claim_records
+  fi
   # The plan passed: now the backup folder may be made (#1986).
   room_saved_phase="$installer_ui_phase"
   room_saved_component="$installer_ui_component"
-  make_backup_dir
+  [[ "$update_resume" == 1 ]] || make_backup_dir
   installer_ui_phase="$room_saved_phase"
   installer_ui_component="$room_saved_component"
   if [[ "${engine_outcome[configure]:-0}" == 1 ]]; then
@@ -5721,8 +6164,9 @@ if [[ "$requested_action" == update ]]; then
     { [[ "${ORBIT_CONFIGURE_PROMPTS:-}" == machine ]] || has_controlling_terminal; }; then
     engine_stage=apply-ask
   fi
-  # #1985: the update's own backup, taken and checked before the apply run.
-  take_update_backup
+  # #1985: the update's own backup, taken and checked before the apply run;
+  # a resumed one (#1988) has its record's.
+  [[ "$update_resume" == 1 ]] || take_update_backup
 fi
 
 # The engine: everything that reads or writes the deployment (F1). It prints
@@ -5731,6 +6175,8 @@ if [[ "$engine_ran" != 1 ]]; then
   snapshot_fresh_target
   run_engine "$engine_stage"
 fi
+# #1988: the copy a resumed apply run kept is the new files as they were.
+if [[ -n "$update_resume_keep_dir" ]]; then rm -rf -- "$update_resume_keep_dir" 2>/dev/null || true; fi
 if ! read_engine_outcome; then
   installer_ui_phase=configuration
   installer_ui_component=configuration
@@ -5771,7 +6217,9 @@ case "${engine_outcome[status]}" in
     fi
     # #1985: the update's files are committed, the previous ones kept in
     # the record's folder.
-    if [[ -n "$update_record" ]] && ! update_write_record committed; then
+    # A resumed record already `started` stays so (#1988): the earlier run's
+    # new build may have changed the data.
+    if [[ -n "$update_record" && "$update_record_state" != started ]] && ! update_write_record committed; then
       fail_with failure retry "The update's files were committed, but its record could not be written, so Orbit's services were not changed; nothing was undone. Run the update again."
     fi
     # #1987: from here until healthy, any end of the run rolls the update back.

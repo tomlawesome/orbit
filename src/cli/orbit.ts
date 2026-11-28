@@ -1732,6 +1732,33 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
     }
     plannedFacts = { fromVersion, fromDigest, toDigest, folder, fromProfile, fromScanner };
   }
+  // #1988 (note 72943): a plan run that resumes an interrupted update, from
+  // install.sh's reading of its record. All four or none; the review only.
+  const resumeValues = [
+    process.env.ORBIT_INSTALL_RESUME_FROM_VERSION,
+    process.env.ORBIT_INSTALL_RESUME_FROM_DIGEST,
+    process.env.ORBIT_INSTALL_RESUME_BACKUP,
+    process.env.ORBIT_INSTALL_RESUME_BACKUP_TAKEN,
+  ];
+  let resume: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date } | undefined;
+  if (resumeValues.some((value) => value !== undefined && value !== "")) {
+    const [fromVersion, fromDigest, backupPath, taken] = resumeValues;
+    if (
+      !planOnly ||
+      fromVersion === undefined ||
+      !/^(none|v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$/u.test(fromVersion) ||
+      fromDigest === undefined ||
+      !/^(none|sha256:[0-9a-f]{64})$/u.test(fromDigest) ||
+      backupPath === undefined ||
+      !backupPath.startsWith("/") ||
+      /[\u0000-\u001f\u007f]/u.test(backupPath) ||
+      taken === undefined ||
+      !/^[0-9]{1,12}$/u.test(taken)
+    ) {
+      fail("orbit: ORBIT_INSTALL_RESUME_FROM_VERSION, _FROM_DIGEST, _BACKUP and _BACKUP_TAKEN are set only by scripts/install.sh, all four, for the plan run of a resumed update.");
+    }
+    resume = { fromVersion, fromDigest, backupPath, backupTakenAt: new Date(Number(taken) * 1000) };
+  }
   const targetDir = resolve(deployDirArg);
   if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) fail(`orbit: ${targetDir} is not a directory.`);
 
@@ -1798,6 +1825,7 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       planned,
       plannedFacts,
       updateFilesDir: planned ? updateFilesDir : undefined,
+      resume,
       configureProfile: configureProfile as "standard" | "processing" | undefined,
       configureScanner: configureScanner as "on" | "off" | undefined,
       // #1998: install.sh's own finding, given to the choosing run of an action the menu chooses (#2001).
@@ -1837,6 +1865,14 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       // put a committed folder back.
       afterTransactionCommitted:
         process.env.ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE === "transaction-committed"
+          ? () => {
+              process.kill(process.pid, "SIGKILL");
+            }
+          : undefined,
+      // #1988 (note 73076): inside the commit, the marker written and the
+      // previous files not yet moved to the update's files/ copy.
+      afterCommitMarkerWritten:
+        process.env.ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE === "commit-marker-written"
           ? () => {
               process.kill(process.pid, "SIGKILL");
             }

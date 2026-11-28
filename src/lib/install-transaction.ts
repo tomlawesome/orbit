@@ -407,7 +407,7 @@ export class InstallTransaction {
    * transaction, and repair.sh's restore-transaction would silently revert
    * a successful install. repair.sh refuses when this marker is present.
    */
-  commit(options: { keepOriginalsAt?: string } = {}): void {
+  commit(options: { keepOriginalsAt?: string; afterMarkerWritten?: () => void } = {}): void {
     this.requireActive();
     const keepAt = options.keepOriginalsAt;
     const keptAbsolute = keepAt === undefined ? undefined : this.checkKeepDestination(keepAt);
@@ -428,6 +428,9 @@ export class InstallTransaction {
       rmSync(marker, { force: true });
       throw error;
     }
+    // #1988 (note 73076): the test stop point inside the commit, after the
+    // commit point and before the copy is moved.
+    options.afterMarkerWritten?.();
     if (keptAbsolute !== undefined) {
       try {
         renameSync(this.originalDir, keptAbsolute);

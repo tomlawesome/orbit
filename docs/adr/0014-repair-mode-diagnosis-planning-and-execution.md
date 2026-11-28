@@ -481,6 +481,17 @@ backup/restore lock across their Compose call (acquire, act, release) instead
 of only probing it. The manual guidance names the start command,
 `docker compose up -d`.
 
+*Addendum 2026-11-28 (#1988):* an update stopped part way leaves its
+write-ahead record, which the next `install.sh --update` resumes, rolls back or
+refuses on (rulings G-I). Repair must not act under it: a new finding,
+`update-unfinished` (`target=deployment`, `fail`), is raised for a record in
+`committed`, `started` or `rolling-back`, or in `backed-up` with its `files/`
+copy or a marked staging folder, and for a record whose process is still
+running. While it stands every planned action is `manual`; the guidance is the
+update's own refusal line for that state. `.stopped` records and records the
+next update simply sets aside raise nothing. Contract in
+`docs/engine-events.md`, Repair stream.
+
 *Addendum 2026-11-12 (audit v0.3.9-b O-R1, #1820):* the lock probe tells
 "held" from "cannot be taken". `flock -n` exits 1 silently only when another
 process holds the lock; any other failure (for example NFSv4 refusing an

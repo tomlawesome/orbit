@@ -159,6 +159,16 @@ set -Eeuo pipefail
 # REASON CLASSES (this slice)
 # -----------------------------
 #   not-orbit-directory          — no Orbit installation evidence found at all.
+#   update-unfinished            — (#1988) an update's record,
+#                                   orbit-install-backups/<stamp>/update-record,
+#                                   in committed, started or rolling-back, or
+#                                   in backed-up with its files/ copy or a
+#                                   staging folder with the committed marker
+#                                   (a .stopped record never). Severity fail,
+#                                   target deployment, planned manual with the
+#                                   update's own line for that state; while
+#                                   it stands every other action is planned
+#                                   manual, so nothing is changed.
 #   restore-unfinished           — (#1804) a restore left its journal:
 #                                   anything at
 #                                   <backups>/.orbit-restore/restore.journal
@@ -668,6 +678,7 @@ set -Eeuo pipefail
 #                                    docker-unavailable,
 #                                    database-unreachable,
 #                                    restore-unfinished,
+#                                    update-unfinished,
 #                                    service-restarting,
 #                                    database-volume-missing.
 #     mutation=none backup=not-required. Each of these findings lacks a
@@ -1804,6 +1815,7 @@ readonly -a restore_transaction_paths=(
 
 readonly -a class_order=(
   not-orbit-directory
+  update-unfinished
   restore-unfinished
   managed-file-missing
   compose-file-restorable
@@ -1921,6 +1933,9 @@ readonly -A action_for_class=(
   # --recover; a container that keeps restarting needs its logs read; a
   # missing database volume would be a new, empty database if started.
   [restore-unfinished]=manual
+  # #1988: an unfinished update is carried on or rolled back by the update
+  # itself; while it stands nothing else is planned to run either.
+  [update-unfinished]=manual
   [service-restarting]=manual
   [database-volume-missing]=manual
   # #1817 (warn, owner decision 7a): Orbit holds outgoing mail in its own
@@ -2681,6 +2696,8 @@ print_manual_guidance() {
   elif [[ "$fclass" == restore-unfinished ]]; then
     printf 'manual step: %s (resolves=%s)\n' "$(restore_unfinished_guidance)" "$fclass" >&2
     print_restore_start_hint "$fclass"
+  elif [[ "$fclass" == update-unfinished ]]; then
+    print_update_unfinished_guidance "$fclass"
   elif [[ "$fclass" == database-volume-missing && "$database_volume_list_failed" == 1 ]]; then
     # #1804 review 4: the list failed, so the data may well be there.
     printf "manual step: repair could not list Docker's volumes, so it can't tell whether the database's data is there; check with docker volume ls, then re-run repair (resolves=%s)\n" \
@@ -2707,10 +2724,12 @@ print_plan_lines() {
   local volume_retained_without_credentials=0
   local document_volume_retained=0
   local recreate_planned=0
+  local update_unfinished_found=0
 
   for entry in "${findings[@]:-}"; do
     [[ -n "$entry" ]] || continue
     IFS='|' read -r fclass ftarget fseverity <<< "$entry"
+    [[ "$fclass" == update-unfinished ]] && update_unfinished_found=1
     [[ "$fclass" == volume-retained-without-credentials ]] && volume_retained_without_credentials=1
     [[ "$fclass" == document-volume-retained-without-key ]] && document_volume_retained=1
     [[ "$fclass" == folder-moved && "$(resolve_folder_moved_action)" == recreate-services ]] && recreate_planned=1
@@ -2738,6 +2757,9 @@ print_plan_lines() {
       else
         action="${action_for_class[$fclass]:-manual}"
       fi
+      # #1988: nothing that changes the folder or the stack is planned while
+      # an update is unfinished; the update carries it on or rolls it back.
+      [[ "$update_unfinished_found" == 1 ]] && action=manual
       # #1576: a recreate creates and starts every service, so neither
       # restart-services nor start-services is also planned in a run that
       # recreates.
@@ -2797,6 +2819,7 @@ compute_plan_entries() {
   local volume_retained_without_credentials=0
   local document_volume_retained=0
   local recreate_planned=0
+  local update_unfinished_found=0
   plan_entries=()
   plan_actions_count=0
   plan_manual_count=0
@@ -2805,6 +2828,7 @@ compute_plan_entries() {
   for entry in "${findings[@]:-}"; do
     [[ -n "$entry" ]] || continue
     IFS='|' read -r fclass ftarget fseverity <<< "$entry"
+    [[ "$fclass" == update-unfinished ]] && update_unfinished_found=1
     [[ "$fclass" == volume-retained-without-credentials ]] && volume_retained_without_credentials=1
     [[ "$fclass" == document-volume-retained-without-key ]] && document_volume_retained=1
     [[ "$fclass" == folder-moved && "$(resolve_folder_moved_action)" == recreate-services ]] && recreate_planned=1
@@ -2833,6 +2857,9 @@ compute_plan_entries() {
       else
         action="${action_for_class[$fclass]:-manual}"
       fi
+      # #1988: nothing that changes the folder or the stack is planned while
+      # an update is unfinished; the update carries it on or rolls it back.
+      [[ "$update_unfinished_found" == 1 ]] && action=manual
       [[ ( "$action" == restart-services || "$action" == start-services ) && "$recreate_planned" == 1 ]] && continue
 
       plan_entries+=("$action|$fclass|$ftarget")
@@ -3042,6 +3069,12 @@ run_diagnosis() {
   # Not a counted step: it reads one path, never Docker, and it gates the
   # start/recreate actions rather than describing the deployment's files.
   restore_journal_present && add_finding restore-unfinished restore warn
+
+  # --- An unfinished update (#1988) ------------------------------------------
+  #
+  # Not a counted step either: it reads the update records, the staging
+  # folder and /proc, never Docker. The same reading as install.sh's.
+  check_update_unfinished
 
   # --- Step 1: managed files (.env-orbit, docker-compose.yml) ----------------
 
@@ -3909,6 +3942,124 @@ restore_guard_refusal() {
     # #1899: in this shell, so $lock_own_problem reaches the refusal.
     probe_backup_restore_lock
     lock_state_refusal "$lock_probe_state"
+  fi
+}
+
+# --- an unfinished update (#1988) ---------------------------------------------
+#
+# The update's write-ahead record, read as install.sh reads it (rulings G
+# and I, note 74625): orbit-install-backups/<stamp>/update-record, never a
+# .stopped one. update-unfinished stands for a record in committed, started
+# or rolling-back, or in backed-up with its files/ copy or a staging folder
+# with the committed marker; a record whose process is still running too.
+# Read only: the records, the staging folder and /proc.
+update_unfinished_text=""
+update_unfinished_live_pid=""
+
+# repair_process_start <pid>: field 22 of /proc/<pid>/stat into
+# repair_proc_start; 2 when no process has that pid, 1 when that cannot be
+# told or read, 0 when read. The same test as install.sh's.
+repair_proc_start=""
+repair_process_start() {
+  local stat="" rest
+  local -a fields=()
+  repair_proc_start=""
+  [[ "$1" =~ ^[1-9][0-9]{0,9}$ && -r /proc/self/stat ]] || return 1
+  [[ -e "/proc/$1" ]] || return 2
+  if ! { IFS= read -r stat || [[ -n "$stat" ]]; } <"/proc/$1/stat" 2>/dev/null; then
+    [[ -e "/proc/$1" ]] || return 2
+    return 1
+  fi
+  rest="${stat##*) }"
+  read -ra fields <<<"$rest"
+  repair_proc_start="${fields[19]:-}"
+  [[ "$repair_proc_start" =~ ^[0-9]+$ ]] || { repair_proc_start=""; return 1; }
+  return 0
+}
+
+check_update_unfinished() {
+  local path dir line key state step backup pid pid_start has_pid status marked=0 raise live command finish quoted_dir quoted_backup
+  local -a records=() staging=()
+  update_unfinished_text=""
+  update_unfinished_live_pid=""
+  [[ -d orbit-install-backups && ! -L orbit-install-backups ]] || return 0
+  shopt -s nullglob dotglob
+  records=(orbit-install-backups/*/update-record)
+  staging=(.orbit-install-staging.*)
+  shopt -u nullglob dotglob
+  for path in "${staging[@]}"; do
+    [[ -d "$path" && ! -L "$path" ]] && is_regular_non_symlink_file "$path/committed" && marked=1
+  done
+  for path in "${records[@]}"; do
+    dir="${path%/update-record}"
+    [[ -d "$dir" && ! -L "$dir" ]] || continue
+    is_regular_non_symlink_file "$path" || continue
+    state="" step="" backup="" pid="" pid_start="" has_pid=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      key="${line%%=*}"
+      case "$key" in
+        state) state="${line#*=}" ;;
+        step) step="${line#*=}" ;;
+        backup) backup="${line#*=}" ;;
+        pid) pid="${line#*=}" has_pid=1 ;;
+        pid-start) pid_start="${line#*=}" ;;
+      esac
+    done <"$path" || continue
+    raise=0
+    case "$state" in
+      committed | started | rolling-back) raise=1 ;;
+      backed-up) [[ ! -e "$dir/files" && ! -L "$dir/files" && "$marked" == 0 ]] || raise=1 ;;
+    esac
+    # Ruling I: dead only when that can be shown.
+    live=0
+    if [[ "$has_pid" == 1 ]]; then
+      status=0
+      repair_process_start "$pid" || status=$?
+      if ((status == 1)); then
+        live=1
+      elif ((status == 0)) && [[ -z "$pid_start" || "$pid_start" == "$repair_proc_start" ]]; then
+        live=1
+      fi
+    fi
+    ((raise == 1)) || continue
+    if ((live == 1)); then
+      update_unfinished_live_pid="${pid//[^0-9]/}"
+      [[ -n "$update_unfinished_live_pid" ]] || update_unfinished_live_pid="unknown"
+      continue
+    fi
+    [[ -z "$update_unfinished_text" ]] || continue
+    if [[ "$state" == rolling-back ]]; then
+      # The command #1987's table gives for the step the rollback stopped at.
+      command="bash scripts/repair.sh --check" finish=""
+      printf -v quoted_dir '%q' "$backup_directory"
+      if [[ "$step" == data ]]; then
+        if [[ -e .orbit-restore-pending || -L .orbit-restore-pending || -e "${backup_directory}/.orbit-restore/restore.journal" ]]; then
+          command="bash scripts/restore.sh --recover"
+          [[ "$backup_directory" == "$PWD/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
+          finish=" (or bash scripts/restore.sh --finish if Orbit is running the restored data)"
+        elif [[ "$backup" == /* && "$backup" != *[[:cntrl:]]* ]]; then
+          printf -v quoted_backup '%q' "$backup"
+          command="ORBIT_BACKUP_DIR=${quoted_dir} bash scripts/restore.sh ${quoted_backup}"
+        fi
+      fi
+      update_unfinished_text="The last update's rollback was interrupted. Keep Orbit stopped and run ${command}${finish}, then run the update again."
+    else
+      printf -v quoted_backup '%q' "${backup//[[:cntrl:]]/}"
+      update_unfinished_text="An update in this folder did not finish (its record, ${path}, says ${state//[^a-z-]/}). Run the update again from this folder: it carries that update on, or puts the previous version back; its backup ${quoted_backup} is the way back."
+    fi
+  done
+  [[ -n "$update_unfinished_text" || -n "$update_unfinished_live_pid" ]] || return 0
+  add_finding update-unfinished deployment fail
+}
+
+# The guidance for update-unfinished: a running update's line on its own
+# (ruling I), else the update's own line for the record's state.
+print_update_unfinished_guidance() {
+  if [[ -n "$update_unfinished_live_pid" ]]; then
+    printf 'An update is running in this folder (process %s); wait for it to finish.\n' "$update_unfinished_live_pid" >&2
+    printf 'manual step: wait for the update running in this folder to finish, then re-run repair (resolves=%s)\n' "$1" >&2
+  else
+    printf 'manual step: %s (resolves=%s)\n' "$update_unfinished_text" "$1" >&2
   fi
 }
 

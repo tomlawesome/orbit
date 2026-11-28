@@ -1635,6 +1635,7 @@ docker-unavailable                      stale-container
 document-volume-retained-without-key    unrelated-resource-present
 folder-elsewhere                        volume-retained-without-credentials
 folder-moved                            smtp-lines-retirable
+                                        update-unfinished
 ```
 
 `services-not-running` (#1535): a required service's container (`orbit-db`,
@@ -1654,6 +1655,25 @@ preconditions, so it plans `services-not-running` as `manual`. A label that
 cannot be read or trusted leaves the folder check undecided, and that blocks
 `start-services` too (#1798): `services-not-running` is planned `manual`,
 telling the operator to check the containers with `docker ps -a`.
+
+`update-unfinished` (#1988, `target=deployment severity=fail`): an update's
+write-ahead record, `orbit-install-backups/<stamp>/update-record` (never an
+`update-record*.stopped` one), says the update did not finish: its state is
+`committed`, `started` or `rolling-back`, or `backed-up` with its `files/` copy
+or a staging folder holding the engine's `committed` marker. A record whose
+`pid=`/`pid-start=` name a running process (field 22 of `/proc/<pid>/stat`
+matching, or unreadable) counts too. While it stands every planned action is
+`manual`, so `--execute` changes nothing. The guidance is the update's own:
+for a running update, `An update is running in this folder (process <pid>);
+wait for it to finish.`; for `committed` or `started`, run the update again
+from the folder (it carries on, or puts the previous version back) and the
+record's backup is the way back; for `rolling-back`, `The last update's
+rollback was interrupted. Keep Orbit stopped and run <command>, then run the
+update again.`, the command being #1987's for the recorded step
+(`restore.sh --recover` when a restore journal or `.orbit-restore-pending` is
+there at `step=data`, `restore.sh <backup>` at `step=data` otherwise, else
+`bash scripts/repair.sh --check`). Read only: the records, the staging folder
+and `/proc`.
 
 `restore-unfinished` (#1804, `target=restore severity=warn`): a restore left
 its journal, `<backups>/.orbit-restore/restore.journal`, where `<backups>` is
