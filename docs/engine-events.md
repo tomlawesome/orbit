@@ -216,7 +216,7 @@ run also makes the apply run's read-only configuration checks (the
 The plan line, on stdout, once per run, after the backup room check (#1986) and before the backup is taken:
 
 ```
-update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> to-digest=<sha256:...> backup-dir=<path> needs=<bytes> free=<bytes> rollback-room=yes|no resume=yes|no rollback-needs=<bytes> missing-config=<names>
+update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> to-digest=<sha256:...> backup-dir=<path> needs=<bytes> free=<bytes> rollback-room=yes|no resume=yes|no rollback-needs=<bytes> missing-config=<names> [backup=<path>]
 ```
 
 - Every value is percent-encoded: UTF-8, every byte outside `A-Z a-z 0-9`
@@ -224,7 +224,11 @@ update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> t
   character of its own; `decodeURIComponent` gives it back.
 - `folder` is the deployment folder's physical path, the one folder the
   update acts on. `from` and `from-digest` are the installed release as
-  `.env-orbit` records it (`none` when it does not); `to` and `to-digest`
+  `.env-orbit` records it (`none` when it does not). On a resume
+  (`resume=yes`, #1988) they are the release the interrupted update was
+  leaving, read from its record: `from` the version its `files/` copy's
+  `.env-orbit` records, `from-digest` the digest of the record's
+  `from-image` (each `none` when it cannot be read). `to` and `to-digest`
   the release this update installs. `backup-dir` is `ORBIT_BACKUP_DIR`
   (made absolute against the folder) or `backups/` in the folder.
 - `needs` is the backup's room in bytes, twice the size of the database
@@ -235,8 +239,8 @@ update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> t
   exist yet). The run
   refuses when `free` is below `needs`; `rollback-room=no` when `free` is
   below `rollback-needs`: the update goes on, but a rollback would run out of
-  room. `resume` is `no` until the update-record stage lands (#1573
-  slice 5).
+  room. `resume` is `yes` when an interrupted update is carried on
+  (#1988), else `no`.
 - `rollback-needs` and `missing-config` come after `resume`, in that order,
   on every plan line (`--update --plan` and a full `--update` alike).
   `rollback-needs` is a plain decimal byte count: the free room, at plan
@@ -248,6 +252,9 @@ update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> t
   single spaces and then percent-encoded like the other values, so a space
   is `%20` (`OIDC_ISSUER%20APP_URL`). Names only, never a value; empty
   (`missing-config=` and nothing after) when the folder lacks none.
+- `backup` comes last, only on a resume (`resume=yes`, #1988): the
+  interrupted update's recovery point, the backup its record names,
+  percent-encoded like the other values. No new backup is taken.
 - A consumer tolerates unknown trailing `key=value` fields. The line is
   the authoritative statement of what the run acts on.
 

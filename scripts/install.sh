@@ -2413,13 +2413,30 @@ smtp_copy_tmp_name() {
   [[ "$1" =~ ^((\.env-orbit|docker-compose\.mail\.yml)\.smtp-copy|\.orbit-smtp-undo)\.[A-Za-z0-9]{6}$ ]]
 }
 
+# update_temp_record_stale <path>: #1988 ruling R. A temporary record file
+# (update-record. and six letters or digits, the name update_write_record's
+# mktemp makes) counts as an undo copy when it is a regular file, not a link,
+# last written more than the deploy lock's stale time ago. A time that cannot
+# be read, or one in the future, does not count: the age is what shows it is
+# not a running update's record in the middle of being written.
+update_temp_record_stale() {
+  local LC_ALL=C mtime now
+  [[ "${1##*/}" =~ ^update-record\.[A-Za-z0-9]{6}$ ]] && is_regular_non_symlink_file "$1" || return 1
+  mtime="$(stat -c %Y -- "$1" 2>/dev/null)" || return 1
+  [[ "$mtime" =~ ^[0-9]{1,12}$ ]] || return 1
+  printf -v now '%(%s)T' -1
+  ((10#$mtime <= now && now - 10#$mtime > deploy_lock_stale_seconds))
+}
+
 # undo_copy_folder_qualifies <folder>: <folder> is a real dated folder (not a
 # symlink) directly inside a real orbit-install-backups, readable, holding
 # nothing but the names the installer and repair.sh write there, each a
 # regular file: no symlink, no sub-folder, nothing else. #1988 ruling H: a
 # stopped update's folder qualifies too: update-record*.stopped files, with
 # its files/ and update-added/ folders, which hold only regular files and
-# folders, no link anywhere inside.
+# folders, no link anywhere inside. #1988 ruling R: a stale temporary record
+# file (update_temp_record_stale), in any dated folder, and a stopped
+# update's resume-files/ folder, as files/ is.
 undo_copy_folder_qualifies() {
   local folder="$1" root="${target_dir}/orbit-install-backups" entry saved_options status=0 stopped=0 found
   local -a folders=()
@@ -2431,7 +2448,8 @@ undo_copy_folder_qualifies() {
     case "${entry##*/}" in
       .env-orbit | "$smtp_overlay_file" | "$smtp_copy_marker" | .env-orbit.smtp-copy.tmp) ;;
       update-record.stopped | update-record.[2-9].stopped) stopped=1 ;;
-      files | update-added)
+      update-record.??????) update_temp_record_stale "$entry" || { status=1; break; } ;;
+      files | update-added | resume-files)
         [[ -d "$entry" && ! -L "$entry" ]] || { status=1; break; }
         folders+=("$entry")
         continue
@@ -2451,7 +2469,8 @@ undo_copy_folder_qualifies() {
 }
 
 # undo_copy_size <folder>: the total size of its files, those inside a
-# stopped update's files/ and update-added/ included, for a person to read.
+# stopped update's files/, update-added/ and resume-files/ included, for a
+# person to read.
 undo_copy_size() {
   local file bytes total=0 saved_options
   saved_options="$(shopt -p nullglob dotglob)" || true
@@ -3357,6 +3376,68 @@ update_read_staging() {
   return 0
 }
 
+# update_staging_unfinished <staging>: ruling Q's shape "the copy was not
+# finished" (note 74905): a real folder with no committed marker, holding
+# nothing or only a real rollback folder, which holds nothing or only a
+# real folder original.partial; so no rollback/original. In this shape no
+# file Orbit uses was changed by the stopped run.
+update_staging_unfinished() {
+  local saved_options ok=0
+  local -a entries=()
+  [[ -d "$1" && ! -L "$1" && -r "$1" && -x "$1" ]] || return 1
+  saved_options="$(shopt -p nullglob dotglob)" || true
+  shopt -s nullglob dotglob
+  entries=("$1"/*)
+  if ((${#entries[@]} == 0)); then
+    ok=1
+  elif ((${#entries[@]} == 1)) && [[ "${entries[0]}" == "$1/rollback" && -d "$1/rollback" && ! -L "$1/rollback" &&
+    -r "$1/rollback" && -x "$1/rollback" ]]; then
+    entries=("$1/rollback"/*)
+    if ((${#entries[@]} == 0)); then
+      ok=1
+    elif ((${#entries[@]} == 1)) && [[ "${entries[0]}" == "$1/rollback/original.partial" &&
+      -d "$1/rollback/original.partial" && ! -L "$1/rollback/original.partial" ]]; then
+      ok=1
+    fi
+  fi
+  eval "$saved_options"
+  ((ok == 1))
+}
+
+# update_staging_partial_seen <staging>: an original.partial is there, of
+# any type; with anything else beside or around it, near the shape but not it.
+update_staging_partial_seen() {
+  [[ -e "$1/rollback/original.partial" || -L "$1/rollback/original.partial" ]]
+}
+
+# update_copy_names_image <dir> <to-image>: ruling Q's check on M (b): the
+# copy's .env-orbit is a regular file and its ORBIT_IMAGE the record's
+# to-image, so the copy is as that update left the files.
+update_copy_names_image() {
+  [[ -n "$2" && -d "$1" && ! -L "$1" ]] && is_regular_non_symlink_file "$1/.env-orbit" &&
+    read_environment_value_into ORBIT_IMAGE "$1/.env-orbit" 2>/dev/null && [[ "$environment_value" == "$2" ]]
+}
+
+# update_remove_unfinished_copy <staging> <lock-file folder>: ruling Q for a
+# backed-up record with no files/, before the plan run: under the deploy
+# lock, the shape read again under it, the staging folder removed whole.
+update_remove_unfinished_copy() {
+  local quoted ok=1
+  printf -v quoted '%q' "$1"
+  deploy_lock_take "$2" ||
+    update_refuse_repair "The deploy lock could not be taken to finish an earlier update's files in ${quoted}, so this update did not start. Run Repair from this folder to see what stands."
+  { update_staging_unfinished "$1" && rm -rf -- "$1"; } || ok=0
+  deploy_lock_release
+  ((ok == 1)) ||
+    update_refuse_repair "An earlier update's staging folder, ${quoted}, changed or could not be tidied while this update was finishing its files, so this update did not start. Run Repair from this folder to see what stands."
+  update_say_unfinished_copy_removed "$quoted"
+}
+
+# update_say_unfinished_copy_removed <quoted folder>: ruling Q's line.
+update_say_unfinished_copy_removed() {
+  printf 'Orbit installer: an earlier update in this folder was stopped before it had changed any file. Its unfinished working copy, %s, was removed; nothing else was touched.\n' "$1" >&2 || true
+}
+
 # update_files_copy_matches <dir> <from-image>: #1987 decision 5's checks on
 # a copy of the previous files: a real folder, a regular .env-orbit, its
 # ORBIT_IMAGE the record's from-image.
@@ -3483,6 +3564,19 @@ update_read_earlier_records() {
   files="${dir}/files"
   update_resume_staging="" update_resume_staging_action=""
   if [[ "$state" == backed-up && ! -e "$files" && ! -L "$files" ]]; then
+    # Q: the engine stopped inside its copy of the originals, before any
+    # file was changed. The folder goes (not on a plan-only run), and the
+    # record is then G's first row: set aside, and this run a fresh one.
+    if ((staging_count == 1)) && update_staging_unfinished "$staging_path"; then
+      [[ "$plan_only" == 1 ]] || update_remove_unfinished_copy "$staging_path" "$dir"
+      update_set_aside+=("$path")
+      return 0
+    fi
+    # Near that shape but not it, or an unmarked folder with no whole copy.
+    if ((staging_count == 1 && staging_real == 1)) && { update_staging_partial_seen "$staging_path" ||
+      [[ "$staging_marked" == 0 && "$staging_original" == 0 ]]; }; then
+      update_refuse_repair "$update_does_not_match_text"
+    fi
     # G's rows with no files/ copy: the staging folder says where the
     # engine stopped. Unmarked: while writing. Marked with the previous
     # files still in it: inside the commit, after the commit point.
@@ -3495,20 +3589,35 @@ update_read_earlier_records() {
     update_resume_staging_action=finish
     files="${staging_path}/rollback/original"
   elif ((staging_count > 0)); then
-    # M (b): under a committed or started record, an unmarked staging folder
-    # is a resumed apply run stopped while writing; Repair's
-    # restore-transaction puts those files back.
-    if [[ "$state" != backed-up ]] && ((staging_count == 1 && staging_real == 1 && staging_marked == 0)); then
-      update_refuse_repair "$update_stopped_again_text"
+    # Q: under a committed or started record, a resumed apply run stopped
+    # inside its copy of the originals changed no file: once resume's checks
+    # below pass, the take-over removes the folder and the run resumes.
+    if [[ "$state" != backed-up ]] && ((staging_count == 1)) && update_staging_unfinished "$staging_path"; then
+      update_resume_staging_action=unfinished
+    elif ((staging_count == 1 && staging_real == 1)) && update_staging_partial_seen "$staging_path"; then
+      # Near that shape but not it.
+      update_refuse_repair "$update_does_not_match_text"
+    elif [[ "$state" != backed-up ]] && ((staging_count == 1 && staging_real == 1 && staging_marked == 0)); then
+      # M (b): under a committed or started record, an unmarked staging
+      # folder with a whole copy is a resumed apply run stopped while
+      # writing; Repair's restore-transaction puts those files back. Q: the
+      # copy is checked to be as that update left them, not assumed.
+      if [[ "$staging_original" == 1 ]] && update_copy_names_image "${staging_path}/rollback/original" "${ur[to-image]:-}"; then
+        update_refuse_repair "$update_stopped_again_text"
+      fi
+      update_refuse_repair "$update_does_not_match_text"
     fi
     # A marked staging folder goes before the apply run, which would refuse
     # it: one holding nothing to restore from, or (M a) under a committed or
     # started record, one whose rollback/original is only a resumed apply
     # run's copy of the new files (the previous ones are in files/). Any
     # other is not known.
-    ((staging_count == 1 && staging_real == 1 && staging_marked == 1)) ||
+    [[ "$update_resume_staging_action" == unfinished ]] ||
+      ((staging_count == 1 && staging_real == 1 && staging_marked == 1)) ||
       update_refuse_repair "$update_does_not_match_text"
-    if ((staging_original == 0)); then
+    if [[ "$update_resume_staging_action" == unfinished ]]; then
+      :
+    elif ((staging_original == 0)); then
       update_resume_staging_action=remove
     else
       [[ "$state" != backed-up ]] || update_refuse_repair "$update_does_not_match_text"
@@ -3680,7 +3789,10 @@ update_take_over_record() {
       fi
       ((ok == 0)) || update_rename_dir "${staging}/rollback/original" "$files" || ok=0
     fi
-    if ((ok == 1)); then
+    if [[ "$update_resume_staging_action" == unfinished ]]; then
+      # Q: the shape read again under the lock, then the folder goes whole.
+      { update_staging_unfinished "$staging" && rm -rf -- "$staging"; } || ok=0
+    elif ((ok == 1)); then
       { [[ -d "$staging" && ! -L "$staging" ]] && is_regular_non_symlink_file "${staging}/committed" &&
         if [[ "$update_resume_staging_action" == discard ]]; then
           [[ -d "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]]
@@ -3691,6 +3803,7 @@ update_take_over_record() {
     deploy_lock_release
     ((ok == 1)) ||
       update_refuse_repair "An earlier update's staging folder, ${quoted}, changed or could not be tidied while this update was finishing its files, so this update did not start. Run Repair from this folder to see what stands."
+    [[ "$update_resume_staging_action" != unfinished ]] || update_say_unfinished_copy_removed "$quoted"
   fi
   # A temporary record file a killed run left before its rename: that run
   # is dead (its record is being taken over), and it was never a record.
@@ -4274,7 +4387,8 @@ rollback_compose() {
 # 0600, hard-linked to .orbit-engine.lock, which fails while the name
 # exists. A lock last changed more than 600 s ago is reclaimed: renamed to
 # .orbit-engine.lock.stale-<pid> and removed, then one more try. A younger
-# one is waited for, one try per poll, saying so once.
+# one is waited for, one try per poll, saying so once. The temporary file
+# is made in <folder> when given, else in this run's dated folder.
 deploy_lock_take() {
   local uuid="" tmp mtime now said=0 stale_name=".orbit-engine.lock.stale-$$"
   if [[ -r /proc/sys/kernel/random/uuid ]]; then
@@ -4287,7 +4401,7 @@ deploy_lock_take() {
     uuid="${uuid:0:8}-${uuid:8:4}-4${uuid:13:3}-a${uuid:17:3}-${uuid:20:12}"
   fi
   deploy_lock_owner="$$:${uuid}"
-  held_capture_line 0 mktemp "${update_record_dir}/deploy-lock.XXXXXX" || return 1
+  held_capture_line 0 mktemp "${1:-$update_record_dir}/deploy-lock.XXXXXX" || return 1
   tmp="$held_out"
   [[ -n "$tmp" ]] || return 1
   if ! { printf '%s\n' "$deploy_lock_owner" >"$tmp" && held_or_plain chmod 600 -- "$tmp"; }; then
