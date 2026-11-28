@@ -4296,10 +4296,17 @@ update_fail_and_roll_back() {
 # A different device number refuses; so does `mountpoint`, where the host has
 # it (a bind mount of the same disk keeps the device number). A device number
 # that cannot be read does not refuse: the engine's commit refusal covers it.
-# A missing folder passes: the installer makes it inside the folder.
+# A link refuses too, whether it names a real folder or nothing: the commit
+# would refuse it only after the backup. A missing folder passes: the
+# installer makes it inside the folder.
 refuse_separate_backups_mount() {
   local backups="${target_dir}/orbit-install-backups" folder_device backups_device separate=0
-  [[ -d "$backups" && ! -L "$backups" ]] || return 0
+  if [[ -L "$backups" ]]; then
+    installer_ui_phase=host
+    installer_ui_component=host
+    fail "orbit-install-backups in $(printf '%q' "$target_dir") is a link, so the update cannot keep its copy of the previous files there. Nothing was changed and no backup was taken. Replace it with an ordinary folder, then run the update again. To keep Orbit's backups on another disk, set ORBIT_BACKUP_DIR to a folder on that disk instead."
+  fi
+  [[ -d "$backups" ]] || return 0
   folder_device="$(stat -c %d -- "$target_dir" 2>/dev/null)" || folder_device=""
   backups_device="$(stat -c %d -- "$backups" 2>/dev/null)" || backups_device=""
   if [[ "$folder_device" =~ ^[0-9]+$ && "$backups_device" =~ ^[0-9]+$ && "$folder_device" != "$backups_device" ]]; then
