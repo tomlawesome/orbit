@@ -361,7 +361,7 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     const tree = treeSnapshot(targetDir);
     const result = update(targetDir);
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain("reason=backup-space");
+    expect(result.stdout).toContain("state=failed reason=backup-space action=retry");
     expect(result.stdout).not.toContain(COMPLETION_LINE);
     expect(readFileSync(backupsDir(targetDir), "utf8")).toBe("not a folder\n");
     expect(upCalls(result)).toEqual([]);

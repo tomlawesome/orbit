@@ -3499,19 +3499,19 @@ check_update_readiness() {
   compose_project_name="$(update_readiness_project_name)" ||
     fail_with update-readiness retry "$update_readiness_could_not_check"
   if ! probe_database_health; then
-      # #1985 decision 2: an update cannot take its backup from a database that
-      # is not running, so it stops here, before the plan run (and before the
-      # measuring step and the room check of #1986, which then measure
-      # nothing). An action the menu or auto-detect will choose is refused
-      # once it is known to be an update.
-      update_sizes_state=absent
-      case "$requested_action" in
-        update) refuse_update_database_down ;;
-        "")
-          update_database_down=1
-          return 0
-          ;;
-      esac
+    # #1985 decision 2: an update cannot take its backup from a database that
+    # is not running, so it stops here, before the plan run (and before the
+    # measuring step and the room check of #1986, which then measure
+    # nothing). An action the menu or auto-detect will choose is refused
+    # once it is known to be an update.
+    update_sizes_state=absent
+    case "$requested_action" in
+      update) refuse_update_database_down ;;
+      "")
+        update_database_down=1
+        return 0
+        ;;
+    esac
     printf 'Orbit installer: the database did not answer its health check, so the update readiness check will run when Orbit starts.\n' >&2 || true
     return 0
   fi
