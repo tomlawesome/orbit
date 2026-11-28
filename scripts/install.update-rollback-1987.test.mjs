@@ -772,6 +772,25 @@ describe("install.sh --update: a rollback that stops at step 4 or 5 stops everyt
     });
   });
 
+  it("`compose config --services` succeeds but prints nothing usable: containers=unknown, `may still be running`, never `stopped` (decision J)", () => {
+    const result = update(installed(), { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_COMPOSE_SERVICES: "" });
+    // orbit-app may still be stopped as a best effort; the whole stack was not shown stopped, so it is not reported so.
+    const stops = serviceStops(result, callIndex(callLines(result), isRestore));
+    expect(stops, "orbit-app's stop was attempted").toHaveLength(1);
+    expect(servicesNamed(stops[0])).toEqual(["orbit-app"]);
+    const backup = expectIncompleteRollback(result, { fields: "files=restored containers=unknown data=unchanged", command: restoreCommandOf(result), terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the backup could not be restored",
+      files: "the previous version's",
+      containers: "may still be running",
+      data: `not restored; the backup is ${backup}`,
+      command: restoreCommandOf(result),
+    });
+    expect(rollbackLineOf(result.stdout)).not.toMatch(/containers=stopped/u);
+    expect(orbitLines(result.stderr).join("\n")).not.toContain("stopped, except the database");
+  });
+
   it("the stop fails: containers=unknown and `may still be running`", () => {
     const result = update(installed(), { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_COMPOSE_STOP_SERVICES_FAIL: "1" });
     const backup = expectIncompleteRollback(result, { fields: "files=restored containers=unknown data=unchanged", command: restoreCommandOf(result), terminal: APP_TIMEOUT });

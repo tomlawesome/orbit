@@ -1075,17 +1075,6 @@ if [ -n "\${FAKE_TIMEOUT_LOG:-}" ]; then printf '%s\\n' "$*" >> "$FAKE_TIMEOUT_L
 exec /usr/bin/timeout "$@"
 `,
   };
-  // #1987 (decision B): FAKE_FAIL_ONCE_AFTER_UP=<status> makes the first call of each of these commands, once the update's
-  // compose up has been called (state file up-called), exit with that status: an unexpected command failure after the commit.
-  for (const name of ["date", "mktemp", "basename", "dirname", "readlink", "head", "tr", "wc"]) {
-    shims[name] = `#!/bin/sh
-if [ -n "\${FAKE_FAIL_ONCE_AFTER_UP:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ] && [ -e "$FAKE_STATE_DIR/up-called" ] && [ ! -e "$FAKE_STATE_DIR/failed-once-${name}" ]; then
-  : > "$FAKE_STATE_DIR/failed-once-${name}"
-  exit "$FAKE_FAIL_ONCE_AFTER_UP"
-fi
-exec /usr/bin/${name} "$@"
-`;
-  }
   for (const [name, source] of Object.entries(shims)) {
     writeFileSync(join(binDir, name), source);
     chmodSync(join(binDir, name), 0o755);
