@@ -24,6 +24,7 @@ export const FORBIDDEN = [
   "have been notified",
   "has been notified",
   "it's not you",
+  "reach your relay",
 ];
 
 /**

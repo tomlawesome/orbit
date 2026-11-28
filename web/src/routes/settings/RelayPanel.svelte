@@ -7,8 +7,8 @@
   import { ROTATE_ALREADY_CHANGED, ROTATE_LIMITED, ROTATE_NOT_CONFIRMED, ROTATE_UNCHANGED, ROTATE_UNKNOWN, WorkspaceError, addSender, readRelay, removeSender, rotateRelay, rotateRelayReconciled, sendSenderCheck } from "$lib/data/workspace.js";
   import { failureWords } from "$lib/pocket/words.js";
   import {
-    checkRow, linkCheckedWords, LINK_FAILED, alreadyCheckedWords, refusalWords, SENDING, sentWords,
-    withLearnt, ADD, ADD_PLACEHOLDER, AT_LIMIT, atLimit, extraRow, extrasOf, NOT_ADDED, NOT_REMOVED, REMOVE, REMOVE_ARMED, SEND_CHECK,
+    checkRow, linkCheckedWords, LINK_FAILED, alreadyCheckedWords, notDoneWords, SENDING, sentWords,
+    withLearnt, ADD, ADD_PLACEHOLDER, AT_LIMIT, atLimit, extraRow, extrasOf, REMOVE, REMOVE_ARMED, SEND_CHECK,
     removeArmedWords, withCheckSent,
   } from "./mail/sender.js";
   import {
@@ -130,7 +130,7 @@
       /* #1151 W2-R6: the same words as the phone's own copy of this act. */
       await refuse(action === "rotate"
         ? rotateRefusalOf(error)
-        : `not ${action === "pause" ? "paused" : "resumed"} — Orbit could not reach your relay`);
+        : notDoneWords(action === "pause" ? "not paused" : "not resumed", error));
     } finally {
       shared.working = false;
     }
@@ -156,7 +156,7 @@
         said = already;
         focusOn = "said";
       } else {
-        problem = refusalWords(error);
+        problem = notDoneWords("not sent", error);
         focusOn = "alert";
       }
     } finally {
@@ -178,7 +178,7 @@
       keepSenders(await addSender(address));
       typed = "";
     } catch (error) {
-      await refuse(refusalWords(error, NOT_ADDED));
+      await refuse(notDoneWords("not added", error));
     } finally {
       senderBusy = null;
     }
@@ -209,7 +209,7 @@
     try {
       keepSenders(await removeSender(extra.id));
     } catch (error) {
-      await refuse(refusalWords(error, NOT_REMOVED));
+      await refuse(notDoneWords("not removed", error));
     } finally {
       senderBusy = null;
     }
@@ -230,7 +230,7 @@
         try { shared.rotated = await readRelay(); } catch { /* the row says what the read last said */ }
         said = already;
       } else {
-        await refuse(refusalWords(error));
+        await refuse(notDoneWords("not sent", error));
       }
     } finally {
       senderBusy = null;
