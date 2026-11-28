@@ -264,6 +264,30 @@ describe("install.sh: ORBIT_INSTALL_SCANNER and a Configure's apply run (#1998 r
     expect(apply.env[CONFIGURE_SCANNER]).toBe("off");
   });
 
+  it("a menu-chosen Update with it set: the engine's ignored notice shows in the choosing run, not the plan run, and no more often in all than --update shows it today (#2001)", async () => {
+    const NOTICE = "ORBIT_INSTALL_SCANNER is ignored on an update";
+    const env = baseEnv({ ORBIT_INSTALL_SCANNER: "on" });
+    const today = run(installed(), ["--plain", "--update"], env);
+    expect(today.status, today.stdout + today.stderr).toBe(0);
+    const count = (text) => clean(text).split(NOTICE).length - 1;
+    const todayCount = count(today.stdout + today.stderr);
+    expect(todayCount, "--update says it").toBeGreaterThan(0);
+
+    const result = await onTerminal(installed(), env, [
+      { after: MENU, input: "update\r" },
+      { after: REVIEW, input: "yes\r" },
+    ]);
+    const text = clean(result.stdout + result.stderr);
+    expect(result.status, text).toBe(0);
+    // Each engine run's output follows its own mark line (FAKE_ENGINE_MARKS).
+    const parts = text.split(/^fake-engine-run: /mu).slice(1);
+    const named = (stage) => parts.find((part) => part.startsWith(`${stage}\n`)) ?? "";
+    expect(parts.map((part) => part.split("\n")[0])).toEqual(["choose", "plan", "apply"]);
+    expect(count(named("choose")), "the choosing run says it").toBe(1);
+    expect(count(named("plan")), "the plan run does not repeat it").toBe(0);
+    expect(count(text), "in all").toBeLessThanOrEqual(todayCount);
+  });
+
   it("neighbour: an update that is not a Configure still passes it to the apply run, as today", () => {
     const result = run(installed(), ["--plain", "--update"], baseEnv({ ORBIT_INSTALL_SCANNER: "on" }));
     expect(result.status, result.stdout + result.stderr).toBe(0);
