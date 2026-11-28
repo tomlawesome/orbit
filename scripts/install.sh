@@ -84,7 +84,7 @@ readonly app_readiness_probe='fetch("http://127.0.0.1:3000/api/health", { cache:
     let body;
     try { body = await response.json(); } catch { process.exit(1); }
     process.exit(response.status === 200 && body !== null && typeof body === "object" &&
-      body.status === "ready" && body.service === "orbit" ? 0 : 1);
+      (body.status === "ready" || body.status === "maintenance") && body.service === "orbit" ? 0 : 1);
   })
   .catch(() => process.exit(1));'
 readonly tika_readiness_probe='fetch("http://orbit-tika:9998/version", { cache: "no-store", signal: AbortSignal.timeout(3000) })
@@ -184,7 +184,11 @@ if [[ "$simulate_mode" == 1 ]]; then
   exec bash "$simulation_script" "${simulate_args[@]}"
 fi
 
+# The readiness bounds (#1987): the database's 180 s on every run, the
+# application's 180 s on a fresh install and 300 s on an update (set once
+# the engine's outcome says which); the setting overrides all of them.
 readiness_timeout_seconds="${ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS:-180}"
+app_readiness_timeout_seconds="$readiness_timeout_seconds"
 readiness_poll_seconds="${ORBIT_INSTALLER_POLL_INTERVAL_SECONDS:-2}"
 if [[ ! "$readiness_timeout_seconds" =~ ^[1-9][0-9]{0,2}$ ]] ||
   ((10#$readiness_timeout_seconds > 900)); then
@@ -365,6 +369,27 @@ update_files_dir=""
 update_apply_started=0
 update_database_down=0
 update_changed_nothing=0
+# #1987: health-gated release with automatic rollback to the verified
+# checkpoint. Armed once the record says committed, disarmed when it says
+# healthy: in between, a failure, a stop or any other early end puts the
+# previous version back from the files copy and the backup (update_roll_back).
+update_rollback_armed=0
+# A held step (the backup, the rollback): INT, TERM and HUP only store their
+# exit status here, the first one kept, and the step's commands run shielded
+# (held_run). The step looks at it when it ends.
+update_holding=0
+held_signal_status=""
+# The rollback's outcome, for its lines (update_rollback_report).
+rb_result="" rb_files="" rb_containers="" rb_data="" rb_what_failed="" rb_command=""
+rb_files_text="" rb_containers_text="" rb_data_text="" rb_restore_line=""
+# The deploy lock the rollback's put-back holds (.orbit-engine.lock, as
+# src/lib/deploy-lock.ts takes it), and its content when this run holds it.
+readonly deploy_lock_name=".orbit-engine.lock" deploy_lock_stale_seconds=600
+deploy_lock_owner=""
+deploy_lock_held=0
+update_plan_from="" update_plan_to="" update_rollback_reached="" update_exit_status=1
+gate_reason="" gate_message="" gate_lookup="" rb_room_note=0 rollback_room=""
+declare -a rollback_entries=() rollback_added=()
 
 # installer-ui.sh renders this script's own phases (build note F6). It is
 # sourced only from the deployment the engine has just committed, which the
@@ -443,6 +468,12 @@ fail() {
   action="${installer_failure_action:-$(default_failure_action)}"
   phase="${installer_ui_phase:-host}"
   component="${installer_ui_component:-host}"
+  # #1987: an update that fails or is stopped between the commit and the
+  # application's gate is rolled back to the previous version first.
+  if [[ "$update_rollback_armed" == 1 ]]; then
+    update_fail_and_roll_back "$reason" "$phase" "$component" "$*"
+    exit "$update_exit_status"
+  fi
   # An update stopped after the commit (#1518) ends as a failure of the step
   # it stopped in, whatever that step then said: nothing is undone, and the
   # next step is a retry while the running services are unchanged (the image
@@ -513,6 +544,8 @@ fail() {
   # as does an update's stop.
   ((rollback_interrupted == 0)) || exit "$rollback_interrupted"
   [[ -z "$stop_status" ]] || exit "$stop_status"
+  # A signal held during the update's backup (#1987) is the run's status.
+  [[ -z "$held_signal_status" ]] || exit "$held_signal_status"
   exit 1
 }
 
@@ -606,7 +639,7 @@ read_environment_value() {
       esac
       found=1
     fi
-  done < "$environment_file"
+  done < "${2:-$environment_file}"
   [[ "$found" == 1 ]] || return 1
   printf '%s' "$value"
 }
@@ -640,6 +673,15 @@ cleanup() {
       print_rollback_obstacles
     fi
   fi
+  # #1987: the same for an update between the commit and the application's
+  # gate: it is rolled back, then reported as a failure of the step it was in.
+  if [[ "$update_rollback_armed" == 1 && "$exit_status" != 0 ]]; then
+    case "$exit_status" in 129 | 130 | 143) [[ -n "$stop_status" ]] || stop_status="$exit_status" ;; esac
+    update_fail_and_roll_back failure "${installer_ui_phase:-host}" "${installer_ui_component:-host}" \
+      "it stopped before it finished (exit status ${exit_status})"
+    exit_status="$update_exit_status"
+  fi
+  deploy_lock_release || true
   # A copy kept because the folder could not be put back is the user's only
   # copy of their original files; print_rollback_obstacles named it.
   # Otherwise the copy goes, with the emptied folders (any exit: a success,
@@ -1210,6 +1252,11 @@ bounded_compose_probe() {
   # launcher gives it one), and `compose exec` keeps stdin attached even with
   # -T. Its first read of the terminal would stop it with SIGTTIN, TERM cannot
   # wake a stopped process, and every probe would fail at the bound.
+  # In a held step (#1987) the probe is held too.
+  if [[ "${update_holding:-0}" == 1 ]]; then
+    held_run 5 docker compose --project-name "$compose_project_name" --env-file "$environment_file" "$@"
+    return
+  fi
   if [[ "${optional_window:-0}" == 1 || "${rolling_forward:-0}" == 1 ]]; then
     run_interruptibly timeout --signal=TERM --kill-after=1s 5s \
       docker compose --project-name "$compose_project_name" --env-file "$environment_file" "$@" </dev/null
@@ -1444,7 +1491,7 @@ docker_output_excerpt() {
 # cannot finish says what is left, and the next run starts from what it finds
 # in the folder. The engine's own file transaction cannot do this part: it
 # ends at its commit, before Compose runs, and removes its backup then (#56).
-# An update is never rolled back.
+# An update has its own rollback, to its files copy and backup (#1987, below).
 
 # backup_root_is_sane
 #
@@ -2608,7 +2655,11 @@ stop_dropped_services() {
 # inspect_field <container> <single-field template>
 inspect_field() {
   local value
-  value="$(timeout --signal=TERM --kill-after=1s 5s docker inspect --format "$2" "$1" 2>/dev/null </dev/null)" || return 1
+  if [[ "${update_holding:-0}" == 1 ]]; then
+    value="$(held_run 5 docker inspect --format "$2" "$1" 2>/dev/null)" || return 1
+  else
+    value="$(timeout --signal=TERM --kill-after=1s 5s docker inspect --format "$2" "$1" 2>/dev/null </dev/null)" || return 1
+  fi
   value="${value%%$'\n'*}"
   [[ "$value" != *[[:cntrl:]]* && "$value" != "<no value>" ]] || return 1
   printf '%s' "$value"
@@ -2773,7 +2824,7 @@ wait_for_deployment_readiness() {
   [[ "$target_was_empty" != 1 ]] || sample_restart_count orbit-db
   if ! wait_for_component_health database database database-health probe_database_health; then
     [[ "$target_was_empty" == 1 ]] ||
-      fail_with database-auth-migration repair "The database did not become healthy within the bounded startup window."
+      fail_with database-auth-migration repair "The database did not become healthy within ${readiness_timeout_seconds} s."
     # O-F9: a database container that died is not shown to be an authentication
     # or migration fault, so it gets the neutral reason; one still starting keeps its own.
     required_service_not_ready orbit-db "The database" failure database-auth-migration
@@ -2782,15 +2833,16 @@ wait_for_deployment_readiness() {
   installer_ui_phase=application
   installer_ui_component=application
   installer_ui_event application application starting application-health start
-  [[ "$target_was_empty" != 1 ]] || sample_restart_count orbit-app
-  if ! wait_for_component_health application application application-health probe_application_health; then
-    if [[ "$target_was_empty" != 1 ]]; then
-      container_facts orbit-app
-      [[ "$container_state" != running ]] ||
-        fail_with health-timeout repair "Orbit did not report ready within the bounded startup window."
-      fail_with application-startup repair "Orbit stopped before it could report ready; the bounded status does not claim an unproven cause."
-    fi
-    required_service_not_ready orbit-app "Orbit" application-startup health-timeout
+  if [[ "$target_was_empty" != 1 ]]; then
+    # #1987: an update's application passes the gate (update_app_gate) or
+    # the update is rolled back; once it passes, the update is kept.
+    update_app_gate "$resolved_reference" 1 ||
+      fail_with "${gate_reason:-failure}" repair "${gate_message:-Orbit did not report ready.}"
+    update_mark_healthy
+  else
+    sample_restart_count orbit-app
+    wait_for_component_health application application application-health probe_application_health ||
+      required_service_not_ready orbit-app "Orbit" application-startup health-timeout
   fi
 
   # The database and the application are ready: the deployment is real and
@@ -2992,24 +3044,27 @@ print_completion_screen() {
 # the files copy and keeps the backup. Any doubt about the backup refuses the
 # update before the apply run, with Orbit running.
 
-# update_write_record <state>: the record, written to a temporary file beside
-# it and renamed over it (smtp_write_record's pattern), 0600.
+# update_write_record <state> [<step>]: the record, written to a temporary
+# file beside it and renamed over it (smtp_write_record's pattern), 0600. A
+# rolling-back record (#1987) also names its step and the state it replaced
+# (update_rollback_reached). In a held step its commands are held too.
 update_write_record() {
   local tmp=""
   [[ -n "$update_record" ]] || return 1
-  if tmp="$(mktemp "${update_record}.XXXXXX")" &&
+  if tmp="$(held_or_plain mktemp "${update_record}.XXXXXX")" &&
     ( umask 077 && {
         printf 'from-image=%s\n' "$update_record_from_image" &&
           printf 'to-image=%s\n' "$resolved_reference" &&
           if [[ -n "$update_backup_path" ]]; then printf 'backup=%s\n' "$update_backup_path"; fi &&
-          printf 'state=%s\n' "$1"
+          printf 'state=%s\n' "$1" &&
+          if [[ "$1" == rolling-back ]]; then printf 'step=%s\nreached=%s\n' "$2" "$update_rollback_reached"; fi
       } > "$tmp" ) &&
-    chmod 600 -- "$tmp" &&
-    mv -f -- "$tmp" "$update_record"; then
+    held_or_plain chmod 600 -- "$tmp" &&
+    held_or_plain mv -f -- "$tmp" "$update_record"; then
     update_record_state="$1"
     return 0
   fi
-  [[ -z "$tmp" ]] || rm -f -- "$tmp" || true
+  [[ -z "$tmp" ]] || held_or_plain rm -f -- "$tmp" || true
   return 1
 }
 
@@ -3168,6 +3223,8 @@ take_update_backup() {
   update_files_dir="orbit-install-backups/${update_record_dir##*/}/files"
   update_write_record backing-up ||
     fail_with backup-failure retry "The update's record could not be written in $(printf '%q' "$update_record_dir") before its backup, so the update was not applied."
+  # #1987 decision 9: from backing-up to backed-up the backup is a held step.
+  hold_begin
 
   update_backup_work_dir="$(mktemp -d "${TMPDIR:-/tmp}/orbit-update-backup.XXXXXX")" ||
     fail_with backup-failure retry "Could not create a private temporary directory for the update's backup, so the update was not applied."
@@ -3185,7 +3242,7 @@ take_update_backup() {
 
   # The installed release's copy, run from this folder as a person would. Its
   # output goes to files, never to a stream a launcher may have closed.
-  ORBIT_BACKUP_DIR="$update_backup_dir" bash scripts/backup.sh >"${work}/out" 2>"${work}/err" </dev/null || status=$?
+  held_run 0 env ORBIT_BACKUP_DIR="$update_backup_dir" bash scripts/backup.sh >"${work}/out" 2>"${work}/err" || status=$?
   if [[ "$status" == 75 ]]; then
     update_backup_refused backup-failure 75 "Another backup or restore is running in this folder; the update's backup could not be taken, so the update was not applied. Wait for it to finish, then run the update again."
   elif [[ "$status" != 0 ]]; then
@@ -3209,7 +3266,7 @@ take_update_backup() {
   fi
 
   status=0
-  ORBIT_BACKUP_DIR="$update_backup_dir" bash scripts/backup.sh --verify "$path" >"${work}/verify-out" 2>"${work}/err" </dev/null || status=$?
+  held_run 0 env ORBIT_BACKUP_DIR="$update_backup_dir" bash scripts/backup.sh --verify "$path" >"${work}/verify-out" 2>"${work}/err" || status=$?
   if [[ "$status" == 75 ]]; then
     update_backup_refused backup-unverified 75 "Another backup or restore is running in this folder; the update's backup $(printf '%q' "$path") could not be checked, so the update was not applied. Wait for it to finish, then run the update again."
   elif [[ "$status" != 0 ]]; then
@@ -3219,6 +3276,13 @@ take_update_backup() {
   update_backup_path="$path"
   update_write_record backed-up ||
     fail_with backup-failure retry "The update's record could not be written in $(printf '%q' "$update_record_dir") after its backup, so the update was not applied."
+  # The hold point: a signal held during the backup ends the run here with
+  # its status; the exit removes the record and names the backup taken.
+  hold_end
+  if [[ -n "$held_signal_status" ]]; then
+    flush_pending_ui_events 2>/dev/null || true
+    exit "$held_signal_status"
+  fi
   rm -rf -- "$work" || true
   update_backup_work_dir=""
   installer_ui_event backup backup completed backup-verified verify
@@ -3268,7 +3332,10 @@ update_record_at_exit() {
     rm -rf -- "$update_backup_work_dir" || true
     update_backup_work_dir=""
   fi
-  if [[ -n "$update_record" && "$update_apply_started" != 1 ]]; then
+  # A rolling-back record is never removed here (#1987 decision 8).
+  if [[ "$update_record_state" == rolling-back ]]; then
+    :
+  elif [[ -n "$update_record" && "$update_apply_started" != 1 ]]; then
     if update_remove_record && [[ -n "$update_backup_path" ]]; then update_changed_nothing=1; fi
   elif [[ -z "$update_record" ]]; then
     update_release_record_dir
@@ -3276,6 +3343,646 @@ update_record_at_exit() {
   if [[ "$update_changed_nothing" == 1 && -n "$update_backup_path" ]]; then
     printf 'Orbit installer: the update changed nothing. The backup it took first is %s.\n' "$(printf '%q' "$update_backup_path")" >&2 || true
   fi
+}
+
+# --- the update's health gate and rollback (#1987) ---------------------------
+#
+# Health-gated release with automatic rollback to the verified checkpoint
+# (note 74182 on #1987). An update is kept once orbit-db and then orbit-app
+# pass the gate (update_app_gate); until then, from the `committed` record
+# on, a failure, a stop or any other early end puts the previous version
+# back (update_roll_back): its files from the files copy, its containers,
+# its data from the backup when the record reached `started`, then the same
+# gate on the previous build. Every doubt stops the rollback with Orbit
+# stopped and one command to run. The rollback is a held step.
+
+# held_run <bound-seconds> <program> <argument>...
+#
+# One command of a held step (decision 9): `timeout` runs it in a process
+# group of its own, entered with INT, TERM and HUP ignored and standard
+# input closed, so neither a signal to the installer's whole group nor a
+# Ctrl-C reaches it. A bound of 0 is none. The installer waits for it with
+# `wait`, so each signal's trap runs as it arrives: signals still pending when
+# a foreground command ends run in signal-number order, and the first one
+# must be the status kept. In a command substitution the traps are reset, so
+# that subshell only ignores the signals the installer itself records.
+held_run() {
+  local bound="$1" pid status
+  shift
+  ((BASH_SUBSHELL == 0)) || trap ':' INT TERM HUP
+  ( trap '' INT TERM HUP; exec timeout --signal=TERM --kill-after=10s "${bound}s" "$@" ) </dev/null &
+  pid=$!
+  while :; do
+    status=0
+    wait "$pid" || status=$?
+    kill -0 "$pid" 2>/dev/null || break
+  done
+  return "$status"
+}
+
+# held_or_plain <program> <argument>...: held_run with no bound in a held
+# step, the command itself otherwise.
+held_or_plain() {
+  if [[ "$update_holding" == 1 ]]; then
+    held_run 0 "$@"
+  else
+    "$@"
+  fi
+}
+
+# hold_begin / hold_end: while a step is held, INT, TERM and HUP only store
+# their exit status; the first one stored is the run's.
+held_signal() {
+  [[ -n "$held_signal_status" ]] || held_signal_status="$1"
+}
+hold_begin() {
+  update_holding=1
+  trap 'held_signal 130' INT; trap 'held_signal 143' TERM; trap 'held_signal 129' HUP
+}
+hold_end() {
+  update_holding=0
+  trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+}
+
+# percent_encode <text>: as the plan line's values, every byte outside
+# [A-Za-z0-9/._~-] as %XX.
+percent_encode() {
+  local LC_ALL=C text="$1" out="" char index
+  for ((index = 0; index < ${#text}; index++)); do
+    char="${text:index:1}"
+    case "$char" in
+      [A-Za-z0-9/._~-]) out+="$char" ;;
+      *) printf -v char '%%%02X' "'$char"; out+="$char" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+# now_microseconds: the clock in microseconds, into now_us (EPOCHREALTIME
+# from bash 5; whole seconds on an older bash).
+now_microseconds() {
+  if [[ -n "${EPOCHREALTIME:-}" ]]; then
+    now_us="${EPOCHREALTIME//[!0-9]/}"
+    now_us=$((10#$now_us))
+  else
+    now_us=$((SECONDS * 1000000))
+  fi
+}
+
+# gate_pause <microseconds>: the wait before the next poll. On an update a
+# stop ends it (returns 1); in the rollback nothing does.
+gate_pause() {
+  local wait_us="$1" seconds
+  ((wait_us > 0)) || return 0
+  printf -v seconds '%d.%06d' "$((wait_us / 1000000))" "$((wait_us % 1000000))"
+  if [[ "$update_holding" == 1 ]]; then
+    held_run 0 sleep "$seconds" || true
+  elif [[ "$rolling_forward" == 1 || "$optional_window" == 1 ]]; then
+    run_interruptibly sleep "$seconds" || ! stopping || return 1
+  else
+    sleep "$seconds"
+  fi
+}
+
+# gate_stopped: on an update, a stop ends the gate; the rollback's gate is
+# held, so nothing ends it.
+gate_stopped() {
+  [[ "$update_holding" != 1 ]] && stopping
+}
+
+# update_app_gate <image> <events 1|0>
+#
+# Decisions 1 and 2: the image's ID is read once; then, one poll every
+# ORBIT_INSTALLER_POLL_INTERVAL_SECONDS, a good answer is orbit-app
+# running that image (its ID, read from the local Docker, equal to the
+# target's), the probe passing, and its RestartCount the same as at the
+# previous good answer of the run. Three in a row pass. The polls keep to
+# their schedule (the n-th is due n intervals after the first), and one
+# due within the bound is taken. A container that has exited, is dead or
+# missing, has restarted three times since the wait began, or runs another
+# image ends the wait at once. A status Docker does not report is not taken
+# as stopped: the probe runs through `compose exec`, which only a running
+# container answers. Sets gate_reason and gate_message on a failure; on a
+# stop it returns 1 with neither set.
+update_app_gate() {
+  local image="$1" loud="$2" target id status running restarts start good=0 good_restarts="" probed
+  local interval_us=$((10#$readiness_poll_seconds * 1000000)) bound_us=$((10#$app_readiness_timeout_seconds * 1000000))
+  local first slot=0 behind
+  gate_reason="" gate_message=""
+  if [[ "$update_holding" == 1 ]]; then
+    target="$(held_run 60 docker image inspect --format '{{.Id}}' "$image" 2>/dev/null)" || target=""
+  else
+    target="$(timeout --signal=TERM --kill-after=5s 60s docker image inspect --format '{{.Id}}' "$image" 2>/dev/null </dev/null)" || target=""
+  fi
+  target="${target%%$'\n'*}"
+  if [[ ! "$target" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    gate_reason="application-startup"
+    gate_message="Orbit's container is not running the build this update installs."
+    return 1
+  fi
+  # The container is looked up again only when it cannot be read: a restart
+  # keeps its ID, and every Docker call counts against the poll.
+  start="" id=""
+  gate_container_id && start="$(inspect_field "$id" '{{.RestartCount}}')" || start=""
+  now_microseconds
+  first="$now_us"
+  while :; do
+    ! gate_stopped || return 1
+    status="" running="" restarts=""
+    if [[ -z "$id" ]] || ! status="$(inspect_field "$id" '{{.State.Status}}')"; then
+      status=""
+      gate_container_id && { status="$(inspect_field "$id" '{{.State.Status}}')" || status=""; }
+    fi
+    if [[ -n "$id" ]]; then
+      running="$(inspect_field "$id" '{{.Image}}')" || running=""
+      restarts="$(inspect_field "$id" '{{.RestartCount}}')" || restarts=""
+    elif [[ "$gate_lookup" == empty ]]; then
+      status=missing
+    fi
+    ! gate_stopped || return 1
+    case "$status" in
+      exited | dead | missing)
+        gate_reason="application-startup"
+        gate_message="Orbit stopped before it was ready."
+        return 1
+        ;;
+    esac
+    # Any ID read that is not the target is another image, a malformed one too.
+    if [[ -n "$running" && "$running" != "$target" ]]; then
+      gate_reason="application-startup"
+      gate_message="Orbit's container is not running the build this update installs."
+      return 1
+    fi
+    if [[ "$restarts" =~ ^[0-9]{1,10}$ && "$start" =~ ^[0-9]{1,10}$ ]] && ((10#$restarts - 10#$start >= 3)); then
+      gate_reason="application-startup"
+      gate_message="Orbit stopped before it was ready."
+      return 1
+    fi
+    probed=0
+    if probe_application_health; then probed=1; fi
+    ! gate_stopped || return 1
+    if [[ "$probed" == 1 && ( "$status" == running || -z "$status" ) && "$running" == "$target" ]] &&
+      { ((good == 0)) || [[ "$restarts" == "$good_restarts" ]]; }; then
+      if ((good == 0)); then good_restarts="$restarts"; fi
+      good=$((good + 1))
+    else
+      good=0
+    fi
+    if ((good >= 3)); then
+      [[ "$loud" != 1 ]] || installer_ui_event application application healthy application-health health
+      return 0
+    fi
+    [[ "$loud" != 1 ]] || installer_ui_event application application waiting application-health wait
+    # The next poll's slot: the one after this, or the one now due when a
+    # poll took longer than the interval.
+    now_microseconds
+    slot=$((slot + 1))
+    behind=$(((now_us - first) / interval_us))
+    ((behind <= slot)) || slot="$behind"
+    if ((slot * interval_us > bound_us)); then
+      gate_reason="health-timeout"
+      gate_message="Orbit did not report ready within ${app_readiness_timeout_seconds} s."
+      return 1
+    fi
+    gate_pause "$((first + slot * interval_us - now_us))" || return 1
+  done
+}
+
+# gate_container_id: orbit-app's container, from `compose ps --all -q`, into
+# id; gate_lookup says empty when Compose answered with none.
+gate_container_id() {
+  local found
+  id="" gate_lookup=""
+  found="$(bounded_compose_probe ps --all -q orbit-app 2>/dev/null)" || return 1
+  found="${found%%$'\n'*}"
+  if [[ -z "$found" ]]; then
+    gate_lookup=empty
+    return 1
+  fi
+  [[ "$found" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]] || return 1
+  id="$found"
+}
+
+# quiet_wait_database: the rollback's database wait (decision 6): the
+# update's bound and poll, no events.
+quiet_wait_database() {
+  local deadline=$((SECONDS + 10#$readiness_timeout_seconds)) remaining pause
+  while :; do
+    if probe_database_health; then return 0; fi
+    remaining=$((deadline - SECONDS))
+    ((remaining > 0)) || return 1
+    pause=$((10#$readiness_poll_seconds))
+    ((pause <= remaining)) || pause="$remaining"
+    held_run 0 sleep "$pause" || true
+    ((SECONDS < deadline)) || return 1
+  done
+}
+
+# update_mark_healthy: decision 1. The application passed: the rollback is
+# disarmed, the record says healthy, then the files copy and the record go.
+# Only then does the optional phase begin.
+update_mark_healthy() {
+  update_rollback_armed=0
+  [[ -n "$update_record" ]] || return 0
+  update_write_record healthy || true
+  finish_update_record
+}
+
+# rollback_compose <bound-seconds> <compose argument>...: a held Compose call
+# of the rollback; its output is not shown.
+rollback_compose() {
+  local bound="$1"
+  shift
+  held_run "$bound" docker compose --project-name "$compose_project_name" --env-file "$environment_file" "$@" >/dev/null 2>&1
+}
+
+# deploy_lock_take: decision 3. The engine's lock (src/lib/deploy-lock.ts),
+# taken its way: a temporary file holding <pid>:<uuid> and a newline, mode
+# 0600, hard-linked to .orbit-engine.lock, which fails while the name
+# exists. A lock last changed more than 600 s ago is reclaimed: renamed to
+# .orbit-engine.lock.stale-<pid> and removed, then one more try. A younger
+# one is waited for, one try per poll, saying so once.
+deploy_lock_take() {
+  local uuid="" tmp mtime now said=0 stale_name=".orbit-engine.lock.stale-$$"
+  if [[ -r /proc/sys/kernel/random/uuid ]]; then
+    IFS= read -r uuid </proc/sys/kernel/random/uuid || uuid=""
+  fi
+  if [[ ! "$uuid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+    uuid="$(od -An -tx1 -N16 /dev/urandom 2>/dev/null | tr -d ' \n')" || uuid=""
+    [[ "$uuid" =~ ^[0-9a-f]{32}$ ]] || return 1
+    uuid="${uuid:0:8}-${uuid:8:4}-4${uuid:13:3}-a${uuid:17:3}-${uuid:20:12}"
+  fi
+  deploy_lock_owner="$$:${uuid}"
+  tmp="$(held_or_plain mktemp "${update_record_dir}/deploy-lock.XXXXXX")" || return 1
+  if ! { printf '%s\n' "$deploy_lock_owner" >"$tmp" && held_or_plain chmod 600 -- "$tmp"; }; then
+    held_or_plain rm -f -- "$tmp" || true
+    return 1
+  fi
+  while :; do
+    if held_or_plain ln -- "$tmp" "$deploy_lock_name" 2>/dev/null; then
+      held_or_plain rm -f -- "$tmp" || true
+      deploy_lock_held=1
+      return 0
+    fi
+    mtime="$(held_or_plain stat -c %Y -- "$deploy_lock_name" 2>/dev/null)" || mtime=""
+    printf -v now '%(%s)T' -1
+    if [[ "$mtime" =~ ^[0-9]{1,12}$ ]] && ((now - 10#$mtime > deploy_lock_stale_seconds)) &&
+      held_or_plain mv -- "$deploy_lock_name" "$stale_name" 2>/dev/null; then
+      held_or_plain rm -f -- "$stale_name" || true
+      if held_or_plain ln -- "$tmp" "$deploy_lock_name" 2>/dev/null; then
+        held_or_plain rm -f -- "$tmp" || true
+        deploy_lock_held=1
+        return 0
+      fi
+    fi
+    if ((said == 0)); then
+      said=1
+      printf 'Orbit installer: waiting for another configuration change in this folder to finish.\n' >&2 || true
+    fi
+    held_run 0 sleep "$((10#$readiness_poll_seconds))" || true
+  done
+}
+
+# deploy_lock_release: the lock goes only while it still holds this run's line.
+deploy_lock_release() {
+  local content
+  [[ "$deploy_lock_held" == 1 ]] || return 0
+  deploy_lock_held=0
+  content="$(cat -- "$deploy_lock_name" 2>/dev/null; printf x)" || return 0
+  [[ "$content" == "${deploy_lock_owner}"$'\n'x ]] || return 0
+  held_or_plain rm -f -- "$deploy_lock_name" || true
+}
+
+# rollback_file_entries <files-dir>: the files copy's entries, one per
+# line, relative: every file below it, and .orbit-secrets as one entry.
+rollback_file_entries() {
+  local entry
+  rollback_entries=()
+  while IFS= read -r -d '' entry; do
+    entry="${entry#./}"
+    [[ -n "$entry" && "$entry" != *[[:cntrl:]]* ]] || return 1
+    rollback_entries+=("$entry")
+  done < <(cd -- "$1" && held_run 0 find . -mindepth 1 \( -path ./.orbit-secrets -prune -print0 \) -o \( ! -type d -print0 \))
+  ((${#rollback_entries[@]} > 0))
+}
+
+# rollback_added_paths: decision 4. Before the put-back: each path the new
+# release's .orbit-files names that is a plain relative path inside the
+# folder (not absolute, no `.` or `..` part, no control character).
+rollback_added_paths() {
+  local line
+  rollback_added=()
+  is_regular_non_symlink_file .orbit-files || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -n "$line" && "$line" != "#"* && "$line" != /* && "$line" != *[[:cntrl:]]* ]] || continue
+    line="${line%/}"
+    [[ -n "$line" && "/${line}/" != */../* && "/${line}/" != */./* && "/${line}/" != *//* ]] || continue
+    rollback_added+=("$line")
+  done < .orbit-files
+}
+
+# rollback_remove_staged: the staged copies of the files step go.
+rollback_remove_staged() {
+  local entry
+  for entry in "${rollback_entries[@]}"; do
+    if [[ -e "${entry}.orbit-rollback.$$" || -L "${entry}.orbit-rollback.$$" ]]; then
+      held_or_plain rm -rf -- "${entry}.orbit-rollback.$$" || true
+    fi
+  done
+}
+
+# rollback_put_back_files <files-dir>: decision 3's stage then switch, under
+# the deploy lock, then decision 4's moves. Sets rb_files_text when it fails.
+rollback_put_back_files() {
+  local files="$1" entry staged switched=0 parent added="${update_record_dir}/update-added"
+  rb_files_text="the new version's"
+  rollback_entries=()
+  rollback_added_paths
+  rollback_file_entries "$files" || return 1
+  deploy_lock_take || return 1
+  # Stage: a copy beside each destination, compared with its source.
+  for entry in "${rollback_entries[@]}"; do
+    staged="${entry}.orbit-rollback.$$"
+    parent="${entry%/*}"
+    if [[ "$parent" != "$entry" && ! -d "$parent" ]] && ! held_or_plain mkdir -p -- "$parent"; then
+      rollback_remove_staged
+      deploy_lock_release
+      return 1
+    fi
+    if ! held_or_plain cp -a -- "${files}/${entry}" "$staged" ||
+      if [[ -d "${files}/${entry}" ]]; then
+        ! held_or_plain diff -r -q -- "${files}/${entry}" "$staged" >/dev/null 2>&1
+      else
+        ! held_or_plain cmp -s -- "${files}/${entry}" "$staged"
+      fi; then
+      rollback_remove_staged
+      deploy_lock_release
+      return 1
+    fi
+  done
+  # Switch: each staged copy renamed over its destination; .orbit-secrets
+  # replaced as a unit.
+  for entry in "${rollback_entries[@]}"; do
+    staged="${entry}.orbit-rollback.$$"
+    if [[ -d "$staged" && ! -L "$staged" ]]; then
+      if [[ -e "$entry" || -L "$entry" ]] && ! held_or_plain rm -rf -- "$entry"; then
+        break
+      fi
+      held_or_plain mv -- "$staged" "$entry" || break
+    else
+      held_or_plain mv -f -- "$staged" "$entry" || break
+    fi
+    switched=$((switched + 1))
+  done
+  if ((switched < ${#rollback_entries[@]})); then
+    ((switched == 0)) || rb_files_text="partly put back"
+    rollback_remove_staged
+    deploy_lock_release
+    return 1
+  fi
+  # The paths the update added are moved aside, not left and not deleted.
+  for entry in "${rollback_added[@]}"; do
+    [[ ! -e "${files}/${entry}" && ! -L "${files}/${entry}" ]] || continue
+    [[ -e "$entry" || -L "$entry" ]] || continue
+    parent="${added}/${entry}"
+    parent="${parent%/*}"
+    if ! held_or_plain mkdir -p -- "$parent" || ! held_or_plain mv -- "$entry" "${added}/${entry}"; then
+      rb_files_text="partly put back"
+      deploy_lock_release
+      return 1
+    fi
+  done
+  deploy_lock_release
+  return 0
+}
+
+# rollback_restore_tail <file>: restore.sh's last non-empty stderr line.
+rollback_restore_tail() {
+  local line last="" text
+  text="$(update_backup_tail "$1")"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line//[[:cntrl:]]/}"
+    [[ -z "$line" ]] || last="$line"
+  done <<<"$text"
+  printf '%s' "${last:0:400}"
+}
+
+# rollback_stop_app: at steps 4 and 5 orbit-app is stopped and orbit-db is
+# left running for restore.sh.
+rollback_stop_app() {
+  rollback_compose "$compose_up_timeout_seconds" stop orbit-app && return 0
+  rb_containers=unknown
+  rb_containers_text="may still be running"
+}
+
+# rollback_stop_all: at the checks and steps 1 to 3 everything is stopped.
+rollback_stop_all() {
+  rollback_compose "$compose_up_timeout_seconds" stop && return 0
+  rb_containers=unknown
+  rb_containers_text="may still be running"
+}
+
+# update_roll_back: decisions 3 to 8, each step recorded before it is
+# taken. Sets the rb_* results; returns 0 when the previous version passed
+# its gate.
+update_roll_back() {
+  local reached="$update_record_state" files="${update_files_dir}" from_image="" project="" status=0 work="" quoted_backup quoted_dir
+  printf -v quoted_backup '%q' "$update_backup_path"
+  printf -v quoted_dir '%q' "$update_backup_dir"
+  rb_result=incomplete rb_files=kept rb_containers=stopped rb_data=unchanged
+  rb_command="bash scripts/repair.sh --check" rb_restore_line="" rb_room_note=0
+  rb_files_text="the new version's" rb_containers_text="stopped" rb_data_text="not restored; the backup is ${quoted_backup}"
+  rb_what_failed="the copy of the previous files is missing or does not match the update's record"
+  update_rollback_reached="$reached"
+  installer_ui_event rollback installer running rollback rollback 2>/dev/null || true
+
+  # The checks, reads only (decision 5).
+  if [[ -d "$files" && ! -L "$files" ]] && is_regular_non_symlink_file "${files}/.env-orbit"; then
+    from_image="$(read_environment_value ORBIT_IMAGE "${files}/.env-orbit" 2>/dev/null)" || from_image=""
+    [[ -z "$compose_project_name" ]] &&
+      project="$(read_environment_value COMPOSE_PROJECT_NAME "${files}/.env-orbit" 2>/dev/null)" &&
+      [[ "$project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] && compose_project_name="$project"
+  fi
+  if [[ -z "$from_image" || "$from_image" != "$update_record_from_image" || ! "$compose_project_name" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+    [[ -z "$compose_project_name" ]] || rollback_stop_all
+    return 1
+  fi
+  if ! held_run 60 docker image inspect --format '{{.Id}}' "$from_image" >/dev/null 2>&1; then
+    rb_what_failed="the previous build's image is no longer on this machine"
+    [[ "$from_image" != *@sha256:* ]] || rb_command="docker pull $(printf '%q' "$from_image")"
+    rollback_stop_all
+    return 1
+  fi
+
+  # 1. stop
+  rb_what_failed="Orbit's containers could not be stopped"
+  update_write_record rolling-back stop || { rollback_stop_all; return 1; }
+  if ! rollback_compose "$compose_up_timeout_seconds" stop; then
+    rb_containers=unknown
+    rb_containers_text="may still be running"
+    return 1
+  fi
+
+  # 2. files
+  rb_what_failed="the previous files could not be put back"
+  update_write_record rolling-back files || return 1
+  rollback_put_back_files "$files" || return 1
+  rb_files=restored
+  rb_files_text="the previous version's"
+
+  # 3. containers, from the previous files and image
+  rb_what_failed="the previous version's containers could not be created or its database did not start"
+  export ORBIT_IMAGE="$from_image"
+  update_write_record rolling-back containers || return 1
+  if ! rollback_compose "$compose_up_timeout_seconds" up -d --no-build --no-start --remove-orphans ||
+    ! rollback_compose "$compose_up_timeout_seconds" start orbit-db || ! quiet_wait_database; then
+    rollback_stop_all
+    return 1
+  fi
+
+  # 4. data, only when the new build was started
+  if [[ "$reached" == started ]]; then
+    update_write_record rolling-back data || { rb_what_failed="the backup could not be restored"; rollback_stop_app; return 1; }
+    local out=/dev/null err=/dev/null
+    if work="$(held_or_plain mktemp -d "${TMPDIR:-/tmp}/orbit-update-restore.XXXXXX")" && held_or_plain chmod 700 -- "$work"; then
+      out="${work}/out" err="${work}/err"
+    else
+      work=""
+    fi
+    held_run 0 env ORBIT_NONINTERACTIVE_RESTORE=true "ORBIT_BACKUP_DIR=${update_backup_dir}" \
+      "ORBIT_RESTORE_HEALTH_SECONDS=${app_readiness_timeout_seconds}" \
+      bash scripts/restore.sh --yes "$update_backup_path" >"$out" 2>"$err" || status=$?
+    if ((status == 0)); then
+      rb_data=restored
+      rb_data_text="restored from ${quoted_backup}"
+    else
+      [[ -z "$work" ]] || rb_restore_line="$(rollback_restore_tail "${work}/err")"
+      [[ "${rollback_room:-}" != no ]] || rb_room_note=1
+      if [[ -e .orbit-restore-pending || -e "${update_backup_dir}/.orbit-restore/restore.journal" ]]; then
+        rb_data=interrupted
+        rb_what_failed="the restore of the backup did not finish"
+        rb_data_text="the restore of ${quoted_backup} was interrupted; after the command, restore it with ORBIT_BACKUP_DIR=${quoted_dir} bash scripts/restore.sh ${quoted_backup}"
+        if [[ "$update_backup_dir" == "${target_dir}/backups" ]]; then
+          rb_command="bash scripts/restore.sh --recover"
+        else
+          rb_command="ORBIT_BACKUP_DIR=${quoted_dir} bash scripts/restore.sh --recover"
+        fi
+      else
+        rb_what_failed="the backup could not be restored"
+        rb_command="ORBIT_BACKUP_DIR=${quoted_dir} bash scripts/restore.sh ${quoted_backup}"
+      fi
+      [[ -z "$work" ]] || held_or_plain rm -rf -- "$work" || true
+      rollback_stop_app
+      return 1
+    fi
+    [[ -z "$work" ]] || held_or_plain rm -rf -- "$work" || true
+  fi
+
+  # 5. health: every service of the previous files, then the gate on the
+  # previous build, with no database or application events.
+  rb_what_failed="the previous version did not report ready within ${app_readiness_timeout_seconds} s"
+  update_write_record rolling-back health || { rollback_stop_app; return 1; }
+  if ! rollback_compose "$compose_up_timeout_seconds" start; then
+    rollback_stop_app
+    return 1
+  fi
+  if [[ "$(read_environment_value DOCUMENT_SCAN_MODE 2>/dev/null || true)" == disabled ]]; then
+    rollback_compose 60 rm -s -f orbit-clamav || true
+  fi
+  if ! quiet_wait_database || ! update_app_gate "$from_image" 0; then
+    rollback_stop_app
+    return 1
+  fi
+
+  # Complete: rolled-back, then the copy and the record go; the backup and
+  # update-added/ stay.
+  update_write_record rolled-back || true
+  held_or_plain rm -rf -- "${update_record_dir:?}/files" || true
+  if held_or_plain rm -f -- "$update_record"; then
+    update_record=""
+    update_record_state=""
+    update_release_record_dir
+  fi
+  rb_result=complete
+  rb_containers=previous
+  installer_ui_event rollback installer completed rollback rollback 2>/dev/null || true
+  return 0
+}
+
+# update_rollback_report <phase> <component> <reason> <message>
+#
+# Decision 7: the `update rollback` line, the one command when there is one,
+# the terminal event (the failing step's phase, component and reason), then
+# stderr: Docker's words and the notes, and the lines for a complete or an
+# incomplete rollback. Never fails.
+update_rollback_report() {
+  local action=retry encoded quoted_backup
+  [[ "$installer_ui_loaded" == 1 ]] || flush_pending_ui_events 2>/dev/null || true
+  encoded="$(percent_encode "$update_backup_path")"
+  printf 'update rollback result=%s files=%s containers=%s data=%s backup=%s\n' \
+    "$rb_result" "$rb_files" "$rb_containers" "$rb_data" "$encoded" 2>/dev/null || true
+  rollback_recovery_command=""
+  if [[ "$rb_result" != complete ]]; then
+    action=repair
+    rollback_recovery_command="$rb_command"
+  fi
+  emit_terminal_failure "$1" "$2" "$3" "$action"
+  if [[ -n "$installer_failure_detail" ]]; then
+    printf 'Orbit installer: Docker said: %s\n' "$installer_failure_detail" >&2 || true
+  fi
+  local note
+  for note in "${installer_failure_notes[@]}"; do
+    printf 'Orbit installer: %s\n' "$note" >&2 || true
+  done
+  [[ -z "$rb_restore_line" ]] || printf 'Orbit installer: %s\n' "$rb_restore_line" >&2 || true
+  if [[ "$rb_room_note" == 1 ]]; then
+    printf 'Orbit installer: the backup folder was short of room for a rollback when the update began.\n' >&2 || true
+  fi
+  printf 'Orbit installer: the update to %s failed: %s.\n' "$update_plan_to" "$4" >&2 || true
+  if [[ "$rb_result" == complete ]]; then
+    printf -v quoted_backup '%q' "$update_backup_path"
+    if [[ "$rb_data" == restored ]]; then
+      printf 'Orbit installer: the previous version, %s, is running again with your settings and data as they were before the update (data restored from %s).\n' "$update_plan_from" "$quoted_backup" >&2 || true
+    else
+      printf 'Orbit installer: the previous version, %s, is running again with your settings and data as they were before the update.\n' "$update_plan_from" >&2 || true
+    fi
+    printf 'Orbit installer: nothing more to do now. Run the update again later; keep the lines above if you ask for help.\n' >&2 || true
+  else
+    printf 'Orbit installer: the previous version, %s, could not be put back: %s.\n' "$update_plan_from" "$rb_what_failed" >&2 || true
+    printf 'Orbit installer: Orbit is stopped. Files: %s. Containers: %s. Data: %s.\n' "$rb_files_text" "$rb_containers_text" "$rb_data_text" >&2 || true
+    printf 'Orbit installer: run this in a terminal, from this folder:\n' >&2 || true
+    printf 'Orbit installer:   %s\n' "$rb_command" >&2 || true
+  fi
+}
+
+# update_fail_and_roll_back <reason> <phase> <component> <message>
+#
+# The update failed, stopped or ended early between committed and healthy:
+# the rollback runs as a held step, then the lines. Sets update_exit_status:
+# the signal's status when a signal started or arrived during the rollback,
+# else 1. Returns; the caller exits.
+update_fail_and_roll_back() {
+  local reason="$1" phase="$2" component="$3" message="$4" stopped_with="$stop_status"
+  update_rollback_armed=0
+  hold_begin
+  [[ -z "$stopped_with" ]] || held_signal "$stopped_with"
+  stop_status=""
+  rolling_forward=0
+  optional_window=0
+  if [[ -n "$stopped_with" ]]; then
+    reason=failure
+    if [[ "$failure_outlived_stop" == 1 ]]; then
+      installer_failure_notes+=("$message")
+    else
+      installer_failure_detail=""
+      installer_failure_notes=()
+    fi
+    message="it was interrupted"
+  fi
+  message="${message%.}"
+  update_roll_back || true
+  update_rollback_report "$phase" "$component" "$reason" "$message"
+  update_exit_status="${held_signal_status:-1}"
 }
 
 # --- the bootstrap ------------------------------------------------------------
@@ -4650,6 +5357,9 @@ if [[ "$requested_action" == update ]]; then
   plan_line+=" to=${engine_outcome[to-version]} to-digest=${engine_outcome[to-digest]} backup-dir=${engine_outcome[backup-dir]}"
   rollback_room=no
   ((update_room_free < update_room_rollback_needs)) || rollback_room=yes
+  # The versions the rollback's lines name (#1987 decision 7).
+  update_plan_from="${engine_outcome[from-version]}"
+  update_plan_to="${engine_outcome[to-version]}"
   plan_line+=" needs=${update_room_needs} free=${update_room_free} rollback-room=${rollback_room}"
   # Filled by a later slice of #1573: resuming.
   plan_line+=" resume=no"
@@ -4752,12 +5462,16 @@ case "${engine_outcome[status]}" in
     if [[ "${engine_outcome[fresh]:-}" != 1 ]]; then
       trap 'stop_status=130' INT; trap 'stop_status=143' TERM; trap 'stop_status=129' HUP
       rolling_forward=1
+      # #1987: an update's application wait is 300 s unless the setting says.
+      [[ -n "${ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS:-}" ]] || app_readiness_timeout_seconds=300
     fi
     # #1985: the update's files are committed, the previous ones kept in
     # the record's folder.
     if [[ -n "$update_record" ]] && ! update_write_record committed; then
       fail_with failure retry "The update's files were committed, but its record could not be written, so Orbit's services were not changed; nothing was undone. Run the update again."
     fi
+    # #1987: from here until healthy, any end of the run rolls the update back.
+    [[ -z "$update_record" || "${engine_outcome[fresh]:-}" == 1 ]] || update_rollback_armed=1
     [[ "$engine_status" == 0 ]] ||
       fail_with failure retry "The install engine reported success but exited with status ${engine_status}."
     ;;
@@ -4833,7 +5547,6 @@ start_services
 stop_disabled_scanner
 stop_dropped_services
 wait_for_deployment_readiness
-finish_update_record
 retire_smtp_lines
 prune_old_undo_copies || true
 

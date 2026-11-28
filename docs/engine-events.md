@@ -621,8 +621,9 @@ before it on stdout is a `recovery-command:` line ("Recovery command (v0)").
   `phase=preparation component=compose`, `state=starting`/`completed`,
   `reason=service-start action=start`. A failed start is
   `phase=preparation component=compose state=failed reason=docker-host`,
-  with `action=retry` on a fresh install and `repair` on an update; the
-  `database` phase begins only once the containers exist. Docker's own
+  with `action=retry` after a complete rollback (a fresh install's, or an
+  update's, below); the `database` phase begins only once the containers
+  exist. Docker's own
   words come on stderr as one `Orbit installer: Docker said: ...` line
   before the failure message (control characters removed, at most 2,000
   characters).
@@ -647,23 +648,52 @@ before it on stdout is a `recovery-command:` line ("Recovery command (v0)").
   install ran is replaced (the closing line says so when the rollback
   finishes). `.orbit-files`, the list of files Orbit installed that the
   launcher's Remove reads, is written with the other files on every install
-  and update and is put back or removed with them on rollback (#1496). An update is never rolled back, and its failures keep their usual action (an interrupt: below). A fresh install's interrupt or other unplanned exit after the commit is
+  and update and is put back or removed with them on rollback (#1496). A
+  fresh install's interrupt or other unplanned exit after the commit is
   rolled back the same way, and then ends with one terminal
   `state=failed reason=failure` event for the phase it stopped in.
-- An update is never rolled back; once the engine has committed it, it
-  rolls forward (#1518). The first event after the commit is
-  `phase=compose component=compose state=completed
-  reason=compose-validation`, so a consumer can tell before the commit from
-  after it. From there an interrupt (INT, TERM or HUP, to the installer or
-  its whole process group) undoes nothing and cuts no step part-way: an
-  image pull or a required wait (`database`, `application`) stops at once
-  (within one poll), `compose up` is left to finish, and the run ends with
-  exactly one terminal `state=failed reason=failure` event carrying the
-  phase and component of the step it stopped in, and exit status 130 (INT),
-  143 (TERM) or 129 (HUP). Its action is `retry` while the containers have
-  not been started (the image pulls: the running services were not
-  changed), and `repair` from `compose up` on. In the optional phase an
-  interrupt ends the run as below, complete, exit status 0.
+- An update is rolled back to the previous version when it fails, is
+  interrupted or ends early between the engine's commit and the
+  application's health gate (#1987, amending #1518's roll-forward). The
+  first event after the commit is `phase=compose component=compose
+  state=completed reason=compose-validation`, so a consumer can tell before
+  the commit from after it. From there an interrupt (INT, TERM or HUP, to
+  the installer or its whole process group) cuts no step part-way: an image
+  pull or a required wait (`database`, `application`) stops at once (within
+  one poll), `compose up` is left to finish; then the rollback runs, and a
+  second signal does not cut it short. The terminal event of an interrupt
+  is `state=failed reason=failure` with the phase and component of the step
+  it stopped in, and the exit status is 130 (INT), 143 (TERM) or 129 (HUP);
+  any other failure exits 1. In the optional phase an interrupt ends the run
+  as below, complete, exit status 0.
+- An update's health gate: `orbit-db` as before (`reason=database-auth-migration`
+  when it is not healthy within the bound), then `orbit-app`: three good
+  answers in a row, one per poll, each with the container running the
+  update's image (image IDs compared), `/api/health` answering 200 with
+  `service` `orbit` and `status` `ready` or `maintenance`, and no restart
+  since the previous good answer. A container that exits, has restarted
+  three times or runs another image ends the wait at once
+  (`reason=application-startup`); one still running at the bound ends it
+  with `reason=health-timeout`. The application's bound is 300 s on an
+  update (180 s on a fresh install), the database's 180 s;
+  `ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS` (1-900) sets both. Once the
+  application passes, the update is kept: optional services never cause a
+  rollback, and one not ready still ends `optional-unavailable` with
+  `repair`.
+- The update's rollback: `phase=rollback component=installer state=running
+  reason=rollback action=rollback`, then `state=completed` when the previous
+  version passed the same gate. Then one stdout line,
+  `update rollback result=<complete|incomplete> files=<restored|kept>
+  containers=<previous|stopped|unknown> data=<restored|unchanged|interrupted>
+  backup=<path>`, its values percent-encoded as on the plan line
+  (`containers=unknown` only when stopping the containers itself failed),
+  then the terminal `failed` event, which keeps the failing step's phase,
+  component and reason. After a complete rollback its action is `retry`,
+  with no `recovery` field. A rollback that could not finish leaves Orbit
+  stopped, prints the one command to run as the `recovery-command:` line,
+  and ends with `action=repair recovery=command` ("Recovery command (v0)").
+  The backup is kept either way; the update's record is left only when the
+  rollback could not finish.
 - `compose up -d` runs under a bound of **300 seconds** (then TERM, and KILL
   10 seconds later), in its own process group, so neither a signal to the
   installer's group nor a terminal Ctrl-C reaches it. This holds for a fresh
@@ -724,12 +754,12 @@ before it on stdout is a `recovery-command:` line ("Recovery command (v0)").
 
 When `install.sh` has a command for the person to run -- after a fresh
 install's rollback could not stop the containers, or could not remove a
-volume it created -- it says so in a fixed shape a launcher can show in a
+volume it created, or after an update's rollback could not finish -- it says so in a fixed shape a launcher can show in a
 copy box, without matching prose:
 
 ```
 recovery-command: <command>
-phase=<phase> component=<component> state=failed reason=<reason> action=<retry|abort> elapsed=<seconds>s recovery=command
+phase=<phase> component=<component> state=failed reason=<reason> action=<retry|abort|repair> elapsed=<seconds>s recovery=command
 ```
 
 1. **One stdout line, plain mode only, fixed prefix.** Immediately before
@@ -751,14 +781,23 @@ phase=<phase> component=<component> state=failed reason=<reason> action=<retry|a
      this attempt created (never `down --volumes`, which would also take a
      volume that predates it) and is left out when it created none;
    - a volume could not be removed after the containers were stopped:
-     `docker volume rm -- <volume>...`, this attempt's volumes by exact name.
+     `docker volume rm -- <volume>...`, this attempt's volumes by exact name;
+   - an update's rollback could not finish (#1987), run from the folder:
+     `bash scripts/restore.sh --recover` when the restore of the backup was
+     interrupted (`ORBIT_BACKUP_DIR=<dir> bash scripts/restore.sh --recover`
+     when the backup folder is not `<folder>/backups`);
+     `ORBIT_BACKUP_DIR=<dir> bash scripts/restore.sh <backup>` when the
+     restore never ran; `docker pull <from-image>` when the previous image
+     is no longer on the machine and its reference is a digest reference;
+     otherwise `bash scripts/repair.sh --check`.
 2. **A trailing field on the terminal event.** The terminal `failed` event
    that follows carries ` recovery=command` (vocabulary under `### recovery`).
    It is present only when a `recovery-command:` line was printed just
    before it, so a consumer that sees the field looks one stdout line back;
    one that sees neither has no command to show. It appears only with
    `action=retry`: once the command has run the folder is fresh and no
-   volume of this attempt is left, so installing again can work.
+   volume of this attempt is left, so installing again can work; and
+   with `repair`, on an update whose rollback could not finish.
 3. **stderr is for people.** The stderr lines carry the same command alone
    on its own line, after a line ending "Run this in a terminal, then
    install again:". They are unstable prose by contract; consumers must

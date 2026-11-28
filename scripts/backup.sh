@@ -262,7 +262,8 @@ health_probe_url() {
   printf 'http://%s:%s/api/health' "$bind_address" "$port"
 }
 
-# 45s; ORBIT_RESTORE_HEALTH_SECONDS is for the shell's own tests.
+# The health wait: 45 s by default; ORBIT_RESTORE_HEALTH_SECONDS sets it (the
+# installer's update rollback passes its own application bound, #1987).
 wait_for_health() {
   local health_deadline=$((SECONDS + ${ORBIT_RESTORE_HEALTH_SECONDS:-45})) probe_url
   probe_url="$(health_probe_url)"
