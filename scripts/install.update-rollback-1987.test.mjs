@@ -1,0 +1,486 @@
+// #1987 (slice 4 of #1573): an update whose new build is not healthy is rolled
+// back to the verified checkpoint. Written from the specification alone (issue
+// #1987 and note 74182, decisions 3 to 8), before the change. Fixture:
+// install-update-1987-fixture.mjs (v1.1.0 installed, updated to v1.2.0 by the
+// real engine against the fake docker); the folder's scripts/restore.sh is the
+// suites' fake (install-test-support.mjs), which logs how it was run.
+//
+// Choices made here, where the spec gives no form:
+// - The rollback's steps are found in the call log: `compose stop` with no
+//   service named, the staged copies' moves (names holding `.orbit-rollback.`),
+//   `compose up ... --no-start`, `compose start orbit-db`, restore.sh, then a
+//   `compose start` with no service named and the application probe.
+// - "orbit-app is stopped and orbit-db left running" (steps 4 and 5) is a
+//   `compose stop` naming orbit-app, and no stop, rm or down of orbit-db or of
+//   the whole stack, after the step failed.
+// - A failed switch is made by failing the second rename of a staged copy, so
+//   at least one entry was switched whatever the order of the entries.
+// - Paths in the lines are compared as the same string as `update backup
+//   path=` and the plan's `backup-dir=`; the test folders hold nothing that
+//   percent-encoding or `printf %q` would change.
+
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { imageRepository, realPath, repositoryRoot, scratchDir } from "./install-test-support.mjs";
+import {
+  FROM,
+  NEW_IMAGE,
+  NOT_READY,
+  OLD_IMAGE,
+  RECOVER_LINE,
+  REPAIR_LINE,
+  ROOM_LINE,
+  TO,
+  answer,
+  backupPathOf,
+  callIndex,
+  callLines,
+  composeTrace,
+  envImage,
+  expectAppStoppedDatabaseLeft,
+  expectCompleteRollback,
+  expectIncompleteRollback,
+  expectRolledBackLines,
+  expectStoppedLines,
+  folderState,
+  installed,
+  isAppProbe,
+  isNoStartUp,
+  isStackStart,
+  isStackStop,
+  isUpdateUp,
+  leftoverRecords,
+  listAll,
+  orbitLines,
+  planOf,
+  recordLeft,
+  recordWritesInCalls,
+  restoreRuns,
+  update,
+  writeOf,
+} from "./install-update-1987-fixture.mjs";
+
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
+
+const APP_TIMEOUT = /^phase=application component=application state=failed reason=health-timeout /u;
+const STRANGER_IMAGE = `${imageRepository}@sha256:${"f".repeat(64)}`;
+const isRollbackMove = (line) => line.startsWith("mv ") && line.includes(".orbit-rollback.");
+const isRestore = (line) => line.startsWith("restore.sh ");
+const rollbackStart = (result) => {
+  const calls = callLines(result);
+  return callIndex(calls, isStackStop, callIndex(calls, isUpdateUp));
+};
+
+describe("install.sh --update: a complete rollback (#1987)", () => {
+  it("puts the previous version back: the events, the lines, the folder as it was, the backup kept, exit 1", () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    const result = update(targetDir, NOT_READY);
+    expect(result.status).toBe(1);
+    const backup = expectCompleteRollback(result, APP_TIMEOUT);
+    expectRolledBackLines(result, "Orbit did not report ready within 5 s", backup);
+    expect(folderState(targetDir)).toEqual(before);
+    expect(envImage(targetDir)).toBe(OLD_IMAGE);
+    expect(leftoverRecords(targetDir), "the files copy and the record are removed").toEqual([]);
+    expect(existsSync(backup), "the backup is kept").toBe(true);
+    expect(listAll(targetDir).filter((path) => /\.orbit-rollback\.|\.orbit-engine\.lock/u.test(path))).toEqual([]);
+  });
+
+  it("runs the steps in order, each recorded first: stop, files, up --no-start, start orbit-db, restore.sh, start, the gate", () => {
+    const result = update(installed(), NOT_READY);
+    expect(result.status).toBe(1);
+    const calls = callLines(result);
+    const stop = rollbackStart(result);
+    const files = callIndex(calls, isRollbackMove, stop);
+    const create = callIndex(calls, isNoStartUp, files);
+    const database = callIndex(calls, (line) => /^start orbit-db$/u.test(line.replace(/^docker compose --project-name \S+ --env-file \S+ /u, "")), create);
+    const restore = callIndex(calls, isRestore, database);
+    const start = callIndex(calls, isStackStart, restore);
+    const probe = callIndex(calls, isAppProbe, start);
+    expect([stop, files, create, database, restore, start, probe].every((index) => index >= 0), [stop, files, create, database, restore, start, probe].join(" ")).toBe(true);
+    const writes = recordWritesInCalls(result);
+    const up = callIndex(calls, isUpdateUp);
+    const steps = writes.filter(({ at }) => at > up).map(({ fields }) => ({ state: fields.state, step: fields.step, reached: fields.reached }));
+    expect(steps).toEqual([
+      { state: "rolling-back", step: "stop", reached: "started" },
+      { state: "rolling-back", step: "files", reached: "started" },
+      { state: "rolling-back", step: "containers", reached: "started" },
+      { state: "rolling-back", step: "data", reached: "started" },
+      { state: "rolling-back", step: "health", reached: "started" },
+      { state: "rolled-back", step: undefined, reached: undefined },
+    ]);
+    expect(writeOf(writes, { step: "stop" }, up).at).toBeLessThan(stop);
+    expect(writeOf(writes, { step: "files" }, up).at).toBeLessThan(files);
+    expect(writeOf(writes, { step: "containers" }, up).at).toBeLessThan(create);
+    expect(writeOf(writes, { step: "data" }, up).at).toBeLessThan(restore);
+    expect(writeOf(writes, { step: "health" }, up).at).toBeLessThan(start);
+    expect(writeOf(writes, { state: "rolled-back" }, up).at).toBeGreaterThan(probe);
+  });
+
+  it("stages each entry with cp -a beside its destination as <name>.orbit-rollback.<pid>, then renames it in", () => {
+    const result = update(installed(), NOT_READY);
+    expect(result.status).toBe(1);
+    const calls = callLines(result).slice(rollbackStart(result));
+    expect(calls.some((line) => /^cp -a\b.*\.env-orbit\.orbit-rollback\.\d+$/u.test(line)), calls.filter((line) => line.startsWith("cp ")).join("\n")).toBe(true);
+    expect(calls.some((line) => /^cp -a\b.*\.orbit-secrets\.orbit-rollback\.\d+$/u.test(line)), "the secrets folder is staged as one entry").toBe(true);
+    expect(calls.some((line) => /^mv\b.*\.env-orbit\.orbit-rollback\.\d+ \S*\.env-orbit$/u.test(line))).toBe(true);
+    expect(calls.some((line) => /^mv\b.*\.orbit-secrets\.orbit-rollback\.\d+ \S*\.orbit-secrets$/u.test(line))).toBe(true);
+  });
+
+  it("runs restore.sh from the folder, the previous release's copy, with --yes <backup> and the three variables", () => {
+    const targetDir = installed();
+    const result = update(targetDir, NOT_READY);
+    expect(result.status).toBe(1);
+    const backup = backupPathOf(result.stdout);
+    const plan = planOf(result.stdout);
+    const runs = restoreRuns(result);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      argv: ["--yes", backup],
+      release: "installed",
+      ORBIT_NONINTERACTIVE_RESTORE: "true",
+      ORBIT_BACKUP_DIR: plan["backup-dir"],
+      ORBIT_RESTORE_HEALTH_SECONDS: "5",
+      ORBIT_IMAGE: OLD_IMAGE,
+    });
+    expect(realPath(runs[0].cwd)).toBe(realPath(targetDir));
+  });
+
+  it("exports the previous ORBIT_IMAGE for every Compose call from the containers step on", () => {
+    const result = update(installed(), NOT_READY);
+    expect(result.status).toBe(1);
+    const trace = composeTrace(result);
+    const create = trace.findIndex((entry) => entry.sub === "up" && entry.argv.includes("--no-start"));
+    expect(create, "the rollback's up --no-start").toBeGreaterThanOrEqual(0);
+    expect(trace.slice(create).filter((entry) => entry.orbitImage !== OLD_IMAGE).map((entry) => entry.argv.join(" "))).toEqual([]);
+    expect(trace[create].argv).toEqual(expect.arrayContaining(["-d", "--no-build", "--no-start", "--remove-orphans"]));
+  });
+
+  it("never pulls an image during the rollback", () => {
+    const result = update(installed(), NOT_READY);
+    expect(result.status).toBe(1);
+    const calls = callLines(result).slice(rollbackStart(result));
+    expect(calls.filter((line) => /^docker (compose .* )?pull\b/u.test(line))).toEqual([]);
+  });
+
+  it("an update that fails before compose up rolls back files and containers without a restore (data=unchanged)", () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    const result = update(targetDir, { FAKE_COMPOSE_CONFIG_FAIL: "1" });
+    expect(result.status).toBe(1);
+    expectCompleteRollback(result, / state=failed /u, { data: "unchanged" });
+    expect(restoreRuns(result)).toEqual([]);
+    expect(result.calls).not.toMatch(/^restore\.sh /mu);
+    const said = orbitLines(result.stderr);
+    expect(said.at(-2)).toBe(`Orbit installer: the previous version, ${FROM}, is running again with your settings and data as they were before the update.`);
+    expect(said.at(-3)).toMatch(new RegExp(`^Orbit installer: the update to ${TO.replaceAll(".", "\\.")} failed: .+\\.$`, "u"));
+    expect(folderState(targetDir)).toEqual(before);
+    expect(envImage(targetDir)).toBe(OLD_IMAGE);
+  });
+
+  it("a rollback from before the start records reached=committed and skips the data step", () => {
+    const result = update(installed(), { FAKE_COMPOSE_CONFIG_FAIL: "1" });
+    expect(result.status).toBe(1);
+    const rollingBack = recordWritesInCalls(result).filter(({ fields }) => fields.state === "rolling-back");
+    expect(rollingBack.length).toBeGreaterThan(0);
+    expect(new Set(rollingBack.map(({ fields }) => fields.reached))).toEqual(new Set(["committed"]));
+  });
+
+  it("moves the paths the update added to orbit-install-backups/<stamp>/update-added/, ignoring lines that are not plain relative paths", () => {
+    const targetDir = installed();
+    const outside = join(scratchDir("outside-1987"), "outside.txt");
+    writeFileSync(outside, "not Orbit's\n");
+    const sibling = join(dirname(targetDir), `sibling-1987-${process.pid}.txt`);
+    writeFileSync(sibling, "beside the folder\n");
+    // The folder before the update lacks scripts/end-maintenance.sh (an older release's shape); the new release lists and writes it.
+    rmSync(join(targetDir, "scripts", "end-maintenance.sh"));
+    const result = update(targetDir, {
+      ...NOT_READY,
+      FAKE_UP_HOOK: [
+        `printf '%s\\n' ${JSON.stringify(outside)} ${JSON.stringify(`../${sibling.split("/").at(-1)}`)} "scripts/tab$(printf '\\t')name.sh" >> .orbit-files`,
+        `printf 'x\\n' > "scripts/tab$(printf '\\t')name.sh"`,
+      ].join("\n"),
+    });
+    expect(result.status).toBe(1);
+    expectCompleteRollback(result, APP_TIMEOUT);
+    const added = listAll(join(targetDir, "orbit-install-backups")).filter((path) => /^[^/]+\/update-added\//u.test(path));
+    expect(added).toContain(`${added[0]?.split("/")[0]}/update-added/scripts/end-maintenance.sh`);
+    expect(existsSync(join(targetDir, "scripts", "end-maintenance.sh")), "the added script is not left runnable").toBe(false);
+    expect(readFileSync(outside, "utf8"), "an absolute line is ignored").toBe("not Orbit's\n");
+    expect(readFileSync(sibling, "utf8"), "a .. line is ignored").toBe("beside the folder\n");
+    expect(existsSync(join(targetDir, "scripts", "tab\tname.sh")), "a line with a control character is ignored").toBe(true);
+    expect(leftoverRecords(targetDir)).toEqual([]);
+  });
+
+  it("after the rollback's start, removes orbit-clamav when the put-back .env-orbit has DOCUMENT_SCAN_MODE=disabled", () => {
+    const targetDir = installed();
+    const environment = readFileSync(join(targetDir, ".env-orbit"), "utf8");
+    writeFileSync(join(targetDir, ".env-orbit"), /^DOCUMENT_SCAN_MODE=/mu.test(environment) ? environment.replace(/^DOCUMENT_SCAN_MODE=.*$/mu, "DOCUMENT_SCAN_MODE=disabled") : `${environment}DOCUMENT_SCAN_MODE=disabled\n`);
+    const result = update(targetDir, NOT_READY);
+    expect(result.status).toBe(1);
+    const calls = callLines(result);
+    const start = callIndex(calls, isStackStart, callIndex(calls, isRestore));
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(callIndex(calls, (line) => / rm -s -f orbit-clamav$/u.test(line), start), "orbit-clamav removed after the rollback's start").toBeGreaterThan(start);
+  });
+});
+
+describe("install.sh --update: where a rollback stops, and its one command (#1987 decisions 5 to 7)", () => {
+  it("the checks: no regular files/.env-orbit: nothing changed, Orbit stopped, the record as it was, the repair line", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_UP_HOOK: "rm -f orbit-install-backups/*/files/.env-orbit" });
+    const backup = expectIncompleteRollback(result, { fields: "files=kept containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the copy of the previous files is missing or does not match the update's record",
+      files: "the new version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(recordLeft(targetDir)).toMatchObject({ state: "started" });
+    expect(recordLeft(targetDir).step).toBeUndefined();
+    expect(callLines(result).some(isStackStop)).toBe(true);
+    expect(callLines(result).some(isNoStartUp)).toBe(false);
+    expect(restoreRuns(result)).toEqual([]);
+    expect(envImage(targetDir)).toBe(NEW_IMAGE);
+  });
+
+  it("the checks: files/.env-orbit names another image than the record's from-image: the same stop", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_UP_HOOK: `sed -i 's|^ORBIT_IMAGE=.*|ORBIT_IMAGE=${STRANGER_IMAGE}|' orbit-install-backups/*/files/.env-orbit` });
+    const backup = expectIncompleteRollback(result, { fields: "files=kept containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the copy of the previous files is missing or does not match the update's record",
+      files: "the new version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(recordLeft(targetDir).state).toBe("started");
+  });
+
+  it("the checks: the previous image is gone: docker pull <from-image> as the command, and the image is never pulled", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_IMAGE_GONE_AFTER_UP: OLD_IMAGE });
+    const command = `docker pull ${OLD_IMAGE}`;
+    const backup = expectIncompleteRollback(result, { fields: "files=kept containers=stopped data=unchanged", command, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the previous build's image is no longer on this machine",
+      files: "the new version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command,
+    });
+    expect(callLines(result).filter((line) => line.startsWith("docker pull "))).toEqual([]);
+    expect(recordLeft(targetDir).state).toBe("started");
+  });
+
+  it("stop: compose stop fails: containers=unknown, `may still be running`, step=stop, the repair line", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_COMPOSE_STOP_ALL_FAIL: "1" });
+    const backup = expectIncompleteRollback(result, { fields: "files=kept containers=unknown data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "Orbit's containers could not be stopped",
+      files: "the new version's",
+      containers: "may still be running",
+      data: `not restored; the backup is ${backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "stop", reached: "started" });
+  });
+
+  it("files: a staged copy cannot be made: files=kept, nothing live changed, the staged copies removed, step=files", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_CP_FAIL_ROLLBACK: "1" });
+    const backup = expectIncompleteRollback(result, { fields: "files=kept containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the previous files could not be put back",
+      files: "the new version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "files", reached: "started" });
+    expect(listAll(targetDir).filter((path) => path.includes(".orbit-rollback."))).toEqual([]);
+    expect(envImage(targetDir)).toBe(NEW_IMAGE);
+  });
+
+  it("files: a switch fails part-way: files=kept and stderr says the files are partly put back", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_SWITCH_AT: "2" });
+    const backup = expectIncompleteRollback(result, { fields: "files=kept containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the previous files could not be put back",
+      files: "partly put back",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "files" });
+  });
+
+  it("containers: the previous version's containers cannot be created: files=restored, step=containers, the repair line", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_COMPOSE_UP_NO_START_FAIL: "1" });
+    const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the previous version's containers could not be created or its database did not start",
+      files: "the previous version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "containers", reached: "started" });
+    expect(envImage(targetDir)).toBe(OLD_IMAGE);
+    expect(restoreRuns(result)).toEqual([]);
+  });
+
+  it("containers: the previous version's database does not start either: the same stop", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { FAKE_PROBE_FAIL: "orbit-db", FAKE_PROBE_FAIL_AFTER_UP: "1", ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "4" });
+    const backup = expectIncompleteRollback(result, {
+      fields: "files=restored containers=stopped data=unchanged",
+      command: REPAIR_LINE,
+      terminal: /^phase=database component=database state=failed reason=database-auth-migration /u,
+    });
+    expectStoppedLines(result, {
+      message: "The database did not become healthy within 4 s",
+      whatFailed: "the previous version's containers could not be created or its database did not start",
+      files: "the previous version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "containers" });
+  });
+
+  it("data, never ran: restore.sh refuses before it changes anything: data=unchanged, its last stderr line, the restore command", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_STDERR: "restore.sh: refused before anything changed (fake)" });
+    const plan = planOf(result.stdout);
+    const backup = backupPathOf(result.stdout);
+    const command = `ORBIT_BACKUP_DIR=${plan["backup-dir"]} bash scripts/restore.sh ${backup}`;
+    expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the backup could not be restored",
+      files: "the previous version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command,
+    });
+    expect(result.stderr).toContain("restore.sh: refused before anything changed (fake)");
+    expect(result.stderr, "only restore.sh's last stderr line is shown").not.toContain("restore.sh: working (fake)");
+    expect(result.stderr).not.toContain(ROOM_LINE);
+    expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "data", reached: "started" });
+    expectAppStoppedDatabaseLeft(result, callIndex(callLines(result), isRestore));
+  });
+
+  it.each([["marker"], ["journal"]])(
+    "data, interrupted (restore.sh left its %s): data=interrupted, bash scripts/restore.sh --recover, exit 1, orbit-app never started",
+    (leaves) => {
+      const targetDir = installed();
+      const result = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: leaves });
+      const plan = planOf(result.stdout);
+      const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=interrupted", command: RECOVER_LINE, terminal: APP_TIMEOUT });
+      expectStoppedLines(result, {
+        message: "Orbit did not report ready within 5 s",
+        whatFailed: "the restore of the backup did not finish",
+        files: "the previous version's",
+        containers: "stopped",
+        data: `the restore of ${backup} was interrupted; after the command, restore it with ORBIT_BACKUP_DIR=${plan["backup-dir"]} bash scripts/restore.sh ${backup}`,
+        command: RECOVER_LINE,
+      });
+      expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "data" });
+      expectAppStoppedDatabaseLeft(result, callIndex(callLines(result), isRestore));
+    },
+  );
+
+  it("data, interrupted, with the backup folder elsewhere: ORBIT_BACKUP_DIR=<dir> bash scripts/restore.sh --recover", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, ORBIT_BACKUP_DIR: "deep/nested/backups", FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal" });
+    const plan = planOf(result.stdout);
+    expect(realPath(plan["backup-dir"])).toBe(realPath(join(targetDir, "deep", "nested", "backups")));
+    const command = `ORBIT_BACKUP_DIR=${plan["backup-dir"]} ${RECOVER_LINE}`;
+    expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=interrupted", command, terminal: APP_TIMEOUT });
+    expect(restoreRuns(result).map((run) => run.ORBIT_BACKUP_DIR)).toEqual([plan["backup-dir"]]);
+  });
+
+  it("data: a failed restore after a plan with rollback-room=no adds the short-of-room line", () => {
+    const targetDir = installed();
+    const mib = 1024 * 1024;
+    const result = update(targetDir, {
+      ...NOT_READY,
+      FAKE_MEASURE_STDOUT: `update-measure: database\nupdate-measure: sizes database=${100 * mib} documents=${50 * mib}\n`,
+      FAKE_FREE_BYTES: String(400 * mib),
+      FAKE_RESTORE_EXIT: "1",
+    });
+    expect(planOf(result.stdout)["rollback-room"]).toBe("no");
+    expect(result.status).toBe(1);
+    expect(orbitLines(result.stderr)).toContain(ROOM_LINE);
+  });
+
+  it("health: the previous version is not ready either: data=restored, step=health, orbit-app stopped and orbit-db left, the repair line", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { FAKE_HEALTH_ANSWERS: JSON.stringify({ "*": [answer(503, { status: "starting", service: "orbit" })] }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3" });
+    const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=restored", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 3 s",
+      whatFailed: "the previous version did not report ready within 3 s",
+      files: "the previous version's",
+      containers: "stopped",
+      data: `restored from ${backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "health", reached: "started" });
+    const calls = callLines(result);
+    expectAppStoppedDatabaseLeft(result, callIndex(calls, isStackStart, callIndex(calls, isRestore)));
+  });
+});
+
+describe("the documents the rollback changes (#1987 decisions 6 and 7)", () => {
+  const read = (path) => readFileSync(join(repositoryRoot, path), "utf8");
+  const section = (text, heading) => {
+    const start = text.indexOf(heading);
+    expect(start, heading).toBeGreaterThanOrEqual(0);
+    const rest = text.slice(start + heading.length);
+    const next = rest.search(/^#{2,3} /mu);
+    return next < 0 ? rest : rest.slice(0, next);
+  };
+
+  it("engine-events.md, Recovery command (v0): action=<retry|abort|repair>, and repair on an update whose rollback could not finish", () => {
+    const text = section(read("docs/engine-events.md"), "## Recovery command (v0)");
+    expect(text).toContain("action=<retry|abort|repair>");
+    expect(text.replace(/\s+/gu, " ")).toContain("with `repair`, on an update whose rollback could not finish");
+  });
+
+  it("engine-events.md, install.sh after the commit: rewritten for updates (no longer `never rolled back`)", () => {
+    const text = section(read("docs/engine-events.md"), "### install.sh after the commit").replace(/\s+/gu, " ");
+    expect(text).not.toContain("An update is never rolled back");
+    expect(text).toContain("update rollback");
+  });
+
+  it("the ORBIT_RESTORE_HEALTH_SECONDS comment is reworded, and identical, in backup.sh, restore.sh and the two recovery-bundle scripts", () => {
+    const comments = ["backup.sh", "restore.sh", "export-recovery-bundle.sh", "import-recovery-bundle.sh"].map((name) => {
+      const source = read(`scripts/${name}`).split("\n");
+      const at = source.findIndex((line) => line.startsWith("wait_for_health() {"));
+      expect(at, name).toBeGreaterThan(0);
+      let first = at;
+      while (first > 0 && source[first - 1].startsWith("#")) first -= 1;
+      return source.slice(first, at).join("\n");
+    });
+    expect(comments[0]).toContain("ORBIT_RESTORE_HEALTH_SECONDS");
+    expect(comments[0]).not.toContain("is for the shell's own tests");
+    for (const comment of comments) expect(comment).toBe(comments[0]);
+  });
+});

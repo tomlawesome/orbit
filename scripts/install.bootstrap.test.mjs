@@ -31,7 +31,6 @@ import {
   preflightSuccessLine,
   deploymentAssets,
   releaseManifestPath,
-  assetsRoot,
   fakeBackupAssetsEnv,
   makeTarget,
   makePreprovisionedDeployment,
@@ -1112,7 +1111,7 @@ describe("install.sh: identity, volumes and readiness across the seam", () => {
     expect(result.calls.split("\n").some((line) => line.trimEnd() === "backup.sh")).toBe(true);
     // The bundled backup.sh is the suites' fake (install-test-support.mjs, fakeBackupAssetsEnv).
     expect(readFileSync(join(targetDir, "scripts", "backup.sh"))).toEqual(readFileSync(join(fakeBackupAssetsEnv().FAKE_ASSETS_ROOT, "scripts", "backup.sh")));
-    expect(readFileSync(join(targetDir, "scripts", "restore.sh"))).toEqual(readFileSync(join(assetsRoot, "scripts", "restore.sh")));
+    expect(readFileSync(join(targetDir, "scripts", "restore.sh"))).toEqual(readFileSync(join(fakeBackupAssetsEnv().FAKE_ASSETS_ROOT, "scripts", "restore.sh")));
   });
 
   it("waits through a transient database and application start before completing", () => {
