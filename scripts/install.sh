@@ -59,6 +59,21 @@ readonly update_backup_script_cap=1048576
 # most this many bytes, as repair.sh's owner_read_cap; a larger one does not
 # name the image.
 readonly update_copy_env_cap=1048576
+# The read itself, repair.sh's owner_read pattern: the path a regular file
+# (lstat, no link followed), the file opened that same regular file (device
+# and inode), at most <cap> bytes before and after the read; anything else
+# fails. Run under a time limit, so a FIFO swapped in cannot hold the run.
+# shellcheck disable=SC2016 # expanded by the child bash
+readonly update_copy_read_script='before="$(stat -c "%d:%i %F" -- "$1")" || exit 1
+case "${before#* }" in "regular file"|"regular empty file") ;; *) exit 3;; esac
+exec 3<"$1" || exit 1
+read -r id size type < <(stat -L -c "%d:%i %s %F" /dev/fd/3) || exit 1
+case "$type" in "regular file"|"regular empty file") ;; *) exit 3;; esac
+[[ "$id" == "${before%% *}" ]] || exit 5
+((size <= $2)) || exit 4
+head -c "$2" <&3 || exit 1
+size="$(stat -L -c %s /dev/fd/3)" || exit 1
+((size <= $2)) || exit 4'
 readonly image_repository="${registry}/${repository}"
 # ADR-0031 #7: byte-identical to cosign.pub (scripts/get-orbit.test.mjs also
 # checks this, and the copy embedded in scripts/get-orbit.sh, against the
@@ -3431,20 +3446,19 @@ update_staging_partial_seen() {
 # copy's .env-orbit is a regular file and its ORBIT_IMAGE the record's
 # to-image, so the copy is as that update left the files.
 update_copy_names_image() {
-  local size
   [[ -n "$2" && -d "$1" && ! -L "$1" ]] && is_regular_non_symlink_file "$1/.env-orbit" || return 1
-  size="$(stat -c '%s' -- "$1/.env-orbit" 2>/dev/null)" && [[ "$size" =~ ^[0-9]{1,12}$ ]] &&
-    ((10#$size <= update_copy_env_cap)) &&
-    read_environment_value_into ORBIT_IMAGE "$1/.env-orbit" 2>/dev/null && [[ "$environment_value" == "$2" ]]
+  held_capture 10 env LC_ALL=C bash -c "$update_copy_read_script" copy-read "$1/.env-orbit" "$update_copy_env_cap" 2>/dev/null ||
+    return 1
+  read_environment_value_into ORBIT_IMAGE <(printf '%s' "$held_out") 2>/dev/null && [[ "$environment_value" == "$2" ]]
 }
 
-# update_remove_unfinished_copy <staging> <lock-file folder>: ruling Q for a
+# update_remove_unfinished_copy <staging>: ruling Q for a
 # backed-up record with no files/, before the plan run: under the deploy
 # lock, the shape read again under it, the staging folder removed whole.
 update_remove_unfinished_copy() {
   local quoted ok=1
   printf -v quoted '%q' "$1"
-  deploy_lock_take "$2" ||
+  deploy_lock_take ||
     update_refuse_repair "The deploy lock could not be taken to finish an earlier update's files in ${quoted}, so this update did not start. Run Repair from this folder to see what stands."
   { update_staging_unfinished "$1" && rm -rf -- "$1"; } || ok=0
   deploy_lock_release
@@ -3596,7 +3610,7 @@ update_read_earlier_records() {
         # folder, just read, as it is.
         update_resume_staging="$staging_path"
       else
-        update_remove_unfinished_copy "$staging_path" "$dir"
+        update_remove_unfinished_copy "$staging_path"
       fi
       update_set_aside+=("$path")
       return 0
@@ -4417,9 +4431,11 @@ rollback_compose() {
 # exists. A lock last changed more than 600 s ago is reclaimed: renamed to
 # .orbit-engine.lock.stale-<pid> and removed, then one more try. A younger
 # one is waited for, one try per poll, saying so once. The temporary file
-# is made in <folder> when given, else in this run's dated folder; its name
-# is kept in deploy_lock_tmp until it is removed, so a run stopped during
-# the wait (the exit's clean-up) leaves none behind in that folder.
+# is made beside the lock, .orbit-engine.lock.XXXXXX in the folder (the
+# lock's own filesystem, so the hard link works), never in a dated folder,
+# where a run killed during the wait would leave it for good; its name is
+# kept in deploy_lock_tmp until it is removed, so a run stopped during the
+# wait (the exit's clean-up) leaves none behind.
 deploy_lock_take() {
   local uuid="" tmp mtime now said=0 stale_name=".orbit-engine.lock.stale-$$"
   if [[ -r /proc/sys/kernel/random/uuid ]]; then
@@ -4432,7 +4448,7 @@ deploy_lock_take() {
     uuid="${uuid:0:8}-${uuid:8:4}-4${uuid:13:3}-a${uuid:17:3}-${uuid:20:12}"
   fi
   deploy_lock_owner="$$:${uuid}"
-  held_capture_line 0 mktemp "${1:-$update_record_dir}/deploy-lock.XXXXXX" || return 1
+  held_capture_line 0 mktemp "${deploy_lock_name}.XXXXXX" || return 1
   tmp="$held_out"
   [[ -n "$tmp" ]] || return 1
   deploy_lock_tmp="$tmp"

@@ -4014,7 +4014,7 @@ staging_unfinished_copy() {
 
 check_update_unfinished() {
   local path dir line key state step backup from to_image pid pid_start has_pid status marked=0 raise live command finish quoted_dir quoted_backup
-  local live_image="" previous_image="" unmarked_one=0 copy_image="" copy_size=""
+  local live_image="" previous_image="" unmarked_one=0 copy_image="" copy_text=""
   local -a records=() staging=()
   update_unfinished_text=""
   update_unfinished_live_pid=""
@@ -4106,9 +4106,9 @@ check_update_unfinished() {
       [[ ! -e "${staging[0]}/rollback/original.partial" && ! -L "${staging[0]}/rollback/original.partial" ]] &&
       is_real_non_symlink_directory "${staging[0]}/rollback/original" &&
       is_regular_non_symlink_file "${staging[0]}/rollback/original/.env-orbit" &&
-      copy_size="$(stat -c '%s' -- "${staging[0]}/rollback/original/.env-orbit" 2>/dev/null)" &&
-      [[ "$copy_size" =~ ^[0-9]{1,12}$ ]] && ((10#$copy_size <= owner_read_cap)) &&
-      copy_image="$(read_environment_value ORBIT_IMAGE "${staging[0]}/rollback/original/.env-orbit" 2>/dev/null)" &&
+      copy_text="$(LC_ALL=C timeout -k "$owner_step_grace" "$owner_step_timeout" bash -c "$owner_read_script" owner-read \
+        "${staging[0]}/rollback/original/.env-orbit" "$owner_read_cap" "$owner_open_timeout" 2>/dev/null)" &&
+      copy_image="$(read_environment_value ORBIT_IMAGE <(printf '%s' "$copy_text") 2>/dev/null)" &&
       [[ -n "$to_image" && "$copy_image" == "$to_image" ]]; then
       # M (b): a resumed apply run stopped while writing; restore-transaction
       # puts the files back as that update left them. Q: checked, not
