@@ -195,7 +195,8 @@ Configure is listed only when the directory already holds an Orbit.
   settings are complete, it keeps them and your secrets as they are and does
   not ask for them again. It keeps the optional services and the scanner as
   they are, and from a terminal it shows a review screen and asks only
-  whether to start the update. Back up first: see
+  whether to start the update. It takes and checks a backup first, and puts
+  the old version back if the new one is not healthy: see
   [Upgrades and backups](upgrades-and-backups.md#update).
 - **Configure** changes an existing Orbit's optional services and malware
   scanner. It asks two questions: the optional services (Standard or
@@ -314,12 +315,46 @@ removed. You can leave the folder there.
 
 ### If an update stops
 
-An update that stops after it has written its files is not undone: run the
-update again and it carries on from there. If it stopped before the
-containers were replaced and was made by an installer older than this
-release, the next run may refuse because the running build differs from
-`ORBIT_IMAGE`. Then start the deployment again from its folder, and run the
-update again.
+An update writes down how far it has got before each step, in
+`orbit-install-backups/<date and time>/update-record`, so an update stopped
+part-way (a power cut, a reboot) is picked up by the next one. Run the
+update again from the same folder. It reads the record and:
+
+- **Stopped before its files were written** (during or before its backup):
+  it sets the record aside, says so, and starts afresh with a new backup:
+  `Orbit installer: an earlier update in this folder did not finish; its record is kept as <path>.`
+- **Stopped after its files were written:** it carries that update on. It
+  takes no new backup, because the stopped update's backup is still the way
+  back, and says so first:
+  `Orbit installer: Continuing the update to v0.3.11 that stopped on 27 November 2026, 10:15; its backup /srv/orbit/backups/orbit-20261127-101500.tar is the way back.`
+  From a terminal the review screen has a **Backup** line naming that file
+  and when it was taken, and asks **Carry on with the update?** Look at the
+  time: if the update then has to put the old version back, the data goes
+  back to that moment. The update then starts Orbit, checks its health, and
+  puts the old version back if it is not healthy, as any update does. No
+  leaves it unfinished, with nothing changed, to carry on next time:
+  `Orbit installer: the update to <version> is still unfinished. Run the update again to carry on with it; its backup <path> is still the way back.`
+- **A newer release has come out since:** it does not switch to it in the
+  middle. It prints the command that finishes the stopped update, for
+  example `ORBIT_VERSION=v0.3.11 ./update.sh`; run that, then update again
+  for the newer release.
+- **The stopped update was putting the old version back:** it changes
+  nothing and prints the command for where that stopped:
+  `Orbit installer: The last update's rollback was interrupted. Keep Orbit stopped and run <command>, then run the update again.`
+- **Another update is still running in the folder:** it changes nothing and
+  names that process; wait for it to finish.
+- **The stopped update was writing its files, or left something that does
+  not match its record:** it changes nothing and sends you to Repair,
+  `bash scripts/repair.sh --check`.
+
+While an update is unfinished, Repair reports `update-unfinished` and says
+what to run, and makes no change of its own except putting back the files of
+an update that was stopped while writing them.
+
+An update made by an installer older than this release kept no record. If it
+stopped before the containers were replaced, the next run may refuse because
+the running build differs from `ORBIT_IMAGE`. Then start the deployment again
+from its folder, and run the update again.
 
 An update that stops with `update-preflight: blocked` before anything was
 changed is waiting for the running version to finish preparing its data; see
