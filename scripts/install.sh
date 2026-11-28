@@ -6067,7 +6067,7 @@ if [[ -z "$requested_action" ]]; then
     # Only an update's choice, with no plan: a Configure's carries its scanner answer.
     [[ "${engine_outcome[action]:-}" == update && "$engine_status" == 0 && -z "${engine_outcome[plan]+set}" ]] &&
       [[ "${engine_outcome[configure]:-0}" != 1 || "${engine_outcome[scanner]:-}" =~ ^(on|off)$ ]] ||
-      fail_with failure retry "The install engine returned a plan that is not an update's (exit status ${engine_status}); nothing was changed."
+      fail_with failure retry "The install engine returned a choice that is not an update's (exit status ${engine_status}); nothing was changed."
     # A choice changed nothing: a start record taken for a fresh install is
     # not needed.
     rollback_armed=0
@@ -6101,7 +6101,7 @@ if [[ -z "$requested_action" ]]; then
     # other success (an update applied without a plan and a backup) goes no
     # further: Compose is not started and nothing here is rolled back.
     rollback_armed=0
-    fail_with failure retry "The install engine reported a finished update from a run that was only to plan one, so Orbit's services were not changed. Run the update again."
+    fail_with failure retry "The install engine reported a finished update from a run that was only to choose one, so Orbit's services were not changed. Run the update again."
   fi
   # Anything else (a fresh install this run finished, a failure, a stop, a
   # Repair choice or no outcome at all) is handled below, as for a run with
@@ -6172,8 +6172,11 @@ if [[ "$requested_action" == update ]]; then
   esac
   # #1998, #2001: a Configure plan only when this run asked for one, and,
   # when it did, no other plan.
-  [[ "${engine_outcome[configure]:-0}" == "$configure_asked" ]] ||
+  if [[ "$configure_asked" == 1 && "${engine_outcome[configure]:-0}" != 1 ]]; then
+    fail_with failure retry "The install engine returned a plan that is not the Configure this run asked for; nothing was changed."
+  elif [[ "$configure_asked" != 1 && "${engine_outcome[configure]:-0}" == 1 ]]; then
     fail_with failure retry "The install engine returned a Configure plan this run did not ask for; nothing was changed."
+  fi
   # No sizes, or unreadable ones (#1986): the update cannot take its backup.
   refuse_without_sizes
   # #1988 (note 72943): a resumed update's from and from-digest are the

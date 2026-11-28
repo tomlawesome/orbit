@@ -690,3 +690,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/v19-mail-sender-rows-1650.test.mjs (beforeAll: compiles the desk's Svelte files)
 
 - 2026-11-26 · !1500 7c2c7f43 · pipeline 5515 / fast (job 66449) · `Hook timed out in 10000ms` at line 117 in a 1608 s run on a loaded runner; the change (#1774) touches no mail-sender code. Two retries then hit the 30-minute job limit with the host load at 15 to 19 (#1933); the third (job 66741) passed. First sighting of the hook; the file's own test timed out on 2026-11-20 (above).
+
+## scripts/pty-deadline.test.mjs "pty deadline reporting > carries the output captured before the kill, so the stall can be located" (500 ms kill deadline)
+
+- 2026-11-28 · fix/2001-menu-room 28958a5ba · local full gate (not CI) · `script` plus bash had printed nothing before the 500 ms kill, so the expected /reached-the-profile-menu/ text was missing; neither the file nor scripts/pty-deadline.mjs has changed since 2026-11-21. It passed alone three times on the same commit. First sighting.

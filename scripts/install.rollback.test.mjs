@@ -65,16 +65,20 @@ describe("install.sh: the UI helper it sources after the commit (guarantee #5)",
     expect(result.stdout).toMatch(/state=failed reason=failure action=repair .*recovery=command/u);
     // Starts nothing: the only compose calls are #1779's pre-engine readiness
     // check (the read-only pg_isready probe and the single preflight one-off),
-    // and the rollback's one stop of the whole stack. No up, start, restart,
-    // pull, down or anything else after the engine.
+    // #1986's measuring one-off (`update --measure`, a read-only mount of the
+    // folder, made once before the plan run now that a run with no action on an
+    // installed folder is a menu-chosen update), and the rollback's one stop of
+    // the whole stack. No up, start, restart, pull, down or anything else after
+    // the engine.
     const composeCalls = result.calls.split("\n").filter((line) => line.includes("compose --project-name"));
     const stops = composeCalls.filter((line) => / stop$/u.test(line));
     expect(stops, "containers=stopped needs a compose stop that ran").toHaveLength(1);
     const probes = composeCalls.filter((line) => / exec -T orbit-db\b.*pg_isready/u.test(line));
     const preflights = composeCalls.filter((line) => / run --rm --no-deps -T .*--entrypoint node orbit-app \/opt\/orbit\/cli\/orbit\.js update --preflight /u.test(line));
-    const measures = composeCalls.filter((line) => / run --rm --no-deps -T .*--entrypoint node orbit-app \/opt\/orbit\/cli\/orbit\.js update --measure /u.test(line));
+    const measures = composeCalls.filter((line) => / run --rm --no-deps -T .* -v \S+:\/orbit-deploy:ro .*--entrypoint node orbit-app \/opt\/orbit\/cli\/orbit\.js update --measure\b/u.test(line));
     expect(composeCalls.filter((line) => !probes.includes(line) && !preflights.includes(line) && !measures.includes(line) && !stops.includes(line))).toEqual([]);
     expect(preflights.length).toBeLessThanOrEqual(1);
+    expect(measures.length).toBeLessThanOrEqual(1);
     expect(composeCalls.join("\n")).not.toMatch(/ (up|start|restart|down|pull|create) /u);
   });
 });
