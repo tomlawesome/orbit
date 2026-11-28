@@ -141,6 +141,9 @@ deployment's choice; to change it, choose Configure at the installer's menu
 ignored: Configure asks instead.` when the variable is set, or run
 `scripts/configure.sh --set-scanner on|off` and then update. The engine's
 outcome carries `scanner=on|off`, the choice in the final `.env-orbit`.
+An update the menu chooses (#2001) passes the variable to its choosing run
+and its apply run but not its plan run, so the engine's note that it is
+ignored on an update is not repeated by the plan run.
 
 ## Folder-moved request (v0)
 

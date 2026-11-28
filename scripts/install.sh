@@ -4602,7 +4602,17 @@ if [[ "$requested_action" == update ]]; then
   # update the menu chose with no sizes, or unreadable ones, stops here,
   # before its plan run.
   [[ "$menu_chosen" != 1 ]] || refuse_without_sizes
-  run_engine plan
+  if [[ "$menu_chosen" == 1 && -n "${ORBIT_INSTALL_SCANNER+set}" ]]; then
+    # The choosing run has said the caller's scanner request is ignored on an
+    # update, so its plan run is not handed the request and does not say it
+    # again; the apply run still is (#2001).
+    menu_scanner_request="$ORBIT_INSTALL_SCANNER"
+    unset ORBIT_INSTALL_SCANNER
+    run_engine plan
+    export ORBIT_INSTALL_SCANNER="$menu_scanner_request"
+  else
+    run_engine plan
+  fi
   if ! read_engine_outcome; then
     if [[ "$engine_status" == 130 ]]; then
       flush_pending_ui_events
