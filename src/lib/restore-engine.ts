@@ -1355,7 +1355,17 @@ export class RestoreRun {
       return;
     }
     const source = this.rollbackDocumentKekFile ?? this.paths.documentKekFile;
-    const notOwnerOnly = `checkpoint/key failed; the document key file ${this.paths.documentKekFile} must be a regular file with mode 0600 (owner read/write only); fix it and run the import again.`;
+    // #1990 A-F1 (replaces #1943 A-S1): name the file actually rejected. During
+    // a recovery import that is the rollback copy, so say what it is: the
+    // previous document key left for this import, not the live key.
+    const notOwnerOnly =
+      this.rollbackDocumentKekFile === undefined
+        ? `checkpoint/key failed; the document key file ${this.paths.documentKekFile} must be a regular file with mode 0600 (owner read/write only); fix it and run the import again.`
+        : `checkpoint/key failed; ${this.rollbackDocumentKekFile}, the rollback copy of the document key left for this import (not the live key), must be a regular file with mode 0600 (owner read/write only); fix it and run the import again.`;
+    const unsafe =
+      this.rollbackDocumentKekFile === undefined
+        ? "checkpoint/key failed; the current document key could not be checkpointed safely."
+        : `checkpoint/key failed; ${this.rollbackDocumentKekFile}, the rollback copy of the document key left for this import (not the live key), could not be checkpointed safely.`;
     if (!isRegularNonSymlinkFile(source)) {
       refuse("checkpoint-key-invalid", notOwnerOnly);
     }
@@ -1363,14 +1373,14 @@ export class RestoreRun {
     try {
       raw = readOwnerOnlyRegularFileNoFollow(source);
     } catch {
-      refuse("checkpoint-key-invalid", "checkpoint/key failed; the current document key could not be checkpointed safely.");
+      refuse("checkpoint-key-invalid", unsafe);
     }
     if (raw === undefined) {
       refuse("checkpoint-key-invalid", notOwnerOnly);
     }
     const content = raw.toString("utf8").replace(/[\r\n]+$/, "");
     if (!isValidDocumentKekHex(content)) {
-      refuse("checkpoint-key-invalid", "checkpoint/key failed; the current document key could not be checkpointed safely.");
+      refuse("checkpoint-key-invalid", unsafe);
     }
     writeSecretFile(join(this.checkpointDirectory, "document-kek"), `${content}\n`, SECURE_FILE_MODE);
   }

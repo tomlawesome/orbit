@@ -6,7 +6,9 @@
 # sh/bash shebang, minus vendored and build directories. Writes shellcheck's
 # json1 report to .orbit-code-scan/shellcheck.json and prints a summary.
 # Exits 0 whatever shellcheck finds (report first, then block); exits non-zero
-# only when the pinned tool cannot be installed and verified.
+# when the pinned tool cannot be installed and verified, or when shellcheck
+# produces no report (#1990 D-F2/D-F3). A clean json1 run still prints
+# {"comments":[]}, so empty output is a failed run, never a clean report.
 #
 # Usage (from anywhere): bash scripts/ci/scan-shellcheck.sh
 set -Eeuo pipefail
@@ -51,8 +53,9 @@ else
   printf '{"comments":[]}\n' > "$report"
 fi
 if [[ ! -s "$report" ]]; then
-  printf 'scan-shellcheck: no report produced (exit %s)\n' "$rc" >&2
-  printf '{"comments":[]}\n' > "$report"
+  rm -f "$report"
+  printf 'scan-shellcheck: no report produced (shellcheck exit %s); failing the scan rather than writing a clean report\n' "$rc" >&2
+  exit 1
 fi
 
 node -e '
