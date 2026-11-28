@@ -130,6 +130,7 @@ timeout on this one case rather than a global raise.
 ## v19-create.spec.ts:50 "the create form saves a real item into the orbit"
 
 - 2026-09-22 · 4fc18a27, same session · local `scripts/test-e2e-local.sh --ci-cap`, `ORBIT_E2E_WORKERS=8`, desktop-chromium · `expect(page).toHaveURL(/\/home$/)` at `tests/e2e/v19-create.spec.ts:69` stayed on `/create` after 5000ms instead of navigating to `/home`. Did not occur at 1, 2 or 4 workers on the same code, only at 8. First sighting; no issue yet (an issue on the third, per the testing-and-ci skill).
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / smoke (job 70572, retried as job 70648, green; the test is now at :37, mobile-chromium) · `toHaveURL(/\/home\?item=…$/)` stayed on `/create` after 5000ms; passed on the in-job retry. Second sighting.
 
 ## v19-entry.spec.ts:99 "a signed-out visit lands in login and returns to the page it wanted"
 
@@ -234,6 +235,7 @@ timeout on this one case rather than a global raise.
 ## v19-upload-limit.spec.ts:76 "an administrator lowers the upload limit, an over-limit upload is refused, and the default comes back" — desktop-chromium
 
 - 2026-10-13 · 3a297cc8 (!1065) · pipeline 2570 / smoke (job 36067) · failed its first attempt in 1.5 s, passed on the in-job retry. First sighting.
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / smoke (job 70572, retried as job 70648, green; the test is now at :53) · failed both attempts: `#upload-limit-card` never contained "the configured default" within 5000ms (it still read "set by an administrator · default 50 MB" with the 1 MB limit). Second sighting.
 
 ## v19-tour.spec.ts:170 "a first-time reader gets the film, works its transport, and a second arrival stays silent" — desktop-webkit
 
@@ -310,6 +312,7 @@ timeout on this one case rather than a global raise.
 ## sign-out-descent.spec.ts:267 "sign out from another page's menu plays the descent (phone-narrow)" — desktop-chromium
 
 - 2026-10-25 · 9dba0fd1 (dev, !1092 merged; hand-started for browser evidence) · pipeline 2981 / smoke (job 39403) · "#1253: the dusk never arrived" (`#dusk` absent); passed on the in-job retry. First sighting since the #1447 rewrite (2c37d733).
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone, then job 70727; 70736 passed it; now `web/tests/rig/sign-out-descent.spec.js:212`) · failed both attempts in both job runs: `locator.click` on the "sign out" pill in the menu sheet (`.p-sheet-layer`) timed out after 15 s waiting for it to be stable. Second sighting.
 
 ## v19-create.spec.ts:1256 "the desk's create form: dropping another file while Adding… shows still attaches the file that was picked" — desktop-firefox
 
@@ -331,6 +334,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-10-21 · b331397f (!1074, installer-only change) · pipeline 2834 / smoke_local_only (job 38082) · `the chooser: the frame sampler never saw the newcomer's frame` (0 frames, line 275). 77 others passed in 1.9 m. Job retried as 38096: green. The spec's timing was reworked afterwards under #1447 (33b94d9e). First sighting.
 - 2026-11-05 · dbc2e3ba (chore/batch-a-intake-1, !1174) · pipeline 3615 / `rig_webkit` job 46466 (rig-webkit-phone; the test moved to `web/tests/rig/local-sign-in.spec.js:134` with #1609) · `locator.scrollIntoViewIfNeeded` at :71 "waiting for element to be stable" ran to the 30 s test timeout (called from :148). host load; code unchanged since 3614. Second sighting.
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 1/4 (job 70560, rig-webkit-desktop, retried as job 70649, green; now `web/tests/rig/local-sign-in.spec.js:143`) · failed both attempts: `locator.scrollIntoViewIfNeeded` at :79 ("waiting for element to be stable") ran to its 14.7 s limit. The same job failed `:160` and flaked `:89` (see their headings). Third sighting; no issue filed yet.
 
 ## launcher TestLive_InstallPortConflictFailsCleanly (`launcher_install_compat`)
 
@@ -802,6 +806,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## web/tests/rig/settings-sign-out.spec.js:107 "settings: sign out of every device plays the goodbye and leaves through the provider" — rig-webkit-phone
 
 - 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 3/4 (job 69746) · failed both attempts: "#1439: the dusk never arrived" (`#dusk` still absent after the 30 s predicate, :139); host load about 10-35. The job's other failed test is `v19-administration-gate.spec.js:45` (see its heading). Ten more tests failed a first attempt and passed on Playwright's in-job retry: `household-acts-1354.spec.js` :209, :217, :250, :274, :333 and :343, `local-sign-in.spec.js:120` (it has its own heading), `relay-in-settings-1509.spec.js:344`, `v19-administration-gate.spec.js` :30 and :39. The retried job 69881 passed. First sighting.
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone) · flaky: "#1439: the dusk never arrived"; passed on the in-job retry. Second sighting.
 
 ## web/tests/rig/v19-administration-gate.spec.js:45 "the instance administrator is offered Administration and the page renders" — rig-webkit-phone
 
@@ -814,10 +819,13 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## web/tests/rig/local-sign-in.spec.js:89 "no sign-in card sits over the climb, or the drawer it lands on" — rig-webkit-desktop
 
 - 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 1/4 (job 69744) · failed both attempts: `locator.click` on `#idbtn` at :104 timed out after 15 s; host load about 10-35. The same job failed `local-sign-in.spec.js:160` (see its heading) and flaked `:120` (see its heading). The retried job 69883 passed. First sighting.
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 1/4 (job 70560, retried as job 70649, green) · flaky: failed its first attempt on a 45 s predicate timeout and passed on the in-job retry. Second sighting.
 
 ## web/tests/rig/local-sign-in.spec.js:160 "no sign-in card sits over an invited reader's landing" — rig-webkit-desktop
 
 - 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 1/4 (job 69744) · failed both attempts: the `expect.poll` for the `showwarp` body class at :178 hit its 45 s timeout; host load about 10-35. The retried job 69883 passed. First sighting.
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 1/4 (job 70560, retried as job 70649, green) · failed both attempts: the `expect.poll` for the `showwarp` body class hit its 45 s timeout. Same job as the `:143` and `:89` sightings. Second sighting.
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone, then 70727 and 70736, which did not fail it) · failed its first attempt and passed on the in-job retry: the same 45 s predicate timeout. Third sighting; no issue filed yet.
 
 ## web/tests/rig/v19-axe-sweep.spec.js:209 "the signed-in v19 sweep › /home with an item's drawer open, its preview up, then its chooser up, has no automated WCAG A/AA violations" — rig-firefox
 
@@ -842,3 +850,52 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## scripts/process-budget.test.mjs "process budgets > carries the output captured before the kill"
 
 - 2026-11-28 · !1519 a228319a (batch-a into dev; same tree as !1518) · pipeline 5754 / fast 2/2 second run (job 70325, retried as job 70402) · expected a throw matching /reached-configure/ but got the deadline kill message (`runCli: the child was killed after it…`); a 969 s shard, host load about 5 to 7. First sighting.
+
+## web/tests/rig/settings-sign-out.spec.js:107 "settings: this device's row plays the goodbye and leaves through the provider" — rig-webkit-phone
+
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70736, the second retry; green) · flaky: "#1439: the dusk never arrived"; passed on the in-job retry. First sighting. Same spec line as the "every device" test above.
+
+## web/tests/rig/relay-in-settings-1509.spec.js:344 "leaving the tab and coming back › a rotate in flight stays held, and its answer shows once it lands" — rig-webkit-phone
+
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70736, green) · flaky: "the second press fired the write" — the request log did not contain `PUT /api/settings/mail-relay`; passed on the in-job retry. It also flaked in pipeline 5714 / job 69746 (named in the `settings-sign-out.spec.js:107` heading's bullet). First sighting under this heading.
+
+## web/tests/rig/v19-about-loading.spec.js:112 "the loading announcement goes into a live region that was already on the page, empty" — rig-webkit-phone
+
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70727, retried as job 70736, green) · flaky: `locator.click` on the About link in the menu sheet timed out after 15 s although the link was visible, enabled and stable; passed on the in-job retry. First sighting.
+
+## web/tests/rig/archive-card-1354.spec.js:144 "writing an archive: tap, tap again, confirm it is you, work in progress, written" — rig-webkit-phone
+
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone; the same job also hit the other three archive-card tests, all on the missing dialog) · failed both attempts: the "Confirm it's you" dialog never became visible (15 s expect, then the 60 s test timeout). The later jobs 70727 and 70736 did not fail it. First sighting.
+
+## web/tests/rig/archive-card-1354.spec.js:341 "bringing one in: choose the file, look inside, see what stays out, tap twice, confirm, brought in" — rig-webkit-phone
+
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone; the same job also hit the other three archive-card tests, all on the missing dialog) · failed both attempts: the "Confirm it's you" dialog never became visible within 15 s. First sighting.
+
+## web/tests/rig/archive-card-1354.spec.js:195 "a wrong password is refused in the card's words, the challenge stays, and the right one goes through" — rig-webkit-phone
+
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone; the same job also hit the other three archive-card tests, all on the missing dialog) · flaky: the "Confirm it's you" dialog never became visible (60 s test timeout); passed on the in-job retry. First sighting.
+
+## web/tests/rig/archive-card-1354.spec.js:219 "leaving the challenge writes nothing and keeps the passphrases, ready to start again" — rig-webkit-phone
+
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone; the same job also hit the other three archive-card tests, all on the missing dialog) · flaky: the "Confirm it's you" dialog never became visible (60 s test timeout); passed on the in-job retry. First sighting.
+
+## web/tests/rig/relay-lows-1810.spec.js:218 "W-S: remove is arm, then tap again › a second tap within 4 seconds sends the DELETE and the row leaves" — rig-webkit-phone
+
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone) · failed both attempts: `#p-mail` still showed the removed address after 15 s (`toHaveCount(0)`, received 1). First sighting.
+
+## web/tests/rig/relay-lows-1810.spec.js:238 "W-S: remove is arm, then tap again › Escape relaxes it, and no DELETE is sent" — rig-webkit-phone
+
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone) · flaky: `locator.click` on the armed "Remove" pill timed out after 15 s; passed on the in-job retry. First sighting.
+
+## web/tests/rig/create-no-invalid-before-submit-1468.spec.js:21 "naming the entry and picking a section shows no 'submitted data is invalid' before submit" — rig-webkit-phone
+
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone) · flaky: `locator.click` on a section chip (`.pc-sec`) timed out after 15 s; passed on the in-job retry. First sighting.
+
+## web/tests/rig/renew-card-1881.spec.js:73 "a marked password's approved sign-in lands on the renew card, which saves and goes on" — rig-webkit-phone
+
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone) · flaky: `locator.click` on `#idbtn` ("Sign in") timed out after 15 s although the button was visible, enabled and stable; passed on the in-job retry. First sighting.
+
+## Rig browser jobs: killed at the 15 min job limit (host)
+
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_firefox 2/2 (job 70559, retried as job 70728, green) · "execution took longer than 15m0s" (started 12:32, killed 12:47); the last test reported was `v19-sky-names.spec.js:223`, a failed first attempt at 12:47:32. The retry ran 218 passed in 9.4 m. First sighting.
+- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_chromium 1/3 (job 70555) · "execution took longer than 15m0s" (started 13:04, killed 13:19); 316 tests had reported, the last `v19-home-held-completion.spec.js:83`. Retried as jobs 70729 and 70735, which each failed on a separate, non-flaky test fault (#2006), not recorded here. Second sighting.
