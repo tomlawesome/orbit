@@ -162,7 +162,7 @@ export interface InstallContext {
    * update record). The review is the resume's: the release that update was
    * leaving, the backup it took and when, and "Carry on with the update?".
    */
-  resume?: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date };
+  resume?: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date; staging?: string };
   /**
    * With `planOnly` or `planned` (#1998, #2001): ORBIT_INSTALL_CONFIGURE_PROFILE,
    * the profile a Configure chose in the choosing run. Selects the profile on
@@ -696,7 +696,9 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
   // validate_target (guarantee #7).
   let targetWasEmpty: boolean;
   try {
-    ({ targetWasEmpty } = validateTarget(context.targetDir));
+    // #1988: a plan-only resume reads the record's staging folder, never changes it.
+    const resumedStaging = context.planOnly === true ? context.resume?.staging : undefined;
+    ({ targetWasEmpty } = validateTarget(context.targetDir, { resumedStaging }));
   } catch (error) {
     if (!(error instanceof TargetValidationRefusal)) throw error;
     return fail("host", "host", error.message);

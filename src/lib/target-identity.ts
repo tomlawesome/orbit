@@ -208,7 +208,7 @@ export interface ValidateTargetResult {
  * download happens. Runs before any mutation — see
  * src/lib/install-transaction.ts for the transaction this gates.
  */
-export function validateTarget(targetDir: string): ValidateTargetResult {
+export function validateTarget(targetDir: string, options: { resumedStaging?: string } = {}): ValidateTargetResult {
   if (targetIsEmpty(targetDir)) {
     return { targetWasEmpty: true };
   }
@@ -225,8 +225,11 @@ export function validateTarget(targetDir: string): ValidateTargetResult {
     // originals; a second transaction would snapshot the half-updated tree
     // as its "original" and bury the first. The lone deploy lock is not
     // checked here: it has its own stale-lock handling.
+    // #1988: the plan-only run of a resumed update leaves the record's own
+    // staging folder, which install.sh has read and the full run's take-over
+    // finishes or removes, as it is; that one folder is not a refusal here.
     const staging = readdirSync(targetDir)
-      .filter((entry) => entry.startsWith(".orbit-install-staging."))
+      .filter((entry) => entry.startsWith(".orbit-install-staging.") && entry !== options.resumedStaging)
       .sort();
     if (staging.length > 0) {
       throw new TargetValidationRefusal(

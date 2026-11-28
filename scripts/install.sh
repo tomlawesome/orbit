@@ -1146,6 +1146,11 @@ run_engine() {
           -e ORBIT_INSTALL_RESUME_BACKUP="$update_resume_backup"
           -e ORBIT_INSTALL_RESUME_BACKUP_TAKEN="$(stat -c %Y -- "$update_resume_backup" 2>/dev/null || printf 0)"
         )
+        # A plan-only run claims nothing, so the record's staging folder is
+        # still there: the engine is told its name and leaves it as it is.
+        if [[ "$plan_only" == 1 && -n "$update_resume_staging" ]]; then
+          docker_args+=(-e ORBIT_INSTALL_RESUME_STAGING="${update_resume_staging##*/}")
+        fi
       fi
       # #2001: a Configure's answers, set by the main script after the choosing run.
       [[ -z "${ORBIT_INSTALL_CONFIGURE_PROFILE+set}" ]] || docker_args+=(-e ORBIT_INSTALL_CONFIGURE_PROFILE)

@@ -1759,7 +1759,7 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
     process.env.ORBIT_INSTALL_RESUME_BACKUP,
     process.env.ORBIT_INSTALL_RESUME_BACKUP_TAKEN,
   ];
-  let resume: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date } | undefined;
+  let resume: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date; staging?: string } | undefined;
   if (resumeValues.some((value) => value !== undefined && value !== "")) {
     const [fromVersion, fromDigest, backupPath, taken] = resumeValues;
     if (
@@ -1777,6 +1777,11 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       fail("orbit: ORBIT_INSTALL_RESUME_FROM_VERSION, _FROM_DIGEST, _BACKUP and _BACKUP_TAKEN are set only by scripts/install.sh, all four, for the plan run of a resumed update.");
     }
     resume = { fromVersion, fromDigest, backupPath, backupTakenAt: new Date(Number(taken) * 1000) };
+    // The record's own staging folder, named only on a plan-only run (--plan):
+    // that run leaves it as it is. A name not of the engine's shape is not
+    // taken, and the folder is refused as any other.
+    const staging = process.env.ORBIT_INSTALL_RESUME_STAGING;
+    if (staging !== undefined && /^\.orbit-install-staging\.[A-Za-z0-9]{6}$/u.test(staging)) resume.staging = staging;
   }
   const targetDir = resolve(deployDirArg);
   if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) fail(`orbit: ${targetDir} is not a directory.`);
