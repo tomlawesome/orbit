@@ -27,7 +27,7 @@ Tolerated, not changed: "Orbit could not reach the list of people" and its sixte
 
 ## Enforcement
 
-`tests/unit/error-wording-1384.test.mjs` reads every `.js`, `.svelte` and `.html` file under `web/src` (not tests, fixtures or the tour) and `web/static`, with comments stripped. It fails on any of these phrases: `needs a connection`, `check the connection`, `check your connection`, `when it is back`, `could not be reached (`, `have been notified`, `has been notified`, `it's not you` (straight or curly apostrophe).
+`tests/unit/error-wording-1384.test.mjs` reads every `.js`, `.svelte` and `.html` file under `web/src` (not tests, fixtures or the tour) and `web/static`, with comments stripped. It fails on any of these phrases: `needs a connection`, `check the connection`, `check your connection`, `when it is back`, `could not be reached (`, `have been notified`, `has been notified`, `it's not you` (straight or curly apostrophe), `reach your relay`.
 
 It has one allowlisted entry. `door-state.js` keeps "It's not you, it's us" for its FAILED state, which is said only when something answered (#1978).
 
