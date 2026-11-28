@@ -364,6 +364,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-21 · local, fix/1943-audit-h-held on 1c35745f (nothing near the archive slot) · full `npx vitest run` with 8 workers, 1668 s on a shared host · the stall timer fired (`The archive failed to upload`, archive-slot.js:314) while the drip was still moving. The file alone passed right after. First sighting.
 - 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 2/2 (job 67826, a second retry) · the same stall-timer error at archive-slot.js:314 on a loaded runner; the change touches neither. Second sighting.
+- 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 2/2 (job 70037, retried as job 70169, result pending) · the same stall-timer error at archive-slot.js:314 (`The archive failed to upload`) while the drip was still moving; host load about 6. Third sighting: needs an issue.
 
 ## archive-slot.spec.ts:171 "while one archive upload is in progress a second is refused at once, and goes through after it ends" — mobile-webkit
 
@@ -721,6 +722,7 @@ timeout on this one case rather than a global raise.
 ## scripts/check-svelte-server-parse.test.mjs "the client output check (#1267) > passes every component in web/src today"
 
 - 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 1/2 (job 67812, a retry) · `check-svelte-server-parse.mjs over web/src: the child was killed after its 30000ms deadline` on a loaded runner; the change (batch-a's dev catch-up) touches neither. First sighting.
+- 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · `check-svelte-server-parse.mjs over web/src: the child was killed after its 30000ms deadline`; host load about 6. Third sighting (the first two are under the earlier heading of this name and the line above: 2026-11-20, !1433, pipeline 4912, job 58965; 2026-11-26, !1507, pipeline for !1507, job 67812): needs an issue.
 
 ## scripts/install.model-and-restarts.test.mjs "install.sh: the confirmed model download (#1456 decision, #1474) > when the download succeeds: it runs through the orbit-ollama-model-pull service"
 
@@ -760,6 +762,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## src/server/documents/image-sandbox.test.ts "the open check decodes in the sandbox child (#1572) > legitimate images are accepted, by a child, leaving none behind" and "the image check given a file (#1567 pattern, #1572) > accepts an image upload through classifyDocumentStructure ..."
 
 - 2026-11-27 · !1507 batch-a 24c0caf22 · pipeline 5628 / fast 1/2 (job 68369, a retry) · both got `structure_check_unavailable` for `supported_structure`: the sandbox child did not answer in time, in a 982 s shard on a loaded runner. Batch-a's last change (#1975) is test-only. First sighting.
+- 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · `accepts a 1x1 PNG padded to the size…` got `structure_check_unavailable`, expected `supported_structure`: the sandbox child did not answer in time; host load about 6. Third sighting (the first two: 2026-11-18, !1371, pipeline 4563, job 55116, under the `:185` heading above; 2026-11-27, !1507, pipeline 5628, job 68369): needs an issue.
 
 ## scripts/installer-ui.test.mjs "installer semantic UI > survives a signal storm across live menu redraws without a parse error (#625)"
 
@@ -816,3 +819,15 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## web/tests/rig/v19-axe-sweep.spec.js:209 "the signed-in v19 sweep › /home with an item's drawer open, its preview up, then its chooser up, has no automated WCAG A/AA violations" — rig-firefox
 
 - 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_firefox 1/2 (job 69742) · failed both attempts at the 60 s test timeout (`frame.evaluate` and `page.evaluate` inside axe's `analyze`, :231 and :224); the job then hit its 15-minute limit and was terminated. `household-acts-1354.spec.js:261` also failed a first attempt and passed on in-job retry. Host load about 10-35. The retried job 69884 passed. First sighting.
+
+## scripts/repair-lock-create-1899.test.mjs "#1899: probe_backup_restore_lock's guard leaves a swapped-in file alone > not root: a non-empty file swapped in at the open: no chmod, no chown, start-service"
+
+- 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · `expected true to be false`; host load about 6. First sighting.
+
+## scripts/repair-retire-privdrop-1848.test.mjs "#1848 FIX-S1 addendum a: the restore lock's folder and file are made as the folder's owner > with the folder and lock already present, root only opens the…"
+
+- 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · `runRepair` child killed after its 30000ms deadline; host load about 6. First sighting.
+
+## src/server/documents/pdf-structure-sandbox-poppler.test.ts "the structure check's stops, with a stand-in pdfinfo (§1.5 line 4) > line 4: …stopped by the clock answers structure_check_unavailable"
+
+- 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · the timing check took 2773 ms, expected under 2000; host load about 6. First sighting.
