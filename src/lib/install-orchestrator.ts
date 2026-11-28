@@ -11,6 +11,7 @@ import {
   environmentHasAppliedStamp,
   runConfigureApply,
   setDeploymentProfile,
+  readScannerMemoryLimit,
   readScannerMode,
   setScannerMode,
   syncScannerOverlay,
@@ -804,7 +805,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
     terminal.write(`\n${CONFIGURE_INTRO}\n`);
     let chosen: { profile: DeploymentProfile; scanner: ScannerChoice };
     try {
-      chosen = chooseConfiguration(terminal, profileResult.profile, existingScanner);
+      chosen = chooseConfiguration(terminal, profileResult.profile, existingScanner, readScannerMemoryLimit(context.targetDir));
     } catch (error) {
       if (error instanceof InstallPromptStop) return stopped(error);
       throw error;
@@ -821,6 +822,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
         installerAction: action,
         existingProfile: profileResult.profile,
         existingScanner: readScannerMode(context.targetDir),
+        scannerMemoryLimit: readScannerMemoryLimit(context.targetDir),
         capacity,
       });
     } catch (error) {

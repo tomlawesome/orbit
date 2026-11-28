@@ -105,7 +105,7 @@ flowchart LR
 - **You bring** a Linux machine with Docker, and an HTTPS address for it.
 - **It runs** three containers: Orbit itself, the official PostgreSQL 18
   image for your records, and the official ClamAV image, which checks every
-  upload before it is kept. ClamAV wants about 4 GiB of memory. An
+  upload before it is kept. ClamAV is allowed up to 4 GiB of memory. An
   administrator can turn scanning off, and Orbit then marks later uploads as
   not scanned.
 - **If you like**, add email reminders, browser alerts, an identity provider

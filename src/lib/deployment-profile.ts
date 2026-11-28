@@ -1,4 +1,4 @@
-import { isValidLocalModel } from "./config-contract";
+import { isValidLocalModel, memoryLimitBytes } from "./config-contract";
 import { readFileSync, statfsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 
@@ -211,6 +211,8 @@ export interface ProfileWizardContext {
   existingProfile: DeploymentProfile;
   /** The deployment's current scanner choice (#1170); unset means on. The scanner step's default keeps it. */
   existingScanner?: ScannerChoice;
+  /** The raw CLAMAV_MEMORY_LIMIT from the deployment's environment file (#2004); unset or empty means the Compose default. */
+  scannerMemoryLimit?: string;
   capacity: () => LocalAiCapacity;
 }
 
@@ -254,23 +256,39 @@ export function prepareLocalAiModel(
   return download === "pull";
 }
 
+/** The scanner container's memory limit when CLAMAV_MEMORY_LIMIT is unset: the `:-4g` fallback in docker-compose.yml (#2004). */
+export const DEFAULT_CLAMAV_MEMORY_LIMIT = "4g";
+
+/**
+ * The bracket of the scanner question (#2004): the limit Orbit gives the
+ * scanner, written as a size, or a plain note naming the setting when the value
+ * is not one Compose's grammar reads.
+ */
+export function scannerMemoryWords(rawLimit: string | undefined): string {
+  const bytes = memoryLimitBytes(rawLimit || DEFAULT_CLAMAV_MEMORY_LIMIT);
+  if (bytes === null || bytes <= 0) return "its memory limit, CLAMAV_MEMORY_LIMIT, is not a size Orbit can read";
+  const gib = 1024 ** 3;
+  if (bytes >= gib) return `it may use up to ${String(Math.round((bytes / gib) * 10) / 10)} GB of memory`;
+  return `it may use up to ${Math.round(bytes / 1024 ** 2)} MB of memory`;
+}
+
 /**
  * The scanner question (#1170), as the install wizard and Configure (#1998)
  * both ask it: the default keeps the deployment's current choice -- on for a
  * new install, and off for one already running without ClamAV, which is
  * never turned back on by Enter ("never forced").
  */
-export function chooseScanner(terminal: InstallTerminal, existingScanner: ScannerChoice | undefined): ScannerChoice {
+export function chooseScanner(terminal: InstallTerminal, existingScanner: ScannerChoice | undefined, memoryLimit?: string): ScannerChoice {
   if (existingScanner === "off") {
     return selectChoice(terminal, "Private document scanner (ClamAV)", "keep", [
       ["keep", "Keep running without ClamAV (current): documents are not virus-scanned"],
-      ["on", "Turn ClamAV on (recommended): uploaded and mailed documents are virus-scanned (about CLAMAV_MEMORY_LIMIT of memory)"],
+      ["on", `Turn ClamAV on (recommended): uploaded and mailed documents are virus-scanned (${scannerMemoryWords(memoryLimit)})`],
     ]) === "on"
       ? "on"
       : "off";
   }
   return selectChoice(terminal, "Private document scanner (ClamAV)", "keep", [
-    ["keep", "Keep ClamAV (recommended): uploaded and mailed documents are virus-scanned (about CLAMAV_MEMORY_LIMIT of memory)"],
+    ["keep", `Keep ClamAV (recommended): uploaded and mailed documents are virus-scanned (${scannerMemoryWords(memoryLimit)})`],
     ["off", "Run without ClamAV: documents are not virus-scanned. Turn it back on later with scripts/configure.sh --set-scanner on"],
   ]) === "off"
     ? "off"
@@ -298,7 +316,7 @@ export function chooseDeploymentProfile(terminal: InstallTerminal, context: Prof
   if (choice === "back") throw declined();
   const selectedProfile = choice as DeploymentProfile;
 
-  const scanner = chooseScanner(terminal, context.existingScanner);
+  const scanner = chooseScanner(terminal, context.existingScanner, context.scannerMemoryLimit);
 
   const review = selectChoice(
     terminal,
@@ -334,7 +352,7 @@ export function configureServicesName(profile: DeploymentProfile): string {
  * name or download is ever offered. Back and Ctrl-C decline (130); end of
  * input is an input failure (1).
  */
-export function chooseConfiguration(terminal: InstallTerminal, existingProfile: DeploymentProfile, existingScanner: ScannerChoice): ConfigureChoice {
+export function chooseConfiguration(terminal: InstallTerminal, existingProfile: DeploymentProfile, existingScanner: ScannerChoice, scannerMemoryLimit?: string): ConfigureChoice {
   const localModel = existingProfile === "ai" || existingProfile === "full";
   const mark = (profile: DeploymentProfile, label: string) => (profile === existingProfile ? `${label} (current)` : label);
   const choices: InstallChoice[] = [
@@ -346,5 +364,5 @@ export function chooseConfiguration(terminal: InstallTerminal, existingProfile: 
   const choice = selectChoice(terminal, "Optional services", localModel ? "keep" : existingProfile, choices);
   if (choice === "back") throw declined();
   const profile = choice === "keep" ? existingProfile : (choice as DeploymentProfile);
-  return { profile, scanner: chooseScanner(terminal, existingScanner) };
+  return { profile, scanner: chooseScanner(terminal, existingScanner, scannerMemoryLimit) };
 }
