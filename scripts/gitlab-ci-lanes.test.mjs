@@ -237,6 +237,8 @@ describe("pipeline lanes", () => {
       // #1665: the upgrade matrix (the merge request into preview and hotfix pushes, 59a).
       "upgrade_cell",
       "upgrade_cell_launcher",
+      // #1987: the rollback cell, under the same gate as the other upgrade cells.
+      "upgrade_cell_rollback",
     ]);
   });
 
