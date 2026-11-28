@@ -95,7 +95,7 @@
       <div class="kv"><span>orbital period</span><b>{every(detail.recurrenceMonths)}</b></div>
     {/if}
     <div class="kv"><span>cost</span>
-      <b>{money(detail.costMinor, detail.currency ?? "GBP", /** @type {any} */ (detail).costIsEstimate)}</b></div>
+      <b>{money(detail.costMinor, detail.currency ?? "GBP")}</b></div>
     {#if detail.provider}
       <div class="kv"><span>provider</span><b>{detail.provider}</b></div>
     {/if}

@@ -14,7 +14,7 @@
  * the order is the manifest's: soonest first.
  *
  * @typedef {{ id: string, title: string, section?: string | null, provider?: string | null,
- *   days: number | null, costMinor?: number | null, costIsEstimate?: boolean, currency?: string }} SearchItem
+ *   days: number | null, costMinor?: number | null, currency?: string }} SearchItem
  * @typedef {{ id: string, name: string, itemId: string, itemTitle: string, meta?: string }} SearchDocument
  */
 
@@ -123,5 +123,5 @@ export function listedItems({ items, documents }, rows) {
 export function costLabel(item) {
   return item.costMinor === null || item.costMinor === undefined
     ? ""
-    : money(item.costMinor, item.currency ?? "GBP", Boolean(item.costIsEstimate));
+    : money(item.costMinor, item.currency ?? "GBP");
 }
