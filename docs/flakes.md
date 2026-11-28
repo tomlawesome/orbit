@@ -759,6 +759,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## tests/unit/pocket-inbox.test.mjs "the inbox on a phone, mounted > review & amend opens create's form pre-filled, and approves"
 
 - 2026-11-27 · !1507 batch-a 24c0caf22 · pipeline 5628 / fast 1/2 (job 68170) · `expected 'true' not to be 'true'` in a 1014 s shard on a loaded runner; batch-a's last change (#1975) is test-only and touches neither. First sighting.
+- 2026-11-28 · !1519 a228319a (batch-a into dev; same tree as !1518) · pipeline 5754 / job 70211, retried as job 70324 · `expected 'true' not to be 'true'`; host load about 5 to 8. Second sighting.
 
 ## src/server/documents/image-sandbox.test.ts "the open check decodes in the sandbox child (#1572) > legitimate images are accepted, by a child, leaving none behind" and "the image check given a file (#1567 pattern, #1572) > accepts an image upload through classifyDocumentStructure ..." — #2003
 
@@ -788,6 +789,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## scripts/repair-owner-producer-1935.test.mjs "#1935: the owner step's limit excludes root's producer > control: the same run with no encryption delay rotates as before"
 
 - 2026-11-28 · !1516 a8bc7928 (CI and readiness scripts, a policy JSON, a test harness and the changelog; touches neither test) · pipeline 5705 / fast 1/2 (job 69568, a 1054 s run) · the step smtp-owner-write "timed out after 2 s and was stopped", so the checkpoint was reported as failed; host load about 34-100 after a reboot. Retried as job 69686. Second sighting: the first is in batch-a's copy of this file (2026-11-26, !1497, pipeline 5496, job 66225) and joins this heading when batch-a lands.
+- 2026-11-28 · !1519 a228319a (batch-a into dev; same tree as !1518) · pipeline 5754 / job 70211, retried as job 70324 · `AssertionError` whose message is the repair's "pre-rotation checkpoint created and verified" output; host load about 5 to 8. Third sighting: needs an issue.
 
 ## scripts/install.backups.test.mjs "install.sh: the rollback lists first, stops briefly and names the real cause (R1) > a slow but healthy `compose down` (4 s) is not a timeout: the rollback completes, no cause line, all three volumes removed (guards FR2)"
 
@@ -832,3 +834,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## src/server/documents/pdf-structure-sandbox-poppler.test.ts "the structure check's stops, with a stand-in pdfinfo (§1.5 line 4) > line 4: …stopped by the clock answers structure_check_unavailable"
 
 - 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · the timing check took 2773 ms, expected under 2000; host load about 6. First sighting.
+
+## src/lib/recovery-bundle.determinism.test.ts "determinism > contrast: the ORBKEK envelope is deliberately non-deterministic (fresh salt/IV every call, recovery-crypto.mjs #3)"
+
+- 2026-11-28 · !1519 a228319a (batch-a into dev; same tree as !1518) · pipeline 5754 / job 70212, retried as job 70325 · `Test timed out in 30000ms`; host load about 5 to 8. First sighting.
