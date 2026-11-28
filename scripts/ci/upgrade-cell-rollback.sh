@@ -17,6 +17,8 @@ set -Eeuo pipefail
 
 # shellcheck source=scripts/ci/upgrade-cell.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/upgrade-cell.sh"
+# shellcheck source=scripts/release-metadata-patterns.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../release-metadata-patterns.sh"
 
 FIXTURE_TAG='' OLD_IMAGE=''
 
@@ -41,7 +43,7 @@ cell_rollback_registry() {
       docker build --quiet --tag "$FIXTURE_TAG" -; } >"$OUT" 2>&1 ||
     fail install fixture-built "$(grep -v '^[[:space:]]*$' "$OUT" | tail -n 1 || true)"
   fixture_id="$(docker image inspect --format '{{.Id}}' "$FIXTURE_TAG" 2>/dev/null || true)"
-  [[ $fixture_id =~ ^sha256:[0-9a-f]{64}$ ]] || fail install fixture-built "could not read the fixture image's ID"
+  [[ $fixture_id =~ $ORBIT_DIGEST_PATTERN ]] || fail install fixture-built "could not read the fixture image's ID"
   { TESTED_IMAGE_TAG="$FIXTURE_TAG" TESTED_IMAGE_ID="$fixture_id" GITHUB_OUTPUT="$outputs" \
       ORBIT_TEST_MANIFEST_UPDATE_FROM="$VERSION" TESTED_IMAGE_VERSION="${ORBIT_IMAGE_VERSION:-}" \
       bash "$REPO_ROOT/scripts/ci/start-installer-registry.sh"; } >"$OUT" 2>&1 ||
@@ -62,13 +64,14 @@ cell_rollback_before() {
 
 # Step 7: as upgrade-cell.sh's, but the update must fail and roll back.
 cell_rollback_update() {
-  local status=0
+  local status=0 terminal
   in_target env ORBIT_REGISTRY="$REGISTRY_ADDR" ORBIT_REPOSITORY="${IMAGE_NAME:?}" ORBIT_CHANNEL=preview \
     ORBIT_RELEASE_MANIFEST="${ORBIT_RELEASE_MANIFEST:?}" bash "$NEW_INSTALLER" --plain --update || status=$?
   ((status == 1)) || fail_from_out update update-exited-1
   grep -qE '^update rollback result=complete files=restored containers=previous data=restored backup=' "$OUT" ||
     fail_from_out update rollback-complete
-  grep -E '^phase=[a-z-]+ component=[a-z-]+ state=failed ' "$OUT" | tail -n 1 | grep -q ' action=retry ' ||
+  terminal="$(grep -E '^phase=[a-z-]+ component=[a-z-]+ state=failed ' "$OUT" | tail -n 1 || true)"
+  [[ $terminal == *' action=retry '* ]] ||
     fail update rollback-action-retry "the update's terminal event is not action=retry"
 }
 
