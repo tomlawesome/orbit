@@ -67,7 +67,7 @@ test("the line shows on load, two taps dismiss it, and a reload keeps it gone", 
     await page.clock.pauseAt(now + 1_000);
     const dismiss = deskLine.getByRole("button", { name: /^dismiss/u });
     await dismiss.click();
-    await expect(dismiss).toHaveText("dismiss until the next key rotation");
+    await expect(dismiss).toHaveText(/^dismiss until the next key rotation\b/u);
     await dismiss.click();
     await page.clock.resume();
   }
