@@ -345,8 +345,16 @@ describe("install.sh: a failed fresh install leaves its folder as it found it (#
 
     // Rolled forward, not undone: the file the commit left is one the installer
     // accepts and runs again.
+    // #1985 (note 72862, decision 6): the failed start kept its record, so the next run in the folder keeps it aside as
+    // update-record.stopped and says so in exactly one line on stderr, and nothing else.
     const retried = runInstall(targetDir, environment, ["--update"]);
-    expect(retried.stderr).toBe("");
+    const prefix = "Orbit installer: an earlier update in this folder did not finish; its record is kept as ";
+    const lines = retried.stderr.split("\n").filter(Boolean);
+    expect(lines[0].startsWith(prefix)).toBe(true);
+    expect(lines[0].endsWith(`${stampDir}update-record.stopped.`)).toBe(true);
+    // And one more, today's: the failed update's rollback area is not removed, because it holds the kept files copy and the record.
+    expect(lines, retried.stderr).toHaveLength(2);
+    expect(lines[1]).toContain(`${stampDir.slice(0, -1)}  not removed: it holds something besides undo copies`);
     expect(retried.status).toBe(0);
   });
 

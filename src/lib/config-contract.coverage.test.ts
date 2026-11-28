@@ -98,6 +98,8 @@ const PLATFORM_KEYS = new Set([
   "ORBIT_INSTALL_PLANNED_FROM_DIGEST",
   "ORBIT_INSTALL_PLANNED_TO_DIGEST",
   "ORBIT_INSTALL_PLANNED_FOLDER",
+  // Where an update's apply run keeps the previous files, relative to the deployment folder (#1985). Set by install.sh alone; never written to .env-orbit.
+  "ORBIT_INSTALL_UPDATE_FILES_DIR",
   // Release metadata baked into the image at build time (Dockerfile's
   // runner stage, from the ORBIT_VERSION/ORBIT_REVISION/ORBIT_CHANNEL
   // ARGs), read back by GET /api/admin/health (#1000,
