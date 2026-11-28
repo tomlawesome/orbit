@@ -3457,19 +3457,21 @@ held_or_plain() {
 # when a signal came, and signals still pending at its end run in
 # signal-number order; here it waits for the command itself, so each one is
 # recorded as it arrives. The output goes through a file in the record's
-# private folder (held_capture_done removes it). Outside a held step, or
-# with no record folder, it is an ordinary command substitution, and
-# held_parts has one part.
+# private folder (held_capture_done removes it); with no record folder it
+# comes through a pipe instead (held_capture_pipe). Outside a held step it
+# is an ordinary command substitution, and held_parts has one part.
 # <bound> is seconds; 0 is held_run's own limit, or none outside a hold.
 held_capture() {
   local bound="$1" file status=0 chunk=""
   shift
   held_out=""
   held_parts=()
-  if [[ "$update_holding" != 1 || -z "$update_record_dir" || ! -d "$update_record_dir" || -L "$update_record_dir" ]]; then
-    if [[ "$update_holding" == 1 ]]; then
-      held_out="$(held_run "$bound" "$@"; status=$?; printf x; exit "$status")" || status=$?
-    elif ((10#$bound > 0)); then
+  if [[ "$update_holding" == 1 && ( -z "$update_record_dir" || ! -d "$update_record_dir" || -L "$update_record_dir" ) ]]; then
+    held_capture_pipe "$bound" "$@"
+    return
+  fi
+  if [[ "$update_holding" != 1 ]]; then
+    if ((10#$bound > 0)); then
       held_out="$(timeout --signal=TERM --kill-after=1s "${bound}s" "$@" </dev/null; status=$?; printf x; exit "$status")" || status=$?
     else
       held_out="$("$@" </dev/null; status=$?; printf x; exit "$status")" || status=$?
@@ -3486,6 +3488,39 @@ held_capture() {
   done <"$file" || true
   held_out+="$chunk"
   [[ -z "$chunk" ]] || held_parts+=("$chunk")
+  return "$status"
+}
+
+# held_capture_pipe <bound> <program> <argument>...: held_capture's held
+# step with no record folder. The command runs as held_run's does, its
+# output read through a pipe by the read builtin, which runs each trap as
+# its signal arrives (and then goes on reading), so the order is kept.
+held_capture_pipe() {
+  local bound="$1" fd pid status=0 chunk carry=""
+  shift
+  ((BASH_SUBSHELL == 0)) || trap ':' INT TERM HUP
+  exec {fd}< <(trap '' INT TERM HUP; exec timeout --signal=TERM --kill-after=10s "${bound}s" "$@" </dev/null)
+  pid=$!
+  while :; do
+    chunk=""
+    if IFS= read -r -d '' -u "$fd" chunk; then
+      held_out+="$carry$chunk"
+      held_parts+=("$carry$chunk")
+      carry=""
+      continue
+    fi
+    status=$?
+    carry+="$chunk"
+    ((status > 128)) || break
+  done
+  exec {fd}<&-
+  held_out+="$carry"
+  [[ -z "$carry" ]] || held_parts+=("$carry")
+  while kill -0 "$pid" 2>/dev/null; do
+    wait "$pid" || true
+  done
+  status=0
+  wait "$pid" || status=$?
   return "$status"
 }
 
@@ -3575,9 +3610,10 @@ gate_stopped() {
 # their schedule (the n-th is due n intervals after the first), and one
 # due within the bound is taken. A container that has exited, is dead or
 # missing, has restarted three times since the wait began, or runs another
-# image ends the wait at once. A value that cannot be read (a failed read of
-# the status, the image ID or the restart count, or a malformed image ID) is
-# never a good answer, and does not end the wait either. Sets gate_reason and gate_message on a failure; on a
+# image ends the wait at once. A value that cannot be read (a failed or
+# empty read of the status, the image ID or the restart count, or a
+# malformed image ID or count) is never a good answer, and does not end the
+# wait either. Sets gate_reason and gate_message on a failure; on a
 # stop it returns 1 with neither set.
 update_app_gate() {
   local image="$1" loud="$2" target id status running restarts start good=0 good_restarts="" probed
@@ -3605,14 +3641,18 @@ update_app_gate() {
   while :; do
     ! gate_stopped || return 1
     status="" running="" restarts="" status_read=0 restarts_read=0
-    if [[ -n "$id" ]] && inspect_field_into "$id" '{{.State.Status}}'; then
+    # Docker always answers these for a container (a state name, an image
+    # ID, a number), so an empty answer is an unreadable one.
+    if [[ -n "$id" ]] && inspect_field_into "$id" '{{.State.Status}}' && [[ -n "$field_value" ]]; then
       status="$field_value" status_read=1
-    elif gate_container_id && inspect_field_into "$id" '{{.State.Status}}'; then
+    elif gate_container_id && inspect_field_into "$id" '{{.State.Status}}' && [[ -n "$field_value" ]]; then
       status="$field_value" status_read=1
     fi
     if [[ -n "$id" ]]; then
       if inspect_field_into "$id" '{{.Image}}'; then running="$field_value"; fi
-      if inspect_field_into "$id" '{{.RestartCount}}'; then restarts="$field_value" restarts_read=1; fi
+      if inspect_field_into "$id" '{{.RestartCount}}' && [[ "$field_value" =~ ^[0-9]{1,10}$ ]]; then
+        restarts="$field_value" restarts_read=1
+      fi
     elif [[ "$gate_lookup" == empty ]]; then
       status=missing
     fi
@@ -3642,10 +3682,8 @@ update_app_gate() {
     probed=0
     if probe_application_health; then probed=1; fi
     ! gate_stopped || return 1
-    # A read that failed is not a good answer; Docker's empty answer to a
-    # read that worked is not taken as stopped (the probe itself runs
-    # through `compose exec`, which only a running container answers).
-    if [[ "$probed" == 1 && "$status_read" == 1 && ( "$status" == running || -z "$status" ) &&
+    # An unreadable status, image or restart count is not a good answer.
+    if [[ "$probed" == 1 && "$status_read" == 1 && "$status" == running &&
       "$running" == "$target" && "$restarts_read" == 1 ]] &&
       { ((good == 0)) || [[ "$restarts" == "$good_restarts" ]]; }; then
       if ((good == 0)); then good_restarts="$restarts"; fi
