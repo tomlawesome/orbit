@@ -18,7 +18,7 @@ import { useFixtureScenes } from "../fidelity/pocket-states.js";
 test.use({ baseURL: APP });
 
 const HOUSEHOLD = "/household/hh-harlow-1";
-const ICONS = ["calendar", "home", "car", "tools", "heart", "star", "tree", "bell"];
+const ICONS = ["hook", "kite", "ladle", "cross", "bow", "wedge", "belt", "calendar"]; // from sectionIcons in src/lib/domain.ts
 
 /**
  * Harlow Home with exactly `total` sections.
