@@ -12,8 +12,11 @@
 //  - lock file unusable (symlink, not a regular file, ...): skipped as above, the line
 //    names the lock file, which is never opened, followed or replaced;
 //  - no `flock` on PATH: retirement goes ahead without the lock, one line says so;
-//  - a fresh install, or a run with no retirement due, never touches the lock and
-//    never creates the backups folder.
+//  - a fresh install, or a run with no retirement due, never touches the lock; a
+//    fresh install never creates the backups folder.
+// Since #1986 every update makes the backups folder for its own backup once its
+// plan has passed, and refuses (backup-space) before the retirement when that
+// path is there but is not a folder; the cases below that touch either say so.
 // The lock is probed from outside with a second, independent `flock -n`, from
 // `mv` / `rm` shims placed ahead of the real ones on PATH.
 
@@ -348,20 +351,23 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
   });
 
   // Since #1985 the update takes its own backup into the same backups folder before the retirement can
-  // run, so a folder that cannot hold the lock file cannot hold the backup either: the update is refused
-  // at the backup, before the retirement is reached (the lock follows ORBIT_BACKUP_DIR, see the next test).
-  it("3: a regular file in place of the backups folder: the update's own backup fails first, the update is refused, nothing changed", () => {
+  // run, and since #1986 it first checks that folder has room for it: a folder that cannot hold the lock
+  // file cannot hold the backup either, so the update is refused before the retirement is reached (the
+  // lock follows ORBIT_BACKUP_DIR, see the next test).
+  it("3: a regular file where the backups folder goes: the update refuses at its room check (#1986), before its own backup (#1985) and the retirement, nothing changed", () => {
     const targetDir = withSmtpLines(installedFolder());
+    const snap = before(targetDir);
     writeFileSync(backupsDir(targetDir), "not a folder\n");
-    const snap = treeSnapshot(targetDir);
+    const tree = treeSnapshot(targetDir);
     const result = update(targetDir);
     expect(result.status).toBe(1);
-    expect(result.stdout).toMatch(/state=failed reason=backup-failure action=retry/u);
+    expect(result.stdout).toContain("reason=backup-space");
     expect(result.stdout).not.toContain(COMPLETION_LINE);
     expect(readFileSync(backupsDir(targetDir), "utf8")).toBe("not a folder\n");
     expect(upCalls(result)).toEqual([]);
-    expect(treeSnapshot(targetDir)).toEqual(snap);
+    expect(treeSnapshot(targetDir)).toEqual(tree);
     expect(existsSync(join(targetDir, RECORD))).toBe(false);
+    expectUntouched(targetDir, snap);
   });
 
   it("3: with ORBIT_BACKUP_DIR at a good folder the update's backup and the lock both live there: a regular file at the default backups path is never touched, exit 0, the retirement completes", () => {
@@ -422,7 +428,7 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expect(result.stdout).not.toContain(HELD_LINE);
   });
 
-  it("6: a deployment with no SMTP artefacts: no lock file appears, and the backups folder holds only the update's own backup", () => {
+  it("6: a deployment with no SMTP artefacts: no lock file appears, and the backups folder the update makes (#1986) holds only the update's own backup (#1985)", () => {
     const targetDir = installedFolder();
     const result = update(targetDir);
     expect(result.status).toBe(0);

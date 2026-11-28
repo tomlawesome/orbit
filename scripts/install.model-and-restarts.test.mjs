@@ -168,7 +168,7 @@ describe("install.sh: an update's failures are unchanged by the decision (#1456 
         FAKE_VOLUMES: own.volume,
         FAKE_PS: JSON.stringify(own.ps),
         FAKE_CONTAINER_IMAGES: JSON.stringify(own.images),
-        // After the start: a database that is already down before the plan is refused earlier, before any backup (#1985 decision 2).
+        // After the start: a database that is already down before the plan is refused earlier, before any backup (#1985 decision 2, #1986).
         FAKE_PROBE_FAIL_AFTER_UP: service,
         FAKE_STATE_DIR: scratchDir("state"),
         FAKE_CONTAINERS: JSON.stringify({ [service]: facts }),

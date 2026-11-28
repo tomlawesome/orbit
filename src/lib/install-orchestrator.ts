@@ -135,6 +135,8 @@ export interface InstallContext {
   planned?: boolean;
   /** Where the update's backup goes, as a host path (ORBIT_INSTALL_BACKUP_DIR from install.sh); `backups/` in the folder when unset. */
   backupDir?: string;
+  /** The backup's room, as install.sh measured it before the plan run (#1986): shown on the review screen's backup row. */
+  backupRoom?: BackupRoom;
   /** The launcher's machine-prompt run (ORBIT_CONFIGURE_PROMPTS=machine). A plan run has no pipe, but the update's apply run is then given one to ask over (#1984 review). */
   machinePrompts?: boolean;
   /** With `planned`: what the plan run saw (#1984 review). The apply run refuses before its first write when any of it differs now. */
@@ -471,15 +473,49 @@ function say(dependencies: InstallDependencies, messages: readonly string[]): vo
  * One install or update. Never throws for an expected refusal: every
  * failure is an outcome, and only a programming error propagates.
  */
-/** The update's review rows and paragraph (#1984, the #1573 design's exact words), each line ending in a newline, then a blank line. */
-export function updateReviewText(folder: string, installed: { version: string; digest: string }, target: { version: string; digest: string }, backupDir: string): string {
+/**
+ * The backup's room (#1986): `needsBytes` is twice the data's size,
+ * `freeBytes` the backup folder's filesystem's free space, and
+ * `rollbackNeedsBytes` the free space below which a rollback would run out,
+ * as install.sh worked it out (the engine never derives it from `needsBytes`).
+ */
+export interface BackupRoom {
+  needsBytes: number;
+  freeBytes: number;
+  rollbackNeedsBytes: number;
+}
+
+const MIB = 1024 * 1024;
+
+/**
+ * A size as a person reads it (#1986, note 72693): binary units labelled MB
+ * and GB, to one decimal, GB from 1024.0 MB; rounded up, or down for free
+ * space, so needs and free never read the same when free is short.
+ * install.sh's human_size gives the same words.
+ */
+export function formatBackupSize(bytes: number, rounding: "up" | "down" = "up"): string {
+  const round = rounding === "up" ? Math.ceil : Math.floor;
+  const tenthsOf = (unit: number) => Math.floor(bytes / unit) * 10 + round(((bytes % unit) * 10) / unit);
+  const megabytes = tenthsOf(MIB);
+  const [tenths, label] = megabytes >= 10240 ? [tenthsOf(1024 * MIB), "GB"] : [megabytes, "MB"];
+  return `${Math.floor(tenths / 10)}.${tenths % 10} ${label}`;
+}
+
+/**
+ * The update's review rows and paragraph (#1984, the #1573 design's exact
+ * words), each line ending in a newline, then a blank line. With the room
+ * figures (#1986) the backup row names them, and a line follows when a
+ * rollback would not have room (free below the rollback figure it was handed),
+ * saying by how much (that figure less free).
+ */
+export function updateReviewText(folder: string, installed: { version: string; digest: string }, target: { version: string; digest: string }, backupDir: string, room?: BackupRoom): string {
   const row = (label: string, value: string) => `  ${label.padEnd(12)}${value}\n`;
   return [
     "Update Orbit\n\n",
     row("Folder", folder),
     row("Installed", `${installed.version}  (build ${installed.digest})`),
     row("Update to", `${target.version}  (build ${target.digest})`),
-    row("Backup to", backupDir),
+    backupRows(backupDir, room),
     "\n",
     "Orbit stops for a few minutes while a backup is taken and checked, then starts\n",
     "on the new version. If the new version is not healthy within five minutes, the\n",
@@ -487,13 +523,29 @@ export function updateReviewText(folder: string, installed: { version: string; d
   ].join("");
 }
 
-/** #1998: the update's review with Configure's title, its Services and Scanner rows and its own paragraph. */
+/**
+ * The review's "Backup to" row (#1984) and, with the room figures (#1986),
+ * what the backup needs and what is free, then the line saying how much more
+ * a rollback would need when free is below the rollback figure it was handed.
+ */
+function backupRows(backupDir: string, room?: BackupRoom): string {
+  const rollbackShort = room !== undefined && room.freeBytes < room.rollbackNeedsBytes;
+  return [
+    `  ${"Backup to".padEnd(12)}${room ? `${backupDir} (needs about ${formatBackupSize(room.needsBytes)}; ${formatBackupSize(room.freeBytes, "down")} free)` : backupDir}\n`,
+    rollbackShort
+      ? `  If the update had to be rolled back, about ${formatBackupSize(room.rollbackNeedsBytes - room.freeBytes)} more would be needed here; the rollback would then stop and say what to do instead.\n`
+      : "",
+  ].join("");
+}
+
+/** #1998: the update's review with Configure's title, its Services and Scanner rows and its own paragraph; the backup row as the update's (#1986). */
 export function configureReviewText(
   folder: string,
   installed: { version: string; digest: string },
   target: { version: string; digest: string },
   rows: { services: string; scanner: string },
   backupDir: string,
+  room?: BackupRoom,
 ): string {
   const row = (label: string, value: string) => `  ${label.padEnd(12)}${value}\n`;
   return [
@@ -503,7 +555,7 @@ export function configureReviewText(
     row("Update to", `${target.version}  (build ${target.digest})`),
     row("Services", rows.services),
     row("Scanner", rows.scanner),
-    row("Backup to", backupDir),
+    backupRows(backupDir, room),
     "\n",
     "Orbit stops for a few minutes while a backup is taken and checked, then starts\n",
     "with these choices on the version shown. If it is not healthy within five\n",
@@ -836,9 +888,9 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
           services: was(configureServicesName(profile.selectedProfile), configureServicesName(profileResult.profile)),
           scanner: was(scannerName(profile.scanner), scannerName(readScannerMode(context.targetDir))),
         };
-        terminal.write(`\n${configureReviewText(folder, installed, target, rows, backupDir)}`);
+        terminal.write(`\n${configureReviewText(folder, installed, target, rows, backupDir, context.backupRoom)}`);
       } else {
-        terminal.write(`\n${updateReviewText(folder, installed, target, backupDir)}`);
+        terminal.write(`\n${updateReviewText(folder, installed, target, backupDir, context.backupRoom)}`);
       }
       terminal.write(
         `${updateIdentityLines(context.targetDir, profileResult.profile, {

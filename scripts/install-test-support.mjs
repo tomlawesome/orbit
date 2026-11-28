@@ -387,11 +387,50 @@ function compose() {
     }
     exit(0);
   }
+  // #1986: the measuring one-off (compose run, orbit-app, update --measure). It records its argv in measure-oneoff.jsonl and
+  // exits FAKE_MEASURE_EXIT (default 0). Its stdout is FAKE_MEASURE_SCRIPT, a JSON list of steps run in order
+  // ({"out": text} prints, {"fill": {"text": t, "times": n}} prints t n times (a line too long for an environment variable), {"sleepMs": n} waits,
+  // {"hang": true} blocks until a signal kills it, after writing hung-measure to the state dir),
+  // else FAKE_MEASURE_STDOUT, else the database line and 1 MiB each of database and documents (a non-zero exit: the database line only).
+  // FAKE_MEASURE_STDERR is printed to stderr at the end.
+  if (sub === "run" && argv.includes("orbit-app") && argv.includes("--measure")) {
+    if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/measure-oneoff.jsonl", JSON.stringify({ argv: argv.slice(1), orbitImage: env.ORBIT_IMAGE, composeFile: env.COMPOSE_FILE }) + "\\n");
+    const measureExit = Number(env.FAKE_MEASURE_EXIT ?? 0);
+    const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    // Written synchronously, all of it: process.stdout queues what a full pipe will not take, and exit() would drop
+    // the queue (everything past the first 64 KB the installer's reader had not yet taken).
+    const put = (text) => {
+      const bytes = Buffer.from(text);
+      for (let at = 0; at < bytes.length; ) {
+        try {
+          at += fs.writeSync(1, bytes, at);
+        } catch (error) {
+          if (error.code !== "EAGAIN") throw error;
+          sleep(5);
+        }
+      }
+    };
+    if (env.FAKE_MEASURE_SCRIPT) {
+      for (const step of JSON.parse(env.FAKE_MEASURE_SCRIPT)) {
+        if (step.out !== undefined) put(step.out);
+        if (step.fill !== undefined) put(String(step.fill.text).repeat(step.fill.times));
+        if (step.sleepMs) sleep(step.sleepMs);
+        if (step.hang) hang("measure");
+      }
+    } else {
+      put(env.FAKE_MEASURE_STDOUT ?? (measureExit !== 0 ? "update-measure: database\\n" : "update-measure: database\\nupdate-measure: sizes database=1048576 documents=1048576\\n"));
+    }
+    if (env.FAKE_MEASURE_STDERR) process.stderr.write(env.FAKE_MEASURE_STDERR);
+    exit(measureExit);
+  }
   // #1779: the update readiness one-off (compose run, orbit-app, update --preflight).
   // It records its argv and the ORBIT_IMAGE it was given, prints FAKE_READINESS_STDOUT / FAKE_READINESS_STDERR and exits FAKE_READINESS_EXIT (default 0).
   if (sub === "run" && argv.includes("orbit-app")) {
     if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/readiness-oneoff.jsonl", JSON.stringify({ argv: argv.slice(1), orbitImage: env.ORBIT_IMAGE, composeFile: env.COMPOSE_FILE }) + "\\n");
-    if (env.FAKE_READINESS_STDOUT) out(env.FAKE_READINESS_STDOUT);
+    // #1986: unset, the one-off answers ready and nothing more (the preflight measures nothing; the sizes come from the measuring one-off);
+    // unset with a non-zero FAKE_READINESS_EXIT, it prints nothing, as a preflight that failed before its ready line.
+    const readinessFailed = Number(env.FAKE_READINESS_EXIT ?? 0) !== 0;
+    out(env.FAKE_READINESS_STDOUT ?? (readinessFailed ? "" : "update-preflight: ready\\n"));
     if (env.FAKE_READINESS_STDERR) process.stderr.write(env.FAKE_READINESS_STDERR);
     exit(Number(env.FAKE_READINESS_EXIT ?? 0));
   }
@@ -525,9 +564,12 @@ function compose() {
     // FAKE_HANG_PROBE_AFTER_UP=1 hangs the probe only once up has been called, so a pre-engine readiness probe (#1779) is not caught.
     if (env.FAKE_HANG_PROBE && env.FAKE_HANG_PROBE === probe && (env.FAKE_HANG_PROBE_AFTER_UP !== "1" || fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/up-called"))) hang("probe");
     if (after.at(-1) === "true") exit(env.FAKE_APP_RUNNING === "1" ? 0 : 1);
-    if ((env.FAKE_PROBE_FAIL ?? "").split(",").includes(probe)) exit(1);
-    // FAKE_PROBE_FAIL_AFTER_UP: the same, only once up has been called, so the probes that run before the engine (the plan's database check) still pass.
-    if ((env.FAKE_PROBE_FAIL_AFTER_UP ?? "").split(",").includes(probe) && fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/up-called")) exit(1);
+    // FAKE_PROBE_FAIL_AFTER_UP: probes that fail only once up has been called, so the probes that run before the engine (the plan's database check, the readiness one-off of #1779 and #1986) still pass.
+    // Either a list of probes (#1985), or "1" to apply FAKE_PROBE_FAIL's list only once up has been called (#1986).
+    const upCalled = fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/up-called");
+    const failAfterUp = env.FAKE_PROBE_FAIL_AFTER_UP ?? "";
+    if ((env.FAKE_PROBE_FAIL ?? "").split(",").includes(probe) && (failAfterUp !== "1" || upCalled)) exit(1);
+    if (failAfterUp !== "1" && failAfterUp.split(",").includes(probe) && upCalled) exit(1);
     const transient = json("FAKE_PROBE_FAIL_TIMES", {})[probe];
     if (transient !== undefined && env.FAKE_STATE_DIR) {
       const counter = env.FAKE_STATE_DIR + "/probe-" + probe;
@@ -775,6 +817,40 @@ if [ -n "\${FAKE_MV_LOG:-}" ]; then
 fi
 exec /usr/bin/mv "$@"
 `,
+    // #1986: FAKE_FREE_BYTES makes the free space of any folder this installer asks about that many bytes (df and stat -f); unset, the real tools answer.
+    // FAKE_FREE_LOG gets the folder each was asked about; FAKE_STAT_FS_FAIL=1 makes stat -f fail (so df answers);
+    // FAKE_DF_DEVICE and FAKE_DF_MOUNT name df's device and mount point (spaces allowed).
+    // FAKE_DF_AVAIL_KIB sets df's Avail column as written; FAKE_STAT_BLOCKS and FAKE_STAT_BSIZE set stat -f's %a and %S as written.
+    df: `#!/bin/sh
+if [ -z "\${FAKE_FREE_BYTES:-}" ]; then exec /usr/bin/df "$@"; fi
+for last in "$@"; do :; done
+if [ -n "\${FAKE_FREE_LOG:-}" ]; then printf 'df %s\\n' "$last" >> "$FAKE_FREE_LOG"; fi
+unit=1024; output=""
+for a in "$@"; do
+  case "$a" in -B1|--block-size=1) unit=1 ;; -m) unit=1048576 ;; --output=*) output="$a" ;; esac
+done
+avail=$(( FAKE_FREE_BYTES / unit ))
+if [ -n "\${FAKE_DF_AVAIL_KIB:-}" ]; then avail="$FAKE_DF_AVAIL_KIB"; fi
+if [ -n "$output" ]; then printf 'Avail\\n%s\\n' "$avail"; exit 0; fi
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n%s 999999999 1 %s 1%% %s\\n' "\${FAKE_DF_DEVICE:-fake}" "$avail" "\${FAKE_DF_MOUNT:-/fake}"
+`,
+    stat: `#!/bin/sh
+if [ -z "\${FAKE_FREE_BYTES:-}" ]; then exec /usr/bin/stat "$@"; fi
+filesystem=0; format=""; previous=""
+for a in "$@"; do
+  case "$a" in -f|--file-system) filesystem=1 ;; --format=*) format="\${a#--format=}" ;; esac
+  if [ "$previous" = "-c" ]; then format="$a"; fi
+  previous="$a"
+done
+if [ "$filesystem" = 0 ]; then exec /usr/bin/stat "$@"; fi
+for last in "$@"; do :; done
+if [ -n "\${FAKE_FREE_LOG:-}" ]; then printf 'stat %s\\n' "$last" >> "$FAKE_FREE_LOG"; fi
+if [ "\${FAKE_STAT_FS_FAIL:-}" = 1 ]; then exit 1; fi
+blocks=$(( FAKE_FREE_BYTES / 4096 )); bsize=4096
+if [ -n "\${FAKE_STAT_BLOCKS:-}" ]; then blocks="$FAKE_STAT_BLOCKS"; fi
+if [ -n "\${FAKE_STAT_BSIZE:-}" ]; then bsize="$FAKE_STAT_BSIZE"; fi
+printf '%s\\n' "$format" | sed -e "s/%a/$blocks/g" -e "s/%f/$blocks/g" -e "s/%S/$bsize/g" -e "s/%s/$bsize/g" -e "s/%b/999999999/g"
+`,
     timeout: `#!/bin/sh
 # FAKE_TIMEOUT_LOG: one line per bounded command.
 if [ -n "\${FAKE_TIMEOUT_LOG:-}" ]; then printf '%s\\n' "$*" >> "$FAKE_TIMEOUT_LOG"; fi
@@ -870,6 +946,11 @@ export function runInstall(targetDir, envOverrides = {}, args = []) {
     logDir,
     calls: readOptional(join(logDir, "calls.log")),
     engineRuns: readOptional(join(logDir, "engine.log"))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line)),
+    // #1986: the measuring one-offs (update --measure) the fake docker recorded.
+    measureOneOffs: readOptional(join(logDir, "measure-oneoff.jsonl"))
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line)),

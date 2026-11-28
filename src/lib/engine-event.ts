@@ -103,6 +103,7 @@ export const REASON_VOCABULARY = [
   "backup-verified",
   "backup-failure",
   "backup-unverified",
+  "backup-space",
   "unknown",
 ] as const;
 

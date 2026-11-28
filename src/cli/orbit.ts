@@ -35,7 +35,7 @@ import { runConfigurationCommand } from "../lib/configuration-migration";
 import { readinessReport } from "../lib/deployment-readiness";
 import { InstallTransaction, type ManagedPath } from "../lib/install-transaction";
 import { createInContainerAdapter, createReadOnlyQuery, preflightPostgresClient } from "../lib/in-container-adapter";
-import { runUpdatePreflight } from "../db/contract-preconditions";
+import { runUpdateMeasure, runUpdatePreflight } from "../db/contract-preconditions";
 import { MigrationIntegrityError } from "../db/migration-integrity";
 import {
   type BackupDockerAdapter,
@@ -67,7 +67,7 @@ import {
 } from "../lib/restore-engine";
 import { formatEngineEventLine } from "../lib/engine-event";
 import { displayHostPaths } from "../lib/host-paths";
-import { type InstallOutcome, REPAIR_SIGNPOST, runInstall, runInterruptCleanups } from "../lib/install-orchestrator";
+import { type BackupRoom, type InstallOutcome, REPAIR_SIGNPOST, runInstall, runInterruptCleanups } from "../lib/install-orchestrator";
 import { type HostFacts, HostFactsRefusal, parseHostFacts } from "../lib/host-facts";
 import { HostOwnershipError, applyHostOwnership } from "../lib/host-ownership";
 import { type InstallTerminal, declined } from "../lib/install-terminal";
@@ -1546,10 +1546,10 @@ const UPDATE_PREFLIGHT_USAGE = "orbit: usage: orbit update --preflight --dir <de
  * `orbit update --preflight --dir <deployment>` (#1779, note 58520 A): run by
  * install.sh as a compose one-off on orbit-app, from the new image, while the
  * old version still runs. Asks the live database whether this release's
- * contract migrations would refuse. stdout: `update-preflight: ready` (exit
- * 0), or a blocked line per precondition and its remedy (exit 1). Anything
- * else is exit 2 with a bounded reason: no SQL, no connection string. Sends
- * only reads.
+ * contract migrations would refuse. stdout: `update-preflight: ready` (exit 0),
+ * or a blocked line per precondition and its remedy (exit 1). Anything else is
+ * exit 2 with a bounded reason: no SQL, no connection string. Sends only
+ * reads. Readiness only: the backup's sizes come from `--measure` (#1986).
  */
 function commandUpdatePreflight(deployDirArg: string | undefined, args: string[]): void {
   if (!isRunningAsEngineContainer()) fail("orbit: update runs only inside the Orbit image, started by scripts/install.sh.");
@@ -1561,16 +1561,59 @@ function commandUpdatePreflight(deployDirArg: string | undefined, args: string[]
   runUpdatePreflight({
     query: createReadOnlyQuery(),
     migrationsFolder: resolve(process.env.DRIZZLE_MIGRATIONS_PATH ?? "drizzle"),
+    emit: (line) => process.stdout.write(`${line}\n`),
   }).then(
-    (result) => {
-      process.stdout.write(`${result.lines.join("\n")}\n`);
-      process.exit(result.exitCode);
-    },
+    (result) => process.exit(result.exitCode),
     (error: unknown) => {
       if (error instanceof RestoreEngineRefusal) unchecked(error.message);
       if (error instanceof MigrationIntegrityError) unchecked("this image's migrations could not be read.");
       unchecked("a query did not return the expected answer.");
     },
+  );
+}
+
+const UPDATE_MEASURE_USAGE = "orbit: usage: orbit update --measure --dir <deployment>";
+
+/** One measurement of `orbit update --measure`, any failure of it refused with `reason` (#1986). */
+function measuredOrRefused(measurement: () => number, reason: string): number {
+  try {
+    return measurement();
+  } catch {
+    throw new RestoreEngineRefusal(reason, "capacity-measurement-invalid");
+  }
+}
+
+/**
+ * `orbit update --measure --dir <deployment>` (#1986, the note "measuring
+ * becomes its own step"): run by install.sh as a second compose one-off on
+ * orbit-app, from the new image, after a ready preflight and with no time
+ * limit. Measures what the update's backup needs room for, as the restore
+ * capacity check measures it, in a read-only session; a document folder it
+ * cannot read fails the measurement, never shortens it. stdout, each line as
+ * it is decided (a pipe write is synchronous on Linux, so progress is out
+ * while the walk runs): `update-measure: database`, `update-measure: documents
+ * entries=<n>` as the walk moves, then `update-measure: sizes database=<bytes>
+ * documents=<bytes>` (exit 0). A failed measurement exits 1 with a bounded
+ * reason and no sizes line.
+ */
+function commandUpdateMeasure(deployDirArg: string | undefined, args: string[]): void {
+  if (!isRunningAsEngineContainer()) fail("orbit: update runs only inside the Orbit image, started by scripts/install.sh.");
+  if (args.length !== 0) usageExit(UPDATE_MEASURE_USAGE);
+  if (!deployDirArg) usageExit(`orbit: update --measure requires --dir <deployment> (${UPDATE_MEASURE_USAGE.slice("orbit: ".length)})`);
+  const targetDir = resolve(deployDirArg);
+  if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) usageExit("orbit: update --measure: the deployment directory is not a directory.");
+  const adapter = createInContainerAdapter({ env: { ...process.env, PGOPTIONS: "-c default_transaction_read_only=on" }, strictDocumentWalk: true });
+  runUpdateMeasure({
+    // The measuring run's own words: the adapter's refusals are the restore capacity check's ("preflight/capacity failed; ...").
+    capacity: {
+      measureLiveDatabaseSizeBytes: () => measuredOrRefused(() => adapter.measureLiveDatabaseSizeBytes(), "the database's size could not be read."),
+      measureLiveDocumentTreeKib: (onEntries) => measuredOrRefused(() => adapter.measureLiveDocumentTreeKib(onEntries), "the documents could not be measured."),
+    },
+    emit: (line) => process.stdout.write(`${line}\n`),
+  }).then(
+    (result) => process.exit(result.exitCode),
+    (error: unknown) =>
+      fail(`orbit: update --measure: the database and documents could not be measured; ${error instanceof RestoreEngineRefusal ? error.message : "a measurement did not return a whole number."}`),
   );
 }
 
@@ -1629,6 +1672,19 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
   const backupDir = process.env.ORBIT_INSTALL_BACKUP_DIR;
   if (backupDir !== undefined && backupDir !== "" && (!backupDir.startsWith("/") || /[\u0000-\u001f\u007f]/u.test(backupDir))) {
     fail("orbit: ORBIT_INSTALL_BACKUP_DIR must be an absolute path.");
+  }
+  // The backup's room figures (#1986), which install.sh measured and worked
+  // out, for the review screen: all three or none, each a plain decimal byte
+  // count. The rollback figure is install.sh's; the engine never derives it.
+  const roomFigures = [process.env.ORBIT_INSTALL_BACKUP_NEEDS, process.env.ORBIT_INSTALL_BACKUP_FREE, process.env.ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS];
+  let backupRoom: BackupRoom | undefined;
+  if (roomFigures.some((figure) => figure !== undefined && figure !== "")) {
+    const decimal = /^(0|[1-9][0-9]{0,17})$/u;
+    if (!roomFigures.every((figure) => figure !== undefined && decimal.test(figure))) {
+      fail("orbit: ORBIT_INSTALL_BACKUP_NEEDS, ORBIT_INSTALL_BACKUP_FREE and ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS must all be byte counts.");
+    }
+    const [needsBytes, freeBytes, rollbackNeedsBytes] = roomFigures.map(Number);
+    backupRoom = { needsBytes, freeBytes, rollbackNeedsBytes };
   }
   // The plan's facts, which the apply run checks are still true (#1984 review); the folder comes percent-encoded, as the plan wrote it.
   let plannedFacts:
@@ -1731,6 +1787,7 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       databaseDown: process.env.ORBIT_INSTALL_DATABASE_DOWN === "1",
       machinePrompts,
       backupDir: backupDir || undefined,
+      backupRoom,
     },
     {
       terminal,
@@ -2060,6 +2117,10 @@ function main(): void {
           commandUpdatePreflight(deployDirArg, commandArgs.filter((arg, index) => index !== commandArgs.indexOf("--preflight")));
           break;
         }
+        if (commandArgs.includes("--measure")) {
+          commandUpdateMeasure(deployDirArg, commandArgs.filter((arg, index) => index !== commandArgs.indexOf("--measure")));
+          break;
+        }
         commandInstallOrUpdate(command, deployDirArg, commandArgs);
         break;
       case "install":
@@ -2120,7 +2181,7 @@ function main(): void {
 
 function failUsage(): never {
   fail(
-    "orbit: supported commands: check, configure [--init|--set-oidc-secret|--set-deployment-profile PRESET|--set-scanner on|off], backup, restore, export-recovery-bundle, import-recovery-bundle, end-maintenance, mail-sending-status, rewrap-kek --next-key-file <path>, auth recovery-link [--dir <deployment>] | install --dir <deployment> | update --dir <deployment> | update --preflight --dir <deployment>",
+    "orbit: supported commands: check, configure [--init|--set-oidc-secret|--set-deployment-profile PRESET|--set-scanner on|off], backup, restore, export-recovery-bundle, import-recovery-bundle, end-maintenance, mail-sending-status, rewrap-kek --next-key-file <path>, auth recovery-link [--dir <deployment>] | install --dir <deployment> | update --dir <deployment> | update --preflight --dir <deployment> | update --measure --dir <deployment>",
   );
 }
 

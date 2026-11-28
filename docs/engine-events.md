@@ -200,10 +200,10 @@ reason=configuration-failure`, the same guidance and exit status), so
 run also makes the apply run's read-only configuration checks (the
 `.env-orbit` preflight and the Compose project name), with their refusals.
 
-The plan line, on stdout, once per run, before the backup phase:
+The plan line, on stdout, once per run, after the backup room check (#1986) and before the backup is taken:
 
 ```
-update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> to-digest=<sha256:...> backup-dir=<path> needs=<bytes> free=<bytes> rollback-room=yes|no resume=yes|no
+update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> to-digest=<sha256:...> backup-dir=<path> needs=<bytes> free=<bytes> rollback-room=yes|no resume=yes|no rollback-needs=<bytes> missing-config=<names>
 ```
 
 - Every value is percent-encoded: UTF-8, every byte outside `A-Z a-z 0-9`
@@ -214,8 +214,27 @@ update plan folder=<path> from=<version> from-digest=<sha256:...> to=<version> t
   `.env-orbit` records it (`none` when it does not); `to` and `to-digest`
   the release this update installs. `backup-dir` is `ORBIT_BACKUP_DIR`
   (made absolute against the folder) or `backups/` in the folder.
-- `needs`, `free` and `rollback-room` are `unknown` and `resume` is `no`
-  until the backup and update-record stages land (#1573 slices 3 and 5).
+- `needs` is the backup's room in bytes, twice the size of the database
+  and the document tree that the new image's `orbit update --measure`
+  measured (#1986); `free` is the free space available to this user, in
+  bytes, of the filesystem `backup-dir` is on (the check makes no folder,
+  so it measures the nearest existing parent while `backup-dir` does not
+  exist yet). The run
+  refuses when `free` is below `needs`; `rollback-room=no` when `free` is
+  below `rollback-needs`: the update goes on, but a rollback would run out of
+  room. `resume` is `no` until the update-record stage lands (#1573
+  slice 5).
+- `rollback-needs` and `missing-config` come after `resume`, in that order,
+  on every plan line (`--update --plan` and a full `--update` alike).
+  `rollback-needs` is a plain decimal byte count: the free room, at plan
+  time, below which a rollback would run out, today twice `needs` (capped at
+  999999999999999999, as `free` is). A reader takes `rollback-needs - free`
+  for the amount short and does not work it out from `needs`.
+  `missing-config` is the plan outcome's `missing-config`: the names of the
+  required settings the folder lacks, in the outcome's order, joined by
+  single spaces and then percent-encoded like the other values, so a space
+  is `%20` (`OIDC_ISSUER%20APP_URL`). Names only, never a value; empty
+  (`missing-config=` and nothing after) when the folder lacks none.
 - A consumer tolerates unknown trailing `key=value` fields. The line is
   the authoritative statement of what the run acts on.
 
@@ -275,8 +294,10 @@ other question. Nothing is staged in the plan run.
 
 ## Update backup (v0)
 
-An update takes and checks its own backup after the plan line and before
-the apply run (#1985; checkpoint before apply, with a write-ahead record).
+An update takes and checks its own backup after its room check (#1986,
+"Vocabulary" below, `phase=backup component=backup`) and its plan line, and
+before the apply run (#1985; checkpoint before apply, with a write-ahead
+record).
 `install.sh` runs the folder's own `scripts/backup.sh` from the folder, with
 `ORBIT_BACKUP_DIR` set to the plan line's `backup-dir`, then `bash
 scripts/backup.sh --verify <path>` on the file it names. The events:
@@ -429,6 +450,7 @@ backup-point
 backup-verified
 backup-failure
 backup-unverified
+backup-space
 unknown
 ```
 
@@ -480,17 +502,86 @@ consumer should show that line as written and stop.
 migrations would refuse, or one whose database could not be asked:
 `phase=identity component=image state=failed reason=update-readiness
 action=retry`. With Orbit's database running, the installer runs the new
-image's `orbit update --preflight` as a one-off before anything is changed.
+image's `orbit update --preflight` as a one-off before anything is changed,
+under a 60-second time limit. It checks readiness only and measures nothing
+(#1986): its answer is `update-preflight: ready` or the blocked lines.
 When it reports that the running version has not finished preparing the data
 (for example, documents still being moved under the household key), the
 engine's lines follow on stderr as `Orbit installer: <line>`, the first
 `update-preflight: blocked <table.column> rows=<n>`; when the check could not
 run, the last line is `Orbit installer: Orbit could not check whether the
-database is ready for this release; see the lines above.` Nothing was changed
+database is ready for this release; see the lines above.`, after `Orbit
+installer: The update readiness check did not finish within 60 s, so it was
+stopped.` when it ran out of time. That holds after a ready line too: a
+failure or a timeout of this check is always `update-readiness`. Nothing was changed
 and the running version keeps running, so the next step is to run the update
 again later. A database that is not running is not asked, and the update then
 cannot take its backup: it is refused before its plan run with
 `reason=backup-failure` ("Update backup (v0)", #1985).
+
+`phase=backup component=backup` (#1986, the #1573 design's backup phase).
+Every update (`--update`, with or without the applied stamp, `--plan`
+included) measures what its backup needs room for as a step of its own,
+after a ready readiness check and the image and host facts, before the room
+check and the plan run; a database that is not running is not measured (the
+update has already been refused, above). An update the engine's menu
+chooses (#1985) has had its plan run when it is known to be one, so it is
+measured and its room checked right after that run, before its plan line,
+in the same way. The
+new image's `orbit update --measure` runs as a second named one-off with
+**no time limit**: on its stdout, `update-measure: database`, then
+`update-measure: documents entries=<n>` while it walks the document tree (at
+most one line every 2 seconds, and only when the count has grown), then
+`update-measure: sizes database=<bytes> documents=<bytes>`. The step emits
+`state=starting reason=backup-space action=check` once, before the one-off
+starts, and while it runs `state=waiting reason=backup-space action=wait` at
+most once a poll interval, and only when the engine has printed something
+new since the last event: the seconds keep moving while the measuring moves
+and stop when it has stopped. On a plain stream these events, and the
+installer's events queued before them, are written as they happen, not after
+the engine has run. There is no stall message: a measurement that has
+stopped moving shows no more events, and an interrupt (Ctrl-C, TERM, HUP)
+stops and removes the one-off and exits with the signal's status, nothing
+changed. On a terminal they read in plain words on stderr as they happen:
+`Orbit installer: Measuring Orbit's database and documents for the backup.`
+and `Orbit installer: Still measuring Orbit's database and documents for the
+backup (<n> s).` There the starting event is also shown once in the
+terminal's own form, as before; a waiting event is its plain words only, so
+no heartbeat is shown again later. However long it runs, what the installer
+keeps of the one-off's output is bounded and the sizes line is never lost. A
+reader that cannot record that output is a failed measurement too. A one-off that
+exits non-zero, because the measuring failed (a document folder it cannot
+read fails it rather than counting short), ends the run before the plan run
+with `state=failed reason=backup-space action=retry`, the engine's first
+lines as `Orbit installer: <line>` notes (at most 20), and `Orbit couldn't
+measure its database and documents, so the update cannot check there is
+room for its backup. Nothing has changed. Run the update again; if it stops
+here again, keep these lines when you ask for help.` The room check
+comes before the plan run, so a person short of room is never asked "Start
+the update?": after the measuring step's `starting` event, the free space of
+the backup folder, or of its nearest existing parent while it is missing, is
+measured, making nothing. When it
+is below what the backup needs (twice the two sizes), the run ends with
+`state=failed reason=backup-space action=retry`, before the plan run and
+with no plan line, and one stderr line: `Not enough room for the backup:
+about <needs> is needed in <dir> and <free> is free. Free some space, or set
+ORBIT_BACKUP_DIR to a folder with room, then run the update again.` Sizes
+read as a person reads them: binary units labelled `MB` and `GB`, to one
+decimal, needs rounded up and free rounded down (`1.2 GB`, `50.0 MB`). A
+backup folder that cannot be measured ends the run the same way. Once the
+plan has passed, a full update makes the backup folder (mode 0700, as
+`backup.sh` does) before it takes its backup there ("Update backup (v0)")
+and before the apply run, and one that cannot be made ends
+the run the same way; a run that then stops removes the folder, and the
+parents it made, while still empty (a folder holding the update's backup
+is kept). After the plan run, so the engine's
+own refusals come first, and before the plan line: an unreadable sizes line
+(malformed, or more than one) ends the run with the same `backup-space`
+failure, and no sizes line at all (the measuring one-off exited 0 and
+reported none) with `state=failed reason=backup-failure action=retry` and
+`Orbit's database is not running, so the update cannot take its backup.
+Start Orbit from this folder (or run Repair), then run the update again.`
+In every case nothing else has changed.
 
 ### recovery
 
@@ -1133,6 +1224,8 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   -e ORBIT_INSTALLER_ELAPSED=<seconds> -e ORBIT_INSTALL_HOST_FACTS \
   -e ORBIT_INSTALL_PROFILE -e ORBIT_INSTALL_SCANNER -e ORBIT_INSTALL_FOLDER_MOVED \
   -e ORBIT_INSTALL_BACKUP_DIR=<host backups folder> \
+  -e ORBIT_INSTALL_BACKUP_NEEDS=<bytes> -e ORBIT_INSTALL_BACKUP_FREE=<bytes> \
+  -e ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS=<bytes> \
   [-e ORBIT_INSTALL_DATABASE_DOWN=1] \
   [-e ORBIT_INSTALL_CONFIGURE_PROFILE] [-e ORBIT_INSTALL_CONFIGURE_SCANNER] \
   -e ORBIT_CONFIGURE_PROMPTS -e ORBIT_CONFIGURE_APP_URL \
@@ -1169,7 +1262,14 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   changed after this update was planned (from-scanner was on, is now off);
   nothing was changed. Run the update again to plan it afresh.`
   `ORBIT_INSTALL_BACKUP_DIR` is the absolute host path the review screen
-  and the plan show.
+  and the plan show. On an update, the plan run and the apply run are both
+  handed the backup's room figures, as the plan line gives them:
+  `ORBIT_INSTALL_BACKUP_NEEDS` (`needs`), `ORBIT_INSTALL_BACKUP_FREE`
+  (`free`) and `ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS` (`rollback-needs`).
+  The three travel together: all three or none (empty is none), each a
+  plain decimal byte count of at most 18 digits; any other mix is refused
+  before anything is read. The review screen's rollback line uses the
+  handed `rollback-needs`; the engine never works it out from `needs`.
 
 - Unlike `configure`, the default network: OIDC discovery runs in here,
   over the network the application itself will use.
