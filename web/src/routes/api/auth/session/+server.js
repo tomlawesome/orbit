@@ -15,7 +15,7 @@ import { RECEIPT_RETENTION_MS, RECOVERY_WINDOW_MS, wholeDays } from "orbit/serve
 
 import { SESSION_FIXTURE } from "$lib/data/fixtures/workspace.js";
 import { api } from "$lib/server/api.js";
-import { importanceOfferDismissedOf, labelDaysOf, planetSizeOf, skyDriverOf } from "$lib/server/fixture-scenes.js";
+import { importanceOfferDismissedOf, labelDaysOf, planetSizeOf, recoveryBundleWarningDismissedAtOf, skyDriverOf } from "$lib/server/fixture-scenes.js";
 
 /**
  * Who the caller is, and the token their writes must carry (#735 port).
@@ -86,11 +86,13 @@ export const GET = api(
       const skyDriver = skyDriverOf(cookies);
       const planetSize = planetSizeOf(cookies);
       const importanceOfferDismissed = importanceOfferDismissedOf(cookies);
+      const recoveryBundleWarningDismissedAt = recoveryBundleWarningDismissedAtOf(cookies);
       const kept = {
         ...(labelDays == null ? {} : { labelDays }),
         ...(skyDriver == null ? {} : { skyDriver }),
         ...(planetSize == null ? {} : { planetSize }),
         ...(importanceOfferDismissed == null ? {} : { importanceOfferDismissed }),
+        ...(recoveryBundleWarningDismissedAt == null ? {} : { recoveryBundleWarningDismissedAt }),
       };
       const answer = Object.keys(kept).length === 0
         ? SESSION_FIXTURE

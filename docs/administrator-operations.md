@@ -975,13 +975,17 @@ instance, and its passphrase in a password manager or on paper — never both
 together. That separation is what stops anyone who gets hold of the file alone
 from being able to use it.
 
-The administration screen shows a "No recovery bundle exported" card until a
-bundle has been recorded, and again after every `DOCUMENT_KEK` rotation,
-because a bundle wrapped under the previous key can no longer recover the
-current one. The card is a reminder, not a gate: it never blocks use of the
-instance, and it clears the moment `export-recovery-bundle.sh` completes.
+The administration screen shows a "No recovery bundle exported" line, in amber
+at the top, until a bundle has been recorded, and again after every
+`DOCUMENT_KEK` rotation, because a bundle wrapped under the previous key can no
+longer recover the current one. The line is a reminder, not a gate: it never
+blocks use of the instance, and it clears the moment
+`export-recovery-bundle.sh` completes. Any administrator can dismiss it for
+themselves (press "dismiss", then press again to confirm); it stays away until
+the next completed key rotation brings it back, unless a bundle has been
+recorded by then.
 
-![The "No recovery bundle exported" card, persistent until a bundle is recorded](images/admin-no-recovery-bundle.png)
+![The "No recovery bundle exported" warning on the administration page](images/admin-no-recovery-bundle.png)
 
 To use a recovery bundle, run `bash scripts/import-recovery-bundle.sh
 <recovery.tar>` (it asks for the passphrase, then for `IMPORT RECOVERY`, then

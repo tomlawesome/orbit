@@ -1,12 +1,12 @@
 import { json } from "@sveltejs/kit";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 import { getDb } from "orbit/db";
 import { notificationDeliveries, userPreferences } from "orbit/db/schema";
 import { themePreferenceSchema, themePreferenceUpdateSchema } from "orbit/lib/preferences";
 
 import { write } from "$lib/server/api.js";
-import { keepImportanceOfferDismissed, keepLabelDays, keepPlanetSize, keepSkyDriver } from "$lib/server/fixture-scenes.js";
+import { keepImportanceOfferDismissed, keepLabelDays, keepRecoveryBundleWarningDismissedAt, keepPlanetSize, keepSkyDriver } from "$lib/server/fixture-scenes.js";
 
 /** Theme, text size, planet-name days, sky driver, planet size, the importance offer and notification-channel preferences (#735 port). */
 export const PUT = write(async (event, session) => {
@@ -24,14 +24,32 @@ export const PUT = write(async (event, session) => {
     ...(preference.planetSize !== undefined && { planetSize: preference.planetSize }),
     ...(preference.importanceOfferDismissed !== undefined && { importanceOfferDismissed: preference.importanceOfferDismissed }),
   };
+  /* The server decides what time a dismissal carries (#1508): never later than
+     the server's own clock, so a rotation completing after the save always
+     brings the line back, and never earlier than the one already stored, so
+     an older save from another device cannot undo a newer dismissal. The
+     later-of is done by the database in the same statement, so two saves at
+     once cannot cross. A request that leaves the field out does not name it.
+     The time goes in through the column's own encoder: the driver refuses a
+     bare Date inside an SQL expression. */
+  const incomingDismissal = preference.recoveryBundleWarningDismissedAt === undefined
+    ? undefined
+    : new Date(Math.min(Date.parse(preference.recoveryBundleWarningDismissedAt), Date.now()));
   await getDb().transaction(async (transaction) => {
     await transaction.insert(userPreferences).values({
       userId: session.user.id,
       ...carried,
+      ...(incomingDismissal && { recoveryBundleWarningDismissedAt: incomingDismissal }),
       updatedAt: new Date(),
     }).onConflictDoUpdate({
       target: userPreferences.userId,
-      set: { ...carried, updatedAt: new Date() },
+      set: {
+        ...carried,
+        ...(incomingDismissal && {
+          recoveryBundleWarningDismissedAt: sql`greatest(${userPreferences.recoveryBundleWarningDismissedAt}, ${sql.param(incomingDismissal, userPreferences.recoveryBundleWarningDismissedAt)})`,
+        }),
+        updatedAt: new Date(),
+      },
     });
 
     /** @type {Array<"email" | "web_push">} */
@@ -64,6 +82,7 @@ export const PUT = write(async (event, session) => {
         skyDriver: saved.skyDriver,
         planetSize: saved.planetSize,
         importanceOfferDismissed: saved.importanceOfferDismissed,
+        recoveryBundleWarningDismissedAt: saved.recoveryBundleWarningDismissedAt ? new Date(saved.recoveryBundleWarningDismissedAt).toISOString() : null,
       },
     },
     { headers: { "cache-control": "no-store" } },
@@ -78,6 +97,7 @@ export const PUT = write(async (event, session) => {
     keepSkyDriver(event.cookies, preference.skyDriver);
     keepPlanetSize(event.cookies, preference.planetSize);
     keepImportanceOfferDismissed(event.cookies, preference.importanceOfferDismissed);
+    keepRecoveryBundleWarningDismissedAt(event.cookies, preference.recoveryBundleWarningDismissedAt);
     return json(
       { preference: { theme: preference.theme, textSize: preference.textSize, emailNotifications: preference.emailNotifications, pushNotifications: preference.pushNotifications, labelDays: preference.labelDays, skyDriver: preference.skyDriver, planetSize: preference.planetSize, importanceOfferDismissed: preference.importanceOfferDismissed } },
       { headers: { "cache-control": "no-store" } },
