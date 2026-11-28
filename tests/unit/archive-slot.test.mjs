@@ -72,9 +72,10 @@ function silentAfterOneChunk() {
 }
 
 /** A body that drips one byte every 20 ms until it is cancelled. */
-function dripping() {
+function dripping(handle = {}) {
   /** @type {ReturnType<typeof setInterval> | undefined} */
   let timer;
+  handle.stop = () => clearInterval(timer);
   const body = new ReadableStream({
     start(controller) {
       controller.enqueue(new Uint8Array([1]));
@@ -319,10 +320,14 @@ describe("an upload that stalls", () => {
   });
 
   it("does not cut off an upload that keeps moving inside the stall time", async () => {
+    // On a fake clock: the drip and the stall timer cannot be overdue together, however slow the runner is.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     const outcome = hold(PREVIEW, streamed(dripping()), { stallMs: 500 });
     const reader = outcome.request.body.getReader();
     for (let chunks = 0; chunks < 5; chunks += 1) {
-      const next = await reader.read();
+      const pending = reader.read();
+      await vi.advanceTimersByTimeAsync(20);
+      const next = await pending;
       expect(next.done).toBe(false);
     }
     await reader.cancel();
@@ -374,20 +379,55 @@ describe("an upload that stalls", () => {
 });
 
 describe("an upload that drips for a long time (#1390)", () => {
+  // Fake clock: time moves only when the test advances it, so every 20 ms drip lands before the stall timer it resets.
+  const fakeClock = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+
+  /** Keeps one read outstanding; counts chunks and records the failure that ends the stream. */
+  function reading(reader) {
+    const state = { chunks: 0, failure: undefined, done: Promise.resolve() };
+    state.done = (async () => {
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) return;
+        state.chunks += 1;
+      }
+    })().catch((error) => { state.failure = error; });
+    return state;
+  }
+
   it("is never cut while it keeps moving, however long it takes, and the slot stays held until the caller releases it", async () => {
+    fakeClock();
     // Stall 100 ms, drip every 20 ms, read for 15 stall times: a whole-body deadline would have fired.
     const outcome = hold(PREVIEW, streamed(dripping()), { stallMs: 100 });
     expect(outcome).not.toBeInstanceOf(Response);
 
     const reader = outcome.request.body.getReader();
-    const started = Date.now();
-    while (Date.now() - started < 1_500) {
-      const next = await reader.read();
-      expect(next.done).toBe(false);
-    }
+    const read = reading(reader);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(read.failure).toBeUndefined();
+    expect(read.chunks).toBeGreaterThanOrEqual(75);
     expect(slot.archiveSlotHeld()).toBe(true);
     expect(hold(IMPORT, post(100)).status).toBe(429);
     await reader.cancel();
+    await read.done;
+    outcome.release();
+    expect(slot.archiveSlotHeld()).toBe(false);
+  });
+
+  it("control: once the drip stops, the stall clock runs on the fake clock and cuts at exactly the stall time", async () => {
+    fakeClock();
+    const handle = {};
+    const outcome = hold(PREVIEW, streamed(dripping(handle)), { stallMs: 100 });
+    const read = reading(outcome.request.body.getReader());
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(read.failure).toBeUndefined();
+
+    handle.stop();
+    await vi.advanceTimersByTimeAsync(99);
+    expect(read.failure).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await read.done;
+    expect(read.failure).toMatchObject({ code: "request_timeout", status: 408 });
     outcome.release();
     expect(slot.archiveSlotHeld()).toBe(false);
   });
