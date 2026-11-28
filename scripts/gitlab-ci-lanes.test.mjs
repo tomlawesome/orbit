@@ -2888,11 +2888,14 @@ describe("upgrade cells on merge requests into dev (#1752)", () => {
     expect(ruleEntries("upgrade_cell_launcher").some((entry) => /== "dev"/u.test(entry))).toBe(false);
   });
 
-  it("defines the path list once, as an anchor, and upgrade_cell alone uses it by alias, not by copy", () => {
+  // #1987 (owner, answer 4a): the rollback cell runs on upgrade_cell's gate, so it is the second user.
+  it("defines the path list once, as an anchor, and only upgrade_cell and upgrade_cell_rollback use it, by alias, not by copy", () => {
     anchorGlobs();
     expect(gitlabCi.match(new RegExp(`&${ANCHOR}\\b`, "gu"))).toHaveLength(1);
-    expect(gitlabCi.match(new RegExp(`\\*${ANCHOR}\\b`, "gu"))).toHaveLength(1);
-    expect(blockOfJob("upgrade_cell")).toMatch(new RegExp(`paths: \\*${ANCHOR}\\b`, "u"));
+    expect(gitlabCi.match(new RegExp(`\\*${ANCHOR}\\b`, "gu"))).toHaveLength(2);
+    for (const name of ["upgrade_cell", "upgrade_cell_rollback"]) {
+      expect(blockOfJob(name), name).toMatch(new RegExp(`paths: \\*${ANCHOR}\\b`, "u"));
+    }
   });
 
   it("lists the cell's own files and the launcher pin, and not unrelated paths", () => {
