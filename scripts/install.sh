@@ -3974,17 +3974,21 @@ rollback_restore_tail() {
 # previous files but orbit-db is stopped, in one stop: the services as
 # `compose config --services` lists them, plain names only, orbit-db taken
 # out and orbit-app always in. A listing that cannot be read, or a stop
-# that fails, leaves the containers unknown.
+# that fails, leaves the containers unknown; so does a listing with no
+# plain service name (decision J): orbit-app is still stopped, but the
+# stack was not shown stopped.
 rollback_stop_app() {
-  local line
+  local line listed=0
   local -a names=(orbit-app)
   if held_capture 60 docker compose --project-name "$compose_project_name" --env-file "$environment_file" \
     config --services 2>/dev/null; then
     while IFS= read -r line; do
-      [[ "$line" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && "$line" != orbit-db && "$line" != orbit-app ]] || continue
+      [[ "$line" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || continue
+      listed=1
+      [[ "$line" != orbit-db && "$line" != orbit-app ]] || continue
       names+=("$line")
     done <<<"$held_out"
-    if rollback_compose "$compose_up_timeout_seconds" stop "${names[@]}"; then
+    if rollback_compose "$compose_up_timeout_seconds" stop "${names[@]}" && ((listed)); then
       rb_containers_text="stopped, except the database"
       return 0
     fi
