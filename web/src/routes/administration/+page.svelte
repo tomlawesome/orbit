@@ -23,7 +23,7 @@
     SENDING_HOW_HREF, SENDING_NOT_SET, blankSendDraft, importSkippedWords, mailboxSubmissionHost, sendDraftOf, sendingOutcomeWords, sendingRowsOf,
   } from "./words.js";
   import {
-    card, commandMail, deleteSystemNow, inviteLocalUser, issueSetupLink, makeSystem, placePerson, restoreSystem, setAddress, setAdministrator,
+    card, commandMail, deleteSystemNow, inviteLocalUser, issueSetupLink, makeSystem, placePerson, restoreSystem, setAddress, setAdministrator, setDisabled,
     runMailTest, retryJob, saveSending, setArchiveStorage, setContact, setMailLimit, setUploadLimit,
   } from "./acts.svelte.js";
   import {
@@ -174,7 +174,7 @@
    * @param {{ id: string, name: string }} household
    */
   const placeNow = (person, household) =>
-    placePerson(person, household, { card: peopleCard, reread, landed: () => (placing = null) });
+    (peopleSaid = null, placePerson(person, household, { card: peopleCard, reread, landed: () => (placing = null) }));
 
   /* A NEW SYSTEM, MADE FOR SOMEBODY ELSE (#1052, Fable's decision of
      2026-09-19). The Systems card's head button was drawn from the mockup and
@@ -453,7 +453,7 @@
     if (event.key === "Escape") { event.preventDefault(); closeAdmin(personId); }
   };
   /** Opens the band for one person, behind its own challenge. @param {{ id: string }} person */
-  const openAdmin = (person) => { adminCard.problem = null; return challengeThen("administrator_set", () => {
+  const openAdmin = (person) => { adminCard.problem = null; peopleSaid = null; return challengeThen("administrator_set", () => {
     adminFor = adminFor === person.id ? null : person.id;
     adminPassword = "";
     adminSaid = null;
@@ -502,7 +502,7 @@
    */
   async function challengeThen(intent, openField, report = (message) => (localCard.problem = message), about = {}) {
     localCard.problem = null;
-    resendCard.problem = null;
+    resendCard.problem = null; peopleSaid = null;
     if (actorHasPassword || provenIntent === intent) { openField(); return; }
     try {
       stashDraft(intent, about);
@@ -530,7 +530,7 @@
   });
 
   /** Opens the address form for one person, behind its own challenge (#1869). @param {{ id: string }} person */
-  const openAddress = (person) => { addressCard.problem = null; return challengeThen("email_address_set", () => {
+  const openAddress = (person) => { addressCard.problem = null; peopleSaid = null; return challengeThen("email_address_set", () => {
     addressFor = addressFor === person.id ? null : person.id;
     addressDraft = "";
     addressPassword = "";
@@ -639,6 +639,15 @@
      start rather than shipping unarmed and needing its own fix later.
      One arm for the card's acts, keyed by act (lib/arm.js). */
   /** @type {string | boolean} */
+  /* #1957: disabling a person, as the phone does (pocket.svelte personActs):
+     disable arms on the row it was pressed on; enable is one press. What
+     happened is said on the People card. */
+  let disableArmed = $state(/** @type {string | false} */ (false));
+  const disableArm = createArm({ onchange: (next) => (disableArmed = next) });
+  let peopleSaid = $state(/** @type {string | null} */ (null));
+  /** @type {import("./acts.svelte.js").Wake} */
+  const sayPeople = (text, options) => { if (!options?.failure) peopleSaid = text; };
+
   let mailboxArmed = $state(false);
   const mailboxArm = createArm({ onchange: (next) => (mailboxArmed = next) });
   /** @param {string} key @param {() => void} fire @param {HTMLElement | null} button */
@@ -1120,7 +1129,7 @@
             <span class="avatar">{initials(person.displayName)}</span>
             <div class="who">
               <b>{person.displayName}{person.id === view.user?.id ? " · you" : ""}</b>
-              <span>{[person.email ?? (person.metadataStatus?.email === "metadata_integrity_failed" ? "address can't be read" : null), view.peopleMeta[person.id]].filter(Boolean).join(" · ")}</span>
+              <span>{[person.email ?? (person.metadataStatus?.email === "metadata_integrity_failed" ? "address can't be read" : null), person.disabledAt ? "disabled" : view.peopleMeta[person.id]].filter(Boolean).join(" · ")}</span>
             </div>
             <span class="role" class:admin={person.isInstanceAdmin}>{person.isPrimaryAdministrator ? "primary admin" : person.isInstanceAdmin ? "admin" : "user"}</span>
             {#if !view.failed.session && !view.metadata?.locked
@@ -1171,6 +1180,23 @@
                       aria-expanded={adminFor === person.id}
                       aria-label={person.isInstanceAdmin ? `remove ${person.displayName}'s administrator access` : `give ${person.displayName} administrator access`}
                       >{person.isInstanceAdmin ? "remove admin access…" : "give admin access…"}</button>
+            {/if}
+            {#if !view.failed.session && person.id !== view.user?.id}
+              <!-- #1957: the phone's disable and enable, on the same rows. Not
+                   withheld from the primary or other administrators: the server
+                   refuses the primary, and its words are said on this card. -->
+              {#if person.disabledAt}
+                <button class="place" aria-label={`Enable ${person.displayName}`}
+                        onclick={() => { peopleSaid = null; setDisabled(person, false, { card: peopleCard, reread, wake: sayPeople }); }}>enable</button>
+              {:else}
+                <button class="dangerbtn" class:armed={disableArmed === person.id}
+                        aria-label={disableArmed === person.id ? `tap again to disable ${person.displayName}` : `Disable ${person.displayName}`}
+                        onclick={(event) => {
+                          if (!disableArm.tap(person.id, event.currentTarget)) return;
+                          peopleSaid = null;
+                          setDisabled(person, true, { card: peopleCard, reread, wake: sayPeople });
+                        }}>{disableArmed === person.id ? "tap again to disable" : "disable"}</button>
+              {/if}
             {/if}
           </div>
           {#if placing === person.id}
@@ -1251,6 +1277,7 @@
           {/if}
         {/if}
         {#if resendCard.problem}<div class="adminproblem">{resendCard.problem}</div>{/if}
+        {#if peopleSaid}<div class="adminproblem ok" role="status">{peopleSaid}</div>{/if}
         {#if peopleCard.problem}<div class="adminproblem">{peopleCard.problem}</div>{/if}
       </div>
 
