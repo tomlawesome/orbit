@@ -354,6 +354,7 @@ describe("slowGates (GitLab API stubbed)", () => {
         browser: null,
         fast: null,
         rejected: { pipeline: pipelineOf(30, c1), reaching: "a.txt" },
+        unread: null,
       });
       expect(requested.some((r) => r.startsWith("/pipelines/30/jobs"))).toBe(false);
     });
@@ -583,7 +584,7 @@ describe("slowGates (GitLab API stubbed)", () => {
       expect(gates.browser).toBeNull();
       expect(gates.unread).toEqual({ pipeline: pipelineOf(31, absent) });
       expect(gates.fast.pipeline).toEqual(pipelineOf(30, source));
-      expect(gates.fast.jobs).toEqual(expect.arrayContaining(asJobs(FAST_ONLY)));
+      expect(gates.fast.jobs).toEqual(expect.arrayContaining(asJobs(GREEN.slice(2))));
     });
 
     it("records only the first unread candidate", async () => {
