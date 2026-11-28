@@ -3940,9 +3940,9 @@ make_backup_dir() {
 # refuse_without_sizes
 #
 # After the plan run, so the engine's own refusals (a folder that is not a
-# deployment, say) come first: an update with no sizes line (its database
-# did not answer, or the measuring one-off printed none) or an unreadable
-# one stops here, before the plan line.
+# deployment, say) come first: an update with no sizes line (the measuring
+# one-off printed none; a database that did not answer was refused earlier)
+# or an unreadable one stops here, before the plan line.
 refuse_without_sizes() {
   [[ "$update_sizes_state" != ok ]] || return 0
   installer_ui_phase=backup
