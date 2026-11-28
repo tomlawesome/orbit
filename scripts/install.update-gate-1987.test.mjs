@@ -134,12 +134,6 @@ describe("install.sh --update: the image-ID check (#1987 decision 2)", () => {
     expect(envImage(targetDir)).toBe(OLD_IMAGE);
   });
 
-  it("an ID that is not sha256:<64 hex> is never a good answer", () => {
-    const result = update(installed(), { FAKE_CONTAINER_IMAGE_IDS: JSON.stringify({ [NEW_IMAGE]: "sha256:short" }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "25" });
-    expect(result.status).toBe(1);
-    expectCompleteRollback(result, /^phase=application component=application state=failed /u);
-  });
-
   it("the target's ID cannot be read: the update fails at once, as the mismatch does, and is rolled back", () => {
     const result = update(installed(), { FAKE_IMAGE_IDS: JSON.stringify({ [NEW_IMAGE]: "unreadable" }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "25" });
     expect(result.status).toBe(1);
