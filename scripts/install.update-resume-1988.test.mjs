@@ -34,7 +34,7 @@
 
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
@@ -43,13 +43,16 @@ import {
   installScript,
   makeFakeBin,
   readOptional,
+  runInstallOnTerminal,
   runInstallSignalled,
   repositoryRoot,
   runInstall,
   scratchDir,
   stagingLeftovers,
+  treeSnapshot,
   terminalFailure,
 } from "./install-test-support.mjs";
+import { runRepair } from "./repair-test-harness.mjs";
 import { NOT_READY, FROM, TO, REPAIR_LINE, WAITING_LINE, envImage, installed, leftoverRecords, recordWrites, restoreRuns, update, updateEnv } from "./install-update-1987-fixture.mjs";
 import {
   DOES_NOT_MATCH,
@@ -69,7 +72,7 @@ import {
   filesOnly,
   folderState,
   liveProcess,
-  parseFields,
+  orbitLines,
   planFields,
   processStart,
   readRecord,
@@ -98,7 +101,6 @@ const STALE_SECONDS =
     .split("*")
     .reduce((product, factor) => product * Number(factor.trim()), 1) / 1000;
 
-const parseFieldsOf = (path) => parseFields(readFileSync(path, "utf8"));
 const dated = (dir) => join(dir, "orbit-install-backups");
 /** A folder where nothing was committed: the installed v1.1.0, with a record the killed run could have left in its backup. */
 function uncommittedFolder(state, { files = false } = {}) {
@@ -764,51 +766,147 @@ describe("install.sh --update: stopped records and their files/ are offered with
   });
 });
 
-describe("a resumed update that is itself killed (#1988)", () => {
-  it("the record the second run left (a dead pid) is resumed again by a third run; the backup and the previous files are still there and the third run completes", async () => {
+// --- a resumed update that is itself killed (#1988, ruling L) ----------------------
+
+/** A resumed run killed (SIGKILL, so no trap runs) when the fake writes `marker`. */
+async function killResumed(folder, marker, env = {}) {
+  const run = await runInstallSignalled(
+    folder.dir,
+    updateEnv({
+      FAKE_STATE_DIR: scratchDir(`state-1988-${marker}`),
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60",
+      ...env,
+    }),
+    { signal: "SIGKILL", marker, args: ["--plain", "--update"] },
+  );
+  expect(run.signalSent, `the resumed run was killed at ${marker}`).toBe(true);
+}
+const HANG_NEW_APP = { FAKE_HANG_PROBE_FOR_IMAGE: JSON.stringify({ [NEW_IMAGE]: "orbit-app" }) };
+
+/** Ruling L: the record never leaves its original dated folder; one record, beside its files/, with the same backup, and a dead pid. */
+function expectRecordStayed(folder, state) {
+  const records = updateRecords(folder.dir);
+  expect(records, "exactly one record that is not .stopped, in the original dated folder").toEqual([`${folder.stamp}/update-record`]);
+  expect(datedFolders(folder.dir), "no other dated folder").toEqual([folder.stamp]);
+  const left = readRecord(folder);
+  expect(left.state).toBe(state);
+  expect(left.backup).toBe(folder.backup);
+  expect(existsSync(folder.filesDir), "files/ beside the record").toBe(true);
+  expect(existsSync(join(folder.filesDir, ".env-orbit"))).toBe(true);
+  expect(left.pid, "the record names the killed run's pid").toMatch(/^\d+$/u);
+  expect(existsSync(`/proc/${left.pid}`), "that process is gone").toBe(false);
+  expect(existsSync(folder.backup), "the backup").toBe(true);
+}
+
+describe("a resumed update that is itself killed (#1988, L)", () => {
+  it.each([
+    ["during the gate's wait", "hung-probe", HANG_NEW_APP],
+  ])("killed %s: the record stays in its own folder with files/, and a third run resumes it, same backup and same from", async (_label, marker, env) => {
     const folder = stoppedFolder();
-    const second = await runInstallSignalled(
-      folder.dir,
-      updateEnv({
-        FAKE_STATE_DIR: scratchDir("state-1988-second"),
-        FAKE_HANG_PROBE_FOR_IMAGE: JSON.stringify({ [NEW_IMAGE]: "orbit-app" }),
-        ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60",
-      }),
-      { signal: "SIGKILL", marker: "hung-probe", args: ["--plain", "--update"] },
-    );
-    expect(second.signalSent, "the resumed run was killed while the new build was starting").toBe(true);
-    expect(existsSync(folder.backup), "the backup survives the second kill").toBe(true);
-    const records = updateRecords(folder.dir).map((path) => join(dated(folder.dir), path));
-    expect(records, "one record left by the killed resumed run").toHaveLength(1);
-    const left = parseFieldsOf(records[0]);
-    expect(left.state).toBe("started");
-    expect(left.backup).toBe(folder.backup);
-    expect(existsSync(join(dirname(records[0]), "files", ".env-orbit")), "the previous files are still held").toBe(true);
+    await killResumed(folder, marker, env);
+    expectRecordStayed(folder, "started");
     const third = update(folder.dir);
     expect(third.status, third.stderr).toBe(0);
     expect(exactBackupRuns(third), "no new backup").toEqual([]);
     expect(stderrOrbit(third).filter((line) => line.includes(RESUME_LINE(TO)))).toHaveLength(1);
+    const { fields } = planFields(third.stdout);
+    expect(fields.resume).toBe("yes");
+    expect(fields.backup).toBe(folder.backup);
+    expect(fields.from).toBe(FROM);
     expect(leftoverRecords(folder.dir)).toEqual([]);
     expect(envImage(folder.dir)).toBe(NEW_IMAGE);
   });
 
-  it("a third run whose new build is unhealthy puts the previous files back and restores the recorded backup", async () => {
+  it.each([
+    ["during the gate's wait", "hung-probe", HANG_NEW_APP],
+  ])("killed %s, then a third run whose new build is unhealthy: the previous files from the original files/ are put back and the record's backup is restored", async (_label, marker, env) => {
     const folder = stoppedFolder();
-    const second = await runInstallSignalled(
-      folder.dir,
-      updateEnv({
-        FAKE_STATE_DIR: scratchDir("state-1988-second-b"),
-        FAKE_HANG_PROBE_FOR_IMAGE: JSON.stringify({ [NEW_IMAGE]: "orbit-app" }),
-        ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60",
-      }),
-      { signal: "SIGKILL", marker: "hung-probe", args: ["--plain", "--update"] },
-    );
-    expect(second.signalSent).toBe(true);
+    await killResumed(folder, marker, env);
+    expectRecordStayed(folder, "started");
     const third = update(folder.dir, NOT_READY);
     expect(third.status).toBe(1);
     expect(restoreRuns(third)).toHaveLength(1);
     expect(restoreRuns(third)[0].argv).toEqual(["--yes", folder.backup]);
     expect(envImage(folder.dir)).toBe(OLD_IMAGE);
     expect(folderState(folder.dir)).toEqual(stateBeforeUpdate());
+  });
+
+  it("killed during the rollback: the record stays in its own folder as `rolling-back`, and a third run refuses with the interrupted-rollback line", async () => {
+    const folder = stoppedFolder();
+    await killResumed(folder, "hung-inspect", { ...NOT_READY, FAKE_INSPECT_DELAY_MS: "60000" });
+    expectRecordStayed(folder, "rolling-back");
+    const third = update(folder.dir);
+    expect(third.status).toBe(1);
+    expect(third.stderr).toContain(ROLLBACK_INTERRUPTED);
+    expect(changesMade(third)).toEqual([]);
+  });
+});
+
+// --- a No at the resume review (#1988, K) -----------------------------------------
+
+const STILL_UNFINISHED = (backup) => `Orbit installer: the update to ${TO} is still unfinished. Run the update again to carry on with it; its backup ${backup} is still the way back.`;
+
+describe("a No at the resume review leaves the update unfinished and resumable (#1988, K)", () => {
+  const cases = [
+    ["`backed-up` with files/", "committed", (folder) => {
+      writeRecord(folder, { state: "backed-up" });
+      return treeSnapshot(folder.filesDir);
+    }],
+    ["`backed-up` with the marked staging folder (rollback/original, no files/)", "committed", (folder) => {
+      writeRecord(folder, { state: "backed-up" });
+      const held = treeSnapshot(folder.filesDir);
+      stagingFolder(folder, { marker: true, original: true });
+      return held;
+    }],
+    ["`committed`", "committed", (folder) => {
+      writeRecord(folder, { state: "committed" });
+      return treeSnapshot(folder.filesDir);
+    }],
+    ["`started`", "started", (folder) => treeSnapshot(folder.filesDir)],
+  ];
+
+  it.each(cases)("%s: the still-unfinished line last, no `changed nothing`, exit 130, nothing changed, then a second run resumes it", async (_label, after, shape) => {
+    const folder = stoppedFolder();
+    const filesBefore = shape(folder);
+    const otherPid = readRecord(folder).pid;
+    const rest = (dir) =>
+      Object.fromEntries(
+        Object.entries(treeSnapshot(dir)).filter(([name]) => !name.startsWith(`orbit-install-backups/${folder.stamp}/`) && !name.startsWith(".orbit-install-staging") && !name.endsWith("deploy.lock")),
+      );
+    const restBefore = rest(folder.dir);
+    const datedBefore = datedFolders(folder.dir);
+
+    const result = await runInstallOnTerminal(folder.dir, updateEnv(), [{ after: "Choose [yes/no]", input: "2\r" }], ["--update"]);
+    const output = result.stdout.replaceAll("\r", "") + result.stderr.replaceAll("\r", "");
+    expect(output).toContain("Carry on with the update?");
+    expect(result.status, output).toBe(130);
+    const said = orbitLines(output);
+    expect(said.at(-1)).toBe(STILL_UNFINISHED(folder.backup));
+    expect(output).not.toContain("the update changed nothing");
+    expect(output).not.toContain("update rollback");
+    expect(output).not.toMatch(/phase=rollback/u);
+
+    const record = readRecord(folder);
+    expect(record.state).toBe(after);
+    expect(record.backup).toBe(folder.backup);
+    expect(record.pid, "the record names this run's pid").toMatch(/^\d+$/u);
+    expect(record.pid).not.toBe(otherPid);
+    expect(existsSync(`/proc/${record.pid}`), "which is dead once the run ends").toBe(false);
+    expect(treeSnapshot(folder.filesDir), "files/ as it was").toEqual(filesBefore);
+    expect(rest(folder.dir), "the rest of the folder as it was").toEqual(restBefore);
+    expect(stagingLeftovers(folder.dir)).toEqual([]);
+    expect(datedFolders(folder.dir), "no dated folder of this run's own").toEqual(datedBefore);
+    expect(changesMade(result)).toEqual([]);
+    expect(restoreCalls(result)).toEqual([]);
+    expect(backupRuns(result)).toEqual([]);
+
+    const check = runRepair(folder.dir, ["--check"], { db: "running", app: "running" });
+    expect(check.stdout).toContain("finding class=update-unfinished");
+
+    const again = update(folder.dir);
+    expect(again.status, again.stderr).toBe(0);
+    expect(stderrOrbit(again).filter((line) => line.includes(RESUME_LINE(TO)))).toHaveLength(1);
+    expect(planFields(again.stdout).fields.resume).toBe("yes");
+    expect(exactBackupRuns(again)).toEqual([]);
   });
 });
