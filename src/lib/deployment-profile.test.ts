@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { type DeploymentProfile, type LocalAiCapacity, chooseDeploymentProfile, droppedProfileServices, resolveNonInteractiveProfileSelection, updateIdentityLines } from "./deployment-profile";
+import { type DeploymentProfile, type LocalAiCapacity, chooseDeploymentProfile, droppedProfileServices, prepareLocalAiModel, resolveNonInteractiveProfileSelection, updateIdentityLines } from "./deployment-profile";
 import { InstallPromptStop, selectChoice } from "./install-terminal";
 import { scriptedTerminal } from "../../tests/support/scripted-terminal";
 
@@ -281,4 +281,49 @@ describe("droppedProfileServices: every optional service outside the selected pr
       expect(droppedProfileServices(previous, selected)).toEqual(expected[selected]);
     },
   );
+});
+
+// #1999 removed the wizard path to prepareLocalAiModel; it is still live for a
+// kept handed-in ai or full profile (install-orchestrator). Called directly.
+describe("prepareLocalAiModel (guarantee #20)", () => {
+  const run = (answers: Array<string | undefined>, profile: DeploymentProfile = "full", capacity: () => LocalAiCapacity = sufficient) => {
+    const terminal = scriptedTerminal(answers);
+    const lines: string[] = [];
+    const result = prepareLocalAiModel(profile, capacity, (line) => lines.push(line), terminal);
+    return { result, lines, terminal };
+  };
+
+  it("skips the download by default and requests none", () => {
+    const { result, terminal } = run([""]);
+    expect(result).toBe(false);
+    expect(terminal.output()).toContain("Save the model choice without downloading it now (default)");
+  });
+
+  it("requests the download only on its own explicit confirmation", () => {
+    expect(run(["pull"]).result).toBe(true);
+    expect(run(["skip"]).result).toBe(false);
+  });
+
+  it("treats Cancel on the download question as the operator declining (exit 130)", () => {
+    expect(stopCode(() => run(["cancel"]))).toBe(130);
+  });
+
+  it("asks nothing and requests no download without a terminal, or for a profile with no local AI", () => {
+    const lines: string[] = [];
+    expect(prepareLocalAiModel("ai", sufficient, (line) => lines.push(line), undefined)).toBe(false);
+    expect(lines).toHaveLength(1);
+    const standard = run([], "standard");
+    expect(standard.result).toBe(false);
+    expect(standard.lines).toEqual([]);
+  });
+
+  it.each([
+    ["sufficient", "Host capacity check: the configured local-service CPU and memory envelope is available"],
+    ["below", "Host capacity check: this host is below the configured local-service CPU or memory envelope"],
+    ["unknown", "Host capacity check: CPU, memory or available storage could not be verified"],
+  ] as const)("reports the host capacity check (%s)", (capacity, line) => {
+    const { lines } = run([""], "ai", () => capacity);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(line);
+  });
 });
