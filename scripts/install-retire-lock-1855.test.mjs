@@ -370,6 +370,26 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expectUntouched(targetDir, snap);
   });
 
+  // #1986 note 73320's case: a backups folder that exists but is not writable. Its room can be measured,
+  // so the room check passes; since #1985 the update's own backup is the first write into it, and that
+  // fails, so the update stops at its backup, before the apply run and the retirement.
+  it("3: a backups folder that is not writable (mode 0500): the update refuses at its own backup (#1985), exit 1, no up, the folder and the lock path untouched", () => {
+    const targetDir = withSmtpLines(installedFolder());
+    const snap = before(targetDir);
+    mkdirSync(backupsDir(targetDir), { mode: 0o500 });
+    chmodSync(backupsDir(targetDir), 0o500);
+    const result = update(targetDir);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("phase=backup component=backup state=failed reason=backup-failure action=retry");
+    expect(result.stdout).not.toContain(COMPLETION_LINE);
+    expect(upCalls(result)).toEqual([]);
+    expect(lstatSync(backupsDir(targetDir)).mode & 0o777).toBe(0o500);
+    expect(readdirSync(backupsDir(targetDir))).toEqual([]);
+    expect(existsSync(lockOf(targetDir))).toBe(false);
+    expect(existsSync(join(targetDir, RECORD))).toBe(false);
+    expectUntouched(targetDir, snap);
+  });
+
   it("3: with ORBIT_BACKUP_DIR at a good folder the update's backup and the lock both live there: a regular file at the default backups path is never touched, exit 0, the retirement completes", () => {
     const targetDir = withSmtpLines(installedFolder());
     writeFileSync(backupsDir(targetDir), "not a folder\n");
