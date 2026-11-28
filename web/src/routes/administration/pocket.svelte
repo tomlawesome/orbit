@@ -1,5 +1,6 @@
 <script>
   import { onMount, tick } from "svelte";
+  import { isPocket } from "$lib/pocket/media.js";
   import ArmButton from "$lib/pocket/ArmButton.svelte";
   import Row from "$lib/pocket/Row.svelte";
   import Sheet from "$lib/pocket/Sheet.svelte";
@@ -211,6 +212,8 @@
   async function resend() {
     const person = resendFor;
     if (!person) return;
+    /* #1959: never a POST with neither a password nor a live proof. */
+    if (!actorHasPassword && provenIntent !== "setup_link_issue") { openResend(person); return; }
     await issueSetupLink(person.id, resendDays, resendPassword, {
       card: resendCard, actorHasPassword, wake,
       landed: (answer) => {
@@ -219,6 +222,9 @@
         spent();
         if (delivery?.userId === person.id) delivery = { ...answer, userId: person.id };
       },
+      /* With no password the step-up proof is spent: close, so the next try
+         starts a fresh step-up; the wake says the refusal (#1633's shape). */
+      refused: () => { if (!actorHasPassword) { resendOpen = false; spent(); } },
     });
   }
 
@@ -676,6 +682,10 @@
   function resumeProvenErrand() {
     if (!view || resumedProof) return;
     resumedProof = true;
+    /* The desk resumes its own errand in its own band; this layout's sheets
+       are portalled out of its hidden column, so one opened here would cover
+       the desk's band with its scrim. */
+    if (!isPocket()) return;
     if (provenIntent === "local_user_create") inviteOpen = true;
     if (provenIntent === "system_create") { systemName = ""; systemOpen = true; }
     if (provenIntent === "setup_link_issue" && resumedResendPersonId) {

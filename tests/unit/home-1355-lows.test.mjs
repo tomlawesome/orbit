@@ -13,7 +13,7 @@ import { HELD_COMPLETION_KEY } from "$lib/data/held-completion.js";
  * #1355 (two of its five Lows, spec: the 2026-11-01 note), mounted on the desk
  * over the fixtures instance's home, as pocket-home-drawers does for the phone.
  *
- * 1. RANGE-F8/1: the "could not reach your home" banner follows the most recent
+ * 1. RANGE-F8/1: the "home not shown" banner follows the most recent
  *    read, whichever path made it. Only the mount read and the pocket's
  *    `onchanged` touched it, so a later read that succeeded (or failed) by any
  *    other path left it stale.
@@ -113,7 +113,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
   }
   /* the offline banner by its own words: a row's done-but-unread line is also a p-error alert */
   const banner = () => [...document.querySelectorAll("p.p-error[role=alert]")]
-    .map((el) => el.textContent ?? "").find((text) => text.startsWith("Orbit could not reach your home")) ?? null;
+    .map((el) => el.textContent ?? "").find((text) => text.startsWith("home not shown")) ?? null;
   const desk = async (/** @type {Parameters<typeof mountHome>} */ ...how) => {
     const mounted = await mountHome(...how);
     await vi.waitFor(() => expect($$(".desk a.item.suggest")).toHaveLength(1));
@@ -134,7 +134,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
         return fixtureApi().fetch("/api/workspace").then((r) => r.json());
       },
     }, first);
-    await vi.waitFor(() => expect(banner()).toContain("could not reach your home"));
+    await vi.waitFor(() => expect(banner()).toContain("home not shown"));
     /* a later read, by a path that is neither the mount nor the pocket's onchanged: approving reads home again */
     await openRow("r-insurance", settle);
     await press("Add to orbit", settle);
@@ -145,6 +145,25 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
     for (let turn = 0; turn < 5; turn += 1) await settle();
     expect(calls(api, "/api/reviewed-intake/approve")).toBe(1);
     expect(banner(), "the banner still claims home cannot be reached after a read that worked").toBeNull();
+  });
+
+  it("#1384 (8): a mount read that got a bare 500 says 'home not shown — Orbit answered 500 but didn't say why'", async () => {
+    vi.stubGlobal("fetch", fixtureApi().fetch);
+    const { readHome } = await import("../../web/src/lib/data/workspace.js");
+    const first = await readHome();
+    let workspaceReads = 0;
+    const { settle } = await desk({
+      "GET /api/workspace": () => {
+        workspaceReads += 1;
+        if (workspaceReads === 1) return new Response("", { status: 500 });
+        return fixtureApi().fetch("/api/workspace").then((r) => r.json());
+      },
+    }, first);
+    await vi.waitFor(() => expect(banner()).not.toBeNull());
+    const alert = $$("p.p-error[role=alert]").find((el) => (el.textContent ?? "").startsWith("home not shown"));
+    expect(alert?.textContent?.trim()).toBe("home not shown — Orbit answered 500 but didn't say why");
+    expect(alert?.textContent).not.toMatch(/could not reach/u);
+    await settle();
   });
 
   it("#1355 (5): an armed approve is put down when home refreshes before the second tap", async () => {
@@ -310,7 +329,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
         return reads === 1 ? new Response(JSON.stringify({ error: { message: "down" } }), { status: 503 }) : fixtureApi().fetch("/api/workspace").then((r) => r.json());
       },
     }, first);
-    await vi.waitFor(() => expect(banner()).toContain("could not reach your home"));
+    await vi.waitFor(() => expect(banner()).toContain("home not shown"));
     /* a later read by another path: retiring an item reads home again */
     await openRow("i-gutter", settle);
     await press("Retire Gutter clearing", settle);

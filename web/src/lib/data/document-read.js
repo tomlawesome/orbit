@@ -35,10 +35,10 @@ export const WHY_UNDRAWABLE = "it is still attached when you add this entry<br>o
    to draw it. The card's held line (design/v19/held-paper/round-1, P), said
    where the lane said "could not draw"; the entry still saves and the file is
    held until the scanner is back. */
-export const FOCUS_HELD = "The scanner couldn't be reached, Admin have been notified";
+export const FOCUS_HELD = "The scanner couldn't be reached. The file is held until it's back.";
 /* #1810 W-F2: the scanner did not answer in time. One slow scan is load, not
    an outage, so nobody is told; the file is still attached and checked again
-   when the entry is added. Never the held line, which says admins were told. */
+   when the entry is added. Never the held line, which says the file is held. */
 export const FOCUS_SLOW = "The scanner didn’t answer in time.";
 export const WHY_SLOW = "it is still attached when you add this entry<br>orbit checks it again then";
 export const TOO_LARGE = "this file is too large to send — it is larger than this orbit accepts";

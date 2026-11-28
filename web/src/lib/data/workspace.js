@@ -388,8 +388,8 @@ export function wordsOf(error, fallback = "Something went wrong.") {
   return fallback;
 }
 
-/** #1406: a create save that never reached Orbit, or whose answer was lost. */
-export const UNREACHED_WORDS = "not saved — couldn't reach Orbit; check the connection and try again";
+/** #1406, #1384: a create save that got no answer it could read. */
+export const UNREACHED_WORDS = "not saved — Orbit didn't answer; try again";
 /** #1406: a create save Orbit failed (5xx) without words of its own. */
 export const SERVER_FAULT_WORDS = "not saved — Orbit had a problem; try again";
 
@@ -602,7 +602,7 @@ export async function json(response) {
       });
     }
     const message =
-      body?.error?.message ?? `Orbit could not be reached (${response.status})`;
+      body?.error?.message ?? `Orbit answered ${response.status} but didn't say why`;
     throw new WorkspaceError(message, {
       status: response.status,
       code: body?.error?.code,
@@ -615,7 +615,7 @@ export async function json(response) {
        a non-2xx with no body. Every caller here already expects a decoded
        object back and dereferences it immediately, so without this they hit
        their own bare TypeError instead of the message above (#1151 W2-R3). */
-    throw new WorkspaceError(`Orbit could not be reached (${response.status})`, {
+    throw new WorkspaceError(`Orbit's answer couldn't be read (${response.status})`, {
       status: response.status,
     });
   }
@@ -791,6 +791,64 @@ export async function askCommand(command, { retryCsrf = true } = {}) {
  */
 export async function checkCommand(command) {
   return (await askCommand(command))?.refusal ?? null;
+}
+
+/**
+ * Whether a send's outcome is unknown: no answer came (the network, or an
+ * answer lost on the way back) or Orbit failed (5xx). Such a send may have
+ * landed. A 4xx is a verdict: it did not.
+ * @param {unknown} error
+ */
+function outcomeUnknown(error) {
+  if (!(error instanceof WorkspaceError)) return true;
+  const status = error.status ?? 0;
+  return status < 400 || status >= 500;
+}
+
+/**
+ * The catch of a create sent under a draft id (#1406, #1977). `sent` is the
+ * JSON of the command just sent. `unknown` is the form's own list of sends
+ * whose outcome it never learned, each with the version it would make; this
+ * adds to it.
+ *
+ * version_required means the item exists, so one of those sends landed. The
+ * item is read back (re-read on a failed precondition) to learn its version:
+ * - every unknown send was this very send: saved, done, with no read;
+ * - no unknown send of this form would make that version: another device
+ *   changed it, so the save fails in the conflict words;
+ * - every one that would is this very send: saved, done;
+ * - otherwise the fields go again as an edit, at that version plus one.
+ * Limit: another device writing the same version number as one of these
+ * sends, in the same window, is taken as ours (#1977 note 72389).
+ *
+ * @param {unknown} error
+ * @param {string} sent
+ * @param {{ json: string, makes: number }[]} unknown
+ */
+export async function keepEditsAfterLostAnswer(error, sent, unknown) {
+  if (!(error instanceof WorkspaceError && error.code === "version_required")) {
+    if (outcomeUnknown(error)) unknown.push({ json: sent, makes: 1 });
+    throw error;
+  }
+  /* No send of this form is unknown (a draft id kept over a reload), or every
+     one was this very send: whichever landed holds these fields. Saved. */
+  if (unknown.every((one) => one.json === sent)) return;
+  const command = JSON.parse(sent);
+  const workspace = await readWorkspace();
+  const current = workspace.households
+    .flatMap((household) => household.items ?? [])
+    .find((one) => one.id === command.item.id)?.version;
+  const ours = unknown.filter((one) => one.makes === current);
+  if (ours.length === 0) {
+    throw new WorkspaceError("This item changed on another device; refresh and try again", { status: 409, code: "version_conflict" });
+  }
+  if (ours.every((one) => one.json === sent)) return;
+  try {
+    await applyCommand({ ...command, item: { ...command.item, version: current + 1 } });
+  } catch (failure) {
+    if (outcomeUnknown(failure)) unknown.push({ json: sent, makes: current + 1 });
+    throw failure;
+  }
 }
 
 /**
@@ -2629,12 +2687,12 @@ export async function previewPickedDocument(householdId, file, { signal, onStage
     { signal },
   );
   if (!response.ok) await json(response); /* throws the server's own words */
-  const unreachable = () => new WorkspaceError(`Orbit could not be reached (${response.status})`, { status: response.status });
+  const unreachable = () => new WorkspaceError(`Orbit's answer couldn't be read (${response.status})`, { status: response.status });
   let scanned = false;
   for await (const event of ndjsonLines(response, unreachable)) {
     if (event.error) {
       throw new WorkspaceError(
-        typeof event.error.message === "string" ? event.error.message : `Orbit could not be reached (${response.status})`,
+        typeof event.error.message === "string" ? event.error.message : `Orbit answered ${response.status} but didn't say why`,
         { status: response.status, code: typeof event.error.code === "string" ? event.error.code : undefined },
       );
     }
@@ -2876,7 +2934,7 @@ export const ROTATE_NOT_CONFIRMED = "rotate not confirmed — your address still
 /** What a rotate says when this press did not rotate but the address shown now differs from the one before it (#1879). */
 export const ROTATE_ALREADY_CHANGED = "not rotated — your address had already changed, so this is the new one. nothing more to do";
 /** What a rotate says when neither it nor the re-read after it answered. */
-export const ROTATE_UNKNOWN = "rotate not confirmed — Orbit could not reach your relay. reload to see your address";
+export const ROTATE_UNKNOWN = "rotate not confirmed — Orbit didn't answer. reload to see your address";
 
 /**
  * Sends the check email to the signed-in member's registered address (#1410,
@@ -2957,7 +3015,7 @@ export async function removeSender(id) {
 /** @type {Relay} */
 const UNAVAILABLE_RELAY = {
   address: NO_ADDRESS,
-  status: "relay unavailable",
+  status: "relay not read",
   lastReceived: "unknown",
   ingest: "unknown",
   unavailable: true,

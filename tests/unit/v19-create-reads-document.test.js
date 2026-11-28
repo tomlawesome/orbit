@@ -181,10 +181,10 @@ describe("ADR-0033 step 5: previewPickedDocument reads the preview stream a stag
   it("says Orbit could not be reached when the stream ends without a picture, or is not NDJSON", async () => {
     stubFetch(() => ndjson([{ stage: "scanned", scanned: true }]));
     const { previewPickedDocument } = await import("../../web/src/lib/data/workspace.js");
-    await expect(previewPickedDocument("h1", file())).rejects.toThrow("Orbit could not be reached (200)");
+    await expect(previewPickedDocument("h1", file())).rejects.toThrow("Orbit's answer couldn't be read (200)");
 
     stubFetch(() => new Response("<html>offline</html>", { status: 200, headers: { "content-type": "text/html" } }));
-    await expect(previewPickedDocument("h1", file())).rejects.toThrow("Orbit could not be reached (200)");
+    await expect(previewPickedDocument("h1", file())).rejects.toThrow("Orbit's answer couldn't be read (200)");
   });
 });
 

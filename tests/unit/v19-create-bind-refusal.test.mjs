@@ -70,7 +70,7 @@ let conflictId = null;
 let lostStages = 0;
 const CONFLICT_WORDS = "That document identity is already in use";
 /** workspace.js UNREACHED_WORDS: what the form shows when the answer never arrived. */
-const UNREACHED_WORDS = "not saved — couldn't reach Orbit; check the connection and try again";
+const UNREACHED_WORDS = "not saved — Orbit didn't answer; try again";
 
 function stubFetch() {
   calls = [];

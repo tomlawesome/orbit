@@ -17,8 +17,10 @@
  *
  * Offline page: `/offline.html` is a static page with no household data, kept
  * with the shell. A page navigation goes to the network and its response is
- * returned untouched and never stored; only if the network fetch rejects
- * (no connection) is the cached offline page shown in its place.
+ * returned untouched and never stored; only if the fetch rejects, for any
+ * reason the worker cannot see (no network, server down, a certificate the
+ * browser refuses, DNS), is the cached offline page shown in its place; the
+ * page itself decides what to say (#1384).
  *
  * Never intercepted, network up or down (the standard app-shell rules:
  * web.dev "Create an offline fallback page", Workbox's NavigationRoute
