@@ -216,7 +216,8 @@ function heldHarness(body) {
     expect(found, `install.sh defines ${name}()`).not.toBeNull();
     return found[0];
   };
-  return ["set -u", 'update_holding=0 held_signal_status=""', ...["held_run", "held_or_plain", "held_signal", "hold_begin", "hold_end"].map(functionText), "hold_begin", ...body].join("\n");
+  const names = ["held_run", "held_or_plain", "held_capture", "held_capture_line", "held_capture_done", "held_signal", "hold_begin", "hold_end"];
+  return ["set -u", 'update_holding=0 held_signal_status="" update_record_dir=""', ...names.map(functionText), "hold_begin", ...body].join("\n");
 }
 
 describe("install.sh --update: held steps, found in review (#1987 decision 9)", () => {
@@ -228,14 +229,34 @@ describe("install.sh --update: held steps, found in review (#1987 decision 9)", 
     expect(result.status, result.stderr).toBe(143);
   });
 
-  it("TERM and INT both pending when a held command in a command substitution ends: the first signal's status, 143, is kept", () => {
-    // The installer-level case above can land its two signals apart; here both are pending at once.
+  it("TERM and INT both pending while a held command's output is captured (held_capture): the first signal's status, 143, is kept", () => {
+    // As install.sh captures a held command's output: held_capture_line with the record's private folder there,
+    // so the installer waits on the command itself, not on a command substitution. Both signals are pending at once.
+    const recordDir = scratchDir("held-capture-1987");
     const run = spawnSync("bash", ["-c", heldHarness([
-      `x="$(held_or_plain bash -c 'kill -TERM "$1"; kill -INT "$1"; sleep 0.3; echo out' held-child "$$")"`,
-      'printf "x=%s signal=%s\\n" "$x" "$held_signal_status"',
+      `update_record_dir=${JSON.stringify(recordDir)}`,
+      `held_capture_line 0 bash -c 'kill -TERM "$1"; kill -INT "$1"; sleep 0.3; echo out' held-child "$$" || printf "status=%s\\n" "$?"`,
+      'printf "x=%s signal=%s\\n" "$held_out" "$held_signal_status"',
+      "held_capture_done",
     ])], { encoding: "utf8", timeout: 30000 });
     expect(run.stderr).toBe("");
     expect(run.stdout.trim()).toBe("x=out signal=143");
+    expect(readdirSync(recordDir), "held_capture_done removed the capture file").toEqual([]);
+  });
+
+  it("install.sh starts no held command directly inside $(...) or <(...) (held_capture's own no-folder fallback aside)", () => {
+    // Static, and only for direct calls: a command substitution or process substitution whose first word is one
+    // of the held-step primitives. held_capture's body is left out: it falls back to a command substitution
+    // when there is no record folder to write to.
+    const source = readFileSync(join(repositoryRoot, "scripts", "install.sh"), "utf8");
+    const capture = /^held_capture\(\) \{\n[\s\S]*?^\}$/mu.exec(source);
+    expect(capture, "install.sh defines held_capture()").not.toBeNull();
+    const rest = source.replace(capture[0], "");
+    const found = rest
+      .split("\n")
+      .filter((line) => !/^\s*#/u.test(line))
+      .filter((line) => /(\$\(|<\()\s*(held_run|held_or_plain|held_capture|held_capture_line|bounded_head)\b/u.test(line));
+    expect(found).toEqual([]);
   });
 
   it("a held child that exits while a held signal interrupts the wait: the step reads the child's own status (exit 0 is a success)", () => {
