@@ -517,16 +517,20 @@ function compose() {
     exit(0);
   }
   // #1987 (decisions D, E): config --services answers FAKE_COMPOSE_SERVICES (comma-separated; default the four below),
-  // config --images answers FAKE_CONFIG_IMAGES (comma-separated; default the ORBIT_IMAGE the call was given and one other).
+  // plain config prints service blocks with image: lines (FAKE_CONFIG_IMAGES, comma-separated; default the ORBIT_IMAGE the call was given and one other).
   // FAKE_COMPOSE_SERVICES_FAIL=1 and FAKE_CONFIG_IMAGES_FAIL=1 fail the listing once the rollback has begun.
   if (sub === "config" && after.includes("--services")) {
     if (env.FAKE_COMPOSE_SERVICES_FAIL === "1" && fs.existsSync(stateFile("rollback-stop"))) exit(1);
     out((env.FAKE_COMPOSE_SERVICES ?? "orbit-db,orbit-app,orbit-clamav,orbit-mail").split(",").join("\\n") + "\\n");
     exit(0);
   }
-  if (sub === "config" && after.includes("--images")) {
+  // Plain config (no -q/--quiet): Compose v2.0/v2.1 have no config --images, so the images are the image: lines of the
+  // rendered file, one service block each. FAKE_CONFIG_IMAGES (comma-separated) names them. Quiet validation prints nothing.
+  if (sub === "config" && !after.includes("-q") && !after.includes("--quiet") && !after.some((arg) => arg.startsWith("--") && arg !== "--no-interpolate")) {
     if (env.FAKE_CONFIG_IMAGES_FAIL === "1" && fs.existsSync(stateFile("rollback-stop"))) exit(1);
-    out((env.FAKE_CONFIG_IMAGES ?? composeImage() + ",docker.io/library/postgres:16-fake").split(",").join("\\n") + "\\n");
+    if (env.FAKE_COMPOSE_CONFIG_FAIL === "1") exit(1);
+    const images = (env.FAKE_CONFIG_IMAGES ?? composeImage() + ",docker.io/library/postgres:16-fake").split(",");
+    out("services:\\n" + images.map((image, index) => "  orbit-fake" + index + ":\\n    image: " + image + "\\n    restart: unless-stopped\\n").join(""));
     exit(0);
   }
   if (sub === "config") exit(env.FAKE_COMPOSE_CONFIG_FAIL === "1" ? 1 : 0);
@@ -840,6 +844,12 @@ switch (argv[0]) {
       out(containerImageId() + "\\n");
       exit(0);
     }
+    // #1987: with no scenario the update gate's two reads on orbit-app answer a healthy container (empty counts as unreadable).
+    if (!containers && service === "orbit-app") {
+      const fmt = (flagValue("--format") ?? flagValue("-f") ?? "").trim();
+      if (/^\\{\\{\\s*\\.State\\.Status\\s*\\}\\}$/.test(fmt)) { out("running\\n"); exit(0); }
+      if (/^\\{\\{\\s*\\.RestartCount\\s*\\}\\}$/.test(fmt)) { out("0\\n"); exit(0); }
+    }
     if (containers && service) {
       // byImage: {ref: facts} replaces the service's facts while the stack runs that image (#1987).
       const base = containers[service] ?? { status: "running" };
@@ -1059,7 +1069,7 @@ exec /usr/bin/timeout "$@"
 `,
   };
   // #1987 (decision B): FAKE_FAIL_ONCE_AFTER_UP=<status> makes the first call of each of these commands, once the update's
-  // `compose up` has been called (state file up-called), exit with that status: an unexpected command failure after the commit.
+  // compose up has been called (state file up-called), exit with that status: an unexpected command failure after the commit.
   for (const name of ["date", "mktemp", "basename", "dirname", "readlink", "head", "tr", "wc"]) {
     shims[name] = `#!/bin/sh
 if [ -n "\${FAKE_FAIL_ONCE_AFTER_UP:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ] && [ -e "$FAKE_STATE_DIR/up-called" ] && [ ! -e "$FAKE_STATE_DIR/failed-once-${name}" ]; then

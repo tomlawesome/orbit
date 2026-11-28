@@ -78,7 +78,8 @@ const STRANGER_IMAGE = `${imageRepository}@sha256:${"f".repeat(64)}`;
 const isRollbackMove = (line) => line.startsWith("mv ") && line.includes(".orbit-rollback.");
 const isRestore = (line) => line.startsWith("restore.sh ");
 const isInspect = (image) => (line) => line.startsWith("docker image inspect ") && line.endsWith(` ${image}`);
-const isConfig = (what) => (line) => line.startsWith("docker compose ") && composeRest(line) === `config ${what}`;
+// Plain `compose config` (Compose v2.0/v2.1 have no `config --images`): the images are its `image:` lines.
+const isConfig = (what) => (line) => line.startsWith("docker compose ") && composeRest(line) === `config${what ? " " + what : ""}`;
 /** The `compose stop <service>...` lines after index `from` (the stops that name services). */
 const serviceStops = (result, from) => callLines(result).slice(from + 1).filter((line) => line.startsWith("docker compose ") && /^stop\b/u.test(composeRest(line)) && /\borbit-/u.test(composeRest(line)));
 const servicesNamed = (line) => composeRest(line).split(" ").filter((word) => /^orbit-/u.test(word)).sort();
@@ -191,6 +192,17 @@ describe("install.sh --update: a complete rollback (#1987)", () => {
     const said = orbitLines(result.stderr);
     expect(said.at(-2)).toBe(`Orbit installer: the previous version, ${FROM}, is running again with your settings and data as they were before the update.`);
     expect(said.at(-3)).toMatch(new RegExp(`^Orbit installer: the update to ${TO.replaceAll(".", "\\.")} failed: .+\\.$`, "u"));
+    expect(folderState(targetDir)).toEqual(before);
+    expect(envImage(targetDir)).toBe(OLD_IMAGE);
+  });
+
+  it("a failed compose up rolls the update back (replaces install.rollback.test.mjs 'never rolls back an update', overruled by #1987)", () => {
+    const targetDir = installed();
+    const before = folderState(targetDir);
+    const result = update(targetDir, { FAKE_COMPOSE_UP_FAIL: "1" });
+    expect(result.status).toBe(1);
+    expect(callLines(result).some(isUpdateUp), "the update did try to start the new build").toBe(true);
+    expectCompleteRollback(result, / state=failed /u);
     expect(folderState(targetDir)).toEqual(before);
     expect(envImage(targetDir)).toBe(OLD_IMAGE);
   });
@@ -745,12 +757,12 @@ describe("install.sh --update: a rollback that stops at step 4 or 5 stops everyt
 });
 
 describe("install.sh --update: the rollback's up carries no --pull; the images are checked first (#1987 decision E)", () => {
-  it("config --images, an image inspect for each image it gave, then an up with no --pull anywhere", () => {
+  it("plain config (no --images), an image inspect for each image it gave, then an up with no --pull anywhere", () => {
     const result = update(installed(), NOT_READY);
     expect(result.status).toBe(1);
     const calls = callLines(result);
-    const config = callIndex(calls, isConfig("--images"), rollbackStart(result));
-    expect(config, "config --images in the rollback").toBeGreaterThan(rollbackStart(result));
+    const config = callIndex(calls, isConfig(""), rollbackStart(result));
+    expect(config, "plain config in the rollback").toBeGreaterThan(rollbackStart(result));
     const first = callIndex(calls, isInspect(OLD_IMAGE), config);
     const second = callIndex(calls, isInspect(SERVICE_IMAGE), config);
     const create = callIndex(calls, isNoStartUp, config);
@@ -796,7 +808,7 @@ describe("install.sh --update: the rollback's up carries no --pull; the images a
     expect(callLines(result).some(isNoStartUp)).toBe(false);
   });
 
-  it("the images cannot be listed: no up, the second text, the repair line", () => {
+  it("the config listing fails: no up, the second text, the repair line", () => {
     const targetDir = installed();
     const result = update(targetDir, { ...NOT_READY, FAKE_CONFIG_IMAGES_FAIL: "1" });
     const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
