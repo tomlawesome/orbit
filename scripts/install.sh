@@ -409,6 +409,7 @@ declare -a update_set_aside=() update_others_seen=()
 declare -A ur=()
 ur_has_pid=0
 staging_count=0 staging_path="" staging_marked=0 staging_original=0 staging_real=0
+update_to_version=""
 
 # installer-ui.sh renders this script's own phases (build note F6). It is
 # sourced only from the deployment the engine has just committed, which the
@@ -3139,6 +3140,7 @@ update_write_record() {
     {
       printf 'from-image=%s\n' "$update_record_from_image" &&
         printf 'to-image=%s\n' "$resolved_reference" &&
+        printf 'to-version=%s\n' "$update_to_version" &&
         if [[ -n "$update_backup_path" ]]; then printf 'backup=%s\n' "$update_backup_path"; fi &&
         printf 'state=%s\n' "$1" &&
         if [[ "$1" == rolling-back ]]; then printf 'step=%s\nreached=%s\n' "$2" "$update_rollback_reached"; fi &&
@@ -3275,6 +3277,7 @@ update_keep_earlier_records() {
 # (own record first, then the others) is kept by that second reading.
 
 readonly update_stopped_writing_text="an earlier update in this folder was stopped while it was writing its files, so this update did not start. Run Repair from this folder, which puts the previous files back, then run the update again."
+readonly update_stopped_again_text="an earlier update in this folder was stopped again while it was writing its files, so this update did not start. Run Repair from this folder, which puts those files back as that update left them, then run the update again."
 readonly update_does_not_match_text="an earlier update in this folder did not finish, and what it left does not match its record, so nothing was touched. Run Repair from this folder to see what stands."
 
 # update_process_start <pid>: field 22 of /proc/<pid>/stat, the process's
@@ -3308,7 +3311,7 @@ update_parse_record() {
     [[ "$line" == ?*=* ]] || continue
     key="${line%%=*}"
     case "$key" in
-      from-image | to-image | backup | state | step | reached | pid | pid-start)
+      from-image | to-image | to-version | backup | state | step | reached | pid | pid-start)
         ur["$key"]="${line#*=}"
         [[ "$key" != pid ]] || ur_has_pid=1
         ;;
@@ -3318,12 +3321,16 @@ update_parse_record() {
 }
 
 # update_record_is_live: ruling I, for the record in ur. Dead only when that
-# can be shown: no pid= line (written before #1988), no process with that
-# pid, or that process started at another time. Anything else is live, a
+# can be shown: no pid= line (written before #1988), a pid= that is not a
+# process number (O), no process with that pid, or that process started at
+# another time. Anything else is live, a
 # start time that cannot be read on either side included.
 update_record_is_live() {
   local status=0
   [[ "$ur_has_pid" == 1 ]] || return 1
+  # O: a pid= that is not a process number was never written by a running
+  # update; no process has it.
+  [[ "${ur[pid]:-}" =~ ^[1-9][0-9]{0,9}$ ]] || return 1
   update_process_start "${ur[pid]:-}" || status=$?
   ((status != 2)) || return 1
   ((status == 0)) || return 0
@@ -3376,6 +3383,17 @@ update_refuse_repair() {
 # update_refuse_running <pid>: ruling I's line, before every other rule.
 update_refuse_running() {
   update_refuse_earlier retry "another update is running in this folder (process ${1//[[:cntrl:]]/}). Nothing was changed. Wait for it to finish, then run the update again if it is still needed."
+}
+
+# update_refuse_newer_release: ruling N, for the record in ur, whose
+# to-image is the live image while this run installs another build. A
+# record with no readable to-version cannot name the pinned command.
+update_refuse_newer_release() {
+  local version="${ur[to-version]:-}"
+  [[ "$version" =~ $semver_pattern ]] || update_refuse_repair "$update_does_not_match_text"
+  rollback_recovery_command="ORBIT_VERSION=${version} ./update.sh"
+  update_refuse_earlier retry "an earlier update in this folder, to ${version}, did not finish, and a newer version has been released since. Finish that update first: run the command below from this folder, then update again for the newer version.
+Orbit installer:   ${rollback_recovery_command}"
 }
 
 # update_refuse_rollback_interrupted: a dead rolling-back record (in ur).
@@ -3477,18 +3495,35 @@ update_read_earlier_records() {
     update_resume_staging_action=finish
     files="${staging_path}/rollback/original"
   elif ((staging_count > 0)); then
-    # Only a marked staging folder that holds nothing to restore from goes
-    # (before the apply run, which would refuse it); any other is not known.
-    ((staging_count == 1 && staging_real == 1 && staging_marked == 1 && staging_original == 0)) ||
+    # M (b): under a committed or started record, an unmarked staging folder
+    # is a resumed apply run stopped while writing; Repair's
+    # restore-transaction puts those files back.
+    if [[ "$state" != backed-up ]] && ((staging_count == 1 && staging_real == 1 && staging_marked == 0)); then
+      update_refuse_repair "$update_stopped_again_text"
+    fi
+    # A marked staging folder goes before the apply run, which would refuse
+    # it: one holding nothing to restore from, or (M a) under a committed or
+    # started record, one whose rollback/original is only a resumed apply
+    # run's copy of the new files (the previous ones are in files/). Any
+    # other is not known.
+    ((staging_count == 1 && staging_real == 1 && staging_marked == 1)) ||
       update_refuse_repair "$update_does_not_match_text"
-    update_resume_staging_action=remove
+    if ((staging_original == 0)); then
+      update_resume_staging_action=remove
+    else
+      [[ "$state" != backed-up ]] || update_refuse_repair "$update_does_not_match_text"
+      update_resume_staging_action=discard
+    fi
   fi
   update_resume_staging="$staging_path"
   # The copy is the previous files, the folder holds the new ones, and this
   # run installs the build the record was going to.
   update_files_copy_matches "$files" "$from_image" || update_refuse_repair "$update_does_not_match_text"
-  [[ -n "${ur[to-image]:-}" && "${ur[to-image]}" == "$live_image" && "${ur[to-image]}" == "$resolved_reference" ]] ||
+  [[ -n "${ur[to-image]:-}" && "${ur[to-image]}" == "$live_image" ]] ||
     update_refuse_repair "$update_does_not_match_text"
+  # N: this run carries the update on only with the build it was going to;
+  # a newer release since is refused with the pinned update as the way out.
+  [[ "${ur[to-image]}" == "$resolved_reference" ]] || update_refuse_newer_release
   # Never resumed without its recovery point.
   update_resume_backup="${ur[backup]:-}"
   if [[ "$update_resume_backup" != /* || "$update_resume_backup" == *[[:cntrl:]]* ]] ||
@@ -3525,6 +3560,14 @@ update_say_resume() {
     "$(manifest_field "$release_manifest_path" version)" "$update_resume_stopped_on" "$update_resume_backup" >&2 || true
 }
 
+# update_set_to_version: ruling N's to-version= line, the manifest's version,
+# read once, before any held step.
+update_set_to_version() {
+  [[ -z "$update_to_version" ]] || return 0
+  update_to_version="$(manifest_field "$release_manifest_path" version)" || update_to_version=""
+  update_to_version="${update_to_version//[[:cntrl:]]/}"
+}
+
 # update_write_own_record: this run's dated folder and its record,
 # backing-up, with its pid (ruling I).
 update_write_own_record() {
@@ -3540,6 +3583,7 @@ update_write_own_record() {
   update_record_from_image="${update_record_from_image//[[:cntrl:]]/}"
   update_record="${update_record_dir}/update-record"
   update_files_dir="orbit-install-backups/${update_record_dir##*/}/files"
+  update_set_to_version
   update_write_record backing-up ||
     fail_with backup-failure retry "The update's record could not be written in $(printf '%q' "$update_record_dir"), so the update was not applied."
   installer_ui_phase="$saved_phase"
@@ -3575,6 +3619,35 @@ update_claim_records() {
   [[ "$update_resume" != 1 ]] || update_take_over_record
 }
 
+# update_same_device <a> <b>: both on one filesystem (stat's %d); a value
+# that cannot be read counts as different.
+update_same_device() {
+  local first second
+  first="$(stat -c %d -- "$1" 2>/dev/null)" || return 1
+  second="$(stat -c %d -- "$2" 2>/dev/null)" || return 1
+  [[ "$first" =~ ^[0-9]+$ && "$first" == "$second" ]]
+}
+
+# update_rename_dir <from> <to>: a rename that never falls back to a copy
+# where the host's mv can say so; elsewhere update_same_device is the guard.
+update_rename_dir() {
+  local help=""
+  help="$(mv --help 2>/dev/null)" || help=""
+  if [[ "$help" == *--no-copy* ]]; then
+    mv -T --no-copy -- "$1" "$2"
+  else
+    mv -T -- "$1" "$2"
+  fi
+}
+
+# update_say_still_unfinished: K, last on stderr after a No (or a cancel, or
+# a closed terminal) at the resume review: the update stands, resumable.
+update_say_still_unfinished() {
+  [[ "$update_resume_taken" == 1 && -n "$update_record" ]] || return 0
+  printf 'Orbit installer: the update to %s is still unfinished. Run the update again to carry on with it; its backup %s is still the way back.\n' \
+    "$update_to_version" "${update_resume_backup//[[:cntrl:]]/}" >&2 || true
+}
+
 # update_take_over_record: G's resume, before the plan run, whose engine
 # refuses a folder with a staging folder in it. Under the deploy lock, each
 # checked again first: the commit's last move (rollback/original to the
@@ -3593,17 +3666,35 @@ update_take_over_record() {
       update_refuse_repair "The deploy lock could not be taken to finish an earlier update's files in ${quoted}, so this update did not start. Run Repair from this folder to see what stands."
     if [[ "$update_resume_staging_action" == finish ]]; then
       { [[ ! -e "$files" && ! -L "$files" ]] && is_regular_non_symlink_file "${staging}/committed" &&
-        [[ -d "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]] &&
-        mv -- "${staging}/rollback/original" "$files"; } || ok=0
+        [[ -d "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]]; } || ok=0
+      # P: only a single rename, as the engine's own move was. Across two
+      # filesystems (or when that cannot be read) the commit could never
+      # have completed: its marker goes, the engine's step on a failed move,
+      # and the folder is an update stopped while writing.
+      if ((ok == 1)) && ! update_same_device "${staging}/rollback/original" "$update_resume_dir"; then
+        if rm -f -- "${staging}/committed"; then
+          deploy_lock_release
+          update_refuse_repair "$update_stopped_writing_text"
+        fi
+        ok=0
+      fi
+      ((ok == 0)) || update_rename_dir "${staging}/rollback/original" "$files" || ok=0
     fi
     if ((ok == 1)); then
       { [[ -d "$staging" && ! -L "$staging" ]] && is_regular_non_symlink_file "${staging}/committed" &&
-        [[ ! -e "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]] && rm -rf -- "$staging"; } || ok=0
+        if [[ "$update_resume_staging_action" == discard ]]; then
+          [[ -d "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]]
+        else
+          [[ ! -e "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]]
+        fi && rm -rf -- "$staging"; } || ok=0
     fi
     deploy_lock_release
     ((ok == 1)) ||
       update_refuse_repair "An earlier update's staging folder, ${quoted}, changed or could not be tidied while this update was finishing its files, so this update did not start. Run Repair from this folder to see what stands."
   fi
+  # A temporary record file a killed run left before its rename: that run
+  # is dead (its record is being taken over), and it was never a record.
+  rm -f -- "${update_resume_dir}"/update-record.?????? 2>/dev/null || true
   # A copy an earlier resumed apply run kept and did not remove: the new
   # files, as they are in the folder now.
   update_resume_keep_dir="orbit-install-backups/${update_resume_dir##*/}/resume-files"
@@ -6053,6 +6144,7 @@ if [[ "$requested_action" == update ]]; then
   if ! read_engine_outcome; then
     if [[ "$engine_status" == 130 ]]; then
       flush_pending_ui_events
+      update_say_still_unfinished
       exit 130
     fi
     fail_with failure retry "The install engine's plan stopped without reporting a result (docker run exit status ${engine_status}); nothing was changed."
@@ -6070,6 +6162,7 @@ if [[ "$requested_action" == update ]]; then
       ;;
     stopped)
       flush_pending_ui_events
+      update_say_still_unfinished
       [[ "$engine_status" =~ ^(1|2|130)$ ]] || engine_status=1
       exit "$engine_status"
       ;;

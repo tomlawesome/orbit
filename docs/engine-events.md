@@ -362,7 +362,32 @@ or a failure it rolled back) removes the record, keeps the backup, and ends
 stderr with `Orbit installer: the update changed nothing. The backup it took
 first is <path>.`, with the exit status that failure has. A record left by an
 earlier run is renamed in place to `update-record.stopped` and named on one
-stderr line.
+stderr line, unless it is an unfinished update (below).
+
+Since #1988 every write also carries `to-version` (the manifest's version),
+`pid` and `pid-start` (field 22 of `/proc/<pid>/stat`). Before its plan run
+an update reads every earlier record against the folder (rulings G-I and
+K-P, #1988 notes 74625, 74757, 74774, 74775). A record whose process is
+running (a valid pid, `^[1-9][0-9]{0,9}$`, with the same start time, or one
+that cannot be read) stops the run, `action=retry`. A dead `committed` or
+`started` record, or a `backed-up` one with its `files/` copy or the
+engine's marked staging folder, is carried on: the commit's last move is
+finished (one rename, only when both sides are on one filesystem; otherwise
+the `committed` marker is removed and the run refuses as an update stopped
+while writing), a marked staging folder is removed, the record is written
+with this run's pid, and the line `Orbit installer: Continuing the update to
+<to> that stopped on <time>; its backup <path> is the way back.` comes
+before the plan run, whose plan line says `resume=yes` and ends
+`backup=<path>`. A No at its review leaves the record unfinished and
+resumable and ends stderr with `Orbit installer: the update to <to> is still
+unfinished. Run the update again to carry on with it; its backup <path> is
+still the way back.` Refusals, each changing nothing: a staging folder with
+no marker (`action=repair`, "stopped while it was writing its files", or
+"stopped again" under a `committed` or `started` record); a folder that
+does not match its record (`action=repair`); an interrupted rollback, with
+#1987's command for the recorded step; a newer release than the record's
+`to-version` (`action=retry`, `recovery-command: ORBIT_VERSION=<to-version>
+./update.sh`).
 
 ## Vocabulary
 
@@ -1672,8 +1697,16 @@ rollback was interrupted. Keep Orbit stopped and run <command>, then run the
 update again.`, the command being #1987's for the recorded step
 (`restore.sh --recover` when a restore journal or `.orbit-restore-pending` is
 there at `step=data`, `restore.sh <backup>` at `step=data` otherwise, else
-`bash scripts/repair.sh --check`). Read only: the records, the staging folder
-and `/proc`.
+`bash scripts/repair.sh --check`). The `committed`/`started` guidance adds `If
+the update says a newer version has been released, run the command it
+prints.` A `committed` or `started` record whose `from-image` is neither
+`ORBIT_IMAGE` nor `ORBIT_PREVIOUS_IMAGE` is stale, as `install.sh` reads it,
+and raises nothing; a `pid=` that is not a process number is dead. Under a
+dead `committed` or `started` record with exactly one staging folder and no
+`committed` marker (a resumed apply run stopped while writing), the one
+action not held back is `restore-transaction` for `staging-evidence-present`,
+which puts those files back as that update left them; the guidance says so.
+Read only: the records, the staging folder and `/proc`.
 
 `restore-unfinished` (#1804, `target=restore severity=warn`): a restore left
 its journal, `<backups>/.orbit-restore/restore.journal`, where `<backups>` is

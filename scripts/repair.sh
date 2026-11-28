@@ -2759,7 +2759,10 @@ print_plan_lines() {
       fi
       # #1988: nothing that changes the folder or the stack is planned while
       # an update is unfinished; the update carries it on or rolls it back.
-      [[ "$update_unfinished_found" == 1 ]] && action=manual
+      if [[ "$update_unfinished_found" == 1 ]] &&
+        ! [[ "$update_unfinished_restore_ok" == 1 && "$fclass" == staging-evidence-present && "$action" == restore-transaction ]]; then
+        action=manual
+      fi
       # #1576: a recreate creates and starts every service, so neither
       # restart-services nor start-services is also planned in a run that
       # recreates.
@@ -2859,7 +2862,10 @@ compute_plan_entries() {
       fi
       # #1988: nothing that changes the folder or the stack is planned while
       # an update is unfinished; the update carries it on or rolls it back.
-      [[ "$update_unfinished_found" == 1 ]] && action=manual
+      if [[ "$update_unfinished_found" == 1 ]] &&
+        ! [[ "$update_unfinished_restore_ok" == 1 && "$fclass" == staging-evidence-present && "$action" == restore-transaction ]]; then
+        action=manual
+      fi
       [[ ( "$action" == restart-services || "$action" == start-services ) && "$recreate_planned" == 1 ]] && continue
 
       plan_entries+=("$action|$fclass|$ftarget")
@@ -3955,6 +3961,7 @@ restore_guard_refusal() {
 # Read only: the records, the staging folder and /proc.
 update_unfinished_text=""
 update_unfinished_live_pid=""
+update_unfinished_restore_ok=0
 
 # repair_process_start <pid>: field 22 of /proc/<pid>/stat into
 # repair_proc_start; 2 when no process has that pid, 1 when that cannot be
@@ -3978,41 +3985,50 @@ repair_process_start() {
 }
 
 check_update_unfinished() {
-  local path dir line key state step backup pid pid_start has_pid status marked=0 raise live command finish quoted_dir quoted_backup
+  local path dir line key state step backup from pid pid_start has_pid status marked=0 raise live command finish quoted_dir quoted_backup
+  local live_image="" previous_image="" unmarked_one=0
   local -a records=() staging=()
   update_unfinished_text=""
   update_unfinished_live_pid=""
+  update_unfinished_restore_ok=0
   [[ -d orbit-install-backups && ! -L orbit-install-backups ]] || return 0
   shopt -s nullglob dotglob
   records=(orbit-install-backups/*/update-record)
-  staging=(.orbit-install-staging.*)
+  # install.sh's glob (update_read_staging).
+  staging=(.orbit-install-staging*)
   shopt -u nullglob dotglob
   for path in "${staging[@]}"; do
     [[ -d "$path" && ! -L "$path" ]] && is_regular_non_symlink_file "$path/committed" && marked=1
   done
+  # M (b): exactly one staging folder, a real one, with no committed marker.
+  if ((${#staging[@]} == 1)) && [[ -d "${staging[0]}" && ! -L "${staging[0]}" ]] &&
+    [[ ! -e "${staging[0]}/committed" && ! -L "${staging[0]}/committed" ]]; then
+    unmarked_one=1
+  fi
+  if is_regular_non_symlink_file "$environment_file"; then
+    live_image="$(read_environment_value ORBIT_IMAGE 2>/dev/null)" || live_image=""
+    previous_image="$(read_environment_value ORBIT_PREVIOUS_IMAGE 2>/dev/null)" || previous_image=""
+  fi
   for path in "${records[@]}"; do
     dir="${path%/update-record}"
     [[ -d "$dir" && ! -L "$dir" ]] || continue
     is_regular_non_symlink_file "$path" || continue
-    state="" step="" backup="" pid="" pid_start="" has_pid=0
+    state="" step="" backup="" from="" pid="" pid_start="" has_pid=0
     while IFS= read -r line || [[ -n "$line" ]]; do
       key="${line%%=*}"
       case "$key" in
         state) state="${line#*=}" ;;
         step) step="${line#*=}" ;;
         backup) backup="${line#*=}" ;;
+        from-image) from="${line#*=}" ;;
         pid) pid="${line#*=}" has_pid=1 ;;
         pid-start) pid_start="${line#*=}" ;;
       esac
     done <"$path" || continue
-    raise=0
-    case "$state" in
-      committed | started | rolling-back) raise=1 ;;
-      backed-up) [[ ! -e "$dir/files" && ! -L "$dir/files" && "$marked" == 0 ]] || raise=1 ;;
-    esac
-    # Ruling I: dead only when that can be shown.
+    # Ruling I, with O: dead when that can be shown; a pid= that is not a
+    # process number was never written by a running update, so it is dead.
     live=0
-    if [[ "$has_pid" == 1 ]]; then
+    if [[ "$has_pid" == 1 && "$pid" =~ ^[1-9][0-9]{0,9}$ ]]; then
       status=0
       repair_process_start "$pid" || status=$?
       if ((status == 1)); then
@@ -4021,12 +4037,19 @@ check_update_unfinished() {
         live=1
       fi
     fi
-    ((raise == 1)) || continue
+    # A running update, whatever its state.
     if ((live == 1)); then
-      update_unfinished_live_pid="${pid//[^0-9]/}"
-      [[ -n "$update_unfinished_live_pid" ]] || update_unfinished_live_pid="unknown"
+      update_unfinished_live_pid="$pid"
       continue
     fi
+    raise=0
+    case "$state" in
+      # Stale, as install.sh reads it: from-image is neither image here.
+      committed | started) [[ -z "$from" || ("$from" != "$live_image" && "$from" != "$previous_image") ]] || raise=1 ;;
+      rolling-back) raise=1 ;;
+      backed-up) [[ ! -e "$dir/files" && ! -L "$dir/files" && "$marked" == 0 ]] || raise=1 ;;
+    esac
+    ((raise == 1)) || continue
     [[ -z "$update_unfinished_text" ]] || continue
     if [[ "$state" == rolling-back ]]; then
       # The command #1987's table gives for the step the rollback stopped at.
@@ -4043,12 +4066,19 @@ check_update_unfinished() {
         fi
       fi
       update_unfinished_text="The last update's rollback was interrupted. Keep Orbit stopped and run ${command}${finish}, then run the update again."
+    elif [[ "$state" != backed-up && "$unmarked_one" == 1 ]]; then
+      # M (b): a resumed apply run stopped while writing; restore-transaction
+      # puts the files back as that update left them.
+      update_unfinished_restore_ok=1
+      update_unfinished_text="An update in this folder was stopped while it was writing its files. Repair puts them back as that update left them; then run the update again from this folder, which carries that update on or puts the previous version back."
     else
       printf -v quoted_backup '%q' "${backup//[[:cntrl:]]/}"
-      update_unfinished_text="An update in this folder did not finish (its record, ${path}, says ${state//[^a-z-]/}). Run the update again from this folder: it carries that update on, or puts the previous version back; its backup ${quoted_backup} is the way back."
+      update_unfinished_text="An update in this folder did not finish (its record, ${path}, says ${state//[^a-z-]/}). Run the update again from this folder: it carries that update on, or puts the previous version back; its backup ${quoted_backup} is the way back. If the update says a newer version has been released, run the command it prints."
     fi
   done
   [[ -n "$update_unfinished_text" || -n "$update_unfinished_live_pid" ]] || return 0
+  # A running update holds every action back, restore-transaction too.
+  [[ -z "$update_unfinished_live_pid" ]] || update_unfinished_restore_ok=0
   add_finding update-unfinished deployment fail
 }
 

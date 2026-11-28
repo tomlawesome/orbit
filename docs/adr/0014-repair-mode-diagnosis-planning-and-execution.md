@@ -491,6 +491,12 @@ running. While it stands every planned action is `manual`; the guidance is the
 update's own refusal line for that state. `.stopped` records and records the
 next update simply sets aside raise nothing. Contract in
 `docs/engine-events.md`, Repair stream.
+Later the same day (#1988 notes 74774, 74775): a live record raises the
+finding in any state; a stale record and a `pid=` that is not a process
+number count as install.sh counts them; and under a dead `committed` or
+`started` record with one unmarked staging folder, `restore-transaction` is
+planned and may run, the one exception to "every action manual", because it
+is the step that lets the update be carried on.
 
 *Addendum 2026-11-12 (audit v0.3.9-b O-R1, #1820):* the lock probe tells
 "held" from "cannot be taken". `flock -n` exits 1 silently only when another
