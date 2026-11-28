@@ -838,3 +838,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## src/lib/recovery-bundle.determinism.test.ts "determinism > contrast: the ORBKEK envelope is deliberately non-deterministic (fresh salt/IV every call, recovery-crypto.mjs #3)"
 
 - 2026-11-28 · !1519 a228319a (batch-a into dev; same tree as !1518) · pipeline 5754 / job 70212, retried as job 70325 · `Test timed out in 30000ms`; host load about 5 to 8. First sighting.
+
+## scripts/process-budget.test.mjs "process budgets > carries the output captured before the kill"
+
+- 2026-11-28 · !1519 a228319a (batch-a into dev; same tree as !1518) · pipeline 5754 / fast 2/2 second run (job 70325, retried as job 70402) · expected a throw matching /reached-configure/ but got the deadline kill message (`runCli: the child was killed after it…`); a 969 s shard, host load about 5 to 7. First sighting.
