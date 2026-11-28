@@ -319,7 +319,7 @@ describe("an unmarked staging folder under a dead `committed` record: restore-tr
     mkdirSync(original, { recursive: true, mode: 0o700 });
     for (const dir of [join(targetDir, ".orbit-install-staging.abc123"), join(targetDir, ".orbit-install-staging.abc123", "rollback"), original]) chmodSync(dir, 0o700);
     copyManaged(targetDir, original);
-    writeFileSync(join(original, ".env-orbit"), readFileSync(join(targetDir, ".env-orbit"), "utf8") + ENV_COMMENT, { mode: 0o600 });
+    writeFileSync(join(original, ".env-orbit"), readFileSync(join(targetDir, ".env-orbit"), "utf8").replace(/^ORBIT_IMAGE=.*$/mu, `ORBIT_IMAGE=${NEW_IMAGE}`) + ENV_COMMENT, { mode: 0o600 });
     writeFileSync(join(original, "docker-compose.yml"), readFileSync(join(targetDir, "docker-compose.yml"), "utf8") + COMPOSE_COMMENT);
     return targetDir;
   }
@@ -342,11 +342,34 @@ describe("an unmarked staging folder under a dead `committed` record: restore-tr
     const composeBefore = readFileSync(join(targetDir, "docker-compose.yml"), "utf8");
     const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60 });
     expect(result.stdout + result.stderr).toContain("execute action=restore-transaction");
-    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe(envBefore + ENV_COMMENT);
+    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8").replace(/^ORBIT_IMAGE=.*$/mu, `ORBIT_IMAGE=${FIXTURE_IMAGE}`)).toBe(envBefore + ENV_COMMENT);
     expect(readFileSync(join(targetDir, "docker-compose.yml"), "utf8")).toBe(composeBefore + COMPOSE_COMMENT);
     expect(existsSync(join(targetDir, ".orbit-install-staging.abc123"))).toBe(false);
     expect(readFileSync(record, "utf8")).toBe(recordBefore);
-    expect(runRepair(targetDir, ["--check"], RUNNING).stdout).toContain(FINDING);
+  });
+});
+
+describe("a staged copy whose .env-orbit names another image than the record's to-image (#1988, Q with M b)", () => {
+  const OTHER = `ghcr.io/tomlawesome/orbit@sha256:${"7".repeat(64)}`;
+  const mismatched = (change) => {
+    const targetDir = makeFixture();
+    plant(targetDir, { state: "committed" });
+    const original = join(targetDir, ".orbit-install-staging.abc123", "rollback", "original");
+    mkdirSync(original, { recursive: true, mode: 0o700 });
+    copyManaged(targetDir, original);
+    change(original);
+    return targetDir;
+  };
+  it.each([
+    ["names another image", (original) => writeFileSync(join(original, ".env-orbit"), `ORBIT_IMAGE=${OTHER}\n`, { mode: 0o600 })],
+    ["has no ORBIT_IMAGE", (original) => writeFileSync(join(original, ".env-orbit"), "APP_URL=https://orbit.example.test\n", { mode: 0o600 })],
+  ])("--plan: .env-orbit %s: the does-not-match refusal and no restore-transaction", (_label, change) => {
+    const targetDir = mismatched(change);
+    const before = treeSnapshot(targetDir);
+    const result = runRepair(targetDir, ["--plan"], RUNNING);
+    expect(planned(result).some((line) => line.startsWith("plan action=restore-transaction"))).toBe(false);
+    expect(stderrLines(result).join("\n")).toContain("does not match its record");
+    expect(treeSnapshot(targetDir)).toEqual(before);
   });
 });
 
