@@ -50,7 +50,9 @@ own inputs instead (below).
    green one.
 4. **The diff comes from git** (`git diff --no-renames --name-only`), so a
    rename is judged as both its old and its new path. A candidate whose
-   commit is not in the checkout is skipped, not fetched.
+   commit is not in the checkout is neither fetched nor passed over: the
+   search for browser evidence stops there and the check fails, naming it
+   (fail closed).
 5. **One map**, `browserUnreachable` in `scripts/classify-changed-paths.mjs`.
    A path is unreachable only when it matches a named class:
    `docs/**`; `*.md` at the root; `.agents/reviews/**/*.md`; `.github/**`;
