@@ -800,7 +800,9 @@ phase=<phase> component=<component> state=failed reason=<reason> action=<retry|a
    with `repair`, on an update whose rollback could not finish.
 3. **stderr is for people.** The stderr lines carry the same command alone
    on its own line, after a line ending "Run this in a terminal, then
-   install again:". They are unstable prose by contract; consumers must
+   install again:" (after a fresh install's rollback) or "run this in a
+   terminal, from this folder:" (after an update's rollback that could not
+   finish). They are unstable prose by contract; consumers must
    not match on them.
 
 ## Machine prompts (v0)

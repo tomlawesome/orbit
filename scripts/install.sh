@@ -345,9 +345,10 @@ rollback_action=""
 optional_window=0
 optional_interrupted=0
 interruptible_pid=""
-# An update after the commit rolls forward (#1518): nothing is undone and no
-# step is cut part-way. rolling_forward is set once the engine has committed
-# an update; an interrupt from then on only records its exit status here
+# An update after the commit cuts no step part-way (#1518); until it is
+# healthy, its failure or interrupt then rolls it back (#1987). rolling_forward
+# is set once the engine has committed an update; an interrupt from then on
+# only records its exit status here
 # (130, 143 or 129), the step under way ends (at once, if it only waits or
 # pulls), and fail() ends the run as that step's failure.
 rolling_forward=0
@@ -360,6 +361,9 @@ declare -A restarts_before=()
 # its own dated folder (update_record_dir), the backup the file backup.sh
 # made and --verify accepted, and the files copy the apply run keeps there.
 update_record_dir=""
+held_out=""
+declare -a held_parts=()
+field_value="" environment_value="" backup_tail_text=""
 update_record=""
 update_record_state=""
 update_record_from_image=""
@@ -390,6 +394,7 @@ deploy_lock_held=0
 update_plan_from="" update_plan_to="" update_rollback_reached="" update_exit_status=1
 gate_reason="" gate_message="" gate_lookup="" rb_room_note=0 rollback_room=""
 declare -a rollback_entries=() rollback_added=()
+rollback_keep_staged=""
 
 # installer-ui.sh renders this script's own phases (build note F6). It is
 # sourced only from the deployment the engine has just committed, which the
@@ -608,7 +613,15 @@ has_controlling_terminal() {
 }
 
 read_environment_value() {
+  read_environment_value_into "$@" || return 1
+  printf '%s' "$environment_value"
+}
+
+# read_environment_value_into <key> [file]: read_environment_value's value
+# into environment_value, with no command substitution (for a held step).
+read_environment_value_into() {
   local requested_key="$1" line value="" found=0 head tail quote
+  environment_value=""
   while IFS= read -r line || [[ -n "$line" ]]; do
     if [[ "$line" == "${requested_key}="* ]]; then
       # The engine writes CRLF lines into a CRLF file; drop the CR.
@@ -641,7 +654,7 @@ read_environment_value() {
     fi
   done < "${2:-$environment_file}"
   [[ "$found" == 1 ]] || return 1
-  printf '%s' "$value"
+  environment_value="$value"
 }
 
 cleanup() {
@@ -2654,15 +2667,24 @@ stop_dropped_services() {
 
 # inspect_field <container> <single-field template>
 inspect_field() {
+  inspect_field_into "$@" || return 1
+  printf '%s' "$field_value"
+}
+
+# inspect_field_into <id> <format>: inspect_field's value into field_value,
+# with no command substitution in a held step (held_capture).
+inspect_field_into() {
   local value
+  field_value=""
   if [[ "${update_holding:-0}" == 1 ]]; then
-    value="$(held_run 5 docker inspect --format "$2" "$1" 2>/dev/null)" || return 1
+    held_capture_line 5 docker inspect --format "$2" "$1" 2>/dev/null || return 1
+    value="$held_out"
   else
     value="$(timeout --signal=TERM --kill-after=1s 5s docker inspect --format "$2" "$1" 2>/dev/null </dev/null)" || return 1
   fi
   value="${value%%$'\n'*}"
   [[ "$value" != *[[:cntrl:]]* && "$value" != "<no value>" ]] || return 1
-  printf '%s' "$value"
+  field_value="$value"
 }
 
 # container_facts <service>
@@ -3051,14 +3073,16 @@ print_completion_screen() {
 update_write_record() {
   local tmp=""
   [[ -n "$update_record" ]] || return 1
-  if tmp="$(held_or_plain mktemp "${update_record}.XXXXXX")" &&
-    ( umask 077 && {
-        printf 'from-image=%s\n' "$update_record_from_image" &&
-          printf 'to-image=%s\n' "$resolved_reference" &&
-          if [[ -n "$update_backup_path" ]]; then printf 'backup=%s\n' "$update_backup_path"; fi &&
-          printf 'state=%s\n' "$1" &&
-          if [[ "$1" == rolling-back ]]; then printf 'step=%s\nreached=%s\n' "$2" "$update_rollback_reached"; fi
-      } > "$tmp" ) &&
+  # mktemp makes the file 0600; the lines are written by the shell itself,
+  # with no subshell a signal could end part way.
+  if held_capture_line 0 mktemp "${update_record}.XXXXXX" && tmp="$held_out" && [[ -n "$tmp" ]] &&
+    {
+      printf 'from-image=%s\n' "$update_record_from_image" &&
+        printf 'to-image=%s\n' "$resolved_reference" &&
+        if [[ -n "$update_backup_path" ]]; then printf 'backup=%s\n' "$update_backup_path"; fi &&
+        printf 'state=%s\n' "$1" &&
+        if [[ "$1" == rolling-back ]]; then printf 'step=%s\nreached=%s\n' "$2" "$update_rollback_reached"; fi
+    } >"$tmp" &&
     held_or_plain chmod 600 -- "$tmp" &&
     held_or_plain mv -f -- "$tmp" "$update_record"; then
     update_record_state="$1"
@@ -3072,6 +3096,7 @@ update_write_record() {
 # root this run made, each with rmdir, which removes nothing that is in them.
 update_release_record_dir() {
   [[ -n "$update_record_dir" ]] || return 0
+  held_capture_done
   if rmdir -- "$update_record_dir" 2>/dev/null; then
     update_record_dir=""
     if [[ "$backup_root_created" == 1 ]]; then rmdir -- "$backup_root" 2>/dev/null || true; fi
@@ -3109,15 +3134,24 @@ update_start_app_again() {
 # file backup.sh wrote, NUL bytes dropped, and without the line the cut
 # began part way through. Never reads the whole of a large file.
 update_backup_tail() {
+  update_backup_tail_into "$1"
+  printf '%s' "$backup_tail_text"
+}
+
+# update_backup_tail_into <file>: update_backup_tail's text into
+# backup_tail_text, with no command substitution in a held step.
+update_backup_tail_into() {
   local file="$1" size text
+  backup_tail_text=""
   [[ -f "$file" && ! -L "$file" ]] || return 0
-  size="$(wc -c <"$file" 2>/dev/null)" || return 0
-  text="$({ tail -c "$docker_capture_bytes" -- "$file" | tr -d '\000'; } 2>/dev/null; printf x)" || return 0
-  text="${text%x}"
+  held_capture_line 0 stat -c %s -- "$file" 2>/dev/null || return 0
+  size="$held_out"
+  held_capture 0 tail -c "$docker_capture_bytes" -- "$file" 2>/dev/null || return 0
+  text="$held_out"
   if [[ "$size" =~ ^[0-9]+$ ]] && ((size > docker_capture_bytes)); then
     text="${text#*$'\n'}"
   fi
-  printf '%s' "$text"
+  backup_tail_text="$text"
 }
 
 # update_backup_refused <reason> <backup.sh status> <message>: the update
@@ -3127,7 +3161,8 @@ update_backup_tail() {
 update_backup_refused() {
   local reason="$1" status="$2" message="$3" line="" last="" text=""
   if [[ -n "$update_backup_work_dir" ]]; then
-    text="$(update_backup_tail "${update_backup_work_dir}/err")"
+    update_backup_tail_into "${update_backup_work_dir}/err"
+    text="$backup_tail_text"
     while IFS= read -r line || [[ -n "$line" ]]; do
       line="${line//[[:cntrl:]]/}"
       [[ -z "$line" ]] || last="$line"
@@ -3197,7 +3232,7 @@ update_add_backup_script() {
 # every other way out refuses the update.
 take_update_backup() {
   local saved_phase="$installer_ui_phase" saved_component="$installer_ui_component" saved_backup_dir="$backup_dir"
-  local status=0 line path="" work text="" saved_options existing name="" path_folder="" backup_folder=""
+  local status=0 line path="" work text="" saved_options existing name="" path_folder="" backup_folder="" quoted=""
   local -A backups_before=()
   installer_ui_phase=backup
   installer_ui_component=backup
@@ -3226,19 +3261,23 @@ take_update_backup() {
   # #1987 decision 9: from backing-up to backed-up the backup is a held step.
   hold_begin
 
-  update_backup_work_dir="$(mktemp -d "${TMPDIR:-/tmp}/orbit-update-backup.XXXXXX")" ||
+  if ! held_capture_line 0 mktemp -d "${TMPDIR:-/tmp}/orbit-update-backup.XXXXXX" || [[ -z "$held_out" ]]; then
     fail_with backup-failure retry "Could not create a private temporary directory for the update's backup, so the update was not applied."
+  fi
+  update_backup_work_dir="$held_out"
   work="$update_backup_work_dir"
-  chmod 700 -- "$work" ||
+  held_or_plain chmod 700 -- "$work" ||
     fail_with backup-failure retry "Could not restrict the update backup's temporary directory, so the update was not applied."
 
   # The backups already in the folder: the one this run takes must be new.
-  saved_options="$(shopt -p nullglob)" || true
+  # (No command substitution in a held step: shopt -q, not shopt -p.)
+  saved_options=-u
+  ! shopt -q nullglob || saved_options=-s
   shopt -s nullglob
   for existing in "$update_backup_dir"/orbit-*.tar; do
     backups_before["${existing##*/}"]=1
   done
-  eval "$saved_options"
+  shopt "$saved_options" nullglob
 
   # The installed release's copy, run from this folder as a person would. Its
   # output goes to files, never to a stream a launcher may have closed.
@@ -3248,7 +3287,8 @@ take_update_backup() {
   elif [[ "$status" != 0 ]]; then
     update_backup_refused backup-failure "$status" "The update's backup could not be taken (backup.sh exit status ${status}), so the update was not applied. Fix the cause above, then run the update again."
   fi
-  text="$(update_backup_tail "${work}/out")"
+  update_backup_tail_into "${work}/out"
+  text="$backup_tail_text"
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     [[ "$line" != "Orbit backup created: "* ]] || path="${line#Orbit backup created: }"
@@ -3257,27 +3297,38 @@ take_update_backup() {
   # run gave it (physical paths compared), and a regular file.
   name="${path##*/}"
   if [[ "$path" == /* && "$path" != *[[:cntrl:]]* && "$name" == orbit-*.tar ]]; then
-    path_folder="$(cd -P -- "${path%/*}/" 2>/dev/null && pwd -P)" || path_folder=""
-    backup_folder="$(cd -P -- "$update_backup_dir" 2>/dev/null && pwd -P)" || backup_folder=""
+    # Each folder's physical path, from a held bash (not a subshell).
+    # shellcheck disable=SC2016 # the inner bash expands its own "$1"
+    if held_capture_line 0 bash -c 'cd -P -- "$1" && pwd -P' folder "${path%/*}/" 2>/dev/null; then
+      path_folder="$held_out"
+    fi
+    # shellcheck disable=SC2016 # the inner bash expands its own "$1"
+    if held_capture_line 0 bash -c 'cd -P -- "$1" && pwd -P' folder "$update_backup_dir" 2>/dev/null; then
+      backup_folder="$held_out"
+    fi
   fi
   if [[ -z "$path_folder" || "$path_folder" != "$backup_folder" || -n "${backups_before["$name"]:-}" ]] ||
     ! is_regular_non_symlink_file "$path"; then
-    update_backup_refused backup-failure 1 "backup.sh did not name a new backup file in $(printf '%q' "$update_backup_dir"), so the update was not applied. Run the update again; if this repeats, run bash scripts/backup.sh yourself to see why."
+    printf -v quoted '%q' "$update_backup_dir"
+    update_backup_refused backup-failure 1 "backup.sh did not name a new backup file in ${quoted}, so the update was not applied. Run the update again; if this repeats, run bash scripts/backup.sh yourself to see why."
   fi
 
   status=0
+  printf -v quoted '%q' "$path"
   held_run 0 env ORBIT_BACKUP_DIR="$update_backup_dir" bash scripts/backup.sh --verify "$path" >"${work}/verify-out" 2>"${work}/err" || status=$?
   if [[ "$status" == 75 ]]; then
-    update_backup_refused backup-unverified 75 "Another backup or restore is running in this folder; the update's backup $(printf '%q' "$path") could not be checked, so the update was not applied. Wait for it to finish, then run the update again."
+    update_backup_refused backup-unverified 75 "Another backup or restore is running in this folder; the update's backup ${quoted} could not be checked, so the update was not applied. Wait for it to finish, then run the update again."
   elif [[ "$status" != 0 ]]; then
-    update_backup_refused backup-unverified "$status" "The update's backup $(printf '%q' "$path") did not pass its check (backup.sh --verify exit status ${status}), so the update was not applied. Fix the cause above, then run the update again."
+    update_backup_refused backup-unverified "$status" "The update's backup ${quoted} did not pass its check (backup.sh --verify exit status ${status}), so the update was not applied. Fix the cause above, then run the update again."
   fi
 
   update_backup_path="$path"
+  printf -v quoted '%q' "$update_record_dir"
   update_write_record backed-up ||
-    fail_with backup-failure retry "The update's record could not be written in $(printf '%q' "$update_record_dir") after its backup, so the update was not applied."
+    fail_with backup-failure retry "The update's record could not be written in ${quoted} after its backup, so the update was not applied."
   # The hold point: a signal held during the backup ends the run here with
   # its status; the exit removes the record and names the backup taken.
+  held_capture_done
   hold_end
   if [[ -n "$held_signal_status" ]]; then
     flush_pending_ui_events 2>/dev/null || true
@@ -3372,12 +3423,21 @@ held_run() {
   ((BASH_SUBSHELL == 0)) || trap ':' INT TERM HUP
   ( trap '' INT TERM HUP; exec timeout --signal=TERM --kill-after=10s "${bound}s" "$@" ) </dev/null &
   pid=$!
-  while :; do
-    status=0
-    wait "$pid" || status=$?
-    kill -0 "$pid" 2>/dev/null || break
+  # A signal interrupts `wait` (status 128+n); the child may end before the
+  # check, so its status is read once more after the loop.
+  while kill -0 "$pid" 2>/dev/null; do
+    wait "$pid" || true
   done
+  status=0
+  wait "$pid" || status=$?
   return "$status"
+}
+
+# bounded_head <seconds> <bytes> <file>: at most <bytes> of <file> into
+# held_out, the read bounded in time too, so a FIFO put there cannot block
+# the run; held in a held step.
+bounded_head() {
+  held_capture "$1" head -c "$2" -- "$3"
 }
 
 # held_or_plain <program> <argument>...: held_run with no bound in a held
@@ -3388,6 +3448,61 @@ held_or_plain() {
   else
     "$@"
   fi
+}
+
+# held_capture <bound> <program> <argument>...: the command's standard
+# output in held_out, byte for byte but for NUL bytes, and split at its NUL
+# bytes in held_parts. In a held step it runs through held_run, and not in a
+# command substitution: there the installer would be reading the output
+# when a signal came, and signals still pending at its end run in
+# signal-number order; here it waits for the command itself, so each one is
+# recorded as it arrives. The output goes through a file in the record's
+# private folder (held_capture_done removes it). Outside a held step, or
+# with no record folder, it is an ordinary command substitution, and
+# held_parts has one part.
+# <bound> is seconds; 0 is held_run's own limit, or none outside a hold.
+held_capture() {
+  local bound="$1" file status=0 chunk=""
+  shift
+  held_out=""
+  held_parts=()
+  if [[ "$update_holding" != 1 || -z "$update_record_dir" || ! -d "$update_record_dir" || -L "$update_record_dir" ]]; then
+    if [[ "$update_holding" == 1 ]]; then
+      held_out="$(held_run "$bound" "$@"; status=$?; printf x; exit "$status")" || status=$?
+    elif ((10#$bound > 0)); then
+      held_out="$(timeout --signal=TERM --kill-after=1s "${bound}s" "$@" </dev/null; status=$?; printf x; exit "$status")" || status=$?
+    else
+      held_out="$("$@" </dev/null; status=$?; printf x; exit "$status")" || status=$?
+    fi
+    held_out="${held_out%x}"
+    held_parts=("$held_out")
+    return "$status"
+  fi
+  file="${update_record_dir}/.held-out.$$"
+  held_run "$bound" "$@" >"$file" || status=$?
+  while IFS= read -r -d '' chunk; do
+    held_out+="$chunk"
+    held_parts+=("$chunk")
+  done <"$file" || true
+  held_out+="$chunk"
+  [[ -z "$chunk" ]] || held_parts+=("$chunk")
+  return "$status"
+}
+
+# held_capture_line <bound> <program> <argument>...: held_capture, then only
+# its first line (as a command substitution's single-line result).
+held_capture_line() {
+  local status=0
+  held_capture "$@" || status=$?
+  held_out="${held_out%%$'\n'*}"
+  return "$status"
+}
+
+# held_capture_done: the capture file goes.
+held_capture_done() {
+  [[ -n "$update_record_dir" ]] || return 0
+  [[ -e "${update_record_dir}/.held-out.$$" ]] || return 0
+  held_or_plain rm -f -- "${update_record_dir}/.held-out.$$" || true
 }
 
 # hold_begin / hold_end: while a step is held, INT, TERM and HUP only store
@@ -3460,17 +3575,18 @@ gate_stopped() {
 # their schedule (the n-th is due n intervals after the first), and one
 # due within the bound is taken. A container that has exited, is dead or
 # missing, has restarted three times since the wait began, or runs another
-# image ends the wait at once. A status Docker does not report is not taken
-# as stopped: the probe runs through `compose exec`, which only a running
-# container answers. Sets gate_reason and gate_message on a failure; on a
+# image ends the wait at once. A value that cannot be read (a failed read of
+# the status, the image ID or the restart count, or a malformed image ID) is
+# never a good answer, and does not end the wait either. Sets gate_reason and gate_message on a failure; on a
 # stop it returns 1 with neither set.
 update_app_gate() {
   local image="$1" loud="$2" target id status running restarts start good=0 good_restarts="" probed
   local interval_us=$((10#$readiness_poll_seconds * 1000000)) bound_us=$((10#$app_readiness_timeout_seconds * 1000000))
-  local first slot=0 behind
+  local first slot=0 behind status_read restarts_read
   gate_reason="" gate_message=""
   if [[ "$update_holding" == 1 ]]; then
-    target="$(held_run 60 docker image inspect --format '{{.Id}}' "$image" 2>/dev/null)" || target=""
+    target=""
+    if held_capture_line 60 docker image inspect --format '{{.Id}}' "$image" 2>/dev/null; then target="$held_out"; fi
   else
     target="$(timeout --signal=TERM --kill-after=5s 60s docker image inspect --format '{{.Id}}' "$image" 2>/dev/null </dev/null)" || target=""
   fi
@@ -3483,19 +3599,20 @@ update_app_gate() {
   # The container is looked up again only when it cannot be read: a restart
   # keeps its ID, and every Docker call counts against the poll.
   start="" id=""
-  gate_container_id && start="$(inspect_field "$id" '{{.RestartCount}}')" || start=""
+  if gate_container_id && inspect_field_into "$id" '{{.RestartCount}}'; then start="$field_value"; fi
   now_microseconds
   first="$now_us"
   while :; do
     ! gate_stopped || return 1
-    status="" running="" restarts=""
-    if [[ -z "$id" ]] || ! status="$(inspect_field "$id" '{{.State.Status}}')"; then
-      status=""
-      gate_container_id && { status="$(inspect_field "$id" '{{.State.Status}}')" || status=""; }
+    status="" running="" restarts="" status_read=0 restarts_read=0
+    if [[ -n "$id" ]] && inspect_field_into "$id" '{{.State.Status}}'; then
+      status="$field_value" status_read=1
+    elif gate_container_id && inspect_field_into "$id" '{{.State.Status}}'; then
+      status="$field_value" status_read=1
     fi
     if [[ -n "$id" ]]; then
-      running="$(inspect_field "$id" '{{.Image}}')" || running=""
-      restarts="$(inspect_field "$id" '{{.RestartCount}}')" || restarts=""
+      if inspect_field_into "$id" '{{.Image}}'; then running="$field_value"; fi
+      if inspect_field_into "$id" '{{.RestartCount}}'; then restarts="$field_value" restarts_read=1; fi
     elif [[ "$gate_lookup" == empty ]]; then
       status=missing
     fi
@@ -3507,13 +3624,17 @@ update_app_gate() {
         return 1
         ;;
     esac
-    # Any ID read that is not the target is another image, a malformed one too.
+    # A malformed ID is unreadable (never a good answer), not another image.
+    [[ "$running" =~ ^sha256:[0-9a-f]{64}$ ]] || running=""
     if [[ -n "$running" && "$running" != "$target" ]]; then
       gate_reason="application-startup"
       gate_message="Orbit's container is not running the build this update installs."
       return 1
     fi
-    if [[ "$restarts" =~ ^[0-9]{1,10}$ && "$start" =~ ^[0-9]{1,10}$ ]] && ((10#$restarts - 10#$start >= 3)); then
+    # The count at the start, when it could not be read then, is the first
+    # one read.
+    [[ ! "$restarts" =~ ^[0-9]{1,10}$ ]] || [[ "$start" =~ ^[0-9]{1,10}$ ]] || start="$restarts"
+    if [[ "$restarts" =~ ^[0-9]{1,10}$ ]] && ((10#$restarts - 10#$start >= 3)); then
       gate_reason="application-startup"
       gate_message="Orbit stopped before it was ready."
       return 1
@@ -3521,7 +3642,11 @@ update_app_gate() {
     probed=0
     if probe_application_health; then probed=1; fi
     ! gate_stopped || return 1
-    if [[ "$probed" == 1 && ( "$status" == running || -z "$status" ) && "$running" == "$target" ]] &&
+    # A read that failed is not a good answer; Docker's empty answer to a
+    # read that worked is not taken as stopped (the probe itself runs
+    # through `compose exec`, which only a running container answers).
+    if [[ "$probed" == 1 && "$status_read" == 1 && ( "$status" == running || -z "$status" ) &&
+      "$running" == "$target" && "$restarts_read" == 1 ]] &&
       { ((good == 0)) || [[ "$restarts" == "$good_restarts" ]]; }; then
       if ((good == 0)); then good_restarts="$restarts"; fi
       good=$((good + 1))
@@ -3553,7 +3678,13 @@ update_app_gate() {
 gate_container_id() {
   local found
   id="" gate_lookup=""
-  found="$(bounded_compose_probe ps --all -q orbit-app 2>/dev/null)" || return 1
+  if [[ "$update_holding" == 1 ]]; then
+    held_capture_line 5 docker compose --project-name "$compose_project_name" --env-file "$environment_file" \
+      ps --all -q orbit-app 2>/dev/null || return 1
+    found="$held_out"
+  else
+    found="$(bounded_compose_probe ps --all -q orbit-app 2>/dev/null)" || return 1
+  fi
   found="${found%%$'\n'*}"
   if [[ -z "$found" ]]; then
     gate_lookup=empty
@@ -3608,12 +3739,15 @@ deploy_lock_take() {
     IFS= read -r uuid </proc/sys/kernel/random/uuid || uuid=""
   fi
   if [[ ! "$uuid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
-    uuid="$(od -An -tx1 -N16 /dev/urandom 2>/dev/null | tr -d ' \n')" || uuid=""
+    held_capture 0 od -An -tx1 -N16 /dev/urandom 2>/dev/null || held_out=""
+    uuid="${held_out//[[:space:]]/}"
     [[ "$uuid" =~ ^[0-9a-f]{32}$ ]] || return 1
     uuid="${uuid:0:8}-${uuid:8:4}-4${uuid:13:3}-a${uuid:17:3}-${uuid:20:12}"
   fi
   deploy_lock_owner="$$:${uuid}"
-  tmp="$(held_or_plain mktemp "${update_record_dir}/deploy-lock.XXXXXX")" || return 1
+  held_capture_line 0 mktemp "${update_record_dir}/deploy-lock.XXXXXX" || return 1
+  tmp="$held_out"
+  [[ -n "$tmp" ]] || return 1
   if ! { printf '%s\n' "$deploy_lock_owner" >"$tmp" && held_or_plain chmod 600 -- "$tmp"; }; then
     held_or_plain rm -f -- "$tmp" || true
     return 1
@@ -3624,7 +3758,14 @@ deploy_lock_take() {
       deploy_lock_held=1
       return 0
     fi
-    mtime="$(held_or_plain stat -c %Y -- "$deploy_lock_name" 2>/dev/null)" || mtime=""
+    # The link failed with no lock there (no hard links, another
+    # filesystem): waiting would never end, so the step fails.
+    if [[ ! -e "$deploy_lock_name" && ! -L "$deploy_lock_name" ]]; then
+      held_or_plain rm -f -- "$tmp" || true
+      return 1
+    fi
+    mtime=""
+    if held_capture_line 0 stat -c %Y -- "$deploy_lock_name" 2>/dev/null; then mtime="$held_out"; fi
     printf -v now '%(%s)T' -1
     if [[ "$mtime" =~ ^[0-9]{1,12}$ ]] && ((now - 10#$mtime > deploy_lock_stale_seconds)) &&
       held_or_plain mv -- "$deploy_lock_name" "$stale_name" 2>/dev/null; then
@@ -3648,21 +3789,24 @@ deploy_lock_release() {
   local content
   [[ "$deploy_lock_held" == 1 ]] || return 0
   deploy_lock_held=0
-  content="$(cat -- "$deploy_lock_name" 2>/dev/null; printf x)" || return 0
-  [[ "$content" == "${deploy_lock_owner}"$'\n'x ]] || return 0
+  [[ -f "$deploy_lock_name" && ! -L "$deploy_lock_name" ]] || return 0
+  bounded_head 5 128 "$deploy_lock_name" 2>/dev/null || return 0
+  content="$held_out"
+  [[ "$content" == "${deploy_lock_owner}"$'\n' ]] || return 0
   held_or_plain rm -f -- "$deploy_lock_name" || true
 }
 
-# rollback_file_entries <files-dir>: the files copy's entries, one per
-# line, relative: every file below it, and .orbit-secrets as one entry.
+# rollback_file_entries <files-dir>: the files copy's entries, relative:
+# every file below it, and .orbit-secrets as one entry.
 rollback_file_entries() {
   local entry
   rollback_entries=()
-  while IFS= read -r -d '' entry; do
-    entry="${entry#./}"
+  held_capture 0 find "$1" -mindepth 1 \( -path "$1/.orbit-secrets" -prune -printf '%P\0' \) \
+    -o \( ! -type d -printf '%P\0' \) || return 1
+  for entry in "${held_parts[@]}"; do
     [[ -n "$entry" && "$entry" != *[[:cntrl:]]* ]] || return 1
     rollback_entries+=("$entry")
-  done < <(cd -- "$1" && held_run 0 find . -mindepth 1 \( -path ./.orbit-secrets -prune -print0 \) -o \( ! -type d -print0 \))
+  done
   ((${#rollback_entries[@]} > 0))
 }
 
@@ -3670,21 +3814,29 @@ rollback_file_entries() {
 # release's .orbit-files names that is a plain relative path inside the
 # folder (not absolute, no `.` or `..` part, no control character).
 rollback_added_paths() {
-  local line
+  local line list count=0
   rollback_added=()
   is_regular_non_symlink_file .orbit-files || return 0
+  # At most 1 MiB and 10000 lines; a longer list fails the step before
+  # anything is changed.
+  bounded_head 10 1048577 .orbit-files 2>/dev/null || return 1
+  list="$held_out"
+  ((${#list} <= 1048576)) || return 1
   while IFS= read -r line || [[ -n "$line" ]]; do
+    count=$((count + 1))
+    ((count <= 10000)) || return 1
     [[ -n "$line" && "$line" != "#"* && "$line" != /* && "$line" != *[[:cntrl:]]* ]] || continue
     line="${line%/}"
     [[ -n "$line" && "/${line}/" != */../* && "/${line}/" != */./* && "/${line}/" != *//* ]] || continue
     rollback_added+=("$line")
-  done < .orbit-files
+  done <<<"$list"
 }
 
 # rollback_remove_staged: the staged copies of the files step go.
 rollback_remove_staged() {
   local entry
   for entry in "${rollback_entries[@]}"; do
+    [[ "${entry}.orbit-rollback.$$" != "${rollback_keep_staged:-}" ]] || continue
     if [[ -e "${entry}.orbit-rollback.$$" || -L "${entry}.orbit-rollback.$$" ]]; then
       held_or_plain rm -rf -- "${entry}.orbit-rollback.$$" || true
     fi
@@ -3694,10 +3846,11 @@ rollback_remove_staged() {
 # rollback_put_back_files <files-dir>: decision 3's stage then switch, under
 # the deploy lock, then decision 4's moves. Sets rb_files_text when it fails.
 rollback_put_back_files() {
-  local files="$1" entry staged switched=0 parent added="${update_record_dir}/update-added"
+  local files="$1" entry staged switched=0 changed=0 parent added="${update_record_dir}/update-added"
   rb_files_text="the new version's"
+  rollback_keep_staged=""
   rollback_entries=()
-  rollback_added_paths
+  rollback_added_paths || return 1
   rollback_file_entries "$files" || return 1
   deploy_lock_take || return 1
   # Stage: a copy beside each destination, compared with its source.
@@ -3725,17 +3878,23 @@ rollback_put_back_files() {
   for entry in "${rollback_entries[@]}"; do
     staged="${entry}.orbit-rollback.$$"
     if [[ -d "$staged" && ! -L "$staged" ]]; then
+      # Once the live folder is being removed it has changed: if the switch
+      # does not finish, the staged copy is the only whole one and stays.
       if [[ -e "$entry" || -L "$entry" ]] && ! held_or_plain rm -rf -- "$entry"; then
+        changed=1 rollback_keep_staged="$staged"
         break
       fi
-      held_or_plain mv -- "$staged" "$entry" || break
+      if ! held_or_plain mv -- "$staged" "$entry"; then
+        changed=1 rollback_keep_staged="$staged"
+        break
+      fi
     else
       held_or_plain mv -f -- "$staged" "$entry" || break
     fi
     switched=$((switched + 1))
   done
   if ((switched < ${#rollback_entries[@]})); then
-    ((switched == 0)) || rb_files_text="partly put back"
+    ((switched == 0 && changed == 0)) || rb_files_text="partly put back"
     rollback_remove_staged
     deploy_lock_release
     return 1
@@ -3756,15 +3915,17 @@ rollback_put_back_files() {
   return 0
 }
 
-# rollback_restore_tail <file>: restore.sh's last non-empty stderr line.
+# rollback_restore_tail <file>: restore.sh's last non-empty stderr line,
+# into rb_restore_line.
 rollback_restore_tail() {
   local line last="" text
-  text="$(update_backup_tail "$1")"
+  update_backup_tail_into "$1"
+  text="$backup_tail_text"
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line//[[:cntrl:]]/}"
     [[ -z "$line" ]] || last="$line"
   done <<<"$text"
-  printf '%s' "${last:0:400}"
+  rb_restore_line="${last:0:400}"
 }
 
 # rollback_stop_app: at steps 4 and 5 orbit-app is stopped and orbit-db is
@@ -3798,9 +3959,10 @@ update_roll_back() {
 
   # The checks, reads only (decision 5).
   if [[ -d "$files" && ! -L "$files" ]] && is_regular_non_symlink_file "${files}/.env-orbit"; then
-    from_image="$(read_environment_value ORBIT_IMAGE "${files}/.env-orbit" 2>/dev/null)" || from_image=""
+    if read_environment_value_into ORBIT_IMAGE "${files}/.env-orbit" 2>/dev/null; then from_image="$environment_value"; fi
     [[ -z "$compose_project_name" ]] &&
-      project="$(read_environment_value COMPOSE_PROJECT_NAME "${files}/.env-orbit" 2>/dev/null)" &&
+      read_environment_value_into COMPOSE_PROJECT_NAME "${files}/.env-orbit" 2>/dev/null &&
+      project="$environment_value" &&
       [[ "$project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] && compose_project_name="$project"
   fi
   if [[ -z "$from_image" || "$from_image" != "$update_record_from_image" || ! "$compose_project_name" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
@@ -3809,14 +3971,22 @@ update_roll_back() {
   fi
   if ! held_run 60 docker image inspect --format '{{.Id}}' "$from_image" >/dev/null 2>&1; then
     rb_what_failed="the previous build's image is no longer on this machine"
-    [[ "$from_image" != *@sha256:* ]] || rb_command="docker pull $(printf '%q' "$from_image")"
+    if [[ "$from_image" == *@sha256:* ]]; then
+      printf -v rb_command 'docker pull %q' "$from_image"
+    fi
     rollback_stop_all
     return 1
   fi
 
   # 1. stop
   rb_what_failed="Orbit's containers could not be stopped"
-  update_write_record rolling-back stop || { rollback_stop_all; return 1; }
+  # A step whose record cannot be written is not taken: here compose stop
+  # did not run, so the containers are not known to be stopped.
+  if ! update_write_record rolling-back stop; then
+    rb_containers=unknown
+    rb_containers_text="may still be running"
+    return 1
+  fi
   if ! rollback_compose "$compose_up_timeout_seconds" stop; then
     rb_containers=unknown
     rb_containers_text="may still be running"
@@ -3842,9 +4012,16 @@ update_roll_back() {
 
   # 4. data, only when the new build was started
   if [[ "$reached" == started ]]; then
-    update_write_record rolling-back data || { rb_what_failed="the backup could not be restored"; rollback_stop_app; return 1; }
+    if ! update_write_record rolling-back data; then
+      # The table's "data, never ran".
+      rb_what_failed="the backup could not be restored"
+      rb_command="ORBIT_BACKUP_DIR=${quoted_dir} bash scripts/restore.sh ${quoted_backup}"
+      rollback_stop_app
+      return 1
+    fi
     local out=/dev/null err=/dev/null
-    if work="$(held_or_plain mktemp -d "${TMPDIR:-/tmp}/orbit-update-restore.XXXXXX")" && held_or_plain chmod 700 -- "$work"; then
+    if held_capture_line 0 mktemp -d "${TMPDIR:-/tmp}/orbit-update-restore.XXXXXX" && work="$held_out" &&
+      [[ -n "$work" ]] && held_or_plain chmod 700 -- "$work"; then
       out="${work}/out" err="${work}/err"
     else
       work=""
@@ -3856,7 +4033,7 @@ update_roll_back() {
       rb_data=restored
       rb_data_text="restored from ${quoted_backup}"
     else
-      [[ -z "$work" ]] || rb_restore_line="$(rollback_restore_tail "${work}/err")"
+      [[ -z "$work" ]] || rollback_restore_tail "${work}/err"
       [[ "${rollback_room:-}" != no ]] || rb_room_note=1
       if [[ -e .orbit-restore-pending || -e "${update_backup_dir}/.orbit-restore/restore.journal" ]]; then
         rb_data=interrupted
@@ -3886,7 +4063,7 @@ update_roll_back() {
     rollback_stop_app
     return 1
   fi
-  if [[ "$(read_environment_value DOCUMENT_SCAN_MODE 2>/dev/null || true)" == disabled ]]; then
+  if read_environment_value_into DOCUMENT_SCAN_MODE 2>/dev/null && [[ "$environment_value" == disabled ]]; then
     rollback_compose 60 rm -s -f orbit-clamav || true
   fi
   if ! quiet_wait_database || ! update_app_gate "$from_image" 0; then
@@ -3981,6 +4158,7 @@ update_fail_and_roll_back() {
   fi
   message="${message%.}"
   update_roll_back || true
+  held_capture_done
   update_rollback_report "$phase" "$component" "$reason" "$message"
   update_exit_status="${held_signal_status:-1}"
 }
@@ -5455,10 +5633,10 @@ case "${engine_outcome[status]}" in
     # The engine committed: from here a fresh install is rolled back on any
     # failure, this one included (#1456).
     [[ "${engine_outcome[fresh]:-}" != 1 ]] || rollback_armed=1
-    # An update committed: from here it rolls forward (#1518). An interrupt
-    # is recorded, not obeyed: the step under way ends (a pull or a wait at
-    # once; `compose up` only by itself), and the run ends as its failure,
-    # with the signal's exit status.
+    # An update committed: an interrupt is recorded, not obeyed (#1518): the
+    # step under way ends (a pull or a wait at once; `compose up` only by
+    # itself), then the update is rolled back (#1987) and the run ends as
+    # that step's failure, with the signal's exit status.
     if [[ "${engine_outcome[fresh]:-}" != 1 ]]; then
       trap 'stop_status=130' INT; trap 'stop_status=143' TERM; trap 'stop_status=129' HUP
       rolling_forward=1

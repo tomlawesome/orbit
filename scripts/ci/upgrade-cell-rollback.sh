@@ -77,7 +77,7 @@ cell_rollback_assert() {
   local running response
   running="$(docker inspect orbit --format '{{.Config.Image}}' 2>/dev/null || true)"
   [[ $running == "$OLD_IMAGE" ]] || fail assert previous-image-running "the running container image is not the previous release's"
-  response="$(curl --fail --silent --show-error "$BASE_URL/api/health" 2>&1 || true)"
+  response="$(curl --fail --silent --show-error --max-time 30 --max-filesize 65536 "$BASE_URL/api/health" 2>&1 || true)"
   jq --exit-status '.status == "ready" and .service == "orbit"' <<<"$response" >/dev/null 2>&1 ||
     fail assert previous-version-healthy "the previous version does not answer ready"
   cmp -s -- "$LOGDIR/env-orbit.before" "$TARGET/.env-orbit" ||
