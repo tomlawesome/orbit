@@ -28,6 +28,10 @@ being drawn restores cleanly: Orbit draws any missing picture again.
   lock a read-only file (NFSv4), repair cannot check for a running backup and
   refuses to start services, saying so; check that no backup, restore or
   export is running, then start Orbit by hand.
+- `orbit-install-backups`, where an update keeps its copy of the previous
+  files, must be an ordinary folder inside the Orbit folder, not another disk
+  or mount (an update refuses it before taking its backup); to keep backups on
+  another disk, use `ORBIT_BACKUP_DIR`.
 - The scripts read the settings in `.env-orbit`. If yours are in another
   file, set `ORBIT_ENV_FILE` to it when you run the script, the same way for
   every backup and restore.

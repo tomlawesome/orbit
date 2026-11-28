@@ -431,10 +431,15 @@ export class InstallTransaction {
     if (keptAbsolute !== undefined) {
       try {
         renameSync(this.originalDir, keptAbsolute);
-      } catch {
+      } catch (error) {
         rmSync(marker, { force: true });
+        // EXDEV: the destination is on another filesystem or mount, one that
+        // appeared after install.sh's host check refused such a folder (#2007).
+        // Any other cause keeps the plain wording.
+        const crossDevice = (error as NodeJS.ErrnoException | null)?.code === "EXDEV";
+        const cause = crossDevice ? " because it is on a different disk or mount from the folder" : "";
         throw new InstallTransactionRefusal(
-          `The previous files could not be kept at ${keepAt}; nothing was changed.`,
+          `The previous files could not be kept at ${keepAt}${cause}; nothing was changed.`,
           "unsafe-keep-destination",
           keepAt,
         );
