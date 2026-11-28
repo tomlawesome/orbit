@@ -25,7 +25,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { assetsRoot, imageRepository, makePreprovisionedDeployment, makeTarget, realPath, recognisedVolume, repositoryRoot, runInstall, scratchDir } from "./install-test-support.mjs";
+import { assetsRoot, imageRepository, makePreprovisionedDeployment, makeTarget, realPath, recognisedVolume, repositoryRoot, runInstall, scratchDir, terminalFailure } from "./install-test-support.mjs";
 import {
   FROM,
   NEW_IMAGE,

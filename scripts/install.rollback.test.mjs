@@ -72,7 +72,8 @@ describe("install.sh: the UI helper it sources after the commit (guarantee #5)",
     expect(stops, "containers=stopped needs a compose stop that ran").toHaveLength(1);
     const probes = composeCalls.filter((line) => / exec -T orbit-db\b.*pg_isready/u.test(line));
     const preflights = composeCalls.filter((line) => / run --rm --no-deps -T .*--entrypoint node orbit-app \/opt\/orbit\/cli\/orbit\.js update --preflight /u.test(line));
-    expect(composeCalls.filter((line) => !probes.includes(line) && !preflights.includes(line) && !stops.includes(line))).toEqual([]);
+    const measures = composeCalls.filter((line) => / run --rm --no-deps -T .*--entrypoint node orbit-app \/opt\/orbit\/cli\/orbit\.js update --measure /u.test(line));
+    expect(composeCalls.filter((line) => !probes.includes(line) && !preflights.includes(line) && !measures.includes(line) && !stops.includes(line))).toEqual([]);
     expect(preflights.length).toBeLessThanOrEqual(1);
     expect(composeCalls.join("\n")).not.toMatch(/ (up|start|restart|down|pull|create) /u);
   });
