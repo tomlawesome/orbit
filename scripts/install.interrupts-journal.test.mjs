@@ -472,6 +472,28 @@ describe("install.sh: the engine's own scratch names are cleared (redesign r3)",
     expect(result.stderr).toContain("This install was rolled back");
     expect(filesNamed(stateRoot, [".env-orbit"])).toEqual([]);
   });
+
+  // The deploy lock's own temporary file, `.orbit-engine.lock.XXXXXX` (mktemp's six characters), left in the folder by an
+  // installer killed while it waited for the lock: the installer's lock scratch, so the walk treats it as it treats
+  // `.orbit-engine.lock.stale-*` (removed, never moved, never on the moved line). Fails until the walk knows the name.
+  it("U5b: the deploy lock's temporary file, which was not there when the install began, appears during the run and the start fails: it is removed, not moved into moved/, and not on the moved line", () => {
+    const { targetDir, environment, before, stateRoot } = privateStateFixture();
+    const lockTemp = ".orbit-engine.lock.Ab12Cd";
+    expect(existsSync(join(targetDir, lockTemp))).toBe(false);
+    const result = runInstall(targetDir, {
+      ...environment,
+      ...committedCanned(),
+      FAKE_ENGINE_PERSON_WRITES: JSON.stringify({ path: lockTemp, content: "4242:00000000-0000-4000-8000-000000000000\n" }),
+      FAKE_COMPOSE_UP_FAIL: "1",
+    });
+    expect(result.status).toBe(1);
+    expect(existsSync(join(targetDir, lockTemp)), "removed from the folder").toBe(false);
+    expect(filesNamed(backupsDir(targetDir), [lockTemp]), "not in moved/ (nor anywhere under the backups)").toEqual([]);
+    expect(filesNamed(stateRoot, [lockTemp])).toEqual([]);
+    expect(result.stderr.split("\n").filter((line) => line.includes(lockTemp)), "never named").toEqual([]);
+    expect(result.stderr, "nothing else was foreign, so nothing was moved").not.toContain("Files this install did not write were moved");
+    expectFolderPutBack(result, targetDir, before);
+  });
 });
 
 describe("install.sh: the rollback names a missing journal (redesign r3)", () => {

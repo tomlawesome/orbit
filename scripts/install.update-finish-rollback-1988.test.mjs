@@ -1,0 +1,945 @@
+// #1988 rulings S and T (notes 75029, 75032, 75034): an interrupted rollback is
+// finished by the next update, and while it is unfinished a "do not start"
+// guard stands in the folder. Written from the specification alone, before the
+// change; expected to fail until it is built.
+//
+// Fixture: install-update-1988-fixture.mjs (a real update killed while the new
+// build starts; each test shapes a copy of that folder into a dead
+// `rolling-back` record), and the #1987 fixture for first rollbacks.
+//
+// Choices made here, where the rulings give no exact form:
+// - "On a terminal" is a real pty (runInstallOnTerminal; stdout and stderr
+//   arrive merged); "no terminal" is `setsid -w`, so /dev/tty cannot be opened
+//   wherever the suite runs (updateDetached). Runs killed with SIGKILL are
+//   spawned detached, so they have no terminal either.
+// - `<time>` is checked with TZ=UTC and the backup's mtime set to
+//   2026-11-27 10:15 UTC, as the ruling's own example: "27 November 2026, 10:15".
+// - "Nothing touched" is as in the #1988 resume suite: no change to the stack,
+//   no apply run, no backup.sh or restore.sh run, every file in the folder as
+//   it was, the record byte-for-byte, no dated folder the run made left.
+// - The exit status of "anything but yes" is 130, the No's at a fresh review
+//   (the K test). A closed terminal's exit status is not checked.
+// - A finishing run's terminal event is checked for `phase=backup
+//   component=backup state=failed` (today's refusal's phase and component) and
+//   its action; its reason is not checked.
+// - The `update rollback` line of a finishing run carries `backup=<the record's
+//   backup>`, as #1987's does.
+// - After a finishing run that is complete with data=restored, the second of
+//   #1987's closing lines is its "(data restored from <backup>)" form, also at
+//   step=health, where the earlier run restored it.
+// - The guard with no record: `<folder>` in its line is the guard folder's own
+//   path.
+// - The "then run the update again" line is printed whenever the record is
+//   left `rolling-back`, a finishing run that stops at the checks included
+//   (there the record is `rolling-back` already).
+
+import { spawn } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { baseEnvironment, installScript, makeFakeBin, readOptional, recognisedVolume, runInstallOnTerminal, scratchDir, terminalFailure } from "./install-test-support.mjs";
+import {
+  AGAIN_LINE,
+  FROM,
+  NOTHING_MORE,
+  NOT_READY,
+  REPAIR_LINE,
+  TO,
+  answer,
+  callIndex,
+  composeTrace,
+  envImage,
+  events,
+  expectStoppedLines,
+  installed,
+  isNoStartUp,
+  isStackStart,
+  isStackStop,
+  leftoverRecords,
+  lines,
+  listAll,
+  recordWritesInCalls,
+  restoreRuns,
+  update,
+  updateEnv,
+  writeOf,
+} from "./install-update-1987-fixture.mjs";
+import {
+  DOES_NOT_MATCH,
+  GUARD,
+  NEW_IMAGE,
+  OLD_IMAGE,
+  RUNNING_LINE,
+  addRecord,
+  backupRuns,
+  buildInterruptedTemplate,
+  callLines,
+  changesMade,
+  datedFolders,
+  expectGuard,
+  filesOnly,
+  folderState,
+  liveProcess,
+  makeGuard,
+  orbitLines,
+  planFields,
+  readRecord,
+  recordText,
+  recoveryCommands,
+  restoreCalls,
+  setLiveImage,
+  stagingNames,
+  stateBeforeUpdate,
+  stoppedFolder,
+  updateDetached,
+  updateKilledAt,
+  updateRecords,
+  writeRecord,
+} from "./install-update-1988-fixture.mjs";
+
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 3, hookTimeout: PROCESS_TEST_TIMEOUT_MS * 3 });
+
+beforeAll(buildInterruptedTemplate);
+
+// --- the lines the rulings give -------------------------------------------------------
+
+const VOLUME = recognisedVolume("orbit", OLD_IMAGE).volume;
+const TIME = "27 November 2026, 10:15";
+const TAKEN = Date.UTC(2026, 10, 27, 10, 15, 0) / 1000;
+const FINISH_COMMAND = "ORBIT_FINISH_ROLLBACK=yes ./update.sh";
+const PROMPT = 'Finish putting the previous version back? Only "yes" does; anything else changes nothing [yes/N]: ';
+const STRANGER = `${OLD_IMAGE.slice(0, OLD_IMAGE.indexOf("@"))}@sha256:${"9".repeat(64)}`;
+
+const ASKED_FIRST = `Orbit installer: an earlier update in this folder, to ${TO}, failed, and putting the previous version, ${FROM}, back was interrupted. This run finishes that; it does not update.`;
+const ASKED_SECOND = (backup) => `Orbit installer: it restores the backup ${backup}, taken ${TIME}. Anything Orbit stored after that is lost.`;
+const NOT_CHANGED = `Orbit installer: an earlier update in this folder, to ${TO}, failed, and putting the previous version, ${FROM}, back was interrupted. This run finishes that; it does not update. Your data is not changed.`;
+const STILL_NOT_BACK = "Orbit installer: the previous version is still not back, and Orbit should stay stopped. Run the update again to finish putting it back.";
+const REFUSED = (backup) =>
+  `Orbit installer: an earlier update in this folder, to ${TO}, failed, and putting the previous version back was interrupted. ${backup === null ? "" : `Finishing it restores the backup ${backup}, taken ${TIME}; anything Orbit stored after that is lost. `}Nothing was changed. To finish putting it back, run the command below from this folder.`;
+const COMMAND_LINE = (command) => `Orbit installer:   ${command}`;
+const UNDONE = `Orbit installer: the update to ${TO} that failed earlier has now been undone.`;
+const NOT_UNDONE = `Orbit installer: the update to ${TO} that failed earlier could not be undone this time either.`;
+const RUNNING_AGAIN = (backup) =>
+  backup === null
+    ? `Orbit installer: the previous version, ${FROM}, is running again with your settings and data as they were before the update.`
+    : `Orbit installer: the previous version, ${FROM}, is running again with your settings and data as they were before the update (data restored from ${backup}).`;
+const BODY_REFUSAL =
+  "Orbit installer: The last update's rollback was interrupted. Keep Orbit stopped and run bash scripts/restore.sh --recover (or bash scripts/restore.sh --finish if Orbit is running the restored data), then run the update again.";
+const GUARD_REMOVED = (dir) => `Orbit installer: a "do not start" guard left by an earlier rollback, ${join(dir, GUARD)}, was removed; no rollback is unfinished in this folder.`;
+
+// --- shaping a dead rolling-back record ----------------------------------------------
+
+/**
+ * A copy of the stopped folder whose record is a dead `rolling-back` one at `step`, with `reached`, naming the
+ * database volume; the backup's time is TAKEN. `guard`: the guard folder is there (default: when T says it stands,
+ * reached=started and the data step not done).
+ */
+function rollingBack({ step, reached = "started", guard } = {}) {
+  const folder = stoppedFolder();
+  writeRecord(folder, { state: "rolling-back", step, reached, "database-volume": VOLUME });
+  utimesSync(folder.backup, TAKEN, TAKEN);
+  if (guard ?? (reached === "started" && step !== "health")) makeGuard(folder.dir);
+  return folder;
+}
+const env = (extra = {}) => ({ TZ: "UTC", ...extra });
+const finish = (folder, extra = {}, args = []) => updateDetached(folder.dir, env({ ORBIT_FINISH_ROLLBACK: "yes", ...extra }), args);
+const unattended = (folder, extra = {}, args = []) => updateDetached(folder.dir, env(extra), args);
+const onTerminal = (folder, input, extra = {}) =>
+  runInstallOnTerminal(folder.dir, updateEnv(env({ FAKE_MV_LOG: join(scratchDir("mvlog-1988s"), "mv.jsonl"), ...extra })), input === undefined ? [] : [{ after: "[yes/N]: ", input }], ["--plain", "--update"]);
+
+const said = (result) => orbitLines(result.stderr);
+const terminalOf = (result) => terminalFailure(result.stdout) ?? "";
+const engineRuns = (result) => readOptional(join(result.logDir, "engine.log")).split("\n").filter(Boolean);
+const exactBackupRuns = (result) => backupRuns(result).filter((line) => line.trim() === "backup.sh");
+const rollbackLines = (result) => lines(result.stdout).filter((line) => line.startsWith("update rollback "));
+const pulls = (result) => callLines(result).filter((line) => /^docker (compose .* )?pull\b/u.test(line));
+const isGuardWrite = (line) => line.startsWith("mv ") && line.endsWith(`/${GUARD}/README.txt`);
+const isRollbackMove = (line) => line.startsWith("mv ") && line.includes(".orbit-rollback.");
+const isRestore = (line) => line.startsWith("restore.sh ");
+
+/** Nothing touched: exit 1, no change to the stack, no apply, backup or restore run, every file as it was, the record byte-for-byte, no new dated folder. */
+function expectUntouched(result, folder, { before, recordBefore, status = 1 }) {
+  expect(result.status, result.stderr).toBe(status);
+  expect(changesMade(result)).toEqual([]);
+  expect(engineRuns(result).filter((line) => line.includes('"--planned"') || line.includes(" install")), "no apply run").toEqual([]);
+  expect(filesOnly(folder.dir)).toEqual(before);
+  expect(recordText(folder)).toBe(recordBefore);
+  const had = new Set(Object.keys(before).map((name) => name.split("/")[1]).filter(Boolean));
+  expect(datedFolders(folder.dir).filter((name) => !had.has(name)), "a dated folder the run made").toEqual([]);
+}
+const snapshot = (folder) => ({ before: filesOnly(folder.dir), recordBefore: recordText(folder) });
+
+/** A finishing run that completed: the events, the line, no recovery command, action=retry, exit 1, the closing lines, the record and files/ gone. */
+function expectFinished(result, folder, { data }) {
+  expect(result.status, result.stderr).toBe(1);
+  const all = events(result.stdout);
+  expect(all).toContain("phase=rollback component=installer state=running reason=rollback action=rollback");
+  expect(all.some((line) => /^phase=rollback component=installer state=completed /u.test(line)), "a rollback completed event").toBe(true);
+  expect(rollbackLines(result)).toEqual([`update rollback result=complete files=restored containers=previous data=${data} backup=${folder.backup}`]);
+  expect(recoveryCommands(result.stdout)).toEqual([]);
+  expect(terminalOf(result)).toMatch(/^phase=backup component=backup state=failed /u);
+  expect(terminalOf(result)).toMatch(/ action=retry( |$)/u);
+  // It needs nothing from the new image: no plan run, no engine run, no backup, no pull, no plan line.
+  expect(lines(result.stdout).filter((line) => line.startsWith("update plan ") || line.startsWith("update backup ")), "no plan or backup line").toEqual([]);
+  expect(engineRuns(result), "no engine run").toEqual([]);
+  expect(backupRuns(result), "no backup").toEqual([]);
+  expect(pulls(result), "no pull").toEqual([]);
+  expect(said(result).slice(-3)).toEqual([UNDONE, RUNNING_AGAIN(data === "restored" ? folder.backup : null), NOTHING_MORE]);
+  expect(said(result)).not.toContain(AGAIN_LINE);
+  expect(leftoverRecords(folder.dir), "the record and files/ are gone").toEqual([]);
+  expect(listAll(join(folder.dir, "orbit-install-backups")).filter((path) => path.endsWith("update-added.list")), "update-added.list goes with the record").toEqual([]);
+  expect(listAll(folder.dir).filter((path) => path.includes(".orbit-rollback.")), "no staged copy left").toEqual([]);
+  expect(stagingNames(folder.dir), "no guard after a complete rollback").toEqual([]);
+  expect(envImage(folder.dir)).toBe(OLD_IMAGE);
+  expect(existsSync(folder.backup), "the backup is kept").toBe(true);
+}
+
+/** The next update after a finished rollback is a fresh one: its own backup, resume=no, exit 0. */
+function expectFreshUpdate(folder) {
+  const next = update(folder.dir);
+  expect(next.status, next.stderr).toBe(0);
+  expect(planFields(next.stdout).fields.resume).toBe("no");
+  expect(exactBackupRuns(next), "a new backup").toHaveLength(1);
+  expect(envImage(folder.dir)).toBe(NEW_IMAGE);
+}
+
+/** The restore a finishing run makes: once, the previous release's restore.sh, the record's backup and the three variables. */
+function expectOneRestore(result, folder) {
+  const runs = restoreRuns(result);
+  expect(runs, "restore.sh is called once").toHaveLength(1);
+  expect(runs[0]).toMatchObject({ argv: ["--yes", folder.backup], release: "installed", ORBIT_NONINTERACTIVE_RESTORE: "true", ORBIT_BACKUP_DIR: join(folder.dir, "backups"), ORBIT_RESTORE_HEALTH_SECONDS: "10", ORBIT_IMAGE: OLD_IMAGE });
+}
+
+// --- S: the finishing run -------------------------------------------------------------
+
+describe("ruling S: a dead `rolling-back` record is finished by the next update (#1988)", () => {
+  it.each(["stop", "files", "containers", "data", "health"])("reached=committed, step=%s: the one line, no question, no restore, backup or engine, the gate on the previous image, result=complete data=unchanged, action=retry, exit 1; the next update is a fresh one", (step) => {
+    const folder = rollingBack({ step, reached: "committed" });
+    const result = unattended(folder);
+    expect(said(result)).toContain(NOT_CHANGED);
+    expect(result.stderr).not.toContain("[yes/N]");
+    expect(restoreCalls(result), "no restore.sh").toEqual([]);
+    expectFinished(result, folder, { data: "unchanged" });
+    expect(callLines(result).some((line) => line.includes(" exec -T orbit-app node -e ") && line.includes("/api/health")), "the gate probed the previous build").toBe(true);
+    // T: with reached=committed no guard is made, at any point.
+    expect(composeTrace(result).filter((entry) => entry.staging.length > 0)).toEqual([]);
+    expect(callLines(result).filter(isGuardWrite)).toEqual([]);
+    expectFreshUpdate(folder);
+  });
+
+  it.each(["stop", "files", "containers", "data"])("reached=started, step=%s, ORBIT_FINISH_ROLLBACK=yes: the two lines and no question, restore.sh once with the record's backup, data=restored, the folder as before the update, the record gone; the next update is fresh", (step) => {
+    const folder = rollingBack({ step });
+    const result = finish(folder);
+    const at = said(result).indexOf(ASKED_FIRST);
+    expect(at, said(result).join("\n")).toBeGreaterThanOrEqual(0);
+    expect(said(result)[at + 1]).toBe(ASKED_SECOND(folder.backup));
+    expect(result.stderr).not.toContain("[yes/N]");
+    expectOneRestore(result, folder);
+    expectFinished(result, folder, { data: "restored" });
+    expect(folderState(folder.dir)).toEqual(stateBeforeUpdate());
+    expectFreshUpdate(folder);
+  });
+
+  it("reached=started, step=health: no question, the one line, no restore.sh, data=restored (the earlier run restored it), the guard left beside it removed", () => {
+    const folder = rollingBack({ step: "health", guard: true });
+    const result = unattended(folder);
+    expect(said(result)).toContain(NOT_CHANGED);
+    expect(result.stderr).not.toContain("[yes/N]");
+    expect(restoreCalls(result)).toEqual([]);
+    expectFinished(result, folder, { data: "restored" });
+    // T: the guard goes before the run's first step that changes anything, so the stack is never started beside it.
+    expect(composeTrace(result).filter((entry) => entry.staging.length > 0), "no Compose call with the guard there").toEqual([]);
+    expectFreshUpdate(folder);
+  });
+
+  it("reached=started, step=health, no guard: the same, and no guard is made", () => {
+    const folder = rollingBack({ step: "health", guard: false });
+    const result = unattended(folder);
+    expectFinished(result, folder, { data: "restored" });
+    expect(callLines(result).filter(isGuardWrite)).toEqual([]);
+  });
+
+  it("the work runs #1987's rollback again from its first step: stop, files, containers, data, health, each recorded first, under this run's pid", () => {
+    const folder = rollingBack({ step: "data" });
+    const result = finish(folder);
+    expect(result.status).toBe(1);
+    const calls = callLines(result);
+    const stop = callIndex(calls, isStackStop);
+    const files = callIndex(calls, isRollbackMove, stop);
+    const create = callIndex(calls, isNoStartUp, files);
+    const restore = callIndex(calls, isRestore, create);
+    const start = callIndex(calls, isStackStart, restore);
+    expect([stop, files, create, restore, start].every((index) => index >= 0), [stop, files, create, restore, start].join(" ")).toBe(true);
+    const writes = recordWritesInCalls(result);
+    expect(writes.map(({ fields }) => [fields.state, fields.step ?? ""].join(":"))).toEqual(["rolling-back:data", "rolling-back:stop", "rolling-back:files", "rolling-back:containers", "rolling-back:data", "rolling-back:health", "rolled-back:"]);
+    // The take-over: the record written with this run's pid, the same step and reached, before anything else.
+    expect(writes[0].at).toBeLessThan(stop);
+    expect(writes[0].fields.reached).toBe("started");
+    expect(writes[0].fields.pid).toMatch(/^\d+$/u);
+    expect(new Set(writes.map(({ fields }) => fields.pid)).size, "every write names this run").toBe(1);
+    expect(writeOf(writes, { step: "stop" }, writes[0].at + 1).at).toBeLessThan(stop);
+    expect(writeOf(writes, { step: "files" }, writes[0].at + 1).at).toBeLessThan(files);
+    expect(writeOf(writes, { step: "containers" }, writes[0].at + 1).at).toBeLessThan(create);
+    expect(writeOf(writes, { step: "data" }, writes[0].at + 1).at).toBeLessThan(restore);
+    expect(writeOf(writes, { step: "health" }, writes[0].at + 1).at).toBeLessThan(start);
+    // #1987 decision A reads the volume from the record in this run: listed by exact name before the create-only up.
+    const listing = callIndex(calls, (line) => line === `docker volume ls --filter name=^${VOLUME}$ --format {{.Name}}`, stop);
+    expect(listing).toBeGreaterThan(stop);
+    expect(listing).toBeLessThan(create);
+    // database-volume= on every write.
+    expect(writes.filter(({ fields }) => fields["database-volume"] !== VOLUME).map(({ fields }) => fields.state)).toEqual([]);
+  });
+
+  it("the bounds are the update's: ORBIT_RESTORE_HEALTH_SECONDS is the setting (300 when unset), and the short-of-room note is not printed", () => {
+    const folder = rollingBack({ step: "files" });
+    const result = finish(folder, { ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: undefined });
+    expect(restoreRuns(result).map((run) => run.ORBIT_RESTORE_HEALTH_SECONDS)).toEqual(["300"]);
+    expect(said(result).filter((line) => line.includes("short of room"))).toEqual([]);
+  });
+});
+
+describe("ruling S: consent before the backup is restored again (#1988)", () => {
+  it("on a terminal: the two lines, then the question; `yes` finishes it", async () => {
+    const folder = rollingBack({ step: "files" });
+    const result = await onTerminal(folder, "yes\r");
+    const out = lines(result.stdout);
+    const first = out.indexOf(ASKED_FIRST);
+    expect(first, result.stdout).toBeGreaterThanOrEqual(0);
+    expect(out[first + 1]).toBe(ASKED_SECOND(folder.backup));
+    expect(out[first + 2].startsWith(PROMPT), out[first + 2]).toBe(true);
+    expect(result.promptedInteractions).toBe(1);
+    expect(restoreRuns(result).map((run) => run.argv)).toEqual([["--yes", folder.backup]]);
+    expect(result.stdout).toContain(`update rollback result=complete files=restored containers=previous data=restored backup=${folder.backup}`);
+    expect(result.status).toBe(1);
+    expect(leftoverRecords(folder.dir)).toEqual([]);
+    expect(envImage(folder.dir)).toBe(OLD_IMAGE);
+    expect(stagingNames(folder.dir)).toEqual([]);
+  });
+
+  it.each([
+    ["no", "no\r"],
+    ["an empty line", "\r"],
+    ["`YES`", "YES\r"],
+    ["end of input", "\x04"],
+  ])("on a terminal, %s: nothing touched, the record byte-for-byte, no Compose change, no restore.sh, no new dated folder, the guard as it was, the still-not-back line last, exit 130; the next run asks again", async (_label, input) => {
+    const folder = rollingBack({ step: "files" });
+    const shape = snapshot(folder);
+    const result = await onTerminal(folder, input);
+    expect(result.promptedInteractions).toBe(1);
+    expectUntouched(result, folder, { ...shape, status: 130 });
+    expect(restoreRuns(result)).toEqual([]);
+    expect(orbitLines(result.stdout).at(-1)).toBe(STILL_NOT_BACK);
+    expectGuard(folder.dir);
+    const again = await onTerminal(folder, "no\r");
+    expect(lines(again.stdout).some((line) => line.startsWith(PROMPT)), "the next run asks again").toBe(true);
+    expect(recordText(folder)).toBe(shape.recordBefore);
+  });
+
+  it("a closed terminal at the question: nothing touched, the record byte-for-byte, no restore.sh, no new dated folder, the guard as it was", async () => {
+    const folder = rollingBack({ step: "files" });
+    const shape = snapshot(folder);
+    const result = await closedAtQuestion(folder);
+    expect(result.asked, result.stdout).toBe(true);
+    expect(changesMade(result)).toEqual([]);
+    expect(restoreRuns(result)).toEqual([]);
+    expect(filesOnly(folder.dir)).toEqual(shape.before);
+    expect(recordText(folder)).toBe(shape.recordBefore);
+    expect(datedFolders(folder.dir)).toEqual([folder.stamp]);
+    expectGuard(folder.dir);
+  });
+
+  it("no terminal and no variable: the refusal with the data sentence, recovery-command ORBIT_FINISH_ROLLBACK=yes ./update.sh, action=repair, exit 1, nothing touched; that command finishes it", () => {
+    const folder = rollingBack({ step: "files" });
+    const shape = snapshot(folder);
+    const result = unattended(folder);
+    expectUntouched(result, folder, shape);
+    const at = said(result).indexOf(REFUSED(folder.backup));
+    expect(at, said(result).join("\n")).toBeGreaterThanOrEqual(0);
+    expect(said(result)[at + 1]).toBe(COMMAND_LINE(FINISH_COMMAND));
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${FINISH_COMMAND}`]);
+    expect(terminalOf(result)).toMatch(/ action=repair .*recovery=command$/u);
+    expectGuard(folder.dir);
+    // Running exactly that command finishes it.
+    const finished = finish(folder);
+    expectOneRestore(finished, folder);
+    expectFinished(finished, folder, { data: "restored" });
+  });
+
+  it.each(["1", "true", "YES", ""])("ORBIT_FINISH_ROLLBACK=%j is as if unset: the no-terminal refusal, nothing touched", (value) => {
+    const folder = rollingBack({ step: "containers" });
+    const shape = snapshot(folder);
+    const result = unattended(folder, { ORBIT_FINISH_ROLLBACK: value });
+    expectUntouched(result, folder, shape);
+    expect(said(result)).toContain(REFUSED(folder.backup));
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${FINISH_COMMAND}`]);
+  });
+
+  it.each([
+    ["a restore needed", "started", true],
+    ["a restore needed, with ORBIT_FINISH_ROLLBACK=yes", "started", true, { ORBIT_FINISH_ROLLBACK: "yes" }],
+    ["no restore needed", "committed", false],
+  ])("--plan, %s: the refusal, nothing touched, exit 1", (_label, reached, restores, extra = {}) => {
+    const folder = rollingBack({ step: "files", reached });
+    const shape = snapshot(folder);
+    const result = unattended(folder, extra, ["--plan"]);
+    expectUntouched(result, folder, shape);
+    const command = restores ? FINISH_COMMAND : "./update.sh";
+    const at = said(result).indexOf(REFUSED(restores ? folder.backup : null));
+    expect(at, said(result).join("\n")).toBeGreaterThanOrEqual(0);
+    expect(said(result)[at + 1]).toBe(COMMAND_LINE(command));
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${command}`]);
+    expect(terminalOf(result)).toMatch(/ action=repair /u);
+  });
+});
+
+/** The update on a pty, whose terminal is closed (the `script` holding it killed) once the question is shown; resolves when the run has ended. */
+function closedAtQuestion(folder) {
+  const binDir = makeFakeBin();
+  const logDir = scratchDir("log-1988-closed");
+  const environment = { ...baseEnvironment(binDir, logDir), ...updateEnv(env()) };
+  return new Promise((resolve, reject) => {
+    const child = spawn("script", ["-qeE", "never", "-c", `bash ${installScript} --plain --update`, "/dev/null"], { cwd: folder.dir, env: environment });
+    let stdout = "";
+    let asked = false;
+    const deadline = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`the run did not reach the question:\n${stdout}`));
+    }, 60_000);
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      if (!asked && stdout.includes("[yes/N]: ")) {
+        asked = true;
+        child.kill("SIGKILL");
+      }
+    });
+    child.on("error", reject);
+    child.on("close", async () => {
+      clearTimeout(deadline);
+      // Wait for every process still working in the folder (the installer and its children) to end.
+      for (let tries = 0; tries < 300 && processesIn(folder.dir) > 0; tries += 1) await new Promise((done) => setTimeout(done, 100));
+      resolve({ asked, stdout, logDir, calls: readOptional(join(logDir, "calls.log")) });
+    });
+  });
+}
+/** Processes whose working folder is `dir`. */
+function processesIn(dir) {
+  let count = 0;
+  for (const pid of readdirSync("/proc").filter((name) => /^\d+$/u.test(name))) {
+    try {
+      if (readlinkSync(`/proc/${pid}/cwd`) === dir) count += 1;
+    } catch {
+      // gone, or not ours
+    }
+  }
+  return count;
+}
+
+describe("ruling S: the checks before anything is touched (#1988)", () => {
+  const recordChanges = [
+    ["no step line", { step: null }],
+    ["a step that is not one of the five", { step: "rewind" }],
+    ["no reached line", { reached: null }],
+    ["a reached that is neither committed nor started", { reached: "backed-up" }],
+    ["no from-image line", { "from-image": null }],
+    ["no database-volume line (no release writes one without it)", { "database-volume": null }],
+    ["a relative backup path, the backup to be restored", { backup: "backups/orbit.tar" }],
+    ["no backup line, the backup to be restored", { backup: null }],
+  ];
+  it.each(recordChanges)("%s: the does-not-match refusal, the folder byte-for-byte, nothing run", (_label, changes) => {
+    const folder = rollingBack({ step: "files" });
+    writeRecord(folder, changes);
+    const shape = snapshot(folder);
+    const result = finish(folder);
+    expectUntouched(result, folder, shape);
+    expect(said(result)).toContain(DOES_NOT_MATCH);
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
+  });
+
+  const folderChanges = [
+    ["files/ is missing", (folder) => rmSync(folder.filesDir, { recursive: true })],
+    [
+      "files/ is a link to a real folder",
+      (folder) => {
+        const elsewhere = join(scratchDir("files-elsewhere"), "files");
+        mkdirSync(elsewhere);
+        writeFileSync(join(elsewhere, ".env-orbit"), readFileSync(join(folder.filesDir, ".env-orbit")));
+        rmSync(folder.filesDir, { recursive: true });
+        symlinkSync(elsewhere, folder.filesDir);
+      },
+    ],
+    ["files/.env-orbit is missing", (folder) => rmSync(join(folder.filesDir, ".env-orbit"))],
+    [
+      "files/.env-orbit is a link",
+      (folder) => {
+        const target = join(scratchDir("env-elsewhere"), ".env-orbit");
+        writeFileSync(target, readFileSync(join(folder.filesDir, ".env-orbit")));
+        rmSync(join(folder.filesDir, ".env-orbit"));
+        symlinkSync(target, join(folder.filesDir, ".env-orbit"));
+      },
+    ],
+    ["files/.env-orbit names another image than from-image", (folder) => writeFileSync(join(folder.filesDir, ".env-orbit"), `ORBIT_IMAGE=${STRANGER}\n`, { mode: 0o600 })],
+    ["the live ORBIT_IMAGE is neither from-image nor to-image", (folder) => setLiveImage(folder.dir, STRANGER)],
+    // T: the staging entries allowed beside a dead rolling-back record are none, or the guard alone in its exact shape.
+    [
+      "the guard is a link to a folder in the guard's shape",
+      (folder) => {
+        rmSync(join(folder.dir, GUARD), { recursive: true });
+        const elsewhere = scratchDir("guard-elsewhere");
+        makeGuard(elsewhere);
+        symlinkSync(join(elsewhere, GUARD), join(folder.dir, GUARD));
+      },
+    ],
+    [
+      "the guard is a file",
+      (folder) => {
+        rmSync(join(folder.dir, GUARD), { recursive: true });
+        writeFileSync(join(folder.dir, GUARD), "not a folder\n", { mode: 0o600 });
+      },
+    ],
+    ["the guard holds something besides README.txt", (folder) => writeFileSync(join(folder.dir, GUARD, "notes.txt"), "x\n", { mode: 0o600 })],
+    ["a second staging folder beside the guard", (folder) => mkdirSync(join(folder.dir, ".orbit-install-staging.abc123"), { mode: 0o700 })],
+    ["a staging folder that is not the guard, and no guard", (folder) => {
+      rmSync(join(folder.dir, GUARD), { recursive: true });
+      mkdirSync(join(folder.dir, ".orbit-install-staging.abc123"), { mode: 0o700 });
+    }],
+  ];
+  it.each(folderChanges)("%s: the does-not-match refusal, the folder byte-for-byte, nothing run", (_label, change) => {
+    const folder = rollingBack({ step: "files" });
+    change(folder);
+    const shape = snapshot(folder);
+    const linkBefore = lstatSync(join(folder.dir, GUARD), { throwIfNoEntry: false })?.isSymbolicLink() ?? null;
+    const result = finish(folder);
+    expectUntouched(result, folder, shape);
+    expect(said(result)).toContain(DOES_NOT_MATCH);
+    if (linkBefore !== null) expect(lstatSync(join(folder.dir, GUARD)).isSymbolicLink()).toBe(linkBefore);
+  });
+
+  it.each([
+    ["the marker", (folder) => writeFileSync(join(folder.dir, ".orbit-restore-pending"), "restore in progress\n")],
+    [
+      "the journal",
+      (folder) => {
+        mkdirSync(join(folder.dir, "backups", ".orbit-restore"), { recursive: true });
+        writeFileSync(join(folder.dir, "backups", ".orbit-restore", "restore.journal"), "journal\n");
+      },
+    ],
+  ])("a restore under way (%s): the body's refusal word for word, recovery-command the recover command, action=repair, nothing touched", (_label, shapeIt) => {
+    const folder = rollingBack({ step: "data" });
+    shapeIt(folder);
+    const shape = snapshot(folder);
+    const result = finish(folder);
+    expectUntouched(result, folder, shape);
+    expect(said(result)).toContain(BODY_REFUSAL);
+    expect(recoveryCommands(result.stdout)).toEqual(["recovery-command: bash scripts/restore.sh --recover"]);
+    expect(terminalOf(result)).toMatch(/ action=repair .*recovery=command$/u);
+  });
+
+  it("a restore under way, the backup folder not <folder>/backups: ORBIT_BACKUP_DIR=<dir> in front of the command", () => {
+    const folder = rollingBack({ step: "data" });
+    const elsewhere = join(folder.dir, "deep", "nested", "backups");
+    mkdirSync(join(elsewhere, ".orbit-restore"), { recursive: true });
+    writeFileSync(join(elsewhere, ".orbit-restore", "restore.journal"), "journal\n");
+    const shape = snapshot(folder);
+    const result = finish(folder, { ORBIT_BACKUP_DIR: "deep/nested/backups" });
+    expectUntouched(result, folder, shape);
+    expect(result.stderr).toContain("The last update's rollback was interrupted.");
+    expect(recoveryCommands(result.stdout)).toHaveLength(1);
+    expect(recoveryCommands(result.stdout)[0]).toMatch(/^recovery-command: ORBIT_BACKUP_DIR=\S+\/deep\/nested\/backups bash scripts\/restore\.sh --recover$/u);
+  });
+
+  it("the backup is gone and will be restored: the resume's no-longer-there refusal, naming the file, nothing touched", () => {
+    const folder = rollingBack({ step: "containers" });
+    rmSync(folder.backup);
+    const shape = snapshot(folder);
+    const result = finish(folder);
+    expectUntouched(result, folder, shape);
+    expect(result.stderr).toContain(folder.backup);
+    expect(said(result)).not.toContain(DOES_NOT_MATCH);
+    expect(restoreCalls(result)).toEqual([]);
+  });
+
+  it("the backup is gone and none is needed (reached=committed): the run completes", () => {
+    const folder = rollingBack({ step: "containers", reached: "committed" });
+    rmSync(folder.backup);
+    const result = unattended(folder);
+    expect(result.status).toBe(1);
+    expect(rollbackLines(result).join("\n")).toMatch(/^update rollback result=complete files=restored containers=previous data=unchanged /u);
+    expect(leftoverRecords(folder.dir)).toEqual([]);
+  });
+
+  it("a live `rolling-back` record: the running line, as before", () => {
+    const folder = rollingBack({ step: "files" });
+    const owner = liveProcess();
+    writeRecord(folder, { pid: String(owner.pid), "pid-start": owner.start });
+    const shape = snapshot(folder);
+    const result = finish(folder);
+    expectUntouched(result, folder, shape);
+    expect(said(result)).toContain(RUNNING_LINE(owner.pid));
+  });
+
+  it("two dead unfinished records: the does-not-match refusal, as before", () => {
+    const folder = rollingBack({ step: "files" });
+    addRecord(folder.dir, "20261126T090000Z", { "from-image": OLD_IMAGE, "to-image": NEW_IMAGE, backup: folder.backup, state: "rolling-back", step: "files", reached: "started", "database-volume": VOLUME });
+    const shape = snapshot(folder);
+    const result = finish(folder);
+    expectUntouched(result, folder, shape);
+    expect(said(result)).toContain(DOES_NOT_MATCH);
+  });
+});
+
+describe("ruling S: the restore at step=data, a restore under way, and the way out (#1988)", () => {
+  it("the journey: a rollback killed during its restore, then the marker and journal removed as --recover leaves them, then the update asks, restores and completes", async () => {
+    const dir = installed();
+    const stateDir = scratchDir("state-1988-journey");
+    const killed = await updateKilledAt(dir, { ...NOT_READY, FAKE_STATE_DIR: stateDir, FAKE_RESTORE_DELAY_MS: "60000" }, "hung-restore");
+    expect(killed.signalSent).toBe(true);
+    const [recordPath] = updateRecords(dir);
+    const folder = { dir, recordPath: join(dir, "orbit-install-backups", recordPath), stamp: recordPath.split("/")[0] };
+    folder.filesDir = join(dir, "orbit-install-backups", folder.stamp, "files");
+    expect(readRecord(folder)).toMatchObject({ state: "rolling-back", step: "data", reached: "started", "database-volume": VOLUME });
+    folder.backup = readRecord(folder).backup;
+    expectGuard(dir, "the guard a rollback killed during its restore leaves");
+    // A restore under way: the body's refusal.
+    writeFileSync(join(dir, ".orbit-restore-pending"), "restore in progress\n");
+    const refused = finish(folder);
+    expect(refused.status).toBe(1);
+    expect(said(refused)).toContain(BODY_REFUSAL);
+    expect(restoreCalls(refused)).toEqual([]);
+    // As `restore.sh --recover` leaves it: no marker, no journal; nothing shows the restore finished.
+    rmSync(join(dir, ".orbit-restore-pending"));
+    utimesSync(folder.backup, TAKEN, TAKEN);
+    const result = await onTerminal(folder, "yes\r");
+    expect(lines(result.stdout)).toContain(ASKED_SECOND(folder.backup));
+    expect(restoreRuns(result).map((run) => run.argv)).toEqual([["--yes", folder.backup]]);
+    expect(result.stdout).toContain(`update rollback result=complete files=restored containers=previous data=restored backup=${folder.backup}`);
+    expect(leftoverRecords(dir)).toEqual([]);
+    expect(stagingNames(dir)).toEqual([]);
+    expect(envImage(dir)).toBe(OLD_IMAGE);
+  });
+
+  it("at step=data with neither marker nor journal (after --finish, say), the backup is restored again", () => {
+    const folder = rollingBack({ step: "data" });
+    const result = finish(folder);
+    expectOneRestore(result, folder);
+    expectFinished(result, folder, { data: "restored" });
+  });
+});
+
+describe("ruling S: a finishing run that cannot finish is not waved through (#1988)", () => {
+  /** The stop lines of a finishing run: "this time either", #1987's four lines, the line that sends the person back. */
+  const expectNotUndone = (result, rows) => {
+    expect(said(result)).not.toContain(UNDONE);
+    expectStoppedLines(result, { first: NOT_UNDONE, ...rows });
+  };
+  /** A state folder in which the fakes see the rollback's stop (no update `up` runs in a finishing run). */
+  const rollbackState = () => {
+    const stateDir = scratchDir("state-1988-finish");
+    writeFileSync(join(stateDir, "up-called"), "");
+    return stateDir;
+  };
+
+  it("the previous build never reports ready: result=incomplete, step=health, the lines; a third run tries again and, healthy, completes with no restore", () => {
+    const folder = rollingBack({ step: "containers" });
+    const result = finish(folder, { FAKE_HEALTH_ANSWERS: JSON.stringify({ "*": [answer(503, { status: "starting", service: "orbit" })] }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3" });
+    expect(result.status).toBe(1);
+    expect(rollbackLines(result)).toEqual([`update rollback result=incomplete files=restored containers=stopped data=restored backup=${folder.backup}`]);
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
+    expect(terminalOf(result)).toMatch(/ action=repair /u);
+    expectNotUndone(result, {
+      whatFailed: "the previous version did not report ready within 3 s",
+      files: "the previous version's",
+      containers: "stopped, except the database",
+      data: `restored from ${folder.backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(readRecord(folder)).toMatchObject({ state: "rolling-back", step: "health", reached: "started" });
+    expect(stagingNames(folder.dir), "the data step succeeded: no guard").toEqual([]);
+    const third = unattended(folder);
+    expect(said(third)).toContain(NOT_CHANGED);
+    expect(restoreCalls(third)).toEqual([]);
+    expectFinished(third, folder, { data: "restored" });
+  });
+
+  it("restore.sh fails: step=data, data=unchanged, the repair line, the guard stays; a third run asks again", () => {
+    const folder = rollingBack({ step: "files" });
+    const result = finish(folder, { FAKE_RESTORE_EXIT: "1" });
+    expect(rollbackLines(result)).toEqual([`update rollback result=incomplete files=restored containers=stopped data=unchanged backup=${folder.backup}`]);
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
+    expectNotUndone(result, {
+      whatFailed: "the backup could not be restored",
+      files: "the previous version's",
+      containers: "stopped, except the database",
+      data: `not restored; the backup is ${folder.backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(readRecord(folder)).toMatchObject({ state: "rolling-back", step: "data", reached: "started" });
+    expectGuard(folder.dir);
+    const third = unattended(folder);
+    expect(said(third)).toContain(REFUSED(folder.backup));
+  });
+
+  it("the database volume is missing: no up, no volume created, the containers row, the record left rolling-back", () => {
+    const folder = rollingBack({ step: "containers" });
+    const result = finish(folder, { FAKE_VOLUME_GONE: "1" });
+    expect(result.status).toBe(1);
+    expect(callLines(result).some(isNoStartUp), "no up").toBe(false);
+    expect(callLines(result).filter((line) => line.startsWith("docker volume create"))).toEqual([]);
+    expect(rollbackLines(result)).toEqual([`update rollback result=incomplete files=restored containers=stopped data=unchanged backup=${folder.backup}`]);
+    expectNotUndone(result, {
+      whatFailed: `Orbit's database volume, ${VOLUME}, is missing or could not be checked, and an empty one was not created`,
+      files: "the previous version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${folder.backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(readRecord(folder)).toMatchObject({ state: "rolling-back", step: "containers" });
+    expect(restoreCalls(result)).toEqual([]);
+    expectGuard(folder.dir);
+  });
+
+  it("the previous image is missing: no pull, the docker pull command, the record left rolling-back", () => {
+    const folder = rollingBack({ step: "containers" });
+    const recordBefore = readRecord(folder);
+    const result = finish(folder, { FAKE_STATE_DIR: rollbackState(), FAKE_IMAGE_GONE_AFTER_UP: OLD_IMAGE });
+    expect(result.status).toBe(1);
+    expect(pulls(result)).toEqual([]);
+    expect(rollbackLines(result)[0]).toMatch(/^update rollback result=incomplete /u);
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: docker pull ${OLD_IMAGE}`]);
+    expect(said(result)).toContain(NOT_UNDONE);
+    expect(said(result)).toContain(COMMAND_LINE(`docker pull ${OLD_IMAGE}`));
+    expect(said(result).at(-1)).toBe(AGAIN_LINE);
+    expect(readRecord(folder).state).toBe("rolling-back");
+    expect(readRecord(folder).reached).toBe(recordBefore.reached);
+  });
+});
+
+describe("ruling S: the files step can be run again (#1988)", () => {
+  it("a rollback killed after its first switch (.env-orbit) and before the moves: update-added.list was saved first; the finishing run moves every added path to update-added/ and leaves no staged copy", async () => {
+    const dir = installed();
+    // The folder before the update lacks scripts/end-maintenance.sh; the new release lists and writes it.
+    rmSync(join(dir, "scripts", "end-maintenance.sh"));
+    const before = folderState(dir);
+    const stateDir = scratchDir("state-1988-switch");
+    const killed = await updateKilledAt(dir, { ...NOT_READY, FAKE_STATE_DIR: stateDir, FAKE_MV_HANG_AFTER_SWITCH: ".env-orbit" }, "hung-switch");
+    expect(killed.signalSent).toBe(true);
+    const [recordPath] = updateRecords(dir);
+    const stamp = recordPath.split("/")[0];
+    const folder = { dir, stamp, recordPath: join(dir, "orbit-install-backups", recordPath), filesDir: join(dir, "orbit-install-backups", stamp, "files") };
+    expect(readRecord(folder)).toMatchObject({ state: "rolling-back", step: "files", reached: "started" });
+    folder.backup = readRecord(folder).backup;
+    const list = join(dir, "orbit-install-backups", stamp, "update-added.list");
+    expect(existsSync(list), "update-added.list saved before anything was switched").toBe(true);
+    expect(readFileSync(list, "utf8")).toContain("scripts/end-maintenance.sh");
+    expect(existsSync(join(dir, "scripts", "end-maintenance.sh")), "the kill left the added path in place").toBe(true);
+    const result = finish(folder);
+    expectFinished(result, folder, { data: "restored" });
+    expect(existsSync(join(dir, "scripts", "end-maintenance.sh")), "the added path is moved out").toBe(false);
+    expect(existsSync(join(dir, "orbit-install-backups", stamp, "update-added", "scripts", "end-maintenance.sh"))).toBe(true);
+    expect(folderState(dir)).toEqual(before);
+  });
+
+  it("staged copies a killed put-back left (<name>.orbit-rollback.<old pid>) are removed before staging again", () => {
+    const folder = rollingBack({ step: "files" });
+    const oldPid = readRecord(folder).pid ?? "424242";
+    writeRecord(folder, { pid: oldPid, "pid-start": "1" });
+    writeFileSync(join(folder.dir, `.env-orbit.orbit-rollback.${oldPid}`), "ORBIT_IMAGE=half-staged\n", { mode: 0o600 });
+    mkdirSync(join(folder.dir, `.orbit-secrets.orbit-rollback.${oldPid}`), { mode: 0o700 });
+    const result = finish(folder);
+    expectFinished(result, folder, { data: "restored" });
+  });
+
+  it("an update's rollback saves update-added.list in the record's folder, by temporary file and rename, before its first switch", () => {
+    const result = update(installed(), NOT_READY);
+    expect(result.status).toBe(1);
+    const calls = callLines(result);
+    const saved = callIndex(calls, (line) => line.startsWith("mv ") && line.endsWith("/update-added.list") && !/ \S*update-added\.list /u.test(`${line.slice(0, line.lastIndexOf(" "))} `));
+    const switched = callIndex(calls, isRollbackMove);
+    expect(saved, calls.filter((line) => line.startsWith("mv ")).join("\n")).toBeGreaterThanOrEqual(0);
+    expect(saved).toBeLessThan(switched);
+  });
+});
+
+describe("ruling S: a finishing run that is itself killed (#1988)", () => {
+  it.each([
+    ["in its containers step", "hung-no-start-up", { FAKE_HANG_NO_START_UP: "1" }],
+    ["during its restore", "hung-restore", { FAKE_RESTORE_DELAY_MS: "60000" }],
+    ["after its take-over (its first record write)", "hung-record-write", { FAKE_MV_HANG_RECORD_WRITE: "2" }],
+  ])("killed %s: one record, in the original folder, rolling-back, naming the killed run's pid; the next run finishes it", async (_label, marker, extra) => {
+    const folder = rollingBack({ step: "files" });
+    const before = readRecord(folder);
+    const killed = await updateKilledAt(folder.dir, env({ ORBIT_FINISH_ROLLBACK: "yes", FAKE_STATE_DIR: scratchDir(`state-1988-finish-${marker}`), ...extra }), marker);
+    expect(killed.signalSent, `killed at ${marker}`).toBe(true);
+    expect(updateRecords(folder.dir).filter((path) => /^[^/]+\/update-record$/u.test(path))).toEqual([`${folder.stamp}/update-record`]);
+    expect(datedFolders(folder.dir)).toEqual([folder.stamp]);
+    const left = readRecord(folder);
+    expect(left.state).toBe("rolling-back");
+    expect(left.reached).toBe("started");
+    expect(left.backup).toBe(folder.backup);
+    expect(left.pid, "the killed finishing run's pid").toMatch(/^\d+$/u);
+    expect(left.pid).not.toBe(before.pid);
+    expect(existsSync(`/proc/${left.pid}`)).toBe(false);
+    expect(existsSync(join(folder.filesDir, ".env-orbit"))).toBe(true);
+    const next = finish(folder);
+    expectFinished(next, folder, { data: "restored" });
+  });
+});
+
+describe("ruling S: database-volume= in the record (#1988)", () => {
+  it("an update writes database-volume=<name> on every record write once the engine's outcome is known", () => {
+    const result = update(installed(), NOT_READY);
+    expect(result.status).toBe(1);
+    const writes = recordWritesInCalls(result).map(({ fields }) => fields);
+    const after = writes.slice(writes.findIndex((fields) => fields.state === "committed"));
+    expect(after.length, writes.map((fields) => fields.state).join(",")).toBeGreaterThan(1);
+    expect(after.filter((fields) => fields["database-volume"] !== VOLUME).map((fields) => fields.state)).toEqual([]);
+  });
+});
+
+// --- T: the guard in a first rollback ------------------------------------------------
+
+describe("ruling T: the rollback's \"do not start\" guard (#1988)", () => {
+  const rollbackStart = (result) => callIndex(callLines(result), isStackStop, callIndex(callLines(result), (line) => line.startsWith("docker compose ") && / up\b/u.test(line) && !line.includes("--no-start")));
+
+  it("made after the stop and before the record is written step=files and the first file is switched; there during the restore; gone before the start", () => {
+    const targetDir = installed();
+    const result = update(targetDir, NOT_READY);
+    expect(result.status).toBe(1);
+    const calls = callLines(result);
+    const stop = rollbackStart(result);
+    const made = callIndex(calls, isGuardWrite, stop);
+    const switched = callIndex(calls, isRollbackMove, stop);
+    expect(stop).toBeGreaterThanOrEqual(0);
+    expect(made, "README.txt moved into the guard (temporary file, rename)").toBeGreaterThan(stop);
+    expect(made).toBeLessThan(switched);
+    const writes = recordWritesInCalls(result);
+    expect(writeOf(writes, { step: "files" }, stop).at).toBeGreaterThan(made);
+    expect(calls[made].split(" ").at(-2), "written by a temporary file").not.toMatch(/README\.txt$/u);
+    const trace = composeTrace(result);
+    const create = trace.findIndex((entry) => entry.sub === "up" && entry.argv.includes("--no-start"));
+    expect(trace[create].staging, "the guard at the create-only up").toEqual([GUARD]);
+    expect(restoreRuns(result).map((run) => run.staging), "the guard while the restore runs").toEqual([[GUARD]]);
+    const start = trace.findIndex((entry, index) => index > create && entry.sub === "start" && !entry.argv.some((arg) => arg.startsWith("orbit-")));
+    expect(start).toBeGreaterThan(create);
+    expect(trace[start].staging, "the guard is gone before compose start").toEqual([]);
+    expect(writeOf(writes, { step: "health" }, stop).at).toBeLessThan(callIndex(calls, isStackStart, callIndex(calls, isRestore)));
+    expect(stagingNames(targetDir)).toEqual([]);
+  });
+
+  it("its shape: the name, a real folder, mode 700, one regular file README.txt, mode 600, the three lines", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1" });
+    expect(result.status).toBe(1);
+    expect(stagingNames(targetDir)).toEqual([GUARD]);
+    expectGuard(targetDir);
+  });
+
+  it("reached=committed: no guard at any step, nor at the end", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { FAKE_COMPOSE_CONFIG_FAIL: "1" });
+    expect(result.status).toBe(1);
+    expect(callLines(result).filter(isGuardWrite)).toEqual([]);
+    expect(composeTrace(result).filter((entry) => entry.staging.length > 0)).toEqual([]);
+    expect(stagingNames(targetDir)).toEqual([]);
+  });
+
+  it("the stop fails: no guard is made (it is made only after the stop has succeeded)", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_COMPOSE_STOP_ALL_FAIL: "1" });
+    expect(result.status).toBe(1);
+    expect(callLines(result).filter(isGuardWrite)).toEqual([]);
+  });
+
+  it("it cannot be made: no file is switched, the files row, the record at step=stop", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_GUARD: "1" });
+    expect(result.status).toBe(1);
+    expect(callLines(result).filter(isRollbackMove), "no file switched").toEqual([]);
+    expect(rollbackLines(result)[0]).toMatch(/^update rollback result=incomplete files=kept containers=stopped data=unchanged /u);
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
+    const backup = /backup=(\S+)$/u.exec(rollbackLines(result)[0])[1];
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the previous files could not be put back",
+      files: "the new version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command: REPAIR_LINE,
+    });
+    const [recordPath] = updateRecords(targetDir);
+    expect(readRecord({ recordPath: join(targetDir, "orbit-install-backups", recordPath) })).toMatchObject({ state: "rolling-back", step: "stop", reached: "started" });
+    expect(envImage(targetDir)).toBe(NEW_IMAGE);
+  });
+
+  it.each([
+    ["is refused before it changes anything", { FAKE_RESTORE_EXIT: "1" }, "unchanged"],
+    ["fails, leaving its journal", { FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal" }, "interrupted"],
+  ])("the restore %s: the guard stays", (_label, extra, data) => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, ...extra });
+    expect(result.status).toBe(1);
+    expect(rollbackLines(result)[0]).toContain(` data=${data} `);
+    expectGuard(targetDir);
+  });
+
+  it("the previous build is not ready after the restore succeeded: the guard is gone (the data step succeeded)", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { FAKE_HEALTH_ANSWERS: JSON.stringify({ "*": [answer(503, { status: "starting", service: "orbit" })] }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3" });
+    expect(result.status).toBe(1);
+    expect(rollbackLines(result)[0]).toContain(" data=restored ");
+    expect(stagingNames(targetDir)).toEqual([]);
+  });
+});
+
+describe("ruling T: the finishing run and the guard (#1988)", () => {
+  it("a guard missing with a restore still to do is made again before the files step", () => {
+    const folder = rollingBack({ step: "files", guard: false });
+    const result = finish(folder);
+    const calls = callLines(result);
+    const made = callIndex(calls, isGuardWrite);
+    expect(made, "the guard made again").toBeGreaterThanOrEqual(0);
+    expect(made).toBeGreaterThan(callIndex(calls, isStackStop));
+    expect(made).toBeLessThan(callIndex(calls, isRollbackMove));
+    expect(restoreRuns(result).map((run) => run.staging)).toEqual([[GUARD]]);
+    expectFinished(result, folder, { data: "restored" });
+  });
+
+  it("nothing is made or removed before the yes: a No leaves a missing guard missing", async () => {
+    const folder = rollingBack({ step: "files", guard: false });
+    const shape = snapshot(folder);
+    const result = await onTerminal(folder, "no\r");
+    expectUntouched(result, folder, { ...shape, status: 130 });
+    expect(stagingNames(folder.dir)).toEqual([]);
+  });
+
+  it("after a finishing run completes there is no guard, and the next fresh update's plan run is not refused", () => {
+    const folder = rollingBack({ step: "containers" });
+    const result = finish(folder);
+    expectFinished(result, folder, { data: "restored" });
+    const plan = updateDetached(folder.dir, env(), ["--plan"]);
+    expect(plan.status, plan.stderr).toBe(0);
+    expect(planFields(plan.stdout).fields.resume).toBe("no");
+  });
+
+  it("a guard with no unfinished record: removed, with the line, and the update goes on", () => {
+    const dir = installed();
+    makeGuard(dir);
+    const result = update(dir);
+    expect(result.status, result.stderr).toBe(0);
+    expect(orbitLines(result.stderr)).toContain(GUARD_REMOVED(dir));
+    expect(stagingNames(dir)).toEqual([]);
+    expect(envImage(dir)).toBe(NEW_IMAGE);
+  });
+
+  it("a guard with no record, not in its exact shape (something else in it): not removed, and not said to be", () => {
+    const dir = installed();
+    makeGuard(dir);
+    writeFileSync(join(dir, GUARD, "notes.txt"), "x\n", { mode: 0o600 });
+    const result = update(dir);
+    expect(orbitLines(result.stderr)).not.toContain(GUARD_REMOVED(dir));
+    expect(existsSync(join(dir, GUARD, "notes.txt"))).toBe(true);
+  });
+});
+

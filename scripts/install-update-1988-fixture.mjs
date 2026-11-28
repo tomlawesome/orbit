@@ -14,11 +14,13 @@
 // a dead run; tests that need a live or dead process say so with `pid=`.
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, expect } from "vitest";
 
-import { copyInstalledFolder, runInstallSignalled, scratchDir, treeSnapshot } from "./install-test-support.mjs";
+import { failOnProcessDeadline, processGuard } from "./process-budget.mjs";
+import { baseEnvironment, copyInstalledFolder, installScript, makeFakeBin, readOptional, runInstallSignalled, scratchDir, treeSnapshot } from "./install-test-support.mjs";
 import {
   NEW_IMAGE,
   OLD_IMAGE,
@@ -44,6 +46,120 @@ export const RUNNING_LINE = (pid) =>
   `Orbit installer: another update is running in this folder (process ${pid}). Nothing was changed. Wait for it to finish, then run the update again if it is still needed.`;
 export const REPAIR_COMMAND = "bash scripts/repair.sh --check";
 export const STAMP = "20261127T101500Z";
+
+// #1988 ruling T (note 75034): the rollback's "do not start" guard, and its README.txt.
+export const GUARD = ".orbit-install-staging.rollback";
+export const GUARD_README = [
+  "Orbit: an update in this folder failed, and putting the previous version back has not finished.",
+  "Do not start Orbit and do not remove this folder: the database may still hold what the newer version wrote.",
+  "Run the update again from this folder (./update.sh). It finishes putting the previous version back and removes this folder itself.",
+];
+/** Makes the guard in its exact shape (ruling T): a real folder, 0700, holding README.txt alone, 0600, the three lines. */
+export function makeGuard(dir) {
+  const guard = join(dir, GUARD);
+  mkdirSync(guard, { mode: 0o700 });
+  chmodSync(guard, 0o700);
+  writeFileSync(join(guard, "README.txt"), `${GUARD_README.join("\n")}\n`, { mode: 0o600 });
+  chmodSync(join(guard, "README.txt"), 0o600);
+  return guard;
+}
+/** The guard is there in its exact shape. */
+export function expectGuard(dir, label = "the guard") {
+  const guard = join(dir, GUARD);
+  expect(existsSync(guard), label).toBe(true);
+  expect(lstatSync(guard).isDirectory(), `${label} is a real folder`).toBe(true);
+  expect((lstatSync(guard).mode & 0o777).toString(8), `${label}'s mode`).toBe("700");
+  expect(readdirSync(guard), `${label} holds README.txt alone`).toEqual(["README.txt"]);
+  expect(lstatSync(join(guard, "README.txt")).isFile()).toBe(true);
+  expect((lstatSync(join(guard, "README.txt")).mode & 0o777).toString(8), "README.txt's mode").toBe("600");
+  expect(readFileSync(join(guard, "README.txt"), "utf8")).toBe(`${GUARD_README.join("\n")}\n`);
+}
+/** Staging-named entries in the folder. */
+export const stagingNames = (dir) => readdirSync(dir).filter((name) => name.startsWith(".orbit-install-staging")).sort();
+
+/** The update under `setsid -w`: no controlling terminal, so /dev/tty cannot be opened, wherever the suite runs (the unattended run). */
+export function updateDetached(targetDir, extraEnv = {}, args = []) {
+  const binDir = makeFakeBin();
+  const logDir = mkdtempSync(join(tmpdir(), "orbit-install-log-"));
+  const mvLog = extraEnv.FAKE_MV_LOG ?? join(scratchDir("mvlog-1988"), "mv.jsonl");
+  const result = failOnProcessDeadline(
+    spawnSync("setsid", ["-w", "bash", installScript, "--plain", "--update", ...args], {
+      cwd: targetDir,
+      encoding: "utf8",
+      env: { ...baseEnvironment(binDir, logDir), ...updateEnv({ FAKE_MV_LOG: mvLog, ...extraEnv }) },
+      ...processGuard(),
+    }),
+    { label: "updateDetached" },
+  );
+  return { ...result, logDir, mvLog, calls: readOptional(join(logDir, "calls.log")) };
+}
+
+/**
+ * The update, spawned detached (no terminal), killed with SIGKILL once `marker` appears in FAKE_STATE_DIR, as a power
+ * cut would: the run's process group and, when the marker holds a pid, that process's own group too. A held step runs
+ * its command under `timeout`, in a group of its own that a kill of the run's group does not reach, and the hung
+ * command would hold the run's output open. Resolves when the output closes: { signalSent, status, stdout, stderr,
+ * logDir, calls }.
+ */
+export function updateKilledAt(targetDir, extraEnv, marker, args = []) {
+  const stateDir = extraEnv.FAKE_STATE_DIR;
+  const binDir = makeFakeBin();
+  const logDir = mkdtempSync(join(tmpdir(), "orbit-install-log-"));
+  const mvLog = extraEnv.FAKE_MV_LOG ?? join(scratchDir("mvlog-1988"), "mv.jsonl");
+  return new Promise((resolve, reject) => {
+    const child = spawn("bash", [installScript, "--plain", "--update", ...args], {
+      cwd: targetDir,
+      env: { ...baseEnvironment(binDir, logDir), ...updateEnv({ FAKE_MV_LOG: mvLog, ...extraEnv }) },
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const killGroup = (pid) => {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // gone
+      }
+    };
+    let stdout = "";
+    let stderr = "";
+    let signalSent = false;
+    const tryKill = () => {
+      if (signalSent || !existsSync(join(stateDir, marker))) return;
+      signalSent = true;
+      killGroup(child.pid);
+      const hung = Number(readOptional(join(stateDir, marker)).trim());
+      if (Number.isInteger(hung) && hung > 0) {
+        try {
+          const stat = readFileSync(`/proc/${hung}/stat`, "utf8");
+          killGroup(Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]));
+        } catch {
+          // gone
+        }
+        try {
+          process.kill(hung, "SIGKILL");
+        } catch {
+          // gone
+        }
+      }
+    };
+    const poll = setInterval(tryKill, 50);
+    const deadline = setTimeout(() => {
+      killGroup(child.pid);
+      reject(new Error(`updateKilledAt: ${marker} did not appear within 120 s\n${stdout}\n${stderr}`));
+    }, 120_000);
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("error", reject);
+    child.on("close", (status) => {
+      clearInterval(poll);
+      clearTimeout(deadline);
+      killGroup(child.pid);
+      resolve({ signalSent, status, stdout, stderr, logDir, mvLog, calls: readOptional(join(logDir, "calls.log")) });
+    });
+  });
+}
 
 // --- the interrupted update, made once -----------------------------------------
 
