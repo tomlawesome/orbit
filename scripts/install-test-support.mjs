@@ -798,6 +798,13 @@ switch (argv[0]) {
     break;
   }
   case "inspect": {
+    // #1987: FAKE_INSPECT_DELAY_MS: once the rollback's create-only up ran, the first container inspect writes
+    // hung-inspect, takes that long, then writes inspect-finished (a held step that is slow, not hung).
+    if (env.FAKE_INSPECT_DELAY_MS && env.FAKE_STATE_DIR && fs.existsSync(stateFile("no-start-called")) && !fs.existsSync(stateFile("hung-inspect"))) {
+      fs.writeFileSync(stateFile("hung-inspect"), String(process.pid));
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.FAKE_INSPECT_DELAY_MS));
+      fs.writeFileSync(stateFile("inspect-finished"), "");
+    }
     // Container facts per scenario (FAKE_CONTAINERS), answered for any --format template.
     const containers = json("FAKE_CONTAINERS", null);
     const target = argv[argv.length - 1];
@@ -832,6 +839,11 @@ switch (argv[0]) {
         Image: containerImageId(),
       };
       const format = flagValue("--format") ?? flagValue("-f") ?? "";
+      // #1987: restartsUnreadable: a read of RestartCount fails, as Docker's would.
+      if (container.restartsUnreadable && format.includes("RestartCount")) {
+        process.stderr.write("Error: template: :1: cannot read RestartCount (fake)\\n");
+        exit(1);
+      }
       // #1987: FAKE_RESTART_AFTER_PROBES {ref: n}: orbit-app's RestartCount reads 0 until n health probes of that image were answered, then 1.
       const restartAfter = service === "orbit-app" ? forStackImage("FAKE_RESTART_AFTER_PROBES") : undefined;
       if (restartAfter !== undefined) {
@@ -948,6 +960,20 @@ if [ -n "\${FAKE_MV_LOG:-}" ]; then
       node -e 'const fs=require("node:fs"),path=require("node:path");const [src,dest]=process.argv.slice(1);const read=(p)=>{try{return fs.readFileSync(p,"utf8")}catch{return null}};const mode=(p)=>{try{return (fs.lstatSync(p).mode&0o777).toString(8)}catch{return null}};fs.appendFileSync(process.env.FAKE_MV_LOG,JSON.stringify({src:path.resolve(src),dest:path.resolve(dest),srcContent:read(src),srcMode:mode(src),destBefore:read(dest),destBeforeMode:mode(dest)})+"\\n");' "$prev" "$last" ;;
   esac
 fi
+# #1987: FAKE_MV_FAIL_RECORD_STEP=<step> fails the move that would write a record holding step=<step>.
+if [ -n "\${FAKE_MV_FAIL_RECORD_STEP:-}" ]; then
+  last=""; prev=""
+  for a in "$@"; do prev="$last"; last="$a"; done
+  case "$last" in
+    update-record | */update-record) if grep -qx "step=\${FAKE_MV_FAIL_RECORD_STEP}" "$prev" 2>/dev/null; then exit 1; fi ;;
+  esac
+fi
+# #1987: FAKE_MV_FAIL_SECRETS_SWITCH=1 fails the move of the staged .orbit-secrets copy into place.
+if [ "\${FAKE_MV_FAIL_SECRETS_SWITCH:-}" = 1 ]; then
+  for a in "$@"; do
+    case "$a" in .orbit-secrets.orbit-rollback.* | */.orbit-secrets.orbit-rollback.*) exit 1 ;; esac
+  done
+fi
 # #1987: FAKE_FILE_CALLS=1 logs every move to the call log. For a move of a staged rollback copy (a name holding
 # ".orbit-rollback."): FAKE_LOCK_LOG gets one JSON line with the lock file (FAKE_LOCK_PATH) as it stands;
 # FAKE_LOCK_SWAP=1 rewrites the lock as another run's before the first such move; FAKE_MV_FAIL_SWITCH_AT=<n> fails the n-th.
@@ -955,6 +981,16 @@ if [ -n "\${FAKE_FILE_CALLS:-}\${FAKE_LOCK_LOG:-}\${FAKE_LOCK_SWAP:-}\${FAKE_MV_
   node -e 'const fs=require("node:fs");const e=process.env;const args=process.argv.slice(1);if(e.FAKE_FILE_CALLS==="1"&&e.FAKE_CALL_LOG)fs.appendFileSync(e.FAKE_CALL_LOG,"mv "+args.join(" ")+"\\n");if(!args.some((a)=>a.includes(".orbit-rollback.")))process.exit(0);const state=(n)=>(e.FAKE_STATE_DIR||"/nonexistent")+"/"+n;if(e.FAKE_LOCK_SWAP==="1"&&e.FAKE_LOCK_PATH&&!fs.existsSync(state("lock-swapped"))){fs.writeFileSync(state("lock-swapped"),"");fs.writeFileSync(e.FAKE_LOCK_PATH,"1:someone-else\\n");}if(e.FAKE_LOCK_LOG){let lock=null,mode=null;try{lock=fs.readFileSync(e.FAKE_LOCK_PATH,"utf8");mode=(fs.lstatSync(e.FAKE_LOCK_PATH).mode&0o777).toString(8)}catch{}fs.appendFileSync(e.FAKE_LOCK_LOG,JSON.stringify({args,lock,mode})+"\\n");}if(e.FAKE_MV_FAIL_SWITCH_AT){const f=state("switch-count");const n=(fs.existsSync(f)?Number(fs.readFileSync(f,"utf8")):0)+1;fs.writeFileSync(f,String(n));if(n===Number(e.FAKE_MV_FAIL_SWITCH_AT))process.exit(1);}' -- "$@" || exit 1
 fi
 exec /usr/bin/mv "$@"
+`,
+    // #1987: FAKE_LN_FAIL_LOCK=1: a hard link onto .orbit-engine.lock fails for a reason other than an existing
+    // lock (as on a folder that does not allow hard links), with no lock left behind.
+    ln: `#!/bin/sh
+if [ "\${FAKE_LN_FAIL_LOCK:-}" = 1 ]; then
+  for a in "$@"; do
+    case "$a" in .orbit-engine.lock | */.orbit-engine.lock) printf "ln: failed to create hard link '%s': Operation not permitted\\n" "$a" >&2; exit 1 ;; esac
+  done
+fi
+exec /usr/bin/ln "$@"
 `,
     // #1986: FAKE_FREE_BYTES makes the free space of any folder this installer asks about that many bytes (df and stat -f); unset, the real tools answer.
     // FAKE_FREE_LOG gets the folder each was asked about; FAKE_STAT_FS_FAIL=1 makes stat -f fail (so df answers);

@@ -211,3 +211,18 @@ describe("install.sh --update: healthy, then the optional phase (#1987 decision 
     expect(restoreRuns(result)).toEqual([]);
   });
 });
+
+describe("install.sh --update: values the gate cannot read (#1987 decision 2, review)", () => {
+  // "Unlike repair, a value that cannot be read is not skipped: it is not a good answer." Neither is
+  // proof of another image or of a restart, so neither ends the wait at once: it runs to the bound.
+  it.each([
+    ["orbit-app's RestartCount cannot be read", { FAKE_CONTAINERS: JSON.stringify({ "orbit-app": { status: "running", byImage: { [NEW_IMAGE]: { restartsUnreadable: true } } } }) }],
+    ["orbit-app's image ID is not sha256:<64 hex>", { FAKE_CONTAINER_IMAGE_IDS: JSON.stringify({ [NEW_IMAGE]: "sha256:short" }) }],
+  ])("%s: never a good answer, the wait goes on to the bound (health-timeout), rolled back", (_name, knobs) => {
+    const result = update(installed(), { ...knobs, ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "5" });
+    expect(result.status, result.stderr).toBe(1);
+    expectCompleteRollback(result, APP_TIMEOUT);
+    expect(result.stderr).toContain("Orbit installer: the update to v1.2.0 failed: Orbit did not report ready within 5 s.");
+    expect(newProbesAfterUp(result).length, "the wait went on past the first polls").toBeGreaterThan(1);
+  });
+});

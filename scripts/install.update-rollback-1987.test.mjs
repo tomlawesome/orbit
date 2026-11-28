@@ -38,6 +38,7 @@ import {
   backupPathOf,
   callIndex,
   callLines,
+  composeRest,
   composeTrace,
   envImage,
   expectAppStoppedDatabaseLeft,
@@ -53,12 +54,14 @@ import {
   isStackStop,
   isUpdateUp,
   leftoverRecords,
+  lines,
   listAll,
   orbitLines,
   planOf,
   recordLeft,
   recordWritesInCalls,
   restoreRuns,
+  rollbackLineOf,
   update,
   writeOf,
 } from "./install-update-1987-fixture.mjs";
@@ -485,5 +488,87 @@ describe("the documents the rollback changes (#1987 decisions 6 and 7)", () => {
     expect(comments[0]).toContain("ORBIT_RESTORE_HEALTH_SECONDS");
     expect(comments[0]).not.toContain("is for the shell's own tests");
     for (const comment of comments) expect(comment).toBe(comments[0]);
+  });
+});
+
+describe("install.sh --update: rollback faults found in review (#1987)", () => {
+  it("files: the lock cannot be made for a reason other than a held lock: the step fails with its one command, no waiting", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_LN_FAIL_LOCK: "1" });
+    const backup = expectIncompleteRollback(result, { fields: "files=kept containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the previous files could not be put back",
+      files: "the new version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command: REPAIR_LINE,
+    });
+    // No lock is held by anyone, so nothing is waited for.
+    expect(result.stderr).not.toContain("waiting for another configuration change");
+    expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "files" });
+  });
+
+  it("files: the live .orbit-secrets is removed and the staged copy cannot be moved in: the staged copy is kept, stderr does not say the new version's files", () => {
+    const targetDir = installed();
+    expect(existsSync(join(targetDir, ".orbit-secrets")), "the fixture has .orbit-secrets").toBe(true);
+    const result = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_SECRETS_SWITCH: "1" });
+    const backup = expectIncompleteRollback(result, { fields: "files=kept containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the previous files could not be put back",
+      files: "partly put back",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command: REPAIR_LINE,
+    });
+    expect(listAll(targetDir).filter((path) => /^\.orbit-secrets\.orbit-rollback\.\d+$/u.test(path)), "the staged secrets copy is kept").toHaveLength(1);
+    expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "files" });
+  });
+
+  it("stop: the record cannot be written: the line, stderr and the one command agree with the table's stop row", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_RECORD_STEP: "stop" });
+    expect(result.status).toBe(1);
+    const backup = backupPathOf(result.stdout);
+    const line = rollbackLineOf(result.stdout);
+    expect(line).toMatch(new RegExp(`^update rollback result=incomplete files=kept containers=(stopped|unknown) data=unchanged backup=`, "u"));
+    const containers = /containers=(\w+)/u.exec(line)[1];
+    const said = orbitLines(result.stderr);
+    const at = said.indexOf("Orbit installer: the update to v1.2.0 failed: Orbit did not report ready within 5 s.");
+    expect(at).toBeGreaterThanOrEqual(0);
+    const [whatFailed, state, ...rest] = said.slice(at + 1, at + 5);
+    expect(rest).toEqual(["Orbit installer: run this in a terminal, from this folder:", `Orbit installer:   ${REPAIR_LINE}`]);
+    expect(state).toBe(`Orbit installer: Orbit is stopped. Files: the new version's. Containers: ${containers === "unknown" ? "may still be running" : "stopped"}. Data: not restored; the backup is ${backup}.`);
+    // Stopped containers are never reported as ones that could not be stopped.
+    if (containers === "stopped") expect(whatFailed).not.toContain("Orbit's containers could not be stopped");
+    expect(whatFailed).toMatch(/^Orbit installer: the previous version, v1\.1\.0, could not be put back: .+\.$/u);
+    expect(lines(result.stdout).filter((entry) => entry.startsWith("recovery-command: "))).toEqual([`recovery-command: ${REPAIR_LINE}`]);
+  });
+
+  it("data: the record cannot be written: the table's `data, never ran` row, the restore command, restore.sh not run", () => {
+    const targetDir = installed();
+    const result = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_RECORD_STEP: "data" });
+    const plan = planOf(result.stdout);
+    const backup = backupPathOf(result.stdout);
+    const command = `ORBIT_BACKUP_DIR=${plan["backup-dir"]} bash scripts/restore.sh ${backup}`;
+    expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command, terminal: APP_TIMEOUT });
+    expectStoppedLines(result, {
+      message: "Orbit did not report ready within 5 s",
+      whatFailed: "the backup could not be restored",
+      files: "the previous version's",
+      containers: "stopped",
+      data: `not restored; the backup is ${backup}`,
+      command,
+    });
+    expect(restoreRuns(result)).toEqual([]);
+  });
+
+  it("containers: the rollback's create-only up carries --pull never", () => {
+    const result = update(installed(), NOT_READY);
+    expect(result.status).toBe(1);
+    const ups = callLines(result).filter(isNoStartUp);
+    expect(ups).toHaveLength(1);
+    expect(composeRest(ups[0])).toMatch(/(^|\s)--pull never(\s|$)/u);
   });
 });

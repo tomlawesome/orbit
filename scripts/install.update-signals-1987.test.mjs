@@ -13,6 +13,7 @@
 // - "The existing closing line names the backup" is checked as the last
 //   `Orbit installer:` line containing the backup's path.
 
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -204,5 +205,49 @@ describe("install.sh --update: the rollback's deploy lock (#1987 decision 3)", (
     expect(result.status).toBe(1);
     expect(existsSync(join(result.logDir, "lock-swapped")), "the lock was rewritten at a switch").toBe(true);
     expect(readFileSync(join(targetDir, LOCK_NAME), "utf8")).toBe("1:someone-else\n");
+  });
+});
+
+/** The held-step functions, taken from install.sh as they are, in a small bash harness with a held step begun, then `body`. */
+function heldHarness(body) {
+  const source = readFileSync(join(repositoryRoot, "scripts", "install.sh"), "utf8");
+  const functionText = (name) => {
+    const found = new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?^\\}$`, "mu").exec(source);
+    expect(found, `install.sh defines ${name}()`).not.toBeNull();
+    return found[0];
+  };
+  return ["set -u", 'update_holding=0 held_signal_status=""', ...["held_run", "held_or_plain", "held_signal", "hold_begin", "hold_end"].map(functionText), "hold_begin", ...body].join("\n");
+}
+
+describe("install.sh --update: held steps, found in review (#1987 decision 9)", () => {
+  it("TERM then INT during a held docker inspect of the rollback: it runs to its end, and the run exits 143, the first signal's status", async () => {
+    const targetDir = installed();
+    const result = await signalled(targetDir, { ...NOT_READY, FAKE_INSPECT_DELAY_MS: "2500" }, { signal: "SIGTERM", marker: "hung-inspect", then: { signal: "SIGINT", afterMs: 500 } });
+    expect(result.signalSent).toBe(true);
+    expect(existsSync(join(result.stateDir, "inspect-finished")), "the held inspect was not cut").toBe(true);
+    expect(result.status, result.stderr).toBe(143);
+  });
+
+  it("TERM and INT both pending when a held command in a command substitution ends: the first signal's status, 143, is kept", () => {
+    // The installer-level case above can land its two signals apart; here both are pending at once.
+    const run = spawnSync("bash", ["-c", heldHarness([
+      `x="$(held_or_plain bash -c 'kill -TERM "$1"; kill -INT "$1"; sleep 0.3; echo out' held-child "$$")"`,
+      'printf "x=%s signal=%s\\n" "$x" "$held_signal_status"',
+    ])], { encoding: "utf8", timeout: 30000 });
+    expect(run.stderr).toBe("");
+    expect(run.stdout.trim()).toBe("x=out signal=143");
+  });
+
+  it("a held child that exits while a held signal interrupts the wait: the step reads the child's own status (exit 0 is a success)", () => {
+    // `kill` is wrapped so that any check made after the signal comes when the child has surely exited and been reaped.
+    const harness = heldHarness([
+      'kill() { if [[ "${1:-}" == -0 ]]; then sleep 0.5; fi; builtin kill "$@"; }',
+      "status=0",
+      `held_or_plain bash -c 'kill -TERM "$1"; exit 0' held-child "$$" || status=$?`,
+      'printf "status=%s signal=%s\\n" "$status" "$held_signal_status"',
+    ]);
+    const run = spawnSync("bash", ["-c", harness], { encoding: "utf8", timeout: 30000 });
+    expect(run.stderr).toBe("");
+    expect(run.stdout.trim()).toBe("status=0 signal=143");
   });
 });
