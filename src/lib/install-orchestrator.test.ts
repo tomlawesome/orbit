@@ -2009,7 +2009,7 @@ describe("the scanner question's memory wording (#2004)", () => {
   /** Everything the Configure screen shows up to the scanner question, for a recognised deployment. */
   async function configureShows(extraEnv: string[]): Promise<string> {
     const terminal = scriptedTerminal(["configure", "processing", "^C"]);
-    await run(recognised(extraEnv), { interactive: true, planOnly: true, facts: provenVolumeFacts("orbit", OLD_REFERENCE) }, { terminal });
+    await run(recognised(extraEnv), { interactive: true, chooseOnly: true, facts: provenVolumeFacts("orbit", OLD_REFERENCE) }, { terminal });
     return terminal.output();
   }
   /** The install wizard's output up to the scanner question, for a pre-provisioned folder. */

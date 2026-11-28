@@ -55,6 +55,7 @@
     "source_only": [
       "docs/**",
       "!docs/administrator-operations.md",
+      "!docs/adr-notes/1391-twelve-sections.md",
       "!docs/adr/0020-validation-evidence-binds-digest-and-policy.md",
       "!docs/adr/0022-bootstrap-claim-and-lost-administrator-recovery.md",
       "!docs/adr/0028-ci-reuse-keyed-on-tested-artefact.md",

@@ -28,6 +28,13 @@ import { denyGlobs, jobNames, readConfig, selects } from "./job-inputs.mjs";
  */
 const NAMED_NOT_READ = [
   {
+    path: "docs/overview.md",
+    mentions: [
+      "src/lib/install-orchestrator.test.ts:2001",
+    ],
+    reason: "named in a code comment as background; never opened",
+  },
+  {
     path: "docs/adr/0007-dual-pipeline-agent-governance.md",
     mentions: [
       "scripts/classify-changed-paths.test.mjs:34",
@@ -52,7 +59,7 @@ const NAMED_NOT_READ = [
   {
     path: "docs/adr-notes/1212-bash-test-retirement.md",
     mentions: [
-      "scripts/install.bootstrap.test.mjs:1034",
+      "scripts/install.bootstrap.test.mjs:1035",
     ],
     reason: "named in a code comment as background; never opened",
   },
