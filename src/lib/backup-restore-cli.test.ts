@@ -750,6 +750,7 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
           adapter,
           workDir: mkdtempSync(join(sandbox, "restore-run-a-f1b-")),
           confirm: () => true,
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           rollbackDocumentKekFile: rollbackFile,
         }),
       );
@@ -770,6 +771,7 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
           adapter,
           workDir: mkdtempSync(join(sandbox, "restore-run-a-f1c-")),
           confirm: () => true,
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         }),
       );
       expect(code).toBe("checkpoint-key-invalid");
