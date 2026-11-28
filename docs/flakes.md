@@ -305,6 +305,7 @@ timeout on this one case rather than a global raise.
 ## sign-out-descent.spec.ts:196 "sign out from home's menu reaches the dusk (narrow desk, world forced)" — desktop-chromium
 
 - 2026-10-25 · 9dba0fd1 (dev, !1092 merged; hand-started for browser evidence) · pipeline 2981 / smoke (job 39403) · "#1262: the forced world was not drawn beneath the descent", then "#1253: the dusk never arrived"; passed on the in-job retry. First sighting since the #1447 rewrite (2c37d733).
+- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_chromium 1/3 (job 69739, then its retry job 69885; the test is now `web/tests/rig/sign-out-descent.spec.js:148`, rig-desktop, narrow desk and wide desk, both world forced) · failed both attempts of both variants in 69739, which hit its 15-minute job limit (three `v19-feedback-recovery.spec.js` tests also failed a first attempt; two had passed on in-job retry when the job was cut off); in 69885, on a quiet host (load under 1), the narrow desk failed both attempts and the wide desk passed on its in-job retry: `page.waitForFunction(() => !document.body.classList.contains("launching"))` timed out at 150 s (:165), and on Playwright's retry the `button.orb` click was intercepted by `#hero` (:167). Pipeline 5718, a later scheduled nightly on the same commit, passed in full. Second sighting (the first is the 2026-10-25 line above, under the old .ts path; the two attempts of one pipeline count as one).
 
 ## sign-out-descent.spec.ts:267 "sign out from another page's menu plays the descent (phone-narrow)" — desktop-chromium
 
@@ -477,6 +478,8 @@ timeout on this one case rather than a global raise.
 ## web/tests/rig/local-sign-in.spec.js:112 "no sign-in card sits over the arrival with no climb owed" — rig-webkit-phone
 
 - 2026-11-05 · dbc2e3ba (chore/batch-a-intake-1, !1174) · pipeline 3615 / `rig_webkit` job 46466 · `locator.click` at :130 on "name your own system": "waiting for element to be visible, enabled and stable" until the 30 s test timeout. host load; code unchanged since 3614. First sighting.
+- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 3/4 (job 69746, rig-webkit-phone; now at :120) · flaky: failed its first attempt and passed on Playwright's in-job retry; the job failed on other tests (see the settings-sign-out heading below); host load about 10-35. Second sighting.
+- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 1/4 (job 69744, rig-webkit-desktop, so another project of the same test; now at :120) · flaky: failed its first attempt and passed on Playwright's in-job retry, in a job whose :89 and :160 failed (see their headings); host load about 10-35. Third sighting: needs an issue.
 
 ## `film_webkit` job: killed at its 35 min limit (host) (#1546)
 
@@ -785,3 +788,31 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## scripts/install.backups.test.mjs "install.sh: the rollback lists first, stops briefly and names the real cause (R1) > a slow but healthy `compose down` (4 s) is not a timeout: the rollback completes, no cause line, all three volumes removed (guards FR2)"
 
 - 2026-11-28 · !1516 a8bc7928 (CI and readiness scripts, a policy JSON, a test harness and the changelog; no installer code) · pipeline 5705 / fast 1/2 (job 69568, a 1054 s run) · `expected 'Orbit installer: Free space: 53211 MB…' not to contain 'Docker did not finish within'`: the test took 15.9 s and the fake's 4 s `compose down` overran the 8 s limit; host load about 34-100 after a reboot. Third sighting: the first two are in batch-a's copy of this file (2026-10-23, !1088, pipeline 2932, job 38895; 2026-11-26, !1498, pipeline 5558, job 67132), and a third sighting gets an issue, which is not filed yet.
+
+## web/tests/fidelity/pocket-home-drawers.spec.js:280 "the north star rests in the dial's corner, floats once the dial has scrolled off, and comes back"
+
+- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / screens_chromium (job 69750) · `expect(Math.round(box.y + box.height)).toBe(664 - 20)` at :297: expected 644, received 645, a one-pixel rounding miss, with host load about 10-35; the retried job 69880 passed, and so did pipeline 5718 on the same commit. First sighting.
+
+## web/tests/rig/settings-sign-out.spec.js:107 "settings: sign out of every device plays the goodbye and leaves through the provider" — rig-webkit-phone
+
+- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 3/4 (job 69746) · failed both attempts: "#1439: the dusk never arrived" (`#dusk` still absent after the 30 s predicate, :139); host load about 10-35. The job's other failed test is `v19-administration-gate.spec.js:45` (see its heading). Ten more tests failed a first attempt and passed on Playwright's in-job retry: `household-acts-1354.spec.js` :209, :217, :250, :274, :333 and :343, `local-sign-in.spec.js:120` (it has its own heading), `relay-in-settings-1509.spec.js:344`, `v19-administration-gate.spec.js` :30 and :39. The retried job 69881 passed. First sighting.
+
+## web/tests/rig/v19-administration-gate.spec.js:45 "the instance administrator is offered Administration and the page renders" — rig-webkit-phone
+
+- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 3/4 (job 69746) · failed both attempts: `link.click()` at :52 timed out after 15 s; host load about 10-35, in the job that also failed `settings-sign-out.spec.js:107` (see its heading). The retried job 69881 passed. First sighting.
+
+## web/tests/rig/v19-invitations.spec.js:34 "an invited reader's arrival never draws the chooser: the sky moves to the household instead (#871)" — rig-webkit-desktop
+
+- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 2/4 (job 69745) · failed both attempts: the `expect.poll` for the `showwarp` body class at :48 hit its 20 s timeout; host load about 10-35. The retried job 69882 passed. First sighting.
+
+## web/tests/rig/local-sign-in.spec.js:89 "no sign-in card sits over the climb, or the drawer it lands on" — rig-webkit-desktop
+
+- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 1/4 (job 69744) · failed both attempts: `locator.click` on `#idbtn` at :104 timed out after 15 s; host load about 10-35. The same job failed `local-sign-in.spec.js:160` (see its heading) and flaked `:120` (see its heading). The retried job 69883 passed. First sighting.
+
+## web/tests/rig/local-sign-in.spec.js:160 "no sign-in card sits over an invited reader's landing" — rig-webkit-desktop
+
+- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 1/4 (job 69744) · failed both attempts: the `expect.poll` for the `showwarp` body class at :178 hit its 45 s timeout; host load about 10-35. The retried job 69883 passed. First sighting.
+
+## web/tests/rig/v19-axe-sweep.spec.js:209 "the signed-in v19 sweep › /home with an item's drawer open, its preview up, then its chooser up, has no automated WCAG A/AA violations" — rig-firefox
+
+- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_firefox 1/2 (job 69742) · failed both attempts at the 60 s test timeout (`frame.evaluate` and `page.evaluate` inside axe's `analyze`, :231 and :224); the job then hit its 15-minute limit and was terminated. `household-acts-1354.spec.js:261` also failed a first attempt and passed on in-job retry. Host load about 10-35. The retried job 69884 passed. First sighting.
