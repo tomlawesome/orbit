@@ -4044,7 +4044,10 @@ update_roll_back() {
   update_rollback_reached="$reached"
   installer_ui_event rollback installer running rollback rollback 2>/dev/null || true
 
-  # The checks, reads only (decision 5).
+  # The checks, reads only (decision 5). Decision J: a project name the run
+  # has not read (or read and refused) comes from files/.env-orbit, else
+  # from the live .env-orbit; an update does not change it.
+  [[ "$compose_project_name" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || compose_project_name=""
   if [[ -d "$files" && ! -L "$files" ]] && is_regular_non_symlink_file "${files}/.env-orbit"; then
     if read_environment_value_into ORBIT_IMAGE "${files}/.env-orbit" 2>/dev/null; then from_image="$environment_value"; fi
     [[ -z "$compose_project_name" ]] &&
@@ -4052,8 +4055,19 @@ update_roll_back() {
       project="$environment_value" &&
       [[ "$project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] && compose_project_name="$project"
   fi
-  if [[ -z "$from_image" || "$from_image" != "$update_record_from_image" || ! "$compose_project_name" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
-    [[ -z "$compose_project_name" ]] || rollback_stop_all
+  [[ -z "$compose_project_name" ]] &&
+    read_environment_value_into COMPOSE_PROJECT_NAME 2>/dev/null &&
+    project="$environment_value" &&
+    [[ "$project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] && compose_project_name="$project"
+  if [[ -z "$from_image" || "$from_image" != "$update_record_from_image" || -z "$compose_project_name" ]]; then
+    # Decision J: containers=stopped only after a stop that succeeded; with
+    # no name the stop cannot be tried, and nothing is guessed.
+    if [[ -n "$compose_project_name" ]]; then
+      rollback_stop_all
+    else
+      rb_containers=unknown
+      rb_containers_text="may still be running"
+    fi
     return 1
   fi
   if ! held_run 60 docker image inspect --format '{{.Id}}' "$from_image" >/dev/null 2>&1; then

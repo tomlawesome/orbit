@@ -686,7 +686,9 @@ before it on stdout is a `recovery-command:` line ("Recovery command (v0)").
   `update rollback result=<complete|incomplete> files=<restored|kept>
   containers=<previous|stopped|unknown> data=<restored|unchanged|interrupted>
   backup=<path>`, its values percent-encoded as on the plan line
-  (`containers=unknown` only when stopping the containers itself failed),
+  (`containers=unknown`: not known to be stopped, because the stop failed
+  or could not be tried; `containers=stopped` only after a stop that
+  succeeded),
   then the terminal `failed` event, which keeps the failing step's phase,
   component and reason. After a complete rollback its action is `retry`,
   with no `recovery` field. A rollback that could not finish leaves Orbit
