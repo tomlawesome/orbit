@@ -60,6 +60,25 @@ const managedState = (dir) => Object.fromEntries(Object.entries(exactTree(dir)).
 const stagingOf = (dir) => readdirSync(dir).filter((name) => name.startsWith(".orbit-install-staging."));
 const preRestore = (dir) => readdirSync(dir).filter((name) => name.includes(".pre-restore"));
 
+const deployLock = readFileSync(join(repositoryRoot, "src", "lib", "deploy-lock.ts"), "utf8");
+const LOCK_NAME = /export const DEPLOY_LOCK_FILE_NAME = "([^"]+)";/u.exec(deployLock)?.[1];
+const STALE_SECONDS =
+  (/export const DEPLOY_LOCK_STALE_MS = ([\d\s*]+);/u.exec(deployLock)?.[1] ?? "0")
+    .split("*")
+    .reduce((product, factor) => product * Number(factor.trim()), 1) / 1000;
+/**
+ * The lock the killed engine left, gone stale as time would make it: the same file, its last-written
+ * time moved back a minute past DEPLOY_LOCK_STALE_MS. Rulings G and Q: a lock left by a killed engine
+ * is waited out (up to ten minutes); Repair acts only when no engine may be running (an idle lock).
+ */
+function lockGoneStale(dir) {
+  const lock = join(dir, LOCK_NAME);
+  expect(lstatSync(lock).isFile(), "the killed engine left its lock").toBe(true);
+  expect(STALE_SECONDS).toBeGreaterThan(0);
+  const when = new Date(Date.now() - (STALE_SECONDS + 60) * 1000);
+  utimesSync(lock, when, when);
+}
+
 /** The real engine stopped inside its copy of the originals (SIGKILL), whichever update run it was. */
 async function killedInCopy(dir, { args = ["--plain", "--update"], env = {}, paths = 2 } = {}) {
   const stateDir = scratchDir("state-1988-copy");
@@ -98,6 +117,7 @@ describe("a stopped copy of the originals under a committed or started record (#
 
   it("the finding itself: Repair --execute leaves every managed path in place, makes no .pre-restore file, removes the staging folder, leaves the record, and the next update resumes", () => {
     const folder = killedFolder();
+    lockGoneStale(folder.dir);
     const before = managedState(folder.dir);
     const recordBefore = recordText(folder);
     const repaired = runOwner(folder.dir, { shims: privShims(folder.dir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60 });
@@ -115,6 +135,7 @@ describe("a stopped copy of the originals under a committed or started record (#
 
   it.each(["committed", "started"])("%s, no Repair: the update removes the working copy itself, says so, resumes and finishes", (state) => {
     const folder = killedFolder(state);
+    lockGoneStale(folder.dir);
     const before = managedState(folder.dir);
     const result = update(folder.dir);
     expect(result.status, result.stderr).toBe(0);
@@ -207,6 +228,7 @@ describe("a stopped copy under a `backed-up` record (#1988, Q)", () => {
     expect(readRecord({ recordPath: join(dir, "orbit-install-backups", record[0]) }).state).toBe("backed-up");
     expect(existsSync(join(dir, "orbit-install-backups", record[0].split("/")[0], "files"))).toBe(false);
     expect(stagingOf(dir)).toHaveLength(1);
+    lockGoneStale(dir);
     const result = update(dir);
     expect(result.status, result.stderr).toBe(0);
     expect(stderrOrbit(result).filter((line) => REMOVED_LINE.test(line))).toHaveLength(1);
@@ -229,9 +251,14 @@ describe("an install stopped inside the copy, no update record (#1988, Q)", () =
     expect(run.signalSent).toBe(true);
     const staging = stagingOf(dir);
     expect(staging).toHaveLength(1);
+    expect(existsSync(join(dir, "scripts", "repair.sh")), "the stopped first install wrote no file, Repair included").toBe(false);
+    // The person runs this release's Repair from the folder; the stopped install never put it there.
+    mkdirSync(join(dir, "scripts"), { recursive: true, mode: 0o755 });
+    cpSync(join(repositoryRoot, "scripts", "repair.sh"), join(dir, "scripts", "repair.sh"));
+    lockGoneStale(dir);
     const before = Object.fromEntries(Object.entries(exactTree(dir)).filter(([name]) => !name.startsWith(".orbit-install-staging.") && name !== ".orbit-engine.lock"));
     const repaired = runOwner(dir, { shims: privShims(dir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60 });
-    expect(repaired.stderr).toMatch(REPAIR_REMOVED);
+    expect(repaired.stderr, repaired.stdout).toMatch(REPAIR_REMOVED);
     expect(stagingOf(dir)).toEqual([]);
     expect(preRestore(dir)).toEqual([]);
     expect(Object.fromEntries(Object.entries(exactTree(dir)).filter(([name]) => name !== ".orbit-engine.lock"))).toEqual(before);

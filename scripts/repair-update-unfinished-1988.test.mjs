@@ -363,12 +363,18 @@ describe("a staged copy whose .env-orbit names another image than the record's t
   it.each([
     ["names another image", (original) => writeFileSync(join(original, ".env-orbit"), `ORBIT_IMAGE=${OTHER}\n`, { mode: 0o600 })],
     ["has no ORBIT_IMAGE", (original) => writeFileSync(join(original, ".env-orbit"), "APP_URL=https://orbit.example.test\n", { mode: 0o600 })],
-  ])("--plan: .env-orbit %s: the does-not-match refusal and no restore-transaction", (_label, change) => {
+  ])("--plan: .env-orbit %s: no restore-transaction, every action manual, the finding's general guidance", (_label, change) => {
     const targetDir = mismatched(change);
     const before = treeSnapshot(targetDir);
     const result = runRepair(targetDir, ["--plan"], RUNNING);
+    expect(runRepair(targetDir, ["--check"], RUNNING).stdout).toContain(FINDING);
     expect(planned(result).some((line) => line.startsWith("plan action=restore-transaction"))).toBe(false);
-    expect(stderrLines(result).join("\n")).toContain("does not match its record");
+    expect(planned(result).length).toBeGreaterThan(0);
+    expect(planned(result).filter((line) => !line.startsWith("plan action=manual"))).toEqual([]);
+    const text = stderrLines(result).join("\n");
+    expect(text).toContain("did not finish");
+    expect(text).toContain("Run the update again from this folder");
+    expect(text).not.toContain("was stopped while it was writing its files");
     expect(treeSnapshot(targetDir)).toEqual(before);
   });
 });
