@@ -998,3 +998,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## scripts/install-retire-lock-1855.test.mjs "install.sh --plain --update: the SMTP retirement takes the backup/restore lock (#1855) > 1: the lock is held while .env-orbit is rewritten, while the secret is deleted and while the step record is removed, and free again afterwards"
 
 - 2026-11-29 · dev 0305c6512 · pipeline 5919 / fast 1/2 (job 72002, retried as job 72028) · the setup install in `installedFolder()` (:73) exited 1 where 0 was expected. First sighting.
+
+## scripts/test-backup-restore.sh test_ordinary_rollback (:1288) "Orbit was not healthy after automatic rollback."
+
+- 2026-11-29 · dev 0305c6512 (the base-image re-pin since the last green drill) · pipeline 5919 / backup_drill (job 72021, retried as job 72047), alongside rig_webkit and smoke · `Orbit was not healthy after automatic rollback.` Cause, by reading: restore.sh:381 already waits for health before it exits after the rollback; the test then makes a single `curl --max-time 2` (`health_check`, :581), which can time out on a loaded runner while Orbit is up. First sighting. At a third, the fix belongs in the test's design; the time it allows is the owner's call.
