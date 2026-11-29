@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -8,16 +8,24 @@ const docsDir = join(root, "docs");
 const adrFile = "0049-update-is-a-checkpointed-transaction.md";
 const read = (...parts) => readFileSync(join(root, ...parts), "utf8");
 
-function markdownUnder(dir) {
+/** Every regular file under dir, at any depth; links are not followed. */
+function filesUnder(dir) {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    return statSync(path).isDirectory() ? markdownUnder(path) : name.endsWith(".md") ? [path] : [];
+    const stat = lstatSync(path);
+    return stat.isDirectory() ? filesUnder(path) : stat.isFile() ? [path] : [];
   });
 }
 
+/** A file is binary (an image, say) when it holds a NUL byte; those are the only files the scan skips. */
+const isBinary = (bytes) => bytes.includes(0);
+
 describe("update docs (#1989)", () => {
   it("names orbit-pre-upgrade.env nowhere under docs/", () => {
-    const hits = markdownUnder(docsDir).filter((path) => readFileSync(path, "utf8").includes("orbit-pre-upgrade.env"));
+    const files = filesUnder(docsDir);
+    const text = files.filter((path) => !isBinary(readFileSync(path)));
+    expect(text.some((path) => !path.endsWith(".md")), "the scan reaches files other than Markdown").toBe(true);
+    const hits = text.filter((path) => readFileSync(path, "utf8").includes("orbit-pre-upgrade.env"));
     expect(hits.map((path) => path.slice(root.length + 1))).toEqual([]);
   });
 
