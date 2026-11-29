@@ -372,6 +372,7 @@ timeout on this one case rather than a global raise.
 - 2026-11-21 · local, fix/1943-audit-h-held on 1c35745f (nothing near the archive slot) · full `npx vitest run` with 8 workers, 1668 s on a shared host · the stall timer fired (`The archive failed to upload`, archive-slot.js:314) while the drip was still moving. The file alone passed right after. First sighting.
 - 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 2/2 (job 67826, a second retry) · the same stall-timer error at archive-slot.js:314 on a loaded runner; the change touches neither. Second sighting.
 - 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 2/2 (job 70037, retried as job 70169, result pending) · the same stall-timer error at archive-slot.js:314 (`The archive failed to upload`) while the drip was still moving; host load about 6. Third sighting: needs an issue.
+- 2026-11-29 · batch-a 5a8446a90 (the base-image pin and the change-log date only) · pipeline 5898 / fast 2/2 retry (job 71837, retried as job 71859) · the same stall-timer error at archive-slot.js:314 while the drip was still moving, on a loaded runner; the change touches neither. Fourth sighting (#2003).
 
 ## archive-slot.spec.ts:171 "while one archive upload is in progress a second is refused at once, and goes through after it ends" — mobile-webkit
 
@@ -744,6 +745,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/v19-mail-sender-rows-1650.test.mjs (whole file: its beforeAll, 10 s limit)
 
 - 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 2/2 (job 67898) · `Hook timed out in 10000ms` in the beforeAll that compiles the desk with Svelte's compiler, in a 1235 s shard on a loaded runner; the change touches neither. First sighting.
+- 2026-11-29 · batch-a 5a8446a90 (the base-image pin and the change-log date only) · pipeline 5898 / fast 2/2 retry (job 71837, retried as job 71859) · `Hook timed out in 10000ms` at :117 while importing the Svelte compiler, on a loaded runner; the change touches neither. Third sighting of the hook (with the beforeAll heading above): needs an issue. Same shape as the v19-mail-sender-check.test.mjs :117 heading below.
 
 ## tests/unit/v19-tour-chapter-other-households.test.mjs and tests/unit/v19-film-destroy-race.test.mjs (whole file: an uncaught error after its tests) (#1994)
 
@@ -986,4 +988,4 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 
 ## tests/unit/v19-mail-sender-check.test.mjs (whole file: the beforeAll at :117 that imports the Svelte compiler)
 
-- 2026-11-29 · batch-a 5a8446a90 (the base-image pin and the change-log date only) · pipeline 5898 / fast 2/2 (job 71719, retried as job 71837) · "Hook timed out in 10000ms" in the beforeAll that imports the Svelte compiler, on a loaded runner, so the whole file failed; the change touches none of it. First sighting.
+- 2026-11-29 · batch-a 5a8446a90 (the base-image pin and the change-log date only) · pipeline 5898 / fast 2/2 (job 71719, retried as job 71837) · "Hook timed out in 10000ms" in the beforeAll that imports the Svelte compiler, on a loaded runner, so the whole file failed; the change touches none of it. First sighting. Same shape as the v19-mail-sender-rows-1650.test.mjs whole-file beforeAll heading above.
