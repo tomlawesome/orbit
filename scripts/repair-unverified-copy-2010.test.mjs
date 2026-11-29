@@ -34,11 +34,13 @@ import { FIXTURE_IMAGE, makeFixture, repoDir, runRepair, stderrLines } from "./r
 // - "A held folder part-filled" is checked as the copy's .orbit-secrets holding
 //   one secret whole, one cut short and the rest missing, as a copy stopped
 //   inside that folder leaves it. A part-filled folder holding only whole
-//   files is not checked here: the note's definition of P ("What the folder
-//   has and the copy lacks is ignored") makes it P, while its Tests section
-//   lists "a held folder part-filled" as U. Reported, not decided.
+//   files whose bytes all match is P (decided on #2010: "What the folder has
+//   and the copy lacks is ignored" governs; the Tests line means a part-filled
+//   folder with a file that differs) and is not tested here.
 // - The v0.3.9 control fetches v0.3.9's scripts/repair.sh, configure.sh and
-//   installer-ui.sh with `git show v0.3.9:<path>` from this checkout.
+//   installer-ui.sh with `git show v0.3.9:<path>` from this checkout. A
+//   checkout without the v0.3.9 tag (the fast CI jobs fetch no tags) skips it
+//   with a reason naming the tag; where the tag is present it runs.
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
@@ -324,12 +326,15 @@ describe("a signed whole copy (#2010: everything as built)", () => {
 });
 
 describe("the real v0.3.9 Repair on the body's folder (control: the fixture is the issue's shape)", () => {
+  const SCRIPTS = ["scripts/repair.sh", "scripts/configure.sh", "scripts/installer-ui.sh"];
+  const readable = SCRIPTS.every((path) => spawnSync("git", ["-C", repoDir, "cat-file", "-e", `v0.3.9:${path}`]).status === 0);
   const show = (path) => {
     const result = spawnSync("git", ["-C", repoDir, "show", `v0.3.9:${path}`], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-    if (result.status !== 0) throw new Error(`v0.3.9:${path} could not be read from this checkout (the tag is needed): ${result.stderr}`);
+    if (result.status !== 0) throw new Error(`v0.3.9:${path} could not be read from this checkout: ${result.stderr}`);
     return result.stdout;
   };
-  it("v0.3.9's Repair moves the live .orbit-secrets aside", () => {
+  it("v0.3.9's Repair moves the live .orbit-secrets aside", ({ skip }) => {
+    skip(!readable, "the v0.3.9 tag is missing from this checkout, so v0.3.9's scripts cannot be read (fetch tags to run this control)");
     const targetDir = shaped(P_SHAPES[0]);
     for (const path of ["scripts/repair.sh", "scripts/configure.sh", "scripts/installer-ui.sh"]) {
       writeFileSync(join(targetDir, path), show(path));
