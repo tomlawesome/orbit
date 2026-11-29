@@ -1076,9 +1076,23 @@ exec /usr/bin/ln "$@"
     // #1988 ruling S: a head of an update record (last argument ending in update-record). FAKE_HEAD_HANG_RECORD=<n> holds
     // the n-th such read (counted in FAKE_STATE_DIR) until FAKE_STATE_DIR/release-head exists, at most 8 s, having
     // written hung-head (its pid) there, so a test can change the record between a run's earlier reads and this one.
+    // FAKE_HEAD_HOLD_LOCK=1: the run's first head of the deploy lock (.orbit-engine.lock) reads the lock, writes
+    // hung-lock-read (its pid) in FAKE_STATE_DIR and holds what it read until release-lock-read exists there (60 s
+    // at most), so a test can change the lock between the run's read of its owner line and what it does next.
     head: `#!/bin/sh
 last=""
 for a in "$@"; do last="$a"; done
+if [ "\${FAKE_HEAD_HOLD_LOCK:-}" = 1 ] && [ -n "\${FAKE_STATE_DIR:-}" ] && [ ! -e "$FAKE_STATE_DIR/lock-read" ]; then
+  case "$last" in
+    .orbit-engine.lock | */.orbit-engine.lock)
+      /usr/bin/head "$@" > "$FAKE_STATE_DIR/lock-read"; status=$?
+      echo "$$" > "$FAKE_STATE_DIR/hung-lock-read"
+      tries=0
+      while [ ! -e "$FAKE_STATE_DIR/release-lock-read" ] && [ "$tries" -lt 1200 ]; do sleep 0.05; tries=$((tries + 1)); done
+      cat "$FAKE_STATE_DIR/lock-read"
+      exit "$status" ;;
+  esac
+fi
 if [ -n "\${FAKE_HEAD_HANG_RECORD:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ]; then
   case "$last" in
     update-record | */update-record)
@@ -1154,6 +1168,22 @@ printf '%s\\n' "$format" | sed -e "s/%a/$blocks/g" -e "s/%f/$blocks/g" -e "s/%S/
     timeout: `#!/bin/sh
 # FAKE_TIMEOUT_LOG: one line per bounded command.
 if [ -n "\${FAKE_TIMEOUT_LOG:-}" ]; then printf '%s\\n' "$*" >> "$FAKE_TIMEOUT_LOG"; fi
+# #1988: with FAKE_HEAD_HOLD_LOCK=1, a bounded head of the deploy lock runs unbounded, so the held read is not cut off
+# (timeout exits 124 once its bound has passed, whatever the command then does).
+if [ "\${FAKE_HEAD_HOLD_LOCK:-}" = 1 ]; then
+  last=""
+  for a in "$@"; do last="$a"; done
+  case "$last" in
+    .orbit-engine.lock | */.orbit-engine.lock)
+      unbounded() {
+        while [ $# -gt 0 ]; do case "$1" in -*) shift ;; *) break ;; esac; done
+        [ $# -gt 1 ] || return 0
+        shift
+        if [ "$1" = head ]; then exec "$@"; fi
+      }
+      unbounded "$@" ;;
+  esac
+fi
 exec /usr/bin/timeout "$@"
 `,
   };

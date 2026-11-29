@@ -83,6 +83,7 @@ import {
   callLines,
   changesMade,
   datedFolders,
+  deadPid,
   expectGuard,
   filesOnly,
   folderState,
@@ -611,6 +612,26 @@ describe("ruling S: the checks before anything is touched (#1988)", () => {
     expect(said(result)).toContain(RUNNING_LINE(owner.pid));
   });
 
+  // The claim compares the record's first 64 KiB with what the checks read and takes over only the dead pid the checks
+  // read. A record longer than that whose bytes the claim sees match, but whose later pid line (the one the checks
+  // keep) names another dead process: the claim refuses.
+  it("the bytes the claim compares match, but the pid the checks read is another dead one (a record over 64 KiB): the does-not-match refusal after the finishing lines, nothing touched", () => {
+    const folder = rollingBack({ step: "files" });
+    const first = readRecord(folder).pid;
+    const later = String(deadPid());
+    expect(later).not.toBe(first);
+    const padding = Array.from({ length: 1200 }, (_, index) => `# padding line ${String(index).padStart(4, "0")} ${"x".repeat(48)}`).join("\n");
+    writeFileSync(folder.recordPath, `${recordText(folder)}${padding}\npid=${later}\n`, { mode: 0o600 });
+    expect(readFileSync(folder.recordPath).length).toBeGreaterThan(65536);
+    expect(readFileSync(folder.recordPath).subarray(0, 65536).toString("utf8")).not.toContain(`pid=${later}`);
+    const shape = snapshot(folder);
+    const result = finish(folder);
+    expect(said(result), said(result).join("\n")).toContain(ASKED_FIRST);
+    expectUntouched(result, folder, shape);
+    expect(said(result)).toContain(DOES_NOT_MATCH);
+    expect(restoreRuns(result)).toEqual([]);
+  });
+
   it("two dead unfinished records: the does-not-match refusal, as before", () => {
     const folder = rollingBack({ step: "files" });
     addRecord(folder.dir, "20261126T090000Z", { "from-image": OLD_IMAGE, "to-image": NEW_IMAGE, backup: folder.backup, state: "rolling-back", step: "files", reached: "started", "database-volume": VOLUME });
@@ -903,6 +924,7 @@ describe("ruling S: two finishing runs on one record (#1988)", () => {
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
     child.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
+    const stderrNow = () => stderr;
     const ended = new Promise((resolve, reject) => {
       const deadline = setTimeout(() => {
         try {
@@ -926,6 +948,7 @@ describe("ruling S: two finishing runs on one record (#1988)", () => {
       pid: child.pid,
       held,
       ended,
+      stderr: stderrNow,
       release() {
         spawnSync("pkill", ["-P", readFileSync(markerPath, "utf8").trim(), "sleep"]);
         return ended;
@@ -990,6 +1013,38 @@ describe("ruling S: two finishing runs on one record (#1988)", () => {
     expect(restoreRuns(result)).toEqual([]);
     expect(leftoverRecords(folder.dir)).toEqual([]);
     expect(envImage(folder.dir)).toBe(OLD_IMAGE);
+  });
+
+  // The standard stale-lock reclaim, and S's "Take-over as in G" under one exclusive lock: a run takes back the lock a
+  // dead run left only while it is still that run's. B reads the lock's owner line (the record's dead pid) and is held
+  // there; A reclaims it, takes its own lock and is held at its claim's record write, holding it; then B goes on.
+  it("two finishing runs both read a lock left by the record's dead run: the one that reads it first and goes on second leaves the other's new lock as it is, and only one run rolls back", async () => {
+    const folder = rollingBack({ step: "files" });
+    const deadOwner = readRecord(folder).pid;
+    expect(deadOwner).toMatch(/^\d+$/u);
+    expect(existsSync(`/proc/${deadOwner}`)).toBe(false);
+    const lock = join(folder.dir, ".orbit-engine.lock");
+    writeFileSync(lock, `${deadOwner}:11111111-2222-4333-8444-555555555555\n`, { mode: 0o600 });
+    const stateB = scratchDir("state-1988-lock-b");
+    const b = liveRun(folder, { ORBIT_FINISH_ROLLBACK: "yes", FAKE_STATE_DIR: stateB, FAKE_HEAD_HOLD_LOCK: "1" }, "hung-lock-read");
+    await b.held;
+    expect(readFileSync(join(stateB, "lock-read"), "utf8"), "B read the dead run's owner line").toBe(readFileSync(lock, "utf8"));
+    const a = liveRun(folder, { ORBIT_FINISH_ROLLBACK: "yes", FAKE_STATE_DIR: scratchDir("state-1988-lock-a"), FAKE_MV_HANG_RECORD_WRITE: "1" }, "hung-record-write");
+    await a.held;
+    const lineOfA = readFileSync(lock, "utf8");
+    expect(lineOfA, "A holds a lock of its own").toMatch(new RegExp(`^${a.pid}:`, "u"));
+    writeFileSync(join(stateB, "release-lock-read"), "");
+    // B goes on: it waits for the lock, ends, or changes the lock.
+    for (let tries = 0; tries < 600; tries += 1) {
+      const now = existsSync(lock) ? readFileSync(lock, "utf8") : null;
+      if (now !== lineOfA || b.stderr().includes("waiting for another configuration change")) break;
+      if (await Promise.race([b.ended.then(() => true), new Promise((done) => setTimeout(() => done(false), 50))])) break;
+    }
+    expect(existsSync(lock) ? readFileSync(lock, "utf8") : null, "A's lock, with A's line, after B goes on").toBe(lineOfA);
+    const doneA = await a.release();
+    const doneB = await b.ended;
+    expect(restoreRuns(doneA).length + restoreRuns(doneB).length, "one restore.sh in all").toBe(1);
+    expect([doneA, doneB].filter((result) => callLines(result).some(isRollbackMove)).length, "one run puts the files back").toBe(1);
   });
 
   // S step 4: the record must match "the one the checks were about"; liveness is part of the checks. The record is
