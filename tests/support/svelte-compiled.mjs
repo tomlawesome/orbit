@@ -3,7 +3,7 @@
 // a hash of every input, so a stale entry can never be served.
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { inject } from "vitest";
@@ -73,12 +73,34 @@ export async function fillStore({ root, store }) {
       continue;
     }
     const tmp = join(store, `${name}.${process.pid}.tmp`);
-    writeFileSync(tmp, code);
-    renameSync(tmp, join(store, name));
+    try {
+      writeFileSync(tmp, code);
+      renameSync(tmp, join(store, name));
+    } catch {
+      rmSync(tmp, { force: true });
+      skipped.push(file);
+      wanted.delete(name);
+      continue;
+    }
     compiled.push(file);
   }
+  // Prune finished entries only. Another run's in-flight `.tmp` is left alone;
+  // a `.tmp` goes only if it is this run's own or untouched for over an hour.
+  const staleBefore = Date.now() - 3_600_000;
   for (const name of present) {
-    if (!wanted.has(name)) rmSync(join(store, name), { force: true });
+    if (name.endsWith(".tmp")) {
+      let own = name.endsWith(`.${process.pid}.tmp`);
+      if (!own) {
+        try {
+          own = statSync(join(store, name)).mtimeMs < staleBefore;
+        } catch {
+          own = false;
+        }
+      }
+      if (own) rmSync(join(store, name), { force: true });
+    } else if (name.endsWith(".js") && !wanted.has(name)) {
+      rmSync(join(store, name), { force: true });
+    }
   }
   return { compiled, skipped };
 }
