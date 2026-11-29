@@ -3399,6 +3399,24 @@ update_parse_record() {
   return 0
 }
 
+# update_parse_record_text <text>: as update_parse_record, from the
+# record's bytes already read.
+update_parse_record_text() {
+  local line key
+  ur=()
+  ur_has_pid=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == ?*=* ]] || continue
+    key="${line%%=*}"
+    case "$key" in
+      from-image | to-image | to-version | backup | state | step | reached | pid | pid-start | database-volume)
+        ur["$key"]="${line#*=}"
+        [[ "$key" != pid ]] || ur_has_pid=1
+        ;;
+    esac
+  done <<<"$1"
+}
+
 # update_record_is_live: ruling I, for the record in ur. Dead only when that
 # can be shown: no pid= line (written before #1988), a pid= that is not a
 # process number (O), no process with that pid, or that process started at
@@ -3574,13 +3592,13 @@ update_guard_exact() {
   [[ "$content" == "$update_guard_text" ]]
 }
 
-# update_guard_emptied: the guard's folder alone, a real folder holding
-# nothing: what a removal of the guard that stopped part way leaves (its
-# README.txt gone first). Reads only.
+# update_guard_emptied: the guard's folder alone, a real folder this run
+# can read and search, holding nothing: what a removal of the guard that
+# stopped part way leaves (its README.txt gone first). Reads only.
 update_guard_emptied() {
   local guard="${target_dir}/${update_guard_name}" saved_options
   local -a entries=()
-  [[ -d "$guard" && ! -L "$guard" ]] || return 1
+  [[ -d "$guard" && ! -L "$guard" && -r "$guard" && -x "$guard" ]] || return 1
   saved_options="$(shopt -p nullglob dotglob)" || true
   shopt -s nullglob dotglob
   entries=("$guard"/*)
@@ -3589,14 +3607,15 @@ update_guard_emptied() {
 }
 
 # update_guard_half_made: the guard's folder as a run killed inside
-# update_guard_make leaves it: a real folder holding one regular file,
+# update_guard_make leaves it: a real folder this run can read and search,
+# holding one regular file,
 # README.txt. and mktemp's six characters, and nothing else. That file's
 # path is left in update_guard_temp. Reads only.
 update_guard_half_made() {
   local guard="${target_dir}/${update_guard_name}" saved_options
   local -a entries=()
   update_guard_temp=""
-  [[ -d "$guard" && ! -L "$guard" ]] || return 1
+  [[ -d "$guard" && ! -L "$guard" && -r "$guard" && -x "$guard" ]] || return 1
   saved_options="$(shopt -p nullglob dotglob)" || true
   shopt -s nullglob dotglob
   entries=("$guard"/*)
@@ -3634,13 +3653,14 @@ update_guard_make() {
 
 # update_guard_remove: the guard goes, once the data is the backup's (or a
 # finishing run finds it where it should not stand). rm's own last line,
-# when it says one, is left in update_guard_said for the rollback's notes.
+# when it says one, is left in update_guard_said for the rollback's notes;
+# its words are read through tail, at most docker_capture_bytes of them.
 update_guard_remove() {
   local guard="${target_dir}/${update_guard_name}" status=0 line=""
   update_guard_said=""
   [[ -e "$guard" || -L "$guard" ]] || return 0
-  # shellcheck disable=SC2016 # expanded by the inner sh
-  held_capture 0 sh -c 'rm -rf -- "$1" 2>&1' sh "$guard" || status=$?
+  # shellcheck disable=SC2016 # expanded by the inner bash
+  held_capture 0 bash -c 'set -o pipefail; rm -rf -- "$1" 2>&1 >/dev/null | tail -c "$2"' bash "$guard" "$docker_capture_bytes" || status=$?
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line//[[:cntrl:]]/}"
     [[ -z "$line" ]] || update_guard_said="${line:0:400}"
@@ -3808,9 +3828,6 @@ update_finish_rollback() {
   update_plan_to="$to_version"
   [[ -n "${ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS:-}" ]] || app_readiness_timeout_seconds=300
   hold_begin
-  # Temporary files a killed run left before its renames, and its captures:
-  # that run is dead (its record is being taken over).
-  held_or_plain rm -f -- "$dir"/update-record.?????? "$dir"/update-added.list.?????? "$dir"/.held-out.* 2>/dev/null || true
   update_reclaim_dead_lock
   # The claim, as G's: under the deploy lock, the record read again and
   # written with this run's pid only while it is still what the checks read.
@@ -3823,17 +3840,34 @@ update_finish_rollback() {
     rollback_recovery_command="bash scripts/repair.sh --check"
     fail_with failure repair "The earlier update's record, $(printf '%q' "${dir}/update-record"), could not be written, so that update was not carried on. Run Repair from this folder to see what stands."
   fi
+  # The bytes compared are the ones parsed again: a record that turned live
+  # before they were read is another run's, and the dead pid this run takes
+  # over (whose staged copies and lock it clears) must be the checks' one.
   if [[ -n "$record_text" ]] && bounded_head 10 65536 "${dir}/update-record" 2>/dev/null && [[ "$held_out" == "$record_text" ]]; then
-    claimed=1
+    update_parse_record_text "$held_out"
+    if ! update_record_is_live && [[ "${ur[pid]:-}" == "$update_finish_old_pid" ]]; then claimed=1; fi
+  elif ! update_parse_record "${dir}/update-record"; then
+    ur=()
+    ur_has_pid=0
   fi
   if ((claimed == 0)); then
+    held_capture_done
     deploy_lock_release
     hold_end
     update_record=""
     update_record_state=""
-    if update_parse_record "${dir}/update-record" && update_record_is_live; then update_refuse_running "${ur[pid]:-}"; fi
+    ! update_record_is_live || update_refuse_running "${ur[pid]:-}"
     update_refuse_repair "$update_does_not_match_text"
   fi
+  # Temporary files the dead run left before its renames, and captures of
+  # runs that are gone. The record is this run's now and the lock is held,
+  # so no live run writes update-record or update-added.list beside it; a
+  # capture whose run lives is left.
+  held_or_plain rm -f -- "$dir"/update-record.?????? "$dir"/update-added.list.?????? 2>/dev/null || true
+  for quoted_dir in "$dir"/.held-out.*; do
+    [[ "${quoted_dir##*.}" =~ ^[1-9][0-9]{0,9}$ && "${quoted_dir##*.}" != "$$" && ! -e "/proc/${quoted_dir##*.}" ]] || continue
+    held_or_plain rm -f -- "$quoted_dir" 2>/dev/null || true
+  done
   if ! update_write_record rolling-back "$step"; then
     deploy_lock_release
     hold_end

@@ -447,9 +447,9 @@ The record must have `step` (one of the five), `reached` (`committed` or
 `started`), `from-image`, a `database-volume` line and, when the backup is
 restored, an absolute `backup` path; its `files/` must pass #1987's checks;
 the live `ORBIT_IMAGE` must be `from-image` or `to-image`; and the folder's
-staging entries must be none, or the guard alone in its exact shape (or
-emptied, as a removal that stopped part way leaves it, or half made: the
-folder holding only one regular file, `README.txt.` and mktemp's six
+staging entries must be none, or the guard alone in its exact shape (or,
+in a folder this run can read and search, emptied, as a removal that
+stopped part way leaves it, or half made: the folder holding only one regular file, `README.txt.` and mktemp's six
 characters, as a run killed while making it leaves it). Each failing gives
 the "does not match its record" refusal. A restore under way
 (`.orbit-restore-pending`, or `<dir>/.orbit-restore/restore.journal` with
@@ -499,11 +499,15 @@ failed, and putting the previous version, <from>, back was interrupted.
 This run finishes that; it does not update. Your data is not changed.`
 
 The work: under the deploy lock the record is read again and, only while it
-is byte for byte what the checks read, written with this run's pid (still
-`rolling-back`, the same `step` and `reached`); one another run finished or
-claimed meanwhile (while this one waited at the question) gives that run's
-running line when it is live, else the "does not match its record" refusal,
-nothing touched. This run's own record and dated folder go, and a deploy lock whose owner line names the record's earlier pid, a process
+is byte for byte what the checks read, still dead, and with the pid the
+checks read, written with this run's pid (still `rolling-back`, the same
+`step` and `reached`); one another run finished or claimed meanwhile (while
+this one waited at the question) gives that run's running line when it is
+live, else the "does not match its record" refusal, nothing touched: the
+temporary files a killed run left in the dated folder
+(`update-record.XXXXXX`, `update-added.list.XXXXXX`, and `.held-out.<pid>`
+of a run that is gone) are removed only after the claim, under the lock.
+This run's own record and dated folder go, and a deploy lock whose owner line names the record's earlier pid, a process
 that no longer exists, is taken back by rename as a stale one is (not
 waited out); then #1987's rollback runs again from its first step, held, with `reached`
 from the record and the volume from `database-volume`: its checks, `stop`,

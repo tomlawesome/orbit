@@ -711,3 +711,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-rollback-1987.test.mjs "install.sh --update: where a rollback stops, and its one command (#1987 decisions 5 to 7) > data, never ran: restore.sh refuses before it changes anything: data=unchanged, its last stderr line, the repair line (#1988 ruling S)" (runInstall's 30 s deadline)
 
 - 2026-11-28 · test/1988-r4 9382d54f3 · local single-file run (not CI), during the v0.3.10 nightly · the same deadline error. Run alone at load 1.0 on the same commit it finished in 13.4 s, failing only on its new ruling S assertion (expected before the S build). First sighting.
+
+## tests/unit/pocket-inbox.test.mjs "the inbox on a phone, mounted > #1584 web-wr9-3: an amendment the engine replayed says so, not 'added', and the sheet closes" (vi.waitFor default limit)
+
+- 2026-11-29 · feat/1988-resume 389047f83 · local full run (not CI) · `AssertionError: expected 'true' not to be 'true'` at line 238 (the `.rv-go` button still `aria-disabled` when the wait gave up); the branch touches nothing the inbox draws. The file passed on its own on the same commit (11 of 11). First sighting.
