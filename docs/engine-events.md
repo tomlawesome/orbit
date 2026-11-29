@@ -448,7 +448,9 @@ The record must have `step` (one of the five), `reached` (`committed` or
 restored, an absolute `backup` path; its `files/` must pass #1987's checks;
 the live `ORBIT_IMAGE` must be `from-image` or `to-image`; and the folder's
 staging entries must be none, or the guard alone in its exact shape (or
-emptied, as a removal that stopped part way leaves it). Each failing gives
+emptied, as a removal that stopped part way leaves it, or half made: the
+folder holding only one regular file, `README.txt.` and mktemp's six
+characters, as a run killed while making it leaves it). Each failing gives
 the "does not match its record" refusal. A restore under way
 (`.orbit-restore-pending`, or `<dir>/.orbit-restore/restore.journal` with
 `<dir>` the folder of the record's `backup` or this run's backup folder)
@@ -509,10 +511,12 @@ from the record and the volume from `database-volume`: its checks, `stop`,
 each recorded before it is taken; from `step=health` the steps before it are
 recorded as `health`, so a kill in them never loses that the restore
 succeeded. The guard is made again when the backup is still to be restored
-(an emptied one filled again), and one left beside `step=health` is removed.
-A guard still there when the services are to start (its removal failed)
-stops the rollback, `result=incomplete`, the record kept at `step=health`,
-so the next run removes it and finishes. Staged
+(an emptied one filled again; a half-made one has its temporary file removed
+first), and one left beside `step=health` is removed. A guard still there
+when the services are to start (its removal failed) stops the rollback,
+`result=incomplete`, the record kept at `step=health`, so the next run
+removes it and finishes; rm's own last line, when it says one, is among the
+notes. Staged
 copies a killed put-back left (`<name>.orbit-rollback.<old pid>`) are
 removed under the deploy lock before staging again. It needs nothing from
 the new image: no plan run, no engine run, no backup, no pull, and no plan

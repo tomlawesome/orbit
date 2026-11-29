@@ -450,6 +450,10 @@ Run the update again from this folder (./update.sh). It finishes putting the pre
 # A plan-only run leaves a guard with no record beside it as it is, and the
 # engine is told its name (update_guard_alone).
 update_guard_plan_kept=0
+# The half-made guard's temporary file (update_guard_half_made), and rm's
+# last line when the guard could not be removed (update_guard_remove).
+update_guard_temp=""
+update_guard_said=""
 
 # installer-ui.sh renders this script's own phases (build note F6). Here
 # it is sourced only from the deployment the engine has just committed,
@@ -3584,15 +3588,35 @@ update_guard_emptied() {
   ((${#entries[@]} == 0))
 }
 
+# update_guard_half_made: the guard's folder as a run killed inside
+# update_guard_make leaves it: a real folder holding one regular file,
+# README.txt. and mktemp's six characters, and nothing else. That file's
+# path is left in update_guard_temp. Reads only.
+update_guard_half_made() {
+  local guard="${target_dir}/${update_guard_name}" saved_options
+  local -a entries=()
+  update_guard_temp=""
+  [[ -d "$guard" && ! -L "$guard" ]] || return 1
+  saved_options="$(shopt -p nullglob dotglob)" || true
+  shopt -s nullglob dotglob
+  entries=("$guard"/*)
+  eval "$saved_options"
+  ((${#entries[@]} == 1)) && [[ "${entries[0]#"${guard}/"}" =~ ^README\.txt\.[A-Za-z0-9]{6}$ ]] || return 1
+  is_regular_non_symlink_file "${entries[0]}" || return 1
+  update_guard_temp="${entries[0]}"
+}
+
 # update_guard_make: ruling T. The guard, made after the rollback's stop
 # and before its files step: the folder, then README.txt by temporary file
-# and rename. One already there in its exact shape is kept, and an emptied
-# one is filled again; anything else there, or a step that fails, and it is
-# not made (a folder this call made goes).
+# and rename. One already there in its exact shape is kept; an emptied one,
+# or one a killed run left half made (its temporary file goes first), is
+# filled again; anything else there, or a step that fails, and it is not
+# made (a folder this call made goes).
 update_guard_make() {
   local guard="${target_dir}/${update_guard_name}" tmp="" made=0
   if [[ -e "$guard" || -L "$guard" ]]; then
     ! update_guard_exact || return 0
+    if update_guard_half_made; then held_or_plain rm -f -- "$update_guard_temp" || return 1; fi
     update_guard_emptied || return 1
   else
     held_or_plain mkdir -m 700 -- "$guard" || return 1
@@ -3609,11 +3633,19 @@ update_guard_make() {
 }
 
 # update_guard_remove: the guard goes, once the data is the backup's (or a
-# finishing run finds it where it should not stand).
+# finishing run finds it where it should not stand). rm's own last line,
+# when it says one, is left in update_guard_said for the rollback's notes.
 update_guard_remove() {
-  local guard="${target_dir}/${update_guard_name}"
+  local guard="${target_dir}/${update_guard_name}" status=0 line=""
+  update_guard_said=""
   [[ -e "$guard" || -L "$guard" ]] || return 0
-  held_or_plain rm -rf -- "$guard"
+  # shellcheck disable=SC2016 # expanded by the inner sh
+  held_capture 0 sh -c 'rm -rf -- "$1" 2>&1' sh "$guard" || status=$?
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line//[[:cntrl:]]/}"
+    [[ -z "$line" ]] || update_guard_said="${line:0:400}"
+  done <<<"$held_out"
+  return "$status"
 }
 
 # update_guard_alone: ruling T, a guard with no unfinished rollback beside
@@ -3676,10 +3708,11 @@ update_finish_rollback() {
   staging_entries=(.orbit-install-staging*)
   eval "$saved_options"
   if ((${#staging_entries[@]} > 0)); then
-    # An emptied guard is one whose removal stopped part way: the run that
-    # removes it again is this one.
+    # An emptied guard is one whose removal stopped part way, and a half-made
+    # one a run killed inside update_guard_make left: this run removes the
+    # one, or fills the other again.
     if ! { ((${#staging_entries[@]} == 1)) && [[ "${staging_entries[0]}" == "$update_guard_name" ]] &&
-      { update_guard_exact || update_guard_emptied; }; }; then
+      { update_guard_exact || update_guard_emptied || update_guard_half_made; }; }; then
       update_refuse_repair "$update_does_not_match_text"
     fi
   fi
@@ -5287,6 +5320,7 @@ update_roll_back() {
   if [[ -e "${target_dir}/${update_guard_name}" || -L "${target_dir}/${update_guard_name}" ]]; then
     printf -v guard_left '%q' "${target_dir}/${update_guard_name}"
     rb_what_failed="the \"do not start\" guard, ${guard_left}, could not be removed"
+    [[ -z "${update_guard_said:-}" ]] || installer_failure_notes+=("$update_guard_said")
     rollback_stop_app
     return 1
   fi
