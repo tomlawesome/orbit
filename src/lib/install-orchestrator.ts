@@ -163,6 +163,8 @@ export interface InstallContext {
    * leaving, the backup it took and when, and "Carry on with the update?".
    */
   resume?: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date };
+  /** #1988: with `planOnly`, the staging folder install.sh read (a resume's own, or ruling Q's unfinished copy): left as it is, not refused. */
+  planStaging?: string;
   /**
    * With `planOnly` or `planned` (#1998, #2001): ORBIT_INSTALL_CONFIGURE_PROFILE,
    * the profile a Configure chose in the choosing run. Selects the profile on
@@ -211,6 +213,8 @@ export interface InstallDependencies {
   afterTransactionBegun?: () => void;
   /** Test hook: runs right after the transaction commits, before the outcome is returned (ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE=transaction-committed). */
   afterTransactionCommitted?: () => void;
+  /** Test hook (#1988 ruling Q): runs inside the copy of the originals, after each managed path is copied (ORBIT_INSTALL_TEST_STOP_IN_COPY). */
+  afterPathCopied?: (copied: number) => void;
   /** Test hook (#1988, note 73076): runs inside the commit, after its `committed` marker is written and before the previous files are moved (ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE=commit-marker-written). */
   afterCommitMarkerWritten?: () => void;
 }
@@ -694,7 +698,9 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
   // validate_target (guarantee #7).
   let targetWasEmpty: boolean;
   try {
-    ({ targetWasEmpty } = validateTarget(context.targetDir));
+    // #1988: a plan-only run reads the staging folder install.sh named, never changes it.
+    const resumedStaging = context.planOnly === true ? context.planStaging : undefined;
+    ({ targetWasEmpty } = validateTarget(context.targetDir, { resumedStaging }));
   } catch (error) {
     if (!(error instanceof TargetValidationRefusal)) throw error;
     return fail("host", "host", error.message);
@@ -1241,7 +1247,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
     // preflight_final_paths + prepare_rollback_area (#46-49), with the deploy lock.
     let transaction: InstallTransaction;
     try {
-      transaction = InstallTransaction.begin(context.targetDir, buildManagedPaths(DEPLOYMENT_ASSETS));
+      transaction = InstallTransaction.begin(context.targetDir, buildManagedPaths(DEPLOYMENT_ASSETS), { afterPathCopied: dependencies.afterPathCopied });
     } catch (error) {
       if (!(error instanceof InstallTransactionRefusal) && !(error instanceof Error && error.name === "HostOwnershipError")) throw error;
       return fail("compose", "compose", messageOf(error));

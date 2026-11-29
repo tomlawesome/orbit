@@ -419,8 +419,11 @@ function compose() {
   const sub = argv.find((arg, i) => i > 0 && !arg.startsWith("-") && !["--project-name", "--env-file", "--profile"].includes(argv[i - 1]));
   const after = argv.slice(argv.indexOf(sub) + 1);
   // #1987 (opt-in): every compose call with the ORBIT_IMAGE it was given, so a test can tell which build each call named.
+  // #1988 ruling T: and the staging-named entries in the folder at that call (the rollback's "do not start" guard).
   if (env.FAKE_COMPOSE_TRACE === "1" && env.FAKE_STATE_DIR) {
-    fs.appendFileSync(stateFile("compose-trace.jsonl"), JSON.stringify({ argv: argv.slice(1), sub, orbitImage: env.ORBIT_IMAGE ?? null }) + "\\n");
+    let staging = [];
+    try { staging = fs.readdirSync(".").filter((name) => name.startsWith(".orbit-install-staging")).sort(); } catch {}
+    fs.appendFileSync(stateFile("compose-trace.jsonl"), JSON.stringify({ argv: argv.slice(1), sub, orbitImage: env.ORBIT_IMAGE ?? null, staging }) + "\\n");
   }
   if (argv.includes("orbit-ollama-model-pull") && (sub === "run" || sub === "up")) {
     // The model download as a one-off service (#1474); real Compose prints its words on stderr.
@@ -550,6 +553,9 @@ function compose() {
   if (sub === "up" && after.includes("--no-start")) {
     // #1987: the rollback's create-only up. None of the start knobs below apply to it; FAKE_COMPOSE_UP_NO_START_FAIL=1 fails it.
     if (env.FAKE_STATE_DIR) fs.writeFileSync(stateFile("no-start-called"), "");
+    // #1988 ruling T: FAKE_HANG_NO_START_UP=1: the rollback's create-only up hangs (hung-no-start-up holds its pid), so a
+    // test can kill the run in its containers step.
+    if (env.FAKE_HANG_NO_START_UP === "1") hang("no-start-up");
     if (env.FAKE_COMPOSE_UP_NO_START_FAIL === "1") exit(1);
     if (env.FAKE_STATE_DIR) fs.writeFileSync(stateFile("stack-image"), composeImage());
     exit(0);
@@ -1036,6 +1042,25 @@ fi
 if [ -n "\${FAKE_FILE_CALLS:-}\${FAKE_LOCK_LOG:-}\${FAKE_LOCK_SWAP:-}\${FAKE_MV_FAIL_SWITCH_AT:-}" ]; then
   node -e 'const fs=require("node:fs");const e=process.env;const args=process.argv.slice(1);if(e.FAKE_FILE_CALLS==="1"&&e.FAKE_CALL_LOG)fs.appendFileSync(e.FAKE_CALL_LOG,"mv "+args.join(" ")+"\\n");if(!args.some((a)=>a.includes(".orbit-rollback.")))process.exit(0);const state=(n)=>(e.FAKE_STATE_DIR||"/nonexistent")+"/"+n;if(e.FAKE_LOCK_SWAP==="1"&&e.FAKE_LOCK_PATH&&!fs.existsSync(state("lock-swapped"))){fs.writeFileSync(state("lock-swapped"),"");fs.writeFileSync(e.FAKE_LOCK_PATH,"1:someone-else\\n");}if(e.FAKE_LOCK_LOG){let lock=null,mode=null;try{lock=fs.readFileSync(e.FAKE_LOCK_PATH,"utf8");mode=(fs.lstatSync(e.FAKE_LOCK_PATH).mode&0o777).toString(8)}catch{}fs.appendFileSync(e.FAKE_LOCK_LOG,JSON.stringify({args,lock,mode})+"\\n");}if(e.FAKE_MV_FAIL_SWITCH_AT){const f=state("switch-count");const n=(fs.existsSync(f)?Number(fs.readFileSync(f,"utf8")):0)+1;fs.writeFileSync(f,String(n));if(n===Number(e.FAKE_MV_FAIL_SWITCH_AT))process.exit(1);}' -- "$@" || exit 1
 fi
+# #1988 ruling T: FAKE_MV_FAIL_GUARD=1 fails a move onto or into the rollback's "do not start" guard folder (it cannot be made).
+if [ "\${FAKE_MV_FAIL_GUARD:-}" = 1 ]; then
+  for a in "$@"; do
+    case "$a" in .orbit-install-staging.rollback | */.orbit-install-staging.rollback | .orbit-install-staging.rollback/* | */.orbit-install-staging.rollback/*) exit 1 ;; esac
+  done
+fi
+# #1988 ruling S: FAKE_MV_HANG_AFTER_SWITCH=<name>: once a staged rollback copy has been moved onto <name> (the move done),
+# hung-switch (holding the hang's pid) is written to the state directory and the move hangs, so a test can kill the run between
+# that switch and the next step. The hang lets go of the run's output: a held step runs it in its own process group (timeout),
+# which a kill of the run's group does not reach, and the test reads the run's end from its output closing.
+if [ -n "\${FAKE_MV_HANG_AFTER_SWITCH:-}" ]; then
+  for a in "$@"; do
+    case "$a" in "$FAKE_MV_HANG_AFTER_SWITCH.orbit-rollback."* | */"$FAKE_MV_HANG_AFTER_SWITCH.orbit-rollback."*)
+      /usr/bin/mv "$@" || exit 1
+      echo "$$" > "\${FAKE_STATE_DIR:-/nonexistent}/hung-switch"
+      exec sleep 600 </dev/null >/dev/null 2>&1 ;;
+    esac
+  done
+fi
 exec /usr/bin/mv "$@"
 `,
     // #1987: FAKE_LN_FAIL_LOCK=1: a hard link onto .orbit-engine.lock fails for a reason other than an existing
@@ -1047,6 +1072,53 @@ if [ "\${FAKE_LN_FAIL_LOCK:-}" = 1 ]; then
   done
 fi
 exec /usr/bin/ln "$@"
+`,
+    // #1988 ruling S: a head of an update record (last argument ending in update-record). FAKE_HEAD_HANG_RECORD=<n> holds
+    // the n-th such read (counted in FAKE_STATE_DIR) until FAKE_STATE_DIR/release-head exists, at most 8 s, having
+    // written hung-head (its pid) there, so a test can change the record between a run's earlier reads and this one.
+    // FAKE_HEAD_HOLD_LOCK=1: the run's first head of the deploy lock (.orbit-engine.lock) reads the lock, writes
+    // hung-lock-read (its pid) in FAKE_STATE_DIR and holds what it read until release-lock-read exists there (60 s
+    // at most), so a test can change the lock between the run's read of its owner line and what it does next.
+    head: `#!/bin/sh
+last=""
+for a in "$@"; do last="$a"; done
+if [ "\${FAKE_HEAD_HOLD_LOCK:-}" = 1 ] && [ -n "\${FAKE_STATE_DIR:-}" ] && [ ! -e "$FAKE_STATE_DIR/lock-read" ]; then
+  case "$last" in
+    .orbit-engine.lock | */.orbit-engine.lock)
+      /usr/bin/head "$@" > "$FAKE_STATE_DIR/lock-read"; status=$?
+      echo "$$" > "$FAKE_STATE_DIR/hung-lock-read"
+      tries=0
+      while [ ! -e "$FAKE_STATE_DIR/release-lock-read" ] && [ "$tries" -lt 1200 ]; do sleep 0.05; tries=$((tries + 1)); done
+      cat "$FAKE_STATE_DIR/lock-read"
+      exit "$status" ;;
+  esac
+fi
+if [ -n "\${FAKE_HEAD_HANG_RECORD:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ]; then
+  case "$last" in
+    update-record | */update-record)
+      n=$(cat "$FAKE_STATE_DIR/record-heads" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FAKE_STATE_DIR/record-heads"
+      if [ "$n" = "$FAKE_HEAD_HANG_RECORD" ]; then
+        echo "$$" > "$FAKE_STATE_DIR/hung-head"
+        tries=0
+        while [ ! -e "$FAKE_STATE_DIR/release-head" ] && [ "$tries" -lt 160 ]; do sleep 0.05; tries=$((tries + 1)); done
+      fi ;;
+  esac
+fi
+exec /usr/bin/head "$@"
+`,
+    // #1988 ruling T: FAKE_RM_GUARD_PARTIAL=1: removing the rollback's "do not start" guard folder fails part-way:
+    // its README.txt goes, the folder stays, and rm exits 1.
+    rm: `#!/bin/sh
+if [ "\${FAKE_RM_GUARD_PARTIAL:-}" = 1 ]; then
+  for a in "$@"; do
+    case "$a" in .orbit-install-staging.rollback | */.orbit-install-staging.rollback)
+      /usr/bin/rm -f -- "$a/README.txt"
+      printf "rm: cannot remove '%s': Directory not empty\\n" "$a" >&2
+      exit 1 ;;
+    esac
+  done
+fi
+exec /usr/bin/rm "$@"
 `,
     // #1986: FAKE_FREE_BYTES makes the free space of any folder this installer asks about that many bytes (df and stat -f); unset, the real tools answer.
     // FAKE_FREE_LOG gets the folder each was asked about; FAKE_STAT_FS_FAIL=1 makes stat -f fail (so df answers);
@@ -1096,6 +1168,22 @@ printf '%s\\n' "$format" | sed -e "s/%a/$blocks/g" -e "s/%f/$blocks/g" -e "s/%S/
     timeout: `#!/bin/sh
 # FAKE_TIMEOUT_LOG: one line per bounded command.
 if [ -n "\${FAKE_TIMEOUT_LOG:-}" ]; then printf '%s\\n' "$*" >> "$FAKE_TIMEOUT_LOG"; fi
+# #1988: with FAKE_HEAD_HOLD_LOCK=1, a bounded head of the deploy lock runs unbounded, so the held read is not cut off
+# (timeout exits 124 once its bound has passed, whatever the command then does).
+if [ "\${FAKE_HEAD_HOLD_LOCK:-}" = 1 ]; then
+  last=""
+  for a in "$@"; do last="$a"; done
+  case "$last" in
+    .orbit-engine.lock | */.orbit-engine.lock)
+      unbounded() {
+        while [ $# -gt 0 ]; do case "$1" in -*) shift ;; *) break ;; esac; done
+        [ $# -gt 1 ] || return 0
+        shift
+        if [ "$1" = head ]; then exec "$@"; fi
+      }
+      unbounded "$@" ;;
+  esac
+fi
 exec /usr/bin/timeout "$@"
 `,
   };
@@ -1375,7 +1463,10 @@ const [script, ...args] = process.argv.slice(2);
 const release = ${JSON.stringify(tag)};
 const log = env.FAKE_RESTORE_LOG || env.FAKE_STATE_DIR + "/restore.log";
 const variables = Object.fromEntries(["ORBIT_NONINTERACTIVE_RESTORE", "ORBIT_BACKUP_DIR", "ORBIT_RESTORE_HEALTH_SECONDS", "ORBIT_IMAGE"].map((name) => [name, env[name] ?? null]));
-fs.appendFileSync(log, JSON.stringify({ argv: args, script, release, cwd: process.cwd(), ...variables }) + "\n");
+// #1988 ruling T: the staging-named entries in the folder as the restore starts (the rollback's "do not start" guard).
+let staging = [];
+try { staging = fs.readdirSync(".").filter((name) => name.startsWith(".orbit-install-staging")).sort(); } catch {}
+fs.appendFileSync(log, JSON.stringify({ argv: args, script, release, cwd: process.cwd(), ...variables, staging }) + "\n");
 if (env.FAKE_CALL_LOG) fs.appendFileSync(env.FAKE_CALL_LOG, "restore.sh " + args.join(" ") + "\n");
 if (env.FAKE_RESTORE_DELAY_MS && env.FAKE_STATE_DIR) {
   fs.writeFileSync(env.FAKE_STATE_DIR + "/hung-restore", String(process.pid));

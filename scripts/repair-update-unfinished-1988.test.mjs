@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims } from "./repair-priv-shims.mjs";
+import { makeGuard } from "./install-update-1988-fixture.mjs";
 import { FIXTURE_IMAGE, makeFixture, runRepair, stderrLines, treeSnapshot } from "./repair-test-harness.mjs";
 
 // #1988 (Repair side): a new finding, `update-unfinished` (severity fail, target
@@ -18,9 +19,9 @@ import { FIXTURE_IMAGE, makeFixture, runRepair, stderrLines, treeSnapshot } from
 // Choices made here, where the specification gives no exact form:
 // - The guidance for `committed` and `started` is checked as naming the
 //   record's backup (the way back) and the update to run again; its wording is
-//   the builder's. The `rolling-back` guidance is checked by the first sentence
-//   of the update's refusal and the command for the recorded step; a live
-//   record's by its exact line.
+//   the builder's. The `rolling-back` guidance is ruling S's (note 75029),
+//   word for word, as `manual step: <text> (resolves=update-unfinished)`; a
+//   live record's by its exact line.
 // - "No mutating action is planned" is checked against a folder that would
 //   otherwise plan a safe action (a secret file with the wrong mode): the plan
 //   then holds only `manual` actions and `--execute --safe-only` changes nothing.
@@ -167,6 +168,24 @@ describe("repair.sh --plan and --execute: nothing mutating while an update is un
     expect(result.stdout).not.toMatch(/^execute action=(?!manual)/mu);
   });
 
+  it("the \"do not start\" guard beside a `rolling-back` record (#1988 ruling T): update-unfinished, every action manual, no restore-transaction, --execute --safe-only changes nothing and starts nothing", () => {
+    const targetDir = withSafeAction();
+    plant(targetDir, { state: "rolling-back", step: "containers", reached: "started", "database-volume": "repairtest_orbit-db-data" }, { files: true });
+    makeGuard(targetDir);
+    const STOPPED = { db: "stopped", app: "stopped" };
+    expect(runRepair(targetDir, ["--check"], STOPPED).stdout).toContain(FINDING);
+    const plan = runRepair(targetDir, ["--plan"], STOPPED);
+    expect(planned(plan).some((line) => line.startsWith("plan action=manual resolves=update-unfinished")), planned(plan).join("\n")).toBe(true);
+    expect(planned(plan).filter((line) => !line.startsWith("plan action=manual"))).toEqual([]);
+    expect(planned(plan).filter((line) => line.startsWith("plan action=restore-transaction"))).toEqual([]);
+    const before = treeSnapshot(targetDir);
+    const result = runRepair(targetDir, ["--execute", "--safe-only"], { ...STOPPED, input: "y\n" });
+    expect(treeSnapshot(targetDir)).toBe(before);
+    expect(result.stdout).not.toMatch(/^execute action=(?!manual)/mu);
+    expect(result.argv.filter((line) => /^compose\b/u.test(line) && /(^|\s)(up|start|create|restart|run)(\s|$)/u.test(line))).toEqual([]);
+    expect(result.stateOf("orbit-app")).toBe("stopped");
+  });
+
   it("a `.stopped` record does not hold the safe action back", () => {
     const targetDir = withSafeAction();
     plant(targetDir, { state: "started" }, { name: "update-record.stopped" });
@@ -186,26 +205,37 @@ describe("repair.sh: the guidance names the state and what to do (#1988)", () =>
     expect(guidance(result)).toMatch(/update/iu);
   });
 
-  it.each([
-    ["stop", "bash scripts/repair.sh --check"],
-    ["files", "bash scripts/repair.sh --check"],
-    ["containers", "bash scripts/repair.sh --check"],
-    ["health", "bash scripts/repair.sh --check"],
-  ])("a `rolling-back` record at step=%s: the interrupted-rollback sentence, and the command for that step", (step, command) => {
+  // Ruling S (note 75029) replaces the per-step commands: a dead `rolling-back` record is finished by the next update,
+  // so the guidance sends the person there, unless a restore is under way, when it is the update's refusal.
+  const FINISH_GUIDANCE =
+    "The last update failed and putting the previous version back was interrupted. Keep Orbit stopped and run the update again from this folder: it finishes putting the previous version back before it does anything else.";
+  const UNDER_WAY =
+    "The last update's rollback was interrupted. Keep Orbit stopped and run bash scripts/restore.sh --recover (or bash scripts/restore.sh --finish if Orbit is running the restored data), then run the update again.";
+
+  it.each(["stop", "files", "containers", "data", "health"])("a `rolling-back` record at step=%s, no restore under way: ruling S's guidance, as a manual step", (step) => {
     const targetDir = makeFixture();
-    plant(targetDir, { state: "rolling-back", step, reached: "started" });
-    const text = guidance(runRepair(targetDir, ["--plan"], RUNNING));
-    expect(text).toContain("The last update's rollback was interrupted.");
-    expect(text).toContain(command);
+    plant(targetDir, { state: "rolling-back", step, reached: "started", "database-volume": "repairtest_orbit-db-data" });
+    const result = runRepair(targetDir, ["--plan"], RUNNING);
+    expect(stderrLines(result)).toContain(`manual step: ${FINISH_GUIDANCE} (resolves=update-unfinished)`);
+    expect(guidance(result)).not.toContain("The last update's rollback was interrupted.");
   });
 
-  it("a `rolling-back` record at step=data with a restore marker: the recover command", () => {
+  it.each([
+    ["a restore marker", (targetDir) => writeFileSync(join(targetDir, ".orbit-restore-pending"), "restore in progress\n")],
+    [
+      "a restore journal",
+      (targetDir) => {
+        mkdirSync(join(targetDir, "backups", ".orbit-restore"), { recursive: true });
+        writeFileSync(join(targetDir, "backups", ".orbit-restore", "restore.journal"), "journal\n");
+      },
+    ],
+  ])("a `rolling-back` record at step=data with %s: the update's refusal, word for word", (_label, shape) => {
     const targetDir = makeFixture();
-    plant(targetDir, { state: "rolling-back", step: "data", reached: "started" });
-    writeFileSync(join(targetDir, ".orbit-restore-pending"), "restore in progress\n");
-    const text = guidance(runRepair(targetDir, ["--plan"], RUNNING));
-    expect(text).toContain("The last update's rollback was interrupted.");
-    expect(text).toContain("bash scripts/restore.sh --recover");
+    plant(targetDir, { state: "rolling-back", step: "data", reached: "started", "database-volume": "repairtest_orbit-db-data" });
+    shape(targetDir);
+    const result = runRepair(targetDir, ["--plan"], RUNNING);
+    expect(stderrLines(result)).toContain(`manual step: ${UNDER_WAY} (resolves=update-unfinished)`);
+    expect(guidance(result)).not.toContain(FINISH_GUIDANCE);
   });
 
   it("a live record: `An update is running in this folder (process <pid>); wait for it to finish.`", () => {
@@ -363,12 +393,18 @@ describe("a staged copy whose .env-orbit names another image than the record's t
   it.each([
     ["names another image", (original) => writeFileSync(join(original, ".env-orbit"), `ORBIT_IMAGE=${OTHER}\n`, { mode: 0o600 })],
     ["has no ORBIT_IMAGE", (original) => writeFileSync(join(original, ".env-orbit"), "APP_URL=https://orbit.example.test\n", { mode: 0o600 })],
-  ])("--plan: .env-orbit %s: the does-not-match refusal and no restore-transaction", (_label, change) => {
+  ])("--plan: .env-orbit %s: no restore-transaction, every action manual, the finding's general guidance", (_label, change) => {
     const targetDir = mismatched(change);
     const before = treeSnapshot(targetDir);
     const result = runRepair(targetDir, ["--plan"], RUNNING);
+    expect(runRepair(targetDir, ["--check"], RUNNING).stdout).toContain(FINDING);
     expect(planned(result).some((line) => line.startsWith("plan action=restore-transaction"))).toBe(false);
-    expect(stderrLines(result).join("\n")).toContain("does not match its record");
+    expect(planned(result).length).toBeGreaterThan(0);
+    expect(planned(result).filter((line) => !line.startsWith("plan action=manual"))).toEqual([]);
+    const text = stderrLines(result).join("\n");
+    expect(text).toContain("did not finish");
+    expect(text).toContain("Run the update again from this folder");
+    expect(text).not.toContain("was stopped while it was writing its files");
     expect(treeSnapshot(targetDir)).toEqual(before);
   });
 });

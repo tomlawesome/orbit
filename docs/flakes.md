@@ -702,3 +702,16 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-rollback-1987.test.mjs, one test under "a complete rollback (#1987)" (name not kept)
 
 - 2026-11-28 · feat/1988-resume before 46270914f, with uncommitted round 2 edits · local full gate (not CI), during the v0.3.10 nightly · failed; which test, and its error line, were not kept. The file passed in the 16-file run on 8ae868106. First sighting.
+
+
+## scripts/install.update-rollback-1987.test.mjs "install.sh --update: a complete rollback (#1987) > after the rollback's start, removes orbit-clamav when the put-back .env-orbit has DOCUMENT_SCAN_MODE=disabled" (runInstall's 30 s deadline)
+
+- 2026-11-28 · test/1988-r4 9382d54f3 · local single-file run (not CI), during the v0.3.10 nightly · `Error: runInstall: the child was killed after its 30000ms deadline without exiting, so there is no exit code to assert. This is a hang or a slow runner, not a wrong exit status.` (scripts/process-budget.mjs:117). It passed alone in 16.45 s on the same commit. Possibly the same test as the unnamed "a complete rollback (#1987)" sighting above.
+
+## scripts/install.update-rollback-1987.test.mjs "install.sh --update: where a rollback stops, and its one command (#1987 decisions 5 to 7) > data, never ran: restore.sh refuses before it changes anything: data=unchanged, its last stderr line, the repair line (#1988 ruling S)" (runInstall's 30 s deadline)
+
+- 2026-11-28 · test/1988-r4 9382d54f3 · local single-file run (not CI), during the v0.3.10 nightly · the same deadline error. Run alone at load 1.0 on the same commit it finished in 13.4 s, failing only on its new ruling S assertion (expected before the S build). First sighting.
+
+## tests/unit/pocket-inbox.test.mjs "the inbox on a phone, mounted > #1584 web-wr9-3: an amendment the engine replayed says so, not 'added', and the sheet closes" (vi.waitFor default limit)
+
+- 2026-11-29 · feat/1988-resume 389047f83 · local full run (not CI) · `AssertionError: expected 'true' not to be 'true'` at line 238 (the `.rv-go` button still `aria-disabled` when the wait gave up); the branch touches nothing the inbox draws. The file passed on its own on the same commit (11 of 11). First sighting.

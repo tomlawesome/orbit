@@ -1085,9 +1085,28 @@ function blockUntil(predicate: () => boolean, pollMs = 25): void {
 // #295 slice 1's interruption characterization test. Never invoked by any
 // shipped install/update/check flow, and deliberately undocumented in the
 // usage message below.
+// #1988 ruling Q: the test stop point inside the engine's copy of the
+// originals, ORBIT_INSTALL_TEST_STOP_IN_COPY=<n>:<marker file>, read from the
+// environment as the other ORBIT_INSTALL_TEST_* kill points are (production
+// install.sh passes none of them). Once <n> managed paths are copied it
+// writes its pid to the marker file and waits for a signal to kill it (two
+// minutes at most, as the fake docker's own hang; then the start fails).
+function stopInCopyHook(): ((copied: number) => void) | undefined {
+  const match = /^([1-9][0-9]{0,3}):(\/.+)$/u.exec(process.env.ORBIT_INSTALL_TEST_STOP_IN_COPY ?? "");
+  if (!match) return undefined;
+  const stopAt = Number(match[1]);
+  const marker = match[2];
+  return (copied) => {
+    if (copied !== stopAt) return;
+    writeFileSync(marker, String(process.pid));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120_000);
+    throw new Error("The test stop point inside the copy was never killed.");
+  };
+}
+
 function commandInstallTransactionRehearse(scenarioPath: string): never {
   const scenario = JSON.parse(readFileSync(scenarioPath, "utf8")) as RehearsalScenario;
-  const transaction = InstallTransaction.begin(scenario.targetDir, scenario.managedPaths);
+  const transaction = InstallTransaction.begin(scenario.targetDir, scenario.managedPaths, { afterPathCopied: stopInCopyHook() });
   try {
     for (const step of scenario.steps) {
       switch (step.kind) {
@@ -1759,6 +1778,16 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
     }
     resume = { fromVersion, fromDigest, backupPath, backupTakenAt: new Date(Number(taken) * 1000) };
   }
+  // #1988: an earlier update's staging folder install.sh has read, named only
+  // for a plan-only run (--plan), which leaves it as it is: the record's own
+  // folder on a resume, or (ruling Q) an unfinished copy the full run would
+  // remove before a fresh one. Honoured only on a plan-only run; a name not of
+  // the engine's shape is not taken, and the folder is refused as any other.
+  // Ruling T: or the rollback's "do not start" guard with no record beside
+  // it, which the full run removes.
+  const planStagingName = process.env.ORBIT_INSTALL_RESUME_STAGING;
+  const planStaging =
+    planOnly && planStagingName !== undefined && /^\.orbit-install-staging\.(?:[A-Za-z0-9]{6}|rollback)$/u.test(planStagingName) ? planStagingName : undefined;
   const targetDir = resolve(deployDirArg);
   if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) fail(`orbit: ${targetDir} is not a directory.`);
 
@@ -1826,6 +1855,7 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       plannedFacts,
       updateFilesDir: planned ? updateFilesDir : undefined,
       resume,
+      planStaging,
       configureProfile: configureProfile as "standard" | "processing" | undefined,
       configureScanner: configureScanner as "on" | "off" | undefined,
       // #1998: install.sh's own finding, given to the choosing run of an action the menu chooses (#2001).
@@ -1869,6 +1899,8 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
               process.kill(process.pid, "SIGKILL");
             }
           : undefined,
+      // #1988 ruling Q: inside the copy of the originals, after <n> paths.
+      afterPathCopied: stopInCopyHook(),
       // #1988 (note 73076): inside the commit, the marker written and the
       // previous files not yet moved to the update's files/ copy.
       afterCommitMarkerWritten:

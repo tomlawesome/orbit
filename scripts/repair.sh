@@ -2160,6 +2160,7 @@ has_mode() {
   [[ "$(stat -c '%a' -- "$1" 2>/dev/null)" == "$2" ]]
 }
 
+# read_environment_value <key> [<file>]: from .env-orbit, or from <file>.
 read_environment_value() {
   local requested_key="$1" line value="" found=0 head tail quote
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -2192,7 +2193,7 @@ read_environment_value() {
       esac
       found=1
     fi
-  done < "$environment_file"
+  done < "${2:-$environment_file}"
   [[ "$found" == 1 ]] || return 1
   printf '%s' "$value"
 }
@@ -3984,9 +3985,36 @@ repair_process_start() {
   return 0
 }
 
+# staging_unfinished_copy <staging>: #1988 ruling Q's shape "the copy was
+# not finished", as install.sh reads it (update_staging_unfinished): a real
+# folder with no committed marker, holding nothing or only a real rollback
+# folder, which holds nothing or only a real folder original.partial. No file
+# Orbit uses was changed by the run that left it; nothing reads that folder.
+staging_unfinished_copy() {
+  local ok=0
+  local -a entries=()
+  [[ -d "$1" && ! -L "$1" && -r "$1" && -x "$1" ]] || return 1
+  shopt -s nullglob dotglob
+  entries=("$1"/*)
+  if ((${#entries[@]} == 0)); then
+    ok=1
+  elif ((${#entries[@]} == 1)) && [[ "${entries[0]}" == "$1/rollback" ]] && is_real_non_symlink_directory "$1/rollback" &&
+    [[ -r "$1/rollback" && -x "$1/rollback" ]]; then
+    entries=("$1/rollback"/*)
+    if ((${#entries[@]} == 0)); then
+      ok=1
+    elif ((${#entries[@]} == 1)) && [[ "${entries[0]}" == "$1/rollback/original.partial" ]] &&
+      is_real_non_symlink_directory "$1/rollback/original.partial"; then
+      ok=1
+    fi
+  fi
+  shopt -u nullglob dotglob
+  ((ok == 1))
+}
+
 check_update_unfinished() {
-  local path dir line key state step backup from pid pid_start has_pid status marked=0 raise live command finish quoted_dir quoted_backup
-  local live_image="" previous_image="" unmarked_one=0
+  local path dir line key state backup from to_image pid pid_start has_pid status marked=0 raise live command quoted_dir quoted_backup
+  local live_image="" previous_image="" unmarked_one=0 copy_image="" copy_text="" record_backups="" journal_backups=""
   local -a records=() staging=()
   update_unfinished_text=""
   update_unfinished_live_pid=""
@@ -4013,14 +4041,14 @@ check_update_unfinished() {
     dir="${path%/update-record}"
     [[ -d "$dir" && ! -L "$dir" ]] || continue
     is_regular_non_symlink_file "$path" || continue
-    state="" step="" backup="" from="" pid="" pid_start="" has_pid=0
+    state="" backup="" from="" to_image="" pid="" pid_start="" has_pid=0
     while IFS= read -r line || [[ -n "$line" ]]; do
       key="${line%%=*}"
       case "$key" in
         state) state="${line#*=}" ;;
-        step) step="${line#*=}" ;;
         backup) backup="${line#*=}" ;;
         from-image) from="${line#*=}" ;;
+        to-image) to_image="${line#*=}" ;;
         pid) pid="${line#*=}" has_pid=1 ;;
         pid-start) pid_start="${line#*=}" ;;
       esac
@@ -4052,23 +4080,46 @@ check_update_unfinished() {
     ((raise == 1)) || continue
     [[ -z "$update_unfinished_text" ]] || continue
     if [[ "$state" == rolling-back ]]; then
-      # The command #1987's table gives for the step the rollback stopped at.
-      command="bash scripts/repair.sh --check" finish=""
-      printf -v quoted_dir '%q' "$backup_directory"
-      if [[ "$step" == data ]]; then
-        if [[ -e .orbit-restore-pending || -L .orbit-restore-pending || -e "${backup_directory}/.orbit-restore/restore.journal" ]]; then
-          command="bash scripts/restore.sh --recover"
-          [[ "$backup_directory" == "$PWD/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
-          finish=" (or bash scripts/restore.sh --finish if Orbit is running the restored data)"
-        elif [[ "$backup" == /* && "$backup" != *[[:cntrl:]]* ]]; then
-          printf -v quoted_backup '%q' "$backup"
-          command="ORBIT_BACKUP_DIR=${quoted_dir} bash scripts/restore.sh ${quoted_backup}"
+      # #1988 ruling S: the next update finishes the rollback. Only a
+      # restore under way has a command first: the update refuses until it
+      # is recovered. Its journal is in the folder of the record's backup,
+      # as install.sh reads it.
+      record_backups="$backup_directory"
+      if [[ "$backup" == /?*/* && "$backup" != *[[:cntrl:]]* ]]; then record_backups="${backup%/*}"; fi
+      journal_backups=""
+      for quoted_dir in "$record_backups" "$backup_directory"; do
+        if [[ -e "${quoted_dir}/.orbit-restore/restore.journal" || -L "${quoted_dir}/.orbit-restore/restore.journal" ]]; then
+          journal_backups="$quoted_dir"
+          break
         fi
+      done
+      if [[ -n "$journal_backups" || -e .orbit-restore-pending || -L .orbit-restore-pending ]]; then
+        [[ -n "$journal_backups" ]] || journal_backups="$record_backups"
+        command="bash scripts/restore.sh --recover"
+        printf -v quoted_dir '%q' "$journal_backups"
+        [[ "$journal_backups" == "$PWD/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
+        update_unfinished_text="The last update's rollback was interrupted. Keep Orbit stopped and run ${command} (or bash scripts/restore.sh --finish if Orbit is running the restored data), then run the update again."
+      else
+        update_unfinished_text="The last update failed and putting the previous version back was interrupted. Keep Orbit stopped and run the update again from this folder: it finishes putting the previous version back before it does anything else."
       fi
-      update_unfinished_text="The last update's rollback was interrupted. Keep Orbit stopped and run ${command}${finish}, then run the update again."
-    elif [[ "$state" != backed-up && "$unmarked_one" == 1 ]]; then
+    elif [[ "$state" != backed-up && "$unmarked_one" == 1 ]] && staging_unfinished_copy "${staging[0]}"; then
+      # Q: a resumed apply run stopped inside its copy of the originals
+      # changed no file; restore-transaction only removes that folder. The
+      # guidance is the general one: the update removes it itself.
+      update_unfinished_restore_ok=1
+      printf -v quoted_backup '%q' "${backup//[[:cntrl:]]/}"
+      update_unfinished_text="An update in this folder did not finish (its record, ${path}, says ${state//[^a-z-]/}). Run the update again from this folder: it carries that update on, or puts the previous version back; its backup ${quoted_backup} is the way back. If the update says a newer version has been released, run the command it prints."
+    elif [[ "$state" != backed-up && "$unmarked_one" == 1 ]] &&
+      [[ ! -e "${staging[0]}/rollback/original.partial" && ! -L "${staging[0]}/rollback/original.partial" ]] &&
+      is_real_non_symlink_directory "${staging[0]}/rollback/original" &&
+      is_regular_non_symlink_file "${staging[0]}/rollback/original/.env-orbit" &&
+      copy_text="$(LC_ALL=C timeout -k "$owner_step_grace" "$owner_step_timeout" bash -c "$owner_read_script" owner-read \
+        "${staging[0]}/rollback/original/.env-orbit" "$owner_read_cap" "$owner_open_timeout" 2>/dev/null)" &&
+      copy_image="$(read_environment_value ORBIT_IMAGE <(printf '%s' "$copy_text") 2>/dev/null)" &&
+      [[ -n "$to_image" && "$copy_image" == "$to_image" ]]; then
       # M (b): a resumed apply run stopped while writing; restore-transaction
-      # puts the files back as that update left them.
+      # puts the files back as that update left them. Q: checked, not
+      # assumed: the copy's .env-orbit names the record's to-image.
       update_unfinished_restore_ok=1
       update_unfinished_text="An update in this folder was stopped while it was writing its files. Repair puts them back as that update left them; then run the update again from this folder, which carries that update on or puts the previous version back."
     else
@@ -5119,6 +5170,21 @@ do_restore_transaction() {
   staging_root="${staging_matches[0]}"
 
   is_real_non_symlink_directory "$staging_root" || return 1
+  # #1988 ruling Q: a copy of the originals that was stopped part way is
+  # never restored from (original.partial is never read). With no engine
+  # running, the folder is removed and no managed path is changed.
+  if staging_unfinished_copy "$staging_root"; then
+    if engine_lock_idle; then
+      discard_staging_root "$staging_root" || return 1
+      printf 'Orbit repair: removed %s; no install is running and it held only an unfinished copy made before any file was changed, so there was nothing to restore.\n' "$(clean_name "$staging_root")" >&2
+      return 0
+    fi
+    if [[ "$engine_lock_problem" == unwritable ]]; then
+      printf "Orbit repair: refusing restore-transaction; repair can't check whether an install is running: the engine lock at %s could not be opened for writing by the user running repair (repair opens it read-write so that the open can never wait, and only as the regular file it checked); make sure no install or update is running, then run repair as root or as the deployment folder's owner, or make the lock file writable for the user running repair%s.\n" \
+        "$engine_lock_path" "$lock_own_problem" >&2
+    fi
+    return 1
+  fi
   is_real_non_symlink_directory "$staging_root/rollback" || return 1
   has_mode "$staging_root/rollback" 700 || return 1
   # #1985: an update's commit writes the committed marker and then moves
