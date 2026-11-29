@@ -1451,6 +1451,7 @@ JS
 // ORBIT_BACKUP_DIR, ORBIT_RESTORE_HEALTH_SECONDS and ORBIT_IMAGE; "restore.sh <args>" goes to the call log.
 // Knobs: FAKE_RESTORE_EXIT (default 0); FAKE_RESTORE_LEAVES=marker|journal, what a failed run leaves
 // (.orbit-restore-pending in the folder, or <ORBIT_BACKUP_DIR>/.orbit-restore/restore.journal);
+// FAKE_RESTORE_JOURNAL, the text that journal holds (#2014; default "fake restore journal\n");
 // FAKE_RESTORE_STDERR, its last stderr line; FAKE_RESTORE_DELAY_MS, a run that takes this long
 // (hung-restore holds its pid, restore-finished is written when it ends).
 export const fakeRestoreScript = (tag) => String.raw`#!/usr/bin/env bash
@@ -1479,7 +1480,7 @@ if (code !== 0) {
   if (env.FAKE_RESTORE_LEAVES === "journal") {
     const journal = path.resolve(env.ORBIT_BACKUP_DIR || "backups", ".orbit-restore");
     fs.mkdirSync(journal, { recursive: true });
-    fs.writeFileSync(journal + "/restore.journal", "fake restore journal\n");
+    fs.writeFileSync(journal + "/restore.journal", env.FAKE_RESTORE_JOURNAL ?? "fake restore journal\n");
   }
   process.stderr.write("restore.sh: working (fake)\n" + (env.FAKE_RESTORE_STDERR || "restore.sh: the restore failed (fake)") + "\n");
   process.exit(code);
