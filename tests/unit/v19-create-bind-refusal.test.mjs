@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 /*
  * #1406: an item and its file save together or not at all. Three rules about
  * what the create forms do when the server refuses the BIND (the one
@@ -237,7 +239,7 @@ let compiledDir;
 let compiledPocket;
 
 beforeAll(async () => {
-  const { compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href);
+  const compile = await svelteCompile();
   const file = join(web, "src/routes/create/pocket.svelte");
   const quoted = (/** @type {string} */ path) => JSON.stringify(path);
   const js = compile(readFileSync(file, "utf8"), { filename: file, generate: "client", dev: false }).js.code
