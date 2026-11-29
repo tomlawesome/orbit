@@ -215,19 +215,22 @@ function install(name: "a" | "b", id: string | null): Install {
 }
 
 let bundleCount = 0;
-/** A real backup bundle, made in a folder of its own. */
-function bundle(): string {
+/** A real backup bundle, made in a folder of its own, encrypted with `documentKekHex` (A's live key unless told otherwise). */
+function bundle(documentKekHex = LIVE_KEK_A): string {
   bundleCount += 1;
   const root = join(sandbox, `bundle-source-${bundleCount}`);
   buildDocumentTree(root, BUNDLE_KEY, 22);
   const adapter = new FakeAdapter(root, BUNDLE_KEY, 22);
-  return runBackup({ backupDirectory: join(sandbox, `bundle-backups-${bundleCount}`), documentKekHex: LIVE_KEK_A, adapter, now: new Date("2026-01-01T00:00:00Z") }).finalTarPath;
+  return runBackup({ backupDirectory: join(sandbox, `bundle-backups-${bundleCount}`), documentKekHex, adapter, now: new Date("2026-01-01T00:00:00Z") }).finalTarPath;
 }
 
-/** Install `who` restores a backup over its data and has not yet run --finish: the journal and checkpoint are left in the shared folder. */
+/**
+ * Install `who` restores a backup over its data and has not yet run --finish: the journal and checkpoint are left in the shared folder.
+ * The backup is made with the same key the restore uses, so the restore can open it whichever install runs it.
+ */
 function unfinishedRestoreBy(who: Install, documentKekHex = who.liveKek): void {
   const result = runRestore({
-    backupTarPath: bundle(),
+    backupTarPath: bundle(documentKekHex),
     documentKekHex,
     paths: who.paths,
     adapter: who.adapter,
