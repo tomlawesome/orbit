@@ -7,10 +7,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
  * #1975 / #1354: the archive card's one state machine, shared by the desk's
  * DeskArchive and the phone's PocketArchive. These tests drive the real
  * controller; the workspace calls are stood in, and nothing touches the network.
+ * #1774: the write is the start of a background export job (answered 202 with
+ * the job); the card then reads the job's state until it is done. A test that
+ * needs a read drives it the way the browser does, by the tab becoming visible.
  */
 const ws = vi.hoisted(() => ({
   importPortableArchive: vi.fn(), previewPortableArchive: vi.fn(), readSignInMethods: vi.fn(),
-  startStepUp: vi.fn(), writePortableArchive: vi.fn(),
+  startStepUp: vi.fn(), startPortableArchive: vi.fn(), fetchPortableArchiveState: vi.fn(), retryPortableArchive: vi.fn(),
   wordsOf: (/** @type {unknown} */ e, fallback = "failed") => (e instanceof Error ? e.message : fallback),
 }));
 const mounts = vi.hoisted(() => ({ fns: /** @type {Array<() => void>} */ ([]) }));
@@ -61,13 +64,25 @@ vi.stubGlobal("sessionStorage", {
   setItem: (/** @type {string} */ k, /** @type {string} */ v) => { store.set(k, v); },
   removeItem: (/** @type {string} */ k) => { store.delete(k); },
 });
-vi.stubGlobal("document", { getElementById: () => null });
+/** The listeners the controller adds to the document, so a test can fire "the tab became visible". */
+const listeners = /** @type {Map<string, Array<() => void>>} */ (new Map());
+const doc = {
+  visibilityState: "visible",
+  getElementById: () => null,
+  addEventListener: (/** @type {string} */ type, /** @type {() => void} */ fn) => { listeners.set(type, [...(listeners.get(type) ?? []), fn]); },
+  removeEventListener: (/** @type {string} */ type, /** @type {() => void} */ fn) => { listeners.set(type, (listeners.get(type) ?? []).filter((one) => one !== fn)); },
+};
+vi.stubGlobal("document", doc);
 
 const LIMITS = { passphraseMin: 8, passphraseMax: 64, archiveFileBytes: 1000 };
 /** @param {string} code */
 const coded = (code) => Object.assign(new Error(code), { code });
 const PROOF = coded("recent_authentication_required");
 const WRITTEN = { id: "a1", expiresAt: "2026-11-26T12:00:00.000Z" };
+/** The 202 answer to a start: the job, queued. */
+const JOB = { id: "job-1", status: "pending", bytesDone: null, bytesTotal: null, createdAt: "2026-11-25T10:00:00Z", failureCode: null, failureMessage: null, canRetry: true };
+/** What a read says once the job is done. */
+const DONE_STATE = { export: { ...JOB, status: "completed", bytesDone: 10, bytesTotal: 10 }, latest: WRITTEN };
 const PREVIEW = { items: 5, conflicts: [{ id: "c1" }, { id: "c2" }] };
 
 /** @param {Record<string, unknown>} [over] */
@@ -84,6 +99,11 @@ async function pick(ctl, f) {
   await ctl.chose({ currentTarget: input });
   return input;
 }
+/** The tab becomes visible: the card reads the job's state once. */
+async function becomeVisible() {
+  for (const fn of [...(listeners.get("visibilitychange") ?? [])]) fn();
+  await settle();
+}
 /** Writes an archive with a good passphrase. @param {any} ctl */
 function fillOut(ctl, pass = "correct horse") { ctl.passOut = pass; ctl.passAgain = pass; }
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -92,6 +112,8 @@ beforeEach(() => {
   for (const fn of Object.values(ws)) if (typeof fn.mockReset === "function") fn.mockReset();
   mounts.fns.length = 0;
   store.clear();
+  listeners.clear();
+  ws.fetchPortableArchiveState.mockResolvedValue({ export: null, latest: null });
 });
 
 describe("archive card: take it with you (#1354)", () => {
@@ -117,7 +139,7 @@ describe("archive card: take it with you (#1354)", () => {
     ctl.passAgain = "different";
     expect(ctl.outRefusal).toMatch(/not the same/);
     ctl.writeArchive();
-    expect(ws.writePortableArchive).not.toHaveBeenCalled();
+    expect(ws.startPortableArchive).not.toHaveBeenCalled();
     expect(ctl.outPhase).toBe("form");
   });
 
@@ -128,14 +150,24 @@ describe("archive card: take it with you (#1354)", () => {
   });
 
   it("writes the archive, sends the passphrase with no proof, clears the fields, and wakes with the deadline", async () => {
-    ws.writePortableArchive.mockResolvedValue(WRITTEN);
+    ws.startPortableArchive.mockResolvedValue(JOB);
     const { ctl, wake } = make();
+    for (const fn of mounts.fns) fn();
+    await settle();
     ctl.startExport();
     fillOut(ctl);
     ctl.writeArchive();
-    expect(ctl.outPhase).toBe("writing");
+    /* The start is on its way: the card stays on the form, held, until the job exists. */
+    expect(ctl.sending).toBe(true);
+    expect(ctl.outPhase).toBe("form");
     await settle();
-    expect(ws.writePortableArchive).toHaveBeenCalledWith("h1", { passphrase: "correct horse", currentPassword: undefined });
+    expect(ws.startPortableArchive).toHaveBeenCalledWith("h1", { passphrase: "correct horse", currentPassword: undefined });
+    expect(ctl.outPhase).toBe("queued");
+    expect(ctl.sending).toBe(false);
+    expect(wake).not.toHaveBeenCalled();
+    /* The job finishes: the next read moves the card to "written". */
+    ws.fetchPortableArchiveState.mockResolvedValue(DONE_STATE);
+    await becomeVisible();
     expect(ctl.outPhase).toBe("written");
     expect(ctl.written).toEqual(WRITTEN);
     expect([ctl.passOut, ctl.passAgain]).toEqual(["", ""]);
@@ -144,7 +176,7 @@ describe("archive card: take it with you (#1354)", () => {
   });
 
   it("a refusal returns to the form in the server's words, 'not written — ...'", async () => {
-    ws.writePortableArchive.mockRejectedValue(new Error("storage is full"));
+    ws.startPortableArchive.mockRejectedValue(new Error("storage is full"));
     const { ctl } = make();
     ctl.startExport();
     fillOut(ctl);
@@ -172,7 +204,7 @@ describe("archive card: recent-authentication challenge (#1132)", () => {
   /** An export held by the challenge. */
   async function held(methods = { local: { set: true } }) {
     ws.readSignInMethods.mockResolvedValue(methods);
-    ws.writePortableArchive.mockRejectedValueOnce(PROOF);
+    ws.startPortableArchive.mockRejectedValueOnce(PROOF);
     const m = make();
     m.ctl.startExport();
     fillOut(m.ctl);
@@ -193,7 +225,7 @@ describe("archive card: recent-authentication challenge (#1132)", () => {
   it("a reader with no local password is told so; an unreadable answer assumes a password", async () => {
     expect((await held({ local: { set: false } })).ctl.hasPassword).toBe(false);
     ws.readSignInMethods.mockRejectedValue(new Error("down"));
-    ws.writePortableArchive.mockRejectedValueOnce(PROOF);
+    ws.startPortableArchive.mockRejectedValueOnce(PROOF);
     const { ctl } = make();
     fillOut(ctl);
     ctl.writeArchive();
@@ -204,7 +236,7 @@ describe("archive card: recent-authentication challenge (#1132)", () => {
   it("the proof is asked only once: a second held act does not re-read sign-in methods", async () => {
     const { ctl } = await held();
     ctl.cancelChallenge();
-    ws.writePortableArchive.mockRejectedValueOnce(PROOF);
+    ws.startPortableArchive.mockRejectedValueOnce(PROOF);
     ctl.writeArchive();
     await settle();
     expect(ws.readSignInMethods).toHaveBeenCalledTimes(1);
@@ -213,22 +245,22 @@ describe("archive card: recent-authentication challenge (#1132)", () => {
 
   it("proving runs the held act again carrying the typed password, then closes the challenge", async () => {
     const { ctl } = await held();
-    ws.writePortableArchive.mockResolvedValue(WRITTEN);
+    ws.startPortableArchive.mockResolvedValue(JOB);
     ctl.currentPassword = "my password";
     await ctl.prove();
-    expect(ws.writePortableArchive).toHaveBeenLastCalledWith("h1", { passphrase: "correct horse", currentPassword: "my password" });
+    expect(ws.startPortableArchive).toHaveBeenLastCalledWith("h1", { passphrase: "correct horse", currentPassword: "my password" });
     expect(ctl.challengeOpen).toBe(false);
-    expect(ctl.outPhase).toBe("written");
+    expect(ctl.outPhase).toBe("queued");
     expect(ctl.proving).toBe(false);
   });
 
   it("a wrong password keeps the challenge open with 'try again'; another failure uses the server's words", async () => {
     const { ctl } = await held();
-    ws.writePortableArchive.mockRejectedValueOnce(PROOF);
+    ws.startPortableArchive.mockRejectedValueOnce(PROOF);
     await ctl.prove();
     expect(ctl.challengeProblem).toBe("that password did not match · try again");
     expect(ctl.challengeOpen).toBe(true);
-    ws.writePortableArchive.mockRejectedValueOnce(new Error("too many tries"));
+    ws.startPortableArchive.mockRejectedValueOnce(new Error("too many tries"));
     await ctl.prove();
     expect(ctl.challengeProblem).toBe("too many tries");
     expect(ctl.proving).toBe(false);
@@ -237,19 +269,19 @@ describe("archive card: recent-authentication challenge (#1132)", () => {
   it("prove does nothing with no held act", async () => {
     const { ctl } = make();
     await ctl.prove();
-    expect(ws.writePortableArchive).not.toHaveBeenCalled();
+    expect(ws.startPortableArchive).not.toHaveBeenCalled();
   });
 
   it("a second prove while one is in flight is ignored", async () => {
     const { ctl } = await held();
     /** @type {(v: unknown) => void} */
     let release = () => {};
-    ws.writePortableArchive.mockReturnValueOnce(new Promise((r) => { release = r; }));
+    ws.startPortableArchive.mockReturnValueOnce(new Promise((r) => { release = r; }));
     const first = ctl.prove();
     expect(ctl.proving).toBe(true);
     await ctl.prove();
-    expect(ws.writePortableArchive).toHaveBeenCalledTimes(2);
-    release(WRITTEN);
+    expect(ws.startPortableArchive).toHaveBeenCalledTimes(2);
+    release(JOB);
     await first;
   });
 
@@ -259,14 +291,14 @@ describe("archive card: recent-authentication challenge (#1132)", () => {
     ctl.cancelChallenge();
     expect([ctl.challengeOpen, ctl.currentPassword, ctl.challengeProblem]).toEqual([false, "", null]);
     await ctl.prove();
-    expect(ws.writePortableArchive).toHaveBeenCalledTimes(1);
+    expect(ws.startPortableArchive).toHaveBeenCalledTimes(1);
   });
 
   it("the phone's sheet drops the held act without touching the proof field", async () => {
     const { ctl } = await held();
     ctl.dropRetry();
     await ctl.prove();
-    expect(ws.writePortableArchive).toHaveBeenCalledTimes(1);
+    expect(ws.startPortableArchive).toHaveBeenCalledTimes(1);
   });
 
   it("sends the reader to their provider with the intent of the held act, flagging the return (#1151 W2-R1)", async () => {
