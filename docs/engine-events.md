@@ -255,6 +255,7 @@ failure
 rollback
 repair-unavailable
 update-path
+update-readiness
 folder-moved
 unknown
 ```
@@ -302,6 +303,22 @@ releases: `phase=identity component=image state=failed reason=update-path
 action=abort`, then one stderr line `Orbit installer: <line>` that names the
 release to update to first. It comes before anything is pulled or changed; a
 consumer should show that line as written and stop.
+
+`reason=update-readiness` (#1779) ends an update the new release's database
+migrations would refuse, or one whose database could not be asked:
+`phase=identity component=image state=failed reason=update-readiness
+action=retry`. With Orbit's database running, the installer runs the new
+image's `orbit update --preflight` as a one-off before anything is changed.
+When it reports that the running version has not finished preparing the data
+(for example, documents still being moved under the household key), the
+engine's lines follow on stderr as `Orbit installer: <line>`, the first
+`update-preflight: blocked <table.column> rows=<n>`; when the check could not
+run, the last line is `Orbit installer: Orbit could not check whether the
+database is ready for this release; see the lines above.` Nothing was changed
+and the running version keeps running, so the next step is to run the update
+again later. A database that is not running is not asked: the installer says
+so on one line and goes on, and the new version makes the same check when it
+starts.
 
 ### recovery
 
@@ -385,7 +402,10 @@ before it on stdout is a `recovery-command:` line ("Recovery command (v0)").
   reason=optional-status action=continue`, the run still ends with
   `phase=complete ... deployment-ready`, and the completion screen names
   each such service. A failed confirmed model download ends the same way
-  for any install (`component=ollama ... action=continue`). An update keeps
+  for any install (`component=ollama ... action=continue`). When a model
+  download is requested, it runs after the completion screen, and
+  `phase=complete` comes only after the download has ended (done or
+  failed), so `complete` is always the run's last event. An update keeps
   failing on an optional service with `optional-unavailable` and `repair`.
 - The private scanner off by choice (#1170: `DOCUMENT_SCAN_MODE=disabled`,
   the engine's outcome `scanner=off`): `clamav` is not pulled or waited on,
@@ -839,6 +859,32 @@ Additions to this section's `recovery field`, `recovery kind` or
 in the same pull request. Renaming or removing a value is a breaking change
 requiring a version bump and coordination with consumers.
 
+## Maintenance result line (v0)
+
+`orbit start-maintenance` and `orbit end-maintenance` (run by
+`scripts/start-maintenance.sh` and `scripts/end-maintenance.sh`) each print
+one machine-readable line on standard output, last. Read it; do not read the
+prose lines before it.
+
+```
+maintenance action=start result=started|already-active|failed [reason=<reason>] until=<RFC3339>|none
+maintenance action=end   result=ended|not-active|failed   [reason=<reason>] cancelled=<n>
+```
+
+- `until` is the end time of the window this command opened, in UTC. It is
+  `none` when no end was given and for every result but `started`.
+- `cancelled` is how many due scheduled windows `end` cancelled.
+- `reason` appears only with `result=failed`: `database-unavailable`,
+  `notice-invalid` (empty or over 500 characters, more than 8 lines, or a control character), `until-invalid` (not an RFC
+  3339 time with an offset or `Z`, or a date that does not exist such as 02-30) or `until-in-past`. Argument checks run
+  before the database is used.
+
+Exit codes: `0` for every result except `failed` (running it again is safe),
+`1` for `failed`, `2` for a usage error (unknown or incomplete option; no line
+is printed), `5` from the scripts when docker, `.env-orbit` or the Compose
+project is missing (no line), `130` when interrupted. New reasons may be added
+within v0; renaming or removing one needs a version bump.
+
 ## In-container engine invocation (v0)
 
 Engine-delivery architecture (owner decision, 2026-08-13, recorded across
@@ -1187,8 +1233,9 @@ compose-file-restored | permissions-safe | secret-recreated |
 authentication-restored | services-healthy | smtp-lines-retired |
 configuration-valid | operator-action`). All three are closed enums; unknown-key tolerance means
 a pre-#681 consumer keeps working unchanged. `execution result=refused`
-carries a `reason=` key (currently only `deployment-version-unsupported`);
-no other execution result does.
+carries a `reason=` key: `deployment-version-unsupported` or `repair-running`
+(#1849, another `--execute` run holds the folder's lock); no other execution
+result does.
 
 Unknown keys are ignored by consumers; unknown enum values are renderable but
 unstyled, exactly as for the installer stream.
@@ -1206,7 +1253,7 @@ execution result=  empty | complete | unactionable | declined | failed
                    | refused
 dangerous result=  empty | complete | refused | failed
 dangerous reason=  none | non-interactive | refused-by-operator
-                   | checkpoint-failed | step-failed
+                   | checkpoint-failed | step-failed | repair-running
 ```
 
 `refused` is not a failure: the dangerous batch was never attempted, and
@@ -1265,8 +1312,10 @@ repair can't tell whether a restore is unfinished). So does anything at
 `<deployment folder>/.orbit-restore-pending` (#1823), the marker `restore.sh`
 writes, holding the journal's absolute path, before it stops Orbit and removes
 only once that journal is gone; it is found whatever `ORBIT_BACKUP_DIR` says,
-and a marker that is a symlink, unreadable or the wrong type counts too. It is `manual` (finish with `restore.sh --finish` once Orbit is
-healthy, or roll back with `restore.sh --recover`) and a `start-services`
+and a marker that is a symlink, unreadable or the wrong type counts too. It is `manual` (run `restore.sh --finish` and follow what it
+says, which includes when Orbit may be started, or roll back with
+`restore.sh --recover`; repair never reads the journal, so its start command
+is given only for when `--finish` asks for it, #1848 O-F2) and a `start-services`
 precondition, so `services-not-running` and `folder-moved` are planned
 `manual` with that guidance. Repair's other actions are planned as usual.
 
@@ -1326,18 +1375,25 @@ planned (a `folder-moved` finding), neither `restart-services` nor
 
 `retire-smtp-lines` (#1817) resolves `smtp-lines-retirable` with
 `rollback=backup-folder-except-secret expect=smtp-lines-retired`, and runs
-only in the safe batch the operator chooses (`--execute --safe-only`); a run
-without `--safe-only` neither runs nor lists it. It copies `.env-orbit` (any
-inline `SMTP_PASSWORD=` line left out) and the overlay into a dated folder that
-lasts, `orbit-install-backups/<stamp>-repair/` (mode 700, its path named on
-stderr), rewrites `.env-orbit` without the `SMTP_*` keys and the overlay's
+only in the safe batch the operator chooses (owner decision 1): only
+`--execute --safe-only` (alone or with `--dangerous`) runs it. `--check`
+reports `smtp-lines-retirable`; `--plan` and `--export-diagnostics` list
+`retire-smtp-lines`, followed by the no-rollback stderr line, because they
+show what `--execute --safe-only` would do. `--execute --dangerous` without
+`--safe-only` does not run it and says so in one stderr line (#1848 O-F10). It copies only the lines it
+removes from `.env-orbit` (never `SMTP_PASSWORD=` or any other line) and the
+overlay into an undo copy, `orbit-install-backups/<stamp>-repair/` (mode 700,
+its path named on stderr), rewrites `.env-orbit` without the `SMTP_*` keys and the overlay's
 `COMPOSE_FILE` entry (refused with no change if `.env-orbit` changed after it
 was read), runs `up -d --no-build`, waits until Orbit gives the same
 answer again, then deletes the overlay and `.orbit-secrets/smtp-password`. The
 secret is deleted, never copied, so it cannot be rolled back: `mutation` is
 `secret-deletion`, and every plan line for it is followed on stderr by a line
-saying so. A crash between steps leaves the step record `.orbit-smtp-retirement`
-and the next run resumes; the secret stays until the stack has restarted
+saying so. Once the secret is gone it asks Orbit again (#1834): a usable answer
+removes the undo copy, its folder when empty, and the step record; otherwise
+they stay and one stderr line names the copy, and the next run removes them. A
+crash between steps leaves the step record `.orbit-smtp-retirement` and the
+next run resumes; the secret stays until the stack has restarted
 without it.
 
 `manual` is not an action repair performs: it marks a finding a human must
@@ -1377,13 +1433,20 @@ acting:
   running right now": `backup.sh`, `restore.sh` and a recovery-bundle export
   all hold it). A lock file nobody holds does not block; one that is not a
   regular, non-symlink, readable file is refused without being opened ("the
-  lock at <path> can't be read"); one that `flock` cannot test (for example
-  on an NFSv4 mount, where an exclusive lock on a read-only descriptor is
-  refused) is refused with flock's own words ("the lock at <path> can't be
-  tested on that filesystem (flock said: ...)", with how to start Orbit by
-  hand). Once past these checks, both actions take that lock themselves and
+  lock at <path> can't be read"); one that cannot be opened for writing by
+  the user running repair (repair opens it read-write, so the open can never
+  wait) is refused ("the lock at <path> could not be opened for writing by the
+  user running repair", with how to fix it: run repair as root or as the
+  owner of the backups folder, or make the lock file writable); one that
+  `flock` cannot test is refused with flock's own words ("the lock at <path>
+  can't be tested on that filesystem (flock said: ...)", with how to start
+  Orbit by hand). Once past these checks, both actions take that lock themselves and
   hold it for the whole Compose call (#1823), so a backup or restore starting
-  meanwhile finds it held and is never reported as a running backup. Without `flock` the lock is not checked; the
+  meanwhile finds it held and is never reported as a running backup. When
+  the lock file does not exist and the backups folder or the lock file
+  cannot be created (#1848 O-F5), the refusal names the folder and says how
+  to fix it: create or mount it and make it writable, or point
+  `ORBIT_BACKUP_DIR` at the folder `backup.sh` uses. Without `flock` the lock is not checked; the
   journal still is.
 - `recreate-services`' Compose call is bounded with `--kill-after`, as
   `start-services`' is.
@@ -1422,7 +1485,8 @@ deployment is broken when in fact they are standing in the wrong directory.
 (non-interactive, or declined by the operator). Under either `--execute`
 form it is also the whole-execution refusal on an unsupported deployment
 version (`execution result=refused reason=deployment-version-unsupported`,
-ADR-0016/#681). It is not a failure.
+ADR-0016/#681), or a second `--execute` run on the same folder
+(`reason=repair-running`, #1849). It is not a failure.
 
 `130` is the interrupted-by-signal case, as everywhere else.
 

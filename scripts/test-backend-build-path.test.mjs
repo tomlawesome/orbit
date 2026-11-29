@@ -58,6 +58,7 @@ beforeEach(() => {
   mkdirSync(join(repo, "web"), { recursive: true });
   mkdirSync(stubs);
   copyFileSync(SCRIPT, join(repo, "scripts", "test-backend.sh"));
+  copyFileSync(join(HERE, "test-load-warning.sh"), join(repo, "scripts", "test-load-warning.sh"));
   writeFileSync(join(repo, "pnpm-lock.yaml"), "");
   const git = (...a) => {
     const r = spawnSync("git", a, { cwd: repo, encoding: "utf8" });
@@ -94,6 +95,8 @@ function run({ pnpm, buildNeeded, phase, coverage }) {
   delete env.ORBIT_TEST_COVERAGE;
   delete env.ORBIT_TEST_PHASE;
   delete env.ORBIT_TEST_CHANGED_BASE;
+  // #1933: a CI `fast` shard sets it for its own run; the script under test must not inherit it.
+  delete env.ORBIT_TEST_SHARD;
   if (phase) env.ORBIT_TEST_PHASE = phase;
   if (coverage) env.ORBIT_TEST_COVERAGE = "true";
   if (buildNeeded) env.STUB_BUILD_NEEDED = "1";

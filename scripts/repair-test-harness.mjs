@@ -99,7 +99,7 @@ const WRAPPER = readFileSync(join(scriptsDir, "repair-test-docker-wrapper.sh"), 
 // `db` / `app`: "absent" | "stopped" | "running" | "restarting".
 export function prepareRepair(
   targetDir,
-  { db = "absent", app = "absent", dbReady = true, upFails = false, upStderr = "", docker = {}, env, restartingProbeFails = false, multiRestarting = false, mailStatus, mailStatusExit } = {},
+  { db = "absent", app = "absent", dbReady = true, upFails = false, upStderr = "", docker = {}, env, restartingProbeFails = false, multiRestarting = false, mailStatus, mailStatusExit, mailStatusAfterSecretGone } = {},
 ) {
   const binDir = scratchDir("orbit-repair-1804-bin-");
   const engineDir = scratchDir("orbit-repair-1804-engine-");
@@ -119,8 +119,12 @@ export function prepareRepair(
   // #1817: the answer of `orbit mail-sending-status` (undefined: the command does not exist) and its exit status.
   if (mailStatus !== undefined) writeFileSync(join(stateDir, "mail-status"), `${mailStatus}\n`);
   if (mailStatusExit !== undefined) writeFileSync(join(stateDir, "mail-status-exit"), String(mailStatusExit));
-  // Records every `timeout` invocation, then runs the real one.
-  writeFileSync(join(binDir, "timeout"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> '${join(stateDir, "timeout.log")}'\nexec /usr/bin/timeout "$@"\n`);
+  // #1834: the answer once .orbit-secrets/smtp-password is deleted (the re-check after the retirement).
+  if (mailStatusAfterSecretGone !== undefined) writeFileSync(join(stateDir, "mail-status-after-secret-gone"), `${mailStatusAfterSecretGone}\n`);
+  // Records every `timeout` invocation, then runs the next `timeout` on the PATH it was given (#1954: a privShims
+  // timeout shim when there is one, else the real one).
+  const nextTimeout = spawnSync("bash", ["-c", "command -v timeout"], { encoding: "utf8", env: { PATH: env?.PATH ?? process.env.PATH } }).stdout.trim() || "/usr/bin/timeout";
+  writeFileSync(join(binDir, "timeout"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> '${join(stateDir, "timeout.log")}'\nexec '${nextTimeout}' "$@"\n`);
   chmodSync(join(binDir, "timeout"), 0o755);
   writeFileSync(
     join(binDir, "docker"),
@@ -145,7 +149,10 @@ export function prepareRepair(
 export function runRepair(targetDir, args, options = {}) {
   const { merged, decorate } = prepareRepair(targetDir, options);
   const result = failOnProcessDeadline(
-    spawnSync("bash", [join(targetDir, "scripts", "repair.sh"), ...args], {
+    // `interleave` sends stderr into stdout's pipe, so one capture keeps the order of the two (#1878 L-F6).
+    spawnSync("bash", options.interleave
+      ? ["-c", 'exec bash "$@" 2>&1', "repair", join(targetDir, "scripts", "repair.sh"), ...args]
+      : [join(targetDir, "scripts", "repair.sh"), ...args], {
       cwd: targetDir,
       encoding: "utf8",
       input: options.input,

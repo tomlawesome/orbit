@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -49,10 +50,10 @@ function evidenceFor(overrides = {}) {
   };
 }
 
-function defaultFiles(evidence = evidenceFor(), sbom = { spdxVersion: "SPDX-2.3" }) {
+// D-S6 43a: the SBOM is no longer handed off; it travels as a signed attestation in the image.
+function defaultFiles(evidence = evidenceFor()) {
   return {
     "gitlab-tested-image.json": Buffer.from(JSON.stringify(evidence)),
-    "image.spdx.json": Buffer.from(JSON.stringify(sbom)),
     [IMAGE]: Buffer.from([9, 8, 7, 6, 0, 255]),
     "orbit-release-manifest.json": Buffer.from('{"manifest":1}'),
     "orbit-release-manifest.json.sig": Buffer.from("signature-bytes"),
@@ -98,12 +99,31 @@ function stage({
   return { release, addComplete, files };
 }
 
+/*
+ * The script reads GitHub with curl --retry 2 --retry-delay 3, and curl really
+ * sleeps those 3 s between attempts. A scripted failed poll is three attempts,
+ * so 6 s asleep, and the "fail, fail, ok, fail, fail" test sleeps 24 s of its
+ * 30 s process deadline before any process is slow (25.6 s measured on an idle
+ * host; #1940). The pause is not what any test checks. This curl makes the
+ * same attempts for the same --retry and only leaves the pause out; the fake
+ * still counts every attempt, which is what the tests assert on.
+ */
+function curlWithoutRetryPause(dir) {
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  symlinkSync(new URL("../test-support/curl-no-retry-pause", import.meta.url).pathname, join(bin, "curl"));
+  return bin;
+}
+const REAL_CURL = execFileSync("sh", ["-c", "command -v curl"], { encoding: "utf8" }).trim();
+
 async function run({ extra = {}, token = FAKE_TOKEN } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "handoff-await-"));
   const output = join(dir, "github-output");
   writeFileSync(output, "");
   const evidenceDir = join(dir, "evidence");
   const env = {
+      PATH: `${curlWithoutRetryPause(dir)}:${process.env.PATH}`,
+      REAL_CURL,
       GITHUB_API_URL: fake.apiUrl,
       GITHUB_HANDOFF_REPO: fake.repository,
       // Orbit's own repository: the handoff is never read from there.
@@ -133,7 +153,7 @@ const downloaded = (name) => fake.requests.some((r) => r.path.includes("/dl/") &
 const listCalls = () => fake.requests.filter((r) => r.method === "GET" && /\/releases$/u.test(r.path)).length;
 
 describe("github-await-handoff.sh, a good handoff", () => {
-  it("fetches the evidence and SBOM and reports them, without the image or launcher files", async () => {
+  it("fetches the evidence and reports it, without an SBOM, the image or the launcher files", async () => {
     const { files } = stage();
     const result = await run();
     expect(result.status, result.stderr).toBe(0);
@@ -141,7 +161,7 @@ describe("github-await-handoff.sh, a good handoff", () => {
     expect(result.outputs.source_reference).toBe(`${REGISTRY}/ai/orbit@${DIGEST}`);
     expect(result.outputs.pipeline_url).toContain("/pipelines/284");
     expect(readFileSync(result.outputs.evidence).equals(files["gitlab-tested-image.json"])).toBe(true);
-    expect(readFileSync(result.outputs.sbom).equals(files["image.spdx.json"])).toBe(true);
+    expect(result.outputs).not.toHaveProperty("sbom");
     expect(result.outputs.evidence.startsWith(result.evidenceDir)).toBe(true);
     for (const key of ["image_archive", "release_manifest", "release_manifest_sig", "launcher_amd64_archive", "launcher_arm64_archive"]) {
       expect(result.outputs, key).not.toHaveProperty(key);
@@ -310,7 +330,7 @@ describe("github-await-handoff.sh, handoff refusals", () => {
     expect(result.rawOutput).toBe("");
   });
 
-  for (const name of ["gitlab-tested-image.json", "image.spdx.json"]) {
+  for (const name of ["gitlab-tested-image.json"]) {
     it(`refuses when ${name} is missing from the list`, async () => {
       const files = defaultFiles();
       stage({ files, listed: Object.keys(files).filter((n) => n !== name) });
@@ -389,8 +409,8 @@ describe("github-await-handoff.sh, handoff refusals", () => {
 });
 
 describe("github-await-handoff.sh, evidence checks", () => {
-  const refuse = async (evidence, sbom) => {
-    stage({ files: defaultFiles(evidence, sbom) });
+  const refuse = async (evidence) => {
+    stage({ files: defaultFiles(evidence) });
     const result = await run();
     expect(result.status, JSON.stringify(evidence)).not.toBe(0);
     expect(result.rawOutput).toBe("");
@@ -424,7 +444,14 @@ describe("github-await-handoff.sh, evidence checks", () => {
     delete evidence.recordedAt;
     return refuse(evidence);
   });
-  it("refuses an SBOM that is not an SPDX document", () => refuse(evidenceFor(), { packages: [] }));
+  it("accepts a handoff that carries no SBOM file at all (D-S6 43a)", async () => {
+    const files = defaultFiles();
+    expect(files).not.toHaveProperty("image.spdx.json");
+    stage({ files });
+    const result = await run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.outputs.digest).toBe(DIGEST);
+  });
 
   it("accepts evidence six days old and one a minute ahead (the neighbours of the age limits)", async () => {
     for (const recordedAt of [ago(6 * DAY), stamp(new Date(Date.now() + 60 * 1000))]) {
@@ -440,5 +467,114 @@ describe("github-await-handoff.sh, evidence checks", () => {
         await local.stop();
       }
     }
+  });
+});
+
+/*
+ * #1848 SEC-D-S4: while waiting, a failed read of GitHub (a 5xx after curl's own
+ * retries: --retry 2, so three attempts, 3 s apart) is not fatal; three polls in
+ * a row that cannot read GitHub end the run at once. curl retries a failed GET
+ * itself, so one failed poll is three failing requests to the same path.
+ */
+describe("github-await-handoff.sh, a flaky GitHub (#1848 SEC-D-S4)", () => {
+  const ATTEMPTS = 3; // the first try and curl's --retry 2
+  const isReleaseList = (r) => r.method === "GET" && /\/releases$/u.test(r.path);
+  const isAssetList = (r) => r.method === "GET" && /\/releases\/\d+\/assets$/u.test(r.path);
+
+  /**
+   * Answers each poll as the plan says ("fail": every attempt of that poll is a
+   * 500; "ok": answered normally), then normally for good. A poll is one
+   * request to a matching path when "ok" (the fake has under a page of
+   * releases) and ATTEMPTS requests when "fail". `onDone` runs when the plan is
+   * used up, before the next request is answered.
+   */
+  function flaky(plan, matches, onDone = () => undefined) {
+    let index = 0;
+    let attempts = 0;
+    fake.failWhen = (record) => {
+      if (!matches(record)) return undefined;
+      if (index >= plan.length) return undefined;
+      if (plan[index] === "ok") {
+        index += 1;
+        if (index >= plan.length) onDone();
+        return undefined;
+      }
+      attempts += 1;
+      if (attempts >= ATTEMPTS) {
+        attempts = 0;
+        index += 1;
+        if (index >= plan.length) onDone();
+      }
+      return 500;
+    };
+  }
+
+  it("keeps waiting after one failed releases read, names it, and then succeeds", async () => {
+    stage();
+    flaky(["fail"], isReleaseList);
+    const result = await run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("GitHub could not be read (1 of 3 in a row)");
+    expect(result.outputs.digest).toBe(DIGEST);
+  });
+
+  it("keeps waiting after one failed assets read, and then succeeds", async () => {
+    stage();
+    flaky(["fail"], isAssetList);
+    const result = await run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("GitHub could not be read (1 of 3 in a row)");
+    expect(result.outputs.digest).toBe(DIGEST);
+  });
+
+  it("ends the run at once after 3 failed reads in a row, before the deadline", async () => {
+    stage();
+    flaky(["fail", "fail", "fail", "fail", "fail"], isReleaseList);
+    const result = await run({ extra: { ORBIT_WAIT_MINUTES: "120" } });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("GitHub could not be read 3 polls in a row");
+    expect(result.stderr).not.toContain("gave up after");
+    expect(result.stdout).toContain("(1 of 3 in a row)");
+    expect(result.stdout).toContain("(2 of 3 in a row)");
+    // Three polls, three attempts each: it stopped at the third failed poll and did not go on polling toward the 120-minute deadline.
+    expect(fake.requests.filter(isReleaseList).length).toBe(3 * ATTEMPTS);
+    expect(result.rawOutput).toBe("");
+  });
+
+  it("ends the run at once after 3 failed assets reads in a row", async () => {
+    stage();
+    flaky(["fail", "fail", "fail", "fail", "fail"], isAssetList);
+    const result = await run({ extra: { ORBIT_WAIT_MINUTES: "120" } });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("GitHub could not be read 3 polls in a row");
+    expect(result.rawOutput).toBe("");
+  });
+
+  it("counts a successful read as a reset: fail, fail, ok but not ready, fail, fail, then ready succeeds", async () => {
+    const { addComplete } = stage({ complete: false });
+    flaky(["fail", "fail", "ok", "fail", "fail"], isReleaseList, addComplete);
+    const result = await run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).not.toContain("polls in a row");
+    expect(result.stdout).toContain("(2 of 3 in a row)");
+    expect(result.outputs.digest).toBe(DIGEST);
+  });
+
+  it("still ends at the deadline, with its own message, when GitHub keeps failing and the wait is 0 minutes", async () => {
+    stage();
+    flaky(Array(10).fill("fail"), isReleaseList);
+    const result = await run({ extra: { ORBIT_WAIT_MINUTES: "0" } });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("gave up after 0 minutes");
+    expect(result.stderr).not.toContain("polls in a row");
+    expect(result.rawOutput).toBe("");
+  });
+
+  it("still refuses more than one published release with the name at once", async () => {
+    stage();
+    stage();
+    const result = await run();
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("refusing to pick one");
   });
 });

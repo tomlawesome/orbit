@@ -23,8 +23,10 @@
 #     is not listed in it, is not on the release, or differs from its listed
 #     sha256 or size;
 #   - the evidence names another commit, ref or pipeline, is malformed,
-#     points outside GitLab's registry, or is older than seven days;
-#   - the SBOM is not an SPDX document.
+#     points outside GitLab's registry, or is older than seven days.
+#
+# The SBOM is not handed off: it travels inside the image as GitLab's signed
+# spdxjson attestation, and the verifier extracts it (D-S6 43a, #1848).
 #
 # Inputs (environment):
 #   GH_TOKEN            the run's own read-only token: the handoff repository
@@ -49,7 +51,7 @@
 #                       (ADR-0031 #8/#9)
 #
 # Outputs (appended to $GITHUB_OUTPUT when set, and only once every check has
-# passed): digest, source_reference, pipeline_url, evidence, sbom; with
+# passed): digest, source_reference, pipeline_url, evidence; with
 # ORBIT_FETCH_IMAGE=1, image_archive; with ORBIT_FETCH_LAUNCHER_ASSETS=1,
 # release_manifest, release_manifest_sig, launcher_amd64_archive,
 # launcher_arm64_archive.
@@ -64,7 +66,6 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib-github-handoff.sh"
 
 readonly COMPLETE=handoff-complete.json
 readonly EVIDENCE=gitlab-tested-image.json
-readonly SBOM=image.spdx.json
 readonly IMAGE=orbit-image.oci.tar
 
 : "${GH_TOKEN:?a GitHub token that can read the handoff repository is required}"
@@ -86,7 +87,7 @@ evidence_dir="${ORBIT_EVIDENCE_DIR:-.orbit-supply-chain}"
 fetch_image="${ORBIT_FETCH_IMAGE:-}"
 fetch_launcher="${ORBIT_FETCH_LAUNCHER_ASSETS:-}"
 
-wanted=("$EVIDENCE" "$SBOM")
+wanted=("$EVIDENCE")
 if [[ "$fetch_image" == 1 ]]; then wanted+=("$IMAGE"); fi
 launcher=(orbit-release-manifest.json orbit-release-manifest.json.sig
   orbit-launcher_linux_amd64.tar.gz orbit-launcher_linux_arm64.tar.gz)
@@ -98,19 +99,38 @@ tag="handoff-${ORBIT_COMMIT}"
 # Poll until the release is published and carries handoff-complete.json, which
 # GitLab uploads last. A draft is ignored: a read-only token is not shown one
 # anyway, and GitLab publishes only once every file is up.
+#
+# A failed read while waiting is "not yet" (#1848 SEC-D-S4): one brief GitHub
+# error must not end a wait of up to two hours. Three failed polls in a row end
+# it at once, so a lasting fault (a revoked token, a wrong repository) is
+# reported within minutes, not at the deadline.
+readonly MAX_FAILED_POLLS=3
+failed_polls=0
+read_error="${gh_tmp}/read-error"
 deadline=$((SECONDS + wait_minutes * 60))
 while :; do
-  mine="$(gh_releases | awk -F '\t' -v tag="$tag" '$2 == tag && $3 == "false"')"
-  found="$(grep -c . <<< "$mine" || :)"
-  ((found <= 1)) || fail "${found} published releases are named ${tag}; refusing to pick one"
-  if ((found == 1)); then
-    release_id="$(cut -f1 <<< "$mine")"
-    [[ "$release_id" =~ ^[0-9]+$ ]] || fail "GitHub gave no release id for ${tag}"
-    assets="$(gh_assets "$release_id")"
-    awk -F '\t' -v c="$COMPLETE" '$2 == c { found = 1 } END { exit !found }' <<< "$assets" && break
-    waiting="${tag} has no ${COMPLETE} yet"
+  if releases="$(gh_releases 2>"$read_error")" &&
+    mine="$(awk -F '\t' -v tag="$tag" '$2 == tag && $3 == "false"' <<< "$releases")" &&
+    found="$(grep -c . <<< "$mine" || :)" &&
+    { ((found <= 1)) || fail "${found} published releases are named ${tag}; refusing to pick one"; } &&
+    { ((found == 0)) || {
+      release_id="$(cut -f1 <<< "$mine")"
+      [[ "$release_id" =~ ^[0-9]+$ ]] || fail "GitHub gave no release id for ${tag}"
+      assets="$(gh_assets "$release_id" 2>"$read_error")"
+    }; }; then
+    failed_polls=0
+    if ((found == 1)); then
+      awk -F '\t' -v c="$COMPLETE" '$2 == c { found = 1 } END { exit !found }' <<< "$assets" && break
+      waiting="${tag} has no ${COMPLETE} yet"
+    else
+      waiting="no published ${tag} in ${gh_repo} yet"
+    fi
   else
-    waiting="no published ${tag} in ${gh_repo} yet"
+    failed_polls=$((failed_polls + 1))
+    last_error="$(tail -n 1 "$read_error" 2>/dev/null || :)"
+    ((failed_polls < MAX_FAILED_POLLS)) ||
+      fail "GitHub could not be read ${MAX_FAILED_POLLS} polls in a row: ${last_error:-no error text}"
+    waiting="GitHub could not be read (${failed_polls} of ${MAX_FAILED_POLLS} in a row): ${last_error:-no error text}"
   fi
   if ((SECONDS >= deadline)); then
     fail "gave up after ${wait_minutes} minutes: ${waiting}. GitLab's handoff_to_github job for ${ORBIT_COMMIT} uploads it last; if that job failed, retry it on GitLab, then re-run this with \`gh run rerun <id> --failed\`"
@@ -171,7 +191,6 @@ done
 # Every field the publisher will act on, checked against what this run knows
 # independently.
 evidence="${evidence_dir}/${EVIDENCE}"
-sbom="${evidence_dir}/${SBOM}"
 [[ "$(json 'typeof input === "object" && input !== null && !Array.isArray(input)' < "$evidence" || :)" == true ]] ||
   fail "${EVIDENCE} is not a JSON object"
 field() { json 'input[arg]' "$1" < "$evidence"; }
@@ -196,15 +215,12 @@ now_epoch="$(date -u +%s)"
 ((now_epoch - recorded_epoch <= 7 * 24 * 3600)) || fail "evidence recorded at ${recorded_at} is older than seven days"
 ((recorded_epoch <= now_epoch + 300)) || fail "evidence recorded at ${recorded_at} is in the future"
 
-[[ -n "$(json 'input.spdxVersion ?? input.SPDXID' < "$sbom" || :)" ]] || fail "${SBOM} is not an SPDX document"
-
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   {
     printf 'digest=%s\n' "$digest"
     printf 'source_reference=%s\n' "$source_reference"
     printf 'pipeline_url=%s\n' "$pipeline_url"
     printf 'evidence=%s\n' "$evidence"
-    printf 'sbom=%s\n' "$sbom"
     if [[ "$fetch_image" == 1 ]]; then
       printf 'image_archive=%s\n' "${evidence_dir}/${IMAGE}"
     fi

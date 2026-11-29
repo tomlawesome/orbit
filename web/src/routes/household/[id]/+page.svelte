@@ -2,7 +2,9 @@
   import { uuid } from "$lib/uuid.js";
   import { plural } from "$lib/format.js";
   import { onMount, tick, untrack } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { invalidateAll } from "$app/navigation";
+  import { page } from "$app/state";
   import Chrome from "$lib/Chrome.svelte";
   import Mark from "$lib/Mark.svelte";
   import { createArm } from "$lib/arm.js";
@@ -10,21 +12,23 @@
   import { PEN_ORDER, inkOf, nextMark } from "$lib/marks.js";
   import { constellationPlanetsOf } from "$lib/data/chart.js";
   import { BAND_VAR } from "$lib/data/bands.js";
-  import { MAX_SECTIONS, deletionNameMatches, entriesIn, entriesLabel, moveEntriesAway, whereHeadingOf } from "$lib/data/household.js";
+  import { MAX_SECTIONS, entriesIn, entriesLabel, moveEntriesAway, whereHeadingOf } from "$lib/data/household.js";
   import { FIELD, berthsOf, liftOf, roomOf, skyMap, toField } from "./room.js";
   import { consumeDoor } from "./door.js";
+  import { createActs, createOwnerLeave, nameOk } from "./acts.js";
   import { isPocket } from "$lib/pocket/media.js";
   import Pocket from "./pocket.svelte";
   import { daysWords } from "$lib/data/engine-limits.js";
   import DeskArchive from "./DeskArchive.svelte";
   import HouseholdClosed from "$lib/HouseholdClosed.svelte";
-  import { addMember, decideJoinRequest, removeMember, requestHouseholdDeletion, sendInvitation, transferOwnership, withdrawInvitation, wordsOf, writeHouseholdIdentity, writeSections } from "$lib/data/workspace.js";
+  import { addMember, removeMember, requestHouseholdDeletion, withdrawInvitation, wordsOf, writeHouseholdIdentity, writeSections } from "$lib/data/workspace.js";
   import { zoneLabel } from "$lib/pick-lists.js";
   import PickSheet from "./PickSheet.svelte";
   import { destinationChoices } from "$lib/editing/item-draft.js";
   import ChooserCard from "$lib/editing/ChooserCard.svelte";
   import SectionSwatches from "$lib/editing/SectionSwatches.svelte";
   import { sectionColourOf } from "$lib/option-colour.js";
+  import { colourFailureKind, settleColourPick, settleUnknownColourPick, startColourPick } from "$lib/section-colours.js";
   import { WIDE_QUERY } from "../../home/preview-pair.js";
   import "./household.css";
 
@@ -119,6 +123,8 @@
   let saidSections = $state(false);
   /** @type {string | null} */
   let sectionsProblem = $state(null);
+  /** Per-section "not saved — …" lines from a failed colour pick (#1879 W-R3), by section id. */
+  let colourProblems = $state(/** @type {Record<string, string>} */ ({}));
 
   let handoverOpen = $state(false);
   /** @type {string | null} */
@@ -137,13 +143,7 @@
      the card's foot now answers only the person it stops, while it stops
      them — with the way out lit beside it. It fades on its own. */
   let ownerRefused = $state(false);
-  /** @type {ReturnType<typeof setTimeout> | null} */
-  let refuseTimer = null;
-  function ownerLeave() {
-    ownerRefused = true;
-    clearTimeout(refuseTimer ?? undefined);
-    refuseTimer = setTimeout(() => (ownerRefused = false), 6000);
-  }
+  const pressLeave = createOwnerLeave((on) => (ownerRefused = on));
 
   /* ── invitations by email (#481) ───────────────────────────────────────
      The address is held here only while it is being typed: nothing keeps it
@@ -325,7 +325,7 @@
     window.addEventListener("pointerdown", onPress, true);
     return () => window.removeEventListener("pointerdown", onPress, true);
   });
-  const nameOk = $derived(deletionNameMatches(typedName, v.name));
+  const nameIs = $derived(nameOk(typedName, v.name));
 
   /* ── the two-tap protocol (§14, lib/arm.js) ─────────────────────────────
      The first tap arms, the second fires, and an unfired arm relaxes on its
@@ -421,19 +421,58 @@
      pending. The pick is merged into the draft and its baseline so the next
      whole-list save does not undo it. A section not yet saved (still being
      named) keeps the pick with the list. */
+  /** Colour picks sent and not yet seen back in the saved list, by section id; each send carries them all, so a quick second pick keeps the first. */
+  const pickedColours = /** @type {SvelteMap<string, string>} */ (new SvelteMap());
+  /** Colour saves run one at a time, so a later list never lands before an earlier one. */
+  let colourChain = /** @type {Promise<void>} */ (Promise.resolve());
   /** @param {EditorRow} row @param {string} colour */
-  async function pickColour(row, colour) {
+  function pickColour(row, colour) {
     row.colour = colour;
-    if (row.fresh) return;
+    if (row.fresh) return Promise.resolve();
+    if (!data.household.sections.some((one) => one.id === row.id)) return Promise.resolve();
+    pickedColours.set(row.id, colour);
+    colourChain = colourChain.then(() => saveColours(row.id, colour));
+    return colourChain;
+  }
+  /** @param {string} id @param {string} colour */
+  async function saveColours(id, colour) {
     const savedRows = data.household.sections.map(editorRowOf);
-    if (!savedRows.some((one) => one.id === row.id)) return;
-    sectionsProblem = null;
+    colourProblems = startColourPick(colourProblems, id);
     try {
-      await writeSections(v.id, savedRows.map((one) => (one.id === row.id ? { ...one, colour } : one)));
-      sectionsBaseline = JSON.stringify(JSON.parse(sectionsBaseline).map((/** @type {{ id: string }} */ one) => (one.id === row.id ? { ...one, colour } : one)));
+      await writeSections(v.id, savedRows.map((one) => (pickedColours.has(one.id) ? { ...one, colour: pickedColours.get(one.id) } : one)));
+      sectionsBaseline = JSON.stringify(JSON.parse(sectionsBaseline).map((/** @type {{ id: string }} */ one) => (one.id === id ? { ...one, colour } : one)));
       await invalidateAll();
+      for (const one of data.household.sections) if (pickedColours.get(one.id) === one.colour) pickedColours.delete(one.id);
     } catch (error) {
-      sectionsProblem = wordsOf(error);
+      if (colourFailureKind(error) === "refused") {
+        if (pickedColours.get(id) === colour) pickedColours.delete(id);
+        const saved = Object.fromEntries(data.household.sections.map((one) => [one.id, one.colour]));
+        const settled = settleColourPick({ rows, saved, problems: colourProblems, id, colour, error: wordsOf(error) });
+        rows = settled.rows;
+        colourProblems = settled.problems;
+        return;
+      }
+      /* #1915 W-R1: unknown outcome. Read the sections again and settle on what is stored;
+         the pick stays in pickedColours until then so a later Save does not overwrite it. */
+      /** @type {"ok" | "failed"} */
+      let reread = "ok";
+      try {
+        await invalidateAll();
+        /* A load that fails inside invalidateAll() resolves and leaves `data` as it was. */
+        if (page.error) reread = "failed";
+      } catch {
+        reread = "failed";
+      }
+      const stored = data.household.sections.find((one) => one.id === id)?.colour;
+      if (reread === "ok" && stored === undefined) reread = "failed";
+      const settled = settleUnknownColourPick({ rows, problems: colourProblems, id, colour, stored, reread });
+      rows = settled.rows;
+      colourProblems = settled.problems;
+      if (reread === "ok" && pickedColours.get(id) === colour) pickedColours.delete(id);
+      /* Stored as picked: the save landed, so it is no longer an unsaved change. */
+      if (reread === "ok" && stored === colour) {
+        sectionsBaseline = JSON.stringify(JSON.parse(sectionsBaseline).map((/** @type {{ id: string }} */ one) => (one.id === id ? { ...one, colour } : one)));
+      }
     }
   }
 
@@ -520,6 +559,7 @@
 
   async function saveSections() {
     sectionsProblem = null;
+    colourProblems = {};
     saidSections = false;
     sectionSaid = "";
     try {
@@ -549,37 +589,31 @@
   }
 
   /* ── members ──────────────────────────────────────────────────────────── */
-  /** @param {() => Promise<unknown>} run */
-  async function act(run) {
-    membersProblem = null;
-    try {
-      await run();
-      await invalidateAll();
-    } catch (error) {
-      membersProblem = wordsOf(error);
-    }
-  }
+  const acts = createActs({
+    householdId: () => v.id,
+    clear: () => (membersProblem = null),
+    fail: (words) => (membersProblem = words),
+    refresh: () => invalidateAll(),
+  });
 
   /** @param {HouseholdView["roster"][number]} member */
-  const dropMember = (member) => act(() => removeMember(v.id, member.id));
+  const dropMember = (member) => acts.act(() => removeMember(v.id, member.id));
   /** @param {HouseholdView["candidates"][number]} candidate */
-  const putMember = (candidate) => act(() => addMember(v.id, candidate.id));
+  const putMember = (candidate) => acts.act(() => addMember(v.id, candidate.id));
 
   function leave() {
     const me = v.you;
     if (!me) return;
-    act(async () => {
+    acts.act(async () => {
       await removeMember(v.id, me.id);
       saidLeft = v.name;
     });
   }
 
-  function handOver() {
+  function giveOver() {
     const taker = v.roster.find((member) => member.id === heir);
-    if (!taker) return;
-    act(async () => {
-      await transferOwnership(v.id, taker.id);
-      saidHandover = taker.name;
+    acts.handOver(taker, () => {
+      saidHandover = taker?.name ?? null;
       handoverOpen = false;
     });
   }
@@ -588,9 +622,8 @@
    * @param {HouseholdView["joinRequests"][number]} request
    * @param {"approve" | "decline"} action
    */
-  const decide = (request, action) =>
-    act(async () => {
-      await decideJoinRequest(request.id, action);
+  const decideRequest = (request, action) =>
+    acts.decide(request, action, () => {
       if (action === "approve") saidJoin = request.name;
     });
 
@@ -608,11 +641,11 @@
    * @param {string} email
    * @param {string} said
    */
-  function offer(email, said) {
-    const address = email.trim();
-    if (!address) return;
-    act(async () => {
-      const { invitation } = await sendInvitation(v.id, address);
+  function sendOffer(email, said) {
+    if (!email.trim()) return;
+    acts.act(async () => {
+      const invitation = await acts.offer(email);
+      if (!invitation) return;
       /* An honest confirmation: the row records a bounded failure class when
          the provider would not take it, and pretending otherwise leaves the
          owner waiting for a reply that cannot come. */
@@ -623,13 +656,13 @@
     });
   }
 
-  const invite = () => offer(inviteEmail, "invitation sent");
+  const invite = () => sendOffer(inviteEmail, "invitation sent");
   /** @param {HouseholdView["invitations"][number]} row */
-  const resend = (row) => offer(row.email, "invitation sent again");
+  const resend = (row) => sendOffer(row.email, "invitation sent again");
 
   /** @param {HouseholdView["invitations"][number]} row */
   const withdraw = (row) =>
-    act(async () => {
+    acts.act(async () => {
       await withdrawInvitation(v.id, row.id);
       saidInvite = `the invitation to ${row.email} has been withdrawn · its link no longer works`;
     });
@@ -1076,7 +1109,7 @@
            buttons already say the fields save alone, and a member's copy
            prints as plain values (the .member rules in household.css), which
            says read-only without a caption. -->
-      {#if identityProblem}<p class="problem">not saved — {identityProblem}</p>{/if}
+      <p class="problem" role="alert">{#if identityProblem}not saved — {identityProblem}{/if}</p>
     </div>
 
     <!-- ── sections: one list, replaced whole. OWNER-ONLY (2b) ─────────────
@@ -1141,11 +1174,10 @@
         <div class="savebar">
           <button class="btn" onclick={saveSections}>save</button>
         </div>
-        {#if saidSections}
-          <p class="said show">saved</p>
-        {/if}
+        <p class="said" class:show={saidSections} role="status">{#if saidSections}saved{/if}</p>
         <p class="moved" class:show={sectionSaid} role="status">{sectionSaid}</p>
-        {#if sectionsProblem}<p class="problem">not saved — {sectionsProblem}</p>{/if}
+        <p class="problem" role="alert">{#if sectionsProblem}not saved — {sectionsProblem}{/if}</p>
+        <div role="alert">{#each Object.entries(colourProblems) as [id, text] (id)}<p class="problem">{text}</p>{/each}</div>
         <!-- round 2 (#481): one button under one list says the list saves
              whole, and the × that only exists on empty rows says "hidden,
              never removed". The open question — choosing a mark for a NEW
@@ -1171,7 +1203,7 @@
             {#if person.role === "owner" && person.you}
               <button class="ghost" class:beckon={ownerRefused} aria-expanded={handoverOpen}
                       onclick={() => (handoverOpen = !handoverOpen)}>hand over →</button>
-              <button class="ghost" onclick={ownerLeave}>leave this system</button>
+              <button class="ghost" onclick={pressLeave}>leave this system</button>
             {:else if v.canManage && person.role !== "owner"}
               <button class="ghost" class:armed={armed === `drop:${person.id}`}
                       onclick={(event) => twoTap(`drop:${person.id}`, () => dropMember(person), event.currentTarget)}>
@@ -1193,10 +1225,8 @@
           {/if}
         {/each}
       </div>
-      {#if saidLeft}
-        <p class="said show">you’ve left {saidLeft} · it’s a label in your sky again, and you can ask to rejoin</p>
-      {/if}
-      {#if membersProblem}<p class="problem">{membersProblem}</p>{/if}
+      <p class="said" class:show={saidLeft} role="status">{#if saidLeft}you’ve left {saidLeft} · it’s a label in your sky again, and you can ask to rejoin{/if}</p>
+      <p class="problem" role="alert">{#if membersProblem}{membersProblem}{/if}</p>
 
       {#if v.canManage}
         <!-- §11 + 2g: the owner decides who comes in, and this is the ONLY
@@ -1214,13 +1244,11 @@
               <div class="joinreq">
                 <span class="avatar" aria-hidden="true">{request.initials}</span>
                 <p><b>{request.name}</b> asks to join <b>{v.name}</b>{request.waited ? ` · ${request.waited}` : ""}</p>
-                <button class="yes" onclick={() => decide(request, "approve")}>approve</button>
-                <button onclick={() => decide(request, "decline")}>decline</button>
+                <button class="yes" onclick={() => decideRequest(request, "approve")}>approve</button>
+                <button onclick={() => decideRequest(request, "decline")}>decline</button>
               </div>
             {/each}
-            {#if saidJoin}
-              <p class="said show">{saidJoin} is in</p>
-            {/if}
+            <p class="said" class:show={saidJoin} role="status">{#if saidJoin}{saidJoin} is in{/if}</p>
           </div>
         {/if}
 
@@ -1268,7 +1296,7 @@
                 {armed === `inv:${invitation.id}` ? "tap again to withdraw" : "withdraw"}</button>
             </div>
           {/each}
-          {#if saidInvite}<p class="said show">{saidInvite}</p>{/if}
+          <p class="said" class:show={saidInvite} role="status">{#if saidInvite}{saidInvite}{/if}</p>
           <p class="note top">
             the link admits only someone signed in with <b>this exact address</b>
           </p>
@@ -1290,7 +1318,7 @@
             <span class="n">STEP TWO — CONFIRM</span>
             <div class="row">
               <button class="ghost" class:armed={armed === "handover"} disabled={!heir}
-                      onclick={(event) => twoTap("handover", handOver, event.currentTarget)}>
+                      onclick={(event) => twoTap("handover", giveOver, event.currentTarget)}>
                 {armed === "handover"
                   ? "tap again to hand over"
                   : heir
@@ -1301,9 +1329,7 @@
           </div>
           <!-- kept: a consequence, said at the moment of the act -->
           <p class="note">you stay a member and keep everything you added</p>
-          {#if saidHandover}
-            <p class="said show">{saidHandover} owns {v.name} now · you’re a member</p>
-          {/if}
+          <p class="said" class:show={saidHandover} role="status">{#if saidHandover}{saidHandover} owns {v.name} now · you’re a member{/if}</p>
         </div>
       {:else}
         <!-- §11's "who sees what" (#481): a member sees who has been invited
@@ -1355,7 +1381,7 @@
           {#if !confirming}
             <button class="dangerbtn" onclick={openConfirm}>request deletion →</button>
           {:else}
-            <button class="dangerbtn" class:armed={armed === "doom"} disabled={!nameOk || saidDoom}
+            <button class="dangerbtn" class:armed={armed === "doom"} disabled={!nameIs || saidDoom}
                     onclick={(event) => twoTap("doom", requestDeletion, event.currentTarget)}>
               {armed === "doom" ? "tap again to schedule deletion" : "request deletion"}</button>
           {/if}
@@ -1377,13 +1403,11 @@
             </div>
           </div>
         {/if}
-        {#if saidDoom}
-          <p class="said show">
-            requested · {v.name} stops now, and is gone for good in {daysWords(v.retention?.recoveryDays)} ·
-            an instance admin can turn this back until then
-          </p>
-        {/if}
-        {#if doomProblem}<p class="problem">not requested — {doomProblem}</p>{/if}
+        <p class="said" class:show={saidDoom} role="status">
+          {#if saidDoom}requested · {v.name} stops now, and is gone for good in {daysWords(v.retention?.recoveryDays)} ·
+          an instance admin can turn this back until then{/if}
+        </p>
+        <p class="problem" role="alert">{#if doomProblem}not requested — {doomProblem}{/if}</p>
       </div>
     {/if}
 

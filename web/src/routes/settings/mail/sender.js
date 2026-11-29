@@ -1,5 +1,6 @@
 import { senderDaysShown } from "$lib/data/inbox.js";
 import { WorkspaceError } from "$lib/data/workspace.js";
+import { relayShape } from "../relay-shape.js";
 import { clockOf, dayMonth, localZone, plural } from "$lib/format.js";
 
 /*
@@ -11,13 +12,14 @@ import { clockOf, dayMonth, localZone, plural } from "$lib/format.js";
 /** What the `sender check` row says, the tone it is drawn in, and the button that goes with it.
  *  @param {import("$lib/data/workspace.js").RelaySender} sender
  *  @param {number} [now]
- *  @returns {{ says: string, tone: "ok" | "warm", button: string | null }} */
+ *  @returns {{ says: string, tone: "ok" | "warm", button: string | null, link?: { text: string, href: string } }} */
 export function checkRow(sender, now = Date.now()) {
   /* Read before the other three (#1681, design note 52496): the address is
      checked, but the member's mail service did not sign their last forward,
-     so Orbit could not keep it. Theirs to act on, so warm; nothing to press. */
+     so Orbit could not keep it. Theirs to act on, so warm; nothing to press.
+     "see why" goes to /inbox: the inbox cannot target one row (#1727 W-S1, gap recorded). */
   if (sender.verified && sender.lastForwardSigned === false) {
-    return { says: "checked · but your last forward wasn't signed, so it wasn't kept", tone: "warm", button: null };
+    return { says: "checked · your last forward wasn't signed, so it wasn't kept", tone: "warm", button: null, link: { text: "see why", href: "/inbox" } };
   }
   if (sender.verified) return { says: "checked", tone: "ok", button: null };
   /* Lapsed is a link with an expiry in the past, whatever `verificationPending` says. */
@@ -56,6 +58,15 @@ export const sentWords = (/** @type {string} */ address) =>
 export const SENT_WAKE = "check email sent · open the link within 24 hours";
 export const ALREADY_CHECKED = "already checked — nothing to send";
 export const LINK_CHECKED = "address checked · your relay is listening";
+export const LINK_CHECKED_PAUSED = "address checked · your relay is paused, so nothing is collected yet";
+/** What the verified landing says, by the relay's state (ST-26): "listening" only when it is.
+ *  @param {{ address: string, status: string, ingest: string, unavailable?: boolean }} relay
+ *  @returns {string} */
+export function linkCheckedWords(relay) {
+  const shape = relayShape(relay);
+  if (shape.tone === "on") return LINK_CHECKED;
+  return relay.ingest === "paused" && shape.mailbox ? LINK_CHECKED_PAUSED : "address checked";
+}
 export const LINK_FAILED =
   "that link didn't work — it may have lapsed, been used already, or belong to another sign-in. send a new check email";
 

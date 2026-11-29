@@ -22,21 +22,32 @@
  * index simply does not match it. The dropping of the plain column is a
  * later release (#1779).
  *
- * Only a value that is a SHA-256 (64 lowercase hex characters) is sealed and
- * cleared. Any other plain value, and a seal that will not open, is damage:
- * it is left exactly as it is, reported once per process, and counts toward
- * the batch like any other row. The work list is paged by row id with a
- * cursor kept between cycles, so damaged rows are passed in turn rather than
- * read first on every cycle, and no exclusion list of rows grows.
+ * Only a value that is a SHA-256 (64 lowercase hex characters) is sealed.
+ * Any other plain value is damage (ruling #1779 note 67344): no product path
+ * writes one, and every reader compares it with a real digest it can never
+ * equal, yet a plain value is trusted as genuine. So it is reported once per
+ * process, recorded as a damage sighting for the administrator card, and
+ * cleared in an UPDATE guarded on the value read, in the same transaction
+ * as the sighting (#1943 A-R2), with no seal and no index
+ * written from it. The row becomes "content hash missing", the fail-closed
+ * state its readers already handle, and the clearing counts as a fix. A seal
+ * that will not open is damage too, but is left exactly as it is (note
+ * 55193) and reported once. Every row looked at counts toward the batch. The
+ * work list is paged by row id with a cursor kept between cycles, so damaged
+ * rows are passed in turn rather than read first on every cycle, and no
+ * exclusion list of rows grows.
  */
 import { and, asc, eq, gt, isNotNull, isNull, not, notInArray, type SQL } from "drizzle-orm";
 import { getDb } from "@/db";
 import { documents } from "@/db/schema";
 import { log, operationalDetail } from "@/lib/logger";
 import { CONTENT_HASH_COLUMN, openContentHash, sealContentHash } from "@/server/documents/content-hash";
-import { noteMetadataDamage } from "@/server/metadata/damage-sightings";
+import { noteMetadataDamage, recordMetadataDamage } from "@/server/metadata/damage-sightings";
 import { openMetadataWriter, type MetadataCipher } from "@/server/metadata/fields";
 import { MetadataKeyLockedError } from "@/server/metadata/keys";
+import { CONTENT_INDEX_BACKFILL_BATCH_SIZE } from "@/server/document-maintenance/backfill-rate";
+
+export { CONTENT_INDEX_BACKFILL_BATCH_SIZE };
 
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
 
@@ -59,8 +70,14 @@ const reportedDamage = new Set<string>();
 
 function reportDamageOnce(rowId: string, reason: string): void {
   if (reportedDamage.has(rowId)) return;
-  reportedDamage.add(rowId);
   noteMetadataDamage(CONTENT_HASH_COLUMN, rowId);
+  warnDamageOnce(rowId, reason);
+}
+
+/** The once-per-process warning alone, for a sighting already written. */
+function warnDamageOnce(rowId: string, reason: string): void {
+  if (reportedDamage.has(rowId)) return;
+  reportedDamage.add(rowId);
   log.warn({
     event: "metadata.integrity",
     state: "degraded",
@@ -97,8 +114,20 @@ async function fixRow(metadata: MetadataCipher, row: WorkRow): Promise<number> {
     return updated.length;
   }
   if (!SHA256_HEX.test(plain)) {
-    reportDamageOnce(row.id, "holds a plain value that is not a SHA-256");
-    return 0;
+    /* Damage: recorded, then cleared, guarded on the value read, in one
+       transaction (#1943 A-R2), so the value is never gone without its
+       sighting: a sighting that cannot be written rolls the clear back and
+       the error goes to the cycle; the cursor has already passed the row, so
+       it is tried again on a later lap. Nothing is sealed or indexed from it;
+       the row is left "content hash missing". */
+    const cleared = await getDb().transaction(async (transaction) => {
+      await recordMetadataDamage(CONTENT_HASH_COLUMN, row.id, transaction);
+      return transaction.update(documents).set({ contentSha256: null })
+        .where(and(eq(documents.id, row.id), eq(documents.contentSha256, plain)))
+        .returning({ id: documents.id });
+    });
+    warnDamageOnce(row.id, "held a plain value that is not a SHA-256 and it was cleared");
+    return cleared.length;
   }
   /* Guarded on what was read: the plain value, and a blind index still
      missing if one is being written, so neither is ever overwritten. */
@@ -123,7 +152,7 @@ async function fixRow(metadata: MetadataCipher, row: WorkRow): Promise<number> {
  * the others; its rows wait for a cycle where the key opens. One warning per
  * cycle, however many households were passed over.
  */
-export async function backfillDocumentContentIndexes(limit = 200): Promise<number> {
+export async function backfillDocumentContentIndexes(limit = CONTENT_INDEX_BACKFILL_BATCH_SIZE): Promise<number> {
   const ciphers = new Map<string, MetadataCipher>();
   const skipped: string[] = [];
   let fixed = 0;

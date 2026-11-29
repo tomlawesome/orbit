@@ -15,11 +15,11 @@
 
 import {
   addMember, commandArchiveStorage, commandContact, commandMailLimit, commandMailbox, commandSending, commandUploadLimit, createLocalUser, createSystem,
-  hardDeleteHousehold, postAdminJson, readAdminJson, restoreHousehold, retryDocumentJob, sendSetupLink, setUserDisabled,
+  hardDeleteHousehold, postAdminJson, readAdminJson, restoreHousehold, retryDocumentJob, sendSetupLink, setUserAddress, setUserDisabled,
   testMail, wordsOf,
 } from "$lib/data/workspace.js";
 import { DONE_UNREAD, rereadAfterLanded } from "$lib/data/landed.js";
-import { JOB_KINDS, lapsesShort, megabytes, removalWords, sendWords, setupWords } from "./words.js";
+import { JOB_KINDS, addressWords, lapsesShort, megabytes, removalWords, sendWords, setupWords } from "./words.js";
 
 /** @typedef {{ busy: boolean, problem: string | null }} Card */
 /** @typedef {(message: string, options?: { failure?: boolean, undo?: () => void }) => unknown} Wake */
@@ -129,6 +129,44 @@ export async function issueSetupLink(userId, days, password, { card, lock, actor
 }
 
 /**
+ * Sets a member's registered address (#1869): the way back for an address
+ * that cannot be read, and a correction for one typed wrongly. It sends no
+ * setup link; the notice goes to the OLD address when it was readable, and
+ * only a notice that failed to go is said, as its one bounded word.
+ * @param {{ id: string, displayName: string }} person @param {string} email @param {string} password
+ * @param {{ card: Card, actorHasPassword: boolean, own?: boolean, landed: (answer: Awaited<ReturnType<typeof setUserAddress>>) => void, reread?: Reread, wake?: Wake }} on
+ */
+export async function setAddress(person, email, password, { card, actorHasPassword, own = false, landed, reread, wake = quiet }) {
+  if (card.busy) return;
+  card.busy = true;
+  card.problem = null;
+  let answer;
+  try {
+    answer = await setUserAddress(person.id, {
+      email: email.trim(),
+      ...(own ? { confirmEmail: email.trim() } : {}),
+      ...(actorHasPassword ? { currentPassword: password } : {}),
+    });
+  } catch (error) {
+    card.problem = addressWords(error);
+    card.busy = false;
+    return;
+  }
+  try {
+    landed(answer);
+    const shown = answer.user.email ?? email.trim();
+    const now = own
+      ? `Your address is now ${shown}. Sign-in approvals now go there.`
+      : `${person.displayName}'s address is now ${shown}. Their pending setup links and sign-in approvals have stopped working; no link was sent.`;
+    if (answer.noticeError) wake(`${now.slice(0, -1)}, but the notice to the old address did not go: ${sendWords(answer.noticeError)}`, { failure: true });
+    else wake(now);
+    if (reread) await rereadAfterLanded(reread, unreadOn(card, wake));
+  } finally {
+    card.busy = false;
+  }
+}
+
+/**
  * A new system, made for somebody else (#1052): pressing the owner is the
  * submit, so `owner` is who it belongs to and `name` is what was typed.
  * @param {string} name @param {{ id: string }} owner @param {string} password
@@ -205,6 +243,9 @@ export async function removeProviderLinks(provider, password, { card, landed, re
   }
 }
 
+/** Systems whose restore is out, so a second press on the row sends nothing. */
+const restoring = new Set();
+
 /**
  * Restores a system on the clock (#1001, §19); `said` is the line each row
  * shows afterwards, keyed by the system's id.
@@ -212,11 +253,15 @@ export async function removeProviderLinks(provider, password, { card, landed, re
  * @param {Record<string, { ok: boolean, text: string }>} said @param {Reread} reread
  */
 export async function restoreSystem(row, said, reread) {
+  if (restoring.has(row.id)) return;
+  restoring.add(row.id);
   try {
     await restoreHousehold(row.id);
   } catch (error) {
     said[row.id] = { ok: false, text: `not restored — ${wordsOf(error)}` };
     return;
+  } finally {
+    restoring.delete(row.id);
   }
   said[row.id] = { ok: true, text: `restored · ${row.name} is back exactly as it was` };
   await rereadAfterLanded(reread, (words) => { said[row.id] = { ok: true, text: `restored · ${row.name} is back · ${words}` }; });
@@ -456,6 +501,9 @@ export async function runMailTest(which, { card, reread }) {
   }
 }
 
+/** Job ids whose retry request is in flight (#1605 W-Q3). */
+const retryingJobs = new Set();
+
 /**
  * Retries a failed document job. The row shows queued at once (`retried`,
  * read by words.js's jobsOf); the next re-read settles it against the server.
@@ -463,6 +511,12 @@ export async function runMailTest(which, { card, reread }) {
  * @param {{ card: Card, retried: Record<string, { status: string, at: string, was: string }>, wake?: Wake }} on
  */
 export async function retryJob(job, { card, retried, wake = quiet }) {
+  /* #1605 W-Q3: one press is one request. A press while this job's retry is
+     in flight (a double tap, or the other layout's button) sends nothing, and
+     a row already shown queued is not retried again with its stale status:
+     the next re-read (a newer updatedAt) settles it first. */
+  if (retryingJobs.has(job.id) || retried[job.id]?.was === job.updatedAt) return;
+  retryingJobs.add(job.id);
   card.problem = null;
   try {
     await retryDocumentJob(job.id, job.status);
@@ -470,5 +524,7 @@ export async function retryJob(job, { card, retried, wake = quiet }) {
     wake(`${JOB_KINDS[job.kind] ?? job.kind} is queued to try again`);
   } catch (error) {
     card.problem = wordsOf(error);
+  } finally {
+    retryingJobs.delete(job.id);
   }
 }

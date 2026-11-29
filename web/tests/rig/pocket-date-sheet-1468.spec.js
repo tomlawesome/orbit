@@ -16,9 +16,13 @@ import { APP } from "../fidelity/pocket-states.js";
  * computed values, measured on the rig at 1600x1000.
  */
 
-test.use({ reducedMotion: "reduce" });
-test.beforeEach(() => {
+test.beforeEach(async ({ page }) => {
   test.skip(!test.info().project.name.includes("phone"), "the phone's bottom sheet; the desk calendar is the reference");
+  /* #1968: the sheet opens on today's month, so the days still to come, and
+     the "10 days ahead" pick, depended on the date the suite ran: from the
+     26th of a 30-day month only five days were left. Pin the page's date to
+     early in a month, local time; timers still run as normal. */
+  await page.clock.setFixedTime(new Date("2026-08-10T10:00:00"));
 });
 
 const DESK = {
@@ -70,7 +74,7 @@ test.describe("the phone due-date sheet is the desk calendar (#1468)", () => {
     await page.goto(`${APP}/create`, { waitUntil: "load" });
     await page.getByRole("textbox", { name: "name", exact: true }).fill("Date sheet proving");
     await page.locator('button[aria-label^="Reminders"]').first().click();
-    const reminders = page.getByRole("dialog", { name: /Reminders/ });
+    const reminders = page.getByRole("dialog", { name: /^Choose reminders/i });
     await expect(reminders).toBeVisible();
     await page.waitForTimeout(900);
     const remindBack = await style(reminders, "backgroundColor");
@@ -141,6 +145,8 @@ test.describe("the phone due-date sheet is the desk calendar (#1468)", () => {
     const again = page.getByRole("dialog", { name: /^Choose due date/i });
     await expect(again.locator(".day.chosen")).toHaveAttribute("data-iso", iso);
     const long = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "long", year: "numeric", timeZone: "UTC" }).format(ahead);
+    /* a phone has no hover: park the mouse the last pick left, which now sits over another day */
+    await page.mouse.move(0, 0);
     await expect(again.locator(".foot")).toContainText(long);
     await expect(again.locator(".foot .rel")).toContainText(/10\s*d/);
   });

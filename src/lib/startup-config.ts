@@ -3,7 +3,7 @@ import { getAuthConfig } from "@/lib/env";
 import { databaseConnectionString } from "@/db";
 import { readRuntimeSecret } from "@/lib/runtime-secret";
 import { documentKeyProblem, getDocumentConfig } from "@/server/documents/config";
-import { getNotificationWorkerConfig } from "@/server/notification-worker";
+import { getNotificationWorkerSettings } from "@/server/notification-worker";
 import { setConfigurationProblems } from "@/lib/configuration-problems";
 import {
   logFormats,
@@ -168,15 +168,19 @@ export function validateStartupConfiguration(environment: NodeJS.ProcessEnv = pr
   if (alertAddress && !z.email().safeParse(alertAddress).success) {
     issues.push({ field: "alerts", code: "configuration_optional" });
   }
-  const notificationEnvironment = {
-    ...environment,
-    VAPID_SUBJECT: undefined,
-    VAPID_PUBLIC_KEY: undefined,
-    VAPID_PRIVATE_KEY: undefined,
-    VAPID_PRIVATE_KEY_FILE: undefined,
-  };
+  /* Outgoing mail is the Mail card's sending row (#1629); a leftover SMTP_*
+     line is only read once, by the import, so it is not checked here. The
+     worker's own settings (WORKER_POLL_SECONDS, NOTIFICATION_MAX_ATTEMPTS)
+     still are (#1879 A-D1): getNotificationWorkerSettings blanks the SMTP_*
+     lines, and VAPID is blanked because it has its own check below. */
   try {
-    getNotificationWorkerConfig(notificationEnvironment);
+    getNotificationWorkerSettings({
+      ...environment,
+      VAPID_SUBJECT: undefined,
+      VAPID_PUBLIC_KEY: undefined,
+      VAPID_PRIVATE_KEY: undefined,
+      VAPID_PRIVATE_KEY_FILE: undefined,
+    });
   } catch (error) {
     issues.push({ field: "mail", code: "configuration_optional", detail: detailFromCaughtError(error) });
   }

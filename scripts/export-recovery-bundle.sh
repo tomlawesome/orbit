@@ -37,6 +37,8 @@ read_environment_value() {
       # A CRLF .env-orbit is valid; drop the CR.
       value="${line#*=}"
       value="${value%$'\r'}"
+      # Compose drops blanks between the "=" and the value; so do we.
+      value="${value#"${value%%[![:blank:]]*}"}"
       # Read the value the way Compose's env-file parser does: a trailing
       # comment (spaces or tabs, then "#", to the end) comes off, then
       # trailing spaces and tabs, then one pair of matching quotes. Otherwise
@@ -149,7 +151,18 @@ require_deployment() {
 # key back, or puts back "no key" (#1420).
 # shellcheck disable=SC2317  # import-recovery-bundle.sh carries it unused
 require_live_key() {
+  refuse_dangling_key
   [[ -f "$secrets_directory/document-kek" && ! -L "$secrets_directory/document-kek" ]] || fail 'preflight/key failed; the configured document key is missing.'
+}
+
+# A dangling document-key link is neither a key nor its absence: name the link and how to put
+# the key back, never only "the key is missing" (#1536 O-F2, X-F3; #1603 O-S1, ops-2). The two
+# recovery paths pass `recovery`: they put the key back themselves (#1901 O-S2).
+refuse_dangling_key() {
+  if [[ -L "$secrets_directory/document-kek" && ! -e "$secrets_directory/document-kek" ]]; then
+    [[ "${1:-}" != recovery ]] || fail 'preflight/key failed; .orbit-secrets/document-kek is a link to a file that does not exist. This recovery puts the key back itself, so remove the link and run again: rm .orbit-secrets/document-kek, then run again.'
+    fail 'preflight/key failed; .orbit-secrets/document-kek is a link to a file that does not exist, so the key file is missing. Remove the link and restore the document key from your kept copy of the secrets directory: rm .orbit-secrets/document-kek && install -m 0600 /path/to/your/copy/document-kek .orbit-secrets/document-kek, then run again.'
+  fi
 }
 
 # Who owns what the engine writes (#1210 D5, #1258). The one-off runs as the
@@ -244,6 +257,32 @@ wait_for_health() {
     (( SECONDS < health_deadline )) || return 1
     sleep 1
   done
+}
+# #1848 O-S1, called by restore.sh only: once a restore or --finish has
+# succeeded, ask the restored app whether outgoing mail is set up, with
+# repair's rule (mail_sending_gate_holds):
+# exactly one answer line, exit 0, source imported or ui. Anything else, a
+# failed exec or a timeout prints one line saying the SMTP password may have
+# to be entered again. Never changes the exit status; no copy is kept.
+# shellcheck disable=SC2317  # only restore.sh calls it
+mail_sending_notice() {
+  local answer project seconds="${ORBIT_RESTORE_MAIL_STATUS_SECONDS:-30}"
+  [[ "$seconds" =~ ^[1-9][0-9]{0,3}$ ]] || seconds=30
+  if project="$(derive_compose_project_name)" &&
+    answer="$(set -o pipefail
+      { timeout --signal=TERM --kill-after=1s "$seconds" \
+        docker compose --project-name "$project" --env-file "$environment_file" \
+        exec -T orbit-app node /opt/orbit/cli/orbit.js mail-sending-status </dev/null 2>/dev/null; } |
+        head -c 257 && printf x)"; then
+    answer="${answer%x}"
+    answer="${answer%$'\n'}"
+    if ((${#answer} <= 256)) &&
+      [[ "$answer" =~ ^mail-sending\ source=(imported|ui|none)\ imported-from-environment=(true|false)$ ]] &&
+      [[ "${BASH_REMATCH[1]}" != none ]]; then
+      return 0
+    fi
+  fi
+  printf '%s\n' "Orbit restore: outgoing mail is not set up on the restored data (or Orbit could not confirm it). If this backup was taken before the update that moved the SMTP password into Orbit's Mail settings, that password was deleted from the server and is not in the backup: enter it again in Administration > Mail." >&2
 }
 # --- End of the shared functions. -------------------------------------------
 

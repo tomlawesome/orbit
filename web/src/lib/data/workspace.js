@@ -630,6 +630,8 @@ export async function json(response) {
  */
 /** @type {?Promise<Session>} */
 let sessionPromise = null;
+/** Counts the cached session reads started, so a slower older read can tell a newer one has been cached since. */
+let sessionReads = 0;
 
 /**
  * `fetch` is a parameter throughout this seam so a SvelteKit server `load` can
@@ -660,6 +662,7 @@ export function readSession({ refresh = false } = {}, fetchImpl) {
     /* The route this chain asks is the one that answers a Session; `json` is
        generic and has nothing to infer that from when it is handed over
        point-free, so the shape is named here instead. */
+    sessionReads += 1;
     sessionPromise = /** @type {Promise<Session>} */ (
       fetch("/api/auth/session", { credentials: "same-origin" })
         .then(json)
@@ -701,7 +704,7 @@ function workspaceOf(body) {
 export async function readWorkspace(fetchImpl = globalThis.fetch) {
   /** @type {WorkspaceAnswer} */
   const body = await json(
-    await fetchImpl("/api/workspace", { credentials: "same-origin" }),
+    await fetchImpl("/api/workspace", { credentials: "same-origin", signal: AbortSignal.timeout(STAGED_PAGE_TIMEOUT_MS) }),
   );
   return workspaceOf(body);
 }
@@ -866,10 +869,10 @@ import { STAGED_PAGE_TIMEOUT_MS } from "./staged-page.js";
  * A mutating fetch with the session's CSRF token, like applyCommand's.
  *
  * @param {string} path
- * @param {{ method?: string, body?: unknown, signal?: AbortSignal }} [options]
+ * @param {{ method?: string, body?: unknown, signal?: AbortSignal, headers?: Record<string, string> }} [options]
  * @returns {Promise<Response>}
  */
-async function csrfFetch(path, { method = "POST", body, signal } = {}) {
+async function csrfFetch(path, { method = "POST", body, signal, headers = {} } = {}) {
   const { csrfToken } = await readSession();
   /* A FormData goes as it is (#1566): the browser streams it, a File part
      straight from disk, and sets the multipart type with its boundary. */
@@ -878,6 +881,7 @@ async function csrfFetch(path, { method = "POST", body, signal } = {}) {
     method,
     credentials: "same-origin",
     headers: {
+      ...headers,
       ...(body !== undefined && !form ? { "content-type": "application/json" } : {}),
       "x-csrf-token": csrfToken,
     },
@@ -889,9 +893,9 @@ async function csrfFetch(path, { method = "POST", body, signal } = {}) {
 /**
  * Saves a theme and/or a text size (#1180), PUT /api/preferences.
  *
- * The route replaces all four preference fields at once -- and cancels
- * pending deliveries for any channel sent as false -- so the body is always
- * whole: the picked field(s), and everything else taken fresh from the
+ * The route writes only the fields the body carries (#1738) -- and cancels
+ * pending deliveries for any channel sent as false -- yet the body is still
+ * built whole here: the picked field(s), and everything else taken fresh from the
  * server's session (`refresh: true`), never from a cache that another tab or
  * the notifications panel may have outdated.
  *
@@ -920,8 +924,6 @@ async function sendPicked() {
   const body = {
     theme: themeOrDefault(sent.theme ?? user.themeId),
     textSize: textSizeOrDefault(sent.textSize ?? user.textSize),
-    emailNotifications: user.emailNotifications,
-    pushNotifications: user.pushNotifications,
     labelDays: sent.labelDays ?? user.labelDays ?? 30,
     skyDriver: sent.skyDriver ?? user.skyDriver ?? "due",
     planetSize: sent.planetSize ?? user.planetSize ?? "cost",
@@ -1904,6 +1906,7 @@ export async function commandArchiveStorage(command) {
 export async function readAdminScreen() {
   /** @type {AdminTally} */
   const tally = { ok: 0, forbidden: 0 };
+  const readsBefore = sessionReads;
   const [workspace, session, users, mailbox, sending, contact, uploadLimit, mailLimit, rotation, metadata, recoveryBundle, health, operations, archiveStorage] =
     await Promise.all([
     readWorkspace(adminFetch),
@@ -1914,12 +1917,12 @@ export async function readAdminScreen() {
        `failed.session` below: not knowing who is signed in is not "signed
        out". */
     readSession({}, adminFetch).then((answer) => {
-      sessionPromise = Promise.resolve(answer);
+      if (sessionReads === readsBefore) sessionPromise = Promise.resolve(answer);
       return answer;
     }, () => null),
     adminRead("/api/admin/users", tally).then((response) => json(response))
       .then(
-        (/** @type {{ users?: { id: string, displayName: string, email?: string, isInstanceAdmin?: boolean, disabledAt?: ?string }[] }} */ body) =>
+        (/** @type {{ users?: { id: string, displayName: string, email?: string, isInstanceAdmin?: boolean, disabledAt?: ?string, metadataStatus?: { email?: string } }[] }} */ body) =>
           body.users ?? [],
       )
       /* null, not []: a failed read is not an instance of nobody (#1442). */
@@ -2206,6 +2209,7 @@ export async function hardDeleteHousehold(householdId, confirmation) {
  * @property {number} damagedValues
  * @property {number} damagedItems
  * @property {number} damagedReceipts
+ * @property {number} damagedDocuments
  */
 
 /**
@@ -2729,16 +2733,18 @@ export async function inspectPickedDocument(householdId, file, { signal } = {}) 
  * time alone where the mockup showed "policy-schedule.pdf · 2d ago".
  *
  * The address is capability-bearing — anyone holding it can post into this
- * user's review queue — so it is never cached here, only rendered.
+ * user's review queue — so it is never cached here, only rendered. What is
+ * kept is the answer's `ETag` (#1848 W-R1): the generation the address came
+ * from, a count that names no one, which the next rotate sends as `If-Match`.
  *
  * @param {{ signal?: AbortSignal }} [options]
  * @returns {Promise<Relay>}
  */
 export async function readRelay({ signal } = {}) {
+  const response = await fetch("/api/settings/mail-relay", { credentials: "same-origin", ...(signal ? { signal } : {}) });
   /** @type {{ relay?: { address?: string, listening?: string, lastReceivedLabel?: string, lastReceived?: string, ingest?: string, adminPaused?: boolean, sender?: RelaySender | null, senders?: RelaySenderRow[] } }} */
-  const body = await json(
-    await fetch("/api/settings/mail-relay", { credentials: "same-origin", ...(signal ? { signal } : {}) }),
-  );
+  const body = await json(response);
+  keepRelayTag(response);
   const relay = body.relay ?? {};
   return {
     /* No address is a real answer, not a gap: mail-in may be off. */
@@ -2760,6 +2766,8 @@ export async function readRelay({ signal } = {}) {
  * The body carries an action and NOTHING ELSE — no user, no generation, no
  * address. The endpoint acts on the session's own member and cannot be asked
  * to act on anyone else, and the seam must not be the place that changes that.
+ * A rotate or cut off sends the last read's `ETag` as `If-Match` (#1848 W-R1),
+ * so a press made against an address that has since changed rotates nothing.
  *
  * `rotate` keeps the old address collecting for fourteen days so mail already
  * on its way still arrives; `cutOff` stops it immediately, which is what a
@@ -2775,8 +2783,16 @@ export async function readRelay({ signal } = {}) {
  * @returns {Promise<Relay>}
  */
 export async function rotateRelay(action) {
+  const conditional = action === "rotate" || action === "cut_off";
+  const response = await csrfFetch("/api/settings/mail-relay", {
+    method: "PUT",
+    body: { action },
+    ...(conditional && relayTag ? { headers: { "if-match": relayTag } } : {}),
+    ...(action === "rotate" ? { signal: AbortSignal.timeout(STAGED_PAGE_TIMEOUT_MS) } : {}),
+  });
   /** @type {{ relay?: { address?: string, listening?: string, lastReceived?: string, ingest?: string, adminPaused?: boolean, sender?: RelaySender | null, senders?: RelaySenderRow[] } }} */
-  const body = await json(await csrfFetch("/api/settings/mail-relay", { method: "PUT", body: { action }, ...(action === "rotate" ? { signal: AbortSignal.timeout(STAGED_PAGE_TIMEOUT_MS) } : {}) }));
+  const body = await json(response);
+  keepRelayTag(response);
   const relay = body.relay ?? {};
   return {
     address: relay.address ?? NO_ADDRESS,
@@ -2789,37 +2805,59 @@ export async function rotateRelay(action) {
   };
 }
 
+/** The relay's last `ETag`, sent back as `If-Match` (#1848 W-R1); null until a read gives one. */
+/** @type {string | null} */
+let relayTag = null;
+
+/** @param {Response} response */
+function keepRelayTag(response) {
+  const tag = response.headers?.get?.("etag");
+  if (tag) relayTag = tag;
+}
+
 /**
  * Rotates the relay address, and when the outcome is unknown, finds it out
  * (#1810 W-R2). Standard pattern: re-read after an unknown-outcome write. A
  * refusal (4xx) is the server's answer and is thrown as it is; anything else
  * (no answer at all, a 5xx, a lost response) may have applied, so the relay
- * is read again and its address compared with the one held before. Answers
- * the relay to show and whether it rotated; `relay` is null when even the
- * re-read could not answer, or answered with no address, and nothing is known.
+ * is read again and its address compared with the one held before. A 412
+ * (#1848 W-R1) is a refusal: the relay moved on since this screen read it,
+ * so the relay is read again to show its current address, but this press
+ * did not rotate it and `rotated` is false whatever the address now is
+ * (#1879 W-F1); another tab's rotate is not this one's. Answers the relay to
+ * show and whether it rotated; `relay` is null when even the re-read could
+ * not answer, or answered with no address, and nothing is known.
  *
  * @param {string} before the address shown before the rotate
  * @returns {Promise<{ relay: Relay | null, rotated: boolean | null }>}
  */
 export async function rotateRelayReconciled(before) {
+  let refused = false;
   try {
     return { relay: await rotateRelay("rotate"), rotated: true };
   } catch (error) {
     const status = error instanceof WorkspaceError ? error.status : undefined;
-    if (status !== undefined && status >= 400 && status < 500) throw error;
+    if (status !== undefined && status >= 400 && status < 500 && status !== 412) throw error;
+    refused = status === 412;
   }
   try {
     const relay = await readRelay({ signal: AbortSignal.timeout(STAGED_PAGE_TIMEOUT_MS) });
     /* A re-read naming no address confirms nothing: it is not a new one. */
     if (relay.address === NO_ADDRESS) return { relay: null, rotated: null };
-    return { relay, rotated: relay.address !== before };
+    return { relay, rotated: refused ? false : relay.address !== before };
   } catch {
     return { relay: null, rotated: null };
   }
 }
 
-/** What a rotate says when the server refused it, or the re-read shows the old address (#1151 W2-R6). */
+/** What a rotate says when the server refused it (#1151 W2-R6). */
 export const ROTATE_UNCHANGED = "not rotated — your address is unchanged. try again";
+/** What a rotate says when the member is over the rotation limits (#1848 W-R1). */
+export const ROTATE_LIMITED = "not rotated — rotated too often lately. your address is unchanged; try again later";
+/** What a rotate says when its outcome was unknown and the re-read shows the old address (#1848 W-R1). */
+export const ROTATE_NOT_CONFIRMED = "rotate not confirmed — your address still reads the same. try again";
+/** What a rotate says when this press did not rotate but the address shown now differs from the one before it (#1879). */
+export const ROTATE_ALREADY_CHANGED = "not rotated — your address had already changed, so this is the new one. nothing more to do";
 /** What a rotate says when neither it nor the re-read after it answered. */
 export const ROTATE_UNKNOWN = "rotate not confirmed — Orbit could not reach your relay. reload to see your address";
 
@@ -3387,18 +3425,30 @@ export async function readAuthMethodsOffered() {
  * is derived from the session token, and the one held here belongs to the
  * session that just died.
  *
+ * ONE EXCEPTION (#1881): a refusal that marks the account again between the
+ * save and the re-issue leaves this browser with NO session, only the
+ * change-password hold. Then `renew` carries the refusal's moment, and the
+ * caller must take the reader to the door's renew step: the screen it is on
+ * has nothing left to stand on.
+ *
  * @param {{ password: string, currentPassword?: string }} change
- * @returns {Promise<{ changed: boolean, sessionsRevoked: number }>}
+ * @returns {Promise<{ changed: boolean, sessionsRevoked: number, renew: { refusedAt: string | null } | null }>}
  */
 export async function writeLocalPassword({ password, currentPassword }) {
-  /** @type {{ changed?: boolean, sessionsRevoked?: number }} */
+  /** @type {{ changed?: boolean, sessionsRevoked?: number, state?: string, refusedAt?: string }} */
   const body = await json(
     await csrfFetch("/api/auth/local/password", {
       body: currentPassword ? { password, currentPassword } : { password },
     }),
   );
   sessionPromise = null;
-  return { changed: body.changed ?? false, sessionsRevoked: body.sessionsRevoked ?? 0 };
+  return {
+    changed: body.changed ?? false,
+    sessionsRevoked: body.sessionsRevoked ?? 0,
+    renew: body.state === "password_change_required"
+      ? { refusedAt: typeof body.refusedAt === "string" ? body.refusedAt : null }
+      : null,
+  };
 }
 
 /**
@@ -3546,6 +3596,22 @@ export async function createLocalUser(draft) {
 export async function sendSetupLink(userId, options = {}) {
   return json(
     await csrfFetch(`/api/admin/users/${encodeURIComponent(userId)}/setup-link`, { body: options }),
+  );
+}
+
+/**
+ * Sets one member's registered address — PUT /api/admin/users/{id}/email
+ * (#1869). Answers the refreshed user row, as the list shapes it, and, when
+ * the old address was readable and the notice to it did not go, the one
+ * bounded word for why.
+ *
+ * @param {string} userId
+ * @param {{ email: string, currentPassword?: string, confirmEmail?: string }} body
+ * @returns {Promise<{ user: { id: string, displayName: string, email: ?string, metadataStatus?: { email?: string }, isInstanceAdmin: boolean, isPrimaryAdministrator: boolean, disabledAt: ?string }, noticeError: ?string }>}
+ */
+export async function setUserAddress(userId, body) {
+  return json(
+    await csrfFetch(`/api/admin/users/${encodeURIComponent(userId)}/email`, { method: "PUT", body }),
   );
 }
 

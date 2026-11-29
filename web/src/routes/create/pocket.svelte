@@ -1,7 +1,9 @@
 <script>
   import { uuid } from "$lib/uuid.js";
-  import { onDestroy } from "svelte";
-  import { beforeNavigate, goto } from "$app/navigation";
+  import { onDestroy, untrack } from "svelte";
+  import { holdUnsaved } from "$lib/unsaved.js";
+  import { isPocket } from "$lib/pocket/media.js";
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { resolve } from "$app/paths";
   import {
@@ -10,9 +12,9 @@
   } from "$lib/data/workspace.js";
   import { renewalDays } from "$lib/data/already-held.js";
   import {
-    CAP_ATTACHED, CAP_READING, CHECKING_HEAD, WHY_CHECKING, FOCUS_REFUSED, FOCUS_SCANNING, undrawnFocus, WHY_READING, captionOf, focusAfterScan, readPickedDocument,
-    suggestionsToCarry,
+    CAP_ATTACHED, CAP_READING, CHECKING_HEAD, WHY_CHECKING, FOCUS_REFUSED, FOCUS_SCANNING, undrawnFocus, WHY_READING,
   } from "$lib/data/document-read.js";
+  import { createReadController, lineAfterScan } from "./read-controller.svelte.js";
   import Sheet from "$lib/pocket/Sheet.svelte";
   import Sky from "$lib/pocket/Sky.svelte";
   import { standOnKeyboard } from "$lib/pocket/sheet.js";
@@ -109,7 +111,7 @@
   let picked = $state(null);
   /** @type {import('$lib/data/document-read.js').SuggestionField[]} */
   let marked = $state([]);
-  /** @type {AbortController | null} */
+  /** The read in flight, or null (its `current()` answers for reaskHeld). @type {{ current: () => boolean } | null} */
   let reading = null;
   let picks = 0;
   /** #1437: the hold on the read while the card asks about a file the
@@ -191,6 +193,31 @@
     picked.renewal = renewalDays(answer.alreadyHeld, reckoning?.households ?? [], reckoning?.today ?? "");
   }
 
+  /** The household the pick was last asked about, so a change of household can be told from a first pick. */
+  let askedFor = "";
+
+  /** #1789 W-R3, W-F7: the household changed after the file was picked, so the
+      copy staged under the old one is let go and the file is asked about again
+      under the new one, with a fresh id (the server holds the old id under the
+      old household). @param {File} file @param {string} householdId */
+  async function reaskHeld(file, householdId) {
+    await pickStaging?.done;
+    if (attachment !== file || entry.householdId !== householdId || saving || saved) return;
+    letGoStaged();
+    pickRefusal = null;
+    if (picked) { picked.held = null; picked.kept = null; }
+    readHold?.open();
+    readHold = null;
+    documentIds.delete(file);
+    const run = reading;
+    if (!run) return;
+    const current = () => run.current() && entry.householdId === householdId;
+    const gate = readGate();
+    const asked = askHeld(householdId, file, current, gate);
+    pickStaging = { key: `${householdId}:${documentIdOf(file)}`, done: asked };
+    await asked;
+  }
+
   /** "keep it anyway": the card goes back to its usual shape and the read goes on. */
   function keepHeld() {
     if (!picked?.held) return;
@@ -213,7 +240,7 @@
   }
 
   function stopReading() {
-    reading?.abort();
+    reader.stop();
     reading = null;
     if (picked?.page) URL.revokeObjectURL(picked.page);
     if (picked) picked.page = null;
@@ -255,15 +282,47 @@
     settle(FOCUS_REFUSED, why);
   }
 
+  /** What each outcome of the read does to the picked state; the flow is read-controller's. */
+  const reader = createReadController({
+    /* ADR-0033 step 5: the focus line moves on from the virus check to the
+       preview the moment the scan has passed, before anything opens the file. */
+    onScanned(scanned) {
+      if (!picked || picked.page || picked.settled) return;
+      picked.line = lineAfterScan(scanned);
+    },
+    onPage({ url, scanned }) {
+      if (!picked) return;
+      picked.page = url;
+      picked.scanned = scanned;
+    },
+    onRefused(why) {
+      refuse(why);
+    },
+    onRead({ outcome, carry, caption }) {
+      if (!picked) return;
+      for (const one of carry) {
+        /* The cost field holds a bare amount, as the review's accept()
+           copies it in. */
+        entry[one.field] = one.field === "cost" ? one.value.replace(/[^\d.]/g, "") : one.value;
+      }
+      marked = [...marked, ...carry.map((one) => one.field)];
+      picked.caption = caption;
+      /* The server's words about the read, as the desk shows them under its
+         caption (e.g. nothing could be extracted). */
+      picked.message = outcome.kind === "read" || outcome.kind === "unread" ? outcome.message : "";
+      picked.read = true;
+    },
+    onSettleUndrawn(why) {
+      settleUndrawn(why);
+    },
+  });
+
   /** @param {File} file */
   async function readDocument(file) {
     /* A refused file's loud note goes when a new file replaces it. */
     if (picked?.refused) problem = null;
     stopReading();
     clearSuggestions();
-    const controller = new AbortController();
-    reading = controller;
-    const current = () => reading === controller && attachment === file;
     readHold?.close();
     readHold = null;
     letGoStaged(entry.householdId ? `${entry.householdId}:${documentIdOf(file)}` : "");
@@ -275,62 +334,17 @@
     };
     const householdId = entry.householdId;
     if (!householdId) return;
-    /* ADR-0033 step 5: the focus line moves on from the virus check to the
-       preview the moment the scan has passed, before anything opens the file. */
-    /** @type {(scanned: boolean) => void} */
-    const onScanned = (scanned) => {
-      if (!current() || !picked || picked.page || picked.settled) return;
-      picked.line = focusAfterScan(scanned);
-    };
+    askedFor = householdId;
     const gate = readGate();
-    const outcomes = readPickedDocument(householdId, file, { signal: controller.signal, onScanned, documentReading, readAfter: gate.promise });
-    const asked = askHeld(householdId, file, current, gate);
+    const run = reader.start(file, {
+      householdId, documentReading, readAfter: gate.promise, valueOf: (field) => entry[field],
+      wanted: () => attachment === file && !!picked,
+    });
+    reading = run;
+    const asked = askHeld(householdId, file, run.current, gate);
     pickStaging = { key: `${householdId}:${documentIdOf(file)}`, done: asked };
-    /** @type {string | null} */
-    let undrawable = null;
 
-    const page = outcomes.page.then((outcome) => {
-      if (!current() || !picked) {
-        if (outcome.kind === "up") URL.revokeObjectURL(outcome.url);
-        return;
-      }
-      if (outcome.kind === "up") {
-        picked.page = outcome.url;
-        picked.scanned = outcome.scanned;
-      } else if (outcome.kind === "refused") {
-        refuse(outcome.why);
-      } else {
-        undrawable = outcome.why;
-        if (picked.read) settleUndrawn(undrawable);
-      }
-    });
-
-    const read = outcomes.read.then((outcome) => {
-      if (!current() || !picked) return;
-      if (outcome.kind === "refused") {
-        refuse(outcome.why);
-        return;
-      }
-      let carried = 0;
-      if (outcome.kind === "read") {
-        const carry = suggestionsToCarry(outcome.suggestions, (field) => entry[field]);
-        for (const one of carry) {
-          /* The cost field holds a bare amount, as the review's accept()
-             copies it in. */
-          entry[one.field] = one.field === "cost" ? one.value.replace(/[^\d.]/g, "") : one.value;
-        }
-        marked = [...marked, ...carry.map((one) => one.field)];
-        carried = carry.length;
-      }
-      picked.caption = captionOf(outcome, carried);
-      /* The server's words about the read, as the desk shows them under its
-         caption (e.g. nothing could be extracted). */
-      picked.message = outcome.kind === "read" || outcome.kind === "unread" ? outcome.message : "";
-      picked.read = true;
-      if (undrawable) settleUndrawn(undrawable);
-    });
-
-    await Promise.allSettled([page, read, asked]);
+    await Promise.allSettled([run.done, asked]);
   }
 
   /* "not this one": the file has already left the entry (EntryForm), and
@@ -345,12 +359,21 @@
     problem = null;
   }
 
+  $effect(() => {
+    const id = entry.householdId;
+    untrack(() => {
+      if (!attachment || !picked || !askedFor || !id || id === askedFor || saving || saved) return;
+      askedFor = id;
+      reaskHeld(attachment, id);
+    });
+  });
+
   /* Leaving: a read still in flight is nobody's once the screen has gone,
      and the page's object URL goes with it. */
   onDestroy(() => {
     /* #1437: the pick's copy is let go when the form is left unsaved. */
     letGoStaged();
-    reading?.abort();
+    reader.stop();
     reading = null;
     if (picked?.page) URL.revokeObjectURL(picked.page);
   });
@@ -491,18 +514,23 @@
 
   /* ---- leaving with something typed (§2.5) ----------------------------- */
   let leaveOpen = $state(false);
-  /** @type {URL | null} */
-  let leaveTo = null;
   let leaving = false;
-  beforeNavigate(({ cancel, to, type }) => {
-    if (!dirty || leaving || type === "leave" || !to) return;
-    cancel();
-    leaveTo = to.url;
-    leaveOpen = true;
+  /* #1879 W-S1: the root layout's one guard asks this callout, and only this,
+     before a navigation leaves a dirty form; `leaving` keeps the navigation it
+     resumes from being asked again. */
+  /** @type {((yes: boolean) => void) | null} */
+  let answer = null;
+  /** @returns {Promise<boolean>} */
+  const ask = () => new Promise((settle) => { answer = settle; leaveOpen = true; });
+  const releaseUnsaved = holdUnsaved(() => dirty && !leaving, { ask, visible: isPocket });
+  onDestroy(releaseUnsaved);
+  /* Dismissing the callout any other way than "leave" is "stay". */
+  $effect(() => {
+    if (!leaveOpen) { answer?.(false); answer = null; }
   });
   function leave() {
-    leaving = true;
-    const to = leaveTo;
+    const resume = answer;
+    answer = null;
     leaveOpen = false;
     /* The callout's own history entry comes off first, or the address we go
        to lands on the entry that is about to be popped. */
@@ -511,11 +539,9 @@
       if (done) return;
       done = true;
       removeEventListener("popstate", go);
-      /* `to` is the address the held-back navigation was already going to,
-         so it is resolved; only the fallback needs resolve(). */
-      const href = to ? `${to.pathname}${to.search}${to.hash}` : resolve("/home");
-      // eslint-disable-next-line svelte/no-navigation-without-resolve
-      setTimeout(() => goto(href), 0);
+      /* The layout carries on to the address the held-back navigation was
+         already going to. */
+      setTimeout(() => resume?.(true), 0);
     };
     addEventListener("popstate", go);
     setTimeout(go, 350);

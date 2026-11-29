@@ -92,6 +92,11 @@ readonly tika_readiness_probe='fetch("http://orbit-tika:9998/version", { cache: 
 plain_mode=0
 simulate_mode=0
 requested_action=""
+# --remove-old-undo-copies, or ORBIT_REMOVE_OLD_UNDO_COPIES=yes (exactly
+# that value; ./update.sh passes no arguments): an update removes the old
+# undo copies it lists without asking (prune_old_undo_copies, #1834).
+remove_old_undo_copies=0
+[[ "${ORBIT_REMOVE_OLD_UNDO_COPIES:-}" != yes ]] || remove_old_undo_copies=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --plain)
@@ -102,9 +107,13 @@ while [[ $# -gt 0 ]]; do
       simulate_mode=1
       shift
       ;;
+    --remove-old-undo-copies)
+      remove_old_undo_copies=1
+      shift
+      ;;
     --install|--update|--repair)
       [[ -z "$requested_action" ]] || {
-        printf 'Usage: %s [--plain] [--install|--update|--repair] | [--plain] --simulate\n' "$0" >&2
+        printf 'Usage: %s [--plain] [--install|--update|--repair] [--remove-old-undo-copies] | [--plain] --simulate\n' "$0" >&2
         exit 2
       }
       requested_action="${1#--}"
@@ -115,17 +124,17 @@ while [[ $# -gt 0 ]]; do
       break
       ;;
     *)
-      printf 'Usage: %s [--plain] [--install|--update|--repair] | [--plain] --simulate\n' "$0" >&2
+      printf 'Usage: %s [--plain] [--install|--update|--repair] [--remove-old-undo-copies] | [--plain] --simulate\n' "$0" >&2
       exit 2
       ;;
   esac
 done
 [[ $# -eq 0 ]] || {
-  printf 'Usage: %s [--plain] [--install|--update|--repair] | [--plain] --simulate\n' "$0" >&2
+  printf 'Usage: %s [--plain] [--install|--update|--repair] [--remove-old-undo-copies] | [--plain] --simulate\n' "$0" >&2
   exit 2
 }
 if [[ "$simulate_mode" == 1 && -n "$requested_action" ]]; then
-  printf 'Usage: %s [--plain] [--install|--update|--repair] | [--plain] --simulate\n' "$0" >&2
+  printf 'Usage: %s [--plain] [--install|--update|--repair] [--remove-old-undo-copies] | [--plain] --simulate\n' "$0" >&2
   printf 'Orbit installer: --simulate cannot be combined with --install, --update or --repair.\n' >&2
   exit 2
 fi
@@ -139,7 +148,7 @@ fi
 # simulation script (never a fetched, caller-supplied or symlinked path),
 # which in turn may only source the fixed sibling installer-ui.sh.
 if [[ "$simulate_mode" == 1 ]]; then
-  installer_script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" && pwd -P)" ||
+  installer_script_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" && pwd -P)" ||
     { printf 'Orbit installer: could not resolve the installer script directory for simulation.\n' >&2; exit 1; }
   simulation_script="$installer_script_dir/installer-simulation.sh"
   simulation_ui_script="$installer_script_dir/installer-ui.sh"
@@ -194,6 +203,7 @@ fi
 
 release_manifest_work_dir=""
 engine_work_dir=""
+update_readiness_work_dir=""
 cosign_usable=0
 compose_project_name=""
 installer_ui_loaded=0
@@ -205,6 +215,9 @@ selected_profile=""
 # #1170: on unless the engine reports DOCUMENT_SCAN_MODE=disabled (scanner=off).
 selected_scanner=on
 model_pull_requested=0
+model_pull_deferred=0
+model_pull_ok=0
+ollama_was_ready=1
 target_was_empty=0
 declare -a pending_ui_events=()
 installer_failure_detail=""
@@ -229,6 +242,7 @@ rollback_snapshot_taken=0
 rollback_keep_originals=0
 rollback_armed=0
 compose_started=0
+rollback_copy_release_failed=0
 declare -a rollback_original_entries=()
 # The relative paths the engine journals, before its first write, as ones it
 # may create (read_engine_journal): with the staging directory, the lock and
@@ -293,6 +307,7 @@ interruptible_pid=""
 # pulls), and fail() ends the run as that step's failure.
 rolling_forward=0
 stop_status=""
+failure_outlived_stop=0
 container_restarts=""
 declare -A restarts_before=()
 
@@ -377,11 +392,17 @@ fail() {
   # it stopped in, whatever that step then said: nothing is undone, and the
   # next step is a retry while the running services are unchanged (the image
   # pulls), Repair once Compose has begun starting them. Docker's words from
-  # a stopped command are not the cause, so they are not shown.
+  # a stopped command are not the cause, so they are not shown. A step that
+  # ran to its end through the stop (`compose up`) and failed for its own
+  # reason keeps that reason and its message (O-S3).
   if [[ -n "$stop_status" ]]; then
     reason=failure
-    installer_failure_detail=""
-    installer_failure_notes=()
+    if [[ "$failure_outlived_stop" == 1 ]]; then
+      installer_failure_notes+=("$*")
+    else
+      installer_failure_detail=""
+      installer_failure_notes=()
+    fi
     if [[ "$compose_started" == 1 ]]; then
       action=repair
       set -- "The update was stopped after its files were committed, while Orbit's services were being started or checked; nothing was undone. Run Repair."
@@ -423,8 +444,8 @@ fail() {
   case "$rollback_outcome" in
     complete)
       print_rollback_report
-      printf 'Orbit installer: This install was rolled back: the folder is as it was before%s,%s and the containers and volumes it created are removed. Fix the cause, then install again.\n' \
-        "$(rollback_unit_clause)" "$(rollback_moved_clause)" >&2 || true
+      printf 'Orbit installer: This install was rolled back: the folder is as it was before%s%s. Fix the cause, then install again.\n' \
+        "$(rollback_unit_clause)" "$(rollback_docker_clause)" >&2 || true
       ;;
     incomplete) print_rollback_obstacles ;;
     *)
@@ -474,8 +495,8 @@ fail_with() {
   fail "$@"
 }
 
-# compose's command line, in compose_argv: for compose() and for the one
-# caller that runs it under `timeout`, which runs programs, not functions.
+# compose's command line, in compose_argv: for compose() and for the
+# callers that run it under `timeout`, which runs programs, not functions.
 compose_command_line() {
   compose_argv=(docker compose --project-name "$compose_project_name" --env-file "$environment_file")
 }
@@ -505,6 +526,8 @@ read_environment_value() {
       # The engine writes CRLF lines into a CRLF file; drop the CR.
       value="${line#*=}"
       value="${value%$'\r'}"
+      # Compose drops blanks between the "=" and the value; so do we.
+      value="${value#"${value%%[![:blank:]]*}"}"
       # Read the value the way Compose's env-file parser does: a trailing
       # comment (spaces or tabs, then "#", to the end) comes off, then
       # trailing spaces and tabs, then one pair of matching quotes. Otherwise
@@ -554,8 +577,8 @@ cleanup() {
     if rollback_fresh_install; then
       emit_terminal_failure "${installer_ui_phase:-host}" "${installer_ui_component:-host}" failure retry
       print_rollback_report
-      printf 'Orbit installer: The install stopped before it finished (%s), and was rolled back: the folder is as it was before%s,%s and the containers and volumes it created are removed. You can install again.\n' \
-        "${exit_status_name:-exit status ${exit_status}}" "$(rollback_unit_clause)" "$(rollback_moved_clause)" >&2 || true
+      printf 'Orbit installer: The install stopped before it finished (%s), and was rolled back: the folder is as it was before%s%s. You can install again.\n' \
+        "${exit_status_name:-exit status ${exit_status}}" "$(rollback_unit_clause)" "$(rollback_docker_clause)" >&2 || true
     else
       emit_terminal_failure "${installer_ui_phase:-host}" "${installer_ui_component:-host}" failure "$rollback_action"
       printf 'Orbit installer: The install stopped before it finished (%s).\n' "${exit_status_name:-exit status ${exit_status}}" >&2 || true
@@ -566,23 +589,51 @@ cleanup() {
   # copy of their original files; print_rollback_obstacles named it.
   # Otherwise the copy goes, with the emptied folders (any exit: a success,
   # a refusal, an engine that rolled itself back).
+  # O-S2: after a success the copy is only scratch; one that cannot be
+  # removed is named (release_rollback_copies says where) but does not fail
+  # a finished install.
   if [[ "$rollback_keep_originals" != 1 ]]; then
-    release_rollback_copies || exit_status=1
+    if ! release_rollback_copies && [[ "$exit_status" == 0 ]]; then
+      printf 'Orbit installer: Orbit is installed; remove that copy yourself once you no longer need it.\n' >&2 || true
+    fi
   fi
   if [[ -n "$engine_work_dir" ]] && ! rm -rf -- "$engine_work_dir"; then
     printf 'Orbit installer: could not remove a temporary directory: %s.\n' "$engine_work_dir" >&2 || true
     exit_status=1
   fi
+  if [[ -n "$update_readiness_work_dir" ]]; then
+    rm -rf -- "$update_readiness_work_dir" || true
+  fi
   if [[ -n "$release_manifest_work_dir" ]] && ! rm -rf -- "$release_manifest_work_dir"; then
     printf 'Orbit installer: could not remove a temporary directory: %s.\n' "$release_manifest_work_dir" >&2 || true
     exit_status=1
   fi
-
+  # #1915 O-R1: stty on the terminal from a background job stops it
+  # (SIGTTOU), so only the terminal's foreground group restores it; TTOU is
+  # ignored for a group that could not be told or that moves mid-restore.
+  if [[ -n "${saved_stty:-}" ]] && ! terminal_background_job; then
+    trap '' TTOU
+    { stty "$saved_stty" </dev/tty 2>/dev/null; stty echo </dev/tty 2>/dev/null; } || true
+  fi
   exit "$exit_status"
 }
 
-original_stdout_fd=""
-original_stderr_fd=""
+# terminal_background_job: true when this process's group is known not to be
+# the terminal's foreground group (/proc, else ps); false when it is, or when
+# that cannot be told.
+terminal_background_job() {
+  local stat fields pgid="" tpgid=""
+  if { read -r stat </proc/$$/stat; } 2>/dev/null; then
+    read -r -a fields <<<"${stat##*) }"
+    pgid="${fields[2]:-}" tpgid="${fields[5]:-}"
+  else
+    read -r pgid tpgid < <(ps -o pgid= -o tpgid= -p "$$" 2>/dev/null) || true
+  fi
+  [[ "$pgid" =~ ^[0-9]+$ && "$tpgid" =~ ^-?[0-9]+$ && "$tpgid" -gt 0 && "$pgid" != "$tpgid" ]]
+}
+
+original_stdout_fd="" original_stderr_fd="" saved_stty=""
+if { : </dev/tty; } 2>/dev/null; then saved_stty="$(stty -g </dev/tty 2>/dev/null)" || saved_stty=""; fi
 exec {original_stdout_fd}>&1 {original_stderr_fd}>&2 || true
 trap cleanup EXIT
 # An untrapped INT/TERM/HUP ends bash with $? still 0 in the EXIT trap, so
@@ -756,15 +807,22 @@ base64_string() {
 # be searched. Anything at the path, a file or a folder that cannot be entered
 # included, exists; under an unsearchable parent the label gets no fact.
 note_working_dirs() {
-  local line label physical exists ancestor
+  local line label physical exists ancestor probe
   while IFS= read -r line || [[ -n "$line" ]]; do
     IFS='|' read -r _ _ _ label <<< "$line"
     [[ "$label" == /* && ${#label} -le 4096 && -z "${working_dir_seen[$label]:-}" ]] || continue
     ((${#working_dir_seen[@]} < 1024)) || continue
     working_dir_seen["$label"]=1
     exists=false
-    if [[ -e "$label" ]]; then
+    # b2 O-R2: a label on a dead network mount can hang a plain test or cd
+    # for good, so both run under timeout; a probe that does not answer
+    # gives the label no fact, as an unsearchable parent does.
+    probe=0
+    timeout --signal=KILL 5s test -e "$label" </dev/null 2>/dev/null || probe=$?
+    if ((probe == 0)); then
       exists=true
+    elif ((probe != 1)); then
+      continue
     else
       ancestor="$label"
       while [[ "$ancestor" == */ && "$ancestor" != / ]]; do ancestor="${ancestor%/}"; done
@@ -775,7 +833,9 @@ note_working_dirs() {
     fi
     [[ -z "$working_dirs_json" ]] || working_dirs_json+=","
     working_dirs_json+="{\"label\":$(base64_string "$label"),\"exists\":${exists},\"physical\":"
-    if physical="$(cd -- "$label" 2>/dev/null && pwd -P)"; then
+    # The label is absolute (checked above), so sh's cd cannot read it as an option.
+    # shellcheck disable=SC2016 # expanded by the inner sh
+    if physical="$(timeout --signal=KILL 5s sh -c 'cd "$1" && pwd -P' sh "$label" </dev/null 2>/dev/null)"; then
       working_dirs_json+="$(base64_string "$physical")}"
     else
       working_dirs_json+="null}"
@@ -1189,6 +1249,8 @@ docker_reporting_whole() {
     status=$?
   fi
   installer_failure_detail="$(printf '%s' "$output" | docker_output_excerpt)"
+  # O-S3: this step is never cut short by a stop, so its failure is its own.
+  failure_outlived_stop=1
   if ((status == 124 || status == 137)); then
     installer_failure_notes+=("Docker Compose did not finish within ${bound} s, so it was stopped; ORBIT_INSTALLER_COMPOSE_UP_TIMEOUT_SECONDS sets this bound (1-${compose_up_timeout_ceiling}).")
   fi
@@ -1330,9 +1392,16 @@ prepare_backup_dir() {
 # orbit-install-backups/<stamp>/originals/ inside the folder, never under the
 # home, state or temporary directory. Any other folder is an update or a
 # refusal, and gets no start record.
+#
+# #1943 O-S1: a rollback's aside is ignored only while its original is in the
+# folder. A lone aside means a restore was killed after the original was
+# moved aside, so the folder is not known to be fresh: the run stops before
+# anything is written, naming the aside, every backed-up copy of its original
+# and the step that recovers it. The original is not put back automatically:
+# the aside carries no stamp, so with two dated copies the choice is a guess.
 snapshot_fresh_target() {
-  local saved_options name
-  local -a entries=() originals=()
+  local saved_options name original found
+  local -a entries=() originals=() asides=() copies=()
   saved_options="$(shopt -p nullglob dotglob)" || true
   shopt -s nullglob dotglob
   entries=(*)
@@ -1340,9 +1409,30 @@ snapshot_fresh_target() {
   for name in "${entries[@]}"; do
     case "$name" in
       .env-orbit | .orbit-secrets) originals+=("$name") ;;
+      # O-R1: a rollback's aside left by an interrupted restore is the
+      # installer's own; it is not an original and is not copied.
+      ..env-orbit.orbit-restore.*.aside | ..orbit-secrets.orbit-restore.*.aside) asides+=("$name") ;;
       orbit-install-backups) ;;
       *) return 0 ;;
     esac
+  done
+  for name in "${asides[@]}"; do
+    original="${name#.}"
+    original="${original%%.orbit-restore.*}"
+    [[ -e "$original" || -L "$original" ]] && continue
+    saved_options="$(shopt -p nullglob dotglob)" || true
+    shopt -s nullglob dotglob
+    copies=(orbit-install-backups/*/originals/"$original")
+    eval "$saved_options"
+    if ((${#copies[@]} > 0)); then
+      found="$(printf ' %q' "${copies[@]}")"
+      found="Copies of ${original} were found at:${found}."
+    else
+      found="No copy of ${original} was found under orbit-install-backups."
+    fi
+    installer_ui_phase=host
+    installer_ui_component=host
+    fail_with failure abort "$(printf '%q' "$name") is left from an interrupted rollback, and ${original} is not in this folder. ${found} Copy the original back, or remove the aside if you meant an empty folder, then install again. Nothing was changed."
   done
   backup_root="${target_dir}/orbit-install-backups"
   if ! backup_root_is_sane; then
@@ -1378,6 +1468,36 @@ snapshot_fresh_target() {
   # engine runs may land after its commit. Putting the copy back over a
   # folder the engine never changed leaves it as it was.
   rollback_armed=1
+}
+
+# target_unchanged_since_snapshot
+#
+# O-F5: whether the fresh folder is exactly as snapshot_fresh_target found
+# it: the same entries (besides orbit-install-backups) and each original
+# identical to its copy. Anything it cannot show (a new entry, a difference,
+# no diff) counts as changed, so the rollback still runs.
+target_unchanged_since_snapshot() {
+  local saved_options name known original
+  local -a entries=()
+  [[ "$rollback_snapshot_taken" == 1 ]] || return 1
+  command -v diff >/dev/null 2>&1 || return 1
+  saved_options="$(shopt -p nullglob dotglob)" || true
+  shopt -s nullglob dotglob
+  entries=(*)
+  eval "$saved_options"
+  for name in "${entries[@]}"; do
+    [[ "$name" != orbit-install-backups ]] || continue
+    known=0
+    for original in "${rollback_original_entries[@]}"; do
+      [[ "$name" != "$original" ]] || known=1
+    done
+    [[ "$known" == 1 ]] || return 1
+  done
+  for name in "${rollback_original_entries[@]}"; do
+    [[ -e "$name" || -L "$name" ]] || return 1
+    diff -r --no-dereference -q -- "${backup_dir}/originals/${name}" "$name" >/dev/null 2>&1 || return 1
+  done
+  return 0
 }
 
 # list_deployment_volumes <array-name>
@@ -1558,6 +1678,16 @@ rollback_moved_clause() {
   [[ "$rollback_moved" != 1 ]] || printf ' apart from the files moved out and named above,'
 }
 
+# O-F3: the end of the closing line, by what existed. Containers and volumes
+# exist only once Compose has begun starting them.
+rollback_docker_clause() {
+  if [[ "$compose_started" == 1 ]]; then
+    printf ',%s and the containers and volumes it created are removed' "$(rollback_moved_clause)"
+  else
+    rollback_moved_phrase
+  fi
+}
+
 # The same, inside a sentence that goes on after it.
 rollback_moved_phrase() {
   [[ "$rollback_moved" != 1 ]] || printf ', apart from the files moved out and named above'
@@ -1698,30 +1828,90 @@ rollback_walk_folder() {
 
 # restore_originals
 #
-# Puts each original entry back from originals/ as a unit: the current entry
-# removed (or, when the containers could not be stopped, moved into engine/,
-# where the stop command needs it), then `cp -a` from the copy, then verified
-# with `diff -r`. A put-back that fails keeps the copy and names it.
+# Puts each original entry back from originals/ as a unit, staged then
+# switched (O-R4): the copy is made with `cp -a` beside the entry and verified
+# with `diff -r`, then the current entry is removed (or, when the containers
+# could not be stopped, moved into engine/, where the stop command needs it)
+# and the staged copy renamed into place. When the staging copy fails and the
+# entry is still there, restore_original_aside puts the entry aside and copies
+# straight into place (O-R1). A put-back that fails keeps the copy and names it.
 restore_originals() {
-  local name path copy="${backup_dir}/originals"
+  local name path staged copy="${backup_dir}/originals"
   for name in "${rollback_original_entries[@]}"; do
     path="${target_dir}/${name}"
+    # O-R4: stage then switch. The copy is made and checked beside the path
+    # first, so a copy that fails leaves what is there untouched; only then
+    # is the current entry removed (one that cannot be is an obstacle, as
+    # before) and the staged copy renamed into place.
+    staged="${target_dir}/.${name}.orbit-restore.$$"
+    rm -rf -- "$staged" 2>/dev/null || true
+    if ! cp -a -- "${copy}/${name}" "$staged" ||
+      ! diff -r --no-dereference -- "${copy}/${name}" "$staged" >/dev/null 2>&1; then
+      rm -rf -- "$staged" 2>/dev/null || true
+      # O-R1: with the path still there, put it aside and copy into place.
+      if [[ -e "$path" || -L "$path" ]]; then
+        restore_original_aside "$name" "$staged" || rollback_restore_failed "$path"
+      else
+        rollback_restore_failed "$path"
+      fi
+      continue
+    fi
     if [[ -e "$path" || -L "$path" ]]; then
       if [[ "$rollback_down_failed" == 1 ]]; then
         rollback_move "$name" engine || {
+          rm -rf -- "$staged" 2>/dev/null || true
           rollback_restore_failed "$path"
           continue
         }
       elif ! rm -rf -- "$path"; then
+        rm -rf -- "$staged" 2>/dev/null || true
         rollback_restore_failed "$path"
         continue
       fi
     fi
-    if ! cp -a -- "${copy}/${name}" "$path" ||
-      ! diff -r --no-dereference -- "${copy}/${name}" "$path" >/dev/null 2>&1; then
+    if ! mv -T -- "$staged" "$path"; then
+      rm -rf -- "$staged" 2>/dev/null || true
       rollback_restore_failed "$path"
     fi
   done
+}
+
+# restore_original_aside <name> <staged>
+#
+# O-R1: the fallback when the staged copy could not be made. The current
+# entry is renamed to "<staged>.aside" (or, when the containers could not be
+# stopped, moved into engine/ as before), the original is copied straight
+# into place with `cp -a` and checked with `diff -r`, and only then is the
+# aside removed. If that copy fails too, the partial copy is removed (the
+# original is still in originals/) and the aside is moved back; an aside
+# that cannot be moved back is kept and named. Returns 1 when the original
+# is not back in place.
+restore_original_aside() {
+  local name="$1" path="${target_dir}/$1" source="${backup_dir}/originals/$1" aside="$2.aside"
+  if [[ "$rollback_down_failed" == 1 ]]; then
+    aside="${backup_dir}/engine/${name}"
+    rollback_move "$name" engine || return 1
+  else
+    [[ ! -e "$aside" && ! -L "$aside" ]] || return 1
+    mv -T -- "$path" "$aside" || return 1
+  fi
+  if cp -a -- "$source" "$path" &&
+    diff -r --no-dereference -- "$source" "$path" >/dev/null 2>&1; then
+    if [[ "$rollback_down_failed" != 1 ]] && ! rm -rf -- "$aside"; then
+      rollback_obstacle 'Could not remove %s, which holds what the install left in place of the original.' "$aside"
+    fi
+    return 0
+  fi
+  if { [[ ! -e "$path" && ! -L "$path" ]] || rm -rf -- "$path"; } &&
+    [[ ! -e "$path" && ! -L "$path" ]] && mv -T -- "$aside" "$path"; then
+    return 1
+  fi
+  # Not an entry to clear: the aside may sit under the backups folder
+  # (engine/), and the caller's rollback_restore_failed names the copy of the
+  # original and the closing "Replace ..." line (guarantee 58).
+  rollback_obstacles+=("Could not move $(printf '%q' "$aside") back; it holds what the install left in place of the original. Keep it: the original is in $(printf '%q' "${backup_dir}/originals").")
+  rollback_folder_failed=1
+  return 1
 }
 
 rollback_restore_failed() {
@@ -1948,7 +2138,10 @@ print_rollback_obstacles() {
 # that still holds moved/, engine/ or an earlier run's folder.
 release_rollback_copies() {
   [[ -n "$backup_dir" ]] || return 0
-  if ! rm -rf -- "${backup_dir}/originals"; then
+  # Said once: a later call (the exit's) only repeats the answer.
+  [[ "$rollback_copy_release_failed" != 1 ]] || return 1
+  if ! rm -rf -- "${backup_dir}/originals" 2>/dev/null; then
+    rollback_copy_release_failed=1
     printf "Orbit installer: could not remove the copy of this folder's original files: %s.\n" "$(printf '%q' "${backup_dir}/originals")" >&2 || true
     return 1
   fi
@@ -1956,6 +2149,166 @@ release_rollback_copies() {
     rmdir -- "$backup_root" 2>/dev/null || true
   fi
   return 0
+}
+
+# name_earlier_originals
+#
+# A run killed hard leaves its originals/ (the operator's own files, copied
+# before the engine ran) in its dated folder. Every later run names each one
+# on stderr and never removes it, as with moved/ (#1834 slice 4).
+name_earlier_originals() {
+  local root="${target_dir}/orbit-install-backups" saved_options path
+  [[ -d "$root" && ! -L "$root" ]] || return 0
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  for path in "$root"/*/originals; do
+    [[ -d "$path" && ! -L "$path" && ! -L "$(dirname -- "$path")" ]] || continue
+    printf "Orbit installer: an earlier run's copy of this folder's original files is kept in %s; the installer never removes it. Remove it yourself once you no longer need it.\n" "$(printf '%q' "$path")" >&2 || true
+  done
+  eval "$saved_options"
+}
+
+# The one-time clean-up of old undo copies (#1834 slice 5, owner decision
+# 10a, 2026-11-14). Earlier releases left dated folders in
+# orbit-install-backups holding undo copies, full .env-orbit copies with
+# secrets among them. As apt's `clean` and Homebrew's `cleanup` do, they are
+# removed only on request, never silently: an update lists them, and removes
+# them only on an exact "yes" typed at a terminal, after saying plainly that
+# it CANNOT be undone, or with --remove-old-undo-copies. Unattended, it lists
+# them and removes nothing.
+readonly undo_copy_folder_pattern='^[0-9]{8}T[0-9]{6}Z(-repair)?(-[2-9])?$'
+
+# smtp_copy_tmp_name <name>: <name> is a temporary file repair.sh's mktemp
+# makes in an undo folder, which a killed repair leaves (#1848 FR-S1b).
+smtp_copy_tmp_name() {
+  local LC_ALL=C
+  [[ "$1" =~ ^((\.env-orbit|docker-compose\.mail\.yml)\.smtp-copy|\.orbit-smtp-undo)\.[A-Za-z0-9]{6}$ ]]
+}
+
+# undo_copy_folder_qualifies <folder>: <folder> is a real dated folder (not a
+# symlink) directly inside a real orbit-install-backups, readable, holding
+# nothing but the names the installer and repair.sh write there, each a
+# regular file: no symlink, no sub-folder, nothing else.
+undo_copy_folder_qualifies() {
+  local folder="$1" root="${target_dir}/orbit-install-backups" entry saved_options status=0
+  [[ "${folder%/*}" == "$root" && "${folder##*/}" =~ $undo_copy_folder_pattern ]] || return 1
+  [[ -d "$root" && ! -L "$root" && -d "$folder" && ! -L "$folder" && -r "$folder" && -x "$folder" ]] || return 1
+  saved_options="$(shopt -p nullglob dotglob)" || true
+  shopt -s nullglob dotglob
+  for entry in "$folder"/*; do
+    case "${entry##*/}" in
+      .env-orbit | "$smtp_overlay_file" | "$smtp_copy_marker" | .env-orbit.smtp-copy.tmp) ;;
+      *) smtp_copy_tmp_name "${entry##*/}" || { status=1; break; } ;;
+    esac
+    is_regular_non_symlink_file "$entry" || { status=1; break; }
+  done
+  eval "$saved_options"
+  return "$status"
+}
+
+# undo_copy_size <folder>: the total size of its files, for a person to read.
+undo_copy_size() {
+  local file bytes total=0 saved_options
+  saved_options="$(shopt -p nullglob dotglob)" || true
+  shopt -s nullglob dotglob
+  for file in "$1"/*; do
+    bytes="$(wc -c < "$file" 2>/dev/null)" || bytes=0
+    total=$((total + ${bytes//[^0-9]/}))
+  done
+  eval "$saved_options"
+  if ((total < 1024)); then
+    printf '%d bytes' "$total"
+  elif ((total < 1048576)); then
+    printf '%d KiB' "$(((total + 1023) / 1024))"
+  else
+    printf '%d MiB' "$(((total + 1048575) / 1048576))"
+  fi
+}
+
+# prune_old_undo_copies: on an update, the candidates are the dated folders
+# directly inside orbit-install-backups, except this run's own folder, the
+# one the step record names, and, while a retirement is due, one its copy
+# marker names. Each is listed with its path, date and size; any other
+# dated folder is listed as not removed, even when none qualifies (then with
+# no prompt and no hint). Nothing to clean up: nothing is printed. Never changes the update's result or exit code.
+prune_old_undo_copies() {
+  local root="${target_dir}/orbit-install-backups" saved_options folder name marker answer="" remove=0 terminal_fd="" saved_terminal=""
+  local -a offered=() kept=()
+  local -A live=()
+  [[ "$target_was_empty" != 1 ]] || return 0
+  [[ -d "$root" && ! -L "$root" ]] || return 0
+  ! stopping || return 0
+  if [[ -n "$backup_dir" ]]; then live["${backup_dir##*/}"]=1; fi
+  smtp_read_record
+  if [[ -n "$smtp_copy_dir" ]]; then live["${smtp_copy_dir##*/}"]=1; fi
+
+  saved_options="$(shopt -p nullglob dotglob)" || true
+  shopt -s nullglob
+  shopt -u dotglob
+  for folder in "$root"/*; do
+    name="${folder##*/}"
+    [[ "$name" =~ $undo_copy_folder_pattern ]] || continue
+    [[ -z "${live[$name]:-}" ]] || continue
+    marker="$folder/$smtp_copy_marker"
+    if [[ -d "$folder" && ! -L "$folder" && -f "$marker" && ! -L "$marker" ]] &&
+      [[ "$(head -c 128 -- "$marker" 2>/dev/null)" == "copy=orbit-install-backups/$name" ]] && smtp_retirement_due; then
+      continue
+    fi
+    if undo_copy_folder_qualifies "$folder"; then offered+=("$folder"); else kept+=("$folder"); fi
+  done
+  eval "$saved_options"
+
+  # A dated folder that does not qualify is always named, even when nothing
+  # can be removed: it may hold an old full .env-orbit, secrets included.
+  {
+    if ((${#offered[@]} > 0)); then
+      printf 'Orbit installer: old undo copies from earlier updates and repairs are kept in %s. They can hold a copy of .env-orbit, secrets included:\n' "$(printf '%q' "$root")"
+      for folder in "${offered[@]}"; do
+        name="${folder##*/}"
+        printf '  %s  %s  %s\n' "$(printf '%q' "$folder")" \
+          "${name:0:4}-${name:4:2}-${name:6:2}T${name:9:2}:${name:11:2}:${name:13:2}Z" "$(undo_copy_size "$folder")"
+      done
+    fi
+    for folder in "${kept[@]}"; do
+      printf '  %s  not removed: it holds something besides undo copies (another file, a sub-folder or a link) and may hold an old copy of .env-orbit. Check it yourself.\n' "$(printf '%q' "$folder")"
+    done
+  } >&2 || true
+  ((${#offered[@]} > 0)) || return 0
+
+  if [[ "$remove_old_undo_copies" == 1 ]]; then
+    printf 'Orbit installer: removing them is permanent. It CANNOT be undone: no other copy is kept.\n' >&2 || true
+    remove=1
+  # Asked only where the question is seen: /dev/tty opens and stderr, where
+  # the list and the CANNOT line go, is a terminal. The answer is read
+  # bounded (installer-ui.sh's reader: at most 16 characters, no controls).
+  elif [[ "${ORBIT_CONFIGURE_PROMPTS:-}" != machine && -t 2 ]] && declare -F installer_ui_read_text >/dev/null &&
+    { exec {terminal_fd}<>/dev/tty; } 2>/dev/null; then
+    # Out of canonical mode before the CANNOT line, so an answer typed as soon
+    # as it shows (end of input included) reaches the reader; put back after.
+    saved_terminal="$(stty -g <&"$terminal_fd" 2>/dev/null)" || saved_terminal=""
+    [[ -z "$saved_terminal" ]] || stty -echo -icanon min 1 time 0 <&"$terminal_fd" 2>/dev/null || true
+    printf 'Orbit installer: removing them is permanent. It CANNOT be undone: no other copy is kept.\n' >&2 || true
+    answer="$(installer_ui_read_text "$terminal_fd" 'Remove them? Only "yes" removes them; anything else keeps them [yes/N]: ' 16)" || answer=""
+    [[ -z "$saved_terminal" ]] || stty "$saved_terminal" <&"$terminal_fd" 2>/dev/null || true
+    exec {terminal_fd}>&-
+    [[ "$answer" != yes ]] || remove=1
+  else
+    printf 'Orbit installer: nothing was deleted. To delete them, run ./update.sh again on a terminal (interactively) and answer yes, or run ORBIT_REMOVE_OLD_UNDO_COPIES=yes ./update.sh.\n' >&2 || true
+  fi
+  [[ "$remove" == 1 ]] || return 0
+  ! stopping || return 0
+
+  for folder in "${offered[@]}"; do
+    # Checked again just before: still a real dated folder, directly inside a
+    # real orbit-install-backups, holding only undo copies.
+    if ! undo_copy_folder_qualifies "$folder"; then
+      printf 'Orbit installer: %s was not removed: it changed since it was listed.\n' "$(printf '%q' "$folder")" >&2 || true
+    elif rm -rf -- "$folder" 2>/dev/null && [[ ! -e "$folder" && ! -L "$folder" ]]; then
+      printf 'Orbit installer: removed %s\n' "$(printf '%q' "$folder")" >&2 || true
+    else
+      printf 'Orbit installer: %s could not be fully removed; what is left of it is still there. Check its permissions and delete it yourself.\n' "$(printf '%q' "$folder")" >&2 || true
+    fi
+  done
 }
 
 prepare_service_images() {
@@ -2280,7 +2633,9 @@ wait_for_deployment_readiness() {
   if ! wait_for_component_health database database database-health probe_database_health; then
     [[ "$target_was_empty" == 1 ]] ||
       fail_with database-auth-migration repair "The database did not become healthy within the bounded startup window."
-    required_service_not_ready orbit-db "The database" database-auth-migration database-auth-migration
+    # O-F9: a database container that died is not shown to be an authentication
+    # or migration fault, so it gets the neutral reason; one still starting keeps its own.
+    required_service_not_ready orbit-db "The database" failure database-auth-migration
   fi
 
   installer_ui_phase=application
@@ -2353,9 +2708,14 @@ wait_for_deployment_readiness() {
           "still starting; it is used once it is ready." \
           "The selected local-model service did not become healthy within the bounded startup window."
       fi
-      [[ "$model_pull_requested" != 1 ]] || pull_confirmed_model
-      # The service's last event matches its completion line.
-      [[ "$ollama_ready" == 1 ]] || installer_ui_event optional ollama waiting optional-status continue
+      if [[ "$model_pull_requested" == 1 ]]; then
+        # O-R2: the download runs after the ready screen (run_deferred_model_pull).
+        model_pull_deferred=1
+        ollama_was_ready="$ollama_ready"
+      else
+        # The service's last event matches its completion line.
+        [[ "$ollama_ready" == 1 ]] || installer_ui_event optional ollama waiting optional-status continue
+      fi
       ;;
     *) installer_ui_event optional ollama skipped optional-status skip ;;
   esac
@@ -2369,40 +2729,73 @@ wait_for_deployment_readiness() {
 # never fails the install: Orbit runs without it, and the pull's own words
 # and the command to run it again are shown.
 pull_confirmed_model() {
-  local output="${engine_work_dir}/model-pull.out" again
+  local again words_fd
   # A known, project-scoped name: the container outlives a killed client
   # (its first process is a shell with no TERM handler), so an interrupt
   # removes it by this name -- that container only, never `compose down`.
   local container="${compose_project_name}-orbit-ollama-model-pull-install"
-  again="$(shell_words docker compose --env-file "$environment_file" --profile ai-model-pull run --rm orbit-ollama-model-pull)"
+  # O-F9: run from anywhere, like the Check command for a service left starting.
+  again="cd $(printf '%q' "$target_dir") && $(shell_words docker compose --env-file "$environment_file" --profile ai-model-pull run --rm orbit-ollama-model-pull)"
+  model_pull_ok=0
+  installer_failure_detail=""
   if [[ "$optional_interrupted" != 1 ]]; then
     installer_ui_event optional ollama running service-preparation pull
     # A killed earlier run can leave this container behind; Docker refuses
     # a second one under the same name, so every retry would fail.
     timeout --signal=TERM --kill-after=1s 15s docker rm -f -- "$container" </dev/null >/dev/null 2>&1 || true
     # A background child, so an interrupt can stop the download (#1456
-    # ruling); its words go to a private file, as a pipe would need a
-    # foreground command substitution.
-    if run_interruptibly docker compose --project-name "$compose_project_name" --env-file "$environment_file" \
-      --profile ai-model-pull run --rm -T --name "$container" orbit-ollama-model-pull </dev/null >"$output" 2>&1; then
+    # ruling). Its words come back through a pipe, as docker_reporting's do:
+    # a full disk is one reason a model download fails, and a file in the
+    # work folder could not then hold Docker's reason (audit Low).
+    exec {words_fd}<> <(:)
+    if run_interruptibly docker_reporting_child "$words_fd" docker compose --project-name "$compose_project_name" --env-file "$environment_file" \
+      --profile ai-model-pull run --rm -T --name "$container" orbit-ollama-model-pull </dev/null; then
+      exec {words_fd}>&-
+      model_pull_ok=1
       installer_ui_event optional ollama completed service-preparation pull
       return 0
     fi
     if [[ "$optional_interrupted" == 1 ]]; then
       timeout --signal=TERM --kill-after=1s 15s docker rm -f -- "$container" </dev/null >/dev/null 2>&1 || true
+    else
+      IFS= read -r -d '' -t 1 -u "$words_fd" installer_failure_detail || true
     fi
+    exec {words_fd}>&-
   fi
   installer_ui_event optional ollama waiting optional-status continue
   if [[ "$optional_interrupted" == 1 ]]; then
+    installer_failure_detail=""
     optional_notes+=("Local model: not downloaded (the install was interrupted); Orbit runs without it. To download it: ${again}")
     return 0
   fi
-  installer_failure_detail="$(tail -c "$docker_capture_bytes" -- "$output" 2>/dev/null | docker_output_excerpt)" || installer_failure_detail=""
   if [[ -n "$installer_failure_detail" ]]; then
     printf 'Orbit installer: Docker said: %s\n' "$installer_failure_detail" >&2 || true
   fi
   installer_failure_detail=""
   optional_notes+=("Local model: the confirmed download did not complete; Orbit runs without it. To try again: ${again}")
+}
+
+# run_deferred_model_pull
+#
+# O-R2: the confirmed model download, once the ready screen and the claim
+# line are on screen, so a long download never holds them back. Its notes
+# are printed after it. The service's last event still matches its line:
+# a failed download already ends on `waiting ... continue` (O-R3), so only
+# a download that worked on a service still starting adds that event.
+run_deferred_model_pull() {
+  [[ "$model_pull_deferred" == 1 ]] || return 0
+  local first_note=${#optional_notes[@]} index
+  installer_ui_phase=optional
+  installer_ui_component=ollama
+  [[ "$optional_interrupted" == 1 ]] ||
+    printf 'Local model: downloading it now; Orbit can already be used.\n' || true
+  pull_confirmed_model
+  if [[ "$ollama_was_ready" != 1 && "$model_pull_ok" == 1 ]]; then
+    installer_ui_event optional ollama waiting optional-status continue
+  fi
+  for ((index = first_note; index < ${#optional_notes[@]}; index++)); do
+    printf '%s\n' "${optional_notes[index]}" || true
+  done
 }
 
 print_completion_screen() {
@@ -2433,7 +2826,8 @@ print_completion_screen() {
   # memory only and printed once, by the application after its start-up
   # reports, in the container's own log -- it has no file, no Compose secret and no installer-visible
   # form, so this is a pointer to where to read it, never the code itself.
-  printf 'Claim this instance: run "docker compose --env-file %s logs orbit-app" and open the claim link it prints to create the first administrator.\n' "$environment_file"
+  # 10-22: the grep picks the notice's heading and link out of the start-up log.
+  printf 'Claim this instance: run "docker compose --env-file %s logs orbit-app | grep -i claim" and open the claim link it prints to create the first administrator.\n' "$environment_file"
   # #968 (slice 1 of #966): a hard block here was considered and rejected --
   # it would fail an offline install -- so this is an instruction, not a
   # gate. The administration screen carries its own persistent reminder
@@ -2541,6 +2935,195 @@ check_update_path() {
     fail_with update-path abort "This install is on ${installed}. Update to ${releases[index - ${#window[@]}]} first, then to ${target}."
 }
 
+# Update readiness (#1779, note 58520 B; guarantee 69). Pattern: expand ->
+# backfill -> contract with a check-before-switch preflight gate, in
+# restore.sh's E3a shape: the new image's engine asks the live database, as a
+# compose one-off on the running project's network, whether this release's
+# contract migrations would refuse. It runs after the image is verified and
+# before the engine, so a refusal changes nothing and the old version keeps
+# running (and backfilling). Update only (the applied stamp, as
+# check_update_path reads it). A database that does not answer pg_isready is
+# not asked: the migration's own refusal at boot is the backstop. With it
+# answering, anything but a clean answer refuses (fail closed). The one-off
+# sends only reads.
+
+# read_compose_project_name <compose-manifest>
+#
+# docker-compose.yml's own top-level `name:`, or return 1. Identical text in
+# repair.sh and the other operator scripts (#1842);
+# scripts/compose-project-name-resolution.test.mjs proves that.
+read_compose_project_name() {
+  local compose_manifest="$1" line value
+  [[ -f "$compose_manifest" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ ^name:[[:space:]]*(.*)$ ]]; then
+      value="${BASH_REMATCH[1]%%#*}"
+      value="$(printf '%s' "$value" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+      value="${value%\"}"
+      value="${value#\"}"
+      value="${value%\'}"
+      value="${value#\'}"
+      [[ -n "$value" ]] || return 1
+      printf '%s' "$value"
+      return 0
+    fi
+  done < "$compose_manifest"
+  return 1
+}
+
+# The running project's name, with restore.sh's derive_compose_project_name
+# precedence: .env-orbit, the caller's environment, docker-compose.yml's
+# top-level name:, the directory's basename.
+update_readiness_project_name() {
+  local candidate
+  candidate="$(read_environment_value COMPOSE_PROJECT_NAME 2>/dev/null || true)"
+  [[ "$candidate" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || candidate="${COMPOSE_PROJECT_NAME:-}"
+  if [[ ! "$candidate" =~ ^[a-z0-9][a-z0-9_-]*$ && -f docker-compose.yml ]]; then
+    candidate="$(read_compose_project_name docker-compose.yml 2>/dev/null || true)"
+  fi
+  if [[ ! "$candidate" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+    candidate="$(basename -- "$target_dir" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-')"
+    while [[ "$candidate" == [-_]* ]]; do candidate="${candidate:1}"; done
+  fi
+  [[ "$candidate" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || return 1
+  printf '%s' "$candidate"
+}
+
+readonly update_readiness_timeout_seconds=60
+readonly update_readiness_output_cap=16384
+
+# remove_update_readiness_one_off <name>: bounded, failure ignored (a
+# one-off already gone is fine).
+remove_update_readiness_one_off() {
+  timeout --signal=TERM --kill-after=1s 10s docker rm -f "$1" </dev/null >/dev/null 2>&1 || true
+}
+
+# stop_update_readiness_one_off <subshell-pid> <name>: after an interrupt.
+# TERM to timeout, which passes it on to the one-off; a one-off still there
+# after 10 s is killed; then its container is removed. Every step bounded.
+stop_update_readiness_one_off() {
+  local subshell_pid="$1" name="$2" timeout_pid="" tries
+  # The subshell writes timeout's pid first thing; give it a moment.
+  for ((tries = 0; tries < 20; tries++)); do
+    timeout_pid="$(cat -- "$update_readiness_work_dir/timeout.pid" 2>/dev/null || true)"
+    [[ ! "$timeout_pid" =~ ^[0-9]+$ ]] || break
+    kill -0 "$subshell_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  [[ "$timeout_pid" =~ ^[0-9]+$ ]] || timeout_pid=""
+  [[ -z "$timeout_pid" ]] || kill -TERM "$timeout_pid" 2>/dev/null || true
+  for ((tries = 0; tries < 100; tries++)); do
+    kill -0 "$subshell_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  if kill -0 "$subshell_pid" 2>/dev/null; then
+    [[ -z "$timeout_pid" ]] || kill -KILL "$timeout_pid" 2>/dev/null || true
+    kill -KILL "$subshell_pid" 2>/dev/null || true
+  fi
+  wait "$subshell_pid" 2>/dev/null || true
+  remove_update_readiness_one_off "$name"
+}
+
+readonly update_readiness_could_not_check="Orbit could not check whether the database is ready for this release; see the lines above."
+
+check_update_readiness() {
+  [[ -n "$(read_environment_value ORBIT_CONFIG_APPLIED_VERSION 2> /dev/null || true)" ||
+    -n "$(read_environment_value ORBIT_CONFIG_APPLIED_DIGEST 2> /dev/null || true)" ]] ||
+    return 0 # a fresh install
+  # Local: compose() and the probe read it; the name install.sh uses after
+  # the engine is still the one the engine commits.
+  local compose_project_name output status=0 line count=0
+  compose_project_name="$(update_readiness_project_name)" ||
+    fail_with update-readiness retry "$update_readiness_could_not_check"
+  if ! probe_database_health; then
+    printf 'Orbit installer: the database did not answer its health check, so the update readiness check will run when Orbit starts.\n' >&2 || true
+    return 0
+  fi
+  # As restore.sh's run_engine: Docker will not mount a missing secret file,
+  # so without the key file this one call adds the overlay that points it at
+  # /dev/null, keeping the compose files Compose would use otherwise.
+  local -x ORBIT_IMAGE="$resolved_reference"
+  if [[ ! -e .orbit-secrets/document-kek && ! -L .orbit-secrets/document-kek ]]; then
+    local compose_files="${COMPOSE_FILE:-}" separator="${COMPOSE_PATH_SEPARATOR:-}"
+    [[ -n "$compose_files" ]] || compose_files="$(read_environment_value COMPOSE_FILE 2>/dev/null || true)"
+    [[ -n "$separator" ]] || separator="$(read_environment_value COMPOSE_PATH_SEPARATOR 2>/dev/null || true)"
+    if [[ -z "$compose_files" ]]; then
+      compose_files=docker-compose.yml
+      [[ ! -e docker-compose.override.yml ]] || compose_files+="${separator:-:}docker-compose.override.yml"
+    fi
+    local -x COMPOSE_FILE="${compose_files}${separator:-:}docker-compose.no-document-key.yml"
+  fi
+  # stdout is the engine's answer; its stderr (and Compose's) passes through.
+  # Bounded like the other probes: a database that accepts the connection and
+  # then stalls must not hold the update before the engine with no way out;
+  # the timeout's exit 124 is "could not check", as any other failure.
+  local -a compose_argv
+  compose_command_line
+  # #1842: run in the background and poll, so an interrupt is acted on while
+  # the one-off lives (bash runs a trap only once its foreground command
+  # ends); named, so a one-off the timeout or an interrupt cut off can be
+  # removed; its stdout capped, and the rest drained so the one-off's own
+  # status stands, so output that never stops cannot fill the installer's
+  # memory (the timeout bounds it). A ':' in the folder was refused at the
+  # start, and a ',' means nothing to `compose run -v`.
+  local preflight_name="orbit-update-preflight-$$" preflight_pid interrupted=""
+  update_readiness_work_dir="$(mktemp -d "${TMPDIR:-/tmp}/orbit-update-preflight.XXXXXX")" ||
+    fail_with update-readiness retry "$update_readiness_could_not_check"
+  # Saved to a file, not $(trap -p): the current shell's traps, on any bash.
+  trap -p INT TERM HUP >"$update_readiness_work_dir/traps" ||
+    fail_with update-readiness retry "$update_readiness_could_not_check"
+  # Set before the fork, so no signal finds the old traps with a one-off
+  # already running.
+  trap 'interrupted=130' INT; trap 'interrupted=143' TERM; trap 'interrupted=129' HUP
+  (
+    trap - INT TERM HUP
+    set +e # the one-off's own status, not the reader's
+    # The first element writes its own pid and becomes timeout, so an
+    # interrupt can reach timeout, which passes it on to the one-off.
+    { printf '%s' "$BASHPID" >"$update_readiness_work_dir/timeout.pid"
+      exec timeout --signal=TERM --kill-after=10s "${update_readiness_timeout_seconds}s" \
+        "${compose_argv[@]}" run --rm --no-deps -T --name "$preflight_name" -v "${target_dir}:/orbit-deploy:ro" \
+        --entrypoint node orbit-app /opt/orbit/cli/orbit.js update --preflight --dir /orbit-deploy </dev/null; } |
+      { head -c "$update_readiness_output_cap"; cat >/dev/null; } >"$update_readiness_work_dir/output"
+    exit "${PIPESTATUS[0]}"
+  ) &
+  preflight_pid=$!
+  while [[ -z "$interrupted" ]] && kill -0 "$preflight_pid" 2>/dev/null; do
+    sleep 0.1
+  done
+  if [[ -n "$interrupted" ]]; then
+    stop_update_readiness_one_off "$preflight_pid" "$preflight_name"
+    exit "$interrupted"
+  fi
+  status=0
+  wait "$preflight_pid" || status=$?
+  trap - INT TERM HUP
+  eval "$(<"$update_readiness_work_dir/traps")"
+  # A signal between the loop and the restore: nothing is running now.
+  [[ -z "$interrupted" ]] || exit "$interrupted"
+  output="$(<"$update_readiness_work_dir/output")" || output=""
+  rm -rf -- "$update_readiness_work_dir" || true
+  update_readiness_work_dir=""
+  ((status != 0)) || return 0
+  ((status < 128 && status != 124)) || remove_update_readiness_one_off "$preflight_name"
+  ((status != 124)) ||
+    installer_failure_notes+=("The update readiness check did not finish within ${update_readiness_timeout_seconds} s, so it was stopped.")
+  # The engine's lines, bounded and without control characters, as notes
+  # before the terminal message.
+  while IFS= read -r line && ((count < 20)); do
+    line="${line//[[:cntrl:]]/}"
+    [[ -n "$line" ]] || continue
+    installer_failure_notes+=("${line:0:400}")
+    count=$((count + 1))
+  done <<< "$output"
+  if ((status == 1 && count > 0)) && [[ "${installer_failure_notes[0]}" == "update-preflight: blocked "* ]]; then
+    local last="${installer_failure_notes[count - 1]}"
+    unset 'installer_failure_notes[count - 1]'
+    fail_with update-readiness retry "$last"
+  fi
+  fail_with update-readiness retry "$update_readiness_could_not_check"
+}
+
 # --- retiring the SMTP lines (#1817) ----------------------------------------
 #
 # #1629 moved outgoing mail into Orbit's Mail settings and imports the SMTP_*
@@ -2553,14 +3136,27 @@ check_update_path() {
 # steps resumes on the next run. repair.sh's retire-smtp-lines runs the same
 # steps (it is standalone, so the code is a same-shape copy).
 #
-# Order: back up .env-orbit (any inline SMTP_PASSWORD= line left out of the
-# copy), rewrite it without the SMTP_* keys and without the mail overlay in
-# COMPOSE_FILE, start the stack on it and wait until it is ready, then delete
-# the overlay and .orbit-secrets/smtp-password. Nothing the running stack
-# mounts goes before the stack stops mounting it. The secret is deleted, never
-# copied (owner decision, 2026-11-13). Unsure at any point: leave everything
-# as it is; the next update asks again.
+# Order: copy the lines the rewrite removes or changes into an undo copy (the
+# SMTP_* lines except SMTP_PASSWORD=, and a COMPOSE_FILE line naming the
+# overlay; nothing else of .env-orbit), rewrite it without the SMTP_* keys and
+# without the mail overlay in COMPOSE_FILE, start the stack on it and wait
+# until it is ready, then delete the overlay and .orbit-secrets/smtp-password.
+# Nothing the running stack mounts goes before the stack stops mounting it.
+# The secret is deleted, never copied (owner decision, 2026-11-13). Unsure at
+# any point: leave everything as it is; the next update asks again.
+#
+# The undo copy lasts only until the change is confirmed (#1834, owner
+# decision 10a, 2026-11-14): once the secret is gone, `orbit
+# mail-sending-status` is asked again, and a usable answer removes the copy,
+# its folder when nothing else is in it, and the step record. Otherwise the
+# copy and the record stay, one line names the copy, and the next run asks
+# again and removes them, never making a new copy. The record names the copy's
+# folder (copy=orbit-install-backups/<name>).
 readonly smtp_retirement_record=".orbit-smtp-retirement"
+# Written into the undo copy's folder before the copy, naming that folder, so
+# a run killed before the step record leaves a copy the next run can adopt
+# (#1834 slice 4); a dated folder without it is never taken for one.
+readonly smtp_copy_marker=".orbit-smtp-undo"
 readonly smtp_secret_file=".orbit-secrets/smtp-password"
 readonly smtp_overlay_file="docker-compose.mail.yml"
 readonly mail_sending_status_timeout_seconds=30
@@ -2569,10 +3165,12 @@ readonly smtp_completion_line="Outgoing mail: SMTP credentials were migrated to 
 # smtp_env_rewrite <retire|backup> < .env-orbit > copy
 #
 # retire: drops the SMTP_* keys (src/lib/config-contract.ts's list) and the
-# mail overlay's entry in COMPOSE_FILE; backup: drops only SMTP_PASSWORD= lines.
-# Commented lines and every other line are copied byte for byte (a CR
-# included). Exits 3, writing nothing usable, when a COMPOSE_FILE line naming
-# the overlay is not a plain colon-separated list or would be left empty.
+# mail overlay's entry in COMPOSE_FILE; commented lines and every other line
+# are copied byte for byte (a CR included). backup: keeps only the lines
+# retire drops or rewrites, as they were (#1834): the SMTP_* lines except
+# SMTP_PASSWORD=, and a COMPOSE_FILE line naming the overlay. Exits 3, writing
+# nothing usable, when a COMPOSE_FILE line naming the overlay is not a plain
+# colon-separated list or would be left empty.
 smtp_env_rewrite() {
   awk -v mode="$1" '
     BEGIN { keys["SMTP_HOST"]; keys["SMTP_PORT"]; keys["SMTP_SECURITY"]; keys["SMTP_USER"]
@@ -2580,7 +3178,10 @@ smtp_env_rewrite() {
     {
       key = $0; sub(/=.*/, "", key)
       if (index($0, "=") == 0) key = ""
-      if (mode == "backup") { if (key == "SMTP_PASSWORD") next; print; next }
+      if (mode == "backup") {
+        if ((key in keys && key != "SMTP_PASSWORD") || (key == "COMPOSE_FILE" && $0 ~ /docker-compose\.mail\.yml/)) print
+        next
+      }
       if (key in keys) next
       if (key == "COMPOSE_FILE" && $0 ~ /docker-compose\.mail\.yml/) {
         cr = ""; value = substr($0, 14)
@@ -2607,6 +3208,31 @@ smtp_lines_present() {
 
 smtp_overlay_listed() {
   grep -qE '^COMPOSE_FILE=.*docker-compose\.mail\.yml' "$environment_file" 2>/dev/null
+}
+
+# ensure_smtp_secret_placeholder (#1789 D-S3)
+#
+# The retired mail overlay still declares .orbit-secrets/smtp-password as a
+# Compose secret file, so while COMPOSE_FILE lists it Compose refuses to
+# start without that file. Dropping the secret from the overlay would lose
+# the password on Orbit's one-time import, so instead a missing file is made
+# again, empty, mode 0600 and owned like its folder (Orbit reads an empty
+# password as unusable, as it did a missing one). An existing file, or
+# anything at the path, is never touched: the create is exclusive.
+ensure_smtp_secret_placeholder() {
+  local secrets_folder="${smtp_secret_file%/*}"
+  smtp_overlay_listed || return 0
+  [[ ! -e "$smtp_secret_file" && ! -L "$smtp_secret_file" ]] || return 0
+  [[ -d "$secrets_folder" && ! -L "$secrets_folder" ]] || return 0
+  if ! ( set -C; umask 077; : > "$smtp_secret_file" ) 2>/dev/null; then
+    [[ -e "$smtp_secret_file" || -L "$smtp_secret_file" ]] ||
+      printf 'Orbit installer: %s is missing and could not be made again (empty); Compose may refuse to start while COMPOSE_FILE lists docker-compose.mail.yml.\n' "$smtp_secret_file" >&2 || true
+    return 0
+  fi
+  chmod 600 -- "$smtp_secret_file" 2>/dev/null || true
+  if ((EUID == 0)); then
+    chown --reference="$secrets_folder" -- "$smtp_secret_file" 2>/dev/null || true
+  fi
 }
 
 # What an update retires. The overlay file alone does not count: it is a
@@ -2636,10 +3262,135 @@ mail_sending_gate_holds() {
   [[ "${BASH_REMATCH[1]}" != none ]]
 }
 
-# smtp_write_record <step>: the step record, written beside its target and renamed.
+# The undo copy's folder, relative to the deployment folder, once made or read
+# back from the step record; empty when none is known. The step, as read back.
+smtp_copy_dir=""
+smtp_record_step=""
+
+# smtp_write_record <step>: the step record, written beside its target and
+# renamed; it names the undo copy's folder when one is known. #1848: a
+# unique mktemp name beside it, never the old fixed .tmp name.
 smtp_write_record() {
-  ( umask 077 && printf 'step=%s\n' "$1" > "${smtp_retirement_record}.tmp" ) &&
-    mv -f -- "${smtp_retirement_record}.tmp" "$smtp_retirement_record"
+  local tmp=""
+  if tmp="$(mktemp "${smtp_retirement_record}.XXXXXX")" &&
+    ( umask 077 && { printf 'step=%s\n' "$1" && if [[ -n "$smtp_copy_dir" ]]; then printf 'copy=%s\n' "$smtp_copy_dir"; fi; } > "$tmp" ) &&
+    chmod 600 -- "$tmp" &&
+    mv -f -- "$tmp" "$smtp_retirement_record"; then
+    return 0
+  fi
+  [[ -z "$tmp" ]] || rm -f -- "$tmp"
+  return 1
+}
+
+# smtp_read_record: sets $smtp_record_step and $smtp_copy_dir from the step
+# record. A copy= line naming anything but a dated folder directly inside
+# orbit-install-backups is ignored, so nothing outside it is ever removed.
+smtp_read_record() {
+  local entry
+  smtp_record_step=""
+  smtp_copy_dir=""
+  if [[ ! -f "$smtp_retirement_record" || -L "$smtp_retirement_record" ]]; then return 0; fi
+  while IFS= read -r entry || [[ -n "$entry" ]]; do
+    if [[ "$entry" == step=* ]]; then
+      smtp_record_step="${entry#step=}"
+    elif [[ "$entry" =~ ^copy=(orbit-install-backups/[0-9]{8}T[0-9]{6}Z(-repair)?(-[2-9])?)$ ]]; then
+      smtp_copy_dir="${BASH_REMATCH[1]}"
+    fi
+  done < "$smtp_retirement_record"
+  return 0
+}
+
+# smtp_discard_copy: the change is confirmed. Removes the files the
+# retirement wrote into the undo copy's folder (.env-orbit's lines and its
+# temporary file, the copy marker and its temporary file and, from repair.sh,
+# the overlay and the temporary files a killed repair left, #1848 FR-S1b,
+# #1915 O-F1), the folder when
+# nothing else is in it, then the step record. Anything else in the folder
+# stays.
+smtp_discard_copy() {
+  local saved_options entry status=0
+  if [[ -n "$smtp_copy_dir" && ! -L orbit-install-backups && -d "$smtp_copy_dir" && ! -L "$smtp_copy_dir" ]]; then
+    rm -f -- "$smtp_copy_dir/.env-orbit" "$smtp_copy_dir/$smtp_overlay_file" "$smtp_copy_dir/$smtp_copy_marker" \
+      "$smtp_copy_dir/.env-orbit.smtp-copy.tmp" || return 1
+    saved_options="$(shopt -p nullglob)" || true
+    shopt -s nullglob
+    for entry in "$smtp_copy_dir"/.env-orbit.smtp-copy.?????? "$smtp_copy_dir/$smtp_overlay_file".smtp-copy.?????? \
+      "$smtp_copy_dir/$smtp_copy_marker".??????; do
+      if smtp_copy_tmp_name "${entry##*/}"; then rm -f -- "$entry" || status=1; fi
+    done
+    eval "$saved_options"
+    [[ "$status" == 0 ]] || return 1
+    rmdir -- "$smtp_copy_dir" 2>/dev/null || true
+  fi
+  rm -f -- "$smtp_retirement_record"
+}
+
+# smtp_find_orphan_copy: with no step record, the newest dated folder in
+# orbit-install-backups whose copy marker is a regular file naming that same
+# folder is a killed run's undo copy; sets $smtp_copy_dir to it. A folder
+# without the marker (a hand-made one included), with a symlinked marker, or
+# whose copy is a link or not a file, is never taken.
+smtp_find_orphan_copy() {
+  local saved_options folder name marker found=""
+  smtp_copy_dir=""
+  [[ -d orbit-install-backups && ! -L orbit-install-backups ]] || return 1
+  saved_options="$(shopt -p nullglob dotglob)" || true
+  shopt -s nullglob
+  shopt -u dotglob
+  for folder in orbit-install-backups/*; do
+    name="${folder#orbit-install-backups/}"
+    [[ "$name" =~ ^[0-9]{8}T[0-9]{6}Z(-repair)?(-[2-9])?$ && -d "$folder" && ! -L "$folder" ]] || continue
+    marker="$folder/$smtp_copy_marker"
+    [[ -f "$marker" && ! -L "$marker" && "$(head -c 128 -- "$marker")" == "copy=$folder" ]] || continue
+    if [[ -L "$folder/.env-orbit" ]] || { [[ -e "$folder/.env-orbit" ]] && [[ ! -f "$folder/.env-orbit" ]]; }; then
+      continue
+    fi
+    found="$folder"
+  done
+  eval "$saved_options"
+  [[ -n "$found" ]] || return 1
+  smtp_copy_dir="$found"
+}
+
+# smtp_write_copy <folder>: the undo copy of the lines the retirement removes
+# from .env-orbit, written to a temporary file in <folder> and renamed over
+# <folder>/.env-orbit, so an existing copy (a hard link included) is
+# replaced, never written through (#1834). #1848: the temporary file has a
+# unique mktemp name, as repair.sh's FIX-S1 does; the old fixed .tmp name is
+# never opened, followed or removed here.
+smtp_write_copy() {
+  local tmp="" saved_options entry
+  # A run killed mid-copy leaves its mktemp file; an adopted folder's go
+  # first so it keeps one copy. The old fixed .tmp name is not matched.
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  for entry in "$1"/.env-orbit.smtp-copy.??????; do
+    if smtp_copy_tmp_name "${entry##*/}" && [[ -f "$entry" && ! -L "$entry" ]]; then rm -f -- "$entry"; fi
+  done
+  eval "$saved_options"
+  if tmp="$(mktemp "$1/.env-orbit.smtp-copy.XXXXXX")" &&
+    ( umask 077 && smtp_env_rewrite backup < "$environment_file" > "$tmp" ) &&
+    chmod 600 -- "$tmp" &&
+    mv -f -- "$tmp" "$1/$environment_file"; then
+    return 0
+  fi
+  [[ -z "$tmp" ]] || rm -f -- "$tmp"
+  return 1
+}
+
+# smtp_confirm_or_keep: after the secret is gone, asks the gate again.
+# Usable: the undo copy and the record go. Otherwise both stay, and one line
+# names the copy; the next update asks again.
+smtp_confirm_or_keep() {
+  local copy="${target_dir}/${smtp_copy_dir}/.env-orbit"
+  if ! stopping && mail_sending_gate_holds; then
+    smtp_discard_copy && return 0
+    printf 'Orbit installer: outgoing mail: the undo copy %s could not be removed; the next update tries again.\n' "$copy" >&2 || true
+    return 0
+  fi
+  if [[ -n "$smtp_copy_dir" && -f "$smtp_copy_dir/.env-orbit" ]]; then
+    printf 'Orbit installer: outgoing mail: the undo copy %s was kept, because mail sending could not be confirmed after the SMTP password file was deleted; the next update removes it once it is.\n' "$copy" >&2 || true
+  fi
 }
 
 # smtp_retirement_note <why>: one line to stderr; nothing was deleted.
@@ -2659,29 +3410,140 @@ smtp_wait_ready() {
   done
 }
 
+# #1855: the retirement holds the backup/restore lock that backup.sh,
+# restore.sh, the engine's export and repair.sh take (the shared flock
+# pattern), taken as repair.sh's acquire_backup_restore_lock takes it, in the
+# backups folder worked out as they work it out. Held from before the first
+# change until the confirmation and the step-record removal are done.
+smtp_lock_fd=""
+smtp_backup_restore_lock_path() {
+  local dir="${ORBIT_BACKUP_DIR:-$target_dir/backups}"
+  [[ "$dir" == /* ]] || dir="$target_dir/$dir"
+  printf '%s/.orbit-backup-restore.lock' "$dir"
+}
+
+# smtp_take_backup_restore_lock: 0 with the lock on $smtp_lock_fd (or with no
+# flock on PATH, said once); 1 with one stdout line when the retirement must
+# wait: the lock is held, or its file is unusable (never opened, followed or
+# replaced: a missing one is created only with O_EXCL, noclobber).
+smtp_take_backup_restore_lock() {
+  local lock fd status=0 words esc=$'\033'
+  lock="$(smtp_backup_restore_lock_path)"
+  if ! command -v flock >/dev/null 2>&1; then
+    printf 'Orbit installer: flock is not installed, so the old mail settings are being retired without the backup/restore lock; make sure no backup, restore or Repair run is going on.\n' || true
+    return 0
+  fi
+  local unusable="Orbit installer: the backup/restore lock at ${lock} can't be used (a link, not a regular file, unreadable, or it can't be created), so the old mail settings were left in place; the next update or Repair run will retire them."
+  if [[ ! -e "$lock" && ! -L "$lock" ]]; then
+    ( umask 077 && mkdir -p -- "${lock%/*}" && set -C && : > "$lock" ) 2>/dev/null || true
+  fi
+  if [[ -L "$lock" || ! -f "$lock" || ! -r "$lock" ]] || ! { exec {fd}<"$lock"; } 2>/dev/null; then
+    printf '%s\n' "$unusable" || true
+    return 1
+  fi
+  # Swapped for a link between the test and the open: let it go untouched.
+  if [[ -L "$lock" || ! "/dev/fd/$fd" -ef "$lock" ]]; then
+    exec {fd}<&-
+    printf '%s\n' "$unusable" || true
+    return 1
+  fi
+  # flock's words kept: exit 1 with none is a holder; with words (an
+  # unsupported filesystem) it is untestable, as repair.sh reads it.
+  words="$(flock -n -x "$fd" 2>&1 >/dev/null)" || status=$?
+  if [[ "$status" == 0 ]]; then
+    smtp_lock_fd="$fd"
+    return 0
+  fi
+  exec {fd}<&-
+  if [[ "$status" == 1 && -z "$words" ]]; then
+    printf 'Orbit installer: a backup, restore or Repair run is using the backups folder, so the old mail settings were left in place; the next update or Repair run will retire them.\n' || true
+  else
+    # One bounded, control-free line, as repair.sh's lock_words_excerpt makes it.
+    words="$(printf '%s' "$words" | LC_ALL=C sed -E "s|${esc}\\[[0-9;?]*[ -/]*[@-~]||g" |
+      LC_ALL=C tr '\r\n\t' '   ' | LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C tr -s ' ' |
+      LC_ALL=C sed -E 's/^ +| +$//g' | { head -c 200; cat >/dev/null; })"
+    [[ -n "$words" ]] || words="exit status $status"
+    printf 'Orbit installer: the backup/restore lock at %s could not be tested (flock said: %s), so the old mail settings were left in place; the next update or Repair run will retire them.\n' "$lock" "$words" || true
+  fi
+  return 1
+}
+
+smtp_release_backup_restore_lock() {
+  [[ -z "$smtp_lock_fd" ]] || exec {smtp_lock_fd}<&-
+  smtp_lock_fd=""
+}
+
+# smtp_sweep_retire_tmp: removes the .env-orbit.retire-smtp.<6> files a
+# killed retirement left (#1901 O-R3); they hold the SMTP lines. Run with the lock where flock exists;
+# without it a live one may go too, which only fails that run's rename. Only exact-name regular files go.
+smtp_sweep_retire_tmp() {
+  local saved_options entry LC_ALL=C
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  for entry in "$environment_file".retire-smtp.??????; do
+    [[ "$entry" =~ ^\.env-orbit\.retire-smtp\.[A-Za-z0-9]{6}$ && -f "$entry" && ! -L "$entry" ]] || continue
+    rm -f -- "$entry" || true
+  done
+  eval "$saved_options"
+}
+
 retire_smtp_lines() {
   [[ "$target_was_empty" != 1 ]] || return 0
   smtp_retirement_due || return 0
   ! stopping || return 0
   mail_sending_gate_holds || return 0
+  smtp_take_backup_restore_lock || return 0
+  retire_smtp_steps
+  smtp_release_backup_restore_lock
+}
 
-  # 1. The backup, once per retirement: a resumed run keeps the first copy,
-  # the one taken before anything changed.
+# The retirement itself, under the lock retire_smtp_lines took.
+retire_smtp_steps() {
+  smtp_sweep_retire_tmp
+  smtp_read_record
+
+  # A retirement that finished but was not confirmed: the gate holds now, so
+  # its undo copy goes; nothing new is copied.
+  if [[ "$smtp_record_step" == retired ]] && ! smtp_lines_present && ! smtp_overlay_listed &&
+    [[ ! -e "$smtp_secret_file" && ! -L "$smtp_secret_file" ]]; then
+    smtp_discard_copy ||
+      printf 'Orbit installer: outgoing mail: the undo copy %s could not be removed; the next update tries again.\n' "${target_dir}/${smtp_copy_dir}/.env-orbit" >&2 || true
+    return 0
+  fi
+
+  # 1. The undo copy, once per retirement: a resumed run keeps the first
+  # copy, the one taken before anything changed. The marker naming the copy
+  # goes first, then the copy, then the step record (#1834 slice 4): a run
+  # killed before the record leaves a marked folder, which the next run
+  # adopts, rewriting the copy while .env-orbit still holds the SMTP lines,
+  # so there is never a second copy.
   if [[ ! -e "$smtp_retirement_record" ]]; then
-    [[ -n "$backup_root" ]] || backup_root="${target_dir}/orbit-install-backups"
-    if ! prepare_backup_dir optional 2>/dev/null ||
-      ! ( umask 077 && smtp_env_rewrite backup < "$environment_file" > "${backup_dir}/.env-orbit" ); then
-      smtp_retirement_note "the SMTP lines were left in .env-orbit: a backup of it could not be made."
-      return 0
+    if smtp_find_orphan_copy; then
+      if { smtp_lines_present || smtp_overlay_listed; } && ! smtp_write_copy "$smtp_copy_dir"; then
+        smtp_retirement_note "the SMTP lines were left in .env-orbit: a backup of it could not be made."
+        return 0
+      fi
+    else
+      [[ -n "$backup_root" ]] || backup_root="${target_dir}/orbit-install-backups"
+      if ! prepare_backup_dir optional 2>/dev/null ||
+        ! ( umask 077 && printf 'copy=%s\n' "${backup_dir#"$target_dir"/}" > "${backup_dir}/${smtp_copy_marker}" ) ||
+        ! smtp_write_copy "$backup_dir"; then
+        smtp_retirement_note "the SMTP lines were left in .env-orbit: a backup of it could not be made."
+        return 0
+      fi
+      smtp_copy_dir="${backup_dir#"$target_dir"/}"
     fi
     smtp_write_record backed-up || { smtp_retirement_note "the SMTP lines were left in .env-orbit: the step record could not be written."; return 0; }
   fi
   if smtp_lines_present || smtp_overlay_listed; then
-    rm -f -- "${environment_file}.retire-smtp.tmp"
-    if ! ( umask 077 && smtp_env_rewrite retire < "$environment_file" > "${environment_file}.retire-smtp.tmp" ) ||
-      ! chmod 600 -- "${environment_file}.retire-smtp.tmp" ||
-      ! mv -f -- "${environment_file}.retire-smtp.tmp" "$environment_file"; then
-      rm -f -- "${environment_file}.retire-smtp.tmp"
+    # #1848: a unique name beside the file (mktemp, as repair.sh does), then
+    # the same-folder rename; a fixed name could meet another run's file.
+    local retire_tmp=""
+    if ! retire_tmp="$(mktemp "${environment_file}.retire-smtp.XXXXXX")" ||
+      ! ( umask 077 && smtp_env_rewrite retire < "$environment_file" > "$retire_tmp" ) ||
+      ! chmod 600 -- "$retire_tmp" ||
+      ! mv -f -- "$retire_tmp" "$environment_file"; then
+      [[ -z "$retire_tmp" ]] || rm -f -- "$retire_tmp"
       smtp_retirement_note "the SMTP lines were left in .env-orbit: its COMPOSE_FILE line could not be rewritten safely; remove docker-compose.mail.yml from it by hand."
       return 0
     fi
@@ -2705,11 +3567,14 @@ retire_smtp_lines() {
   # 3. Nothing mounts them now. The secret is deleted, never copied.
   rm -f -- "$smtp_overlay_file" "$smtp_secret_file" || { smtp_retirement_note "the SMTP password file could not be deleted."; return 0; }
 
-  # 4.
+  # 4. Done; the undo copy goes once Orbit confirms mail sending without the
+  # secret (#1834).
   printf '%s\n' "$smtp_completion_line" || true
-  rm -f -- "$smtp_retirement_record"
+  smtp_write_record retired || true
+  smtp_confirm_or_keep
 }
 
+name_earlier_originals
 check_update_path "$release_manifest_path"
 
 resolved_reference="${image_repository}@${manifest_digest}"
@@ -2795,6 +3660,10 @@ fi
   fail "The published image records deployment assets somewhere other than ${deployment_assets_root}."
 readonly bundled_assets_root
 
+# Guarantee #69: before anything in the deployment changes, an update asks
+# the running database whether this release's migrations would refuse.
+check_update_readiness
+
 installer_ui_event identity image running image-identity inspect
 # Captured, then shown: a launcher that went away (a closed stdout) must not
 # turn into a banner the image "could not render".
@@ -2820,6 +3689,15 @@ if ! read_engine_outcome; then
   staging_note=""
   [[ "$rollback_armed" == 1 ]] ||
     staging_note=" A hard interruption leaves its staging directory for review: remove it, then rerun."
+  # O-F5: an engine that ended having changed nothing here (cancelled at
+  # its menu, or killed before its first write) leaves nothing to undo.
+  if [[ "$rollback_armed" == 1 ]] && target_unchanged_since_snapshot; then
+    rollback_armed=0
+    if [[ "$engine_status" == 130 ]]; then
+      flush_pending_ui_events
+      exit 130
+    fi
+  fi
   fail_with failure retry "The install engine stopped without reporting a result (docker run exit status ${engine_status}); see the lines above.${staging_note}"
 fi
 # Without an outcome the engine may have committed, so the rollback stayed
@@ -2900,6 +3778,7 @@ export ORBIT_IMAGE="$resolved_reference"
 installer_ui_phase=compose
 installer_ui_component=compose
 stop_point
+ensure_smtp_secret_placeholder
 if ! compose config --quiet >/dev/null 2>&1; then
   fail_with failure retry "Docker Compose configuration is invalid; review the named configuration fields and rerun."
 fi
@@ -2912,11 +3791,24 @@ stop_disabled_scanner
 stop_dropped_services
 wait_for_deployment_readiness
 retire_smtp_lines
+prune_old_undo_copies || true
 
-installer_ui_phase=complete
-installer_ui_component=installer
-installer_ui_event complete installer completed deployment-ready complete
 # Installed and ready: nothing after this is a reason to undo it.
 rollback_armed=0
-# Installed: a closed stdout only loses the screen, not the result.
-print_completion_screen || true
+emit_completion_event() {
+  installer_ui_phase=complete
+  installer_ui_component=installer
+  installer_ui_event complete installer completed deployment-ready complete
+}
+# Installed: a closed stdout only loses the screen, not the result. The
+# screen comes before a model download (O-R2), and the run still ends with
+# the complete event (docs/engine-events.md): after the download when there
+# is one, else before the screen as always.
+if [[ "$model_pull_deferred" == 1 ]]; then
+  print_completion_screen || true
+  run_deferred_model_pull
+  emit_completion_event
+else
+  emit_completion_event
+  print_completion_screen || true
+fi
