@@ -5131,7 +5131,7 @@ restore_transaction_originals_match_live() {
     [[ "$had_backup" == 1 ]] || continue
     saved=1
     [[ ! -L "$backup_path" && ! -L "$path" && ! -L "$(dirname -- "$path")" ]] || return 1
-    [[ "$(stat -c %a -- "$backup_path")" == "$(stat -c %a -- "$path")" ]] || return 1
+    backup_modes="$(stat -c %a -- "$backup_path")" && live_modes="$(stat -c %a -- "$path")" && [[ -n "$backup_modes" && "$backup_modes" == "$live_modes" ]] || return 1
     if [[ -f "$backup_path" ]]; then
       # #1875 W3: as root, both sides through the bounded read and a
       # SHA-256 compare (never CRC32, which the folder's owner can forge);
