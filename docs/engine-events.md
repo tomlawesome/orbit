@@ -544,9 +544,10 @@ Orbit installer: The last update's rollback was interrupted. Keep Orbit stopped 
 ```
 
 A journal shown to be another install's (#2014) is not a restore under way:
-it is a regular file (not a link) the installer can read, with exactly one
-well-formed `install_id=` line whose id differs from this folder's
-`.orbit-install-id` or this folder has none, and there is nothing at this
+it is a regular file (not a link) the installer can read, at most 65536
+bytes with no NUL byte, with exactly one well-formed `install_id=` line whose
+id differs from this folder's `.orbit-install-id` (at most 4096 bytes, no NUL
+byte, else it cannot be compared) or this folder has none, and there is nothing at this
 folder's `.orbit-restore-pending`. Anything short of that is a restore under
 way, as above. Such a journal gives no refusal above and no
 `recovery-command:` line. When the backup is to be restored and that journal
@@ -2008,9 +2009,10 @@ writes, holding the journal's absolute path, before it stops Orbit and removes
 only once that journal is gone; it is found whatever `ORBIT_BACKUP_DIR` says,
 and a marker that is a symlink, unreadable or the wrong type counts too. A
 journal shown to be another install's (#2014) does not count, here or in the
-start guards below: a regular file (not a link) repair can read, with
-exactly one well-formed `install_id=` line whose id differs from this
-folder's `.orbit-install-id` or this folder has none, and nothing at the
+start guards below: a regular file (not a link) repair can read, at most
+65536 bytes with no NUL byte, with exactly one well-formed `install_id=` line
+whose id differs from this folder's `.orbit-install-id` (at most 4096 bytes,
+no NUL byte, else it cannot be compared) or this folder has none, and nothing at the
 marker's path. Repair reads that one line only, never through a link;
 everything else above still counts. It is `manual` (run `restore.sh --finish` and follow what it
 says, which includes when Orbit may be started, or roll back with

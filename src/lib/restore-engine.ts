@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
+  readSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -553,7 +554,14 @@ function refuseOtherInstallsJournal(theirs: string, ours: InstallIdReading): nev
   );
 }
 
-/** Reads a regular, non-link file through one O_NOFOLLOW|O_NONBLOCK descriptor; undefined for anything else or any error. */
+/** The id file and the marker are one short line; anything longer is never read whole (#2014 review). */
+const SMALL_FILE_MAX_BYTES = 4096;
+
+/**
+ * Reads a regular, non-link file of at most 4096 bytes through one
+ * O_NOFOLLOW|O_NONBLOCK descriptor, reading no more than 4097 bytes;
+ * undefined for anything longer, anything else, or any error.
+ */
 function readRegularFileText(path: string): string | undefined {
   let descriptor: number;
   try {
@@ -563,7 +571,14 @@ function readRegularFileText(path: string): string | undefined {
   }
   try {
     if (!fstatSync(descriptor).isFile()) return undefined;
-    return readFileSync(descriptor, "utf8");
+    const buffer = Buffer.alloc(SMALL_FILE_MAX_BYTES + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const read = readSync(descriptor, buffer, length, buffer.length - length, null);
+      if (read === 0) break;
+      length += read;
+    }
+    return length > SMALL_FILE_MAX_BYTES ? undefined : buffer.toString("utf8", 0, length);
   } catch {
     return undefined;
   } finally {

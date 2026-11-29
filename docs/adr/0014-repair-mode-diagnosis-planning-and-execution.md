@@ -578,7 +578,7 @@ the marker shows it is this one's or the person claims it
 (`ORBIT_RESTORE_CLAIM=yes`), and refuse when the id file cannot be read.
 Repair may now read the journal's `install_id` line, only that line and never
 through a link: a journal shown to be another install's (a regular, readable
-file with exactly one well-formed `install_id=` line that differs from this
+file of at most 65536 bytes with no NUL byte, with exactly one well-formed `install_id=` line that differs from this
 folder's id, or this folder has none, and nothing at this folder's
 `.orbit-restore-pending`) does not raise `restore-unfinished`, does not hold
 the start guards, and is not a restore under way for `update-unfinished`.

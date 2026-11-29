@@ -3689,34 +3689,50 @@ update_guard_alone() {
   printf 'Orbit installer: a "do not start" guard left by an earlier rollback, %s, was removed; no rollback is unfinished in this folder.\n' "$quoted" >&2 || true
 }
 
-# update_finish_rollback <dir>: ruling S, for the one dead rolling-back
-# record (in ur), in <dir>. Its checks (reads only; a refusal touches
-# nothing), whether the backup is restored again, consent when it is, then
-# #1987's rollback run again from its first step under this run's pid, and
-# its lines. Never returns: the run ends there, and never goes on to update.
+# update_read_small <file> <max>: at most <max> bytes of the regular file <file> into
+# update_small_text, reading no more than <max>+1; false when it is longer, holds a NUL,
+# or cannot be read (#2014 review: the engine reads these the same way).
+update_read_small() {
+  local LC_ALL=C chunk="" nul=0
+  update_small_text=""
+  while IFS= read -r -d '' chunk; do
+    nul=1
+    update_small_text+="$chunk"
+  done < <(head -c "$(($2 + 1))" -- "$1" 2>/dev/null)
+  update_small_text+="$chunk"
+  ((nul == 0 && ${#update_small_text} <= $2))
+}
+
 # #2014: true only when the restore journal at $1 is shown to be another
 # install's: a regular file (not a link) the installer can read, with exactly
 # one well-formed install_id= line, whose id differs from this folder's
 # .orbit-install-id or this folder has none, and nothing at this folder's
 # .orbit-restore-pending. Anything short of that is false: today's behaviour.
 update_journal_is_another_installs() {
-  local journal="$1" line theirs="" count=0 ours=""
+  local journal="$1" line theirs="" count=0 LC_ALL=C
   [[ ! -e .orbit-restore-pending && ! -L .orbit-restore-pending ]] || return 1
   [[ -f "$journal" && ! -L "$journal" && -r "$journal" ]] || return 1
+  # Over 65536 bytes, or a NUL anywhere, and it is not shown to be anyone's.
+  update_read_small "$journal" 65536 || return 1
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" == install_id=* ]] || continue
     count=$((count + 1))
     theirs="${line#install_id=}"
-  done <"$journal" 2>/dev/null || return 1
+  done <<<"${update_small_text%$'\n'}"
   ((count == 1)) && [[ "$theirs" =~ ^[0123456789abcdef]{32}$ ]] || return 1
   [[ -e .orbit-install-id || -L .orbit-install-id ]] || return 0
   [[ -f .orbit-install-id && ! -L .orbit-install-id && -r .orbit-install-id ]] || return 1
-  IFS= read -r -d '' ours <.orbit-install-id 2>/dev/null || true
+  update_read_small .orbit-install-id 4096 || return 1
   # Exactly 32 lowercase hex and a newline; anything else cannot be compared.
-  [[ ${#ours} == 33 && "${ours:32}" == $'\n' && "${ours:0:32}" =~ ^[0123456789abcdef]{32}$ ]] || return 1
-  [[ "${ours:0:32}" != "$theirs" ]]
+  [[ ${#update_small_text} == 33 && "${update_small_text:32}" == $'\n' && "${update_small_text:0:32}" =~ ^[0123456789abcdef]{32}$ ]] || return 1
+  [[ "${update_small_text:0:32}" != "$theirs" ]]
 }
 
+# update_finish_rollback <dir>: ruling S, for the one dead rolling-back
+# record (in ur), in <dir>. Its checks (reads only; a refusal touches
+# nothing), whether the backup is restored again, consent when it is, then
+# #1987's rollback run again from its first step under this run's pid, and
+# its lines. Never returns: the run ends there, and never goes on to update.
 update_finish_rollback() {
   local dir="$1" step="${ur[step]:-}" reached="${ur[reached]:-}" from_image="${ur[from-image]:-}" to_image="${ur[to-image]:-}"
   local backup="${ur[backup]:-}" volume="${ur[database-volume]:-}" to_version="${ur[to-version]:-}" live_image="" restore=0

@@ -3694,6 +3694,20 @@ backup_directory_unsearchable() {
   return 0
 }
 
+# read_small_file <file> <max>: at most <max> bytes of the regular file <file> into
+# small_file_text, reading no more than <max>+1; false when it is longer, holds a NUL,
+# or cannot be read (#2014 review: the engine reads these the same way).
+read_small_file() {
+  local LC_ALL=C chunk="" nul=0
+  small_file_text=""
+  while IFS= read -r -d '' chunk; do
+    nul=1
+    small_file_text+="$chunk"
+  done < <(head -c "$(($2 + 1))" -- "$1" 2>/dev/null)
+  small_file_text+="$chunk"
+  ((nul == 0 && ${#small_file_text} <= $2))
+}
+
 # #2014: true only when the restore journal at $1 is shown to be another
 # install's: a regular file (not a link) repair can read, with exactly one
 # well-formed install_id= line, whose id differs from this folder's
@@ -3701,21 +3715,23 @@ backup_directory_unsearchable() {
 # .orbit-restore-pending. Anything short of that is false (fail closed). Only
 # the install_id line is used, never through a link (ADR-0014, narrowed).
 restore_journal_is_another_installs() {
-  local journal="$1" line theirs="" count=0 id_file="$repo_dir/.orbit-install-id" ours=""
+  local journal="$1" line theirs="" count=0 id_file="$repo_dir/.orbit-install-id" LC_ALL=C
   [[ ! -e "$restore_marker_path" && ! -L "$restore_marker_path" ]] || return 1
   [[ -f "$journal" && ! -L "$journal" && -r "$journal" ]] || return 1
+  # Over 65536 bytes, or a NUL anywhere, and it is not shown to be anyone's.
+  read_small_file "$journal" 65536 || return 1
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" == install_id=* ]] || continue
     count=$((count + 1))
     theirs="${line#install_id=}"
-  done <"$journal" 2>/dev/null || return 1
+  done <<<"${small_file_text%$'\n'}"
   ((count == 1)) && [[ "$theirs" =~ ^[0123456789abcdef]{32}$ ]] || return 1
   [[ -e "$id_file" || -L "$id_file" ]] || return 0
   [[ -f "$id_file" && ! -L "$id_file" && -r "$id_file" ]] || return 1
-  IFS= read -r -d '' ours <"$id_file" 2>/dev/null || true
+  read_small_file "$id_file" 4096 || return 1
   # Exactly 32 lowercase hex and a newline; anything else cannot be compared.
-  [[ ${#ours} == 33 && "${ours:32}" == $'\n' && "${ours:0:32}" =~ ^[0123456789abcdef]{32}$ ]] || return 1
-  [[ "${ours:0:32}" != "$theirs" ]]
+  [[ ${#small_file_text} == 33 && "${small_file_text:32}" == $'\n' && "${small_file_text:0:32}" =~ ^[0123456789abcdef]{32}$ ]] || return 1
+  [[ "${small_file_text:0:32}" != "$theirs" ]]
 }
 
 # #1804 point 1: true when the restore journal is present: anything at its
