@@ -543,6 +543,23 @@ for the marker alone the record's, is not `<folder>/backups`):
 Orbit installer: The last update's rollback was interrupted. Keep Orbit stopped and run bash scripts/restore.sh --recover (or bash scripts/restore.sh --finish if Orbit is running the restored data), then run the update again.
 ```
 
+A journal shown to be another install's (#2014) is not a restore under way:
+it is a regular file (not a link) the installer can read, with exactly one
+well-formed `install_id=` line whose id differs from this folder's
+`.orbit-install-id` or this folder has none, and there is nothing at this
+folder's `.orbit-restore-pending`. Anything short of that is a restore under
+way, as above. Such a journal gives no refusal above and no
+`recovery-command:` line. When the backup is to be restored and that journal
+is in this run's backup folder, where the restore would run, the run refuses
+in the same read-only way, `action=repair` and no `recovery-command:` line,
+with `<dir>` that folder, shell-quoted:
+
+```
+Orbit installer: The last update's rollback was interrupted, and the backup folder <dir> holds an unfinished restore that belongs to another Orbit install. Finish that restore from its own install's folder, then run the update again. Each install needs its own backup folder.
+```
+
+Otherwise it carries on as if that journal were not there.
+
 A backup that is not a regular file, when it is to be restored, gives the
 resume's refusal for a missing backup. The backup is restored when
 `reached=started` and `step` is not `health`. Then it asks, on a terminal
@@ -1059,7 +1076,10 @@ phase=<phase> component=<component> state=failed reason=<reason> action=<retry|a
    - an update's rollback could not finish (#1987), run from the folder:
      `bash scripts/restore.sh --recover` when the restore of the backup was
      interrupted (`ORBIT_BACKUP_DIR=<dir> bash scripts/restore.sh --recover`
-     when the backup folder is not `<folder>/backups`);
+     when the backup folder is not `<folder>/backups`): the marker is there,
+     or a journal that is not shown to be another install's (#2014,
+     "Finishing an interrupted rollback"); with only another install's
+     journal the backup could not be restored, and the command below applies;
      `docker pull <from-image>` when the previous image
      is no longer on the machine and its reference is a digest reference;
      otherwise `bash scripts/repair.sh --check`, a restore that never ran
@@ -1946,7 +1966,8 @@ from the folder (it carries on, or puts the previous version back) and the
 record's backup is the way back; for `rolling-back` (#1988 ruling S, note
 75029), with a restore under way (`.orbit-restore-pending` or the restore
 journal, looked for in the folder of the record's `backup` and in Repair's
-backup folder), `The last update's rollback was interrupted. Keep Orbit stopped and
+backup folder; a journal shown to be another install's, as the installer's
+"Finishing an interrupted rollback" defines it, does not count, #2014), `The last update's rollback was interrupted. Keep Orbit stopped and
 run bash scripts/restore.sh --recover (or bash scripts/restore.sh --finish if
 Orbit is running the restored data), then run the update again.`, with
 `ORBIT_BACKUP_DIR=<dir>` in front of the command when that folder is not
@@ -1985,9 +2006,15 @@ repair can't tell whether a restore is unfinished). So does anything at
 `<deployment folder>/.orbit-restore-pending` (#1823), the marker `restore.sh`
 writes, holding the journal's absolute path, before it stops Orbit and removes
 only once that journal is gone; it is found whatever `ORBIT_BACKUP_DIR` says,
-and a marker that is a symlink, unreadable or the wrong type counts too. It is `manual` (run `restore.sh --finish` and follow what it
+and a marker that is a symlink, unreadable or the wrong type counts too. A
+journal shown to be another install's (#2014) does not count, here or in the
+start guards below: a regular file (not a link) repair can read, with
+exactly one well-formed `install_id=` line whose id differs from this
+folder's `.orbit-install-id` or this folder has none, and nothing at the
+marker's path. Repair reads that one line only, never through a link;
+everything else above still counts. It is `manual` (run `restore.sh --finish` and follow what it
 says, which includes when Orbit may be started, or roll back with
-`restore.sh --recover`; repair never reads the journal, so its start command
+`restore.sh --recover`; repair reads nothing else in the journal, so its start command
 is given only for when `--finish` asks for it, #1848 O-F2) and a `start-services`
 precondition, so `services-not-running` and `folder-moved` are planned
 `manual` with that guidance. Repair's other actions are planned as usual.
@@ -2100,7 +2127,7 @@ acting:
 - `start-services` and `recreate-services` both refuse when the backups folder
   cannot be searched ("repair can't check whether a backup, restore or export
   is running: <folder> can't be searched"), while the restore journal is
-  present ("a restore has not been finished (journal at <path>)"), and, when
+  present, as `restore-unfinished` counts it ("a restore has not been finished (journal at <path>)"), and, when
   `flock` is on `PATH`, while another process holds
   `<backups>/.orbit-backup-restore.lock` ("a backup, restore or export is
   running right now": `backup.sh`, `restore.sh` and a recovery-bundle export
