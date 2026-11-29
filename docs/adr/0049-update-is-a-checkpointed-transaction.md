@@ -9,7 +9,8 @@ after its commit rolls forward (it now rolls back until the new version has
 passed its health gate)
 **Relates to:** #1573 (update in one step), built as #1984 (plan and apply),
 #1985 (backup and record), #1986 (room), #1987 (health gate and rollback),
-#1988 (resume) and #1989 (these docs); #1456 (the fresh install's start record
+#1988 (resume, and rulings S and T, notes 75029 and 75034: finishing an
+interrupted rollback and the "do not start" guard) and #1989 (these docs); #1456 (the fresh install's start record
 and rollback); ADR-0032 (the host shell around the engine); ADR-0034 (the
 engine owns every rule); ADR-0040 (the upgrade matrix)
 
@@ -113,7 +114,14 @@ once Compose had started.
    the previous version must pass the same health gate. The rollback never
    pulls an image and never creates a database volume. Its rule for every
    doubt is to stop, leave Orbit stopped and print the one command that moves
-   it on.
+   it on. When the backup is to be restored, a "do not start" guard stands in
+   the folder from just after Orbit is stopped until the restore has
+   succeeded: a folder `.orbit-install-staging.rollback` holding a
+   `README.txt`. Once the files are put back, the folder's Repair is the
+   previous release's, which cannot read the record; the Repair of v0.3.8 and
+   v0.3.9 already refuses to start Orbit beside any `.orbit-install-staging.*`
+   folder. A start by hand with Compose is not prevented; the docs say not
+   to.
 8. **An update deletes nothing before the gate.** An update never deletes a
    file from the deployment folder before the gate has passed, so a file only
    the old release managed is still there for the rollback. A release that
@@ -121,26 +129,45 @@ once Compose had started.
 9. **The update record.** `orbit-install-backups/<date>/update-record` holds
    `key=value` lines (`from-image`, `to-image`, `to-version`, `backup`,
    `state`, and on a rollback `step` and `reached`, then `pid` and
-   `pid-start`), each write a temporary file and a rename, made before the
-   step it names. The states are `backing-up`, `backed-up`, `committed`,
+   `pid-start`, and from the engine's commit on `database-volume`), each
+   write a temporary file and a rename, made before the step it names. Before
+   a rollback switches any file it saves the list of paths the update added
+   as `update-added.list` beside the record, so its files step can be run
+   again. The states are `backing-up`, `backed-up`, `committed`,
    `started`, `healthy`, `rolling-back` and `rolled-back`; the record and
    `files/` are removed once the update is healthy or rolled back. The next
    update in the folder reads any record left: one whose process is still
    running stops it; one that never got past the backup is set aside as
    `update-record.stopped`, and the run starts afresh with a new backup; one
    that had committed is resumed with its own backup as the way back and no
-   new backup; one whose rollback was interrupted is refused with the
-   command for the step it stopped at; and one that does not match what the
-   folder holds is refused, with nothing touched. A resume carries on only
+   new backup; one whose rollback was interrupted is finished (decision 11);
+   and one that does not match what the folder holds is refused, with
+   nothing touched. A resume carries on only
    with the build the record names; when a newer release has come out since,
    it prints the pinned update to run first. While a record stands, Repair
    reports `update-unfinished` and plans no change of its own beyond putting
    back the files of an update stopped while it was writing them.
 10. **Held steps.** The backup, from its first record write to `backed-up`,
-    and the whole rollback are held: a stop request is stored and acted on
-    when the step ends, and the step's commands run where a signal to the
-    installer's process group does not reach them. A kill or a power loss is
-    covered by the record instead.
+    and the whole rollback, a finishing run's (decision 11) included, are
+    held: a stop request is stored and acted on when the step ends, and the
+    step's commands run where a signal to the installer's process group does
+    not reach them. A kill or a power loss is covered by the record instead.
+11. **An interrupted rollback is finished, by the next update.** A rollback
+    that has begun is finished, never abandoned and never itself undone: a
+    restartable rollback, redone from the write-ahead record. Every step can
+    be run again, so the next update in the folder runs the whole rollback
+    again from its first step, and nothing else sets a `rolling-back` record
+    aside; it leaves only when the previous build passes the gate. That run
+    needs nothing from the new image and never goes on to update: the next
+    run is a fresh update with its own backup. Time may have passed and Orbit
+    may have been used since the rollback began, so before it restores the
+    backup again it names the backup and when it was taken and asks; with no
+    terminal, `ORBIT_FINISH_ROLLBACK=yes` is the yes, and without it the run
+    changes nothing and prints that command. Where the backup is not to be
+    restored it goes ahead unasked. While a restore is still under way it
+    changes nothing and names `restore.sh --recover`; a restore run by hand
+    otherwise would only be run a second time by the update, so the lines of
+    a rollback that could not finish never ask for one.
 
 ### How this amends ADR-0004
 
@@ -170,8 +197,9 @@ way, and every stop ends with exactly one terminal event.
 
 - An update is two steps for the operator: run `./update.sh` (or the
   launcher) and choose **Update**. The manual backup block and the manual
-  rollback block leave the docs; the only manual step left is the one
-  command an incomplete rollback prints.
+  rollback block leave the docs; the only manual steps left are the one
+  command an incomplete rollback prints and running the update again, which
+  finishes the rollback.
 - Every update needs room for its backup, and a large install on a small
   disk sets `ORBIT_BACKUP_DIR` to a disk with room. Every update takes a few
   minutes of downtime for the backup, and one more container start for the
@@ -184,7 +212,9 @@ way, and every stop ends with exactly one terminal event.
 - A rollback after the new build started returns the data to the moment of
   the backup. A resumed update says when its backup was taken before it asks.
 - The event stream gains the `backup` phase, the plan line, the backup line
-  and the rollback line, all additive (`docs/engine-events.md`).
+  and the rollback line, all additive (`docs/engine-events.md`). A run that
+  finishes an interrupted rollback prints its `update rollback` line with no
+  plan line before it.
 - A release that changes the database engine image must keep the previous
   cluster's data directory until its update is healthy, so the rollback can
   start the previous engine on it; the upgrade matrix proves it per release
@@ -206,6 +236,16 @@ way, and every stop ends with exactly one terminal event.
 - **Keep rolling forward after the commit (#1518).** A half-updated folder
   with a failed build and Repair as the next step was the harm this change
   exists to remove. Rejected for the window before the gate.
+- **Set an interrupted rollback's record aside, or leave the way out to
+  `restore.sh` and Repair.** Once the files are put back, the folder's
+  `restore.sh` and Repair are the previous release's and know nothing of the
+  record, and a check that only looks at the folder cannot tell whether the
+  data was put back. Only the rollback can finish a rollback. Rejected.
+- **The restore marker as the "do not start" signal.** v0.3.8's Repair
+  ignores it, and v0.3.9's tells the person to run `restore.sh --finish` or
+  `--recover`, which removes it. The staging-named folder is the one signal
+  both obey, at the cost that their Repair describes it as a leftover from
+  an unfinished install. Rejected.
 - **The rollback's file put-back as a new engine command.** The previous
   image has no such command, and the new image is the build that has just
   failed. The installer is fetched fresh for every update and already puts

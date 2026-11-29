@@ -338,9 +338,17 @@ update again from the same folder. It reads the record and:
   middle. It prints the command that finishes the stopped update, for
   example `ORBIT_VERSION=v0.3.11 ./update.sh`; run that, then update again
   for the newer release.
-- **The stopped update was putting the old version back:** it changes
-  nothing and prints the command for where that stopped:
-  `Orbit installer: The last update's rollback was interrupted. Keep Orbit stopped and run <command>, then run the update again.`
+- **The stopped update was putting the old version back:** it finishes
+  that, and does not update. If it has to restore the update's backup
+  again, it first names the backup and when it was taken, and asks
+  **Finish putting the previous version back?** Only `yes` goes on;
+  anything else changes nothing. With no terminal it cannot ask: it changes
+  nothing and prints `ORBIT_FINISH_ROLLBACK=yes ./update.sh`, the command
+  that says yes. If a restore of the backup is still unfinished, it changes
+  nothing and says to run `bash scripts/restore.sh --recover` first. Do not
+  start Orbit by hand in the meantime. Once the old version is back, run the
+  update again for the new one. See
+  [Go back after a failed update](upgrades-and-backups.md#go-back-after-a-failed-update).
 - **Another update is still running in the folder:** it changes nothing and
   names that process; wait for it to finish.
 - **The stopped update was writing its files, or left something that does
@@ -350,6 +358,11 @@ update again from the same folder. It reads the record and:
 While an update is unfinished, Repair reports `update-unfinished` and says
 what to run, and makes no change of its own except putting back the files of
 an update that was stopped while writing them.
+
+While an interrupted rollback still has the backup to restore, the folder
+holds `.orbit-install-staging.rollback`, a "do not start" guard with a
+`README.txt` that says so. Leave it: the update removes it once the backup
+is restored. Repair from the old version obeys it and does not start Orbit.
 
 An update made by an installer older than this release kept no record. If it
 stopped before the containers were replaced, the next run may refuse because
