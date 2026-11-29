@@ -374,3 +374,47 @@ describe("the real v0.3.9 Repair on the body's folder (control: the fixture is t
     expect(existsSync(join(targetDir, ".orbit-secrets"))).toBe(false);
   });
 });
+
+// #2010: when `stat -c %a` gives no mode for a held file, that file does not count as matching, in both
+// comparison functions. The functions are sourced out of repair.sh and run in a fixture folder where a stub
+// `stat`, first on PATH, fails with no output for `-c %a` on both sides and passes every other call through.
+describe("a held file whose mode cannot be read is not a match (#2010)", () => {
+  const REPAIR = join(repoDir, "scripts", "repair.sh");
+  const FUNCTIONS = ["restore_transaction_originals_match_live", "restore_transaction_copy_matches_live"];
+  const unreadableMode = (name) => {
+    const targetDir = makeFixture();
+    const stubDir = join(targetDir, "..", `stat-stub-${name}-${process.pid}`);
+    mkdirSync(stubDir, { recursive: true });
+    writeFileSync(join(stubDir, "stat"), '#!/bin/bash\nfor arg in "$@"; do [[ "$arg" == "%a" ]] && exit 1; done\nexec /usr/bin/stat "$@"\n', { mode: 0o755 });
+    mkdirSync(join(targetDir, STAGING, "rollback", "original"), { recursive: true });
+    // One held file, byte for byte and mode for mode the same as the live one.
+    writeFileSync(join(targetDir, "update.sh"), "#!/bin/sh\necho live\n", { mode: 0o644 });
+    mkdirSync(dirname(join(targetDir, STAGING, "rollback", "original", "update.sh")), { recursive: true });
+    cpSync(join(targetDir, "update.sh"), join(targetDir, STAGING, "rollback", "original", "update.sh"));
+    chmodSync(join(targetDir, STAGING, "rollback", "original", "update.sh"), 0o644);
+    return { targetDir, stubDir };
+  };
+  const call = (name, withStub) => {
+    const { targetDir, stubDir } = unreadableMode(name);
+    const script = [
+      "set -u",
+      `eval "$(awk '/^${name}\\(\\) \\{/{p=1} p{print} p&&/^\\}/{exit}' "$REPAIR")"`,
+      'restore_transaction_paths=(update.sh)',
+      `${name} "${STAGING}" 2>/dev/null`,
+    ].join("\n");
+    const env = { ...process.env, REPAIR, PATH: withStub ? `${stubDir}:${process.env.PATH}` : process.env.PATH };
+    return spawnSync("bash", ["-c", script], { cwd: targetDir, env, encoding: "utf8" });
+  };
+
+  it("restore_transaction_originals_match_live: no mode on either side is a mismatch", () => {
+    expect(call(FUNCTIONS[0], false).status, "control: with a working stat the identical pair matches").toBe(0);
+    const result = call(FUNCTIONS[0], true);
+    expect(result.status, `an unverified pair was treated as matching\n${result.stderr}`).not.toBe(0);
+  });
+
+  it("restore_transaction_copy_matches_live: no mode on either side is a mismatch", () => {
+    expect(call(FUNCTIONS[1], false).status, "control: with a working stat the identical pair matches").toBe(0);
+    const result = call(FUNCTIONS[1], true);
+    expect(result.status, `an unverified pair was treated as matching\n${result.stderr}`).not.toBe(0);
+  });
+});
