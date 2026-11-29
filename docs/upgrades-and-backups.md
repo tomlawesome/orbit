@@ -4,8 +4,10 @@ How to update Orbit, how to back it up, and how to go back if an update goes
 wrong. Run every command on this page from the deployment directory, the one
 you installed into.
 
-The short version: back up, check the backup, update, and check that Orbit
-is healthy and you can sign in. Keep the backup until you are sure.
+The short version: run `./update.sh` and choose **Update**. The update takes
+and checks a backup first, checks that the new version is healthy, and puts
+the old version back if it is not. Keep the backup it names until you are
+sure.
 
 ## Back up
 
@@ -57,33 +59,116 @@ open. See
 
 ## Update
 
-1. Back up, and check the backup, as above.
-2. Keep a copy of your settings next to it, in the same directory as the
-   backup (`backups`, or your `ORBIT_BACKUP_DIR`). The copy records exactly
-   which build was running, so you can go back to it:
-   ```sh
-   umask 077
-   mkdir -p backups
-   cp .env-orbit backups/orbit-pre-upgrade.env
-   ```
-3. Run `./update.sh` in the deployment directory, and choose **Update**:
-   ```sh
-   ./update.sh
-   ```
-   It first updates itself from its fixed address on GitHub, then runs the
-   current installer for that directory, with the same checks as the
-   install line in [Installing Orbit](installing.md#install). If it cannot
-   download its newest copy, it says so and stops without running anything;
-   run it again once the network is back. A
-   deployment installed before `update.sh` was shipped does not have it:
-   run that install line in the deployment directory instead, once.
+Run `./update.sh` in the deployment directory, and choose **Update**:
 
-If it stops part-way, run the update again; see
+```sh
+./update.sh
+```
+
+It first updates itself from its fixed address on GitHub, then runs the
+current installer for that directory, with the same checks as the install
+line in [Installing Orbit](installing.md#install). If it cannot download its
+newest copy, it says so and stops without running anything; run it again
+once the network is back. A deployment installed before `update.sh` was
+shipped does not have it: run that install line in the deployment directory
+instead, once.
+
+That is all you do. The update takes its own backup and checks it before it
+changes anything, checks that the new version is healthy, and puts the old
+version back if it is not. You do not need to back up first, and there is no
+way to update without a backup.
+
+**What you see first.** The update makes every check that changes nothing
+before it asks you anything. From a terminal it then shows the folder it
+will change, the version installed now, the version it will install, and
+where the backup goes:
+
+```text
+Update Orbit
+
+  Folder      /srv/orbit
+  Installed   v0.3.9  (build sha256:…)
+  Update to   v0.3.11  (build sha256:…)
+  Backup to   /srv/orbit/backups (needs about 1.2 GB; 48.0 GB free)
+
+Orbit stops for a few minutes while a backup is taken and checked, then starts
+on the new version. If the new version is not healthy within five minutes, the
+update puts the old version back, with your settings and data as they were.
+```
+
+(The builds are shown in full; they are shortened here.) The exact build
+lines follow, then **Start the update?** No ends the update with nothing
+changed. The folder is the deployment directory's full path: check that it
+is the one you meant.
+
+**The backup.** The update needs room for its backup: about twice the size
+of the database and the documents, measured before it asks. With less free
+space than that, it stops before anything changes:
+
+```text
+Orbit installer: Not enough room for the backup: about 1.2 GB is needed in /srv/orbit/backups and 819.2 MB is free. Free some space, or set ORBIT_BACKUP_DIR to a folder with room, then run the update again.
+```
+
+Putting the old version back needs about as much room again. When there is
+room for the backup but not for that, the update still goes on, and the
+screen says so under the backup line: `If the update had to be rolled back,
+about 1.2 GB more would be needed here; the rollback would then stop and say
+what to do instead.`
+
+Once you say yes, the update runs `scripts/backup.sh`, which stops Orbit
+for the copy and starts it again, then `scripts/backup.sh --verify` on the
+file it made. The backup is an ordinary one, in `backups/` (or your
+`ORBIT_BACKUP_DIR`) with the usual name, and Orbit never deletes it. If the
+backup or its check fails, the update stops there and is not applied, and
+Orbit is started again. If Orbit's database is not running, the update
+cannot take the backup and stops before anything changes:
+`Orbit installer: Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again.`
+When the update has finished it names the backup:
+`The backup taken before this update is /srv/orbit/backups/orbit-20261127-101500.tar. Keep it until you are sure the new version is right; it is an ordinary Orbit backup.`
+The backup holds the data; your settings and secrets are kept separately,
+in `orbit-install-backups/`, until the update is over.
+
+**The health check.** Once the new version is started, the update waits for
+the database, then for Orbit itself: its container must be running the new
+build, and `/api/health` must answer ready (or maintenance, for a deployment
+in maintenance mode) three times in a row with no restart between. It waits
+up to five minutes; `ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS` (1 to 900)
+changes that. A container that stops or keeps restarting ends the wait at
+once. The optional document services are not part of this check: once Orbit
+itself is healthy the update is kept, and an optional service that does not
+start is reported for Repair.
+
+**The rollback.** If the new version is not healthy, or the update fails or
+is interrupted once the new files are in place, the update puts the old
+version back by itself. (Before the new files are in place, a failure
+changes nothing.) It stops Orbit, puts back every file it replaced,
+`.env-orbit` and `.orbit-secrets/` included, moves any file the new version
+added into `orbit-install-backups/<date and time>/update-added/`, makes the
+old version's containers again and, if the new version had been started,
+restores the database and documents from the backup. It then checks the old
+version's health the same way. It never downloads anything to do this. A
+second Ctrl-C does not cut it short. It ends like this:
+
+```text
+Orbit installer: the update to v0.3.11 failed: Orbit did not report ready within 300 s.
+Orbit installer: the previous version, v0.3.9, is running again with your settings and data as they were before the update (data restored from /srv/orbit/backups/orbit-20261127-101500.tar).
+Orbit installer: nothing more to do now. Run the update again later; keep the lines above if you ask for help.
+```
+
+The backup is kept. Anything you typed for settings during the failed
+update is asked again next time. If the rollback itself cannot finish, see
+[Go back after a failed update](#go-back-after-a-failed-update).
+
+**If it stops part-way** (a power cut, a reboot), run the update again: it
+reads the record the stopped update left and either starts afresh or carries
+that update on, with its backup as the way back. An update stopped while it
+was putting the old version back is finished the same way: the next run
+finishes putting the old version back, and does not update. See
 [If an update stops](installing.md#if-an-update-stops).
 
-Afterwards, open Orbit, check `/api/health`, and sign in. Keep using
-`docker compose --env-file .env-orbit` from the deployment directory, with no
-`--project-name`, so every command finds the same containers and data.
+Keep using `docker compose --env-file .env-orbit` from the deployment
+directory, with no `--project-name`, so every command finds the same
+containers and data.
 
 ### Update from no more than three releases back
 
@@ -118,32 +203,74 @@ background, about 200 documents a minute. A value Orbit cannot read is
 reported on the administrator diagnostics and cleared by the same background
 work, so the count only ever falls. Run the update again later. If
 Orbit is locked because its household key is missing, restore the key and let
-Orbit run first. If the database was not running, the installer cannot ask:
-it says so on one line and goes on. To have it checked, start Orbit before you
-update.
+Orbit run first. If the database is not running, the installer cannot ask,
+and the update stops before anything changes, with the line about the backup
+above: start Orbit, then run the update again.
 
 ## Go back after a failed update
 
-If Orbit has started on the new build but the database update or sign-in then
-fails, stop it and restore both the backup and the saved settings:
+An update that fails puts the old version back by itself (see
+[Update](#update)); there is nothing to do by hand. You need this section
+only when that rollback could not finish. Orbit is then left stopped, and
+the installer's last lines say what could not be put back, what stands, and
+the one command to run, for example:
 
-```sh
-docker compose --env-file .env-orbit stop orbit-app
-cp backups/orbit-pre-upgrade.env .env-orbit
-chmod 600 .env-orbit
-docker compose --env-file .env-orbit pull orbit-app
-bash scripts/restore.sh backups/orbit-YYYYMMDD-HHMMSS.tar
+```text
+Orbit installer: the update to v0.3.11 failed: Orbit did not report ready within 300 s.
+Orbit installer: the previous version, v0.3.9, could not be put back: the restore of the backup did not finish.
+Orbit installer: Orbit is stopped. Files: the previous version's. Containers: stopped, except the database. Data: the restore of /srv/orbit/backups/orbit-20261127-101500.tar was interrupted.
+Orbit installer: run this in a terminal, from this folder:
+Orbit installer:   bash scripts/restore.sh --recover
+Orbit installer: then run the update again from this folder: it finishes putting the previous version back before it does anything else.
 ```
 
-Use the backup you made in step 1 of the update. The saved `.env-orbit`
-names the previous build exactly, so do not swap in a version name or edit
-only `ORBIT_IMAGE`. Type `RESTORE` when it asks. Then check `/api/health`,
-check that you can sign in on the previous build, and only then delete the
-saved copy:
+Follow those lines: run the command they give, in a terminal, from the
+deployment directory, then run the update again. Keep the lines if you ask
+for help. The command is one of these:
 
-```sh
-rm -f backups/orbit-pre-upgrade.env
+- `bash scripts/restore.sh --recover` (with `ORBIT_BACKUP_DIR=` in front when
+  your backups are not in `backups/`): the restore of the backup was
+  interrupted. This puts back the state from before that restore, as in
+  [Restore](#restore).
+- `docker pull <image>`: an image the old version needs is no longer on this
+  machine, and a rollback never downloads one.
+- `bash scripts/repair.sh --check`: anything else, a restore that failed or
+  never ran included. Repair says what stands. You do not restore the backup
+  yourself: the update restores it when you run it again.
+
+**Then run the update again.** That run finishes putting the old version
+back, and does nothing else: it does not update. If it has to restore the
+backup again, it first names the backup and when it was taken, because
+anything Orbit stored after that is lost, and asks:
+
+```text
+Orbit installer: an earlier update in this folder, to v0.3.11, failed, and putting the previous version, v0.3.9, back was interrupted. This run finishes that; it does not update.
+Orbit installer: it restores the backup /srv/orbit/backups/orbit-20261127-101500.tar, taken 27 November 2026, 10:15. Anything Orbit stored after that is lost.
+Finish putting the previous version back? Only "yes" does; anything else changes nothing [yes/N]:
 ```
+
+Only `yes` goes on. Any other answer changes nothing, and Orbit stays
+stopped until you run the update again. Where it cannot ask, with no
+terminal, it changes nothing and prints the command to run instead:
+`ORBIT_FINISH_ROLLBACK=yes ./update.sh`. Setting `ORBIT_FINISH_ROLLBACK=yes`
+is your yes. If the backup does not need restoring again, it asks nothing
+and says so (`Your data is not changed.`). If a restore of the backup is
+still unfinished, it changes nothing and says to run
+`bash scripts/restore.sh --recover` first.
+
+When it has finished, it says `Orbit installer: the update to v0.3.11 that failed earlier has now been undone.`
+and the old version is running. Run the update again later for the new
+version: that is a fresh update, with its own backup. If it could not
+finish this time either, it says so with the same kind of lines as above;
+follow them again.
+
+**Do not start Orbit by hand** until the update has finished putting the
+old version back: the database may still hold what the new version wrote.
+While that is so, the deployment directory holds a folder
+`.orbit-install-staging.rollback`, with a `README.txt` that says the same.
+Leave it there: the update removes it itself. Repair from the old version
+may list it as left over from an unfinished install and plan to put that
+install's files back; that step fails without changing anything.
 
 If restore.sh says outgoing mail is not set up, enter the SMTP password
 again in Administration > Mail. A backup taken before the update that moved

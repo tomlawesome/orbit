@@ -200,6 +200,16 @@ docker compose --env-file .env-orbit --profile ai-model-pull \
 has the detail, including machines with no internet access. Downloaded
 models stay in their volume when the model server is removed.
 
+## Update
+
+Run `./update.sh` in the deployment directory and choose **Update**. From a
+terminal it first shows the folder, the version installed, the version it
+will install and where the backup goes, and asks before it changes anything.
+It then takes a backup and checks it, installs the new version, checks that
+Orbit is healthy, and puts the old version back by itself if it is not.
+[Upgrades and backups](upgrades-and-backups.md#update) has the detail,
+including what to do if putting the old version back cannot finish.
+
 ## Before the first real use
 
 1. Open Orbit at its HTTPS address and sign in, with Orbit's own accounts or
