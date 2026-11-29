@@ -451,12 +451,15 @@ Run the update again from this folder (./update.sh). It finishes putting the pre
 # engine is told its name (update_guard_alone).
 update_guard_plan_kept=0
 
-# installer-ui.sh renders this script's own phases (build note F6). It is
-# sourced only from the deployment the engine has just committed, which the
-# engine copied out of the verified image at the asset's checked mode, and
-# only after bash -n: never from a deployment copy before the engine has
-# replaced it. Until then events are queued, and replayed here, exactly as
-# before; a failure before this point prints them as plain lines.
+# installer-ui.sh renders this script's own phases (build note F6). Here
+# it is sourced only from the deployment the engine has just committed,
+# which the engine copied out of the verified image at the asset's checked
+# mode, and only after bash -n. Until then events are queued, and replayed
+# here, exactly as before; a failure before this point prints them as plain
+# lines. One other path sources the folder's copy from before this run:
+# update_load_reader (#1988 ruling S), for a run that finishes an
+# interrupted rollback and has no engine run, only to ask its one question;
+# it never loads the UI, so that run's events stay plain.
 load_installer_ui() {
   local candidate="scripts/installer-ui.sh"
 
@@ -3567,24 +3570,41 @@ update_guard_exact() {
   [[ "$content" == "$update_guard_text" ]]
 }
 
+# update_guard_emptied: the guard's folder alone, a real folder holding
+# nothing: what a removal of the guard that stopped part way leaves (its
+# README.txt gone first). Reads only.
+update_guard_emptied() {
+  local guard="${target_dir}/${update_guard_name}" saved_options
+  local -a entries=()
+  [[ -d "$guard" && ! -L "$guard" ]] || return 1
+  saved_options="$(shopt -p nullglob dotglob)" || true
+  shopt -s nullglob dotglob
+  entries=("$guard"/*)
+  eval "$saved_options"
+  ((${#entries[@]} == 0))
+}
+
 # update_guard_make: ruling T. The guard, made after the rollback's stop
 # and before its files step: the folder, then README.txt by temporary file
-# and rename. One already there in its exact shape is kept; anything else
-# there, or a step that fails, and it is not made (what was made goes).
+# and rename. One already there in its exact shape is kept, and an emptied
+# one is filled again; anything else there, or a step that fails, and it is
+# not made (a folder this call made goes).
 update_guard_make() {
-  local guard="${target_dir}/${update_guard_name}" tmp=""
+  local guard="${target_dir}/${update_guard_name}" tmp="" made=0
   if [[ -e "$guard" || -L "$guard" ]]; then
-    update_guard_exact
-    return
+    ! update_guard_exact || return 0
+    update_guard_emptied || return 1
+  else
+    held_or_plain mkdir -m 700 -- "$guard" || return 1
+    made=1
   fi
-  held_or_plain mkdir -m 700 -- "$guard" || return 1
   if held_or_plain chmod 700 -- "$guard" && held_capture_line 0 mktemp "${guard}/README.txt.XXXXXX" &&
     tmp="$held_out" && [[ -n "$tmp" ]] && printf '%s' "$update_guard_text" >"$tmp" &&
     held_or_plain chmod 600 -- "$tmp" && held_or_plain mv -f -- "$tmp" "${guard}/README.txt"; then
     return 0
   fi
   [[ -z "$tmp" ]] || held_or_plain rm -f -- "$tmp" || true
-  held_or_plain rmdir -- "$guard" 2>/dev/null || true
+  ((made == 0)) || held_or_plain rmdir -- "$guard" 2>/dev/null || true
   return 1
 }
 
@@ -3626,9 +3646,12 @@ update_finish_rollback() {
   local dir="$1" step="${ur[step]:-}" reached="${ur[reached]:-}" from_image="${ur[from-image]:-}" to_image="${ur[to-image]:-}"
   local backup="${ur[backup]:-}" volume="${ur[database-volume]:-}" to_version="${ur[to-version]:-}" live_image="" restore=0
   local from_version=none taken="an unknown time" mtime command quoted_dir quoted_backup="" saved_options answer="" yes=0
-  local terminal_fd="" saved_terminal="" data_sentence=""
+  local terminal_fd="" saved_terminal="" data_sentence="" backup_folder="$update_backup_dir" journal_folder="" record_text="" claimed=0
   local -a staging_entries=()
   to_version="${to_version//[[:cntrl:]]/}"
+  # The record as the checks read it: the take-over goes on only while it
+  # is still this, byte for byte (S step 4, "as in G and L").
+  bounded_head 10 65536 "${dir}/update-record" 2>/dev/null && record_text="$held_out"
   # 1. The record: its step, reached, from-image, database-volume line and,
   # when the backup is to be restored, an absolute backup path.
   case "$step" in stop | files | containers | data | health) ;; *) update_refuse_repair "$update_does_not_match_text" ;; esac
@@ -3653,16 +3676,30 @@ update_finish_rollback() {
   staging_entries=(.orbit-install-staging*)
   eval "$saved_options"
   if ((${#staging_entries[@]} > 0)); then
-    if ! { ((${#staging_entries[@]} == 1)) && [[ "${staging_entries[0]}" == "$update_guard_name" ]] && update_guard_exact; }; then
+    # An emptied guard is one whose removal stopped part way: the run that
+    # removes it again is this one.
+    if ! { ((${#staging_entries[@]} == 1)) && [[ "${staging_entries[0]}" == "$update_guard_name" ]] &&
+      { update_guard_exact || update_guard_emptied; }; }; then
       update_refuse_repair "$update_does_not_match_text"
     fi
   fi
-  # No restore under way: the installer never touches one.
-  if [[ -e .orbit-restore-pending || -L .orbit-restore-pending || -e "${update_backup_dir}/.orbit-restore/restore.journal" ||
-    -L "${update_backup_dir}/.orbit-restore/restore.journal" ]]; then
+  # No restore under way: the installer never touches one. Its journal is
+  # looked for in the folder of the record's backup, where the update's own
+  # ORBIT_BACKUP_DIR put it, and in this run's; the command names the
+  # folder that holds it (the record's, for the marker alone).
+  if [[ "$backup" == /?*/* && "$backup" != *[[:cntrl:]]* ]]; then backup_folder="${backup%/*}"; fi
+  journal_folder=""
+  for quoted_dir in "$backup_folder" "$update_backup_dir"; do
+    if [[ -e "${quoted_dir}/.orbit-restore/restore.journal" || -L "${quoted_dir}/.orbit-restore/restore.journal" ]]; then
+      journal_folder="$quoted_dir"
+      break
+    fi
+  done
+  if [[ -n "$journal_folder" || -e .orbit-restore-pending || -L .orbit-restore-pending ]]; then
+    [[ -n "$journal_folder" ]] || journal_folder="$backup_folder"
     command="bash scripts/restore.sh --recover"
-    printf -v quoted_dir '%q' "$update_backup_dir"
-    [[ "$update_backup_dir" == "${target_dir}/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
+    printf -v quoted_dir '%q' "$journal_folder"
+    [[ "$journal_folder" == "${target_dir}/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
     rollback_recovery_command="$command"
     update_refuse_earlier repair "The last update's rollback was interrupted. Keep Orbit stopped and run ${command} (or bash scripts/restore.sh --finish if Orbit is running the restored data), then run the update again."
   fi
@@ -3727,6 +3764,7 @@ update_finish_rollback() {
   update_record_to_image="$to_image"
   update_to_version="$to_version"
   update_backup_path="$backup"
+  update_backup_dir="$backup_folder"
   update_files_dir="orbit-install-backups/${dir##*/}/files"
   update_record_state="rolling-back"
   update_rollback_reached="$reached"
@@ -3741,13 +3779,37 @@ update_finish_rollback() {
   # that run is dead (its record is being taken over).
   held_or_plain rm -f -- "$dir"/update-record.?????? "$dir"/update-added.list.?????? "$dir"/.held-out.* 2>/dev/null || true
   update_reclaim_dead_lock
-  if ! update_write_record rolling-back "$step"; then
+  # The claim, as G's: under the deploy lock, the record read again and
+  # written with this run's pid only while it is still what the checks read.
+  # Another run may have finished it, or claimed it, while this one waited
+  # at the question.
+  if ! deploy_lock_take; then
     hold_end
     update_record=""
     update_record_state=""
     rollback_recovery_command="bash scripts/repair.sh --check"
     fail_with failure repair "The earlier update's record, $(printf '%q' "${dir}/update-record"), could not be written, so that update was not carried on. Run Repair from this folder to see what stands."
   fi
+  if [[ -n "$record_text" ]] && bounded_head 10 65536 "${dir}/update-record" 2>/dev/null && [[ "$held_out" == "$record_text" ]]; then
+    claimed=1
+  fi
+  if ((claimed == 0)); then
+    deploy_lock_release
+    hold_end
+    update_record=""
+    update_record_state=""
+    if update_parse_record "${dir}/update-record" && update_record_is_live; then update_refuse_running "${ur[pid]:-}"; fi
+    update_refuse_repair "$update_does_not_match_text"
+  fi
+  if ! update_write_record rolling-back "$step"; then
+    deploy_lock_release
+    hold_end
+    update_record=""
+    update_record_state=""
+    rollback_recovery_command="bash scripts/repair.sh --check"
+    fail_with failure repair "The earlier update's record, $(printf '%q' "${dir}/update-record"), could not be written, so that update was not carried on. Run Repair from this folder to see what stands."
+  fi
+  deploy_lock_release
   # T: the guard stands only while a restore is still to do.
   ((restore == 1)) || update_guard_remove || true
   update_roll_back || true
@@ -5050,6 +5112,7 @@ rollback_stop_all() {
 # the restore has exited 0.
 update_roll_back() {
   local reached="$update_record_state" files="${update_files_dir}" from_image="" project="" status=0 work="" quoted_backup quoted_dir volume restore=0
+  local stop_step=stop files_step=files containers_step=containers guard_left
   [[ "$update_finishing" != 1 ]] || reached="$update_rollback_reached"
   printf -v quoted_backup '%q' "$update_backup_path"
   printf -v quoted_dir '%q' "$update_backup_dir"
@@ -5062,6 +5125,10 @@ update_roll_back() {
     if [[ "$update_finishing" == 1 && "$update_finish_step" == health ]]; then
       rb_data=restored
       rb_data_text="restored from ${quoted_backup}"
+      # #1988 ruling S: `health` says the restore succeeded. The steps run
+      # again before it keep that in the record, so a run killed in them
+      # never leaves one that would restore the backup a second time.
+      stop_step=health files_step=health containers_step=health
     else
       restore=1
     fi
@@ -5107,7 +5174,7 @@ update_roll_back() {
   rb_what_failed="Orbit's containers could not be stopped"
   # A step whose record cannot be written is not taken: here compose stop
   # did not run, so the containers are not known to be stopped.
-  if ! update_write_record rolling-back stop; then
+  if ! update_write_record rolling-back "$stop_step"; then
     rb_containers=unknown
     rb_containers_text="may still be running"
     return 1
@@ -5124,7 +5191,7 @@ update_roll_back() {
   # which does not read the record; the guard holds its start back. If it
   # cannot be made, the files step is not taken.
   if ((restore == 1)); then update_guard_make || return 1; fi
-  update_write_record rolling-back files || return 1
+  update_write_record rolling-back "$files_step" || return 1
   if ! rollback_put_back_files "$files"; then
     if [[ -n "$rb_added_stuck" ]]; then
       rb_files=restored
@@ -5138,7 +5205,7 @@ update_roll_back() {
   # 3. containers, from the previous files and image
   rb_what_failed="the previous version's containers could not be created or its database did not start"
   export ORBIT_IMAGE="$from_image"
-  update_write_record rolling-back containers || return 1
+  update_write_record rolling-back "$containers_step" || return 1
   # Decision A: `up` creates a missing volume, so the database volume the
   # update attached to must still be there, by its exact name, first.
   # #1988 ruling S: the record's database-volume (a finishing run has no
@@ -5213,8 +5280,16 @@ update_roll_back() {
   rb_what_failed="the previous version did not report ready within ${app_readiness_timeout_seconds} s"
   update_write_record rolling-back health || { rollback_stop_app; return 1; }
   # T: the data is the backup's now, so a start is safe: the guard goes
-  # before Compose starts anything.
+  # before Compose starts anything. One still there (a removal that stopped
+  # part way) and the rollback stops here, the record kept at `health`, so
+  # the next run removes it and finishes ("after completion there is none").
   if ((restore == 1)); then update_guard_remove || true; fi
+  if [[ -e "${target_dir}/${update_guard_name}" || -L "${target_dir}/${update_guard_name}" ]]; then
+    printf -v guard_left '%q' "${target_dir}/${update_guard_name}"
+    rb_what_failed="the \"do not start\" guard, ${guard_left}, could not be removed"
+    rollback_stop_app
+    return 1
+  fi
   if ! rollback_compose "$compose_up_timeout_seconds" start; then
     rollback_stop_app
     return 1

@@ -447,12 +447,14 @@ The record must have `step` (one of the five), `reached` (`committed` or
 `started`), `from-image`, a `database-volume` line and, when the backup is
 restored, an absolute `backup` path; its `files/` must pass #1987's checks;
 the live `ORBIT_IMAGE` must be `from-image` or `to-image`; and the folder's
-staging entries must be none, or the guard alone in its exact shape. Each
-failing gives the "does not match its record" refusal. A restore under way
-(`.orbit-restore-pending` or `<backup-dir>/.orbit-restore/restore.journal`)
+staging entries must be none, or the guard alone in its exact shape (or
+emptied, as a removal that stopped part way leaves it). Each failing gives
+the "does not match its record" refusal. A restore under way
+(`.orbit-restore-pending`, or `<dir>/.orbit-restore/restore.journal` with
+`<dir>` the folder of the record's `backup` or this run's backup folder)
 gives, `action=repair`, the command as the `recovery-command:` line (with
-`ORBIT_BACKUP_DIR=<dir>` in front when the backup folder is not
-`<folder>/backups`):
+`ORBIT_BACKUP_DIR=<dir>` in front when the folder holding the journal, or
+for the marker alone the record's, is not `<folder>/backups`):
 
 ```
 Orbit installer: The last update's rollback was interrupted. Keep Orbit stopped and run bash scripts/restore.sh --recover (or bash scripts/restore.sh --finish if Orbit is running the restored data), then run the update again.
@@ -494,15 +496,23 @@ work: `Orbit installer: an earlier update in this folder, to <to-version>,
 failed, and putting the previous version, <from>, back was interrupted.
 This run finishes that; it does not update. Your data is not changed.`
 
-The work: the record is written with this run's pid (still `rolling-back`,
-the same `step` and `reached`), this run's own record and dated folder go,
-and a deploy lock whose owner line names the record's earlier pid, a process
+The work: under the deploy lock the record is read again and, only while it
+is byte for byte what the checks read, written with this run's pid (still
+`rolling-back`, the same `step` and `reached`); one another run finished or
+claimed meanwhile (while this one waited at the question) gives that run's
+running line when it is live, else the "does not match its record" refusal,
+nothing touched. This run's own record and dated folder go, and a deploy lock whose owner line names the record's earlier pid, a process
 that no longer exists, is taken back by rename as a stale one is (not
 waited out); then #1987's rollback runs again from its first step, held, with `reached`
 from the record and the volume from `database-volume`: its checks, `stop`,
 `files`, `containers`, `data` only when the backup is restored, `health`,
-each recorded before it is taken. The guard is made again when the backup is
-still to be restored, and one left beside `step=health` is removed. Staged
+each recorded before it is taken; from `step=health` the steps before it are
+recorded as `health`, so a kill in them never loses that the restore
+succeeded. The guard is made again when the backup is still to be restored
+(an emptied one filled again), and one left beside `step=health` is removed.
+A guard still there when the services are to start (its removal failed)
+stops the rollback, `result=incomplete`, the record kept at `step=health`,
+so the next run removes it and finishes. Staged
 copies a killed put-back left (`<name>.orbit-rollback.<old pid>`) are
 removed under the deploy lock before staging again. It needs nothing from
 the new image: no plan run, no engine run, no backup, no pull, and no plan
@@ -1834,10 +1844,11 @@ wait for it to finish.`; for `committed` or `started`, run the update again
 from the folder (it carries on, or puts the previous version back) and the
 record's backup is the way back; for `rolling-back` (#1988 ruling S, note
 75029), with a restore under way (`.orbit-restore-pending` or the restore
-journal), `The last update's rollback was interrupted. Keep Orbit stopped and
+journal, looked for in the folder of the record's `backup` and in Repair's
+backup folder), `The last update's rollback was interrupted. Keep Orbit stopped and
 run bash scripts/restore.sh --recover (or bash scripts/restore.sh --finish if
 Orbit is running the restored data), then run the update again.`, with
-`ORBIT_BACKUP_DIR=<dir>` in front of the command when the backup folder is not
+`ORBIT_BACKUP_DIR=<dir>` in front of the command when that folder is not
 `<folder>/backups`, and otherwise `The last update failed and putting the
 previous version back was interrupted. Keep Orbit stopped and run the update
 again from this folder: it finishes putting the previous version back before

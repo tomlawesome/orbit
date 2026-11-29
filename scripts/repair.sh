@@ -4014,7 +4014,7 @@ staging_unfinished_copy() {
 
 check_update_unfinished() {
   local path dir line key state backup from to_image pid pid_start has_pid status marked=0 raise live command quoted_dir quoted_backup
-  local live_image="" previous_image="" unmarked_one=0 copy_image="" copy_text=""
+  local live_image="" previous_image="" unmarked_one=0 copy_image="" copy_text="" record_backups="" journal_backups=""
   local -a records=() staging=()
   update_unfinished_text=""
   update_unfinished_live_pid=""
@@ -4082,11 +4082,22 @@ check_update_unfinished() {
     if [[ "$state" == rolling-back ]]; then
       # #1988 ruling S: the next update finishes the rollback. Only a
       # restore under way has a command first: the update refuses until it
-      # is recovered.
-      if [[ -e .orbit-restore-pending || -L .orbit-restore-pending || -e "${backup_directory}/.orbit-restore/restore.journal" ]]; then
+      # is recovered. Its journal is in the folder of the record's backup,
+      # as install.sh reads it.
+      record_backups="$backup_directory"
+      if [[ "$backup" == /?*/* && "$backup" != *[[:cntrl:]]* ]]; then record_backups="${backup%/*}"; fi
+      journal_backups=""
+      for quoted_dir in "$record_backups" "$backup_directory"; do
+        if [[ -e "${quoted_dir}/.orbit-restore/restore.journal" || -L "${quoted_dir}/.orbit-restore/restore.journal" ]]; then
+          journal_backups="$quoted_dir"
+          break
+        fi
+      done
+      if [[ -n "$journal_backups" || -e .orbit-restore-pending || -L .orbit-restore-pending ]]; then
+        [[ -n "$journal_backups" ]] || journal_backups="$record_backups"
         command="bash scripts/restore.sh --recover"
-        printf -v quoted_dir '%q' "$backup_directory"
-        [[ "$backup_directory" == "$PWD/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
+        printf -v quoted_dir '%q' "$journal_backups"
+        [[ "$journal_backups" == "$PWD/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
         update_unfinished_text="The last update's rollback was interrupted. Keep Orbit stopped and run ${command} (or bash scripts/restore.sh --finish if Orbit is running the restored data), then run the update again."
       else
         update_unfinished_text="The last update failed and putting the previous version back was interrupted. Keep Orbit stopped and run the update again from this folder: it finishes putting the previous version back before it does anything else."
