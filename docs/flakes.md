@@ -983,3 +983,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## scripts/install.rollback.test.mjs "install.sh: the launcher going away does not stop the rollback (#1456) > with stdout and stderr both closed: a failure after the commit still restores the folder and removes the volumes"
 
 - 2026-11-29 · batch-a 5a8446a90 (the base-image pin and the change-log date only) · pipeline 5898 / fast 1/2 (job 71718, retried as job 71814) · the child was killed at runInstallSignalled's 30000 ms deadline on a loaded runner; the change touches none of it. First sighting.
+
+## tests/unit/v19-mail-sender-check.test.mjs (whole file: the beforeAll at :117 that imports the Svelte compiler)
+
+- 2026-11-29 · batch-a 5a8446a90 (the base-image pin and the change-log date only) · pipeline 5898 / fast 2/2 (job 71719, retried as job 71837) · "Hook timed out in 10000ms" in the beforeAll that imports the Svelte compiler, on a loaded runner, so the whole file failed; the change touches none of it. First sighting.
