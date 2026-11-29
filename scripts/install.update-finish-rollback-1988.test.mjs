@@ -919,7 +919,9 @@ describe("ruling S: two finishing runs on one record (#1988)", () => {
   function liveRun(folder, extra, marker) {
     const binDir = makeFakeBin();
     const logDir = scratchDir("log-1988-live");
-    const child = spawn("bash", [installScript, "--plain", "--update"], { cwd: folder.dir, env: { ...baseEnvironment(binDir, logDir), ...updateEnv(env(extra)) }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    // Each run has its own FAKE_STATE_DIR here, so the fake restore.sh would log there; point it at logDir,
+    // where restoreRuns reads, or every count from a live run reads none.
+    const child = spawn("bash", [installScript, "--plain", "--update"], { cwd: folder.dir, env: { ...baseEnvironment(binDir, logDir), ...updateEnv(env(extra)), FAKE_RESTORE_LOG: join(logDir, "restore.log") }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
