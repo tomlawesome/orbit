@@ -353,6 +353,7 @@ rollback_claim=none
 # The one command the person may need, offered as the recovery command: the
 # stop command when `down` failed, or the volume removal.
 rollback_recovery_command=""
+installer_failure_names_no_repair=0
 rollback_stop_command=""
 # complete or incomplete once rollback_fresh_install has run, and the
 # terminal event's action then.
@@ -602,7 +603,8 @@ fail() {
       ;;
     incomplete) print_rollback_obstacles ;;
     *)
-      if [[ "$action" == repair ]]; then
+      # #2010: not after the U refusal, which says not to run Repair.
+      if [[ "$action" == repair && "$installer_failure_names_no_repair" != 1 ]]; then
         printf 'Orbit installer: next action is the bounded Repair path; no deletion or credential reset is recommended.\n' >&2 || true
       fi
       ;;
@@ -3495,6 +3497,142 @@ update_staging_partial_seen() {
   [[ -e "$1/rollback/original.partial" || -L "$1/rollback/original.partial" ]]
 }
 
+# #2010: the paths Repair's restore-transaction may touch
+# (scripts/repair.sh, restore_transaction_paths): the engine's managed paths.
+# Only these decide whether an unverified copy matches the folder.
+readonly -a update_copy_paths=(
+  docker-compose.yml
+  docker-compose.mail.yml
+  docker-compose.kek-rotation.yml
+  docker-compose.no-document-key.yml
+  docker-compose.scanner-off.yml
+  .env-orbit.example
+  config/tika-config.json
+  scripts/configure.sh
+  scripts/installer-ui.sh
+  scripts/backup.sh
+  scripts/restore.sh
+  scripts/repair.sh
+  scripts/export-recovery-bundle.sh
+  scripts/import-recovery-bundle.sh
+  scripts/end-maintenance.sh
+  update.sh
+  .env-orbit
+  .orbit-secrets
+  .orbit-files
+)
+
+# update_staging_signed <staging> (#2010): the verified copy: the engine's
+# sign rollback/original.whole a regular file, not a link, in a real
+# rollback folder beside a real folder rollback/original, with no
+# original.partial. Its contents are not read.
+update_staging_signed() {
+  [[ -d "$1/rollback" && ! -L "$1/rollback" && -d "$1/rollback/original" && ! -L "$1/rollback/original" ]] &&
+    [[ ! -e "$1/rollback/original.partial" && ! -L "$1/rollback/original.partial" ]] &&
+    is_regular_non_symlink_file "$1/rollback/original.whole"
+}
+
+# update_staging_unverified <staging> (#2010): the old layout: a real folder
+# with no committed marker, a real rollback folder holding a real folder
+# original, no original.partial and no sign. Such a copy may have been
+# stopped part way; install.sh never reads or moves it as the previous files.
+update_staging_unverified() {
+  [[ -d "$1" && ! -L "$1" && ! -e "$1/committed" && ! -L "$1/committed" ]] &&
+    [[ -d "$1/rollback" && ! -L "$1/rollback" && -d "$1/rollback/original" && ! -L "$1/rollback/original" ]] &&
+    [[ ! -e "$1/rollback/original.partial" && ! -L "$1/rollback/original.partial" ]] &&
+    [[ ! -e "$1/rollback/original.whole" && ! -L "$1/rollback/original.whole" ]]
+}
+
+# update_tree_modes <dir>: each entry under <dir>, its type and mode, sorted.
+update_tree_modes() {
+  (set -o pipefail && cd -- "$1" && find . -mindepth 1 -printf '%P %y %m\n' | LC_ALL=C sort)
+}
+
+# update_copy_matches_live <staging> (#2010 case P): every file, folder and
+# entry the copy holds under update_copy_paths is in this folder at the same
+# place with the same type, mode and bytes. What the folder has and the copy
+# lacks is ignored; a copy holding none of the paths matches. A link on
+# either side, a path through a linked parent, or a read that fails, never
+# matches. Reads only.
+update_copy_matches_live() {
+  local original="$1/rollback/original" path copy live copy_modes live_modes entry listed
+  for path in "${update_copy_paths[@]}"; do
+    copy="${original}/${path}"
+    live="${target_dir}/${path}"
+    [[ -e "$copy" || -L "$copy" ]] || continue
+    [[ -e "$live" || -L "$live" ]] || return 1
+    [[ ! -L "$copy" && ! -L "$live" && ! -L "${copy%/*}" && ! -L "${live%/*}" ]] || return 1
+    [[ "$(stat -c %a -- "$copy" 2>/dev/null)" == "$(stat -c %a -- "$live" 2>/dev/null)" ]] || return 1
+    if [[ -f "$copy" ]]; then
+      [[ -f "$live" ]] && cmp -s -- "$copy" "$live" || return 1
+    elif [[ -d "$copy" ]]; then
+      [[ -d "$live" ]] || return 1
+      copy_modes="$(update_tree_modes "$copy")" || return 1
+      live_modes="$(update_tree_modes "$live")" || return 1
+      # Only folders and regular files in the copy; a link, or a name the
+      # listing splits, never matches.
+      [[ -z "$copy_modes" ]] || ! LC_ALL=C grep -Evq ' [fd] [0-7]+$' <<<"$copy_modes" || return 1
+      [[ -z "$(LC_ALL=C comm -23 <(printf '%s\n' "$copy_modes") <(printf '%s\n' "$live_modes"))" ]] || return 1
+      # The listing ends with "/", which no entry's name can be, only when
+      # find succeeded.
+      listed=0
+      while IFS= read -r -d '' entry; do
+        if [[ "$entry" == / ]]; then
+          listed=1
+          break
+        fi
+        cmp -s -- "${copy}/${entry}" "${live}/${entry}" || return 1
+      done < <(find "$copy" -mindepth 1 -type f -printf '%P\0' 2>/dev/null && printf '/\0')
+      ((listed == 1)) || return 1
+    else
+      return 1
+    fi
+  done
+  return 0
+}
+
+# update_refuse_unverified <staging> (#2010 case U): in the form of the
+# "does not match its record" refusal, with no command: the Repair of an
+# older release takes away what the copy lacks. Nothing is touched.
+update_refuse_unverified() {
+  local quoted
+  printf -v quoted '%q' "$1"
+  rollback_recovery_command=""
+  installer_failure_names_no_repair=1
+  update_refuse_earlier repair "an earlier install or update in this folder was stopped and left ${quoted}. An older release made it without marking its copy of the previous files as whole, so the copy may be incomplete; nothing was put back and nothing was touched. Do not run Repair on it: the Repair of an older release takes away files that are missing from the copy.
+Orbit installer: if Orbit is working, or you only want to update, move ${quoted} out of this folder and run the update again. To get a file back as it was, copy it by hand from ${quoted}/rollback/original. Keep the folder until Orbit is working."
+}
+
+# update_say_unverified_removed <quoted folder> (#2010 case P): the line.
+update_say_unverified_removed() {
+  printf 'Orbit installer: an earlier install or update in this folder was stopped and left %s. Every file in its copy of the previous files matches the one in this folder, so there was nothing to put back. It was removed; nothing else was touched.\n' "$1" >&2 || true
+}
+
+# update_screen_unverified <staging> (#2010), before the plan run: P is
+# removed whole under the deploy lock, the folder read again under it, and
+# said; a plan-only run removes nothing and names the folder to the engine.
+# U is refused. Returns only for P.
+update_screen_unverified() {
+  local quoted ok=1
+  update_copy_matches_live "$1" || update_refuse_unverified "$1"
+  if [[ "$plan_only" == 1 ]]; then
+    [[ "$update_guard_plan_kept" == 1 ]] || update_resume_staging="$1"
+    return 0
+  fi
+  printf -v quoted '%q' "$1"
+  deploy_lock_take ||
+    update_refuse_repair "The deploy lock could not be taken to finish an earlier update's files in ${quoted}, so this update did not start. Run Repair from this folder to see what stands."
+  if update_staging_unverified "$1" && ! update_copy_matches_live "$1"; then
+    deploy_lock_release
+    update_refuse_unverified "$1"
+  fi
+  { update_staging_unverified "$1" && rm -rf -- "$1"; } || ok=0
+  deploy_lock_release
+  ((ok == 1)) ||
+    update_refuse_repair "An earlier update's staging folder, ${quoted}, changed or could not be tidied while this update was finishing its files, so this update did not start. Run Repair from this folder to see what stands."
+  update_say_unverified_removed "$quoted"
+}
+
 # update_copy_names_image <dir> <to-image>: ruling Q's check on M (b): the
 # copy's .env-orbit is a regular file and its ORBIT_IMAGE the record's
 # to-image, so the copy is as that update left the files.
@@ -3986,7 +4124,15 @@ update_read_earlier_records() {
   update_set_aside=() update_others_seen=()
   update_resume=0
   if [[ ! -d "$root" || -L "$root" ]]; then
-    [[ "$mode" != probe ]] || update_guard_alone
+    if [[ "$mode" == probe ]]; then
+      update_guard_alone
+    else
+      # #2010: no record: an old-layout folder is P or U here.
+      update_read_staging
+      if ((staging_count == 1 && staging_real == 1)) && update_staging_unverified "$staging_path"; then
+        update_screen_unverified "$staging_path"
+      fi
+    fi
     return 0
   fi
   saved_options="$(shopt -p nullglob)" || true
@@ -4044,7 +4190,13 @@ update_read_earlier_records() {
       return 0
     fi
   fi
-  ((${#active[@]} > 0)) || return 0
+  if ((${#active[@]} == 0)); then
+    # #2010: no unfinished record: an old-layout folder is P or U here.
+    if ((staging_count == 1 && staging_real == 1)) && update_staging_unverified "$staging_path"; then
+      update_screen_unverified "$staging_path"
+    fi
+    return 0
+  fi
   # I: more than one: nothing is chosen between them.
   ((${#active[@]} == 1)) || update_refuse_repair "$update_does_not_match_text"
   path="${active[0]}"
@@ -4071,6 +4223,13 @@ update_read_earlier_records() {
       update_set_aside+=("$path")
       return 0
     fi
+    # #2010: an old-layout folder is P (removed, then G's first row, as in
+    # Q) or U (refused), never the stopped-while-writing text.
+    if ((staging_count == 1 && staging_real == 1)) && update_staging_unverified "$staging_path"; then
+      update_screen_unverified "$staging_path"
+      update_set_aside+=("$path")
+      return 0
+    fi
     # Near that shape but not it, or an unmarked folder with no whole copy.
     if ((staging_count == 1 && staging_real == 1)) && { update_staging_partial_seen "$staging_path" ||
       [[ "$staging_marked" == 0 && "$staging_original" == 0 ]]; }; then
@@ -4079,12 +4238,16 @@ update_read_earlier_records() {
     # G's rows with no files/ copy: the staging folder says where the
     # engine stopped. Unmarked: while writing. Marked with the previous
     # files still in it: inside the commit, after the commit point.
+    # #2010: either only for a verified copy.
     if ((staging_count == 1 && staging_real == 1 && staging_marked == 0)); then
+      update_staging_signed "$staging_path" || update_refuse_repair "$update_does_not_match_text"
       update_refuse_repair "$update_stopped_writing_text"
     fi
-    ((staging_count == 1 && staging_real == 1 && staging_original == 1)) &&
-      [[ -d "${staging_path}/rollback/original" && ! -L "${staging_path}/rollback/original" ]] ||
+    if ! ((staging_count == 1 && staging_real == 1 && staging_original == 1)) ||
+      [[ ! -d "${staging_path}/rollback/original" || -L "${staging_path}/rollback/original" ]] ||
+      ! update_staging_signed "$staging_path"; then
       update_refuse_repair "$update_does_not_match_text"
+    fi
     update_resume_staging_action=finish
     files="${staging_path}/rollback/original"
   elif ((staging_count > 0)); then
@@ -4096,12 +4259,20 @@ update_read_earlier_records() {
     elif ((staging_count == 1 && staging_real == 1)) && update_staging_partial_seen "$staging_path"; then
       # Near that shape but not it.
       update_refuse_repair "$update_does_not_match_text"
+    elif [[ "$state" != backed-up ]] && ((staging_count == 1 && staging_real == 1)) && update_staging_unverified "$staging_path"; then
+      # #2010: a copy with no sign (only this release's own, stopped
+      # between the rename and the sign, under these records): once
+      # resume's checks below pass, P is removed at the take-over and the
+      # run resumes; U is refused.
+      update_resume_staging_action=unverified
     elif [[ "$state" != backed-up ]] && ((staging_count == 1 && staging_real == 1 && staging_marked == 0)); then
       # M (b): under a committed or started record, an unmarked staging
       # folder with a whole copy is a resumed apply run stopped while
       # writing; Repair's restore-transaction puts those files back. Q: the
-      # copy is checked to be as that update left them, not assumed.
-      if [[ "$staging_original" == 1 ]] && update_copy_names_image "${staging_path}/rollback/original" "${ur[to-image]:-}"; then
+      # copy is checked to be as that update left them, not assumed. #2010:
+      # only a verified copy.
+      if [[ "$staging_original" == 1 ]] && update_staging_signed "$staging_path" &&
+        update_copy_names_image "${staging_path}/rollback/original" "${ur[to-image]:-}"; then
         update_refuse_repair "$update_stopped_again_text"
       fi
       update_refuse_repair "$update_does_not_match_text"
@@ -4111,15 +4282,17 @@ update_read_earlier_records() {
     # started record, one whose rollback/original is only a resumed apply
     # run's copy of the new files (the previous ones are in files/). Any
     # other is not known.
-    [[ "$update_resume_staging_action" == unfinished ]] ||
+    [[ "$update_resume_staging_action" == unfinished || "$update_resume_staging_action" == unverified ]] ||
       ((staging_count == 1 && staging_real == 1 && staging_marked == 1)) ||
       update_refuse_repair "$update_does_not_match_text"
-    if [[ "$update_resume_staging_action" == unfinished ]]; then
+    if [[ "$update_resume_staging_action" == unfinished || "$update_resume_staging_action" == unverified ]]; then
       :
     elif ((staging_original == 0)); then
       update_resume_staging_action=remove
     else
+      # #2010: M (a)'s discard needs the verified copy.
       [[ "$state" != backed-up ]] || update_refuse_repair "$update_does_not_match_text"
+      update_staging_signed "$staging_path" || update_refuse_repair "$update_does_not_match_text"
       update_resume_staging_action=discard
     fi
   fi
@@ -4137,6 +4310,11 @@ update_read_earlier_records() {
   if [[ "$update_resume_backup" != /* || "$update_resume_backup" == *[[:cntrl:]]* ]] ||
     ! is_regular_non_symlink_file "$update_resume_backup"; then
     update_refuse_backup_gone "$update_resume_backup"
+  fi
+  # #2010: resume's checks passed; an unverified copy that differs from the
+  # folder is U, refused here, a plan-only run included.
+  if [[ "$update_resume_staging_action" == unverified ]] && ! update_copy_matches_live "$staging_path"; then
+    update_refuse_unverified "$staging_path"
   fi
   update_resume_from_version=none
   if read_environment_value_into ORBIT_CONFIG_APPLIED_VERSION "${files}/.env-orbit" 2>/dev/null &&
@@ -4273,7 +4451,8 @@ update_take_over_record() {
       update_refuse_repair "The deploy lock could not be taken to finish an earlier update's files in ${quoted}, so this update did not start. Run Repair from this folder to see what stands."
     if [[ "$update_resume_staging_action" == finish ]]; then
       { [[ ! -e "$files" && ! -L "$files" ]] && is_regular_non_symlink_file "${staging}/committed" &&
-        [[ -d "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]]; } || ok=0
+        [[ -d "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]] &&
+        update_staging_signed "$staging"; } || ok=0
       # P: only a single rename, as the engine's own move was. Across two
       # filesystems (or when that cannot be read) the commit could never
       # have completed: its marker goes, the engine's step on a failed move,
@@ -4290,10 +4469,18 @@ update_take_over_record() {
     if [[ "$update_resume_staging_action" == unfinished ]]; then
       # Q: the shape read again under the lock, then the folder goes whole.
       { update_staging_unfinished "$staging" && rm -rf -- "$staging"; } || ok=0
+    elif [[ "$update_resume_staging_action" == unverified ]]; then
+      # #2010: P read again under the lock, then the folder goes whole; U
+      # is refused with nothing touched.
+      if update_staging_unverified "$staging" && ! update_copy_matches_live "$staging"; then
+        deploy_lock_release
+        update_refuse_unverified "$staging"
+      fi
+      { update_staging_unverified "$staging" && rm -rf -- "$staging"; } || ok=0
     elif ((ok == 1)); then
       { [[ -d "$staging" && ! -L "$staging" ]] && is_regular_non_symlink_file "${staging}/committed" &&
         if [[ "$update_resume_staging_action" == discard ]]; then
-          [[ -d "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]]
+          [[ -d "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]] && update_staging_signed "$staging"
         else
           [[ ! -e "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]]
         fi && rm -rf -- "$staging"; } || ok=0
@@ -4302,6 +4489,7 @@ update_take_over_record() {
     ((ok == 1)) ||
       update_refuse_repair "An earlier update's staging folder, ${quoted}, changed or could not be tidied while this update was finishing its files, so this update did not start. Run Repair from this folder to see what stands."
     [[ "$update_resume_staging_action" != unfinished ]] || update_say_unfinished_copy_removed "$quoted"
+    [[ "$update_resume_staging_action" != unverified ]] || update_say_unverified_removed "$quoted"
   fi
   # A temporary record file a killed run left before its rename: that run
   # is dead (its record is being taken over), and it was never a record.

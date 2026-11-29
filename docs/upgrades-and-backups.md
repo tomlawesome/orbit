@@ -163,7 +163,9 @@ update is asked again next time. If the rollback itself cannot finish, see
 reads the record the stopped update left and either starts afresh or carries
 that update on, with its backup as the way back. An update stopped while it
 was putting the old version back is finished the same way: the next run
-finishes putting the old version back, and does not update. See
+finishes putting the old version back, and does not update. After an
+install or update of v0.3.10 or earlier was stopped, run the update again
+rather than Repair. See
 [If an update stops](installing.md#if-an-update-stops).
 
 Keep using `docker compose --env-file .env-orbit` from the deployment

@@ -28,6 +28,15 @@ import { DEPLOY_LOCK_FILE_NAME } from "./deploy-lock";
 // genuinely depend on sequential `docker` calls; this module has none.
 
 const ENVIRONMENT_FILE = ".env-orbit";
+
+/** #2010: a staging folder with no `committed` marker, holding `rollback/original` and no `rollback/original.whole` sign. */
+function isUnsignedUnmarkedCopy(stagingDir: string): boolean {
+  return (
+    !existsAsAnyType(join(stagingDir, "committed")) &&
+    existsAsAnyType(join(stagingDir, "rollback", "original")) &&
+    !existsAsAnyType(join(stagingDir, "rollback", "original.whole"))
+  );
+}
 /** The deployment asset whose own top-level `name:` names the Compose project (#999). */
 export const COMPOSE_FILE = "docker-compose.yml";
 const SECRETS_DIRECTORY = ".orbit-secrets";
@@ -234,8 +243,16 @@ export function validateTarget(targetDir: string, options: { resumedStaging?: st
       .filter((entry) => entry.startsWith(".orbit-install-staging.") && entry !== options.resumedStaging)
       .sort();
     if (staging.length > 0) {
+      // #2010: an unmarked folder holding rollback/original with no sign
+      // beside it was made by an older release and its copy may be
+      // incomplete; the Repair of such a release takes away what the copy
+      // lacks, so the refusal does not send the person there.
+      const unsigned = staging.some((entry) => isUnsignedUnmarkedCopy(join(targetDir, entry)));
+      const next = unsigned
+        ? "If it does not, and it holds no rollback/original.whole file, an older release made it and its copy of the previous files may be incomplete: do not run Repair on it. Move it out of this folder and rerun; to get a file back as it was, copy it by hand from its rollback/original."
+        : 'If it does not, run "bash scripts/repair.sh" to put the previous files back, then rerun.';
       throw new TargetValidationRefusal(
-        `A previous update was interrupted and left ${staging.join(" ")} behind in this deployment. If it holds a "committed" marker the update finished: remove it once you have confirmed the deployment is working. If it does not, run "bash scripts/repair.sh" to put the previous files back, then rerun.`,
+        `A previous update was interrupted and left ${staging.join(" ")} behind in this deployment. If it holds a "committed" marker the update finished: remove it once you have confirmed the deployment is working. ${next}`,
       );
     }
     return { targetWasEmpty: false };

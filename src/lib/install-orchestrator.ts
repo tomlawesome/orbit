@@ -215,6 +215,8 @@ export interface InstallDependencies {
   afterTransactionCommitted?: () => void;
   /** Test hook (#1988 ruling Q): runs inside the copy of the originals, after each managed path is copied (ORBIT_INSTALL_TEST_STOP_IN_COPY). */
   afterPathCopied?: (copied: number) => void;
+  /** Test hook (#2010): runs between the rename to rollback/original and its sign (ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN). */
+  beforeSign?: () => void;
   /** Test hook (#1988, note 73076): runs inside the commit, after its `committed` marker is written and before the previous files are moved (ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE=commit-marker-written). */
   afterCommitMarkerWritten?: () => void;
 }
@@ -1247,7 +1249,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
     // preflight_final_paths + prepare_rollback_area (#46-49), with the deploy lock.
     let transaction: InstallTransaction;
     try {
-      transaction = InstallTransaction.begin(context.targetDir, buildManagedPaths(DEPLOYMENT_ASSETS), { afterPathCopied: dependencies.afterPathCopied });
+      transaction = InstallTransaction.begin(context.targetDir, buildManagedPaths(DEPLOYMENT_ASSETS), { afterPathCopied: dependencies.afterPathCopied, beforeSign: dependencies.beforeSign });
     } catch (error) {
       if (!(error instanceof InstallTransactionRefusal) && !(error instanceof Error && error.name === "HostOwnershipError")) throw error;
       return fail("compose", "compose", messageOf(error));
