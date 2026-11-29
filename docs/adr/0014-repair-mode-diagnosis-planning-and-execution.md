@@ -560,3 +560,27 @@ severity, so a re-check that never reached Docker can still read
 works. Such a run keeps the checkpoint, says Docker could not be checked,
 and gives the next step (make the docker CLI and daemon reachable, then run
 repair again); the first later run whose re-check is clean removes it.
+
+*Addendum 2026-11-29 (#2014, narrows the 2026-11-10 "repair never reads the
+journal"):* one backup folder belongs to one install; two installs sharing a
+folder is not supported (`docs/upgrades-and-backups.md` says so), and the code
+still guards, because `--recover` run from another install would write this
+install's checkpoint over it. The journal is a lease that records its owner.
+Each install has a name, `<deployment folder>/.orbit-install-id`: one line of
+32 lowercase hex characters from the system's random source, made only by the
+engine when a fresh restore or the recovery import is about to write its first
+journal, published whole or not at all, never over an existing file and never
+rewritten; it is in no backup or bundle, and the installer and repair never
+remove, move or list it. Every journal the engine writes carries
+`install_id=<id>` (`format_version` stays 1). Recover and finish refuse a
+journal that names another install, refuse one that names no install unless
+the marker shows it is this one's or the person claims it
+(`ORBIT_RESTORE_CLAIM=yes`), and refuse when the id file cannot be read.
+Repair may now read the journal's `install_id` line, only that line and never
+through a link: a journal shown to be another install's (a regular, readable
+file of at most 65536 bytes with no NUL byte, with exactly one well-formed `install_id=` line that differs from this
+folder's id, or this folder has none, and nothing at this folder's
+`.orbit-restore-pending`) does not raise `restore-unfinished`, does not hold
+the start guards, and is not a restore under way for `update-unfinished`.
+Anything short of that counts as before (fail closed). No new finding and no
+new repair line. Contract in `docs/engine-events.md`, Repair stream.

@@ -3827,6 +3827,45 @@ update_guard_alone() {
   printf 'Orbit installer: a "do not start" guard left by an earlier rollback, %s, was removed; no rollback is unfinished in this folder.\n' "$quoted" >&2 || true
 }
 
+# update_read_small <file> <max>: at most <max> bytes of the regular file <file> into
+# update_small_text, reading no more than <max>+1; false when it is longer, holds a NUL,
+# or cannot be read (#2014 review: the engine reads these the same way).
+update_read_small() {
+  local LC_ALL=C chunk="" nul=0
+  update_small_text=""
+  while IFS= read -r -d '' chunk; do
+    nul=1
+    update_small_text+="$chunk"
+  done < <(head -c "$(($2 + 1))" -- "$1" 2>/dev/null)
+  update_small_text+="$chunk"
+  ((nul == 0 && ${#update_small_text} <= $2)) && [[ -f "$1" && -r "$1" ]]
+}
+
+# #2014: true only when the restore journal at $1 is shown to be another
+# install's: a regular file (not a link) the installer can read, with exactly
+# one well-formed install_id= line, whose id differs from this folder's
+# .orbit-install-id or this folder has none, and nothing at this folder's
+# .orbit-restore-pending. Anything short of that is false: today's behaviour.
+update_journal_is_another_installs() {
+  local journal="$1" line theirs="" count=0 LC_ALL=C
+  [[ ! -e .orbit-restore-pending && ! -L .orbit-restore-pending ]] || return 1
+  [[ -f "$journal" && ! -L "$journal" && -r "$journal" ]] || return 1
+  # Over 65536 bytes, or a NUL anywhere, and it is not shown to be anyone's.
+  update_read_small "$journal" 65536 || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == install_id=* ]] || continue
+    count=$((count + 1))
+    theirs="${line#install_id=}"
+  done <<<"${update_small_text%$'\n'}"
+  ((count == 1)) && [[ "$theirs" =~ ^[0123456789abcdef]{32}$ ]] || return 1
+  [[ -e .orbit-install-id || -L .orbit-install-id ]] || return 0
+  [[ -f .orbit-install-id && ! -L .orbit-install-id && -r .orbit-install-id ]] || return 1
+  update_read_small .orbit-install-id 4096 || return 1
+  # Exactly 32 lowercase hex and a newline; anything else cannot be compared.
+  [[ ${#update_small_text} == 33 && "${update_small_text:32}" == $'\n' && "${update_small_text:0:32}" =~ ^[0123456789abcdef]{32}$ ]] || return 1
+  [[ "${update_small_text:0:32}" != "$theirs" ]]
+}
+
 # update_finish_rollback <dir>: ruling S, for the one dead rolling-back
 # record (in ur), in <dir>. Its checks (reads only; a refusal touches
 # nothing), whether the backup is restored again, consent when it is, then
@@ -3837,6 +3876,7 @@ update_finish_rollback() {
   local backup="${ur[backup]:-}" volume="${ur[database-volume]:-}" to_version="${ur[to-version]:-}" live_image="" restore=0
   local from_version=none taken="an unknown time" mtime command quoted_dir quoted_backup="" saved_options answer="" yes=0
   local terminal_fd="" saved_terminal="" data_sentence="" backup_folder="$update_backup_dir" journal_folder="" record_text="" claimed=0
+  local others_folder=""
   local -a staging_entries=()
   to_version="${to_version//[[:cntrl:]]/}"
   # The record as the checks read it: the take-over goes on only while it
@@ -3877,11 +3917,17 @@ update_finish_rollback() {
   # No restore under way: the installer never touches one. Its journal is
   # looked for in the folder of the record's backup, where the update's own
   # ORBIT_BACKUP_DIR put it, and in this run's; the command names the
-  # folder that holds it (the record's, for the marker alone).
+  # folder that holds it (the record's, for the marker alone). #2014: a
+  # journal shown to be another install's is not a restore under way here;
+  # one in this run's backup folder, where the restore would run, is noted.
   if [[ "$backup" == /?*/* && "$backup" != *[[:cntrl:]]* ]]; then backup_folder="${backup%/*}"; fi
   journal_folder=""
   for quoted_dir in "$backup_folder" "$update_backup_dir"; do
     if [[ -e "${quoted_dir}/.orbit-restore/restore.journal" || -L "${quoted_dir}/.orbit-restore/restore.journal" ]]; then
+      if update_journal_is_another_installs "${quoted_dir}/.orbit-restore/restore.journal"; then
+        [[ "$quoted_dir" != "$update_backup_dir" ]] || others_folder="$quoted_dir"
+        continue
+      fi
       journal_folder="$quoted_dir"
       break
     fi
@@ -3893,6 +3939,11 @@ update_finish_rollback() {
     [[ "$journal_folder" == "${target_dir}/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
     rollback_recovery_command="$command"
     update_refuse_earlier repair "The last update's rollback was interrupted. Keep Orbit stopped and run ${command} (or bash scripts/restore.sh --finish if Orbit is running the restored data), then run the update again."
+  fi
+  # #2014: the backup has to be restored again where another install's restore is unfinished.
+  if ((restore == 1)) && [[ -n "$others_folder" ]]; then
+    printf -v quoted_dir '%q' "$others_folder"
+    update_refuse_earlier repair "The last update's rollback was interrupted, and the backup folder ${quoted_dir} holds an unfinished restore that belongs to another Orbit install. Finish that restore from its own install's folder, then run the update again. Each install needs its own backup folder."
   fi
   if ((restore == 1)); then
     is_regular_non_symlink_file "$backup" || update_refuse_backup_gone "$backup"
@@ -5538,7 +5589,9 @@ update_roll_back() {
     else
       [[ -z "$work" ]] || rollback_restore_tail "${work}/err"
       [[ "${rollback_room:-}" != no ]] || rb_room_note=1
-      if [[ -e .orbit-restore-pending || -e "${update_backup_dir}/.orbit-restore/restore.journal" ]]; then
+      # #2014: only another install's journal there is not this restore's.
+      if [[ -e .orbit-restore-pending ]] || { [[ -e "${update_backup_dir}/.orbit-restore/restore.journal" ]] &&
+        ! update_journal_is_another_installs "${update_backup_dir}/.orbit-restore/restore.journal"; }; then
         rb_data=interrupted
         rb_what_failed="the restore of the backup did not finish"
         rb_data_text="the restore of ${quoted_backup} was interrupted"

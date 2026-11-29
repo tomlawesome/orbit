@@ -26,8 +26,12 @@ being drawn restores cleanly: Orbit draws any missing picture again.
 - To keep backups somewhere else, set `ORBIT_BACKUP_DIR` to that directory
   when you run the script. If you set it, set it the same way for every
   backup, restore, `--recover` and `--finish`: a restore keeps its recovery
-  record in that directory. On a network filesystem where `flock` cannot
-  lock a read-only file (NFSv4), repair cannot check for a running backup and
+  record in that directory. One backup folder belongs to one install. Never
+  point two installs at the same `ORBIT_BACKUP_DIR`: the folder holds one lock
+  and one recovery record, so while one install has a restore unfinished the
+  other's backups, restores and updates are refused. On a network
+  filesystem where `flock` cannot lock a read-only file (NFSv4), repair
+  cannot check for a running backup and
   refuses to start services, saying so; check that no backup, restore or
   export is running, then start Orbit by hand.
 - The scripts read the settings in `.env-orbit`. If yours are in another
@@ -302,7 +306,15 @@ If a restore is interrupted part-way, or Orbit is not healthy afterwards,
 Orbit stays stopped and `bash scripts/restore.sh --recover` puts the previous
 state back. If Orbit is running the restored data but the restore says it could
 not finish, run `bash scripts/restore.sh --finish`. Until a restore is finished
-or recovered, new backups and restores are refused.
+or recovered, new backups and restores are refused. A restore records which
+install started it, by the name in `.orbit-install-id` in the deployment
+directory. Orbit makes that file at the first restore; leave it where it is,
+and delete it from any copy you make of the deployment directory. `--recover`
+and `--finish` refuse a restore that another install started, and say so. A
+restore started by an older version of Orbit does not say whose it is: if it
+was not started from this directory's `restore.sh`, the command stops and
+prints the same command with `ORBIT_RESTORE_CLAIM=yes` in front. Use that only
+when no other install uses the backup folder.
 
 - Both scripts run Orbit's engine inside the deployment, so the host needs
   Docker with Compose v2. Restore also needs `curl`, to wait for Orbit to

@@ -3708,16 +3708,59 @@ backup_directory_unsearchable() {
   return 0
 }
 
+# read_small_file <file> <max>: at most <max> bytes of the regular file <file> into
+# small_file_text, reading no more than <max>+1; false when it is longer, holds a NUL,
+# or cannot be read (#2014 review: the engine reads these the same way).
+read_small_file() {
+  local LC_ALL=C chunk="" nul=0
+  small_file_text=""
+  while IFS= read -r -d '' chunk; do
+    nul=1
+    small_file_text+="$chunk"
+  done < <(head -c "$(($2 + 1))" -- "$1" 2>/dev/null)
+  small_file_text+="$chunk"
+  ((nul == 0 && ${#small_file_text} <= $2)) && [[ -f "$1" && -r "$1" ]]
+}
+
+# #2014: true only when the restore journal at $1 is shown to be another
+# install's: a regular file (not a link) repair can read, with exactly one
+# well-formed install_id= line, whose id differs from this folder's
+# .orbit-install-id or this folder has none, and nothing at this folder's
+# .orbit-restore-pending. Anything short of that is false (fail closed). Only
+# the install_id line is used, never through a link (ADR-0014, narrowed).
+restore_journal_is_another_installs() {
+  local journal="$1" line theirs="" count=0 id_file="$repo_dir/.orbit-install-id" LC_ALL=C
+  [[ ! -e "$restore_marker_path" && ! -L "$restore_marker_path" ]] || return 1
+  [[ -f "$journal" && ! -L "$journal" && -r "$journal" ]] || return 1
+  # Over 65536 bytes, or a NUL anywhere, and it is not shown to be anyone's.
+  read_small_file "$journal" 65536 || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == install_id=* ]] || continue
+    count=$((count + 1))
+    theirs="${line#install_id=}"
+  done <<<"${small_file_text%$'\n'}"
+  ((count == 1)) && [[ "$theirs" =~ ^[0123456789abcdef]{32}$ ]] || return 1
+  [[ -e "$id_file" || -L "$id_file" ]] || return 0
+  [[ -f "$id_file" && ! -L "$id_file" && -r "$id_file" ]] || return 1
+  read_small_file "$id_file" 4096 || return 1
+  # Exactly 32 lowercase hex and a newline; anything else cannot be compared.
+  [[ ${#small_file_text} == 33 && "${small_file_text:32}" == $'\n' && "${small_file_text:0:32}" =~ ^[0123456789abcdef]{32}$ ]] || return 1
+  [[ "${small_file_text:0:32}" != "$theirs" ]]
+}
+
 # #1804 point 1: true when the restore journal is present: anything at its
 # path, a symlink too (dangling or not), or a journal folder that exists but
 # cannot be searched, or a backups folder that cannot be searched (fail
-# closed). Never follows, reads or removes it.
+# closed). Never follows or removes it. #2014: a journal shown to be another
+# install's does not count (restore_journal_is_another_installs).
 restore_journal_present() {
   # #1823 O-S1: the marker restore.sh writes before it stops Orbit. Anything
   # there counts, whatever it is and wherever ORBIT_BACKUP_DIR points.
   [[ -e "$restore_marker_path" || -L "$restore_marker_path" ]] && return 0
   backup_directory_unsearchable && return 0
-  [[ -e "$restore_journal_path" || -L "$restore_journal_path" ]] && return 0
+  if [[ -e "$restore_journal_path" || -L "$restore_journal_path" ]]; then
+    restore_journal_is_another_installs "$restore_journal_path" || return 0
+  fi
   if [[ -e "$restore_journal_directory" || -L "$restore_journal_directory" ]]; then
     [[ -d "$restore_journal_directory" && -x "$restore_journal_directory" ]] || return 0
   fi
@@ -4128,7 +4171,9 @@ check_update_unfinished() {
       if [[ "$backup" == /?*/* && "$backup" != *[[:cntrl:]]* ]]; then record_backups="${backup%/*}"; fi
       journal_backups=""
       for quoted_dir in "$record_backups" "$backup_directory"; do
-        if [[ -e "${quoted_dir}/.orbit-restore/restore.journal" || -L "${quoted_dir}/.orbit-restore/restore.journal" ]]; then
+        # #2014: a journal shown to be another install's is not a restore under way here.
+        if [[ -e "${quoted_dir}/.orbit-restore/restore.journal" || -L "${quoted_dir}/.orbit-restore/restore.journal" ]] &&
+          ! restore_journal_is_another_installs "${quoted_dir}/.orbit-restore/restore.journal"; then
           journal_backups="$quoted_dir"
           break
         fi

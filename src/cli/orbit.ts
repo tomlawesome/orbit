@@ -62,6 +62,7 @@ import {
   type CorrespondenceReports,
   type RestoreDockerAdapter,
   type RestoreDurabilityHooks,
+  answerRestoreOwnerCheck,
   deriveRestorePaths,
   recoverRestore,
 } from "../lib/restore-engine";
@@ -917,6 +918,7 @@ function commandBackup(deployDir: string, args: string[], directories: BackupRes
     backupDirectory: paths.backupDirectory,
     documentKekHex: () => readDocumentKekHex(paths.documentKekFile),
     documentKekFile: paths.documentKekFile,
+    deploymentDirectory: deployDir,
     adapter,
     now: new Date(),
   });
@@ -927,17 +929,25 @@ function commandBackup(deployDir: string, args: string[], directories: BackupRes
 function commandRestore(deployDir: string, args: string[], directories: BackupRestoreDirectories): never {
   requireDeploymentContext("restore");
   const paths = resolveBackupRestorePaths(deployDir, directories);
-  const restorePaths = deriveRestorePaths(paths.backupDirectory, paths.documentKekFile);
+  const restorePaths = deriveRestorePaths(paths.backupDirectory, paths.documentKekFile, deployDir);
   const adapter = createInContainerAdapter();
   const { hooks, testHooks } = restoreTestHooksFromEnvironment();
+  // #2014: only exactly `yes` claims a journal that names no install; the engine decides that.
+  const restoreClaim = process.env.ORBIT_RESTORE_CLAIM;
 
-  const usage = "orbit: usage: orbit restore [--yes] <backup.tar> | orbit restore --preflight <backup.tar> | orbit restore --recover | orbit restore --finish";
+  const usage =
+    "orbit: usage: orbit restore [--yes] <backup.tar> | orbit restore [--owner-check] --preflight <backup.tar> | orbit restore [--owner-check] --recover | orbit restore [--owner-check] --finish | orbit restore --owner-check";
   let yesFlag = false;
   let recoverMode = false;
   let finishMode = false;
   let preflightOnly = false;
+  let ownerCheck = false;
   let backupFile: string | undefined;
   for (const arg of args) {
+    if (arg === "--owner-check") {
+      ownerCheck = true;
+      continue;
+    }
     if (arg === "--yes") {
       yesFlag = true;
       continue;
@@ -963,24 +973,41 @@ function commandRestore(deployDir: string, args: string[], directories: BackupRe
   // --preflight only validates (amendment E3a): it never asks, so --yes has
   // nothing to answer, and it never recovers.
   if (preflightOnly && (yesFlag || recoverMode)) fail("orbit: usage: --preflight accepts neither --yes nor --recover");
+  // #2014: restore.sh asks whose restore it is before it writes its marker or
+  // stops Orbit. Exit 0 is "go on"; a refusal is printed like any other. With
+  // --preflight the bundle check follows in the same run.
+  if (ownerCheck && yesFlag) fail("orbit: usage: --owner-check does not accept --yes");
+  if (ownerCheck && !preflightOnly && backupFile !== undefined) fail("orbit: usage: --owner-check takes a backup only with --preflight");
 
   // The shell runs --finish once Orbit is healthy on the restored data.
   if (finishMode) {
     if (backupFile !== undefined || yesFlag || recoverMode || preflightOnly) fail("orbit: usage: --finish accepts no other arguments");
-    runFinishRestore({ paths: restorePaths });
+    if (ownerCheck) {
+      answerRestoreOwnerCheck(restorePaths, "finish", restoreClaim);
+      process.exit(0);
+    }
+    runFinishRestore({ paths: restorePaths, restoreClaim });
     process.exit(0);
   }
 
   if (recoverMode) {
     if (backupFile !== undefined || yesFlag) fail("orbit: usage: --recover accepts no other arguments");
+    if (ownerCheck) {
+      answerRestoreOwnerCheck(restorePaths, "recover", restoreClaim);
+      process.exit(0);
+    }
     const workDir = mkdtempSync(join(tmpdir(), "orbit-restore-recover-"));
     withScratchDirectory(workDir, () => {
-      runRecoverRestore({ adapter, paths: restorePaths, workDir, hooks });
+      runRecoverRestore({ adapter, paths: restorePaths, workDir, hooks, restoreClaim });
       writeResult("Orbit recovery completed; the prior database, document tree, and key state were restored.");
     });
     process.exit(0);
   }
 
+  if (ownerCheck) {
+    answerRestoreOwnerCheck(restorePaths, "restore", restoreClaim);
+    if (!preflightOnly) process.exit(0);
+  }
   if (backupFile === undefined) fail(usage);
   const documentKekHex = readDocumentKekHex(paths.documentKekFile);
   preflightPostgresClient();
@@ -997,6 +1024,7 @@ function commandRestore(deployDir: string, args: string[], directories: BackupRe
       hooks,
       testHooks,
       preflightOnly,
+      restoreClaim,
     });
     // A passed preflight prints nothing: restore.sh goes on to stop Orbit.
     if (!preflightOnly) writeResult("Orbit restore completed successfully.");
@@ -1017,6 +1045,7 @@ function commandExportRecoveryBundle(deployDir: string, args: string[], director
     // export-recovery-bundle.sh asked only once the source bundle had passed --verify.
     collectPassphrase: collectRecoveryPassphraseWithConfirmation,
     backupDirectory: paths.backupDirectory,
+    deploymentDirectory: deployDir,
     adapter,
     now: new Date(),
   });
@@ -1041,6 +1070,7 @@ function commandImportRecoveryBundle(deployDir: string, args: string[], director
     passphrase: collectImportPassphrase,
     liveDocumentKekFile: paths.documentKekFile,
     backupDirectory: paths.backupDirectory,
+    deploymentDirectory: deployDir,
     adapter,
     importConfirmed: () => collectImportConfirmation(recoveryBundlePath),
     confirmRestore: makeRestoreConfirmer(false),
