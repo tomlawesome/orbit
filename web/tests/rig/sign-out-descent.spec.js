@@ -179,8 +179,12 @@ for (const size of WIDTHS) {
          set (arrival.js), so home plays its ascent first and readies the
          flight's world on that same page, as the owner's had. */
       await page.addInitScript(() => sessionStorage.setItem("orbit-launch", "departed"));
-      await signedIn("/home", "rest")(page);
-      await page.waitForFunction(() => !document.body.classList.contains("launching"), null, { timeout: 150_000 });
+      /* Home says it is ready only once the ascent's world chores let it
+         (#2006): on a slow runner that is past the 15 s action default the
+         static-page helper waits under, so readiness joins the climb's own
+         wait (owner's answer 136a). */
+      await page.goto("/home", { waitUntil: "load" });
+      await page.waitForFunction(() => document.body.dataset.homeReady === "true" && !document.body.classList.contains("launching"), null, { timeout: 150_000 });
       page.on("pageerror", (e) => errors.push(String(e)));
       const { menu, signOut } = await openMenu(page, desk, "#morb");
       await menu.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
