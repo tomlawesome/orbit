@@ -1,7 +1,7 @@
 // Shared harness for the #1804 / #1798 repair tests. Same idea as
 // repair-start-services.test.mjs: repair.sh runs from a copied fixture with a
-// fake `docker` ahead of the real one on PATH. The base shim is lifted from
-// repair.test.mjs (importing that file would register its tests), and a thin
+// fake `docker` ahead of the real one on PATH. The base shim comes from
+// repair-docker-shim.mjs, shared with repair.test.mjs, and a thin
 // stateful wrapper sits in front of it: one state file per service (absent =
 // no container; "running", "stopped" or "restarting"), which `compose up`
 // flips to running as a Compose reconcile would. Unlike the older wrapper it
@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach } from "vitest";
 
 import { writeEngineDockerShim } from "./engine-docker-shim.mjs";
+import { FIXTURE_IMAGE, FIXTURE_IMAGE_DIGEST, dockerShimScript } from "./repair-docker-shim.mjs";
 import { PROCESS_DEADLINE_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
 
 export const scriptsDir = dirname(fileURLToPath(import.meta.url));
@@ -25,17 +26,7 @@ const configureScriptSource = readFileSync(join(scriptsDir, "configure.sh"), "ut
 const installerUiSource = readFileSync(join(scriptsDir, "installer-ui.sh"), "utf8");
 const environmentExampleSource = readFileSync(join(repoDir, ".env-orbit.example"), "utf8");
 
-const baseHarnessSource = readFileSync(join(scriptsDir, "repair.test.mjs"), "utf8");
-const shimStart = baseHarnessSource.indexOf("function dockerShimScript(");
-const shimEnd = baseHarnessSource.indexOf("\nfunction makeFakeBin(");
-if (shimStart < 0 || shimEnd < shimStart) throw new Error("repair.test.mjs no longer defines dockerShimScript");
-export const FIXTURE_IMAGE_DIGEST = `sha256:${"d".repeat(64)}`;
-export const FIXTURE_IMAGE = `ghcr.io/tomlawesome/orbit@${FIXTURE_IMAGE_DIGEST}`;
-const dockerShimScript = new Function(
-  "recoveryCryptoScriptPath",
-  "FIXTURE_IMAGE",
-  `${baseHarnessSource.slice(shimStart, shimEnd)}\nreturn dockerShimScript;`,
-)(join(scriptsDir, "recovery-crypto.mjs"), FIXTURE_IMAGE);
+export { FIXTURE_IMAGE, FIXTURE_IMAGE_DIGEST } from "./repair-docker-shim.mjs";
 
 export const DB_ID = "1111aaaa2222";
 export const APP_ID = "3333bbbb4444";

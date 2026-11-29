@@ -217,7 +217,7 @@ set -Eeuo pipefail
 #   secrets-directory-invalid    — .orbit-secrets missing, symlinked, the
 #                                   wrong type, or not mode 700 (any one
 #                                   reason collapses to this single class).
-#   secret-missing                — a managed secret file is absent or empty.
+#   secret-missing                — a required secret file is absent or empty (secret_optional, #2015).
 #   secret-permissions            — a managed secret file is a symlink, the
 #                                   wrong type, or not mode 600.
 #   configuration-incomplete      — `configure.sh --check` exited non-zero
@@ -3076,13 +3076,13 @@ run_diagnosis() {
       add_finding secret-permissions "$name" fail
       secret_status["$name"]=bad
     elif [[ ! -e "$path" ]]; then
-      add_finding secret-missing "$name" warn
+      secret_optional "$name" || add_finding secret-missing "$name" warn
       secret_status["$name"]=missing
     elif [[ ! -f "$path" ]]; then
       add_finding secret-permissions "$name" fail
       secret_status["$name"]=bad
     elif [[ ! -s "$path" ]]; then
-      add_finding secret-missing "$name" warn
+      secret_optional "$name" || add_finding secret-missing "$name" warn
       secret_status["$name"]=missing
     elif ! has_mode "$path" 600; then
       add_finding secret-permissions "$name" fail
@@ -6212,15 +6212,30 @@ scan_working_dir_labels() {
   return 0
 }
 
+# #2015: true for oidc-client-secret when OIDC is off, i.e. an owner-only,
+# readable .env-orbit has ORBIT_AUTH_OIDC absent, empty or false (the app reads
+# only "true" as on, config-contract.ts); its absence or emptiness is then no
+# finding. Any other value, or a file Repair cannot trust or read: required.
+secret_optional() {
+  local value=""
+  [[ "$1" == oidc-client-secret && -f "$environment_file" && ! -L "$environment_file" && -r "$environment_file" ]] || return 1
+  has_mode "$environment_file" 600 || return 1
+  # Absent only if no line names the key at all (export, padding, comments).
+  value="$(read_environment_value ORBIT_AUTH_OIDC 2>/dev/null)" || ! grep -q ORBIT_AUTH_OIDC -- "$environment_file" || return 1
+  [[ -z "$value" || "$value" == false ]]
+}
+
 # True when every managed secret file is present, non-empty, a regular
-# non-symlink file with mode 600 inside a real mode-700 secrets directory. Read
-# fresh at execution time, never taken from the diagnosis.
+# non-symlink file with mode 600 inside a real mode-700 secrets directory (an
+# optional one, above, may be absent or empty). Read fresh at execution time,
+# never taken from the diagnosis.
 secrets_all_ok_now() {
   local name path
   is_real_non_symlink_directory "$secrets_directory" || return 1
   has_mode "$secrets_directory" 700 || return 1
   for name in "${secret_names[@]}"; do
     path="$secrets_directory/$name"
+    if [[ ! -L "$path" && ( ! -e "$path" || ( -f "$path" && ! -s "$path" ) ) ]] && secret_optional "$name"; then continue; fi
     [[ -f "$path" && ! -L "$path" && -s "$path" ]] || return 1
     has_mode "$path" 600 || return 1
   done

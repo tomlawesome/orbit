@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { writeEngineDockerShim } from "./engine-docker-shim.mjs";
+import { FIXTURE_IMAGE, dockerShimScript } from "./repair-docker-shim.mjs";
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
 
 // Issue #2015: repair.sh --check must not flag a missing OIDC client secret
@@ -25,20 +26,6 @@ vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const repairScriptSource = readFileSync(join(scriptsDir, "repair.sh"), "utf8");
-const FIXTURE_IMAGE = `ghcr.io/tomlawesome/orbit@sha256:${"d".repeat(64)}`;
-const recoveryCryptoScriptPath = join(scriptsDir, "recovery-crypto.mjs");
-
-// The fake docker shim is a ~700-line generator in repair.test.mjs (not
-// exported). Rather than copy it, lift its source text from that file.
-const shimSource = readFileSync(join(scriptsDir, "repair.test.mjs"), "utf8");
-const shimStart = shimSource.indexOf("function dockerShimScript(");
-const shimEnd = shimSource.indexOf("\nfunction makeFakeBin(");
-if (shimStart < 0 || shimEnd < shimStart) throw new Error("dockerShimScript not found in repair.test.mjs");
-const dockerShimScript = new Function(
-  "recoveryCryptoScriptPath",
-  "FIXTURE_IMAGE",
-  `${shimSource.slice(shimStart, shimEnd)}\nreturn dockerShimScript;`,
-)(recoveryCryptoScriptPath, FIXTURE_IMAGE);
 
 const scratchDirs = [];
 afterEach(() => {
