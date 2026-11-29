@@ -3562,7 +3562,7 @@ update_copy_matches_live() {
     [[ -e "$copy" || -L "$copy" ]] || continue
     [[ -e "$live" || -L "$live" ]] || return 1
     [[ ! -L "$copy" && ! -L "$live" && ! -L "${copy%/*}" && ! -L "${live%/*}" ]] || return 1
-    [[ "$(stat -c %a -- "$copy" 2>/dev/null)" == "$(stat -c %a -- "$live" 2>/dev/null)" ]] || return 1
+    copy_modes="$(stat -c %a -- "$copy" 2>/dev/null)" && live_modes="$(stat -c %a -- "$live" 2>/dev/null)" && [[ -n "$copy_modes" && "$copy_modes" == "$live_modes" ]] || return 1
     if [[ -f "$copy" ]]; then
       [[ -f "$live" ]] && cmp -s -- "$copy" "$live" || return 1
     elif [[ -d "$copy" ]]; then

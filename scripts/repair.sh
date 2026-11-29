@@ -2548,9 +2548,11 @@ print_recreate_notice() {
 # folder holds a copy with no completion sign (an older release's).
 print_unverified_copy_notice() {
   local -a staging=()
+  local saved_options
+  saved_options="$(shopt -p nullglob dotglob)" || true
   shopt -s nullglob dotglob
   staging=(.orbit-install-staging.*)
-  shopt -u nullglob dotglob
+  eval "$saved_options"
   ((${#staging[@]} == 1)) && staging_copy_unverified "${staging[0]}" || return 0
   printf 'Orbit repair: %s was left by an older release, which did not mark its copy of the previous files as whole. Repair does not restore from it: with --execute it removes the folder if every file in that copy matches the one in this folder, and otherwise changes nothing.\n' "$(clean_name "${staging[0]}")" >&2
 }
@@ -5183,7 +5185,7 @@ restore_transaction_copy_matches_live() {
     [[ -e "$backup_path" || -L "$backup_path" ]] || continue
     [[ -e "$path" || -L "$path" ]] || return 1
     [[ ! -L "$backup_path" && ! -L "$path" && ! -L "$(dirname -- "$path")" && ! -L "$(dirname -- "$backup_path")" ]] || return 1
-    [[ "$(stat -c %a -- "$backup_path")" == "$(stat -c %a -- "$path")" ]] || return 1
+    backup_modes="$(stat -c %a -- "$backup_path")" && live_modes="$(stat -c %a -- "$path")" && [[ -n "$backup_modes" && "$backup_modes" == "$live_modes" ]] || return 1
     if [[ -f "$backup_path" ]]; then
       [[ -f "$path" ]] || return 1
       if [[ "$(id -u)" == 0 ]]; then
