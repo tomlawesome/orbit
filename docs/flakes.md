@@ -989,3 +989,11 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## tests/unit/v19-mail-sender-check.test.mjs (whole file: the beforeAll at :117 that imports the Svelte compiler) — #2016
 
 - 2026-11-29 · batch-a 5a8446a90 (the base-image pin and the change-log date only) · pipeline 5898 / fast 2/2 (job 71719, retried as job 71837) · "Hook timed out in 10000ms" in the beforeAll that imports the Svelte compiler, on a loaded runner, so the whole file failed; the change touches none of it. First sighting. Same shape as the v19-mail-sender-rows-1650.test.mjs whole-file beforeAll heading above.
+
+## scripts/install.rollback.test.mjs "install.sh: a failed fresh install leaves its folder as it found it (#1456) > never rolls back an update: a failed start keeps the committed deployment and its files, the record of the running build included" (:296)
+
+- 2026-11-29 · dev 0305c6512 · pipeline 5919 / fast 1/2 (job 72002, retried as job 72028) · timed out at 45000ms. First sighting.
+
+## scripts/install-retire-lock-1855.test.mjs "install.sh --plain --update: the SMTP retirement takes the backup/restore lock (#1855) > 1: the lock is held while .env-orbit is rewritten, while the secret is deleted and while the step record is removed, and free again afterwards"
+
+- 2026-11-29 · dev 0305c6512 · pipeline 5919 / fast 1/2 (job 72002, retried as job 72028) · the setup install in `installedFolder()` (:73) exited 1 where 0 was expected. First sighting.
