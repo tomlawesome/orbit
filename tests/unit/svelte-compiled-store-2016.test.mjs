@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync, chmodSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -122,6 +122,36 @@ describe("#2016 filling the store", () => {
     const result = await fillStore({ root, store });
     expect(entries()).toHaveLength(Object.keys(SOURCES).length);
     expect(result.skipped).toEqual([abs("Broken.svelte")]);
+  });
+
+  it("11. another run's fresh in-flight temp file survives a fill; one over an hour old is removed", async () => {
+    const { fillStore } = await helper();
+    mkdirSync(store, { recursive: true });
+    const other = process.pid + 1;
+    const fresh = join(store, `aaaa.js.${other}.tmp`);
+    const old = join(store, `bbbb.js.${other}.tmp`);
+    writeFileSync(fresh, "in flight");
+    writeFileSync(old, "abandoned");
+    const longAgo = new Date(Date.now() - 2 * 3_600_000);
+    utimesSync(old, longAgo, longAgo);
+    await fillStore({ root, store });
+    expect(existsSync(fresh)).toBe(true);
+    expect(existsSync(old)).toBe(false);
+  });
+
+  it("12. a failed write does not throw: the screen goes in skipped and no temp file of this run is left", async () => {
+    const { fillStore } = await helper();
+    await fillStore({ root, store });
+    lay({ "Delta.svelte": "<h2>delta</h2>\n" });
+    chmodSync(store, 0o555);
+    try {
+      const result = await fillStore({ root, store });
+      expect(result.skipped).toEqual([abs("Delta.svelte")]);
+      expect(result.compiled).toEqual([]);
+      expect(entries().filter((f) => f.endsWith(".tmp"))).toEqual([]);
+    } finally {
+      chmodSync(store, 0o755);
+    }
   });
 });
 
