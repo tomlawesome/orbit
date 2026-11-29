@@ -608,9 +608,11 @@ timeout on this one case rather than a global raise.
 ## tests/integration/mail-relay-sender-check-failures.test.ts:687 "M-R8: a send attempt counts when it starts, and the mailer call holds no lock > the relay settings read for that member resolves within 2 s while the mailer is stuck"
 
 - 2026-11-23 · !1462 b9629da38 (release record only: CHANGELOG, release notes, docs/releases; nothing near mail) · pipeline 5245 / integration 3/4 (job 62806) · `expected 'hung' to be 'read'`: the settings read did not settle inside the test's 2 s window, in a 252 s integration run on a loaded runner; the other 154 tests in the job passed. Wall-clock-under-load shape. First sighting.
+
 ## scripts/ci/carry-previous-release.test.mjs "sign_evidence still running: a bounded wait on an in-flight dependency (#1607 note 48548, item 3) > a sign_evidence that stays preparing past the poll cap fails, saying it is still running and to run this job again"
 
 - 2026-11-21 · !1447 8264fee23 · pipeline 5072 / fast (job 60738) · the child was killed at its 30 s deadline without exiting, in a 1446 s full run on a loaded runner. The audit fixes don't touch this script or its test. Passed locally at 8264fee23 (377/377), and in job 60610 on the same script. First sighting.
+- 2026-11-27 · !1513 15e729057 · pipeline 5687 / fast 2/2 (job 69248) · the child was killed at its 30000 ms deadline without exiting, in a 1112.32 s run; the change is an allow-list file and touches none of it. Passed in the retry (job 69294). Second sighting.
 
 ## scripts/install.update-prune-undo-copies.test.mjs "install.sh --plain --update: nothing to prune (#1834 slice 5) > prints nothing about old copies when there is no orbit-install-backups folder, with or without the flag"
 
@@ -665,11 +667,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-24 · dev 1d397e4a · pipeline 5313 (nightly browsers, started early) / fast (job 63916) · failed after 12 s on a loaded runner, the only failure of 16,661; the change touches none of it. First sighting.
 
-## scripts/repair-held-1915.test.mjs: the O-R2 and O-S2 "lands and then stalls" tests (2 s owner-step limit)
-
-- 2026-11-24 · !1453 fa64d9d8b · pipeline 5319 / fast (job 64034) · `the owner's mv was never run` on a loaded runner: the test gives the owner step 2 s; the change only alters how names are printed in other repair.sh messages. Passed three times in a row locally on the same commit. First sighting.
-- 2026-11-24 · !1453 fffd1ee45 · pipeline 5323 / fast (job 64105) · the file's sibling test, "#1915 O-S2: discard_staging_root counts a timed-out rename that landed as done", failed the same way (`the owner's rename never ran`) in a 30-minute fast job on a loaded runner. Same 2 s step limit; the change touches neither code path. Second sighting of the file.
-
 ## tests/unit/v19-create-check-unavailable.test.mjs: the file's `beforeAll` (compiles the pocket component)
 
 - 2026-11-24 · !1469 274bfc7b3 · pipeline 5325 / fast (job 64148) · `Hook timed out in 10000ms` at line 196 on a loaded runner (load average about 52); the change is CI-only. The file passed locally. First sighting.
@@ -685,7 +682,6 @@ timeout on this one case rather than a global raise.
 ## tests/unit/workspace-commands-dry-run-route.test.mjs "answers an empty success when the engine would accept, and writes nothing" (5 s test limit), and the next test in the file
 
 - 2026-11-25 · #1633 branch 4e1164f1a · local full gate (not CI) · the first test timed out at 5 s on a loaded host (load average about 22); the next test then saw the engine mock already called once, by the timed-out test. The change touches nothing this route uses. The file passed on its own on the same commit. First sighting.
-
 
 ## tests/unit/v19-mail-sender-rows-1650.test.mjs (beforeAll: compiles the desk's Svelte files)
 
@@ -703,6 +699,10 @@ timeout on this one case rather than a global raise.
 ## tests/unit/mail-admin-paused-and-copy.test.mjs "#1654: the address while the administrator has paused ingest > desk: shows the address, copyable, with the paused line" (5 s test limit)
 
 - 2026-11-27 · #1957 branch f489d5da7 · local unit run of 60 files (not CI) · timed out at 5 s at line 262 on a loaded host (load average about 20); the change touches no mail code. The file passed on its own on the same commit. First sighting.
+
+## scripts/repair-root-left-1897.test.mjs "repair blocked opening the FIFO" (line 247)
+
+- 2026-11-25 · 6bb43c996 (feat/1387-start-maintenance; repair.sh only gained one path in an array) · pipeline 5449 / fast 65681 · `result.hung` was true; the file passed 17/17 three times locally on the same commit and once on batch-a
 
 ## scripts/install.interrupts-journal.test.mjs "B26: the rollback never reads, runs, moves or deletes anything in an earlier run's folder; its own folder is a sibling"
 
@@ -764,3 +764,11 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-25 · dev cd403cae9 · nightly pipeline 5441 / rig_chromium 1/2 and rig_webkit 1/4 · `body[data-home-ready]` not attached within the 5 s default at :363, on a loaded runner (Chromium 1/2 hit its job limit; other WebKit tests took 32-35 s). Passed in 5335. First sighting.
 - 2026-11-26 · dev 5730e30b · nightly pipeline 5485 / rig_webkit 1/4 (job 66157) · :360 and :276 hit the 30 s test limit waiting for `#nstar`, with home drawn; 6 other tests in the same job timed out under load. Passed 6 of 6 locally on rig-desktop and rig-webkit-desktop (CI image). Second sighting.
+
+## scripts/install.update-retire-smtp.test.mjs "install.sh --plain --update: retire the SMTP lines (#1817) > source=ui imported-from-environment=false > leaves the rest of .env-orbit and the secrets folder alone, keeps mode 600, and keeps commented lines"
+
+- 2026-11-27 · !1513 15e729057 · pipeline 5687 / fast 2/2 (job 69248) · `expected 1 to be +0` at line 153 (the update's exit status), in a 1112.32 s run; the test prints nothing of the child's stderr, so the cause is not shown. The change is an allow-list file and touches none of it. Passed in the retry (job 69294). First sighting.
+
+## tests/unit/pocket-inbox.test.mjs "the inbox on a phone, mounted > review & amend opens create's form pre-filled, and approves the amended values into the chosen section"
+
+- 2026-11-27 · !1513 15e729057 · pipeline 5687 / fast 1/2 retry (job 69293) · `AssertionError: expected 'true' not to be 'true'` at line 148: the send button's aria-disabled stayed 'true' past vi.waitFor, in a 826.02 s run; the same symptom as its sibling test, "#1584 web-wr9-3: an amendment the engine replayed says so, not 'added', and the sheet closes". The change is an allow-list file and touches none of it. Passed in job 69247 (the first run, same code) and in job 69331. First sighting.

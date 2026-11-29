@@ -34,6 +34,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parseVersion } from "./calculate-version.mjs";
+import { EXIT_ONLY_PACKAGE_UPDATES, PACKAGE_UPDATE_MARKER } from "./sidecar-pins.mjs";
+import { FETCH_TIMEOUT_MS, MAX_JSON_BYTES, errorText, fetchJson } from "./bounded-fetch.mjs";
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -64,8 +66,7 @@ export const SLOW_GATES = Object.freeze(["screens_chromium", "smoke", "fast", "f
 // Time limits (#1860 review): a hung registry, API or script fails its check.
 export const SCRIPT_TIMEOUT_MS = 10 * 60 * 1000;
 export const GIT_TIMEOUT_MS = 2 * 60 * 1000;
-export const FETCH_TIMEOUT_MS = 30 * 1000;
-export const MAX_JSON_BYTES = 8 * 1024 * 1024;
+export { FETCH_TIMEOUT_MS, MAX_JSON_BYTES, fetchJson };
 // The GitHub mirror whose owner holds GHCR's image and the handoff repository.
 export const GITHUB_REPOSITORY = "tomlawesome/orbit";
 export const EVIDENCE_WINDOW_DAYS = 7;
@@ -74,8 +75,6 @@ export const RECORD_DIR = "docs/releases";
 export const GUIDE_CHANGED = "guide changed; re-read docs/releasing.md and regenerate the record";
 
 const STEP_STATUSES = new Set(["done", "not-needed", "after-merge"]);
-
-const errorText = (error) => (error instanceof Error ? error.message : String(error));
 
 // --- checks -----------------------------------------------------------------
 
@@ -285,13 +284,26 @@ export async function runReadiness({ target, repoDir, lookups }) {
             ok: false,
             message: "the base image pin is not current (scripts/check-base-image-current.sh): re-pin the Dockerfile's FROM on dev, or rebuild orbit-base-image, then re-run",
           },
-    "sidecar-pins": async () =>
-      (await lookups.sidecarPinsCurrent())
+    "sidecar-pins": async () => {
+      const current = await lookups.sidecarPinsCurrent();
+      // #1996: a lookup may report `{ packageUpdates }` -- unexcepted package
+      // updates inside unmoved tags and nothing else -- which passes with a
+      // warning. `true` is current and anything else fails, as before.
+      if (current && typeof current === "object" && Array.isArray(current.packageUpdates) && current.packageUpdates.length > 0) {
+        const named = current.packageUpdates.map((update) => `${update.package} ${update.installedVersion} -> ${update.availableVersion} in ${update.image}`).join("; ");
+        return {
+          ok: true,
+          warning: true,
+          message: `WARNING: ${current.packageUpdates.length} package update(s) inside unmoved pinned tags have no named exception: ${named}. The pinned images are unchanged, so this does not block the promotion (the image scan blocks known vulnerabilities); the scheduled sidecar freshness check will fail until each has a stale-package exception in .github/supply-chain-policy.json`,
+        };
+      }
+      return current === true
         ? { ok: true, message: "the sidecar pins are current" }
         : {
             ok: false,
             message: "the sidecar pins are not current (node scripts/sidecar-pins.mjs check --packages): run node scripts/sidecar-pins.mjs sync on dev and merge the re-pin",
-          },
+          };
+    },
     "upgrade-matrix": async () => checkUpgradeMatrix((await lookups.upgradeMatrix()) ?? {}),
     "slow-gates-green": async () => checkSlowGates(await lookups.slowGates()),
     "release-record": async () => {
@@ -326,8 +338,8 @@ export async function runReadiness({ target, repoDir, lookups }) {
   const results = [];
   for (const id of ids) {
     try {
-      const { ok, message } = await checks[id]();
-      results.push({ id, ok: ok === true, message: String(message) });
+      const { ok, message, warning } = await checks[id]();
+      results.push({ id, ok: ok === true, message: String(message), ...(ok === true && warning === true ? { warning: true } : {}) });
     } catch (error) {
       results.push({ id, ok: false, message: `could not check: ${errorText(error) || "unknown error"}` });
     }
@@ -461,75 +473,6 @@ function scriptTail(result) {
   return `${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim().split("\n").filter(Boolean).slice(-3).join(" | ");
 }
 
-/**
- * GET a JSON body with a time limit that runs until the body is read and a size
- * cap counted as bytes arrive. `what` names the call in errors; the URL's query
- * and the headers are never in them.
- */
-export async function fetchJson(url, headers, what, { timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_JSON_BYTES } = {}) {
-  const signal = AbortSignal.timeout(timeoutMs);
-  const timedOut = () => new Error(`${what} did not answer within ${timeoutMs / 1000}s`);
-  const tooBig = () => new Error(`${what} sent more than the ${maxBytes}-byte cap`);
-  // A stub or a stalled socket may ignore the signal, so every wait also races it.
-  const limited = (promise) =>
-    new Promise((resolve, reject) => {
-      if (signal.aborted) return reject(timedOut());
-      const onAbort = () => reject(timedOut());
-      signal.addEventListener("abort", onAbort, { once: true });
-      promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
-    });
-  const notJson = () => new Error(`${what} sent a body that is not JSON`);
-  const isTimeout = (error) => error?.name === "TimeoutError" || error?.name === "AbortError";
-  let response;
-  try {
-    response = await limited(fetch(url, { headers, signal }));
-  } catch (error) {
-    if (isTimeout(error) || signal.aborted) throw timedOut();
-    throw new Error(`${what} could not be reached: ${errorText(error)}`);
-  }
-  if (!response.ok) throw new Error(`${what} answered ${response.status}`);
-  const declared = Number(response.headers?.get?.("content-length"));
-  if (declared > maxBytes) throw new Error(`${what} sent ${declared} bytes, over the ${maxBytes}-byte cap`);
-  if (!response.body || typeof response.body.getReader !== "function") {
-    // No body stream (a stub that only parses): check the size after parsing.
-    let body;
-    try {
-      body = await limited(response.json());
-    } catch (error) {
-      if (error instanceof SyntaxError) throw notJson();
-      if (isTimeout(error) || signal.aborted || error?.message === timedOut().message) throw timedOut();
-      throw new Error(`${what} could not be read: ${errorText(error)}`);
-    }
-    if (Buffer.byteLength(JSON.stringify(body) ?? "") > maxBytes) throw tooBig();
-    return body;
-  }
-  const reader = response.body.getReader();
-  const chunks = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await limited(reader.read());
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        reader.cancel().catch(() => {});
-        throw tooBig();
-      }
-      chunks.push(value);
-    }
-  } catch (error) {
-    if (error?.message === tooBig().message) throw error;
-    reader.cancel().catch(() => {});
-    if (isTimeout(error) || signal.aborted || error?.message === timedOut().message) throw timedOut();
-    throw new Error(`${what} could not be read: ${errorText(error)}`);
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } catch {
-    throw notJson();
-  }
-}
-
 /** The handoff repository's name, from the publish workflow (a non-secret source; #1824). */
 export function handoffRepository(repoDir) {
   const workflow = readFileSync(join(repoDir, ".github", "workflows", "publish-from-gitlab.yml"), "utf8");
@@ -648,8 +591,14 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
       return result.status === 0;
     },
     sidecarPinsCurrent: async () => {
-      const result = runWithLimit(process.execPath, [join(repoDir, "scripts", "sidecar-pins.mjs"), "check", "--packages"], { cwd: repoDir, env: scriptEnv() });
+      const result = runWithLimit(process.execPath, [join(repoDir, "scripts", "sidecar-pins.mjs"), "check", "--packages", "--warn-package-updates"], { cwd: repoDir, env: scriptEnv() });
       if (result.status === 2) throw new Error(`sidecar-pins.mjs could not check every image: ${scriptTail(result)}`);
+      if (result.status === EXIT_ONLY_PACKAGE_UPDATES) {
+        // Exit 3 only ever means unexcepted package updates in unmoved tags (#1996). A missing or unreadable findings line is a failure, never a pass.
+        const line = String(result.stdout ?? "").split("\n").find((text) => text.startsWith(PACKAGE_UPDATE_MARKER));
+        const updates = line ? parsePackageUpdates(line.slice(PACKAGE_UPDATE_MARKER.length)) : null;
+        if (updates) return { packageUpdates: updates };
+      }
       if (result.status !== 0) process.stderr.write(`sidecar pins: ${scriptTail(result)}\n`);
       return result.status === 0;
     },
@@ -743,6 +692,20 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
   };
 }
 
+/** The findings line behind sidecar-pins exit 3, or null unless every entry names an image, a package and both versions. */
+function parsePackageUpdates(text) {
+  try {
+    const updates = JSON.parse(text);
+    const valid =
+      Array.isArray(updates) &&
+      updates.length > 0 &&
+      updates.every((update) => ["image", "package", "installedVersion", "availableVersion"].every((key) => typeof update?.[key] === "string" && update[key] !== ""));
+    return valid ? updates : null;
+  } catch {
+    return null;
+  }
+}
+
 // --- CLI ----------------------------------------------------------------------
 
 export function parseCliArguments(argv) {
@@ -765,9 +728,19 @@ export function renderReport(report) {
   const lines = [`Release readiness for a promotion into ${report.target}${report.version ? ` (${report.version})` : ""}:`];
   for (const result of report.results) lines.push(`  ${result.ok ? "ok  " : "FAIL"} ${result.id}: ${result.message}`);
   const failed = report.results.filter((result) => !result.ok);
+  const warned = report.results.filter((result) => result.warning === true);
+  // A warning must not scroll past unseen (#1996): repeat it apart from the check lines, and carry it into the summary.
+  if (warned.length > 0) {
+    lines.push("", "!!! WARNING !!!");
+    for (const result of warned) lines.push(`  ${result.id}: ${result.message}`);
+    lines.push("");
+  }
+  const count = `${warned.length} warning${warned.length === 1 ? "" : "s"}`;
   lines.push(
     failed.length === 0
-      ? "Ready: every check passed."
+      ? warned.length === 0
+        ? "Ready: every check passed."
+        : `Ready, with ${count} (${warned.map((result) => result.id).join(", ")}): every check passed, but read the WARNING above.`
       : `Not ready: ${failed.length} of ${report.results.length} checks failed (${failed.map((result) => result.id).join(", ")}). Fix each and run again; do not open the promotion until this passes.`,
   );
   return `${lines.join("\n")}\n`;
