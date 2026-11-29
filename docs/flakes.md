@@ -975,3 +975,11 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## tests/unit/archive-slot-role-check.test.mjs "a caller who is not signed in > /api/households/[householdId]/portable-archives: is answered 401, not 429, while the owner's request holds the slot"
 
 - 2026-11-29 · batch-a 901e57a6c (a base-image pin change only) · pipeline 5894 / fast 1/2 (job 71661, retried as job 71715) · at :342, `vi.waitFor` (1 s default) never saw `archiveSlotHeld()` go true, in a 995 s run on a loaded runner; the change touches none of it. First sighting.
+
+## scripts/install.rollback.test.mjs "install.sh: an interrupt rolls a fresh install back (#1456) > B23: keeps the copy of the user's original files in the folder, and names it, when a second SIGTERM lands during the rollback"
+
+- 2026-11-29 · batch-a 5a8446a90 (the base-image pin and the change-log date only) · pipeline 5898 / fast 1/2 (job 71718, retried as job 71814) · the child was killed at runInstallSignalled's 30000 ms deadline on a loaded runner; the change touches none of it. First sighting.
+
+## scripts/install.rollback.test.mjs "install.sh: the launcher going away does not stop the rollback (#1456) > with stdout and stderr both closed: a failure after the commit still restores the folder and removes the volumes"
+
+- 2026-11-29 · batch-a 5a8446a90 (the base-image pin and the change-log date only) · pipeline 5898 / fast 1/2 (job 71718, retried as job 71814) · the child was killed at runInstallSignalled's 30000 ms deadline on a loaded runner; the change touches none of it. First sighting.
