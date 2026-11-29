@@ -1,11 +1,10 @@
 import { expect as baseExpect, test } from "@playwright/test";
 
 import { APP, openRow, stageAdministration } from "../fidelity/pocket-states.js";
-import { onPhone, RIG_EXPECT_MS, RIG_TEST_MS } from "./a11y-support.js";
+import { onPhone, RIG_EXPECT_MS } from "./a11y-support.js";
 import { guardedRoute } from "./workspace-writes.js";
 
 const expect = baseExpect.configure({ timeout: RIG_EXPECT_MS });
-test.describe.configure({ timeout: RIG_TEST_MS });
 /* The page's own document is rewritten below, so a service worker must not answer it from its cache. */
 test.use({ serviceWorkers: "block" });
 

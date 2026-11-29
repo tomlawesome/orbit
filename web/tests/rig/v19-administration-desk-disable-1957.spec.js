@@ -1,11 +1,10 @@
 import { expect as baseExpect, test } from "@playwright/test";
 
 import { APP } from "../fidelity/pocket-states.js";
-import { onPhone, RIG_EXPECT_MS, RIG_TEST_MS, signedIn } from "./a11y-support.js";
+import { onPhone, RIG_EXPECT_MS, signedIn } from "./a11y-support.js";
 import { guardedRoute } from "./workspace-writes.js";
 
 const expect = baseExpect.configure({ timeout: RIG_EXPECT_MS });
-test.describe.configure({ timeout: RIG_TEST_MS });
 
 /** @typedef {import("@playwright/test").Page} Page */
 
