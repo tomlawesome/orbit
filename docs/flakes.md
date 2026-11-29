@@ -971,3 +971,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## scripts/repair-lock-create-1899.test.mjs "#1899: probe_backup_restore_lock's open leaves only an owner's lock > simulated root: the lock removed just before the open: any created lock is the owner's, start-services is refused with exit 4"
 
 - 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / fast 1/2 (job 70973, retried as job 71083, green) · `expect(result.hung).toBe(false)` failed at :173: the child was killed at its deadline; the job started at load average 38.55 on 32 CPUs. First sighting.
+
+## tests/unit/archive-slot-role-check.test.mjs "a caller who is not signed in > /api/households/[householdId]/portable-archives: is answered 401, not 429, while the owner's request holds the slot"
+
+- 2026-11-29 · batch-a 901e57a6c (a base-image pin change only) · pipeline 5894 / fast 1/2 (job 71661, retried as job 71715) · at :342, `vi.waitFor` (1 s default) never saw `archiveSlotHeld()` go true, in a 995 s run on a loaded runner; the change touches none of it. First sighting.
