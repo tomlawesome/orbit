@@ -98,8 +98,10 @@ describe("#2017 filling with several recipes", () => {
     const pageKey = svelteKey({ source: strip(SOURCES["Card.svelte"]), options: opts(abs("Card.svelte")) });
     expect(existsSync(join(store, `${screenKey}.js`))).toBe(true);
     expect(existsSync(join(store, `${pageKey}.js`))).toBe(true);
-    // screen: 2 .svelte; page: 2 .svelte + 1 module
-    expect(entries()).toHaveLength(5);
+    // the key hashes the input, not the recipe: Card.svelte (has JSDoc) gets two entries, Plain.svelte
+    // (no JSDoc) one shared entry, the module one page entry
+    expect(screenKey).not.toBe(pageKey);
+    expect(entries()).toHaveLength(4);
     const before = Object.fromEntries(entries().map((f) => [f, statSync(join(store, f)).mtimeMs]));
     const again = await fillStore({ root, store, recipes: ["screen", "page"] });
     expect(again.compiled).toEqual([]);
@@ -249,46 +251,14 @@ describe("#2017 in the real run", () => {
     expect(svelteKey({ source: "x", options: {} })).toMatch(/^[0-9a-f]{64}$/u);
   });
 
-  it("B11. through createPageLoader: a real page loads the compiler zero times; a host outside web/src loads it once and its real child still mounts", async () => {
-    vi.resetModules();
-    seen.loads = 0;
-    const { createPageLoader } = await import(pathToFileURL(join(repo, "tests/support/svelte-page.mjs")).href);
-    const loader = createPageLoader("store2017-real");
-    try {
-      const { target } = await loader.mount("lib/flight/RingCard.svelte", { word: true });
-      expect(target.textContent).toContain("orbit");
-      expect(seen.loads).toBe(0);
-    } finally {
-      loader.unmount();
-      loader.teardown();
-    }
-
-    vi.resetModules();
-    seen.loads = 0;
-    const page2 = await import(pathToFileURL(join(repo, "tests/support/svelte-page.mjs")).href);
-    mkdirSync(join(repo, "tmp"), { recursive: true });
-    const hostDir = mkdtempSync(join(repo, "tmp", "store2017-host-"));
-    const hostFile = join(hostDir, "Host.svelte");
-    writeFileSync(hostFile, '<script>\n  import RingCard from "../../web/src/lib/flight/RingCard.svelte";\n</script>\n<section id="host"><RingCard word={true} /></section>\n');
-    const loader2 = page2.createPageLoader("store2017-host");
-    try {
-      const { target } = await loader2.mount(hostFile, {});
-      expect(target.querySelector("#host .ringword")?.textContent).toBe("orbit");
-      expect(seen.loads).toBe(1);
-    } finally {
-      loader2.unmount();
-      loader2.teardown();
-      rmSync(hostDir, { recursive: true, force: true });
-    }
-  });
-
   it("B12. the single door: only the store, its two tests, archive-controller-1975 and pocket-tap-floor-lib load the compiler; the seven screens files pass dev: false", () => {
     const allowed = new Set([
       "tests/support/svelte-compiled.mjs",
       "tests/unit/svelte-compiled-store-2016.test.mjs",
       "tests/unit/svelte-compiled-store-2017.test.mjs",
       "tests/unit/archive-controller-1975.test.mjs",
-      "tests/support/pocket-tap-floor-lib.mjs",
+      "tests/unit/svelte-compiled-store-2017-page.test.mjs", // B11 lives there; it mocks the compiler path to count loads
+      "tests/unit/pocket-tap-floor-lib.mjs",
     ]);
     const hits = [];
     const walk = (d) => {
