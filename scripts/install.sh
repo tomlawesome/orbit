@@ -3840,15 +3840,19 @@ update_finish_rollback() {
     rollback_recovery_command="bash scripts/repair.sh --check"
     fail_with failure repair "The earlier update's record, $(printf '%q' "${dir}/update-record"), could not be written, so that update was not carried on. Run Repair from this folder to see what stands."
   fi
-  # The bytes compared are the ones parsed again: a record that turned live
-  # before they were read is another run's, and the dead pid this run takes
-  # over (whose staged copies and lock it clears) must be the checks' one.
-  if [[ -n "$record_text" ]] && bounded_head 10 65536 "${dir}/update-record" 2>/dev/null && [[ "$held_out" == "$record_text" ]]; then
+  # The bytes compared are the ones parsed again (a refusal's running line
+  # too): a record that turned live before they were read is another run's,
+  # and the dead pid this run takes over (whose staged copies and lock it
+  # clears) must be the checks' one.
+  ur=()
+  ur_has_pid=0
+  if [[ -f "${dir}/update-record" && ! -L "${dir}/update-record" ]] &&
+    bounded_head 10 65536 "${dir}/update-record" 2>/dev/null; then
     update_parse_record_text "$held_out"
-    if ! update_record_is_live && [[ "${ur[pid]:-}" == "$update_finish_old_pid" ]]; then claimed=1; fi
-  elif ! update_parse_record "${dir}/update-record"; then
-    ur=()
-    ur_has_pid=0
+    if [[ -n "$record_text" && "$held_out" == "$record_text" ]] && ! update_record_is_live &&
+      [[ "${ur[pid]:-}" == "$update_finish_old_pid" ]]; then
+      claimed=1
+    fi
   fi
   if ((claimed == 0)); then
     held_capture_done
@@ -3888,19 +3892,42 @@ update_finish_rollback() {
 
 # #1988 ruling S: the deploy lock a killed rollback held while it put the
 # files back. Its owner line names that run's process, the record's earlier
-# pid, which is gone, so the lock is taken back by rename as a stale one is,
-# rather than waited out for ten minutes. A lock naming any other process,
-# or a process that exists, is left to deploy_lock_take.
+# pid, which is gone, so the lock is taken back rather than waited out for
+# ten minutes, as a stale lock is reclaimed, never taking a lock another
+# run made since the first read. The lock is hard-linked to a name of this
+# run's own and read again there: anything but that dead run's exact line
+# (another run's lock by now) and the link goes, the lock left as it is.
+# Then the lock is renamed to a second name of this run's own and removed
+# only if it is still the file read (the same device and inode); if not,
+# it is put back by hard link, which never replaces a lock made since. A
+# lock naming any other process, or a process that exists, is left to
+# deploy_lock_take, which waits as usual.
 update_reclaim_dead_lock() {
-  local content stale_name=".orbit-engine.lock.stale-$$"
+  local content peek_name=".orbit-engine.lock.stale-$$-peek" stale_name=".orbit-engine.lock.stale-$$-dead" peek_id stale_id
   [[ "$update_finish_old_pid" =~ ^[1-9][0-9]{0,9}$ && "$update_finish_old_pid" != "$$" ]] || return 0
   [[ -f "$deploy_lock_name" && ! -L "$deploy_lock_name" && ! -e "/proc/${update_finish_old_pid}" ]] || return 0
+  [[ ! -e "$peek_name" && ! -L "$peek_name" && ! -e "$stale_name" && ! -L "$stale_name" ]] || return 0
   bounded_head 5 128 "$deploy_lock_name" 2>/dev/null || return 0
   content="$held_out"
   [[ "$content" =~ ^${update_finish_old_pid}:[0-9a-f-]{32,36}$'\n'$ ]] || return 0
-  if held_or_plain mv -- "$deploy_lock_name" "$stale_name" 2>/dev/null; then
-    held_or_plain rm -f -- "$stale_name" || true
+  held_or_plain ln -- "$deploy_lock_name" "$peek_name" 2>/dev/null || return 0
+  if ! { [[ -f "$peek_name" && ! -L "$peek_name" ]] && bounded_head 5 128 "$peek_name" 2>/dev/null &&
+    [[ "$held_out" == "$content" ]] && held_capture_line 0 stat -c %d:%i -- "$peek_name" 2>/dev/null; }; then
+    held_or_plain rm -f -- "$peek_name" || true
+    return 0
   fi
+  peek_id="$held_out"
+  if held_or_plain mv -n -- "$deploy_lock_name" "$stale_name" 2>/dev/null && [[ -e "$stale_name" || -L "$stale_name" ]]; then
+    stale_id=""
+    if held_capture_line 0 stat -c %d:%i -- "$stale_name" 2>/dev/null; then stale_id="$held_out"; fi
+    if [[ -n "$stale_id" && "$stale_id" == "$peek_id" ]]; then
+      held_or_plain rm -f -- "$stale_name" || true
+    elif held_or_plain ln -- "$stale_name" "$deploy_lock_name" 2>/dev/null; then
+      held_or_plain rm -f -- "$stale_name" || true
+    fi
+  fi
+  held_or_plain rm -f -- "$peek_name" || true
+  return 0
 }
 
 # update_format_time <epoch seconds>: as the resume's line, in the machine's

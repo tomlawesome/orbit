@@ -508,8 +508,12 @@ temporary files a killed run left in the dated folder
 (`update-record.XXXXXX`, `update-added.list.XXXXXX`, and `.held-out.<pid>`
 of a run that is gone) are removed only after the claim, under the lock.
 This run's own record and dated folder go, and a deploy lock whose owner line names the record's earlier pid, a process
-that no longer exists, is taken back by rename as a stale one is (not
-waited out); then #1987's rollback runs again from its first step, held, with `reached`
+that no longer exists, is taken back (not waited out) as a stale lock is
+reclaimed: hard-linked to a name of this run's own and read again there,
+left as it is unless that still holds the dead run's exact line, then
+renamed to a second such name and removed only while it is still that
+same file; anything else is put back by hard link, never over a lock made
+since, and waited for as usual; then #1987's rollback runs again from its first step, held, with `reached`
 from the record and the volume from `database-volume`: its checks, `stop`,
 `files`, `containers`, `data` only when the backup is restored, `health`,
 each recorded before it is taken; from `step=health` the steps before it are
