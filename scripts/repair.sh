@@ -3705,7 +3705,7 @@ read_small_file() {
     small_file_text+="$chunk"
   done < <(head -c "$(($2 + 1))" -- "$1" 2>/dev/null)
   small_file_text+="$chunk"
-  ((nul == 0 && ${#small_file_text} <= $2))
+  ((nul == 0 && ${#small_file_text} <= $2)) && [[ -f "$1" && -r "$1" ]]
 }
 
 # #2014: true only when the restore journal at $1 is shown to be another

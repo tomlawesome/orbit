@@ -3700,7 +3700,7 @@ update_read_small() {
     update_small_text+="$chunk"
   done < <(head -c "$(($2 + 1))" -- "$1" 2>/dev/null)
   update_small_text+="$chunk"
-  ((nul == 0 && ${#update_small_text} <= $2))
+  ((nul == 0 && ${#update_small_text} <= $2)) && [[ -f "$1" && -r "$1" ]]
 }
 
 # #2014: true only when the restore journal at $1 is shown to be another
