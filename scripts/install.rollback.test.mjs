@@ -166,14 +166,53 @@ describe("install.sh: what it holds by its source", () => {
 
   it("documents the configuration and database recovery identity contract", () => {
     const procedure = readFileSync(join(repositoryRoot, "docs", "installer-guarantees.md"), "utf8");
-    expect(procedure).toContain('preupgrade_config="$preupgrade_dir/orbit-pre-upgrade.env"');
-    expect(procedure).toContain('chmod 600 "$preupgrade_config"');
-    expect(procedure).toContain("configuration or pre-start failure automatically restores");
-    expect(procedure).toContain(".orbit-install-staging.*");
-    expect(procedure).toContain('cp -- "$preupgrade_config" .env-orbit');
-    expect(procedure).toContain('bash scripts/restore.sh "$backup_path"');
-    expect(procedure).toContain('rm -f -- "$preupgrade_config"');
-    expect(procedure).toContain("validated `COMPOSE_PROJECT_NAME`");
+    const heading = "### Before and after an upgrade\n";
+    expect(procedure).toContain(heading);
+    const after = procedure.slice(procedure.indexOf(heading));
+    const section = after.slice(0, after.indexOf("\n---\n"));
+    expect(section).toContain("configuration or pre-start failure automatically restores");
+    expect(section).toContain(".orbit-install-staging.*");
+    expect(section).toContain("validated `COMPOSE_PROJECT_NAME`");
+    expect(section).toContain("bash scripts/configure.sh --migrate --orbit-image");
+  });
+
+  it("drops the manual backup and rollback blocks from the upgrade section (#1989)", () => {
+    const procedure = readFileSync(join(repositoryRoot, "docs", "installer-guarantees.md"), "utf8");
+    for (const removed of [
+      "orbit-pre-upgrade.env",
+      '"$preupgrade_config"',
+      'chmod 600 "$preupgrade_config"',
+      'cp -- "$preupgrade_config" .env-orbit',
+      'bash scripts/restore.sh "$backup_path"',
+      'rm -f -- "$preupgrade_config"',
+      'bash scripts/backup.sh --verify "$backup_path"',
+    ]) {
+      expect(procedure, removed).not.toContain(removed);
+    }
+    expect(procedure).not.toMatch(/\$preupgrade_/u);
+  });
+
+  it("summarises the update's own recovery steps, each pointing at its numbered guarantee (#1989)", () => {
+    const procedure = readFileSync(join(repositoryRoot, "docs", "installer-guarantees.md"), "utf8");
+    const after = procedure.slice(procedure.indexOf("### Before and after an upgrade\n"));
+    const section = after.slice(0, after.indexOf("\n---\n"));
+    expect(section).toContain("There is nothing to run by hand before or after it.");
+    for (const [step, number] of [
+      ["The backup before any change", 70],
+      ["The room rule", 72],
+      ["The health gate", 65],
+      ["The rollback", 65],
+      ["The update record", 70],
+      ["The resume", 73],
+    ]) {
+      expect(section, step).toContain(`**${step}** (guarantee ${number})`);
+    }
+    expect(section).toContain("If the update's rollback cannot finish, it leaves Orbit stopped");
+    expect(section).toContain("(upgrades-and-backups.md#go-back-after-a-failed-update)");
+    const installSection = procedure.slice(procedure.indexOf("\n## install.sh "), procedure.indexOf("\n## repair.sh "));
+    for (const number of [65, 70, 72, 73]) {
+      expect(installSection, `guarantee ${number} in the install.sh section`).toMatch(new RegExp(`\\n${number}\\. An update `, "u"));
+    }
   });
 });
 
