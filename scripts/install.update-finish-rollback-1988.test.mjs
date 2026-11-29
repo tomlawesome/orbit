@@ -73,6 +73,7 @@ import {
 import {
   DOES_NOT_MATCH,
   GUARD,
+  GUARD_README,
   NEW_IMAGE,
   OLD_IMAGE,
   RUNNING_LINE,
@@ -880,13 +881,24 @@ describe("ruling S: two finishing runs on one record (#1988)", () => {
     };
   }
 
-  it("the first waits at the question, the second (ORBIT_FINISH_ROLLBACK=yes) finishes it, then the first answers yes: the first stops having changed nothing, and the next update is a fresh one", async () => {
+  /** A path the update added, as its first rollback saved it in update-added.list before it was killed: the finishing run moves it to update-added/, which keeps the dated folder. */
+  const withAddedPath = (folder) => {
+    writeFileSync(join(folder.dir, "scripts", "added-by-update.sh"), "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(join(folder.dir, "orbit-install-backups", folder.stamp, "update-added.list"), "scripts/added-by-update.sh\n", { mode: 0o600 });
+  };
+
+  it.each([
+    ["the update added no path (the dated folder goes with the record)", false],
+    ["the update added a path (update-added/ keeps the dated folder)", true],
+  ])("%s: the first waits at the question, the second (ORBIT_FINISH_ROLLBACK=yes) finishes it, then the first answers yes: the first stops having changed nothing, and the next update is a fresh one", async (_label, added) => {
     const folder = rollingBack({ step: "files" });
+    if (added) withAddedPath(folder);
     const first = waitingAtQuestion(folder);
     await first.asked;
     const second = finish(folder);
     expectOneRestore(second, folder);
     expectFinished(second, folder, { data: "restored" });
+    if (added) expect(existsSync(join(folder.dir, "orbit-install-backups", folder.stamp, "update-added", "scripts", "added-by-update.sh")), "the added path moved to update-added/, which keeps the dated folder").toBe(true);
     const after = { files: filesOnly(folder.dir), dated: datedFolders(folder.dir) };
     const result = await first.answer("yes\r");
     expect(callLines(result).filter(isStackStop), "no compose stop of the Orbit the second run brought back").toEqual([]);
@@ -1034,6 +1046,24 @@ describe("ruling T: the finishing run and the guard (#1988)", () => {
     const plan = updateDetached(folder.dir, env(), ["--plan"]);
     expect(plan.status, plan.stderr).toBe(0);
     expect(planFields(plan.stdout).fields.resume).toBe("no");
+  });
+
+  // A run killed inside the guard's making (the folder made, README.txt still mktemp's README.txt.XXXXXX) is treated as
+  // the guard, as an emptied one is: the temporary file goes, the guard is filled again, the run carries on. The
+  // coordinator's reading on #1988; only the outcome is checked.
+  it.each([
+    ["empty (killed after mktemp)", ""],
+    ["holding the three lines (killed before the rename)", `${GUARD_README.join("\n")}\n`],
+  ])("a guard holding only README.txt's temporary file, %s: no does-not-match refusal; the restore runs with the guard there, the rollback completes, and neither the guard nor the temporary file is left", (_label, content) => {
+    const folder = rollingBack({ step: "stop", guard: false });
+    mkdirSync(join(folder.dir, GUARD), { mode: 0o700 });
+    writeFileSync(join(folder.dir, GUARD, "README.txt.Ab12Cd"), content, { mode: 0o600 });
+    const result = finish(folder);
+    expect(said(result)).not.toContain(DOES_NOT_MATCH);
+    expect(restoreRuns(result).map((run) => run.staging), "the guard stands while the restore runs").toEqual([[GUARD]]);
+    expectOneRestore(result, folder);
+    expectFinished(result, folder, { data: "restored" });
+    expect(existsSync(join(folder.dir, GUARD))).toBe(false);
   });
 
   // T: "after completion there is none". The notes give no lines for this; only the outcome is checked.
