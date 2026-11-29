@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { landOnSettings, settingsAnswer, showOnly } from "./support/settings-relay-mount.mjs";
 import { RELAY_FIXTURE } from "../../web/src/lib/data/fixtures/relay.js";
+import { svelteCompile } from "../support/svelte-compiled.mjs";
 import { clockOf, dayMonth, localZone } from "../../web/src/lib/format.js";
 
 /*
@@ -115,7 +116,7 @@ function compileSvelte(/** @type {string} */ file) {
 }
 
 beforeAll(async () => {
-  ({ compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href));
+  compile = await svelteCompile();
   /* Inside the checkout (tmp/ is git-ignored), so the module resolves Svelte,
      the $lib alias and the vitest transforms the way any web/ module does. */
   mkdirSync(resolve(import.meta.dirname, "../../tmp"), { recursive: true });
