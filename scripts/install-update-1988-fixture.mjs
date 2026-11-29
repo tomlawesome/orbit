@@ -251,14 +251,18 @@ export function setLiveImage(dir, image, extra = {}) {
   writeFileSync(path, text, { mode: 0o600 });
 }
 
-/** The engine's staging folder: `marker` writes `committed`; `original` leaves the previous files in rollback/original (moved out of `files/`). */
-export function stagingFolder(folder, { marker, original }) {
+/**
+ * The engine's staging folder: `marker` writes `committed`; `original` leaves the previous files in rollback/original
+ * (moved out of `files/`), a whole copy, so with its completion sign rollback/original.whole (#2010) unless `sign` is false.
+ */
+export function stagingFolder(folder, { marker, original, sign = true }) {
   const staging = join(folder.dir, ".orbit-install-staging.abc123");
   mkdirSync(staging, { mode: 0o700 });
   if (marker) writeFileSync(join(staging, "committed"), "");
   if (original) renameSync(folder.filesDir, join(staging, "rollback-original-tmp"));
   mkdirSync(join(staging, "rollback"), { recursive: true, mode: 0o700 });
   if (original) renameSync(join(staging, "rollback-original-tmp"), join(staging, "rollback", "original"));
+  if (original && sign) writeFileSync(join(staging, "rollback", "original.whole"), "", { mode: 0o600 });
   return staging;
 }
 

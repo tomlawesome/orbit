@@ -70,6 +70,7 @@ function startRun({ windowSeconds = 1, rmSeconds = 0, ignoreWindow = false } = {
   const { merged } = prepareRepair(targetDir, { db: "stopped", app: "stopped" });
   const staging = join(targetDir, ".orbit-install-staging.AAAAAA");
   mkdirSync(join(staging, "rollback", "original"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(staging, "rollback", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
   writeFileSync(join(staging, "rollback", "original", ".env-orbit"), `${readFileSync(join(targetDir, ".env-orbit"), "utf8")}OLD_EXTRA=1\n`);
   const work = scratchDir("orbit-1919-");
   const shims = join(work, "shims");

@@ -348,6 +348,7 @@ describe("an unmarked staging folder under a dead `committed` record: restore-tr
     const original = join(targetDir, ".orbit-install-staging.abc123", "rollback", "original");
     mkdirSync(original, { recursive: true, mode: 0o700 });
     for (const dir of [join(targetDir, ".orbit-install-staging.abc123"), join(targetDir, ".orbit-install-staging.abc123", "rollback"), original]) chmodSync(dir, 0o700);
+    writeFileSync(join(original, "..", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
     copyManaged(targetDir, original);
     writeFileSync(join(original, ".env-orbit"), readFileSync(join(targetDir, ".env-orbit"), "utf8").replace(/^ORBIT_IMAGE=.*$/mu, `ORBIT_IMAGE=${NEW_IMAGE}`) + ENV_COMMENT, { mode: 0o600 });
     writeFileSync(join(original, "docker-compose.yml"), readFileSync(join(targetDir, "docker-compose.yml"), "utf8") + COMPOSE_COMMENT);
@@ -386,6 +387,7 @@ describe("a staged copy whose .env-orbit names another image than the record's t
     plant(targetDir, { state: "committed" });
     const original = join(targetDir, ".orbit-install-staging.abc123", "rollback", "original");
     mkdirSync(original, { recursive: true, mode: 0o700 });
+    writeFileSync(join(original, "..", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
     copyManaged(targetDir, original);
     change(original);
     return targetDir;

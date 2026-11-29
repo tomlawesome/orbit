@@ -115,6 +115,8 @@ const PLATFORM_KEYS = new Set([
   // A test stop point inside the engine's copy of the originals (#1988 ruling Q), as the other ORBIT_INSTALL_TEST_*
   // keys: tests only; install.sh never passes it.
   "ORBIT_INSTALL_TEST_STOP_IN_COPY",
+  // A test stop point between the rename of the copy of the originals and its completion sign (#2010), as above.
+  "ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN",
   // Where an update's apply run keeps the previous files, relative to the deployment folder (#1985). Set by install.sh alone; never written to .env-orbit.
   "ORBIT_INSTALL_UPDATE_FILES_DIR",
   // A Configure plan's answers, which install.sh sets for the apply run only (#1998): the profile (standard or processing) and the scanner (on or off). Read only with --planned; never written to .env-orbit.

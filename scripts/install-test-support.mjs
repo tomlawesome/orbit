@@ -203,7 +203,7 @@ function hang(name) {
 }
 
 function runEngine() {
-  const engineEnv = { PATH: env.PATH, HOME: env.HOME, TERM: env.TERM, ORBIT_ENGINE_CONTEXT: "container", ORBIT_INSTALL_TEST_ASSETS_ROOT: env.FAKE_ASSETS_ROOT, ...(env.ORBIT_INSTALL_TEST_STOP_IN_COPY ? { ORBIT_INSTALL_TEST_STOP_IN_COPY: env.ORBIT_INSTALL_TEST_STOP_IN_COPY } : {}) };
+  const engineEnv = { PATH: env.PATH, HOME: env.HOME, TERM: env.TERM, ORBIT_ENGINE_CONTEXT: "container", ORBIT_INSTALL_TEST_ASSETS_ROOT: env.FAKE_ASSETS_ROOT, ...(env.ORBIT_INSTALL_TEST_STOP_IN_COPY ? { ORBIT_INSTALL_TEST_STOP_IN_COPY: env.ORBIT_INSTALL_TEST_STOP_IN_COPY } : {}), ...(env.ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN ? { ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN: env.ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN } : {}) };
   const mounts = [];
   const valueFlags = new Set(["-e", "--env", "-v", "--volume", "--entrypoint", "--network", "--user", "--name"]);
   let index = 1;

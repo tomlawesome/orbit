@@ -984,6 +984,7 @@ function stagingHolding(folder, { marker, content }) {
   mkdirSync(original, { recursive: true, mode: 0o700 });
   copyManaged(folder.dir, original);
   for (const [name, text] of Object.entries(content)) writeFileSync(join(original, name), text, { mode: 0o600 });
+  writeFileSync(join(staging, "rollback", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
   if (marker) writeFileSync(join(staging, "committed"), "");
   return staging;
 }
