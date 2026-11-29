@@ -144,8 +144,9 @@ close_terminal
 # database wait. On a fresh install a required service that stopped is a
 # failure, rolled back before the terminal event, which then says retry; one
 # still starting at the deadline is left running and points at Repair; an
-# optional service still starting never fails the install. A failed update
-# is never rolled back and points at Repair.
+# optional service still starting never fails the install. (A real update
+# that fails after its commit is rolled back, #1987; this sequence does not
+# show that.)
 installer_ui_emit preparation compose starting service-start start
 sim_pause
 installer_ui_emit preparation compose completed service-start start

@@ -4,6 +4,7 @@ import {
   constants,
   copyFileSync,
   fchmodSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -48,6 +49,18 @@ export const SECURE_FILE_MODE = 0o600;
 
 /** mktemp -d "./.orbit-install-staging.XXXXXX" prefix (install.sh:1398). */
 export const STAGING_DIRECTORY_PREFIX = ".orbit-install-staging.";
+
+/**
+ * #1988 ruling Q: the copy of the originals is made under this name inside
+ * `rollback/` and renamed `original` only once whole, so `rollback/original`,
+ * where it exists, is whole. Nothing reads a folder under this name.
+ */
+export const PARTIAL_ORIGINAL_DIRECTORY = "original.partial";
+
+export interface BeginOptions {
+  /** Test hook (#1988 ruling Q): runs after each managed path is copied, with the count copied so far. */
+  afterPathCopied?: (copied: number) => void;
+}
 
 export type ManagedPathType = "file" | "directory";
 
@@ -203,6 +216,27 @@ function copyPreservingMode(sourceAbsolute: string, destinationAbsolute: string)
   );
 }
 
+/** fsync one file or folder (opened read-only; a folder's entries are flushed by its own fsync). */
+function flushPath(absolutePath: string): void {
+  const descriptor = openSync(absolutePath, constants.O_RDONLY);
+  try {
+    fsyncSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+/** fsync every file and folder under `root`, `root` itself last. Links are never followed (the copy holds none). */
+function flushTree(root: string): void {
+  for (const entry of readdirSync(root)) {
+    const absolute = join(root, entry);
+    const stat = lstatSync(absolute);
+    if (stat.isDirectory()) flushTree(absolute);
+    else if (stat.isFile()) flushPath(absolute);
+  }
+  flushPath(root);
+}
+
 /** mkdir -p below `root`, handing each directory it creates to the host operator. */
 function makeParentDirectories(root: string, directory: string): void {
   if (directory === root || existsAsAnyType(directory)) return;
@@ -261,12 +295,12 @@ export class InstallTransaction {
    * before marking the transaction active (#49) — mirrors
    * install.sh:1395-1439 in order, with the lock as the new first step.
    */
-  static begin(targetDir: string, managedPaths: readonly ManagedPath[]): InstallTransaction {
+  static begin(targetDir: string, managedPaths: readonly ManagedPath[], options: BeginOptions = {}): InstallTransaction {
     const releaseLock = acquireDeployLock(targetDir, "orbit install/update");
+    let stagingDir: string | undefined;
     try {
       preflightManagedPaths(targetDir, managedPaths);
 
-      let stagingDir: string;
       try {
         stagingDir = mkdtempSync(join(targetDir, STAGING_DIRECTORY_PREFIX));
       } catch (error) {
@@ -280,36 +314,60 @@ export class InstallTransaction {
 
       const transaction = new InstallTransaction(targetDir, stagingDir, managedPaths);
       transaction.releaseLock = releaseLock;
-      transaction.prepareRollbackArea();
+      transaction.prepareRollbackArea(options.afterPathCopied);
       transaction.active = true;
       return transaction;
     } catch (error) {
+      // #1988 ruling Q: nothing was written to a managed path yet, so a
+      // failure inside the start (a refused copy source, any error) removes
+      // the staging folder it made before the lock is released; left
+      // behind, it would read as an interrupted copy.
+      if (stagingDir !== undefined) {
+        try {
+          rmSync(stagingDir, { recursive: true, force: true });
+        } catch {
+          /* the refusal below still names the cause */
+        }
+      }
       releaseLock();
       throw error;
     }
   }
 
-  // prepare_rollback_area (install.sh:1372-1393).
-  private prepareRollbackArea(): void {
+  // prepare_rollback_area (install.sh:1372-1393). #1988 ruling Q: the copy
+  // is made in rollback/original.partial; after the last managed path every
+  // file and folder copied is flushed, the folder is renamed
+  // rollback/original by one rename, and rollback/ is flushed. Only then is
+  // the transaction active and the first file written, so a path missing
+  // from rollback/original was missing before.
+  private prepareRollbackArea(afterPathCopied?: (copied: number) => void): void {
+    const partialDir = join(this.rollbackDir, PARTIAL_ORIGINAL_DIRECTORY);
     mkdirSync(this.rollbackDir);
     applyHostOwnership(this.rollbackDir);
     chmodSync(this.rollbackDir, SECURE_DIRECTORY_MODE);
-    mkdirSync(this.originalDir);
-    applyHostOwnership(this.originalDir);
-    chmodSync(this.originalDir, SECURE_DIRECTORY_MODE);
+    mkdirSync(partialDir);
+    applyHostOwnership(partialDir);
+    chmodSync(partialDir, SECURE_DIRECTORY_MODE);
 
+    let copied = 0;
     for (const managed of this.managedPaths) {
       const absolute = join(this.targetDir, managed.path);
       const present = existsAsAnyType(absolute);
       this.managedWasPresent.set(managed.path, present);
       if (!present) continue;
 
-      const backupPath = join(this.originalDir, managed.path);
+      const backupPath = join(partialDir, managed.path);
       const backupParent = dirname(backupPath);
-      makeParentDirectories(this.originalDir, backupParent);
+      makeParentDirectories(partialDir, backupParent);
       chmodSync(backupParent, SECURE_DIRECTORY_MODE);
       copyPreservingMode(absolute, backupPath);
+      copied += 1;
+      afterPathCopied?.(copied);
     }
+
+    flushTree(partialDir);
+    renameSync(partialDir, this.originalDir);
+    flushPath(this.rollbackDir);
   }
 
   private requireActive(): void {
@@ -407,7 +465,7 @@ export class InstallTransaction {
    * transaction, and repair.sh's restore-transaction would silently revert
    * a successful install. repair.sh refuses when this marker is present.
    */
-  commit(options: { keepOriginalsAt?: string } = {}): void {
+  commit(options: { keepOriginalsAt?: string; afterMarkerWritten?: () => void } = {}): void {
     this.requireActive();
     const keepAt = options.keepOriginalsAt;
     const keptAbsolute = keepAt === undefined ? undefined : this.checkKeepDestination(keepAt);
@@ -428,6 +486,9 @@ export class InstallTransaction {
       rmSync(marker, { force: true });
       throw error;
     }
+    // #1988 (note 73076): the test stop point inside the commit, after the
+    // commit point and before the copy is moved.
+    options.afterMarkerWritten?.();
     if (keptAbsolute !== undefined) {
       try {
         renameSync(this.originalDir, keptAbsolute);

@@ -51,8 +51,10 @@ describe("InstallTransaction hands what it creates to the host operator (#1212, 
         ".orbit-engine.lock",
         staging,
         `${staging}/rollback`,
-        `${staging}/rollback/original`,
-        `${staging}/rollback/original/.env-orbit`,
+        // #1988 Q: the copy is made under original.partial and renamed to original when whole; a
+        // rename keeps the owner, so the hand-over is made on the .partial names.
+        `${staging}/rollback/original.partial`,
+        `${staging}/rollback/original.partial/.env-orbit`,
         "scripts",
         `${staging}/scripts`,
         `${staging}/scripts/configure.sh`,

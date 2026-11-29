@@ -157,6 +157,15 @@ export interface InstallContext {
    */
   updateFilesDir?: string;
   /**
+   * #1988 (note 72943): the plan run of an update that resumes an
+   * interrupted one (ORBIT_INSTALL_RESUME_*, from install.sh's reading of the
+   * update record). The review is the resume's: the release that update was
+   * leaving, the backup it took and when, and "Carry on with the update?".
+   */
+  resume?: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date };
+  /** #1988: with `planOnly`, the staging folder install.sh read (a resume's own, or ruling Q's unfinished copy): left as it is, not refused. */
+  planStaging?: string;
+  /**
    * With `planOnly` or `planned` (#1998, #2001): ORBIT_INSTALL_CONFIGURE_PROFILE,
    * the profile a Configure chose in the choosing run. Selects the profile on
    * the update, a local-model deployment included (the person chose it at the
@@ -204,6 +213,10 @@ export interface InstallDependencies {
   afterTransactionBegun?: () => void;
   /** Test hook: runs right after the transaction commits, before the outcome is returned (ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE=transaction-committed). */
   afterTransactionCommitted?: () => void;
+  /** Test hook (#1988 ruling Q): runs inside the copy of the originals, after each managed path is copied (ORBIT_INSTALL_TEST_STOP_IN_COPY). */
+  afterPathCopied?: (copied: number) => void;
+  /** Test hook (#1988, note 73076): runs inside the commit, after its `committed` marker is written and before the previous files are moved (ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE=commit-marker-written). */
+  afterCommitMarkerWritten?: () => void;
 }
 
 export type OnEvent = (event: EngineEvent) => void;
@@ -553,6 +566,46 @@ export function updateReviewText(folder: string, installed: { version: string; d
   ].join("");
 }
 
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/**
+ * #1988 (note 72943): the review when an interrupted update is resumed. The
+ * `Backup` row names the file the update record names and when it was taken,
+ * in the machine's own zone: a rollback after the resume returns to that
+ * moment. `installed` is the release the interrupted update was leaving,
+ * `target` the one it was going to. No room figures on the row; the
+ * short-rollback-room line follows it as on a fresh update.
+ */
+export function resumeReviewText(
+  folder: string,
+  installed: { version: string; digest: string },
+  target: { version: string; digest: string },
+  backup: { path: string; takenAt: Date },
+  room?: BackupRoom,
+): string {
+  const row = (label: string, value: string) => `  ${label.padEnd(12)}${value}\n`;
+  const taken = backup.takenAt;
+  const two = (value: number) => String(value).padStart(2, "0");
+  const when = `${taken.getDate()} ${MONTHS[taken.getMonth()]} ${taken.getFullYear()}, ${two(taken.getHours())}:${two(taken.getMinutes())}`;
+  const rollbackShort = room !== undefined && room.freeBytes < room.rollbackNeedsBytes;
+  return [
+    "Update Orbit\n\n",
+    row("Folder", folder),
+    row("Installed", `${installed.version}  (build ${installed.digest})`),
+    row("Update to", `${target.version}  (build ${target.digest})`),
+    row("Backup", `${backup.path}  (taken ${when})`),
+    rollbackShort
+      ? `  If the update had to be rolled back, about ${formatBackupSize(room.rollbackNeedsBytes - room.freeBytes)} more would be needed here; the rollback would then stop and say what to do instead.\n`
+      : "",
+    "\n",
+    `An earlier update to ${target.version} was interrupted. This carries on from where it\n`,
+    "stopped. No new backup is taken: the one above was taken and checked before\n",
+    "that update changed anything. If the new version is not healthy within five\n",
+    "minutes, the update puts the old version back, with your settings and data\n",
+    "as they were when that backup was taken.\n\n",
+  ].join("");
+}
+
 /**
  * The review's "Backup to" row (#1984) and, with the room figures (#1986),
  * what the backup needs and what is free, then the line saying how much more
@@ -645,7 +698,9 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
   // validate_target (guarantee #7).
   let targetWasEmpty: boolean;
   try {
-    ({ targetWasEmpty } = validateTarget(context.targetDir));
+    // #1988: a plan-only run reads the staging folder install.sh named, never changes it.
+    const resumedStaging = context.planOnly === true ? context.planStaging : undefined;
+    ({ targetWasEmpty } = validateTarget(context.targetDir, { resumedStaging }));
   } catch (error) {
     if (!(error instanceof TargetValidationRefusal)) throw error;
     return fail("host", "host", error.message);
@@ -927,7 +982,10 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
     }
     if (!context.plainMode && terminal && !context.planned) {
       const target = { version: context.facts.imageVersion, digest: context.facts.appliedDigest };
-      if (configurePlan) {
+      if (context.resume !== undefined) {
+        const resumed = { version: context.resume.fromVersion, digest: context.resume.fromDigest };
+        terminal.write(`\n${resumeReviewText(folder, resumed, target, { path: context.resume.backupPath, takenAt: context.resume.backupTakenAt }, context.backupRoom)}`);
+      } else if (configurePlan) {
         const was = (now: string, before: string) => (now === before ? `${now}  (unchanged)` : `${now}  (was ${before})`);
         const scannerName = (choice: ScannerChoice | undefined) => (choice === "off" ? "ClamAV off" : "ClamAV on");
         const rows = {
@@ -946,7 +1004,8 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
         }).join("\n")}\n`,
       );
       try {
-        const start = selectChoice(terminal, configurePlan ? "Apply these choices?" : "Start the update?", "yes", [
+        const question = context.resume !== undefined ? "Carry on with the update?" : configurePlan ? "Apply these choices?" : "Start the update?";
+        const start = selectChoice(terminal, question, "yes", [
           ["yes", "Yes"],
           ["no", "No"],
         ]);
@@ -1188,7 +1247,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
     // preflight_final_paths + prepare_rollback_area (#46-49), with the deploy lock.
     let transaction: InstallTransaction;
     try {
-      transaction = InstallTransaction.begin(context.targetDir, buildManagedPaths(DEPLOYMENT_ASSETS));
+      transaction = InstallTransaction.begin(context.targetDir, buildManagedPaths(DEPLOYMENT_ASSETS), { afterPathCopied: dependencies.afterPathCopied });
     } catch (error) {
       if (!(error instanceof InstallTransactionRefusal) && !(error instanceof Error && error.name === "HostOwnershipError")) throw error;
       return fail("compose", "compose", messageOf(error));
@@ -1391,7 +1450,10 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
       // The switch (F1, F8): from here a failure no longer restores files.
       try {
         // #1985 decision 4: an update's apply run keeps the previous files.
-        transaction.commit(action === "update" && context.updateFilesDir ? { keepOriginalsAt: context.updateFilesDir } : {});
+        transaction.commit({
+          ...(action === "update" && context.updateFilesDir ? { keepOriginalsAt: context.updateFilesDir } : {}),
+          afterMarkerWritten: dependencies.afterCommitMarkerWritten,
+        });
       } catch (error) {
         if (!(error instanceof Error)) throw error;
         return fail("compose", "compose", error.message);
