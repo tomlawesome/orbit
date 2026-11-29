@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -102,6 +102,33 @@ if (process.getuid?.() !== 0) {
   }]);
 }
 
+/**
+ * #2014 review: shapes the engine never counts as another install's, which
+ * Repair (reading with bash) counted as one: they must fail closed as well.
+ * A journal over 65536 bytes, an id file over 4096 bytes (sparse zeros after a
+ * good line), an id file with a NUL and junk after a good line, and an
+ * install_id line with a NUL inside (bash's read drops it, leaving 32 hex).
+ */
+const READ_LIMITS = [
+  ["the journal is over 65536 bytes", (targetDir) => {
+    plantId(targetDir);
+    plantJournal(join(targetDir, "backups"), `${OTHERS}padding=${"x".repeat(70000)}\n`);
+  }],
+  ["the id file is over 4096 bytes", (targetDir) => {
+    plantId(targetDir);
+    truncateSync(join(targetDir, ".orbit-install-id"), 8 * 1024 * 1024);
+    plantJournal(join(targetDir, "backups"));
+  }],
+  ["the id file has a NUL and junk after its line", (targetDir) => {
+    writeFileSync(join(targetDir, ".orbit-install-id"), `${ID_B}\n\0junk`);
+    plantJournal(join(targetDir, "backups"));
+  }],
+  ["the install_id line contains a NUL", (targetDir) => {
+    plantId(targetDir);
+    plantJournal(join(targetDir, "backups"), journalText(`install_id=${ID_A.slice(0, 16)}\0${ID_A.slice(16)}\n`));
+  }],
+];
+
 describe("#2014 check_update_unfinished: a rolling-back record with another install's journal", () => {
   it.each(OTHER_INSTALL)("%s: the finish guidance with no restore command, not the restore-under-way line", (_label, shape) => {
     const targetDir = makeFixture();
@@ -113,6 +140,15 @@ describe("#2014 check_update_unfinished: a rolling-back record with another inst
   });
 
   it.each(CONTROLS)("%s: the restore-under-way line, as today (passes today)", (_label, shape) => {
+    const targetDir = makeFixture();
+    rollingBack(targetDir);
+    shape(targetDir);
+    const result = runRepair(targetDir, ["--plan"], RUNNING);
+    expect(stderrLines(result)).toContain(`manual step: ${UNDER_WAY} (resolves=update-unfinished)`);
+    expect(stderrLines(result).join("\n")).not.toContain(FINISH_GUIDANCE);
+  });
+
+  it.each(READ_LIMITS)("#2014 review: %s: the restore-under-way line, failing closed as the engine does", (_label, shape) => {
     const targetDir = makeFixture();
     rollingBack(targetDir);
     shape(targetDir);
@@ -180,5 +216,14 @@ describe("#2014 the restore-unfinished finding and the start guards: another ins
     try {
       chmodSync(join(targetDir, "backups", ".orbit-restore"), 0o700);
     } catch {}
+  });
+
+  it.each(READ_LIMITS)("#2014 review: %s: the finding is raised and nothing is started, failing closed as the engine does", (_label, shape) => {
+    const targetDir = makeFixture();
+    shape(targetDir);
+    const check = runRepair(targetDir, ["--check"], STOPPED);
+    expect(check.stdout).toContain(RESTORE_FINDING);
+    const result = runRepair(targetDir, ["--execute", "--safe-only"], STOPPED);
+    expect(composeUpCalls(result)).toEqual([]);
   });
 });

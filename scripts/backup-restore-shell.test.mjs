@@ -1046,12 +1046,13 @@ describe("the stop / engine / start rule (E3)", () => {
   // restored data is proven to work. With Orbit unhealthy, --finish runs no
   // engine command (journal and checkpoint stay), touches no container, and
   // names --recover as the way back.
-  it("restore.sh --finish with an unhealthy Orbit fails, runs no engine command, stops/starts nothing and names --recover (#1316 3a)", () => {
+  // #2014 review: the owner question comes first, so it is the one engine run here.
+  it("restore.sh --finish with an unhealthy Orbit fails, runs only the engine's owner check, stops/starts nothing and names --recover (#1316 3a, #2014)", () => {
     const deployment = makeDeployment();
     writeJournal(deployment, "database-restored");
     const result = run(deployment, "restore.sh", ["--finish"], { env: { FAKE_CURL_STATUS: "7", ORBIT_RESTORE_HEALTH_SECONDS: "1" } });
     expect(result.status).not.toBe(0);
-    expect(engineRuns(result.calls)).toEqual([]);
+    expect(engineRuns(result.calls).map((engine) => engine.command)).toEqual([["/opt/orbit/cli/orbit.js", "restore", "--owner-check", "--finish", "--dir", "/orbit-deploy"]]);
     expect(result.calls.filter((call) => call.includes("stop") || call.includes("start"))).toEqual([]);
     expect(result.stderr).toMatch(/not healthy/i);
     expect(result.stderr).toContain("bash scripts/restore.sh --recover");
@@ -1060,13 +1061,14 @@ describe("the stop / engine / start rule (E3)", () => {
   // #1316 (audit): a journal still at state=checkpointed means the data was
   // never restored; Orbit runs the old data, so a health probe proves nothing.
   // --finish must refuse before probing and point at --recover.
-  it("restore.sh --finish on a checkpointed journal makes no health probe, runs no engine, and says keep Orbit stopped and --recover (#1316)", () => {
+  // #2014 review: the owner question comes before the state check, so it is the one engine run here.
+  it("restore.sh --finish on a checkpointed journal makes no health probe, runs only the engine's owner check, and says keep Orbit stopped and --recover (#1316, #2014)", () => {
     const deployment = makeDeployment();
     writeJournal(deployment, "checkpointed");
     const result = run(deployment, "restore.sh", ["--finish"], { env: { FAKE_CURL_STATUS: "7", ORBIT_RESTORE_HEALTH_SECONDS: "1" } });
     expect(result.status).toBe(1);
     expect(result.probes).toEqual([]);
-    expect(engineRuns(result.calls)).toEqual([]);
+    expect(engineRuns(result.calls).map((engine) => engine.command)).toEqual([["/opt/orbit/cli/orbit.js", "restore", "--owner-check", "--finish", "--dir", "/orbit-deploy"]]);
     expect(result.calls.filter((call) => call.includes("stop") || call.includes("start"))).toEqual([]);
     expect(result.stderr).toContain("keep Orbit stopped");
     expect(result.stderr).toContain("bash scripts/restore.sh --recover");

@@ -21,7 +21,7 @@
 //   this folder's marker together, is not covered: the fake leaves one or the
 //   other. The controls cover the marker case for a finishing run.
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -218,6 +218,42 @@ describe("#2014 finishing a rollback: anything short of 'shown to be another ins
     expect(terminalOf(result)).toMatch(/ action=repair .*recovery=command$/u);
   });
 
+  // #2014 review: shapes the engine never counts as another install's, which the
+  // installer (reading with bash) counted as one. They must fail closed too: a
+  // journal over 65536 bytes, an id file over 4096 bytes (sparse zeros after a
+  // good line), an id file with a NUL and junk after its line, and an
+  // install_id line with a NUL inside (bash's read drops it, leaving 32 hex).
+  const READ_LIMITS = [
+    ["the journal is over 65536 bytes", (folder) => {
+      plantId(folder.dir);
+      plantJournal(join(folder.dir, "backups"), `${OTHERS}padding=${"x".repeat(70000)}\n`);
+    }],
+    ["the id file is over 4096 bytes", (folder) => {
+      plantId(folder.dir);
+      truncateSync(join(folder.dir, ".orbit-install-id"), 8 * 1024 * 1024);
+      plantJournal(join(folder.dir, "backups"));
+    }],
+    ["the id file has a NUL and junk after its line", (folder) => {
+      writeFileSync(join(folder.dir, ".orbit-install-id"), `${ID_B}\n\0junk`);
+      plantJournal(join(folder.dir, "backups"));
+    }],
+    ["the install_id line contains a NUL", (folder) => {
+      plantId(folder.dir);
+      plantJournal(join(folder.dir, "backups"), journalText(`install_id=${ID_A.slice(0, 16)}\0${ID_A.slice(16)}\n`));
+    }],
+  ];
+  it.each(READ_LIMITS)("#2014 review: %s: the body's refusal, recovery-command the recover command, action=repair, nothing touched", (_label, shapeIt) => {
+    const folder = rollingBack({ step: "data" });
+    shapeIt(folder);
+    const shape = snapshot(folder);
+    const result = finish(folder);
+    expectUntouched(result, folder, shape);
+    expect(said(result)).toContain(BODY_REFUSAL);
+    expect(said(result)).not.toContain(L5(join(folder.dir, "backups")));
+    expect(recoveryCommands(result.stdout)).toEqual(["recovery-command: bash scripts/restore.sh --recover"]);
+    expect(terminalOf(result)).toMatch(/ action=repair .*recovery=command$/u);
+  });
+
   // The folder snapshot reads every file, so the journal is made unreadable only for the run itself.
   it.skipIf(process.getuid?.() === 0)("the journal cannot be read: the body's refusal, recovery-command the recover command, the journal as it was", () => {
     const folder = rollingBack({ step: "data" });
@@ -234,6 +270,7 @@ describe("#2014 finishing a rollback: anything short of 'shown to be another ins
 });
 
 describe("#2014 a first rollback whose own restore fails (install.sh near the rollback's restore)", () => {
+  let installedDir = "";
   it("restore.sh leaves only another install's journal: the 'the backup could not be restored' branch, data=unchanged, the repair line", () => {
     const targetDir = installed();
     plantId(targetDir);
@@ -250,6 +287,23 @@ describe("#2014 a first rollback whose own restore fails (install.sh near the ro
     });
     expect(recordLeft(targetDir)).toMatchObject({ state: "rolling-back", step: "data" });
     expect(readFileSync(join(targetDir, ".orbit-install-id"), "utf8")).toBe(`${ID_B}\n`);
+  });
+
+  // #2014 review: the same read limits where the rollback's own restore failed. The
+  // fake leaves the journal from an environment variable, which cannot hold a NUL,
+  // so the NUL-in-the-journal shape is covered by the finishing run only.
+  it.each([
+    ["the journal it leaves is over 65536 bytes", () => plantId(installedDir), () => `${OTHERS}padding=${"x".repeat(70000)}\n`],
+    ["this folder's id file is over 4096 bytes", () => {
+      plantId(installedDir);
+      truncateSync(join(installedDir, ".orbit-install-id"), 8 * 1024 * 1024);
+    }, () => OTHERS],
+    ["this folder's id file has a NUL and junk after its line", () => writeFileSync(join(installedDir, ".orbit-install-id"), `${ID_B}\n\0junk`), () => OTHERS],
+  ])("#2014 review: restore.sh leaves another install's journal but %s: data=interrupted and the recover command, failing closed", (_label, shapeId, text) => {
+    installedDir = installed();
+    shapeId();
+    const result = update(installedDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", FAKE_RESTORE_JOURNAL: text() });
+    expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=interrupted", command: RECOVER_LINE, terminal: APP_TIMEOUT });
   });
 
   it.each([

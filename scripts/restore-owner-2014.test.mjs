@@ -105,7 +105,8 @@ function makeDeployment({ id = ID_B, journal = true, marker = false } = {}) {
   if (id !== null) writeFileSync(join(deployDir, ".orbit-install-id"), `${id}\n`);
   const binDir = scratch("orbit-restore-owner-bin-");
   writeFileSync(join(binDir, "docker"), FAKE_DOCKER);
-  writeFileSync(join(binDir, "curl"), "#!/usr/bin/env bash\nexit 0\n");
+  // #2014 review: every health probe is logged as "probe"; FAKE_CURL_STATUS is its exit status (default 0).
+  writeFileSync(join(binDir, "curl"), "#!/usr/bin/env bash\nprintf 'probe\\n' >> \"$FAKE_LOG\"\nexit \"${FAKE_CURL_STATUS:-0}\"\n");
   chmodSync(join(binDir, "docker"), 0o755);
   chmodSync(join(binDir, "curl"), 0o755);
   // The backup folder another install shares: outside this deployment.
@@ -251,6 +252,68 @@ describe("#2014 restore.sh asks the engine whose restore it is, before the marke
     const result = run(d, ["--recover"]);
     expect(ownerChecks(result)).toHaveLength(1);
     expect(ownerChecks(result)[0].marker).toBe(`${d.journal}\n`);
+  });
+});
+
+// #2014 review: --finish asks the owner question before it reads the journal's
+// state and before it waits for health. With another install's journal, in any
+// state, it says L1 and nothing else: not the "keep Orbit stopped and run
+// --recover" line (a command that cannot help from here), no health wait, and
+// no engine --finish.
+describe("#2014 review: restore.sh --finish asks whose journal it is before the state check and the health wait", () => {
+  const probes = (result) => result.logLines.filter((line) => line === "probe");
+  const journalAt = (d, state) => {
+    const text = JOURNAL_TEXT.replace("state=database-restored", `state=${state}`);
+    writeFileSync(d.journal, text, { mode: 0o600 });
+    return text;
+  };
+
+  it.each(["checkpointed", "documents-replaced", "database-restored"])(
+    "another install's journal at state=%s: exit 1 with L1, no keep-stopped line, no health wait, no engine --finish",
+    (state) => {
+      const d = makeDeployment();
+      const text = journalAt(d, state);
+      const result = run(d, ["--finish"], { FAKE_OWNER_LINE: L1(ID_A, ID_B), FAKE_CURL_STATUS: "7" });
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toContain(L1(ID_A, ID_B));
+      expect(result.stderr).not.toContain("keep Orbit stopped");
+      expect(result.stderr).not.toContain("bash scripts/restore.sh --recover");
+      expect(result.stderr).not.toContain("not healthy");
+      expect(probes(result), "no health wait").toEqual([]);
+      expect(ownerChecks(result), "the owner question was asked once").toHaveLength(1);
+      expect(ownerChecks(result)[0].argv).toEqual(expect.arrayContaining(["restore", "--owner-check", "--finish"]));
+      expect(engineRuns(result), "no engine --finish").toEqual([]);
+      expect(result.log, "Orbit was not stopped").not.toContain("stop-saw-marker");
+      expect(result.logLines, "Orbit was not started").not.toContain("start");
+      expect(existsSync(d.marker)).toBe(false);
+      expect(readFileSync(d.journal, "utf8")).toBe(text);
+      expect(readFileSync(d.checkpointFile, "utf8")).toBe("checkpoint dump\n");
+    },
+  );
+
+  it("this install's journal at state=database-restored: the owner question comes before the first health probe", () => {
+    const d = makeDeployment();
+    const result = run(d, ["--finish"]);
+    expect(result.status, result.stderr).toBe(0);
+    const checkAt = result.logLines.findIndex((line) => line.startsWith("owner-check="));
+    const probeAt = result.logLines.indexOf("probe");
+    const finishAt = result.logLines.findIndex((line) => line.startsWith("engine=") && line.includes("--finish"));
+    expect(checkAt, "the owner question was asked").toBeGreaterThanOrEqual(0);
+    expect(probeAt, "health was probed").toBeGreaterThanOrEqual(0);
+    expect(probeAt, "the owner question came first").toBeGreaterThan(checkAt);
+    expect(finishAt).toBeGreaterThan(probeAt);
+  });
+
+  it("this install's journal at state=checkpointed: the owner question is asked, then today's keep-stopped refusal, with no health wait and no engine --finish", () => {
+    const d = makeDeployment();
+    const text = journalAt(d, "checkpointed");
+    const result = run(d, ["--finish"], { FAKE_CURL_STATUS: "7" });
+    expect(result.status).toBe(1);
+    expect(ownerChecks(result)).toHaveLength(1);
+    expect(result.stderr).toContain("finish failed; the restore journal does not record a completed restore; keep Orbit stopped and run bash scripts/restore.sh --recover.");
+    expect(probes(result)).toEqual([]);
+    expect(engineRuns(result)).toEqual([]);
+    expect(readFileSync(d.journal, "utf8")).toBe(text);
   });
 });
 

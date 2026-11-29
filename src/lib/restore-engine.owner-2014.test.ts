@@ -1,7 +1,28 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// #2014 review (size cap): the id file and the marker are never read whole when
+// over 4096 bytes. node:fs is passed through unchanged, except that every
+// readFileSync of a file named .orbit-install-id or .orbit-restore-pending that
+// is over 4096 bytes is recorded here, whether it is given a path or a
+// descriptor. Only the size-cap tests look at the record.
+const oversizeReads = vi.hoisted(() => ({ paths: [] as string[] }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const readFileSync = ((file: unknown, ...rest: unknown[]) => {
+    try {
+      const path = typeof file === "number" ? actual.readlinkSync(`/proc/self/fd/${file}`) : String(file);
+      const size = typeof file === "number" ? actual.fstatSync(file).size : actual.statSync(path).size;
+      if (size > 4096 && /\/\.orbit-(install-id|restore-pending)$/u.test(path)) oversizeReads.paths.push(path);
+    } catch {
+      // Not a file this record is about.
+    }
+    return (actual.readFileSync as (...args: unknown[]) => unknown)(file, ...rest);
+  }) as typeof actual.readFileSync;
+  return { ...actual, readFileSync, default: { ...actual, readFileSync } };
+});
 
 import { runBackup, runExportRecoveryBundle, runFinishRestore, runImportRecoveryBundle, runRecoverRestore, runRestore } from "./backup-restore-cli";
 import { RecoveryBundleRefusal, createTar, extractTar } from "./recovery-bundle";
@@ -551,6 +572,13 @@ describe("#2014 an unreadable id file with a journal that names an install (rule
     ["a second line", (i) => writeFileSync(i.idFile, `${ID_B}\n${ID_B}\n`)],
     ["31 characters", (i) => writeFileSync(i.idFile, `${ID_B.slice(1)}\n`)],
     ["empty", (i) => writeFileSync(i.idFile, "")],
+    // #2014 review: a NUL and more after the id's newline.
+    ["a good line, then a NUL and junk", (i) => writeFileSync(i.idFile, `${ID_B}\n\0junk`)],
+    // #2014 review (size cap): a good line, then sparse zeros up to 8 MiB.
+    ["over 4096 bytes", (i) => {
+      writeFileSync(i.idFile, `${ID_B}\n`);
+      truncateSync(i.idFile, 8 * 1024 * 1024);
+    }],
   ];
 
   it.each(MODES.flatMap(([mode, act]) => BAD.map(([label, plant]) => [mode, label, act, plant] as const)))("%s with an id file that is %s refuses with L3 and leaves the file alone", (_mode, _label, act, plant) => {
@@ -580,6 +608,64 @@ describe("#2014 an unreadable id file with a journal that names an install (rule
   });
 });
 
+describe("#2014 review: an id file or a marker over 4096 bytes is not read whole", () => {
+  it.each(MODES)("%s with an id file over 4096 bytes refuses with L3 and never reads it whole", (_mode, act) => {
+    const a = install("a", ID_A);
+    unfinishedRestoreBy(a);
+    const b = install("b", null);
+    writeFileSync(b.idFile, `${ID_B}\n`);
+    truncateSync(b.idFile, 8 * 1024 * 1024);
+    oversizeReads.paths.length = 0;
+    const refusal = refusalOf(() => act(b));
+    const reads = [...oversizeReads.paths];
+    expect(refusal).toMatchObject({ code: "install-id-unreadable", message: L3 });
+    expect(reads, "the id file was read whole").toEqual([]);
+    expect(statSync(b.idFile).size).toBe(8 * 1024 * 1024);
+  });
+
+  it("a fresh restore with an id file over 4096 bytes refuses with L3, never reads it whole, and changes nothing", () => {
+    const a = install("a", null);
+    writeFileSync(a.idFile, `${ID_A}\n`);
+    truncateSync(a.idFile, 8 * 1024 * 1024);
+    oversizeReads.paths.length = 0;
+    const refusal = refusalOf(() =>
+      runRestore({ backupTarPath: bundle(), documentKekHex: a.liveKek, paths: a.paths, adapter: a.adapter, workDir: mkdtempSync(join(sandbox, "restore-work-")), confirm: () => true }),
+    );
+    const reads = [...oversizeReads.paths];
+    expect(refusal).toMatchObject({ code: "install-id-unreadable", message: L3 });
+    expect(reads, "the id file was read whole").toEqual([]);
+    expect(existsSync(a.paths.journalPath)).toBe(false);
+    expect(a.adapter.stopCalls).toBe(0);
+  });
+
+  it.each(MODES)("%s with an older journal and a marker over 4096 bytes whose first line names it: not a readable marker, so L2, and never read whole", (_mode, act) => {
+    const a = install("a", ID_A);
+    unfinishedRestoreBy(a);
+    asOlderRelease(a);
+    const first = `${a.paths.journalPath}\n`;
+    writeFileSync(a.marker, `${first}${"x".repeat(4097 - Buffer.byteLength(first))}`);
+    expect(statSync(a.marker).size).toBe(4097);
+    const journalBefore = journalOf(a);
+    oversizeReads.paths.length = 0;
+    const refusal = refusalOf(() => act(a));
+    const reads = [...oversizeReads.paths];
+    expect(refusal).toMatchObject({ code: "journal-owner-unknown", message: L2 });
+    expect(reads, "the marker was read whole").toEqual([]);
+    expect(journalOf(a)).toBe(journalBefore);
+  });
+
+  it.each(MODES)("%s with an older journal and a marker of exactly 4096 bytes whose first line names it: rule 3 still holds (passes today)", (_mode, act) => {
+    const a = install("a", ID_A);
+    unfinishedRestoreBy(a);
+    asOlderRelease(a);
+    const first = `${a.paths.journalPath}\n`;
+    writeFileSync(a.marker, `${first}${"x".repeat(4096 - Buffer.byteLength(first))}`);
+    expect(statSync(a.marker).size).toBe(4096);
+    act(a);
+    expect(existsSync(a.paths.journalPath)).toBe(false);
+  });
+});
+
 describe("#2014 a malformed or repeated install_id line is an invalid journal", () => {
   const LINES: Array<[string, (journal: string) => string]> = [
     ["uppercase", (j) => j.replace(/^install_id=.*$/mu, `install_id=${ID_A.toUpperCase()}`)],
@@ -587,6 +673,8 @@ describe("#2014 a malformed or repeated install_id line is an invalid journal", 
     ["empty", (j) => j.replace(/^install_id=.*$/mu, "install_id=")],
     ["repeated", (j) => `${j}install_id=${ID_A}\n`],
     ["repeated with another id", (j) => `${j}install_id=${ID_B}\n`],
+    // #2014 review: the shells must treat this as the engine does (not another install's).
+    ["containing a NUL", (j) => j.replace(/^install_id=.*$/mu, `install_id=${ID_A.slice(0, 16)}\0${ID_A.slice(16)}`)],
   ];
   it.each(MODES.flatMap(([mode, act]) => LINES.map(([label, edit]) => [mode, label, act, edit] as const)))("%s with an install_id line %s refuses with journal-invalid and its existing line", (_mode, _label, act, edit) => {
     const a = install("a", ID_A);
@@ -619,9 +707,10 @@ describe("#2014 backup, export and a fresh restore with a journal present", () =
   };
   const restoreBy = (who: Install, restoreClaim?: string) => {
     let confirmed = false;
+    // The bundle is made with the restoring install's own key, so a refusal is never the key's.
     const refusal = refusalOf(() =>
       runRestore({
-        backupTarPath: bundle(),
+        backupTarPath: bundle(who.liveKek),
         documentKekHex: who.liveKek,
         paths: who.paths,
         adapter: who.adapter,
@@ -697,14 +786,15 @@ describe("#2014 backup, export and a fresh restore with a journal present", () =
     expect(confirmed).toBe(false);
   });
 
-  it("a fresh restore with a journal that names no install refuses even when claimed, and changes nothing (passes today)", () => {
+  it("a fresh restore with a journal that names no install refuses even when claimed, with today's journal refusal, and changes nothing (passes today)", () => {
     const a = install("a", ID_A);
     unfinishedRestoreBy(a);
     asOlderRelease(a);
     const b = install("b", ID_B);
     const before = snapshot(b);
     const { refusal, confirmed } = restoreBy(b, "yes");
-    expect(refusal).not.toBe("no refusal");
+    // Note section 4: a fresh restore still refuses while any journal is present, as today; only another install's says L1.
+    expect(refusal).toMatchObject({ code: "restore-journal-exists", message: RESTORE_JOURNAL_EXISTS });
     expect(confirmed).toBe(false);
     expect(snapshot(b)).toEqual(before);
   });
