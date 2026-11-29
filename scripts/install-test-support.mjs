@@ -1073,6 +1073,20 @@ if [ "\${FAKE_LN_FAIL_LOCK:-}" = 1 ]; then
 fi
 exec /usr/bin/ln "$@"
 `,
+    // #1988 ruling T: FAKE_RM_GUARD_PARTIAL=1: removing the rollback's "do not start" guard folder fails part-way:
+    // its README.txt goes, the folder stays, and rm exits 1.
+    rm: `#!/bin/sh
+if [ "\${FAKE_RM_GUARD_PARTIAL:-}" = 1 ]; then
+  for a in "$@"; do
+    case "$a" in .orbit-install-staging.rollback | */.orbit-install-staging.rollback)
+      /usr/bin/rm -f -- "$a/README.txt"
+      printf "rm: cannot remove '%s': Directory not empty\\n" "$a" >&2
+      exit 1 ;;
+    esac
+  done
+fi
+exec /usr/bin/rm "$@"
+`,
     // #1986: FAKE_FREE_BYTES makes the free space of any folder this installer asks about that many bytes (df and stat -f); unset, the real tools answer.
     // FAKE_FREE_LOG gets the folder each was asked about; FAKE_STAT_FS_FAIL=1 makes stat -f fail (so df answers);
     // FAKE_DF_DEVICE and FAKE_DF_MOUNT name df's device and mount point (spaces allowed).

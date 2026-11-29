@@ -32,6 +32,10 @@
 // - The "then run the update again" line is printed whenever the record is
 //   left `rolling-back`, a finishing run that stops at the checks included
 //   (there the record is `rolling-back` already).
+// - Review cases added after the build (two finishing runs on one record; the
+//   restore-under-way check in the record's backup folder; a guard whose removal
+//   fails part-way; a finishing run from step=health that is itself killed)
+//   assert the outcome only where the notes give no lines for it.
 
 import { spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -550,6 +554,32 @@ describe("ruling S: the checks before anything is touched (#1988)", () => {
     expect(recoveryCommands(result.stdout)[0]).toMatch(/^recovery-command: ORBIT_BACKUP_DIR=\S+\/deep\/nested\/backups bash scripts\/restore\.sh --recover$/u);
   });
 
+  // S check 4, "The installer never touches a restore that is under way": the evidence is looked for in the folder
+  // of the record's backup= (where the original update's ORBIT_BACKUP_DIR put it), not in this run's ORBIT_BACKUP_DIR.
+  it.each([
+    ["the journal in that folder (v0.3.8's only evidence)", (_folder, other) => {
+      mkdirSync(join(other, ".orbit-restore"), { recursive: true });
+      writeFileSync(join(other, ".orbit-restore", "restore.journal"), "journal\n");
+    }],
+    ["the marker", (folder) => writeFileSync(join(folder.dir, ".orbit-restore-pending"), "restore in progress\n")],
+  ])("a restore under way, the original update's ORBIT_BACKUP_DIR another folder and this run started without it, %s: the restore-under-way refusal, its recover command with that folder, no restore.sh, nothing touched", (_label, shapeIt) => {
+    const folder = rollingBack({ step: "data" });
+    const other = scratchDir("backups-elsewhere-1988");
+    const moved = join(other, folder.backup.split("/").at(-1));
+    writeFileSync(moved, readFileSync(folder.backup), { mode: 0o600 });
+    rmSync(folder.backup);
+    utimesSync(moved, TAKEN, TAKEN);
+    writeRecord(folder, { backup: moved });
+    folder.backup = moved;
+    shapeIt(folder, other);
+    const shape = snapshot(folder);
+    const result = finish(folder);
+    expectUntouched(result, folder, shape);
+    expect(restoreRuns(result)).toEqual([]);
+    expect(result.stderr).toContain("The last update's rollback was interrupted.");
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ORBIT_BACKUP_DIR=${other} bash scripts/restore.sh --recover`]);
+  });
+
   it("the backup is gone and will be restored: the resume's no-longer-there refusal, naming the file, nothing touched", () => {
     const folder = rollingBack({ step: "containers" });
     rmSync(folder.backup);
@@ -787,6 +817,89 @@ describe("ruling S: a finishing run that is itself killed (#1988)", () => {
   });
 });
 
+// Note S: "No when ... `step=health` (the record is written `health` only after the restore succeeded)". A finishing
+// run that starts at step=health re-runs the rollback from its stop; killed before its health step is done, it must
+// not leave a record that has lost that the restore succeeded.
+describe("ruling S: a finishing run from step=health that is itself killed (#1988)", () => {
+  it.each([
+    ["in its containers step", "hung-no-start-up", { FAKE_HANG_NO_START_UP: "1" }],
+    ["in its health gate", "hung-probe", { FAKE_HANG_PROBE_FOR_IMAGE: JSON.stringify({ [OLD_IMAGE]: "orbit-app" }) }],
+  ])("killed %s: the record stays rolling-back, and the next run, unattended, asks nothing, runs no restore.sh and completes with data=restored", async (_label, marker, extra) => {
+    const folder = rollingBack({ step: "health" });
+    const killed = await updateKilledAt(folder.dir, env({ FAKE_STATE_DIR: scratchDir(`state-1988-health-${marker}`), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60", ...extra }), marker);
+    expect(killed.signalSent, `killed at ${marker}`).toBe(true);
+    expect(restoreRuns(killed), "the killed run restored nothing").toEqual([]);
+    expect(readRecord(folder).state).toBe("rolling-back");
+    const next = unattended(folder);
+    expect(lines(next.stdout).some((line) => line.startsWith(PROMPT)), "no question").toBe(false);
+    expect(said(next)).not.toContain(REFUSED(folder.backup));
+    expect(restoreRuns(next), "no restore.sh: the restore had succeeded").toEqual([]);
+    expectFinished(next, folder, { data: "restored" });
+  });
+});
+
+// S step 4, "Take-over as in G and L": G re-reads the records after writing its own, and one live now stops the run.
+describe("ruling S: two finishing runs on one record (#1988)", () => {
+  /** The update on a pty, left waiting at the question; `answer` types into it and resolves when the run has ended. */
+  function waitingAtQuestion(folder) {
+    const binDir = makeFakeBin();
+    const logDir = scratchDir("log-1988-first");
+    const environment = { ...baseEnvironment(binDir, logDir), ...updateEnv(env()) };
+    const child = spawn("script", ["-qeE", "never", "-c", `bash ${installScript} --plain --update`, "/dev/null"], { cwd: folder.dir, env: environment });
+    let stdout = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    const closed = new Promise((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", (status) => resolve(status));
+    });
+    const asked = new Promise((resolve, reject) => {
+      const deadline = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error(`the first run did not reach the question:\n${stdout}`));
+      }, 60_000);
+      const check = () => {
+        if (!stdout.includes("[yes/N]: ")) return;
+        clearTimeout(deadline);
+        child.stdout.off("data", check);
+        resolve();
+      };
+      child.stdout.on("data", check);
+    });
+    return {
+      asked,
+      async answer(input) {
+        child.stdin.write(input);
+        const deadline = setTimeout(() => child.kill("SIGKILL"), 120_000);
+        const status = await closed;
+        clearTimeout(deadline);
+        for (let tries = 0; tries < 300 && processesIn(folder.dir) > 0; tries += 1) await new Promise((done) => setTimeout(done, 100));
+        child.stdin.end();
+        return { status, stdout, logDir, calls: readOptional(join(logDir, "calls.log")) };
+      },
+    };
+  }
+
+  it("the first waits at the question, the second (ORBIT_FINISH_ROLLBACK=yes) finishes it, then the first answers yes: the first stops having changed nothing, and the next update is a fresh one", async () => {
+    const folder = rollingBack({ step: "files" });
+    const first = waitingAtQuestion(folder);
+    await first.asked;
+    const second = finish(folder);
+    expectOneRestore(second, folder);
+    expectFinished(second, folder, { data: "restored" });
+    const after = { files: filesOnly(folder.dir), dated: datedFolders(folder.dir) };
+    const result = await first.answer("yes\r");
+    expect(callLines(result).filter(isStackStop), "no compose stop of the Orbit the second run brought back").toEqual([]);
+    expect(changesMade(result), "no change to the stack, no restore").toEqual([]);
+    expect(callLines(result).filter((line) => isRollbackMove(line) || isGuardWrite(line)), "no file switched, no guard made").toEqual([]);
+    expect(leftoverRecords(folder.dir), "no record left").toEqual([]);
+    expect(datedFolders(folder.dir)).toEqual(after.dated);
+    expect(filesOnly(folder.dir)).toEqual(after.files);
+    expect(envImage(folder.dir)).toBe(OLD_IMAGE);
+    expectFreshUpdate(folder);
+  });
+});
+
 describe("ruling S: database-volume= in the record (#1988)", () => {
   it("an update writes database-volume=<name> on every record write once the engine's outcome is known", () => {
     const result = update(installed(), NOT_READY);
@@ -921,6 +1034,27 @@ describe("ruling T: the finishing run and the guard (#1988)", () => {
     const plan = updateDetached(folder.dir, env(), ["--plan"]);
     expect(plan.status, plan.stderr).toBe(0);
     expect(planFields(plan.stdout).fields.resume).toBe("no");
+  });
+
+  // T: "after completion there is none". The notes give no lines for this; only the outcome is checked.
+  it("its removal fails part-way (README.txt gone, the folder left): not reported complete, the record kept; the next run removes the guard and finishes, neither refused nor updating", () => {
+    const folder = rollingBack({ step: "files" });
+    const result = finish(folder, { FAKE_RM_GUARD_PARTIAL: "1" });
+    expect(restoreRuns(result), "the run reached its restore").toHaveLength(1);
+    expect(existsSync(join(folder.dir, GUARD)), "the guard folder is left").toBe(true);
+    expect(existsSync(join(folder.dir, GUARD, "README.txt"))).toBe(false);
+    expect(rollbackLines(result).filter((line) => line.startsWith("update rollback result=complete ")), rollbackLines(result).join("\n")).toEqual([]);
+    expect(updateRecords(folder.dir).filter((path) => /^[^/]+\/update-record$/u.test(path)), "the finishing state is kept").toHaveLength(1);
+    expect(readRecord(folder).state).toBe("rolling-back");
+    const next = unattended(folder);
+    expect(said(next)).not.toContain(DOES_NOT_MATCH);
+    expect(restoreRuns(next), "the data was restored already").toEqual([]);
+    expect(engineRuns(next), "it does not go on to update").toEqual([]);
+    expect(backupRuns(next)).toEqual([]);
+    expect(stagingNames(folder.dir), "the guard is gone").toEqual([]);
+    expect(leftoverRecords(folder.dir)).toEqual([]);
+    expect(envImage(folder.dir)).toBe(OLD_IMAGE);
+    expectFreshUpdate(folder);
   });
 
   it("a guard with no unfinished record: removed, with the line, and the update goes on", () => {
