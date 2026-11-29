@@ -2488,12 +2488,12 @@ update_temp_record_stale() {
 # undo_copy_folder_qualifies <folder>: <folder> is a real dated folder (not a
 # symlink) directly inside a real orbit-install-backups, readable, holding
 # nothing but the names the installer and repair.sh write there, each a
-# regular file: no symlink, no sub-folder, nothing else. #1988 ruling H: a
-# stopped update's folder qualifies too: update-record*.stopped files, with
-# its files/ and update-added/ folders, which hold only regular files and
-# folders, no link anywhere inside. #1988 ruling R: a stale temporary record
-# file (update_temp_record_stale), in any dated folder, and a stopped
-# update's resume-files/ folder, as files/ is.
+# regular file, nothing else. #1988 ruling H: a stopped update's folder too:
+# update-record*.stopped, with files/ and update-added/ folders holding only
+# regular files and folders, no link inside. Ruling R: a stale temporary
+# record file (update_temp_record_stale), in any dated folder, and a stopped
+# update's resume-files/, as files/ is. #2000: update-added/ alone, with no
+# record, as a completed rollback (update_roll_back) leaves the folder.
 undo_copy_folder_qualifies() {
   local folder="$1" root="${target_dir}/orbit-install-backups" entry saved_options status=0 stopped=0 found
   local -a folders=()
@@ -2517,7 +2517,7 @@ undo_copy_folder_qualifies() {
   done
   eval "$saved_options"
   ((status == 0)) || return 1
-  ((${#folders[@]} == 0)) || ((stopped == 1)) || return 1
+  ((${#folders[@]} == 0 || stopped == 1)) || [[ "${folders[*]##*/}" == update-added ]] || return 1
   for entry in "${folders[@]}"; do
     found="$(find "$entry" ! -type f ! -type d -print -quit 2>&1)" || return 1
     [[ -z "$found" ]] || return 1
