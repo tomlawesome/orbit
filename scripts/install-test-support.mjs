@@ -1073,6 +1073,25 @@ if [ "\${FAKE_LN_FAIL_LOCK:-}" = 1 ]; then
 fi
 exec /usr/bin/ln "$@"
 `,
+    // #1988 ruling S: a head of an update record (last argument ending in update-record). FAKE_HEAD_HANG_RECORD=<n> holds
+    // the n-th such read (counted in FAKE_STATE_DIR) until FAKE_STATE_DIR/release-head exists, at most 8 s, having
+    // written hung-head (its pid) there, so a test can change the record between a run's earlier reads and this one.
+    head: `#!/bin/sh
+last=""
+for a in "$@"; do last="$a"; done
+if [ -n "\${FAKE_HEAD_HANG_RECORD:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ]; then
+  case "$last" in
+    update-record | */update-record)
+      n=$(cat "$FAKE_STATE_DIR/record-heads" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FAKE_STATE_DIR/record-heads"
+      if [ "$n" = "$FAKE_HEAD_HANG_RECORD" ]; then
+        echo "$$" > "$FAKE_STATE_DIR/hung-head"
+        tries=0
+        while [ ! -e "$FAKE_STATE_DIR/release-head" ] && [ "$tries" -lt 160 ]; do sleep 0.05; tries=$((tries + 1)); done
+      fi ;;
+  esac
+fi
+exec /usr/bin/head "$@"
+`,
     // #1988 ruling T: FAKE_RM_GUARD_PARTIAL=1: removing the rollback's "do not start" guard folder fails part-way:
     // its README.txt goes, the folder stays, and rm exits 1.
     rm: `#!/bin/sh

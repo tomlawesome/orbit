@@ -37,8 +37,8 @@
 //   fails part-way; a finishing run from step=health that is itself killed)
 //   assert the outcome only where the notes give no lines for it.
 
-import { spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -867,16 +867,68 @@ describe("ruling S: two finishing runs on one record (#1988)", () => {
       };
       child.stdout.on("data", check);
     });
+    let ended = false;
+    closed.then(() => (ended = true));
     return {
       asked,
-      async answer(input) {
-        child.stdin.write(input);
+      type: (input) => child.stdin.write(input),
+      /** Resolves once the run has ended or its output holds `text`, at most 60 s. */
+      async until(text) {
+        for (let tries = 0; tries < 1200 && !ended && !stdout.includes(text); tries += 1) await new Promise((done) => setTimeout(done, 50));
+      },
+      async end({ others = true } = {}) {
         const deadline = setTimeout(() => child.kill("SIGKILL"), 120_000);
         const status = await closed;
         clearTimeout(deadline);
-        for (let tries = 0; tries < 300 && processesIn(folder.dir) > 0; tries += 1) await new Promise((done) => setTimeout(done, 100));
+        if (others) for (let tries = 0; tries < 300 && processesIn(folder.dir) > 0; tries += 1) await new Promise((done) => setTimeout(done, 100));
         child.stdin.end();
-        return { status, stdout, logDir, calls: readOptional(join(logDir, "calls.log")) };
+        return { status, stdout, stderr: stdout, logDir, calls: readOptional(join(logDir, "calls.log")) };
+      },
+      async answer(input) {
+        child.stdin.write(input);
+        return this.end();
+      },
+    };
+  }
+
+  /**
+   * A finishing run with no terminal, spawned and left running; `held` resolves once FAKE_STATE_DIR/<marker> exists.
+   * `release` lets a FAKE_MV_HANG_RECORD_WRITE hang go on (its sleep killed); `ended` resolves with the run's result.
+   */
+  function liveRun(folder, extra, marker) {
+    const binDir = makeFakeBin();
+    const logDir = scratchDir("log-1988-live");
+    const child = spawn("bash", [installScript, "--plain", "--update"], { cwd: folder.dir, env: { ...baseEnvironment(binDir, logDir), ...updateEnv(env(extra)) }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
+    child.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
+    const ended = new Promise((resolve, reject) => {
+      const deadline = setTimeout(() => {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // gone
+        }
+      }, 180_000);
+      child.on("error", reject);
+      child.on("close", (status) => {
+        clearTimeout(deadline);
+        resolve({ status, stdout, stderr, logDir, calls: readOptional(join(logDir, "calls.log")) });
+      });
+    });
+    const markerPath = join(extra.FAKE_STATE_DIR, marker);
+    const held = (async () => {
+      for (let tries = 0; tries < 1200 && !existsSync(markerPath); tries += 1) await new Promise((done) => setTimeout(done, 50));
+      if (!existsSync(markerPath)) throw new Error(`the live run never reached ${marker}:\n${stdout}\n${stderr}`);
+    })();
+    return {
+      pid: child.pid,
+      held,
+      ended,
+      release() {
+        spawnSync("pkill", ["-P", readFileSync(markerPath, "utf8").trim(), "sleep"]);
+        return ended;
       },
     };
   }
@@ -909,6 +961,55 @@ describe("ruling S: two finishing runs on one record (#1988)", () => {
     expect(filesOnly(folder.dir)).toEqual(after.files);
     expect(envImage(folder.dir)).toBe(OLD_IMAGE);
     expectFreshUpdate(folder);
+  });
+
+  // S step 4, "as in G": the run that loses the claim changes nothing, in the shared dated folder too.
+  it("the first answers yes while the second is live mid-rollback: the second's temporary record file and its .held-out file stay byte for byte, and the second still finishes complete", async () => {
+    const folder = rollingBack({ step: "files" });
+    const first = waitingAtQuestion(folder);
+    await first.asked;
+    const second = liveRun(folder, { ORBIT_FINISH_ROLLBACK: "yes", FAKE_STATE_DIR: scratchDir("state-1988-claim-loser"), FAKE_MV_HANG_RECORD_WRITE: "2" }, "hung-record-write");
+    await second.held;
+    const dated = join(folder.dir, "orbit-install-backups", folder.stamp);
+    // The second run's capture file, made here if the second has none open at this moment.
+    if (!existsSync(join(dated, `.held-out.${second.pid}`))) writeFileSync(join(dated, `.held-out.${second.pid}`), "the second run's capture\n", { mode: 0o600 });
+    const temporary = readdirSync(dated).filter((name) => /^update-record\.[A-Za-z0-9]{6}$/u.test(name));
+    expect(temporary, "the second run's temporary record file, before its rename").toHaveLength(1);
+    const kept = [`.held-out.${second.pid}`, temporary[0]].map((name) => join(dated, name));
+    const shapeOf = (path) => (existsSync(path) ? { text: readFileSync(path, "utf8"), mode: (statSync(path).mode & 0o777).toString(8) } : null);
+    const before = kept.map(shapeOf);
+    first.type("yes\r");
+    // The first either stops or waits for the lock the second holds; whatever it does first happens before either.
+    await first.until("waiting for another configuration change");
+    expect(kept.map(shapeOf), "the second run's files in the dated folder").toEqual(before);
+    const done = await second.release();
+    expect(done.stdout).toContain(`update rollback result=complete files=restored containers=previous data=restored backup=${folder.backup}`);
+    const result = await first.end();
+    expect(callLines(result).filter(isStackStop), "the first stops nothing").toEqual([]);
+    expect(changesMade(result)).toEqual([]);
+    expect(restoreRuns(result)).toEqual([]);
+    expect(leftoverRecords(folder.dir)).toEqual([]);
+    expect(envImage(folder.dir)).toBe(OLD_IMAGE);
+  });
+
+  // S step 4: the record must match "the one the checks were about"; liveness is part of the checks. The record is
+  // given a live pid (as another run's claim would) between the run's liveness check and its read of the record's
+  // bytes, held there by FAKE_HEAD_HANG_RECORD (that read is the run's first `head` of the record).
+  it("the record's pid turns live between the liveness check and the read the claim compares: the running line, no rollback, the record as it is", async () => {
+    const folder = rollingBack({ step: "files" });
+    const owner = liveProcess();
+    const stateDir = scratchDir("state-1988-live-claim");
+    const run = liveRun(folder, { ORBIT_FINISH_ROLLBACK: "yes", FAKE_STATE_DIR: stateDir, FAKE_HEAD_HANG_RECORD: "1" }, "hung-head");
+    await run.held;
+    writeRecord(folder, { pid: String(owner.pid), "pid-start": owner.start });
+    const recordBefore = recordText(folder);
+    writeFileSync(join(stateDir, "release-head"), "");
+    const result = await run.ended;
+    expect(said(result), said(result).join("\n")).toContain(RUNNING_LINE(owner.pid));
+    expect(changesMade(result)).toEqual([]);
+    expect(restoreRuns(result)).toEqual([]);
+    expect(callLines(result).filter((line) => isRollbackMove(line) || isGuardWrite(line))).toEqual([]);
+    expect(recordText(folder)).toBe(recordBefore);
   });
 });
 
@@ -1064,6 +1165,34 @@ describe("ruling T: the finishing run and the guard (#1988)", () => {
     expectOneRestore(result, folder);
     expectFinished(result, folder, { data: "restored" });
     expect(existsSync(join(folder.dir, GUARD))).toBe(false);
+  });
+
+  // A guard folder that cannot be read may hold anything: it is not an emptied guard. Not checked as root, which reads it.
+  it.skipIf(process.getuid?.() === 0).each([
+    ["no permissions (000)", 0o000],
+    ["readable but not searchable (600)", 0o600],
+  ])("a guard folder that cannot be read, %s, holding a file: the does-not-match refusal, the folder and its file untouched", (_label, mode) => {
+    const folder = rollingBack({ step: "files", guard: false });
+    const guard = join(folder.dir, GUARD);
+    mkdirSync(guard, { mode: 0o700 });
+    writeFileSync(join(guard, "notes.txt"), "someone's notes\n", { mode: 0o600 });
+    const shape = snapshot(folder);
+    chmodSync(guard, mode);
+    let result;
+    let modeAfter = null;
+    try {
+      result = finish(folder);
+    } finally {
+      const left = lstatSync(guard, { throwIfNoEntry: false });
+      if (left) {
+        modeAfter = left.mode & 0o777;
+        chmodSync(guard, 0o700);
+      }
+    }
+    expect(modeAfter, "the folder is there with its mode").toBe(mode);
+    expectUntouched(result, folder, shape);
+    expect(said(result)).toContain(DOES_NOT_MATCH);
+    expect(readFileSync(join(guard, "notes.txt"), "utf8")).toBe("someone's notes\n");
   });
 
   // T: "after completion there is none". The notes give no lines for this; only the outcome is checked.
