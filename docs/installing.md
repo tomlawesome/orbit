@@ -356,8 +356,10 @@ update again from the same folder. It reads the record and:
   `bash scripts/repair.sh --check`.
 
 While an update is unfinished, Repair reports `update-unfinished` and says
-what to run, and makes no change of its own except putting back the files of
-an update that was stopped while writing them.
+what to run, and makes no change of its own except two: putting back the
+files of an update that was stopped while writing them, and removing the
+staging folder of an update that was stopped while copying the originals,
+before it changed any file.
 
 While an interrupted rollback still has the backup to restore, the folder
 holds `.orbit-install-staging.rollback`, a "do not start" guard with a

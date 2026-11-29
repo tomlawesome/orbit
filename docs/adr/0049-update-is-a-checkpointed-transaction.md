@@ -146,7 +146,9 @@ once Compose had started.
    with the build the record names; when a newer release has come out since,
    it prints the pinned update to run first. While a record stands, Repair
    reports `update-unfinished` and plans no change of its own beyond putting
-   back the files of an update stopped while it was writing them.
+   back the files of an update stopped while it was writing them, and
+   removing the staging folder of one stopped while copying the originals,
+   before any file was changed.
 10. **Held steps.** The backup, from its first record write to `backed-up`,
     and the whole rollback, a finishing run's (decision 11) included, are
     held: a stop request is stored and acted on when the step ends, and the

@@ -181,7 +181,6 @@ trailing fields.
 
 ### Plan
 
-
 An update (`install.sh --update`) has a plan stage before anything changes
 (#1984, the #1573 design). After the checks that change nothing (release
 manifest, update path, image pull and digest, update readiness, host facts),
