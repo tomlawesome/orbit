@@ -4013,7 +4013,7 @@ staging_unfinished_copy() {
 }
 
 check_update_unfinished() {
-  local path dir line key state step backup from to_image pid pid_start has_pid status marked=0 raise live command finish quoted_dir quoted_backup
+  local path dir line key state backup from to_image pid pid_start has_pid status marked=0 raise live command quoted_dir quoted_backup
   local live_image="" previous_image="" unmarked_one=0 copy_image="" copy_text=""
   local -a records=() staging=()
   update_unfinished_text=""
@@ -4041,12 +4041,11 @@ check_update_unfinished() {
     dir="${path%/update-record}"
     [[ -d "$dir" && ! -L "$dir" ]] || continue
     is_regular_non_symlink_file "$path" || continue
-    state="" step="" backup="" from="" to_image="" pid="" pid_start="" has_pid=0
+    state="" backup="" from="" to_image="" pid="" pid_start="" has_pid=0
     while IFS= read -r line || [[ -n "$line" ]]; do
       key="${line%%=*}"
       case "$key" in
         state) state="${line#*=}" ;;
-        step) step="${line#*=}" ;;
         backup) backup="${line#*=}" ;;
         from-image) from="${line#*=}" ;;
         to-image) to_image="${line#*=}" ;;
@@ -4081,20 +4080,17 @@ check_update_unfinished() {
     ((raise == 1)) || continue
     [[ -z "$update_unfinished_text" ]] || continue
     if [[ "$state" == rolling-back ]]; then
-      # The command #1987's table gives for the step the rollback stopped at.
-      command="bash scripts/repair.sh --check" finish=""
-      printf -v quoted_dir '%q' "$backup_directory"
-      if [[ "$step" == data ]]; then
-        if [[ -e .orbit-restore-pending || -L .orbit-restore-pending || -e "${backup_directory}/.orbit-restore/restore.journal" ]]; then
-          command="bash scripts/restore.sh --recover"
-          [[ "$backup_directory" == "$PWD/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
-          finish=" (or bash scripts/restore.sh --finish if Orbit is running the restored data)"
-        elif [[ "$backup" == /* && "$backup" != *[[:cntrl:]]* ]]; then
-          printf -v quoted_backup '%q' "$backup"
-          command="ORBIT_BACKUP_DIR=${quoted_dir} bash scripts/restore.sh ${quoted_backup}"
-        fi
+      # #1988 ruling S: the next update finishes the rollback. Only a
+      # restore under way has a command first: the update refuses until it
+      # is recovered.
+      if [[ -e .orbit-restore-pending || -L .orbit-restore-pending || -e "${backup_directory}/.orbit-restore/restore.journal" ]]; then
+        command="bash scripts/restore.sh --recover"
+        printf -v quoted_dir '%q' "$backup_directory"
+        [[ "$backup_directory" == "$PWD/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
+        update_unfinished_text="The last update's rollback was interrupted. Keep Orbit stopped and run ${command} (or bash scripts/restore.sh --finish if Orbit is running the restored data), then run the update again."
+      else
+        update_unfinished_text="The last update failed and putting the previous version back was interrupted. Keep Orbit stopped and run the update again from this folder: it finishes putting the previous version back before it does anything else."
       fi
-      update_unfinished_text="The last update's rollback was interrupted. Keep Orbit stopped and run ${command}${finish}, then run the update again."
     elif [[ "$state" != backed-up && "$unmarked_one" == 1 ]] && staging_unfinished_copy "${staging[0]}"; then
       # Q: a resumed apply run stopped inside its copy of the originals
       # changed no file; restore-transaction only removes that folder. The

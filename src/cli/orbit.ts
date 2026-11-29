@@ -1783,9 +1783,11 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
   // folder on a resume, or (ruling Q) an unfinished copy the full run would
   // remove before a fresh one. Honoured only on a plan-only run; a name not of
   // the engine's shape is not taken, and the folder is refused as any other.
+  // Ruling T: or the rollback's "do not start" guard with no record beside
+  // it, which the full run removes.
   const planStagingName = process.env.ORBIT_INSTALL_RESUME_STAGING;
   const planStaging =
-    planOnly && planStagingName !== undefined && /^\.orbit-install-staging\.[A-Za-z0-9]{6}$/u.test(planStagingName) ? planStagingName : undefined;
+    planOnly && planStagingName !== undefined && /^\.orbit-install-staging\.(?:[A-Za-z0-9]{6}|rollback)$/u.test(planStagingName) ? planStagingName : undefined;
   const targetDir = resolve(deployDirArg);
   if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) fail(`orbit: ${targetDir} is not a directory.`);
 
