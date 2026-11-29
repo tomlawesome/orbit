@@ -2,6 +2,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, read
 import { basename, dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
+import { DEPLOYMENT_ASSETS, buildManagedPaths } from "../src/lib/deployment-assets.ts";
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { copyInstalledFolder, repositoryRoot, runInstall, runInstallSignalled, scratchDir, terminalFailure } from "./install-test-support.mjs";
 import { TO, envImage, installed, update, updateEnv } from "./install-update-1987-fixture.mjs";
@@ -112,6 +113,18 @@ function lockGoneStale(dir) {
   utimesSync(lock, when, when);
 }
 
+/** cpSync, then each copied entry given its source's mode, as v0.3.9's engine copies (copyPreservingMode). */
+function copyKeepingMode(source, destination) {
+  cpSync(source, destination, { recursive: true, preserveTimestamps: true });
+  const keep = (from, to) => {
+    const stats = lstatSync(from);
+    if (stats.isSymbolicLink()) return;
+    if (stats.isDirectory()) for (const entry of readdirSync(from)) keep(join(from, entry), join(to, entry));
+    chmodSync(to, stats.mode & 0o777);
+  };
+  keep(source, destination);
+}
+
 /** The old-layout staging folder (v0.3.9's engine stopped inside its copy): every managed path but `lacking`, then `shape`. */
 function oldCopy(dir, { lacking = [], shape = () => {} } = {}) {
   const staging = join(dir, STAGING);
@@ -122,7 +135,7 @@ function oldCopy(dir, { lacking = [], shape = () => {} } = {}) {
   for (const path of MANAGED) {
     if (lacking.includes(path) || !existsSync(join(dir, path))) continue;
     mkdirSync(dirname(join(original, path)), { recursive: true, mode: 0o700 });
-    cpSync(join(dir, path), join(original, path), { recursive: true, preserveTimestamps: true });
+    copyKeepingMode(join(dir, path), join(original, path));
   }
   shape(original);
   return staging;
@@ -296,5 +309,27 @@ describe("install.sh --update, a dead `committed` record, the resumed apply run 
     expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
     expect(stagingOf(folder.dir)).toEqual([folder.staging]);
     expect(matching(result, P_LINE(folder.staging))).toEqual([]);
+  });
+});
+
+// #2010 guard: install.sh decides P or U over update_copy_paths, Repair over
+// restore_transaction_paths, and the engine copies buildManagedPaths. The
+// three must be the same list, entry for entry and in the same order, or the
+// installer and Repair could judge the same copy differently. Read from the
+// scripts' source, as deployment-assets.test.ts reads repair.sh's list.
+describe("the paths an unverified copy is checked over are one list (#2010 guard)", () => {
+  const readArray = (script, name) => {
+    const source = readFileSync(join(repositoryRoot, "scripts", script), "utf8");
+    const match = new RegExp(`^readonly -a ${name}=\\(\\n([\\s\\S]*?)\\n\\)$`, "mu").exec(source);
+    if (!match) throw new Error(`Could not find ${name} in scripts/${script}; it may have been renamed.`);
+    return match[1].split("\n").map((entry) => entry.trim()).filter(Boolean);
+  };
+
+  it("install.sh's update_copy_paths is repair.sh's restore_transaction_paths and the engine's managed paths, in order", () => {
+    const installer = readArray("install.sh", "update_copy_paths");
+    const repair = readArray("repair.sh", "restore_transaction_paths");
+    expect(installer.length).toBeGreaterThan(0);
+    expect(installer).toEqual(repair);
+    expect(installer).toEqual(buildManagedPaths(DEPLOYMENT_ASSETS).map(({ path }) => path));
   });
 });

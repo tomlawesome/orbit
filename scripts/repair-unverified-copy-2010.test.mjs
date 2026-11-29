@@ -58,6 +58,11 @@ const MANAGED_PATHS = [
 const escape = (text) => text.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 const F = `\\S*${escape(STAGING)}'?`;
 const line = (text) => new RegExp(`^${text}$`, "mu");
+// Repair's confirmation prompt ends without a newline, so on a terminal run the line after it starts on the
+// prompt's line: there a line is matched whole, at a line start or right after the prompt, and counted.
+const PROMPT = "Orbit repair: \\d+ safe action\\(s\\) proposed above\\. Proceed\\? \\[y/N\\] ";
+const afterPrompt = (re) => new RegExp(`(?:^|${PROMPT})${re.source.slice(1)}`, "gmu");
+const printedOnce = (output, re) => expect(output.match(afterPrompt(re)) ?? [], output).toHaveLength(1);
 const PLAN_NOTICE = line(
   `Orbit repair: ${F} was left by an older release, which did not mark its copy of the previous files as whole\\. Repair does not restore from it: with --execute it removes the folder if every file in that copy matches the one in this folder, and otherwise changes nothing\\.`,
 );
@@ -97,6 +102,18 @@ const preRestore = (dir) => readdirSync(dir).filter((name) => name.includes(".pr
 const discards = (dir) => readdirSync(dir).filter((name) => name.startsWith(".orbit-repair-discard."));
 const planned = (result) => result.stdout.split("\n").filter((entry) => entry.startsWith("plan action="));
 
+/** cpSync, then each copied entry given its source's mode, as v0.3.9's engine copies (copyPreservingMode). */
+function copyKeepingMode(source, destination) {
+  cpSync(source, destination, { recursive: true, preserveTimestamps: true });
+  const keep = (from, to) => {
+    const stats = lstatSync(from);
+    if (stats.isSymbolicLink()) return;
+    if (stats.isDirectory()) for (const entry of readdirSync(from)) keep(join(from, entry), join(to, entry));
+    chmodSync(to, stats.mode & 0o777);
+  };
+  keep(source, destination);
+}
+
 /**
  * The old-layout staging folder (v0.3.9's engine stopped inside its copy): every managed path the folder has is
  * copied into rollback/original, except those in `lacking`; then `shape(original)` changes the copy.
@@ -110,7 +127,7 @@ function oldCopy(targetDir, { lacking = [], shape = () => {}, sign = false } = {
   for (const path of MANAGED_PATHS) {
     if (lacking.includes(path) || !existsSync(join(targetDir, path))) continue;
     mkdirSync(dirname(join(original, path)), { recursive: true, mode: 0o700 });
-    cpSync(join(targetDir, path), join(original, path), { recursive: true, preserveTimestamps: true });
+    copyKeepingMode(join(targetDir, path), join(original, path));
   }
   shape(original);
   if (sign) writeFileSync(join(rollback, "original.whole"), "", { mode: 0o600 });
@@ -151,8 +168,9 @@ function shaped(name) {
 }
 const confirmed = (targetDir, extra = {}) => runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60, ...extra });
 
-function expectP(targetDir, result, before) {
-  expect(result.stderr, result.stdout).toMatch(P_LINE);
+function expectP(targetDir, result, before, { prompted = false } = {}) {
+  if (prompted) printedOnce(result.stderr, P_LINE);
+  else expect(result.stderr, result.stdout).toMatch(P_LINE);
   expect(result.stdout).toContain(DONE);
   expect(existsSync(join(targetDir, STAGING)), "the staging folder is removed").toBe(false);
   expect(discards(targetDir)).toEqual([]);
@@ -160,9 +178,14 @@ function expectP(targetDir, result, before) {
   expect(outsideStaging(targetDir), "every managed path byte for byte, no recovery copy").toEqual(before);
   expect(result.stderr).not.toMatch(SECRETS_QUESTION);
 }
-function expectU(targetDir, result, before) {
-  expect(result.stderr, result.stdout).toMatch(U_FIRST);
-  expect(result.stderr).toMatch(U_SECOND);
+function expectU(targetDir, result, before, { prompted = false } = {}) {
+  if (prompted) {
+    printedOnce(result.stderr, U_FIRST);
+    printedOnce(result.stderr, U_SECOND);
+  } else {
+    expect(result.stderr, result.stdout).toMatch(U_FIRST);
+    expect(result.stderr).toMatch(U_SECOND);
+  }
   expect(result.stdout).toContain(FAILED);
   expect(exactTree(targetDir), "the staging folder and the deployment byte for byte").toEqual(before);
   expect(preRestore(targetDir)).toEqual([]);
@@ -215,15 +238,16 @@ describe("repair.sh --execute --safe-only on an unverified copy, with no termina
     "a terminal, confirmed": (targetDir) => runRepair(targetDir, ["--execute", "--safe-only"], { ...RUNNING, input: "y\n", env: { ORBIT_REPAIR_TTY_INPUT: "1" } }),
   };
   for (const [how, run] of Object.entries(runs)) {
+    const prompted = how === "a terminal, confirmed";
     it(`${how}, the body's folder: P, the secrets question never printed`, () => {
       const targetDir = shaped(P_SHAPES[0]);
       const before = outsideStaging(targetDir);
-      expectP(targetDir, run(targetDir), before);
+      expectP(targetDir, run(targetDir), before, { prompted });
     });
     it(`${how}, one held path differing: U, the secrets question never printed`, () => {
       const targetDir = shaped("a copy holding every path, one differing");
       const before = exactTree(targetDir);
-      expectU(targetDir, run(targetDir), before);
+      expectU(targetDir, run(targetDir), before, { prompted });
     });
   }
 });
