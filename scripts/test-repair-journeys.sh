@@ -11,8 +11,8 @@
 # The rule this harness lives by: a journey that cannot be run live is
 # reported as absent, never approximated. A harness that quietly fakes a
 # journey is worse than no harness, because it turns an untested path into a
-# green tick. The `absent` list below is printed on every run for exactly
-# that reason.
+# green tick. The `absent` list below is printed on every run that has
+# anything in it, for exactly that reason.
 #
 # Isolation: this script names the Compose project outright, so everything it
 # creates carries the orbit-repair-journeys project label and can be swept
@@ -33,6 +33,13 @@
 #                                        proxy path (ai/orbit#1022); a local
 #                                        run has no proxy credential, so it
 #                                        keeps pulling the vendor tag direct.
+#   ORBIT_REPAIR_JOURNEYS_PRIOR_VERSION=<vX.Y.Z>  the published release the
+#                                        exact-image-prior-version journey
+#                                        installs (default: prior_version_default
+#                                        below; never below the v0.3.0 floor).
+#   CI_IMAGE_CACHE_GHCR=<host:port>      when set (a CI runner), that journey
+#                                        pulls the release through this GHCR
+#                                        cache, as scripts/ci/upgrade-cell.sh does.
 set -Eeuo pipefail
 
 repo_root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -48,18 +55,29 @@ source "${repo_root}/scripts/release-metadata-patterns.sh"
 # repairs it) and idempotent-rerun (which re-runs that completed repair) still
 # see exactly the deployment they see today. The last five (#681) each start
 # from, and hand back, the healthy repaired deployment, so their internal
-# order is free.
+# order is free. exact-image-prior-version (#680) is always last: it tears the
+# shared deployment down and installs a different one, a published earlier
+# release, because docker-compose.yml's fixed container names leave room for
+# one Orbit stack per machine (#536).
 readonly journeys=(cancelled-repair signal-cleanup credential-drift idempotent-rerun
                    hostile-value-privacy-negatives retained-volume-new-target
                    interrupted-configuration-migration
                    unsafe-permissions missing-files failed-db-migration
-                   unhealthy-app successful-rollback locked-key)
+                   unhealthy-app successful-rollback locked-key
+                   exact-image-prior-version)
 
 # Acceptance criteria of #532 with no live evidence yet. Printed on every run
-# so the gap is visible in the log rather than implied by a green tick.
-readonly absent=(
-  "exact-image-prior-version"
-)
+# so the gap is visible in the log rather than implied by a green tick. Empty
+# since #680 made exact-image-prior-version live; a journey that cannot be run
+# live goes back here rather than being approximated.
+readonly absent=()
+
+# The release exact-image-prior-version installs: an operator on a
+# still-supported earlier release. Bumped to the newest published release at
+# each release, so the journey always proves the release operators are most
+# likely to be on. Never below the v0.3.0 floor (ADR-0016 decision 1).
+readonly prior_version_default=v0.3.9
+readonly prior_version_floor=v0.3.0
 
 keep_mode=0 only_journey="" list_mode=0
 while (($#)); do
@@ -74,9 +92,17 @@ done
 
 if [[ "$list_mode" == 1 ]]; then
   printf 'live %s\n' "${journeys[@]}"
-  printf 'absent %s\n' "${absent[@]}"
+  ((${#absent[@]} == 0)) || printf 'absent %s\n' "${absent[@]}"
   exit 0
 fi
+
+prior_version="${ORBIT_REPAIR_JOURNEYS_PRIOR_VERSION:-$prior_version_default}"
+[[ "$prior_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+  { printf 'test-repair-journeys: ORBIT_REPAIR_JOURNEYS_PRIOR_VERSION must be vX.Y.Z, got %s\n' "$prior_version" >&2; exit 2; }
+# `sort -C` succeeds only when its input is already in order: floor first.
+printf '%s\n%s\n' "$prior_version_floor" "$prior_version" | sort -V -C ||
+  { printf 'test-repair-journeys: %s is below the supported floor %s (ADR-0016)\n' "$prior_version" "$prior_version_floor" >&2; exit 2; }
+readonly prior_version
 
 workdir="$(mktemp -d /tmp/orbit-repair-journeys.XXXXXX)"
 project="orbit-repair-journeys"
@@ -121,6 +147,9 @@ trap cleanup EXIT
 
 command -v docker >/dev/null 2>&1 || fail 'Docker is required.'
 command -v curl >/dev/null 2>&1 || fail 'curl is required.'
+# Resolved before any shim is put on PATH: the prior-version journey's shim
+# hands the prior release's own assets to this one (write_prior_shim).
+real_curl="$(command -v curl)"
 
 # --- the deployment under test -------------------------------------------
 
@@ -1689,17 +1718,295 @@ journey_locked_key() {
   result_line locked-key pass
 }
 
+# --- exact-image-prior-version (#680) ----------------------------------------
+#
+# An operator on a still-supported earlier release (ADR-0016 decision 2)
+# installs it, repairs it with current tooling, and restores a backup taken
+# from it. Everything above runs against an image built from this working
+# tree; this journey is the one that runs against what operators actually
+# have: a published release, pulled by its version tag.
+#
+# How that operator installed it decides what the journey installs with. They
+# ran that release's own install.sh, when it was current -- get-orbit.sh and
+# the launcher both run the install.sh the release names, never a newer one --
+# so this does too: v<prior>'s scripts/ come out of its git tag, exactly as
+# scripts/ci/upgrade-cell.sh's old-release install takes them (#1747), and
+# ORBIT_CHANNEL=<prior> sends that installer down its own version-pin path: it
+# fetches the release's signed manifest from the release assets, checks the
+# signature against the key it embeds and that the manifest is for <prior>,
+# and pins the digest the manifest names. The current install.sh is not used
+# for this install: it would prove "today's installer can install an old
+# image", which is a different claim and not one any operator path makes.
+#
+# Current tooling then reaches the deployment the only way it can: repair.sh,
+# backup.sh and restore.sh each find their deployment from their own location
+# (scripts/..), and the launcher runs the deployment's own copy, so this
+# checkout's three are put in place over the release's, as
+# scripts/test-backup-restore.sh --own-stack places its own scripts. The rest
+# of the deployment -- compose files, configure.sh and the image -- stays the
+# release's.
+#
+# Signature checks: the release manifest's signature is checked for real, by
+# the prior installer's own openssl step. cosign is hidden, as it is for the
+# shared install above, so neither the image signature nor the manifest's
+# countersignature bundle is verified here: CI's job image has no cosign, and
+# a host cosign would need the public Sigstore services. The digest pin is
+# proved independently below instead.
+#
+# Network: the release assets from github.com and the image from ghcr.io (or
+# CI_IMAGE_CACHE_GHCR). Nothing else: the curl shim passes only the asset URLs
+# of this one release through to the real curl and fails every other URL.
+
+prior_asset_base() { printf 'https://github.com/tomlawesome/orbit/releases/download/%s' "$prior_version"; }
+
+# The shared deployment shares fixed container names with the one this
+# journey installs (#536), so it goes first, volumes and all, and the journey
+# proves it is gone rather than assuming it.
+teardown_shared_stack() {
+  local name leftover
+  if [[ -f "$target/.env-orbit" && -f "$target/docker-compose.yml" ]]; then
+    chmod 600 "$target/.env-orbit" 2>/dev/null || true
+    compose down --volumes --remove-orphans >/dev/null 2>&1 ||
+      fail 'exact-image-prior-version: could not tear the shared deployment down'
+  fi
+  sweep_debris
+  rm -rf -- "$target"
+  for name in orbit orbit-postgres; do
+    ! docker inspect "$name" >/dev/null 2>&1 ||
+      fail "exact-image-prior-version: '$name' still exists after the shared deployment was torn down"
+  done
+  leftover="$(docker volume ls -q --filter "label=com.docker.compose.project=$project")"
+  [[ -z "$leftover" ]] ||
+    fail "exact-image-prior-version: the shared deployment left volumes behind: $leftover"
+}
+
+# The release's own scripts/, from its tag. A CI clone may not carry tags, so
+# fetch just that one when it is missing.
+fetch_prior_tree() {
+  prior_tree="$workdir/prior-release"
+  if ! git -C "$repo_root" rev-parse -q --verify "refs/tags/$prior_version^{commit}" >/dev/null; then
+    git -C "$repo_root" fetch --quiet --depth=1 origin tag "$prior_version" >/dev/null 2>&1 ||
+      fail "exact-image-prior-version: tag $prior_version is not in this clone and could not be fetched from origin"
+  fi
+  rm -rf -- "$prior_tree"
+  mkdir -p -- "$prior_tree"
+  git -C "$repo_root" archive "$prior_version" scripts | tar -xf - -C "$prior_tree" ||
+    fail "exact-image-prior-version: could not take scripts/ out of tag $prior_version"
+  [[ -f "$prior_tree/scripts/install.sh" ]] ||
+    fail "exact-image-prior-version: tag $prior_version carries no scripts/install.sh"
+}
+
+# cosign hidden (see above); curl limited to this release's assets.
+write_prior_shim() {
+  prior_shim="$workdir/prior-shim"
+  mkdir -p -- "$prior_shim"
+  printf '#!/bin/sh\nexit 127\n' > "$prior_shim/cosign"
+  cat > "$prior_shim/curl" <<SHIM
+#!/usr/bin/env bash
+# Passes the prior release's own assets to the real curl and fails every
+# other URL the way an unresolvable host does (exit 6), so a network
+# dependency the journey does not know about surfaces as a failure.
+set -Eeuo pipefail
+allowed='$(prior_asset_base)/'
+for arg in "\$@"; do
+  case "\$arg" in
+    http://*|https://*)
+      [[ "\$arg" == "\$allowed"* ]] || {
+        printf 'curl: (6) repair-journeys shim: %s is not an asset of the prior release\\n' "\$arg" >&2
+        exit 6
+      } ;;
+  esac
+done
+exec '$real_curl' "\$@"
+SHIM
+  chmod 755 -- "$prior_shim/cosign" "$prior_shim/curl"
+}
+
+install_prior_deployment() {
+  local label owner
+  local -a registry_env=(-u ORBIT_REGISTRY)
+  [[ -z "${CI_IMAGE_CACHE_GHCR:-}" ]] || registry_env=(ORBIT_REGISTRY="$CI_IMAGE_CACHE_GHCR")
+  prior_repository="${CI_IMAGE_CACHE_GHCR:-ghcr.io}/tomlawesome/orbit"
+
+  # What the tag resolves to, asked of the registry by this harness rather
+  # than read back from the installer: the pin the install makes is checked
+  # against it below. `grep -m1`, not `| head -n1` (#809).
+  note "resolving $prior_repository:$prior_version to a digest"
+  docker pull --quiet "$prior_repository:$prior_version" >/dev/null ||
+    fail "exact-image-prior-version: could not pull $prior_repository:$prior_version"
+  prior_digest="$(
+    docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$prior_repository:$prior_version" |
+      grep -m1 -F "$prior_repository@"
+  )" || true
+  prior_digest="${prior_digest#*@}"
+  [[ "$prior_digest" =~ $ORBIT_DIGEST_PATTERN ]] ||
+    fail "exact-image-prior-version: could not read the digest $prior_repository:$prior_version resolved to"
+  label="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$prior_repository:$prior_version")"
+  [[ "$label" == "$prior_version" ]] ||
+    fail "exact-image-prior-version: the image at tag $prior_version says it is '${label:-nothing}'"
+
+  fetch_prior_tree
+  write_prior_shim
+  # The same pre-provisioned input the shared deployment gets, so the release
+  # is the only thing that differs from every journey above. It leaves
+  # ORBIT_AUTH_OIDC unset, so neither installer checks OIDC discovery (the
+  # install orchestrator, unchanged since the prior release, verifies the
+  # provider only when it is "true"), and it selects no Compose profile, so
+  # the optional services -- orbit-ollama among them, whose fixed name another
+  # stack on this machine may hold -- are never started.
+  make_target
+
+  note "installing $prior_version with its own installer"
+  (cd "$target" && env -u ORBIT_RELEASE_MANIFEST -u ORBIT_REPOSITORY -u ORBIT_INSTALL_TEST_MANIFEST_BASE_URL "${registry_env[@]}" \
+      PATH="$prior_shim:$PATH" COMPOSE_PROJECT_NAME="$project" ORBIT_CHANNEL="$prior_version" \
+      bash "$prior_tree/scripts/install.sh" --plain --install </dev/null) > "$workdir/prior-install.log" 2>&1 ||
+    { tail -n 30 "$workdir/prior-install.log" >&2; fail "exact-image-prior-version: the $prior_version install.sh failed"; }
+
+  # The same isolation proof install_deployment makes.
+  owner="$(docker inspect orbit-postgres --format '{{index .Config.Labels "com.docker.compose.project"}}' 2>/dev/null || true)"
+  [[ "$owner" == "$project" ]] ||
+    fail "exact-image-prior-version: the stack is not owned by $project (got '${owner:-none}'); refusing to continue"
+
+  apply_ci_healthcheck_override
+}
+
+# The deployment is still the prior release, pinned to the immutable digest
+# its tag resolved to: in .env-orbit, in the container's own configuration,
+# and as the very image the tag pulled. Checked after install and again after
+# every mutation, since a repair or a restore that moved the deployment onto
+# another image would quietly stop proving anything about the prior release.
+assert_prior_pin() {
+  local context="$1" want env_image running running_id tag_id applied
+  want="$prior_repository@$prior_digest"
+  env_image="$(sed -n 's/^ORBIT_IMAGE=//p' "$target/.env-orbit" | tail -n 1)"
+  [[ "$env_image" == "$want" ]] ||
+    fail "exact-image-prior-version: $context: ORBIT_IMAGE is '${env_image:-unset}', expected $want"
+  running="$(docker inspect orbit --format '{{.Config.Image}}' 2>/dev/null || true)"
+  [[ "$running" == "$want" ]] ||
+    fail "exact-image-prior-version: $context: the app container runs '${running:-nothing}', expected $want"
+  running_id="$(docker inspect orbit --format '{{.Image}}' 2>/dev/null || true)"
+  tag_id="$(docker image inspect --format '{{.Id}}' "$prior_repository:$prior_version" 2>/dev/null || true)"
+  [[ -n "$tag_id" && "$running_id" == "$tag_id" ]] ||
+    fail "exact-image-prior-version: $context: the app container's image is not the one tag $prior_version pulled"
+  applied="$(sed -n 's/^ORBIT_CONFIG_APPLIED_VERSION=//p' "$target/.env-orbit" | tail -n 1)"
+  [[ "$applied" == "$prior_version" ]] ||
+    fail "exact-image-prior-version: $context: ORBIT_CONFIG_APPLIED_VERSION is '${applied:-unset}', expected $prior_version"
+}
+
+# This checkout's repair.sh, backup.sh and restore.sh over the release's,
+# each keeping the mode the install gave its own copy.
+place_current_tooling() {
+  local script mode
+  for script in repair backup restore; do
+    mode="$(stat -c '%a' "$target/scripts/$script.sh")" ||
+      fail "exact-image-prior-version: the $prior_version deployment has no scripts/$script.sh"
+    install -m "$mode" -- "$repo_root/scripts/$script.sh" "$target/scripts/$script.sh" ||
+      fail "exact-image-prior-version: could not place the current scripts/$script.sh"
+  done
+}
+
+journey_exact_image_prior_version() {
+  local output status bundle
+
+  note 'tearing the shared deployment down first: one Orbit stack per machine (#536)'
+  teardown_shared_stack
+  install_prior_deployment
+  wait_for_health
+  assert_prior_pin 'after install'
+  note "$prior_version is healthy, pinned to $prior_repository@$prior_digest"
+
+  # --- criterion 1: current repair.sh diagnoses the prior release clean -----
+  place_current_tooling
+  status=0
+  output="$(repair --check 2>&1)" || status=$?
+  [[ "$status" == 0 ]] || { printf '%s\n' "$output" >&2
+    fail "exact-image-prior-version: current repair.sh --check on a fresh $prior_version exited $status, expected 0"; }
+
+  # --- criterion 2: a real credential drift, repaired by current repair.sh --
+  # The same drift and the same rotation as credential-drift above, on the
+  # prior release this time.
+  seed_household
+  drift_the_credential
+  status=0
+  output="$(repair --check 2>&1)" || status=$?
+  [[ "$status" == 4 ]] || { printf '%s\n' "$output" >&2
+    fail "exact-image-prior-version: --check on a drifted $prior_version exited $status, expected 4"; }
+  grep -q 'finding class=database-credential-mismatch' <<<"$output" ||
+    { printf '%s\n' "$output" >&2
+      fail "exact-image-prior-version: --check on a drifted $prior_version did not report database-credential-mismatch"; }
+
+  status=0
+  output="$(printf 'rotate\nrepair-journeys-passphrase\nrepair-journeys-passphrase\n' |
+    repair --execute --dangerous 2>&1)" || status=$?
+  [[ "$status" == 0 ]] || { printf '%s\n' "$output" >&2
+    fail "exact-image-prior-version: the dangerous batch on $prior_version exited $status, expected 0"; }
+  grep -q 'execute action=rotate-database-credential .*result=done' <<<"$output" ||
+    { printf '%s\n' "$output" >&2
+      fail "exact-image-prior-version: rotate-database-credential on $prior_version did not report result=done"; }
+  grep -q 'dangerous result=complete' <<<"$output" ||
+    { printf '%s\n' "$output" >&2
+      fail "exact-image-prior-version: the dangerous batch on $prior_version did not complete"; }
+
+  wait_for_health
+  status=0
+  output="$(repair --check 2>&1)" || status=$?
+  [[ "$status" == 0 ]] || { printf '%s\n' "$output" >&2
+    fail "exact-image-prior-version: --check after rotation on $prior_version exited $status, expected 0"; }
+  [[ "$(household_name)" == 'repair-journeys-household' ]] ||
+    fail "exact-image-prior-version: the fixture written before the drift did not survive rotation on $prior_version"
+  assert_prior_pin 'after the credential repair'
+
+  # --- criterion 3: current backup.sh and restore.sh round-trip it ----------
+  # The fixture row is changed after the backup, so a restore that did
+  # nothing cannot pass: only the restored content brings the name back.
+  status=0
+  output="$(cd "$target" && bash scripts/backup.sh 2>&1 </dev/null)" || status=$?
+  [[ "$status" == 0 ]] || { printf '%s\n' "$output" >&2
+    fail "exact-image-prior-version: current backup.sh on $prior_version exited $status, expected 0"; }
+  bundle="$(sed -n 's/^Orbit backup created: //p' <<<"$output" | tail -n 1)"
+  [[ -n "$bundle" && -f "$bundle" ]] || { printf '%s\n' "$output" >&2
+    fail "exact-image-prior-version: backup.sh on $prior_version named no bundle"; }
+  wait_for_health
+
+  compose exec -T orbit-db sh -c \
+    'psql --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --set=ON_ERROR_STOP=1 --command="
+      update households set name = '\''changed-after-backup'\'' where id = '\''$1'\'';"' \
+    sh "$household_id" </dev/null >/dev/null || fail 'exact-image-prior-version: could not change the fixture after the backup'
+  [[ "$(household_name)" == 'changed-after-backup' ]] ||
+    fail 'exact-image-prior-version: the fixture change after the backup did not land, so the restore would prove nothing'
+
+  status=0
+  output="$(cd "$target" && ORBIT_NONINTERACTIVE_RESTORE=true bash scripts/restore.sh --yes "$bundle" 2>&1 </dev/null)" || status=$?
+  [[ "$status" == 0 ]] || { printf '%s\n' "$output" >&2
+    fail "exact-image-prior-version: current restore.sh on $prior_version exited $status, expected 0"; }
+  [[ ! -e "$target/backups/.orbit-restore/restore.journal" && ! -e "$target/.orbit-restore-pending" ]] ||
+    fail "exact-image-prior-version: the restore on $prior_version left its journal behind"
+  wait_for_health
+  [[ "$(household_name)" == 'repair-journeys-household' ]] ||
+    fail "exact-image-prior-version: the restore on $prior_version did not bring back the backed-up fixture row"
+  status=0
+  output="$(repair --check 2>&1)" || status=$?
+  [[ "$status" == 0 ]] || { printf '%s\n' "$output" >&2
+    fail "exact-image-prior-version: --check after the restore on $prior_version exited $status, expected 0"; }
+  assert_prior_pin 'after the restore'
+  result_line exact-image-prior-version pass
+}
+
 # --- run ------------------------------------------------------------------
 
 refuse_foreign_stack
-install_deployment
-wait_for_health
-assert_baseline_healthy
-note 'the freshly installed deployment diagnoses healthy'
-seed_household
-note 'seeded fixture data under the original database password'
-drift_the_credential
-note 'the database volume keeps password A; the Orbit side now holds password B'
+# exact-image-prior-version tears the shared deployment down before anything
+# else, so asked for alone it does not build, install and drift one first.
+if [[ "$only_journey" != exact-image-prior-version ]]; then
+  install_deployment
+  wait_for_health
+  assert_baseline_healthy
+  note 'the freshly installed deployment diagnoses healthy'
+  seed_household
+  note 'seeded fixture data under the original database password'
+  drift_the_credential
+  note 'the database volume keeps password A; the Orbit side now holds password B'
+fi
 
 ran=0
 for journey in "${journeys[@]}"; do
