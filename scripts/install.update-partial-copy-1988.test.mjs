@@ -337,6 +337,7 @@ describe("a whole copy whose .env-orbit names another image than the record's to
     rmSync(join(original, "..", "original.partial"), { recursive: true, force: true });
     mkdirSync(original, { recursive: true });
     writeFileSync(join(original, ".env-orbit"), `ORBIT_IMAGE=ghcr.io/tomlawesome/orbit@sha256:${"7".repeat(64)}\n`, { mode: 0o600 });
+    writeFileSync(join(original, "..", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
     const before = exactTree(folder.dir);
     const result = update(folder.dir);
     expect(result.status).toBe(1);

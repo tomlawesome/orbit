@@ -111,7 +111,8 @@ describe("the copy of the originals is made under a temporary name (#1988, Q)", 
       expect(existsSync(join(transaction.originalDir, "update.sh"))).toBe(true);
       expect(existsSync(join(transaction.originalDir, ".orbit-secrets", "session-secret"))).toBe(true);
       expect(existsSync(`${transaction.originalDir}.partial`)).toBe(false);
-      expect(readdirSync(transaction.rollbackDir)).toEqual(["original"]);
+      // #2010: the completion sign stands beside the whole copy.
+      expect(readdirSync(transaction.rollbackDir).sort()).toEqual(["original", "original.whole"]);
       expect(transaction.isActive()).toBe(true);
     } finally {
       transaction.rollback();

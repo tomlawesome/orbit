@@ -1104,9 +1104,23 @@ function stopInCopyHook(): ((copied: number) => void) | undefined {
   };
 }
 
+// #2010: the test stop point between the rename of the copy to
+// rollback/original and its sign, ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN=<marker
+// file>. It writes its pid to the marker file and waits for a signal to kill
+// it, as the stop point inside the copy does.
+function stopBeforeSignHook(): (() => void) | undefined {
+  const marker = process.env.ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN ?? "";
+  if (!marker.startsWith("/")) return undefined;
+  return () => {
+    writeFileSync(marker, String(process.pid));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120_000);
+    throw new Error("The test stop point before the sign was never killed.");
+  };
+}
+
 function commandInstallTransactionRehearse(scenarioPath: string): never {
   const scenario = JSON.parse(readFileSync(scenarioPath, "utf8")) as RehearsalScenario;
-  const transaction = InstallTransaction.begin(scenario.targetDir, scenario.managedPaths, { afterPathCopied: stopInCopyHook() });
+  const transaction = InstallTransaction.begin(scenario.targetDir, scenario.managedPaths, { afterPathCopied: stopInCopyHook(), beforeSign: stopBeforeSignHook() });
   try {
     for (const step of scenario.steps) {
       switch (step.kind) {
@@ -1901,6 +1915,8 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
           : undefined,
       // #1988 ruling Q: inside the copy of the originals, after <n> paths.
       afterPathCopied: stopInCopyHook(),
+      // #2010: between the rename to rollback/original and the sign.
+      beforeSign: stopBeforeSignHook(),
       // #1988 (note 73076): inside the commit, the marker written and the
       // previous files not yet moved to the update's files/ copy.
       afterCommitMarkerWritten:

@@ -57,9 +57,20 @@ export const STAGING_DIRECTORY_PREFIX = ".orbit-install-staging.";
  */
 export const PARTIAL_ORIGINAL_DIRECTORY = "original.partial";
 
+/**
+ * #2010: the completion sign, an empty file written in `rollback/` after the
+ * rename of `original.partial` to `original` and before the first managed
+ * path is written. A `rollback/original` with no sign beside it was made by
+ * an older release (or stopped before the sign) and may be incomplete, so it
+ * is never restored from.
+ */
+export const ORIGINAL_WHOLE_SIGN = "original.whole";
+
 export interface BeginOptions {
   /** Test hook (#1988 ruling Q): runs after each managed path is copied, with the count copied so far. */
   afterPathCopied?: (copied: number) => void;
+  /** Test hook (#2010): runs after the rename to rollback/original and the flush of rollback/, before the sign is written. */
+  beforeSign?: () => void;
 }
 
 export type ManagedPathType = "file" | "directory";
@@ -314,7 +325,7 @@ export class InstallTransaction {
 
       const transaction = new InstallTransaction(targetDir, stagingDir, managedPaths);
       transaction.releaseLock = releaseLock;
-      transaction.prepareRollbackArea(options.afterPathCopied);
+      transaction.prepareRollbackArea(options.afterPathCopied, options.beforeSign);
       transaction.active = true;
       return transaction;
     } catch (error) {
@@ -339,8 +350,11 @@ export class InstallTransaction {
   // file and folder copied is flushed, the folder is renamed
   // rollback/original by one rename, and rollback/ is flushed. Only then is
   // the transaction active and the first file written, so a path missing
-  // from rollback/original was missing before.
-  private prepareRollbackArea(afterPathCopied?: (copied: number) => void): void {
+  // from rollback/original was missing before. #2010: then the sign
+  // rollback/original.whole is created (empty, mode 600, owned as the folder
+  // beside it), flushed, and rollback/ flushed again, so a copy is trusted
+  // only with its sign.
+  private prepareRollbackArea(afterPathCopied?: (copied: number) => void, beforeSign?: () => void): void {
     const partialDir = join(this.rollbackDir, PARTIAL_ORIGINAL_DIRECTORY);
     mkdirSync(this.rollbackDir);
     applyHostOwnership(this.rollbackDir);
@@ -367,6 +381,18 @@ export class InstallTransaction {
 
     flushTree(partialDir);
     renameSync(partialDir, this.originalDir);
+    flushPath(this.rollbackDir);
+
+    beforeSign?.();
+    const sign = join(this.rollbackDir, ORIGINAL_WHOLE_SIGN);
+    const descriptor = openSync(sign, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, SECURE_FILE_MODE);
+    try {
+      fchmodSync(descriptor, SECURE_FILE_MODE);
+    } finally {
+      closeSync(descriptor);
+    }
+    applyHostOwnership(sign);
+    flushPath(sign);
     flushPath(this.rollbackDir);
   }
 

@@ -84,6 +84,7 @@ exec '${realTool("rm")}' "$@"`;
     const original = join(targetDir, ".orbit-install-staging.abc123", "rollback", "original");
     mkdirSync(original, { recursive: true, mode: 0o700 });
     for (const dir of [join(targetDir, ".orbit-install-staging.abc123"), join(targetDir, ".orbit-install-staging.abc123", "rollback"), original]) chmodSync(dir, 0o700);
+    writeFileSync(join(original, "..", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
     writeFileSync(join(original, ".env-orbit"), "APP_URL=https://orbit.old-good-state.internal\nCOMPOSE_PROJECT_NAME=repairtest\n", { mode: 0o600 });
     writeFileSync(join(original, "docker-compose.yml"), "services:\n  orbit-app:\n    image: old-good\n");
     writeFileSync(join(targetDir, "docker-compose.mail.yml"), "services: {}\n");
@@ -106,6 +107,7 @@ describe("#1915 O-S2: discard_staging_root counts a timed-out rename that landed
     const original = join(targetDir, name, "rollback", "original");
     mkdirSync(original, { recursive: true, mode: 0o700 });
     for (const dir of [join(targetDir, name), join(targetDir, name, "rollback"), original]) chmodSync(dir, 0o700);
+    writeFileSync(join(original, "..", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
     writeFileSync(join(original, ".env-orbit"), "APP_URL=https://orbit.old-good-state.internal\nCOMPOSE_PROJECT_NAME=repairtest\n", { mode: 0o600 });
     writeFileSync(join(original, "docker-compose.yml"), "services:\n  orbit-app:\n    image: old-good\n");
     writeFileSync(join(targetDir, "docker-compose.mail.yml"), "services: {}\n");
@@ -180,6 +182,7 @@ describe("#1915 SEC-O3: discard_staging_root's messages clean the names", () => 
     const original = join(targetDir, staging, "rollback", "original");
     mkdirSync(original, { recursive: true, mode: 0o700 });
     for (const dir of [join(targetDir, staging), join(targetDir, staging, "rollback"), original]) chmodSync(dir, 0o700);
+    writeFileSync(join(original, "..", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
     writeFileSync(join(original, ".env-orbit"), "APP_URL=https://orbit.old-good-state.internal\nCOMPOSE_PROJECT_NAME=repairtest\n", { mode: 0o600 });
     writeFileSync(join(original, "docker-compose.yml"), "services:\n  orbit-app:\n    image: old-good\n");
     writeFileSync(join(targetDir, "docker-compose.mail.yml"), "services: {}\n");

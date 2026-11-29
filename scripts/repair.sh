@@ -2544,6 +2544,19 @@ print_recreate_notice() {
     "$folder_old_path" >&2
 }
 
+# #2010: after the plan line of restore-transaction, when the one staging
+# folder holds a copy with no completion sign (an older release's).
+print_unverified_copy_notice() {
+  local -a staging=()
+  local saved_options
+  saved_options="$(shopt -p nullglob dotglob)" || true
+  shopt -s nullglob dotglob
+  staging=(.orbit-install-staging.*)
+  eval "$saved_options"
+  ((${#staging[@]} == 1)) && staging_copy_unverified "${staging[0]}" || return 0
+  printf 'Orbit repair: %s was left by an older release, which did not mark its copy of the previous files as whole. Repair does not restore from it: with --execute it removes the folder if every file in that copy matches the one in this folder, and otherwise changes nothing.\n' "$(clean_name "${staging[0]}")" >&2
+}
+
 # stderr line for retire-smtp-lines (#1817): the one part of it with no undo.
 print_retire_smtp_notice() {
   # shellcheck disable=SC2016  # literal backticks: a command name, not an expansion
@@ -2782,6 +2795,7 @@ print_plan_lines() {
           print_recreate_notice
         fi
         [[ "$action" == retire-smtp-lines ]] && print_retire_smtp_notice
+        [[ "$action" == restore-transaction && "$fclass" == staging-evidence-present ]] && print_unverified_copy_notice
       fi
     done
   done
@@ -4012,6 +4026,32 @@ staging_unfinished_copy() {
   ((ok == 1))
 }
 
+# #2010: the completion sign the engine writes beside rollback/original once
+# the copy is whole, before the first file is changed. staging_copy_signed
+# <staging>: the verified copy: the sign a regular file, not a link, in a
+# real rollback folder beside a real folder rollback/original, with no
+# original.partial. Its contents are not read.
+staging_copy_signed() {
+  is_real_non_symlink_directory "$1/rollback" &&
+    is_real_non_symlink_directory "$1/rollback/original" &&
+    [[ ! -e "$1/rollback/original.partial" && ! -L "$1/rollback/original.partial" ]] &&
+    is_regular_non_symlink_file "$1/rollback/original.whole"
+}
+
+# staging_copy_unverified <staging> (#2010): the old layout: a real folder
+# with no committed marker, a real rollback folder holding a real folder
+# original, no original.partial and no sign. No release before #2010 writes
+# the sign, so such a copy may have been stopped part way and is never
+# restored from.
+staging_copy_unverified() {
+  is_real_non_symlink_directory "$1" &&
+    [[ ! -e "$1/committed" && ! -L "$1/committed" ]] &&
+    is_real_non_symlink_directory "$1/rollback" &&
+    is_real_non_symlink_directory "$1/rollback/original" &&
+    [[ ! -e "$1/rollback/original.partial" && ! -L "$1/rollback/original.partial" ]] &&
+    [[ ! -e "$1/rollback/original.whole" && ! -L "$1/rollback/original.whole" ]]
+}
+
 check_update_unfinished() {
   local path dir line key state backup from to_image pid pid_start has_pid status marked=0 raise live command quoted_dir quoted_backup
   local live_image="" previous_image="" unmarked_one=0 copy_image="" copy_text="" record_backups="" journal_backups=""
@@ -4112,6 +4152,7 @@ check_update_unfinished() {
     elif [[ "$state" != backed-up && "$unmarked_one" == 1 ]] &&
       [[ ! -e "${staging[0]}/rollback/original.partial" && ! -L "${staging[0]}/rollback/original.partial" ]] &&
       is_real_non_symlink_directory "${staging[0]}/rollback/original" &&
+      staging_copy_signed "${staging[0]}" &&
       is_regular_non_symlink_file "${staging[0]}/rollback/original/.env-orbit" &&
       copy_text="$(LC_ALL=C timeout -k "$owner_step_grace" "$owner_step_timeout" bash -c "$owner_read_script" owner-read \
         "${staging[0]}/rollback/original/.env-orbit" "$owner_read_cap" "$owner_open_timeout" 2>/dev/null)" &&
@@ -4119,7 +4160,9 @@ check_update_unfinished() {
       [[ -n "$to_image" && "$copy_image" == "$to_image" ]]; then
       # M (b): a resumed apply run stopped while writing; restore-transaction
       # puts the files back as that update left them. Q: checked, not
-      # assumed: the copy's .env-orbit names the record's to-image.
+      # assumed: the copy's .env-orbit names the record's to-image. #2010:
+      # only a signed copy; without the sign every action is manual and the
+      # guidance is the general one below (the update handles the folder).
       update_unfinished_restore_ok=1
       update_unfinished_text="An update in this folder was stopped while it was writing its files. Repair puts them back as that update left them; then run the update again from this folder, which carries that update on or puts the previous version back."
     else
@@ -5088,7 +5131,7 @@ restore_transaction_originals_match_live() {
     [[ "$had_backup" == 1 ]] || continue
     saved=1
     [[ ! -L "$backup_path" && ! -L "$path" && ! -L "$(dirname -- "$path")" ]] || return 1
-    [[ "$(stat -c %a -- "$backup_path")" == "$(stat -c %a -- "$path")" ]] || return 1
+    backup_modes="$(stat -c %a -- "$backup_path")" && live_modes="$(stat -c %a -- "$path")" && [[ -n "$backup_modes" && "$backup_modes" == "$live_modes" ]] || return 1
     if [[ -f "$backup_path" ]]; then
       # #1875 W3: as root, both sides through the bounded read and a
       # SHA-256 compare (never CRC32, which the folder's owner can forge);
@@ -5122,6 +5165,50 @@ restore_transaction_originals_match_live() {
     fi
   done
   [[ "$saved" == 1 ]]
+}
+
+# #2010 case P: true only when every file, folder and entry an unverified
+# copy holds under the fixed allowlist exists in the deployment folder at the
+# same place with the same type, mode and bytes. What the folder has and the
+# copy lacks is ignored, so a copy holding none of the paths matches. A link
+# on either side, a path through a linked parent, or a read that fails or
+# runs out of time never matches. The limits are those of
+# restore_transaction_originals_match_live: a held file as root through the
+# bounded read, a held folder's bytes compared as the folder's owner in one
+# owner step, its listing through restore_transaction_tree_modes.
+# shellcheck disable=SC2016 # expanded by the child bash
+readonly copy_bytes_script='set -o pipefail; cd -- "$1" && find . -mindepth 1 -type f -print0 | { while IFS= read -r -d "" f; do cmp -s -- "$f" "$2/$f" || exit 1; done; }'
+restore_transaction_copy_matches_live() {
+  local staging_root="$1" path backup_path backup_sum live_sum backup_modes live_modes
+  for path in "${restore_transaction_paths[@]}"; do
+    backup_path="$staging_root/rollback/original/$path"
+    [[ -e "$backup_path" || -L "$backup_path" ]] || continue
+    [[ -e "$path" || -L "$path" ]] || return 1
+    [[ ! -L "$backup_path" && ! -L "$path" && ! -L "$(dirname -- "$path")" && ! -L "$(dirname -- "$backup_path")" ]] || return 1
+    backup_modes="$(stat -c %a -- "$backup_path")" && live_modes="$(stat -c %a -- "$path")" && [[ -n "$backup_modes" && "$backup_modes" == "$live_modes" ]] || return 1
+    if [[ -f "$backup_path" ]]; then
+      [[ -f "$path" ]] || return 1
+      if [[ "$(id -u)" == 0 ]]; then
+        backup_sum="$(folder_file_checksum "$backup_path")" || return 1
+        live_sum="$(folder_file_checksum "$path")" || return 1
+        [[ -n "$backup_sum" && "$backup_sum" == "$live_sum" ]] || return 1
+      else
+        cmp -s -- "$backup_path" "$path" || return 1
+      fi
+    elif [[ -d "$backup_path" ]]; then
+      [[ -d "$path" ]] || return 1
+      backup_modes="$(restore_transaction_tree_modes "$backup_path")" || return 1
+      live_modes="$(restore_transaction_tree_modes "$path" live)" || return 1
+      # Only folders and regular files in the copy; a link, or a name the
+      # listing splits, is never a match.
+      [[ -z "$backup_modes" ]] || ! LC_ALL=C grep -Evq ' [fd] [0-7]+$' <<<"$backup_modes" || return 1
+      [[ -z "$(LC_ALL=C comm -23 <(printf '%s\n' "$backup_modes") <(printf '%s\n' "$live_modes"))" ]] || return 1
+      as_folder_owner bash -c "$copy_bytes_script" copy-bytes "$PWD/$backup_path" "$PWD/$path" || return 1
+    else
+      return 1
+    fi
+  done
+  return 0
 }
 
 # #1876 O-R3: rename to a tombstone, then delete. Renames the staging folder
@@ -5198,6 +5285,33 @@ do_restore_transaction() {
   else
     is_real_non_symlink_directory "$staging_root/rollback/original" || return 1
     has_mode "$staging_root/rollback/original" 700 || return 1
+  fi
+
+  # #2010: a copy with no completion sign, left by an older release, is
+  # never restored from. With no engine running: P (every file it holds
+  # matches the one in the folder) removes the folder; U (anything else)
+  # refuses with nothing changed. A sign that is not a regular file proves
+  # nothing either way, and nothing is done. No managed path is ever
+  # changed, removed or moved aside here.
+  if [[ "$committed_without_original" != 1 && ! -e "$staging_root/committed" && ! -L "$staging_root/committed" ]]; then
+    if staging_copy_unverified "$staging_root"; then
+      if ! engine_lock_idle; then
+        if [[ "$engine_lock_problem" == unwritable ]]; then
+          printf "Orbit repair: refusing restore-transaction; repair can't check whether an install is running: the engine lock at %s could not be opened for writing by the user running repair (repair opens it read-write so that the open can never wait, and only as the regular file it checked); make sure no install or update is running, then run repair as root or as the deployment folder's owner, or make the lock file writable for the user running repair%s.\n" \
+            "$engine_lock_path" "$lock_own_problem" >&2
+        fi
+        return 1
+      fi
+      if restore_transaction_copy_matches_live "$staging_root"; then
+        discard_staging_root "$staging_root" || return 1
+        printf 'Orbit repair: removed %s; no install is running and every file in its copy matches the one in this folder, so there was nothing to restore. An older release left it without marking the copy whole, so no file missing from the copy was touched.\n' "$(clean_name "$staging_root")" >&2
+        return 0
+      fi
+      printf 'Orbit repair: refusing restore-transaction; %s was left by an older release, which did not mark its copy of the previous files as whole, so the copy may be incomplete. Nothing was restored and nothing was changed.\n' "$(clean_name "$staging_root")" >&2
+      printf 'Orbit repair: if Orbit is working, or you only want to update, move %s out of this folder and run the update again. To get a file back as it was, copy it by hand from %s/rollback/original. Keep the folder until Orbit is working.\n' "$(clean_name "$staging_root")" "$(clean_name "$staging_root")" >&2
+      return 1
+    fi
+    staging_copy_signed "$staging_root" || return 1
   fi
 
   # #1834 slice 4: with no engine transaction live, a staging folder whose
