@@ -7896,7 +7896,7 @@ remove_leftover_discards() {
   refuse_unless_owner_writes discard-cleanup || return 0
   for dir in "${dirs[@]}"; do
     if is_real_non_symlink_directory "$dir" && as_folder_owner rm -rf -- "$dir"; then
-      printf 'Orbit repair: removed %s, which an earlier repair run left part removed.\n' "$(clean_name "$dir")" >&2
+      printf 'Orbit repair: removed %s, which an earlier run left part removed.\n' "$(clean_name "$dir")" >&2
       continue
     fi
     printf 'Orbit repair: %s was kept: it is not a folder repair made, or could not be removed; check it and delete it yourself.\n' "$(clean_name "$dir")" >&2
