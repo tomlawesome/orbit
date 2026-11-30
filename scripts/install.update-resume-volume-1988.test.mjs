@@ -102,11 +102,26 @@ describe("a resumed update keeps the record's database-volume= line (#1988, #202
     expect(left["database-volume"]).toBe(volume);
   });
 
-  it("D: a `backed-up` record (no line) resumed, the apply run ends with no outcome, the rollback ends incomplete: the rolling-back record has a database-volume= line, and the next run finishes the rollback", () => {
+  it("D: a `backed-up` record (no line) resumed, the plan run reports the volume, the apply run ends with no outcome, the rollback ends incomplete: the rolling-back record names the plan run's volume, and the next run finishes the rollback", () => {
     const folder = stoppedFolder();
+    const volume = readRecord(folder)["database-volume"];
+    expect(volume, "the plan run's real engine reports this name").toMatch(/_orbit-db-data$/u);
     writeRecord(folder, { state: "backed-up", "database-volume": null });
     expect(readRecord(folder)["database-volume"]).toBeUndefined();
     const result = update(folder.dir, { ...APPLY_NO_OUTCOME, ...PREVIOUS_NEVER_READY });
+    expect(result.status).toBe(1);
+    expect(rollbackLines(result)[0]).toMatch(/^update rollback result=incomplete /u);
+    const left = readRecord(folder);
+    expect(left.state).toBe("rolling-back");
+    expect(left["database-volume"], "the name the plan run reported is kept").toBe(volume);
+    expectFinishedByNextRun(folder, { data: "unchanged" });
+  });
+
+  it("D2: a `backed-up` record (no line) resumed, the plan run reports no volume, the apply run ends with no outcome, the rollback ends incomplete: the rolling-back record has an empty database-volume= line, and the next run finishes the rollback", () => {
+    const folder = stoppedFolder();
+    writeRecord(folder, { state: "backed-up", "database-volume": null });
+    expect(readRecord(folder)["database-volume"]).toBeUndefined();
+    const result = update(folder.dir, { ...APPLY_NO_OUTCOME, ...PREVIOUS_NEVER_READY, FAKE_PLAN_OUTCOME_PATCH: JSON.stringify({ "database-volume": "" }) });
     expect(result.status).toBe(1);
     expect(rollbackLines(result)[0]).toMatch(/^update rollback result=incomplete /u);
     const left = readRecord(folder);
