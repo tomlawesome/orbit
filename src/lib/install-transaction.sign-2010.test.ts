@@ -123,18 +123,7 @@ describe("the engine writes the completion sign rollback/original.whole after th
     }
   });
 
-  it("the sign is owned as the folder beside it", () => {
-    populate();
-    const transaction = InstallTransaction.begin(targetDir, managed);
-    try {
-      const sign = lstatSync(join(transaction.rollbackDir, SIGN));
-      const original = lstatSync(transaction.originalDir);
-      expect({ uid: sign.uid, gid: sign.gid }).toEqual({ uid: original.uid, gid: original.gid });
-    } finally {
-      transaction.rollback();
-      transaction.dispose();
-    }
-  });
+  // The sign's ownership (the hand-over to the operator) is tested in install-transaction.ownership.test.ts.
 
   it("the sign exists before the first managed path is written: right after the start, the transaction active, no managed path changed", () => {
     populate();

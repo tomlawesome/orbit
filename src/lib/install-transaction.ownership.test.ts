@@ -63,4 +63,13 @@ describe("InstallTransaction hands what it creates to the host operator (#1212, 
       ]),
     );
   });
+
+  it("hands the completion sign rollback/original.whole to the operator (#2010)", () => {
+    writeFileSync(join(targetDir, ".env-orbit"), "APP_URL=https://orbit.example.invalid\n", { mode: 0o600 });
+    const transaction = InstallTransaction.begin(targetDir, [{ path: ".env-orbit", type: "file" }]);
+    const sign = join(transaction.rollbackDir, "original.whole");
+    transaction.rollback();
+    transaction.dispose();
+    expect(handedOver).toContain(sign);
+  });
 });
