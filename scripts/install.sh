@@ -5293,6 +5293,7 @@ rollback_put_back_files() {
   local files="$1" entry staged switched=0 changed=0 parent added="${update_record_dir}/update-added"
   rb_files_text="the new version's"
   rb_added_stuck=""
+  rollback_deferred_added=""
   rollback_keep_staged=""
   rollback_entries=()
   rollback_added_paths || return 1
@@ -5360,6 +5361,13 @@ rollback_put_back_files() {
   for entry in "${rollback_added[@]}"; do
     [[ ! -e "${files}/${entry}" && ! -L "${files}/${entry}" ]] || continue
     [[ -e "$entry" || -L "$entry" ]] || continue
+    # #1987 (audit O-S1): while the backup is still to be restored, a
+    # scripts/restore.sh the update added stays; the data step runs it and
+    # the rollback's messages name it. It is moved aside after the restore.
+    if [[ "$entry" == scripts/restore.sh && "${rollback_keep_restore_script:-0}" == 1 ]]; then
+      rollback_deferred_added="$entry"
+      continue
+    fi
     parent="${added}/${entry}"
     parent="${parent%/*}"
     # Decision C: every entry was switched, so the files are the previous
@@ -5373,6 +5381,29 @@ rollback_put_back_files() {
   done
   deploy_lock_release
   return 0
+}
+
+# rollback_move_deferred_added: #1987 (audit O-S1). The added path the files
+# step kept for the restore (rollback_deferred_added) is moved aside into the
+# same update-added/ folder, under the deploy lock, once the restore has
+# succeeded and the record is at `health`. Sets rb_added_stuck when it fails.
+rollback_move_deferred_added() {
+  local entry="${rollback_deferred_added:-}" added="${update_record_dir}/update-added" parent
+  [[ -n "$entry" ]] || return 0
+  [[ -e "$entry" || -L "$entry" ]] || return 0
+  parent="${added}/${entry}"
+  parent="${parent%/*}"
+  if ! deploy_lock_take; then
+    rb_added_stuck="$entry"
+    return 1
+  fi
+  if ! held_or_plain mkdir -p -- "$parent" || ! held_or_plain mv -- "$entry" "${added}/${entry}"; then
+    rb_added_stuck="$entry"
+    deploy_lock_release
+    return 1
+  fi
+  deploy_lock_release
+  rollback_deferred_added=""
 }
 
 # rollback_restore_tail <file>: restore.sh's last non-empty stderr line,
@@ -5549,6 +5580,10 @@ update_roll_back() {
   # cannot be made, the files step is not taken.
   if ((restore == 1)); then update_guard_make || return 1; fi
   update_write_record rolling-back "$files_step" || return 1
+  # #1987 (audit O-S1): undo in an order that keeps what the undo still
+  # needs. By the record's step: with the backup still to restore, a
+  # scripts/restore.sh the update added stays until the restore succeeded.
+  rollback_keep_restore_script="$restore"
   if ! rollback_put_back_files "$files"; then
     if [[ -n "$rb_added_stuck" ]]; then
       rb_files=restored
@@ -5647,6 +5682,16 @@ update_roll_back() {
     printf -v guard_left '%q' "${target_dir}/${update_guard_name}"
     rb_what_failed="the \"do not start\" guard, ${guard_left}, could not be removed"
     [[ -z "${update_guard_said:-}" ]] || installer_failure_notes+=("$update_guard_said")
+    rollback_stop_app
+    return 1
+  fi
+  # #1987 (audit O-S1): the restore succeeded and the record says `health`,
+  # so the scripts/restore.sh the files step kept goes aside now. One that
+  # will not move is named and the rollback stops at `health`; the next run
+  # moves it in its files step without restoring again.
+  if ! rollback_move_deferred_added; then
+    rb_files_text="the previous version's, with files the update added still in place"
+    printf -v rb_what_failed 'a file the update added, %q, could not be moved out of the folder' "$rb_added_stuck"
     rollback_stop_app
     return 1
   fi
