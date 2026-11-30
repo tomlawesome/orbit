@@ -440,6 +440,8 @@ update_to_version=""
 # started), and the to-image= a finishing run
 # writes (its record's own; empty: this run's build).
 update_record_volume="" update_record_volume_known=0 update_record_to_image=""
+# #2020 O-F3: the database volume this update's plan run saw (may be empty).
+update_plan_volume=""
 # A finishing run (ruling S): this run finishes a dead rolling-back record;
 # the step it named, and the pid it held before the take-over.
 update_finishing=0 update_finish_step="" update_finish_old_pid=""
@@ -5483,6 +5485,18 @@ rollback_stop_all() {
   rb_containers_text="may still be running"
 }
 
+# update_settle_record_volume (#2020 O-F3): the record's database-volume
+# names the volume last seen. This run's engine's name (its latest outcome,
+# else its plan run's) replaces it; an empty report never erases a known one.
+update_settle_record_volume() {
+  if [[ -n "${engine_outcome[database-volume]:-}" ]]; then
+    update_record_volume="${engine_outcome[database-volume]}"
+  elif [[ -n "$update_plan_volume" ]]; then
+    update_record_volume="$update_plan_volume"
+  fi
+  update_record_volume_known=1
+}
+
 # update_roll_back: decisions 3 to 8, each step recorded before it is
 # taken. Sets the rb_* results; returns 0 when the previous version passed
 # its gate.
@@ -5497,11 +5511,8 @@ update_roll_back() {
   local stop_step=stop files_step=files containers_step=containers guard_left
   [[ "$update_finishing" != 1 ]] || reached="$update_rollback_reached"
   # #1988 (#2020 O-F3): every rolling-back write names the volume step 3
-  # checks; never learned, it is the engine outcome's (may be empty).
-  if [[ "$update_record_volume_known" != 1 ]]; then
-    update_record_volume="${engine_outcome[database-volume]:-}"
-    update_record_volume_known=1
-  fi
+  # checks, settled from what this run's engine saw and the record's.
+  update_settle_record_volume
   printf -v quoted_backup '%q' "$update_backup_path"
   printf -v quoted_dir '%q' "$update_backup_dir"
   rb_result=incomplete rb_files=kept rb_containers=stopped rb_data=unchanged
@@ -5600,10 +5611,8 @@ update_roll_back() {
   update_write_record rolling-back "$containers_step" || return 1
   # Decision A: `up` creates a missing volume, so the database volume the
   # update attached to must still be there, by its exact name, first.
-  # #1988 ruling S: the record's database-volume (a finishing run has no
-  # engine outcome).
+  # #1988 ruling S: the record's database-volume, settled at the start.
   volume="$update_record_volume"
-  [[ "$update_record_volume_known" == 1 ]] || volume="${engine_outcome[database-volume]:-}"
   if [[ -n "$volume" ]]; then
     if ! held_capture 30 docker volume ls --filter "name=^${volume}\$" --format '{{.Name}}' 2>/dev/null ||
       [[ "${held_out%$'\n'}" != "$volume" ]]; then
@@ -7220,6 +7229,9 @@ if [[ "$requested_action" == update ]]; then
   update_plan_from="${engine_outcome[from-version]}"
   [[ "$update_resume" != 1 ]] || update_plan_from="$update_resume_from_version"
   update_plan_to="${engine_outcome[to-version]}"
+  # #2020 O-F3: the volume the plan run saw, for update_settle_record_volume
+  # only (no record write before it names it).
+  update_plan_volume="${engine_outcome[database-volume]:-}"
   plan_line+=" needs=${update_room_needs} free=${update_room_free} rollback-room=${rollback_room}"
   # #1988: resume=yes when an interrupted update is carried on.
   if [[ "$update_resume" == 1 ]]; then plan_line+=" resume=yes"; else plan_line+=" resume=no"; fi
@@ -7342,8 +7354,7 @@ case "${engine_outcome[status]}" in
     # the record's folder.
     # #1988 ruling S: from here every write names the database volume.
     if [[ -n "$update_record" && "${engine_outcome[fresh]:-}" != 1 ]]; then
-      update_record_volume="${engine_outcome[database-volume]:-}"
-      update_record_volume_known=1
+      update_settle_record_volume
     fi
     # A resumed record already `started` stays so (#1988): the earlier run's
     # new build may have changed the data.
@@ -7395,9 +7406,13 @@ compose_project_name="$(read_environment_value COMPOSE_PROJECT_NAME 2>/dev/null)
   fail_with failure retry "Could not verify the configured Docker Compose project name; refusing to start Compose."
 
 # Guarantee #17: the database volume this update attached to is still the
-# one, and the only one, by that exact name.
-if [[ -n "${engine_outcome[database-volume]}" ]]; then
-  recheck_volume="${engine_outcome[database-volume]}"
+# one, and the only one, by that exact name. #2020 O-F3: an update with a
+# record that reported none checks the record's settled name.
+recheck_volume="${engine_outcome[database-volume]}"
+if [[ -z "$recheck_volume" && -n "$update_record" && "${engine_outcome[fresh]:-}" != 1 ]]; then
+  recheck_volume="$update_record_volume"
+fi
+if [[ -n "$recheck_volume" ]]; then
   recheck_list="$(docker volume ls --filter "name=^${recheck_volume}\$" --format '{{.Name}}' 2>/dev/null)" ||
     fail_with failure retry "Could not verify the existing Orbit database volume; refusing to start Compose."
   [[ "$recheck_list" == "$recheck_volume" ]] ||
