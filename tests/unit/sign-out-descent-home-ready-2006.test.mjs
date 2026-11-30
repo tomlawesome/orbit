@@ -91,3 +91,41 @@ describe("sign-out descent waits for home's readiness (#2006)", () => {
     expect(config).toMatch(/actionTimeout:\s*RIG_EXPECT_MS\b/);
   });
 });
+
+/* The forced world is drawn under a software renderer; it draws at half
+   pixel ratio so it finishes inside the climb wait. The override lives in
+   forceWorld's init script only. */
+const fwStart = spec.indexOf("async function forceWorld(");
+const fwEnd = spec.indexOf("\n}\n", fwStart);
+const forceWorldBody = fwStart < 0 || fwEnd < 0 ? "" : spec.slice(fwStart, fwEnd + 3);
+const outsideForceWorld = forceWorldBody ? spec.replace(forceWorldBody, "") : spec;
+
+describe("the forced world draws at half pixel ratio, limits unchanged (#2006)", () => {
+  it("forceWorld is found in the spec", () => {
+    expect(forceWorldBody).toMatch(/addInitScript/);
+  });
+
+  it("forceWorld's init script defines devicePixelRatio as 0.5", () => {
+    expect(forceWorldBody).toMatch(
+      /Object\.defineProperty\(\s*(?:window|globalThis|self)\s*,\s*["'`]devicePixelRatio["'`][\s\S]*?\b0?\.5\b/,
+    );
+  });
+
+  it("the override appears nowhere outside forceWorld, and there is no deviceScaleFactor", () => {
+    expect(outsideForceWorld).not.toMatch(/devicePixelRatio/);
+    expect(spec).not.toMatch(/deviceScaleFactor/);
+  });
+
+  it("exactly one 150_000 wait on launching, and setTimeout(240_000) stays", () => {
+    const waits = [...spec.matchAll(/waitForFunction\([^;]*?timeout:\s*150_000/g)].filter((m) => /launching/.test(m[0]));
+    expect(waits).toHaveLength(1);
+    expect([...spec.matchAll(/150_000/g)]).toHaveLength(1);
+    expect(spec).toMatch(/test\.setTimeout\(240_000\)/);
+  });
+
+  it("the three viewport sizes are unchanged", () => {
+    expect(spec).toMatch(/label:\s*"phone-narrow",\s*width:\s*400,\s*height:\s*860/);
+    expect(spec).toMatch(/label:\s*"narrow desk",\s*width:\s*960,\s*height:\s*760/);
+    expect(spec).toMatch(/label:\s*"wide desk",\s*width:\s*1280,\s*height:\s*800/);
+  });
+});
