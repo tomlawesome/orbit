@@ -492,8 +492,11 @@ interrupted rollback" below).
   line with no plan line before it.
 
 From the engine's outcome on (`reached=committed`), every write of the record
-also carries `database-volume=<name>` (empty when the outcome named none), and
-before the rollback switches any file it saves the list of paths the update
+also carries `database-volume=<name>` (empty when the outcome named none);
+a resumed update's take-over keeps the line its record had, and every
+`rolling-back` write carries it, with the value the rollback's volume check
+used (empty when the volume was never learned; #2020 O-F3). Before the
+rollback switches any file it saves the list of paths the update
 added as `update-added.list` in the record's folder (a temporary file renamed
 over it), read again by a repeated files step and removed with the record.
 While `reached=started` and the rollback's restore has not succeeded, the

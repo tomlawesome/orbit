@@ -1115,3 +1115,27 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## web/tests/rig/v19-home-drawer-scrolled.spec.js:392 "with the quick-add drawer open, PageDown with focus on the page (not a control) closes it" — rig-desktop (Chromium)
 
 - 2026-11-29 · dev 0305c6512 · pipeline 5919 / rig_chromium 1/3 (job 72205, retried as job 72283; the job hit its own time limit, job_execution_timeout at 904 s, after a 14.3-minute main run on a loaded host) · flaky: failed its first attempt and passed on Playwright's retry. First sighting.
+
+## scripts/install.update-resume-1988.test.mjs:464 "install.sh --update: a `backed-up` record, read against the folder (#1988 ruling G) > a lock left by a killed engine: the waiting line once, then the move, the removal and the resume"
+
+- 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-160212-2134500.log · `AssertionError: expected [] to have a length of 1 but got +0` at :472, the line that counts the waiting line in stderr. The file rerun alone on the same code passed. First sighting.
+
+## scripts/install.update-rollback-1987.test.mjs:255 "install.sh --update: a complete rollback (#1987) > after the rollback's start, removes orbit-clamav when the put-back .env-orbit has DOCUMENT_SCAN_MODE=disabled"
+
+- 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-160212-2134500.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
+
+## scripts/install.update-gate-1987.test.mjs:154 "install.sh --update: the bounds (#1987 decision 1) > the application bound on an update is 300 s by default (the bound handed to restore.sh)"
+
+- 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
+
+## scripts/install.update-resume-1988.test.mjs:998 "a marked staging folder under a `committed` or `started` record is removed and the update resumed (#1988, M a) > committed: staging removed, files/ left, the resume line, resumed to the end"
+
+- 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
+
+## scripts/install.update-signals-1987.test.mjs:236 "install.sh --update: held steps, found in review (#1987 decision 9) > TERM then INT during a held docker inspect of the rollback: it runs to its end, and the run exits 143, the first signal's status"
+
+- 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstallSignalled: the child was still producing output 30000ms after it started and was killed`. The file rerun alone on the same code passed. First sighting.
+
+## scripts/install.update-gate-1987.test.mjs:70 (table row) "install.sh --update: one good answer (#1987 decision 1) > 200 that is not JSON is not a good answer: the update is rolled back at the bound with health-timeout"
+
+- 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-164319-2985415.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
