@@ -14,9 +14,10 @@
 // Choices made here, where the specification gives no exact form:
 // - "Three lines" is read as exactly three lines, each ended by a newline (a
 //   missing final newline is accepted); mode 0600, a regular file.
-// - `record-unreadable` is reached with a record whose mode is 000 (the only
-//   way the installer's parse fails for a regular file). The installer cannot
-//   read such a file, so its marker's hash is only checked to be 64 hex digits.
+// - A record this account cannot read (section F) is made with mode 000. It is
+//   not a reason code: no marker, nothing touched, its own line, action `retry`,
+//   on a real run and a plan-only run alike. A record with damaged content is
+//   not such a record and is not tested here.
 // - The marker-cannot-be-written fixtures are an `update-refused` that is a
 //   symlink and one that is a folder (the specification: "there and not a
 //   regular file"). The system's reason in the third line is matched as any
@@ -77,7 +78,6 @@ const escape = (text) => text.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
 // A2: one code, one phrase.
 const PHRASE = {
-  "record-unreadable": "its record cannot be read",
   "records-several": "more than one unfinished update's record stands",
   "record-fields": "its record's fields cannot be used",
   "files-copy": "its copy of the previous files is missing or is not the previous version's",
@@ -89,6 +89,14 @@ const REAL_RUN = (phrase) => `${HEAD(phrase)} The reason is recorded for Repair.
 const PLAN_ONLY = (phrase) => `${HEAD(phrase)} A plan-only run records nothing: run the update itself, which records the reason for Repair.`;
 const NOT_RECORDED = (phrase) =>
   new RegExp(`^${escape(HEAD(phrase))} The reason could not be recorded for Repair \\(.+\\); make sure this folder can be written to, then run the update again\\.$`, "u");
+
+// F.1: the line for a record this account cannot read. The path is the record's path from the install
+// folder; the specification says "quoted as the installer quotes paths elsewhere", so any one quote
+// character (or none) around it is accepted.
+const unreadableLine = (stamp) => new RegExp(
+  `^Orbit installer: an earlier update in this folder did not finish, and its record, ["'\`]?${escape(`orbit-install-backups/${stamp}/update-record`)}["'\`]?, cannot be read by this account, so nothing was touched\\. Run the update as the account that made the record, or make that file readable by the account that runs the update; then run the update again\\.$`,
+  "u",
+);
 
 const terminalOf = (result) => terminalFailure(result.stdout) ?? "";
 const updateWith = (dir, args, extra = {}) => runInstall(dir, updateEnv(extra), ["--plain", "--update", ...args]);
@@ -258,16 +266,25 @@ describe("install.sh --update: a refusal records its reason beside the record (#
     expect(after).toEqual(before);
   });
 
-  it.skipIf(process.getuid?.() === 0)("record-unreadable: a record that is a regular file the update cannot read: the line, a marker with this reason, nothing else changed", () => {
+  // F.1: a record that is a regular file this account may not read. No marker, nothing touched, action `retry`.
+  it.skipIf(process.getuid?.() === 0).each([
+    ["a real run", []],
+    ["a plan-only run", ["--plan"]],
+  ])("a record this account cannot read (mode 000), %s: its own line with the record's path, no marker, the folder unchanged, action=retry", (_label, args) => {
     const folder = stoppedFolder();
     writeRecord(folder, { state: "started" });
     const before = filesOnly(folder.dir);
-    const recordBefore = recordText(folder);
     chmodSync(folder.recordPath, 0o000);
     try {
-      const result = update(folder.dir);
+      const result = updateWith(folder.dir, args);
       chmodSync(folder.recordPath, 0o600);
-      expectRefused(result, folder, "record-unreadable", before, { recordBefore, exactHash: false });
+      expect(result.status, result.stderr).toBe(1);
+      expect(stderrOrbit(result).filter((line) => unreadableLine(folder.stamp).test(line)), stderrOrbit(result).join("\n")).toHaveLength(1);
+      expect(terminalOf(result)).toMatch(/ action=retry( |$)/u);
+      expect(changesMade(result)).toEqual([]);
+      expect(anyMarkers(folder.dir)).toEqual([]);
+      expect(filesOnly(folder.dir)).toEqual(before);
+      expect(stoppedRecords(folder.dir)).toEqual([]);
     } finally {
       chmodSync(folder.recordPath, 0o600);
     }

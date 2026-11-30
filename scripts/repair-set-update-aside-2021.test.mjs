@@ -61,7 +61,6 @@ const ASIDE = `${DATED}/set-aside`;
 const escape = (text) => text.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
 const PHRASE = {
-  "record-unreadable": "its record cannot be read",
   "records-several": "more than one unfinished update's record stands",
   "record-fields": "its record's fields cannot be used",
   "files-copy": "its copy of the previous files is missing or is not the previous version's",
@@ -235,6 +234,7 @@ describe("repair.sh: when a marker applies (#2021 B1)", () => {
     ["only two lines", (folder) => mark(folder, { lines: [`record-sha256=${sha256(join(folder, "update-record"))}`, "reason=files-copy"] })],
     ["a fourth line", (folder) => mark(folder, { lines: [`record-sha256=${sha256(join(folder, "update-record"))}`, "reason=files-copy", "at=2026-11-27T10:20:00Z", "extra=1"] })],
     ["a reason no update writes", (folder) => mark(folder, { code: "made-up-reason" })],
+    ["a reason that is no longer a code (`record-unreadable`)", (folder) => mark(folder, { code: "record-unreadable" })],
     [
       "a link to a good marker",
       (folder) => {
@@ -312,10 +312,12 @@ describe("repair.sh: a marked record is offered the set aside (#2021 B2, B4, B5)
     expectOffered(markedFolder({ staging, files }));
   });
 
-  it("a record that cannot be read, with no files/: offered; the line says what is not readable", () => {
-    const folderInfo = markedFolder({ raw: "this is not an update record\n", files: false, code: "record-unreadable" });
-    const result = expectOffered(folderInfo, { code: "record-unreadable" });
-    expect(R1(PHRASE["record-unreadable"]).exec(result.stderr)[1]).toContain("not readable");
+  it("a record that does not give its to-version or its backup: offered; the line says `not given` for each", () => {
+    const raw = `from-image=${FIXTURE_IMAGE}\nto-image=${NEW_IMAGE}\nstate=started\n`;
+    const result = expectOffered(markedFolder({ raw, files: true }));
+    const says = R1(PHRASE["files-copy"]).exec(result.stderr)[1];
+    expect(says).toContain("not given");
+    expect(says).not.toContain("not readable");
   });
 
   it("two marked records: each is reported, the action is offered, and each is named", () => {
@@ -343,14 +345,9 @@ describe("repair.sh: where the set aside is not offered (#2021 B3, B4)", () => {
     expectNotOffered(folderInfo.targetDir, R4(PHRASE["record-fields"], folderInfo.backup));
   });
 
-  it("an unreadable record with files/: R4, and the last sentence says the record does not name the backup", () => {
-    const folderInfo = markedFolder({ raw: "this is not an update record\n", files: true, code: "record-unreadable" });
-    expectNotOffered(folderInfo.targetDir, R4(PHRASE["record-unreadable"], null));
-  });
-
-  it("a record whose state is not one an update writes, with files/: R4", () => {
-    const folderInfo = markedFolder({ fields: { state: "weird" }, files: true, code: "record-unreadable" });
-    expectNotOffered(folderInfo.targetDir, R4(PHRASE["record-unreadable"], folderInfo.backup));
+  it("a rolling-back record that does not name its backup: R4, and the last sentence says the record does not name it", () => {
+    const folderInfo = markedFolder({ raw: `from-image=${FIXTURE_IMAGE}\nto-image=${NEW_IMAGE}\nstate=rolling-back\nstep=files\nreached=started\ndatabase-volume=repairtest_orbit-db-data\n`, files: true, code: "record-fields" });
+    expectNotOffered(folderInfo.targetDir, R4(PHRASE["record-fields"], null));
   });
 
   it("an unmarked staging copy restore-transaction does not accept (its .env-orbit names another image): R2", () => {
@@ -445,6 +442,47 @@ describe("repair.sh: where the set aside is not offered (#2021 B3, B4)", () => {
     expect(marked.plan).toEqual(without.plan);
     expect(marked.stderr).toEqual(without.stderr);
     expect(marked.stdout).not.toContain("set-update-aside");
+  });
+});
+
+// --- F.2, F.3: a record this account cannot read -------------------------------------------------------
+
+describe("repair.sh: a record this account cannot read (#2021 F.2, F.3)", () => {
+  const RU = new RegExp(
+    `An update in this folder did not finish, and its record, \\S*${escape(DATED)}/update-record\\S*, cannot be read by this account, so Repair cannot tell whether that update is still running\\. Run the update as the account that made the record, or make that file readable by the account that runs the update; then run the update again\\. Repair's other actions stay held\\.`,
+    "u",
+  );
+  const asUser = it.skipIf(process.getuid?.() === 0);
+
+  /** Run `check` with the first record at mode 000; the mode is restored whatever happens, so the folder can be cleaned up. */
+  function unreadable(record, check) {
+    chmodSync(record, 0o000);
+    try {
+      check();
+    } finally {
+      chmodSync(record, 0o600);
+    }
+  }
+
+  asUser("a mode-000 record: update-unfinished, line RU, no other action planned, no set aside offered", () => {
+    const targetDir = makeFixture();
+    const { record } = plant(targetDir, { state: "started" }, { files: true });
+    unreadable(record, () => expectNotOffered(targetDir, RU));
+  });
+
+  asUser("a mode-000 record with a well-formed marker beside it: the same", () => {
+    const targetDir = makeFixture();
+    const { folder, record } = plant(targetDir, { state: "started" }, { files: true });
+    mark(folder);
+    unreadable(record, () => expectNotOffered(targetDir, RU));
+  });
+
+  asUser("a mode-000 record, and a readable, properly marked record in another dated folder that would otherwise be offered: the same", () => {
+    const targetDir = makeFixture();
+    const { record } = plant(targetDir, { state: "started" }, { files: true });
+    const other = plant(targetDir, { state: "committed" }, { files: true, stamp: "20261126T090000Z" });
+    mark(other.folder, { code: "live-image" });
+    unreadable(record, () => expectNotOffered(targetDir, RU));
   });
 });
 
