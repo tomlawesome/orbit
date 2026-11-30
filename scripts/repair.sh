@@ -1663,6 +1663,8 @@ cleanup() {
   # removed as the folder's owner (#1848 FIX-S1).
   [[ -z "${smtp_rewrite_tmp:-}" ]] || as_folder_owner rm -f -- "$smtp_rewrite_tmp" 2>/dev/null || true
   [[ -z "${smtp_step_tmp:-}" ]] || as_folder_owner rm -f -- "$smtp_step_tmp" 2>/dev/null || true
+  # #2021 C3: the deploy lock set-update-aside took, while it holds our line.
+  [[ "${repair_engine_lock_held:-0}" != 1 ]] || repair_engine_lock_release 2>/dev/null || true
 
   if [[ -n "${recovery_dir:-}" || -n "${owner_recovery_dir:-}" ]]; then
     printf 'Orbit repair: interrupted before completion; this run left a private recovery copy in place, now removed. Re-run "repair.sh --plan" to see current state, then "--execute" again if repairs are still needed.\n' >&2
@@ -1776,7 +1778,7 @@ readonly -a safe_action_classes=(fix-permissions restore-transaction restart-ser
 # --dangerous)" above. Order here is the order confirm_dangerous_batch below
 # asks for each class's own typed word (rotate before regenerate) when a
 # single run's dangerous batch happens to contain both.
-readonly -a dangerous_action_classes=(rotate-database-credential regenerate-secret)
+readonly -a dangerous_action_classes=(rotate-database-credential regenerate-secret set-update-aside)
 
 # The step ITERATOR for rotate-database-credential — see the "Stage-two
 # dangerous-step iterator" note near RESERVED CLASSES above and "Step
@@ -1955,6 +1957,7 @@ readonly -A mutation_for_action=(
   [start-services]=service-start
   [recreate-services]=containers
   [retire-smtp-lines]=secret-deletion
+  [set-update-aside]=reversible
   [rerun-configuration]=none
   [manual]=none
 )
@@ -1977,6 +1980,7 @@ readonly -A backup_for_action=(
   [start-services]=not-required
   [recreate-services]=not-required
   [retire-smtp-lines]=required
+  [set-update-aside]=not-required
   [rerun-configuration]=not-required
   [manual]=not-required
 )
@@ -2013,6 +2017,7 @@ readonly -A rollback_for_action=(
   [start-services]=not-required
   [recreate-services]=not-required
   [retire-smtp-lines]=backup-folder-except-secret
+  [set-update-aside]=not-required
   [rerun-configuration]=not-required
   [manual]=not-required
 )
@@ -2029,6 +2034,7 @@ readonly -A expected_for_action=(
   [start-services]=services-healthy
   [recreate-services]=services-healthy
   [retire-smtp-lines]=smtp-lines-retired
+  [set-update-aside]=update-set-aside
   [rerun-configuration]=configuration-valid
   [manual]=operator-action
 )
@@ -2778,6 +2784,8 @@ print_plan_lines() {
         ! [[ "$update_unfinished_restore_ok" == 1 && "$fclass" == staging-evidence-present && "$action" == restore-transaction ]]; then
         action=manual
       fi
+      # #2021 B6: the one action offered while a marked record stands.
+      [[ "$fclass" == update-unfinished && "$update_aside_offer" == 1 ]] && action=set-update-aside
       # #1576: a recreate creates and starts every service, so neither
       # restart-services nor start-services is also planned in a run that
       # recreates.
@@ -2796,6 +2804,7 @@ print_plan_lines() {
           print_recreate_notice
         fi
         [[ "$action" == retire-smtp-lines ]] && print_retire_smtp_notice
+        [[ "$action" == set-update-aside ]] && print_update_unfinished_guidance "$fclass"
         [[ "$action" == restore-transaction && "$fclass" == staging-evidence-present ]] && print_unverified_copy_notice
       fi
     done
@@ -2882,6 +2891,8 @@ compute_plan_entries() {
         ! [[ "$update_unfinished_restore_ok" == 1 && "$fclass" == staging-evidence-present && "$action" == restore-transaction ]]; then
         action=manual
       fi
+      # #2021 B6, as print_plan_lines.
+      [[ "$fclass" == update-unfinished && "$update_aside_offer" == 1 ]] && action=set-update-aside
       [[ ( "$action" == restart-services || "$action" == start-services ) && "$recreate_planned" == 1 ]] && continue
 
       plan_entries+=("$action|$fclass|$ftarget")
@@ -4021,6 +4032,7 @@ restore_guard_refusal() {
 update_unfinished_text=""
 update_unfinished_live_pid=""
 update_unfinished_restore_ok=0
+update_unfinished_raised=()
 
 # repair_process_start <pid>: field 22 of /proc/<pid>/stat into
 # repair_proc_start; 2 when no process has that pid, 1 when that cannot be
@@ -4096,13 +4108,28 @@ staging_copy_unverified() {
     [[ ! -e "$1/rollback/original.whole" && ! -L "$1/rollback/original.whole" ]]
 }
 
+# check_update_unfinished: today's reading of the records (#1988), then the
+# refusal markers the update leaves (#2021 B), which may replace its lines
+# and offer set-update-aside.
 check_update_unfinished() {
+  update_unfinished_today
+  update_aside_judge
+  [[ -n "$update_unfinished_text" || -n "$update_unfinished_live_pid" || ${#update_aside_lines[@]} -gt 0 ]] || return 0
+  add_finding update-unfinished deployment fail
+}
+
+# update_unfinished_today: the records as #1988 reads them, with no finding
+# added. Sets update_unfinished_text, update_unfinished_live_pid,
+# update_unfinished_restore_ok and update_unfinished_raised (every record
+# that raised, in glob order).
+update_unfinished_today() {
   local path dir line key state backup from to_image pid pid_start has_pid status marked=0 raise live command quoted_dir quoted_backup
   local live_image="" previous_image="" unmarked_one=0 copy_image="" copy_text="" record_backups="" journal_backups=""
   local -a records=() staging=()
   update_unfinished_text=""
   update_unfinished_live_pid=""
   update_unfinished_restore_ok=0
+  update_unfinished_raised=()
   [[ -d orbit-install-backups && ! -L orbit-install-backups ]] || return 0
   shopt -s nullglob dotglob
   records=(orbit-install-backups/*/update-record)
@@ -4162,6 +4189,7 @@ check_update_unfinished() {
       backed-up) [[ ! -e "$dir/files" && ! -L "$dir/files" && "$marked" == 0 ]] || raise=1 ;;
     esac
     ((raise == 1)) || continue
+    update_unfinished_raised+=("$path")
     [[ -z "$update_unfinished_text" ]] || continue
     if [[ "$state" == rolling-back ]]; then
       # #1988 ruling S: the next update finishes the rollback. Only a
@@ -4216,21 +4244,491 @@ check_update_unfinished() {
       update_unfinished_text="An update in this folder did not finish (its record, ${path}, says ${state//[^a-z-]/}). Run the update again from this folder: it carries that update on, or puts the previous version back; its backup ${quoted_backup} is the way back. If the update says a newer version has been released, run the command it prints."
     fi
   done
-  [[ -n "$update_unfinished_text" || -n "$update_unfinished_live_pid" ]] || return 0
   # A running update holds every action back, restore-transaction too.
   [[ -z "$update_unfinished_live_pid" ]] || update_unfinished_restore_ok=0
-  add_finding update-unfinished deployment fail
+  return 0
 }
 
 # The guidance for update-unfinished: a running update's line on its own
 # (ruling I), else the update's own line for the record's state.
 print_update_unfinished_guidance() {
+  local line
   if [[ -n "$update_unfinished_live_pid" ]]; then
     printf 'An update is running in this folder (process %s); wait for it to finish.\n' "$update_unfinished_live_pid" >&2
     printf 'manual step: wait for the update running in this folder to finish, then re-run repair (resolves=%s)\n' "$1" >&2
+  elif ((${#update_aside_lines[@]} > 0)); then
+    # #2021 B5: one line for each marked record.
+    for line in "${update_aside_lines[@]}"; do
+      printf 'manual step: %s (resolves=%s)\n' "$line" "$1" >&2
+    done
   else
     printf 'manual step: %s (resolves=%s)\n' "$update_unfinished_text" "$1" >&2
   fi
+}
+
+# --- an update that did not finish and cannot be carried on (#2021) ------------
+#
+# When the update refuses an unfinished update because what it left does not
+# match its record, it writes orbit-install-backups/<stamp>/update-refused
+# beside that record: the record's SHA-256, a reason code and the time (#2021
+# A). Repair reads it (B): a marked record raises update-unfinished whatever
+# its state says, and where the folder shows it is safe Repair offers the
+# dangerous action set-update-aside (C), which renames the record and what it
+# left into <stamp>/set-aside/ under the deploy lock and deletes nothing.
+# Repair shares no code with the installer and does not re-derive its checks:
+# the marker's reason is only reported, and the proof that set aside is safe
+# comes from the folder.
+update_aside_offer=0
+update_aside_lines=()
+update_aside_records=()
+update_aside_staging=""
+update_aside_states=()
+update_aside_versions=()
+update_aside_backups=()
+update_aside_to_images=()
+update_read_text=""
+update_marker_path=""
+update_marker_reason=""
+# B1: exactly the three lines, a known reason (the bounded read appends x).
+readonly update_marker_pattern=$'^record-sha256=([0-9a-f]{64})\nreason=(records-several|record-fields|files-copy|live-image|staging-folder)\nat=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\nx$'
+
+# update_marker_phrase <code>: the phrase the update's refusal printed.
+update_marker_phrase() {
+  case "$1" in
+    records-several) printf '%s' "more than one unfinished update's record stands" ;;
+    record-fields) printf '%s' "its record's fields cannot be used" ;;
+    files-copy) printf '%s' "its copy of the previous files is missing or is not the previous version's" ;;
+    live-image) printf '%s' "the image this folder runs is not the one its record names" ;;
+    staging-folder) printf '%s' "a staging folder stands in a shape no update leaves" ;;
+  esac
+}
+
+# update_owner_read <path> <cap>: the file's bytes followed by an x (so a
+# trailing newline survives), into update_read_text, through the bounded
+# reader (owner_read_script: no link followed, regular files only, at most
+# <cap> bytes, time limit). Non-zero when it cannot be read.
+update_owner_read() {
+  update_read_text=""
+  {
+    update_read_text="$(LC_ALL=C timeout -k "$owner_step_grace" "$owner_step_timeout" bash -c "$owner_read_script" owner-read "$1" "$2" "$owner_open_timeout" 2>/dev/null && printf x)"
+  } 2>/dev/null
+}
+
+# update_marker_for <dated folder> <record>: B1. A marker applies when it is
+# at <dated>/update-refused, or at <dated>/set-aside/update-refused inside a
+# real set-aside folder (a set aside that was begun), is a regular file, not
+# a link, holds exactly the three lines with a known reason, and names the
+# SHA-256 of the record's bytes now. Sets update_marker_path and
+# update_marker_reason; anything else is no marker, and the file is left
+# alone.
+update_marker_for() {
+  local where sum wanted reason
+  update_marker_path=""
+  update_marker_reason=""
+  for where in "$1/update-refused" "$1/set-aside/update-refused"; do
+    if [[ "$where" == "$1/set-aside/update-refused" ]]; then
+      is_real_non_symlink_directory "$1/set-aside" || continue
+    fi
+    is_regular_non_symlink_file "$where" || continue
+    update_owner_read "$where" 4096 || continue
+    [[ "$update_read_text" =~ $update_marker_pattern ]] || continue
+    wanted="${BASH_REMATCH[1]}"
+    reason="${BASH_REMATCH[2]}"
+    sum="$(folder_file_checksum "$2" 2>/dev/null)" || return 1
+    [[ "$sum" == "$wanted" ]] || continue
+    update_marker_path="$where"
+    update_marker_reason="$reason"
+    return 0
+  done
+  return 1
+}
+
+# update_aside_value <text>: a record's value for a line, control characters
+# removed and quoted as the shell would; `not given` when empty.
+update_aside_value() {
+  local value="${1//[[:cntrl:]]/}"
+  if [[ -z "$value" ]]; then
+    printf 'not given'
+  else
+    printf '%q' "$value"
+  fi
+}
+
+update_aside_reset() {
+  update_aside_offer=0
+  update_aside_lines=()
+  update_aside_records=()
+  update_aside_staging=""
+  update_aside_states=()
+  update_aside_versions=()
+  update_aside_backups=()
+  update_aside_to_images=()
+}
+
+# update_aside_copy_accepted <staging>: B4's state 1, where Repair's
+# restore-transaction accepts the unmarked folder today: the test today's
+# reading applies (a signed whole copy whose .env-orbit names the record's
+# to-image), against the first marked record.
+update_aside_copy_accepted() {
+  local copy_text copy_image
+  [[ "${update_aside_states[0]}" != backed-up ]] || return 1
+  [[ ! -e "$1/rollback/original.partial" && ! -L "$1/rollback/original.partial" ]] || return 1
+  is_real_non_symlink_directory "$1/rollback/original" && staging_copy_signed "$1" &&
+    is_regular_non_symlink_file "$1/rollback/original/.env-orbit" || return 1
+  copy_text="$(LC_ALL=C timeout -k "$owner_step_grace" "$owner_step_timeout" bash -c "$owner_read_script" owner-read \
+    "$1/rollback/original/.env-orbit" "$owner_read_cap" "$owner_open_timeout" 2>/dev/null)" || return 1
+  copy_image="$(read_environment_value ORBIT_IMAGE <(printf '%s' "$copy_text") 2>/dev/null)" || return 1
+  [[ -n "${update_aside_to_images[0]}" && "$copy_image" == "${update_aside_to_images[0]}" ]]
+}
+
+# update_aside_offered_shape <staging>: B4's offered shapes for the one
+# staging entry: an unfinished copy; a real folder with no committed entry
+# and no rollback entry of any kind; a real folder holding a regular file
+# committed and no rollback/original in any form, with every marked record's
+# files a real folder. The rollback guard is never one of them.
+update_aside_offered_shape() {
+  local dir
+  [[ "$1" != .orbit-install-staging.rollback ]] || return 1
+  is_real_non_symlink_directory "$1" || return 1
+  staging_unfinished_copy "$1" && return 0
+  if [[ ! -e "$1/committed" && ! -L "$1/committed" && ! -e "$1/rollback" && ! -L "$1/rollback" ]]; then
+    return 0
+  fi
+  is_regular_non_symlink_file "$1/committed" || return 1
+  [[ ! -e "$1/rollback/original" && ! -L "$1/rollback/original" ]] || return 1
+  for dir in "${update_aside_records[@]}"; do
+    is_real_non_symlink_directory "$dir/files" || return 1
+  done
+  return 0
+}
+
+# update_aside_judge: B2 to B5, after update_unfinished_today. Leaves
+# today's reading as it is (no line, no offer) while a record's process is
+# alive, a restore journal stands, a record cannot be read, a record that
+# raised today has no marker, the one staging entry is the old-layout copy,
+# or restore-transaction accepts the one unmarked copy. Otherwise sets one
+# line for each marked record (R1 to R5) in update_aside_lines, holds
+# restore-transaction, and sets update_aside_offer when the folder is in an
+# offered shape.
+update_aside_judge() {
+  local path dir line key state backup to_image to_version i entry="" shape="" unreadable=0 found head phrase says journal
+  local -a records=() staging=() reasons=()
+  update_aside_reset
+  [[ -d orbit-install-backups && ! -L orbit-install-backups ]] || return 0
+  # B3: a running update's line wins.
+  [[ -z "$update_unfinished_live_pid" ]] || return 0
+  shopt -s nullglob dotglob
+  records=(orbit-install-backups/*/update-record)
+  staging=(.orbit-install-staging*)
+  shopt -u nullglob dotglob
+  for path in "${records[@]}"; do
+    dir="${path%/update-record}"
+    [[ -d "$dir" && ! -L "$dir" ]] || continue
+    is_regular_non_symlink_file "$path" || continue
+    if ! update_owner_read "$path" 65536; then
+      unreadable=1
+      continue
+    fi
+    state="" backup="" to_image="" to_version=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      key="${line%%=*}"
+      case "$key" in
+        state) state="${line#*=}" ;;
+        backup) backup="${line#*=}" ;;
+        to-image) to_image="${line#*=}" ;;
+        to-version) to_version="${line#*=}" ;;
+      esac
+    done <<<"${update_read_text%x}"
+    update_marker_for "$dir" "$path" || continue
+    update_aside_records+=("$dir")
+    reasons+=("$update_marker_reason")
+    update_aside_states+=("$state")
+    update_aside_backups+=("$backup")
+    update_aside_to_images+=("$to_image")
+    update_aside_versions+=("$to_version")
+  done
+  ((${#update_aside_records[@]} > 0)) || return 0
+  # A record this account cannot read may be a running update's (#2021 F,
+  # held back): nothing is offered and today's reading stands.
+  if ((unreadable == 1)); then
+    update_aside_reset
+    return 0
+  fi
+  # A record that raised today with no marker keeps today's reading.
+  for path in "${update_unfinished_raised[@]:-}"; do
+    [[ -n "$path" ]] || continue
+    found=0
+    for dir in "${update_aside_records[@]}"; do
+      [[ "$path" != "$dir/update-record" ]] || found=1
+    done
+    if ((found == 0)); then
+      update_aside_reset
+      return 0
+    fi
+  done
+  # B3: a restore journal stands (here, or in a marked record's backups folder).
+  if restore_journal_present; then
+    update_aside_reset
+    return 0
+  fi
+  for backup in "${update_aside_backups[@]}"; do
+    [[ "$backup" == /?*/* && "$backup" != *[[:cntrl:]]* ]] || continue
+    journal="${backup%/*}/.orbit-restore/restore.journal"
+    if [[ -e "$journal" || -L "$journal" ]] && ! restore_journal_is_another_installs "$journal"; then
+      update_aside_reset
+      return 0
+    fi
+  done
+
+  # B4, in order.
+  for i in "${!update_aside_records[@]}"; do
+    [[ "${update_aside_states[$i]}" != rolling-back ]] || shape=R4
+  done
+  if [[ -z "$shape" ]] && ((${#staging[@]} == 1)); then
+    entry="${staging[0]}"
+    if staging_copy_unverified "$entry"; then
+      update_aside_reset
+      return 0
+    fi
+    if [[ "$entry" != .orbit-install-staging.rollback ]] && is_real_non_symlink_directory "$entry" &&
+      [[ -e "$entry/rollback/original" || -L "$entry/rollback/original" ]]; then
+      if is_regular_non_symlink_file "$entry/committed"; then
+        shape=R5
+      elif [[ ! -e "$entry/committed" && ! -L "$entry/committed" ]]; then
+        if update_aside_copy_accepted "$entry"; then
+          update_aside_reset
+          return 0
+        fi
+        shape=R2
+      fi
+    fi
+    if [[ -z "$shape" ]]; then
+      shape=R3
+      update_aside_offered_shape "$entry" && shape=R1
+    fi
+  elif [[ -z "$shape" ]] && ((${#staging[@]} == 0)); then
+    shape=R1
+  elif [[ -z "$shape" ]]; then
+    # More than one staging entry: name the first that is in no offered shape.
+    shape=R3
+    entry="${staging[-1]}"
+    for path in "${staging[@]}"; do
+      if ! update_aside_offered_shape "$path"; then
+        entry="$path"
+        break
+      fi
+    done
+  fi
+
+  # B5: one line for each marked record.
+  for i in "${!update_aside_records[@]}"; do
+    dir="${update_aside_records[$i]}"
+    phrase="$(update_marker_phrase "${reasons[$i]}")"
+    says="record $(update_aside_value "$dir/update-record"), state $(update_aside_value "${update_aside_states[$i]}"), to-version $(update_aside_value "${update_aside_versions[$i]}"), backup $(update_aside_value "${update_aside_backups[$i]}")"
+    head="An update in this folder did not finish and cannot be carried on: ${phrase} (${says})."
+    case "$shape" in
+      R1) line="${head} Repair can set the unfinished update aside: nothing is deleted, its record and what it left are moved into $(update_aside_value "$dir/set-aside"), and the update and Repair's other actions work again. Run: bash scripts/repair.sh --execute --dangerous" ;;
+      R2) line="${head} The folder $(update_aside_value "$entry")/rollback/original holds the previous version's files, so the unfinished update is not set aside while it stands. Repair's other actions stay held." ;;
+      R3) line="${head} $(update_aside_value "$entry") stands in a shape Repair does not know, so the unfinished update is not set aside. Repair's other actions stay held." ;;
+      R5) line="${head} $(update_aside_value "$entry") holds a copy of files an update replaced, in rollback/original, and it may be the only copy. Move it out of this folder by hand and keep it, then run Repair again: it can then set the unfinished update aside. Repair's other actions stay held." ;;
+      R4)
+        # R4 names no other step (#2028). Only a record that says
+        # rolling-back has this line.
+        [[ "${update_aside_states[$i]}" == rolling-back ]] || continue
+        line="An update in this folder failed, and putting the previous version back cannot be finished from its record: ${phrase} (${says}). Repair's other actions stay held; keep Orbit stopped."
+        if [[ -n "${update_aside_backups[$i]//[[:cntrl:]]/}" ]]; then
+          line+=" The backup taken before that update is $(update_aside_value "${update_aside_backups[$i]}")."
+        else
+          line+=" Its record does not name the backup taken before that update."
+        fi
+        ;;
+    esac
+    update_aside_lines+=("$line")
+  done
+  update_unfinished_restore_ok=0
+  if [[ "$shape" == R1 ]]; then
+    update_aside_offer=1
+    update_aside_staging="$entry"
+  fi
+  return 0
+}
+
+# The deploy lock, taken the engine's way (src/lib/deploy-lock.ts, as
+# install.sh's deploy_lock_take): a temporary file beside the lock holding
+# <pid>:<uuid> and a newline, mode 0600, hard-linked to .orbit-engine.lock,
+# which fails while the name exists. A lock the engine's stale rule lets go
+# (engine_lock_idle: older than ten minutes, no flock held) is reclaimed as
+# the engine does, renamed to .orbit-engine.lock.stale-<pid> and removed,
+# then one more try. A younger one is not waited for: the caller stops. As
+# root, every step is the folder owner's.
+repair_engine_lock_held=0
+repair_engine_lock_line=""
+repair_engine_lock_take() {
+  local uuid="" raw tmp stale=".orbit-engine.lock.stale-$$" linked=0
+  if [[ -r /proc/sys/kernel/random/uuid ]]; then
+    IFS= read -r uuid </proc/sys/kernel/random/uuid || uuid=""
+  fi
+  if [[ ! "$uuid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+    raw="$(od -An -tx1 -N16 /dev/urandom 2>/dev/null)" || return 1
+    raw="${raw//[[:space:]]/}"
+    [[ "$raw" =~ ^[0-9a-f]{32}$ ]] || return 1
+    uuid="${raw:0:8}-${raw:8:4}-4${raw:13:3}-a${raw:17:3}-${raw:20:12}"
+  fi
+  repair_engine_lock_line="$$:${uuid}"
+  smtp_owner_write . "${engine_lock_path}.XXXXXX" 600 "" printf '%s\n' "$repair_engine_lock_line" || return 1
+  tmp="$smtp_step_tmp"
+  if as_folder_owner ln -- "$tmp" "$engine_lock_path" 2>/dev/null; then
+    linked=1
+  elif is_regular_non_symlink_file "$engine_lock_path" && engine_lock_idle &&
+    as_folder_owner mv -n -T -- "$engine_lock_path" "$stale" 2>/dev/null &&
+    [[ ! -e "$engine_lock_path" && ! -L "$engine_lock_path" ]]; then
+    as_folder_owner rm -f -- "$stale" 2>/dev/null || true
+    as_folder_owner ln -- "$tmp" "$engine_lock_path" 2>/dev/null && linked=1
+  fi
+  as_folder_owner rm -f -- "$tmp" 2>/dev/null || true
+  smtp_step_tmp=""
+  ((linked == 1)) || return 1
+  repair_engine_lock_held=1
+  return 0
+}
+
+# repair_engine_lock_release: the lock goes only while it still holds this
+# run's line.
+repair_engine_lock_release() {
+  [[ "$repair_engine_lock_held" == 1 ]] || return 0
+  repair_engine_lock_held=0
+  is_regular_non_symlink_file "$engine_lock_path" || return 0
+  update_owner_read "$engine_lock_path" 128 || return 0
+  [[ "$update_read_text" == "${repair_engine_lock_line}"$'\n'x ]] || return 0
+  as_folder_owner rm -f -- "$engine_lock_path" 2>/dev/null || true
+}
+
+# update_aside_stop <path> <reason>: C3. The one line for a stop, then the
+# lock goes. Nothing is copied, deleted or moved back.
+update_aside_stop() {
+  printf 'Orbit repair: set-update-aside stopped at %s: %s. Nothing was copied, deleted or moved back. Once that is put right, run Repair again: it moves what is left.\n' \
+    "$(clean_name "$1")" "$2" >&2
+  repair_engine_lock_release
+  return 1
+}
+
+# do_set_update_aside (#2021 C): under the deploy lock, B4 again, then each
+# item renamed, only if it is there and never over anything: the staging
+# entry (with the first record), then files, update-refused and, last,
+# update-record, into the record's own <stamp>/set-aside/ (made 0700 when it
+# is not there; one that is a real folder is used as it stands). Every move
+# is one rename on one file system (mv -n -T, checked: the source gone, the
+# destination there). A rename that fails, or a name already taken, stops the
+# action there; the record moves last, so the next run finishes it. Nothing
+# is ever deleted here.
+do_set_update_aside() {
+  local i dir aside src dest said name src_dev dest_dev image="" version="" where=""
+  local -a sources=() targets=()
+  refuse_unless_owner_writes set-update-aside || return 1
+  if ! repair_engine_lock_take; then
+    printf 'Orbit repair: set-update-aside stopped before anything was moved: the deploy lock %s could not be taken, so an install or update may be running. Wait for it to finish, then run Repair again.\n' \
+      "$engine_lock_path" >&2
+    return 1
+  fi
+  # C3: B4 again, under the lock.
+  update_unfinished_today
+  update_aside_judge
+  if [[ "$update_aside_offer" != 1 ]]; then
+    repair_engine_lock_release
+    printf 'Orbit repair: set-update-aside stopped before anything was moved: what stands in this folder changed since it was checked. Run Repair again to see it.\n' >&2
+    return 1
+  fi
+  for i in "${!update_aside_records[@]}"; do
+    dir="${update_aside_records[$i]}"
+    if ((i == 0)) && [[ -n "$update_aside_staging" ]]; then
+      sources+=("$update_aside_staging")
+      targets+=("$dir/set-aside/$update_aside_staging")
+    fi
+    for name in files update-refused update-record; do
+      [[ -e "$dir/$name" || -L "$dir/$name" ]] || continue
+      sources+=("$dir/$name")
+      targets+=("$dir/set-aside/$name")
+    done
+  done
+  # Every name is checked before the first rename.
+  for dir in "${update_aside_records[@]}"; do
+    aside="$dir/set-aside"
+    if [[ -L "$aside" ]] || { [[ -e "$aside" ]] && ! is_real_non_symlink_directory "$aside"; }; then
+      update_aside_stop "$aside" "it is there and is not a folder"
+      return 1
+    fi
+  done
+  for dest in "${targets[@]}"; do
+    if [[ -e "$dest" || -L "$dest" ]]; then
+      update_aside_stop "$(clean_name "$dest")" "that name is already taken"
+      return 1
+    fi
+  done
+  for dir in "${update_aside_records[@]}"; do
+    aside="$dir/set-aside"
+    [[ ! -e "$aside" && ! -L "$aside" ]] || continue
+    if ! said="$(as_folder_owner mkdir -m 700 -- "$aside" 2>&1)"; then
+      update_aside_stop "$aside" "it could not be made ($(clean_name "${said//[$'\t\n']/ }"))"
+      return 1
+    fi
+  done
+  for i in "${!sources[@]}"; do
+    src="${sources[$i]}"
+    dest="${targets[$i]}"
+    src_dev="$(stat -c %d -- "$src" 2>/dev/null)" || src_dev=""
+    dest_dev="$(stat -c %d -- "${dest%/*}" 2>/dev/null)" || dest_dev=""
+    if [[ -z "$src_dev" || "$src_dev" != "$dest_dev" ]]; then
+      update_aside_stop "$src" "it is not on the same file system as $(clean_name "${dest%/*}"), so it cannot be renamed there"
+      return 1
+    fi
+    if ! said="$(as_folder_owner mv -n -T -- "$src" "$dest" 2>&1)"; then
+      update_aside_stop "$src" "it could not be renamed to $(clean_name "$dest") ($(clean_name "${said//[$'\t\n']/ }"))"
+      return 1
+    fi
+    if [[ -e "$src" || -L "$src" ]] || [[ ! -e "$dest" && ! -L "$dest" ]]; then
+      update_aside_stop "$src" "it was not renamed to $(clean_name "$dest")"
+      return 1
+    fi
+  done
+  repair_engine_lock_release
+
+  # C5.
+  for dir in "${update_aside_records[@]}"; do
+    [[ -z "$where" ]] || where+=" and "
+    where+="$(update_aside_value "$dir/set-aside")"
+  done
+  if ((${#update_aside_records[@]} == 1)); then
+    printf 'Orbit repair: the unfinished update was set aside; nothing was deleted. Its record and what it left are in %s.\n' "$where" >&2
+  else
+    printf 'Orbit repair: the unfinished updates were set aside; nothing was deleted. Their records and what they left are in %s.\n' "$where" >&2
+  fi
+  if is_regular_non_symlink_file "$environment_file"; then
+    image="$(read_environment_value ORBIT_IMAGE 2>/dev/null)" || image=""
+    image="${image//[[:cntrl:]]/}"
+  fi
+  for i in "${!update_aside_records[@]}"; do
+    if [[ -n "$image" && "$image" == "${update_aside_to_images[$i]}" && -n "${update_aside_versions[$i]//[[:cntrl:]]/}" ]]; then
+      version="${update_aside_versions[$i]//[[:cntrl:]]/}"
+      break
+    fi
+  done
+  if [[ -z "$image" ]]; then
+    printf 'The image this folder runs now cannot be read from %s.\n' "$environment_file" >&2
+  elif [[ -n "$version" ]]; then
+    printf 'This folder now runs %s, which is version %s.\n' "$image" "$version" >&2
+  else
+    printf 'This folder now runs %s.\n' "$image" >&2
+  fi
+  printf "Orbit's data may already have been changed by the newer version; the record cannot tell.\n" >&2
+  for i in "${!update_aside_records[@]}"; do
+    if [[ -n "${update_aside_backups[$i]//[[:cntrl:]]/}" ]]; then
+      printf 'The backup taken before that update is %s.\n' "$(update_aside_value "${update_aside_backups[$i]}")" >&2
+    else
+      printf 'Its record does not name the backup taken before that update.\n' >&2
+    fi
+  done
+  printf 'Next: run the update from this folder. It starts fresh, takes its own backup, and either finishes or puts everything back.\n' >&2
+  return 0
 }
 
 # The manual-step text for restore-unfinished, as raised right now: the
@@ -7588,7 +8086,7 @@ execute_dangerous_batch() {
   # dangerous batches (see "Alternatives rejected"). Refusing either word
   # refuses the WHOLE dangerous batch; nothing has mutated yet at this
   # point, for either class.
-  local has_rotate=0 has_regenerate=0 rotate_count=0 regenerate_count=0
+  local has_rotate=0 has_regenerate=0 rotate_count=0 regenerate_count=0 has_aside=0
   local -a regenerate_targets=()
   for entry in "${dangerous_entries[@]}"; do
     IFS='|' read -r action fclass ftarget <<< "$entry"
@@ -7599,14 +8097,22 @@ execute_dangerous_batch() {
       has_regenerate=1
       regenerate_count=$((regenerate_count + 1))
       regenerate_targets+=("$ftarget")
+    elif [[ "$action" == set-update-aside ]]; then
+      has_aside=1
     fi
   done
+  # #2021 B5: what is set aside, and why, before the word is asked for.
+  [[ "$has_aside" != 1 ]] || print_update_unfinished_guidance update-unfinished
 
   local approved=1
   if [[ "$has_rotate" == 1 ]] && ! confirm_dangerous_action "$rotate_count" rotate; then
     approved=0
   fi
   if [[ "$approved" == 1 && "$has_regenerate" == 1 ]] && ! confirm_dangerous_action "$regenerate_count" regenerate; then
+    approved=0
+  fi
+  # #2021 C1: the third class, its own word; no checkpoint, no passphrase.
+  if [[ "$approved" == 1 && "$has_aside" == 1 ]] && ! confirm_dangerous_action 1 aside; then
     approved=0
   fi
 
@@ -7644,6 +8150,11 @@ execute_dangerous_batch() {
     run_regenerate_secret_steps "${regenerate_targets[@]}" || step_status=$?
   fi
   dangerous_batch_in_progress=0
+  # #2021 C: last, outside the credential bracket (it touches no secret).
+  if [[ "$step_status" == 0 && "$has_aside" == 1 ]] && ! do_set_update_aside; then
+    dangerous_failure_reason="step-failed"
+    step_status=1
+  fi
 
   local line_result done_count=0 failed_count=0
   if [[ "$step_status" == 0 ]]; then
