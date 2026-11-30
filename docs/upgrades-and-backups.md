@@ -316,17 +316,9 @@ was not started from this directory's `restore.sh`, the command stops and
 prints the same command with `ORBIT_RESTORE_CLAIM=yes` in front. Use that only
 when no other install uses the backup folder.
 
-Orbit makes `.orbit-install-id` with a hard link. If the deployment directory
-is on a file system that cannot make hard links, the first restore stops before
-changing anything and asks you to make the file by hand. In the deployment
-directory, run:
-
-```sh
-openssl rand -hex 16 > .orbit-install-id
-```
-
-then run the restore again. The file is one line of 32 characters, each 0-9 or
-a-f.
+A restore needs the deployment directory to be on a file system that can make
+hard links. Most can; exFAT and some shared or network folders cannot. On one
+that cannot, the restore stops before changing anything and says so.
 
 - Both scripts run Orbit's engine inside the deployment, so the host needs
   Docker with Compose v2. Restore also needs `curl`, to wait for Orbit to
