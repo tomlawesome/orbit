@@ -5742,6 +5742,37 @@ update_fail_and_roll_back() {
   update_exit_status="${held_signal_status:-1}"
 }
 
+# refuse_separate_backups_mount (#2007): an update's commit moves its copy of
+# the previous files into orbit-install-backups with one rename, which fails
+# across filesystems, so that folder must be on the folder's own filesystem
+# and mount. Checked as a host fact, before anything is made or backed up.
+# A different device number refuses; so does `mountpoint`, where the host has
+# it (a bind mount of the same disk keeps the device number). A device number
+# that cannot be read does not refuse: the engine's commit refusal covers it.
+# A link refuses too, whether it names a real folder or nothing: the commit
+# would refuse it only after the backup. A missing folder passes: the
+# installer makes it inside the folder.
+refuse_separate_backups_mount() {
+  local backups="${target_dir}/orbit-install-backups" folder_device backups_device separate=0
+  if [[ -L "$backups" ]]; then
+    installer_ui_phase=host
+    installer_ui_component=host
+    fail "orbit-install-backups in $(printf '%q' "$target_dir") is a link, so the update cannot keep its copy of the previous files there. Nothing was changed and no backup was taken. Replace it with an ordinary folder, then run the update again. To keep Orbit's backups on another disk, set ORBIT_BACKUP_DIR to a folder on that disk instead."
+  fi
+  [[ -d "$backups" ]] || return 0
+  folder_device="$(stat -c %d -- "$target_dir" 2>/dev/null)" || folder_device=""
+  backups_device="$(stat -c %d -- "$backups" 2>/dev/null)" || backups_device=""
+  if [[ "$folder_device" =~ ^[0-9]+$ && "$backups_device" =~ ^[0-9]+$ && "$folder_device" != "$backups_device" ]]; then
+    separate=1
+  elif command -v mountpoint >/dev/null 2>&1 && mountpoint -q -- "$backups" >/dev/null 2>&1; then
+    separate=1
+  fi
+  [[ "$separate" == 1 ]] || return 0
+  installer_ui_phase=host
+  installer_ui_component=host
+  fail "orbit-install-backups in $(printf '%q' "$target_dir") is on a different disk or mount from the folder, so the update cannot keep its copy of the previous files there. Nothing was changed and no backup was taken. Unmount it, then run the update again. To keep Orbit's backups on another disk, set ORBIT_BACKUP_DIR to a folder on that disk instead."
+}
+
 # --- the bootstrap ------------------------------------------------------------
 
 installer_ui_event host host starting host-tools check
@@ -5771,6 +5802,7 @@ update_backup_dir="${ORBIT_BACKUP_DIR:-${target_dir}/backups}"
 command -v docker >/dev/null 2>&1 || fail "Docker is required."
 docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required."
 command -v timeout >/dev/null 2>&1 || fail "GNU timeout is required for bounded health checks."
+[[ "$requested_action" != update ]] || refuse_separate_backups_mount
 installer_ui_event host host completed host-tools check
 
 # Resolve the release manifest (ADR-0031 #7) and pin the pull to the digest
@@ -7034,6 +7066,8 @@ if [[ -z "$requested_action" ]]; then
     requested_action=update
     menu_chosen=1
     engine_ran=0
+    # #2007: an update the menu chose meets the same host fact.
+    refuse_separate_backups_mount
     [[ "$update_database_down" != 1 ]] || refuse_update_database_down
     # #1986: every update's backup is measured after a ready readiness
     # check. A folder without the applied stamp was not asked before the
