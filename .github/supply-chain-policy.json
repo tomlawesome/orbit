@@ -766,17 +766,6 @@
     },
     {
       "kind": "stale-package",
-      "image": "clamav/clamav:1.5.5",
-      "package": "zstd-libs",
-      "installedVersion": "1.5.7-r2",
-      "availableVersion": "1.6.0-r1",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-08",
-      "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt clamav/clamav:1.5.5 with zstd-libs 1.6.0-r1; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-08: the pinned image's tag head still carries the package (no upstream rebuild)."
-    },
-    {
-      "kind": "stale-package",
       "image": "ollama/ollama:0.40.18",
       "package": "libc6",
       "installedVersion": "2.39-0ubuntu8.9",
@@ -1043,8 +1032,8 @@
     {
       "name": "ClamAV malware scanner",
       "tag": "clamav/clamav:1.5.5",
-      "reference": "clamav/clamav:1.5.5@sha256:9b2f34be1f8be02f58edb1c8868dca99d6e04f8f8daf191f8448c762f563dde3",
-      "indexDigest": "sha256:64e30c0bf976198024deb3dc6d5cfe2485fb969c0f73549ba0fdb364b9469614",
+      "reference": "clamav/clamav:1.5.5@sha256:ca5bf3e02432df21b3896d62117c6fe1458bc40a509bed8ef82c6e308a2144c4",
+      "indexDigest": "sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56",
       "platform": "linux/amd64",
       "locations": [
         "docker-compose.yml"
@@ -1054,7 +1043,7 @@
       "license": "GPL-2.0-only",
       "licenseSource": "https://github.com/Cisco-Talos/clamav/blob/main/COPYING.txt",
       "updateOwner": "Orbit maintainers",
-      "resolvedOn": "2026-11-23",
+      "resolvedOn": "2026-11-30",
       "reviewBy": "2027-01-31"
     },
     {
