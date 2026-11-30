@@ -70,3 +70,4 @@ are not ADRs. For example, [#1391: twelve sections](../adr-notes/1391-twelve-sec
 - [ADR-0047: The household export is a leased background job; its key is wrapped under the instance KEK for the job's life](0047-household-export-leased-background-job.md) (Proposed, 2026-11-25; amends ADR-0045; #1774)
 - [ADR-0048: An error says what Orbit saw](0048-an-error-says-what-orbit-saw.md) (Accepted, 2026-11-27; #1384, #1978)
 - [ADR-0049: An update is a checkpointed transaction: it takes a verified backup, checks the new version's health and puts the old version back on failure](0049-update-is-a-checkpointed-transaction.md) (Proposed, 2026-11-28; amends ADR-0004 and #1518's roll-forward rule; #1573, #1984-#1989)
+- [ADR-0050: The readiness check accepts an earlier green browser run when the change cannot reach the browsers](0050-readiness-accepts-earlier-browser-run.md) (Accepted, 2026-11-27; amends ADR-0042 section 6; #1953)

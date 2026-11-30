@@ -133,11 +133,17 @@ For a promotion into `preview` (`--target preview`):
   whose commit has the same tree as the source branch and that ran them,
   `screens_chromium`, `smoke`, both `fast` shards and `fast_coverage` (the
   coverage floors and headroom, measured on the merged shards since #1933) are
-  green and no `rig_*` job failed. With none, it says which pipeline to run
-  first. It reads the pipelines API with the read-only `ORBIT_REUSE_TOKEN` in CI
-  (the job declares the `ci-read-tokens` environment, as `classify` does;
-  owner 50a on #1860); locally, set `GITLAB_TOKEN` to a `read_api` token
-  first.
+  green and no `rig_*` job failed. The browser gates (`screens_chromium` and
+  `smoke`) may instead stand on an earlier `dev` pipeline from the last 7 days
+  when every file changed since it is one the browsers cannot see
+  ([ADR-0050](adr/0050-readiness-accepts-earlier-browser-run.md)). The `fast`
+  gates (both shards and `fast_coverage`) still need a pipeline on exactly the
+  source tree. With none, it says which pipeline to run first. A stale
+  checkout, missing the commit of a newer `dev` pipeline, fails the check with
+  "fetch dev". It reads the
+  pipelines API with the read-only `ORBIT_REUSE_TOKEN` in CI (the job declares
+  the `ci-read-tokens` environment, as `classify` does; owner 50a on #1860);
+  locally, set `GITLAB_TOKEN` to a `read_api` token first.
 - `release-record`: the signed record below.
 
 For a promotion into `main` (`--target main`): `tag-free`, `changelog`,
