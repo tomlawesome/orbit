@@ -58,6 +58,8 @@ function scratchDir(prefix) {
 // TERM and HUP and keeps running that long after the first, then appends an
 // ["engine-exited"] line to FAKE_DOCKER_LOG and exits; it writes
 // FAKE_ENGINE_JOURNAL_AFTER_SIGNAL (a journal path) only at that point.
+// FAKE_ENGINE_STDERR, when set, is written to standard error by the full run
+// (not a --preflight run), as an engine refusal is (A-S2).
 // FAKE_FINISH_STATUS, when set, is the exit status of a \`restore --finish\` run
 // alone, which then does nothing else (#1316 R1-4).
 // \`docker wait <name>\` and \`docker stop <name>\` are accepted and recorded
@@ -125,6 +127,7 @@ if (verb === "run") {
     writeFileSync(process.env.FAKE_ENGINE_IMPORT_ROLLBACK, "b".repeat(64) + "\\n");
   }
   if (process.env.FAKE_ENGINE_STDOUT) process.stdout.write(process.env.FAKE_ENGINE_STDOUT);
+  if (process.env.FAKE_ENGINE_STDERR) process.stderr.write(process.env.FAKE_ENGINE_STDERR);
   if (process.env.FAKE_ENGINE_HANG_READY) {
     if (process.env.FAKE_ENGINE_EXIT_AFTER_SIGNAL_MS) {
       // A slow engine: it survives TERM and HUP (as \`trap '' TERM HUP\` would), keeps working
@@ -1170,6 +1173,29 @@ describe("validate the bundle before stopping Orbit (E3a)", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(line);
     expect(verbs(result.calls)).toEqual(["run"]);
+  });
+
+  // A-S2 ruling ("verify, then use"): the --preflight run has no key and makes
+  // no database check, so a backup from a newer Orbit is refused by the full
+  // run, after the script stopped Orbit. That refusal leaves no journal, no
+  // import-rollback and no import-no-key file: the script starts Orbit again,
+  // exits with the engine's status, and the engine's line reaches the person.
+  it("import-recovery-bundle.sh: a full run refused for a newer backup, leaving nothing behind, starts Orbit again and shows the engine's line (A-S2)", () => {
+    const deployment = makeDeployment();
+    const bundle = join(deployment.deployDir, "b.tar");
+    writeFileSync(bundle, "bundle");
+    const line =
+      "orbit: preflight/migrations failed; this backup was made by a newer Orbit than this one. Update Orbit to the release that made the backup, or newer, then restore again. Nothing was changed.\n";
+    const result = run(deployment, "import-recovery-bundle.sh", [bundle], { env: { FAKE_ENGINE_STATUS: "1", FAKE_ENGINE_STDERR: line } });
+    expect(existsSync(deployment.journal)).toBe(false);
+    expect(existsSync(join(deployment.deployDir, ".orbit-secrets", "document-kek.import-rollback"))).toBe(false);
+    expect(existsSync(join(deployment.deployDir, ".orbit-secrets", "document-kek.import-no-key"))).toBe(false);
+    expect(result.status).toBe(1);
+    expect(verbs(result.calls)).toEqual(["run", "stop", "run", "start"]);
+    const [preflight, full] = engineRuns(result.calls);
+    expect(preflight.command).toContain("--preflight");
+    expect(full.command).not.toContain("--preflight");
+    expect(result.stderr).toContain(line);
   });
 
   it.each(PREFLIGHT_CASES)("%s %j: a preflight that finds the lock held (exit 75) touches nothing", (script, flags) => {
