@@ -99,7 +99,14 @@ const test: TestUserConfig = {
         // this host's /tmp and started failing runs with ENOSPC.
         // The second gives every file a usable encryption key verdict (#1405);
         // a file about the key sets its own.
-        setupFiles: ["./tests/support/temp-root.ts", "./tests/support/key-usable.ts", "./scripts/vitest-cli-bundle-setup.mjs"],
+        // The third drops the tour veil's pending fade timer after every test,
+        // so none can fire after its file's window is gone (#1994).
+        setupFiles: [
+          "./tests/support/temp-root.ts",
+          "./tests/support/key-usable.ts",
+          "./tests/support/veil-teardown.mjs",
+          "./scripts/vitest-cli-bundle-setup.mjs",
+        ],
         // Vitest's defaults (5s / 10s) already fail a hung test rather than the
         // whole job — pinned here so intent is explicit and can't silently
         // drift. A handful of tests that spawn real subprocesses already

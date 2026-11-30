@@ -85,17 +85,20 @@ export function clientOutputFault(code) {
 }
 
 /** @param {string} dir @returns {string[]} */
-const componentsUnder = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+export const componentsUnder = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
   const full = path.join(dir, entry.name);
   if (entry.isDirectory()) return componentsUnder(full);
   return entry.name.endsWith(".svelte") ? [full] : [];
 });
 
+/** @param {string} source @param {string} file @returns {string | null} */
+export const componentProblem = (source, file) => serverParseError(source, file) ?? clientParseError(source, file);
+
 function main() {
   const files = componentsUnder(path.join(webRoot, "src"));
   const failures = files.flatMap((file) => {
     const source = readFileSync(file, "utf8");
-    const problem = serverParseError(source, file) ?? clientParseError(source, file);
+    const problem = componentProblem(source, file);
     return problem ? [`${path.relative(repositoryRoot, file)}: ${problem}`] : [];
   });
   if (failures.length === 0) {
