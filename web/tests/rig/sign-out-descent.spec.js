@@ -52,6 +52,11 @@ const WIDTHS = [
 /** @param {Page} page */
 async function forceWorld(page) {
   await page.addInitScript(() => {
+    /* The forced world is drawn by the runner's software renderer, which a
+       real browser's fitness check would refuse, so the canvases are drawn at
+       half size each way; this spec judges the order of the descent, not the
+       pixels (#2006). */
+    Object.defineProperty(window, "devicePixelRatio", { get: () => 0.5, configurable: true });
     if (typeof WebGL2RenderingContext === "undefined") return;
     const proto = WebGL2RenderingContext.prototype;
     const getParameter = proto.getParameter;
