@@ -27,12 +27,12 @@ Tolerated, not changed: "Orbit could not reach the list of people" and its sixte
 
 ## Enforcement
 
-`tests/unit/error-wording-1384.test.mjs` reads every `.js`, `.svelte` and `.html` file under `web/src` (not tests, fixtures or the tour) and `web/static`, with comments stripped. It fails on any of these phrases: `needs a connection`, `check the connection`, `check your connection`, `when it is back`, `could not be reached (`, `have been notified`, `has been notified`, `it's not you` (straight or curly apostrophe).
+`tests/unit/error-wording-1384.test.mjs` reads every `.js`, `.svelte` and `.html` file under `web/src` (not tests, fixtures or the tour) and `web/static`, with comments stripped. It fails on any of these phrases: `needs a connection`, `check the connection`, `check your connection`, `when it is back`, `could not be reached (`, `have been notified`, `has been notified`, `it's not you` (straight or curly apostrophe), `reach your relay`.
 
 It has one allowlisted entry. `door-state.js` keeps "It's not you, it's us" for its FAILED state, which is said only when something answered (#1978).
 
 ## Consequences
 
-- The offline page picks one of two texts at load. `navigator.onLine === false` gives "You're offline". Anything else gives "Orbit couldn't reach its server, and doesn't know why", and its "try again" unregisters the service worker so the browser can show its own error. That costs one re-registration on the next good load.
+- The offline page picks one of two texts at load. `navigator.onLine === false` gives "You're offline". Anything else gives "Orbit couldn't reach its server, and doesn't know why", and its "try again" asks the worker to leave the next navigation to the browser, so the browser can show its own error. The worker and the push subscription stay (audit B, W-F1).
 - A browser holding the old worker shows the old offline page until the worker updates.
 - The ruled amendments to ratified wording, held paper (row 6) and the door (row 10), are recorded on #1384. The owner may overrule them.

@@ -86,7 +86,7 @@ flowchart LR
     files[("Document volume, encrypted")]
     clamav["orbit-clamav: malware scanner"]
     tika["orbit-tika (optional): document text reader"]
-    ollama["orbit-ollama (optional): private AI model server"]
+    ollama["orbit-ollama: private AI model server, only where a deployment already runs one"]
     mail["Your mail servers (IMAP and SMTP)"]
     push["Browser push services"]
     oidc["Your identity provider (optional)"]

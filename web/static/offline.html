@@ -47,16 +47,25 @@
     var offline = navigator.onLine === false;
     document.getElementById(offline ? "offline" : "unknown").hidden = false;
     document.getElementById("reload").onclick = function () { location.reload(); };
-    /* With no worker in control the browser shows its own page (a
-       certificate warning, "server not found"); the next good load
-       registers the worker again. */
+    /* The worker stays registered (it holds the push subscription). The
+       page asks it to leave the next navigation to the browser, which then
+       shows its own page (a certificate warning, "server not found"); reload
+       once on its answer, or after a second without one. */
     document.getElementById("direct").onclick = function () {
       var sw = navigator.serviceWorker;
-      if (!sw || typeof sw.getRegistrations !== "function") { location.reload(); return; }
-      sw.getRegistrations()
-        .then(function (all) { return Promise.all(all.map(function (one) { return one.unregister(); })); })
-        .catch(function () {})
-        .then(function () { location.reload(); });
+      var controller = sw && sw.controller;
+      if (!controller || typeof MessageChannel !== "function") { location.reload(); return; }
+      var done = false;
+      var channel = new MessageChannel();
+      function go() {
+        if (done) return;
+        done = true;
+        try { channel.port1.close(); } catch (e) {}
+        location.reload();
+      }
+      channel.port1.onmessage = go;
+      setTimeout(go, 1000);
+      try { controller.postMessage({ type: "orbit:direct" }, [channel.port2]); } catch (e) { go(); }
     };
   })();
 </script>
