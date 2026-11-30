@@ -267,12 +267,13 @@ function readinessWith(dir, target) {
       newestStable: ["v0.3.8", "v0.3.7", "v0.3.6"],
     }),
     variableSet: async () => true,
-    slowGates: async () => [
-      { job: "screens_chromium", status: "success" },
-      { job: "smoke", status: "success" },
-      { job: "fast", status: "success" },
-      { job: "fast_coverage", status: "success" },
-    ],
+    // The slow-gates lookup's shape since #1953 (ADR-0050): one pipeline on
+    // the source tree that ran both kinds, nothing rejected or unread.
+    slowGates: async () => {
+      const pipeline = { id: 500, url: "https://gitlab.example.test/ai/orbit/-/pipelines/500", sha: "0".repeat(40) };
+      const jobs = ["screens_chromium", "smoke", "fast", "fast_coverage"].map((job) => ({ job, status: "success" }));
+      return { browser: { pipeline, match: "exact", unreachable: [], jobs }, fast: { pipeline, jobs }, rejected: null, unread: null };
+    },
     releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: [...GUIDE_STEPS] }),
     guideCommit: async () => "abc123",
     guideSteps: async () => [...GUIDE_STEPS],
