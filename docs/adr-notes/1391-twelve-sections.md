@@ -16,8 +16,9 @@ pins the two equal. The desk and phone household editors read it for the
 
 ## What leans on it
 
-- **Marks** (`web/src/lib/marks.js`): four shipped glyphs plus seven asterisms
-  is eleven distinct marks. Four shipped plus eight of the household's own is
+- **Marks** (`web/src/lib/marks.js`): four shipped glyphs in use (a fifth,
+  `calendar`, is reserved and no section wears it) plus seven asterisms is
+  eleven distinct marks. Four shipped plus eight of the household's own is
   twelve, so at the cap exactly one section repeats an asterism.
 - **Colours**: four sky colours, so two sections may share one at any count
   above four. The cap does not change that.

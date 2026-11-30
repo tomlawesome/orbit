@@ -695,10 +695,6 @@ timeout on this one case rather than a global raise.
 - 2026-11-25 · #1633 branch 4e1164f1a · local full gate (not CI) · the first test timed out at 5 s on a loaded host (load average about 22); the next test then saw the engine mock already called once, by the timed-out test. The change touches nothing this route uses. The file passed on its own on the same commit. First sighting.
 
 
-## tests/unit/v19-mail-sender-rows-1650.test.mjs (beforeAll: compiles the desk's Svelte files) — #2016
-
-- 2026-11-26 · !1500 7c2c7f43 · pipeline 5515 / fast (job 66449) · `Hook timed out in 10000ms` at line 117 in a 1608 s run on a loaded runner; the change (#1774) touches no mail-sender code. Two retries then hit the 30-minute job limit with the host load at 15 to 19 (#1933); the third (job 66741) passed. First sighting of the hook; the file's own test timed out on 2026-11-20 (above).
-
 ## scripts/pty-deadline.test.mjs "pty deadline reporting > carries the output captured before the kill, so the stall can be located" (500 ms kill deadline)
 
 - 2026-11-28 · fix/2001-menu-room 28958a5ba · local full gate (not CI) · `script` plus bash had printed nothing before the 500 ms kill, so the expected /reached-the-profile-menu/ text was missing; neither the file nor scripts/pty-deadline.mjs has changed since 2026-11-21. It passed alone three times on the same commit. First sighting.
@@ -851,8 +847,9 @@ timeout on this one case rather than a global raise.
 
 ## tests/unit/v19-mail-sender-rows-1650.test.mjs (whole file: its beforeAll, 10 s limit) — #2016
 
-- 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 2/2 (job 67898) · `Hook timed out in 10000ms` in the beforeAll that compiles the desk with Svelte's compiler, in a 1235 s shard on a loaded runner; the change touches neither. First sighting.
-- 2026-11-29 · batch-a 5a8446a90 (the base-image pin and the change-log date only) · pipeline 5898 / fast 2/2 retry (job 71837, retried as job 71859) · `Hook timed out in 10000ms` at :117 while importing the Svelte compiler, on a loaded runner; the change touches neither. Third sighting of the hook (with the beforeAll heading above): #2016. Same shape as the v19-mail-sender-check.test.mjs :117 heading below.
+- 2026-11-26 · !1500 7c2c7f43 · pipeline 5515 / fast (job 66449) · `Hook timed out in 10000ms` at line 117 in a 1608 s run on a loaded runner; the change (#1774) touches no mail-sender code. Two retries then hit the 30-minute job limit with the host load at 15 to 19 (#1933); the third (job 66741) passed. First sighting of the hook; the file's own test timed out on 2026-11-20 (above).
+- 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 2/2 (job 67898) · `Hook timed out in 10000ms` in the beforeAll that compiles the desk with Svelte's compiler, in a 1235 s shard on a loaded runner; the change touches neither. Second sighting.
+- 2026-11-29 · batch-a 5a8446a90 (the base-image pin and the change-log date only) · pipeline 5898 / fast 2/2 retry (job 71837, retried as job 71859) · `Hook timed out in 10000ms` at :117 while importing the Svelte compiler, on a loaded runner; the change touches neither. Third sighting of the hook: #2016. Same shape as the v19-mail-sender-check.test.mjs :117 heading below.
 
 ## tests/unit/v19-tour-chapter-other-households.test.mjs and tests/unit/v19-film-destroy-race.test.mjs (whole file: an uncaught error after its tests) (#1994)
 
