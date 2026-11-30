@@ -545,6 +545,10 @@ const OWNER_UNREADABLE_LINE =
 const OWNER_UNKNOWN_LINE =
   "preflight/owner failed; the unfinished restore in this backup folder was started by an older version of Orbit and does not say which install it belongs to, so nothing was changed. If this is the only install that uses this backup folder, run ORBIT_RESTORE_CLAIM=yes bash scripts/restore.sh --recover to roll that restore back, or ORBIT_RESTORE_CLAIM=yes bash scripts/restore.sh --finish if Orbit is running the restored data. If another install uses the folder too, run the command from the install that started the restore.";
 const OWNER_UNWRITABLE_LINE = "preflight/owner failed; could not write .orbit-install-id in this folder, so the restore was not started and nothing was changed.";
+/** The link call's codes for a file system that cannot make hard links; v0.3.11 is the first release to need one (#2022). */
+const NO_HARD_LINK_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
+const OWNER_NO_HARD_LINKS_LINE =
+  'preflight/owner failed; could not make .orbit-install-id in this folder, because this folder\'s file system cannot make hard links. The restore was not started and nothing was changed. To get the restore through, make the file by hand: run openssl rand -hex 16 > .orbit-install-id in this folder, then run the restore again. See "Restore" in docs/upgrades-and-backups.md.';
 
 function refuseOtherInstallsJournal(theirs: string, ours: InstallIdReading): never {
   const named = ours.kind === "named" ? ours.id : "not named yet";
@@ -610,6 +614,8 @@ export function ensureInstallId(deploymentDirectory: string): string {
   if (existing.kind === "unreadable") refuse("install-id-unreadable", OWNER_UNREADABLE_LINE);
   const path = join(deploymentDirectory, INSTALL_ID_FILE_NAME);
   const temporaryPath = join(deploymentDirectory, `${INSTALL_ID_FILE_NAME}.${process.pid}.${randomBytes(4).toString("hex")}`);
+  // Only the link call's own failure can mean "no hard links here" (#2022).
+  let linksUnsupported = false;
   try {
     writeFileSync(temporaryPath, `${randomBytes(16).toString("hex")}\n`, { flag: "wx", mode: 0o644 });
     applyHostOwnership(temporaryPath);
@@ -617,12 +623,16 @@ export function ensureInstallId(deploymentDirectory: string): string {
     try {
       linkSync(temporaryPath, path);
     } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
       // Another run published one first: that one stands, read below.
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (code !== "EEXIST") {
+        linksUnsupported = NO_HARD_LINK_CODES.has(code ?? "");
+        throw error;
+      }
     }
   } catch {
     rmSafely(temporaryPath);
-    refuse("install-id-unwritable", OWNER_UNWRITABLE_LINE);
+    refuse("install-id-unwritable", linksUnsupported ? OWNER_NO_HARD_LINKS_LINE : OWNER_UNWRITABLE_LINE);
   }
   rmSafely(temporaryPath);
   try {
