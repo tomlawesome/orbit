@@ -1857,10 +1857,11 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
     });
   });
 
-  // #1965 review: the --preflight run now reads the dump with pg_restore and
-  // psql, so the PostgreSQL client check runs first, as for a restore: a
-  // missing or mismatched client is named, never read as an unreadable journal.
-  it("checks the PostgreSQL client in the --preflight run before the early migration check (#1965)", () => {
+  // #1965 review, as ruled under A-S2: the --preflight run makes no database
+  // check (it has no key to authenticate the dump with) but keeps the
+  // PostgreSQL client check, which reads nothing from the bundle: a missing
+  // or mismatched client is named before Orbit is stopped.
+  it("checks the PostgreSQL client in the --preflight run, which makes no database check (#1965, A-S2)", () => {
     const passphrase = "correct horse battery staple";
     const { recoveryBundlePath } = buildRecoveryBundle(UPDATED_KEY, 22, UPDATED_KEY, passphrase);
     const liveDocumentKekFile = join(sandbox, "live-document-kek-1965-client");
@@ -1891,6 +1892,56 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
     expect(adapter.journalRestores).toEqual([]);
     expect(adapter.stageDatabasesCreated).toBe(0);
     expect(adapter.stopCalls).toBe(0);
+  });
+
+  // A-S2: the full run's migration check reads the authenticated dump with
+  // pg_restore and psql, so the PostgreSQL client check comes first there
+  // too: a missing or mismatched client is named, never read as an
+  // unreadable journal, and the adapter is never given the dump.
+  it("checks the PostgreSQL client in the full run before the adapter is given the dump or the key is swapped (#1965, A-S2)", () => {
+    const passphrase = "correct horse battery staple";
+    const { recoveryBundlePath } = buildRecoveryBundle(UPDATED_KEY, 22, UPDATED_KEY, passphrase);
+    const liveDocumentKekFile = join(sandbox, "live-document-kek-as2-client");
+    writeFileSync(liveDocumentKekFile, `${LIVE_KEK}\n`, { mode: 0o600 });
+    const backupDirectory = join(sandbox, "import-target-backups-as2-client");
+    mkdirSync(backupDirectory, { recursive: true, mode: 0o700 });
+    const liveDocumentsRoot = join(sandbox, "live-docs-import-as2-client");
+    buildDocumentTree(liveDocumentsRoot, ORIGINAL_KEY, 10);
+    const fake = new FakeAdapter(liveDocumentsRoot, ORIGINAL_KEY, 10);
+    const calls: string[] = [];
+    const adapter = new Proxy(fake, {
+      get(target, prop, receiver) {
+        const value = Reflect.get(target, prop, receiver) as unknown;
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]) => {
+          calls.push(String(prop));
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    const clientLine = "preflight/tools failed; pg_dump is not available in this image.";
+
+    expect(() =>
+      runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
+        recoveryBundlePath,
+        passphrase,
+        liveDocumentKekFile,
+        backupDirectory,
+        adapter,
+        preflightOnly: false,
+        importConfirmed: true,
+        confirmRestore: () => true,
+        checkPostgresClient: () => {
+          throw new RestoreEngineRefusal(clientLine, "postgres-client-mismatch");
+        },
+      }),
+    ).toThrow(clientLine);
+    expect(calls.filter((name) => ["restoreMigrationJournalToDatabase", "restoreDumpToDatabase", "restoreActiveDatabase", "pgRestoreListOk"].includes(name))).toEqual([]);
+    expect(fake.journalRestores).toEqual([]);
+    expect(fake.stageDatabasesCreated).toBe(0);
+    expect(readFileSync(liveDocumentKekFile, "utf8").trim()).toBe(LIVE_KEK);
+    expect(existsSync(`${liveDocumentKekFile}.import-rollback`)).toBe(false);
   });
 
   // #1316 O2-S2: the full import must already hold the shared backup/restore
