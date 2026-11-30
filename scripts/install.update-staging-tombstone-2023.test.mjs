@@ -244,6 +244,47 @@ describe("no staging-named folder is ever removed in place (#2023, source guard)
     expect(removals, "an rm of the staging folder by its own name").toEqual([]);
   });
 
+  // One function removes a staging folder at all five places: the three callers
+  // go through update_discard_staging, and none holds a recursive rm of its own.
+  const code = (name) => body(name).split("\n").filter((line) => !/^\s*#/u.test(line));
+  const RM_COMMAND = /(^|[\s{;&|(])rm\s/u;
+  const RM_RECURSIVE = /(^|[\s{;&|(])rm\s+(?:-\S+\s+)*(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive)(\s|$)/u;
+  // Recursive rm kept in a caller for something that is not a staging folder, by variable.
+  const OTHER_RECURSIVE_RM = { update_take_over_record: ['"$update_resume_keep_dir"'] };
+  const CALLS = { update_screen_unverified: 1, update_remove_unfinished_copy: 1, update_take_over_record: 3 };
+
+  it.each(Object.keys(CALLS))("%s calls update_discard_staging", (name) => {
+    const calls = code(name).filter((line) => /(^|[\s{;&|(])update_discard_staging\s/u.test(line));
+    expect(calls.length, `calls of update_discard_staging in ${name}`).toBeGreaterThanOrEqual(CALLS[name]);
+  });
+
+  it.each(Object.keys(CALLS))("%s has no recursive rm besides the allowed ones", (name) => {
+    expect(body(name).length, `${name} found in scripts/install.sh`).toBeGreaterThan(0);
+    const allowed = OTHER_RECURSIVE_RM[name] ?? [];
+    const removals = code(name).filter((line) => RM_RECURSIVE.test(line)).filter((line) => !allowed.some((variable) => line.includes(`-- ${variable}`) && !line.includes('"$1"') && !line.includes('"$staging"')));
+    expect(removals, "a recursive rm that could remove a staging folder").toEqual([]);
+  });
+
+  describe("update_discard_staging", () => {
+    const lines = code("update_discard_staging");
+    const rms = lines.filter((line) => RM_COMMAND.test(line));
+    const moves = lines.filter((line) => /(^|[\s{;&|(])mv\s/u.test(line));
+
+    it("has one rm, naming only the tombstone, after the mv", () => {
+      expect(lines.length, "update_discard_staging found in scripts/install.sh").toBeGreaterThan(0);
+      expect(rms, "exactly one rm").toHaveLength(1);
+      expect(rms[0]).toMatch(/\brm\s+(?:-\S+\s+)*"\$discard"\s*$/u);
+      expect(rms[0]).not.toMatch(/\$(\{)?(1|staging|parent|base)\b/u);
+      expect(moves, "exactly one mv").toHaveLength(1);
+      expect(lines.indexOf(rms[0]), "the rm comes after the mv").toBeGreaterThan(lines.indexOf(moves[0]));
+    });
+
+    it("renames with -n and -T", () => {
+      expect(moves[0]).toMatch(/\bmv\s(?:\S+\s)*?-n\s/u);
+      expect(moves[0]).toMatch(/\bmv\s(?:\S+\s)*?-T\s/u);
+    });
+  });
+
   it("the script names the tombstone prefix", () => {
     expect(source).toContain(".orbit-repair-discard.");
   });
