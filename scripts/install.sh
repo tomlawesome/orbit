@@ -3341,6 +3341,8 @@ update_keep_earlier_records() {
         break
       fi
     done
+    # #2021: the refusal's marker goes before the record is renamed.
+    [[ -z "$stopped" ]] || update_remove_refused_marker "$path"
     if [[ -z "$stopped" ]] || ! mv -- "$path" "$stopped"; then
       fail_with failure retry "An earlier update's record, $(printf '%q' "$path"), could not be kept aside, so the update was not applied. Rename it yourself, then run the update again."
     fi
@@ -3692,17 +3694,129 @@ update_refuse_repair() {
   update_refuse_earlier repair "$1"
 }
 
+# --- the refusal's marker (#2021) ---------------------------------------------
+#
+# When an unfinished update is refused because what it left does not match
+# its record, the refusal writes orbit-install-backups/<stamp>/update-refused
+# beside that record, for Repair: the record's SHA-256, the reason's code and
+# the UTC time, written whole to a temporary name in the same folder and
+# renamed into place, never through a link. Nothing else is touched. The
+# marker goes when the record is carried on, finished as a rollback, or kept
+# as update-record.stopped (update_remove_refused_marker).
+
+readonly update_refused_marker_name="update-refused"
+
+# update_refusal_phrase <code>: the phrase the refusal line prints for that
+# reason code, into update_refusal_phrase_text.
+update_refusal_phrase() {
+  case "$1" in
+    records-several) update_refusal_phrase_text="more than one unfinished update's record stands" ;;
+    record-fields) update_refusal_phrase_text="its record's fields cannot be used" ;;
+    files-copy) update_refusal_phrase_text="its copy of the previous files is missing or is not the previous version's" ;;
+    live-image) update_refusal_phrase_text="the image this folder runs is not the one its record names" ;;
+    *) update_refusal_phrase_text="a staging folder stands in a shape no update leaves" ;;
+  esac
+}
+
+# update_refused_marker_blocked <record>: the marker's name beside <record>
+# is taken by something that is not a regular file (a link, a folder).
+# Sets update_marker_error.
+update_refused_marker_blocked() {
+  local marker="${1%/*}/${update_refused_marker_name}"
+  if [[ -e "$marker" || -L "$marker" ]] && ! is_regular_non_symlink_file "$marker"; then
+    update_marker_error="$(printf '%q' "$marker") is there and is not a regular file"
+    return 0
+  fi
+  return 1
+}
+
+# update_write_refused_marker <record> <code>: the marker beside <record>,
+# replacing an earlier one. Returns 1 with update_marker_error set when it
+# cannot be written; then nothing is left behind.
+update_write_refused_marker() {
+  local record="$1" marker="${1%/*}/${update_refused_marker_name}" tmp="" sum="" at="" err=""
+  update_marker_error=""
+  ! update_refused_marker_blocked "$record" || return 1
+  if ! sum="$(sha256sum <"$record" 2>&1)" || [[ ! "${sum%% *}" =~ ^[0-9a-f]{64}$ ]]; then
+    update_marker_error="the record could not be read: ${sum//[[:cntrl:]]/ }"
+    return 1
+  fi
+  at="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || at=""
+  [[ "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || {
+    update_marker_error="the time could not be read"
+    return 1
+  }
+  if ! tmp="$(mktemp "${marker}.XXXXXX" 2>&1)" || [[ -z "$tmp" || ! -f "$tmp" || -L "$tmp" ]]; then
+    update_marker_error="${tmp//[[:cntrl:]]/ }"
+    [[ -n "$update_marker_error" ]] || update_marker_error="a temporary file could not be made"
+    return 1
+  fi
+  # mktemp makes the file 0600; it is renamed over the marker's name, which
+  # replaces a regular file and is never written through a link.
+  if ! err="$({ printf 'record-sha256=%s\nreason=%s\nat=%s\n' "${sum%% *}" "$2" "$at" >"$tmp"; } 2>&1)" ||
+    ! err="$(chmod 600 -- "$tmp" 2>&1)" || update_refused_marker_blocked "$record" ||
+    ! err="$(mv -f -T -- "$tmp" "$marker" 2>&1)"; then
+    [[ -n "$update_marker_error" ]] || update_marker_error="${err//[[:cntrl:]]/ }"
+    [[ -n "$update_marker_error" ]] || update_marker_error="it could not be written"
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  return 0
+}
+
+# update_remove_refused_marker <record>: the marker beside <record> goes,
+# before the record is rewritten or renamed. A link is removed as a link;
+# anything else that is not a regular file is left, and is no marker to
+# Repair. A marker that cannot be removed names the record's old bytes, so
+# it no longer applies once the record is rewritten or renamed.
+update_remove_refused_marker() {
+  local marker="${1%/*}/${update_refused_marker_name}"
+  [[ -L "$marker" ]] || is_regular_non_symlink_file "$marker" || return 0
+  held_or_plain rm -f -- "$marker" 2>/dev/null || true
+  return 0
+}
+
+# update_refuse_unmatched <code> <record>...: the refusal of an unfinished
+# update whose record does not match what it left (#2021 A). A real run
+# writes the marker beside each record named, then refuses with Repair's
+# check as the one command; a plan-only run records nothing; a marker that
+# cannot be written still refuses, saying so. Never returns.
+update_refuse_unmatched() {
+  local code="$1" record head
+  shift
+  update_refusal_phrase "$code"
+  head="an earlier update in this folder did not finish, and ${update_refusal_phrase_text}, so nothing was touched."
+  if [[ "$plan_only" == 1 ]]; then
+    rollback_recovery_command=""
+    update_refuse_earlier retry "${head} A plan-only run records nothing: run the update itself, which records the reason for Repair."
+  fi
+  # Every name is checked before any marker is written.
+  for record in "$@"; do
+    if update_refused_marker_blocked "$record"; then
+      rollback_recovery_command=""
+      update_refuse_earlier retry "${head} The reason could not be recorded for Repair (${update_marker_error}); make sure this folder can be written to, then run the update again."
+    fi
+  done
+  for record in "$@"; do
+    if ! update_write_refused_marker "$record" "$code"; then
+      rollback_recovery_command=""
+      update_refuse_earlier retry "${head} The reason could not be recorded for Repair (${update_marker_error}); make sure this folder can be written to, then run the update again."
+    fi
+  done
+  update_refuse_repair "${head} The reason is recorded for Repair. Run Repair from this folder: it shows what stands and, where that is safe, offers to set the unfinished update aside."
+}
+
 # update_refuse_running <pid>: ruling I's line, before every other rule.
 update_refuse_running() {
   update_refuse_earlier retry "another update is running in this folder (process ${1//[[:cntrl:]]/}). Nothing was changed. Wait for it to finish, then run the update again if it is still needed."
 }
 
-# update_refuse_newer_release: ruling N, for the record in ur, whose
+# update_refuse_newer_release <record>: ruling N, for the record in ur, whose
 # to-image is the live image while this run installs another build. A
 # record with no readable to-version cannot name the pinned command.
 update_refuse_newer_release() {
   local version="${ur[to-version]:-}"
-  [[ "$version" =~ $semver_pattern ]] || update_refuse_repair "$update_does_not_match_text"
+  [[ "$version" =~ $semver_pattern ]] || update_refuse_unmatched record-fields "$1"
   rollback_recovery_command="ORBIT_VERSION=${version} ./update.sh"
   update_refuse_earlier retry "an earlier update in this folder, to ${version}, did not finish, and a newer version has been released since. Finish that update first: run the command below from this folder, then update again for the newer version.
 Orbit installer:   ${rollback_recovery_command}"
@@ -3890,22 +4004,22 @@ update_finish_rollback() {
   bounded_head 10 65536 "${dir}/update-record" 2>/dev/null && record_text="$held_out"
   # 1. The record: its step, reached, from-image, database-volume line and,
   # when the backup is to be restored, an absolute backup path.
-  case "$step" in stop | files | containers | data | health) ;; *) update_refuse_repair "$update_does_not_match_text" ;; esac
-  [[ "$reached" == committed || "$reached" == started ]] || update_refuse_repair "$update_does_not_match_text"
-  [[ -n "$from_image" && -n "${ur[database-volume]+set}" ]] || update_refuse_repair "$update_does_not_match_text"
-  [[ -z "$volume" || "$volume" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || update_refuse_repair "$update_does_not_match_text"
+  case "$step" in stop | files | containers | data | health) ;; *) update_refuse_unmatched record-fields "${dir}/update-record" ;; esac
+  [[ "$reached" == committed || "$reached" == started ]] || update_refuse_unmatched record-fields "${dir}/update-record"
+  [[ -n "$from_image" && -n "${ur[database-volume]+set}" ]] || update_refuse_unmatched record-fields "${dir}/update-record"
+  [[ -z "$volume" || "$volume" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || update_refuse_unmatched record-fields "${dir}/update-record"
   # 2. The backup is restored again unless the new build never ran or the
   # record says the earlier restore succeeded.
   if [[ "$reached" == started && "$step" != health ]]; then restore=1; fi
   if ((restore == 1)) && [[ "$backup" != /* || "$backup" == *[[:cntrl:]]* ]]; then
-    update_refuse_repair "$update_does_not_match_text"
+    update_refuse_unmatched record-fields "${dir}/update-record"
   fi
   # The copy of the previous files (#1987 decision 5), and the live image
   # one of the record's two.
-  update_files_copy_matches "${dir}/files" "$from_image" || update_refuse_repair "$update_does_not_match_text"
+  update_files_copy_matches "${dir}/files" "$from_image" || update_refuse_unmatched files-copy "${dir}/update-record"
   if read_environment_value_into ORBIT_IMAGE 2>/dev/null; then live_image="$environment_value"; fi
   [[ -n "$live_image" ]] && [[ "$live_image" == "$from_image" || ( -n "$to_image" && "$live_image" == "$to_image" ) ]] ||
-    update_refuse_repair "$update_does_not_match_text"
+    update_refuse_unmatched live-image "${dir}/update-record"
   # T: no staging folder here, or the guard alone in its exact shape.
   saved_options="$(shopt -p nullglob)" || true
   shopt -s nullglob
@@ -3917,7 +4031,7 @@ update_finish_rollback() {
     # one, or fills the other again.
     if ! { ((${#staging_entries[@]} == 1)) && [[ "${staging_entries[0]}" == "$update_guard_name" ]] &&
       { update_guard_exact || update_guard_emptied || update_guard_half_made; }; }; then
-      update_refuse_repair "$update_does_not_match_text"
+      update_refuse_unmatched staging-folder "${dir}/update-record"
     fi
   fi
   # No restore under way: the installer never touches one. Its journal is
@@ -4067,6 +4181,8 @@ update_finish_rollback() {
     [[ "${quoted_dir##*.}" =~ ^[1-9][0-9]{0,9}$ && "${quoted_dir##*.}" != "$$" && ! -e "/proc/${quoted_dir##*.}" ]] || continue
     held_or_plain rm -f -- "$quoted_dir" 2>/dev/null || true
   done
+  # #2021: the refusal's marker goes before the record is rewritten.
+  update_remove_refused_marker "${dir}/update-record"
   if ! update_write_record rolling-back "$step"; then
     deploy_lock_release
     hold_end
@@ -4255,7 +4371,7 @@ update_read_earlier_records() {
     return 0
   fi
   # I: more than one: nothing is chosen between them.
-  ((${#active[@]} == 1)) || update_refuse_repair "$update_does_not_match_text"
+  ((${#active[@]} == 1)) || update_refuse_unmatched records-several "${active[@]}"
   path="${active[0]}"
   dir="${path%/update-record}"
   update_parse_record "$path" || update_refuse_repair "$update_does_not_match_text"
@@ -4290,20 +4406,20 @@ update_read_earlier_records() {
     # Near that shape but not it, or an unmarked folder with no whole copy.
     if ((staging_count == 1 && staging_real == 1)) && { update_staging_partial_seen "$staging_path" ||
       [[ "$staging_marked" == 0 && "$staging_original" == 0 ]]; }; then
-      update_refuse_repair "$update_does_not_match_text"
+      update_refuse_unmatched staging-folder "$path"
     fi
     # G's rows with no files/ copy: the staging folder says where the
     # engine stopped. Unmarked: while writing. Marked with the previous
     # files still in it: inside the commit, after the commit point.
     # #2010: either only for a verified copy.
     if ((staging_count == 1 && staging_real == 1 && staging_marked == 0)); then
-      update_staging_signed "$staging_path" || update_refuse_repair "$update_does_not_match_text"
+      update_staging_signed "$staging_path" || update_refuse_unmatched staging-folder "$path"
       update_refuse_repair "$update_stopped_writing_text"
     fi
     if ! ((staging_count == 1 && staging_real == 1 && staging_original == 1)) ||
       [[ ! -d "${staging_path}/rollback/original" || -L "${staging_path}/rollback/original" ]] ||
       ! update_staging_signed "$staging_path"; then
-      update_refuse_repair "$update_does_not_match_text"
+      update_refuse_unmatched staging-folder "$path"
     fi
     update_resume_staging_action=finish
     files="${staging_path}/rollback/original"
@@ -4315,7 +4431,7 @@ update_read_earlier_records() {
       update_resume_staging_action=unfinished
     elif ((staging_count == 1 && staging_real == 1)) && update_staging_partial_seen "$staging_path"; then
       # Near that shape but not it.
-      update_refuse_repair "$update_does_not_match_text"
+      update_refuse_unmatched staging-folder "$path"
     elif [[ "$state" != backed-up ]] && ((staging_count == 1 && staging_real == 1)) && update_staging_unverified "$staging_path"; then
       # #2010: a copy with no sign (only this release's own, stopped
       # between the rename and the sign, under these records): once
@@ -4332,7 +4448,7 @@ update_read_earlier_records() {
         update_copy_names_image "${staging_path}/rollback/original" "${ur[to-image]:-}"; then
         update_refuse_repair "$update_stopped_again_text"
       fi
-      update_refuse_repair "$update_does_not_match_text"
+      update_refuse_unmatched staging-folder "$path"
     fi
     # A marked staging folder goes before the apply run, which would refuse
     # it: one holding nothing to restore from, or (M a) under a committed or
@@ -4341,27 +4457,27 @@ update_read_earlier_records() {
     # other is not known.
     [[ "$update_resume_staging_action" == unfinished || "$update_resume_staging_action" == unverified ]] ||
       ((staging_count == 1 && staging_real == 1 && staging_marked == 1)) ||
-      update_refuse_repair "$update_does_not_match_text"
+      update_refuse_unmatched staging-folder "$path"
     if [[ "$update_resume_staging_action" == unfinished || "$update_resume_staging_action" == unverified ]]; then
       :
     elif ((staging_original == 0)); then
       update_resume_staging_action=remove
     else
       # #2010: M (a)'s discard needs the verified copy.
-      [[ "$state" != backed-up ]] || update_refuse_repair "$update_does_not_match_text"
-      update_staging_signed "$staging_path" || update_refuse_repair "$update_does_not_match_text"
+      [[ "$state" != backed-up ]] || update_refuse_unmatched staging-folder "$path"
+      update_staging_signed "$staging_path" || update_refuse_unmatched staging-folder "$path"
       update_resume_staging_action=discard
     fi
   fi
   update_resume_staging="$staging_path"
   # The copy is the previous files, the folder holds the new ones, and this
   # run installs the build the record was going to.
-  update_files_copy_matches "$files" "$from_image" || update_refuse_repair "$update_does_not_match_text"
+  update_files_copy_matches "$files" "$from_image" || update_refuse_unmatched files-copy "$path"
   [[ -n "${ur[to-image]:-}" && "${ur[to-image]}" == "$live_image" ]] ||
-    update_refuse_repair "$update_does_not_match_text"
+    update_refuse_unmatched live-image "$path"
   # N: this run carries the update on only with the build it was going to;
   # a newer release since is refused with the pinned update as the way out.
-  [[ "${ur[to-image]}" == "$resolved_reference" ]] || update_refuse_newer_release
+  [[ "${ur[to-image]}" == "$resolved_reference" ]] || update_refuse_newer_release "$path"
   # Never resumed without its recovery point.
   update_resume_backup="${ur[backup]:-}"
   if [[ "$update_resume_backup" != /* || "$update_resume_backup" == *[[:cntrl:]]* ]] ||
@@ -4386,7 +4502,7 @@ update_read_earlier_records() {
   if [[ -n "${ur[database-volume]+set}" ]]; then
     update_resume_volume="${ur[database-volume]}"
     [[ -z "$update_resume_volume" || "$update_resume_volume" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] ||
-      update_refuse_repair "$update_does_not_match_text"
+      update_refuse_unmatched record-fields "$path"
     update_resume_volume_known=1
   fi
   update_resume=1
@@ -4580,6 +4696,8 @@ update_take_over_record() {
     update_record_volume_known=1
   fi
   [[ "$new_state" != backed-up ]] || new_state=committed
+  # #2021: the refusal's marker goes before the record is rewritten.
+  update_remove_refused_marker "${update_resume_dir}/update-record"
   if ! update_write_record "$new_state"; then
     rm -f -- "$own_record" && rmdir -- "$own_dir" 2>/dev/null || true
     update_record=""
