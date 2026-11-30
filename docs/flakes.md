@@ -370,13 +370,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-23 · !1453 9338b5a3f · pipeline 5244 / fast (job 62788) · `installer rehearsal never reached the pause`, then the file's clean-up hit `ENOTEMPTY` removing its temp root, on a loaded runner; the change touches no installer code. First sighting.
 
-## tests/unit/archive-slot.test.mjs "an upload that drips for a long time (#1390) > is never cut while it keeps moving, however long it takes, and the slot stays held until the caller releases it" — #2003
-
-- 2026-11-21 · local, fix/1943-audit-h-held on 1c35745f (nothing near the archive slot) · full `npx vitest run` with 8 workers, 1668 s on a shared host · the stall timer fired (`The archive failed to upload`, archive-slot.js:314) while the drip was still moving. The file alone passed right after. First sighting.
-- 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 2/2 (job 67826, a second retry) · the same stall-timer error at archive-slot.js:314 on a loaded runner; the change touches neither. Second sighting.
-- 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 2/2 (job 70037, retried as job 70169, result pending) · the same stall-timer error at archive-slot.js:314 (`The archive failed to upload`) while the drip was still moving; host load about 6. Third sighting: needs an issue.
-- 2026-11-29 · batch-a 5a8446a90 (the base-image pin and the change-log date only) · pipeline 5898 / fast 2/2 retry (job 71837, retried as job 71859) · the same stall-timer error at archive-slot.js:314 while the drip was still moving, on a loaded runner; the change touches neither. Fourth sighting (#2003).
-
 ## archive-slot.spec.ts:171 "while one archive upload is in progress a second is refused at once, and goes through after it ends" — mobile-webkit
 
 - 2026-11-01 · 6299c4fa (`deps/1565-sveltekit-3`, #1565; the SvelteKit 3 upgrade) · browser e2e run on this branch · failed, then passed on a rerun of unchanged code. First sighting.
@@ -510,10 +503,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-15 · fix/1834-undo-copies 605f583e (a one-line change in install.sh's SMTP undo copy, not on the interrupt path) · pipeline 4220 / fast (job 51469) · failed in the same loaded job that hit the 20-minute limit; it passed in pipeline 4212 / fast (job 51358) on cb70f4e1, and passed twice locally on 605f583e. First sighting.
 
-## src/server/documents/image-sandbox.test.ts "accepts a 1x1 JPEG/PNG padded to the size limit ..." (:185) — #2003
-
-- 2026-11-18 · !1371 batch-a 5866edd4 (the batch-a dev gate: pins and exceptions only, nowhere near the image sandbox) · pipeline 4563 / fast (job 55116) · "expected 'structure_check_unavailable' to be 'supported_structure'" in a 1320 s job on a loaded runner: the child decode did not answer in time. The image-sandbox files are unchanged since, and the fast job passed on !1371's next pipeline and on !1395. First sighting.
-
 ## src/server/documents/validation.test.ts "structural document classification > answers an image's page count as 1 (#1436 D8)" (:80)
 
 - 2026-11-26 · !1487 fix/1933-fast-shards 1415c6f7 (CI shard layout, integration shards and a base-image re-pin; nowhere near the image sandbox) · pipeline 5531 / fast 1/2 (job 66646) · received `{ reason: "structure_check_unavailable" }` instead of `supported_structure` with `pageCount: 1`, in a 774 s shard on a loaded runner: the child decode did not answer in time, the same symptom as the image-sandbox tests made clock-independent in #2003. Retried as job 66729, which failed on a different test (below). First sighting.
@@ -562,10 +551,6 @@ timeout on this one case rather than a global raise.
 ## classify (CI job) "fails at its last step with exit 1 and no message"
 
 - 2026-11-20 · !1439 7b273238 · pipeline 4965 / classify (job 59524) · the step after `fast_checks: stands on job 59091` exited 1 with nothing printed. Retried as job 59552, passed. First sighting.
-
-## scripts/check-svelte-server-parse.test.mjs "the client output check (#1267) > passes every component in web/src today" — #2003
-
-- 2026-11-20 · !1433 80582f500 · pipeline 4912 / fast (job 58965) · the check was killed at its 30 s deadline without exiting on a loaded runner. Passed in the retry (job 59031). First sighting.
 
 ## src/lib/backup-restore-cli.test.ts "runBackup > O2-R3: a SIGTERM while the adapter is dumping leaves the .orbit-backup.* scratch in place, and the next runBackup removes it"
 
@@ -649,12 +634,6 @@ timeout on this one case rather than a global raise.
 ## tests/integration/reviewed-intake-route-retry.test.ts (whole file: Postgres connection ended)
 
 - 2026-11-21 · !1457 batch-b 1eb93654 · pipeline 5167 / integration 2/4 (job 61923) · `write CONNECTION_ENDED postgres:5432` in `delete from "instance_authority"`, then 15 s timeouts and further CONNECTION_ENDED errors in the same file; the change touches none of it. First sighting.
-
-## scripts/install.interrupts-journal.test.mjs "B21: dated folder names never collide: an existing name is skipped, never reused or emptied; past -9 the install is refused at the start" — #1992
-
-- 2026-11-22 · !1457 batch-b 3d2a694c · pipeline for !1457 / fast (job 62291) · failed after 74 s on a loaded runner, with two other long shell-driven tests in the same run; the change touches none of it. First sighting.
-- 2026-11-24 · !1466 1ca05f76 · pipeline 5303 / fast (job 63701) · failed after 47 s on a loaded runner; the change touches none of it. Passed on retry (job 63755).
-- 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 2/2 (job 68860, a retry) · `Test timed out in 45000ms` after 55.0 s (13.3 s in job 68775 on the same commit); the only failure of 8,845, in a 984 s shard with the host load about 2 falling to 1.2, so load does not explain it. Third sighting: #1992.
 
 ## scripts/repair-retire-smtp-1817.test.mjs "7: a retirement interrupted at step=backed-up is refused while a journal exists, record and secret stay, and a later clean run finishes"
 
@@ -844,13 +823,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 2/2 (job 67705) · `Hook timed out in 10000ms` on a loaded runner (load about 12), the only failure of 8,874; the change touches none of it. Passed twice locally on the same commit. First sighting.
 
-## scripts/check-svelte-server-parse.test.mjs "the client output check (#1267) > passes every component in web/src today" — #2003
-
-- 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 1/2 (job 67812, a retry) · `check-svelte-server-parse.mjs over web/src: the child was killed after its 30000ms deadline` on a loaded runner; the change (batch-a's dev catch-up) touches neither. First sighting.
-- 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · `check-svelte-server-parse.mjs over web/src: the child was killed after its 30000ms deadline`; host load about 6. Third sighting (the first two are under the earlier heading of this name and the line above: 2026-11-20, !1433, pipeline 4912, job 58965; 2026-11-26, !1507, pipeline for !1507, job 67812): needs an issue.
-- 2026-11-28 · !1518 4da8d1e1 · pipeline 5735 / fast 1/2 retry (job 70168, retried again as job 70195) · the same 30000ms child deadline over web/src, the only failure in the shard, load average about 4. Fourth sighting (#2003).
-- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / fast 1/2 (job 70973, retried as job 71083, green) · `check-svelte-server-parse.mjs over web/src: the child was killed after its 30000ms deadline`; the job started at load average 38.55 on 32 CPUs. Fifth sighting (#2003; its fix is built but not yet on dev).
-
 ## scripts/install.model-and-restarts.test.mjs "install.sh: the confirmed model download (#1456 decision, #1474) > when the download succeeds: it runs through the orbit-ollama-model-pull service"
 
 - 2026-11-26 · !1507 batch-a 854aab78 · pipeline for !1507 / fast 2/2 (job 67813, a retry) · `expected 1 to be +0` on a loaded runner, the only failure of 8,874, a different test from the first run's; the change touches none of it. First sighting.
@@ -917,10 +889,6 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 
 - 2026-11-28 · !1516 a8bc7928 (CI and readiness scripts, a policy JSON, a test harness and the changelog; touches neither test) · pipeline 5705 / fast 1/2 (job 69568, a 1054 s run) · the step smtp-owner-write "timed out after 2 s and was stopped", so the checkpoint was reported as failed; host load about 34-100 after a reboot. Retried as job 69686. Second sighting: the first is in batch-a's copy of this file (2026-11-26, !1497, pipeline 5496, job 66225) and joins this heading when batch-a lands.
 - 2026-11-28 · !1519 a228319a (batch-a into dev; same tree as !1518) · pipeline 5754 / job 70211, retried as job 70324 · `AssertionError` whose message is the repair's "pre-rotation checkpoint created and verified" output; host load about 5 to 8. Second sighting.
-
-## scripts/install.backups.test.mjs "install.sh: the rollback lists first, stops briefly and names the real cause (R1) > a slow but healthy `compose down` (4 s) is not a timeout: the rollback completes, no cause line, all three volumes removed (guards FR2)"
-
-- 2026-11-28 · !1516 a8bc7928 (CI and readiness scripts, a policy JSON, a test harness and the changelog; no installer code) · pipeline 5705 / fast 1/2 (job 69568, a 1054 s run) · `expected 'Orbit installer: Free space: 53211 MB…' not to contain 'Docker did not finish within'`: the test took 15.9 s and the fake's 4 s `compose down` overran the 8 s limit; host load about 34-100 after a reboot. Third sighting: the first two are in batch-a's copy of this file (2026-10-23, !1088, pipeline 2932, job 38895; 2026-11-26, !1498, pipeline 5558, job 67132), and a third sighting gets an issue, which is not filed yet.
 
 ## web/tests/fidelity/pocket-home-drawers.spec.js:280 "the north star rests in the dial's corner, floats once the dial has scrolled off, and comes back"
 
