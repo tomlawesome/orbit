@@ -19,8 +19,6 @@ import {
   runInstall,
   runInstallOnTerminal,
   eventLines,
-  recognisedVolume,
-  resolvedReference,
   dockerErrorBound,
   dockerReason,
   controlCharacters,
@@ -60,18 +58,25 @@ describe("install.sh: the UI helper it sources after the commit (guarantee #5)",
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("The deployment's installer UI helper is unavailable.");
-    expect(result.stdout).toMatch(/state=failed reason=failure action=retry/);
+    // #1987 (decisions B, 5, 7, J): the update rolls back; the fake engine leaves no files/ copy, so decision 5 stops it.
+    // Orbit is stopped by a compose stop that ran (J), and the one command is the repair line.
+    expect(result.stdout).toMatch(/^update rollback result=incomplete files=kept containers=stopped data=unchanged backup=/mu);
+    expect(result.stdout).toContain("recovery-command: bash scripts/repair.sh --check");
+    expect(result.stdout).toMatch(/state=failed reason=failure action=repair .*recovery=command/u);
     // Starts nothing: the only compose calls are #1779's pre-engine readiness
-    // check (the read-only pg_isready probe and the single preflight one-off)
-    // and #1986's measuring one-off (`update --measure`, a read-only mount of the
+    // check (the read-only pg_isready probe and the single preflight one-off),
+    // #1986's measuring one-off (`update --measure`, a read-only mount of the
     // folder, made once before the plan run now that a run with no action on an
-    // installed folder is a menu-chosen update). No up, start, restart, pull,
-    // down or anything after the engine.
+    // installed folder is a menu-chosen update), and the rollback's one stop of
+    // the whole stack. No up, start, restart, pull, down or anything else after
+    // the engine.
     const composeCalls = result.calls.split("\n").filter((line) => line.includes("compose --project-name"));
+    const stops = composeCalls.filter((line) => / stop$/u.test(line));
+    expect(stops, "containers=stopped needs a compose stop that ran").toHaveLength(1);
     const probes = composeCalls.filter((line) => / exec -T orbit-db\b.*pg_isready/u.test(line));
     const preflights = composeCalls.filter((line) => / run --rm --no-deps -T .*--entrypoint node orbit-app \/opt\/orbit\/cli\/orbit\.js update --preflight /u.test(line));
     const measures = composeCalls.filter((line) => / run --rm --no-deps -T .* -v \S+:\/orbit-deploy:ro .*--entrypoint node orbit-app \/opt\/orbit\/cli\/orbit\.js update --measure\b/u.test(line));
-    expect(composeCalls.filter((line) => !probes.includes(line) && !preflights.includes(line) && !measures.includes(line))).toEqual([]);
+    expect(composeCalls.filter((line) => !probes.includes(line) && !preflights.includes(line) && !measures.includes(line) && !stops.includes(line))).toEqual([]);
     expect(preflights.length).toBeLessThanOrEqual(1);
     expect(measures.length).toBeLessThanOrEqual(1);
     expect(composeCalls.join("\n")).not.toMatch(/ (up|start|restart|down|pull|create) /u);
@@ -161,14 +166,53 @@ describe("install.sh: what it holds by its source", () => {
 
   it("documents the configuration and database recovery identity contract", () => {
     const procedure = readFileSync(join(repositoryRoot, "docs", "installer-guarantees.md"), "utf8");
-    expect(procedure).toContain('preupgrade_config="$preupgrade_dir/orbit-pre-upgrade.env"');
-    expect(procedure).toContain('chmod 600 "$preupgrade_config"');
-    expect(procedure).toContain("configuration or pre-start failure automatically restores");
-    expect(procedure).toContain(".orbit-install-staging.*");
-    expect(procedure).toContain('cp -- "$preupgrade_config" .env-orbit');
-    expect(procedure).toContain('bash scripts/restore.sh "$backup_path"');
-    expect(procedure).toContain('rm -f -- "$preupgrade_config"');
-    expect(procedure).toContain("validated `COMPOSE_PROJECT_NAME`");
+    const heading = "### Before and after an upgrade\n";
+    expect(procedure).toContain(heading);
+    const after = procedure.slice(procedure.indexOf(heading));
+    const section = after.slice(0, after.indexOf("\n---\n"));
+    expect(section).toContain("configuration or pre-start failure automatically restores");
+    expect(section).toContain(".orbit-install-staging.*");
+    expect(section).toContain("validated `COMPOSE_PROJECT_NAME`");
+    expect(section).toContain("bash scripts/configure.sh --migrate --orbit-image");
+  });
+
+  it("drops the manual backup and rollback blocks from the upgrade section (#1989)", () => {
+    const procedure = readFileSync(join(repositoryRoot, "docs", "installer-guarantees.md"), "utf8");
+    for (const removed of [
+      "orbit-pre-upgrade.env",
+      '"$preupgrade_config"',
+      'chmod 600 "$preupgrade_config"',
+      'cp -- "$preupgrade_config" .env-orbit',
+      'bash scripts/restore.sh "$backup_path"',
+      'rm -f -- "$preupgrade_config"',
+      'bash scripts/backup.sh --verify "$backup_path"',
+    ]) {
+      expect(procedure, removed).not.toContain(removed);
+    }
+    expect(procedure).not.toMatch(/\$preupgrade_/u);
+  });
+
+  it("summarises the update's own recovery steps, each pointing at its numbered guarantee (#1989)", () => {
+    const procedure = readFileSync(join(repositoryRoot, "docs", "installer-guarantees.md"), "utf8");
+    const after = procedure.slice(procedure.indexOf("### Before and after an upgrade\n"));
+    const section = after.slice(0, after.indexOf("\n---\n"));
+    expect(section).toContain("There is nothing to run by hand before or after it.");
+    for (const [step, number] of [
+      ["The backup before any change", 70],
+      ["The room rule", 72],
+      ["The health gate", 65],
+      ["The rollback", 65],
+      ["The update record", 70],
+      ["The resume", 73],
+    ]) {
+      expect(section, step).toContain(`**${step}** (guarantee ${number})`);
+    }
+    expect(section).toContain("If the update's rollback cannot finish, it leaves Orbit stopped");
+    expect(section).toContain("(upgrades-and-backups.md#go-back-after-a-failed-update)");
+    const installSection = procedure.slice(procedure.indexOf("\n## install.sh "), procedure.indexOf("\n## repair.sh "));
+    for (const number of [65, 70, 72, 73]) {
+      expect(installSection, `guarantee ${number} in the install.sh section`).toMatch(new RegExp(`\\n${number}\\. An update `, "u"));
+    }
   });
 });
 
@@ -295,73 +339,6 @@ describe("install.sh: a failed fresh install leaves its folder as it found it (#
     expect(runInstall(targetDir, environment).status).toBe(0);
   });
 
-  // An update that stopped after the engine's commit rolls forward and undoes
-  // nothing (guarantee #65). The commit writes one more line, the record of the
-  // build that was running; everything else is as the update found it.
-  it("never rolls back an update: a failed start keeps the committed deployment and its files, the record of the running build included", () => {
-    const targetDir = makeTarget();
-    makePreprovisionedDeployment(targetDir);
-    expect(runInstall(targetDir).status).toBe(0);
-    const before = treeSnapshot(targetDir);
-    const own = recognisedVolume("orbit");
-    const environment = { FAKE_VOLUMES: own.volume, FAKE_PS: JSON.stringify(own.ps), FAKE_CONTAINER_IMAGES: JSON.stringify(own.images) };
-    const result = runInstall(targetDir, { ...environment, FAKE_COMPOSE_UP_FAIL: "1" }, ["--update"]);
-    expect(result.status).toBe(1);
-    expect(result.calls).not.toContain("volume rm");
-
-    const after = treeSnapshot(targetDir);
-    const decode = (entry) => {
-      const [mode, content] = [entry.slice(0, entry.indexOf(":")), entry.slice(entry.indexOf(":") + 1)];
-      return { mode, text: Buffer.from(content, "base64").toString("utf8") };
-    };
-    // #1985: an update that did not finish keeps what it took: its backup, its record and the files copy of the
-    // previous managed files. Those are the only additions; nothing else differs from before.
-    const added = Object.keys(after).filter((path) => !(path in before));
-    const kept = added.filter((path) => /^orbit-install-backups\/[^/]+\/(files(\/|$)|update-record$)/u.test(path));
-    const backupEntries = added.filter((path) => !kept.includes(path));
-    expect(backupEntries).toHaveLength(4);
-    expect(backupEntries[0]).toBe("backups/");
-    expect(backupEntries[1]).toMatch(/^backups\/orbit-\d{8}-\d{6}\.tar$/u);
-    expect(backupEntries[2]).toBe("orbit-install-backups/");
-    expect(backupEntries[3]).toMatch(/^orbit-install-backups\/\d{8}T\d{6}Z(-\d+)?\/$/u);
-    const stampDir = backupEntries[3];
-    // The record says the start was reached (state=started: written just before compose up) and names the backup.
-    const record = readFileSync(join(targetDir, stampDir, "update-record"), "utf8");
-    expect(record).toMatch(/^state=started$/mu);
-    expect(record.split("\n").find((line) => line.startsWith("backup="))?.endsWith(`/${backupEntries[1]}`)).toBe(true);
-    // The files copy holds the previous managed files, byte for byte and mode for mode, and only files that were there before.
-    const copied = kept.filter((path) => path.startsWith(`${stampDir}files`));
-    expect(copied).toContain(`${stampDir}files/`);
-    expect(copied).toContain(`${stampDir}files/.env-orbit`);
-    for (const path of copied) {
-      // Folders in the copy are the private (0700) parents the rollback area makes; the files are what is kept.
-      if (path.endsWith("/")) {
-        expect(after[path], path).toBe("700");
-        continue;
-      }
-      expect(after[path], path).toBe(before[path.slice(`${stampDir}files/`.length)]);
-    }
-    expect(kept.filter((path) => !copied.includes(path))).toEqual([`${stampDir}update-record`]);
-    const { [".env-orbit"]: committedEnvironment, ...otherEntries } = Object.fromEntries(Object.entries(after).filter(([path]) => path in before));
-    const { [".env-orbit"]: previousEnvironment, ...otherEntriesBefore } = before;
-    expect(otherEntries).toEqual(otherEntriesBefore);
-    expect(decode(committedEnvironment).mode).toBe(decode(previousEnvironment).mode);
-    expect(decode(committedEnvironment).text).toBe(`${decode(previousEnvironment).text}ORBIT_PREVIOUS_IMAGE=${resolvedReference}\n`);
-
-    // Rolled forward, not undone: the file the commit left is one the installer
-    // accepts and runs again.
-    // #1985 (note 72862, decision 6): the failed start kept its record, so the next run in the folder keeps it aside as
-    // update-record.stopped and says so in exactly one line on stderr, and nothing else.
-    const retried = runInstall(targetDir, environment, ["--update"]);
-    const prefix = "Orbit installer: an earlier update in this folder did not finish; its record is kept as ";
-    const lines = retried.stderr.split("\n").filter(Boolean);
-    expect(lines[0].startsWith(prefix)).toBe(true);
-    expect(lines[0].endsWith(`${stampDir}update-record.stopped.`)).toBe(true);
-    // And one more, today's: the failed update's rollback area is not removed, because it holds the kept files copy and the record.
-    expect(lines, retried.stderr).toHaveLength(2);
-    expect(lines[1]).toContain(`${stampDir.slice(0, -1)}  not removed: it holds something besides undo copies`);
-    expect(retried.status).toBe(0);
-  });
 
 });
 

@@ -4,6 +4,8 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { svelteCompile } from "../support/svelte-compiled.mjs";
 import { anyUnsaved } from "../../web/src/lib/unsaved.js";
 /* One shared registry instance for the test and the compiled pocket (a plain import would load it twice, #1879 W-S1). */
 vi.mock("../../web/src/lib/unsaved.js", async (orig) => await orig());
@@ -248,7 +250,7 @@ let compiledDir;
 let compiledPocket;
 
 beforeAll(async () => {
-  const { compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href);
+  const compile = await svelteCompile();
   const file = join(web, "src/routes/create/pocket.svelte");
   const quoted = (/** @type {string} */ path) => JSON.stringify(path);
   const js = compile(readFileSync(file, "utf8"), { filename: file, generate: "client", dev: false }).js.code

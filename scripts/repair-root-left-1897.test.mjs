@@ -57,6 +57,7 @@ function identicalFolder() {
   const original = join(staging, "rollback", "original");
   mkdirSync(original, { recursive: true, mode: 0o700 });
   for (const dir of [staging, join(staging, "rollback"), original]) chmodSync(dir, 0o700);
+  writeFileSync(join(staging, "rollback", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
   const present = MANAGED.filter((path) => existsSync(join(targetDir, path)));
   const copied = spawnSync("cp", ["-a", "--parents", ...present, original], { cwd: targetDir, encoding: "utf8" });
   if (copied.status !== 0) throw new Error(copied.stderr);

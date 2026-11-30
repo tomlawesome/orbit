@@ -36,6 +36,7 @@ import {
   recoveryCommands,
   modelUpdateFixture,
   appendLocalModelProfile,
+  expectRecoveryCommand,
 } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
@@ -152,11 +153,14 @@ describe("install.sh: audit Lows on the model download", () => {
   });
 });
 
-describe("install.sh: an update's failures are unchanged by the decision (#1456 decision)", () => {
+// #1987 (note 74182, point 11): after the commit an update whose new build fails the gate is rolled
+// back. Here the probe fails for both builds (the update is to the same release), so the rollback is
+// attempted, cannot finish, and the run ends `repair` with the one recovery command (decision 7).
+describe("install.sh: an update's failures after the commit start the rollback (#1987, replacing the #1456 decision)", () => {
   it.each([
     ["the database exited", "orbit-db", { status: "exited", exitCode: 1, restarts: 3 }],
     ["the application is still running but not ready", "orbit-app", { status: "running", health: "starting" }],
-  ])("when %s during an update: no rollback, files kept, `repair`", (_name, service, facts) => {
+  ])("when %s during an update: the rollback runs, cannot finish, files kept, `repair` with the repair command", (_name, service, facts) => {
     const targetDir = makeTarget();
     makePreprovisionedDeployment(targetDir);
     expect(runInstall(targetDir).status).toBe(0);
@@ -180,7 +184,11 @@ describe("install.sh: an update's failures are unchanged by the decision (#1456 
     expect(result.calls).not.toContain("volume rm");
     expect(result.calls).not.toContain(" down ");
     expect(Object.keys(treeSnapshot(targetDir))).toEqual(expect.arrayContaining(Object.keys(before)));
-    expect(eventLines(result.stdout).some((line) => /^phase=rollback /.test(line))).toBe(false);
+    const rollbackEvents = eventLines(result.stdout).filter((line) => /^phase=rollback /.test(line));
+    expect(rollbackEvents.some((line) => / state=running /.test(line)), "a rollback running event").toBe(true);
+    expect(rollbackEvents.some((line) => / state=completed /.test(line))).toBe(false);
+    expect(result.stdout.split("\n").some((line) => line.startsWith("update rollback result=incomplete "))).toBe(true);
+    expectRecoveryCommand(result, "bash scripts/repair.sh --check", "repair");
   });
 });
 

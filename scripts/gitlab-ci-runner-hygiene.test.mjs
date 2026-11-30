@@ -42,6 +42,8 @@ describe("in-job Docker daemons clean up after themselves (#823)", () => {
         "upgrade_cell",
         // #1666: the launcher cell runs the old install and the update on its own daemon.
         "upgrade_cell_launcher",
+        // #1987: the rollback cell runs the old install, the failed update and the rollback on its own daemon.
+        "upgrade_cell_rollback",
       ].sort(),
     );
   });

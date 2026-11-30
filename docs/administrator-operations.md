@@ -643,6 +643,14 @@ neither is a copy the SMTP retirement still needs (one named by
 `.orbit-smtp-retirement`, or a marked copy while the retirement is still
 due). `moved/`, `engine/` and `originals/`, recovery bundles, `backup.sh`
 archives and anything outside `orbit-install-backups/` are never touched.
+While an update is unfinished, its dated folder holds `update-record`, the
+record of how far it got, and `files/`, its copy of the files it replaced
+(`.env-orbit` and `.orbit-secrets/` among them), which a rollback puts back;
+both go once the update is healthy or rolled back, and a folder with an
+`update-record` in it is never offered. When a later update sets a stopped
+update's record aside as `update-record.stopped`, that folder, with its
+`files/` and `update-added/` (no link anywhere inside), is offered with the
+other undo copies.
 
 - **On a terminal** (the terminal can be opened and the update's messages
   go to it), after the list the update says plainly that removing them is

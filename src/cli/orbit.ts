@@ -62,6 +62,7 @@ import {
   type CorrespondenceReports,
   type RestoreDockerAdapter,
   type RestoreDurabilityHooks,
+  answerRestoreOwnerCheck,
   deriveRestorePaths,
   recoverRestore,
 } from "../lib/restore-engine";
@@ -917,6 +918,7 @@ function commandBackup(deployDir: string, args: string[], directories: BackupRes
     backupDirectory: paths.backupDirectory,
     documentKekHex: () => readDocumentKekHex(paths.documentKekFile),
     documentKekFile: paths.documentKekFile,
+    deploymentDirectory: deployDir,
     adapter,
     now: new Date(),
   });
@@ -946,17 +948,25 @@ function readImageMigrationHashes(): string[] {
 function commandRestore(deployDir: string, args: string[], directories: BackupRestoreDirectories): never {
   requireDeploymentContext("restore");
   const paths = resolveBackupRestorePaths(deployDir, directories);
-  const restorePaths = deriveRestorePaths(paths.backupDirectory, paths.documentKekFile);
+  const restorePaths = deriveRestorePaths(paths.backupDirectory, paths.documentKekFile, deployDir);
   const adapter = createInContainerAdapter();
   const { hooks, testHooks } = restoreTestHooksFromEnvironment();
+  // #2014: only exactly `yes` claims a journal that names no install; the engine decides that.
+  const restoreClaim = process.env.ORBIT_RESTORE_CLAIM;
 
-  const usage = "orbit: usage: orbit restore [--yes] <backup.tar> | orbit restore --preflight <backup.tar> | orbit restore --recover | orbit restore --finish";
+  const usage =
+    "orbit: usage: orbit restore [--yes] <backup.tar> | orbit restore [--owner-check] --preflight <backup.tar> | orbit restore [--owner-check] --recover | orbit restore [--owner-check] --finish | orbit restore --owner-check";
   let yesFlag = false;
   let recoverMode = false;
   let finishMode = false;
   let preflightOnly = false;
+  let ownerCheck = false;
   let backupFile: string | undefined;
   for (const arg of args) {
+    if (arg === "--owner-check") {
+      ownerCheck = true;
+      continue;
+    }
     if (arg === "--yes") {
       yesFlag = true;
       continue;
@@ -982,24 +992,41 @@ function commandRestore(deployDir: string, args: string[], directories: BackupRe
   // --preflight only validates (amendment E3a): it never asks, so --yes has
   // nothing to answer, and it never recovers.
   if (preflightOnly && (yesFlag || recoverMode)) fail("orbit: usage: --preflight accepts neither --yes nor --recover");
+  // #2014: restore.sh asks whose restore it is before it writes its marker or
+  // stops Orbit. Exit 0 is "go on"; a refusal is printed like any other. With
+  // --preflight the bundle check follows in the same run.
+  if (ownerCheck && yesFlag) fail("orbit: usage: --owner-check does not accept --yes");
+  if (ownerCheck && !preflightOnly && backupFile !== undefined) fail("orbit: usage: --owner-check takes a backup only with --preflight");
 
   // The shell runs --finish once Orbit is healthy on the restored data.
   if (finishMode) {
     if (backupFile !== undefined || yesFlag || recoverMode || preflightOnly) fail("orbit: usage: --finish accepts no other arguments");
-    runFinishRestore({ paths: restorePaths });
+    if (ownerCheck) {
+      answerRestoreOwnerCheck(restorePaths, "finish", restoreClaim);
+      process.exit(0);
+    }
+    runFinishRestore({ paths: restorePaths, restoreClaim });
     process.exit(0);
   }
 
   if (recoverMode) {
     if (backupFile !== undefined || yesFlag) fail("orbit: usage: --recover accepts no other arguments");
+    if (ownerCheck) {
+      answerRestoreOwnerCheck(restorePaths, "recover", restoreClaim);
+      process.exit(0);
+    }
     const workDir = mkdtempSync(join(tmpdir(), "orbit-restore-recover-"));
     withScratchDirectory(workDir, () => {
-      runRecoverRestore({ adapter, paths: restorePaths, workDir, hooks });
+      runRecoverRestore({ adapter, paths: restorePaths, workDir, hooks, restoreClaim });
       writeResult("Orbit recovery completed; the prior database, document tree, and key state were restored.");
     });
     process.exit(0);
   }
 
+  if (ownerCheck) {
+    answerRestoreOwnerCheck(restorePaths, "restore", restoreClaim);
+    if (!preflightOnly) process.exit(0);
+  }
   if (backupFile === undefined) fail(usage);
   const imageMigrationHashes = readImageMigrationHashes();
   const documentKekHex = readDocumentKekHex(paths.documentKekFile);
@@ -1018,6 +1045,7 @@ function commandRestore(deployDir: string, args: string[], directories: BackupRe
       hooks,
       testHooks,
       preflightOnly,
+      restoreClaim,
     });
     // A passed preflight prints nothing: restore.sh goes on to stop Orbit.
     if (!preflightOnly) writeResult("Orbit restore completed successfully.");
@@ -1038,6 +1066,7 @@ function commandExportRecoveryBundle(deployDir: string, args: string[], director
     // export-recovery-bundle.sh asked only once the source bundle had passed --verify.
     collectPassphrase: collectRecoveryPassphraseWithConfirmation,
     backupDirectory: paths.backupDirectory,
+    deploymentDirectory: deployDir,
     adapter,
     now: new Date(),
   });
@@ -1062,6 +1091,7 @@ function commandImportRecoveryBundle(deployDir: string, args: string[], director
     passphrase: collectImportPassphrase,
     liveDocumentKekFile: paths.documentKekFile,
     backupDirectory: paths.backupDirectory,
+    deploymentDirectory: deployDir,
     adapter,
     imageMigrationHashes: readImageMigrationHashes(),
     importConfirmed: () => collectImportConfirmation(recoveryBundlePath),
@@ -1108,9 +1138,42 @@ function blockUntil(predicate: () => boolean, pollMs = 25): void {
 // #295 slice 1's interruption characterization test. Never invoked by any
 // shipped install/update/check flow, and deliberately undocumented in the
 // usage message below.
+// #1988 ruling Q: the test stop point inside the engine's copy of the
+// originals, ORBIT_INSTALL_TEST_STOP_IN_COPY=<n>:<marker file>, read from the
+// environment as the other ORBIT_INSTALL_TEST_* kill points are (production
+// install.sh passes none of them). Once <n> managed paths are copied it
+// writes its pid to the marker file and waits for a signal to kill it (two
+// minutes at most, as the fake docker's own hang; then the start fails).
+function stopInCopyHook(): ((copied: number) => void) | undefined {
+  const match = /^([1-9][0-9]{0,3}):(\/.+)$/u.exec(process.env.ORBIT_INSTALL_TEST_STOP_IN_COPY ?? "");
+  if (!match) return undefined;
+  const stopAt = Number(match[1]);
+  const marker = match[2];
+  return (copied) => {
+    if (copied !== stopAt) return;
+    writeFileSync(marker, String(process.pid));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120_000);
+    throw new Error("The test stop point inside the copy was never killed.");
+  };
+}
+
+// #2010: the test stop point between the rename of the copy to
+// rollback/original and its sign, ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN=<marker
+// file>. It writes its pid to the marker file and waits for a signal to kill
+// it, as the stop point inside the copy does.
+function stopBeforeSignHook(): (() => void) | undefined {
+  const marker = process.env.ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN ?? "";
+  if (!marker.startsWith("/")) return undefined;
+  return () => {
+    writeFileSync(marker, String(process.pid));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120_000);
+    throw new Error("The test stop point before the sign was never killed.");
+  };
+}
+
 function commandInstallTransactionRehearse(scenarioPath: string): never {
   const scenario = JSON.parse(readFileSync(scenarioPath, "utf8")) as RehearsalScenario;
-  const transaction = InstallTransaction.begin(scenario.targetDir, scenario.managedPaths);
+  const transaction = InstallTransaction.begin(scenario.targetDir, scenario.managedPaths, { afterPathCopied: stopInCopyHook(), beforeSign: stopBeforeSignHook() });
   try {
     for (const step of scenario.steps) {
       switch (step.kind) {
@@ -1765,6 +1828,43 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
     }
     plannedFacts = { fromVersion, fromDigest, toDigest, folder, fromProfile, fromScanner };
   }
+  // #1988 (note 72943): a plan run that resumes an interrupted update, from
+  // install.sh's reading of its record. All four or none; the review only.
+  const resumeValues = [
+    process.env.ORBIT_INSTALL_RESUME_FROM_VERSION,
+    process.env.ORBIT_INSTALL_RESUME_FROM_DIGEST,
+    process.env.ORBIT_INSTALL_RESUME_BACKUP,
+    process.env.ORBIT_INSTALL_RESUME_BACKUP_TAKEN,
+  ];
+  let resume: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date } | undefined;
+  if (resumeValues.some((value) => value !== undefined && value !== "")) {
+    const [fromVersion, fromDigest, backupPath, taken] = resumeValues;
+    if (
+      !planOnly ||
+      fromVersion === undefined ||
+      !/^(none|v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$/u.test(fromVersion) ||
+      fromDigest === undefined ||
+      !/^(none|sha256:[0-9a-f]{64})$/u.test(fromDigest) ||
+      backupPath === undefined ||
+      !backupPath.startsWith("/") ||
+      /[\u0000-\u001f\u007f]/u.test(backupPath) ||
+      taken === undefined ||
+      !/^[0-9]{1,12}$/u.test(taken)
+    ) {
+      fail("orbit: ORBIT_INSTALL_RESUME_FROM_VERSION, _FROM_DIGEST, _BACKUP and _BACKUP_TAKEN are set only by scripts/install.sh, all four, for the plan run of a resumed update.");
+    }
+    resume = { fromVersion, fromDigest, backupPath, backupTakenAt: new Date(Number(taken) * 1000) };
+  }
+  // #1988: an earlier update's staging folder install.sh has read, named only
+  // for a plan-only run (--plan), which leaves it as it is: the record's own
+  // folder on a resume, or (ruling Q) an unfinished copy the full run would
+  // remove before a fresh one. Honoured only on a plan-only run; a name not of
+  // the engine's shape is not taken, and the folder is refused as any other.
+  // Ruling T: or the rollback's "do not start" guard with no record beside
+  // it, which the full run removes.
+  const planStagingName = process.env.ORBIT_INSTALL_RESUME_STAGING;
+  const planStaging =
+    planOnly && planStagingName !== undefined && /^\.orbit-install-staging\.(?:[A-Za-z0-9]{6}|rollback)$/u.test(planStagingName) ? planStagingName : undefined;
   const targetDir = resolve(deployDirArg);
   if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) fail(`orbit: ${targetDir} is not a directory.`);
 
@@ -1831,6 +1931,8 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       planned,
       plannedFacts,
       updateFilesDir: planned ? updateFilesDir : undefined,
+      resume,
+      planStaging,
       configureProfile: configureProfile as "standard" | "processing" | undefined,
       configureScanner: configureScanner as "on" | "off" | undefined,
       // #1998: install.sh's own finding, given to the choosing run of an action the menu chooses (#2001).
@@ -1870,6 +1972,18 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       // put a committed folder back.
       afterTransactionCommitted:
         process.env.ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE === "transaction-committed"
+          ? () => {
+              process.kill(process.pid, "SIGKILL");
+            }
+          : undefined,
+      // #1988 ruling Q: inside the copy of the originals, after <n> paths.
+      afterPathCopied: stopInCopyHook(),
+      // #2010: between the rename to rollback/original and the sign.
+      beforeSign: stopBeforeSignHook(),
+      // #1988 (note 73076): inside the commit, the marker written and the
+      // previous files not yet moved to the update's files/ copy.
+      afterCommitMarkerWritten:
+        process.env.ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE === "commit-marker-written"
           ? () => {
               process.kill(process.pid, "SIGKILL");
             }

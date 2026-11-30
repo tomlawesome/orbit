@@ -4447,6 +4447,63 @@ upgrade_cell:
     expire_in: 7 days
     when: always
 
+# The rollback cell (#1987, note 74182 decision 10): latest-1 x plain, updated
+# to a fixture whose application never starts, so the update must roll back to
+# the earlier release with its data (scripts/ci/upgrade-cell-rollback.sh). Same
+# daemon, rules and skip as upgrade_cell. 8 minutes (owner, #1987); one local
+# run as CI runs it took 172 s.
+upgrade_cell_rollback:
+  stage: acceptance
+  extends: .privileged_runner
+  image: $ORBIT_ACCEPTANCE_IMAGE
+  timeout: 8m
+  allow_failure: false
+  needs:
+    - job: classify
+      artifacts: true
+    - job: build_image
+      artifacts: true
+  variables:
+    # As in upgrade_cell: /builds is a real volume, which the in-job daemon
+    # bind-mounts the installer target from.
+    RUNNER_TEMP: $CI_BUILDS_DIR/orbit-runner-temp
+    IMAGE_NAME: tomlawesome/orbit
+    ORBIT_RUN_ID: $CI_PIPELINE_ID
+    ORBIT_RUN_ATTEMPT: $CI_JOB_ID
+    SLOT: latest-1
+    SHAPE: rollback
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"
+      changes:
+        paths: *upgrade_cell_paths
+        compare_to: refs/heads/dev
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//
+    - when: never
+  script:
+    - *reach_helpers
+    - orbit_lane_admits upgrade_cell_rollback || exit 0
+    - |
+      if [ "${UPGRADE_CELLS:-}" = "skip" ]; then
+        echo "upgrade-cell SKIP version=${ORBIT_UPGRADE_SLOT_LATEST_1:--} shape=rollback reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
+        exit 0
+      fi
+    - *docker_in_job
+    - mkdir -p "$RUNNER_TEMP"
+    - bash scripts/ci/upgrade-cell-rollback.sh
+  after_script:
+    - *docker_in_job_teardown
+  artifacts:
+    paths:
+      - upgrade-cells/
+    reports:
+      junit: upgrade-cells/*.xml
+    expire_in: 7 days
+    when: always
+
 # The launcher half of the matrix (#1647f, #1666): the plain shape updated
 # through the launcher, with its own budget (owner, #1647 38a). Runs
 # scripts/ci/upgrade-cell-launcher.sh, which drives the launcher's

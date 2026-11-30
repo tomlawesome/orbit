@@ -472,6 +472,20 @@ describe("commit({ keepOriginalsAt }) keeps the previous managed files (#1985)",
     return tx;
   }
 
+  // #1987 decision F: an update never deletes a file only the old release managed. The transaction is only handed the
+  // new release's managed paths, so a file outside that list is neither backed up nor removed by begin, the commit or the keep.
+  it("a file only the old release managed (not in the new managed list) survives begin and commit (#1987 decision F)", () => {
+    mkdirSync(join(targetDir, "scripts"));
+    writeFileSync(join(targetDir, "scripts", "old-only.sh"), "#!/bin/sh\n# only the old release managed this\n", { mode: 0o755 });
+    const tx = updatedFolder();
+    expect(readFileSync(join(targetDir, "scripts", "old-only.sh"), "utf8")).toBe("#!/bin/sh\n# only the old release managed this\n");
+    tx.commit({ keepOriginalsAt: keepAt });
+    expect(readFileSync(join(targetDir, "scripts", "old-only.sh"), "utf8")).toBe("#!/bin/sh\n# only the old release managed this\n");
+    expect(lstatSync(join(targetDir, "scripts", "old-only.sh")).mode & 0o777).toBe(0o755);
+    expect(existsSync(join(targetDir, keepAt, "scripts", "old-only.sh"))).toBe(false);
+    tx.dispose();
+  });
+
   /** Everything under the folder except the staging directory, with contents, so "nothing has changed" can be compared whole. */
   function folderContents(): Record<string, string | null> {
     const found: Record<string, string | null> = {};

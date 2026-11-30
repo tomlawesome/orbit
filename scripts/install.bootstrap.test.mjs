@@ -31,13 +31,13 @@ import {
   preflightSuccessLine,
   deploymentAssets,
   releaseManifestPath,
-  assetsRoot,
   fakeBackupAssetsEnv,
   makeTarget,
   makePreprovisionedDeployment,
   targetEntries,
   stagingLeftovers,
   runInstall,
+  treeSnapshot,
   runInstallOnTerminal,
   eventLines,
   recognisedVolume,
@@ -485,10 +485,19 @@ describe("install.sh: the engine run", () => {
     expect(readFileSync(join(targetDir, ".orbit-secrets", "postgres-password"))).toEqual(passwordBefore);
 
     // The same update refuses when the recognised volume vanished after the engine ran.
+    const filesBefore = treeSnapshot(targetDir);
     const gone = runInstall(targetDir, { ...environment, FAKE_VOLUME_GONE: "1" }, ["--update"]);
     expect(gone.status).toBe(1);
     expect(gone.stderr).toContain("The existing Orbit database volume changed during installation; refusing to start Compose.");
     expect(gone.calls).not.toContain(" up -d");
+    // #1987 decision A: the update's failure is rolled back, and the rollback creates no volume: Orbit is stopped, one command is printed.
+    expect(gone.stderr).toMatch(/Orbit installer: the update to \S+ failed: The existing Orbit database volume changed during installation; refusing to start Compose\./u);
+    expect(gone.calls).toMatch(/^docker compose .* stop$/mu);
+    const files = (tree) => Object.fromEntries(Object.entries(tree).filter(([name]) => !/^(backups|orbit-install-backups)(\/|$)/u.test(name)));
+    expect(files(treeSnapshot(targetDir)), "the files are the previous ones").toEqual(files(filesBefore));
+    expect(gone.stdout).toMatch(/^update rollback result=incomplete files=restored containers=stopped data=unchanged backup=/mu);
+    expect(gone.stdout).toContain("recovery-command: bash scripts/repair.sh --check");
+    expect(gone.stdout).toMatch(/ action=repair /u);
   });
 });
 
@@ -1112,7 +1121,7 @@ describe("install.sh: identity, volumes and readiness across the seam", () => {
     expect(result.calls.split("\n").some((line) => line.trimEnd() === "backup.sh")).toBe(true);
     // The bundled backup.sh is the suites' fake (install-test-support.mjs, fakeBackupAssetsEnv).
     expect(readFileSync(join(targetDir, "scripts", "backup.sh"))).toEqual(readFileSync(join(fakeBackupAssetsEnv().FAKE_ASSETS_ROOT, "scripts", "backup.sh")));
-    expect(readFileSync(join(targetDir, "scripts", "restore.sh"))).toEqual(readFileSync(join(assetsRoot, "scripts", "restore.sh")));
+    expect(readFileSync(join(targetDir, "scripts", "restore.sh"))).toEqual(readFileSync(join(fakeBackupAssetsEnv().FAKE_ASSETS_ROOT, "scripts", "restore.sh")));
   });
 
   it("waits through a transient database and application start before completing", () => {

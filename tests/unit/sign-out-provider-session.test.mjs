@@ -7,6 +7,8 @@ import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 /*
  * #1316 (owner decision 9a, 2026-10-12, ships in v0.3): signing out must end
  * the IDENTITY PROVIDER's session too, not only Orbit's.
@@ -46,7 +48,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const web = createRequire(path.join(ROOT, "web/package.json"));
-const { compile, compileModule } = web("svelte/compiler");
+const compile = await svelteCompile({ compiler: true, recipes: ["named"] });
+const { compileModule } = compile;
 const read = (/** @type {string} */ rel) => readFileSync(path.join(ROOT, rel), "utf8");
 const url = (/** @type {string} */ file) => pathToFileURL(file).href;
 

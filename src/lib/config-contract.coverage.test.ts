@@ -105,6 +105,18 @@ const PLATFORM_KEYS = new Set([
   // The deployment's profile and scanner when the update was planned (#1998): the apply run refuses when either differs now. Never written to .env-orbit.
   "ORBIT_INSTALL_PLANNED_FROM_PROFILE",
   "ORBIT_INSTALL_PLANNED_FROM_SCANNER",
+  // A resumed update's plan run (#1988): install.sh alone sets these, from its reading of the update record, for that
+  // run only (RESUME_STAGING for a plan-only run). Never written to .env-orbit.
+  "ORBIT_INSTALL_RESUME_FROM_VERSION",
+  "ORBIT_INSTALL_RESUME_FROM_DIGEST",
+  "ORBIT_INSTALL_RESUME_BACKUP",
+  "ORBIT_INSTALL_RESUME_BACKUP_TAKEN",
+  "ORBIT_INSTALL_RESUME_STAGING",
+  // A test stop point inside the engine's copy of the originals (#1988 ruling Q), as the other ORBIT_INSTALL_TEST_*
+  // keys: tests only; install.sh never passes it.
+  "ORBIT_INSTALL_TEST_STOP_IN_COPY",
+  // A test stop point between the rename of the copy of the originals and its completion sign (#2010), as above.
+  "ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN",
   // Where an update's apply run keeps the previous files, relative to the deployment folder (#1985). Set by install.sh alone; never written to .env-orbit.
   "ORBIT_INSTALL_UPDATE_FILES_DIR",
   // A Configure plan's answers, which install.sh sets for the apply run only (#1998): the profile (standard or processing) and the scanner (on or off). Read only with --planned; never written to .env-orbit.

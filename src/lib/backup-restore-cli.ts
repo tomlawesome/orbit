@@ -56,15 +56,20 @@ import {
   type RestoreDisposeResult,
   type RestoreDockerAdapter,
   type RestoreDurabilityHooks,
+  type RestoreJournalFields,
   type RestorePaths,
   RestoreRun,
   checkRestoreCapacity,
   deriveRestorePaths,
   directoryUsageKib,
   clearNoKeyImportMarker,
+  ensureInstallId,
   fsyncPath,
   noKeyImportMarkerPath,
-  loadRestoreJournal,
+  readRestoreJournalFields,
+  refuseIfAnotherInstallsJournal,
+  refuseUnlessThisInstallsJournal,
+  requireRestoreCheckpoint,
   type RecoverRestoreOptions,
   filesystemAvailableKib,
   listOrphanedCheckpoints,
@@ -367,6 +372,8 @@ export interface RunBackupOptions {
   documentKekHex: string | (() => string);
   /** The live key file; the CLI always passes it so an open rotation is refused. */
   documentKekFile?: string;
+  /** #2014: the deployment folder, so a journal another install left says so. */
+  deploymentDirectory?: string;
   adapter: BackupDockerAdapter;
   now: Date;
 }
@@ -378,11 +385,14 @@ export interface RunBackupOptions {
  * refuse while any journal exists. Called under the lock: a restore still
  * running holds it and writes the journal, and must be answered as
  * restore-locked (75, it owns orbit-app); only a journal with no holder is
- * restore-unfinished.
+ * restore-unfinished. A journal shown to be another install's says so
+ * (#2014 L1): --finish and --recover here could not help.
  */
-function refuseWhileRestoreUnfinished(backupDirectory: string): void {
-  const { journalPath } = deriveRestorePaths(backupDirectory, ""); // the key file plays no part in the journal path
+function refuseWhileRestoreUnfinished(backupDirectory: string, deploymentDirectory: string | undefined): void {
+  const paths = deriveRestorePaths(backupDirectory, "", deploymentDirectory); // the key file plays no part in the journal path
+  const { journalPath } = paths;
   if (existsSync(journalPath) || isSymlinkPath(journalPath)) {
+    refuseIfAnotherInstallsJournal(paths);
     refuse(
       "restore-unfinished",
       "A restore has not been finished; run bash scripts/restore.sh --finish once Orbit is healthy, or --recover to roll it back.",
@@ -400,7 +410,7 @@ export function runBackup(options: RunBackupOptions): CreateBackupBundleResult {
   // can race a concurrent restore's document-tree/database cutover.
   const releaseLock = acquireBackupRestoreLock(options.backupDirectory, { operation: "backup", ownsApp: true });
   try {
-    refuseWhileRestoreUnfinished(options.backupDirectory);
+    refuseWhileRestoreUnfinished(options.backupDirectory, options.deploymentDirectory);
     // #1151 RANGE-R7: read only now, under the lock — an import's two-rename
     // key swap (taken under the same lock) can leave the live key file
     // briefly absent.
@@ -529,6 +539,8 @@ export interface RunRestoreOptions {
    * never an input.
    */
   preflightOnly?: boolean;
+  /** #2014: ORBIT_RESTORE_CLAIM as given. A fresh restore never takes it: a journal that names no install refuses as any journal does. */
+  restoreClaim?: string;
 }
 
 export type RunRestoreResult = RestoreDisposeResult | { outcome: "completed" } | { outcome: "preflight-passed" };
@@ -555,6 +567,7 @@ function runRestoreLocked(options: RunRestoreOptions): RunRestoreResult {
   // A link at the journal's path counts as an unfinished restore too, as it
   // did for restore.sh: only nothing at all means no restore is open.
   if (existsSync(options.paths.journalPath) || isSymlinkPath(options.paths.journalPath)) {
+    refuseIfAnotherInstallsJournal(options.paths);
     refuse("restore-journal-exists", "preflight/journal failed; an unfinished restore exists; run bash scripts/restore.sh --recover before starting a new restore.");
   }
   // restore.sh checked for an open document-KEK rotation before reading the
@@ -589,6 +602,8 @@ function runRestoreLocked(options: RunRestoreOptions): RunRestoreResult {
     refuse("restore-not-confirmed", options.confirmedByYesFlag ? "--yes needs ORBIT_NONINTERACTIVE_RESTORE=true; restore cancelled." : "confirmation failed; restore cancelled.");
   }
 
+  // #2014: the id this restore's journal records, made now if absent; L4 when it cannot be, before anything is changed.
+  const installId = options.paths.deploymentDirectory === undefined ? undefined : ensureInstallId(options.paths.deploymentDirectory);
   const runWorkDir = join(options.workDir, "run");
   mkdirSync(runWorkDir, { recursive: true });
   const run = RestoreRun.prepare({
@@ -598,6 +613,7 @@ function runRestoreLocked(options: RunRestoreOptions): RunRestoreResult {
     rollbackDocumentKekFile: options.rollbackDocumentKekFile,
     noPreviousDocumentKek: options.noPreviousDocumentKek,
     noKeyImportMarkerFile: options.noKeyImportMarkerFile,
+    installId,
     hooks: options.hooks,
   });
 
@@ -650,6 +666,9 @@ function dropLeftoverStageDatabases(adapter: Pick<RestoreDockerAdapter, "listSta
 export function runRecoverRestore(options: RecoverRestoreOptions): RestoreDisposeResult {
   const releaseLock = acquireBackupRestoreLock(options.paths.backupDirectory, { operation: "recover", ownsApp: true });
   try {
+    // #2014: another install's (or an unclaimed) journal is refused before anything is dropped.
+    const fields = readJournalFieldsIfReadable(options.paths.journalPath);
+    if (fields !== undefined) refuseUnlessThisInstallsJournal(options.paths, fields, options.restoreClaim);
     dropLeftoverStageDatabases(options.adapter);
     const result = recoverRestore(options);
     if (result.outcome === "completed") {
@@ -660,6 +679,15 @@ export function runRecoverRestore(options: RecoverRestoreOptions): RestoreDispos
     return result;
   } finally {
     releaseLock();
+  }
+}
+
+/** The journal's fields, or undefined for any journal that cannot be read: recoverRestore then refuses it as before. */
+function readJournalFieldsIfReadable(journalPath: string): RestoreJournalFields | undefined {
+  try {
+    return readRestoreJournalFields(journalPath);
+  } catch {
+    return undefined;
   }
 }
 
@@ -687,12 +715,16 @@ function removeSpentImportRollbackKey(documentKekFile: string): void {
  * the running image cannot serve can still be undone with `restore --recover`.
  * No journal means nothing to finish. Only a completed restore's evidence is
  * removed: any other state is an unfinished restore or failed rollback.
+ * #2014: only this install's own restore (or one it claims) is finished;
+ * another install's journal and checkpoint are that install's only way back.
  */
-export function runFinishRestore(options: { paths: RestorePaths }): void {
+export function runFinishRestore(options: { paths: RestorePaths; restoreClaim?: string }): void {
   const releaseLock = acquireBackupRestoreLock(options.paths.backupDirectory, { operation: "finish", ownsApp: true });
   try {
     if (!existsSync(options.paths.journalPath)) return;
-    const { fields, checkpointDirectory } = loadRestoreJournal(options.paths.journalPath, options.paths.restoreRoot);
+    const fields = readRestoreJournalFields(options.paths.journalPath);
+    refuseUnlessThisInstallsJournal(options.paths, fields, options.restoreClaim);
+    const checkpointDirectory = requireRestoreCheckpoint(fields, options.paths.restoreRoot);
     if (fields.state !== "database-restored") {
       refuse(
         "restore-unfinished",
@@ -724,6 +756,8 @@ export interface RunExportRecoveryBundleOptions {
   /** Returns a passphrase it has already had confirmed. */
   collectPassphrase?: () => string;
   backupDirectory: string;
+  /** #2014: the deployment folder, so a journal another install left says so. */
+  deploymentDirectory?: string;
   adapter: Pick<BackupDockerAdapter, "pgRestoreListOk" | "recordRecoveryBundleExported">;
   now: Date;
 }
@@ -738,7 +772,7 @@ export function runExportRecoveryBundle(options: RunExportRecoveryBundleOptions)
   // never stops orbit-app, so a backup or restore it turns away restarts it.
   const releaseLock = acquireBackupRestoreLock(options.backupDirectory, { operation: "export", ownsApp: false });
   try {
-    refuseWhileRestoreUnfinished(options.backupDirectory);
+    refuseWhileRestoreUnfinished(options.backupDirectory, options.deploymentDirectory);
     sweepKilledBackupScratch(options.backupDirectory);
     return exportRecoveryBundleLocked(options);
   } finally {
@@ -809,6 +843,8 @@ export interface RunImportRecoveryBundleOptions {
   passphrase: string | (() => string);
   liveDocumentKekFile: string;
   backupDirectory: string;
+  /** #2014: the deployment folder, whose install id the inner restore's journal records. */
+  deploymentDirectory?: string;
   adapter: RestoreDockerAdapter;
   /** #1965: passed to the inner restore's preflight (RunRestoreOptions.imageMigrationHashes). */
   imageMigrationHashes: readonly string[];
@@ -886,8 +922,9 @@ export function runImportRecoveryBundle(options: RunImportRecoveryBundleOptions)
 
 function importRecoveryBundleUnlocked(options: RunImportRecoveryBundleOptions): { outcome: "completed" } | { outcome: "preflight-passed" } {
   requireRegularNonSymlinkFile(options.recoveryBundlePath, "Usage: bash scripts/import-recovery-bundle.sh <recovery.tar>");
-  const paths = deriveRestorePaths(options.backupDirectory, options.liveDocumentKekFile);
+  const paths = deriveRestorePaths(options.backupDirectory, options.liveDocumentKekFile, options.deploymentDirectory);
   if (existsSync(paths.journalPath)) {
+    refuseIfAnotherInstallsJournal(paths);
     refuse(
       "restore-journal-exists",
       "preflight/journal failed; an unfinished restore exists; run bash scripts/restore.sh --recover before importing another recovery bundle.",
@@ -968,6 +1005,8 @@ function importRecoveryBundleUnlocked(options: RunImportRecoveryBundleOptions): 
       options.beforeRestore?.();
       // #1965: again in the full run, before this run stops Orbit or swaps the key.
       preflightRecoveryBackupMigrations(options, innerBundlePath, workDir);
+      // #2014: the id the inner restore's journal records, made before the key swap changes anything.
+      if (paths.deploymentDirectory !== undefined) ensureInstallId(paths.deploymentDirectory);
       return swapKeyAndRestore(options, paths, previousKekPath, recoveredKekHex, innerBundlePath, workDir);
     } finally {
       rmSync(workDir, { recursive: true, force: true });

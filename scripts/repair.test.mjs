@@ -3471,6 +3471,8 @@ function makeStagingTransaction(targetDir, { envBackupLines, committed = false }
   chmodSync(stagingDir, 0o700);
   chmodSync(join(stagingDir, "rollback"), 0o700);
   chmodSync(originalDir, 0o700);
+  // #2010: a whole copy carries its completion sign.
+  writeFileSync(join(stagingDir, "rollback", "original.whole"), "", { mode: 0o600 });
   if (envBackupLines) {
     writeFileSync(join(originalDir, ".env-orbit"), envBackupLines.join("\n") + "\n");
     chmodSync(join(originalDir, ".env-orbit"), 0o600);

@@ -1066,22 +1066,26 @@ describe("install.sh: the journal lists files, and the person's files are moved,
     expect(readdirSync(dirname(home.HOME))).toEqual([]);
   });
 
-  it("B21: dated folder names never collide: an existing name is skipped, never reused or emptied; past -9 the install is refused at the start", () => {
-    const premake = (targetDir, suffixes) => {
-      mkdirSync(backupsDir(targetDir), { mode: 0o700 });
-      chmodSync(backupsDir(targetDir), 0o700);
-      const now = Math.floor(Date.now() / 1000) * 1000;
-      const names = [];
-      for (let second = 0; second <= 180; second += 1) {
-        for (const suffix of suffixes) {
-          const name = `${stampAt(now + second * 1000)}${suffix}`;
-          mkdirSync(join(backupsDir(targetDir), name), { mode: 0o700 });
-          names.push(name);
-        }
+  // B21, split one test per claim (#1992): four installs in one test went past the file's limit on a slow runner.
+  const premake = (targetDir, suffixes) => {
+    mkdirSync(backupsDir(targetDir), { mode: 0o700 });
+    chmodSync(backupsDir(targetDir), 0o700);
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const names = [];
+    for (let second = 0; second <= 180; second += 1) {
+      for (const suffix of suffixes) {
+        const name = `${stampAt(now + second * 1000)}${suffix}`;
+        mkdirSync(join(backupsDir(targetDir), name), { mode: 0o700 });
+        names.push(name);
       }
-      return names;
-    };
-    const failingKnobs = { ...committedCanned(), ...personNotesWrite, FAKE_COMPOSE_UP_FAIL: "1" };
+    }
+    return names;
+  };
+  // Called inside each test, never at collection: committedCanned() may run the one real install its cache is built from.
+  const b21FailingKnobs = () => ({ ...committedCanned(), ...personNotesWrite, FAKE_COMPOSE_UP_FAIL: "1" });
+
+  it("B21 (a): a dated folder name already taken is skipped, never reused or emptied", () => {
+    const failingKnobs = b21FailingKnobs();
 
     // (a) every plain stamp taken: the run uses <stamp>-2.
     const first = recoveryFixture();
@@ -1091,6 +1095,10 @@ describe("install.sh: the journal lists files, and the person's files are moved,
     expect(basename(used)).toMatch(/^\d{8}T\d{6}Z-2$/u);
     for (const name of plain) expect(readdirSync(join(backupsDir(first.targetDir), name)), name).toEqual([]);
     expect(readOptional(join(used, "moved", "notes.txt"))).toBe(personNotes);
+  });
+
+  it("B21 (b): past -9 the install is refused at the start, and nothing in the folder changes", () => {
+    const failingKnobs = b21FailingKnobs();
 
     // (b) -2 through -9 taken too: refused before the engine, nothing changed.
     const second = recoveryFixture();
@@ -1102,6 +1110,10 @@ describe("install.sh: the journal lists files, and the person's files are moved,
     expect(refused.engineRuns).toHaveLength(0);
     expect(refused.stderr).toContain("Could not make a backup folder");
     expect(treeSnapshot(second.targetDir)).toEqual(premade);
+  });
+
+  it("B21 (c): two failing runs in a row get two different dated folders, each holding its own moved file", () => {
+    const failingKnobs = b21FailingKnobs();
 
     // (c) two failing runs, one after the other: two folders, each with its own file.
     const third = recoveryFixture();
