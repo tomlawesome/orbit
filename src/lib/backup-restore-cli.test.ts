@@ -1845,7 +1845,8 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
       expect(existsSync(`${liveDocumentKekFile}.import-rollback`)).toBe(false);
       // The live documents and the backup directory are as they were.
       expect(snapshotTree(liveDocumentsRoot)).toEqual(documentsBefore);
-      expect(snapshotTree(backupDirectory)).toEqual(backupsBefore);
+      // The full run takes the shared backup/restore lock before the passphrase (#1316 O2-S2), and its empty lock file stays.
+      expect(snapshotTree(backupDirectory)).toEqual({ ...backupsBefore, ".orbit-backup-restore.lock": createHash("sha256").update("").digest("hex") });
     }
 
     it("refuses a full import whose inner database.dump no longer matches its HMAC-covered checksum, before the adapter reads the dump (A-S2)", () => {
