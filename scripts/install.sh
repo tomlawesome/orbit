@@ -428,16 +428,20 @@ update_resume=0 update_resume_taken=0
 update_resume_dir="" update_resume_state="" update_resume_from_image="" update_resume_backup=""
 update_resume_from_version="" update_resume_from_digest="" update_resume_staging="" update_resume_staging_action=""
 update_resume_keep_dir="" update_resume_stopped_on="" update_own_pid_start="" update_own_pid_start_read=0 proc_start=""
+update_resume_volume="" update_resume_volume_known=0
 declare -a update_set_aside=() update_others_seen=()
 declare -A ur=()
 ur_has_pid=0
 staging_count=0 staging_path="" staging_marked=0 staging_original=0 staging_real=0
 update_to_version=""
 # #1988 ruling S: the record's database-volume= line, written with every
-# write once the engine's outcome is known (or once a finishing run has read
-# it from the record it takes over), and the to-image= a finishing run
+# write once the engine's outcome is known (or once a finishing run or a
+# resume has read it from the record it takes over, or a rollback has
+# started), and the to-image= a finishing run
 # writes (its record's own; empty: this run's build).
 update_record_volume="" update_record_volume_known=0 update_record_to_image=""
+# #2020 O-F3: the database volume this update's plan run saw (may be empty).
+update_plan_volume=""
 # A finishing run (ruling S): this run finishes a dead rolling-back record;
 # the step it named, and the pid it held before the take-over.
 update_finishing=0 update_finish_step="" update_finish_old_pid=""
@@ -3201,8 +3205,9 @@ print_completion_screen() {
 # update_write_record <state> [<step>]: the record, written to a temporary
 # file beside it and renamed over it (smtp_write_record's pattern), 0600. A
 # rolling-back record (#1987) also names its step and the state it replaced
-# (update_rollback_reached). Once the engine's outcome is known, every write
-# names the database volume (#1988 ruling S). In a held step its commands
+# (update_rollback_reached). Once the engine's outcome is known, a resumed
+# record that had it is taken over, or a rollback starts, every write names
+# the database volume (#1988 ruling S, #2020 O-F3). In a held step its commands
 # are held too.
 update_write_record() {
   local tmp=""
@@ -3516,6 +3521,7 @@ readonly -a update_copy_paths=(
   scripts/export-recovery-bundle.sh
   scripts/import-recovery-bundle.sh
   scripts/end-maintenance.sh
+  scripts/start-maintenance.sh
   update.sh
   .env-orbit
   .orbit-secrets
@@ -4374,6 +4380,15 @@ update_read_earlier_records() {
   fi
   update_resume_from_digest=none
   [[ ! "${from_image##*@}" =~ ^sha256:[0-9a-f]{64}$ ]] || update_resume_from_digest="${from_image##*@}"
+  # #1988 (#2020 O-F3): the record's database-volume= line, kept by the
+  # take-over, checked as a finishing run checks it.
+  update_resume_volume="" update_resume_volume_known=0
+  if [[ -n "${ur[database-volume]+set}" ]]; then
+    update_resume_volume="${ur[database-volume]}"
+    [[ -z "$update_resume_volume" || "$update_resume_volume" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] ||
+      update_refuse_repair "$update_does_not_match_text"
+    update_resume_volume_known=1
+  fi
   update_resume=1
   update_resume_dir="$dir"
   update_resume_state="$state"
@@ -4558,6 +4573,12 @@ update_take_over_record() {
   update_files_dir="orbit-install-backups/${update_resume_dir##*/}/files"
   update_record_state="$update_resume_state"
   update_resume_taken=1
+  # #1988 (#2020 O-F3): a write-ahead record never drops a field the undo
+  # depends on; this run uses the line until its apply run reports one.
+  if [[ "$update_resume_volume_known" == 1 ]]; then
+    update_record_volume="$update_resume_volume"
+    update_record_volume_known=1
+  fi
   [[ "$new_state" != backed-up ]] || new_state=committed
   if ! update_write_record "$new_state"; then
     rm -f -- "$own_record" && rmdir -- "$own_dir" 2>/dev/null || true
@@ -5275,6 +5296,7 @@ rollback_put_back_files() {
   local files="$1" entry staged switched=0 changed=0 parent added="${update_record_dir}/update-added"
   rb_files_text="the new version's"
   rb_added_stuck=""
+  rollback_deferred_added=""
   rollback_keep_staged=""
   rollback_entries=()
   rollback_added_paths || return 1
@@ -5342,6 +5364,13 @@ rollback_put_back_files() {
   for entry in "${rollback_added[@]}"; do
     [[ ! -e "${files}/${entry}" && ! -L "${files}/${entry}" ]] || continue
     [[ -e "$entry" || -L "$entry" ]] || continue
+    # #1987 (audit O-S1): while the backup is still to be restored, a
+    # scripts/restore.sh the update added stays; the data step runs it and
+    # the rollback's messages name it. It is moved aside after the restore.
+    if [[ "$entry" == scripts/restore.sh && "${rollback_keep_restore_script:-0}" == 1 ]]; then
+      rollback_deferred_added="$entry"
+      continue
+    fi
     parent="${added}/${entry}"
     parent="${parent%/*}"
     # Decision C: every entry was switched, so the files are the previous
@@ -5355,6 +5384,29 @@ rollback_put_back_files() {
   done
   deploy_lock_release
   return 0
+}
+
+# rollback_move_deferred_added: #1987 (audit O-S1). The added path the files
+# step kept for the restore (rollback_deferred_added) is moved aside into the
+# same update-added/ folder, under the deploy lock, once the restore has
+# succeeded and the record is at `health`. Sets rb_added_stuck when it fails.
+rollback_move_deferred_added() {
+  local entry="${rollback_deferred_added:-}" added="${update_record_dir}/update-added" parent
+  [[ -n "$entry" ]] || return 0
+  [[ -e "$entry" || -L "$entry" ]] || return 0
+  parent="${added}/${entry}"
+  parent="${parent%/*}"
+  if ! deploy_lock_take; then
+    rb_added_stuck="$entry"
+    return 1
+  fi
+  if ! held_or_plain mkdir -p -- "$parent" || ! held_or_plain mv -- "$entry" "${added}/${entry}"; then
+    rb_added_stuck="$entry"
+    deploy_lock_release
+    return 1
+  fi
+  deploy_lock_release
+  rollback_deferred_added=""
 }
 
 # rollback_restore_tail <file>: restore.sh's last non-empty stderr line,
@@ -5434,6 +5486,18 @@ rollback_stop_all() {
   rb_containers_text="may still be running"
 }
 
+# update_settle_record_volume (#2020 O-F3): the record's database-volume
+# names the volume last seen. This run's engine's name (its latest outcome,
+# else its plan run's) replaces it; an empty report never erases a known one.
+update_settle_record_volume() {
+  if [[ -n "${engine_outcome[database-volume]:-}" ]]; then
+    update_record_volume="${engine_outcome[database-volume]}"
+  elif [[ -n "$update_plan_volume" ]]; then
+    update_record_volume="$update_plan_volume"
+  fi
+  update_record_volume_known=1
+}
+
 # update_roll_back: decisions 3 to 8, each step recorded before it is
 # taken. Sets the rb_* results; returns 0 when the previous version passed
 # its gate.
@@ -5447,6 +5511,9 @@ update_roll_back() {
   local reached="$update_record_state" files="${update_files_dir}" from_image="" project="" status=0 work="" quoted_backup quoted_dir volume restore=0
   local stop_step=stop files_step=files containers_step=containers guard_left
   [[ "$update_finishing" != 1 ]] || reached="$update_rollback_reached"
+  # #1988 (#2020 O-F3): every rolling-back write names the volume step 3
+  # checks, settled from what this run's engine saw and the record's.
+  update_settle_record_volume
   printf -v quoted_backup '%q' "$update_backup_path"
   printf -v quoted_dir '%q' "$update_backup_dir"
   rb_result=incomplete rb_files=kept rb_containers=stopped rb_data=unchanged
@@ -5525,6 +5592,10 @@ update_roll_back() {
   # cannot be made, the files step is not taken.
   if ((restore == 1)); then update_guard_make || return 1; fi
   update_write_record rolling-back "$files_step" || return 1
+  # #1987 (audit O-S1): undo in an order that keeps what the undo still
+  # needs. By the record's step: with the backup still to restore, a
+  # scripts/restore.sh the update added stays until the restore succeeded.
+  rollback_keep_restore_script="$restore"
   if ! rollback_put_back_files "$files"; then
     if [[ -n "$rb_added_stuck" ]]; then
       rb_files=restored
@@ -5541,10 +5612,8 @@ update_roll_back() {
   update_write_record rolling-back "$containers_step" || return 1
   # Decision A: `up` creates a missing volume, so the database volume the
   # update attached to must still be there, by its exact name, first.
-  # #1988 ruling S: the record's database-volume (a finishing run has no
-  # engine outcome).
+  # #1988 ruling S: the record's database-volume, settled at the start.
   volume="$update_record_volume"
-  [[ "$update_record_volume_known" == 1 ]] || volume="${engine_outcome[database-volume]:-}"
   if [[ -n "$volume" ]]; then
     if ! held_capture 30 docker volume ls --filter "name=^${volume}\$" --format '{{.Name}}' 2>/dev/null ||
       [[ "${held_out%$'\n'}" != "$volume" ]]; then
@@ -5623,6 +5692,16 @@ update_roll_back() {
     printf -v guard_left '%q' "${target_dir}/${update_guard_name}"
     rb_what_failed="the \"do not start\" guard, ${guard_left}, could not be removed"
     [[ -z "${update_guard_said:-}" ]] || installer_failure_notes+=("$update_guard_said")
+    rollback_stop_app
+    return 1
+  fi
+  # #1987 (audit O-S1): the restore succeeded and the record says `health`,
+  # so the scripts/restore.sh the files step kept goes aside now. One that
+  # will not move is named and the rollback stops at `health`; the next run
+  # moves it in its files step without restoring again.
+  if ! rollback_move_deferred_added; then
+    rb_files_text="the previous version's, with files the update added still in place"
+    printf -v rb_what_failed 'a file the update added, %q, could not be moved out of the folder' "$rb_added_stuck"
     rollback_stop_app
     return 1
   fi
@@ -7151,6 +7230,9 @@ if [[ "$requested_action" == update ]]; then
   update_plan_from="${engine_outcome[from-version]}"
   [[ "$update_resume" != 1 ]] || update_plan_from="$update_resume_from_version"
   update_plan_to="${engine_outcome[to-version]}"
+  # #2020 O-F3: the volume the plan run saw, for update_settle_record_volume
+  # only (no record write before it names it).
+  update_plan_volume="${engine_outcome[database-volume]:-}"
   plan_line+=" needs=${update_room_needs} free=${update_room_free} rollback-room=${rollback_room}"
   # #1988: resume=yes when an interrupted update is carried on.
   if [[ "$update_resume" == 1 ]]; then plan_line+=" resume=yes"; else plan_line+=" resume=no"; fi
@@ -7273,8 +7355,7 @@ case "${engine_outcome[status]}" in
     # the record's folder.
     # #1988 ruling S: from here every write names the database volume.
     if [[ -n "$update_record" && "${engine_outcome[fresh]:-}" != 1 ]]; then
-      update_record_volume="${engine_outcome[database-volume]:-}"
-      update_record_volume_known=1
+      update_settle_record_volume
     fi
     # A resumed record already `started` stays so (#1988): the earlier run's
     # new build may have changed the data.
@@ -7326,9 +7407,13 @@ compose_project_name="$(read_environment_value COMPOSE_PROJECT_NAME 2>/dev/null)
   fail_with failure retry "Could not verify the configured Docker Compose project name; refusing to start Compose."
 
 # Guarantee #17: the database volume this update attached to is still the
-# one, and the only one, by that exact name.
-if [[ -n "${engine_outcome[database-volume]}" ]]; then
-  recheck_volume="${engine_outcome[database-volume]}"
+# one, and the only one, by that exact name. #2020 O-F3: an update with a
+# record that reported none checks the record's settled name.
+recheck_volume="${engine_outcome[database-volume]}"
+if [[ -z "$recheck_volume" && -n "$update_record" && "${engine_outcome[fresh]:-}" != 1 ]]; then
+  recheck_volume="$update_record_volume"
+fi
+if [[ -n "$recheck_volume" ]]; then
   recheck_list="$(docker volume ls --filter "name=^${recheck_volume}\$" --format '{{.Name}}' 2>/dev/null)" ||
     fail_with failure retry "Could not verify the existing Orbit database volume; refusing to start Compose."
   [[ "$recheck_list" == "$recheck_volume" ]] ||
