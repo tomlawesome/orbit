@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // #2014 follow-up (ruling on finding A-S1, tracked on #2022): the Restore
-// section of docs/upgrades-and-backups.md tells an operator on a file system
-// that cannot make hard links to make .orbit-install-id by hand. The file is
+// section of docs/upgrades-and-backups.md says a restore needs hard links and
+// gives no by-hand route (ruling changed, recorded on #2022). The file is
 // wrapped Markdown, so whitespace runs are compared as one space. Written from
 // the ruling alone, before the change.
 
@@ -22,10 +22,10 @@ function restoreSection() {
   return next === -1 ? rest : rest.slice(0, next);
 }
 
-describe("docs/upgrades-and-backups.md: no hard links, make the install id by hand (#2014, #2022)", () => {
-  it("the Restore section gives the command and says the file system cannot make hard links", () => {
+describe("docs/upgrades-and-backups.md: a restore needs hard links, no by-hand route (#2014, #2022)", () => {
+  it("the Restore section says hard links are needed and gives no openssl by-hand command", () => {
     const section = restoreSection();
-    expect(section).toContain("openssl rand -hex 16 > .orbit-install-id");
     expect(section).toContain("hard links");
+    expect(section).not.toContain("openssl rand");
   });
 });

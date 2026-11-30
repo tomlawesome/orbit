@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +23,7 @@ const { ensureInstallId } = await import("./restore-engine");
 
 const ID_FILE = ".orbit-install-id";
 const NEW_LINE =
-  "preflight/owner failed; could not make .orbit-install-id in this folder, because this folder's file system cannot make hard links. The restore was not started and nothing was changed. To get the restore through, make the file by hand: run openssl rand -hex 16 > .orbit-install-id in this folder, then run the restore again. See \"Restore\" in docs/upgrades-and-backups.md.";
+  "preflight/owner failed; could not make .orbit-install-id in this folder, because this folder's file system cannot make hard links, which a restore needs. The restore was not started and nothing was changed.";
 // Today's line (L4 in restore-engine.owner-2014.test.ts).
 const L4 = "preflight/owner failed; could not write .orbit-install-id in this folder, so the restore was not started and nothing was changed.";
 
@@ -52,6 +52,8 @@ describe("#2014 / #2022 the id file on a file system that cannot make hard links
       linkFailure.code = code;
       const refusal = refusalOf(() => ensureInstallId(deployDir));
       expect(refusal).toMatchObject({ code: "install-id-unwritable", message: NEW_LINE });
+      expect((refusal as { message: string }).message).not.toContain("openssl");
+      expect((refusal as { message: string }).message).not.toContain("by hand");
       expect(existsSync(join(deployDir, ID_FILE))).toBe(false);
       expect(readdirSync(deployDir).filter((name) => name.startsWith(`${ID_FILE}.`))).toEqual([]);
       expect(readdirSync(deployDir)).toEqual([]);
@@ -64,14 +66,5 @@ describe("#2014 / #2022 the id file on a file system that cannot make hard links
     expect(refusal).toMatchObject({ code: "install-id-unwritable", message: L4 });
     expect((refusal as { message: string }).message).not.toContain("hard links");
     expect(readdirSync(deployDir)).toEqual([]);
-  });
-
-  it("an id file made by hand (32 lowercase hex characters and a newline) is this install's id: returned, not replaced", () => {
-    const byHand = "0123456789abcdef0123456789abcdef\n";
-    writeFileSync(join(deployDir, ID_FILE), byHand);
-    linkFailure.code = "EPERM";
-    expect(ensureInstallId(deployDir)).toBe("0123456789abcdef0123456789abcdef");
-    expect(readFileSync(join(deployDir, ID_FILE), "utf8")).toBe(byHand);
-    expect(readdirSync(deployDir)).toEqual([ID_FILE]);
   });
 });
