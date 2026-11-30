@@ -647,8 +647,9 @@ describe("install.sh --update: the rollback never creates the database volume (#
     expect(create).toBeGreaterThan(listing);
   });
 
-  it("step 3: the outcome named no volume: no listing, the up runs", () => {
-    const result = update(installed(), { ...NOT_READY, FAKE_OUTCOME_PATCH: JSON.stringify({ "database-volume": "" }), FAKE_VOLUME_LS_FAIL_IN_ROLLBACK: "1" });
+  it("step 3: neither the plan run nor the apply run named a volume: no listing, the up runs", () => {
+    const noVolume = JSON.stringify({ "database-volume": "" });
+    const result = update(installed(), { ...NOT_READY, FAKE_PLAN_OUTCOME_PATCH: noVolume, FAKE_OUTCOME_PATCH: noVolume, FAKE_VOLUME_LS_FAIL_IN_ROLLBACK: "1" });
     expect(result.status).toBe(1);
     expectCompleteRollback(result, APP_TIMEOUT);
     const calls = callLines(result);
