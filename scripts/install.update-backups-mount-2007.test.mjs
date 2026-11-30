@@ -363,8 +363,9 @@ function canMountInUserNamespace() {
 
 describe("install.sh --update on a real mount at orbit-install-backups (#2007)", () => {
   // Needs no root: a tmpfs is mounted at orbit-install-backups inside a user namespace (unshare -Urm).
-  // Skips where that cannot be done; run it where a mount is available (a CI cell that can mount, or a host with unprivileged user namespaces).
-  it.skipIf(!canMountInUserNamespace())("7. the refusal fires: before the backup, with the line, nothing changed", () => {
+  // Reported as skipped (with a reason) where that cannot be done; run it where a mount is available (a CI cell that can mount, or a host with unprivileged user namespaces).
+  it("7. the refusal fires: before the backup, with the line, nothing changed", (ctx) => {
+    if (!canMountInUserNamespace()) ctx.skip("this host cannot mount inside a user namespace");
     const targetDir = folderWithBackups();
     const before = treeSnapshot(targetDir);
     const binDir = makeFakeBin();

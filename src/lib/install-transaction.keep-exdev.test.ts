@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const exdev = vi.hoisted(() => ({ destinationEnding: null as string | null }));
+const exdev = vi.hoisted(() => ({ destinationEnding: null as string | null, code: "EXDEV" }));
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -21,7 +21,7 @@ vi.mock("node:fs", async (importOriginal) => {
     ...actual,
     renameSync: (from: import("node:fs").PathLike, to: import("node:fs").PathLike) => {
       if (exdev.destinationEnding !== null && String(to).endsWith(exdev.destinationEnding)) {
-        throw Object.assign(new Error(`EXDEV: cross-device link not permitted, rename '${String(from)}' -> '${String(to)}'`), { code: "EXDEV", syscall: "rename" });
+        throw Object.assign(new Error(`${exdev.code}: rename failed, rename '${String(from)}' -> '${String(to)}'`), { code: exdev.code, syscall: "rename" });
       }
       return actual.renameSync(from, to);
     },
@@ -43,6 +43,7 @@ let targetDir: string;
 beforeEach(() => {
   targetDir = mkdtempSync(join(tmpdir(), "orbit-install-tx-exdev-"));
   exdev.destinationEnding = null;
+  exdev.code = "EXDEV";
 });
 
 afterEach(() => {
@@ -91,16 +92,20 @@ describe("commit({ keepOriginalsAt }) when the move to the kept destination cros
 
   it("a failure that is not EXDEV keeps the old wording (no claim about disks or mounts)", () => {
     const tx = updatedFolder();
-    // The destination already exists: the refusal that is there today, which names no cause.
-    mkdirSync(join(targetDir, keepAt));
+    // The destination is absent, so the rename itself is reached and throws EACCES.
+    exdev.code = "EACCES";
+    exdev.destinationEnding = keepAt;
     let refusal: unknown;
     try {
       tx.commit({ keepOriginalsAt: keepAt });
     } catch (error) {
       refusal = error;
     }
+    expect(refusal).toBeInstanceOf(InstallTransactionRefusal);
+    expect((refusal as InstallTransactionRefusal).message).toBe(`The previous files could not be kept at ${keepAt}; nothing was changed.`);
+    expect((refusal as InstallTransactionRefusal).message).not.toMatch(/different disk or mount/u);
+    expect(tx.isCommitted()).toBe(false);
     tx.dispose();
-    if (refusal instanceof InstallTransactionRefusal) expect(refusal.message).not.toMatch(/different disk or mount/u);
     expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe(previousEnv);
   });
 });
