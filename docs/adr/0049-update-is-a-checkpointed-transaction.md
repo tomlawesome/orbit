@@ -10,7 +10,9 @@ passed its health gate)
 **Relates to:** #1573 (update in one step), built as #1984 (plan and apply),
 #1985 (backup and record), #1986 (room), #1987 (health gate and rollback),
 #1988 (resume, and rulings S and T, notes 75029 and 75034: finishing an
-interrupted rollback and the "do not start" guard) and #1989 (these docs); #1456 (the fresh install's start record
+interrupted rollback and the "do not start" guard) and #1989 (these docs);
+#2021 (setting aside an update that cannot be carried on) and #2028 (a
+stopped rollback whose record cannot be trusted); #1456 (the fresh install's start record
 and rollback); ADR-0032 (the host shell around the engine); ADR-0034 (the
 engine owns every rule); ADR-0040 (the upgrade matrix)
 
@@ -142,13 +144,14 @@ once Compose had started.
    that had committed is resumed with its own backup as the way back and no
    new backup; one whose rollback was interrupted is finished (decision 11);
    and one that does not match what the folder holds is refused, with
-   nothing touched. A resume carries on only
+   nothing touched but a marker for Repair (decision 12). A resume carries on only
    with the build the record names; when a newer release has come out since,
    it prints the pinned update to run first. While a record stands, Repair
    reports `update-unfinished` and plans no change of its own beyond putting
    back the files of an update stopped while it was writing them, and
    removing the staging folder of one stopped while copying the originals,
-   before any file was changed.
+   before any file was changed, and setting aside one the update refused
+   (decision 12).
 10. **Held steps.** The backup, from its first record write to `backed-up`,
     and the whole rollback, a finishing run's (decision 11) included, are
     held: a stop request is stored and acted on when the step ends, and the
@@ -170,6 +173,39 @@ once Compose had started.
     changes nothing and names `restore.sh --recover`; a restore run by hand
     otherwise would only be run a second time by the update, so the lines of
     a rollback that could not finish never ask for one.
+12. **An update that cannot be carried on is set aside by the operator**
+    (#2021). The standard pattern is the one for abandoning an interrupted
+    change whose record can no longer be trusted, as with a half-finished
+    rebase or a stale lock: it is neither resumed nor undone automatically.
+    The operator chooses to set it aside, nothing is deleted, and the
+    ordinary tools work again. When the update refuses a record because what
+    it left does not match, a real run writes a marker,
+    `orbit-install-backups/<date>/update-refused`, beside that record. It
+    holds the record's SHA-256, a reason code and the time, and is written to
+    a temporary name and renamed into place, never through a link. A
+    plan-only run records nothing. The marker goes when the record is carried
+    on, finished as a rollback, or kept as `update-record.stopped`. Repair
+    reads the marker, not the installer's checks: a marker counts only while
+    its hash is the record's. Repair offers to set the update aside only when
+    the live files are one whole release without what it moves, and nothing
+    it moves is the only copy of files the folder may still need. The proof
+    comes from the folder. The record's words may refuse the offer, never
+    permit it. So it is offered when no marked record says `rolling-back`
+    and there is no staging folder, or one that changed no live file and
+    holds no copy of the previous files in `rollback/original`. It is not
+    offered while the update is running or a restore is under way. Set aside
+    runs only under `--execute --dangerous` with the typed word `aside`. Under
+    the deploy lock it judges the folder again, then moves the staging
+    folder, `files/`, the marker and, last, the record into
+    `orbit-install-backups/<date>/set-aside/`, each by a rename on one file
+    system that never replaces anything. It copies and deletes nothing. A run
+    stopped part way is finished by the next one. Afterwards Repair names
+    the image the folder runs and the backup taken before the update, says
+    the data may already hold what the newer version wrote, and says to run
+    the update again, which starts fresh with its own backup. A stopped
+    rollback (decision 11) whose record cannot be trusted is not offered a
+    way out here: Repair names its backup and keeps its other actions held.
+    That dead end is #2028.
 
 ### How this amends ADR-0004
 

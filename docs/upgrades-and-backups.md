@@ -286,6 +286,60 @@ the server was deleted then.
 [Installer guarantees](installer-guarantees.md#before-and-after-an-upgrade)
 lists exactly what the installer promises around an upgrade.
 
+## An update that did not finish and cannot be carried on
+
+An update that stopped part-way is normally carried on, or put back, by the
+next run. Sometimes what it left no longer matches its record: a file was
+changed by hand, a folder was damaged, or two records stand. The update then
+changes nothing and says what does not match, for example:
+
+```text
+Orbit installer: an earlier update in this folder did not finish, and the image this folder runs is not the one its record names, so nothing was touched. The reason is recorded for Repair. Run Repair from this folder: it shows what stands and, where that is safe, offers to set the unfinished update aside.
+```
+
+It records the reason in a small file, `update-refused`, beside the record
+in `orbit-install-backups/<date and time>/`. A plan-only run records nothing
+and says so. If the reason cannot be recorded, the line says why. Make sure
+the folder can be written to, then run the update again.
+
+**What Repair offers.** Run `bash scripts/repair.sh --check` from the
+deployment directory. Repair reads that file and shows what the record says:
+its path, how far it got, the version it was going to and its backup. Where
+it is safe, it offers one action: set the unfinished update aside. It is safe
+when the files Orbit uses are one whole release and nothing it would move is
+the only copy of files the folder may still need. Repair does not offer it
+in these cases, and says why:
+
+- While the update is still running, or a restore is under way. Repair says
+  what to do, as it does for any unfinished update.
+- When a staging folder holds the previous version's files in
+  `rollback/original`. If Repair can put those files back, it plans that
+  instead. Run it, then run Repair again. If the folder is marked committed,
+  it may hold the only copy of the files the update replaced. Move it out of
+  the deployment directory by hand and keep it, then run Repair again.
+- When a staging folder is in a shape Repair does not know, or there are
+  several.
+
+An update that failed while putting the previous version back is not set
+aside: Repair keeps its other actions held, says to keep Orbit stopped, and
+names the backup taken before the update.
+
+**Setting it aside.** Run `bash scripts/repair.sh --execute --dangerous` and
+type `aside` when asked. Repair checks the folder again first. It then moves
+the staging folder, the copy of the previous files, the `update-refused` file
+and, last, the record into `orbit-install-backups/<date and time>/set-aside/`.
+Nothing is deleted. Each item is renamed, never copied. If a rename fails, or
+a name in `set-aside/` is already taken, Repair stops there, names the path,
+and moves nothing back. Put that right and run Repair again: it moves what is
+left.
+
+**What to do next.** Repair then says which version the folder runs now, and
+where the backup taken before that update is. Orbit's data may already have
+been changed by the newer version, and the record cannot tell. Run the update
+again from this folder. It starts fresh, takes its own backup, and either
+finishes or puts everything back. Keep the `set-aside/` folder until you are
+sure all is well.
+
 ## Restore
 
 ```sh
