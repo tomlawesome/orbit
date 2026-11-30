@@ -1099,9 +1099,11 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 
 - 2026-11-29 · dev 0305c6512 · pipeline 5919 / rig_chromium 1/3 (job 72205, retried as job 72283; the job hit its own time limit, job_execution_timeout at 904 s, after a 14.3-minute main run on a loaded host) · flaky: failed its first attempt and passed on Playwright's retry. First sighting.
 
-## scripts/install.update-resume-1988.test.mjs:464 "install.sh --update: a `backed-up` record, read against the folder (#1988 ruling G) > a lock left by a killed engine: the waiting line once, then the move, the removal and the resume"
+## scripts/install.update-resume-1988.test.mjs:464 "install.sh --update: a `backed-up` record, read against the folder (#1988 ruling G) > a lock left by a killed engine: the waiting line once, then the move, the removal and the resume" (#2029)
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-160212-2134500.log · `AssertionError: expected [] to have a length of 1 but got +0` at :472, the line that counts the waiting line in stderr. The file rerun alone on the same code passed. First sighting.
+- 2026-11-30 · local run, fix/2023-staging-tombstone d09e2c0c8, this file alone · host load average about 22, run-gate log 20261130-202811-3310453.log · the same assertion at :472. The same test passed on the base commit c4acfa734 in between.
+- 2026-11-30 · local run, the same commit, three tests picked with -t · host load average about 22, run-gate log 20261130-204328-3619036.log · the same assertion at :472. The test rerun alone on the same code passed (log 20261130-204600-3689119.log). Third sighting: issue #2029. Cause: the test gives the update three seconds to reach the lock.
 
 ## scripts/install.update-rollback-1987.test.mjs:255 "install.sh --update: a complete rollback (#1987) > after the rollback's start, removes orbit-clamav when the put-back .env-orbit has DOCUMENT_SCAN_MODE=disabled"
 
@@ -1122,3 +1124,12 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## scripts/install.update-gate-1987.test.mjs:70 (table row) "install.sh --update: one good answer (#1987 decision 1) > 200 that is not JSON is not a good answer: the update is rolled back at the bound with health-timeout"
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-164319-2985415.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
+
+## scripts/install.update-resume-1988.test.mjs:360 "install.sh --update: a `backed-up` record, read against the folder (#1988 ruling G) > the same, with the new build unhealthy after the `up`: `started` was written before the `up`, and the rollback restores the data from the record's backup"
+
+- 2026-11-30 · local run, fix/2023-staging-tombstone d09e2c0c8, this file alone · host load average about 22, run-gate log 20261130-202811-3310453.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. First sighting.
+- 2026-11-30 · local run, the same commit, three tests picked with -t · host load average about 22, run-gate log 20261130-204328-3619036.log · the same kill at the 30000ms deadline. The test rerun alone on the same code passed (log 20261130-204752-3735848.log).
+
+## scripts/install.update-resume-1988.test.mjs:844 "a resumed update that is itself killed (#1988, L) > killed during the rollback's health gate: the record stays in its own folder as `rolling-back` at step=health, and a third run, unasked, finishes putting the previous version back with no restore (ruling S)"
+
+- 2026-11-30 · local run, fix/2023-staging-tombstone d09e2c0c8, this file alone · host load average about 22, run-gate log 20261130-202811-3310453.log · `runInstallSignalled: the child was still producing output 30000ms after it started and was killed`. Passed in the next run of the same code (log 20261130-204328-3619036.log). First sighting.
