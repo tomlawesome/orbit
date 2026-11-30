@@ -3657,7 +3657,7 @@ update_remove_leftover_discards() {
   if ! deploy_lock_take; then
     for entry in "${entries[@]}"; do
       printf -v quoted '%q' "$entry"
-      printf 'Orbit installer: %s was kept: the deploy lock could not be taken to remove it. It holds nothing this update needs; delete it yourself once Orbit is working.\n' "$quoted" >&2 || true
+      printf 'Orbit installer: %s was kept: the deploy lock could not be taken to remove it. A later update removes it if an earlier run left it part removed.\n' "$quoted" >&2 || true
     done
     return 0
   fi
