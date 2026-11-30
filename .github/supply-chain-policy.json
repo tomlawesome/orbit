@@ -766,47 +766,47 @@
     },
     {
       "kind": "stale-package",
-      "image": "ollama/ollama:0.40.18",
+      "image": "ollama/ollama:0.40.19",
       "package": "libc6",
       "installedVersion": "2.39-0ubuntu8.9",
       "availableVersion": "2.39-0ubuntu8.12",
       "owner": "Orbit maintainers",
       "expiresOn": "2026-12-08",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.18 with libc6 2.39-0ubuntu8.12; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-08: the pinned image's tag head still carries the package (no upstream rebuild)."
+      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.19 with libc6 2.39-0ubuntu8.12; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-08: the pinned image's tag head still carries the package (no upstream rebuild). Carried over from 0.40.18 on 2026-11-30: 0.40.19 ships the same version."
     },
     {
       "kind": "stale-package",
-      "image": "ollama/ollama:0.40.18",
+      "image": "ollama/ollama:0.40.19",
       "package": "libc-bin",
       "installedVersion": "2.39-0ubuntu8.9",
       "availableVersion": "2.39-0ubuntu8.12",
       "owner": "Orbit maintainers",
       "expiresOn": "2026-12-08",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.18 with libc-bin 2.39-0ubuntu8.12; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-08: the pinned image's tag head still carries the package (no upstream rebuild)."
+      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.19 with libc-bin 2.39-0ubuntu8.12; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-08: the pinned image's tag head still carries the package (no upstream rebuild). Carried over from 0.40.18 on 2026-11-30: 0.40.19 ships the same version."
     },
     {
       "kind": "stale-package",
-      "image": "ollama/ollama:0.40.18",
+      "image": "ollama/ollama:0.40.19",
       "package": "libsystemd0",
       "installedVersion": "255.4-1ubuntu8.18",
       "availableVersion": "255.4-1ubuntu8.19",
       "owner": "Orbit maintainers",
       "expiresOn": "2026-12-08",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.18 with libsystemd0 255.4-1ubuntu8.19; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-08: the pinned image's tag head still carries the package (no upstream rebuild)."
+      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.19 with libsystemd0 255.4-1ubuntu8.19; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-08: the pinned image's tag head still carries the package (no upstream rebuild). Carried over from 0.40.18 on 2026-11-30: 0.40.19 ships the same version."
     },
     {
       "kind": "stale-package",
-      "image": "ollama/ollama:0.40.18",
+      "image": "ollama/ollama:0.40.19",
       "package": "libudev1",
       "installedVersion": "255.4-1ubuntu8.18",
       "availableVersion": "255.4-1ubuntu8.19",
       "owner": "Orbit maintainers",
       "expiresOn": "2026-12-08",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.18 with libudev1 255.4-1ubuntu8.19; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-08: the pinned image's tag head still carries the package (no upstream rebuild)."
+      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.19 with libudev1 255.4-1ubuntu8.19; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-08: the pinned image's tag head still carries the package (no upstream rebuild). Carried over from 0.40.18 on 2026-11-30: 0.40.19 ships the same version."
     },
     {
       "kind": "stale-package",
@@ -906,28 +906,6 @@
       "expiresOn": "2026-12-03",
       "trackingIssue": 1950,
       "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libtiff6 4.7.0-3ubuntu5.1; the pin is the newest build of the tag (checked 2026-11-26). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.18",
-      "package": "libexpat1",
-      "installedVersion": "2.6.1-2ubuntu0.6",
-      "availableVersion": "2.6.1-2ubuntu0.7",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-02",
-      "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.18 with libexpat1 2.6.1-2ubuntu0.7; the pin is the newest build of the tag (checked 2026-11-25). Owner decision 114a (2026-11-25): named, 7-day exception; remove once upstream rebuilds and the pin is synced."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.18",
-      "package": "libelf1t64",
-      "installedVersion": "0.190-1.1ubuntu0.1",
-      "availableVersion": "0.190-1.1ubuntu0.2",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-02",
-      "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.18 with libelf1t64 0.190-1.1ubuntu0.2; the pin is the newest build of the tag (checked 2026-11-25). Owner decision 89a (#1856), as applied in 114a (2026-11-25): named, 7-day exception; remove once upstream rebuilds and the pin is synced."
     },
     {
       "kind": "stale-package",
@@ -1131,9 +1109,9 @@
     },
     {
       "name": "Ollama optional local AI service",
-      "tag": "ollama/ollama:0.40.18",
-      "reference": "ollama/ollama:0.40.18@sha256:4e0d5daa6c5cd91e27011977031466844c5ea4ba2393b35e78068835edec040b",
-      "indexDigest": "sha256:1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec",
+      "tag": "ollama/ollama:0.40.19",
+      "reference": "ollama/ollama:0.40.19@sha256:937b59fe25ffdcc9da5bb392243d72f18b2b8e5ddfdd7a29f015ef8e79fb5ba3",
+      "indexDigest": "sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4",
       "platform": "linux/amd64",
       "locations": [
         "docker-compose.yml"
@@ -1143,7 +1121,7 @@
       "license": "MIT",
       "licenseSource": "https://github.com/ollama/ollama/blob/main/LICENSE",
       "updateOwner": "Orbit maintainers",
-      "resolvedOn": "2026-11-24",
+      "resolvedOn": "2026-11-30",
       "reviewBy": "2027-01-31"
     }
   ],
