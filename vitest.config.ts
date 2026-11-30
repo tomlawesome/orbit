@@ -93,7 +93,7 @@ const test: TestUserConfig = {
         name: "default",
         environment: "node",
         // Builds the orbit CLI once per run for the test shims (#1861).
-        globalSetup: ["./scripts/vitest-global-setup.mjs"],
+        globalSetup: ["./scripts/vitest-global-setup.mjs", "./tests/support/svelte-compiled-global-setup.mjs"],
         // One temporary root per test file, removed when the file ends (#654).
         // The suites leaked every mkdtemp they made: ~88k directories filled
         // this host's /tmp and started failing runs with ENOSPC.
