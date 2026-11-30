@@ -355,7 +355,10 @@ and `--finish` refuse a restore that another install started, and say so. A
 restore started by an older version of Orbit does not say whose it is: if it
 was not started from this directory's `restore.sh`, the command stops and
 prints the same command with `ORBIT_RESTORE_CLAIM=yes` in front. Use that only
-when no other install uses the backup folder.
+when no other install uses the backup folder. If a newer Orbit was stopped
+while removing a finished restore's checkpoint, an older version says the
+restore journal is invalid: run `bash scripts/restore.sh --finish` with the
+newer version.
 
 A restore needs the deployment directory to be on a file system that can make
 hard links. Most can; exFAT and some shared or network folders cannot. On one

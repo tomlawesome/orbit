@@ -299,14 +299,14 @@ for argument in "$@"; do
   esac
 done
 # --finish: a restore whose finish step never ran or failed. Orbit should be running the restored data, so it is
-# neither stopped nor started; an unfinished one (by the journal) is told to stay stopped.
+# neither stopped nor started; an unfinished one (by the journal) is told to stay stopped. #2024: at state=removing the restore is over, so no health wait.
 if [[ "$finish" == true ]]; then
   [[ "$#" == 1 ]] || fail 'usage failed; --finish takes no other argument.'
   require_deployment
   require_live_key
   engine_host_identity
   run_engine "" restore --owner-check --finish </dev/null || exit $? # #2014: whose restore it is, first
-  if [[ -f "$journal_path" ]]; then
+  if [[ -f "$journal_path" ]] && ! grep -qx 'state=removing' "$journal_path"; then
     grep -qx 'state=database-restored' "$journal_path" || fail 'finish failed; the restore journal does not record a completed restore; keep Orbit stopped and run bash scripts/restore.sh --recover.'
     # The checkpoint is the only way back, so it goes only once the restored data is serving.
     wait_for_health || fail 'finish failed; Orbit is not healthy on the restored data, so the restore journal and checkpoint are kept. Start Orbit with docker compose up -d from this folder, then run bash scripts/restore.sh --finish again, or run bash scripts/restore.sh --recover to roll back.'
