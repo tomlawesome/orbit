@@ -63,12 +63,15 @@ import {
   verifyBackupBundle,
 } from "./backup-restore-cli";
 import {
+  BACKUP_BUNDLE_MEMBERS,
+  RECOVERY_BUNDLE_MEMBERS,
   RecoveryBundleRefusal,
   createTar,
   decryptDocumentKek,
   extractTar,
   isValidDocumentKekHex,
   validateRecoveryBundleLayout,
+  sha256File,
   validateRecoveryManifestFormatVersion,
   verifyRecoveryBundleChecksums,
 } from "./recovery-bundle";
@@ -1706,6 +1709,147 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
     const paths = deriveRestorePaths(backupDirectory, liveDocumentKekFile);
     expect(existsSync(paths.journalPath)).toBe(false);
     expect(existsSync(paths.restoreRoot)).toBe(false);
+  });
+
+  // A-S2: the recovery bundle's own checksums are unkeyed, so whoever can
+  // alter the bundle where it is stored can change the inner backup's
+  // database dump and recompute them. The full run must authenticate the
+  // inner backup under the recovered key (manifest HMAC, then database.dump
+  // against the HMAC-covered checksum list) before the adapter is given the
+  // dump at all: in production that adapter call is pg_restore as a superuser.
+  describe("a tampered inner database dump is refused before the adapter reads it (A-S2)", () => {
+    /** Every adapter method that takes the inner backup's database dump. */
+    const DUMP_TAKING_METHODS = ["restoreMigrationJournalToDatabase", "restoreDumpToDatabase", "restoreActiveDatabase", "pgRestoreListOk"];
+
+    /** Wraps an adapter and records every method called on it, in order. */
+    function recordAdapterCalls<T extends object>(adapter: T): { adapter: T; calls: string[] } {
+      const calls: string[] = [];
+      const proxy = new Proxy(adapter, {
+        get(target, prop, receiver) {
+          const value = Reflect.get(target, prop, receiver) as unknown;
+          if (typeof value !== "function") return value;
+          return (...args: unknown[]) => {
+            calls.push(String(prop));
+            return (value as (...a: unknown[]) => unknown).apply(target, args);
+          };
+        },
+      });
+      return { adapter: proxy, calls };
+    }
+
+    /**
+     * Rewrites a recovery bundle the way someone with write access to where it
+     * is stored could: the inner backup's database.dump is replaced (with a
+     * dump that still reads as one), the inner backup is repacked, and the
+     * recovery bundle's unkeyed checksums are recomputed so every outer check
+     * passes. With `recomputeInnerChecksums` the inner checksum list is also
+     * rewritten to match the new dump, so only the inner HMAC can catch it.
+     */
+    function tamperInnerDatabaseDump(recoveryBundlePath: string, suffix: string, recomputeInnerChecksums: boolean): string {
+      const outerDir = join(sandbox, `tamper-outer-${suffix}`);
+      const innerDir = join(sandbox, `tamper-inner-${suffix}`);
+      mkdirSync(outerDir, { recursive: true });
+      mkdirSync(innerDir, { recursive: true });
+      extractTar(recoveryBundlePath, outerDir);
+      extractTar(join(outerDir, "orbit-backup.tar"), innerDir);
+
+      const dumpPath = join(innerDir, "database.dump");
+      const originalDump = readFileSync(dumpPath);
+      writeFileSync(dumpPath, JSON.stringify(reportsFor("e".repeat(64), 33)));
+      expect(readFileSync(dumpPath).equals(originalDump)).toBe(false);
+      if (recomputeInnerChecksums) {
+        const checksumsPath = join(innerDir, "checksums.sha256");
+        const rewritten = readFileSync(checksumsPath, "utf8").replace(/^[0-9a-f]{64} {2}database\.dump$/m, `${sha256File(dumpPath)}  database.dump`);
+        expect(rewritten).toContain(`${sha256File(dumpPath)}  database.dump`);
+        writeFileSync(checksumsPath, rewritten);
+      }
+      rmSync(join(outerDir, "orbit-backup.tar"));
+      createTar(innerDir, join(outerDir, "orbit-backup.tar"), [...BACKUP_BUNDLE_MEMBERS]);
+      writeFileSync(
+        join(outerDir, "checksums.sha256"),
+        `${sha256File(join(outerDir, "orbit-backup.tar"))}  orbit-backup.tar\n${sha256File(join(outerDir, "document-kek.enc"))}  document-kek.enc\n`,
+      );
+      const tamperedPath = join(sandbox, `orbit-recovery-tampered-${suffix}.tar`);
+      createTar(outerDir, tamperedPath, [...RECOVERY_BUNDLE_MEMBERS]);
+      // The outer archive checks pass on the tampered bundle.
+      const checkDir = join(sandbox, `tamper-check-${suffix}`);
+      mkdirSync(checkDir, { recursive: true });
+      validateRecoveryBundleLayout(tamperedPath);
+      extractTar(tamperedPath, checkDir);
+      validateRecoveryManifestFormatVersion(checkDir);
+      verifyRecoveryBundleChecksums(checkDir);
+      return tamperedPath;
+    }
+
+    /** Every file under a directory, by relative path, with its sha256. */
+    function snapshotTree(root: string): Record<string, string> {
+      const snapshot: Record<string, string> = {};
+      if (!existsSync(root)) return snapshot;
+      const walk = (relative: string): void => {
+        for (const entry of readdirSync(join(root, relative), { withFileTypes: true })) {
+          const path = relative === "" ? entry.name : join(relative, entry.name);
+          if (entry.isDirectory()) {
+            snapshot[`${path}/`] = "dir";
+            walk(path);
+          } else {
+            snapshot[path] = createHash("sha256").update(readFileSync(join(root, path))).digest("hex");
+          }
+        }
+      };
+      walk("");
+      return snapshot;
+    }
+
+    function importTampered(suffix: string, recomputeInnerChecksums: boolean): void {
+      const passphrase = "correct horse battery staple";
+      const { recoveryBundlePath } = buildRecoveryBundle(UPDATED_KEY, 22, UPDATED_KEY, passphrase);
+      const tamperedPath = tamperInnerDatabaseDump(recoveryBundlePath, suffix, recomputeInnerChecksums);
+
+      const liveDocumentsRoot = join(sandbox, `live-docs-import-as2-${suffix}`);
+      buildDocumentTree(liveDocumentsRoot, ORIGINAL_KEY, 10);
+      const liveDocumentKekFile = join(sandbox, `live-document-kek-as2-${suffix}`);
+      writeFileSync(liveDocumentKekFile, `${LIVE_KEK}\n`, { mode: 0o600 });
+      const backupDirectory = join(sandbox, `import-target-backups-as2-${suffix}`);
+      mkdirSync(backupDirectory, { recursive: true, mode: 0o700 });
+      const fake = new FakeAdapter(liveDocumentsRoot, ORIGINAL_KEY, 10);
+      const { adapter, calls } = recordAdapterCalls(fake);
+      const documentsBefore = snapshotTree(liveDocumentsRoot);
+      const backupsBefore = snapshotTree(backupDirectory);
+
+      expect(() =>
+        runImportRecoveryBundle({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
+          recoveryBundlePath: tamperedPath,
+          passphrase,
+          liveDocumentKekFile,
+          backupDirectory,
+          adapter,
+          importConfirmed: true,
+          confirmRestore: () => true,
+        }),
+      ).toThrow();
+
+      // The adapter was never given the dump.
+      expect(calls.filter((name) => DUMP_TAKING_METHODS.includes(name))).toEqual([]);
+      expect(fake.journalRestores).toEqual([]);
+      expect(fake.stageDatabasesCreated).toBe(0);
+      // Orbit was not stopped and the key was not swapped.
+      expect(fake.stopCalls).toBe(0);
+      expect(fake.appRunning).toBe(true);
+      expect(readFileSync(liveDocumentKekFile, "utf8").trim()).toBe(LIVE_KEK);
+      expect(existsSync(`${liveDocumentKekFile}.import-rollback`)).toBe(false);
+      // The live documents and the backup directory are as they were.
+      expect(snapshotTree(liveDocumentsRoot)).toEqual(documentsBefore);
+      expect(snapshotTree(backupDirectory)).toEqual(backupsBefore);
+    }
+
+    it("refuses a full import whose inner database.dump no longer matches its HMAC-covered checksum, before the adapter reads the dump (A-S2)", () => {
+      importTampered("dump-only", false);
+    });
+
+    it("refuses a full import whose inner checksums were rewritten to match a changed dump, on the inner HMAC, before the adapter reads the dump (A-S2)", () => {
+      importTampered("dump-and-checksums", true);
+    });
   });
 
   // #1965 review: the --preflight run now reads the dump with pg_restore and
