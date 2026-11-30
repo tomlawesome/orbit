@@ -428,14 +428,16 @@ update_resume=0 update_resume_taken=0
 update_resume_dir="" update_resume_state="" update_resume_from_image="" update_resume_backup=""
 update_resume_from_version="" update_resume_from_digest="" update_resume_staging="" update_resume_staging_action=""
 update_resume_keep_dir="" update_resume_stopped_on="" update_own_pid_start="" update_own_pid_start_read=0 proc_start=""
+update_resume_volume="" update_resume_volume_known=0
 declare -a update_set_aside=() update_others_seen=()
 declare -A ur=()
 ur_has_pid=0
 staging_count=0 staging_path="" staging_marked=0 staging_original=0 staging_real=0
 update_to_version=""
 # #1988 ruling S: the record's database-volume= line, written with every
-# write once the engine's outcome is known (or once a finishing run has read
-# it from the record it takes over), and the to-image= a finishing run
+# write once the engine's outcome is known (or once a finishing run or a
+# resume has read it from the record it takes over, or a rollback has
+# started), and the to-image= a finishing run
 # writes (its record's own; empty: this run's build).
 update_record_volume="" update_record_volume_known=0 update_record_to_image=""
 # A finishing run (ruling S): this run finishes a dead rolling-back record;
@@ -3201,8 +3203,9 @@ print_completion_screen() {
 # update_write_record <state> [<step>]: the record, written to a temporary
 # file beside it and renamed over it (smtp_write_record's pattern), 0600. A
 # rolling-back record (#1987) also names its step and the state it replaced
-# (update_rollback_reached). Once the engine's outcome is known, every write
-# names the database volume (#1988 ruling S). In a held step its commands
+# (update_rollback_reached). Once the engine's outcome is known, a resumed
+# record that had it is taken over, or a rollback starts, every write names
+# the database volume (#1988 ruling S, #2020 O-F3). In a held step its commands
 # are held too.
 update_write_record() {
   local tmp=""
@@ -4374,6 +4377,15 @@ update_read_earlier_records() {
   fi
   update_resume_from_digest=none
   [[ ! "${from_image##*@}" =~ ^sha256:[0-9a-f]{64}$ ]] || update_resume_from_digest="${from_image##*@}"
+  # #1988 (#2020 O-F3): the record's database-volume= line, kept by the
+  # take-over, checked as a finishing run checks it.
+  update_resume_volume="" update_resume_volume_known=0
+  if [[ -n "${ur[database-volume]+set}" ]]; then
+    update_resume_volume="${ur[database-volume]}"
+    [[ -z "$update_resume_volume" || "$update_resume_volume" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] ||
+      update_refuse_repair "$update_does_not_match_text"
+    update_resume_volume_known=1
+  fi
   update_resume=1
   update_resume_dir="$dir"
   update_resume_state="$state"
@@ -4558,6 +4570,12 @@ update_take_over_record() {
   update_files_dir="orbit-install-backups/${update_resume_dir##*/}/files"
   update_record_state="$update_resume_state"
   update_resume_taken=1
+  # #1988 (#2020 O-F3): a write-ahead record never drops a field the undo
+  # depends on; this run uses the line until its apply run reports one.
+  if [[ "$update_resume_volume_known" == 1 ]]; then
+    update_record_volume="$update_resume_volume"
+    update_record_volume_known=1
+  fi
   [[ "$new_state" != backed-up ]] || new_state=committed
   if ! update_write_record "$new_state"; then
     rm -f -- "$own_record" && rmdir -- "$own_dir" 2>/dev/null || true
@@ -5447,6 +5465,12 @@ update_roll_back() {
   local reached="$update_record_state" files="${update_files_dir}" from_image="" project="" status=0 work="" quoted_backup quoted_dir volume restore=0
   local stop_step=stop files_step=files containers_step=containers guard_left
   [[ "$update_finishing" != 1 ]] || reached="$update_rollback_reached"
+  # #1988 (#2020 O-F3): every rolling-back write names the volume step 3
+  # checks; never learned, it is the engine outcome's (may be empty).
+  if [[ "$update_record_volume_known" != 1 ]]; then
+    update_record_volume="${engine_outcome[database-volume]:-}"
+    update_record_volume_known=1
+  fi
   printf -v quoted_backup '%q' "$update_backup_path"
   printf -v quoted_dir '%q' "$update_backup_dir"
   rb_result=incomplete rb_files=kept rb_containers=stopped rb_data=unchanged
