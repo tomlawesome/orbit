@@ -28,6 +28,7 @@ import {
   type BackupDockerAdapter,
   type BackupManifestFields,
   RecoveryBundleRefusal,
+  authenticateBackupManifest,
   type CreateBackupBundleResult,
   RECOVERY_BUNDLE_MEMBERS,
   SECURE_DIRECTORY_MODE,
@@ -49,6 +50,7 @@ import {
   validateBackupBundleLayout,
   validateRecoveryBundleLayout,
   validateRecoveryManifestFormatVersion,
+  verifyChecksumsFileMember,
   verifyRecoveryBundleChecksums,
   writeSecretFile,
 } from "./recovery-bundle";
@@ -852,7 +854,7 @@ export interface RunImportRecoveryBundleOptions {
   importConfirmed: boolean | (() => boolean);
   /** Runs once confirmed, before anything is changed (the CLI's PostgreSQL client check). */
   beforeRestore?: () => void;
-  /** #1965: the CLI's PostgreSQL client check for the --preflight run, before its migration check reads the dump (the full run has it in beforeRestore). */
+  /** #1965, A-S2 (#2027): the CLI's PostgreSQL client check, before Orbit is stopped: the --preflight run's only database-side check, and in the full run made after beforeRestore, before the migration check reads the authenticated dump. */
   checkPostgresClient?: () => void;
   /** restore.sh guarantee #46, re-prompted by the inner restore.sh invocation (import-recovery-bundle.sh's `run_engine`, in its shared block, passes no `--yes`; it forwards `ORBIT_NONINTERACTIVE_RESTORE` only when the caller exported it, and one flag alone is never enough, so the inner script always re-confirms interactively) — a genuinely separate gate from `importConfirmed`, not a duplicate of it; see runRestore's `confirm` for why this is a callback, not a precomputed boolean. */
   confirmRestore: () => boolean;
@@ -967,12 +969,12 @@ function importRecoveryBundleUnlocked(options: RunImportRecoveryBundleOptions): 
       preflightRecoveryBundle(options.recoveryBundlePath, extractedDir);
       const innerBundlePath = join(extractedDir, "orbit-backup.tar");
       if (options.preflightOnly) {
-        // #1965: the shell's --preflight run, made while Orbit is still up and
-        // asking nothing: a newer backup is refused before Orbit is touched.
-        // The client check comes first, as for a restore, so a missing or
-        // mismatched pg_restore is named rather than read as no journal.
+        // The shell's --preflight run, made while Orbit is still up and asking
+        // nothing. It has no key, so it does nothing with the inner backup
+        // (#1965, A-S2 (#2027): its dump is read only once authenticated); the
+        // client check reads nothing from the bundle and names a missing or
+        // mismatched pg_restore before Orbit is stopped.
         options.checkPostgresClient?.();
-        preflightRecoveryBackupMigrations(options, innerBundlePath, workDir);
         return { outcome: "preflight-passed" as const };
       }
 
@@ -1003,8 +1005,11 @@ function importRecoveryBundleUnlocked(options: RunImportRecoveryBundleOptions): 
         requireRegularNonSymlinkFile(options.liveDocumentKekFile, "The current document KEK must be a regular file.");
       }
       options.beforeRestore?.();
-      // #1965: again in the full run, before this run stops Orbit or swaps the key.
-      preflightRecoveryBackupMigrations(options, innerBundlePath, workDir);
+      // #1965, A-S2 (#2027): the client check, then the inner backup is
+      // authenticated with the recovered key and only then is its dump's
+      // migration journal checked, before this run stops Orbit or swaps the key.
+      options.checkPostgresClient?.();
+      preflightRecoveryBackupMigrations(options, innerBundlePath, workDir, recoveredKekHex);
       // #2014: the id the inner restore's journal records, made before the key swap changes anything.
       if (paths.deploymentDirectory !== undefined) ensureInstallId(paths.deploymentDirectory);
       return swapKeyAndRestore(options, paths, previousKekPath, recoveredKekHex, innerBundlePath, workDir);
@@ -1125,25 +1130,32 @@ function preflightRecoveryBundle(recoveryBundlePath: string, extractedDir: strin
 
 /**
  * #1965: the inner backup's migration journal alone, checked against this
- * image before a recovery import touches anything. Only the plaintext
- * database dump is unpacked (no key is needed for it) and only its journal
- * is restored, into a private stage database; the inner restore repeats the
- * check on the whole database before its checkpoint.
+ * image in the full run before it stops Orbit or swaps the key. Verify, then
+ * use (A-S2 (#2027)): only the manifest, checksums, HMAC and database dump are
+ * unpacked; the manifest's format version, the key fingerprint and the HMAC
+ * are checked with the recovered key, and the dump against its entry in the
+ * now-authenticated checksum list, refused as the inner restore refuses them.
+ * Only then is the dump's journal restored, into a private stage database.
+ * The document archive is left to the inner restore, which verifies the whole
+ * backup and repeats the migration check on the whole database before its
+ * checkpoint.
  */
-function preflightRecoveryBackupMigrations(options: RunImportRecoveryBundleOptions, innerBundlePath: string, workDir: string): void {
+function preflightRecoveryBackupMigrations(options: RunImportRecoveryBundleOptions, innerBundlePath: string, workDir: string, recoveredKekHex: string): void {
   validateBackupBundleLayout(innerBundlePath);
-  const journalDir = join(workDir, "migration-journal");
-  mkdirSync(journalDir, { recursive: true });
+  const innerDir = join(workDir, "inner-backup");
+  mkdirSync(innerDir, { recursive: true });
   try {
-    extractTarMember(innerBundlePath, "database.dump", journalDir);
+    extractTarMember(innerBundlePath, ["manifest", "checksums.sha256", "manifest.hmac", "database.dump"], innerDir);
+    authenticateBackupManifest(innerDir, recoveredKekHex);
+    verifyChecksumsFileMember(innerDir, join(innerDir, "checksums.sha256"), "database.dump");
     preflightMigrationJournal({
       adapter: options.adapter,
-      databaseDumpPath: join(journalDir, "database.dump"),
+      databaseDumpPath: join(innerDir, "database.dump"),
       stagingId: `${Date.now()}_${process.pid}_journal`,
       imageMigrationHashes: options.imageMigrationHashes,
     });
   } finally {
-    rmSync(journalDir, { recursive: true, force: true });
+    rmSync(innerDir, { recursive: true, force: true });
   }
 }
 

@@ -472,14 +472,15 @@ export function extractTar(
 }
 
 /**
- * One member of a plain tar, by its exact listed name, with extractTar's own
- * checks (#1965: the recovery import's early migration check needs only the
- * inner backup's database dump, not its document archive). The caller has
- * already checked the archive's member set and types.
+ * Named members of a plain tar, by their exact listed names, in one pass with
+ * extractTar's own checks (#1965, A-S2 (#2027): the recovery import
+ * authenticates the inner backup and checks its migration journal from its
+ * manifest, checksums, HMAC and database dump, not its document archive). The
+ * caller has already checked the archive's member set and types.
  */
 export function extractTarMember(
   tarPath: string,
-  member: string,
+  member: string | readonly string[],
   destinationDir: string,
   measureAvailable: (destinationDir: string) => number = measureAvailableBytes,
 ): void {
@@ -487,7 +488,7 @@ export function extractTarMember(
   if (measureAvailable(destinationDir) < measureEnvelopeBytes(tarPath)) {
     refuse("insufficient-space", "Bundle archive could not be extracted; not enough space to stage its contents.");
   }
-  const { status } = runTar(["-xf", tarPath, "-C", destinationDir, "--", member]);
+  const { status } = runTar(["-xf", tarPath, "-C", destinationDir, "--", ...(typeof member === "string" ? [member] : member)]);
   if (status !== 0) refuse("archive-invalid", "Bundle archive could not be extracted.");
 }
 
@@ -878,13 +879,13 @@ export function validateDocumentArchiveEntries(entries: readonly TarEntry[]): vo
 }
 
 /**
- * Verifies a backup bundle's manifest, HMAC, and checksums against an
- * already-extracted directory (caller has run validateBackupBundleLayout and
- * extractTar first). Mirrors backup.sh:118-125 / restore.sh:140-148, minus
- * the pg_restore --list and document-archive-decrypt steps (see module
- * comment) — those remain the caller's responsibility until a later slice.
+ * The format-version, key-fingerprint and HMAC checks of
+ * validateBackupManifestAndAuth, over an extracted directory holding at least
+ * `manifest`, `checksums.sha256` and `manifest.hmac`: once this returns, the
+ * checksum list is authenticated under `documentKekHex`. Returns the
+ * manifest text and the key's fingerprint.
  */
-export function validateBackupManifestAndAuth(extractedDir: string, documentKekHex: string): BackupManifestFields {
+export function authenticateBackupManifest(extractedDir: string, documentKekHex: string): { manifest: string; fingerprint: string } {
   const manifestPath = `${extractedDir}/manifest`;
   const checksumsPath = `${extractedDir}/checksums.sha256`;
   const hmacPath = `${extractedDir}/manifest.hmac`;
@@ -902,8 +903,20 @@ export function validateBackupManifestAndAuth(extractedDir: string, documentKekH
   const manifestAndChecksums = Buffer.concat([readFileSync(manifestPath), checksumsContent]);
   const hmac = readFileSync(hmacPath, "utf8");
   verifyBundleHmac(documentKekHex, manifestAndChecksums, hmac);
+  return { manifest, fingerprint };
+}
 
-  verifyChecksumsFile(extractedDir, checksumsPath);
+/**
+ * Verifies a backup bundle's manifest, HMAC, and checksums against an
+ * already-extracted directory (caller has run validateBackupBundleLayout and
+ * extractTar first). Mirrors backup.sh:118-125 / restore.sh:140-148, minus
+ * the pg_restore --list and document-archive-decrypt steps (see module
+ * comment) — those remain the caller's responsibility until a later slice.
+ */
+export function validateBackupManifestAndAuth(extractedDir: string, documentKekHex: string): BackupManifestFields {
+  const { manifest, fingerprint } = authenticateBackupManifest(extractedDir, documentKekHex);
+
+  verifyChecksumsFile(extractedDir, `${extractedDir}/checksums.sha256`);
 
   return {
     createdAt: readManifestField(manifest, "created_at") ?? "",
@@ -931,30 +944,59 @@ export function validateBackupManifestAndAuth(extractedDir: string, documentKekH
 const SAFE_CHECKSUM_MEMBER_NAME_PATTERN = /^[^/\\]+$/;
 
 /**
+ * The `<digest>  <name>` lines of a checksums file, refused as a corrupt
+ * member when the list is empty, a line is malformed, or a name is not a
+ * plain filename (#383).
+ */
+function readChecksumEntries(checksumsPath: string): { digest: string; memberName: string }[] {
+  const content = readFileSync(checksumsPath, "utf8");
+  const lines = content.split("\n").filter((line) => line.length > 0);
+  if (lines.length === 0) refuse("checksum-mismatch", "A bundle member is corrupt.");
+  return lines.map((line) => {
+    const match = /^([0-9a-f]{64}) {2}(.+)$/.exec(line);
+    if (!match) refuse("checksum-mismatch", "A bundle member is corrupt.");
+    const [, digest, memberName] = match;
+    if (!SAFE_CHECKSUM_MEMBER_NAME_PATTERN.test(memberName) || memberName === "." || memberName === "..") {
+      refuse("checksum-mismatch", "A bundle member is corrupt.");
+    }
+    return { digest, memberName };
+  });
+}
+
+function requireChecksumMatches(extractedDir: string, expectedDigest: string, memberName: string): void {
+  let actualDigest: string;
+  try {
+    actualDigest = sha256File(`${extractedDir}/${memberName}`);
+  } catch {
+    refuse("checksum-mismatch", "A bundle member is corrupt.");
+  }
+  if (actualDigest !== expectedDigest) {
+    refuse("checksum-mismatch", "A bundle member is corrupt.");
+  }
+}
+
+/**
  * `sha256sum --check --status`-equivalent: every `<digest>  <name>` line in
  * checksumsPath must match the actual file's digest under extractedDir, or
  * the bundle is refused (backup.sh #17 / restore.sh preflight/checksum).
  */
 export function verifyChecksumsFile(extractedDir: string, checksumsPath: string): void {
-  const content = readFileSync(checksumsPath, "utf8");
-  const lines = content.split("\n").filter((line) => line.length > 0);
-  if (lines.length === 0) refuse("checksum-mismatch", "A bundle member is corrupt.");
-  for (const line of lines) {
-    const match = /^([0-9a-f]{64}) {2}(.+)$/.exec(line);
-    if (!match) refuse("checksum-mismatch", "A bundle member is corrupt.");
-    const [, expectedDigest, memberName] = match;
-    if (!SAFE_CHECKSUM_MEMBER_NAME_PATTERN.test(memberName) || memberName === "." || memberName === "..") {
-      refuse("checksum-mismatch", "A bundle member is corrupt.");
-    }
-    let actualDigest: string;
-    try {
-      actualDigest = sha256File(`${extractedDir}/${memberName}`);
-    } catch {
-      refuse("checksum-mismatch", "A bundle member is corrupt.");
-    }
-    if (actualDigest !== expectedDigest) {
-      refuse("checksum-mismatch", "A bundle member is corrupt.");
-    }
+  for (const { digest, memberName } of readChecksumEntries(checksumsPath)) {
+    requireChecksumMatches(extractedDir, digest, memberName);
+  }
+}
+
+/**
+ * One member's checks from verifyChecksumsFile: the list must name
+ * `memberName`, and every line naming it must match its digest under
+ * extractedDir; the other members are not read. Refused as verifyChecksumsFile
+ * refuses a corrupt member.
+ */
+export function verifyChecksumsFileMember(extractedDir: string, checksumsPath: string, memberName: string): void {
+  const entries = readChecksumEntries(checksumsPath).filter((entry) => entry.memberName === memberName);
+  if (entries.length === 0) refuse("checksum-mismatch", "A bundle member is corrupt.");
+  for (const { digest } of entries) {
+    requireChecksumMatches(extractedDir, digest, memberName);
   }
 }
 

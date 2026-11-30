@@ -1414,9 +1414,10 @@ export interface PreflightMigrationJournalOptions {
 
 /**
  * #1965: the migration check alone, restoring only the dump's journal into a
- * small private stage database: cheap enough to run before a recovery import
- * stops Orbit, swaps the key or asks for the passphrase. preflightValidateBundle
- * repeats it on the whole database inside the restore.
+ * small private stage database. A recovery import's full run makes it on a
+ * dump it has already authenticated with the recovered key, before it stops
+ * Orbit or swaps the key (A-S2 (#2027)); preflightValidateBundle repeats it on
+ * the whole database inside the restore.
  */
 export function preflightMigrationJournal(options: PreflightMigrationJournalOptions): void {
   const stage = `orbit_restore_stage_${options.stagingId}`;
