@@ -2404,6 +2404,10 @@ exit 0
  */
 describe("upgrade matrix wiring (#1665)", () => {
   const UPGRADE_JOBS = ["upgrade_cell", "upgrade_cell_launcher"];
+  // The rollback cell (#2020, L-F1) runs on upgrade_cell's rules, so the rule tests cover it too; the
+  // lane-gate and matrix tests above and below keep to UPGRADE_JOBS.
+  const CELL_JOBS = [...UPGRADE_JOBS, "upgrade_cell_rollback"];
+  const DEV_MR_JOBS = ["upgrade_cell", "upgrade_cell_rollback"];
   const SHAPES = ["plain", "mail", "secrets-file", "oidc", "all-keys"];
 
   const blockOf = (name) => {
@@ -2446,7 +2450,7 @@ describe("upgrade matrix wiring (#1665)", () => {
   // #1752 (owner 126a): and the merge request into dev. The `changes:` filter is GitLab's, not evaluated here.
   const RUNS_ON = ["promotionMergeRequest", "hotfixPush", "devMergeRequest", "labelledDevMergeRequest"];
 
-  it.each(UPGRADE_JOBS)("%s exists, in the acceptance stage", (name) => {
+  it.each(CELL_JOBS)("%s exists, in the acceptance stage", (name) => {
     expect(blockOf(name)).toMatch(/^ {2}stage: acceptance$/mu);
   });
 
@@ -2480,7 +2484,7 @@ describe("upgrade matrix wiring (#1665)", () => {
     expect(withoutComments(blockOf("upgrade_cell"))).toMatch(/scripts\/ci\/upgrade-cell\.sh/u);
   });
 
-  it.each(UPGRADE_JOBS)("%s needs classify (with its artefacts) and build_image", (name) => {
+  it.each(CELL_JOBS)("%s needs classify (with its artefacts) and build_image", (name) => {
     const needs = needsJobs(blockOf(name));
     expect(needs).toContain("classify");
     expect(needs).toContain("build_image");
@@ -2525,9 +2529,9 @@ describe("upgrade matrix wiring (#1665)", () => {
     expect(blockOf("upgrade_cell_launcher")).not.toMatch(/^ {2}resource_group:/mu);
   });
 
-  it.each(UPGRADE_JOBS)("starts %s on the merge request into preview and on a hotfix push, and on no other event, except upgrade_cell on dev merge requests (59a, 126a, #1752)", (name) => {
+  it.each(CELL_JOBS)("starts %s on the merge request into preview and on a hotfix push, and on no other event, except upgrade_cell and upgrade_cell_rollback on dev merge requests (59a, 126a, #1752)", (name) => {
     blockOf(name);
-    const runsOn = name === "upgrade_cell" ? RUNS_ON : RUNS_ON.filter((event) => !/^(labelled)?devMergeRequest$/iu.test(event));
+    const runsOn = DEV_MR_JOBS.includes(name) ? RUNS_ON : RUNS_ON.filter((event) => !/^(labelled)?devMergeRequest$/iu.test(event));
     for (const [event, environment] of Object.entries(allEvents)) {
       expect(jobVerdict(name, environment), `${name} on ${event}`).toBe(runsOn.includes(event) ? "run" : "never");
     }
@@ -2556,14 +2560,14 @@ describe("upgrade matrix wiring (#1665)", () => {
   });
 
   // The seven pipeline kinds the spec names, spelled out so a new event in allEvents cannot hide a gap.
-  it.each(UPGRADE_JOBS)("%s: the verdict on each of the seven pipeline kinds (59a, 126a)", (name) => {
+  it.each(CELL_JOBS)("%s: the verdict on each of the seven pipeline kinds (59a, 126a)", (name) => {
     const expected = {
       "a merge request into preview": [allEvents.promotionMergeRequest, "run"],
       "a push to hotfix/*": [allEvents.hotfixPush, "run"],
       "a push to preview": [allEvents.previewPush, "never"],
       "a push to main": [allEvents.mainPush, "never"],
       "a schedule": [allEvents.nightly, "never"],
-      "a merge request into dev": [allEvents.devMergeRequest, name === "upgrade_cell" ? "run" : "never"],
+      "a merge request into dev": [allEvents.devMergeRequest, DEV_MR_JOBS.includes(name) ? "run" : "never"],
       "a merge request into hotfix/*": [allEvents.hotfixMergeRequest, "never"],
     };
     for (const [kind, [environment, verdict]] of Object.entries(expected)) {
@@ -2625,9 +2629,10 @@ describe("upgrade matrix wiring (#1665)", () => {
         slot: undefined,
         version: "-",
       },
+      upgrade_cell_rollback: { stop: (items) => items.indexOf("*docker_in_job"), shape: "rollback", slot: "latest-1", version: "v0.3.4" },
     };
 
-    it.each(UPGRADE_JOBS)("%s: the guard follows orbit_lane_admits and precedes the Docker daemon", (name) => {
+    it.each(CELL_JOBS)("%s: the guard follows orbit_lane_admits and precedes the Docker daemon", (name) => {
       const items = scriptItems(name);
       const admits = admitsIndex(items, name);
       const guard = guardIndex(items);
@@ -2651,6 +2656,20 @@ describe("upgrade matrix wiring (#1665)", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(ranCell, "the job went on past the guard").toBe(false);
       expect(out).toContain(`upgrade-cell SKIP version=${cell.version} shape=${cell.shape} ${SKIP_REASON("9f8e7d6c")}`);
+    });
+
+    it("upgrade_cell_rollback: UPGRADE_CELLS=skip prints the SKIP line with shape=rollback and ends the job green (#2020)", () => {
+      const cell = CELLS.upgrade_cell_rollback;
+      const { result, ranCell, out } = runGuard("upgrade_cell_rollback", cell.stop, {
+        UPGRADE_CELLS: "skip",
+        UPGRADE_CELLS_SINCE: "9f8e7d6c",
+        SLOT: cell.slot,
+        SHAPE: cell.shape,
+        ORBIT_UPGRADE_SLOT_LATEST_1: cell.version,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(ranCell, "the job went on past the guard").toBe(false);
+      expect(out).toContain(`upgrade-cell SKIP version=${cell.version} shape=rollback ${SKIP_REASON("9f8e7d6c")}`);
     });
 
     it("upgrade_cell: a slot with no tag prints version=-", () => {
@@ -2677,7 +2696,7 @@ describe("upgrade matrix wiring (#1665)", () => {
     });
 
     const NOT_SKIP = { "unset": undefined, "empty": "", run: "run", SKIP: "SKIP", Skip: "Skip", "skip with a space": "skip ", skipped: "skipped", "true": "true", "0": "0" };
-    it.each(UPGRADE_JOBS)("%s: any value but exactly 'skip' runs the cell", (name) => {
+    it.each(CELL_JOBS)("%s: any value but exactly 'skip' runs the cell", (name) => {
       for (const [label, value] of Object.entries(NOT_SKIP)) {
         const environment = { UPGRADE_CELLS_SINCE: "abc123", SLOT: "latest-1", SHAPE: "plain", ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.6" };
         if (value !== undefined) environment.UPGRADE_CELLS = value;
@@ -2881,7 +2900,9 @@ describe("upgrade matrix wiring (#1665)", () => {
  * (INSTALLER_SCRIPTS is private), so the gate's list is tested through it.
  */
 describe("upgrade cells on merge requests into dev (#1752)", () => {
-  const UPGRADE_JOBS = ["upgrade_cell", "upgrade_cell_launcher"];
+  const UPGRADE_JOBS = ["upgrade_cell", "upgrade_cell_launcher", "upgrade_cell_rollback"];
+  // The jobs that start on a dev merge request, through the shared anchor (#1987, #2020).
+  const DEV_MR_JOBS = ["upgrade_cell", "upgrade_cell_rollback"];
   const ANCHOR = "upgrade_cell_paths";
 
   const blockOfJob = (name) => {
@@ -2932,7 +2953,7 @@ describe("upgrade cells on merge requests into dev (#1752)", () => {
   // A concrete path a glob matches.
   const sampleOf = (glob) => glob.replace(/\*\*\//gu, "deep/").replace(/\*\*/gu, "deep/x").replace(/\*/gu, "x").replace(/\?/gu, "x");
 
-  it.each(["upgrade_cell"])("%s: a rule for merge requests into dev with changes: paths from the shared anchor, compared to dev", (name) => {
+  it.each(DEV_MR_JOBS)("%s: a rule for merge requests into dev with changes: paths from the shared anchor, compared to dev", (name) => {
     const rule = devRule(name);
     expect(rule).toMatch(/^ {4}- if: .*\$CI_PIPELINE_SOURCE == "merge_request_event"/mu);
     expect(rule).toMatch(/\$CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"/u);
@@ -2942,7 +2963,7 @@ describe("upgrade cells on merge requests into dev (#1752)", () => {
     expect(rule).not.toMatch(/when: never/u);
   });
 
-  it.each(["upgrade_cell"])("%s: the dev rule comes after .batch_intake_skip, so batch intake still runs no cells", (name) => {
+  it.each(DEV_MR_JOBS)("%s: the dev rule comes after .batch_intake_skip, so batch intake still runs no cells", (name) => {
     const entries = ruleEntries(name);
     const skip = entries.findIndex((entry) => /^ {4}- \*batch_intake_skip\s*$/u.test(entry));
     expect(skip, `${name} keeps *batch_intake_skip`).toBeGreaterThan(-1);
