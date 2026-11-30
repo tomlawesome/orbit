@@ -3614,6 +3614,64 @@ update_say_unverified_removed() {
   printf 'Orbit installer: an earlier install or update in this folder was stopped and left %s. Every file in its copy of the previous files matches the one in this folder, so there was nothing to put back. It was removed; nothing else was touched.\n' "$1" >&2 || true
 }
 
+# update_discard_staging <staging> (#2023): rename to a tombstone, then
+# delete, as Repair's discard_staging_root (#1876). Called under the deploy
+# lock, after the caller's own shape checks, by each of the five places that
+# remove a staging folder during an update. The folder is renamed in place,
+# in one step, to `.orbit-repair-discard.<same suffix>`; the rename never
+# replaces anything, and if it fails nothing is deleted. Only the tombstone
+# name is then removed, and only a real folder. A stop leaves the folder
+# whole under its staging name, or under the tombstone with nothing at the
+# staging name; the engine and this script read only staging names, so the
+# next update sees what a finished removal leaves, and removes the tombstone
+# (update_remove_leftover_discards), as Repair does.
+update_discard_staging() {
+  local staging="$1" parent="." base discard
+  base="${staging##*/}"
+  [[ "$staging" != */* ]] || parent="${staging%/*}"
+  [[ "$base" == .orbit-install-staging.?* ]] || return 1
+  discard="${parent}/.orbit-repair-discard.${base#.orbit-install-staging.}"
+  [[ ! -e "$discard" && ! -L "$discard" ]] || return 1
+  mv -n -T -- "$staging" "$discard" || return 1
+  [[ ! -e "$staging" && ! -L "$staging" ]] || return 1
+  [[ -d "$discard" && ! -L "$discard" ]] || return 1
+  rm -rf -- "$discard"
+}
+
+# update_remove_leftover_discards (#2023): on an update that is not
+# plan-only (never a fresh install), before the records are read and before
+# the plan run, under the deploy lock: each `.orbit-repair-discard.*` an
+# earlier run left part removed (this script's update_discard_staging, or
+# Repair's discard_staging_root) is removed and said. It never reads what is
+# inside. Only a real folder is removed, and rm -rf follows no link inside
+# it; anything else at such a name is named and left, and the update carries
+# on. With no deploy lock, each is named and left.
+update_remove_leftover_discards() {
+  local saved_options entry quoted
+  local -a entries=()
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  entries=(.orbit-repair-discard.*)
+  eval "$saved_options"
+  ((${#entries[@]} > 0)) || return 0
+  if ! deploy_lock_take; then
+    for entry in "${entries[@]}"; do
+      printf -v quoted '%q' "$entry"
+      printf 'Orbit installer: %s was kept: the deploy lock could not be taken to remove it. It holds nothing this update needs; delete it yourself once Orbit is working.\n' "$quoted" >&2 || true
+    done
+    return 0
+  fi
+  for entry in "${entries[@]}"; do
+    printf -v quoted '%q' "$entry"
+    if [[ -d "$entry" && ! -L "$entry" ]] && rm -rf -- "$entry"; then
+      printf 'Orbit installer: removed %s, which an earlier run left part removed.\n' "$quoted" >&2 || true
+    else
+      printf 'Orbit installer: %s was kept: it is not a folder an earlier run left, or it could not be removed; check it and delete it yourself.\n' "$quoted" >&2 || true
+    fi
+  done
+  deploy_lock_release
+}
+
 # update_screen_unverified <staging> (#2010), before the plan run: P is
 # removed whole under the deploy lock, the folder read again under it, and
 # said; a plan-only run removes nothing and names the folder to the engine.
@@ -3632,7 +3690,7 @@ update_screen_unverified() {
     deploy_lock_release
     update_refuse_unverified "$1"
   fi
-  { update_staging_unverified "$1" && rm -rf -- "$1"; } || ok=0
+  { update_staging_unverified "$1" && update_discard_staging "$1"; } || ok=0
   deploy_lock_release
   ((ok == 1)) ||
     update_refuse_repair "An earlier update's staging folder, ${quoted}, changed or could not be tidied while this update was finishing its files, so this update did not start. Run Repair from this folder to see what stands."
@@ -3657,7 +3715,7 @@ update_remove_unfinished_copy() {
   printf -v quoted '%q' "$1"
   deploy_lock_take ||
     update_refuse_repair "The deploy lock could not be taken to finish an earlier update's files in ${quoted}, so this update did not start. Run Repair from this folder to see what stands."
-  { update_staging_unfinished "$1" && rm -rf -- "$1"; } || ok=0
+  { update_staging_unfinished "$1" && update_discard_staging "$1"; } || ok=0
   deploy_lock_release
   ((ok == 1)) ||
     update_refuse_repair "An earlier update's staging folder, ${quoted}, changed or could not be tidied while this update was finishing its files, so this update did not start. Run Repair from this folder to see what stands."
@@ -4534,7 +4592,7 @@ update_take_over_record() {
     fi
     if [[ "$update_resume_staging_action" == unfinished ]]; then
       # Q: the shape read again under the lock, then the folder goes whole.
-      { update_staging_unfinished "$staging" && rm -rf -- "$staging"; } || ok=0
+      { update_staging_unfinished "$staging" && update_discard_staging "$staging"; } || ok=0
     elif [[ "$update_resume_staging_action" == unverified ]]; then
       # #2010: P read again under the lock, then the folder goes whole; U
       # is refused with nothing touched.
@@ -4542,14 +4600,14 @@ update_take_over_record() {
         deploy_lock_release
         update_refuse_unverified "$staging"
       fi
-      { update_staging_unverified "$staging" && rm -rf -- "$staging"; } || ok=0
+      { update_staging_unverified "$staging" && update_discard_staging "$staging"; } || ok=0
     elif ((ok == 1)); then
       { [[ -d "$staging" && ! -L "$staging" ]] && is_regular_non_symlink_file "${staging}/committed" &&
         if [[ "$update_resume_staging_action" == discard ]]; then
           [[ -d "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]] && update_staging_signed "$staging"
         else
           [[ ! -e "${staging}/rollback/original" && ! -L "${staging}/rollback/original" ]]
-        fi && rm -rf -- "$staging"; } || ok=0
+        fi && update_discard_staging "$staging"; } || ok=0
     fi
     deploy_lock_release
     ((ok == 1)) ||
@@ -7147,6 +7205,9 @@ if [[ "$requested_action" == update ]]; then
   # run, a dead one is resumed, refused or set aside. Nothing is changed
   # here but for ruling Q: under a backed-up record, an unfinished staging
   # folder is removed (not on a plan-only run).
+  # #2023: first, a tombstone an earlier run's stopped removal left goes
+  # (not on a plan-only run; an update only, so never a fresh install).
+  [[ "$plan_only" == 1 ]] || update_remove_leftover_discards
   update_read_earlier_records
   if [[ "$update_resume" == 1 && "$plan_only" != 1 ]]; then
     update_claim_records
