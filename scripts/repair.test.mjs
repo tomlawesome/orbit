@@ -1002,25 +1002,37 @@ function spawnRepair(targetDir, args, dockerOptions = {}, { env } = {}) {
   return { child, exited, stdoutSoFar: () => stdout, stderrSoFar: () => stderr };
 }
 
-// Resolves once `predicate(accumulatedStderr)` first becomes true, or
-// rejects after `timeoutMs` — used to wait for a specific prompt to appear
-// on a spawnRepair() child's stderr before acting on it (e.g. sending a
-// signal), without a fixed sleep.
-function waitForStderr(spawned, predicate, timeoutMs = 5000) {
+// Resolves once `predicate(accumulatedStderr)` first becomes true, and rejects
+// at once if the child ends before it does — used to wait for a specific
+// prompt to appear on a spawnRepair() child's stderr before acting on it
+// (e.g. sending a signal), without a fixed sleep. It has no clock of its own
+// (#2039): how long the prompt takes depends on the runner, and a child that
+// is stuck instead of slow is ended by spawnRepair's watchdog (20 s idle,
+// 30 s ceiling), which rejects `exited`, and so this wait, with its message.
+function waitForStderr(spawned, predicate) {
   return new Promise((resolve, reject) => {
     if (predicate(spawned.stderrSoFar())) {
       resolve();
       return;
     }
-    const timer = setTimeout(() => reject(new Error("Timed out waiting for stderr predicate")), timeoutMs);
     const handler = () => {
       if (predicate(spawned.stderrSoFar())) {
-        clearTimeout(timer);
         spawned.child.stderr.off("data", handler);
         resolve();
       }
     };
     spawned.child.stderr.on("data", handler);
+    spawned.exited.then(
+      () => {
+        spawned.child.stderr.off("data", handler);
+        if (predicate(spawned.stderrSoFar())) resolve();
+        else reject(new Error(`repair.sh ended before the expected stderr appeared; stderr so far:\n${spawned.stderrSoFar().slice(0, 1500)}`));
+      },
+      (error) => {
+        spawned.child.stderr.off("data", handler);
+        reject(error);
+      },
+    );
   });
 }
 
