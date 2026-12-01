@@ -3321,6 +3321,24 @@ describe("base_image blocks only on the way to publishing (#1755)", () => {
   });
 });
 
+// #2036: base_image passes with a warning on exit 3 (a stale base image) and
+// fails on any other non-zero exit, on every pipeline. As signing_image_age:
+// the tolerance is job-level only, since a rule-level allow_failure replaces it.
+describe("base_image tolerates exit 3 and only exit 3 (#2036)", () => {
+  const block = () => allBlocks.get("base_image") ?? "";
+
+  it("allows exit code 3 at job level", () => {
+    expect(block()).toMatch(/^ {2}allow_failure:\s*\n\s+exit_codes:\s*3\s*$/mu);
+  });
+
+  it("no rule sets allow_failure, so exit codes 1 and 2 keep failing the job", () => {
+    const rules = block().match(/^ {2}rules:\n((?: {4}.*\n| *\n)+)/mu)?.[1] ?? "";
+    const entries = rules.split(/^ {4}- /mu).slice(1);
+    expect(entries.length).toBeGreaterThan(0);
+    for (const entry of entries) expect(entry).not.toMatch(/allow_failure/u);
+  });
+});
+
 // #1831: `fast` is split by phase. `fast_checks` runs the static checks, the web
 // build and the render proof and publishes web/build; `fast` keeps the tests.
 describe("the fast job is split by phase (#1831)", () => {
