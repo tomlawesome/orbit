@@ -866,6 +866,7 @@ backup-verified
 backup-failure
 backup-unverified
 backup-space
+hard-links
 unknown
 ```
 
