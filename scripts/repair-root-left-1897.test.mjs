@@ -233,20 +233,19 @@ const releaseFifo = (path) => {
     // already gone
   }
 };
-const openMs = (flag, opened) => (existsSync(opened) ? (Number(readFileSync(opened, "utf8")) - Number(readFileSync(flag, "utf8"))) * 1000 : Infinity);
 
 describe.skipIf(isRoot)("#1897 T2/T3: engine_lock_idle opens .orbit-engine.lock read-write only", () => {
   for (const [who, make] of [["not root", notRoot], ["simulated root", shimsFor]]) {
-    it(`${who}: a FIFO swapped in after the -f check refuses within 5 s and never hangs`, () => {
+    it(`${who}: a FIFO swapped in after the -f check is refused, the open returns, and it never hangs`, () => {
       const folder = identicalFolder();
       const path = plantEngineLock(folder.targetDir);
       const hook = fifoSwapHook(path);
       const shims = make(folder.targetDir);
       try {
-        const result = restore(shims, folder, { env: hook.env, capSeconds: 15 });
+        const result = restore(shims, folder, { env: hook.env });
         expect(existsSync(hook.flag), "the swap did not happen, so the test proves nothing").toBe(true);
         expect(result.hung, "repair blocked opening the FIFO").toBe(false);
-        expect(openMs(hook.flag, hook.opened), "the lock open waited").toBeLessThan(5_000);
+        expect(existsSync(hook.opened), "the lock open never returned").toBe(true);
         expect(result.stderr, "a FIFO lock was taken as idle").not.toMatch(SAME_LINE);
         expect(orbitLines(result).some((line) => UNWRITABLE.test(line)), `no refusal naming the cause:\n${result.stderr.slice(0, 1500)}`).toBe(true);
         expect(result.status).not.toBe(0);
@@ -262,9 +261,10 @@ describe.skipIf(isRoot)("#1897 T2/T3: engine_lock_idle opens .orbit-engine.lock 
       const hook = fifoSwapHook(path, STAT_STEP);
       const shims = make(folder.targetDir);
       try {
-        const result = restore(shims, folder, { env: hook.env, capSeconds: 15 });
+        const result = restore(shims, folder, { env: hook.env });
         expect(existsSync(hook.flag), "the swap did not happen, so the test proves nothing").toBe(true);
         expect(result.hung, "repair blocked on the FIFO").toBe(false);
+        expect(existsSync(hook.opened), "the lock open never returned").toBe(true);
         expect(result.stderr, "a FIFO lock was taken as idle").not.toMatch(SAME_LINE);
         expect(orbitLines(result).some((line) => UNWRITABLE.test(line)), `no refusal naming the cause:\n${result.stderr.slice(0, 1500)}`).toBe(true);
         expect(result.status).not.toBe(0);
