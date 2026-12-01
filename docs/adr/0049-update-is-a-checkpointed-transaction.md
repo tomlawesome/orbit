@@ -191,8 +191,11 @@ once Compose had started.
     it moves is the only copy of files the folder may still need. The proof
     comes from the folder. The record's words may refuse the offer, never
     permit it. So it is offered when no marked record says `rolling-back`
-    and there is no staging folder, or one that changed no live file and
-    holds no copy of the previous files in `rollback/original`. It is not
+    and the staging entry is one of three shapes. There is none. Or it is an
+    unfinished copy, or a real folder with no `committed` file and no
+    `rollback` entry. Or it is a real folder with a regular `committed`
+    file, no `rollback/original` in any form (`original`, `original.whole`
+    or `original.partial`), and the record's `files/` a real folder. It is not
     offered while the update is running or a restore is under way. Nor is it
     offered while any record cannot be read by the account running Repair,
     since that update may still be running: the update then refuses with no
@@ -202,7 +205,9 @@ once Compose had started.
     the deploy lock it judges the folder again, then moves the staging
     folder, `files/`, the marker and, last, the record into
     `orbit-install-backups/<date>/set-aside/`, each by a rename on one file
-    system that never replaces anything. It copies and deletes nothing. A run
+    system that never replaces anything. It copies nothing and deletes
+    nothing in the install. The only files it removes are its own lock files,
+    through the lock helpers. A run
     stopped part way is finished by the next one. Afterwards Repair names
     the image the folder runs and the backup taken before the update, says
     the data may already hold what the newer version wrote, and says to run

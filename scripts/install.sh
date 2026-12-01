@@ -3730,6 +3730,23 @@ update_refused_marker_blocked() {
   return 1
 }
 
+# update_aside_marker_applies <record>: a set aside of <record> was begun and
+# not finished (#2021 A3, review round 1): a marker that applies, as Repair
+# reads one (B1), stands in <stamp>/set-aside/. A real folder set-aside/, the
+# marker a regular file, not a link, of exactly the three lines with a known
+# reason, naming the SHA-256 of the record's bytes now.
+update_aside_marker_applies() {
+  local aside="${1%/*}/set-aside" sum="" want=""
+  local pattern='^record-sha256=([0-9a-f]{64})'$'\n''reason=(records-several|record-fields|files-copy|live-image|staging-folder)'$'\n''at=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'$'\n''$'
+  [[ -d "$aside" && ! -L "$aside" ]] || return 1
+  is_regular_non_symlink_file "${aside}/${update_refused_marker_name}" || return 1
+  update_read_small "${aside}/${update_refused_marker_name}" 4096 || return 1
+  [[ "$update_small_text" =~ $pattern ]] || return 1
+  want="${BASH_REMATCH[1]}"
+  sum="$(sha256sum <"$1" 2>/dev/null)" || return 1
+  [[ "${sum%% *}" == "$want" ]]
+}
+
 # update_write_refused_marker <record> <code>: the marker beside <record>,
 # replacing an earlier one. Returns 1 with update_marker_error set when it
 # cannot be written; then nothing is left behind.
@@ -3790,14 +3807,20 @@ update_refuse_unmatched() {
     rollback_recovery_command=""
     update_refuse_earlier retry "${head} A plan-only run records nothing: run the update itself, which records the reason for Repair."
   fi
-  # Every name is checked before any marker is written.
+  # A3 (review round 1): a record whose set aside was begun keeps the marker
+  # in its set-aside/ and gets none beside it, so Repair can finish the set
+  # aside. Every other name is checked before any marker is written.
+  local -a to_mark=()
   for record in "$@"; do
+    update_aside_marker_applies "$record" || to_mark+=("$record")
+  done
+  for record in "${to_mark[@]}"; do
     if update_refused_marker_blocked "$record"; then
       rollback_recovery_command=""
       update_refuse_earlier retry "${head} The reason could not be recorded for Repair (${update_marker_error}); make sure this folder can be written to, then run the update again."
     fi
   done
-  for record in "$@"; do
+  for record in "${to_mark[@]}"; do
     if ! update_write_refused_marker "$record" "$code"; then
       rollback_recovery_command=""
       update_refuse_earlier retry "${head} The reason could not be recorded for Repair (${update_marker_error}); make sure this folder can be written to, then run the update again."

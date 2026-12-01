@@ -335,13 +335,14 @@ names the backup taken before the update.
 type `aside` when asked. Repair checks the folder again first. It then moves
 the staging folder, the copy of the previous files, the `update-refused` file
 and, last, the record into `orbit-install-backups/<date and time>/set-aside/`.
-Nothing is deleted. Each item is renamed, never copied. If a rename fails, or
+Nothing in the install is deleted. Each item is renamed, never copied. If a rename fails, or
 a name in `set-aside/` is already taken, Repair stops there, names the path,
 and moves nothing back. Put that right and run Repair again: it moves what is
 left.
 
-**What to do next.** Repair then says which version the folder runs now, and
-where the backup taken before that update is. Orbit's data may already have
+**What to do next.** Repair then names the image the folder runs now. It names
+the version too, but only when that image is the one the update was moving to.
+It also says where the backup taken before that update is. Orbit's data may already have
 been changed by the newer version, and the record cannot tell. Run the update
 again from this folder. It starts fresh, takes its own backup, and either
 finishes or puts everything back. Keep the `set-aside/` folder until you are

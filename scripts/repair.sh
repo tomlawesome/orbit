@@ -4304,7 +4304,6 @@ update_aside_versions=()
 update_aside_backups=()
 update_aside_to_images=()
 update_read_text=""
-update_marker_path=""
 update_marker_reason=""
 # B1: exactly the three lines, a known reason (the bounded read appends x).
 readonly update_marker_pattern=$'^record-sha256=([0-9a-f]{64})\nreason=(records-several|record-fields|files-copy|live-image|staging-folder)\nat=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\nx$'
@@ -4335,12 +4334,10 @@ update_owner_read() {
 # at <dated>/update-refused, or at <dated>/set-aside/update-refused inside a
 # real set-aside folder (a set aside that was begun), is a regular file, not
 # a link, holds exactly the three lines with a known reason, and names the
-# SHA-256 of the record's bytes now. Sets update_marker_path and
-# update_marker_reason; anything else is no marker, and the file is left
+# SHA-256 of the record's bytes now. Sets update_marker_reason; anything else is no marker, and the file is left
 # alone.
 update_marker_for() {
   local where sum wanted reason
-  update_marker_path=""
   update_marker_reason=""
   for where in "$1/update-refused" "$1/set-aside/update-refused"; do
     if [[ "$where" == "$1/set-aside/update-refused" ]]; then
@@ -4353,7 +4350,6 @@ update_marker_for() {
     reason="${BASH_REMATCH[2]}"
     sum="$(folder_file_checksum "$2" 2>/dev/null)" || return 1
     [[ "$sum" == "$wanted" ]] || continue
-    update_marker_path="$where"
     update_marker_reason="$reason"
     return 0
   done
@@ -4398,6 +4394,17 @@ update_aside_copy_accepted() {
   [[ -n "${update_aside_to_images[0]}" && "$copy_image" == "${update_aside_to_images[0]}" ]]
 }
 
+# update_aside_holds_original <staging>: the folder holds rollback/original
+# in any form the installer writes: original, original.whole or
+# original.partial, whatever its type (review round 1, L1).
+update_aside_holds_original() {
+  local form
+  for form in original original.whole original.partial; do
+    [[ ! -e "$1/rollback/$form" && ! -L "$1/rollback/$form" ]] || return 0
+  done
+  return 1
+}
+
 # update_aside_offered_shape <staging>: B4's offered shapes for the one
 # staging entry: an unfinished copy; a real folder with no committed entry
 # and no rollback entry of any kind; a real folder holding a regular file
@@ -4412,7 +4419,7 @@ update_aside_offered_shape() {
     return 0
   fi
   is_regular_non_symlink_file "$1/committed" || return 1
-  [[ ! -e "$1/rollback/original" && ! -L "$1/rollback/original" ]] || return 1
+  ! update_aside_holds_original "$1" || return 1
   for dir in "${update_aside_records[@]}"; do
     is_real_non_symlink_directory "$dir/files" || return 1
   done
@@ -4509,10 +4516,12 @@ update_aside_judge() {
       return 0
     fi
     if [[ "$entry" != .orbit-install-staging.rollback ]] && is_real_non_symlink_directory "$entry" &&
+      is_regular_non_symlink_file "$entry/committed" && update_aside_holds_original "$entry"; then
+      # State 2 (review round 1): rollback/original in any form.
+      shape=R5
+    elif [[ "$entry" != .orbit-install-staging.rollback ]] && is_real_non_symlink_directory "$entry" &&
       [[ -e "$entry/rollback/original" || -L "$entry/rollback/original" ]]; then
-      if is_regular_non_symlink_file "$entry/committed"; then
-        shape=R5
-      elif [[ ! -e "$entry/committed" && ! -L "$entry/committed" ]]; then
+      if [[ ! -e "$entry/committed" && ! -L "$entry/committed" ]]; then
         if update_aside_copy_accepted "$entry"; then
           update_aside_reset
           return 0

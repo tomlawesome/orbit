@@ -2224,8 +2224,9 @@ on one file system, the staging folder, `files`, `update-refused` and, last,
 `update-record` into `orbit-install-backups/<stamp>/set-aside/` (made mode
 700 only when absent). A taken name or a failed rename stops it with one
 stderr line naming the path, and the batch ends `dangerous result=failed
-reason=step-failed`. Nothing is copied, deleted or moved back, and the next
-run moves what is left. On success it says on stderr where the record went,
+reason=step-failed`. Nothing in the install is copied, deleted or moved back,
+and the next run moves what is left. The only files it removes are its own
+lock files. On success it says on stderr where the record went,
 the image the folder runs, that the data may already have been changed by
 the newer version, the backup taken before that update, and `Next: run the
 update from this folder. It starts fresh, takes its own backup, and either
