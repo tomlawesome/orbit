@@ -1867,12 +1867,14 @@ fast_docker:
     expire_in: 7 days
     when: on_success
 
-# Blocks only on the way to publishing (#1755): merge requests into preview,
-# pushes to preview, merge requests into main and pushes to hotfix/*. On every
-# other pipeline it still runs and a failure is a warning (allow_failure), so a
-# new Alpine package release no longer stops dev work. Orbit pins its own base
-# image, so a stale base is a fixable condition rather than one to wait out;
-# Trivy still blocks real security holes everywhere.
+# Warns on a stale base (#2036): the check exits 3 when the tag has moved or
+# the pinned image's packages are behind, and `allow_failure: exit_codes: [3]`
+# keeps the pipeline passing on it, on every pipeline, publishing ones too.
+# The scan of the built image blocks HIGH and CRITICAL findings. Any other
+# failure (exit 2: the check could not run) fails the job on the way to
+# publishing (#1755): merge requests into preview, pushes to preview, merge
+# requests into main and pushes to hotfix/*; elsewhere the catch-all rule makes
+# it a warning, so a new Alpine package release no longer stops dev work.
 #
 # It waited on nothing and started immediately, because the check has nothing
 # to do with what changed. It now waits for `classify`, for the one thing that
@@ -1883,6 +1885,10 @@ base_image:
   stage: fast
   extends: .dind
   timeout: 10m
+  # Exit 3 is the warning (stale base); any other failure fails the job. A rule-level
+  # allow_failure replaces this, so the publishing rules carry none (#2036).
+  allow_failure:
+    exit_codes: [3]
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
@@ -1890,13 +1896,9 @@ base_image:
     - *not_on_main_push
     - *not_scheduled
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
-      allow_failure: false
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "preview"
-      allow_failure: false
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"
-      allow_failure: false
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//
-      allow_failure: false
     - when: on_success
       allow_failure: true
   needs:
