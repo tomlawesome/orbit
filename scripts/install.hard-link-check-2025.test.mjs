@@ -335,17 +335,29 @@ describe("a menu run with links refused only in the backup folder (#2025)", () =
 // --- a stopped rollback whose record names another backup folder than this run's setting ---------
 
 describe("a stopped rollback whose record names a backup folder other than the one this run is set to (#2025)", () => {
-  it("the folder the put-back would restore from cannot make links: stops with the backup-folder line before anything is put back", () => {
+  // The put-back only reads the backup its record names; it makes no hard link in that folder (the links are the
+  // lock, restore marker and install id in the install folder). So that folder is not checked, and a refusal there would strand a half rollback.
+  it("the folder the record's backup lies in cannot make links, this run's backup folder can: the put-back still finishes, because it only reads that backup", () => {
     const folder = stoppedFolder();
     writeRecord(folder, { state: "rolling-back", step: "stop", reached: "started", "database-volume": recognisedVolume("orbit", OLD_IMAGE).volume });
     makeGuard(folder.dir);
     const recordedBackups = join(folder.dir, "backups");
     expect(existsSync(folder.backup), "the backup the record names is in the install folder's own backups").toBe(true);
     const elsewhere = scratchDir("backups-elsewhere-2025");
-    const before = treeSnapshot(folder.dir);
     const result = run(folder.dir, stoppedUpdateEnv({ TZ: "UTC", ORBIT_BACKUP_DIR: elsewhere, FAKE_LN_REFUSE_DIR: realPath(recordedBackups), ORBIT_FINISH_ROLLBACK: "yes" }), ["--plain", "--update"], { detached: true });
-    expectRefused(result, { line: backupFolderLine(spellings(recordedBackups)), dir: folder.dir, before });
-    expect(readdirSync(elsewhere), "nothing made in the folder this run was set to").toEqual([]);
+    const out = `${result.stdout}\n${result.stderr}`;
+    expect(allLines(result).filter((line) => NO_CHECK_LINES.test(line)), out).toEqual([]);
+    expect(outcomes(result, "hard-links", "abort"), out).toEqual([]);
+    expect(outcomes(result, "hard-links", "retry"), out).toEqual([]);
+    expect(result.signal).toBeNull();
+    expect(result.status, out).toBe(1);
+    expect(out).toContain("that failed earlier has now been undone");
+    expect(out).toContain("is running again with your settings and data as they were before the update");
+    expect(out).toContain("data restored from");
+    expect(result.calls, "the files were put back").toMatch(/cp -a -- orbit-install-backups\/[^/]+\/files\//u);
+    expect(result.calls, "the stack was stopped for the put-back").toContain("--env-file .env-orbit stop");
+    expect(linkCheckEntries(folder.dir), "nothing of the check left in the install folder").toEqual([]);
+    expect(linkCheckEntries(elsewhere), "nothing of the check left in this run's backup folder").toEqual([]);
   });
 });
 
