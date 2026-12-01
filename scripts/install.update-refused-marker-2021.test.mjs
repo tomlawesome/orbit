@@ -306,6 +306,29 @@ describe("install.sh --update: a refusal records its reason beside the record (#
   });
 });
 
+// --- a set aside already begun (review round 1, M1; A3) ----------------------------------
+
+describe("install.sh --update: a set aside already begun (#2021 A3, review round 1)", () => {
+  it("update-refused already in set-aside/, the record still in place: the usual line, no new marker beside the record, nothing else changed", () => {
+    const folder = stoppedFolder();
+    writeRecord(folder, { state: "started" });
+    setLiveImage(folder.dir, OLD_IMAGE);
+    const marker = plantMarker(folder.recordPath, "live-image");
+    const aside = join(folder.datedDir, "set-aside");
+    mkdirSync(aside, { mode: 0o700 });
+    renameSync(marker, join(aside, MARKER));
+    const before = filesOnly(folder.dir);
+    const result = update(folder.dir);
+    expect(result.status, result.stderr).toBe(1);
+    expect(stderrOrbit(result)).toContain(REAL_RUN(PHRASE["live-image"]));
+    expect(terminalOf(result)).toMatch(/ action=repair .*recovery=command$/u);
+    expect(changesMade(result)).toEqual([]);
+    expect(existsSync(markerOf(folder.recordPath)), "no new marker beside the record").toBe(false);
+    expect(filesOnly(folder.dir), "the folder, the marker in set-aside/ included, as it was").toEqual(before);
+    expect(stoppedRecords(folder.dir)).toEqual([]);
+  });
+});
+
 // --- plan-only, and a marker that cannot be written ----------------------------------
 
 describe("install.sh --update: plan-only runs and unwritable markers (#2021 A4, A6, A7)", () => {

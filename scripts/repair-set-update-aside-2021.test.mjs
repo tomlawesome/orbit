@@ -363,6 +363,28 @@ describe("repair.sh: where the set aside is not offered (#2021 B3, B4)", () => {
     expectNotOffered(folderInfo.targetDir, R5(PHRASE["files-copy"]));
   });
 
+  // Review round 1: B4 says "no rollback/original in any form" for the committed-marked shape. The forms the
+  // installer knows (original, original.whole, original.partial): `original` is tested above.
+  it.each([
+    ["rollback/original.whole (the sign alone)", (staging) => writeFileSync(join(staging, "rollback", "original.whole"), "", { mode: 0o600 })],
+    [
+      "rollback/original.partial",
+      (staging) => {
+        mkdirSync(join(staging, "rollback", "original.partial"), { recursive: true, mode: 0o700 });
+        writeFileSync(join(staging, "rollback", "original.partial", ".env-orbit"), `ORBIT_IMAGE=${FIXTURE_IMAGE}\n`, { mode: 0o600 });
+      },
+    ],
+  ])("a committed-marked staging folder that still holds a copy as %s: R5, nothing offered, nothing moved", (_label, addCopy) => {
+    const folderInfo = markedFolder({
+      staging: (targetDir) => {
+        committedStaging()(targetDir);
+        mkdirSync(join(targetDir, STAGING, "rollback"), { recursive: true, mode: 0o700 });
+        addCopy(join(targetDir, STAGING));
+      },
+    });
+    expectNotOffered(folderInfo.targetDir, R5(PHRASE["files-copy"]));
+  });
+
   it("two staging entries: R3", () => {
     const folderInfo = markedFolder({
       staging: (targetDir) => {
@@ -716,7 +738,58 @@ describe("repair.sh: a stop part-way (#2021 C3, C4)", () => {
     expect(runRepair(folderInfo.targetDir, ["--check"], RUNNING).stdout, "the hold stands").toContain(FINDING);
   });
 
-  it("a rename that fails (set-aside/ takes no new entries): stopped, nothing copied instead, nothing deleted", () => {
+  // Review round 1 (M1): the stuck state. A set aside was begun and stopped after update-refused moved into
+  // set-aside/; the update then refused again and (A3) wrote no new marker beside the record, so the folder is
+  // exactly this. Repair finishes it with consent; nothing is deleted; update-unfinished is gone.
+  it("a set aside begun and stopped after update-refused moved, the record still in place: Repair finishes it, nothing deleted, update-unfinished gone", () => {
+    const folderInfo = markedFolder({ staging: unfinishedCopy });
+    const before = fullSnapshot(folderInfo.targetDir);
+    setAsideBy(folderInfo.targetDir, [STAGING, "files", "update-refused"]);
+    expect(existsSync(join(folderInfo.targetDir, DATED, "update-refused")), "no new marker beside the record").toBe(false);
+    expect(existsSync(join(folderInfo.targetDir, ASIDE, "update-refused")), "the marker in set-aside/ still applies").toBe(true);
+    expect(runRepair(folderInfo.targetDir, ["--check"], RUNNING).stdout).toContain(FINDING);
+    expectOffered(folderInfo);
+    const result = dangerous(folderInfo.targetDir, "aside\n");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("dangerous result=complete done=1 failed=0 reason=none");
+    expectMovedWholly(folderInfo.targetDir, before);
+    expect(existsSync(join(folderInfo.targetDir, ASIDE, "update-record"))).toBe(true);
+    expect(runRepair(folderInfo.targetDir, ["--check"], RUNNING).stdout).not.toContain("class=update-unfinished");
+  });
+
+  // Review round 1 (C2): set-aside/ must be a real folder; a link is never followed out of the dated folder.
+  const notAFolder = [
+    [
+      "a symbolic link to a folder outside the dated folder",
+      (targetDir) => {
+        const outside = scratchDir("orbit-aside-link-target-");
+        symlinkSync(outside, join(targetDir, ASIDE));
+        return () => expect(readdirSync(outside), "nothing is in the link's target").toEqual([]);
+      },
+    ],
+    [
+      "a regular file",
+      (targetDir) => {
+        writeFileSync(join(targetDir, ASIDE), "not a folder\n");
+        return () => expect(readFileSync(join(targetDir, ASIDE), "utf8")).toBe("not a folder\n");
+      },
+    ],
+  ];
+  it.each(notAFolder)("set-aside is %s: with consent it stops before any rename, the line names the path, nothing moved", (_label, shape) => {
+    const folderInfo = markedFolder({ staging: unfinishedCopy });
+    const check = shape(folderInfo.targetDir);
+    const before = treeSnapshot(folderInfo.targetDir);
+    const result = dangerous(folderInfo.targetDir, "aside\n");
+    expect(result.stdout).toContain("dangerous result=failed");
+    expect(result.status, result.stderr).not.toBe(0);
+    expect(result.stderr + result.stdout).toContain(`${DATED}/set-aside`);
+    expect(treeSnapshot(folderInfo.targetDir), "nothing moved, nothing created, nothing deleted").toBe(before);
+    check();
+    expect(runRepair(folderInfo.targetDir, ["--check"], RUNNING).stdout, "the hold stands").toContain(FINDING);
+  });
+
+  // The permission mode does nothing when the tests run as root.
+  it.skipIf(process.getuid?.() === 0)("a rename that fails (set-aside/ takes no new entries): stopped, nothing copied instead, nothing deleted", () => {
     const folderInfo = markedFolder({ staging: unfinishedCopy });
     const aside = join(folderInfo.targetDir, ASIDE);
     mkdirSync(aside, { recursive: true, mode: 0o700 });
