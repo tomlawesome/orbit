@@ -221,6 +221,7 @@ const CAUSES = [
     before: ["started"],
   },
   { id: "the engine's `stopped` outcome", env: { FAKE_ENGINE_EXIT: "130", FAKE_ENGINE_OUTCOME: STOPPED_OUTCOME }, what: "it was interrupted", before: ["started"], stopped: 130, restoreNotRun: true },
+  { id: "the engine's `repair` outcome (exit 3, a failure not a stop)", env: { FAKE_ENGINE_EXIT: "3", FAKE_ENGINE_OUTCOME: "status=repair\n" }, what: "it stopped before it finished (exit status 3)", before: ["started"], stopped: 3 },
   { id: "SIGTERM", env: HANG_APP, what: "it was interrupted", before: ["started", "committed"], signal: "SIGTERM", stopped: 143 },
 ];
 const SCENARIOS = CAUSES.flatMap((cause) => cause.before.map((before) => [`${cause.id}, record \`${before}\` before the run`, cause, before]));
