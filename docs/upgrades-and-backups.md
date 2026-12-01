@@ -26,7 +26,9 @@ being drawn restores cleanly: Orbit draws any missing picture again.
 - To keep backups somewhere else, set `ORBIT_BACKUP_DIR` to that directory
   when you run the script. If you set it, set it the same way for every
   backup, restore, `--recover` and `--finish`: a restore keeps its recovery
-  record in that directory. One backup folder belongs to one install. Never
+  record in that directory. The backup folder must be on a disk that can
+  make hard links. A normal Linux disk can; FAT and exFAT drives and some
+  network shares cannot. One backup folder belongs to one install. Never
   point two installs at the same `ORBIT_BACKUP_DIR`: the folder holds one lock
   and one recovery record, so while one install has a restore unfinished the
   other's backups, restores and updates are refused. On a network
