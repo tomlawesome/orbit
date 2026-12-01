@@ -1115,6 +1115,50 @@
       "expiresOn": "2026-12-08",
       "trackingIssue": 2019,
       "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.19 with libicu74 74.2-1ubuntu3.2; on 2026-12-01 the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-124709",
+      "package": "libcrypto3",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-08",
+      "trackingIssue": 2040,
+      "installedVersion": "3.5.9-r0",
+      "rationale": "CVE-2026-124709 is an OpenSSL flaw: memory can leak while QUIC streams are handled, so a peer can make the process run out of memory. It is in Alpine's libcrypto3 3.5.9-r0 in node:24-alpine, postgres:18-alpine and clamav/clamav:1.5.5. None of them makes or serves QUIC connections: postgres and ClamAV use OpenSSL for TLS and hashing only, node is not run with its experimental QUIC, and ClamAV's updater uses HTTP/3, the only QUIC path in libcurl, only when asked for it, which freshclam does not do. Fixed in Alpine 3.5.9-r2, published 2026-12-01; on that day each pinned digest is still the newest build of its tag. The orbit base image is not covered by intent: it is rebuilt and re-pinned with the fix. Owner 134a, 2026-12-01: 7 days."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-124709",
+      "package": "libcrypto3",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-08",
+      "trackingIssue": 2040,
+      "installedVersion": "3.5.9-r1",
+      "rationale": "CVE-2026-124709 is an OpenSSL flaw: memory can leak while QUIC streams are handled, so a peer can make the process run out of memory. It is in Alpine's libcrypto3 3.5.9-r1 in node:24-alpine, postgres:18-alpine and clamav/clamav:1.5.5. None of them makes or serves QUIC connections: postgres and ClamAV use OpenSSL for TLS and hashing only, node is not run with its experimental QUIC, and ClamAV's updater uses HTTP/3, the only QUIC path in libcurl, only when asked for it, which freshclam does not do. Fixed in Alpine 3.5.9-r2, published 2026-12-01; on that day each pinned digest is still the newest build of its tag. The orbit base image is not covered by intent: it is rebuilt and re-pinned with the fix. Owner 134a, 2026-12-01: 7 days."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-124709",
+      "package": "libssl3",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-08",
+      "trackingIssue": 2040,
+      "installedVersion": "3.5.9-r0",
+      "rationale": "CVE-2026-124709 is an OpenSSL flaw: memory can leak while QUIC streams are handled, so a peer can make the process run out of memory. It is in Alpine's libssl3 3.5.9-r0 in node:24-alpine, postgres:18-alpine and clamav/clamav:1.5.5. None of them makes or serves QUIC connections: postgres and ClamAV use OpenSSL for TLS and hashing only, node is not run with its experimental QUIC, and ClamAV's updater uses HTTP/3, the only QUIC path in libcurl, only when asked for it, which freshclam does not do. Fixed in Alpine 3.5.9-r2, published 2026-12-01; on that day each pinned digest is still the newest build of its tag. The orbit base image is not covered by intent: it is rebuilt and re-pinned with the fix. Owner 134a, 2026-12-01: 7 days."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-124709",
+      "package": "libssl3",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-08",
+      "trackingIssue": 2040,
+      "installedVersion": "3.5.9-r1",
+      "rationale": "CVE-2026-124709 is an OpenSSL flaw: memory can leak while QUIC streams are handled, so a peer can make the process run out of memory. It is in Alpine's libssl3 3.5.9-r1 in node:24-alpine, postgres:18-alpine and clamav/clamav:1.5.5. None of them makes or serves QUIC connections: postgres and ClamAV use OpenSSL for TLS and hashing only, node is not run with its experimental QUIC, and ClamAV's updater uses HTTP/3, the only QUIC path in libcurl, only when asked for it, which freshclam does not do. Fixed in Alpine 3.5.9-r2, published 2026-12-01; on that day each pinned digest is still the newest build of its tag. The orbit base image is not covered by intent: it is rebuilt and re-pinned with the fix. Owner 134a, 2026-12-01: 7 days."
     }
   ],
   "containerImages": [
