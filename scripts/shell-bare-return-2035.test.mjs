@@ -8,8 +8,9 @@
 //     `name[i]=value`);
 //   - a control line: one that opens or closes a block (`if`, `elif`, `else`, `then`, `for`, `while`, `until`, `do`,
 //     `done`, `fi`, `case`, `esac`, `{`, `}`), ends in `then`, `do`, `else` or `{`, or is a case label (`pattern)`) or `;;`.
-// A line continued with a trailing backslash is part of a command. `|| return` and `&& return` on one line are not
-// bare returns here (they carry the failed status explicitly) and are not looked at.
+// A line continued with a trailing backslash is part of a command.
+// Also flagged, wherever it stands: `|| return` or `&& return` with no argument (the end of the line, or `;`, `}` or a
+// comment after it): under a trap `false || return` takes the pre-trap status too. `|| return $?` or `|| return 1` is fine.
 //
 // Flagged on purpose too: a bare return after a call that only reports (`add_finding ...`, `printf`, `note`): it is
 // "safer explicit" (`return 0`), so the guard asks for it.
@@ -22,6 +23,7 @@ import { describe, expect, it } from "vitest";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const BARE_RETURN = /^\s*return\s*(;\s*)?(#.*)?$/u;
+const CONDITIONAL_BARE_RETURN = /(?:\|\||&&)\s*return\s*(?:;|\}|#.*|$)/u;
 const BLANK_OR_COMMENT = /^\s*(#.*)?$/u;
 const ASSIGNMENT_ONLY = /^\s*(?:(?:local|declare|readonly|export|typeset)(?:\s+-\w+)*\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=.*$/u;
 const CONTROL_LINE = /^\s*(?:if|elif|else|then|for|while|until|do|done|fi|case|esac|\{|\})\b.*$|^\s*(?:\{|\})\s*$|(?:\bthen|\bdo|\belse|\{)\s*(?:#.*)?$|^\s*[^\s()]+(?:\s*\|\s*[^\s()]+)*\)\s*(?:#.*)?$|;;\s*(?:#.*)?$/u;
@@ -31,6 +33,10 @@ export function bareReturnsAfterCommands(source) {
   const rows = source.split("\n");
   const found = [];
   rows.forEach((text, index) => {
+    if (CONDITIONAL_BARE_RETURN.test(text)) {
+      found.push({ line: index + 1, text: text.trim(), previous: "(the same line)" });
+      return;
+    }
     if (!BARE_RETURN.test(text)) return;
     let at = index - 1;
     while (at >= 0 && BLANK_OR_COMMENT.test(rows[at])) at -= 1;
@@ -55,7 +61,12 @@ describe("the guard's own rule", () => {
     ["a case label", "f() {\n  case $x in\n    a)\n      return\n      ;;\n  esac\n}\n", 0],
     ["an explicit status", "f() {\n  true\n  return $?\n}\n", 0],
     ["an explicit zero", "f() {\n  true\n  return 0\n}\n", 0],
-    ["`|| return` on the command's own line", "f() {\n  true || return\n}\n", 0],
+    ["`|| return $?` on the command's own line", "f() {\n  true || return $?\n}\n", 0],
+    ["`|| return 1`", "f() {\n  true || return 1\n}\n", 0],
+    ["`|| return` at the end of the line", "f() {\n  false || return\n}\n", 1],
+    ["`&& return` at the end of the line", "f() {\n  true && return\n}\n", 1],
+    ["`|| return;` before a semicolon", "f() {\n  false || return; x\n}\n", 1],
+    ["`|| return` before a comment", "f() {\n  false || return # why\n}\n", 1],
   ])("%s: %i flagged", (_label, source, count) => {
     expect(bareReturnsAfterCommands(source)).toHaveLength(count);
   });

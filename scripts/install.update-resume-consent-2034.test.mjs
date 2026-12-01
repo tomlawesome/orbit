@@ -85,8 +85,8 @@ const PROMPT = 'Put the previous version back and restore that backup? Only "yes
 const ASKED_FIRST = (what) => `Orbit installer: the update to ${TO} did not finish: ${what}.`;
 const ASKED_SECOND = (backup) =>
   `Orbit installer: putting the previous version, ${FROM}, back restores the backup ${backup}, taken ${TIME}, which an earlier run of this update took. Anything Orbit stored after that is lost.`;
-const NO_FIRST = (containers = "started") =>
-  `Orbit installer: nothing was put back and nothing was restored. The new version's files are in place, and its containers were ${containers}.`;
+const NO_FIRST = () =>
+  "Orbit installer: nothing was put back and nothing was restored. The new version's files are in place, and its containers were started or were being started.";
 const NO_SECOND = (backup) =>
   `Orbit installer: run the update again to carry on from here. If it fails again, it asks before it restores the backup ${backup}, taken ${TIME}; with ORBIT_FINISH_ROLLBACK=yes set, it restores it without asking. Restoring it loses anything Orbit stored after that.`;
 const CONTINUING_WITHOUT = `Orbit installer: if this run fails, that backup is restored only after a yes: typed at the terminal, or ORBIT_FINISH_ROLLBACK=yes set beforehand. Restoring it loses anything Orbit stored after ${TIME}.`;
@@ -350,6 +350,20 @@ describe("a resumed run that fails or is stopped with no yes puts nothing back (
   });
 });
 
+// --- only exactly `yes` is a yes ----------------------------------------------------------------
+
+describe("a setting that is not exactly `yes` is not a yes (#2034, point 2.1)", () => {
+  it.each(["YES", "1"])("ORBIT_FINISH_ROLLBACK=%s, no terminal, not healthy in time: nothing restored, the no lines", async (value) => {
+    const folder = resumable("started");
+    const filesBefore = treeSnapshot(folder.filesDir);
+    const backupBytes = readFileSync(folder.backup);
+    const result = await run(folder, NOT_HEALTHY, { extra: { ORBIT_FINISH_ROLLBACK: value } });
+    expectNotAsked(result);
+    expectNo(result, folder, NOT_HEALTHY, { filesBefore, backupBytes });
+    expectNoLines(result, folder, NOT_HEALTHY);
+  });
+});
+
 // --- ORBIT_FINISH_ROLLBACK=yes with no terminal --------------------------------------------------
 
 describe("ORBIT_FINISH_ROLLBACK=yes on a resumed run, no terminal: the two lines, no question, the rollback as today (#2034, point 2.1)", () => {
@@ -449,6 +463,18 @@ describe("a resumed run on a terminal asks once, after the two lines (#2034, poi
     expectNotAsked(result);
     expectNo(result, folder, SIGNAL, { filesBefore, backupBytes });
     expectNoLines(result, folder, SIGNAL);
+  });
+
+  // Point 2: the engine's `stopped` outcome is a stop whatever its exit status, so it never asks.
+  it.each([1, 2])("the engine's `stopped` outcome with exit %i, on a terminal, no setting: no question, nothing restored, the no lines", async (code) => {
+    const cause = { id: `stopped, exit ${code}`, env: { FAKE_ENGINE_EXIT: String(code), FAKE_ENGINE_OUTCOME: STOPPED_OUTCOME }, what: "it was interrupted", before: ["started"], stopped: code };
+    const folder = resumable("started");
+    const filesBefore = treeSnapshot(folder.filesDir);
+    const backupBytes = readFileSync(folder.backup);
+    const result = await run(folder, cause, { terminal: true });
+    expectNotAsked(result);
+    expectNo(result, folder, cause, { filesBefore, backupBytes });
+    expectNoLines(result, folder, cause);
   });
 
   it("a signal with a terminal and the setting: rolled back, the signal's exit status", async () => {
