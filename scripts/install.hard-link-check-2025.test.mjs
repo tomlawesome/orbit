@@ -332,6 +332,23 @@ describe("a menu run with links refused only in the backup folder (#2025)", () =
   });
 });
 
+// --- a stopped rollback whose record names another backup folder than this run's setting ---------
+
+describe("a stopped rollback whose record names a backup folder other than the one this run is set to (#2025)", () => {
+  it("the folder the put-back would restore from cannot make links: stops with the backup-folder line before anything is put back", () => {
+    const folder = stoppedFolder();
+    writeRecord(folder, { state: "rolling-back", step: "stop", reached: "started", "database-volume": recognisedVolume("orbit", OLD_IMAGE).volume });
+    makeGuard(folder.dir);
+    const recordedBackups = join(folder.dir, "backups");
+    expect(existsSync(folder.backup), "the backup the record names is in the install folder's own backups").toBe(true);
+    const elsewhere = scratchDir("backups-elsewhere-2025");
+    const before = treeSnapshot(folder.dir);
+    const result = run(folder.dir, stoppedUpdateEnv({ TZ: "UTC", ORBIT_BACKUP_DIR: elsewhere, FAKE_LN_REFUSE_DIR: realPath(recordedBackups), ORBIT_FINISH_ROLLBACK: "yes" }), ["--plain", "--update"], { detached: true });
+    expectRefused(result, { line: backupFolderLine(spellings(recordedBackups)), dir: folder.dir, before });
+    expect(readdirSync(elsewhere), "nothing made in the folder this run was set to").toEqual([]);
+  });
+});
+
 // --- --install does not check the backup folder -------------------------------------------
 
 describe("--install with links refused only in the backup folder (#2025)", () => {
