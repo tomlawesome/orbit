@@ -73,6 +73,7 @@ import { type HostFacts, HostFactsRefusal, parseHostFacts } from "../lib/host-fa
 import { HostOwnershipError, applyHostOwnership } from "../lib/host-ownership";
 import { type InstallTerminal, declined } from "../lib/install-terminal";
 import { DEPLOYMENT_ASSETS, DEPLOYMENT_ASSETS_ROOT, buildManagedPaths } from "../lib/deployment-assets";
+import { SET_DEPLOYMENT_PROFILE_USAGE, setDeploymentProfileUsage } from "./configure-usage";
 import type { DeploymentProfile, ScannerChoice } from "../lib/deployment-profile";
 import { LAUNCHER_CONFIG_TREE_ENV, LAUNCHER_CONFIG_TREE_UNAVAILABLE_ENV, handOverLauncherConfigTree } from "../lib/launcher-config-tree";
 import {
@@ -714,8 +715,6 @@ function commandConfigureSetOidcSecret(deployDir: string): never {
   }
 }
 
-const SET_DEPLOYMENT_PROFILE_USAGE = "orbit: usage: orbit configure --set-deployment-profile <standard|processing>";
-
 /**
  * `orbit configure --set-deployment-profile`: standard or processing. #1999
  * (note 73480): a local-model profile is refused here, before its model is
@@ -783,7 +782,8 @@ function commandConfigure(deployDir: string, args: string[]): never {
       commandConfigureSetOidcSecret(deployDir);
       break;
     case "--set-deployment-profile": {
-      if (rest.length < 1 || rest.length > 2) usageExit(SET_DEPLOYMENT_PROFILE_USAGE);
+      const wrongCount = setDeploymentProfileUsage(rest);
+      if (wrongCount !== undefined) usageExit(wrongCount);
       const [preset, model] = rest;
       commandConfigureSetDeploymentProfile(deployDir, preset, model);
       break;

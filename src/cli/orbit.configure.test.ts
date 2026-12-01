@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setDeploymentProfileUsage } from "./configure-usage";
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "../../scripts/process-budget.mjs";
 
 // `orbit configure` end-to-end (issue #294): the write side of
@@ -253,13 +254,17 @@ describe("orbit configure --set-deployment-profile", () => {
     expect(result.status).toBe(2);
   });
 
-  it("wrong argument count exits 2 with a usage message", () => {
-    const result = runCli(["configure", "--set-deployment-profile", "--dir", sandbox]);
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain("usage");
+  // A pure check, not a spawned CLI: the exit 2 and the stderr are usageExit's,
+  // which every other usage case here still exercises through a real child (#2039).
+  it("wrong argument count gets a usage message", () => {
+    const usage = setDeploymentProfileUsage([]);
+    expect(usage).toContain("usage");
     // #1999: the usage line offers only what the command accepts.
-    expect(result.stderr).toContain("orbit configure --set-deployment-profile <standard|processing>");
-    expect(result.stderr).not.toContain("ai|full");
+    expect(usage).toContain("orbit configure --set-deployment-profile <standard|processing>");
+    expect(usage).not.toContain("ai|full");
+    expect(setDeploymentProfileUsage(["a", "b", "c"])).toBe(usage);
+    expect(setDeploymentProfileUsage(["standard"])).toBeUndefined();
+    expect(setDeploymentProfileUsage(["standard", "model"])).toBeUndefined();
   });
 });
 
