@@ -324,7 +324,7 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
   /** The record states written by a run, in order, from the move log. */
   const writtenStates = (result) => recordWrites(result.mvLog).map((fields) => fields.state);
   /** A resumed run that failed after its own `up`: `started` was written, then the recorded backup was restored. */
-  function expectRestoredFromRecord(result, folder) {
+  function expectRestoredFromRecord(result, folder, healthSeconds = "5") {
     const states = writtenStates(result);
     expect(states, states.join(",")).toContain("started");
     expect(states.indexOf("committed")).toBeLessThan(states.indexOf("started"));
@@ -334,7 +334,7 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
       argv: ["--yes", folder.backup],
       ORBIT_NONINTERACTIVE_RESTORE: "true",
       ORBIT_BACKUP_DIR: join(folder.dir, "backups"),
-      ORBIT_RESTORE_HEALTH_SECONDS: "5",
+      ORBIT_RESTORE_HEALTH_SECONDS: healthSeconds,
     });
     expect(result.stdout).toContain(`update rollback result=complete files=restored containers=previous data=restored backup=${folder.backup}`);
   }
@@ -360,9 +360,9 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
 
   it("the same, with the new build unhealthy after the `up` (and ORBIT_FINISH_ROLLBACK=yes, #2034): `started` was written before the `up`, and the rollback restores the data from the record's backup", () => {
     const folder = backedUp({ staging: { marker: true, original: true }, keepFiles: false });
-    const result = update(folder.dir, { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes" });
+    const result = update(folder.dir, { ...NOT_READY, ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3", ORBIT_FINISH_ROLLBACK: "yes" });
     expect(result.status).toBe(1);
-    expectRestoredFromRecord(result, folder);
+    expectRestoredFromRecord(result, folder, "3");
     expect(envImage(folder.dir)).toBe(OLD_IMAGE);
     expect(folderState(folder.dir)).toEqual(stateBeforeUpdate());
     expect(exactBackupRuns(result)).toEqual([]);
@@ -1001,7 +1001,7 @@ describe("a marked staging folder under a `committed` or `started` record is rem
     writeRecord(folder, { state });
     const files = treeSnapshot(folder.filesDir);
     stagingHolding(folder, { marker: true, content: committedCopy(folder.dir) });
-    const result = update(folder.dir, { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes" });
+    const result = update(folder.dir, { ...NOT_READY, ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3", ORBIT_FINISH_ROLLBACK: "yes" });
     expect(stderrOrbit(result).filter((line) => line.includes(RESUME_LINE(TO)))).toHaveLength(1);
     expect(stderrOrbit(result).join("\n")).not.toContain(DOES_NOT_MATCH);
     expect(stagingLeftovers(folder.dir)).toEqual([]);
