@@ -183,9 +183,10 @@ describe("install.sh --update: a record left by an earlier run (#1988)", () => {
     expect(envImage(folder.dir)).toBe(NEW_IMAGE);
   });
 
-  it("a resumed `started` record whose new build is not healthy rolls back from the record's backup and files/: the recorded backup restored, the previous files back", () => {
+  // #2034: a resumed run restores the earlier run's backup only after a yes; ORBIT_FINISH_ROLLBACK=yes is that yes here.
+  it("a resumed `started` record whose new build is not healthy rolls back from the record's backup and files/ (with ORBIT_FINISH_ROLLBACK=yes, #2034): the recorded backup restored, the previous files back", () => {
     const folder = stoppedFolder();
-    const result = update(folder.dir, NOT_READY);
+    const result = update(folder.dir, { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes" });
     expect(result.status).toBe(1);
     expect(exactBackupRuns(result), "no new backup").toEqual([]);
     expect(stderrOrbit(result).some((line) => line.includes(RESUME_LINE(TO)))).toBe(true);
@@ -357,9 +358,9 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
     expect(existsSync(join(folder.dir, LOCK_NAME))).toBe(false);
   });
 
-  it("the same, with the new build unhealthy after the `up`: `started` was written before the `up`, and the rollback restores the data from the record's backup", () => {
+  it("the same, with the new build unhealthy after the `up` (and ORBIT_FINISH_ROLLBACK=yes, #2034): `started` was written before the `up`, and the rollback restores the data from the record's backup", () => {
     const folder = backedUp({ staging: { marker: true, original: true }, keepFiles: false });
-    const result = update(folder.dir, NOT_READY);
+    const result = update(folder.dir, { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes" });
     expect(result.status).toBe(1);
     expectRestoredFromRecord(result, folder);
     expect(envImage(folder.dir)).toBe(OLD_IMAGE);
@@ -377,9 +378,9 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
     expect(leftoverRecords(folder.dir)).toEqual([]);
   });
 
-  it("files/ there, `backed-up`, the new build unhealthy after the `up`: rolled back from files/, data restored from the record's backup", () => {
+  it("files/ there, `backed-up`, the new build unhealthy after the `up` (with ORBIT_FINISH_ROLLBACK=yes, #2034): rolled back from files/, data restored from the record's backup", () => {
     const folder = backedUp();
-    const result = update(folder.dir, NOT_READY);
+    const result = update(folder.dir, { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes" });
     expect(result.status).toBe(1);
     expectRestoredFromRecord(result, folder);
     expect(envImage(folder.dir)).toBe(OLD_IMAGE);
@@ -826,11 +827,11 @@ describe("a resumed update that is itself killed (#1988, L)", () => {
     ["during the gate's wait", "hung-probe", HANG_NEW_APP],
     ["after the take-over and before the plan run", "hung-engine-run", { FAKE_HANG_ENGINE_RUN: "plan" }],
     ["after the Yes, before the record is written `started` for the `up` (the third record write)", "hung-record-write", { FAKE_MV_HANG_RECORD_WRITE: "3" }],
-  ])("killed %s, then a third run whose new build is unhealthy: the previous files from the original files/ are put back and the record's backup is restored", async (_label, marker, env) => {
+  ])("killed %s, then a third run whose new build is unhealthy (with ORBIT_FINISH_ROLLBACK=yes, #2034): the previous files from the original files/ are put back and the record's backup is restored", async (_label, marker, env) => {
     const folder = stoppedFolder();
     await killResumed(folder, marker, env);
     expectRecordStayed(folder, "started");
-    const third = update(folder.dir, NOT_READY);
+    const third = update(folder.dir, { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes" });
     expect(third.status).toBe(1);
     expect(restoreRuns(third)).toHaveLength(1);
     expect(restoreRuns(third)[0].argv).toEqual(["--yes", folder.backup]);
@@ -995,12 +996,12 @@ const committedCopy = (dir) => ({
 });
 
 describe("a marked staging folder under a `committed` or `started` record is removed and the update resumed (#1988, M a)", () => {
-  it.each(["committed", "started"])("%s: staging removed, files/ left, the resume line, resumed to the end", (state) => {
+  it.each(["committed", "started"])("%s: staging removed, files/ left, the resume line, resumed to the end (rolled back with ORBIT_FINISH_ROLLBACK=yes, #2034)", (state) => {
     const folder = stoppedFolder();
     writeRecord(folder, { state });
     const files = treeSnapshot(folder.filesDir);
     stagingHolding(folder, { marker: true, content: committedCopy(folder.dir) });
-    const result = update(folder.dir, NOT_READY);
+    const result = update(folder.dir, { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes" });
     expect(stderrOrbit(result).filter((line) => line.includes(RESUME_LINE(TO)))).toHaveLength(1);
     expect(stderrOrbit(result).join("\n")).not.toContain(DOES_NOT_MATCH);
     expect(stagingLeftovers(folder.dir)).toEqual([]);

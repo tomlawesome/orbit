@@ -37,12 +37,12 @@ const backup = { path: "/srv/orbit/backups/orbit-20261127-101500.tar", takenAt: 
 type Room = { needsBytes: number; freeBytes: number; rollbackNeedsBytes: number };
 const resumeReview = (room?: Room, taken = backup) =>
   (orchestrator as unknown as Record<string, (...args: unknown[]) => string>).resumeReviewText("/srv/orbit", installed, target, taken, room);
+// #2034: the paragraph's last sentence (the promise to put the old version back, with settings and data) is replaced; its new
+// wording is pinned in install-orchestrator-resume-consent-2034.test.ts. The part that stays:
 const PARAGRAPH = [
   "An earlier update to v0.3.11 was interrupted. This carries on from where it",
   "stopped. No new backup is taken: the one above was taken and checked before",
-  "that update changed anything. If the new version is not healthy within five",
-  "minutes, the update puts the old version back, with your settings and data",
-  "as they were when that backup was taken.",
+  "that update changed anything.",
 ].join("\n");
 
 describe("resumeReviewText: the screen for resuming an interrupted update (#1988, note 72943)", () => {
