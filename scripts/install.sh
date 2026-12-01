@@ -775,7 +775,7 @@ cleanup() {
   if [[ "$update_rollback_armed" == 1 && "$exit_status" != 0 ]]; then
     case "$exit_status" in 129 | 130 | 143) [[ -n "$stop_status" ]] || stop_status="$exit_status" ;; esac
     update_fail_and_roll_back failure "${installer_ui_phase:-host}" "${installer_ui_component:-host}" \
-      "it stopped before it finished (exit status ${exit_status})"
+      "it stopped before it finished (exit status ${exit_status})" "$exit_status"
     exit_status="$update_exit_status"
   fi
   deploy_lock_drop_tmp
@@ -4424,8 +4424,17 @@ update_resume_when() {
 
 # update_say_resume: the body's line, before the plan run (and its review).
 update_say_resume() {
+  local mtime
   printf 'Orbit installer: Continuing the update to %s that stopped on %s; its backup %s is the way back.\n' \
     "$(manifest_field "$release_manifest_path" version)" "$update_resume_stopped_on" "$update_resume_backup" >&2 || true
+  # #2034 (ruling U): that backup is an earlier run's, so restoring it needs a yes.
+  mtime="$(stat -c %Y -- "$update_resume_backup" 2>/dev/null)" || mtime=""
+  update_format_time "$mtime"
+  if [[ "${ORBIT_FINISH_ROLLBACK:-}" == yes ]]; then
+    printf 'Orbit installer: ORBIT_FINISH_ROLLBACK=yes is set: if this run fails or is stopped, that backup is restored without asking, and anything Orbit stored after %s is lost.\n' "$update_time_text" >&2 || true
+  else
+    printf 'Orbit installer: if this run fails, that backup is restored only after a yes: typed at the terminal, or ORBIT_FINISH_ROLLBACK=yes set beforehand. Restoring it loses anything Orbit stored after %s.\n' "$update_time_text" >&2 || true
+  fi
 }
 
 # update_set_to_version: ruling N's to-version= line, the manifest's version,
@@ -5814,8 +5823,19 @@ update_rollback_report() {
 # the signal's status when a signal started or arrived during the rollback,
 # else 1. Returns; the caller exits.
 update_fail_and_roll_back() {
-  local reason="$1" phase="$2" component="$3" message="$4" stopped_with="$stop_status"
+  local reason="$1" phase="$2" component="$3" message="$4" stopped_with="$stop_status" own_status="${5:-1}"
   update_rollback_armed=0
+  # #2034 (ruling U): a rollback undoes only its own change; going back to an
+  # older backup is a point-in-time restore, done only on a confirmation that
+  # names what is lost. A resumed run whose rollback would restore the
+  # backup an earlier run took (the record reached `started`, as
+  # update_roll_back reads it) settles the yes here, once, before anything
+  # is held, stopped or written. A no leaves what a hard kill here leaves.
+  if [[ "$update_resume" == 1 && "${update_finishing:-0}" != 1 && "$update_record_state" == started ]] &&
+    ! update_resume_restore_consent "$message" "$stopped_with"; then
+    update_resume_declined "$reason" "$phase" "$component" "$message" "$stopped_with" "$own_status"
+    return 0
+  fi
   hold_begin
   [[ -z "$stopped_with" ]] || held_signal "$stopped_with"
   stop_status=""
@@ -5836,6 +5856,91 @@ update_fail_and_roll_back() {
   held_capture_done
   update_rollback_report "$phase" "$component" "$reason" "$message"
   update_exit_status="${held_signal_status:-1}"
+}
+
+# update_resume_restore_consent <message> <stopped with>: #2034's yes, in
+# ruling U's order: ORBIT_FINISH_ROLLBACK=yes (the two lines, no question);
+# a stop by signal (no); a terminal, as ruling S's question reads one (the
+# two lines, then the question; only a typed `yes`); otherwise no. Sets
+# update_consent_backup and update_consent_taken for the lines of a no, and
+# update_consent_signal when a signal came while the question waited.
+update_consent_backup="" update_consent_taken="" update_consent_signal=""
+update_resume_restore_consent() {
+  local what="$1" mtime terminal_fd="" saved_terminal="" saved_traps="" answer=""
+  [[ -z "$2" ]] || what="it was interrupted"
+  what="${what%.}"
+  printf -v update_consent_backup '%q' "$update_backup_path"
+  mtime="$(stat -c %Y -- "$update_backup_path" 2>/dev/null)" || mtime=""
+  update_format_time "$mtime"
+  update_consent_taken="$update_time_text"
+  if [[ "${ORBIT_FINISH_ROLLBACK:-}" == yes ]]; then
+    update_say_resume_restore_asked "$what"
+    return 0
+  fi
+  [[ -z "$2" ]] || return 1
+  if [[ "${ORBIT_CONFIGURE_PROMPTS:-}" != machine && -t 2 ]] && update_load_reader &&
+    { exec {terminal_fd}<>/dev/tty; } 2>/dev/null; then
+    saved_traps="$(trap -p INT TERM HUP)"
+    trap 'update_consent_signal=130' INT; trap 'update_consent_signal=143' TERM; trap 'update_consent_signal=129' HUP
+    # As ruling S's question: out of canonical mode before the lines.
+    saved_terminal="$(stty -g <&"$terminal_fd" 2>/dev/null)" || saved_terminal=""
+    [[ -z "$saved_terminal" ]] || stty -echo -icanon min 1 time 0 <&"$terminal_fd" 2>/dev/null || true
+    update_say_resume_restore_asked "$what"
+    answer="$(installer_ui_read_text "$terminal_fd" 'Put the previous version back and restore that backup? Only "yes" does; anything else changes nothing [yes/N]: ' 16)" || answer=""
+    [[ -z "$saved_terminal" ]] || stty "$saved_terminal" <&"$terminal_fd" 2>/dev/null || true
+    exec {terminal_fd}>&-
+    trap - INT TERM HUP
+    eval "$saved_traps"
+    [[ -z "$update_consent_signal" && "$answer" == yes ]] && return 0
+  fi
+  return 1
+}
+
+# update_say_resume_restore_asked <what failed>: #2034's two lines.
+update_say_resume_restore_asked() {
+  [[ "$installer_ui_loaded" == 1 ]] || flush_pending_ui_events 2>/dev/null || true
+  printf 'Orbit installer: the update to %s did not finish: %s.\n' "$update_plan_to" "$1" >&2 || true
+  printf 'Orbit installer: putting the previous version, %s, back restores the backup %s, taken %s, which an earlier run of this update took. Anything Orbit stored after that is lost.\n' \
+    "$update_plan_from" "$update_consent_backup" "$update_consent_taken" >&2 || true
+}
+
+# update_resume_declined <reason> <phase> <component> <message> <stopped
+# with> <own status>: #2034's no. Nothing is put back, restored, stopped or
+# written: the record stays as the run left it, for the next run to carry
+# on from. The failure is the step it failed in (its reason kept, the next
+# step a retry), then the two lines of a no. Sets update_exit_status: the
+# signal's status, else the failure's own.
+update_resume_declined() {
+  local reason="$1" phase="$2" component="$3" message="$4" stopped_with="$5" containers="not started" note
+  stop_status=""
+  rolling_forward=0
+  optional_window=0
+  if [[ -n "$stopped_with" ]]; then
+    reason=failure
+    if [[ "$failure_outlived_stop" == 1 ]]; then
+      installer_failure_notes+=("$message")
+    else
+      installer_failure_detail=""
+      installer_failure_notes=()
+    fi
+    message="it was interrupted"
+  fi
+  message="${message%.}"
+  [[ "$update_record_state" != started ]] || containers=started
+  [[ "$installer_ui_loaded" == 1 ]] || flush_pending_ui_events 2>/dev/null || true
+  rollback_recovery_command=""
+  emit_terminal_failure "$phase" "$component" "$reason" retry
+  if [[ -n "$installer_failure_detail" ]]; then
+    printf 'Orbit installer: Docker said: %s\n' "$installer_failure_detail" >&2 || true
+  fi
+  for note in "${installer_failure_notes[@]}"; do
+    printf 'Orbit installer: %s\n' "$note" >&2 || true
+  done
+  printf 'Orbit installer: the update to %s failed: %s.\n' "$update_plan_to" "$message" >&2 || true
+  printf "Orbit installer: nothing was put back and nothing was restored. The new version's files are in place, and its containers were %s.\n" "$containers" >&2 || true
+  printf 'Orbit installer: run the update again to carry on from here. If it fails again, it asks before it restores the backup %s, taken %s; with ORBIT_FINISH_ROLLBACK=yes set, it restores it without asking. Restoring it loses anything Orbit stored after that.\n' \
+    "$update_consent_backup" "$update_consent_taken" >&2 || true
+  update_exit_status="${stopped_with:-${update_consent_signal:-$6}}"
 }
 
 # --- the hard-link check (#2025, audit C O-L1) --------------------------------

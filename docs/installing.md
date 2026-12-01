@@ -334,11 +334,24 @@ update again from the same folder. It reads the record and:
   `Orbit installer: Continuing the update to v0.3.11 that stopped on 27 November 2026, 10:15; its backup /srv/orbit/backups/orbit-20261127-101500.tar is the way back.`
   From a terminal the review screen has a **Backup** line naming that file
   and when it was taken, and asks **Carry on with the update?** Look at the
-  time: if the update then has to put the old version back, the data goes
-  back to that moment. The update then starts Orbit, checks its health, and
-  puts the old version back if it is not healthy, as any update does. No
-  leaves it unfinished, with nothing changed, to carry on next time:
+  time: putting the old version back would take the data back to that
+  moment, so anything Orbit stored since would be lost. No leaves it
+  unfinished, with nothing changed, to carry on next time:
   `Orbit installer: the update to <version> is still unfinished. Run the update again to carry on with it; its backup <path> is still the way back.`
+  The next line says what happens if this run fails:
+  `Orbit installer: if this run fails, that backup is restored only after a yes: typed at the terminal, or ORBIT_FINISH_ROLLBACK=yes set beforehand. Restoring it loses anything Orbit stored after 27 November 2026, 10:15.`
+  The update then starts Orbit and checks its health. If it fails or is
+  not healthy once the stopped update's new version had been started, it
+  does not put the old version back by itself, because that backup was
+  taken by an earlier run: from a terminal it names the backup and its time
+  and asks **Put the previous version back and restore that backup?**, and
+  only `yes` does. Anything else, no terminal, or a stop (Ctrl-C) leaves
+  everything as it stands, the new version's files and containers in
+  place, and says so; run the update again to carry on. Setting
+  `ORBIT_FINISH_ROLLBACK=yes` beforehand is the yes without asking, also
+  for a stop. If the stopped update had not yet started the new version,
+  a failure puts the old files back as any update does, with no question
+  and no restore.
 - **A newer release has come out since:** it does not switch to it in the
   middle. It prints the command that finishes the stopped update, for
   example `ORBIT_VERSION=v0.3.11 ./update.sh`; run that, then update again
@@ -349,7 +362,8 @@ update again from the same folder. It reads the record and:
   **Finish putting the previous version back?** Only `yes` goes on;
   anything else changes nothing. With no terminal it cannot ask: it changes
   nothing and prints `ORBIT_FINISH_ROLLBACK=yes ./update.sh`, the command
-  that says yes. If a restore of the backup is still unfinished, it changes
+  that says yes. `ORBIT_FINISH_ROLLBACK=yes` has one meaning wherever it is
+  set: the installer may restore a backup an earlier run took. If a restore of the backup is still unfinished, it changes
   nothing and says to run `bash scripts/restore.sh --recover` first. Do not
   start Orbit by hand in the meantime. Once the old version is back, run the
   update again for the new one. See
