@@ -417,12 +417,12 @@ deploy_lock_tmp=""
 # #2025: the hard-link check's file and its link while check_hard_links holds
 # them, removed by the exit's clean-up whatever ends the run.
 link_check_tmp="" link_check_ln=""
-# link_check_drop: those two names removed. The link goes only while it is
-# still the same file as the check's own, so nothing else of that name is
-# removed; neither is followed if it has become a symbolic link.
+# link_check_drop: those two names removed, each only while it is a regular
+# file (both carry this run's pid and mktemp's suffix, so they are this
+# run's own; a copy `ln` made in place of a link goes too). A folder is
+# never removed, and neither is followed if it has become a symbolic link.
 link_check_drop() {
-  if [[ -n "$link_check_tmp" && -n "$link_check_ln" && -f "$link_check_ln" && ! -L "$link_check_ln" &&
-    -f "$link_check_tmp" && ! -L "$link_check_tmp" && "$link_check_ln" -ef "$link_check_tmp" ]]; then
+  if [[ -n "$link_check_ln" && -f "$link_check_ln" && ! -L "$link_check_ln" ]]; then
     rm -f -- "$link_check_ln" || true
   fi
   if [[ -n "$link_check_tmp" && ! -L "$link_check_tmp" ]]; then
@@ -5929,10 +5929,14 @@ update_backup_dir="${ORBIT_BACKUP_DIR:-${target_dir}/backups}"
   fail "ORBIT_BACKUP_DIR contains a control character; set it to the backups folder's path."
 # #2025: every run that can write checks its folder can make hard links,
 # first, before anything is written, locked or pulled (an update's backup
-# folder too). A plan-only run writes nothing, so it makes no check.
+# folder too, and the menu's, whose early look at earlier records can put
+# back a stopped update from it). A plan-only run writes nothing, so it
+# makes no check.
 if [[ "$plan_only" != 1 ]]; then
   check_hard_links "$target_dir" install
-  [[ "$requested_action" != update ]] || check_hard_links "$update_backup_dir" backup
+  if [[ "$requested_action" == update || -z "$requested_action" ]]; then
+    check_hard_links "$update_backup_dir" backup
+  fi
 fi
 
 command -v docker >/dev/null 2>&1 || fail "Docker is required."
@@ -7201,9 +7205,6 @@ if [[ -z "$requested_action" ]]; then
     requested_action=update
     menu_chosen=1
     engine_ran=0
-    # #2025: now it is an update, its backup folder is checked too, before
-    # any record is written.
-    check_hard_links "$update_backup_dir" backup
     [[ "$update_database_down" != 1 ]] || refuse_update_database_down
     # #1986: every update's backup is measured after a ready readiness
     # check. A folder without the applied stamp was not asked before the
