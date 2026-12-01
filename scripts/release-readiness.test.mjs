@@ -278,6 +278,16 @@ describe("check: base-image", () => {
   });
 });
 
+describe("check: base-image could not check (#2036)", () => {
+  it("is reported as a failure when the lookup rejects (script exit 2)", async () => {
+    await expectFails("base-image", "preview", {
+      baseImageCurrent: async () => {
+        throw new Error("check-base-image-current.sh could not check");
+      },
+    });
+  });
+});
+
 describe("check: sidecar-pins", () => {
   it("fails when the sidecar pins are not current", async () => {
     await expectFails("sidecar-pins", "preview", { sidecarPinsCurrent: async () => false });
