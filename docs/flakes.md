@@ -1340,3 +1340,7 @@ timeout on this one case rather than a global raise.
 ## web/tests/rig/v19-axe-sweep.spec.js:209 "the signed-in v19 sweep › /home with an item's drawer open, its preview up, then its chooser up, has no automated WCAG A/AA violations" — rig-webkit-desktop
 
 - 2026-12-15 · dev f6342912d · nightly pipeline 7567 / rig_webkit 2/4 (job 90484, retried as 90613) · failed both attempts, on a loaded runner; passed on the job retry. First sighting in WebKit; the same test has flaked in rig-firefox and rig-desktop (Chromium), above.
+
+## scripts/install.update-measure-1986.test.mjs "install.sh --update: the measuring step keeps the seconds moving while the engine moves (#1986) > a measurement that is slow and silent emits no waiting event"
+
+- 2026-12-01 · local, fix/2033-measure-stall on 41bd24408 plus the #2033 change · the file run alone, load average 5-10 just after a host restart · the update ended 1 with `Orbit did not report ready within 2 s.`, after the measuring step had passed; the test passed twice straight after on the same tree, and twice on d78349634 without the change. First sighting.
