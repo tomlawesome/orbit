@@ -319,6 +319,13 @@ in these cases, and says why:
   the deployment directory by hand and keep it, then run Repair again.
 - When a staging folder is in a shape Repair does not know, or there are
   several.
+- While any update's record cannot be read by the account that runs Repair.
+
+**A record that cannot be read.** Then the update says its record cannot be
+read by this account, and changes nothing. That update may still be running,
+so Repair holds its other actions too. Run the update as the account that
+made the record, or make that file readable by the account that runs the
+update. Then run the update again.
 
 An update that failed while putting the previous version back is not set
 aside: Repair keeps its other actions held, says to keep Orbit stopped, and

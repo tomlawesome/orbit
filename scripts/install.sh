@@ -3806,6 +3806,15 @@ update_refuse_unmatched() {
   update_refuse_repair "${head} The reason is recorded for Repair. Run Repair from this folder: it shows what stands and, where that is safe, offers to set the unfinished update aside."
 }
 
+# update_refuse_unreadable <record>: a record that is a regular file this
+# account may not read (#2021 F.1). Its process cannot be shown dead, so no
+# marker is written and nothing is touched, on a plan-only run too. Never
+# returns.
+update_refuse_unreadable() {
+  rollback_recovery_command=""
+  update_refuse_earlier retry "an earlier update in this folder did not finish, and its record, $(printf '%q' "${1#"$target_dir"/}"), cannot be read by this account, so nothing was touched. Run the update as the account that made the record, or make that file readable by the account that runs the update; then run the update again."
+}
+
 # update_refuse_running <pid>: ruling I's line, before every other rule.
 update_refuse_running() {
   update_refuse_earlier retry "another update is running in this folder (process ${1//[[:cntrl:]]/}). Nothing was changed. Wait for it to finish, then run the update again if it is still needed."
@@ -4321,7 +4330,7 @@ update_read_earlier_records() {
       ! update_record_is_live || update_refuse_running "${ur[pid]:-}"
     elif [[ -f "$path" && ! -L "$path" ]]; then
       # A record that cannot be read cannot be shown dead.
-      update_refuse_repair "$update_does_not_match_text"
+      update_refuse_unreadable "$path"
     fi
   done
   if read_environment_value_into ORBIT_IMAGE 2>/dev/null; then live_image="$environment_value"; fi
@@ -4374,7 +4383,10 @@ update_read_earlier_records() {
   ((${#active[@]} == 1)) || update_refuse_unmatched records-several "${active[@]}"
   path="${active[0]}"
   dir="${path%/update-record}"
-  update_parse_record "$path" || update_refuse_repair "$update_does_not_match_text"
+  if ! update_parse_record "$path"; then
+    [[ ! -f "$path" || -L "$path" ]] || update_refuse_unreadable "$path"
+    update_refuse_repair "$update_does_not_match_text"
+  fi
   state="${ur[state]:-}"
   from_image="${ur[from-image]:-}"
   # S: a dead rolling-back record is finished, never resumed or set aside.

@@ -193,7 +193,11 @@ once Compose had started.
     permit it. So it is offered when no marked record says `rolling-back`
     and there is no staging folder, or one that changed no live file and
     holds no copy of the previous files in `rollback/original`. It is not
-    offered while the update is running or a restore is under way. Set aside
+    offered while the update is running or a restore is under way. Nor is it
+    offered while any record cannot be read by the account running Repair,
+    since that update may still be running: the update then refuses with no
+    marker, Repair holds every action, and both say to run the update as the
+    account that made the record or make the record readable. Set aside
     runs only under `--execute --dangerous` with the typed word `aside`. Under
     the deploy lock it judges the folder again, then moves the staging
     folder, `files/`, the marker and, last, the record into

@@ -4033,6 +4033,8 @@ update_unfinished_text=""
 update_unfinished_live_pid=""
 update_unfinished_restore_ok=0
 update_unfinished_raised=()
+update_unfinished_unreadable=""
+update_unfinished_journal=0
 
 # repair_process_start <pid>: field 22 of /proc/<pid>/stat into
 # repair_proc_start; 2 when no process has that pid, 1 when that cannot be
@@ -4114,7 +4116,8 @@ staging_copy_unverified() {
 check_update_unfinished() {
   update_unfinished_today
   update_aside_judge
-  [[ -n "$update_unfinished_text" || -n "$update_unfinished_live_pid" || ${#update_aside_lines[@]} -gt 0 ]] || return 0
+  [[ -n "$update_unfinished_text" || -n "$update_unfinished_live_pid" || -n "$update_unfinished_unreadable" ||
+    ${#update_aside_lines[@]} -gt 0 ]] || return 0
   add_finding update-unfinished deployment fail
 }
 
@@ -4130,6 +4133,8 @@ update_unfinished_today() {
   update_unfinished_live_pid=""
   update_unfinished_restore_ok=0
   update_unfinished_raised=()
+  update_unfinished_unreadable=""
+  update_unfinished_journal=0
   [[ -d orbit-install-backups && ! -L orbit-install-backups ]] || return 0
   shopt -s nullglob dotglob
   records=(orbit-install-backups/*/update-record)
@@ -4153,7 +4158,10 @@ update_unfinished_today() {
     [[ -d "$dir" && ! -L "$dir" ]] || continue
     is_regular_non_symlink_file "$path" || continue
     state="" backup="" from="" to_image="" pid="" pid_start="" has_pid=0
-    while IFS= read -r line || [[ -n "$line" ]]; do
+    # #2021 F.2: a record this account cannot read is no longer skipped: its
+    # process cannot be shown dead, so it holds every action as a running
+    # update does.
+    if [[ ! -r "$path" ]] || ! while IFS= read -r line || [[ -n "$line" ]]; do
       key="${line%%=*}"
       case "$key" in
         state) state="${line#*=}" ;;
@@ -4163,7 +4171,10 @@ update_unfinished_today() {
         pid) pid="${line#*=}" has_pid=1 ;;
         pid-start) pid_start="${line#*=}" ;;
       esac
-    done <"$path" || continue
+    done 2>/dev/null <"$path"; then
+      [[ -n "$update_unfinished_unreadable" ]] || update_unfinished_unreadable="$path"
+      continue
+    fi
     # Ruling I, with O: dead when that can be shown; a pid= that is not a
     # process number was never written by a running update, so it is dead.
     live=0
@@ -4213,6 +4224,7 @@ update_unfinished_today() {
         printf -v quoted_dir '%q' "$journal_backups"
         [[ "$journal_backups" == "$PWD/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
         update_unfinished_text="The last update's rollback was interrupted. Keep Orbit stopped and run ${command} (or bash scripts/restore.sh --finish if Orbit is running the restored data), then run the update again."
+        update_unfinished_journal=1
       else
         update_unfinished_text="The last update failed and putting the previous version back was interrupted. Keep Orbit stopped and run the update again from this folder: it finishes putting the previous version back before it does anything else."
       fi
@@ -4244,18 +4256,23 @@ update_unfinished_today() {
       update_unfinished_text="An update in this folder did not finish (its record, ${path}, says ${state//[^a-z-]/}). Run the update again from this folder: it carries that update on, or puts the previous version back; its backup ${quoted_backup} is the way back. If the update says a newer version has been released, run the command it prints."
     fi
   done
-  # A running update holds every action back, restore-transaction too.
-  [[ -z "$update_unfinished_live_pid" ]] || update_unfinished_restore_ok=0
+  # A running update, or a record that cannot be read, holds every action
+  # back, restore-transaction too.
+  [[ -z "$update_unfinished_live_pid" && -z "$update_unfinished_unreadable" ]] || update_unfinished_restore_ok=0
   return 0
 }
 
 # The guidance for update-unfinished: a running update's line on its own
-# (ruling I), else the update's own line for the record's state.
+# (ruling I), else a restore under way, else a record that cannot be read
+# (#2021 F.2, line RU), else the update's own line for the record's state.
 print_update_unfinished_guidance() {
-  local line
+  local line quoted
   if [[ -n "$update_unfinished_live_pid" ]]; then
     printf 'An update is running in this folder (process %s); wait for it to finish.\n' "$update_unfinished_live_pid" >&2
     printf 'manual step: wait for the update running in this folder to finish, then re-run repair (resolves=%s)\n' "$1" >&2
+  elif [[ -n "$update_unfinished_unreadable" && "$update_unfinished_journal" != 1 ]]; then
+    printf -v quoted '%q' "${update_unfinished_unreadable//[[:cntrl:]]/}"
+    printf "manual step: An update in this folder did not finish, and its record, %s, cannot be read by this account, so Repair cannot tell whether that update is still running. Run the update as the account that made the record, or make that file readable by the account that runs the update; then run the update again. Repair's other actions stay held. (resolves=%s)\n" "$quoted" "$1" >&2
   elif ((${#update_aside_lines[@]} > 0)); then
     # #2021 B5: one line for each marked record.
     for line in "${update_aside_lines[@]}"; do
@@ -4415,8 +4432,9 @@ update_aside_judge() {
   local -a records=() staging=() reasons=()
   update_aside_reset
   [[ -d orbit-install-backups && ! -L orbit-install-backups ]] || return 0
-  # B3: a running update's line wins.
-  [[ -z "$update_unfinished_live_pid" ]] || return 0
+  # B3: a running update's line wins. F.3: so does a record that cannot be
+  # read, and nothing is offered while it stands.
+  [[ -z "$update_unfinished_live_pid" && -z "$update_unfinished_unreadable" ]] || return 0
   shopt -s nullglob dotglob
   records=(orbit-install-backups/*/update-record)
   staging=(.orbit-install-staging*)
@@ -4448,8 +4466,8 @@ update_aside_judge() {
     update_aside_versions+=("$to_version")
   done
   ((${#update_aside_records[@]} > 0)) || return 0
-  # A record this account cannot read may be a running update's (#2021 F,
-  # held back): nothing is offered and today's reading stands.
+  # A record this account cannot read may be a running update's (#2021 F.3):
+  # nothing is offered, for it or for any other record.
   if ((unreadable == 1)); then
     update_aside_reset
     return 0

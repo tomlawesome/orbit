@@ -489,6 +489,15 @@ folder to see what stands.`, and write nothing. The marker is removed when
 the record is carried on, finished as a rollback, or kept as
 `update-record.stopped`. Repair reads it as "`set-update-aside`" below says.
 
+A record that is a regular file this account cannot read gets no marker and
+touches nothing. A real run and a plan-only run alike end `action=retry`, with
+no `recovery-command:` line and `<path>` the record's path from the install
+folder:
+
+```
+Orbit installer: an earlier update in this folder did not finish, and its record, <path>, cannot be read by this account, so nothing was touched. Run the update as the account that made the record, or make that file readable by the account that runs the update; then run the update again.
+```
+
 ### Health gate and rollback
 
 - An update is rolled back to the previous version when it fails, is
@@ -2091,6 +2100,15 @@ failed, and putting the previous version back cannot be finished from its
 record: <phrase> (...). Repair's other actions stay held; keep Orbit
 stopped.` and the backup taken before that update, and nothing is offered
 (#2028).
+A record that is a regular file, not a link, that this account cannot read
+raises `update-unfinished` too and holds every action, as a running update
+does, with the guidance `An update in this folder did not finish, and its
+record, <path>, cannot be read by this account, so Repair cannot tell whether
+that update is still running. Run the update as the account that made the
+record, or make that file readable by the account that runs the update; then
+run the update again. Repair's other actions stay held.` A running update or
+a restore under way keeps its own line first. While such a record stands,
+set aside is offered for no record.
 
 `restore-unfinished` (#1804, `target=restore severity=warn`): a restore left
 its journal, `<backups>/.orbit-restore/restore.journal`, where `<backups>` is
