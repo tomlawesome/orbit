@@ -15,7 +15,8 @@
 // folders in which making a link fails with the system's "Operation not
 // permitted"; FAKE_LN_KILL_PARENT=1 kills the installer's shell (SIGKILL) when it
 // makes a check link; FAKE_LN_SLEEP=<seconds> delays a check link so two checks
-// overlap; FAKE_LN_LOG logs each call.
+// overlap; FAKE_LN_LOG logs each call; FAKE_LN_COPY=1 makes a check link a plain
+// copy (`cp`, exit 0), so the link is made but is not the same file.
 //
 // Choices made here where the specification is silent:
 // - The system's error inside the parentheses is checked only for containing
@@ -78,6 +79,7 @@ for refused in "$FAKE_LN_REFUSE_DIR" "$FAKE_LN_REFUSE_DIR_2"; do
 done
 case "$last" in
   *.orbit-link-check.*)
+    if [ -n "$FAKE_LN_COPY" ]; then cp -- "$first" "$last"; exit 0; fi
     if [ -n "$FAKE_LN_KILL_PARENT" ]; then kill -9 "$PPID"; exit 1; fi
     if [ -n "$FAKE_LN_SLEEP" ]; then sleep "$FAKE_LN_SLEEP"; fi ;;
 esac
@@ -199,6 +201,11 @@ const installFolderLine = (folders) =>
     `^Orbit installer: Orbit needs its folder on a disk that can make hard links, and ${quoted(folders)} cannot \\(.*Operation not permitted.*\\)\\. Nothing was changed\\. Use a folder on a disk that can; to move an existing install, see "Moving or renaming the deployment folder" in docs/operating\\.md\\.$`,
     "u",
   );
+const notSameFileLine = (folders) =>
+  new RegExp(
+    `^Orbit installer: Orbit needs its folder on a disk that can make hard links, and ${quoted(folders)} cannot \\(.*the link it made is not the same file.*\\)\\. Nothing was changed\\. Use a folder on a disk that can; to move an existing install, see "Moving or renaming the deployment folder" in docs/operating\\.md\\.$`,
+    "u",
+  );
 const backupFolderLine = (folders) =>
   new RegExp(
     `^Orbit installer: Orbit needs its backup folder on a disk that can make hard links, and ${quoted(folders)} cannot \\(.*Operation not permitted.*\\)\\. Nothing was changed\\. Set ORBIT_BACKUP_DIR to a folder on a disk that can: see "What you need" in docs/installing\\.md\\.$`,
@@ -297,6 +304,57 @@ describe("links refused only in the backup folder (#2025)", () => {
     const result = run(dir, updateEnv({ ORBIT_BACKUP_DIR: backups, FAKE_LN_REFUSE_DIR: realPath(above) }), ["--plain", "--update"]);
     expectRefused(result, { line: backupFolderLine([...spellings(above), backups, join(realPath(above), "deep", "backups")]), dir, before });
     expect(readdirSync(above), "no folder was made for the backups").toEqual([]);
+  });
+});
+
+// --- a menu run, links refused only in the backup folder ----------------------------------
+
+describe("a menu run with links refused only in the backup folder (#2025)", () => {
+  it("on an installed folder stops with the backup-folder line before anything is written", () => {
+    const dir = installed();
+    const backups = scratchDir("backups-menu-2025");
+    const before = treeSnapshot(dir);
+    const choice = "status=ok\nchoice=1\naction=update\nrecreate=0\n";
+    const result = run(dir, updateEnv({ ORBIT_BACKUP_DIR: backups, FAKE_LN_REFUSE_DIR: realPath(backups), FAKE_AUTO_PLAN_RESOLVES: "update", FAKE_CHOOSE_OUTCOME: choice }), ["--plain"]);
+    expectRefused(result, { line: backupFolderLine(spellings(backups)), dir, before });
+    expect(readdirSync(backups), "nothing made in the backup folder").toEqual([]);
+  });
+
+  it("on a folder holding a stopped rollback stops with the backup-folder line before anything is put back", () => {
+    const folder = stoppedFolder();
+    writeRecord(folder, { state: "rolling-back", step: "stop", reached: "started", "database-volume": recognisedVolume("orbit", OLD_IMAGE).volume });
+    makeGuard(folder.dir);
+    const backups = scratchDir("backups-rollback-2025");
+    const before = treeSnapshot(folder.dir);
+    const result = run(folder.dir, stoppedUpdateEnv({ TZ: "UTC", ORBIT_BACKUP_DIR: backups, FAKE_LN_REFUSE_DIR: realPath(backups), ORBIT_FINISH_ROLLBACK: "yes" }), ["--plain"], { detached: true });
+    expectRefused(result, { line: backupFolderLine(spellings(backups)), dir: folder.dir, before });
+    expect(readdirSync(backups), "nothing made in the backup folder").toEqual([]);
+  });
+});
+
+// --- --install does not check the backup folder -------------------------------------------
+
+describe("--install with links refused only in the backup folder (#2025)", () => {
+  it("says nothing about the check and goes as far as the engine run", () => {
+    const dir = makeTarget();
+    makePreprovisionedDeployment(dir);
+    const backups = scratchDir("backups-install-2025");
+    const result = run(dir, { ...fakeBackupAssetsEnv("installed"), ORBIT_BACKUP_DIR: backups, FAKE_LN_REFUSE_DIR: realPath(backups) }, ["--plain", "--install"]);
+    expect(allLines(result).filter((line) => NO_CHECK_LINES.test(line)), `${result.stdout}\n${result.stderr}`).toEqual([]);
+    expect(outcomes(result, "hard-links", "abort")).toEqual([]);
+    expect(result.engineRuns.length, "the run reached the engine").toBeGreaterThan(0);
+    expect(linkCheckEntries(dir)).toEqual([]);
+  });
+});
+
+// --- an ln that copies ----------------------------------------------------------------------
+
+describe("an ln that copies instead of linking (#2025)", () => {
+  it("--update on an installed folder stops with the line saying the link is not the same file, and leaves nothing of the check", () => {
+    const dir = installed();
+    const before = treeSnapshot(dir);
+    const result = run(dir, updateEnv({ FAKE_LN_COPY: "1" }), ["--plain", "--update"]);
+    expectRefused(result, { line: notSameFileLine(spellings(dir)), dir, before });
   });
 });
 
