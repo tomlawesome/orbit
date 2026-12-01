@@ -7,7 +7,6 @@ import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { copyInstalledFolder, repositoryRoot, runInstall, runInstallSignalled, scratchDir, terminalFailure } from "./install-test-support.mjs";
 import { TO, envImage, installed, update, updateEnv } from "./install-update-1987-fixture.mjs";
 import {
-  DOES_NOT_MATCH,
   NEW_IMAGE,
   OLD_IMAGE,
   RESUME_LINE,
@@ -17,8 +16,11 @@ import {
   backupRuns,
   buildInterruptedTemplate,
   changesMade,
+  expectRefusalMarker,
+  expectRefusedFolder,
   recordText,
   recoveryCommands,
+  refusalLine,
   stagingFolder,
   stderrOrbit,
   stoppedFolder,
@@ -245,7 +247,7 @@ describe("install.sh --update, a dead `backed-up` record with no files/, an old-
 describe("install.sh --update, a marked folder with a copy and no sign beside a dead `backed-up` record (#2010)", () => {
   beforeAll(buildInterruptedTemplate);
 
-  it("the does-not-match refusal; nothing moved to files/", () => {
+  it("the staging-folder refusal (#2021); nothing moved to files/", () => {
     const folder = stoppedFolder();
     writeRecord(folder, { state: "backed-up" });
     const staging = stagingFolder(folder, { marker: true, original: true, sign: false });
@@ -254,11 +256,11 @@ describe("install.sh --update, a marked folder with a copy and no sign beside a 
     const recordBefore = recordText(folder);
     const result = update(folder.dir);
     expect(result.status).toBe(1);
-    expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
+    expect(stderrOrbit(result)).toContain(refusalLine("staging-folder"));
     expect(existsSync(folder.filesDir), "nothing moved to files/").toBe(false);
     expect(lstatSync(join(staging, "rollback", "original")).isDirectory()).toBe(true);
     expect(changesMade(result)).toEqual([]);
-    expect(exactFiles(folder.dir)).toEqual(before);
+    expectRefusedFolder(folder.dir, [folder.recordPath], "staging-folder", before, exactFiles);
     expect(recordText(folder)).toBe(recordBefore);
   });
 });
@@ -300,13 +302,14 @@ describe("install.sh --update, a dead `committed` record, the resumed apply run 
     expect(envImage(folder.dir)).toBe(NEW_IMAGE);
   });
 
-  it("resume's checks failing first (the live image is not the record's to-image): the does-not-match refusal, the folder still there", () => {
+  it("resume's checks failing first (the live image is not the record's to-image): the live-image refusal (#2021), its marker written, the folder still there", () => {
     const folder = killedFolder();
     lockGoneStale(folder.dir);
     writeRecord(folder, { "to-image": `${NEW_IMAGE.slice(0, NEW_IMAGE.indexOf("@"))}@sha256:${"8".repeat(64)}` });
     const result = update(folder.dir);
     expect(result.status).toBe(1);
-    expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
+    expect(stderrOrbit(result)).toContain(refusalLine("live-image"));
+    expectRefusalMarker(folder.recordPath, "live-image");
     expect(stagingOf(folder.dir)).toEqual([folder.staging]);
     expect(matching(result, P_LINE(folder.staging))).toEqual([]);
   });

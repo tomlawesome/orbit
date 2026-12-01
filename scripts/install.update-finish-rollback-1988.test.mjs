@@ -85,6 +85,8 @@ import {
   datedFolders,
   deadPid,
   expectGuard,
+  expectRefusedFolder,
+  refusalLine,
   filesOnly,
   folderState,
   liveProcess,
@@ -166,11 +168,13 @@ const isRollbackMove = (line) => line.startsWith("mv ") && line.includes(".orbit
 const isRestore = (line) => line.startsWith("restore.sh ");
 
 /** Nothing touched: exit 1, no change to the stack, no apply, backup or restore run, every file as it was, the record byte-for-byte, no new dated folder. */
-function expectUntouched(result, folder, { before, recordBefore, status = 1 }) {
+function expectUntouched(result, folder, { before, recordBefore, status = 1, refused }) {
   expect(result.status, result.stderr).toBe(status);
   expect(changesMade(result)).toEqual([]);
   expect(engineRuns(result).filter((line) => line.includes('"--planned"') || line.includes(" install")), "no apply run").toEqual([]);
-  expect(filesOnly(folder.dir)).toEqual(before);
+  // #2021: a refusal for a reason writes its marker beside each record named, and nothing else changes.
+  if (refused) expectRefusedFolder(folder.dir, refused.records ?? [folder.recordPath], refused.code, before);
+  else expect(filesOnly(folder.dir)).toEqual(before);
   expect(recordText(folder)).toBe(recordBefore);
   const had = new Set(Object.keys(before).map((name) => name.split("/")[1]).filter(Boolean));
   expect(datedFolders(folder.dir).filter((name) => !had.has(name)), "a dated folder the run made").toEqual([]);
@@ -454,13 +458,13 @@ describe("ruling S: the checks before anything is touched (#1988)", () => {
     ["a relative backup path, the backup to be restored", { backup: "backups/orbit.tar" }],
     ["no backup line, the backup to be restored", { backup: null }],
   ];
-  it.each(recordChanges)("%s: the does-not-match refusal, the folder byte-for-byte, nothing run", (_label, changes) => {
+  it.each(recordChanges)("%s: the record-fields refusal (#2021), the folder byte-for-byte but for its marker, nothing run", (_label, changes) => {
     const folder = rollingBack({ step: "files" });
     writeRecord(folder, changes);
     const shape = snapshot(folder);
     const result = finish(folder);
-    expectUntouched(result, folder, shape);
-    expect(said(result)).toContain(DOES_NOT_MATCH);
+    expectUntouched(result, folder, { ...shape, refused: { code: "record-fields" } });
+    expect(said(result)).toContain(refusalLine("record-fields"));
     expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
   });
 
@@ -512,14 +516,18 @@ describe("ruling S: the checks before anything is touched (#1988)", () => {
       mkdirSync(join(folder.dir, ".orbit-install-staging.abc123"), { mode: 0o700 });
     }],
   ];
-  it.each(folderChanges)("%s: the does-not-match refusal, the folder byte-for-byte, nothing run", (_label, change) => {
+  // #2021 A2: the copy of the previous files (files/, its .env-orbit) is files-copy; the live image is live-image;
+  // every staging shape (the guard and any other staging folder) is staging-folder.
+  const reasonOf = (label) => (label.startsWith("files/") ? "files-copy" : label.startsWith("the live ORBIT_IMAGE") ? "live-image" : "staging-folder");
+  it.each(folderChanges)("%s: the refusal with its reason (#2021), the folder byte-for-byte but for its marker, nothing run", (label, change) => {
     const folder = rollingBack({ step: "files" });
     change(folder);
     const shape = snapshot(folder);
     const linkBefore = lstatSync(join(folder.dir, GUARD), { throwIfNoEntry: false })?.isSymbolicLink() ?? null;
     const result = finish(folder);
-    expectUntouched(result, folder, shape);
-    expect(said(result)).toContain(DOES_NOT_MATCH);
+    const code = reasonOf(label);
+    expectUntouched(result, folder, { ...shape, refused: { code } });
+    expect(said(result)).toContain(refusalLine(code));
     if (linkBefore !== null) expect(lstatSync(join(folder.dir, GUARD)).isSymbolicLink()).toBe(linkBefore);
   });
 
@@ -627,18 +635,19 @@ describe("ruling S: the checks before anything is touched (#1988)", () => {
     const shape = snapshot(folder);
     const result = finish(folder);
     expect(said(result), said(result).join("\n")).toContain(ASKED_FIRST);
+    // #2021 A3: the claim that lost a race keeps today's line and writes no marker.
     expectUntouched(result, folder, shape);
     expect(said(result)).toContain(DOES_NOT_MATCH);
     expect(restoreRuns(result)).toEqual([]);
   });
 
-  it("two dead unfinished records: the does-not-match refusal, as before", () => {
+  it("two dead unfinished records: the records-several refusal (#2021), a marker beside each, nothing else changed", () => {
     const folder = rollingBack({ step: "files" });
-    addRecord(folder.dir, "20261126T090000Z", { "from-image": OLD_IMAGE, "to-image": NEW_IMAGE, backup: folder.backup, state: "rolling-back", step: "files", reached: "started", "database-volume": VOLUME });
+    const otherPath = addRecord(folder.dir, "20261126T090000Z", { "from-image": OLD_IMAGE, "to-image": NEW_IMAGE, backup: folder.backup, state: "rolling-back", step: "files", reached: "started", "database-volume": VOLUME });
     const shape = snapshot(folder);
     const result = finish(folder);
-    expectUntouched(result, folder, shape);
-    expect(said(result)).toContain(DOES_NOT_MATCH);
+    expectUntouched(result, folder, { ...shape, refused: { code: "records-several", records: [folder.recordPath, otherPath] } });
+    expect(said(result)).toContain(refusalLine("records-several"));
   });
 });
 
@@ -1228,7 +1237,7 @@ describe("ruling T: the finishing run and the guard (#1988)", () => {
   it.skipIf(process.getuid?.() === 0).each([
     ["no permissions (000)", 0o000],
     ["readable but not searchable (600)", 0o600],
-  ])("a guard folder that cannot be read, %s, holding a file: the does-not-match refusal, the folder and its file untouched", (_label, mode) => {
+  ])("a guard folder that cannot be read, %s, holding a file: the staging-folder refusal (#2021), the folder and its file untouched", (_label, mode) => {
     const folder = rollingBack({ step: "files", guard: false });
     const guard = join(folder.dir, GUARD);
     mkdirSync(guard, { mode: 0o700 });
@@ -1247,8 +1256,8 @@ describe("ruling T: the finishing run and the guard (#1988)", () => {
       }
     }
     expect(modeAfter, "the folder is there with its mode").toBe(mode);
-    expectUntouched(result, folder, shape);
-    expect(said(result)).toContain(DOES_NOT_MATCH);
+    expectUntouched(result, folder, { ...shape, refused: { code: "staging-folder" } });
+    expect(said(result)).toContain(refusalLine("staging-folder"));
     expect(readFileSync(join(guard, "notes.txt"), "utf8")).toBe("someone's notes\n");
   });
 

@@ -71,6 +71,7 @@ import {
   changesMade,
   datedFolders,
   deadPid,
+  expectRefusedFolder,
   filesOnly,
   folderState,
   liveProcess,
@@ -80,6 +81,7 @@ import {
   readRecord,
   recordText,
   recoveryCommands,
+  refusalLine,
   restoreCalls,
   setLiveImage,
   stagingFolder,
@@ -124,10 +126,14 @@ const terminalOf = (result) => terminalFailure(result.stdout) ?? "";
 const updateWith = (dir, args, extra = {}) => runInstall(dir, updateEnv(extra), ["--plain", "--update", ...args]);
 
 /** A refusal that touched nothing: exit 1, the record where and as it was, the folder as it was, nothing run. */
-function expectUntouched(result, folder, { before, recordBefore }) {
+function expectUntouched(result, folder, { before, recordBefore, refused }) {
   expect(result.status).toBe(1);
   expect(changesMade(result)).toEqual([]);
-  expect(filesOnly(folder.dir)).toEqual(before);
+  // #2021: a refusal for a reason writes its marker beside the record, and nothing else changes.
+  if (refused) {
+    expectRefusedFolder(folder.dir, refused.records ?? [folder.recordPath], refused.code, before);
+    expect(stderrOrbit(result)).toContain(refusalLine(refused.code));
+  } else expect(filesOnly(folder.dir)).toEqual(before);
   expect(recordText(folder)).toBe(recordBefore);
   expect(stoppedRecords(folder.dir)).toEqual([]);
   // The run's own record and dated folder are gone again: no folder that was not there before.
@@ -235,8 +241,7 @@ describe("install.sh --update: a record left by an earlier run (#1988)", () => {
     const before = filesOnly(folder.dir);
     const recordBefore = recordText(folder);
     const result = update(folder.dir);
-    expectUntouched(result, folder, { before, recordBefore });
-    expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
+    expectUntouched(result, folder, { before, recordBefore, refused: { code: "live-image" } });
     expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
     expect(terminalOf(result)).toMatch(/ action=repair .*recovery=command$/u);
   });
@@ -435,8 +440,7 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
     const before = filesOnly(folder.dir);
     const recordBefore = recordText(folder);
     const result = update(folder.dir);
-    expectUntouched(result, folder, { before, recordBefore });
-    expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
+    expectUntouched(result, folder, { before, recordBefore, refused: { code: "files-copy" } });
     expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
   });
 
@@ -447,8 +451,7 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
     const before = filesOnly(folder.dir);
     const recordBefore = recordText(folder);
     const result = update(folder.dir);
-    expectUntouched(result, folder, { before, recordBefore });
-    expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
+    expectUntouched(result, folder, { before, recordBefore, refused: { code: "staging-folder" } });
   });
 
   it("files/ there but the live ORBIT_IMAGE is not the record's to-image: the second refusal (the last row), nothing touched", () => {
@@ -457,8 +460,7 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
     const before = filesOnly(folder.dir);
     const recordBefore = recordText(folder);
     const result = update(folder.dir);
-    expectUntouched(result, folder, { before, recordBefore });
-    expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
+    expectUntouched(result, folder, { before, recordBefore, refused: { code: "live-image" } });
   });
 
   it("a lock left by a killed engine: the waiting line once, then the move, the removal and the resume", () => {
@@ -582,11 +584,11 @@ describe("install.sh --update: a running update is not a stopped one (#1988 ruli
     const recordBefore = recordText(folder);
     const result = update(folder.dir);
     expect(result.status).toBe(1);
-    expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
+    expect(stderrOrbit(result)).toContain(refusalLine("records-several"));
     expect(changesMade(result)).toEqual([]);
     expect(readFileSync(otherPath, "utf8")).toBe(otherBefore);
     expect(recordText(folder)).toBe(recordBefore);
-    expect(filesOnly(folder.dir)).toEqual(before);
+    expectRefusedFolder(folder.dir, [folder.recordPath, otherPath], "records-several", before);
     expect(stoppedRecords(folder.dir)).toEqual([]);
   });
 
@@ -1097,7 +1099,7 @@ describe("a newer release since the interrupted update (#1988, N)", () => {
     setLiveImage(folder.dir, STRANGER);
     const result = update(folder.dir, { ORBIT_RELEASE_MANIFEST: newerManifest() });
     expect(result.status).toBe(1);
-    expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
+    expect(stderrOrbit(result)).toContain(refusalLine("live-image"));
   });
 
   it("every write of the record carries to-version: a resumed run and a fresh update", () => {
