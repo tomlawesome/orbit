@@ -1640,7 +1640,7 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   key, no plan facts, nothing staged. An install chosen carries on in the
   same run. `-e ORBIT_INSTALL_DATABASE_DOWN=1` is set on this run only.
 - `--plan` (with `--action update` only) is the update's plan run ("Update
-  plan (v0)" above): it stages nothing, and its outcome is `status=ok
+  (v0)", "Plan" above): it stages nothing, and its outcome is `status=ok
   plan=1` with `action`, `configure=1` for a Configure plan only ("Configure
   (v0)" above), `profile`, `scanner`, `from-version`,
   `from-digest`, `from-profile` and `from-scanner` (the deployment's
