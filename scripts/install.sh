@@ -3814,13 +3814,13 @@ update_refuse_unmatched() {
   for record in "$@"; do
     update_aside_marker_applies "$record" || to_mark+=("$record")
   done
-  for record in "${to_mark[@]}"; do
+  for record in ${to_mark[@]+"${to_mark[@]}"}; do
     if update_refused_marker_blocked "$record"; then
       rollback_recovery_command=""
       update_refuse_earlier retry "${head} The reason could not be recorded for Repair (${update_marker_error}); make sure this folder can be written to, then run the update again."
     fi
   done
-  for record in "${to_mark[@]}"; do
+  for record in ${to_mark[@]+"${to_mark[@]}"}; do
     if ! update_write_refused_marker "$record" "$code"; then
       rollback_recovery_command=""
       update_refuse_earlier retry "${head} The reason could not be recorded for Repair (${update_marker_error}); make sure this folder can be written to, then run the update again."
