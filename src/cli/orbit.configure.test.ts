@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setDeploymentProfileUsage } from "./configure-usage";
+import { runConfigureApply } from "../lib/configure-engine";
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "../../scripts/process-budget.mjs";
 
 // `orbit configure` end-to-end (issue #294): the write side of
@@ -30,6 +31,15 @@ function runCli(args: string[], options: { input?: string; env?: NodeJS.ProcessE
     ...processGuard(),
   }), { label: "runCli" });
   return { status: result.status ?? -1, stdout: result.stdout, stderr: result.stderr };
+}
+
+// A configured deployment for a test to start from, made in this process:
+// what bare `orbit configure` runs, without a second real child. The real
+// child's own bare run is the first describe below. A setup hook has
+// Vitest's 10 s, not the 45 s a spawning test gets, and under load one real
+// CLI start took 15 to 21 s, so a hook must not start one (#2039).
+function configureInProcess(dir: string): void {
+  runConfigureApply(dir, process.env.ORBIT_IMAGE, { trustOrbitImage: false });
 }
 
 let sandbox: string;
@@ -61,7 +71,7 @@ describe("orbit configure (bare, no flags): the whole write side", () => {
   });
 
   it("guarantee #33: is idempotent — a second run preserves already-generated secrets", () => {
-    expect(runCli(["configure", "--dir", sandbox]).status).toBe(0);
+    configureInProcess(sandbox);
     const first = readFileSync(join(sandbox, ".orbit-secrets", "session-secret"), "utf8");
     const second = runCli(["configure", "--dir", sandbox]);
     expect(second.status).toBe(0);
@@ -201,7 +211,7 @@ describe("orbit configure --set-oidc-secret", () => {
 
 describe("orbit configure --set-deployment-profile", () => {
   beforeEach(() => {
-    expect(runCli(["configure", "--dir", sandbox]).status).toBe(0);
+    configureInProcess(sandbox);
   });
 
   it("standard clears the profile fields", () => {
@@ -313,13 +323,19 @@ describe("orbit configure (ported from scripts/configure.test.mjs)", () => {
 
   // #1999: superseded. The command now refuses a local-model profile before looking at the model (exit 1, not 2); what
   // this ported case protected -- no mutation and no disclosure of the identifier -- still holds and is asserted.
-  it("rejects missing or hostile local-model identifiers without mutation or disclosure (#1999: by the refusal, exit 1)", () => {
+  // Two tests, one real child each: two starts in one test did not fit the test's limit under load (#2039).
+  it("rejects a missing local-model identifier without mutation (#1999: by the refusal, exit 1)", () => {
     const initial = "COMPOSE_PROFILES=\nTIKA_URL=\nOLLAMA_MODEL=\n";
     seed(initial);
 
     const missing = runCli(["configure", "--set-deployment-profile", "full", "--dir", sandbox], { env: bareEnv() });
     expect(missing.status).toBe(1);
     expect(readFileSync(envFile(), "utf8")).toBe(initial);
+  });
+
+  it("rejects a hostile local-model identifier without mutation or disclosure (#1999: by the refusal, exit 1)", () => {
+    const initial = "COMPOSE_PROFILES=\nTIKA_URL=\nOLLAMA_MODEL=\n";
+    seed(initial);
 
     const hostileValue = "private-model;print-secret";
     const hostile = runCli(["configure", "--set-deployment-profile", "full", hostileValue, "--dir", sandbox], { env: bareEnv() });
