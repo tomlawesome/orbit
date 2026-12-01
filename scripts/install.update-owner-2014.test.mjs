@@ -271,10 +271,10 @@ describe("#2014 finishing a rollback: anything short of 'shown to be another ins
 
 describe("#2014 a first rollback whose own restore fails (install.sh near the rollback's restore)", () => {
   let installedDir = "";
-  it("restore.sh leaves only another install's journal: the 'the backup could not be restored' branch, data=unchanged, the repair line (with ORBIT_FINISH_ROLLBACK=yes, #2034)", () => {
+  it("restore.sh leaves only another install's journal: the 'the backup could not be restored' branch, data=unchanged, the repair line", () => {
     const targetDir = installed();
     plantId(targetDir);
-    const result = update(targetDir, { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes", FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", FAKE_RESTORE_JOURNAL: OTHERS });
+    const result = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", FAKE_RESTORE_JOURNAL: OTHERS });
     const backup = backupPathOf(result.stdout);
     expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -299,10 +299,10 @@ describe("#2014 a first rollback whose own restore fails (install.sh near the ro
       truncateSync(join(installedDir, ".orbit-install-id"), 8 * 1024 * 1024);
     }, () => OTHERS],
     ["this folder's id file has a NUL and junk after its line", () => writeFileSync(join(installedDir, ".orbit-install-id"), `${ID_B}\n\0junk`), () => OTHERS],
-  ])("#2014 review: restore.sh leaves another install's journal but %s: data=interrupted and the recover command, failing closed (with ORBIT_FINISH_ROLLBACK=yes, #2034)", (_label, shapeId, text) => {
+  ])("#2014 review: restore.sh leaves another install's journal but %s: data=interrupted and the recover command, failing closed", (_label, shapeId, text) => {
     installedDir = installed();
     shapeId();
-    const result = update(installedDir, { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes", FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", FAKE_RESTORE_JOURNAL: text() });
+    const result = update(installedDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", FAKE_RESTORE_JOURNAL: text() });
     expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=interrupted", command: RECOVER_LINE, terminal: APP_TIMEOUT });
   });
 
@@ -310,11 +310,11 @@ describe("#2014 a first rollback whose own restore fails (install.sh near the ro
     ["names this install", () => journalText(`install_id=${ID_B}\n`)],
     ["has no install_id line", () => journalText("")],
     ["is the fake's default text", () => undefined],
-  ])("restore.sh leaves a journal that %s: data=interrupted and the recover command, as today (passes today; with ORBIT_FINISH_ROLLBACK=yes, #2034)", (_label, text) => {
+  ])("restore.sh leaves a journal that %s: data=interrupted and the recover command, as today (passes today)", (_label, text) => {
     const targetDir = installed();
     plantId(targetDir);
     const journal = text();
-    const result = update(targetDir, { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes", FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", ...(journal === undefined ? {} : { FAKE_RESTORE_JOURNAL: journal }) });
+    const result = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", ...(journal === undefined ? {} : { FAKE_RESTORE_JOURNAL: journal }) });
     expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=interrupted", command: RECOVER_LINE, terminal: APP_TIMEOUT });
     expect(existsSync(join(targetDir, ".orbit-install-id"))).toBe(true);
   });
