@@ -222,8 +222,8 @@ const CAUSES = [
     what: "The install engine stopped without reporting a result (docker run exit status 1); see the lines above. A hard interruption leaves its staging directory for review: remove it, then rerun",
     before: ["started"],
   },
-  { id: "the engine's `stopped` outcome", env: { FAKE_ENGINE_EXIT: "130", FAKE_ENGINE_OUTCOME: STOPPED_OUTCOME }, what: "it was interrupted", before: ["started"], stopped: 130, restoreNotRun: true },
-  { id: "the engine's `repair` outcome (exit 3, a failure not a stop)", env: { FAKE_ENGINE_EXIT: "3", FAKE_ENGINE_OUTCOME: "status=repair\n" }, what: "it stopped before it finished (exit status 3)", before: ["started"], stopped: 3, restoreNotRun: true, yesStatusFree: true },
+  { id: "the engine's `stopped` outcome", env: { FAKE_ENGINE_EXIT: "130", FAKE_ENGINE_OUTCOME: STOPPED_OUTCOME }, what: "it was interrupted", before: ["started"], stopped: 130 },
+  { id: "the engine's `repair` outcome (exit 3, a failure not a stop)", env: { FAKE_ENGINE_EXIT: "3", FAKE_ENGINE_OUTCOME: "status=repair\n" }, what: "it stopped before it finished (exit status 3)", before: ["started"], stopped: 3, yesStatus: 1 },
   { id: "SIGTERM", env: HANG_APP, what: "it was interrupted", before: ["started", "committed"], signal: "SIGTERM", stopped: 143 },
 ];
 const SCENARIOS = CAUSES.flatMap((cause) => cause.before.map((before) => [`${cause.id}, record \`${before}\` before the run`, cause, before]));
@@ -276,17 +276,13 @@ function expectNoLines(result, folder, cause) {
   }
 }
 
-/** The rollback as it runs today: the old version back, the recorded backup restored once, today's lines. */
+/**
+ * The rollback, finished: the old version back, the recorded backup restored once, today's lines. The exit status of a
+ * finished rollback is the held signal's status if there was one, else 1 (cleanup() and update_fail_and_roll_back:
+ * update_exit_status="${held_signal_status:-1}"), so the engine's `repair` exit 3 ends 1 and its `stopped` exit 130 ends 130 (#2035).
+ */
 function expectRolledBack(result, folder, cause, { data = "restored" } = {}) {
-  if (!cause.yesStatusFree) expect(result.status, output(result)).toBe(cause.stopped ?? 1);
-  if (cause.restoreNotRun) {
-    // The engine's `stopped` outcome ends a run that has a signal's status; its rollback does not finish in this fixture
-    // today (files back, the previous containers not created), so only that the rollback ran and the failure was named is held.
-    expect(output(result)).toMatch(/^update rollback result=/mu);
-    expect(said(result)).toContain(failedLine(cause.what));
-    expect(said(result)).not.toContain(NO_FIRST());
-    return;
-  }
+  expect(result.status, output(result)).toBe(cause.yesStatus ?? cause.stopped ?? 1);
   const runs = restoreRuns(result);
   expect(runs).toHaveLength(1);
   expect(runs[0].argv).toEqual(["--yes", folder.backup]);
