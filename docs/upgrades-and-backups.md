@@ -162,12 +162,39 @@ Orbit installer: nothing more to do now. Run the update again later; keep the li
 ```
 
 The backup is kept. Anything you typed for settings during the failed
-update is asked again next time. If the rollback itself cannot finish, see
+update is asked again next time.
+
+A rollback undoes only its own update's change. An update that carries on
+one an earlier run left unfinished (see below) uses that run's backup, which
+may be days old; when restoring it would be part of putting the old version
+back, the update first asks. It names what is lost, then asks:
+
+```text
+Orbit installer: the update to v0.3.11 did not finish: Orbit did not report ready within 300 s.
+Orbit installer: putting the previous version, v0.3.9, back restores the backup /srv/orbit/backups/orbit-20261127-101500.tar, taken 27 November 2026, 10:15, which an earlier run of this update took. Anything Orbit stored after that is lost.
+Put the previous version back and restore that backup? Only "yes" does; anything else changes nothing [yes/N]:
+```
+
+Only `yes` puts it back as above. Anything else, no terminal, or a stop
+(Ctrl-C, a closed terminal, or the machine shutting the installer down)
+changes nothing: the
+new version's files and containers stay as they are, and the last lines
+say so:
+
+```text
+Orbit installer: nothing was put back and nothing was restored. The new version's files are in place, and its containers were started or were being started.
+Orbit installer: run the update again to carry on from here. If it fails again, it asks before it restores the backup /srv/orbit/backups/orbit-20261127-101500.tar, taken 27 November 2026, 10:15; with ORBIT_FINISH_ROLLBACK=yes set, it restores it without asking. Restoring it loses anything Orbit stored after that.
+```
+
+Setting `ORBIT_FINISH_ROLLBACK=yes` before the run is the yes, with no
+question, also for a stop; it has one meaning wherever it is set: the
+installer may restore a backup an earlier run took. If the rollback itself cannot finish, see
 [Go back after a failed update](#go-back-after-a-failed-update).
 
 **If it stops part-way** (a power cut, a reboot), run the update again: it
 reads the record the stopped update left and either starts afresh or carries
-that update on, with its backup as the way back. An update stopped while it
+that update on, with its backup as the way back (restored only after a
+yes, as above). An update stopped while it
 was putting the old version back is finished the same way: the next run
 finishes putting the old version back, and does not update. After an
 install or update of v0.3.10 or earlier was stopped, run the update again
@@ -218,7 +245,8 @@ above: start Orbit, then run the update again.
 ## Go back after a failed update
 
 An update that fails puts the old version back by itself (see
-[Update](#update)); there is nothing to do by hand. You need this section
+[Update](#update); one that carries on an earlier run's update asks first);
+there is nothing to do by hand. You need this section
 only when that rollback could not finish. Orbit is then left stopped, and
 the installer's last lines say what could not be put back, what stands, and
 the one command to run, for example:
@@ -261,7 +289,8 @@ Only `yes` goes on. Any other answer changes nothing, and Orbit stays
 stopped until you run the update again. Where it cannot ask, with no
 terminal, it changes nothing and prints the command to run instead:
 `ORBIT_FINISH_ROLLBACK=yes ./update.sh`. Setting `ORBIT_FINISH_ROLLBACK=yes`
-is your yes. If the backup does not need restoring again, it asks nothing
+is your yes, here as for an update carried on: the installer may restore a
+backup an earlier run took. If the backup does not need restoring again, it asks nothing
 and says so (`Your data is not changed.`). If a restore of the backup is
 still unfinished, it changes nothing and says to run
 `bash scripts/restore.sh --recover` first.

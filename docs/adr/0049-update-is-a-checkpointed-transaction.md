@@ -171,6 +171,15 @@ once Compose had started.
     otherwise would only be run a second time by the update, so the lines of
     a rollback that could not finish never ask for one.
 
+2026-12-01 (#2034, ruling U): a rollback undoes only its own change; going
+back to an older backup is a point-in-time restore, done only on a
+confirmation that names what is lost. A run that carries on a stopped
+update restores that update's backup, taken by an earlier run, only after a
+yes: a typed `yes` on a terminal, or `ORBIT_FINISH_ROLLBACK=yes`, the same
+setting with the same meaning as in decision 11 (the installer may restore
+a backup an earlier run took). A stop by signal never asks. Without the yes
+nothing is put back or restored and the next run carries the update on.
+
 ### How this amends ADR-0004
 
 ADR-0004's migration contract stands: no automatic database downgrade, and

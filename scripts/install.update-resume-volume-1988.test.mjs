@@ -78,9 +78,9 @@ describe("a resumed update keeps the record's database-volume= line (#1988, #202
     expect(left["database-volume"]).toBe(volume);
   });
 
-  it("B: the apply run fails and the rollback ends incomplete: the rolling-back record has the line, and the next run finishes the rollback", () => {
+  it("B: the apply run fails and the rollback ends incomplete: the rolling-back record has the line, and the next run finishes the rollback (with ORBIT_FINISH_ROLLBACK=yes, #2034)", () => {
     const { folder, volume } = startedWithVolume();
-    const result = update(folder.dir, { ...APPLY_FAILS, FAKE_RESTORE_EXIT: "1" });
+    const result = update(folder.dir, { ...APPLY_FAILS, ORBIT_FINISH_ROLLBACK: "yes", FAKE_RESTORE_EXIT: "1" });
     expect(result.status).toBe(1);
     expect(rollbackLines(result)[0]).toMatch(/^update rollback result=incomplete /u);
     const left = readRecord(folder);
@@ -89,9 +89,9 @@ describe("a resumed update keeps the record's database-volume= line (#1988, #202
     expectFinishedByNextRun(folder, { data: "restored", env: { ORBIT_FINISH_ROLLBACK: "yes" } });
   });
 
-  it("C: the apply run fails and the named volume is missing: the rollback stops on the missing volume and creates nothing", () => {
+  it("C: the apply run fails and the named volume is missing: the rollback stops on the missing volume and creates nothing (with ORBIT_FINISH_ROLLBACK=yes, #2034)", () => {
     const { folder, volume } = startedWithVolume();
-    const result = update(folder.dir, { ...APPLY_FAILS, FAKE_VOLUME_GONE: "1" });
+    const result = update(folder.dir, { ...APPLY_FAILS, ORBIT_FINISH_ROLLBACK: "yes", FAKE_VOLUME_GONE: "1" });
     expect(result.status).toBe(1);
     expect(orbitLines(result.stderr).join("\n")).toContain(`Orbit's database volume, ${volume}, is missing or could not be checked, and an empty one was not created`);
     expect(callLines(result).filter((line) => line.startsWith("docker volume create")), "no volume created").toEqual([]);
