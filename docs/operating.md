@@ -84,7 +84,8 @@ kept), or put the folder back at its old path first. Without a terminal, or
 with `--plain`, it refuses and names the old path; run it again with
 `ORBIT_INSTALL_FOLDER_MOVED=recreate` to make the containers again from this
 folder, or put the folder back and update from there. Orbit never moves the
-folder for you. To do it by hand instead, run this from the new folder:
+folder for you. The same steps move an install to another disk. To do it by
+hand instead, run this from the new folder:
 
 ```sh
 docker compose --env-file .env-orbit up -d --force-recreate
