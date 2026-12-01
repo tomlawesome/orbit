@@ -1165,8 +1165,8 @@
     {
       "name": "Orbit base image (Alpine plus Node from official signed source)",
       "tag": "ghcr.io/tomlawesome/orbit-base-image:latest",
-      "reference": "ghcr.io/tomlawesome/orbit-base-image:latest@sha256:b23eb327950ecbfe5c08e1cfae6014ff82f6622d58e737f95ee4ac9d9290c0eb",
-      "indexDigest": "sha256:b23eb327950ecbfe5c08e1cfae6014ff82f6622d58e737f95ee4ac9d9290c0eb",
+      "reference": "ghcr.io/tomlawesome/orbit-base-image:latest@sha256:5065e7a8d4a68570d784d1d5387faaac933a1c7536084d8deccf1b300236b667",
+      "indexDigest": "sha256:5065e7a8d4a68570d784d1d5387faaac933a1c7536084d8deccf1b300236b667",
       "platform": "linux/amd64",
       "locations": [
         "Dockerfile"
