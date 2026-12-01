@@ -345,7 +345,7 @@ update again from the same folder. It reads the record and:
   does not put the old version back by itself, because that backup was
   taken by an earlier run: from a terminal it names the backup and its time
   and asks **Put the previous version back and restore that backup?**, and
-  only `yes` does. Anything else, no terminal, or a stop (Ctrl-C) leaves
+  only `yes` does. Anything else, no terminal, or a stop (Ctrl-C, a closed terminal) leaves
   everything as it stands, the new version's files and containers in
   place, and says so; run the update again to carry on. Setting
   `ORBIT_FINISH_ROLLBACK=yes` beforehand is the yes without asking, also

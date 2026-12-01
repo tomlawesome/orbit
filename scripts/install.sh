@@ -5831,7 +5831,7 @@ update_fail_and_roll_back() {
   # backup an earlier run took (the record reached `started`, as
   # update_roll_back reads it) settles the yes here, once, before anything
   # is held, stopped or written. A no leaves what a hard kill here leaves.
-  if [[ "$update_resume" == 1 && "${update_finishing:-0}" != 1 && "$update_record_state" == started ]] &&
+  if [[ "${update_resume:-0}" == 1 && "${update_finishing:-0}" != 1 && "${update_record_state:-}" == started ]] &&
     ! update_resume_restore_consent "$message" "$stopped_with"; then
     update_resume_declined "$reason" "$phase" "$component" "$message" "$stopped_with" "$own_status"
     return 0
@@ -5860,7 +5860,8 @@ update_fail_and_roll_back() {
 
 # update_resume_restore_consent <message> <stopped with>: #2034's yes, in
 # ruling U's order: ORBIT_FINISH_ROLLBACK=yes (the two lines, no question);
-# a stop by signal (no); a terminal, as ruling S's question reads one (the
+# a stop, by signal or the engine's `stopped` outcome whatever its exit
+# status (no); a terminal, as ruling S's question reads one (the
 # two lines, then the question; only a typed `yes`); otherwise no. Sets
 # update_consent_backup and update_consent_taken for the lines of a no, and
 # update_consent_signal when a signal came while the question waited.
@@ -5877,7 +5878,7 @@ update_resume_restore_consent() {
     update_say_resume_restore_asked "$what"
     return 0
   fi
-  [[ -z "$2" ]] || return 1
+  [[ -z "$2" && "${engine_outcome[status]:-}" != stopped ]] || return 1
   if [[ "${ORBIT_CONFIGURE_PROMPTS:-}" != machine && -t 2 ]] && update_load_reader &&
     { exec {terminal_fd}<>/dev/tty; } 2>/dev/null; then
     saved_traps="$(trap -p INT TERM HUP)"
@@ -5911,7 +5912,7 @@ update_say_resume_restore_asked() {
 # step a retry), then the two lines of a no. Sets update_exit_status: the
 # signal's status, else the failure's own.
 update_resume_declined() {
-  local reason="$1" phase="$2" component="$3" message="$4" stopped_with="$5" containers="not started" note
+  local reason="$1" phase="$2" component="$3" message="$4" stopped_with="$5" note
   stop_status=""
   rolling_forward=0
   optional_window=0
@@ -5926,18 +5927,17 @@ update_resume_declined() {
     message="it was interrupted"
   fi
   message="${message%.}"
-  [[ "$update_record_state" != started ]] || containers=started
   [[ "$installer_ui_loaded" == 1 ]] || flush_pending_ui_events 2>/dev/null || true
   rollback_recovery_command=""
   emit_terminal_failure "$phase" "$component" "$reason" retry
   if [[ -n "$installer_failure_detail" ]]; then
     printf 'Orbit installer: Docker said: %s\n' "$installer_failure_detail" >&2 || true
   fi
-  for note in "${installer_failure_notes[@]}"; do
+  for note in ${installer_failure_notes[@]+"${installer_failure_notes[@]}"}; do
     printf 'Orbit installer: %s\n' "$note" >&2 || true
   done
   printf 'Orbit installer: the update to %s failed: %s.\n' "$update_plan_to" "$message" >&2 || true
-  printf "Orbit installer: nothing was put back and nothing was restored. The new version's files are in place, and its containers were %s.\n" "$containers" >&2 || true
+  printf "Orbit installer: nothing was put back and nothing was restored. The new version's files are in place, and its containers were started or were being started.\n" >&2 || true
   printf 'Orbit installer: run the update again to carry on from here. If it fails again, it asks before it restores the backup %s, taken %s; with ORBIT_FINISH_ROLLBACK=yes set, it restores it without asking. Restoring it loses anything Orbit stored after that.\n' \
     "$update_consent_backup" "$update_consent_taken" >&2 || true
   update_exit_status="${stopped_with:-${update_consent_signal:-$6}}"

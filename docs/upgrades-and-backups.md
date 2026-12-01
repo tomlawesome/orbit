@@ -176,12 +176,13 @@ Put the previous version back and restore that backup? Only "yes" does; anything
 ```
 
 Only `yes` puts it back as above. Anything else, no terminal, or a stop
-(Ctrl-C, or the machine shutting the installer down) changes nothing: the
+(Ctrl-C, a closed terminal, or the machine shutting the installer down)
+changes nothing: the
 new version's files and containers stay as they are, and the last lines
 say so:
 
 ```text
-Orbit installer: nothing was put back and nothing was restored. The new version's files are in place, and its containers were started.
+Orbit installer: nothing was put back and nothing was restored. The new version's files are in place, and its containers were started or were being started.
 Orbit installer: run the update again to carry on from here. If it fails again, it asks before it restores the backup /srv/orbit/backups/orbit-20261127-101500.tar, taken 27 November 2026, 10:15; with ORBIT_FINISH_ROLLBACK=yes set, it restores it without asking. Restoring it loses anything Orbit stored after that.
 ```
 
