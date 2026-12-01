@@ -44,6 +44,9 @@ const sharedAliases = {
   ),
 };
 
+// A CI `fast` shard (#1933 103a), e.g. "1/2": see reporters and thresholds below.
+const sharded = Boolean(process.env.ORBIT_TEST_SHARD);
+
 // Written as a typed constant rather than inline: `project` below is declared
 // on TestUserConfig, while a config file's `test` field is typed as the
 // narrower InlineConfig, which omits it. Vitest resolves both out of the same
@@ -90,13 +93,20 @@ const test: TestUserConfig = {
         name: "default",
         environment: "node",
         // Builds the orbit CLI once per run for the test shims (#1861).
-        globalSetup: ["./scripts/vitest-global-setup.mjs"],
+        globalSetup: ["./scripts/vitest-global-setup.mjs", "./tests/support/svelte-compiled-global-setup.mjs"],
         // One temporary root per test file, removed when the file ends (#654).
         // The suites leaked every mkdtemp they made: ~88k directories filled
         // this host's /tmp and started failing runs with ENOSPC.
         // The second gives every file a usable encryption key verdict (#1405);
         // a file about the key sets its own.
-        setupFiles: ["./tests/support/temp-root.ts", "./tests/support/key-usable.ts", "./scripts/vitest-cli-bundle-setup.mjs"],
+        // The third drops the tour veil's pending fade timer after every test,
+        // so none can fire after its file's window is gone (#1994).
+        setupFiles: [
+          "./tests/support/temp-root.ts",
+          "./tests/support/key-usable.ts",
+          "./tests/support/veil-teardown.mjs",
+          "./scripts/vitest-cli-bundle-setup.mjs",
+        ],
         // Vitest's defaults (5s / 10s) already fail a hung test rather than the
         // whole job — pinned here so intent is explicit and can't silently
         // drift. A handful of tests that spawn real subprocesses already
@@ -234,7 +244,11 @@ const test: TestUserConfig = {
   //    where every test finished but the process still won't exit (an
   //    open handle — timer, socket, child process). Vitest recommends it
   //    by name for exactly that symptom.
-  reporters: ["default", "hanging-process", "./scripts/vitest-progress-reporter.mjs"],
+  //
+  // A `fast` shard in CI (#1933 103a: ORBIT_TEST_SHARD set) adds "blob", the
+  // file `fast_coverage` merges with `--merge-reports`. The merge run itself
+  // must not set ORBIT_TEST_SHARD: `--merge-reports` refuses "blob".
+  reporters: ["default", "hanging-process", "./scripts/vitest-progress-reporter.mjs", ...(sharded ? ["blob"] : [])],
   coverage: {
     provider: "v8",
     // web/src (#1066): the app's own JavaScript and TypeScript. Svelte
@@ -251,7 +265,9 @@ const test: TestUserConfig = {
       "web/src/lib/door/**",
       "web/src/**/*.d.ts",
     ],
-    reporter: ["text-summary", "json-summary", "html"],
+    // A shard's own report covers half the suite, so it writes only the
+    // summary line; the merge run writes the three as an unsharded run does.
+    reporter: sharded ? ["text-summary"] : ["text-summary", "json-summary", "html"],
     reportsDirectory: "coverage",
     // Ratchet, not target (#302): floors sit at the measured value rounded
     // down, so CI fails on regression and no percentage is a goal in itself.
@@ -260,9 +276,14 @@ const test: TestUserConfig = {
     // gain has to be locked in by raising the floor. Never lower one to make
     // a change pass. Vitest evaluates glob thresholds independently, so the
     // nested src/server/documents/** beside src/server/** is fine.
-    thresholds: Object.fromEntries(
-      Object.entries(floors).map(([key, metrics]) => [`${key}/**`, { ...metrics }]),
-    ),
+    //
+    // Off in a shard run only (#1933 103a): Vitest enforces thresholds on every
+    // run that writes coverage, and a shard sees about half the suite. The
+    // floors are enforced, unchanged, on the merged map: `fast_coverage`'s
+    // `--merge-reports` run reads this config with no shard set.
+    thresholds: sharded
+      ? undefined
+      : Object.fromEntries(Object.entries(floors).map(([key, metrics]) => [`${key}/**`, { ...metrics }])),
   },
 };
 

@@ -1,12 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
-import { clientOutputFault, serverOutputFault, serverParseError } from "./check-svelte-server-parse.mjs";
+import { clientOutputFault, componentProblem, componentsUnder, serverOutputFault, serverParseError } from "./check-svelte-server-parse.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
@@ -111,13 +111,18 @@ describe("the client output check (#1267)", () => {
     expect(r.status, r.stderr).toBe(0);
     expect(r.stderr).not.toContain("ServerBug.svelte");
   });
+});
 
-  it("passes every component in web/src today", () => {
-    const r = failOnProcessDeadline(
-      spawnSync("node", [realScript], { ...processGuard(), encoding: "utf8" }),
-      { label: "check-svelte-server-parse.mjs over web/src" },
-    );
-    expect(r.status, r.stderr).toBe(0);
+// One in-process test per component: the work of a test no longer grows with web/src, so no single
+// process deadline is shared by all of it. The real CLI over all of web/src runs in test-backend.sh.
+const components = componentsUnder(join(realRoot, "web/src"));
+describe("every component in web/src passes the check today", () => {
+  it("finds the components", () => {
+    expect(components.length).toBeGreaterThan(0);
+  });
+
+  it.each(components.map((file) => [file.slice(realRoot.length + 1), file]))("%s passes the check", (_name, file) => {
+    expect(componentProblem(readFileSync(file, "utf8"), file)).toBeNull();
   });
 });
 

@@ -42,7 +42,7 @@
 // suite runs from a developer's terminal.
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -253,11 +253,23 @@ describe("install.sh --plain --update: old undo copies, unattended (#1834 slice 
   });
 
   it("leaves the update's result and exit code as an update without old copies has them", () => {
-    const plain = update(installedFolder());
-    const withCopies = update(withOldCopies(installedFolder()));
+    const plainDir = installedFolder();
+    const copiesDir = withOldCopies(installedFolder());
+    const plain = update(plainDir);
+    const withCopies = update(copiesDir);
     expect(plain.status, plain.stderr + plain.stdout).toBe(0);
     expect(withCopies.status, withCopies.stderr + withCopies.stdout).toBe(plain.status);
-    expect(resultBlock(withCopies.stdout)).toBe(resultBlock(plain.stdout));
+    // #1985: each update's result names the backup it took first, so the two blocks differ in that path (a different
+    // folder and time). Each run names its own existing backup file; with that path set aside the blocks are the same.
+    const sentence = /^(The backup taken before this update is )(.+?)(\. Keep it until you are sure the new version is right; it is an ordinary Orbit backup\.)$/mu;
+    for (const [result, dir] of [[plain, plainDir], [withCopies, copiesDir]]) {
+      const named = sentence.exec(resultBlock(result.stdout));
+      expect(named, resultBlock(result.stdout)).not.toBeNull();
+      expect(named[2]).toMatch(/\/backups\/orbit-\d{8}-\d{6}\.tar$/u);
+      expect(existsSync(named[2]), named[2]).toBe(true);
+      expect(readdirSync(join(dir, "backups")).map((name) => join(dir, "backups", name))).toContain(named[2]);
+    }
+    expect(resultBlock(withCopies.stdout).replace(sentence, "$1<backup>$3")).toBe(resultBlock(plain.stdout).replace(sentence, "$1<backup>$3"));
     expectListed(withCopies.stderr);
   });
 });
@@ -293,6 +305,7 @@ describe("install.sh --plain --update: old undo copies, on a terminal (#1834 sli
     ['"no"', "no\r"],
     ['" yes"', " yes\r"],
     ['"yes please"', "yes please\r"],
+    ['"yeas"', "yeas\r"],
     ['"yes" followed by 9,997 more characters (a 10,000-character line)', `yes${"x".repeat(9997)}\r`],
   ]) {
     it(`${label} means no: the prompt is shown, nothing is removed, and the update still succeeds`, async () => {
@@ -308,6 +321,61 @@ describe("install.sh --plain --update: old undo copies, on a terminal (#1834 sli
       expect(untouched(targetDir)).toBe(before);
     });
   }
+});
+
+/*
+ * A key the reader loses at a timeout must not change the answer (#1967).
+ * bash's `read -t` can store a byte and still return a status above 128; the
+ * installer's reader threw such a byte away, so " yes" or "yeas" could reach
+ * the prompt as the exact "yes". BASH_ENV loads a `read` function that
+ * shadows the builtin: on keystroke read number SHIM_CALL (those with -s and
+ * -t) it does the real read and then returns 142 although the byte was
+ * stored. No timing is involved.
+ */
+const READ_SHIM = `
+__shim_calls=0
+read() {
+  local __shim_arg __shim_s=0 __shim_t=0 __shim_status=0
+  for __shim_arg in "$@"; do
+    [[ "$__shim_arg" == -t ]] && __shim_t=1
+    [[ "$__shim_arg" == -*s* ]] && __shim_s=1
+  done
+  if ((__shim_s == 0 || __shim_t == 0)); then builtin read "$@"; return; fi
+  __shim_calls=$((__shim_calls + 1))
+  if ((__shim_calls != SHIM_CALL)); then builtin read "$@"; return; fi
+  builtin read "$@" || __shim_status=$?
+  ((__shim_status == 0)) || return "$__shim_status"
+  return 142
+}
+`;
+const readShimFile = join(mkdtempSync(join(tmpdir(), "orbit-read-shim-")), "shim.bash");
+writeFileSync(readShimFile, READ_SHIM);
+
+describe("install.sh --plain --update: the prune answer when the reader gets a byte with status 142 (#1967)", () => {
+  for (const [label, answer, call] of [
+    ['" yes" with the space coming back 142 (a drop would leave "yes")', " yes\r", 1],
+    ['"yeas" with the "a" coming back 142 (a drop would leave "yes")', "yeas\r", 3],
+    ['"yees" with the first "e" coming back 142 (a drop would leave "yes")', "yees\r", 2],
+  ]) {
+    it(`${label}: still means no, nothing is removed`, async () => {
+      const targetDir = withOldCopies(installedFolder());
+      const before = untouched(targetDir);
+      const result = await updateOnTerminal(targetDir, answer, { BASH_ENV: readShimFile, SHIM_CALL: String(call) });
+      expect(result.status).toBe(0);
+      expect(result.promptedInteractions).toBe(1);
+      expect(qualifyingLeft(targetDir)).toEqual(Object.keys(QUALIFYING));
+      for (const name of Object.keys(QUALIFYING)) expect(removedLines(result.stdout.replace(/\r/gu, ""), name)).toEqual([]);
+      expect(untouched(targetDir)).toBe(before);
+    });
+  }
+
+  it('an exact "yes" still removes when its "y" comes back with status 142: the key is kept, not lost', async () => {
+    const targetDir = withOldCopies(installedFolder());
+    const result = await updateOnTerminal(targetDir, "yes\r", { BASH_ENV: readShimFile, SHIM_CALL: "1" });
+    expect(result.status).toBe(0);
+    expect(result.promptedInteractions).toBe(1);
+    expect(qualifyingLeft(targetDir)).toEqual([]);
+  });
 });
 
 describe("install.sh --plain --update: a terminal that does not make the run interactive (#1834 slice 5 review)", () => {

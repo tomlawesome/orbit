@@ -57,7 +57,7 @@ const jobs = [...allBlocks].filter(([name]) => !name.startsWith("."));
 const laneMembers = {
   [CI_LANE.IGNORE_POLICY]: ["gitleaks", "licence_policy", "private-details", "supply_chain_source"],
   // #1596: knip_scan beside code_scanners; most of what it reads is scripts.
-  [CI_LANE.CI]: ["code_scanners", "fast", "fast_checks", "fast_docker", "gitleaks", "knip_scan", "private-details", "supply_chain_source"],
+  [CI_LANE.CI]: ["code_scanners", "fast", "fast_checks", "fast_coverage", "fast_docker", "gitleaks", "knip_scan", "private-details", "supply_chain_source"],
   // #1597: a proven empty diff runs the same four as the ignore/policy lane.
   // Spelled as a literal, not CI_LANE.NO_CHANGE, so the key means what it says
   // whether or not the classifier exports the constant yet.
@@ -208,6 +208,8 @@ describe("pipeline lanes", () => {
       "code_scanners",
       "fast",
       "fast_checks",
+      // #1933: merges fast's shard blobs and runs the floor check.
+      "fast_coverage",
       "fast_docker",
       // #1692: the phone film, split out of rig_webkit.
       "film_webkit",
@@ -237,6 +239,8 @@ describe("pipeline lanes", () => {
       // #1665: the upgrade matrix (the merge request into preview and hotfix pushes, 59a).
       "upgrade_cell",
       "upgrade_cell_launcher",
+      // #1987: the rollback cell, under the same gate as the other upgrade cells.
+      "upgrade_cell_rollback",
     ]);
   });
 
@@ -300,7 +304,7 @@ describe("pipeline lanes", () => {
     const everyJob = new Set(["classify", "flake_check", ...jobs.map(([name]) => name), ...laneMembers.no_change]);
     const admitted = [...everyJob].filter((job) => verdict("no_change", job).admitted).sort();
     expect(admitted).toEqual(["gitleaks", "licence_policy", "private-details", "supply_chain_source"]);
-    for (const job of ["fast", "fast_checks", "fast_docker", "build_image", "integration", "smoke", "acceptance"]) {
+    for (const job of ["fast", "fast_checks", "fast_coverage", "fast_docker", "build_image", "integration", "smoke", "acceptance"]) {
       const { admitted: ran, stdout } = verdict("no_change", job);
       expect(ran, job).toBe(false);
       expect(stdout.trim(), job).toBe(`skipped: the no_change lane does not run ${job} (#889)`);
@@ -782,7 +786,9 @@ const NIGHTLY_ONLY_JOBS = ["rig_chromium", "rig_firefox", "rig_webkit", "film_we
 const PROMOTION_BROWSER_JOBS = BROWSER_JOBS.filter((name) => !NIGHTLY_ONLY_JOBS.includes(name));
 // What the nightly needs besides the browsers: the build and the image.
 // fast_checks since #1831: it publishes the web/build the rig jobs serve.
-const NIGHTLY_SUPPORT_JOBS = ["classify", "fast", "fast_checks", "build_image"];
+// fast_coverage since #1933: the nightly is the dev proof release_readiness
+// reads, and the floors are measured there now.
+const NIGHTLY_SUPPORT_JOBS = ["classify", "fast", "fast_checks", "fast_coverage", "build_image"];
 
 // The `rules:` list of a block as [{ if, when }], with `- *alias` entries
 // replaced by the hidden key's own rule (or, when the hidden key is itself a
@@ -1320,18 +1326,25 @@ function scriptItems(name) {
   const block = allBlocks.get(name);
   const start = block.search(/^ {2}script:\s*$/mu);
   expect(start, `${name} has no script:`).toBeGreaterThan(-1);
-  const lines = block.slice(start).split("\n").slice(1);
+  return scriptItemsOf(block.slice(start).split("\n").slice(1), 4);
+}
+
+// The `- ` items of a YAML list whose dashes sit at `indent` columns, each
+// as its text (a `|` block's lines without the marker), up to the next key
+// (a line with text at `indent - 2`).
+function scriptItemsOf(lines, indent) {
+  const pad = " ".repeat(indent);
   const items = [];
   let current = null;
   for (const line of lines) {
-    if (/^ {2}\S/u.test(line)) break;
-    if (/^ {4}- /u.test(line)) {
-      current = [line.slice(6)];
+    if (line.startsWith(" ".repeat(indent - 2)) && /\S/u.test(line[indent - 2] ?? "")) break;
+    if (line.startsWith(`${pad}- `)) {
+      current = [line.slice(indent + 2)];
       items.push(current);
-    } else if (/^ {4}#/u.test(line) || line.trim() === "") {
+    } else if (line.startsWith(`${pad}#`) || line.trim() === "") {
       current = null;
     } else if (current) {
-      current.push(line.slice(6));
+      current.push(line.slice(indent + 2));
     }
   }
   return items.map((item) => (item[0] === "|" ? item.slice(1) : item).join("\n"));
@@ -1378,8 +1391,12 @@ function expandAlias(item) {
   const alias = item.trim().match(/^\*([A-Za-z_][A-Za-z0-9_]*)$/u);
   if (!alias) return item;
   const definition = gitlabCi.match(new RegExp(`^\\.[\\w-]+: &${alias[1]} (.+)$`, "mu"));
-  expect(definition, `no anchor &${alias[1]}`).not.toBeNull();
-  return definition[1];
+  if (definition) return definition[1];
+  // A list anchor (#1933 `.fast_run_mode`): its items, joined, as GitLab
+  // flattens a nested script list into the job's.
+  const list = gitlabCi.match(new RegExp(`^(\\.[\\w-]+): &${alias[1]}$`, "mu"));
+  expect(list, `no anchor &${alias[1]}`).not.toBeNull();
+  return scriptItemsOf(allBlocks.get(list[1]).split("\n").slice(1), 2).join("\n");
 }
 
 function stubBin(directory, extra = {}) {
@@ -1564,6 +1581,72 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
     }
   });
 
+  // `fast_coverage` (#1933): the same `.fast_run_mode` decides whether there are
+  // floors to measure. A narrowed run stops before the merge and records no
+  // evidence; a whole-suite run merges with coverage, runs the floor check and
+  // records evidence.
+  describe("fast_coverage", () => {
+    function coverageDecision(environment) {
+      const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-fast-coverage-decision-")));
+      try {
+        mkdirSync(join(directory, "scripts"));
+        stubBin(directory);
+        const items = scriptItems("fast_coverage").map(expandAlias);
+        expect(items.some((item) => /cat-file/u.test(item)), "the run-mode anchor is in fast_coverage").toBe(true);
+        const relevant = items.filter((item) =>
+          /ORBIT_TEST_CHANGED_BASE|--merge-reports|coverage-floor-check|reuse-evidence|cat-file|CI_MERGE_REQUEST/u.test(item),
+        );
+        const prelude = 'orbit_as_node() { printf "node: %s\\n" "$1"; }';
+        const result = runItems([prelude, ...relevant], jobEnvironment(directory, environment), directory);
+        expect(result.status, result.stderr).toBe(0);
+        return {
+          merged: /^node: .*--merge-reports \.vitest\/blob --coverage\.enabled=true/mu.test(result.stdout),
+          floors: /^node: node scripts\/ci\/coverage-floor-check\.mjs$/mu.test(result.stdout),
+          ...observed(directory, result),
+        };
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+
+    it("on a narrowed merge request stops before the merge and writes no evidence", () => {
+      const seen = coverageDecision(mergeRequestEnv);
+      expect(seen.merged).toBe(false);
+      expect(seen.floors).toBe(false);
+      expect(seen.evidence).toEqual([]);
+      expect(seen.output).toMatch(/no floors on a narrowed run/u);
+    });
+
+    for (const [event, environment] of Object.entries(fullRunEvents)) {
+      it(`on ${event} merges with coverage, checks the floors and writes evidence`, () => {
+        const seen = coverageDecision(environment);
+        expect(seen.merged).toBe(true);
+        expect(seen.floors).toBe(true);
+        expect(seen.evidence).toEqual(["job"]);
+      });
+    }
+
+    for (const batch of ["batch-a", "batch-b"]) {
+      it(`on a ${batch} -> dev merge request merges and checks the floors (#1812)`, () => {
+        const seen = coverageDecision({ ...mergeRequestEnv, CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: batch, CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "dev" });
+        expect(seen.merged).toBe(true);
+        expect(seen.floors).toBe(true);
+      });
+    }
+
+    it("on a merge request whose base is not in the clone merges, as fast runs the whole suite", () => {
+      const seen = coverageDecision({ ...mergeRequestEnv, GIT_STUB_PRESENT: "ffffffffffffffffffffffffffffffffffffffff" });
+      expect(seen.output).toMatch(BASE_MISSING_LINE);
+      expect(seen.merged).toBe(true);
+      expect(seen.evidence).toEqual(["job"]);
+    });
+
+    it("takes the run mode from the same anchor as fast", () => {
+      expect(scriptItems("fast")).toContain("*fast_run_mode");
+      expect(scriptItems("fast_coverage")).toContain("*fast_run_mode");
+    });
+  });
+
   // scripts/test-backend.sh: the checks run every time; only the Vitest step narrows.
   // Each test runs the script as a child with a 60 s deadline, so the test's
   // own limit sits above it: Vitest's 5 s default killed passing runs on a
@@ -1612,7 +1695,7 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
           chmodSync(join(stubs, name), 0o755);
         }
         const env = { ...process.env, PATH: `${stubs}:/usr/bin:/bin`, STUB_LOG: log, ...(base ? { ORBIT_TEST_CHANGED_BASE: base } : {}), ...environment };
-        for (const key of ["CI", "ORBIT_TEST_COVERAGE", "ORBIT_TEST_CHANGED_BASE", "ORBIT_TEST_PHASE"]) if (!(key in environment) && !(key === "ORBIT_TEST_CHANGED_BASE" && base)) delete env[key];
+        for (const key of ["CI", "ORBIT_TEST_COVERAGE", "ORBIT_TEST_CHANGED_BASE", "ORBIT_TEST_PHASE", "ORBIT_TEST_SHARD"]) if (!(key in environment) && !(key === "ORBIT_TEST_CHANGED_BASE" && base)) delete env[key];
         const result = spawnSync("bash", [join(repo, "scripts", "test-backend.sh")], {
           cwd: repo,
           encoding: "utf8",
@@ -1725,7 +1808,7 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
           POSTGRES_DB: "orbit_integration",
           CI_JOB_ID: "1",
           CI_NODE_INDEX: "2",
-          CI_NODE_TOTAL: "4",
+          CI_NODE_TOTAL: "5",
           ...environment,
         }), directory);
         const calls = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
@@ -1741,12 +1824,12 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
     const STUB_LOGGER = (name) => `#!/bin/sh\nprintf '${name}\\t%s\\n' "$*" >> "$STUB_LOG"\nexit 0\n`;
 
     it("on a merge request runs only the changed-reachable integration tests", () => {
-      expect(integrationVitestCalls(mergeRequestEnv)).toEqual([`exec vitest run --project integration --changed ${MERGE_BASE} --shard=2/4 --passWithNoTests`]);
+      expect(integrationVitestCalls(mergeRequestEnv)).toEqual([`exec vitest run --project integration --changed ${MERGE_BASE} --shard=2/5 --passWithNoTests`]);
     });
 
     for (const [event, environment] of Object.entries(fullRunEvents)) {
       it(`on ${event} runs the whole integration project`, () => {
-        expect(integrationVitestCalls(environment)).toEqual(["exec vitest run --project integration --shard=2/4 --passWithNoTests"]);
+        expect(integrationVitestCalls(environment)).toEqual(["exec vitest run --project integration --shard=2/5 --passWithNoTests"]);
       });
     }
 
@@ -1762,7 +1845,7 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
 
     it("on a merge request whose base is in the clone writes no reuse evidence", () => {
       const run = integrationRun(mergeRequestEnv);
-      expect(run.vitest).toEqual([`exec vitest run --project integration --changed ${MERGE_BASE} --shard=2/4 --passWithNoTests`]);
+      expect(run.vitest).toEqual([`exec vitest run --project integration --changed ${MERGE_BASE} --shard=2/5 --passWithNoTests`]);
       expect(run.evidence).toEqual([]);
       expect(run.output).not.toMatch(BASE_MISSING_LINE);
     });
@@ -1774,7 +1857,7 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
       it(`on a merge request whose base ${absence} says so and runs the whole integration project`, () => {
         const run = integrationRun({ ...mergeRequestEnv, CI_MERGE_REQUEST_DIFF_BASE_SHA: base, GIT_STUB_PRESENT: present });
         expect(run.output).toMatch(BASE_MISSING_LINE);
-        expect(run.vitest).toEqual(["exec vitest run --project integration --shard=2/4 --passWithNoTests"]);
+        expect(run.vitest).toEqual(["exec vitest run --project integration --shard=2/5 --passWithNoTests"]);
       });
 
       it(`on a merge request whose base ${absence} still writes reuse evidence, as the full run it is`, () => {
@@ -1819,6 +1902,10 @@ describe("job timeouts (#1620)", () => {
 
   it("gives fast_checks a 10m timeout (#1831)", () => {
     expect(timeoutOf("fast_checks")).toBe("10m");
+  });
+
+  it("gives fast_coverage a 10m timeout (#1933)", () => {
+    expect(timeoutOf("fast_coverage")).toBe("10m");
   });
 
   it("keeps fast_docker at 15m", () => {
@@ -2198,7 +2285,9 @@ exit 0
    * machinery expands to `name 1/N` ... `name N/N`, so the two must agree or
    * evidence would name jobs the pipeline never runs.
    */
-  const SHARDED = { rig_chromium: 2, rig_firefox: 2, rig_webkit: 4, film_webkit: 2 };
+  const BROWSER_SHARDED = { rig_chromium: 3, rig_firefox: 2, rig_webkit: 4, film_webkit: 2 };
+  // #1933 (103a): `fast` is Vitest shards; its blobs go to fast_coverage, not browser_report.
+  const SHARDED = { ...BROWSER_SHARDED, fast: 2 };
   const inputsJson = () => JSON.parse(readFileSync(new URL("./ci/job-inputs.json", import.meta.url), "utf8"));
   const parallelOf = (name) => allBlocks.get(name).match(/^ {2}parallel: (\S+)\s*(?:#.*)?$/mu)?.[1];
 
@@ -2209,9 +2298,9 @@ exit 0
     }
   });
 
-  it("splits integration into four `parallel:` jobs, equal to its `shards` in job-inputs.json (#1806)", () => {
-    expect(inputsJson().jobs.integration?.shards, "integration: shards in job-inputs.json").toBe(4);
-    expect(parallelOf("integration"), "integration: parallel:").toBe("4");
+  it("splits integration into five `parallel:` jobs, equal to its `shards` in job-inputs.json (#1806)", () => {
+    expect(inputsJson().jobs.integration?.shards, "integration: shards in job-inputs.json").toBe(5);
+    expect(parallelOf("integration"), "integration: parallel:").toBe("5");
   });
 
   it("shards no other job by `shards`, and gives screens_chromium no `parallel:` (one worker cannot shard, #1148)", () => {
@@ -2252,7 +2341,7 @@ exit 0
   });
 
   it("adds the blob reporter's directory, web/blob-report/, to every shard's and screens_chromium's artifacts (#1546)", () => {
-    for (const name of [...Object.keys(SHARDED), "screens_chromium"]) {
+    for (const name of [...Object.keys(BROWSER_SHARDED), "screens_chromium"]) {
       const block = allBlocks.get(name);
       const paths = block.match(/\n {2}artifacts:\n(?:(?: {4,}[^\n]*)?\n)*/u)?.[0] ?? "";
       expect(paths, `${name}: artifacts`).toMatch(/^ {6}- web\/blob-report\/$/mu);
@@ -2263,7 +2352,7 @@ exit 0
   });
 
   describe("browser_report (#1546)", () => {
-    const REPORTED = [...Object.keys(SHARDED), "screens_chromium"];
+    const REPORTED = [...Object.keys(BROWSER_SHARDED), "screens_chromium"];
 
     it("is an acceptance-stage light job with a 5m limit that is no reuse candidate", () => {
       const block = allBlocks.get("browser_report");
@@ -2315,6 +2404,10 @@ exit 0
  */
 describe("upgrade matrix wiring (#1665)", () => {
   const UPGRADE_JOBS = ["upgrade_cell", "upgrade_cell_launcher"];
+  // The rollback cell (#2020, L-F1) runs on upgrade_cell's rules, so the rule tests cover it too; the
+  // lane-gate and matrix tests above and below keep to UPGRADE_JOBS.
+  const CELL_JOBS = [...UPGRADE_JOBS, "upgrade_cell_rollback"];
+  const DEV_MR_JOBS = ["upgrade_cell", "upgrade_cell_rollback"];
   const SHAPES = ["plain", "mail", "secrets-file", "oidc", "all-keys"];
 
   const blockOf = (name) => {
@@ -2357,7 +2450,7 @@ describe("upgrade matrix wiring (#1665)", () => {
   // #1752 (owner 126a): and the merge request into dev. The `changes:` filter is GitLab's, not evaluated here.
   const RUNS_ON = ["promotionMergeRequest", "hotfixPush", "devMergeRequest", "labelledDevMergeRequest"];
 
-  it.each(UPGRADE_JOBS)("%s exists, in the acceptance stage", (name) => {
+  it.each(CELL_JOBS)("%s exists, in the acceptance stage", (name) => {
     expect(blockOf(name)).toMatch(/^ {2}stage: acceptance$/mu);
   });
 
@@ -2391,7 +2484,7 @@ describe("upgrade matrix wiring (#1665)", () => {
     expect(withoutComments(blockOf("upgrade_cell"))).toMatch(/scripts\/ci\/upgrade-cell\.sh/u);
   });
 
-  it.each(UPGRADE_JOBS)("%s needs classify (with its artefacts) and build_image", (name) => {
+  it.each(CELL_JOBS)("%s needs classify (with its artefacts) and build_image", (name) => {
     const needs = needsJobs(blockOf(name));
     expect(needs).toContain("classify");
     expect(needs).toContain("build_image");
@@ -2436,9 +2529,9 @@ describe("upgrade matrix wiring (#1665)", () => {
     expect(blockOf("upgrade_cell_launcher")).not.toMatch(/^ {2}resource_group:/mu);
   });
 
-  it.each(UPGRADE_JOBS)("starts %s on the merge request into preview and on a hotfix push, and on no other event, except upgrade_cell on dev merge requests (59a, 126a, #1752)", (name) => {
+  it.each(CELL_JOBS)("starts %s on the merge request into preview and on a hotfix push, and on no other event, except upgrade_cell and upgrade_cell_rollback on dev merge requests (59a, 126a, #1752)", (name) => {
     blockOf(name);
-    const runsOn = name === "upgrade_cell" ? RUNS_ON : RUNS_ON.filter((event) => !/^(labelled)?devMergeRequest$/iu.test(event));
+    const runsOn = DEV_MR_JOBS.includes(name) ? RUNS_ON : RUNS_ON.filter((event) => !/^(labelled)?devMergeRequest$/iu.test(event));
     for (const [event, environment] of Object.entries(allEvents)) {
       expect(jobVerdict(name, environment), `${name} on ${event}`).toBe(runsOn.includes(event) ? "run" : "never");
     }
@@ -2467,14 +2560,14 @@ describe("upgrade matrix wiring (#1665)", () => {
   });
 
   // The seven pipeline kinds the spec names, spelled out so a new event in allEvents cannot hide a gap.
-  it.each(UPGRADE_JOBS)("%s: the verdict on each of the seven pipeline kinds (59a, 126a)", (name) => {
+  it.each(CELL_JOBS)("%s: the verdict on each of the seven pipeline kinds (59a, 126a)", (name) => {
     const expected = {
       "a merge request into preview": [allEvents.promotionMergeRequest, "run"],
       "a push to hotfix/*": [allEvents.hotfixPush, "run"],
       "a push to preview": [allEvents.previewPush, "never"],
       "a push to main": [allEvents.mainPush, "never"],
       "a schedule": [allEvents.nightly, "never"],
-      "a merge request into dev": [allEvents.devMergeRequest, name === "upgrade_cell" ? "run" : "never"],
+      "a merge request into dev": [allEvents.devMergeRequest, DEV_MR_JOBS.includes(name) ? "run" : "never"],
       "a merge request into hotfix/*": [allEvents.hotfixMergeRequest, "never"],
     };
     for (const [kind, [environment, verdict]] of Object.entries(expected)) {
@@ -2536,9 +2629,10 @@ describe("upgrade matrix wiring (#1665)", () => {
         slot: undefined,
         version: "-",
       },
+      upgrade_cell_rollback: { stop: (items) => items.indexOf("*docker_in_job"), shape: "rollback", slot: "latest-1", version: "v0.3.4" },
     };
 
-    it.each(UPGRADE_JOBS)("%s: the guard follows orbit_lane_admits and precedes the Docker daemon", (name) => {
+    it.each(CELL_JOBS)("%s: the guard follows orbit_lane_admits and precedes the Docker daemon", (name) => {
       const items = scriptItems(name);
       const admits = admitsIndex(items, name);
       const guard = guardIndex(items);
@@ -2562,6 +2656,20 @@ describe("upgrade matrix wiring (#1665)", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(ranCell, "the job went on past the guard").toBe(false);
       expect(out).toContain(`upgrade-cell SKIP version=${cell.version} shape=${cell.shape} ${SKIP_REASON("9f8e7d6c")}`);
+    });
+
+    it("upgrade_cell_rollback: UPGRADE_CELLS=skip prints the SKIP line with shape=rollback and ends the job green (#2020)", () => {
+      const cell = CELLS.upgrade_cell_rollback;
+      const { result, ranCell, out } = runGuard("upgrade_cell_rollback", cell.stop, {
+        UPGRADE_CELLS: "skip",
+        UPGRADE_CELLS_SINCE: "9f8e7d6c",
+        SLOT: cell.slot,
+        SHAPE: cell.shape,
+        ORBIT_UPGRADE_SLOT_LATEST_1: cell.version,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(ranCell, "the job went on past the guard").toBe(false);
+      expect(out).toContain(`upgrade-cell SKIP version=${cell.version} shape=rollback ${SKIP_REASON("9f8e7d6c")}`);
     });
 
     it("upgrade_cell: a slot with no tag prints version=-", () => {
@@ -2588,7 +2696,7 @@ describe("upgrade matrix wiring (#1665)", () => {
     });
 
     const NOT_SKIP = { "unset": undefined, "empty": "", run: "run", SKIP: "SKIP", Skip: "Skip", "skip with a space": "skip ", skipped: "skipped", "true": "true", "0": "0" };
-    it.each(UPGRADE_JOBS)("%s: any value but exactly 'skip' runs the cell", (name) => {
+    it.each(CELL_JOBS)("%s: any value but exactly 'skip' runs the cell", (name) => {
       for (const [label, value] of Object.entries(NOT_SKIP)) {
         const environment = { UPGRADE_CELLS_SINCE: "abc123", SLOT: "latest-1", SHAPE: "plain", ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.6" };
         if (value !== undefined) environment.UPGRADE_CELLS = value;
@@ -2792,7 +2900,9 @@ describe("upgrade matrix wiring (#1665)", () => {
  * (INSTALLER_SCRIPTS is private), so the gate's list is tested through it.
  */
 describe("upgrade cells on merge requests into dev (#1752)", () => {
-  const UPGRADE_JOBS = ["upgrade_cell", "upgrade_cell_launcher"];
+  const UPGRADE_JOBS = ["upgrade_cell", "upgrade_cell_launcher", "upgrade_cell_rollback"];
+  // The jobs that start on a dev merge request, through the shared anchor (#1987, #2020).
+  const DEV_MR_JOBS = ["upgrade_cell", "upgrade_cell_rollback"];
   const ANCHOR = "upgrade_cell_paths";
 
   const blockOfJob = (name) => {
@@ -2843,7 +2953,7 @@ describe("upgrade cells on merge requests into dev (#1752)", () => {
   // A concrete path a glob matches.
   const sampleOf = (glob) => glob.replace(/\*\*\//gu, "deep/").replace(/\*\*/gu, "deep/x").replace(/\*/gu, "x").replace(/\?/gu, "x");
 
-  it.each(["upgrade_cell"])("%s: a rule for merge requests into dev with changes: paths from the shared anchor, compared to dev", (name) => {
+  it.each(DEV_MR_JOBS)("%s: a rule for merge requests into dev with changes: paths from the shared anchor, compared to dev", (name) => {
     const rule = devRule(name);
     expect(rule).toMatch(/^ {4}- if: .*\$CI_PIPELINE_SOURCE == "merge_request_event"/mu);
     expect(rule).toMatch(/\$CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"/u);
@@ -2853,7 +2963,7 @@ describe("upgrade cells on merge requests into dev (#1752)", () => {
     expect(rule).not.toMatch(/when: never/u);
   });
 
-  it.each(["upgrade_cell"])("%s: the dev rule comes after .batch_intake_skip, so batch intake still runs no cells", (name) => {
+  it.each(DEV_MR_JOBS)("%s: the dev rule comes after .batch_intake_skip, so batch intake still runs no cells", (name) => {
     const entries = ruleEntries(name);
     const skip = entries.findIndex((entry) => /^ {4}- \*batch_intake_skip\s*$/u.test(entry));
     expect(skip, `${name} keeps *batch_intake_skip`).toBeGreaterThan(-1);
@@ -2886,11 +2996,14 @@ describe("upgrade cells on merge requests into dev (#1752)", () => {
     expect(ruleEntries("upgrade_cell_launcher").some((entry) => /== "dev"/u.test(entry))).toBe(false);
   });
 
-  it("defines the path list once, as an anchor, and upgrade_cell alone uses it by alias, not by copy", () => {
+  // #1987 (owner, answer 4a): the rollback cell runs on upgrade_cell's gate, so it is the second user.
+  it("defines the path list once, as an anchor, and only upgrade_cell and upgrade_cell_rollback use it, by alias, not by copy", () => {
     anchorGlobs();
     expect(gitlabCi.match(new RegExp(`&${ANCHOR}\\b`, "gu"))).toHaveLength(1);
-    expect(gitlabCi.match(new RegExp(`\\*${ANCHOR}\\b`, "gu"))).toHaveLength(1);
-    expect(blockOfJob("upgrade_cell")).toMatch(new RegExp(`paths: \\*${ANCHOR}\\b`, "u"));
+    expect(gitlabCi.match(new RegExp(`\\*${ANCHOR}\\b`, "gu"))).toHaveLength(2);
+    for (const name of ["upgrade_cell", "upgrade_cell_rollback"]) {
+      expect(blockOfJob(name), name).toMatch(new RegExp(`paths: \\*${ANCHOR}\\b`, "u"));
+    }
   });
 
   it("lists the cell's own files and the launcher pin, and not unrelated paths", () => {
@@ -3297,19 +3410,24 @@ describe("the fast job is split by phase (#1831)", () => {
     expect(code("fast_checks")).toMatch(/^ {2}timeout: 10m\s*$/mu);
   });
 
+  // #1933: fast_coverage's own needs name `fast` for its blobs; it merges
+  // coverage and reads nothing of fast_checks', so it is the one exception.
+  const isFastCoverage = (list) => list.map((need) => need.job).join(",") === "classify,fast";
+
   it("names fast_checks in every needs list that names fast", () => {
-    const withFast = needLists().filter((list) => list.some((need) => need.job === "fast"));
+    const withFast = needLists().filter((list) => list.some((need) => need.job === "fast") && !isFastCoverage(list));
     expect(withFast.length, "lists naming fast").toBeGreaterThan(0);
     for (const list of withFast) {
       expect(list.map((need) => need.job), JSON.stringify(list)).toContain("fast_checks");
     }
   });
 
-  it("makes every job that takes fast's artifacts take fast_checks' as well", () => {
-    const takers = needLists().filter((list) => list.some((need) => need.job === "fast" && need.artifacts === true));
-    expect(takers.length, "lists taking fast's artifacts").toBeGreaterThan(0);
+  it("makes every job that takes fast_checks' artifacts take them, and fast only as a wait (#1831, #1933)", () => {
+    const takers = needLists().filter((list) => list.some((need) => need.job === "fast_checks" && need.artifacts === true));
+    expect(takers.length, "lists taking fast_checks' artifacts").toBeGreaterThan(0);
     for (const list of takers) {
-      expect(list.find((need) => need.job === "fast_checks"), JSON.stringify(list)).toMatchObject({ artifacts: true });
+      // #1933: fast's artefacts are the shard blobs, which only fast_coverage reads.
+      expect(list.find((need) => need.job === "fast"), JSON.stringify(list)).toMatchObject({ artifacts: false });
     }
   });
 
@@ -3318,8 +3436,11 @@ describe("the fast job is split by phase (#1831)", () => {
     expect(artifactPaths("fast")).not.toContain("web/build/");
   });
 
-  it("still publishes coverage/ from fast", () => {
-    expect(artifactPaths("fast")).toContain("coverage/");
+  // #1933: the shards publish blobs; fast_coverage merges them into coverage/.
+  it("publishes coverage/ from fast_coverage, and the shard blobs from fast", () => {
+    expect(artifactPaths("fast_coverage")).toContain("coverage/");
+    expect(artifactPaths("fast")).toContain(".vitest/blob/");
+    expect(artifactPaths("fast")).not.toContain("coverage/");
   });
 
   it("calls test-backend.sh with ORBIT_TEST_PHASE=checks in fast_checks and tests in fast", () => {

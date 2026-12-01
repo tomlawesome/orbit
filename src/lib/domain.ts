@@ -11,6 +11,11 @@ export const sectionIcons = [
   "hook", "kite", "ladle", "cross", "bow", "wedge", "belt",
 ] as const;
 export type SectionIcon = (typeof sectionIcons)[number];
+/*
+ * Four shipped plus eight of the household's own. The marks (eleven distinct) and
+ * the home key's one line are sized for it; raising it is a sky-design change (#1391).
+ */
+export const MAX_SECTIONS_PER_HOUSEHOLD = 12;
 export const sectionAccents = ["sage", "blue", "sand", "plum", "coral"] as const;
 export type SectionAccent = (typeof sectionAccents)[number];
 /** The colours a member may give a section (#1466); web/src/lib/option-colour.js SECTION_COLOURS, in step. */

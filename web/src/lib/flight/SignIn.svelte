@@ -10,7 +10,7 @@
   import { fetchFlightAhead } from "./fetch-ahead.js";
   import { isFirstVisit } from "./door-seen.js";
   import {
-    APPROVAL_BACKSTOP_MS, CLAIM, RENEW_HOLD_MS, DOOR, LOCAL, LOCKED, STARTING, STARTING_BACKSTOP_MS, STARTING_POLL_MS,
+    APPROVAL_BACKSTOP_MS, CLAIM, RENEW_HOLD_MS, DOOR, LOCAL, LOCKED, STARTING, STARTING_BACKSTOP_MS, STARTING_POLL_MS, UNREACHED,
     applyStartingBackstop, availabilityOf, cardMessageFor, claimFromHash, doorMessageFor,
     doorModeOf, nextDoorState, phaseOf, readinessOf,
   } from "./door-state.js";
@@ -525,12 +525,18 @@
     location.href = `/api/auth/login?returnTo=${encodeURIComponent("/")}`;
   }
 
-  /** Fetches JSON, answering `null` for anything that cannot be trusted — a
-   *  network failure, a non-2xx the caller still wants the body of, or a
-   *  response that is not JSON at all. Never throws. @param {string} url */
+  /** Fetches JSON, answering `UNREACHED` when the fetch itself is refused
+   *  (nothing answered, #1978) and `null` for an answer that cannot be
+   *  trusted — a response that is not JSON at all. Never throws.
+   *  @param {string} url */
   async function fetchJson(url) {
+    let response;
     try {
-      const response = await fetch(url, { cache: "no-store", credentials: "same-origin" });
+      response = await fetch(url, { cache: "no-store", credentials: "same-origin" });
+    } catch {
+      return UNREACHED;
+    }
+    try {
       return await response.json();
     } catch {
       return null;
@@ -545,7 +551,7 @@
    *  a degraded or unreadable answer becomes a fault worth failing on. */
   async function checkOnce() {
     const availabilityBody = await fetchJson("/api/auth/availability");
-    const phase = phaseOf(availabilityBody);
+    const phase = availabilityBody === UNREACHED ? UNREACHED : phaseOf(availabilityBody);
     const availability = availabilityOf(availabilityBody);
     const readiness = phase === "running" ? readinessOf(await fetchJson("/api/health")) : null;
     return {

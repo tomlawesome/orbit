@@ -92,7 +92,6 @@ flowchart LR
     documents[("Encrypted documents")]
     scanner["ClamAV malware scanner"]
     tika["Optional: Apache Tika document text reader"]
-    ollama["Optional: Ollama private AI model server"]
     optional["Optional: identity provider, email, browser alerts, mailbox"]
 
     browser <-->|HTTPS| orbit
@@ -100,20 +99,19 @@ flowchart LR
     orbit --> documents
     orbit -->|each upload| scanner
     orbit -.->|document text| tika
-    orbit -.->|suggested details| ollama
     orbit <-.-> optional
 ```
 
 - **You bring** a Linux machine with Docker, and an HTTPS address for it.
 - **It runs** three containers: Orbit itself, the official PostgreSQL 18
   image for your records, and the official ClamAV image, which checks every
-  upload before it is kept. ClamAV wants about 4 GiB of memory. An
+  upload before it is kept. ClamAV is allowed up to 4 GiB of memory. An
   administrator can turn scanning off, and Orbit then marks later uploads as
   not scanned.
 - **If you like**, add email reminders, browser alerts, an identity provider
-  and the mailbox your relay forwards into. Two heavier services are also
-  optional: a document text reader (Apache Tika) and a private AI model
-  server (Ollama). See [Running Orbit](operating.md#optional-document-services).
+  and the mailbox your relay forwards into. A heavier service is also
+  optional: a document text reader (Apache Tika). See
+  [Running Orbit](operating.md#optional-document-services).
 - **Your data** stays on your own disk: records in the database, documents
   encrypted with a separate key for each one. [Encryption at
   rest](encryption-at-rest.md) says what that protects and what it does not.

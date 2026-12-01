@@ -53,12 +53,26 @@
 #                         only so tests can give it one that cannot expire
 #                         (#1828). Real use always takes
 #                         .github/supply-chain-policy.json.
+#   ORBIT_PUBLISH_REHEARSAL  Optional; "true", exactly, only in the publish
+#                         rehearsal (#1231, scripts/ci/publish-rehearsal.sh),
+#                         which runs this script unchanged against a
+#                         disposable registry on the job's own loopback
+#                         address. Any other value is no flag. The two halves
+#                         are kept apart by refusals, made before anything is
+#                         read from a registry: with the flag, a push pipeline
+#                         is refused, and so is a CI_REGISTRY_IMAGE that is
+#                         not 127.0.0.1:<port>/... or localhost:<port>/...;
+#                         without it, a loopback CI_REGISTRY_IMAGE is refused.
+#                         Which public key the verifiers trust follows from
+#                         the same flag (scripts/ci/lib-trusted-key.sh).
+#   CI_PIPELINE_SOURCE    From the predefined GitLab job environment; read
+#                         only for the rehearsal's push refusal.
 #
 # The caller must already be logged in to the registry; this script only ever
 # reads image content and creates tags, never pushes bytes.
 set -Eeuo pipefail
 
-repo_root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+repo_root="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "${repo_root}"
 # shellcheck source=scripts/release-metadata-patterns.sh
 source "${repo_root}/scripts/release-metadata-patterns.sh"
@@ -72,6 +86,25 @@ fail() { printf 'publish-channel: %s\n' "$1" >&2; exit 1; }
 : "${CI_COMMIT_BRANCH:?CI_COMMIT_BRANCH is not set; publication runs only on branch pipelines}"
 
 [[ "$CI_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "CI_COMMIT_SHA is not an exact commit SHA: ${CI_COMMIT_SHA}"
+
+# The publish rehearsal (#1231) and a real publication, kept apart before
+# anything is read from a registry. A rehearsal publishes only to a loopback
+# registry, which exists only inside the rehearsal job, and never in a push
+# pipeline, the only kind that publishes for real. A real publication never
+# goes to a loopback registry. The rehearsal pattern is anchored on the whole
+# host and a port, so a lookalike host (127.0.0.1.evil.example) or a loopback
+# address further down the path is not loopback; the refusal without the flag
+# is wider on purpose, catching any loopback-looking host.
+rehearsal_registry_pattern='^(127\.0\.0\.1|localhost):[0-9]+/'
+loopback_looking_pattern='^(localhost|127\.[0-9]+\.[0-9]+\.[0-9]+|\[::1\])(:[0-9]+)?/'
+if [[ "${ORBIT_PUBLISH_REHEARSAL:-}" == "true" ]]; then
+  [[ "${CI_PIPELINE_SOURCE:-}" != "push" ]] ||
+    fail 'a publish rehearsal (ORBIT_PUBLISH_REHEARSAL=true) never runs in a push pipeline: a push is where real publication happens (docs/releasing.md)'
+  [[ "$CI_REGISTRY_IMAGE" =~ $rehearsal_registry_pattern ]] ||
+    fail "a publish rehearsal (ORBIT_PUBLISH_REHEARSAL=true) publishes only to a loopback registry (127.0.0.1:<port>/... or localhost:<port>/...); CI_REGISTRY_IMAGE is ${CI_REGISTRY_IMAGE}"
+elif [[ "$CI_REGISTRY_IMAGE" =~ $loopback_looking_pattern ]]; then
+  fail "CI_REGISTRY_IMAGE ${CI_REGISTRY_IMAGE} is a loopback registry, which only a publish rehearsal (ORBIT_PUBLISH_REHEARSAL=true) may use; a real publication goes to the project registry"
+fi
 
 # The mapping itself lives in scripts/ci/channel-name.sh, shared with
 # write-release-manifest.sh's "channel" field (ADR-0031 #1) so it cannot fork
@@ -140,6 +173,7 @@ bash "${ORBIT_VERIFY_MANIFEST_SCRIPT:-${repo_root}/scripts/ci/verify-release-man
 # --- Publication: the tag is the only thing this script creates ------------
 
 channel_reference="${CI_REGISTRY_IMAGE}:${channel_tag}"
+
 # --prefer-index=false copies the validated manifest as it is. By default buildx
 # wraps a single-manifest source in a new OCI index, which has a new digest, so
 # the tag would land on something nobody validated or signed (#1179). The check

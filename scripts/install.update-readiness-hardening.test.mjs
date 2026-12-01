@@ -100,7 +100,7 @@ if (argv[0] === "rm" && argv[1] === "-f" && env.FAKE_RM_FAIL === "1") {
   log("docker " + argv.join(" "));
   process.exit(1);
 }
-if (mode && argv[0] === "compose" && argv.includes("run") && argv.includes("orbit-app")) {
+if (mode && argv[0] === "compose" && argv.includes("run") && argv.includes("orbit-app") && argv.includes("--preflight")) {
   log("docker " + argv.join(" "));
   fs.appendFileSync(env.FAKE_STATE_DIR + "/readiness-oneoff.jsonl", JSON.stringify({ argv: argv.slice(1), orbitImage: env.ORBIT_IMAGE, composeFile: env.COMPOSE_FILE }) + "\\n");
   const write = (text) => { try { fs.writeSync(1, text); return true; } catch { if (env.FAKE_EPIPE_EXIT === "1") process.exit(1); return false; } };
@@ -157,6 +157,10 @@ const oneOffName = (result) => {
 const removals = (calls) => calls.split("\n").filter((line) => /^docker rm /u.test(line));
 const orbitLines = (stderr) => stderr.split("\n").filter((line) => line.startsWith("Orbit installer: "));
 
+// #1986 (measure-1986 note, section 1): the preflight prints the ready line and nothing more; the sizes come from the measuring one-off,
+// which this file's wrapper leaves to the shared fake docker (it intercepts only the `update --preflight` one-off).
+const READY_WITH_SIZES = "update-preflight: ready\n";
+
 describe("#1842 item 1: the one-off's stdout is capped at 16384 bytes", () => {
   it("drops output past the cap: a blocked line after 16384 bytes of blank lines is never read", () => {
     const result = update(installedFolder(), {
@@ -193,15 +197,15 @@ describe("#1842 item 1: the one-off's stdout is capped at 16384 bytes", () => {
   });
 
   it("exit 0 with 100 KB of output still passes to the engine", () => {
-    const result = update(installedFolder(), { FAKE_ONEOFF_MODE: "huge", FAKE_ONEOFF_PREFIX: "update-preflight: ready\n", FAKE_ONEOFF_BLANK: "100000", FAKE_READINESS_EXIT: "0" });
+    const result = update(installedFolder(), { FAKE_ONEOFF_MODE: "huge", FAKE_ONEOFF_PREFIX: READY_WITH_SIZES, FAKE_ONEOFF_BLANK: "100000", FAKE_READINESS_EXIT: "0" });
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns).toHaveLength(1);
+    expect(result.engineRuns).toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
   it("a one-off that dies on a failed write (EPIPE) with exit 0 and 100 KB of output still passes: output past the cap is drained", () => {
-    const result = update(installedFolder(), { FAKE_ONEOFF_MODE: "huge", FAKE_ONEOFF_PREFIX: "update-preflight: ready\n", FAKE_ONEOFF_BLANK: "100000", FAKE_READINESS_EXIT: "0", FAKE_EPIPE_EXIT: "1" });
+    const result = update(installedFolder(), { FAKE_ONEOFF_MODE: "huge", FAKE_ONEOFF_PREFIX: READY_WITH_SIZES, FAKE_ONEOFF_BLANK: "100000", FAKE_READINESS_EXIT: "0", FAKE_EPIPE_EXIT: "1" });
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns).toHaveLength(1);
+    expect(result.engineRuns).toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
   it("exit 2 with 100 KB of output is the could-not-check refusal, not the reader's status", () => {
@@ -220,7 +224,7 @@ describe("#1842 item 2: the deployment path and the one-off's mount", () => {
     const mount = result.oneOffs[0].argv[result.oneOffs[0].argv.indexOf("-v") + 1];
     expect(mount.endsWith("sub,x:/orbit-deploy:ro")).toBe(true);
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns).toHaveLength(1);
+    expect(result.engineRuns).toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
   it("a ':' in the path is refused with the existing message before any docker compose run", () => {
@@ -351,7 +355,7 @@ describe("#1842 item 4: INT, TERM and HUP during the check act at once", () => {
   });
 
   it("the traps in force before the check are back after it: a SIGTERM to the group during the engine step, after a passing check, ends with 143", async () => {
-    const result = await interrupted("SIGTERM", { mode: "huge", trigger: "hung-engine", extraEnv: { FAKE_ONEOFF_BLANK: "10", FAKE_READINESS_EXIT: "0", FAKE_ENGINE_HANG_BEFORE: "1" }, group: true });
+    const result = await interrupted("SIGTERM", { mode: "huge", trigger: "hung-engine", extraEnv: { FAKE_ONEOFF_PREFIX: READY_WITH_SIZES, FAKE_ONEOFF_BLANK: "10", FAKE_READINESS_EXIT: "0", FAKE_ENGINE_HANG_BEFORE: "1" }, group: true });
     expect(result.started, "the engine was reached").toBe(true);
     expect(result.code).toBe(143);
     expect(result.elapsedMs).toBeLessThan(8000);

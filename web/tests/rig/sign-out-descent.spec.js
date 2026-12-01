@@ -32,7 +32,9 @@ import { APP, onPhone, signedIn } from "./a11y-support.js";
  * the page loads, the ascent waited out, so the world is readied on the page
  * that signs out. /settings is reached plainly, as it was.
  */
-test.use({ baseURL: APP });
+/* "With the motion on": the descent is what is judged, so this file opts out
+   of the rig's reduced-motion default (#1964). */
+test.use({ baseURL: APP, reducedMotion: "no-preference" });
 
 /* Desk from 840px (home/+page.svelte DESK); below it the pocket's hatch,
    whose sign-out plays the same descent (owner, 2026-10-07, on an iPhone:
@@ -50,6 +52,11 @@ const WIDTHS = [
 /** @param {Page} page */
 async function forceWorld(page) {
   await page.addInitScript(() => {
+    /* The forced world is drawn by the runner's software renderer, which a
+       real browser's fitness check would refuse, so the canvases are drawn at
+       half size each way; this spec judges the order of the descent, not the
+       pixels (#2006). */
+    Object.defineProperty(window, "devicePixelRatio", { get: () => 0.5, configurable: true });
     if (typeof WebGL2RenderingContext === "undefined") return;
     const proto = WebGL2RenderingContext.prototype;
     const getParameter = proto.getParameter;
@@ -119,10 +126,28 @@ async function answerSignOut(page) {
 }
 
 /**
+ * Waits until the control is the thing a press at its centre lands on (#2006).
+ * `launching` clears at the climb's `land` beat, which puts on `bare`; under it
+ * the desk's orb is hidden and takes no pointer (home.css, body.bare .desk
+ * .orb) until the `instrument` beat, so the hero beneath takes the press. The
+ * journey's clock holds while a software-drawn world catches up, so on a busy
+ * runner that beat can be many seconds off: the state is waited for, not a time.
+ * @param {Page} page @param {string} selector
+ */
+async function reachable(page, selector) {
+  await expect.poll(() => page.locator(selector).first().evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!hit && (hit === el || el.contains(hit));
+  }), { message: `#2006: ${selector} is still covered after the arrival`, timeout: 60_000 }).toBe(true);
+}
+
+/**
  * Opens whichever menu this width draws and returns it and its sign-out control.
  * @param {Page} page @param {boolean} desk @param {string} pocketOrb
  */
 async function openMenu(page, desk, pocketOrb) {
+  await reachable(page, desk ? "button.orb" : pocketOrb);
   if (desk) {
     await page.locator("button.orb").click();
     const menu = page.locator("#account");
@@ -159,8 +184,12 @@ for (const size of WIDTHS) {
          set (arrival.js), so home plays its ascent first and readies the
          flight's world on that same page, as the owner's had. */
       await page.addInitScript(() => sessionStorage.setItem("orbit-launch", "departed"));
-      await signedIn("/home", "rest")(page);
-      await page.waitForFunction(() => !document.body.classList.contains("launching"), null, { timeout: 150_000 });
+      /* Home says it is ready only once the ascent's world chores let it
+         (#2006): on a slow runner that is past the 15 s action default the
+         static-page helper waits under, so readiness joins the climb's own
+         wait (owner's answer 136a). */
+      await page.goto("/home", { waitUntil: "load" });
+      await page.waitForFunction(() => document.body.dataset.homeReady === "true" && !document.body.classList.contains("launching"), null, { timeout: 150_000 });
       page.on("pageerror", (e) => errors.push(String(e)));
       const { menu, signOut } = await openMenu(page, desk, "#morb");
       await menu.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));

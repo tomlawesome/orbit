@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 import { createEmptyWorkspace, workspaceSchema } from "@/lib/workspace";
 
 /*
@@ -167,7 +169,7 @@ let compiledDir;
 let compiledArrival;
 
 beforeAll(async () => {
-  const { compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href);
+  const compile = await svelteCompile();
   const file = join(web, "src/lib/arrival/Arrival.svelte");
   const quoted = (/** @type {string} */ path) => JSON.stringify(path);
   const js = compile(readFileSync(file, "utf8"), { filename: file, generate: "client", dev: false }).js.code

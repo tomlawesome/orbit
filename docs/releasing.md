@@ -131,12 +131,19 @@ For a promotion into `preview` (`--target preview`):
   three stable tags on GitLab.
 - `slow-gates-green`: on the newest `dev` pipeline (nightly or merge request)
   whose commit has the same tree as the source branch and that ran them,
-  `screens_chromium`, `smoke` and `fast` (coverage floors and headroom) are
-  green and no `rig_*` job failed. With none, it says which pipeline to run
-  first. It reads the pipelines API with the read-only `ORBIT_REUSE_TOKEN` in CI
-  (the job declares the `ci-read-tokens` environment, as `classify` does;
-  owner 50a on #1860); locally, set `GITLAB_TOKEN` to a `read_api` token
-  first.
+  `screens_chromium`, `smoke`, both `fast` shards and `fast_coverage` (the
+  coverage floors and headroom, measured on the merged shards since #1933) are
+  green and no `rig_*` job failed. The browser gates (`screens_chromium` and
+  `smoke`) may instead stand on an earlier `dev` pipeline from the last 7 days
+  when every file changed since it is one the browsers cannot see
+  ([ADR-0050](adr/0050-readiness-accepts-earlier-browser-run.md)). The `fast`
+  gates (both shards and `fast_coverage`) still need a pipeline on exactly the
+  source tree. With none, it says which pipeline to run first. A stale
+  checkout, missing the commit of a newer `dev` pipeline, fails the check with
+  "fetch dev". It reads the
+  pipelines API with the read-only `ORBIT_REUSE_TOKEN` in CI (the job declares
+  the `ci-read-tokens` environment, as `classify` does; owner 50a on #1860);
+  locally, set `GITLAB_TOKEN` to a `read_api` token first.
 - `release-record`: the signed record below.
 
 For a promotion into `main` (`--target main`): `tag-free`, `changelog`,
@@ -292,6 +299,105 @@ variable to an environment, but any branch can declare that environment in
 its own `.gitlab-ci.yml`, so a CI/CD variable would in the end be readable by
 any job in a protected-branch pipeline (ADR-0020). The runner is registered as protected (it
 refuses jobs from unprotected refs) and locked to this project.
+
+### Which public key is trusted (#1231)
+
+Every script that checks a release signature -- `verify-validation-evidence.sh`,
+`verify-release-manifest.sh` and `carry-previous-release.sh`, all in
+`scripts/ci/` -- takes the key from one shared rule,
+`scripts/ci/lib-trusted-key.sh`:
+
+- The release key is the committed `cosign.pub` at the repository root. No
+  variable can name another one.
+- `COSIGN_PUBLIC_KEY` is refused whenever it is set, even empty. It used to
+  name a key; now a variable of that name would only look as if it changed the
+  trusted key. Do not create any `COSIGN_*` variables.
+- A publish rehearsal names its throwaway key in `ORBIT_REHEARSAL_PUBLIC_KEY`.
+  That counts only beside `ORBIT_PUBLISH_REHEARSAL=true`, exactly. On its own,
+  or beside any other value, it is refused, not ignored.
+- `ORBIT_PUBLISH_REHEARSAL=true` is honoured only when `CI_PIPELINE_SOURCE` is
+  exactly `merge_request_event`, where the rehearsal runs. Any other source,
+  and none at all (GitHub's workflows run the verifiers with no pipeline
+  source), is refused with the flag set, and so is the flag without a
+  rehearsal key. Every real publication runs on a push, so a push only ever
+  trusts `cosign.pub`.
+
+Retired keys are not a variable either. `verify-release-manifest.sh <manifest>
+<signature> --retired-key <file name>` checks against that one file in
+`cosign-retired/` beside the trusted key, and nothing else: a manifest signed
+by the trusted key fails that call. The name must be a bare file name ending
+`.pub`; a slash, `..`, another ending or a missing file is refused. Only the
+carry passes it (see the key rotation steps below).
+
+### The publish rehearsal (#1231)
+
+The publish stage's scripts used to run for the first time on a `preview`
+push, and the v0.3.0 train failed twice in them (#1228, #1230). The
+`publish_rehearsal` job runs them first, on the merge request, end to end and
+unchanged, through `scripts/ci/publish-rehearsal.sh`:
+
+1. It loads the image `build_image` built and starts a throwaway registry on
+   the job's own loopback address, from the pipeline's
+   `ORBIT_INSTALLER_REGISTRY_IMAGE` pin (the script holds none of its own and
+   refuses to start without it). The registry container is removed when the
+   job ends, even when its start failed half-way. `publish-image.sh` pushes `sha-<commit>`
+   there, and `gitlab-record-tested-image.sh` records the digest it got back.
+2. It makes a throwaway cosign key pair, with a random password, in a fresh
+   directory outside the checkout. The key is deleted when the job ends.
+3. `attest-tested-image.sh` attests the digest with that key (with the SBOM,
+   when `supply_chain_image` ran; where it skipped it hands over no SBOM, or
+   an empty file, and the attestation is made without one).
+4. `write-release-manifest.sh` writes the release manifest, from the image's
+   version label, `launcher/pin.json` and `build_launcher_branch`'s archives.
+5. `sign-release-manifest.sh` signs it with the same key.
+6. `publish-channel.sh` verifies everything and creates the channel tag, in
+   the throwaway registry, with `ORBIT_PUBLISH_REHEARSAL=true` and
+   `ORBIT_REHEARSAL_PUBLIC_KEY` set to the throwaway public key.
+
+`write-release-manifest.sh` and `publish-channel.sh` take only a publishing
+branch, so the script tells those two, and no other step, that the branch is
+`preview`. The first step that fails stops the job and names itself.
+
+When it runs: on every merge request into `preview` or a `hotfix/*` branch,
+and on any other merge request that changes the publish path (the
+`.publish_path` list in `.gitlab-ci.yml`: the CI file, `scripts/ci/`, the
+policy, the launcher pin, `cosign.pub`, the installers and the `Dockerfile`).
+Never on a merge request into `batch-a` or `batch-b`, never on a push and
+never on a schedule, so it is never in a pipeline that publishes. It is never a
+manual job: wherever it runs, `build_image` and `build_launcher_branch` run
+too. The three rules are written once (`.rehearsal_rules`) and taken by the
+two builds as well (`.rehearsal_build_rules`, the same rules setting
+`ORBIT_BUILD_FOR_REHEARSAL=true`), so the builds run in any lane where the
+rehearsal does: a merge request that changes only `.gitlab-ci.yml` or
+`scripts/ci/` is in the `ci` lane, where they would otherwise skip, and is the
+commonest way the publish path changes. The jobs that test the image still
+skip there. If the script is handed no image anyway (`build_image`'s
+placeholder `ORBIT_IMAGE_BUILT=false`), it fails: a green rehearsal that
+published nothing is what #1231 exists to stop.
+
+It runs its own Docker daemon in its own container (`.privileged_runner` and
+`*docker_in_job`, like `acceptance`), on the `docker:29.6.2-dind` image the
+dind service pins. A daemon in a service container would publish the
+registry's loopback port where cosign, `docker buildx imagetools` and curl,
+which run in the job, cannot reach it.
+
+Why it cannot publish or sign for real:
+
+- It is given no signing key and no environment, and it logs in to no
+  registry. The job's own short-lived token and project CI/CD variables that
+  are neither protected nor scoped to an environment still reach it, as they
+  reach every job; nothing in it reads them. Before any step runs, the script removes
+  every `COSIGN_*` and `SIGSTORE_*` variable and `ORBIT_SIGNING_DIR`, and it
+  refuses to run where the signing key mount `/etc/orbit-signing` exists.
+- Every step is told that the registry is the throwaway one
+  (`127.0.0.1:5000/<project path>`), never the project registry.
+- `publish-channel.sh` keeps the two apart itself: with the rehearsal flag it
+  refuses a push pipeline and any registry that is not `127.0.0.1:<port>/` or
+  `localhost:<port>/` (a lookalike host is refused too); without the flag it
+  refuses a loopback registry.
+
+`ORBIT_PUBLISH_REHEARSAL` and `ORBIT_REHEARSAL_PUBLIC_KEY` are set by the
+script for its own steps only. Never create them as CI/CD variables.
 
 ### The release handoff (#1824)
 
@@ -512,8 +618,10 @@ git add cosign.pub
 ```
 
 `scripts/ci/carry-previous-release.sh` verifies a predecessor's pair against
-`cosign.pub` first, then against each file in `cosign-retired/` in name order,
-and the log names the file that verified. A retired key is a public key: keep
+`cosign.pub` first, then against each file in `cosign-retired/` in name order
+(asking the verifier with `--retired-key <file name>`, one key per call; see
+"Which public key is trusted" above), and the log names the file that
+verified. A retired key is a public key: keep
 it. Delete one only if it is compromised. A deleted key blocks only the next
 release's own predecessor pair, which then fails verification and needs an entry
 in `scripts/ci/carry-accepted-gap` (see "Carrying the previous build's manifest"
@@ -1042,6 +1150,39 @@ so an older release can only be installed by asking for it by name, never
 served silently in place of a newer one. See `docs/installer-guarantees.md`
 for the full list of what is and is not checked.
 
+### Orbit and launcher release order (#1231)
+
+Orbit and orbit-launcher each release from their own pipeline, and each reads
+something the other produced. Release them in this order, every time, so
+neither side waits for the other (the v0.3.0 train lost an evening to each
+waiting for the other's release):
+
+1. **The Orbit change the launcher needs lands on Orbit's `dev` first.** The
+   launcher does not wait for an Orbit release.
+2. **The launcher tags from its own `dev`** (`vX.Y.Z`) once that change is on
+   Orbit's `dev`.
+3. **Orbit pins the tag.** `scripts/bump-launcher-pin.sh` writes the tag and
+   its commit into `launcher/pin.json`; that change lands on Orbit's `dev`
+   like any other. `build_launcher` builds the two archives from the pinned
+   tag, and `record_image` copies the pin's tag and commit into the manifest.
+4. **One `dev` -> `preview` run.** It produces the pair the launcher proves
+   against.
+5. **The launcher proves against that preview's manifest and signature**: its
+   live job reads them from that `preview` pipeline, not from a release.
+
+What each side reads:
+
+| Side | Reads | From |
+| --- | --- | --- |
+| Orbit | the launcher tag and its commit | `launcher/pin.json` (written by `scripts/bump-launcher-pin.sh` from the launcher's tag) |
+| Orbit | `orbit-launcher_linux_amd64.tar.gz`, `orbit-launcher_linux_arm64.tar.gz` | `build_launcher`, built from the pinned tag |
+| Launcher | `orbit-release-manifest.json` | the `record_image` job artifact of the `preview` pipeline (`.orbit-supply-chain/orbit-release-manifest.json`) |
+| Launcher | `orbit-release-manifest.json.sig` | the `sign_evidence` job artifact of the same pipeline (`.orbit-supply-chain/orbit-release-manifest.json.sig`) |
+
+The launcher never needs an Orbit release to tag, and Orbit never needs a
+launcher run to promote: the launcher's proof follows the preview run rather
+than gating it.
+
 ## Required CI/CD variables
 
 The owner creates these under GitLab Settings > CI/CD > Variables, masked,
@@ -1081,6 +1222,15 @@ The signing key material is stricter still. It is not a CI/CD variable at
 all, but files on the `orbit-signing` runner's host that only the signing
 job's runner mounts; see "Validation evidence and the publication split"
 above.
+
+Never create these, and delete any that exist:
+
+- `COSIGN_PUBLIC_KEY`, or any other `COSIGN_*` variable. The release key is
+  the committed `cosign.pub`; every verifier refuses to run while
+  `COSIGN_PUBLIC_KEY` is set, even empty (see "Which public key is trusted").
+- `ORBIT_PUBLISH_REHEARSAL` or `ORBIT_REHEARSAL_PUBLIC_KEY`. Only
+  `scripts/ci/publish-rehearsal.sh` sets them, for its own steps; set
+  anywhere else they make the verifiers refuse.
 
 ## Supported install targets
 

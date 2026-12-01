@@ -80,6 +80,7 @@ main_launcher() {
   cell_old_install
   cell_seed
   cell_shape after_install
+  cell_backups_before
   cell_update_launcher
   cell_assert
 }

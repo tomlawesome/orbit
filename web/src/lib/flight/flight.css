@@ -126,15 +126,18 @@ body[data-state="incomplete"] #dawn .state{margin-top:18px}
    transitions, never a cut. */
 body.lit[data-state="unconfigured"] #dawn .dawnlayer,
 body.lit[data-state="failed"] #dawn .dawnlayer,
+body.lit[data-state="unreached"] #dawn .dawnlayer,
 body.lit[data-state="incomplete"] #dawn .dawnlayer,
 body.lit[data-state="refused"] #dawn .dawnlayer{opacity:.32}
 body.lit[data-state="unconfigured"] #dawn .rays,
 body.lit[data-state="failed"] #dawn .rays,
+body.lit[data-state="unreached"] #dawn .rays,
 body.lit[data-state="incomplete"] #dawn .rays,
 body.lit[data-state="refused"] #dawn .rays,
 body.lit[data-state="starting"] #dawn .rays{opacity:0}
 body.lit[data-state="unconfigured"] #dawn .sunpt,
 body.lit[data-state="failed"] #dawn .sunpt,
+body.lit[data-state="unreached"] #dawn .sunpt,
 body.lit[data-state="incomplete"] #dawn .sunpt,
 body.lit[data-state="refused"] #dawn .sunpt{opacity:.38}
 /* waking: the pre-dawn swells and ebbs — morning visibly trying, with no
@@ -147,6 +150,7 @@ body.lit[data-state="starting"] #dawn .sunpt{opacity:.6}
    (#1253 ruling 2); the night side (`.pre`) stays fully in */
 body.lit[data-state="unconfigured"] #dawn .earth .up.in,
 body.lit[data-state="failed"] #dawn .earth .up.in,
+body.lit[data-state="unreached"] #dawn .earth .up.in,
 body.lit[data-state="incomplete"] #dawn .earth .up.in,
 body.lit[data-state="refused"] #dawn .earth .up.in{opacity:.35}
 body.lit[data-state="starting"] #dawn .earth .up.in{opacity:.45;

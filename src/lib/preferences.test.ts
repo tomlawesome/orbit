@@ -91,6 +91,12 @@ describe("personalisation preferences", () => {
   it("rejects duplicate section identifiers", () => {
     expect(sectionPreferenceSchema.safeParse([defaultSections[0], defaultSections[0]]).success).toBe(false);
   });
+
+  it("takes 12 sections and refuses 13 (#1391)", () => {
+    const sectionsOf = (count: number) => Array.from({ length: count }, (_, index) => ({ ...defaultSections[0], id: `section-${index}`, name: `Section ${index}` }));
+    expect(sectionPreferenceSchema.safeParse(sectionsOf(12)).success).toBe(true);
+    expect(sectionPreferenceSchema.safeParse(sectionsOf(13)).success).toBe(false);
+  });
 });
 
 describe("effectiveReminderOffsets (#1151 A4-F1)", () => {

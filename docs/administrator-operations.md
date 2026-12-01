@@ -231,6 +231,22 @@ While the instance is closed but healthy, `/api/health` answers `200` with
 `status: maintenance`. Orchestrators keep routing traffic to it and do not
 restart it. Only a real dependency failure answers `503 degraded`.
 
+### Starting and ending maintenance from the host
+
+You can also close the instance from the host, with no one signed in:
+
+```sh
+bash scripts/start-maintenance.sh [--notice "Back at noon"] [--until 2026-12-01T12:00:00Z]
+```
+
+`--notice` is the text users see (1 to 500 characters; the default says Orbit
+is closed for maintenance and will be back soon). `--until` is the expected
+end, as an RFC 3339 time with an offset or `Z`, and must be in the future.
+Running it while maintenance is already on changes nothing and succeeds. It is
+audited like the ending script below, with no actor and `origin: operator_shell`.
+Both scripts end by printing one `maintenance action=...` line that programs
+read; see `docs/engine-events.md`.
+
 ### The emergency path, when OIDC itself is down
 
 If no administrator can sign in, reopen the instance from the host:
@@ -627,6 +643,14 @@ neither is a copy the SMTP retirement still needs (one named by
 `.orbit-smtp-retirement`, or a marked copy while the retirement is still
 due). `moved/`, `engine/` and `originals/`, recovery bundles, `backup.sh`
 archives and anything outside `orbit-install-backups/` are never touched.
+While an update is unfinished, its dated folder holds `update-record`, the
+record of how far it got, and `files/`, its copy of the files it replaced
+(`.env-orbit` and `.orbit-secrets/` among them), which a rollback puts back;
+both go once the update is healthy or rolled back, and a folder with an
+`update-record` in it is never offered. When a later update sets a stopped
+update's record aside as `update-record.stopped`, that folder, with its
+`files/` and `update-added/` (no link anywhere inside), is offered with the
+other undo copies.
 
 - **On a terminal** (the terminal can be opened and the update's messages
   go to it), after the list the update says plainly that removing them is
@@ -975,13 +999,17 @@ instance, and its passphrase in a password manager or on paper — never both
 together. That separation is what stops anyone who gets hold of the file alone
 from being able to use it.
 
-The administration screen shows a "No recovery bundle exported" card until a
-bundle has been recorded, and again after every `DOCUMENT_KEK` rotation,
-because a bundle wrapped under the previous key can no longer recover the
-current one. The card is a reminder, not a gate: it never blocks use of the
-instance, and it clears the moment `export-recovery-bundle.sh` completes.
+The administration screen shows a "No recovery bundle exported" line, in amber
+at the top, until a bundle has been recorded, and again after every
+`DOCUMENT_KEK` rotation, because a bundle wrapped under the previous key can no
+longer recover the current one. The line is a reminder, not a gate: it never
+blocks use of the instance, and it clears the moment
+`export-recovery-bundle.sh` completes. Any administrator can dismiss it for
+themselves (press "dismiss", then press again to confirm); it stays away until
+the next completed key rotation brings it back, unless a bundle has been
+recorded by then.
 
-![The "No recovery bundle exported" card, persistent until a bundle is recorded](images/admin-no-recovery-bundle.png)
+![The "No recovery bundle exported" warning on the administration page](images/admin-no-recovery-bundle.png)
 
 To use a recovery bundle, run `bash scripts/import-recovery-bundle.sh
 <recovery.tar>` (it asks for the passphrase, then for `IMPORT RECOVERY`, then

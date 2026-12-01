@@ -234,7 +234,7 @@ export async function stageAdministration(page, { mailbox = false, recoverable =
     await route.fulfill({ response, json: body });
   });
   await page.route(`${APP}/api/admin/recovery-bundle`, (route) =>
-    route.fulfill({ json: { recoveryBundle: { exported: false, exportedAt: null } } }));
+    route.fulfill({ json: { recoveryBundle: { exported: false, exportedAt: null, rotationCompletedAt: null } } }));
 }
 
 /** @param {Page} page @param {string} text */

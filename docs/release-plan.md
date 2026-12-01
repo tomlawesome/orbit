@@ -184,8 +184,8 @@ orchestrator adds one when it opens.
 Milestone: [v0.3.11](https://gitlab.tomlawson.io/ai/orbit/-/milestones/38)
 
 A household can see what it spends on the things Orbit tracks, forwards and
-backwards: #983 (budget for renewals), #457 (cost over time), and #1619
-(the cost-estimate mark, which has no engine route today).
+backwards: #983 (budget for renewals) and #457 (cost over time). #1619
+removed the cost-estimate mark from items, which no engine route sent.
 
 ## v0.4.0 — Sign-in
 

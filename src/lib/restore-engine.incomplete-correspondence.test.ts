@@ -26,6 +26,8 @@ import {
 
 const STORAGE_KEY = "ab".repeat(32);
 const DOCUMENT_ID = "11111111-1111-4111-8111-111111111111";
+/** #1965: the image migration list the fakes here report and the preflights here pass. */
+const TEST_IMAGE_MIGRATIONS: readonly string[] = ["test-migration"];
 
 const sandboxes: string[] = [];
 afterEach(() => {
@@ -55,6 +57,7 @@ function adapterAnswering(reports: CorrespondenceReports, failing?: keyof Corres
     createStageDatabase: () => undefined,
     dropStageDatabase: () => undefined,
     restoreDumpToDatabase: () => true,
+    queryAppliedMigrations: () => [...TEST_IMAGE_MIGRATIONS],
     queryReport: (_database: string, query: string) => {
       const name = byQuery.get(query)!;
       if (name === failing) throw new RestoreEngineRefusal("A correspondence report did not run to completion.", "query-report-failed");
@@ -64,7 +67,7 @@ function adapterAnswering(reports: CorrespondenceReports, failing?: keyof Corres
 }
 
 function preflight(adapter: ReturnType<typeof adapterAnswering>): void {
-  preflightValidateBundle({ adapter, databaseDumpPath: "/unused", stagedDocumentsRoot: stagedTree(), stagingId: "1_2" });
+  preflightValidateBundle({ adapter, databaseDumpPath: "/unused", stagedDocumentsRoot: stagedTree(), stagingId: "1_2", imageMigrationHashes: TEST_IMAGE_MIGRATIONS });
 }
 
 describe("correspondence that could not be checked (#678)", () => {

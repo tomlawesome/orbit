@@ -35,8 +35,8 @@ import { runConfigurationCommand } from "../lib/configuration-migration";
 import { readinessReport } from "../lib/deployment-readiness";
 import { InstallTransaction, type ManagedPath } from "../lib/install-transaction";
 import { createInContainerAdapter, createReadOnlyQuery, preflightPostgresClient } from "../lib/in-container-adapter";
-import { runUpdatePreflight } from "../db/contract-preconditions";
-import { MigrationIntegrityError } from "../db/migration-integrity";
+import { runUpdateMeasure, runUpdatePreflight } from "../db/contract-preconditions";
+import { MigrationIntegrityError, readExpectedMigrationHashesSync } from "../db/migration-integrity";
 import {
   type BackupDockerAdapter,
   RecoveryBundleRefusal,
@@ -62,16 +62,18 @@ import {
   type CorrespondenceReports,
   type RestoreDockerAdapter,
   type RestoreDurabilityHooks,
+  answerRestoreOwnerCheck,
   deriveRestorePaths,
   recoverRestore,
 } from "../lib/restore-engine";
 import { formatEngineEventLine } from "../lib/engine-event";
 import { displayHostPaths } from "../lib/host-paths";
-import { type InstallOutcome, REPAIR_SIGNPOST, runInstall, runInterruptCleanups } from "../lib/install-orchestrator";
+import { type BackupRoom, type InstallOutcome, REPAIR_SIGNPOST, runInstall, runInterruptCleanups } from "../lib/install-orchestrator";
 import { type HostFacts, HostFactsRefusal, parseHostFacts } from "../lib/host-facts";
 import { HostOwnershipError, applyHostOwnership } from "../lib/host-ownership";
 import { type InstallTerminal, declined } from "../lib/install-terminal";
 import { DEPLOYMENT_ASSETS, DEPLOYMENT_ASSETS_ROOT, buildManagedPaths } from "../lib/deployment-assets";
+import type { DeploymentProfile, ScannerChoice } from "../lib/deployment-profile";
 import { LAUNCHER_CONFIG_TREE_ENV, LAUNCHER_CONFIG_TREE_UNAVAILABLE_ENV, handOverLauncherConfigTree } from "../lib/launcher-config-tree";
 import {
   ConfigureEngineRefusal,
@@ -712,7 +714,16 @@ function commandConfigureSetOidcSecret(deployDir: string): never {
   }
 }
 
+const SET_DEPLOYMENT_PROFILE_USAGE = "orbit: usage: orbit configure --set-deployment-profile <standard|processing>";
+
+/**
+ * `orbit configure --set-deployment-profile`: standard or processing. #1999
+ * (note 73480): a local-model profile is refused here, before its model is
+ * looked at, and not in setDeploymentProfile, which the install engine still
+ * calls for a deployment already on one.
+ */
 function commandConfigureSetDeploymentProfile(deployDir: string, preset: string, model: string | undefined): never {
+  if (preset === "ai" || preset === "full") fail("orbit: local-model profiles are not offered yet; choose standard or processing.");
   try {
     const message = setDeploymentProfile(deployDir, preset, model);
     process.stdout.write(`${message}\n`);
@@ -722,7 +733,7 @@ function commandConfigureSetDeploymentProfile(deployDir: string, preset: string,
       // Mirrors configure.sh's own `return 2` (usage error) for an invalid
       // preset/model shape, distinct from every other refusal's exit 1.
       if (error.code === "deployment-profile-invalid") {
-        usageExit("orbit: usage: orbit configure --set-deployment-profile <standard|processing|ai|full> [MODEL]");
+        usageExit(SET_DEPLOYMENT_PROFILE_USAGE);
       }
       fail(`orbit: ${error.message}`);
     }
@@ -772,9 +783,7 @@ function commandConfigure(deployDir: string, args: string[]): never {
       commandConfigureSetOidcSecret(deployDir);
       break;
     case "--set-deployment-profile": {
-      if (rest.length < 1 || rest.length > 2) {
-        usageExit("orbit: usage: orbit configure --set-deployment-profile <standard|processing|ai|full> [MODEL]");
-      }
+      if (rest.length < 1 || rest.length > 2) usageExit(SET_DEPLOYMENT_PROFILE_USAGE);
       const [preset, model] = rest;
       commandConfigureSetDeploymentProfile(deployDir, preset, model);
       break;
@@ -785,7 +794,7 @@ function commandConfigure(deployDir: string, args: string[]): never {
       break;
     default:
       usageExit(
-        `orbit: unknown option ${first} (usage: orbit configure [--init|--set-oidc-secret|--set-deployment-profile PRESET [MODEL]|--set-scanner on|off|--preflight ...|--migrate ...])`,
+        `orbit: unknown option ${first} (usage: orbit configure [--init|--set-oidc-secret|--set-deployment-profile PRESET|--set-scanner on|off|--preflight ...|--migrate ...])`,
       );
   }
 }
@@ -909,6 +918,7 @@ function commandBackup(deployDir: string, args: string[], directories: BackupRes
     backupDirectory: paths.backupDirectory,
     documentKekHex: () => readDocumentKekHex(paths.documentKekFile),
     documentKekFile: paths.documentKekFile,
+    deploymentDirectory: deployDir,
     adapter,
     now: new Date(),
   });
@@ -916,20 +926,47 @@ function commandBackup(deployDir: string, args: string[], directories: BackupRes
   process.exit(0);
 }
 
+/** Where this image's migrations live: boot's resolveMigrationsFolder (src/server/boot.ts), resolved against the image's working directory. */
+function imageMigrationsFolder(): string {
+  return resolve(process.env.DRIZZLE_MIGRATIONS_PATH ?? "drizzle");
+}
+
+/**
+ * #1965: this image's own migration hashes, read with the reader boot's
+ * integrity check uses, so the restore preflight and boot compare a backup's
+ * journal against the same list. An image whose list cannot be read refuses
+ * before anything is staged.
+ */
+function readImageMigrationHashes(): string[] {
+  try {
+    return readExpectedMigrationHashesSync(imageMigrationsFolder()).map((entry) => entry.hash);
+  } catch {
+    fail("orbit: preflight/migrations failed; this Orbit's own migration list couldn't be read. Nothing was changed.");
+  }
+}
+
 function commandRestore(deployDir: string, args: string[], directories: BackupRestoreDirectories): never {
   requireDeploymentContext("restore");
   const paths = resolveBackupRestorePaths(deployDir, directories);
-  const restorePaths = deriveRestorePaths(paths.backupDirectory, paths.documentKekFile);
+  const restorePaths = deriveRestorePaths(paths.backupDirectory, paths.documentKekFile, deployDir);
   const adapter = createInContainerAdapter();
   const { hooks, testHooks } = restoreTestHooksFromEnvironment();
+  // #2014: only exactly `yes` claims a journal that names no install; the engine decides that.
+  const restoreClaim = process.env.ORBIT_RESTORE_CLAIM;
 
-  const usage = "orbit: usage: orbit restore [--yes] <backup.tar> | orbit restore --preflight <backup.tar> | orbit restore --recover | orbit restore --finish";
+  const usage =
+    "orbit: usage: orbit restore [--yes] <backup.tar> | orbit restore [--owner-check] --preflight <backup.tar> | orbit restore [--owner-check] --recover | orbit restore [--owner-check] --finish | orbit restore --owner-check";
   let yesFlag = false;
   let recoverMode = false;
   let finishMode = false;
   let preflightOnly = false;
+  let ownerCheck = false;
   let backupFile: string | undefined;
   for (const arg of args) {
+    if (arg === "--owner-check") {
+      ownerCheck = true;
+      continue;
+    }
     if (arg === "--yes") {
       yesFlag = true;
       continue;
@@ -955,25 +992,43 @@ function commandRestore(deployDir: string, args: string[], directories: BackupRe
   // --preflight only validates (amendment E3a): it never asks, so --yes has
   // nothing to answer, and it never recovers.
   if (preflightOnly && (yesFlag || recoverMode)) fail("orbit: usage: --preflight accepts neither --yes nor --recover");
+  // #2014: restore.sh asks whose restore it is before it writes its marker or
+  // stops Orbit. Exit 0 is "go on"; a refusal is printed like any other. With
+  // --preflight the bundle check follows in the same run.
+  if (ownerCheck && yesFlag) fail("orbit: usage: --owner-check does not accept --yes");
+  if (ownerCheck && !preflightOnly && backupFile !== undefined) fail("orbit: usage: --owner-check takes a backup only with --preflight");
 
   // The shell runs --finish once Orbit is healthy on the restored data.
   if (finishMode) {
     if (backupFile !== undefined || yesFlag || recoverMode || preflightOnly) fail("orbit: usage: --finish accepts no other arguments");
-    runFinishRestore({ paths: restorePaths });
+    if (ownerCheck) {
+      answerRestoreOwnerCheck(restorePaths, "finish", restoreClaim);
+      process.exit(0);
+    }
+    runFinishRestore({ paths: restorePaths, restoreClaim });
     process.exit(0);
   }
 
   if (recoverMode) {
     if (backupFile !== undefined || yesFlag) fail("orbit: usage: --recover accepts no other arguments");
+    if (ownerCheck) {
+      answerRestoreOwnerCheck(restorePaths, "recover", restoreClaim);
+      process.exit(0);
+    }
     const workDir = mkdtempSync(join(tmpdir(), "orbit-restore-recover-"));
     withScratchDirectory(workDir, () => {
-      runRecoverRestore({ adapter, paths: restorePaths, workDir, hooks });
+      runRecoverRestore({ adapter, paths: restorePaths, workDir, hooks, restoreClaim });
       writeResult("Orbit recovery completed; the prior database, document tree, and key state were restored.");
     });
     process.exit(0);
   }
 
+  if (ownerCheck) {
+    answerRestoreOwnerCheck(restorePaths, "restore", restoreClaim);
+    if (!preflightOnly) process.exit(0);
+  }
   if (backupFile === undefined) fail(usage);
+  const imageMigrationHashes = readImageMigrationHashes();
   const documentKekHex = readDocumentKekHex(paths.documentKekFile);
   preflightPostgresClient();
   const workDir = mkdtempSync(join(tmpdir(), "orbit-restore-"));
@@ -983,12 +1038,14 @@ function commandRestore(deployDir: string, args: string[], directories: BackupRe
       documentKekHex,
       paths: restorePaths,
       adapter,
+      imageMigrationHashes,
       workDir,
       confirm: makeRestoreConfirmer(yesFlag),
       confirmedByYesFlag: yesFlag,
       hooks,
       testHooks,
       preflightOnly,
+      restoreClaim,
     });
     // A passed preflight prints nothing: restore.sh goes on to stop Orbit.
     if (!preflightOnly) writeResult("Orbit restore completed successfully.");
@@ -1009,6 +1066,7 @@ function commandExportRecoveryBundle(deployDir: string, args: string[], director
     // export-recovery-bundle.sh asked only once the source bundle had passed --verify.
     collectPassphrase: collectRecoveryPassphraseWithConfirmation,
     backupDirectory: paths.backupDirectory,
+    deploymentDirectory: deployDir,
     adapter,
     now: new Date(),
   });
@@ -1033,10 +1091,13 @@ function commandImportRecoveryBundle(deployDir: string, args: string[], director
     passphrase: collectImportPassphrase,
     liveDocumentKekFile: paths.documentKekFile,
     backupDirectory: paths.backupDirectory,
+    deploymentDirectory: deployDir,
     adapter,
+    imageMigrationHashes: readImageMigrationHashes(),
     importConfirmed: () => collectImportConfirmation(recoveryBundlePath),
     confirmRestore: makeRestoreConfirmer(false),
     beforeRestore: preflightPostgresClient,
+    checkPostgresClient: preflightPostgresClient,
     hooks,
     testHooks,
     preflightOnly,
@@ -1077,9 +1138,42 @@ function blockUntil(predicate: () => boolean, pollMs = 25): void {
 // #295 slice 1's interruption characterization test. Never invoked by any
 // shipped install/update/check flow, and deliberately undocumented in the
 // usage message below.
+// #1988 ruling Q: the test stop point inside the engine's copy of the
+// originals, ORBIT_INSTALL_TEST_STOP_IN_COPY=<n>:<marker file>, read from the
+// environment as the other ORBIT_INSTALL_TEST_* kill points are (production
+// install.sh passes none of them). Once <n> managed paths are copied it
+// writes its pid to the marker file and waits for a signal to kill it (two
+// minutes at most, as the fake docker's own hang; then the start fails).
+function stopInCopyHook(): ((copied: number) => void) | undefined {
+  const match = /^([1-9][0-9]{0,3}):(\/.+)$/u.exec(process.env.ORBIT_INSTALL_TEST_STOP_IN_COPY ?? "");
+  if (!match) return undefined;
+  const stopAt = Number(match[1]);
+  const marker = match[2];
+  return (copied) => {
+    if (copied !== stopAt) return;
+    writeFileSync(marker, String(process.pid));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120_000);
+    throw new Error("The test stop point inside the copy was never killed.");
+  };
+}
+
+// #2010: the test stop point between the rename of the copy to
+// rollback/original and its sign, ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN=<marker
+// file>. It writes its pid to the marker file and waits for a signal to kill
+// it, as the stop point inside the copy does.
+function stopBeforeSignHook(): (() => void) | undefined {
+  const marker = process.env.ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN ?? "";
+  if (!marker.startsWith("/")) return undefined;
+  return () => {
+    writeFileSync(marker, String(process.pid));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120_000);
+    throw new Error("The test stop point before the sign was never killed.");
+  };
+}
+
 function commandInstallTransactionRehearse(scenarioPath: string): never {
   const scenario = JSON.parse(readFileSync(scenarioPath, "utf8")) as RehearsalScenario;
-  const transaction = InstallTransaction.begin(scenario.targetDir, scenario.managedPaths);
+  const transaction = InstallTransaction.begin(scenario.targetDir, scenario.managedPaths, { afterPathCopied: stopInCopyHook(), beforeSign: stopBeforeSignHook() });
   try {
     for (const step of scenario.steps) {
       switch (step.kind) {
@@ -1167,6 +1261,9 @@ function lookupReportField(reports: CorrespondenceReports, query: string): strin
   return reports[entry[0]];
 }
 
+/** The rehearsal's fake database has no journal of its own: it reports, and the rehearsal's image expects, this one list (#1965). */
+const REHEARSAL_MIGRATION_HASHES: readonly string[] = ["rehearsal-migration"];
+
 class RestoreRehearsalFakeAdapter implements RestoreDockerAdapter {
   private readonly stageContents = new Map<string, CorrespondenceReports>();
   private appRunning = true;
@@ -1230,6 +1327,12 @@ class RestoreRehearsalFakeAdapter implements RestoreDockerAdapter {
     const reports = this.stageContents.get(name);
     if (!reports) throw new Error("orbit: rehearsal fake adapter has no staged content for this database name");
     return lookupReportField(reports, query);
+  }
+  queryAppliedMigrations(): string[] {
+    return [...REHEARSAL_MIGRATION_HASHES];
+  }
+  restoreMigrationJournalToDatabase(): boolean {
+    return true;
   }
   queryActiveReport(query: string): string {
     const blob = JSON.parse(readFileSync(this.liveDatabaseFile, "utf8")) as { reports: CorrespondenceReports };
@@ -1335,6 +1438,7 @@ function commandRestoreEngineRehearse(scenarioPath: string): never {
       documentKekHex,
       paths,
       adapter,
+      imageMigrationHashes: REHEARSAL_MIGRATION_HASHES,
       workDir,
       confirm: () => true,
       testHooks: {
@@ -1431,10 +1535,57 @@ function guidedIoFor(terminal: InstallTerminal | undefined): GuidedPromptIo | un
   };
 }
 
+/**
+ * A plan value as install.sh prints it on the plan line (#1984): UTF-8,
+ * every byte outside A-Z a-z 0-9 and `/ . _ ~ -` as %XX, so a value has no
+ * space, `=`, `%` or control character of its own; decodeURIComponent
+ * gives it back.
+ */
+function percentEncodePlanValue(value: string): string {
+  let encoded = "";
+  for (const byte of Buffer.from(value, "utf8")) {
+    const char = String.fromCharCode(byte);
+    encoded += /^[A-Za-z0-9/._~-]$/u.test(char) ? char : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+  }
+  return encoded;
+}
+
 function outcomeLines(outcome: InstallOutcome): string[] {
   const clean = (value: string) => value.replace(/[\r\n]+/g, " ");
   switch (outcome.status) {
     case "ok":
+      if (outcome.choice) {
+        // #2001: a choosing run's update: what was chosen, no plan and no plan facts.
+        return [
+          "status=ok",
+          "choice=1",
+          `action=${outcome.action}`,
+          `recreate=${outcome.recreate ? 1 : 0}`,
+          ...(outcome.configure ? ["configure=1", `profile=${outcome.profile}`, `scanner=${outcome.scanner}`] : []),
+        ];
+      }
+      if (outcome.plan) {
+        return [
+          "status=ok",
+          "plan=1",
+          `action=${outcome.action}`,
+          `profile=${outcome.profile}`,
+          `scanner=${outcome.scanner}`,
+          // #1998: a Configure's plan; profile and scanner are its answers.
+          ...(outcome.configure ? ["configure=1"] : []),
+          `from-version=${outcome.fromVersion}`,
+          `from-digest=${outcome.fromDigest}`,
+          `from-profile=${outcome.fromProfile}`,
+          `from-scanner=${outcome.fromScanner}`,
+          `to-version=${outcome.toVersion}`,
+          `to-digest=${outcome.toDigest}`,
+          `folder=${percentEncodePlanValue(outcome.folder)}`,
+          `backup-dir=${percentEncodePlanValue(outcome.backupDir)}`,
+          `database-volume=${outcome.databaseVolume ?? ""}`,
+          `recreate=${outcome.recreate ? 1 : 0}`,
+          `missing-config=${outcome.missingConfig.join(" ")}`,
+        ];
+      }
       return [
         "status=ok",
         `fresh=${outcome.fresh ? 1 : 0}`,
@@ -1501,10 +1652,10 @@ const UPDATE_PREFLIGHT_USAGE = "orbit: usage: orbit update --preflight --dir <de
  * `orbit update --preflight --dir <deployment>` (#1779, note 58520 A): run by
  * install.sh as a compose one-off on orbit-app, from the new image, while the
  * old version still runs. Asks the live database whether this release's
- * contract migrations would refuse. stdout: `update-preflight: ready` (exit
- * 0), or a blocked line per precondition and its remedy (exit 1). Anything
- * else is exit 2 with a bounded reason: no SQL, no connection string. Sends
- * only reads.
+ * contract migrations would refuse. stdout: `update-preflight: ready` (exit 0),
+ * or a blocked line per precondition and its remedy (exit 1). Anything else is
+ * exit 2 with a bounded reason: no SQL, no connection string. Sends only
+ * reads. Readiness only: the backup's sizes come from `--measure` (#1986).
  */
 function commandUpdatePreflight(deployDirArg: string | undefined, args: string[]): void {
   if (!isRunningAsEngineContainer()) fail("orbit: update runs only inside the Orbit image, started by scripts/install.sh.");
@@ -1515,17 +1666,60 @@ function commandUpdatePreflight(deployDirArg: string | undefined, args: string[]
   const unchecked = (reason: string): never => usageExit(`orbit: the database's readiness for this release could not be checked; ${reason}`);
   runUpdatePreflight({
     query: createReadOnlyQuery(),
-    migrationsFolder: resolve(process.env.DRIZZLE_MIGRATIONS_PATH ?? "drizzle"),
+    migrationsFolder: imageMigrationsFolder(),
+    emit: (line) => process.stdout.write(`${line}\n`),
   }).then(
-    (result) => {
-      process.stdout.write(`${result.lines.join("\n")}\n`);
-      process.exit(result.exitCode);
-    },
+    (result) => process.exit(result.exitCode),
     (error: unknown) => {
       if (error instanceof RestoreEngineRefusal) unchecked(error.message);
       if (error instanceof MigrationIntegrityError) unchecked("this image's migrations could not be read.");
       unchecked("a query did not return the expected answer.");
     },
+  );
+}
+
+const UPDATE_MEASURE_USAGE = "orbit: usage: orbit update --measure --dir <deployment>";
+
+/** One measurement of `orbit update --measure`, any failure of it refused with `reason` (#1986). */
+function measuredOrRefused(measurement: () => number, reason: string): number {
+  try {
+    return measurement();
+  } catch {
+    throw new RestoreEngineRefusal(reason, "capacity-measurement-invalid");
+  }
+}
+
+/**
+ * `orbit update --measure --dir <deployment>` (#1986, the note "measuring
+ * becomes its own step"): run by install.sh as a second compose one-off on
+ * orbit-app, from the new image, after a ready preflight and with no time
+ * limit. Measures what the update's backup needs room for, as the restore
+ * capacity check measures it, in a read-only session; a document folder it
+ * cannot read fails the measurement, never shortens it. stdout, each line as
+ * it is decided (a pipe write is synchronous on Linux, so progress is out
+ * while the walk runs): `update-measure: database`, `update-measure: documents
+ * entries=<n>` as the walk moves, then `update-measure: sizes database=<bytes>
+ * documents=<bytes>` (exit 0). A failed measurement exits 1 with a bounded
+ * reason and no sizes line.
+ */
+function commandUpdateMeasure(deployDirArg: string | undefined, args: string[]): void {
+  if (!isRunningAsEngineContainer()) fail("orbit: update runs only inside the Orbit image, started by scripts/install.sh.");
+  if (args.length !== 0) usageExit(UPDATE_MEASURE_USAGE);
+  if (!deployDirArg) usageExit(`orbit: update --measure requires --dir <deployment> (${UPDATE_MEASURE_USAGE.slice("orbit: ".length)})`);
+  const targetDir = resolve(deployDirArg);
+  if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) usageExit("orbit: update --measure: the deployment directory is not a directory.");
+  const adapter = createInContainerAdapter({ env: { ...process.env, PGOPTIONS: "-c default_transaction_read_only=on" }, strictDocumentWalk: true });
+  runUpdateMeasure({
+    // The measuring run's own words: the adapter's refusals are the restore capacity check's ("preflight/capacity failed; ...").
+    capacity: {
+      measureLiveDatabaseSizeBytes: () => measuredOrRefused(() => adapter.measureLiveDatabaseSizeBytes(), "the database's size could not be read."),
+      measureLiveDocumentTreeKib: (onEntries) => measuredOrRefused(() => adapter.measureLiveDocumentTreeKib(onEntries), "the documents could not be measured."),
+    },
+    emit: (line) => process.stdout.write(`${line}\n`),
+  }).then(
+    (result) => process.exit(result.exitCode),
+    (error: unknown) =>
+      fail(`orbit: update --measure: the database and documents could not be measured; ${error instanceof RestoreEngineRefusal ? error.message : "a measurement did not return a whole number."}`),
   );
 }
 
@@ -1537,6 +1731,10 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
   if (!deployDirArg) fail(`orbit: ${command} requires --dir <deployment>`);
   let requestedAction: "install" | "update" | undefined = command === "update" ? "update" : "install";
   let outcomePath: string | undefined;
+  let planOnly = false;
+  let planned = false;
+  let chooseOnly = false;
+  const usage = `orbit: usage: orbit ${command} --dir <deployment> [--action install|update|auto] [--plan|--planned|--choose] [--outcome FILE]`;
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
     const value = args[index + 1];
@@ -1546,10 +1744,127 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
     } else if (flag === "--outcome" && value) {
       outcomePath = value;
       index += 1;
+    } else if (flag === "--plan") {
+      planOnly = true;
+    } else if (flag === "--planned") {
+      planned = true;
+    } else if (flag === "--choose") {
+      chooseOnly = true;
     } else {
-      usageExit(`orbit: usage: orbit ${command} --dir <deployment> [--action install|update|auto] [--outcome FILE]`);
+      usageExit(usage);
     }
   }
+  // #1984: a plan is an update's plan stage only, always `--action update`
+  // (#2001). #2001 (replacing #1985 decision 1): the first run of an action
+  // the menu or auto-detect chooses is `--action auto --choose`, and nothing else.
+  if (planOnly && planned) usageExit(usage);
+  if (planOnly && requestedAction !== "update") usageExit(usage);
+  if (planned && requestedAction !== "update") usageExit(usage);
+  if (chooseOnly && (planOnly || planned || requestedAction !== undefined)) usageExit(usage);
+  // #1985 decision 4: the apply run is told where to keep the previous files.
+  const updateFilesDir = process.env.ORBIT_INSTALL_UPDATE_FILES_DIR;
+  if (planned && (updateFilesDir === undefined || updateFilesDir === "")) usageExit(usage);
+  // #1998: Configure's answers, which install.sh sets only for the plan run
+  // and the apply run of a Configure (#2001). Anywhere else (a choosing run
+  // included), or with another value, a usage error.
+  const configureProfile = process.env.ORBIT_INSTALL_CONFIGURE_PROFILE;
+  const configureScanner = process.env.ORBIT_INSTALL_CONFIGURE_SCANNER;
+  for (const [name, value, allowed] of [
+    ["ORBIT_INSTALL_CONFIGURE_PROFILE", configureProfile, ["standard", "processing"]],
+    ["ORBIT_INSTALL_CONFIGURE_SCANNER", configureScanner, ["on", "off"]],
+  ] as const) {
+    if (value === undefined) continue;
+    if (!planned && !planOnly) usageExit(`orbit: ${name} is set only by scripts/install.sh, for the plan or apply run of a Configure (--plan or --planned).\n${usage}`);
+    if (!(allowed as readonly string[]).includes(value)) usageExit(`orbit: ${name} must be ${allowed.join(" or ")}.`);
+  }
+  if (configureProfile !== undefined && process.env.ORBIT_INSTALL_PROFILE !== undefined) {
+    usageExit("orbit: ORBIT_INSTALL_CONFIGURE_PROFILE and ORBIT_INSTALL_PROFILE cannot both be set.");
+  }
+  // The update's backup folder as a host path, which install.sh resolved; shown, never opened here.
+  const backupDir = process.env.ORBIT_INSTALL_BACKUP_DIR;
+  if (backupDir !== undefined && backupDir !== "" && (!backupDir.startsWith("/") || /[\u0000-\u001f\u007f]/u.test(backupDir))) {
+    fail("orbit: ORBIT_INSTALL_BACKUP_DIR must be an absolute path.");
+  }
+  // The backup's room figures (#1986), which install.sh measured and worked
+  // out, for the review screen: all three or none, each a plain decimal byte
+  // count. The rollback figure is install.sh's; the engine never derives it.
+  const roomFigures = [process.env.ORBIT_INSTALL_BACKUP_NEEDS, process.env.ORBIT_INSTALL_BACKUP_FREE, process.env.ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS];
+  let backupRoom: BackupRoom | undefined;
+  if (roomFigures.some((figure) => figure !== undefined && figure !== "")) {
+    const decimal = /^(0|[1-9][0-9]{0,17})$/u;
+    if (!roomFigures.every((figure) => figure !== undefined && decimal.test(figure))) {
+      fail("orbit: ORBIT_INSTALL_BACKUP_NEEDS, ORBIT_INSTALL_BACKUP_FREE and ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS must all be byte counts.");
+    }
+    const [needsBytes, freeBytes, rollbackNeedsBytes] = roomFigures.map(Number);
+    backupRoom = { needsBytes, freeBytes, rollbackNeedsBytes };
+  }
+  // The plan's facts, which the apply run checks are still true (#1984 review); the folder comes percent-encoded, as the plan wrote it.
+  let plannedFacts:
+    | { fromVersion: string; fromDigest: string; toDigest: string; folder: string; fromProfile: DeploymentProfile; fromScanner: ScannerChoice }
+    | undefined;
+  if (planned) {
+    const fromVersion = process.env.ORBIT_INSTALL_PLANNED_FROM_VERSION;
+    const fromDigest = process.env.ORBIT_INSTALL_PLANNED_FROM_DIGEST;
+    const toDigest = process.env.ORBIT_INSTALL_PLANNED_TO_DIGEST;
+    const encodedFolder = process.env.ORBIT_INSTALL_PLANNED_FOLDER;
+    const fromProfile = process.env.ORBIT_INSTALL_PLANNED_FROM_PROFILE;
+    const fromScanner = process.env.ORBIT_INSTALL_PLANNED_FROM_SCANNER;
+    let folder: string | undefined;
+    try {
+      folder = encodedFolder ? decodeURIComponent(encodedFolder) : undefined;
+    } catch {
+      folder = undefined;
+    }
+    if (
+      !fromVersion ||
+      !fromDigest ||
+      !toDigest ||
+      folder === undefined ||
+      !folder.startsWith("/") ||
+      (fromProfile !== "standard" && fromProfile !== "processing" && fromProfile !== "ai" && fromProfile !== "full") ||
+      (fromScanner !== "on" && fromScanner !== "off")
+    ) {
+      fail("orbit: --planned needs the plan's facts (ORBIT_INSTALL_PLANNED_FROM_VERSION, _FROM_DIGEST, _TO_DIGEST, _FOLDER, _FROM_PROFILE and _FROM_SCANNER).");
+    }
+    plannedFacts = { fromVersion, fromDigest, toDigest, folder, fromProfile, fromScanner };
+  }
+  // #1988 (note 72943): a plan run that resumes an interrupted update, from
+  // install.sh's reading of its record. All four or none; the review only.
+  const resumeValues = [
+    process.env.ORBIT_INSTALL_RESUME_FROM_VERSION,
+    process.env.ORBIT_INSTALL_RESUME_FROM_DIGEST,
+    process.env.ORBIT_INSTALL_RESUME_BACKUP,
+    process.env.ORBIT_INSTALL_RESUME_BACKUP_TAKEN,
+  ];
+  let resume: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date } | undefined;
+  if (resumeValues.some((value) => value !== undefined && value !== "")) {
+    const [fromVersion, fromDigest, backupPath, taken] = resumeValues;
+    if (
+      !planOnly ||
+      fromVersion === undefined ||
+      !/^(none|v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$/u.test(fromVersion) ||
+      fromDigest === undefined ||
+      !/^(none|sha256:[0-9a-f]{64})$/u.test(fromDigest) ||
+      backupPath === undefined ||
+      !backupPath.startsWith("/") ||
+      /[\u0000-\u001f\u007f]/u.test(backupPath) ||
+      taken === undefined ||
+      !/^[0-9]{1,12}$/u.test(taken)
+    ) {
+      fail("orbit: ORBIT_INSTALL_RESUME_FROM_VERSION, _FROM_DIGEST, _BACKUP and _BACKUP_TAKEN are set only by scripts/install.sh, all four, for the plan run of a resumed update.");
+    }
+    resume = { fromVersion, fromDigest, backupPath, backupTakenAt: new Date(Number(taken) * 1000) };
+  }
+  // #1988: an earlier update's staging folder install.sh has read, named only
+  // for a plan-only run (--plan), which leaves it as it is: the record's own
+  // folder on a resume, or (ruling Q) an unfinished copy the full run would
+  // remove before a fresh one. Honoured only on a plan-only run; a name not of
+  // the engine's shape is not taken, and the folder is refused as any other.
+  // Ruling T: or the rollback's "do not start" guard with no record beside
+  // it, which the full run removes.
+  const planStagingName = process.env.ORBIT_INSTALL_RESUME_STAGING;
+  const planStaging =
+    planOnly && planStagingName !== undefined && /^\.orbit-install-staging\.(?:[A-Za-z0-9]{6}|rollback)$/u.test(planStagingName) ? planStagingName : undefined;
   const targetDir = resolve(deployDirArg);
   if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) fail(`orbit: ${targetDir} is not a directory.`);
 
@@ -1611,6 +1926,20 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       facts,
       assetsRoot,
       launcherConfigTree: process.env[LAUNCHER_CONFIG_TREE_ENV] || undefined,
+      planOnly,
+      chooseOnly,
+      planned,
+      plannedFacts,
+      updateFilesDir: planned ? updateFilesDir : undefined,
+      resume,
+      planStaging,
+      configureProfile: configureProfile as "standard" | "processing" | undefined,
+      configureScanner: configureScanner as "on" | "off" | undefined,
+      // #1998: install.sh's own finding, given to the choosing run of an action the menu chooses (#2001).
+      databaseDown: process.env.ORBIT_INSTALL_DATABASE_DOWN === "1",
+      machinePrompts,
+      backupDir: backupDir || undefined,
+      backupRoom,
     },
     {
       terminal,
@@ -1643,6 +1972,18 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       // put a committed folder back.
       afterTransactionCommitted:
         process.env.ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE === "transaction-committed"
+          ? () => {
+              process.kill(process.pid, "SIGKILL");
+            }
+          : undefined,
+      // #1988 ruling Q: inside the copy of the originals, after <n> paths.
+      afterPathCopied: stopInCopyHook(),
+      // #2010: between the rename to rollback/original and the sign.
+      beforeSign: stopBeforeSignHook(),
+      // #1988 (note 73076): inside the commit, the marker written and the
+      // previous files not yet moved to the update's files/ copy.
+      afterCommitMarkerWritten:
+        process.env.ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE === "commit-marker-written"
           ? () => {
               process.kill(process.pid, "SIGKILL");
             }
@@ -1695,7 +2036,13 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
  * unsure whether it worked may simply run it again.
  */
 function commandEndMaintenance(args: string[]): void {
-  if (args.length > 0) fail(`orbit: unknown option ${args[0]} (usage: orbit end-maintenance)`);
+  if (args.length > 0) usageExit(`orbit: unknown option ${args[0]} (usage: orbit end-maintenance)`);
+  exitOnInterrupt();
+  const eventLine = (result: string, cancelled: number, reason?: string): void => {
+    process.stdout.write(
+      `maintenance action=end result=${result}${reason ? ` reason=${reason}` : ""} cancelled=${cancelled}\n`,
+    );
+  };
   void (async () => {
     try {
       const [{ endMaintenanceFromOperatorShell }, { closeDatabase }] = await Promise.all([
@@ -1706,13 +2053,17 @@ function commandEndMaintenance(args: string[]): void {
         const { changed, cancelledWindows } = await endMaintenanceFromOperatorShell();
         if (!changed) {
           process.stdout.write("orbit: maintenance was not active; nothing to change\n");
-        } else if (cancelledWindows > 0) {
-          const plural = cancelledWindows === 1 ? "window" : "windows";
-          process.stdout.write(
-            `orbit: maintenance ended; cancelled ${cancelledWindows} due scheduled ${plural}\n`,
-          );
+          eventLine("not-active", 0);
         } else {
-          process.stdout.write("orbit: maintenance ended\n");
+          if (cancelledWindows > 0) {
+            const plural = cancelledWindows === 1 ? "window" : "windows";
+            process.stdout.write(
+              `orbit: maintenance ended; cancelled ${cancelledWindows} due scheduled ${plural}\n`,
+            );
+          } else {
+            process.stdout.write("orbit: maintenance ended\n");
+          }
+          eventLine("ended", cancelledWindows);
         }
       } catch {
         // Category only, like every other refusal this CLI surfaces: a
@@ -1721,10 +2072,15 @@ function commandEndMaintenance(args: string[]): void {
         // be pasting output to someone else. The container's logs hold the
         // detail if it is needed.
         process.stderr.write("orbit: end-maintenance failed; the database could not be updated\n");
+        eventLine("failed", 0, "database-unavailable");
         await closeDatabase().catch(() => {});
         process.exit(1);
       }
-      await closeDatabase();
+      // One event line per run: a failed close after a finished write is not a
+      // second outcome.
+      await closeDatabase().catch(() => {
+        process.stderr.write("orbit: end-maintenance: closing the database connection failed\n");
+      });
     } catch {
       // #1151 O1-R6: the dynamic import() above used to run outside any
       // try/catch, so a module-load failure (a broken image, a missing
@@ -1732,6 +2088,130 @@ function commandEndMaintenance(args: string[]): void {
       // command's own clean, bounded failure message. There is no
       // closeDatabase to call here -- a failed import never produced one.
       process.stderr.write("orbit: end-maintenance failed; the database could not be updated\n");
+      eventLine("failed", 0, "database-unavailable");
+      process.exit(1);
+    }
+  })();
+}
+
+/** Ctrl-C ends a one-off maintenance command with the shell's own 130. */
+function exitOnInterrupt(): void {
+  process.once("SIGINT", () => process.exit(130));
+}
+
+const DEFAULT_MAINTENANCE_NOTICE = "Orbit is closed for maintenance and will be back soon.";
+const RFC3339_TIMESTAMP =
+  /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:[Zz]|[+-](\d{2}):(\d{2}))$/u;
+
+/** An RFC 3339 timestamp whose fields are real: no 02-30, no T24:00:00, no leap second, no offset past 23:59. */
+function parseRfc3339(text: string): Date | null {
+  const match = RFC3339_TIMESTAMP.exec(text);
+  if (!match) return null;
+  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth) return null;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  if (match[7] !== undefined && (Number(match[7]) > 23 || Number(match[8]) > 59)) return null;
+  const parsed = new Date(text);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/**
+ * `orbit start-maintenance [--notice <text>] [--until <RFC 3339>]` (#1387):
+ * the host-side counterpart of end-maintenance, through the application's own
+ * `startMaintenanceFromOperatorShell` (null actor, `origin: operator_shell`).
+ *
+ * Arguments are checked before the database is touched. The last stdout line
+ * is the machine-readable `maintenance action=start ...` line (see
+ * docs/engine-events.md); `until=` names the end time of the window this
+ * command opened and is `none` otherwise. Idempotent: an instance already in
+ * maintenance exits 0 with `result=already-active`.
+ */
+function commandStartMaintenance(args: string[]): void {
+  let notice: string | undefined;
+  let untilText: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const flag = args[index];
+    if ((flag === "--notice" || flag === "--until") && index + 1 < args.length) {
+      if (flag === "--notice") notice = args[index + 1];
+      else untilText = args[index + 1];
+      index += 1;
+    } else {
+      usageExit(
+        `orbit: unknown or incomplete option ${flag} (usage: orbit start-maintenance [--notice <text>] [--until <RFC 3339 timestamp>])`,
+      );
+    }
+  }
+  exitOnInterrupt();
+  const eventLine = (result: string, until: Date | null, reason?: string): void => {
+    process.stdout.write(
+      `maintenance action=start result=${result}${reason ? ` reason=${reason}` : ""} until=${until ? until.toISOString() : "none"}\n`,
+    );
+  };
+  const refuse: (reason: string, message: string) => never = (reason, message) => {
+    process.stderr.write(`orbit: start-maintenance failed; ${message}\n`);
+    eventLine("failed", null, reason);
+    process.exit(1);
+  };
+
+  let until: Date | null = null;
+  if (untilText !== undefined) {
+    const parsed = parseRfc3339(untilText);
+    if (!parsed) {
+      refuse("until-invalid", "--until must be an RFC 3339 timestamp with an offset or Z");
+    } else if (parsed.getTime() <= Date.now()) {
+      refuse("until-in-past", "--until is in the past");
+    } else {
+      until = parsed;
+    }
+  }
+
+  void (async () => {
+    try {
+      const [{ startMaintenanceFromOperatorShell, requireMaintenanceBody }, { closeDatabase }] = await Promise.all([
+        import("../server/maintenance"),
+        import("../db"),
+      ]);
+      // The domain's own notice rules (length, lines, control characters),
+      // checked before the database is opened: nothing connects until the
+      // first query.
+      let body: string;
+      try {
+        body = requireMaintenanceBody(notice ?? DEFAULT_MAINTENANCE_NOTICE);
+      } catch {
+        refuse("notice-invalid", "the notice must be 1 to 500 characters, at most 8 lines, with no control characters");
+      }
+      try {
+        const { changed } = await startMaintenanceFromOperatorShell({ body, expectedEndAt: until });
+        if (changed) {
+          process.stdout.write("orbit: maintenance started\n");
+          eventLine("started", until);
+        } else {
+          process.stdout.write("orbit: maintenance was already active; nothing to change\n");
+          eventLine("already-active", null);
+        }
+      } catch (error) {
+        // Category only, as end-maintenance: a driver error can carry the
+        // connection string.
+        const code = (error as { code?: unknown } | null)?.code;
+        if (code === "maintenance_message_invalid") {
+          process.stderr.write("orbit: start-maintenance failed; the notice is not acceptable\n");
+          eventLine("failed", null, "notice-invalid");
+        } else {
+          process.stderr.write("orbit: start-maintenance failed; the database could not be updated\n");
+          eventLine("failed", null, "database-unavailable");
+        }
+        await closeDatabase().catch(() => {});
+        process.exit(1);
+      }
+      // One event line per run: a failed close after a finished write is not a
+      // second outcome.
+      await closeDatabase().catch(() => {
+        process.stderr.write("orbit: start-maintenance: closing the database connection failed\n");
+      });
+    } catch {
+      process.stderr.write("orbit: start-maintenance failed; the database could not be updated\n");
+      eventLine("failed", null, "database-unavailable");
       process.exit(1);
     }
   })();
@@ -1940,6 +2420,10 @@ function main(): void {
           commandUpdatePreflight(deployDirArg, commandArgs.filter((arg, index) => index !== commandArgs.indexOf("--preflight")));
           break;
         }
+        if (commandArgs.includes("--measure")) {
+          commandUpdateMeasure(deployDirArg, commandArgs.filter((arg, index) => index !== commandArgs.indexOf("--measure")));
+          break;
+        }
         commandInstallOrUpdate(command, deployDirArg, commandArgs);
         break;
       case "install":
@@ -1959,6 +2443,9 @@ function main(): void {
         break;
       case "end-maintenance":
         commandEndMaintenance(commandArgs);
+        break;
+      case "start-maintenance":
+        commandStartMaintenance(commandArgs);
         break;
       case "auth":
         commandAuth(commandArgs);
@@ -2000,7 +2487,7 @@ function main(): void {
 
 function failUsage(): never {
   fail(
-    "orbit: supported commands: check, configure [--init|--set-oidc-secret|--set-deployment-profile PRESET [MODEL]|--set-scanner on|off], backup, restore, export-recovery-bundle, import-recovery-bundle, end-maintenance, mail-sending-status, rewrap-kek --next-key-file <path>, auth recovery-link [--dir <deployment>] | install --dir <deployment> | update --dir <deployment> | update --preflight --dir <deployment>",
+    "orbit: supported commands: check, configure [--init|--set-oidc-secret|--set-deployment-profile PRESET|--set-scanner on|off], backup, restore, export-recovery-bundle, import-recovery-bundle, start-maintenance [--notice <text>] [--until <RFC 3339>], end-maintenance, mail-sending-status, rewrap-kek --next-key-file <path>, auth recovery-link [--dir <deployment>] | install --dir <deployment> | update --dir <deployment> | update --preflight --dir <deployment> | update --measure --dir <deployment>",
   );
 }
 

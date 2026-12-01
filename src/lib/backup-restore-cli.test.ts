@@ -63,12 +63,15 @@ import {
   verifyBackupBundle,
 } from "./backup-restore-cli";
 import {
+  BACKUP_BUNDLE_MEMBERS,
+  RECOVERY_BUNDLE_MEMBERS,
   RecoveryBundleRefusal,
   createTar,
   decryptDocumentKek,
   extractTar,
   isValidDocumentKekHex,
   validateRecoveryBundleLayout,
+  sha256File,
   validateRecoveryManifestFormatVersion,
   verifyRecoveryBundleChecksums,
 } from "./recovery-bundle";
@@ -85,6 +88,8 @@ import { CORRESPONDENCE_QUERIES, type CorrespondenceReports, type RestoreDockerA
 
 const DOCUMENT_ID = "11111111-1111-4111-8111-111111111111";
 const LIVE_KEK = "a".repeat(64);
+/** #1965: the image migration list every fake here reports and every restore here passes. */
+const TEST_IMAGE_MIGRATIONS: readonly string[] = ["test-migration"];
 const ORIGINAL_KEY = "c".repeat(64);
 const UPDATED_KEY = "d".repeat(64);
 
@@ -253,6 +258,17 @@ class FakeAdapter implements RestoreDockerAdapter {
   }
   resetScanRecoveryLeases(): boolean {
     return this.resetScanLeasesOk;
+  }
+  /** #1965: what the staged backup's migration journal reads as. */
+  appliedMigrations: string[] | null = [...TEST_IMAGE_MIGRATIONS];
+  queryAppliedMigrations(): string[] | null {
+    return this.appliedMigrations;
+  }
+  /** #1965: the stage databases the recovery import's early check restored a journal into, in order. */
+  readonly journalRestores: string[] = [];
+  restoreMigrationJournalToDatabase(name: string): boolean {
+    this.journalRestores.push(name);
+    return true;
   }
   queryReport(name: string, query: string): string {
     const reports = this.stageContents.get(name);
@@ -598,7 +614,7 @@ describe("stageAndPreflightRestoreBundle (restore.sh's prepare_staged_bundle, gu
     const adapter = new FakeAdapter(documentsRoot, ORIGINAL_KEY, 10);
 
     const workDir = mkdtempSync(join(sandbox, "stage-"));
-    const staged = stageAndPreflightRestoreBundle(bundlePath, LIVE_KEK, workDir, adapter, "test-staging-id");
+    const staged = stageAndPreflightRestoreBundle(bundlePath, LIVE_KEK, workDir, adapter, "test-staging-id", TEST_IMAGE_MIGRATIONS);
     expect(existsSync(join(staged.stagedDocumentsRoot, "objects", ORIGINAL_KEY.slice(0, 2), ORIGINAL_KEY.slice(2, 4), `${ORIGINAL_KEY}.bin`))).toBe(true);
   });
 
@@ -610,7 +626,7 @@ describe("stageAndPreflightRestoreBundle (restore.sh's prepare_staged_bundle, gu
     adapter.corruptStagePreflight = true;
 
     const workDir = mkdtempSync(join(sandbox, "stage-corrupt-"));
-    expect(() => stageAndPreflightRestoreBundle(bundlePath, LIVE_KEK, workDir, adapter, "test-staging-id-2")).toThrow(RestoreEngineRefusal);
+    expect(() => stageAndPreflightRestoreBundle(bundlePath, LIVE_KEK, workDir, adapter, "test-staging-id-2", TEST_IMAGE_MIGRATIONS)).toThrow(RestoreEngineRefusal);
   });
 });
 
@@ -635,6 +651,7 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
     const workDir = mkdtempSync(join(sandbox, "restore-run-"));
     const hooks = { checkpoint: 0, docs: 0, db: 0 };
     const result = runRestore({
+      imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
       backupTarPath: updateBundlePath,
       documentKekHex: LIVE_KEK,
       paths: restorePaths,
@@ -668,6 +685,7 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
       writeFileSync(rollbackFile, `${PRE_RESTORE_KEY}\n`, { mode: 0o600 });
       const updateBundlePath = buildBundle(join(sandbox, "update-source-finish"), UPDATED_KEY, 22, LIVE_KEK, join(sandbox, "update-backups-finish"));
       const result = runRestore({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         backupTarPath: updateBundlePath,
         documentKekHex: LIVE_KEK,
         paths: context.restorePaths,
@@ -680,38 +698,89 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
       return { ...context, rollbackFile };
     }
 
-    // #1943 A-S1: during a recovery import the checkpoint reads the key from the
-    // rollback copy; when that fails the mode check, the operator's fix is the
-    // live key file the message must name, not the rollback copy.
-    it("a key-mode refusal during a recovery import names the live key file, not the rollback copy (#1943 A-S1)", () => {
+    // #1990 A-F1 (supersedes #1943 A-S1's "name the live key"): the refusal
+    // names the file that was actually rejected. During a recovery import the
+    // checkpoint reads the rollback copy (the stashed previous key), so that is
+    // the file named; the live key only when it is the one rejected.
+    const refusalOf = (run: () => unknown): RestoreEngineRefusal => {
+      let refusal: unknown;
+      try {
+        run();
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal).toBeInstanceOf(RestoreEngineRefusal);
+      return refusal as RestoreEngineRefusal;
+    };
+
+    it("a key-mode refusal on the rollback copy names the rollback copy, not the live key (#1990 A-F1)", () => {
       const { documentKekFile, restorePaths, adapter } = setup();
       const rollbackFile = join(sandbox, "document-kek.import-rollback");
       writeFileSync(rollbackFile, `${PRE_RESTORE_KEY}\n`, { mode: 0o600 });
       chmodSync(rollbackFile, 0o644);
-      const updateBundlePath = buildBundle(join(sandbox, "update-source-a-s1"), UPDATED_KEY, 22, LIVE_KEK, join(sandbox, "update-backups-a-s1"));
+      const updateBundlePath = buildBundle(join(sandbox, "update-source-a-f1a"), UPDATED_KEY, 22, LIVE_KEK, join(sandbox, "update-backups-a-f1a"));
+      const { code, message } = refusalOf(() =>
+        runRestore({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
+          backupTarPath: updateBundlePath,
+          documentKekHex: LIVE_KEK,
+          paths: restorePaths,
+          adapter,
+          workDir: mkdtempSync(join(sandbox, "restore-run-a-f1a-")),
+          confirm: () => true,
+          rollbackDocumentKekFile: rollbackFile,
+        }),
+      );
+      expect(code).toBe("checkpoint-key-invalid");
+      expect(message).toContain("mode 0600");
+      expect(message).toContain(rollbackFile);
+      // The rollback path starts with the live path, so strip it before checking the live path is absent.
+      expect(message.replaceAll(rollbackFile, "")).not.toContain(documentKekFile);
+    });
 
-      let refusal: unknown;
-      try {
+    it("a rollback copy that is a symlink is refused naming the rollback copy (#1990 A-F1)", () => {
+      const { documentKekFile, restorePaths, adapter } = setup();
+      const rollbackFile = join(sandbox, "document-kek.import-rollback");
+      const target = join(sandbox, "rollback-target");
+      writeFileSync(target, `${PRE_RESTORE_KEY}\n`, { mode: 0o600 });
+      symlinkSync(target, rollbackFile);
+      const updateBundlePath = buildBundle(join(sandbox, "update-source-a-f1b"), UPDATED_KEY, 22, LIVE_KEK, join(sandbox, "update-backups-a-f1b"));
+      const { code, message } = refusalOf(() =>
         runRestore({
           backupTarPath: updateBundlePath,
           documentKekHex: LIVE_KEK,
           paths: restorePaths,
           adapter,
-          workDir: mkdtempSync(join(sandbox, "restore-run-a-s1-")),
+          workDir: mkdtempSync(join(sandbox, "restore-run-a-f1b-")),
           confirm: () => true,
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           rollbackDocumentKekFile: rollbackFile,
-        });
-      } catch (error) {
-        refusal = error;
-      }
+        }),
+      );
+      expect(code).toBe("checkpoint-key-invalid");
+      expect(message).toContain(rollbackFile);
+      expect(message.replaceAll(rollbackFile, "")).not.toContain(documentKekFile);
+    });
 
-      expect(refusal).toBeInstanceOf(RestoreEngineRefusal);
-      const { code, message } = refusal as RestoreEngineRefusal;
+    it("a key-mode refusal with no rollback copy names the live key (#1990 A-F1)", () => {
+      const { documentKekFile, restorePaths, adapter } = setup();
+      chmodSync(documentKekFile, 0o644);
+      const updateBundlePath = buildBundle(join(sandbox, "update-source-a-f1c"), UPDATED_KEY, 22, LIVE_KEK, join(sandbox, "update-backups-a-f1c"));
+      const { code, message } = refusalOf(() =>
+        runRestore({
+          backupTarPath: updateBundlePath,
+          documentKekHex: LIVE_KEK,
+          paths: restorePaths,
+          adapter,
+          workDir: mkdtempSync(join(sandbox, "restore-run-a-f1c-")),
+          confirm: () => true,
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
+        }),
+      );
       expect(code).toBe("checkpoint-key-invalid");
       expect(message).toContain("mode 0600");
-      // The rollback path starts with the live path, so a bare contains is not enough.
-      expect(message.replaceAll(rollbackFile, "")).toContain(documentKekFile);
-      expect(message).not.toContain(rollbackFile);
+      expect(message).toContain(documentKekFile);
+      expect(message).not.toContain("import-rollback");
     });
 
     it("a successful runRestore leaves the journal and the checkpoint directory on disk", () => {
@@ -773,6 +842,7 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
     let confirmCalled = false;
     expect(() =>
       runRestore({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         backupTarPath: updateBundlePath,
         documentKekHex: LIVE_KEK,
         paths: restorePaths,
@@ -797,6 +867,7 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
     let confirmCalled = false;
     expect(() =>
       runRestore({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         backupTarPath: updateBundlePath,
         documentKekHex: LIVE_KEK,
         paths: restorePaths,
@@ -820,6 +891,7 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
 
     expect(() =>
       runRestore({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         backupTarPath: updateBundlePath,
         documentKekHex: LIVE_KEK,
         paths: restorePaths,
@@ -834,6 +906,37 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
 
   // Amendment E3a: restore.sh runs this while Orbit is still up, so it must
   // change nothing live and leave nothing behind for the journal rule to read.
+  // #1965: the refusal is the engine's, so the shell prints it; it must come
+  // before the stop, the confirmation and the checkpoint, in both the
+  // `--preflight` run and the full one.
+  it.each([false, true])("refuses a backup made by a newer Orbit before confirm(), the stop or any checkpoint (preflightOnly %s, #1965)", (preflightOnly) => {
+    const { restorePaths, adapter } = setup();
+    adapter.appliedMigrations = [...TEST_IMAGE_MIGRATIONS, "a-later-migration"];
+    const updateBundlePath = buildBundle(join(sandbox, `newer-source-${preflightOnly}`), UPDATED_KEY, 22, LIVE_KEK, join(sandbox, `newer-backups-${preflightOnly}`));
+    let confirmCalled = false;
+    const run = () =>
+      runRestore({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
+        backupTarPath: updateBundlePath,
+        documentKekHex: LIVE_KEK,
+        paths: restorePaths,
+        adapter,
+        workDir: mkdtempSync(join(sandbox, "restore-newer-")),
+        preflightOnly,
+        confirm: () => {
+          confirmCalled = true;
+          return true;
+        },
+      });
+    expect(run).toThrow(expect.objectContaining({ code: "backup-newer-than-orbit" }));
+    expect(confirmCalled).toBe(false);
+    expect(adapter.stopCalls).toBe(0);
+    expect(existsSync(restorePaths.journalPath)).toBe(false);
+    expect(existsSync(restorePaths.restoreRoot)).toBe(false);
+    expect([...adapter.openStageDatabases]).toEqual([]);
+    expect(adapter.queryActiveReport(CORRESPONDENCE_QUERIES.crypto)).toBe(reportsFor(ORIGINAL_KEY, 10).crypto);
+  });
+
   describe("preflightOnly (the shell's `restore --preflight`, amendment E3a)", () => {
     it("passes a good bundle and returns before confirm(): no stop, no journal, no checkpoint, stage database dropped, lock released", () => {
       const { backupDirectory, restorePaths, adapter } = setup();
@@ -842,6 +945,7 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
       let confirmCalled = false;
 
       const result = runRestore({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         backupTarPath: updateBundlePath,
         documentKekHex: LIVE_KEK,
         paths: restorePaths,
@@ -882,6 +986,7 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
       let error: unknown;
       try {
         runRestore({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           backupTarPath: bundlePath,
           documentKekHex: LIVE_KEK,
           paths: restorePaths,
@@ -928,6 +1033,7 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
       const attempt = (preflightOnly: boolean): Error => {
         try {
           runRestore({
+            imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
             backupTarPath: otherKeyBundle,
             documentKekHex: LIVE_KEK,
             paths: restorePaths,
@@ -955,6 +1061,7 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
       const holder = holdLockInAnotherProcess(lockPath);
       try {
         const result = runRestore({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           backupTarPath: updateBundlePath,
           documentKekHex: LIVE_KEK,
           paths: restorePaths,
@@ -979,6 +1086,7 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
       writeFileSync(join(orphan, "database.dump"), "a full-size dump");
 
       const result = runRestore({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         backupTarPath: updateBundlePath,
         documentKekHex: LIVE_KEK,
         paths: restorePaths,
@@ -1029,6 +1137,7 @@ describe("leftover stage databases (#1316)", () => {
     documentKekHex: LIVE_KEK,
     paths: context.restorePaths,
     adapter: context.adapter,
+    imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
     workDir: mkdtempSync(join(sandbox, `leftover-run-${tag}-`)),
     confirm: () => true,
     ...extra,
@@ -1531,6 +1640,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
     const adapter = new FakeAdapter(liveDocumentsRoot, ORIGINAL_KEY, 10);
 
     const result = runImportRecoveryBundle({
+      imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
       recoveryBundlePath,
       passphrase,
       liveDocumentKekFile,
@@ -1546,6 +1656,293 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
     // The inner restore's journal stays until the shell has seen Orbit healthy and run `restore --finish` (#1316 O2-S1).
     const paths = deriveRestorePaths(backupDirectory, liveDocumentKekFile);
     expect(existsSync(paths.journalPath)).toBe(true);
+  });
+
+  // #1965, as ruled under A-S2 ("verify, then use"): only the full run, which
+  // has the recovered key, checks the inner backup's migration journal, and
+  // it refuses a newer backup before the key swap, any checkpoint or any data
+  // change. The --preflight run has no key and makes no database check.
+  it("refuses a recovery bundle whose backup a newer Orbit made in the full run, before the key swap or any data change (#1965)", () => {
+    const passphrase = "correct horse battery staple";
+    const { recoveryBundlePath } = buildRecoveryBundle(UPDATED_KEY, 22, UPDATED_KEY, passphrase);
+    const liveDocumentsRoot = join(sandbox, "live-docs-import-1965");
+    buildDocumentTree(liveDocumentsRoot, ORIGINAL_KEY, 10);
+    const liveDocumentKekFile = join(sandbox, "live-document-kek-1965");
+    writeFileSync(liveDocumentKekFile, `${LIVE_KEK}\n`, { mode: 0o600 });
+    const backupDirectory = join(sandbox, "import-target-backups-1965");
+    mkdirSync(backupDirectory, { recursive: true, mode: 0o700 });
+    const adapter = new FakeAdapter(liveDocumentsRoot, ORIGINAL_KEY, 10);
+    adapter.appliedMigrations = [...TEST_IMAGE_MIGRATIONS, "a-later-migration"];
+    const asked: string[] = [];
+
+    let thrown: unknown;
+    try {
+      runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
+        recoveryBundlePath,
+        passphrase: () => {
+          asked.push("passphrase");
+          return passphrase;
+        },
+        liveDocumentKekFile,
+        backupDirectory,
+        adapter,
+        preflightOnly: false,
+        importConfirmed: () => {
+          asked.push("import");
+          return true;
+        },
+        confirmRestore: () => {
+          asked.push("restore");
+          return true;
+        },
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toEqual(expect.objectContaining({ code: "backup-newer-than-orbit" }));
+    expect((thrown as Error).message).toContain("Nothing was changed.");
+    expect(asked).toEqual(["passphrase", "import"]);
+    expect(adapter.stopCalls).toBe(0);
+    expect(adapter.appRunning).toBe(true);
+    expect(readFileSync(liveDocumentKekFile, "utf8").trim()).toBe(LIVE_KEK);
+    expect(existsSync(`${liveDocumentKekFile}.import-rollback`)).toBe(false);
+    // Only the journal was restored, into one stage database that is gone again.
+    expect(adapter.journalRestores).toHaveLength(1);
+    expect(adapter.stageDatabasesCreated).toBe(1);
+    expect([...adapter.openStageDatabases]).toEqual([]);
+    const paths = deriveRestorePaths(backupDirectory, liveDocumentKekFile);
+    expect(existsSync(paths.journalPath)).toBe(false);
+    expect(existsSync(paths.restoreRoot)).toBe(false);
+  });
+
+  // A-S2: the recovery bundle's own checksums are unkeyed, so whoever can
+  // alter the bundle where it is stored can change the inner backup's
+  // database dump and recompute them. The full run must authenticate the
+  // inner backup under the recovered key (manifest HMAC, then database.dump
+  // against the HMAC-covered checksum list) before the adapter is given the
+  // dump at all: in production that adapter call is pg_restore as a superuser.
+  describe("a tampered inner database dump is refused before the adapter reads it (A-S2)", () => {
+    /** Every adapter method that takes the inner backup's database dump. */
+    const DUMP_TAKING_METHODS = ["restoreMigrationJournalToDatabase", "restoreDumpToDatabase", "restoreActiveDatabase", "pgRestoreListOk"];
+
+    /** Wraps an adapter and records every method called on it, in order. */
+    function recordAdapterCalls<T extends object>(adapter: T): { adapter: T; calls: string[] } {
+      const calls: string[] = [];
+      const proxy = new Proxy(adapter, {
+        get(target, prop, receiver) {
+          const value = Reflect.get(target, prop, receiver) as unknown;
+          if (typeof value !== "function") return value;
+          return (...args: unknown[]) => {
+            calls.push(String(prop));
+            return (value as (...a: unknown[]) => unknown).apply(target, args);
+          };
+        },
+      });
+      return { adapter: proxy, calls };
+    }
+
+    /**
+     * Rewrites a recovery bundle the way someone with write access to where it
+     * is stored could: the inner backup's database.dump is replaced (with a
+     * dump that still reads as one), the inner backup is repacked, and the
+     * recovery bundle's unkeyed checksums are recomputed so every outer check
+     * passes. With `recomputeInnerChecksums` the inner checksum list is also
+     * rewritten to match the new dump, so only the inner HMAC can catch it.
+     */
+    function tamperInnerDatabaseDump(recoveryBundlePath: string, suffix: string, recomputeInnerChecksums: boolean): string {
+      const outerDir = join(sandbox, `tamper-outer-${suffix}`);
+      const innerDir = join(sandbox, `tamper-inner-${suffix}`);
+      mkdirSync(outerDir, { recursive: true });
+      mkdirSync(innerDir, { recursive: true });
+      extractTar(recoveryBundlePath, outerDir);
+      extractTar(join(outerDir, "orbit-backup.tar"), innerDir);
+
+      const dumpPath = join(innerDir, "database.dump");
+      const originalDump = readFileSync(dumpPath);
+      writeFileSync(dumpPath, JSON.stringify(reportsFor("e".repeat(64), 33)));
+      expect(readFileSync(dumpPath).equals(originalDump)).toBe(false);
+      if (recomputeInnerChecksums) {
+        const checksumsPath = join(innerDir, "checksums.sha256");
+        const rewritten = readFileSync(checksumsPath, "utf8").replace(/^[0-9a-f]{64} {2}database\.dump$/m, `${sha256File(dumpPath)}  database.dump`);
+        expect(rewritten).toContain(`${sha256File(dumpPath)}  database.dump`);
+        writeFileSync(checksumsPath, rewritten);
+      }
+      rmSync(join(outerDir, "orbit-backup.tar"));
+      createTar(innerDir, join(outerDir, "orbit-backup.tar"), [...BACKUP_BUNDLE_MEMBERS]);
+      writeFileSync(
+        join(outerDir, "checksums.sha256"),
+        `${sha256File(join(outerDir, "orbit-backup.tar"))}  orbit-backup.tar\n${sha256File(join(outerDir, "document-kek.enc"))}  document-kek.enc\n`,
+      );
+      const tamperedPath = join(sandbox, `orbit-recovery-tampered-${suffix}.tar`);
+      createTar(outerDir, tamperedPath, [...RECOVERY_BUNDLE_MEMBERS]);
+      // The outer archive checks pass on the tampered bundle.
+      const checkDir = join(sandbox, `tamper-check-${suffix}`);
+      mkdirSync(checkDir, { recursive: true });
+      validateRecoveryBundleLayout(tamperedPath);
+      extractTar(tamperedPath, checkDir);
+      validateRecoveryManifestFormatVersion(checkDir);
+      verifyRecoveryBundleChecksums(checkDir);
+      return tamperedPath;
+    }
+
+    /** Every file under a directory, by relative path, with its sha256. */
+    function snapshotTree(root: string): Record<string, string> {
+      const snapshot: Record<string, string> = {};
+      if (!existsSync(root)) return snapshot;
+      const walk = (relative: string): void => {
+        for (const entry of readdirSync(join(root, relative), { withFileTypes: true })) {
+          const path = relative === "" ? entry.name : join(relative, entry.name);
+          if (entry.isDirectory()) {
+            snapshot[`${path}/`] = "dir";
+            walk(path);
+          } else {
+            snapshot[path] = createHash("sha256").update(readFileSync(join(root, path))).digest("hex");
+          }
+        }
+      };
+      walk("");
+      return snapshot;
+    }
+
+    function importTampered(suffix: string, recomputeInnerChecksums: boolean): void {
+      const passphrase = "correct horse battery staple";
+      const { recoveryBundlePath } = buildRecoveryBundle(UPDATED_KEY, 22, UPDATED_KEY, passphrase);
+      const tamperedPath = tamperInnerDatabaseDump(recoveryBundlePath, suffix, recomputeInnerChecksums);
+
+      const liveDocumentsRoot = join(sandbox, `live-docs-import-as2-${suffix}`);
+      buildDocumentTree(liveDocumentsRoot, ORIGINAL_KEY, 10);
+      const liveDocumentKekFile = join(sandbox, `live-document-kek-as2-${suffix}`);
+      writeFileSync(liveDocumentKekFile, `${LIVE_KEK}\n`, { mode: 0o600 });
+      const backupDirectory = join(sandbox, `import-target-backups-as2-${suffix}`);
+      mkdirSync(backupDirectory, { recursive: true, mode: 0o700 });
+      const fake = new FakeAdapter(liveDocumentsRoot, ORIGINAL_KEY, 10);
+      const { adapter, calls } = recordAdapterCalls(fake);
+      const documentsBefore = snapshotTree(liveDocumentsRoot);
+      const backupsBefore = snapshotTree(backupDirectory);
+
+      expect(() =>
+        runImportRecoveryBundle({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
+          recoveryBundlePath: tamperedPath,
+          passphrase,
+          liveDocumentKekFile,
+          backupDirectory,
+          adapter,
+          importConfirmed: true,
+          confirmRestore: () => true,
+        }),
+      ).toThrow();
+
+      // The adapter was never given the dump.
+      expect(calls.filter((name) => DUMP_TAKING_METHODS.includes(name))).toEqual([]);
+      expect(fake.journalRestores).toEqual([]);
+      expect(fake.stageDatabasesCreated).toBe(0);
+      // Orbit was not stopped and the key was not swapped.
+      expect(fake.stopCalls).toBe(0);
+      expect(fake.appRunning).toBe(true);
+      expect(readFileSync(liveDocumentKekFile, "utf8").trim()).toBe(LIVE_KEK);
+      expect(existsSync(`${liveDocumentKekFile}.import-rollback`)).toBe(false);
+      // The live documents and the backup directory are as they were.
+      expect(snapshotTree(liveDocumentsRoot)).toEqual(documentsBefore);
+      // The full run takes the shared backup/restore lock before the passphrase (#1316 O2-S2), and its empty lock file stays.
+      expect(snapshotTree(backupDirectory)).toEqual({ ...backupsBefore, ".orbit-backup-restore.lock": createHash("sha256").update("").digest("hex") });
+    }
+
+    it("refuses a full import whose inner database.dump no longer matches its HMAC-covered checksum, before the adapter reads the dump (A-S2)", () => {
+      importTampered("dump-only", false);
+    });
+
+    it("refuses a full import whose inner checksums were rewritten to match a changed dump, on the inner HMAC, before the adapter reads the dump (A-S2)", () => {
+      importTampered("dump-and-checksums", true);
+    });
+  });
+
+  // #1965 review, as ruled under A-S2: the --preflight run makes no database
+  // check (it has no key to authenticate the dump with) but keeps the
+  // PostgreSQL client check, which reads nothing from the bundle: a missing
+  // or mismatched client is named before Orbit is stopped.
+  it("checks the PostgreSQL client in the --preflight run, which makes no database check (#1965, A-S2)", () => {
+    const passphrase = "correct horse battery staple";
+    const { recoveryBundlePath } = buildRecoveryBundle(UPDATED_KEY, 22, UPDATED_KEY, passphrase);
+    const liveDocumentKekFile = join(sandbox, "live-document-kek-1965-client");
+    writeFileSync(liveDocumentKekFile, `${LIVE_KEK}\n`, { mode: 0o600 });
+    const backupDirectory = join(sandbox, "import-target-backups-1965-client");
+    mkdirSync(backupDirectory, { recursive: true, mode: 0o700 });
+    const adapter = new FakeAdapter(join(sandbox, "live-docs-import-1965-client"), ORIGINAL_KEY, 10);
+    const clientLine = "preflight/tools failed; pg_dump is not available in this image.";
+
+    expect(() =>
+      runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
+        recoveryBundlePath,
+        passphrase: () => {
+          throw new Error("no passphrase in a preflight");
+        },
+        liveDocumentKekFile,
+        backupDirectory,
+        adapter,
+        preflightOnly: true,
+        importConfirmed: true,
+        confirmRestore: () => true,
+        checkPostgresClient: () => {
+          throw new RestoreEngineRefusal(clientLine, "postgres-client-mismatch");
+        },
+      }),
+    ).toThrow(clientLine);
+    expect(adapter.journalRestores).toEqual([]);
+    expect(adapter.stageDatabasesCreated).toBe(0);
+    expect(adapter.stopCalls).toBe(0);
+  });
+
+  // A-S2: the full run's migration check reads the authenticated dump with
+  // pg_restore and psql, so the PostgreSQL client check comes first there
+  // too: a missing or mismatched client is named, never read as an
+  // unreadable journal, and the adapter is never given the dump.
+  it("checks the PostgreSQL client in the full run before the adapter is given the dump or the key is swapped (#1965, A-S2)", () => {
+    const passphrase = "correct horse battery staple";
+    const { recoveryBundlePath } = buildRecoveryBundle(UPDATED_KEY, 22, UPDATED_KEY, passphrase);
+    const liveDocumentKekFile = join(sandbox, "live-document-kek-as2-client");
+    writeFileSync(liveDocumentKekFile, `${LIVE_KEK}\n`, { mode: 0o600 });
+    const backupDirectory = join(sandbox, "import-target-backups-as2-client");
+    mkdirSync(backupDirectory, { recursive: true, mode: 0o700 });
+    const liveDocumentsRoot = join(sandbox, "live-docs-import-as2-client");
+    buildDocumentTree(liveDocumentsRoot, ORIGINAL_KEY, 10);
+    const fake = new FakeAdapter(liveDocumentsRoot, ORIGINAL_KEY, 10);
+    const calls: string[] = [];
+    const adapter = new Proxy(fake, {
+      get(target, prop, receiver) {
+        const value = Reflect.get(target, prop, receiver) as unknown;
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]) => {
+          calls.push(String(prop));
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    const clientLine = "preflight/tools failed; pg_dump is not available in this image.";
+
+    expect(() =>
+      runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
+        recoveryBundlePath,
+        passphrase,
+        liveDocumentKekFile,
+        backupDirectory,
+        adapter,
+        preflightOnly: false,
+        importConfirmed: true,
+        confirmRestore: () => true,
+        checkPostgresClient: () => {
+          throw new RestoreEngineRefusal(clientLine, "postgres-client-mismatch");
+        },
+      }),
+    ).toThrow(clientLine);
+    expect(calls.filter((name) => ["restoreMigrationJournalToDatabase", "restoreDumpToDatabase", "restoreActiveDatabase", "pgRestoreListOk"].includes(name))).toEqual([]);
+    expect(fake.journalRestores).toEqual([]);
+    expect(fake.stageDatabasesCreated).toBe(0);
+    expect(readFileSync(liveDocumentKekFile, "utf8").trim()).toBe(LIVE_KEK);
+    expect(existsSync(`${liveDocumentKekFile}.import-rollback`)).toBe(false);
   });
 
   // #1316 O2-S2: the full import must already hold the shared backup/restore
@@ -1568,6 +1965,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
 
     const asks: boolean[] = []; // Per ask: could another process take the lock?
     const result = runImportRecoveryBundle({
+      imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
       recoveryBundlePath,
       passphrase: () => {
         asks.push(lockIsFree(lockPath)); // `flock -n`, taking and dropping it at once if it can.
@@ -1619,6 +2017,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
       let caught: unknown;
       try {
         runImportRecoveryBundle({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           recoveryBundlePath,
           passphrase: () => {
             throw new Error("the passphrase must not be asked for while the lock is held elsewhere");
@@ -1668,6 +2067,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
         const adapter = new FakeAdapter(liveDocumentsRoot, ORIGINAL_KEY, 10);
 
         const result = runImportRecoveryBundle({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           recoveryBundlePath,
           passphrase,
           liveDocumentKekFile,
@@ -1708,6 +2108,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
         // stopped and the live KEK untouched but orbit-app down.
         expect(() =>
           runImportRecoveryBundle({
+            imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
             recoveryBundlePath,
             passphrase,
             liveDocumentKekFile,
@@ -1744,6 +2145,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
 
     expect(() =>
       runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         recoveryBundlePath,
         passphrase,
         liveDocumentKekFile,
@@ -1770,6 +2172,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
 
     expect(() =>
       runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         recoveryBundlePath,
         passphrase,
         liveDocumentKekFile,
@@ -1802,6 +2205,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
     let checkpointsTaken = 0;
     expect(() =>
       runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         recoveryBundlePath,
         passphrase,
         liveDocumentKekFile,
@@ -1847,6 +2251,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
 
     expect(() =>
       runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         recoveryBundlePath,
         passphrase,
         liveDocumentKekFile,
@@ -1872,6 +2277,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
 
     expect(() =>
       runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         recoveryBundlePath,
         passphrase: "a completely different passphrase!!",
         liveDocumentKekFile,
@@ -1899,6 +2305,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
 
     expect(() =>
       runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         recoveryBundlePath,
         passphrase,
         liveDocumentKekFile,
@@ -1930,6 +2337,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
       let caught: unknown;
       try {
         runImportRecoveryBundle({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           recoveryBundlePath,
           passphrase,
           liveDocumentKekFile,
@@ -1969,6 +2377,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
       let caught: unknown;
       try {
         runImportRecoveryBundle({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           recoveryBundlePath,
           passphrase,
           liveDocumentKekFile,
@@ -2078,6 +2487,8 @@ const adapter = {
   },
   resetScanRecoveryLeases: () => true,
   queryReport: (name, query) => stages.get(name)[field(query)],
+  queryAppliedMigrations: () => ["test-migration"],
+  restoreMigrationJournalToDatabase: () => true,
   queryActiveReport: (query) => live[field(query)],
   waitForHealth: () => true,
   measureLiveDatabaseSizeBytes: () => 1024,
@@ -2086,6 +2497,7 @@ const adapter = {
   recordRecoveryBundleExported: () => {},
 };
 runImportRecoveryBundle({
+  imageMigrationHashes: ["test-migration"],
   recoveryBundlePath: config.recoveryBundlePath,
   passphrase: config.passphrase,
   liveDocumentKekFile: config.liveDocumentKekFile,
@@ -2260,6 +2672,7 @@ runImportRecoveryBundle({
       const adapter = new FakeAdapter(liveDocumentsRoot, ORIGINAL_KEY, 10);
       expect(() =>
         runImportRecoveryBundle({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           recoveryBundlePath,
           passphrase,
           liveDocumentKekFile,
@@ -2309,6 +2722,7 @@ runImportRecoveryBundle({
       try {
         expect(() =>
           runImportRecoveryBundle({
+            imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
             recoveryBundlePath,
             passphrase,
             liveDocumentKekFile,
@@ -2358,6 +2772,7 @@ runImportRecoveryBundle({
       expect(existsSync(liveDocumentKekFile)).toBe(false);
 
       const result = runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         recoveryBundlePath,
         passphrase,
         liveDocumentKekFile,
@@ -2387,6 +2802,7 @@ runImportRecoveryBundle({
       const done = missingKeyTarget("marker-ok");
       let markedAtConfirm = false;
       runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         recoveryBundlePath,
         passphrase,
         liveDocumentKekFile: done.liveDocumentKekFile,
@@ -2404,6 +2820,7 @@ runImportRecoveryBundle({
       const failed = missingKeyTarget("marker-fail");
       expect(() =>
         runImportRecoveryBundle({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           recoveryBundlePath,
           passphrase,
           liveDocumentKekFile: failed.liveDocumentKekFile,
@@ -2424,6 +2841,7 @@ runImportRecoveryBundle({
       let caught: unknown;
       try {
         runImportRecoveryBundle({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           recoveryBundlePath,
           passphrase,
           liveDocumentKekFile,
@@ -2449,6 +2867,7 @@ runImportRecoveryBundle({
 
       expect(() =>
         runImportRecoveryBundle({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           recoveryBundlePath,
           passphrase,
           liveDocumentKekFile,
@@ -2475,6 +2894,7 @@ runImportRecoveryBundle({
       let documentsReplaced = 0;
       expect(() =>
         runImportRecoveryBundle({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           recoveryBundlePath,
           passphrase,
           liveDocumentKekFile,
@@ -2508,6 +2928,7 @@ runImportRecoveryBundle({
       const paths = deriveRestorePaths(backupDirectory, liveDocumentKekFile);
 
       runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         recoveryBundlePath,
         passphrase,
         liveDocumentKekFile,
@@ -2538,6 +2959,7 @@ runImportRecoveryBundle({
 
       expect(() =>
         runImportRecoveryBundle({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           recoveryBundlePath,
           passphrase,
           liveDocumentKekFile,
@@ -2591,6 +3013,7 @@ runImportRecoveryBundle({
 
         expect(() =>
           runImportRecoveryBundle({
+            imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
             recoveryBundlePath,
             passphrase,
             liveDocumentKekFile,
@@ -2618,6 +3041,7 @@ runImportRecoveryBundle({
 
         const { error, stderr } = captureStderr(() =>
           runImportRecoveryBundle({
+            imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
             recoveryBundlePath,
             passphrase,
             liveDocumentKekFile,
@@ -2642,6 +3066,7 @@ runImportRecoveryBundle({
         const { liveDocumentsRoot, liveDocumentKekFile, rollbackFile, backupDirectory, adapter } = leftoverTarget("incomplete-confirmed", "");
 
         const result = runImportRecoveryBundle({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           recoveryBundlePath,
           passphrase,
           liveDocumentKekFile,
@@ -2666,6 +3091,7 @@ runImportRecoveryBundle({
 
         const { error, stderr } = captureStderr(() =>
           runImportRecoveryBundle({
+            imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
             recoveryBundlePath,
             passphrase,
             liveDocumentKekFile,
@@ -2702,6 +3128,7 @@ runImportRecoveryBundle({
       function importMarked(target: ReturnType<typeof missingKeyTarget>, recoveryBundlePath: string, overrides: Partial<Parameters<typeof runImportRecoveryBundle>[0]> = {}): { error: unknown; stderr: string } {
         return captureStderr(() =>
           runImportRecoveryBundle({
+            imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
             recoveryBundlePath,
             passphrase,
             liveDocumentKekFile: target.liveDocumentKekFile,
@@ -2858,6 +3285,7 @@ runImportRecoveryBundle({
       const asked: string[] = [];
 
       const result = runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         recoveryBundlePath,
         passphrase: () => {
           asked.push("passphrase");
@@ -2889,6 +3317,52 @@ runImportRecoveryBundle({
       expect(lockIsFree(join(backupDirectory, ".orbit-backup-restore.lock"))).toBe(true);
     });
 
+    // A-S2 ruling ("verify, then use"): the --preflight run has no key, so it
+    // cannot authenticate the inner backup and makes no database check at all.
+    // A backup a newer Orbit made is refused only by the full run.
+    it("makes no database check and passes a newer Orbit's backup, giving the adapter no dump and creating no stage database (A-S2)", () => {
+      const { recoveryBundlePath } = buildRecoveryBundle(UPDATED_KEY, 22, UPDATED_KEY, "correct horse battery staple");
+      const { liveDocumentKekFile, backupDirectory, adapter: fake } = importTarget("as2-no-db-check");
+      fake.appliedMigrations = [...TEST_IMAGE_MIGRATIONS, "a-later-migration"];
+      const calls: string[] = [];
+      const adapter = new Proxy(fake, {
+        get(target, prop, receiver) {
+          const value = Reflect.get(target, prop, receiver) as unknown;
+          if (typeof value !== "function") return value;
+          return (...args: unknown[]) => {
+            calls.push(String(prop));
+            return (value as (...a: unknown[]) => unknown).apply(target, args);
+          };
+        },
+      });
+      const never = (): never => {
+        throw new Error("a callback was invoked");
+      };
+
+      const result = runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
+        recoveryBundlePath,
+        passphrase: never,
+        liveDocumentKekFile,
+        backupDirectory,
+        adapter,
+        preflightOnly: true,
+        importConfirmed: never,
+        confirmRestore: never,
+      });
+
+      expect(calls.filter((name) => ["restoreMigrationJournalToDatabase", "restoreDumpToDatabase", "restoreActiveDatabase", "pgRestoreListOk"].includes(name))).toEqual([]);
+      expect(fake.journalRestores).toEqual([]);
+      expect(fake.stageDatabasesCreated).toBe(0);
+      expect(fake.stageEvents).toEqual([]);
+      expect(result.outcome).toBe("preflight-passed");
+      expect(fake.stopCalls).toBe(0);
+      expect(readFileSync(liveDocumentKekFile, "utf8").trim()).toBe(LIVE_KEK);
+      const paths = deriveRestorePaths(backupDirectory, liveDocumentKekFile);
+      expect(existsSync(paths.journalPath)).toBe(false);
+      expect(existsSync(paths.restoreRoot)).toBe(false);
+    });
+
     it("refuses a corrupt bundle with the full run's message, before any callback", () => {
       const corrupt = join(sandbox, "corrupt-recovery.tar");
       writeFileSync(corrupt, "not a tar archive\n");
@@ -2898,7 +3372,7 @@ runImportRecoveryBundle({
       };
       const attempt = (preflightOnly: boolean): Error => {
         try {
-          runImportRecoveryBundle({ recoveryBundlePath: corrupt, passphrase: never, liveDocumentKekFile, backupDirectory, adapter, preflightOnly, importConfirmed: never, confirmRestore: never });
+          runImportRecoveryBundle({ imageMigrationHashes: TEST_IMAGE_MIGRATIONS, recoveryBundlePath: corrupt, passphrase: never, liveDocumentKekFile, backupDirectory, adapter, preflightOnly, importConfirmed: never, confirmRestore: never });
         } catch (error) {
           return error as Error;
         }
@@ -2916,7 +3390,7 @@ runImportRecoveryBundle({
       mkdirSync(paths.restoreRoot, { recursive: true, mode: 0o700 });
       writeFileSync(paths.journalPath, "format_version=1\n", { mode: 0o600 });
       expect(() =>
-        runImportRecoveryBundle({ recoveryBundlePath, passphrase: "x", liveDocumentKekFile, backupDirectory, adapter, preflightOnly: true, importConfirmed: true, confirmRestore: () => true }),
+        runImportRecoveryBundle({ imageMigrationHashes: TEST_IMAGE_MIGRATIONS, recoveryBundlePath, passphrase: "x", liveDocumentKekFile, backupDirectory, adapter, preflightOnly: true, importConfirmed: true, confirmRestore: () => true }),
       ).toThrow(expect.objectContaining({ code: "restore-journal-exists" }));
     });
 
@@ -2926,7 +3400,7 @@ runImportRecoveryBundle({
       const lockPath = join(backupDirectory, ".orbit-backup-restore.lock");
       const holder = holdLockInAnotherProcess(lockPath);
       try {
-        const result = runImportRecoveryBundle({ recoveryBundlePath, passphrase: "x", liveDocumentKekFile, backupDirectory, adapter, preflightOnly: true, importConfirmed: true, confirmRestore: () => true });
+        const result = runImportRecoveryBundle({ imageMigrationHashes: TEST_IMAGE_MIGRATIONS, recoveryBundlePath, passphrase: "x", liveDocumentKekFile, backupDirectory, adapter, preflightOnly: true, importConfirmed: true, confirmRestore: () => true });
         expect(result.outcome).toBe("preflight-passed");
         expect(lockIsFree(lockPath)).toBe(false); // still the other process's
       } finally {
@@ -2943,7 +3417,7 @@ runImportRecoveryBundle({
       writeFileSync(join(orphan, ".preparing"), "");
       writeFileSync(join(orphan, "database.dump"), "a full-size dump");
 
-      const result = runImportRecoveryBundle({ recoveryBundlePath, passphrase: "x", liveDocumentKekFile, backupDirectory, adapter, preflightOnly: true, importConfirmed: true, confirmRestore: () => true });
+      const result = runImportRecoveryBundle({ imageMigrationHashes: TEST_IMAGE_MIGRATIONS, recoveryBundlePath, passphrase: "x", liveDocumentKekFile, backupDirectory, adapter, preflightOnly: true, importConfirmed: true, confirmRestore: () => true });
 
       expect(result.outcome).toBe("preflight-passed");
       expect(existsSync(join(orphan, ".preparing"))).toBe(true);
@@ -2970,6 +3444,7 @@ describe("runRestore cross-process lock (O2-R7, shared file name #1151 RANGE-S4)
     try {
       expect(() =>
         runRestore({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           backupTarPath,
           documentKekHex: ORIGINAL_KEY,
           paths,
@@ -3081,6 +3556,7 @@ describe("external database refusal (#1316)", { timeout: 20_000 }, () => {
 
       captureRefusal(() =>
         runRestore({
+          imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
           backupTarPath: bundlePath,
           documentKekHex: LIVE_KEK,
           paths,

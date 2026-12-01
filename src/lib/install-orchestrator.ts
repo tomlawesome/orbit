@@ -2,7 +2,7 @@ import { chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, l
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { type ConfigurationMigrationTarget, runConfigurationMigration, runConfigurationPreflight } from "./configuration-migration";
+import { type ConfigurationMigrationTarget, MIGRATION_MANAGED_KEYS, runConfigurationMigration, runConfigurationPreflight } from "./configuration-migration";
 import {
   ConfigureEngineRefusal,
   type GuidedInitInput,
@@ -11,6 +11,7 @@ import {
   environmentHasAppliedStamp,
   runConfigureApply,
   setDeploymentProfile,
+  readScannerMemoryLimit,
   readScannerMode,
   setScannerMode,
   syncScannerOverlay,
@@ -31,12 +32,15 @@ import {
   type LocalAiCapacity,
   type ProfileWizardResult,
   type ScannerChoice,
+  chooseConfiguration,
   chooseDeploymentProfile,
   checkLocalAiCapacity,
+  configureServicesName,
   currentDeploymentProfile,
   prepareLocalAiModel,
   resolveNonInteractiveProfileSelection,
   droppedProfileServices,
+  installedIdentity,
   resolveNonInteractiveScannerSelection,
   updateIdentityLines,
 } from "./deployment-profile";
@@ -118,6 +122,67 @@ export interface InstallContext {
   assetsRoot: string;
   /** ORBIT_LAUNCHER_CONFIG_TREE as mounted: the launcher's tree, which may hand in a configuration (#1519). */
   launcherConfigTree?: string;
+  /**
+   * `--plan` (#1984): an update's plan stage. Every check before the first
+   * write runs as on a full run, the review screen included on a terminal,
+   * then the run ends with an InstallOutcomePlan and stages nothing. Handed
+   * configureProfile or configureScanner (#2001), it is a Configure's plan.
+   */
+  planOnly?: boolean;
+  /**
+   * `--choose` (#2001): the first run of an action the menu or auto-detect
+   * chooses. An update chosen (Configure included) ends just before the
+   * review with an InstallOutcomeChoice: the menu, the read-only checks and
+   * Configure's questions run, nothing is reviewed, asked or staged. An
+   * install chosen carries on in this run.
+   */
+  chooseOnly?: boolean;
+  /**
+   * `--planned` (#1984): the apply run after a passed plan. The review was
+   * answered in the plan run, so it is not shown again; the plan's other
+   * choices come in the requests above.
+   */
+  planned?: boolean;
+  /** Where the update's backup goes, as a host path (ORBIT_INSTALL_BACKUP_DIR from install.sh); `backups/` in the folder when unset. */
+  backupDir?: string;
+  /** The backup's room, as install.sh measured it before the plan run (#1986): shown on the review screen's backup row. */
+  backupRoom?: BackupRoom;
+  /** The launcher's machine-prompt run (ORBIT_CONFIGURE_PROMPTS=machine). A plan run has no pipe, but the update's apply run is then given one to ask over (#1984 review). */
+  machinePrompts?: boolean;
+  /** With `planned`: what the plan run saw (#1984 review). The apply run refuses before its first write when any of it differs now. */
+  plannedFacts?: { fromVersion: string; fromDigest: string; toDigest: string; folder: string; fromProfile: DeploymentProfile; fromScanner: ScannerChoice };
+  /**
+   * With `planned` (#1985 decision 4): ORBIT_INSTALL_UPDATE_FILES_DIR, where
+   * the commit keeps the previous managed files, relative to the folder
+   * (`orbit-install-backups/<stamp>/files`). Unset, the commit releases them.
+   */
+  updateFilesDir?: string;
+  /**
+   * #1988 (note 72943): the plan run of an update that resumes an
+   * interrupted one (ORBIT_INSTALL_RESUME_*, from install.sh's reading of the
+   * update record). The review is the resume's: the release that update was
+   * leaving, the backup it took and when, and "Carry on with the update?".
+   */
+  resume?: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date };
+  /** #1988: with `planOnly`, the staging folder install.sh read (a resume's own, or ruling Q's unfinished copy): left as it is, not refused. */
+  planStaging?: string;
+  /**
+   * With `planOnly` or `planned` (#1998, #2001): ORBIT_INSTALL_CONFIGURE_PROFILE,
+   * the profile a Configure chose in the choosing run. Selects the profile on
+   * the update, a local-model deployment included (the person chose it at the
+   * terminal); written by the existing profile change. src/cli/orbit.ts
+   * refuses it anywhere else.
+   */
+  configureProfile?: "standard" | "processing";
+  /** With `planOnly` or `planned` (#1998, #2001): ORBIT_INSTALL_CONFIGURE_SCANNER, applied as an install's scanner answer is. */
+  configureScanner?: ScannerChoice;
+  /**
+   * ORBIT_INSTALL_DATABASE_DOWN=1 (#1998): install.sh found the database not
+   * running before this run. An update chosen at the menu is refused for it
+   * by install.sh right after the choosing run; Configure is refused here,
+   * right after it is chosen and before any question.
+   */
+  databaseDown?: boolean;
 }
 
 /** What a guided configuration step needs answered: the configure engine's own sources, in its own order (src/cli/orbit.ts). */
@@ -149,12 +214,20 @@ export interface InstallDependencies {
   afterTransactionBegun?: () => void;
   /** Test hook: runs right after the transaction commits, before the outcome is returned (ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE=transaction-committed). */
   afterTransactionCommitted?: () => void;
+  /** Test hook (#1988 ruling Q): runs inside the copy of the originals, after each managed path is copied (ORBIT_INSTALL_TEST_STOP_IN_COPY). */
+  afterPathCopied?: (copied: number) => void;
+  /** Test hook (#2010): runs between the rename to rollback/original and its sign (ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN). */
+  beforeSign?: () => void;
+  /** Test hook (#1988, note 73076): runs inside the commit, after its `committed` marker is written and before the previous files are moved (ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE=commit-marker-written). */
+  afterCommitMarkerWritten?: () => void;
 }
 
 export type OnEvent = (event: EngineEvent) => void;
 
 export interface InstallOutcomeOk {
   status: "ok";
+  plan?: false;
+  choice?: false;
   /** install.sh's target_was_empty: a fresh install, whose failed first start is torn down. */
   fresh: boolean;
   selectedProfile: DeploymentProfile;
@@ -193,7 +266,59 @@ export interface InstallOutcomeRepair {
   status: "repair";
 }
 
-export type InstallOutcome = InstallOutcomeOk | InstallOutcomeFailed | InstallOutcomeStopped | InstallOutcomeRepair;
+/** A passed plan (#1984): what the update would act on, and the choices made at the review; nothing was changed. */
+export interface InstallOutcomePlan {
+  status: "ok";
+  plan: true;
+  choice?: false;
+  action: "update";
+  /** #1998: the plan of a Configure chosen at the menu; profile and scanner hold its answers. */
+  configure?: true;
+  profile: DeploymentProfile;
+  scanner: ScannerChoice;
+  /** The installed release (`none` for a value .env-orbit does not record). */
+  fromVersion: string;
+  fromDigest: string;
+  /** The deployment's profile and scanner as the plan saw them, before any Configure answer (#1998 review). */
+  fromProfile: DeploymentProfile;
+  fromScanner: ScannerChoice;
+  /** The release this update installs. */
+  toVersion: string;
+  toDigest: string;
+  /** The deployment folder's physical host path: the one folder the update acts on. */
+  folder: string;
+  backupDir: string;
+  databaseVolume: string | undefined;
+  /** The folder-moved choice (#1576), for the apply run's ORBIT_INSTALL_FOLDER_MOVED. */
+  recreate: boolean;
+  /**
+   * The required settings the apply run will ask for (names only, never
+   * values): the guided fields and OIDC_CLIENT_SECRET the live folder's
+   * readiness report names as missing. install.sh gives the apply run the
+   * terminal only when this is not empty.
+   */
+  missingConfig: string[];
+}
+
+/**
+ * A choosing run's update (#2001): what the menu or auto-detect chose, before
+ * any review; no plan and no plan facts, nothing was changed. install.sh goes
+ * on as for `--update` (measure, room check, plan run) with these.
+ */
+export interface InstallOutcomeChoice {
+  status: "ok";
+  choice: true;
+  plan?: false;
+  action: "update";
+  /** The folder-moved choice (#1576), for the plan run's ORBIT_INSTALL_FOLDER_MOVED. */
+  recreate: boolean;
+  /** #1998: Configure was chosen; profile and scanner hold its answers, for the plan and apply runs. */
+  configure?: true;
+  profile?: DeploymentProfile;
+  scanner?: ScannerChoice;
+}
+
+export type InstallOutcome = InstallOutcomeOk | InstallOutcomePlan | InstallOutcomeChoice | InstallOutcomeFailed | InstallOutcomeStopped | InstallOutcomeRepair;
 
 /**
  * The scanner choice applied to a deployment (#1170): `off` writes
@@ -209,6 +334,16 @@ function applyScannerChoice(targetDir: string, choice: ScannerChoice | undefined
   }
   syncScannerOverlay(targetDir);
 }
+
+/** #1998: the one line Configure writes before its questions. */
+export const CONFIGURE_INTRO =
+  "Configure changes this Orbit's optional services and document scanner. It runs as an update: Orbit stops for a few minutes and a backup is taken first.";
+const CONFIGURE_NOTHING_TO_CHANGE = "Nothing to change: this Orbit already has these choices. Nothing was changed.";
+const CONFIGURE_NOT_A_PLAN_RUN =
+  "Configure runs through scripts/install.sh, which takes the backup first; run it at a terminal and choose Configure. Nothing was changed.";
+/** #1985 decision 2: the same words as install.sh's refuse_update_database_down. */
+const UPDATE_DATABASE_DOWN =
+  "Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again.";
 
 export const REPAIR_SIGNPOST =
   'Orbit installer: repair_unavailable; this installer does not perform repair. Run "bash scripts/repair.sh --check" from this directory to diagnose, then "--plan" to see what it would do. No deployment files or services were changed.';
@@ -356,6 +491,20 @@ function readinessText(deployDir: string): { ok: boolean; text: string } {
   return { ok: outcome.ok, text: outcome.lines.join("\n") };
 }
 
+/** The plan's missing required settings (#1984), read from the live folder with the same tests as the questions below: `asked`, the names the apply run asks for at a terminal; `required`, what its refusal without one names. */
+function plannedMissingSettings(deployDir: string): { asked: string[]; required: string[] } {
+  const readiness = readinessText(deployDir);
+  // The live file is read before the apply run's migration, which writes its
+  // managed values (ORBIT_IMAGE and the stamps) itself: a file lacking one
+  // of those is not missing it.
+  const unmanaged = (names: string[]) => names.filter((name) => !MIGRATION_MANAGED_KEYS.includes(name));
+  const required = readiness.ok ? [] : unmanaged(missingRequiredFields(readiness.text));
+  if (required.length === 0) return { asked: [], required };
+  const asked = unmanaged(missingGuidedFields(readiness.text));
+  if (readiness.text.split("\n").includes("missing OIDC_CLIENT_SECRET")) asked.push("OIDC_CLIENT_SECRET");
+  return { asked, required };
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -370,7 +519,154 @@ function say(dependencies: InstallDependencies, messages: readonly string[]): vo
  * One install or update. Never throws for an expected refusal: every
  * failure is an outcome, and only a programming error propagates.
  */
+/**
+ * The backup's room (#1986): `needsBytes` is twice the data's size,
+ * `freeBytes` the backup folder's filesystem's free space, and
+ * `rollbackNeedsBytes` the free space below which a rollback would run out,
+ * as install.sh worked it out (the engine never derives it from `needsBytes`).
+ */
+export interface BackupRoom {
+  needsBytes: number;
+  freeBytes: number;
+  rollbackNeedsBytes: number;
+}
+
+const MIB = 1024 * 1024;
+
+/**
+ * A size as a person reads it (#1986, note 72693): binary units labelled MB
+ * and GB, to one decimal, GB from 1024.0 MB; rounded up, or down for free
+ * space, so needs and free never read the same when free is short.
+ * install.sh's human_size gives the same words.
+ */
+export function formatBackupSize(bytes: number, rounding: "up" | "down" = "up"): string {
+  const round = rounding === "up" ? Math.ceil : Math.floor;
+  const tenthsOf = (unit: number) => Math.floor(bytes / unit) * 10 + round(((bytes % unit) * 10) / unit);
+  const megabytes = tenthsOf(MIB);
+  const [tenths, label] = megabytes >= 10240 ? [tenthsOf(1024 * MIB), "GB"] : [megabytes, "MB"];
+  return `${Math.floor(tenths / 10)}.${tenths % 10} ${label}`;
+}
+
+/**
+ * The update's review rows and paragraph (#1984, the #1573 design's exact
+ * words), each line ending in a newline, then a blank line. With the room
+ * figures (#1986) the backup row names them, and a line follows when a
+ * rollback would not have room (free below the rollback figure it was handed),
+ * saying by how much (that figure less free).
+ */
+export function updateReviewText(folder: string, installed: { version: string; digest: string }, target: { version: string; digest: string }, backupDir: string, room?: BackupRoom): string {
+  const row = (label: string, value: string) => `  ${label.padEnd(12)}${value}\n`;
+  return [
+    "Update Orbit\n\n",
+    row("Folder", folder),
+    row("Installed", `${installed.version}  (build ${installed.digest})`),
+    row("Update to", `${target.version}  (build ${target.digest})`),
+    backupRows(backupDir, room),
+    "\n",
+    "Orbit stops for a few minutes while a backup is taken and checked, then starts\n",
+    "on the new version. If the new version is not healthy within five minutes, the\n",
+    "update puts the old version back, with your settings and data as they were.\n\n",
+  ].join("");
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/**
+ * #1988 (note 72943): the review when an interrupted update is resumed. The
+ * `Backup` row names the file the update record names and when it was taken,
+ * in the machine's own zone: a rollback after the resume returns to that
+ * moment. `installed` is the release the interrupted update was leaving,
+ * `target` the one it was going to. No room figures on the row; the
+ * short-rollback-room line follows it as on a fresh update.
+ */
+export function resumeReviewText(
+  folder: string,
+  installed: { version: string; digest: string },
+  target: { version: string; digest: string },
+  backup: { path: string; takenAt: Date },
+  room?: BackupRoom,
+): string {
+  const row = (label: string, value: string) => `  ${label.padEnd(12)}${value}\n`;
+  const taken = backup.takenAt;
+  const two = (value: number) => String(value).padStart(2, "0");
+  const when = `${taken.getDate()} ${MONTHS[taken.getMonth()]} ${taken.getFullYear()}, ${two(taken.getHours())}:${two(taken.getMinutes())}`;
+  const rollbackShort = room !== undefined && room.freeBytes < room.rollbackNeedsBytes;
+  return [
+    "Update Orbit\n\n",
+    row("Folder", folder),
+    row("Installed", `${installed.version}  (build ${installed.digest})`),
+    row("Update to", `${target.version}  (build ${target.digest})`),
+    row("Backup", `${backup.path}  (taken ${when})`),
+    rollbackShort
+      ? `  If the update had to be rolled back, about ${formatBackupSize(room.rollbackNeedsBytes - room.freeBytes)} more would be needed here; the rollback would then stop and say what to do instead.\n`
+      : "",
+    "\n",
+    `An earlier update to ${target.version} was interrupted. This carries on from where it\n`,
+    "stopped. No new backup is taken: the one above was taken and checked before\n",
+    "that update changed anything. If the new version is not healthy within five\n",
+    "minutes, the update puts the old version back, with your settings and data\n",
+    "as they were when that backup was taken.\n\n",
+  ].join("");
+}
+
+/**
+ * The review's "Backup to" row (#1984) and, with the room figures (#1986),
+ * what the backup needs and what is free, then the line saying how much more
+ * a rollback would need when free is below the rollback figure it was handed.
+ */
+function backupRows(backupDir: string, room?: BackupRoom): string {
+  const rollbackShort = room !== undefined && room.freeBytes < room.rollbackNeedsBytes;
+  return [
+    `  ${"Backup to".padEnd(12)}${room ? `${backupDir} (needs about ${formatBackupSize(room.needsBytes)}; ${formatBackupSize(room.freeBytes, "down")} free)` : backupDir}\n`,
+    rollbackShort
+      ? `  If the update had to be rolled back, about ${formatBackupSize(room.rollbackNeedsBytes - room.freeBytes)} more would be needed here; the rollback would then stop and say what to do instead.\n`
+      : "",
+  ].join("");
+}
+
+/** #1998: the update's review with Configure's title, its Services and Scanner rows and its own paragraph; the backup row as the update's (#1986). */
+export function configureReviewText(
+  folder: string,
+  installed: { version: string; digest: string },
+  target: { version: string; digest: string },
+  rows: { services: string; scanner: string },
+  backupDir: string,
+  room?: BackupRoom,
+): string {
+  const row = (label: string, value: string) => `  ${label.padEnd(12)}${value}\n`;
+  return [
+    "Configure Orbit\n\n",
+    row("Folder", folder),
+    row("Installed", `${installed.version}  (build ${installed.digest})`),
+    row("Update to", `${target.version}  (build ${target.digest})`),
+    row("Services", rows.services),
+    row("Scanner", rows.scanner),
+    backupRows(backupDir, room),
+    "\n",
+    "Orbit stops for a few minutes while a backup is taken and checked, then starts\n",
+    "with these choices on the version shown. If it is not healthy within five\n",
+    "minutes, the update puts the old version back, with your settings and data as\n",
+    "they were.\n\n",
+  ].join("");
+}
+
 export async function runInstall(context: InstallContext, dependencies: InstallDependencies, onEvent: OnEvent): Promise<InstallOutcome> {
+  const cancel: PromptCancel = { restored: false };
+  const outcome = await runInstallSteps(context, dependencies, onEvent, cancel);
+  // #1984: the person stopped (Ctrl-C) at a question for a missing setting
+  // after the transaction began. Once it is rolled back, nothing was changed,
+  // so the run ends as any other stop (130), not as a configuration failure.
+  if (outcome.status === "failed" && cancel.stop && cancel.restored) return { status: "stopped", exitCode: cancel.stop.exitCode, message: cancel.stop.message };
+  return outcome;
+}
+
+/** A stop at a missing-setting question inside the transaction, and whether the rollback then succeeded. */
+interface PromptCancel {
+  stop?: InstallPromptStop;
+  restored: boolean;
+}
+
+async function runInstallSteps(context: InstallContext, dependencies: InstallDependencies, onEvent: OnEvent, cancel: PromptCancel): Promise<InstallOutcome> {
   let lastFailure: InstallOutcomeFailed | undefined;
   const terminal = context.interactive ? dependencies.terminal : undefined;
 
@@ -386,7 +682,7 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
       guidance,
     };
     // Before the caller returns and the transaction rolls back (#1225).
-    if (lastFailure.reason === "configuration-failure" && !launcherTreeOffered) {
+    if (lastFailure.reason === "configuration-failure" && !launcherTreeOffered && !cancel.stop) {
       launcherTreeOffered = true;
       dependencies.onConfigurationFailure?.();
     }
@@ -405,7 +701,9 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
   // validate_target (guarantee #7).
   let targetWasEmpty: boolean;
   try {
-    ({ targetWasEmpty } = validateTarget(context.targetDir));
+    // #1988: a plan-only run reads the staging folder install.sh named, never changes it.
+    const resumedStaging = context.planOnly === true ? context.planStaging : undefined;
+    ({ targetWasEmpty } = validateTarget(context.targetDir, { resumedStaging }));
   } catch (error) {
     if (!(error instanceof TargetValidationRefusal)) throw error;
     return fail("host", "host", error.message);
@@ -415,14 +713,18 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
   // operator at a terminal who named no action.
   let action = context.requestedAction;
   let menuShown = false;
+  // #1998: Configure, chosen at the menu, is an update whose choosing run asks two more questions (#2001).
+  let configure = false;
   if (action === undefined) {
     const defaultAction = targetWasEmpty ? "install" : "update";
     if (!context.plainMode && terminal) {
       let choice: string;
       try {
+        // Configure is listed only when the folder holds something: the test that makes Update the default.
         choice = selectChoice(terminal, "Greetings, what can we do for you today?", defaultAction, [
           ["install", "Install"],
           ["update", "Update"],
+          ...(targetWasEmpty ? [] : [["configure", "Configure"] as const]),
           ["repair", "Repair"],
           ["exit", "Exit"],
         ]);
@@ -437,7 +739,15 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
         return { status: "repair" };
       }
       if (choice === "exit") return stopped(declined());
-      action = choice as "install" | "update";
+      if (choice === "configure") {
+        // Applied only through install.sh's choosing run, plan, verified backup and apply run (#1985, #2001).
+        if (context.chooseOnly !== true) return fail("host", "host", CONFIGURE_NOT_A_PLAN_RUN);
+        if (context.databaseDown === true) return fail("backup", "backup", UPDATE_DATABASE_DOWN, "backup-failure", "retry");
+        configure = true;
+        action = "update";
+      } else {
+        action = choice as "install" | "update";
+      }
       menuShown = true;
     } else {
       action = defaultAction;
@@ -533,36 +843,217 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
   }
   let profile: ProfileWizardResult;
   const capacity = () => (dependencies.capacity ?? checkLocalAiCapacity)(context.targetDir);
-  if (menuShown && terminal) {
+  // #1998: an update never asks about optional services, from the menu or
+  // not, in a plan run or not: the wizard is the install's. Configure asks
+  // its own two questions in the menu's choosing run (#2001); its plan run
+  // and apply run take the answers in configureProfile and configureScanner.
+  const configureAnswered = context.configureProfile !== undefined || context.configureScanner !== undefined;
+  if (configureAnswered && ((context.planned !== true && context.planOnly !== true) || action !== "update")) {
+    return fail("host", "host", "ORBIT_INSTALL_CONFIGURE_PROFILE and ORBIT_INSTALL_CONFIGURE_SCANNER are read only by an update's plan or apply run (--plan or --planned).");
+  }
+  if (configure && terminal) {
+    for (const [name, value] of [
+      ["ORBIT_INSTALL_PROFILE", context.requestedProfile],
+      ["ORBIT_INSTALL_SCANNER", context.requestedScanner],
+    ] as const) {
+      if (value !== undefined) say(dependencies, [`${name} is ignored: Configure asks instead.`]);
+    }
+    const existingScanner = readScannerMode(context.targetDir);
+    terminal.write(`\n${CONFIGURE_INTRO}\n`);
+    let chosen: { profile: DeploymentProfile; scanner: ScannerChoice };
+    try {
+      chosen = chooseConfiguration(terminal, profileResult.profile, existingScanner, readScannerMemoryLimit(context.targetDir));
+    } catch (error) {
+      if (error instanceof InstallPromptStop) return stopped(error);
+      throw error;
+    }
+    if (chosen.profile === profileResult.profile && chosen.scanner === existingScanner) {
+      // Ends as Exit does: no review, no backup, no update.
+      terminal.write(`\n${CONFIGURE_NOTHING_TO_CHANGE}\n`);
+      return stopped(declined());
+    }
+    profile = { selectedProfile: chosen.profile, profileChange: chosen.profile !== profileResult.profile, selectedModel: undefined, modelPullRequested: false, scanner: chosen.scanner };
+  } else if (menuShown && terminal && action === "install") {
     try {
       profile = chooseDeploymentProfile(terminal, {
         installerAction: action,
         existingProfile: profileResult.profile,
         existingScanner: readScannerMode(context.targetDir),
+        scannerMemoryLimit: readScannerMemoryLimit(context.targetDir),
         capacity,
-        identityLines:
-          action === "update"
-            ? updateIdentityLines(context.targetDir, profileResult.profile, {
-                version: context.facts.imageVersion,
-                digest: context.facts.appliedDigest,
-                channel: context.channel,
-              })
-            : undefined,
       });
     } catch (error) {
       if (error instanceof InstallPromptStop) return stopped(error);
       throw error;
     }
   } else {
-    const selection = resolveNonInteractiveProfileSelection(action, profileResult.profile, context.requestedProfile);
-    if ("refused" in selection) return fail("host", "host", selection.message);
-    profile = { ...selection, selectedModel: undefined, modelPullRequested: false };
+    if (context.configureProfile !== undefined) {
+      // The person chose it at the terminal, so a local-model deployment may be moved off its profile here.
+      profile = { selectedProfile: context.configureProfile, profileChange: context.configureProfile !== profileResult.profile, selectedModel: undefined, modelPullRequested: false };
+    } else {
+      const selection = resolveNonInteractiveProfileSelection(action, profileResult.profile, context.requestedProfile);
+      if ("refused" in selection) return fail("host", "host", selection.message);
+      profile = { ...selection, selectedModel: undefined, modelPullRequested: false };
+    }
     // #1170: the scanner request, on the same terms as the profile one.
     const scannerSelection = resolveNonInteractiveScannerSelection(action, context.requestedScanner);
     if ("refused" in scannerSelection) return fail("host", "host", scannerSelection.message);
-    profile = { ...profile, scanner: scannerSelection.scanner };
-    if (action === "update" && context.requestedScanner !== undefined) {
+    profile = { ...profile, scanner: context.configureScanner ?? scannerSelection.scanner };
+    if (action === "update" && context.requestedScanner !== undefined && context.configureScanner === undefined) {
       say(dependencies, ["ORBIT_INSTALL_SCANNER is ignored on an update; the existing scanner setting is kept (scripts/configure.sh --set-scanner changes it)."]);
+    }
+  }
+
+  // The update's review screen and plan (#1984): after every check that
+  // changes nothing, before the first write. A terminal run shows the
+  // folder, both releases and the backup folder, and asks; No changes nothing.
+  // #2001: a choosing run ends just before the review once the menu or
+  // auto-detect has chosen an update; a chosen install carries on in this
+  // run. A plan is always an explicit update's.
+  if (action !== "update" && context.planOnly) {
+    return fail("host", "host", "A plan is made only for an update.");
+  }
+  // #2001: a plan run handed a Configure's answers is a Configure's plan: its
+  // review has the (was ...) rows and asks "Apply these choices?".
+  const configurePlan = configure || (context.planOnly === true && configureAnswered);
+  if (action === "update") {
+    const folder = context.facts.targetFolder ?? context.targetDir;
+    const backupDir = context.backupDir ?? join(folder, "backups");
+    const installed = installedIdentity(context.targetDir);
+    if (context.planned && context.plannedFacts) {
+      // An optimistic check: the plan was made without a lock, so what it
+      // reviewed is compared with what is here now, and a mismatch (another
+      // update ran in between, say) refuses before anything is staged. The
+      // profile and scanner too (#1998 review): a configure.sh change made
+      // during the backup is never silently undone by the apply run.
+      const now = {
+        fromVersion: installed.version,
+        fromDigest: installed.digest,
+        toDigest: context.facts.appliedDigest,
+        folder,
+        fromProfile: profileResult.profile,
+        fromScanner: readScannerMode(context.targetDir),
+      };
+      const labels = {
+        fromVersion: "from-version",
+        fromDigest: "from-digest",
+        toDigest: "to-digest",
+        folder: "folder",
+        fromProfile: "from-profile",
+        fromScanner: "from-scanner",
+      } as const;
+      const changed = (Object.keys(labels) as Array<keyof typeof labels>)
+        .filter((key) => context.plannedFacts?.[key] !== now[key])
+        .map((key) => `${labels[key]} was ${context.plannedFacts?.[key]}, is now ${now[key]}`);
+      if (changed.length > 0) {
+        return fail(
+          "host",
+          "host",
+          `The deployment changed after this update was planned (${changed.join("; ")}); nothing was changed. Run the update again to plan it afresh.`,
+        );
+      }
+    }
+    if (!context.planned) {
+      // The read-only refusals the apply run would make before its first
+      // migration (#1984 review): a .env-orbit the preflight refuses, and the
+      // project name the bundled compose file would give a provisional guess.
+      // Same messages and phases as the apply run's own checks below.
+      if (volumeState.composeProjectNameProvisional) {
+        try {
+          deriveComposeProjectName(context.targetDir, context.requestedComposeProjectName, context.facts.targetBasename, join(context.assetsRoot, COMPOSE_FILE));
+        } catch (error) {
+          if (!(error instanceof ComposeProjectNameRefusal)) throw error;
+          return fail("compose", "compose", error.message);
+        }
+      }
+      const environmentFile = join(context.targetDir, ENVIRONMENT_FILE);
+      if (existsSync(environmentFile)) {
+        const preflight = runConfigurationPreflight(environmentFile);
+        if (!preflight.ok) return fail("configuration", "configuration", preflight.message);
+      }
+    }
+    if (context.chooseOnly) {
+      // #2001: the choosing run ends here, before the review: what was chosen,
+      // and nothing reviewed, asked or staged. The plan run comes after
+      // install.sh has measured the backup and checked its room.
+      return {
+        status: "ok",
+        choice: true,
+        action: "update",
+        recreate,
+        ...(configure ? { configure: true as const, profile: profile.selectedProfile, scanner: profile.scanner ?? readScannerMode(context.targetDir) } : {}),
+      };
+    }
+    if (!context.plainMode && terminal && !context.planned) {
+      const target = { version: context.facts.imageVersion, digest: context.facts.appliedDigest };
+      if (context.resume !== undefined) {
+        const resumed = { version: context.resume.fromVersion, digest: context.resume.fromDigest };
+        terminal.write(`\n${resumeReviewText(folder, resumed, target, { path: context.resume.backupPath, takenAt: context.resume.backupTakenAt }, context.backupRoom)}`);
+      } else if (configurePlan) {
+        const was = (now: string, before: string) => (now === before ? `${now}  (unchanged)` : `${now}  (was ${before})`);
+        const scannerName = (choice: ScannerChoice | undefined) => (choice === "off" ? "ClamAV off" : "ClamAV on");
+        const rows = {
+          services: was(configureServicesName(profile.selectedProfile), configureServicesName(profileResult.profile)),
+          scanner: was(scannerName(profile.scanner), scannerName(readScannerMode(context.targetDir))),
+        };
+        terminal.write(`\n${configureReviewText(folder, installed, target, rows, backupDir, context.backupRoom)}`);
+      } else {
+        terminal.write(`\n${updateReviewText(folder, installed, target, backupDir, context.backupRoom)}`);
+      }
+      terminal.write(
+        `${updateIdentityLines(context.targetDir, profileResult.profile, {
+          version: context.facts.imageVersion,
+          digest: context.facts.appliedDigest,
+          channel: context.channel,
+        }).join("\n")}\n`,
+      );
+      try {
+        const question = context.resume !== undefined ? "Carry on with the update?" : configurePlan ? "Apply these choices?" : "Start the update?";
+        const start = selectChoice(terminal, question, "yes", [
+          ["yes", "Yes"],
+          ["no", "No"],
+        ]);
+        if (start !== "yes") return stopped(declined());
+      } catch (error) {
+        if (error instanceof InstallPromptStop) return stopped(error);
+        throw error;
+      }
+    }
+    if (context.planOnly) {
+      const missingConfig = plannedMissingSettings(context.targetDir);
+      // The apply run can ask over a terminal (install.sh gives it the same
+      // one this run has) or over the launcher's machine prompts. With
+      // neither, the plan ends with the refusal the apply run would give,
+      // before any change (#1984 review).
+      if (missingConfig.required.length > 0 && !context.interactive && !context.machinePrompts) {
+        return fail(
+          "configuration",
+          "configuration",
+          "Required configuration fields require attention; refusing to start Compose.",
+          "configuration-failure",
+          "retry",
+          noninteractiveConfigurationGuidance(missingConfig.required),
+        );
+      }
+      return {
+        status: "ok",
+        plan: true,
+        action: "update",
+        ...(configurePlan ? { configure: true as const } : {}),
+        profile: profile.selectedProfile,
+        scanner: profile.scanner ?? readScannerMode(context.targetDir),
+        fromVersion: installed.version,
+        fromDigest: installed.digest,
+        fromProfile: profileResult.profile,
+        fromScanner: readScannerMode(context.targetDir),
+        toVersion: context.facts.imageVersion,
+        toDigest: context.facts.appliedDigest,
+        folder,
+        backupDir,
+        databaseVolume: volumeState.databaseVolumeSeen ? volumeState.databaseVolumeName : undefined,
+        recreate,
+        missingConfig: missingConfig.asked,
+      };
     }
   }
 
@@ -760,7 +1251,7 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
     // preflight_final_paths + prepare_rollback_area (#46-49), with the deploy lock.
     let transaction: InstallTransaction;
     try {
-      transaction = InstallTransaction.begin(context.targetDir, buildManagedPaths(DEPLOYMENT_ASSETS));
+      transaction = InstallTransaction.begin(context.targetDir, buildManagedPaths(DEPLOYMENT_ASSETS), { afterPathCopied: dependencies.afterPathCopied, beforeSign: dependencies.beforeSign });
     } catch (error) {
       if (!(error instanceof InstallTransactionRefusal) && !(error instanceof Error && error.name === "HostOwnershipError")) throw error;
       return fail("compose", "compose", messageOf(error));
@@ -889,7 +1380,8 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
             const hint = existingMode === "true" ? "oidc" : existingMode === "false" ? "local" : undefined;
             try {
               say(dependencies, [transaction.shareLock(() => applyGuidedInit(context.targetDir, dependencies.answers.guidedInit(hint)))]);
-            } catch {
+            } catch (error) {
+              if (error instanceof InstallPromptStop && error.exitCode === 130) cancel.stop = error;
               return configurationFailure("Guided configuration was cancelled or invalid; restoring the previous deployment.");
             }
             readiness = readinessText(context.targetDir);
@@ -897,7 +1389,8 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
           if (readiness.text.split("\n").includes("missing OIDC_CLIENT_SECRET")) {
             try {
               say(dependencies, [transaction.shareLock(() => applySetOidcSecret(context.targetDir, dependencies.answers.oidcSecret()))]);
-            } catch {
+            } catch (error) {
+              if (error instanceof InstallPromptStop && error.exitCode === 130) cancel.stop = error;
               return configurationFailure("OIDC client secret collection was cancelled or invalid; restoring the previous deployment.");
             }
             readiness = readinessText(context.targetDir);
@@ -960,7 +1453,11 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
 
       // The switch (F1, F8): from here a failure no longer restores files.
       try {
-        transaction.commit();
+        // #1985 decision 4: an update's apply run keeps the previous files.
+        transaction.commit({
+          ...(action === "update" && context.updateFilesDir ? { keepOriginalsAt: context.updateFilesDir } : {}),
+          afterMarkerWritten: dependencies.afterCommitMarkerWritten,
+        });
       } catch (error) {
         if (!(error instanceof Error)) throw error;
         return fail("compose", "compose", error.message);
@@ -970,6 +1467,7 @@ export async function runInstall(context: InstallContext, dependencies: InstallD
     } finally {
       interruptCleanups.delete(disposeTransaction);
       const disposal = transaction.dispose();
+      cancel.restored = !committed && disposal.rollbackSucceeded;
       if (!committed && !disposal.rollbackSucceeded) {
         onEvent({ phase: "rollback", component: "installer", state: "blocked", reason: "rollback", action: "repair" });
         if (disposal.preservedStagingDirectory && lastFailure) {

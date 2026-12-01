@@ -242,6 +242,26 @@ describe("runInstall: success", () => {
     expect(readFileSync(join(target, ".env-orbit"), "utf8")).toContain(`ORBIT_IMAGE=${REFERENCE}\n`);
   });
 
+  // #1999: a deployment already on a local-model profile keeps running and keeps updating, services unchanged. It is
+  // set up in the fixture, never through the wizard.
+  it.each([
+    ["ai", ["COMPOSE_PROFILES=ai", "OLLAMA_MODEL=llama3.2:3b"]],
+    ["full", ["COMPOSE_PROFILES=processing,ai", "TIKA_URL=http://orbit-tika:9998", "OLLAMA_MODEL=llama3.2:3b"]],
+  ])("updates a deployment already on the %s profile, leaving COMPOSE_PROFILES, TIKA_URL and OLLAMA_MODEL as they were (#1999)", async (profile, lines) => {
+    const target = recognised(lines);
+    const keys = ["COMPOSE_PROFILES", "TIKA_URL", "OLLAMA_MODEL"];
+    const wanted = (text: string) => text.split("\n").filter((line) => keys.some((key) => line.startsWith(`${key}=`)));
+    const before = wanted(readFileSync(join(target, ".env-orbit"), "utf8"));
+    const { outcome } = await run(target, { facts: provenVolumeFacts("orbit", OLD_REFERENCE) });
+    expect(outcome).toMatchObject({ status: "ok", fresh: false, selectedProfile: profile, modelPullRequested: false });
+    // The local model server is never among the services an update stops and removes.
+    expect((outcome as { droppedServices?: string[] }).droppedServices ?? []).not.toContain("orbit-ollama");
+    const after = readFileSync(join(target, ".env-orbit"), "utf8");
+    expect(wanted(after)).toEqual(before);
+    expect(after).toContain("OLLAMA_MODEL=llama3.2:3b\n");
+    expect(after).toContain(`ORBIT_IMAGE=${REFERENCE}\n`);
+  });
+
   // #1770: update.sh is the one asset an operator runs as ./update.sh.
   it("installs update.sh executable (0755) and every other asset at 0644 on a fresh install (#1770)", async () => {
     const target = preprovisioned();
@@ -851,20 +871,14 @@ describe("runInstall: at the operator's terminal (F4)", () => {
         return { appUrl: "https://asked.example.invalid", authMode: "local" };
       },
     };
-    const { outcome } = await run(target, { interactive: true, requestedAction: "update" }, { answers, terminal: scriptedTerminal([]) });
+    const { outcome } = await run(target, { interactive: true, requestedAction: "update" }, { answers, terminal: scriptedTerminal(["yes"]) });
     expect(outcome.status).toBe("ok");
     expect(hint).toBe("local");
     expect(readFileSync(join(target, ".env-orbit"), "utf8")).toContain("APP_URL=https://asked.example.invalid\n");
   });
 
-  it("records a confirmed model download for the shell, with the model in .env-orbit (#20)", async () => {
-    const target = recognised();
-    const terminal = scriptedTerminal(["update", "change", "full", "llama3.2:3b", "pull", "", "apply"]);
-    const { outcome } = await run(target, { interactive: true }, { terminal });
-    expect(outcome).toMatchObject({ status: "ok", selectedProfile: "full", modelPullRequested: true });
-    expect(readFileSync(join(target, ".env-orbit"), "utf8")).toContain("OLLAMA_MODEL=llama3.2:3b\n");
-    expect(terminal.output()).toContain("Current: schema=v1");
-  });
+  // #1999: the install wizard no longer offers a local model, so no run can record a confirmed download; the one test
+  // of that ("records a confirmed model download for the shell (#20)") is removed with the choice it exercised.
 });
 
 // Redesign r5 (B27, section 13.5): the drill's `transaction-committed` kill
@@ -1053,16 +1067,10 @@ describe("runInstall: services a profile change drops (#1542)", () => {
     expect(outcome).toMatchObject({ status: "ok", selectedProfile: "standard", droppedServices: ["orbit-tika", "orbit-ollama"] });
   });
 
-  it("names orbit-tika and orbit-ollama when the wizard changes full to standard", async () => {
-    const target = recognised(["COMPOSE_PROFILES=processing,ai", "TIKA_URL=http://orbit-tika:9998", "OLLAMA_MODEL=llama3.2:3b"]);
-    const terminal = scriptedTerminal(["update", "change", "standard", "", "apply"]);
-    const { outcome } = await run(target, { interactive: true, facts }, { terminal });
-    expect(outcome).toMatchObject({ status: "ok", selectedProfile: "standard", droppedServices: ["orbit-tika", "orbit-ollama"] });
-  });
-
-  it("names only orbit-ollama, outside the processing profile, when the wizard preserves it", async () => {
+  // #1998: the menu's Update keeps the profile and asks only "Start the update?" (the Optional services wizard is gone).
+  it("names only orbit-ollama, outside the processing profile, when the menu's update keeps it", async () => {
     const target = recognised(["COMPOSE_PROFILES=processing", "TIKA_URL=http://orbit-tika:9998"]);
-    const terminal = scriptedTerminal(["update", "preserve", "apply"]);
+    const terminal = scriptedTerminal(["update", "yes"]);
     const { outcome } = await run(target, { interactive: true, facts }, { terminal });
     expect(outcome).toMatchObject({ status: "ok", selectedProfile: "processing", droppedServices: ["orbit-ollama"] });
   });
@@ -1165,26 +1173,26 @@ describe("runInstall: scanner choice (#1170)", () => {
     expect(envOf(target)).toMatch(/^DOCUMENT_SCAN_MODE=disabled$/mu);
   });
 
-  // #1170 review: on an update the wizard's default is the deployment's own
-  // choice, so Enter after "change" never turns a disabled scanner back on.
-  it("interactive update of a disabled install: Enter at the scanner step keeps it off", async () => {
+  // #1170 review, moved by #1998: an update no longer asks about the scanner; Configure does, with the same
+  // question, and its default is the deployment's own choice, so Enter never turns a disabled scanner back on.
+  // Configure ends at the menu's choosing run (#2001; nothing written, no review); the apply run's writing is proven in orbit.install-configure-1998.test.ts.
+  it("Configure on a disabled install: Enter at the scanner step keeps it off, and the choice says so", async () => {
     const target = recognised(["DOCUMENT_SCAN_MODE=disabled"]);
-    const terminal = scriptedTerminal(["update", "change", "standard", "", "apply"]);
-    const { outcome } = await run(target, { interactive: true, facts: provenVolumeFacts("orbit", OLD_REFERENCE) }, { terminal });
-    expect(outcome).toMatchObject({ status: "ok", fresh: false, scanner: "off" });
-    expect(envOf(target)).toMatch(/^DOCUMENT_SCAN_MODE=disabled$/mu);
-    expect(envOf(target)).not.toMatch(/^DOCUMENT_SCAN_MODE=required$/mu);
-    expect(envOf(target)).toMatch(/^COMPOSE_FILE=.*docker-compose\.scanner-off\.yml$/mu);
+    const before = envOf(target);
+    const terminal = scriptedTerminal(["configure", "processing", ""]);
+    const { outcome } = await run(target, { interactive: true, chooseOnly: true, facts: provenVolumeFacts("orbit", OLD_REFERENCE) }, { terminal });
+    expect(outcome).toMatchObject({ status: "ok", choice: true, configure: true, profile: "processing", scanner: "off" });
+    expect(envOf(target)).toBe(before);
     expect(terminal.output()).toContain("Keep running without ClamAV (current)");
   });
 
-  it("interactive update of a disabled install: choosing on turns scanning back on", async () => {
+  it("Configure on a disabled install: choosing on chooses scanning back on", async () => {
     const target = recognised(["DOCUMENT_SCAN_MODE=disabled"]);
-    const terminal = scriptedTerminal(["update", "change", "standard", "on", "apply"]);
-    const { outcome } = await run(target, { interactive: true, facts: provenVolumeFacts("orbit", OLD_REFERENCE) }, { terminal });
-    expect(outcome).toMatchObject({ status: "ok", fresh: false, scanner: "on" });
-    expect(envOf(target)).toMatch(/^DOCUMENT_SCAN_MODE=required$/mu);
-    expect(envOf(target)).not.toContain(OVERLAY);
+    const before = envOf(target);
+    const terminal = scriptedTerminal(["configure", "processing", "on"]);
+    const { outcome } = await run(target, { interactive: true, chooseOnly: true, facts: provenVolumeFacts("orbit", OLD_REFERENCE) }, { terminal });
+    expect(outcome).toMatchObject({ status: "ok", choice: true, configure: true, scanner: "on" });
+    expect(envOf(target)).toBe(before);
   });
 
   // A quoted value is refused by the configuration contract's preflight
@@ -1826,7 +1834,7 @@ describe("runInstall: an update from a moved folder (#1576)", () => {
     });
 
     it("'Run from this folder' goes on, and the outcome says recreate", async () => {
-      const terminal = scriptedTerminal(["1"]);
+      const terminal = scriptedTerminal(["1", "yes"]);
       const { outcome } = await run(recognised(), { interactive: true, requestedAction: "update", facts: moved() }, { terminal });
       expect(outcome).toMatchObject({ status: "ok", fresh: false, recreate: true });
       expect(terminal.remaining()).toBe(0);
@@ -1857,7 +1865,7 @@ describe("runInstall: an update from a moved folder (#1576)", () => {
     });
 
     it("does not ask when requestedFolderMoved=recreate: recreate, no prompt", async () => {
-      const terminal = scriptedTerminal([]);
+      const terminal = scriptedTerminal(["yes"]);
       const { outcome } = await run(recognised(), { interactive: true, requestedAction: "update", facts: moved(), requestedFolderMoved: "recreate" } as Partial<InstallContext>, { terminal });
       expect(outcome).toMatchObject({ status: "ok", recreate: true });
       expect(terminal.output()).not.toMatch(choiceText);
@@ -1979,5 +1987,117 @@ describe("runInstall: an update from a moved folder (#1576)", () => {
       expect(outcome.message).not.toMatch(/docker volume rm/);
       expect(outcome.message).not.toMatch(/compose down/);
     }
+  });
+});
+
+// #2004: the scanner question names the scanner's memory limit as a size, not
+// the setting's name. Written from the ruling (issue #2004, note 74837) alone.
+// Choices made here where the ruling gives no form:
+// - the wording is read off the whole question text the terminal shows, with the
+//   line found by its menu label, so the tests do not depend on any helper name;
+// - the default is tied to docker-compose.yml's `${CLAMAV_MEMORY_LIMIT:-...}` by
+//   behaviour (no file or an empty key gives exactly the compose default, as a
+//   size), since the ruling does not name the exported constant;
+// - docs/overview.md is not asserted here: no test in this project reads docs.
+describe("the scanner question's memory wording (#2004)", () => {
+  const SCANNER_TEXT = "uploaded and mailed documents are virus-scanned";
+  const wording = (size: string) => `(it may use up to ${size} of memory)`;
+  const UNREADABLE = "(its memory limit, CLAMAV_MEMORY_LIMIT, is not a size Orbit can read)";
+  const OFF = "DOCUMENT_SCAN_MODE=disabled";
+  const limitLines = (value: string | undefined) => (value === undefined ? [] : [`CLAMAV_MEMORY_LIMIT=${value}`]);
+
+  /** Everything the Configure screen shows up to the scanner question, for a recognised deployment. */
+  async function configureShows(extraEnv: string[]): Promise<string> {
+    const terminal = scriptedTerminal(["configure", "processing", "^C"]);
+    await run(recognised(extraEnv), { interactive: true, chooseOnly: true, facts: provenVolumeFacts("orbit", OLD_REFERENCE) }, { terminal });
+    return terminal.output();
+  }
+  /** The install wizard's output up to the scanner question, for a pre-provisioned folder. */
+  async function installShows(extraEnv: string[]): Promise<string> {
+    const target = preprovisioned(`${ENV_LOCAL}${extraEnv.map((line) => `${line}\n`).join("")}`);
+    const terminal = scriptedTerminal(["install", "standard", "^C"]);
+    await run(target, { interactive: true }, { terminal, answers: { guidedInit: () => ({ appUrl: "https://guided.example.invalid", authMode: "local" }), oidcSecret: () => { throw new Error("none"); } } });
+    return terminal.output();
+  }
+  const lineWith = (output: string, label: string) => output.split("\n").find((line) => line.includes(label)) ?? "";
+  const KEEP = "Keep ClamAV (recommended)";
+  const TURN_ON = "Turn ClamAV on (recommended)";
+
+  it("with no environment value: the Keep line says it may use up to 4 GB (the compose default), and keeps (default)", async () => {
+    const output = await configureShows([]);
+    expect(lineWith(output, KEEP)).toBe(`  1) ${KEEP}: ${SCANNER_TEXT} ${wording("4 GB")} (default)`);
+  });
+
+  it("with the scanner off: the Turn ClamAV on line says it may use up to 4 GB", async () => {
+    const output = await configureShows([OFF]);
+    expect(lineWith(output, TURN_ON)).toBe(`  2) ${TURN_ON}: ${SCANNER_TEXT} ${wording("4 GB")}`);
+  });
+
+  it.each([
+    ["1536m", "1.5 GB"],
+    ["512m", "512 MB"],
+    ["2.5g", "2.5 GB"],
+    ["8G", "8 GB"],
+    ["4294967296", "4 GB"],
+    ["4g", "4 GB"],
+  ])("CLAMAV_MEMORY_LIMIT=%s reads as %s on both lines", async (value, size) => {
+    const on = await configureShows(limitLines(value));
+    expect(lineWith(on, KEEP)).toContain(wording(size));
+    const off = await configureShows([...limitLines(value), OFF]);
+    expect(lineWith(off, TURN_ON)).toContain(wording(size));
+  });
+
+  it.each([["lots"], ["0"]])("CLAMAV_MEMORY_LIMIT=%s: the unreadable wording, naming the setting, no 'up to', and the question is still asked", async (value) => {
+    const output = await configureShows(limitLines(value));
+    const line = lineWith(output, KEEP);
+    expect(line).toBe(`  1) ${KEEP}: ${SCANNER_TEXT} ${UNREADABLE} (default)`);
+    expect(line).not.toContain("up to");
+    expect(output).toContain("Choose [keep/off] (default: keep): ");
+    const off = await configureShows([...limitLines(value), OFF]);
+    expect(lineWith(off, TURN_ON)).toBe(`  2) ${TURN_ON}: ${SCANNER_TEXT} ${UNREADABLE}`);
+  });
+
+  it("a key that is present but empty gives the default, 4 GB", async () => {
+    const output = await configureShows(["CLAMAV_MEMORY_LIMIT="]);
+    expect(lineWith(output, KEEP)).toContain(wording("4 GB"));
+  });
+
+  it("with a readable value the whole question shows neither the setting name nor 'about '", async () => {
+    for (const extra of [[], ["CLAMAV_MEMORY_LIMIT=1536m"], [OFF], ["CLAMAV_MEMORY_LIMIT=512m", OFF]]) {
+      const output = await configureShows(extra);
+      const question = output.slice(output.indexOf("Private document scanner (ClamAV)"));
+      expect(question).toContain("up to");
+      expect(question).not.toContain("CLAMAV_MEMORY_LIMIT");
+      expect(question).not.toContain("about ");
+    }
+  });
+
+  it("the default equals docker-compose.yml's mem_limit fallback for the scanner", async () => {
+    const compose = readFileSync(join(repoRoot, "docker-compose.yml"), "utf8");
+    const fallback = /mem_limit: \$\{CLAMAV_MEMORY_LIMIT:-([^}]+)\}/u.exec(compose)?.[1];
+    expect(fallback).toBeDefined();
+    const withDefault = lineWith(await configureShows([]), KEEP);
+    const withFallbackSet = lineWith(await configureShows([`CLAMAV_MEMORY_LIMIT=${fallback}`]), KEEP);
+    expect(withDefault).toBe(withFallbackSet);
+    expect(withDefault).toContain(wording("4 GB"));
+  });
+
+  it.each([
+    ["no value", []],
+    ["1536m", ["CLAMAV_MEMORY_LIMIT=1536m"]],
+    ["lots", ["CLAMAV_MEMORY_LIMIT=lots"]],
+  ])("install and Configure show the identical Keep line for the same deployment (%s)", async (_name, extra) => {
+    expect(lineWith(await installShows(extra), KEEP)).toBe(lineWith(await configureShows(extra), KEEP));
+  });
+
+  it("install shows the new wording: it may use up to 4 GB", async () => {
+    expect(lineWith(await installShows([]), KEEP)).toBe(`  1) ${KEEP}: ${SCANNER_TEXT} ${wording("4 GB")} (default)`);
+  });
+
+  it("install and Configure show the identical Turn ClamAV on line for a deployment with the scanner off", async () => {
+    const extra = ["CLAMAV_MEMORY_LIMIT=2.5g", OFF];
+    const configure = lineWith(await configureShows(extra), TURN_ON);
+    expect(configure).toContain(wording("2.5 GB"));
+    expect(lineWith(await installShows(extra), TURN_ON)).toBe(configure);
   });
 });

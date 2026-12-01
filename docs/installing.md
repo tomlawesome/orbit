@@ -86,7 +86,7 @@ flowchart LR
     files[("Document volume, encrypted")]
     clamav["orbit-clamav: malware scanner"]
     tika["orbit-tika (optional): document text reader"]
-    ollama["orbit-ollama (optional): private AI model server"]
+    ollama["orbit-ollama: private AI model server, only where a deployment already runs one"]
     mail["Your mail servers (IMAP and SMTP)"]
     push["Browser push services"]
     oidc["Your identity provider (optional)"]
@@ -108,8 +108,8 @@ flowchart LR
 | `orbit` | Orbit itself: the web app, plus the background work that sends reminders, processes documents and collects mail. | Always. |
 | `orbit-postgres` | The database (PostgreSQL 18). | Always. |
 | `orbit-clamav` | The malware scanner. Uploads are scanned before they are kept. | Unless you turn it off (on by default and recommended): the installer asks, and `scripts/configure.sh --set-scanner off` turns it off later. |
-| `orbit-tika` | Reads the text in documents so Orbit can suggest an item's details. | Only with the Document processing or Full local stack profile. |
-| `orbit-ollama` | A private AI model server on your own machine. | Only with the Full local stack profile, or Custom, Local Ollama infrastructure only. |
+| `orbit-tika` | Reads the text in documents so Orbit can suggest an item's details. | Only with the Document processing profile, or on a deployment that already runs a local model with it. |
+| `orbit-ollama` | A private AI model server on your own machine. | Only on a deployment that already runs a local model. The installer does not offer one: local models are not offered yet. |
 
 Things worth knowing:
 
@@ -177,12 +177,13 @@ does not have it yet; run the install line in its directory once, and choose
 
 ### What the installer asks
 
-The installer shows a menu: Install, Update, Repair or Exit.
+The installer shows a menu: Install, Update, Configure, Repair or Exit.
+Configure is listed only when the directory already holds an Orbit.
 
 - **Install** sets up a new Orbit in an empty directory. It first asks which
-  profile you want: Standard (Orbit, its database and the malware scanner),
-  Document processing (adds a local document text reader), Full local stack
-  (adds a private AI model server as well), or Custom. It then asks whether
+  profile you want: Standard (Orbit, its database and the malware scanner) or
+  Document processing (adds a local document text reader), and whether to run
+  the malware scanner. It then asks whether
   people will sign in with Orbit's own accounts only (the default) or also
   through an identity provider, an external sign-in service such as
   Authentik. With Orbit's own accounts, it needs only Orbit's public address.
@@ -192,9 +193,19 @@ The installer shows a menu: Install, Update, Repair or Exit.
   the final review screen.
 - **Update** moves an existing Orbit to the new release. If the current
   settings are complete, it keeps them and your secrets as they are and does
-  not ask for them again. From a terminal, it asks whether to keep the
-  current profile, then shows a review screen before it changes anything. Back up first: see
+  not ask for them again. It keeps the optional services and the scanner as
+  they are, and from a terminal it shows a review screen and asks only
+  whether to start the update. It takes and checks a backup first, and puts
+  the old version back if the new one is not healthy: see
   [Upgrades and backups](upgrades-and-backups.md#update).
+- **Configure** changes an existing Orbit's optional services and malware
+  scanner. It asks two questions: the optional services (Standard or
+  Document processing, the current choice marked; a deployment that already
+  runs a local model can also keep it), then whether to run the scanner. It
+  does not offer a local model. It then runs as an update: it shows a review
+  screen, and when you accept, Orbit stops for a few minutes, a backup is
+  taken and checked first, and Orbit starts with the new choices on the new
+  release. When your answers change nothing, it says so and stops.
 - **Repair** changes nothing. It tells you to run
   `bash scripts/repair.sh --check` to find what is wrong, then `--plan` to
   see what a repair would do.
@@ -226,8 +237,8 @@ always match the version they came with. The directory ends up holding
 `.env-orbit.example`, `config/tika-config.json`, `update.sh` at the top of
 the directory (the one file installed executable), the scripts in `scripts/`:
 `configure.sh`, `backup.sh`, `restore.sh`, `repair.sh`,
-`export-recovery-bundle.sh`, `import-recovery-bundle.sh`, `end-maintenance.sh`
-and `installer-ui.sh`, your settings in `.env-orbit`, and your secrets in
+`export-recovery-bundle.sh`, `import-recovery-bundle.sh`, `start-maintenance.sh`,
+`end-maintenance.sh` and `installer-ui.sh`, your settings in `.env-orbit`, and your secrets in
 `.orbit-secrets/`. Every update replaces these files with the new release's
 copies, `update.sh` included.
 
@@ -304,12 +315,61 @@ removed. You can leave the folder there.
 
 ### If an update stops
 
-An update that stops after it has written its files is not undone: run the
-update again and it carries on from there. If it stopped before the
-containers were replaced and was made by an installer older than this
-release, the next run may refuse because the running build differs from
-`ORBIT_IMAGE`. Then start the deployment again from its folder, and run the
-update again.
+An update writes down how far it has got before each step, in
+`orbit-install-backups/<date and time>/update-record`, so an update stopped
+part-way (a power cut, a reboot) is picked up by the next one. Run the
+update again from the same folder. It reads the record and:
+
+- **Stopped before its files were written** (during or before its backup):
+  it sets the record aside, says so, and starts afresh with a new backup:
+  `Orbit installer: an earlier update in this folder did not finish; its record is kept as <path>.`
+- **Stopped after its files were written:** it carries that update on. It
+  takes no new backup, because the stopped update's backup is still the way
+  back, and says so first:
+  `Orbit installer: Continuing the update to v0.3.11 that stopped on 27 November 2026, 10:15; its backup /srv/orbit/backups/orbit-20261127-101500.tar is the way back.`
+  From a terminal the review screen has a **Backup** line naming that file
+  and when it was taken, and asks **Carry on with the update?** Look at the
+  time: if the update then has to put the old version back, the data goes
+  back to that moment. The update then starts Orbit, checks its health, and
+  puts the old version back if it is not healthy, as any update does. No
+  leaves it unfinished, with nothing changed, to carry on next time:
+  `Orbit installer: the update to <version> is still unfinished. Run the update again to carry on with it; its backup <path> is still the way back.`
+- **A newer release has come out since:** it does not switch to it in the
+  middle. It prints the command that finishes the stopped update, for
+  example `ORBIT_VERSION=v0.3.11 ./update.sh`; run that, then update again
+  for the newer release.
+- **The stopped update was putting the old version back:** it finishes
+  that, and does not update. If it has to restore the update's backup
+  again, it first names the backup and when it was taken, and asks
+  **Finish putting the previous version back?** Only `yes` goes on;
+  anything else changes nothing. With no terminal it cannot ask: it changes
+  nothing and prints `ORBIT_FINISH_ROLLBACK=yes ./update.sh`, the command
+  that says yes. If a restore of the backup is still unfinished, it changes
+  nothing and says to run `bash scripts/restore.sh --recover` first. Do not
+  start Orbit by hand in the meantime. Once the old version is back, run the
+  update again for the new one. See
+  [Go back after a failed update](upgrades-and-backups.md#go-back-after-a-failed-update).
+- **Another update is still running in the folder:** it changes nothing and
+  names that process; wait for it to finish.
+- **The stopped update was writing its files, or left something that does
+  not match its record:** it changes nothing and sends you to Repair,
+  `bash scripts/repair.sh --check`.
+
+While an update is unfinished, Repair reports `update-unfinished` and says
+what to run, and makes no change of its own except two: putting back the
+files of an update that was stopped while writing them, and removing the
+staging folder of an update that was stopped while copying the originals,
+before it changed any file.
+
+While an interrupted rollback still has the backup to restore, the folder
+holds `.orbit-install-staging.rollback`, a "do not start" guard with a
+`README.txt` that says so. Leave it: the update removes it once the backup
+is restored. Repair from the old version obeys it and does not start Orbit.
+
+An update made by an installer older than this release kept no record. If it
+stopped before the containers were replaced, the next run may refuse because
+the running build differs from `ORBIT_IMAGE`. Then start the deployment again
+from its folder, and run the update again.
 
 An update that stops with `update-preflight: blocked` before anything was
 changed is waiting for the running version to finish preparing its data; see

@@ -11,7 +11,7 @@ import { applyTheme } from "$lib/theme-swatches.js";
  * still holds it) and says so, in the save vocabulary.
  */
 
-/** @param {{ theme?: string, textSize?: string, labelDays?: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", importanceOfferDismissed?: boolean }} change */
+/** @param {{ theme?: string, textSize?: string, labelDays?: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", importanceOfferDismissed?: boolean, recoveryBundleWarningDismissedAt?: string }} change */
 async function save(change) {
   try {
     await savePreferences(change);
@@ -72,4 +72,10 @@ export function choosePlanetSize(planetSize) {
 export function dismissImportanceOffer() {
   picks += 1;
   return save({ importanceOfferDismissed: true });
+}
+
+/** An administrator's dismissal of the "No recovery bundle exported" line (#1508): the time now, saved on the server; it stops counting at the next completed key rotation. */
+export function dismissRecoveryBundleWarning() {
+  picks += 1;
+  return save({ recoveryBundleWarningDismissedAt: new Date().toISOString() });
 }

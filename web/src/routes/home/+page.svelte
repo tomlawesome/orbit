@@ -1442,7 +1442,7 @@
 <svelte:window onkeydown={onWindowKeydown} onclick={onWindowClick} />
 
 {#if homeLoadProblem}
-  <p class="p-error" role="alert">Orbit could not reach your home: {homeLoadProblem}</p>
+  <p class="p-error" role="alert">home not shown — {homeLoadProblem}</p>
 {/if}
 
 <!-- #466/#1120: the pocket's two-tap decisions land on the same idempotent

@@ -43,7 +43,6 @@ import { bandOf, daysBetween, dayMonth, monthOnly, MONTHS } from "$lib/format.js
  * @property {?string} [scheduleKind]
  * @property {?number} [recurrenceMonths]
  * @property {?number} [costMinor]
- * @property {boolean} [costIsEstimate]
  * @property {string} [currency]
  * @property {number} [documentCount]
  * @property {?string} [importance]  "low" | "normal" | "high"; null or absent is not set (#1463)
@@ -446,7 +445,7 @@ export function dialBodiesOf(household, { suggestions = [], today, skyDriver, fi
       kind,
       suggestion: false,
       costMinor: item.costMinor ?? null,
-      costIsEstimate: Boolean(item.costIsEstimate),
+      costIsEstimate: false, /* a stored item's cost is never an estimate (#1619) */
       currency: item.currency ?? "GBP",
       documentCount: item.documentCount ?? 0,
       trail: Math.abs(days) <= 60,
@@ -566,7 +565,7 @@ export function manifestRowOf(household, item, today) {
     provider: item.provider ?? null,
     recurrenceMonths: item.recurrenceMonths ?? null,
     costMinor: item.costMinor ?? null,
-    costIsEstimate: Boolean(item.costIsEstimate),
+    costIsEstimate: false, /* a stored item's cost is never an estimate (#1619) */
     currency: item.currency ?? "GBP",
     kind: chartWordOf(item),
     state: state?.word ?? null,
@@ -739,7 +738,7 @@ export function corridorOf(workspace, today, options = {}) {
         band: item.status === "active" ? bandOfKind(chartWordOf(item), days) : "ended",
         provider: item.provider ?? null,
         costMinor: item.costMinor ?? null,
-        costIsEstimate: Boolean(item.costIsEstimate),
+        costIsEstimate: false, /* a stored item's cost is never an estimate (#1619) */
         currency: item.currency ?? "GBP",
         kind: chartWordOf(item),
         state: state?.word ?? null,

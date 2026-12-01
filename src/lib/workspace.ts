@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   ACTIVITY_NOTES_MAX,
   COST_MINOR_MAX,
+  MAX_SECTIONS_PER_HOUSEHOLD,
   NOTES_MAX,
   PROVIDER_MAX,
   RECURRENCE_MAX,
@@ -182,7 +183,7 @@ const householdShapeOf = (rules: FieldRules, item: typeof workspaceItemSchema, a
   /** Read-only (#1316): someone else is importing into this household, so it
    * is closed to this reader and carries nothing but its name and settings. */
   importInProgress: z.boolean().default(false),
-  sections: z.array(workspaceSectionSchema).min(1).max(12),
+  sections: z.array(workspaceSectionSchema).min(1).max(MAX_SECTIONS_PER_HOUSEHOLD),
   items: z.array(item).max(500),
   activities: z.array(activity).max(5_000).default([]),
   readNotificationIds: z.array(z.string().min(1).max(180)).max(2_000).default([]),
@@ -198,7 +199,7 @@ export const householdWorkspaceSchema = householdShapeOf(writeRules, workspaceIt
 /** A household as the workspace read returns it. One closed by an import
  * (#1316) is read with no sections at all; every other has at least one. */
 export const storedHouseholdSchema = householdShapeOf(readRules, storedItemSchema, storedActivitySchema)
-  .extend({ sections: z.array(workspaceSectionSchema).max(12) })
+  .extend({ sections: z.array(workspaceSectionSchema).max(MAX_SECTIONS_PER_HOUSEHOLD) })
   .refine((household) => household.importInProgress || household.sections.length > 0, {
     path: ["sections"],
     message: "A household has at least one section",
@@ -314,7 +315,7 @@ export const householdCreateSchema = householdWorkspaceSchema
   .extend({
     memberCount: z.number().int().positive().default(1),
     canManage: z.boolean().default(true),
-    sections: z.array(workspaceSectionSchema).min(1).max(12).optional(),
+    sections: z.array(workspaceSectionSchema).min(1).max(MAX_SECTIONS_PER_HOUSEHOLD).optional(),
     items: z.array(workspaceItemSchema).max(500).default([]),
   })
   .transform((household) => ({
@@ -362,7 +363,7 @@ export const workspaceCommandSchema = z.discriminatedUnion("type", [
     name: z.string().trim().min(1).max(60),
     timezone: timeZoneName,
     currency: currencyCode,
-    sections: z.array(workspaceSectionSchema).min(1).max(12),
+    sections: z.array(workspaceSectionSchema).min(1).max(MAX_SECTIONS_PER_HOUSEHOLD),
   }),
   z.object({
     type: z.literal("household.update"),
@@ -375,7 +376,7 @@ export const workspaceCommandSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("sections.replace"),
     householdId: z.string().min(1).max(100),
-    sections: z.array(workspaceSectionSchema).min(1).max(12),
+    sections: z.array(workspaceSectionSchema).min(1).max(MAX_SECTIONS_PER_HOUSEHOLD),
     /* #1332: where the entries of every section this list drops go. Needed
        only when a dropped section still holds entries. */
     moveItemsTo: z.string().min(1).max(100).optional(),
