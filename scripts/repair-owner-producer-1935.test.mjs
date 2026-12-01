@@ -95,7 +95,9 @@ describe("#1935: the owner step's limit excludes root's producer", () => {
     const shims = shimsFor(folder.targetDir);
     const recorder = recordingEncryptDocker();
     // No short owner-step limit here (#2039): a run that must finish inside a real 2 s clock only fails on a busy host.
-    // The property is the order of events: the producer finishes before the owner step has started.
+    // The order check below holds when the code is right, but cannot reliably catch a producer piped into a
+    // concurrent owner step: with no delay the producer usually returns before the owner step's forks create
+    // its temp file. The first test (3 s producer, 2 s limit) is the detector for that regression.
     const result = rotate(shims, folder, { fakeBin: recorder.dir });
     expectRotated(result, shims, folder);
     expect(recorder.events(), "the owner step had already started when root's producer finished").toEqual(["producer-done owner-temp=absent"]);
