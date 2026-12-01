@@ -39,7 +39,9 @@ function runCli(args: string[], options: { input?: string; env?: NodeJS.ProcessE
 // Vitest's 10 s, not the 45 s a spawning test gets, and under load one real
 // CLI start took 15 to 21 s, so a hook must not start one (#2039).
 function configureInProcess(dir: string): void {
-  runConfigureApply(dir, process.env.ORBIT_IMAGE, { trustOrbitImage: false });
+  runConfigureApply(dir, process.env.ORBIT_IMAGE, {
+    trustOrbitImage: process.env.ORBIT_CONFIGURE_TRUST_ORBIT_IMAGE === "1",
+  });
 }
 
 let sandbox: string;
