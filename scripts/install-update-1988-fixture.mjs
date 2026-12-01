@@ -14,9 +14,10 @@
 // a dead run; tests that need a live or dead process say so with `pid=`.
 
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, expect } from "vitest";
 
 import { failOnProcessDeadline, processGuard } from "./process-budget.mjs";
@@ -42,6 +43,47 @@ export const STOPPED_WRITING =
   "Orbit installer: an earlier update in this folder was stopped while it was writing its files, so this update did not start. Run Repair from this folder, which puts the previous files back, then run the update again.";
 export const DOES_NOT_MATCH =
   "Orbit installer: an earlier update in this folder did not finish, and what it left does not match its record, so nothing was touched. Run Repair from this folder to see what stands.";
+
+// #2021 (section A): a refusal that means the record and what it left do not match prints the phrase of its reason
+// and writes `<stamp>/update-refused` beside the record. DOES_NOT_MATCH above stays the line of the two refusals that
+// mean the record changed under the run (a claim that lost a race; a record that appeared after the plan): no marker.
+export const REASON_PHRASE = {
+  "records-several": "more than one unfinished update's record stands",
+  "record-fields": "its record's fields cannot be used",
+  "files-copy": "its copy of the previous files is missing or is not the previous version's",
+  "live-image": "the image this folder runs is not the one its record names",
+  "staging-folder": "a staging folder stands in a shape no update leaves",
+};
+/** The real-run refusal line for a reason code (without the plan-only and could-not-write variants). */
+export const refusalLine = (code) =>
+  `Orbit installer: an earlier update in this folder did not finish, and ${REASON_PHRASE[code]}, so nothing was touched. The reason is recorded for Repair. Run Repair from this folder: it shows what stands and, where that is safe, offers to set the unfinished update aside.`;
+const REFUSED_MARKER = /(^|\/)update-refused$/u;
+/** The marker beside a record: three lines (the record's SHA-256, the reason code, a UTC time), a regular file, mode 0600. */
+export function expectRefusalMarker(recordPath, code) {
+  const markerPath = join(dirname(recordPath), "update-refused");
+  expect(existsSync(markerPath), `${markerPath} is written`).toBe(true);
+  const stats = lstatSync(markerPath);
+  expect(stats.isFile(), "the marker is a regular file").toBe(true);
+  expect((stats.mode & 0o777).toString(8), "the marker's mode").toBe("600");
+  const lines = readFileSync(markerPath, "utf8").replace(/\n$/u, "").split("\n");
+  expect(lines, "three lines").toHaveLength(3);
+  expect(lines[0]).toBe(`record-sha256=${createHash("sha256").update(readFileSync(recordPath)).digest("hex")}`);
+  expect(lines[1]).toBe(`reason=${code}`);
+  expect(lines[2]).toMatch(/^at=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/u);
+}
+/** A snapshot (file or tree map keyed by path relative to the folder) without any refusal marker. */
+export const withoutRefusalMarkers = (snapshot) => Object.fromEntries(Object.entries(snapshot).filter(([name]) => !REFUSED_MARKER.test(name)));
+/** Every refusal marker the install folder holds (paths relative to the dated-folder root). */
+export const refusalMarkers = (dir) => listAll(join(dir, "orbit-install-backups")).filter((path) => REFUSED_MARKER.test(path));
+/**
+ * The refusal wrote a marker beside each of `records` for `code` and no other: afterwards the folder, apart from those
+ * markers, equals `before` (a map from `snapshot()`, taken before the run). Returns nothing.
+ */
+export function expectRefusedFolder(dir, records, code, before, snapshot = filesOnly) {
+  for (const record of records) expectRefusalMarker(record, code);
+  expect(refusalMarkers(dir).length, "a marker beside each record named and no other").toBe(records.length);
+  expect(withoutRefusalMarkers(snapshot(dir)), "everything else in the folder as it was").toEqual(before);
+}
 export const RUNNING_LINE = (pid) =>
   `Orbit installer: another update is running in this folder (process ${pid}). Nothing was changed. Wait for it to finish, then run the update again if it is still needed.`;
 export const REPAIR_COMMAND = "bash scripts/repair.sh --check";

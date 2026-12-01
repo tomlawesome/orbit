@@ -8,14 +8,15 @@ import { runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims } from "./repair-priv-shims.mjs";
 import { WAITING_LINE, envImage, installed, update, updateEnv } from "./install-update-1987-fixture.mjs";
 import {
-  DOES_NOT_MATCH,
   NEW_IMAGE,
   RESUME_LINE,
   backupRuns,
   buildInterruptedTemplate,
+  expectRefusedFolder,
   planFields,
   readRecord,
   recordText,
+  refusalLine,
   stderrOrbit,
   stoppedFolder,
   stoppedRecords,
@@ -169,7 +170,7 @@ describe("a stopped copy of the originals under a committed or started record (#
     expect(stagingOf(folder.dir)).toEqual([]);
   });
 
-  describe("anything near the shape but not it: the does-not-match refusal, the folder byte for byte as it was", () => {
+  describe("anything near the shape but not it: the staging-folder refusal (#2021), the folder byte for byte as it was but for the marker", () => {
     const near = {
       "original.partial beside rollback/original": (staging) => mkdirSync(join(staging, "rollback", "original")),
       "another entry inside the staging folder": (staging) => writeFileSync(join(staging, "extra"), "x"),
@@ -197,8 +198,8 @@ describe("a stopped copy of the originals under a committed or started record (#
       const before = exactTree(folder.dir);
       const result = update(folder.dir);
       expect(result.status).toBe(1);
-      expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
-      expect(exactTree(folder.dir)).toEqual(before);
+      expect(stderrOrbit(result)).toContain(refusalLine("staging-folder"));
+      expectRefusedFolder(folder.dir, [folder.recordPath], "staging-folder", before, exactTree);
     });
   });
 
@@ -341,9 +342,9 @@ describe("a whole copy whose .env-orbit names another image than the record's to
     const before = exactTree(folder.dir);
     const result = update(folder.dir);
     expect(result.status).toBe(1);
-    expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
+    expect(stderrOrbit(result)).toContain(refusalLine("staging-folder"));
     expect(stderrOrbit(result).join("\n")).not.toContain("stopped again");
-    expect(exactTree(folder.dir)).toEqual(before);
+    expectRefusedFolder(folder.dir, [folder.recordPath], "staging-folder", before, exactTree);
   });
 });
 
