@@ -2109,10 +2109,11 @@ const adapter = {
     if (config.pauseAt === "staging" && !blocked && existsSync(config.rollbackFile)) {
       blocked = true;
       // The step is a child that outlives the signal (docker stop signals
-      // only the one-off's PID 1, never its pg_restore child), so a process
-      // that handles the signal finishes the step with the signal pending.
+      // only the one-off's PID 1, never its pg_restore child). It never
+      // finishes by itself: the test always ends it by signal, so a process
+      // that handled the signal would show up as still running.
       writeSync(1, "paused\\n");
-      spawnSync("sleep", ["1"]);
+      spawnSync("sleep", ["30"]);
     }
     stages.set(name, JSON.parse(readFileSync(dumpPath, "utf8")));
     return true;
@@ -2181,9 +2182,16 @@ runImportRecoveryBundle({
           out += chunk.toString();
           if (!signalled && out.includes("paused")) {
             signalled = true;
-            // Let the blocking call start, then signal the import process
-            // alone, as docker stop does to the one-off's PID 1.
-            setTimeout(() => process.kill(child.pid!, signal), 300);
+            // Signal on the event, not a clock later: the pause never ends
+            // by itself, so the signal cannot arrive too late. Signal the
+            // import process alone, as docker stop does to the one-off's PID 1.
+            try {
+              process.kill(child.pid!, signal);
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+              clearTimeout(deadline);
+              reject(new Error(`the child ended before it was signalled (${signal} at the "${pauseAt}" pause; stderr: ${err})`));
+            }
           }
         });
         child.stderr.on("data", (chunk: Buffer) => {
