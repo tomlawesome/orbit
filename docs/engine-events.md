@@ -553,7 +553,7 @@ id differs from this folder's `.orbit-install-id` (at most 4096 bytes, no NUL
 byte, else it cannot be compared) or this folder has none, and there is nothing at this
 folder's `.orbit-restore-pending`. Anything short of that is a restore under
 way, as above. Such a journal gives no refusal above and no
-`recovery-command:` line. When the backup is to be restored and that journal
+`recovery-command:` line. (The engine's own test differs: see guarantee 74.) When the backup is to be restored and that journal
 is in this run's backup folder, where the restore would run, the run refuses
 in the same read-only way, `action=repair` and no `recovery-command:` line,
 with `<dir>` that folder, shell-quoted:
@@ -2042,7 +2042,7 @@ start guards below: a regular file (not a link) repair can read, at most
 65536 bytes with no NUL byte, with exactly one well-formed `install_id=` line
 whose id differs from this folder's `.orbit-install-id` (at most 4096 bytes,
 no NUL byte, else it cannot be compared) or this folder has none, and nothing at the
-marker's path. Repair reads that one line only, never through a link;
+marker's path. Repair reads that one line only, never through a link (the engine's own test differs: see guarantee 74);
 everything else above still counts. It is `manual` (run `restore.sh --finish` and follow what it
 says, which includes when Orbit may be started, or roll back with
 `restore.sh --recover`; repair reads nothing else in the journal, so its start command
