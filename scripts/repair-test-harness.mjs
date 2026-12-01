@@ -121,10 +121,31 @@ export function prepareRepair(
   if (mailStatusExit !== undefined) writeFileSync(join(stateDir, "mail-status-exit"), String(mailStatusExit));
   // #1834: the answer once .orbit-secrets/smtp-password is deleted (the re-check after the retirement).
   if (mailStatusAfterSecretGone !== undefined) writeFileSync(join(stateDir, "mail-status-after-secret-gone"), `${mailStatusAfterSecretGone}\n`);
-  // Records every `timeout` invocation, then runs the next `timeout` on the PATH it was given (#1954: a privShims
-  // timeout shim when there is one, else the real one).
+  // Records every `timeout` invocation (the line is unchanged), then either runs the wrapped command with no clock
+  // or runs the next `timeout` on the PATH it was given (#1954: a privShims timeout shim when there is one, else the
+  // real one). #2039: a probe of THIS harness's fake docker (the `docker` that PATH resolves to is binDir/docker) runs
+  // clock-free, as the privShims timeout shim does for steps it is not testing: the fake never hangs, so a real 5 s
+  // clock there only ever fires on a starved runner and makes repair read docker as unavailable. A test's own
+  // `docker` placed ahead on PATH (fakeBin; one that hangs to prove a limit, 1935) is not ours and keeps the real clock,
+  // as does every non-docker command (owner steps, head).
   const nextTimeout = spawnSync("bash", ["-c", "command -v timeout"], { encoding: "utf8", env: { PATH: env?.PATH ?? process.env.PATH } }).stdout.trim() || "/usr/bin/timeout";
-  writeFileSync(join(binDir, "timeout"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> '${join(stateDir, "timeout.log")}'\nexec '${nextTimeout}' "$@"\n`);
+  const timeoutShim = String.raw`#!/usr/bin/env bash
+printf '%s\n' "$*" >> '__LOG__'
+args=("$@")
+i=0
+while [[ $i -lt $# ]]; do
+  case "\${args[$i]}" in -k|-s|--kill-after|--signal) i=$((i + 2));; -*) i=$((i + 1));; *) break;; esac
+done
+if [[ "\${args[$((i + 1))]:-}" == docker && "$(command -v docker)" == '__OWN_DOCKER__' ]]; then
+  exec "\${args[@]:$((i + 1))}"
+fi
+exec '__NEXT__' "$@"
+`
+    .replaceAll("\\${", "${")
+    .replaceAll("__LOG__", join(stateDir, "timeout.log"))
+    .replaceAll("__OWN_DOCKER__", join(binDir, "docker"))
+    .replaceAll("__NEXT__", nextTimeout);
+  writeFileSync(join(binDir, "timeout"), timeoutShim);
   chmodSync(join(binDir, "timeout"), 0o755);
   writeFileSync(
     join(binDir, "docker"),
