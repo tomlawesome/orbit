@@ -1379,12 +1379,12 @@ bounded_compose_probe() {
   # In a held step (#1987) the probe is held too.
   if [[ "${update_holding:-0}" == 1 ]]; then
     held_run 5 docker compose --project-name "$compose_project_name" --env-file "$environment_file" "$@"
-    return
+    return $?
   fi
   if [[ "${optional_window:-0}" == 1 || "${rolling_forward:-0}" == 1 ]]; then
     run_interruptibly timeout --signal=TERM --kill-after=1s 5s \
       docker compose --project-name "$compose_project_name" --env-file "$environment_file" "$@" </dev/null
-    return
+    return $?
   fi
   timeout --signal=TERM --kill-after=1s 5s \
     docker compose --project-name "$compose_project_name" --env-file "$environment_file" "$@" </dev/null
@@ -4869,7 +4869,7 @@ held_capture() {
   held_parts=()
   if [[ "$update_holding" == 1 && ( -z "$update_record_dir" || ! -d "$update_record_dir" || -L "$update_record_dir" ) ]]; then
     held_capture_pipe "$bound" "$@"
-    return
+    return $?
   fi
   if [[ "$update_holding" != 1 ]]; then
     if ((10#$bound > 0)); then
