@@ -842,9 +842,9 @@ describe("a resumed update that is itself killed (#1988, L)", () => {
   // The inspect hang lands in the previous build's health gate, after the rollback's restore succeeded: the record is
   // `step=health`, so the backup is not restored again and there is no question (ruling S: "At `health`: no question,
   // no `restore.sh`, `data=restored`"). No terminal and no ORBIT_FINISH_ROLLBACK: none is needed.
-  it("killed during the rollback's health gate: the record stays in its own folder as `rolling-back` at step=health, and a third run, unasked, finishes putting the previous version back with no restore (ruling S)", async () => {
+  it("killed during the rollback's health gate (the killed run has ORBIT_FINISH_ROLLBACK=yes, #2034): the record stays in its own folder as `rolling-back` at step=health, and a third run, unasked, finishes putting the previous version back with no restore (ruling S)", async () => {
     const folder = stoppedFolder();
-    await killResumed(folder, "hung-inspect", { ...NOT_READY, FAKE_INSPECT_DELAY_MS: "60000" });
+    await killResumed(folder, "hung-inspect", { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes", FAKE_INSPECT_DELAY_MS: "60000" });
     expectRecordStayed(folder, "rolling-back");
     expect(readRecord(folder)).toMatchObject({ step: "health", reached: "started" });
     const third = updateDetached(folder.dir);
@@ -857,9 +857,9 @@ describe("a resumed update that is itself killed (#1988, L)", () => {
 
   // The resumed run's rollback is killed inside its restore (the fake leaves no marker or journal, as after --finish):
   // at step=data the backup is always restored again, after the yes (ruling S, check 2).
-  it("killed during the rollback's restore: the record stays as `rolling-back` at step=data, and a third run, told to, restores the record's backup once and finishes putting the previous version back (ruling S)", async () => {
+  it("killed during the rollback's restore (the killed run has ORBIT_FINISH_ROLLBACK=yes, #2034): the record stays as `rolling-back` at step=data, and a third run, told to, restores the record's backup once and finishes putting the previous version back (ruling S)", async () => {
     const folder = stoppedFolder();
-    const killed = await updateKilledAt(folder.dir, { ...NOT_READY, FAKE_STATE_DIR: scratchDir("state-1988-resume-restore"), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60", FAKE_RESTORE_DELAY_MS: "60000" }, "hung-restore");
+    const killed = await updateKilledAt(folder.dir, { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes", FAKE_STATE_DIR: scratchDir("state-1988-resume-restore"), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60", FAKE_RESTORE_DELAY_MS: "60000" }, "hung-restore");
     expect(killed.signalSent, "the resumed run was killed in its restore").toBe(true);
     expectRecordStayed(folder, "rolling-back");
     expect(readRecord(folder)).toMatchObject({ step: "data", reached: "started" });
