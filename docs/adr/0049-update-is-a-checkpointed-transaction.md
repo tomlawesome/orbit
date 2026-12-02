@@ -215,6 +215,15 @@ once Compose had started.
     rollback (decision 11) whose record cannot be trusted is not offered a
     way out here: Repair names its backup and keeps its other actions held.
     That dead end is #2028.
+13. **A rollback sign stops the update** (#2028). A record is never set
+    aside, and a guard never removed, while a rollback sign stands: the
+    guard, a staged `.orbit-rollback.<digits>` copy, `update-added.list` or
+    `update-added/`, and `files/` beside a record whose state cannot be
+    used. Ruling T's last clause, which removed a guard standing with no
+    `rolling-back` record, is withdrawn: no interruption leaves a guard
+    alone, so only a hand change does, and the folder may be part old and
+    part new. The update refuses with nothing changed; Repair holds every
+    action.
 
 ### How this amends ADR-0004
 

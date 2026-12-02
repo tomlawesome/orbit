@@ -102,7 +102,7 @@ describe("install.sh: a guard is removed only by the rollback's health step (#20
   const functions = functionsOf(SOURCE);
 
   it("update_guard_alone is gone: no definition and no caller (ruling T's last clause withdrawn)", () => {
-    expect(SOURCE.filter((text, index) => code(text) && /\bupdate_guard_alone\b/u.test(text)).map((text) => text.trim())).toEqual([]);
+    expect(SOURCE.filter((text) => code(text) && /\bupdate_guard_alone\b/u.test(text)).map((text) => text.trim())).toEqual([]);
   });
 
   it("update_guard_remove is called only in update_roll_back, after its `rolling-back health` record write", () => {

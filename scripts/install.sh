@@ -452,9 +452,6 @@ readonly update_guard_text="Orbit: an update in this folder failed, and putting 
 Do not start Orbit and do not remove this folder: the database may still hold what the newer version wrote.
 Run the update again from this folder (./update.sh). It finishes putting the previous version back and removes this folder itself.
 "
-# A plan-only run leaves a guard with no record beside it as it is, and the
-# engine is told its name (update_guard_alone).
-update_guard_plan_kept=0
 # The half-made guard's temporary file (update_guard_half_made), and rm's
 # last line when the guard could not be removed (update_guard_remove).
 update_guard_temp=""
@@ -3453,13 +3450,6 @@ update_read_staging() {
   shopt -s nullglob
   entries=(.orbit-install-staging*)
   eval "$saved_options"
-  # #1988 ruling T: a guard a plan-only run leaves for the engine is not one.
-  if [[ "$update_guard_plan_kept" == 1 ]]; then
-    local -a others=()
-    local entry
-    for entry in "${entries[@]}"; do [[ "$entry" == "$update_guard_name" ]] || others+=("$entry"); done
-    entries=("${others[@]}")
-  fi
   staging_count=${#entries[@]} staging_path="" staging_marked=0 staging_original=0 staging_real=0
   ((staging_count == 1)) || return 0
   staging_path="${target_dir}/${entries[0]}"
@@ -3624,7 +3614,7 @@ update_screen_unverified() {
   local quoted ok=1
   update_copy_matches_live "$1" || update_refuse_unverified "$1"
   if [[ "$plan_only" == 1 ]]; then
-    [[ "$update_guard_plan_kept" == 1 ]] || update_resume_staging="$1"
+    update_resume_staging="$1"
     return 0
   fi
   printf -v quoted '%q' "$1"
@@ -3958,25 +3948,70 @@ update_guard_remove() {
   return "$status"
 }
 
-# update_guard_alone: ruling T, a guard with no unfinished rollback beside
-# it (a record removed by hand): removed under the deploy lock, in its exact
-# shape only, and said. A plan-only run leaves it, and names it to the
-# engine, which then reads it as this run's.
-update_guard_alone() {
-  local guard="${target_dir}/${update_guard_name}" quoted removed=0
-  [[ -e "$guard" || -L "$guard" ]] || return 0
-  update_guard_exact || return 0
-  if [[ "$plan_only" == 1 ]]; then
-    update_guard_plan_kept=1
-    update_resume_staging="$guard"
-    return 0
-  fi
-  deploy_lock_take || return 0
-  if update_guard_exact && rm -rf -- "$guard"; then removed=1; fi
-  deploy_lock_release
-  ((removed == 1)) || return 0
-  printf -v quoted '%q' "$guard"
-  printf 'Orbit installer: a "do not start" guard left by an earlier rollback, %s, was removed; no rollback is unfinished in this folder.\n' "$quoted" >&2 || true
+# --- a rollback sign stands (#2028 case 6) ------------------------------------
+#
+# A record is never set aside, and a guard never removed, on the strength of
+# what is missing: while a sign of a rollback stands, the folder may be part
+# old and part new, so no fresh update starts. Ruling T's last clause (a
+# guard with no rolling-back record is removed) is withdrawn (ADR-0049).
+
+# update_rollback_signs <dated folder> [unusable]: true when a rollback sign
+# stands for the record in <dated folder>, read from the folder, never from
+# the record's words. Reads only. The list, in this order (repair.sh keeps
+# the same list in the same order in its update_rollback_signs; the two
+# share no code):
+# 1. anything at the guard's name, in any form;
+# 2. a staged copy, <entry>.orbit-rollback.<digits>, anywhere in the install
+#    folder, not looking inside orbit-install-backups/, backups/ or the
+#    backup folder;
+# 3. update-added/ or update-added.list in <dated folder> (the rollback's
+#    files step writes the list before its first switch; nothing else does);
+# 4. for a record whose state cannot be used (`unusable`) only: files/ in
+#    <dated folder>.
+update_rollback_signs() {
+  local dir="$1" found=""
+  [[ ! -e "${target_dir}/${update_guard_name}" && ! -L "${target_dir}/${update_guard_name}" ]] || return 0
+  found="$(find "$target_dir" -mindepth 1 -regextype posix-extended \
+    \( -path "${target_dir}/orbit-install-backups" -o -path "${target_dir}/backups" -o -path "$update_backup_dir" \) -prune \
+    -o -regex '.*\.orbit-rollback\.[0-9]+' -print -quit 2>/dev/null)" || true
+  [[ -z "$found" ]] || return 0
+  [[ ! -e "${dir}/update-added" && ! -L "${dir}/update-added" ]] || return 0
+  [[ ! -e "${dir}/update-added.list" && ! -L "${dir}/update-added.list" ]] || return 0
+  [[ "${2:-}" == unusable ]] || return 1
+  [[ ! -e "${dir}/files" && ! -L "${dir}/files" ]] || return 0
+  return 1
+}
+
+# update_refuse_no_way_back <phrase>: the run stops, nothing touched. Until
+# the forward run exists (#2028) the line has no command: this release has
+# no safe step for a folder that may be part old and part new.
+update_refuse_no_way_back() {
+  rollback_recovery_command=""
+  installer_failure_names_no_repair=1
+  update_refuse_earlier repair "an earlier update in this folder did not finish, and ${1}, so nothing was touched and no update was started. Keep Orbit stopped: the files in this folder may be part old and part new, and this release has no safe step for that. Keep the folder as it is."
+}
+
+# update_refuse_if_signs <record> [unusable]: a rollback sign stands for
+# <record>, which would be set aside: the run stops in the no-way-back state
+# record-unusable. Called before anything is changed for that record.
+update_refuse_if_signs() {
+  ! update_rollback_signs "${1%/update-record}" "${2:-}" ||
+    update_refuse_no_way_back "its record cannot be used, and the folder shows the previous version may have been partly put back"
+}
+
+# update_set_record_aside <record> [unusable]: the record joins
+# update_set_aside, unless a rollback sign stands for it.
+update_set_record_aside() {
+  update_refuse_if_signs "$@"
+  update_set_aside+=("$1")
+}
+
+# update_refuse_guard_alone: a guard, in any form, with no dead rolling-back
+# record beside it is the no-way-back state guard-alone. It is never
+# removed: no interruption leaves a guard alone, only a hand change does.
+update_refuse_guard_alone() {
+  [[ -e "${target_dir}/${update_guard_name}" || -L "${target_dir}/${update_guard_name}" ]] || return 0
+  update_refuse_no_way_back 'a "do not start" guard stands with no record of the rollback that made it'
 }
 
 # update_read_small <file> <max>: at most <max> bytes of the regular file <file> into
@@ -4319,9 +4354,10 @@ update_load_reader() {
 #
 # #1988 rulings S and T: `probe`, before the image is pulled and before any
 # engine run (an update the menu chooses included), acts only on a dead
-# rolling-back record, which it finishes (update_finish_rollback), and on a
-# "do not start" guard with no such record (update_guard_alone); anything
-# else is left to the read before the plan run.
+# rolling-back record, which it finishes (update_finish_rollback); anything
+# else is left to the read before the plan run. #2028 case 6: in both modes
+# a record is not set aside while a rollback sign stands, and the probe
+# refuses a "do not start" guard with no such record.
 update_read_earlier_records() {
   local mode="${1:-}" root="${target_dir}/orbit-install-backups" saved_options path dir state files from_image live_image="" previous_image="" quoted
   local -a records=() active=()
@@ -4330,7 +4366,7 @@ update_read_earlier_records() {
   update_resume=0
   if [[ ! -d "$root" || -L "$root" ]]; then
     if [[ "$mode" == probe ]]; then
-      update_guard_alone
+      update_refuse_guard_alone
     else
       # #2010: no record: an old-layout folder is P or U here.
       update_read_staging
@@ -4363,7 +4399,7 @@ update_read_earlier_records() {
   for path in "${update_others_seen[@]}"; do
     dir="${path%/update-record}"
     if ! update_parse_record "$path"; then
-      update_set_aside+=("$path")
+      update_set_record_aside "$path" unusable
       continue
     fi
     from_image="${ur[from-image]:-}"
@@ -4372,7 +4408,7 @@ update_read_earlier_records() {
         if [[ -n "$from_image" && ("$from_image" == "$live_image" || "$from_image" == "$previous_image") ]]; then
           active+=("$path")
         else
-          update_set_aside+=("$path")
+          update_set_record_aside "$path"
         fi
         ;;
       rolling-back) active+=("$path") ;;
@@ -4380,10 +4416,10 @@ update_read_earlier_records() {
         if [[ -e "${dir}/files" || -L "${dir}/files" ]] || ((staging_count > 0)); then
           active+=("$path")
         else
-          update_set_aside+=("$path")
+          update_set_record_aside "$path"
         fi
         ;;
-      *) update_set_aside+=("$path") ;;
+      *) update_set_record_aside "$path" unusable ;;
     esac
   done
   if [[ "$mode" == probe ]]; then
@@ -4391,7 +4427,7 @@ update_read_earlier_records() {
       if update_parse_record "$path" && [[ "${ur[state]:-}" == rolling-back ]]; then rolling=1; fi
     done
     if ((rolling == 0)); then
-      update_guard_alone
+      update_refuse_guard_alone
       return 0
     fi
   fi
@@ -4421,6 +4457,8 @@ update_read_earlier_records() {
     # file was changed. The folder goes (not on a plan-only run), and the
     # record is then G's first row: set aside, and this run a fresh one.
     if ((staging_count == 1)) && update_staging_unfinished "$staging_path"; then
+      # #2028 case 6: checked before the folder goes.
+      update_refuse_if_signs "$path"
       if [[ "$plan_only" == 1 ]]; then
         # The plan previews the fresh run: the engine leaves this one
         # folder, just read, as it is.
@@ -4428,14 +4466,15 @@ update_read_earlier_records() {
       else
         update_remove_unfinished_copy "$staging_path"
       fi
-      update_set_aside+=("$path")
+      update_set_record_aside "$path"
       return 0
     fi
     # #2010: an old-layout folder is P (removed, then G's first row, as in
     # Q) or U (refused), never the stopped-while-writing text.
     if ((staging_count == 1 && staging_real == 1)) && update_staging_unverified "$staging_path"; then
+      update_refuse_if_signs "$path"
       update_screen_unverified "$staging_path"
-      update_set_aside+=("$path")
+      update_set_record_aside "$path"
       return 0
     fi
     # Near that shape but not it, or an unmarked folder with no whole copy.
@@ -7127,7 +7166,8 @@ resolved_reference="${image_repository}@${manifest_digest}"
 # #1988 rulings S and T: a dead rolling-back record is finished here, before
 # the pull and before any engine run (the menu's choosing run refuses a
 # folder holding a staging folder, and the guard is one); it needs nothing
-# from the new image. A guard with no such record goes here too.
+# from the new image. #2028 case 6: a guard with no such record, or a
+# rollback sign beside a record that would be set aside, refuses here.
 if [[ "$requested_action" == update || -z "$requested_action" ]]; then
   update_read_earlier_records probe
 fi

@@ -4116,9 +4116,97 @@ staging_copy_unverified() {
 check_update_unfinished() {
   update_unfinished_today
   update_aside_judge
+  update_unfinished_signs
+  if [[ -n "$update_unfinished_held" ]]; then
+    # #2028 case 6: every other action is held, restore-transaction and
+    # set-update-aside included.
+    update_unfinished_restore_ok=0
+    # An offer's line would invite the set aside: the hold's line replaces
+    # it. A marked record's other lines (R2 to R5) hold too and are kept.
+    [[ "$update_aside_offer" != 1 ]] || update_aside_lines=()
+    update_aside_offer=0
+    update_aside_staging=""
+  fi
   [[ -n "$update_unfinished_text" || -n "$update_unfinished_live_pid" || -n "$update_unfinished_unreadable" ||
-    ${#update_aside_lines[@]} -gt 0 ]] || return 0
+    ${#update_aside_lines[@]} -gt 0 || -n "$update_unfinished_held" ]] || return 0
   add_finding update-unfinished deployment fail
+}
+
+# --- a rollback sign stands (#2028 case 6) ------------------------------------
+#
+# A record is never set aside, and a guard never removed, while a rollback
+# sign stands; the update refuses such a folder, and Repair holds it.
+
+# update_rollback_signs <dated folder> [unusable]: true when a rollback sign
+# stands for the record in <dated folder>, read from the folder, never from
+# the record's words. Reads only. The list, in this order (install.sh keeps
+# the same list in the same order in its update_rollback_signs; the two
+# share no code):
+# 1. anything at the guard's name, .orbit-install-staging.rollback, in any form;
+# 2. a staged copy, <entry>.orbit-rollback.<digits>, anywhere in the install
+#    folder, not looking inside orbit-install-backups/, backups/ or the
+#    backup folder;
+# 3. update-added/ or update-added.list in <dated folder>;
+# 4. for a record whose state cannot be used (`unusable`) only: files/ in
+#    <dated folder>.
+update_rollback_signs() {
+  local dir="$1" found=""
+  [[ ! -e .orbit-install-staging.rollback && ! -L .orbit-install-staging.rollback ]] || return 0
+  found="$(find "$repo_dir" -mindepth 1 -regextype posix-extended \
+    \( -path "${repo_dir}/orbit-install-backups" -o -path "${repo_dir}/backups" -o -path "$backup_directory" \) -prune \
+    -o -regex '.*\.orbit-rollback\.[0-9]+' -print -quit 2>/dev/null)" || true
+  [[ -z "$found" ]] || return 0
+  [[ ! -e "${dir}/update-added" && ! -L "${dir}/update-added" ]] || return 0
+  [[ ! -e "${dir}/update-added.list" && ! -L "${dir}/update-added.list" ]] || return 0
+  [[ "${2:-}" == unusable ]] || return 1
+  [[ ! -e "${dir}/files" && ! -L "${dir}/files" ]] || return 0
+  return 1
+}
+
+# update_unfinished_signs: after today's reading, with no finding added.
+# Sets update_unfinished_held to the guidance when a dead record today's
+# reading did not raise (one the update would set aside) has a rollback sign
+# standing, or a guard entry stands with no rolling-back record. A running
+# update, or a record that cannot be read, already holds everything.
+update_unfinished_held=""
+update_unfinished_signs() {
+  local path dir line key state raised rolling=0 phrase=""
+  local -a records=()
+  update_unfinished_held=""
+  [[ -z "$update_unfinished_live_pid" && -z "$update_unfinished_unreadable" ]] || return 0
+  if [[ -d orbit-install-backups && ! -L orbit-install-backups ]]; then
+    shopt -s nullglob dotglob
+    records=(orbit-install-backups/*/update-record)
+    shopt -u nullglob dotglob
+  fi
+  for path in "${records[@]}"; do
+    dir="${path%/update-record}"
+    [[ -d "$dir" && ! -L "$dir" ]] || continue
+    is_regular_non_symlink_file "$path" || continue
+    state=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      key="${line%%=*}"
+      [[ "$key" != state ]] || state="${line#*=}"
+    done 2>/dev/null <"$path" || true
+    [[ "$state" != rolling-back ]] || rolling=1
+    [[ -z "$phrase" ]] || continue
+    raised=0
+    for line in "${update_unfinished_raised[@]:-}"; do
+      [[ "$line" != "$path" ]] || raised=1
+    done
+    ((raised == 0)) || continue
+    case "$state" in
+      committed | started | rolling-back | backed-up) update_rollback_signs "$dir" || continue ;;
+      *) update_rollback_signs "$dir" unusable || continue ;;
+    esac
+    phrase="its record cannot be used, and the folder shows the previous version may have been partly put back"
+  done
+  if [[ -z "$phrase" && "$rolling" == 0 ]] &&
+    [[ -e .orbit-install-staging.rollback || -L .orbit-install-staging.rollback ]]; then
+    phrase='a "do not start" guard stands with no record of the rollback that made it'
+  fi
+  [[ -n "$phrase" ]] || return 0
+  update_unfinished_held="An update in this folder did not finish, and ${phrase}. Repair's other actions stay held; keep Orbit stopped: the files in this folder may be part old and part new, and this release has no safe step for that. Keep the folder as it is."
 }
 
 # update_unfinished_today: the records as #1988 reads them, with no finding
@@ -4278,6 +4366,9 @@ print_update_unfinished_guidance() {
     for line in "${update_aside_lines[@]}"; do
       printf 'manual step: %s (resolves=%s)\n' "$line" "$1" >&2
     done
+  elif [[ -n "$update_unfinished_held" ]]; then
+    # #2028 case 6.
+    printf 'manual step: %s (resolves=%s)\n' "$update_unfinished_held" "$1" >&2
   else
     printf 'manual step: %s (resolves=%s)\n' "$update_unfinished_text" "$1" >&2
   fi

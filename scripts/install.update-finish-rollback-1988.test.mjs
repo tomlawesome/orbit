@@ -43,7 +43,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { baseEnvironment, installScript, makeFakeBin, readOptional, recognisedVolume, runInstallOnTerminal, scratchDir, terminalFailure } from "./install-test-support.mjs";
+import { baseEnvironment, installScript, makeFakeBin, readOptional, recognisedVolume, runInstallOnTerminal, scratchDir, terminalFailure, treeSnapshot } from "./install-test-support.mjs";
 import {
   AGAIN_LINE,
   FROM,
@@ -1282,14 +1282,18 @@ describe("ruling T: the finishing run and the guard (#1988)", () => {
     expectFreshUpdate(folder);
   });
 
-  it("a guard with no unfinished record: removed, with the line, and the update goes on", () => {
+  // #2028 case 6: ruling T's last clause is withdrawn; a guard with no rolling-back record is never removed.
+  it("a guard with no unfinished record: refused, the guard kept, the folder unchanged, no update started (#2028)", () => {
     const dir = installed();
     makeGuard(dir);
+    const before = treeSnapshot(dir);
     const result = update(dir);
-    expect(result.status, result.stderr).toBe(0);
-    expect(orbitLines(result.stderr)).toContain(GUARD_REMOVED(dir));
-    expect(stagingNames(dir)).toEqual([]);
-    expect(envImage(dir)).toBe(NEW_IMAGE);
+    expect(result.status, result.stderr).not.toBe(0);
+    expect(orbitLines(result.stderr)).not.toContain(GUARD_REMOVED(dir));
+    expect(orbitLines(result.stderr).filter((line) => line.includes('a "do not start" guard stands with no record of the rollback that made it'))).toHaveLength(1);
+    expect(changesMade(result)).toEqual([]);
+    expect(treeSnapshot(dir)).toEqual(before);
+    expect(envImage(dir)).toBe(OLD_IMAGE);
   });
 
   it("a guard with no record, not in its exact shape (something else in it): not removed, and not said to be", () => {
