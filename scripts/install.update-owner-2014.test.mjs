@@ -28,7 +28,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { recognisedVolume, scratchDir, terminalFailure } from "./install-test-support.mjs";
 import {
-  NOT_READY,
+  NEW_BUILD_STOPPED,
   RECOVER_LINE,
   REPAIR_LINE,
   backupPathOf,
@@ -61,7 +61,7 @@ beforeAll(buildInterruptedTemplate);
 
 const VOLUME = recognisedVolume("orbit", OLD_IMAGE).volume;
 const TAKEN = Date.UTC(2026, 10, 27, 10, 15, 0) / 1000;
-const APP_TIMEOUT = /^phase=application component=application state=failed reason=health-timeout /u;
+const APP_STARTUP = /^phase=application component=application state=failed reason=application-startup /u;
 const ID_A = "0123456789abcdef0123456789abcdef";
 const ID_B = "fedcba9876543210fedcba9876543210";
 
@@ -274,12 +274,11 @@ describe("#2014 a first rollback whose own restore fails (install.sh near the ro
   it("restore.sh leaves only another install's journal: the 'the backup could not be restored' branch, data=unchanged, the repair line", () => {
     const targetDir = installed();
     plantId(targetDir);
-    // Kept NOT_READY: asserts the health-timeout reason and message (APP_TIMEOUT, `within 5 s`) (#2045).
-    const result = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", FAKE_RESTORE_JOURNAL: OTHERS });
+    const result = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", FAKE_RESTORE_JOURNAL: OTHERS });
     const backup = backupPathOf(result.stdout);
-    expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_STARTUP });
     expectStoppedLines(result, {
-      message: "Orbit did not report ready within 5 s",
+      message: "Orbit stopped before it was ready",
       whatFailed: "the backup could not be restored",
       files: "the previous version's",
       containers: "stopped, except the database",
@@ -303,9 +302,8 @@ describe("#2014 a first rollback whose own restore fails (install.sh near the ro
   ])("#2014 review: restore.sh leaves another install's journal but %s: data=interrupted and the recover command, failing closed", (_label, shapeId, text) => {
     installedDir = installed();
     shapeId();
-    // Kept NOT_READY: asserts the health-timeout reason (terminal: APP_TIMEOUT) (#2045).
-    const result = update(installedDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", FAKE_RESTORE_JOURNAL: text() });
-    expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=interrupted", command: RECOVER_LINE, terminal: APP_TIMEOUT });
+    const result = update(installedDir, { ...NEW_BUILD_STOPPED, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", FAKE_RESTORE_JOURNAL: text() });
+    expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=interrupted", command: RECOVER_LINE, terminal: APP_STARTUP });
   });
 
   it.each([
@@ -316,9 +314,8 @@ describe("#2014 a first rollback whose own restore fails (install.sh near the ro
     const targetDir = installed();
     plantId(targetDir);
     const journal = text();
-    // Kept NOT_READY: asserts the health-timeout reason (terminal: APP_TIMEOUT) (#2045).
-    const result = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", ...(journal === undefined ? {} : { FAKE_RESTORE_JOURNAL: journal }) });
-    expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=interrupted", command: RECOVER_LINE, terminal: APP_TIMEOUT });
+    const result = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", ...(journal === undefined ? {} : { FAKE_RESTORE_JOURNAL: journal }) });
+    expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=interrupted", command: RECOVER_LINE, terminal: APP_STARTUP });
     expect(existsSync(join(targetDir, ".orbit-install-id"))).toBe(true);
   });
 });
