@@ -274,6 +274,7 @@ describe("#2014 a first rollback whose own restore fails (install.sh near the ro
   it("restore.sh leaves only another install's journal: the 'the backup could not be restored' branch, data=unchanged, the repair line", () => {
     const targetDir = installed();
     plantId(targetDir);
+    // Kept NOT_READY: asserts the health-timeout reason and message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", FAKE_RESTORE_JOURNAL: OTHERS });
     const backup = backupPathOf(result.stdout);
     expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
@@ -302,6 +303,7 @@ describe("#2014 a first rollback whose own restore fails (install.sh near the ro
   ])("#2014 review: restore.sh leaves another install's journal but %s: data=interrupted and the recover command, failing closed", (_label, shapeId, text) => {
     installedDir = installed();
     shapeId();
+    // Kept NOT_READY: asserts the health-timeout reason (terminal: APP_TIMEOUT) (#2045).
     const result = update(installedDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", FAKE_RESTORE_JOURNAL: text() });
     expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=interrupted", command: RECOVER_LINE, terminal: APP_TIMEOUT });
   });
@@ -314,6 +316,7 @@ describe("#2014 a first rollback whose own restore fails (install.sh near the ro
     const targetDir = installed();
     plantId(targetDir);
     const journal = text();
+    // Kept NOT_READY: asserts the health-timeout reason (terminal: APP_TIMEOUT) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal", ...(journal === undefined ? {} : { FAKE_RESTORE_JOURNAL: journal }) });
     expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=interrupted", command: RECOVER_LINE, terminal: APP_TIMEOUT });
     expect(existsSync(join(targetDir, ".orbit-install-id"))).toBe(true);
