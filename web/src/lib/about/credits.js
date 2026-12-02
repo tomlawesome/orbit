@@ -163,7 +163,7 @@ export const SIDECARS = [
   {
     name: "Ollama",
     service: "orbit-ollama",
-    image: "ollama/ollama:0.40.18",
+    image: "ollama/ollama:0.40.19",
     author: "Ollama",
     licence: "MIT License",
     spdx: "MIT",

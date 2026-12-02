@@ -644,8 +644,10 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
     },
     baseImageCurrent: async () => {
       const result = runWithLimit("bash", [join(repoDir, "scripts", "check-base-image-current.sh")], { cwd: repoDir, env: scriptEnv(), stdio: ["ignore", "pipe", "pipe"] });
+      // Exit 3 is the script's warning (#2036): stale, but the scan of the built image blocks vulnerabilities.
+      if (result.status === 2) throw new Error(`check-base-image-current.sh could not check: ${scriptTail(result)}`);
       if (result.status !== 0) process.stderr.write(`base image: ${scriptTail(result)}\n`);
-      return result.status === 0;
+      return result.status === 0 || result.status === 3;
     },
     sidecarPinsCurrent: async () => {
       const result = runWithLimit(process.execPath, [join(repoDir, "scripts", "sidecar-pins.mjs"), "check", "--packages"], { cwd: repoDir, env: scriptEnv() });

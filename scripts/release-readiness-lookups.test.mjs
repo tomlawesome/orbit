@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -379,5 +379,61 @@ describe("slowGates (GitLab API stubbed)", () => {
     delete process.env.GITLAB_TOKEN;
     stubGitlab({ pipelines: [] });
     await expect(lookupsFor(dir).slowGates()).rejects.toThrow();
+  });
+});
+
+// #2036: the base-image check warns on exit 3 instead of blocking. A stub
+// script stands in for scripts/check-base-image-current.sh.
+describe("baseImageCurrent and the script's exit code (#2036)", () => {
+  const WARNING = "warning: vulnerabilities are blocked by the scan of the built image";
+
+  async function withStub(code) {
+    const dir = newRepo();
+    const path = join(dir, "scripts", "check-base-image-current.sh");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(
+      path,
+      `#!/bin/bash\necho "stub line one"\necho "stub packages behind" >&2\necho "${WARNING}" >&2\nexit ${code}\n`,
+    );
+    chmodSync(path, 0o755);
+    commit(dir, "stub check");
+    const written = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      written.push(String(chunk));
+      return true;
+    });
+    try {
+      const outcome = await lookupsFor(dir).baseImageCurrent().then(
+        (value) => ({ value }),
+        (error) => ({ error }),
+      );
+      return { ...outcome, stderr: written.join("") };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it("exit 0 passes without a warning", async () => {
+    const { value, stderr } = await withStub(0);
+    expect(value).toBe(true);
+    expect(stderr).not.toContain(WARNING);
+  });
+
+  it("exit 3 passes and prints the warning with the script's last lines", async () => {
+    const { value, stderr } = await withStub(3);
+    expect(value).toBe(true);
+    expect(stderr).toContain(WARNING);
+    expect(stderr).toContain("stub packages behind");
+  });
+
+  it("exit 2 is could-not-check: it rejects, as sidecar-pins does", async () => {
+    const { error } = await withStub(2);
+    expect(error).toBeInstanceOf(Error);
+  });
+
+  it("exit 1 fails as before", async () => {
+    const { value, error } = await withStub(1);
+    expect(error).toBeUndefined();
+    expect(value).toBe(false);
   });
 });
