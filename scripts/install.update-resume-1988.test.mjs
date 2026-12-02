@@ -55,7 +55,7 @@ import {
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims } from "./repair-priv-shims.mjs";
 import { runRepair } from "./repair-test-harness.mjs";
-import { NOT_READY, FROM, TO, REPAIR_LINE, WAITING_LINE, envImage, installed, leftoverRecords, recordWrites, restoreRuns, update, updateEnv } from "./install-update-1987-fixture.mjs";
+import { NEW_BUILD_STOPPED, NOT_READY, FROM, TO, REPAIR_LINE, WAITING_LINE, envImage, installed, leftoverRecords, recordWrites, restoreRuns, update, updateEnv } from "./install-update-1987-fixture.mjs";
 import {
   DOES_NOT_MATCH,
   NEW_IMAGE,
@@ -186,7 +186,7 @@ describe("install.sh --update: a record left by an earlier run (#1988)", () => {
   // #2034: a resumed run restores the earlier run's backup only after a yes; ORBIT_FINISH_ROLLBACK=yes is that yes here.
   it("a resumed `started` record whose new build is not healthy rolls back from the record's backup and files/ (with ORBIT_FINISH_ROLLBACK=yes, #2034): the recorded backup restored, the previous files back", () => {
     const folder = stoppedFolder();
-    const result = update(folder.dir, { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes" });
+    const result = update(folder.dir, { ...NEW_BUILD_STOPPED, ORBIT_FINISH_ROLLBACK: "yes" });
     expect(result.status).toBe(1);
     expect(exactBackupRuns(result), "no new backup").toEqual([]);
     expect(stderrOrbit(result).some((line) => line.includes(RESUME_LINE(TO)))).toBe(true);
@@ -323,8 +323,10 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
   }
   /** The record states written by a run, in order, from the move log. */
   const writtenStates = (result) => recordWrites(result.mvLog).map((fields) => fields.state);
-  /** A resumed run that failed after its own `up`: `started` was written, then the recorded backup was restored. */
-  function expectRestoredFromRecord(result, folder, healthSeconds = NOT_READY.ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS) {
+  /** A resumed run that failed after its own `up`: `started` was written, then the recorded backup was restored. `env` is what the run was given. */
+  function expectRestoredFromRecord(result, folder, env) {
+    // install.sh hands its readiness bound to the restore as ORBIT_RESTORE_HEALTH_SECONDS.
+    const healthSeconds = updateEnv(env).ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS;
     const states = writtenStates(result);
     expect(states, states.join(",")).toContain("started");
     expect(states.indexOf("committed")).toBeLessThan(states.indexOf("started"));
@@ -360,11 +362,10 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
 
   it("the same, with the new build unhealthy after the `up` (and ORBIT_FINISH_ROLLBACK=yes, #2034): `started` was written before the `up`, and the rollback restores the data from the record's backup", () => {
     const folder = backedUp({ staging: { marker: true, original: true }, keepFiles: false });
-    const env = { ...NOT_READY, ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3", ORBIT_FINISH_ROLLBACK: "yes" };
+    const env = { ...NEW_BUILD_STOPPED, ORBIT_FINISH_ROLLBACK: "yes" };
     const result = update(folder.dir, env);
     expect(result.status).toBe(1);
-    // install.sh hands its readiness bound to the restore as ORBIT_RESTORE_HEALTH_SECONDS.
-    expectRestoredFromRecord(result, folder, env.ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS);
+    expectRestoredFromRecord(result, folder, env);
     expect(envImage(folder.dir)).toBe(OLD_IMAGE);
     expect(folderState(folder.dir)).toEqual(stateBeforeUpdate());
     expect(exactBackupRuns(result)).toEqual([]);
@@ -382,9 +383,10 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
 
   it("files/ there, `backed-up`, the new build unhealthy after the `up` (with ORBIT_FINISH_ROLLBACK=yes, #2034): rolled back from files/, data restored from the record's backup", () => {
     const folder = backedUp();
-    const result = update(folder.dir, { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes" });
+    const env = { ...NEW_BUILD_STOPPED, ORBIT_FINISH_ROLLBACK: "yes" };
+    const result = update(folder.dir, env);
     expect(result.status).toBe(1);
-    expectRestoredFromRecord(result, folder);
+    expectRestoredFromRecord(result, folder, env);
     expect(envImage(folder.dir)).toBe(OLD_IMAGE);
     expect(folderState(folder.dir)).toEqual(stateBeforeUpdate());
   });
@@ -833,7 +835,7 @@ describe("a resumed update that is itself killed (#1988, L)", () => {
     const folder = stoppedFolder();
     await killResumed(folder, marker, env);
     expectRecordStayed(folder, "started");
-    const third = update(folder.dir, { ...NOT_READY, ORBIT_FINISH_ROLLBACK: "yes" });
+    const third = update(folder.dir, { ...NEW_BUILD_STOPPED, ORBIT_FINISH_ROLLBACK: "yes" });
     expect(third.status).toBe(1);
     expect(restoreRuns(third)).toHaveLength(1);
     expect(restoreRuns(third)[0].argv).toEqual(["--yes", folder.backup]);
@@ -1003,7 +1005,7 @@ describe("a marked staging folder under a `committed` or `started` record is rem
     writeRecord(folder, { state });
     const files = treeSnapshot(folder.filesDir);
     stagingHolding(folder, { marker: true, content: committedCopy(folder.dir) });
-    const result = update(folder.dir, { ...NOT_READY, ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3", ORBIT_FINISH_ROLLBACK: "yes" });
+    const result = update(folder.dir, { ...NEW_BUILD_STOPPED, ORBIT_FINISH_ROLLBACK: "yes" });
     expect(stderrOrbit(result).filter((line) => line.includes(RESUME_LINE(TO)))).toHaveLength(1);
     expect(stderrOrbit(result).join("\n")).not.toContain(DOES_NOT_MATCH);
     expect(stagingLeftovers(folder.dir)).toEqual([]);
