@@ -456,6 +456,7 @@ function expectForwardRefusal(result, codes) {
   expect(at, `F1 (${codes.join(" or ")}) in\n${lines.join("\n")}`).toBeGreaterThanOrEqual(0);
   expect(lines[at + 1], "the command, on the line after").toBe(F1_COMMAND);
   expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${FORWARD_COMMAND}`]);
+  expect(terminalFailure(result.stdout) ?? "", "the outcome action (F1: retry)").toMatch(/ action=retry( |$)/u);
 }
 
 describe("ruling S: the checks before anything is touched (#1988)", () => {

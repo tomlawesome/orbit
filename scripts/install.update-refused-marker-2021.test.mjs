@@ -132,6 +132,7 @@ function expectRefused(result, folder, code, before, { recordPath = folder.recor
     expect(at, `F1 (${codes.join(" or ")}) in\n${lines.join("\n")}`).toBeGreaterThanOrEqual(0);
     expect(lines[at + 1], "the command, on the line after").toBe(F1_COMMAND);
     expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${FORWARD_COMMAND}`]);
+    expect(terminalOf(result), "the outcome action (F1: retry)").toMatch(/ action=retry( |$)/u);
   } else {
     expect(stderrOrbit(result)).toContain(REAL_RUN(PHRASE[code]));
     expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
