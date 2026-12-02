@@ -86,21 +86,19 @@ function liveProcess() {
 const HEAD = (phrase) => `An update in this folder did not finish and cannot be carried on: ${escape(phrase)} \\((.*)\\)\\.`;
 const R1 = (phrase) =>
   new RegExp(`${HEAD(phrase)} Repair can set the unfinished update aside: nothing is deleted, its record and what it left are moved into (.+), and the update and Repair's other actions work again\\. Run: bash scripts/repair\\.sh --execute --dangerous`, "u");
-const R2 = (phrase, staging = STAGING) =>
-  new RegExp(`${HEAD(phrase)} The folder \\S*${escape(staging)}/rollback/original holds the previous version's files, so the unfinished update is not set aside while it stands\\. Repair's other actions stay held\\.`, "u");
-const R3 = (phrase, staging = escape(STAGING)) =>
-  new RegExp(`${HEAD(phrase)} \\S*${staging} stands in a shape Repair does not know, so the unfinished update is not set aside\\. Repair's other actions stay held\\.`, "u");
 const R5 = (phrase, staging = STAGING) =>
   new RegExp(
     `${HEAD(phrase)} \\S*${escape(staging)} holds a copy of files an update replaced, in rollback/original, and it may be the only copy\\. Move it out of this folder by hand and keep it, then run Repair again: it can then set the unfinished update aside\\. Repair's other actions stay held\\.`,
     "u",
   );
-const R4 = (phrase, backup) =>
+// #2028 forward: R2 (where restore-transaction does not accept the copy), R3 and R4 are no-way-back states, line RF;
+// `phrase` and `says` are patterns; `says` is matched inside the parenthetical. A stopped rollback's phrase is the
+// update's rollback-stopped one; R3's names the staging entries as the update's staging-unknown phrase does.
+const ROLLBACK_STOPPED = "putting the previous version back was interrupted and cannot be finished from its record";
+const RF = (phrase, says = ".*") =>
   new RegExp(
-    `An update in this folder failed, and putting the previous version back cannot be finished from its record: ${escape(phrase)} \\((.*)\\)\\. Repair's other actions stay held; keep Orbit stopped\\. ${
-      backup === null ? "Its record does not name the backup taken before that update\\." : `The backup taken before that update is ${escape(backup)}\\.`
-    }`,
-    "u",
+    `An update in this folder did not finish and can be neither carried on nor undone: ${phrase} \\((${says})\\)\\. Repair's other actions stay held; keep Orbit stopped\\. The way out is to install the current release fresh over it: the previous version cannot be put back afterwards, your data is kept as it stands, and no backup is restored or removed\\. Run: ORBIT_UPDATE_FORWARD=yes \\./update\\.sh$`,
+    "mu",
   );
 
 // --- fixtures ------------------------------------------------------------------------------
@@ -340,19 +338,19 @@ describe("repair.sh: where the set aside is not offered (#2021 B3, B4)", () => {
   it.each([
     ["a rolling-back record with files/", { state: "rolling-back", step: "files", reached: "started", "database-volume": "repairtest_orbit-db-data" }, true],
     ["a rolling-back record with no files/", { state: "rolling-back", step: "data", reached: "committed", "database-volume": "repairtest_orbit-db-data" }, false],
-  ])("%s (a stopped rollback): R4 with the backup, nothing offered, nothing moved", (_label, fields, files) => {
+  ])("%s (a stopped rollback): RF naming the backup, nothing offered, nothing moved (#2028 forward: was R4)", (_label, fields, files) => {
     const folderInfo = markedFolder({ fields, files, code: "record-fields" });
-    expectNotOffered(folderInfo.targetDir, R4(PHRASE["record-fields"], folderInfo.backup));
+    expectNotOffered(folderInfo.targetDir, RF(escape(ROLLBACK_STOPPED), `.*, backup ${escape(folderInfo.backup)}`));
   });
 
-  it("a rolling-back record that does not name its backup: R4, and the last sentence says the record does not name it", () => {
+  it("a rolling-back record that does not name its backup: RF, and what the record says gives its backup as not given (#2028 forward: was R4)", () => {
     const folderInfo = markedFolder({ raw: `from-image=${FIXTURE_IMAGE}\nto-image=${NEW_IMAGE}\nstate=rolling-back\nstep=files\nreached=started\ndatabase-volume=repairtest_orbit-db-data\n`, files: true, code: "record-fields" });
-    expectNotOffered(folderInfo.targetDir, R4(PHRASE["record-fields"], null));
+    expectNotOffered(folderInfo.targetDir, RF(escape(ROLLBACK_STOPPED), ".*, backup not given"));
   });
 
-  it("an unmarked staging copy restore-transaction does not accept (its .env-orbit names another image): R2", () => {
+  it("an unmarked staging copy restore-transaction does not accept (its .env-orbit names another image): RF (#2028 forward: was R2)", () => {
     const folderInfo = markedFolder({ fields: { state: "committed" }, files: false, staging: copyStaging({ image: OTHER_IMAGE }) });
-    expectNotOffered(folderInfo.targetDir, R2(PHRASE["files-copy"]));
+    expectNotOffered(folderInfo.targetDir, RF(escape(PHRASE["files-copy"])));
   });
 
   it.each([
@@ -385,29 +383,29 @@ describe("repair.sh: where the set aside is not offered (#2021 B3, B4)", () => {
     expectNotOffered(folderInfo.targetDir, R5(PHRASE["files-copy"]));
   });
 
-  it("two staging entries: R3", () => {
+  it("two staging entries: RF (#2028 forward: was R3)", () => {
     const folderInfo = markedFolder({
       staging: (targetDir) => {
         unfinishedCopy(targetDir);
         mkdirSync(join(targetDir, ".orbit-install-staging.def456", "rollback"), { recursive: true, mode: 0o700 });
       },
     });
-    expectNotOffered(folderInfo.targetDir, R3(PHRASE["files-copy"], "\\.orbit-install-staging\\.\\w+"));
+    expectNotOffered(folderInfo.targetDir, RF(`\\S*\\.orbit-install-staging\\.\\w+, \\S*\\.orbit-install-staging\\.\\w+ stand in a shape no update leaves`));
   });
 
-  it("the rollback guard beside a record that does not say rolling-back: R3", () => {
+  it("the rollback guard beside a record that does not say rolling-back: RF (#2028 forward: was R3)", () => {
     const folderInfo = markedFolder({ staging: (targetDir) => makeGuard(targetDir) });
-    expectNotOffered(folderInfo.targetDir, R3(PHRASE["files-copy"], "\\.orbit-install-staging\\.rollback"));
+    expectNotOffered(folderInfo.targetDir, RF(`\\S*\\.orbit-install-staging\\.rollback stand in a shape no update leaves`));
   });
 
-  it("a staging entry that is a file, not a folder: R3", () => {
+  it("a staging entry that is a file, not a folder: RF (#2028 forward: was R3)", () => {
     const folderInfo = markedFolder({ staging: (targetDir) => writeFileSync(join(targetDir, STAGING), "not a folder\n") });
-    expectNotOffered(folderInfo.targetDir, R3(PHRASE["files-copy"]));
+    expectNotOffered(folderInfo.targetDir, RF(`\\S*${escape(STAGING)} stand in a shape no update leaves`));
   });
 
-  it("a committed-marked staging folder with no rollback/original and no files/ for the record: R3 (the copy is nowhere)", () => {
+  it("a committed-marked staging folder with no rollback/original and no files/ for the record: RF (the copy is nowhere; #2028 forward: was R3)", () => {
     const folderInfo = markedFolder({ files: false, staging: committedStaging() });
-    expectNotOffered(folderInfo.targetDir, R3(PHRASE["files-copy"]));
+    expectNotOffered(folderInfo.targetDir, RF(`\\S*${escape(STAGING)} stand in a shape no update leaves`));
   });
 
   it("a record whose process is running: the running line, nothing new offered", () => {

@@ -4166,16 +4166,103 @@ update_rollback_signs() {
   return 1
 }
 
-# update_unfinished_signs: after today's reading, with no finding added.
-# Sets update_unfinished_held to the guidance when a dead record today's
-# reading did not raise (one the update would set aside) has a rollback sign
-# standing, or a guard entry stands with no rolling-back record. A running
-# update, or a record that cannot be read, already holds everything.
+# --- no way back (#2028 forward) -------------------------------------------
+#
+# Where the update can neither carry an unfinished update on nor undo it, the
+# way out is a fresh install of the current release over it, which the update
+# runs with ORBIT_UPDATE_FORWARD=yes. Repair holds every other action and
+# gives that command (line RF), the one install.sh prints
+# (update_forward_command there).
+readonly update_forward_command="ORBIT_UPDATE_FORWARD=yes ./update.sh"
+readonly update_forward_rollback_phrase="putting the previous version back was interrupted and cannot be finished from its record"
+
+# update_forward_line <phrase> [<what the record says>]: line RF.
+update_forward_line() {
+  local says=""
+  [[ -z "${2:-}" ]] || says=" (${2})"
+  printf "An update in this folder did not finish and can be neither carried on nor undone: %s%s. Repair's other actions stay held; keep Orbit stopped. The way out is to install the current release fresh over it: the previous version cannot be put back afterwards, your data is kept as it stands, and no backup is restored or removed. Run: %s" \
+    "$1" "$says" "$update_forward_command"
+}
+
+# update_record_says <record>: what the record says, as #2021's lines give
+# it (record, state, to-version, backup); nothing when it cannot be read.
+update_record_says() {
+  local line key state="" version="" backup=""
+  update_owner_read "$1" 65536 || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    key="${line%%=*}"
+    case "$key" in
+      state) state="${line#*=}" ;;
+      to-version) version="${line#*=}" ;;
+      backup) backup="${line#*=}" ;;
+    esac
+  done <<<"${update_read_text%x}"
+  printf 'record %s, state %s, to-version %s, backup %s' "$(update_aside_value "$1")" "$(update_aside_value "$state")" \
+    "$(update_aside_value "$version")" "$(update_aside_value "$backup")"
+}
+
+# update_forward_staging_known <entry> <count>: with no record standing for
+# it, the staging entries are in a shape with a step of their own: exactly
+# one, not the guard, a real folder that is the old-layout copy, or holds a
+# regular committed file and no rollback/original in any form, or has no
+# committed entry and is an unfinished copy, a signed copy (restore-
+# transaction puts it back) or holds no rollback entry. The same shapes, in
+# the same order, as install.sh's update_staging_known_shape with no record;
+# the two share no code.
+update_forward_staging_known() {
+  (($2 == 1)) && [[ "$1" != .orbit-install-staging.rollback ]] || return 1
+  is_real_non_symlink_directory "$1" || return 1
+  ! staging_copy_unverified "$1" || return 0
+  if is_regular_non_symlink_file "$1/committed"; then
+    ! update_aside_holds_original "$1"
+    return
+  fi
+  [[ ! -e "$1/committed" && ! -L "$1/committed" ]] || return 1
+  ! staging_unfinished_copy "$1" || return 0
+  ! staging_copy_signed "$1" || return 0
+  [[ ! -e "$1/rollback" && ! -L "$1/rollback" ]]
+}
+
+# update_forward_staging_phrase: with no record raised or marked, the
+# staging entries as install.sh's update_staging_no_record reads them: one
+# committed folder holding rollback/original is staging-committed-no-record,
+# a shape no update leaves staging-unknown. Sets update_forward_phrase.
+update_forward_staging_phrase() {
+  local name list=""
+  local -a staging=()
+  shopt -s nullglob dotglob
+  staging=(.orbit-install-staging*)
+  shopt -u nullglob dotglob
+  ((${#staging[@]} > 0)) || return 0
+  for name in "${staging[@]}"; do
+    list+="${list:+, }$(update_aside_value "${repo_dir}/${name}")"
+  done
+  if ((${#staging[@]} == 1)) && is_real_non_symlink_directory "${staging[0]}" &&
+    is_regular_non_symlink_file "${staging[0]}/committed" && update_aside_holds_original "${staging[0]}"; then
+    update_forward_phrase="${list} holds the previous version's files and no record says which update left it"
+    return 0
+  fi
+  update_forward_staging_known "${staging[0]}" "${#staging[@]}" && return 0
+  update_forward_phrase="${list} stand in a shape no update leaves"
+}
+
+# update_unfinished_signs: after today's reading and #2021's judging, with
+# no finding added. Sets update_unfinished_held to line RF in a no-way-back
+# state #2021's marker does not already name: a dead forward run's record; a
+# rolling-back record with no restore under way whose files/ copy is gone
+# while a rollback sign stands (rollback-stopped); a dead record today's
+# reading did not raise (one the update would set aside) with a rollback sign
+# standing (record-unusable); a guard entry with no rolling-back record
+# (guard-alone); with no record raised or marked, staging entries in no shape
+# with a step of its own. A running update, or a record that cannot be read,
+# already holds everything.
 update_unfinished_held=""
+update_forward_phrase=""
 update_unfinished_signs() {
-  local path dir line key state raised rolling=0 phrase=""
+  local path dir line key state raised rolling=0 phrase="" says="" usable="" known
   local -a records=()
   update_unfinished_held=""
+  update_forward_phrase=""
   [[ -z "$update_unfinished_live_pid" && -z "$update_unfinished_unreadable" ]] || return 0
   if [[ -d orbit-install-backups && ! -L orbit-install-backups ]]; then
     shopt -s nullglob dotglob
@@ -4192,12 +4279,27 @@ update_unfinished_signs() {
       [[ "$key" != state ]] || state="${line#*=}"
     done 2>/dev/null <"$path" || true
     [[ "$state" != rolling-back ]] || rolling=1
+    known=0
+    case "$state" in
+      committed | started | rolling-back | backed-up | healthy | rolled-back | backing-up | forward) known=1 ;;
+    esac
+    [[ "$known" == 0 || -n "$usable" ]] || usable="$path"
     [[ -z "$phrase" ]] || continue
     raised=0
     for line in "${update_unfinished_raised[@]:-}"; do
       [[ "$line" != "$path" ]] || raised=1
     done
-    ((raised == 0)) || continue
+    if ((raised == 1)); then
+      if [[ "$state" == forward ]]; then
+        phrase="a fresh install of the current release over it was stopped part way"
+        says="$(update_record_says "$path")"
+      elif [[ "$state" == rolling-back && "$update_unfinished_journal" != 1 ]] && ! is_real_non_symlink_directory "$dir/files" &&
+        update_rollback_signs "$dir"; then
+        phrase="$update_forward_rollback_phrase"
+        says="$(update_record_says "$path")"
+      fi
+      continue
+    fi
     case "$state" in
       committed | started | rolling-back | backed-up | healthy | rolled-back | backing-up) update_rollback_signs "$dir" || continue ;;
       *) update_rollback_signs "$dir" unusable || continue ;;
@@ -4208,8 +4310,13 @@ update_unfinished_signs() {
     [[ -e .orbit-install-staging.rollback || -L .orbit-install-staging.rollback ]]; then
     phrase='a "do not start" guard stands with no record of the rollback that made it'
   fi
+  if [[ -z "$phrase" ]] && ((${#update_unfinished_raised[@]} == 0 && ${#update_aside_records[@]} == 0)); then
+    update_forward_staging_phrase
+    phrase="$update_forward_phrase"
+    [[ -z "$phrase" || -z "$usable" ]] || says="$(update_record_says "$usable")"
+  fi
   [[ -n "$phrase" ]] || return 0
-  update_unfinished_held="An update in this folder did not finish, and ${phrase}. Repair's other actions stay held; keep Orbit stopped: the files in this folder may be part old and part new, and this release has no safe step for that. Keep the folder as it is."
+  update_unfinished_held="$(update_forward_line "$phrase" "$says")"
 }
 
 # update_unfinished_today: the records as #1988 reads them, with no finding
@@ -4287,7 +4394,8 @@ update_unfinished_today() {
     case "$state" in
       # Stale, as install.sh reads it: from-image is neither image here.
       committed | started) [[ -z "$from" || ("$from" != "$live_image" && "$from" != "$previous_image") ]] || raise=1 ;;
-      rolling-back) raise=1 ;;
+      # #2028: a dead forward run's record.
+      rolling-back | forward) raise=1 ;;
       backed-up) [[ ! -e "$dir/files" && ! -L "$dir/files" && "$marked" == 0 ]] || raise=1 ;;
     esac
     ((raise == 1)) || continue
@@ -4353,6 +4461,18 @@ update_unfinished_today() {
   return 0
 }
 
+# update_unfinished_step <line> <class>: a line as a manual step; line RF
+# (#2028) on its own, ending with the command, as the running update's line
+# is, then the manual step.
+update_unfinished_step() {
+  if [[ "$1" == "An update in this folder did not finish and can be neither carried on nor undone: "* ]]; then
+    printf '%s\n' "$1" >&2
+    printf 'manual step: install the current release fresh over the unfinished update with the command above, then re-run repair (resolves=%s)\n' "$2" >&2
+  else
+    printf 'manual step: %s (resolves=%s)\n' "$1" "$2" >&2
+  fi
+}
+
 # The guidance for update-unfinished: a running update's line on its own
 # (ruling I), else a restore under way, else a record that cannot be read
 # (#2021 F.2, line RU), else the update's own line for the record's state.
@@ -4367,11 +4487,11 @@ print_update_unfinished_guidance() {
   elif ((${#update_aside_lines[@]} > 0)); then
     # #2021 B5: one line for each marked record.
     for line in "${update_aside_lines[@]}"; do
-      printf 'manual step: %s (resolves=%s)\n' "$line" "$1" >&2
+      update_unfinished_step "$line" "$1"
     done
   elif [[ -n "$update_unfinished_held" ]]; then
-    # #2028 case 6.
-    printf 'manual step: %s (resolves=%s)\n' "$update_unfinished_held" "$1" >&2
+    # #2028 case 6 and the forward run.
+    update_unfinished_step "$update_unfinished_held" "$1"
   else
     printf 'manual step: %s (resolves=%s)\n' "$update_unfinished_text" "$1" >&2
   fi
@@ -4529,7 +4649,7 @@ update_aside_offered_shape() {
 # restore-transaction, and sets update_aside_offer when the folder is in an
 # offered shape.
 update_aside_judge() {
-  local path dir line key state backup to_image to_version i entry="" shape="" unreadable=0 found head phrase says journal
+  local path dir line key state backup to_image to_version i entry="" shape="" unreadable=0 found head phrase says journal staging_list=""
   local -a records=() staging=() reasons=()
   update_aside_reset
   [[ -d orbit-install-backups && ! -L orbit-install-backups ]] || return 0
@@ -4641,6 +4761,9 @@ update_aside_judge() {
     done
   fi
 
+  for path in "${staging[@]}"; do
+    staging_list+="${staging_list:+, }$(update_aside_value "${repo_dir}/${path}")"
+  done
   # B5: one line for each marked record.
   for i in "${!update_aside_records[@]}"; do
     dir="${update_aside_records[$i]}"
@@ -4649,19 +4772,16 @@ update_aside_judge() {
     head="An update in this folder did not finish and cannot be carried on: ${phrase} (${says})."
     case "$shape" in
       R1) line="${head} Repair can set the unfinished update aside: nothing is deleted, its record and what it left are moved into $(update_aside_value "$dir/set-aside"), and the update and Repair's other actions work again. Run: bash scripts/repair.sh --execute --dangerous" ;;
-      R2) line="${head} The folder $(update_aside_value "$entry")/rollback/original holds the previous version's files, so the unfinished update is not set aside while it stands. Repair's other actions stay held." ;;
-      R3) line="${head} $(update_aside_value "$entry") stands in a shape Repair does not know, so the unfinished update is not set aside. Repair's other actions stay held." ;;
+      # #2028: R2 (restore-transaction does not accept the copy), R3 and R4
+      # are no-way-back states: line RF.
+      R2) line="$(update_forward_line "$phrase" "$says")" ;;
+      # The phrase install.sh's staging-unknown gives (update_forward_phrase).
+      R3) line="$(update_forward_line "${staging_list} stand in a shape no update leaves" "$says")" ;;
       R5) line="${head} $(update_aside_value "$entry") holds a copy of files an update replaced, in rollback/original, and it may be the only copy. Move it out of this folder by hand and keep it, then run Repair again: it can then set the unfinished update aside. Repair's other actions stay held." ;;
       R4)
-        # R4 names no other step (#2028). Only a record that says
-        # rolling-back has this line.
+        # Only a record that says rolling-back has this line.
         [[ "${update_aside_states[$i]}" == rolling-back ]] || continue
-        line="An update in this folder failed, and putting the previous version back cannot be finished from its record: ${phrase} (${says}). Repair's other actions stay held; keep Orbit stopped."
-        if [[ -n "${update_aside_backups[$i]//[[:cntrl:]]/}" ]]; then
-          line+=" The backup taken before that update is $(update_aside_value "${update_aside_backups[$i]}")."
-        else
-          line+=" Its record does not name the backup taken before that update."
-        fi
+        line="$(update_forward_line "$update_forward_rollback_phrase" "$says")"
         ;;
     esac
     update_aside_lines+=("$line")
@@ -4765,6 +4885,9 @@ do_set_update_aside() {
       sources+=("$update_aside_staging")
       targets+=("$dir/set-aside/$update_aside_staging")
     fi
+    # install.sh's forward run sets aside the same names in this order
+    # (update_forward_set_aside_step), with update-added and
+    # update-added.list; the two share no code.
     for name in files update-refused update-record; do
       [[ -e "$dir/$name" || -L "$dir/$name" ]] || continue
       sources+=("$dir/$name")

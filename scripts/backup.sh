@@ -29,6 +29,12 @@ readonly journal_path="$backup_directory/.orbit-restore/restore.journal"
 # the lock but never stops the app; meeting it is an ordinary failure, so this
 # run restarts orbit-app.
 readonly engine_locked_status=75
+# ORBIT_BACKUP_KEEP_STOPPED=1 (#2028): the installer's forward run takes its
+# backup with Orbit stopped and starts it itself once the backup is verified,
+# so orbit-app is not started after the backup or by the exit trap.
+keep_stopped=false
+[[ "${ORBIT_BACKUP_KEEP_STOPPED:-}" != 1 ]] || keep_stopped=true
+readonly keep_stopped
 
 fail() {
   printf 'Orbit backup: %s\n' "$*" >&2
@@ -337,6 +343,7 @@ elif [[ "$#" == 0 ]]; then
     # A signal reaches this shell, not the engine (node ignores TERM/HUP as PID 1): wait for it to end
     # before starting Orbit, never under a backup still in flight. Gone: wait fails.
     docker wait "$engine_name" >/dev/null 2>&1 || true
+    [[ "$keep_stopped" == false ]] || return 0
     compose start orbit-app >/dev/null 2>&1 || printf 'Orbit could not be started again after the backup.\n' >&2
   }
   trap restart_app EXIT
@@ -345,7 +352,7 @@ elif [[ "$#" == 0 ]]; then
   status=0
   run_engine "" backup || status=$?
   app_stopped=false # the engine has returned: the lines below decide
-  if [[ "$status" != "$engine_locked_status" ]]; then
+  if [[ "$status" != "$engine_locked_status" && "$keep_stopped" == false ]]; then
     compose start orbit-app >/dev/null || fail "Orbit could not be started again after the backup."
   fi
   exit "$status"

@@ -193,6 +193,9 @@ export function isPreprovisionedInput(targetDir: string): boolean {
 
 export type TargetValidationRefusalCode = "not-recognizable";
 
+/** The rollback's and the forward run's "do not start" guard (install.sh's update_guard_name). */
+const FORWARD_GUARD_NAME = ".orbit-install-staging.rollback";
+
 /** Thrown by validateTarget when a non-empty target is neither a recognized deployment nor safe pre-provisioned input. */
 export class TargetValidationRefusal extends Error {
   readonly code: TargetValidationRefusalCode = "not-recognizable";
@@ -217,7 +220,7 @@ export interface ValidateTargetResult {
  * download happens. Runs before any mutation — see
  * src/lib/install-transaction.ts for the transaction this gates.
  */
-export function validateTarget(targetDir: string, options: { resumedStaging?: string } = {}): ValidateTargetResult {
+export function validateTarget(targetDir: string, options: { resumedStaging?: string; forward?: "plan" | "apply" } = {}): ValidateTargetResult {
   if (targetIsEmpty(targetDir)) {
     return { targetWasEmpty: true };
   }
@@ -239,8 +242,15 @@ export function validateTarget(targetDir: string, options: { resumedStaging?: st
     // run finishes or removes, as it is: a resumed update's own, or ruling
     // Q's unfinished copy before a fresh run. That one folder is not a
     // refusal here.
+    // #2028: a forward run (ORBIT_INSTALL_FORWARD=1, install.sh's install of
+    // the new release fresh over an unfinished update) passes over every
+    // staging entry in its plan-only run, which changes nothing, and over the
+    // "do not start" guard's exact name in its apply run: install.sh has set
+    // every other entry aside by then, and keeps the guard until Orbit starts.
+    const passedOver = (entry: string) =>
+      entry === options.resumedStaging || options.forward === "plan" || (options.forward === "apply" && entry === FORWARD_GUARD_NAME);
     const staging = readdirSync(targetDir)
-      .filter((entry) => entry.startsWith(".orbit-install-staging.") && entry !== options.resumedStaging)
+      .filter((entry) => entry.startsWith(".orbit-install-staging.") && !passedOver(entry))
       .sort();
     if (staging.length > 0) {
       // #2010: an unmarked folder holding rollback/original with no sign

@@ -163,6 +163,14 @@ export interface InstallContext {
    * leaving, the backup it took and when, and "Carry on with the update?".
    */
   resume?: { fromVersion: string; fromDigest: string; backupPath: string; backupTakenAt: Date };
+  /**
+   * #2028: ORBIT_INSTALL_FORWARD=1, install.sh's forward run (the new release
+   * installed fresh over an unfinished update with no way back). The plan
+   * run passes over every staging entry and its review shows the forward
+   * lines and asks nothing (install.sh asks, once); the apply run passes over
+   * the "do not start" guard. Nothing else changes.
+   */
+  forward?: boolean;
   /** #1988: with `planOnly`, the staging folder install.sh read (a resume's own, or ruling Q's unfinished copy): left as it is, not refused. */
   planStaging?: string;
   /**
@@ -568,6 +576,27 @@ export function updateReviewText(folder: string, installed: { version: string; d
   ].join("");
 }
 
+/**
+ * #2028: the forward run's review: the update's rows, then the consent lines
+ * install.sh prints (its F2 screen), as a paragraph. It asks nothing.
+ */
+export function forwardReviewText(folder: string, installed: { version: string; digest: string }, target: { version: string; digest: string }, backupDir: string, room?: BackupRoom): string {
+  const row = (label: string, value: string) => `  ${label.padEnd(12)}${value}\n`;
+  return [
+    "Install Orbit fresh over an unfinished update\n\n",
+    row("Folder", folder),
+    row("Installed", `${installed.version}  (build ${installed.digest})`),
+    row("Install", `${target.version}  (build ${target.digest})`),
+    backupRows(backupDir, room),
+    "\n",
+    "An earlier update in this folder did not finish. It can be neither carried on\n",
+    `nor undone. This run installs ${target.version} fresh: it stops Orbit, moves what the\n`,
+    "earlier update left into a set-aside folder, writes every release file again,\n",
+    "backs up your data as it stands, then starts Orbit. The previous version cannot\n",
+    "be put back, by this run or a later one. No earlier backup is restored or removed.\n\n",
+  ].join("");
+}
+
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /**
@@ -702,7 +731,8 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
   try {
     // #1988: a plan-only run reads the staging folder install.sh named, never changes it.
     const resumedStaging = context.planOnly === true ? context.planStaging : undefined;
-    ({ targetWasEmpty } = validateTarget(context.targetDir, { resumedStaging }));
+    const forward = context.forward !== true ? undefined : context.planOnly === true ? "plan" : context.planned === true ? "apply" : undefined;
+    ({ targetWasEmpty } = validateTarget(context.targetDir, { resumedStaging, forward }));
   } catch (error) {
     if (!(error instanceof TargetValidationRefusal)) throw error;
     return fail("host", "host", error.message);
@@ -984,7 +1014,9 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
     }
     if (!context.plainMode && terminal && !context.planned) {
       const target = { version: context.facts.imageVersion, digest: context.facts.appliedDigest };
-      if (context.resume !== undefined) {
+      if (context.forward === true) {
+        terminal.write(`\n${forwardReviewText(folder, installed, target, backupDir, context.backupRoom)}`);
+      } else if (context.resume !== undefined) {
         const resumed = { version: context.resume.fromVersion, digest: context.resume.fromDigest };
         terminal.write(`\n${resumeReviewText(folder, resumed, target, { path: context.resume.backupPath, takenAt: context.resume.backupTakenAt }, context.backupRoom)}`);
       } else if (configurePlan) {
@@ -1005,7 +1037,8 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
           channel: context.channel,
         }).join("\n")}\n`,
       );
-      try {
+      // #2028: a forward run's consent is asked once, by install.sh, after this plan.
+      if (context.forward !== true) try {
         const question = context.resume !== undefined ? "Carry on with the update?" : configurePlan ? "Apply these choices?" : "Start the update?";
         const start = selectChoice(terminal, question, "yes", [
           ["yes", "Yes"],

@@ -1900,6 +1900,8 @@ function commandInstallOrUpdate(command: "install" | "update", deployDirArg: str
       updateFilesDir: planned ? updateFilesDir : undefined,
       resume,
       planStaging,
+      // #2028: install.sh's forward run; honoured only on an update's plan or apply run.
+      forward: process.env.ORBIT_INSTALL_FORWARD === "1" && (planOnly || planned),
       configureProfile: configureProfile as "standard" | "processing" | undefined,
       configureScanner: configureScanner as "on" | "off" | undefined,
       // #1998: install.sh's own finding, given to the choosing run of an action the menu chooses (#2001).
