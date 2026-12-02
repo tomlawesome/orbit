@@ -469,6 +469,7 @@ readonly update_forward_steps="stop guard set-aside files backup start"
 # carry); update_forward_fields: a no-way-back state's code, marker reason,
 # phrase and records; update_forward_pending=1 once the run goes forward.
 update_forward_state="" update_forward_carry_record="" update_forward_pending=0 update_forward_db_down=0
+update_forward_not_needed_due=0 update_forward_carried_from="" update_forward_prewritten=0
 declare -a update_forward_fields=()
 update_classifying=0 update_classify_fd="" update_forward_phrase_text="" update_forward_version=""
 update_forward_active=0 update_forward_step="" update_forward_aside="" update_forward_guard_due=0
@@ -4140,9 +4141,10 @@ update_staging_holds_original() {
 # with no committed and no rollback; a real folder with a regular committed
 # file and no rollback/original in any form, the record's files/ a real
 # folder) or R5 (committed, holding rollback/original in any form), or the
-# old-layout copy (#2010); with no record, also a signed copy with no
-# committed marker (stopped while writing: the engine sends it to Repair's
-# restore-transaction). Anything else is staging-unknown (#2028 case 3).
+# old-layout copy (#2010); also a signed copy with no committed marker
+# (stopped while writing: the engine sends it to Repair's
+# restore-transaction, another way out). Anything else is staging-unknown
+# (#2028 case 3).
 # Reads only. repair.sh reads the same shapes, in the same order, in its
 # update_aside_judge and update_aside_offered_shape, and with no record in
 # update_forward_staging_known.
@@ -4158,7 +4160,7 @@ update_staging_known_shape() {
   fi
   [[ ! -e "$entry/committed" && ! -L "$entry/committed" ]] || return 1
   ! update_staging_unfinished "$entry" || return 0
-  [[ -n "$dir" ]] || ! update_staging_signed "$entry" || return 0
+  ! update_staging_signed "$entry" || return 0
   [[ ! -e "$entry/rollback" && ! -L "$entry/rollback" ]]
 }
 
@@ -5234,7 +5236,8 @@ update_forward_on_terminal() {
 }
 
 # update_forward_say_not_needed: the setting's line where no forward is
-# needed, once.
+# needed, once, when an ordinary update goes on: due from the probe (or the
+# forward run's own reading), said once the full reading has passed.
 update_forward_say_not_needed() {
   [[ "${ORBIT_UPDATE_FORWARD:-}" == yes && "$update_forward_said_not_needed" != 1 ]] || return 0
   update_forward_said_not_needed=1
@@ -5258,7 +5261,7 @@ update_forward_probe() {
       update_forward_consented || update_refuse_forward "${update_forward_fields[@]}"
       update_forward_pending=1
       ;;
-    *) update_forward_say_not_needed ;;
+    none) update_forward_not_needed_due=1 ;;
   esac
   # A run the menu would choose for is an update here.
   if [[ "$update_forward_pending" == 1 && -z "$requested_action" ]]; then requested_action=update; fi
@@ -5303,12 +5306,7 @@ update_forward_checks() {
   records=("$root"/*/update-record)
   entries=("${secrets}".orbit-rollback.*)
   eval "$saved_options"
-  # No live record.
-  for path in ${records[@]+"${records[@]}"}; do
-    dir="${path%/update-record}"
-    [[ -d "$dir" && ! -L "$dir" ]] || continue
-    if update_parse_record "$path" && update_record_is_live; then update_refuse_running "${ur[pid]:-}"; fi
-  done
+  update_forward_no_live_record
   # No restore unfinished: the restore's own command, as ruling S gives it.
   if [[ -e "${update_backup_dir}/.orbit-restore/restore.journal" || -L "${update_backup_dir}/.orbit-restore/restore.journal" ]] &&
     ! update_journal_is_another_installs "${update_backup_dir}/.orbit-restore/restore.journal"; then
@@ -5372,6 +5370,25 @@ Orbit installer:   ${command}"
   return 0
 }
 
+# update_forward_no_live_record: no dated folder's record is live (another
+# run's); otherwise the running-update refusal, the deploy lock let go.
+update_forward_no_live_record() {
+  local path dir saved_options
+  local -a records=()
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  records=("${target_dir}"/orbit-install-backups/*/update-record)
+  eval "$saved_options"
+  for path in ${records[@]+"${records[@]}"}; do
+    dir="${path%/update-record}"
+    [[ -d "$dir" && ! -L "$dir" ]] || continue
+    if update_parse_record "$path" && update_record_is_live; then
+      deploy_lock_release || true
+      update_refuse_running "${ur[pid]:-}"
+    fi
+  done
+}
+
 # update_forward_screen <phrase>: F2.
 update_forward_screen() {
   local aside
@@ -5398,7 +5415,7 @@ update_forward_main() {
   update_classify
   if [[ "$update_forward_state" != nwb && "$update_forward_state" != carry ]]; then
     update_forward_pending=0
-    update_forward_say_not_needed
+    [[ "$update_forward_state" != none ]] || update_forward_not_needed_due=1
     [[ "$update_forward_db_down" != 1 ]] || refuse_update_database_down
     return 0
   fi
@@ -5484,7 +5501,14 @@ update_forward_main() {
 }
 
 # update_forward_write <step>: the record says this step, before its action.
+# The first step's record, written under the deploy lock before the steps
+# (update_forward_run), stands for that step's own first write.
 update_forward_write() {
+  if [[ "$update_forward_prewritten" == 1 && "$1" == "$update_forward_step" ]]; then
+    update_forward_prewritten=0
+    return 0
+  fi
+  update_forward_prewritten=0
   update_forward_step="$1"
   update_write_record forward "$1" ||
     fail "its record could not be written in $(printf '%q' "$update_record_dir") at the ${1} step"
@@ -5504,17 +5528,29 @@ update_forward_free() {
   return 1
 }
 
-# update_forward_move <from> <to>: a rename, never replacing, to <to> or its
-# next free suffix; checked after. Any failure stops the step.
+# update_forward_rename <from> <to>: a no-replace rename (mv -n -T), then
+# checked: <from> gone and <to> the entry that was <from> (its device and
+# inode, read without following a link). A name taken in between is never
+# replaced: <from> stays and the step fails.
+update_forward_rename() {
+  local quoted id=""
+  printf -v quoted '%q' "$1"
+  if held_capture_line 0 stat -c '%d:%i' -- "$1" 2>/dev/null; then id="$held_out"; fi
+  [[ -n "$id" ]] || fail "${quoted} could not be read before it was moved"
+  held_or_plain mv -n -T -- "$1" "$2" || fail "${quoted} could not be moved to $(printf '%q' "$2")"
+  if [[ -e "$1" || -L "$1" ]] || ! held_capture_line 0 stat -c '%d:%i' -- "$2" 2>/dev/null || [[ "$held_out" != "$id" ]]; then
+    fail "${quoted} was not moved to $(printf '%q' "$2")"
+  fi
+}
+
+# update_forward_move <from> <to>: update_forward_rename to <to> or its next
+# free suffix. Any failure stops the step.
 update_forward_move() {
-  local from="$1" quoted
-  printf -v quoted '%q' "$from"
+  local quoted
+  printf -v quoted '%q' "$1"
   held_or_plain mkdir -p -- "${2%/*}" || fail "$(printf '%q' "${2%/*}") could not be made, so ${quoted} was not moved"
   update_forward_free "$2" || fail "no free name for ${quoted} under $(printf '%q' "${2%/*}") (${2##*/} to ${2##*/}.9 are taken)"
-  held_or_plain mv -T -- "$from" "$update_forward_free_name" ||
-    fail "${quoted} could not be moved to $(printf '%q' "$update_forward_free_name")"
-  [[ ! -e "$from" && ! -L "$from" ]] && [[ -e "$update_forward_free_name" || -L "$update_forward_free_name" ]] ||
-    fail "${quoted} was not moved to $(printf '%q' "$update_forward_free_name")"
+  update_forward_rename "$1" "$update_forward_free_name"
 }
 
 # Step 1, stop.
@@ -5544,22 +5580,17 @@ update_forward_guard_step() {
 # rollback's update-added and update-added.list. The two share no code.
 update_forward_set_aside_step() {
   local root="${target_dir}/orbit-install-backups" name path other saved_options
-  local -a entries=() others=()
+  local -a others=()
   update_forward_write set-aside
   deploy_lock_take || fail "the deploy lock could not be taken"
   if [[ -n "$update_forward_secrets_copy" && ! -e "${target_dir}/.orbit-secrets" && ! -L "${target_dir}/.orbit-secrets" ]]; then
-    held_or_plain mv -T -- "$update_forward_secrets_copy" "${target_dir}/.orbit-secrets" ||
-      fail "$(printf '%q' "$update_forward_secrets_copy") could not be moved into place as .orbit-secrets"
+    update_forward_rename "$update_forward_secrets_copy" "${target_dir}/.orbit-secrets"
   fi
+  update_forward_aside_staging
   saved_options="$(shopt -p nullglob)" || true
   shopt -s nullglob
-  entries=(.orbit-install-staging*)
   others=("$root"/*/)
   eval "$saved_options"
-  for name in ${entries[@]+"${entries[@]}"}; do
-    [[ "$name" != "$update_guard_name" ]] || continue
-    update_forward_move "${target_dir}/${name}" "${update_forward_aside}/${name}"
-  done
   # The staged copies, found as update_rollback_signs finds them.
   held_capture 0 find "$target_dir" -mindepth 1 \
     \( -path "$root" -o -path "${target_dir}/backups" -o -path "$update_backup_dir" \) -prune \
@@ -5580,11 +5611,30 @@ update_forward_set_aside_step() {
   deploy_lock_release
 }
 
-# Step 4, files: the engine's apply run; this run's files/ (what was there,
-# perhaps a mix) then goes into set-aside/.
+# update_forward_aside_staging: under the deploy lock, every staging entry
+# but the guard into this run's set-aside/ under its own name.
+update_forward_aside_staging() {
+  local name saved_options
+  local -a entries=()
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  entries=(.orbit-install-staging*)
+  eval "$saved_options"
+  for name in ${entries[@]+"${entries[@]}"}; do
+    [[ "$name" != "$update_guard_name" ]] || continue
+    update_forward_move "${target_dir}/${name}" "${update_forward_aside}/${name}"
+  done
+}
+
+# Step 4, files: a staging folder an apply run killed in this step left goes
+# into set-aside/ first, as step 3 moves them; then the engine's apply run;
+# this run's files/ (what was there, perhaps a mix) then goes into set-aside/.
 update_forward_files_step() {
   local files="${update_record_dir}/files"
   update_forward_write files
+  deploy_lock_take || fail "the deploy lock could not be taken"
+  update_forward_aside_staging
+  deploy_lock_release
   if [[ -e "$files" || -L "$files" ]]; then update_forward_move "$files" "${update_forward_aside}/files"; fi
   run_engine apply
   read_engine_outcome || fail "the install engine stopped without reporting a result (exit status ${engine_status})"
@@ -5625,9 +5675,16 @@ update_forward_backup_step() {
 # Step 6, start: the forward guard goes (its exact text only), then every
 # service, the database and the application's gate.
 update_forward_start_step() {
+  local guard="${target_dir}/${update_guard_name}"
   update_forward_write start
-  update_guard_exact "$update_forward_guard_text" || fail "the \"do not start\" guard is not the one this run made"
-  update_guard_remove || fail "the \"do not start\" guard could not be removed"
+  # Carried on at this step, the guard may already be gone (a run stopped
+  # after its removal); one that stands must be this run's.
+  if [[ -e "$guard" || -L "$guard" ]]; then
+    update_guard_exact "$update_forward_guard_text" || fail "the \"do not start\" guard is not the one this run made"
+    update_guard_remove || fail "the \"do not start\" guard could not be removed"
+  elif [[ "$update_forward_carried_from" != start ]]; then
+    fail "the \"do not start\" guard is not the one this run made"
+  fi
   if ! rollback_compose "$compose_up_timeout_seconds" up -d --no-build --no-start --remove-orphans ||
     ! rollback_compose "$compose_up_timeout_seconds" start; then
     fail "Orbit could not be started"
@@ -5647,12 +5704,17 @@ update_forward_run() {
   read -r -a steps <<<"$update_forward_steps"
   installer_ui_phase=backup
   installer_ui_component=backup
+  # Under the deploy lock until the first step is recorded: no live record
+  # stands (two runs that both answered at the question).
+  deploy_lock_take || fail_with failure retry "The deploy lock could not be taken; nothing was changed."
+  update_forward_no_live_record
   if [[ "$update_forward_state" == carry ]]; then
     update_parse_record "$update_forward_carry_record" || fail_with failure retry "The forward run's record could not be read again; nothing was changed."
     dir="${update_forward_carry_record%/update-record}"
     for index in "${!steps[@]}"; do [[ "${steps[index]}" != "${ur[step]:-}" ]] || from="$index"; done
     update_record_from_image="${ur[from-image]:-}"
     if [[ "${ur[backup]:-}" == /* ]] && is_regular_non_symlink_file "${ur[backup]}"; then update_backup_path="${ur[backup]}"; fi
+    update_forward_carried_from="${steps[from]}"
   else
     backup_root="${target_dir}/orbit-install-backups"
     backup_dir=""
@@ -5673,6 +5735,9 @@ update_forward_run() {
   update_resume_taken=1
   hold_begin
   update_forward_active=1
+  update_forward_write "${steps[from]}"
+  update_forward_prewritten=1
+  deploy_lock_release
   # Read before any step, so a run carried on past step 1 has it too.
   update_forward_project || fail "Orbit's Compose project name could not be read from .env-orbit or a copy of it, so Orbit was not stopped"
   # Carried on past step 2: its guard is this run's to keep.
@@ -8125,6 +8190,8 @@ if [[ "$requested_action" == update ]]; then
   # here but for ruling Q: under a backed-up record, an unfinished staging
   # folder is removed (not on a plan-only run).
   update_read_earlier_records
+  # #2028: the reading passed, so the update goes on: the setting's line now.
+  [[ "$update_forward_not_needed_due" != 1 ]] || update_forward_say_not_needed
   if [[ "$update_resume" == 1 && "$plan_only" != 1 ]]; then
     update_claim_records
     update_say_resume

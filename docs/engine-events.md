@@ -1676,7 +1676,7 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   -e ORBIT_INSTALL_BACKUP_DIR=<host backups folder> \
   -e ORBIT_INSTALL_BACKUP_NEEDS=<bytes> -e ORBIT_INSTALL_BACKUP_FREE=<bytes> \
   -e ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS=<bytes> \
-  [-e ORBIT_INSTALL_DATABASE_DOWN=1] \
+  [-e ORBIT_INSTALL_DATABASE_DOWN=1] [-e ORBIT_INSTALL_FORWARD=1] \
   [-e ORBIT_INSTALL_CONFIGURE_PROFILE] [-e ORBIT_INSTALL_CONFIGURE_SCANNER] \
   -e ORBIT_CONFIGURE_PROMPTS -e ORBIT_CONFIGURE_APP_URL \
   -e ORBIT_CONFIGURE_OIDC_ISSUER -e ORBIT_CONFIGURE_OIDC_CLIENT_ID \
@@ -1708,6 +1708,14 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   terminal or closed, never the machine-prompt pipe, so the launcher's
   answers are left for the apply run, which is run without a terminal or
   pipe unless `missing-config` is non-empty (see "Update (v0)").
+- `-e ORBIT_INSTALL_FORWARD=1` (#2028) is set by `install.sh` on the plan
+  and apply runs of its forward run, set by `ORBIT_UPDATE_FORWARD=yes` or
+  `forward` typed at its question: an install of the release fresh over an
+  unfinished update with no way back. The plan run passes over every
+  staging entry and, when `.orbit-secrets` is missing, reads the one staged
+  `.orbit-secrets.orbit-rollback.<digits>` copy in its place; the apply run
+  passes over the "do not start" guard's exact name. Neither asks a
+  question.
 - `--planned` (with `--action update` only) is the apply run after a plan
   that passed: the review screen is not shown again. It needs what the plan
   saw, `-e ORBIT_INSTALL_PLANNED_FROM_VERSION`, `_FROM_DIGEST`, `_TO_DIGEST`,

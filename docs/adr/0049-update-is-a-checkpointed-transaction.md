@@ -212,9 +212,8 @@ once Compose had started.
     the image the folder runs and the backup taken before the update, says
     the data may already hold what the newer version wrote, and says to run
     the update again, which starts fresh with its own backup. A stopped
-    rollback (decision 11) whose record cannot be trusted is not offered a
-    way out here: Repair names its backup and keeps its other actions held.
-    That dead end is #2028.
+    rollback (decision 11) whose record cannot be trusted is not set aside
+    here: it is closed by the forward run (decision 14).
 13. **A rollback sign stops the update** (#2028). A record is never set
     aside, and a guard never removed, while a rollback sign stands: the
     guard, a staged `.orbit-rollback.<digits>` copy, `update-added.list` or
@@ -222,8 +221,30 @@ once Compose had started.
     used. Ruling T's last clause, which removed a guard standing with no
     `rolling-back` record, is withdrawn: no interruption leaves a guard
     alone, so only a hand change does, and the folder may be part old and
-    part new. The update refuses with nothing changed; Repair holds every
-    action.
+    part new. The update refuses with nothing changed but the command of
+    the forward run (decision 14); Repair holds every action.
+14. **An update with no way back is closed by going forward** (#2028). The
+    standard pattern is roll-forward recovery from a write-ahead step record.
+    Some unfinished updates can be neither carried on nor undone: a stopped
+    rollback whose record no longer matches the folder, a record that cannot
+    be used beside a rollback sign, a guard alone, a staging folder in a
+    shape no update leaves, a committed staging folder holding
+    `rollback/original` with no record. The update then installs the
+    current release fresh over the folder, with consent only:
+    `ORBIT_UPDATE_FORWARD=yes`, or `forward` typed at its question. Its
+    record says `state=forward` and the step: stop, guard, set-aside (what
+    the earlier update left renamed into `set-aside/`, never replacing
+    anything), files (the engine's apply run), backup (taken with Orbit kept
+    stopped, `ORBIT_BACKUP_KEEP_STOPPED=1`), start; each written before its
+    action and safe to run again. It only renames and rewrites: nothing is
+    deleted, no backup is restored or removed, and Orbit is not started
+    before the start step. A failed step leaves Orbit stopped behind the
+    guard; the same build's next run carries it on with no question. The
+    previous version cannot be put back afterwards. Forward is used only in
+    these states: where another way out stands (set aside, Repair's
+    restore-transaction, R5's hand move) the setting changes nothing, and
+    elsewhere it is an ordinary update. If the release installed this way
+    does not come up, the way on is a newer release, run the same way.
 
 ### How this amends ADR-0004
 

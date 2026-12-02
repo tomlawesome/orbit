@@ -22,7 +22,9 @@ pictures Orbit keeps for them (#1433). A backup taken while pages were still
 being drawn restores cleanly: Orbit draws any missing picture again.
 
 - Orbit is stopped while the backup runs, so the copy is of one moment in time,
-  and is started again afterwards.
+  and is started again afterwards. With `ORBIT_BACKUP_KEEP_STOPPED=1` it is
+  not started again: the update sets this for the backup of a fresh install
+  over an unfinished update (below), which starts Orbit itself.
 - To keep backups somewhere else, set `ORBIT_BACKUP_DIR` to that directory
   when you run the script. If you set it, set it the same way for every
   backup, restore, `--recover` and `--finish`: a restore keeps its recovery
@@ -327,9 +329,8 @@ so Repair holds its other actions too. Run the update as the account that
 made the record, or make that file readable by the account that runs the
 update. Then run the update again.
 
-An update that failed while putting the previous version back is not set
-aside: Repair keeps its other actions held, says to keep Orbit stopped, and
-names the backup taken before the update.
+An update that failed while putting the previous version back, and whose
+copy of the previous files is gone, is not set aside: see the next section.
 
 **Setting it aside.** Run `bash scripts/repair.sh --execute --dangerous` and
 type `aside` when asked. Repair checks the folder again first. It then moves
@@ -347,6 +348,37 @@ been changed by the newer version, and the record cannot tell. Run the update
 again from this folder. It starts fresh, takes its own backup, and either
 finishes or puts everything back. Keep the `set-aside/` folder until you are
 sure all is well.
+
+## An update that can be neither carried on nor undone
+
+Some unfinished updates have no way back: a rollback stopped part way whose
+record no longer matches the folder, a record that cannot be read beside
+what a rollback leaves, a `.orbit-install-staging.rollback` guard with no
+record, or a staging folder in a shape no update leaves. The update then
+changes nothing and ends with the command to run:
+
+```text
+Orbit installer: an earlier update in this folder did not finish, and putting the previous version back was interrupted and cannot be finished from its record, so nothing was touched. It can be neither carried on nor undone. The way out is to install v0.3.11 fresh over it: the previous version cannot be put back afterwards, your data is kept as it stands, and no backup is restored or removed. To do that, run the command below from this folder.
+Orbit installer:   ORBIT_UPDATE_FORWARD=yes ./update.sh
+```
+
+Repair says the same and holds its other actions. Keep Orbit stopped.
+
+`ORBIT_UPDATE_FORWARD=yes ./update.sh` (or `forward` typed at the update's
+question on a terminal) installs the current release fresh over the folder.
+It stops Orbit, moves what the earlier update left into
+`orbit-install-backups/<date and time>/set-aside/`, writes every release file
+again, backs up your data as it stands with Orbit still stopped, then starts
+Orbit. Nothing is deleted, no earlier backup is restored or removed, and the
+previous version cannot be put back afterwards. If it stops part way, Orbit
+stays stopped: run the update again and it carries on from the step that
+failed, without asking. If that release itself does not come up, the way on
+is a newer release, run the same way.
+
+On a folder that does not need it, `ORBIT_UPDATE_FORWARD=yes` changes
+nothing: the update says so in one line and runs as an ordinary update.
+Where another way out stands (setting the update aside, or Repair putting
+the previous files back), the update refuses as above, unchanged.
 
 ## Restore
 
