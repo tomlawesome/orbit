@@ -38,6 +38,7 @@ import {
   AGAIN_LINE,
   FROM,
   NEW_IMAGE,
+  NEW_BUILD_STOPPED,
   NOT_READY,
   OLD_IMAGE,
   RECOVER_LINE,
@@ -73,6 +74,7 @@ import {
   restoreRuns,
   rollbackLineOf,
   update,
+  updateEnv,
   writeOf,
 } from "./install-update-1987-fixture.mjs";
 
@@ -104,6 +106,7 @@ describe("install.sh --update: a complete rollback (#1987)", () => {
   it("puts the previous version back: the events, the lines, the folder as it was, the backup kept, exit 1", () => {
     const targetDir = installed();
     const before = folderState(targetDir);
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, NOT_READY);
     expect(result.status).toBe(1);
     const backup = expectCompleteRollback(result, APP_TIMEOUT);
@@ -116,7 +119,7 @@ describe("install.sh --update: a complete rollback (#1987)", () => {
   });
 
   it("runs the steps in order, each recorded first: stop, files, up --no-start, start orbit-db, restore.sh, start, the gate", () => {
-    const result = update(installed(), NOT_READY);
+    const result = update(installed(), NEW_BUILD_STOPPED);
     expect(result.status).toBe(1);
     const calls = callLines(result);
     const stop = rollbackStart(result);
@@ -147,7 +150,7 @@ describe("install.sh --update: a complete rollback (#1987)", () => {
   });
 
   it("stages each entry with cp -a beside its destination as <name>.orbit-rollback.<pid>, then renames it in", () => {
-    const result = update(installed(), NOT_READY);
+    const result = update(installed(), NEW_BUILD_STOPPED);
     expect(result.status).toBe(1);
     const calls = callLines(result).slice(rollbackStart(result));
     expect(calls.some((line) => /^cp -a\b.*\.env-orbit\.orbit-rollback\.\d+$/u.test(line)), calls.filter((line) => line.startsWith("cp ")).join("\n")).toBe(true);
@@ -158,7 +161,8 @@ describe("install.sh --update: a complete rollback (#1987)", () => {
 
   it("runs restore.sh from the folder, the previous release's copy, with --yes <backup> and the three variables", () => {
     const targetDir = installed();
-    const result = update(targetDir, NOT_READY);
+    const env = NEW_BUILD_STOPPED;
+    const result = update(targetDir, env);
     expect(result.status).toBe(1);
     const backup = backupPathOf(result.stdout);
     const plan = planOf(result.stdout);
@@ -169,14 +173,15 @@ describe("install.sh --update: a complete rollback (#1987)", () => {
       release: "installed",
       ORBIT_NONINTERACTIVE_RESTORE: "true",
       ORBIT_BACKUP_DIR: plan["backup-dir"],
-      ORBIT_RESTORE_HEALTH_SECONDS: "5",
+      // install.sh hands its readiness bound to the restore as ORBIT_RESTORE_HEALTH_SECONDS.
+      ORBIT_RESTORE_HEALTH_SECONDS: updateEnv(env).ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS,
       ORBIT_IMAGE: OLD_IMAGE,
     });
     expect(realPath(runs[0].cwd)).toBe(realPath(targetDir));
   });
 
   it("exports the previous ORBIT_IMAGE for every Compose call from the containers step on", () => {
-    const result = update(installed(), NOT_READY);
+    const result = update(installed(), NEW_BUILD_STOPPED);
     expect(result.status).toBe(1);
     const trace = composeTrace(result);
     const create = trace.findIndex((entry) => entry.sub === "up" && entry.argv.includes("--no-start"));
@@ -186,7 +191,7 @@ describe("install.sh --update: a complete rollback (#1987)", () => {
   });
 
   it("never pulls an image during the rollback", () => {
-    const result = update(installed(), NOT_READY);
+    const result = update(installed(), NEW_BUILD_STOPPED);
     expect(result.status).toBe(1);
     const calls = callLines(result).slice(rollbackStart(result));
     expect(calls.filter((line) => /^docker (compose .* )?pull\b/u.test(line))).toEqual([]);
@@ -234,6 +239,7 @@ describe("install.sh --update: a complete rollback (#1987)", () => {
     writeFileSync(sibling, "beside the folder\n");
     // The folder before the update lacks scripts/end-maintenance.sh (an older release's shape); the new release lists and writes it.
     rmSync(join(targetDir, "scripts", "end-maintenance.sh"));
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, {
       ...NOT_READY,
       FAKE_UP_HOOK: [
@@ -256,7 +262,7 @@ describe("install.sh --update: a complete rollback (#1987)", () => {
     const targetDir = installed();
     const environment = readFileSync(join(targetDir, ".env-orbit"), "utf8");
     writeFileSync(join(targetDir, ".env-orbit"), /^DOCUMENT_SCAN_MODE=/mu.test(environment) ? environment.replace(/^DOCUMENT_SCAN_MODE=.*$/mu, "DOCUMENT_SCAN_MODE=disabled") : `${environment}DOCUMENT_SCAN_MODE=disabled\n`);
-    const result = update(targetDir, NOT_READY);
+    const result = update(targetDir, NEW_BUILD_STOPPED);
     expect(result.status).toBe(1);
     const calls = callLines(result);
     const start = callIndex(calls, isStackStart, callIndex(calls, isRestore));
@@ -268,6 +274,7 @@ describe("install.sh --update: a complete rollback (#1987)", () => {
 describe("install.sh --update: where a rollback stops, and its one command (#1987 decisions 5 to 7)", () => {
   it("the checks: no regular files/.env-orbit: nothing changed, Orbit stopped, the record as it was, the repair line", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_UP_HOOK: "rm -f orbit-install-backups/*/files/.env-orbit" });
     const backup = expectIncompleteRollback(result, { fields: "files=kept containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -289,6 +296,7 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
 
   it("the checks: files/.env-orbit names another image than the record's from-image: the same stop", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_UP_HOOK: `sed -i 's|^ORBIT_IMAGE=.*|ORBIT_IMAGE=${STRANGER_IMAGE}|' orbit-install-backups/*/files/.env-orbit` });
     const backup = expectIncompleteRollback(result, { fields: "files=kept containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -305,6 +313,7 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
 
   it("the checks: the previous image is gone: docker pull <from-image> as the command, and the image is never pulled", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_IMAGE_GONE_AFTER_UP: OLD_IMAGE });
     const command = `docker pull ${OLD_IMAGE}`;
     const backup = expectIncompleteRollback(result, { fields: "files=kept containers=stopped data=unchanged", command, terminal: APP_TIMEOUT });
@@ -326,6 +335,7 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
 
   it("stop: compose stop fails: containers=unknown, `may still be running`, step=stop, the repair line", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_COMPOSE_STOP_ALL_FAIL: "1" });
     const backup = expectIncompleteRollback(result, { fields: "files=kept containers=unknown data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -341,6 +351,7 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
 
   it("files: a staged copy cannot be made: files=kept, nothing live changed, the staged copies removed, step=files", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_CP_FAIL_ROLLBACK: "1" });
     const backup = expectIncompleteRollback(result, { fields: "files=kept containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -358,6 +369,7 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
 
   it("files: a switch fails part-way: files=kept and stderr says the files are partly put back", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_SWITCH_AT: "2" });
     const backup = expectIncompleteRollback(result, { fields: "files=kept containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -373,6 +385,7 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
 
   it("containers: the previous version's containers cannot be created: files=restored, step=containers, the repair line", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_COMPOSE_UP_NO_START_FAIL: "1" });
     const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -409,6 +422,7 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
 
   it("data, never ran: restore.sh refuses before it changes anything: data=unchanged, its last stderr line, the repair line (#1988 ruling S)", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_STDERR: "restore.sh: refused before anything changed (fake)" });
     const backup = backupPathOf(result.stdout);
     const command = REPAIR_LINE;
@@ -432,6 +446,7 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
     "data, interrupted (restore.sh left its %s): data=interrupted, bash scripts/restore.sh --recover, exit 1, orbit-app never started",
     (leaves) => {
       const targetDir = installed();
+      // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
       const result = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: leaves });
       const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=interrupted", command: RECOVER_LINE, terminal: APP_TIMEOUT });
       expectStoppedLines(result, {
@@ -449,6 +464,7 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
 
   it("data, interrupted, with the backup folder elsewhere: ORBIT_BACKUP_DIR=<dir> bash scripts/restore.sh --recover", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, ORBIT_BACKUP_DIR: "deep/nested/backups", FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal" });
     const plan = planOf(result.stdout);
     expect(realPath(plan["backup-dir"])).toBe(realPath(join(targetDir, "deep", "nested", "backups")));
@@ -461,7 +477,7 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
     const targetDir = installed();
     const mib = 1024 * 1024;
     const result = update(targetDir, {
-      ...NOT_READY,
+      ...NEW_BUILD_STOPPED,
       FAKE_MEASURE_STDOUT: `update-measure: database\nupdate-measure: sizes database=${100 * mib} documents=${50 * mib}\n`,
       FAKE_FREE_BYTES: String(400 * mib),
       FAKE_RESTORE_EXIT: "1",
@@ -473,6 +489,7 @@ describe("install.sh --update: where a rollback stops, and its one command (#198
 
   it("health: the previous version is not ready either: data=restored, step=health, orbit-app stopped and orbit-db left, the repair line", () => {
     const targetDir = installed();
+    // Kept the 503s: asserts the health-timeout reason and message (APP_TIMEOUT, `within 3 s`) (#2045).
     const result = update(targetDir, { FAKE_HEALTH_ANSWERS: JSON.stringify({ "*": [answer(503, { status: "starting", service: "orbit" })] }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3" });
     const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=restored", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -529,6 +546,7 @@ describe("the documents the rollback changes (#1987 decisions 6 and 7)", () => {
 describe("install.sh --update: rollback faults found in review (#1987)", () => {
   it("files: the lock cannot be made for a reason other than a held lock: the step fails with its one command, no waiting", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_LN_FAIL_LOCK: "1" });
     const backup = expectIncompleteRollback(result, { fields: "files=kept containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -547,6 +565,7 @@ describe("install.sh --update: rollback faults found in review (#1987)", () => {
   it("files: the live .orbit-secrets is removed and the staged copy cannot be moved in: the staged copy is kept, stderr does not say the new version's files", () => {
     const targetDir = installed();
     expect(existsSync(join(targetDir, ".orbit-secrets")), "the fixture has .orbit-secrets").toBe(true);
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_SECRETS_SWITCH: "1" });
     const backup = expectIncompleteRollback(result, { fields: "files=kept containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -563,6 +582,7 @@ describe("install.sh --update: rollback faults found in review (#1987)", () => {
 
   it("stop: the record cannot be written: the line, stderr and the one command agree with the table's stop row", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_RECORD_STEP: "stop" });
     expect(result.status).toBe(1);
     const backup = backupPathOf(result.stdout);
@@ -586,6 +606,7 @@ describe("install.sh --update: rollback faults found in review (#1987)", () => {
 
   it("data: the record cannot be written: the table's `data, never ran` row, the repair line (#1988 ruling S), restore.sh not run", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_RECORD_STEP: "data" });
     const backup = backupPathOf(result.stdout);
     const command = REPAIR_LINE;
@@ -627,17 +648,19 @@ describe("install.sh --update: the rollback never creates the database volume (#
   it("step 3: the database volume is gone: no up, everything stopped, the containers row, the repair line", () => {
     const targetDir = installed();
     const before = folderState(targetDir);
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     stopAtVolume(update(targetDir, { ...NOT_READY, FAKE_VOLUME_GONE_IN_ROLLBACK: "1" }), targetDir, before);
   });
 
   it("step 3: the volume listing fails: the same stop", () => {
     const targetDir = installed();
     const before = folderState(targetDir);
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     stopAtVolume(update(targetDir, { ...NOT_READY, FAKE_VOLUME_LS_FAIL_IN_ROLLBACK: "1" }), targetDir, before);
   });
 
   it("step 3: the volume is there: it is listed by exact name before the create-only up", () => {
-    const result = update(installed(), NOT_READY);
+    const result = update(installed(), NEW_BUILD_STOPPED);
     expect(result.status).toBe(1);
     const calls = callLines(result);
     const stop = rollbackStart(result);
@@ -649,6 +672,7 @@ describe("install.sh --update: the rollback never creates the database volume (#
 
   it("step 3: neither the plan run nor the apply run named a volume: no listing, the up runs", () => {
     const noVolume = JSON.stringify({ "database-volume": "" });
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(installed(), { ...NOT_READY, FAKE_PLAN_OUTCOME_PATCH: noVolume, FAKE_OUTCOME_PATCH: noVolume, FAKE_VOLUME_LS_FAIL_IN_ROLLBACK: "1" });
     expect(result.status).toBe(1);
     expectCompleteRollback(result, APP_TIMEOUT);
@@ -712,6 +736,7 @@ describe("install.sh --update: a path the update added cannot be moved aside (#1
     const targetDir = installed();
     rmSync(join(targetDir, "scripts", "end-maintenance.sh"));
     const before = folderState(targetDir);
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_ADDED: "1" });
     const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -737,6 +762,7 @@ describe("install.sh --update: a path the update added cannot be moved aside (#1
 describe("install.sh --update: a rollback that stops at step 4 or 5 stops everything but the database (#1987 decision D)", () => {
   it("step 4 (the restore fails): one stop naming every listed service but orbit-db, none started after", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1" });
     const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -758,6 +784,7 @@ describe("install.sh --update: a rollback that stops at step 4 or 5 stops everyt
 
   it("step 5 (the previous build never reports ready): the same one stop", () => {
     const targetDir = installed();
+    // Kept the 503s: asserts the health-timeout reason and message (APP_TIMEOUT, `within 3 s`) (#2045).
     const result = update(targetDir, { FAKE_HEALTH_ANSWERS: JSON.stringify({ "*": [answer(503, { status: "starting", service: "orbit" })] }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3" });
     expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=restored", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     const calls = callLines(result);
@@ -769,7 +796,7 @@ describe("install.sh --update: a rollback that stops at step 4 or 5 stops everyt
   });
 
   it("orbit-app is always in the stop, listed or not; a line that is not a plain service name is dropped", () => {
-    const result = update(installed(), { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_COMPOSE_SERVICES: "orbit-db,orbit-clamav,WARN something odd;rm,$(touch x)" });
+    const result = update(installed(), { ...NEW_BUILD_STOPPED, FAKE_RESTORE_EXIT: "1", FAKE_COMPOSE_SERVICES: "orbit-db,orbit-clamav,WARN something odd;rm,$(touch x)" });
     expect(result.status).toBe(1);
     const stops = serviceStops(result, callIndex(callLines(result), isRestore));
     expect(stops).toHaveLength(1);
@@ -778,6 +805,7 @@ describe("install.sh --update: a rollback that stops at step 4 or 5 stops everyt
   });
 
   it("the services cannot be listed: containers=unknown and `may still be running`", () => {
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(installed(), { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_COMPOSE_SERVICES_FAIL: "1" });
     const backup = expectIncompleteRollback(result, { fields: "files=restored containers=unknown data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -791,6 +819,7 @@ describe("install.sh --update: a rollback that stops at step 4 or 5 stops everyt
   });
 
   it("`compose config --services` succeeds but prints nothing usable: containers=unknown, `may still be running`, never `stopped` (decision J)", () => {
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(installed(), { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_COMPOSE_SERVICES: "" });
     // orbit-app may still be stopped as a best effort; the whole stack was not shown stopped, so it is not reported so.
     const stops = serviceStops(result, callIndex(callLines(result), isRestore));
@@ -810,6 +839,7 @@ describe("install.sh --update: a rollback that stops at step 4 or 5 stops everyt
   });
 
   it("the stop fails: containers=unknown and `may still be running`", () => {
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(installed(), { ...NOT_READY, FAKE_RESTORE_EXIT: "1", FAKE_COMPOSE_STOP_SERVICES_FAIL: "1" });
     const backup = expectIncompleteRollback(result, { fields: "files=restored containers=unknown data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -823,6 +853,7 @@ describe("install.sh --update: a rollback that stops at step 4 or 5 stops everyt
   });
 
   it("at the checks and steps 1 to 3 the text stays `stopped`: a failed create-only up", () => {
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(installed(), { ...NOT_READY, FAKE_COMPOSE_UP_NO_START_FAIL: "1" });
     expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expect(orbitLines(result.stderr).filter((line) => line.includes("except the database"))).toEqual([]);
@@ -831,7 +862,7 @@ describe("install.sh --update: a rollback that stops at step 4 or 5 stops everyt
 
 describe("install.sh --update: the rollback's up carries no --pull; the images are checked first (#1987 decision E)", () => {
   it("plain config (no --images), an image inspect for each image it gave, then an up with no --pull anywhere", () => {
-    const result = update(installed(), NOT_READY);
+    const result = update(installed(), NEW_BUILD_STOPPED);
     expect(result.status).toBe(1);
     const calls = callLines(result);
     const config = callIndex(calls, isConfig(""), rollbackStart(result));
@@ -849,6 +880,7 @@ describe("install.sh --update: the rollback's up carries no --pull; the images a
 
   it("an image missing, named by a tag: no up, the containers row, the repair line, the first missing image named", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_CONFIG_IMAGES: `${OLD_IMAGE},${SERVICE_IMAGE},${DIGEST_IMAGE}`, FAKE_IMAGE_GONE_AFTER_UP: `${SERVICE_IMAGE},${DIGEST_IMAGE}` });
     const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -867,6 +899,7 @@ describe("install.sh --update: the rollback's up carries no --pull; the images a
   it("an image missing, named by a digest reference: the command is docker pull <image>", () => {
     const targetDir = installed();
     const command = `docker pull ${DIGEST_IMAGE}`;
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_CONFIG_IMAGES: `${OLD_IMAGE},${DIGEST_IMAGE}`, FAKE_IMAGE_GONE_AFTER_UP: DIGEST_IMAGE });
     const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -883,6 +916,7 @@ describe("install.sh --update: the rollback's up carries no --pull; the images a
 
   it("the config listing fails: no up, the second text, the repair line", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_CONFIG_IMAGES_FAIL: "1" });
     const backup = expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expectStoppedLines(result, {
@@ -912,7 +946,7 @@ describe("install.sh --update: a file only the old release managed (#1987 decisi
   it("the update leaves it byte-for-byte in place after the commit (seen at the start, before the gate)", () => {
     const targetDir = planted();
     const original = readFileSync(join(targetDir, "scripts", "old-only.sh"));
-    const result = update(targetDir, { ...NOT_READY, FAKE_UP_HOOK: AT_START });
+    const result = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_UP_HOOK: AT_START });
     expect(result.status).toBe(1);
     expect(readFileSync(join(result.logDir, "old-only-at-start"))).toEqual(original);
   });
@@ -921,6 +955,7 @@ describe("install.sh --update: a file only the old release managed (#1987 decisi
     const targetDir = planted();
     const before = folderState(targetDir);
     const original = readFileSync(join(targetDir, "scripts", "old-only.sh"));
+    // Kept NOT_READY: asserts the health-timeout reason or message (APP_TIMEOUT, `within 5 s`) (#2045).
     const result = update(targetDir, NOT_READY);
     expect(result.status).toBe(1);
     expectCompleteRollback(result, APP_TIMEOUT);
