@@ -391,9 +391,11 @@ function keptSomewhere(after, path, value) {
  * at its path or under a set-aside/; nothing under backups/ removed or changed; no restore; the backup taken with the
  * setting that leaves Orbit stopped, and the app never started between step 1 and step 6. `runs` are the forward runs
  * that together did the work (a killed or failed run and the one that carried it on; default: this one): the one
- * backup and the stopped app are read across them. `lines` overrides where the Orbit installer lines are read.
+ * backup and the stopped app are read across them. `lines` overrides where the Orbit installer lines are read. `backups`
+ * is how many backups those runs took between them (two where a forward record that cannot be used sent the run back to
+ * the top after an earlier run's backup step).
  */
-export function expectForwardDone(result, dir, before, { to = TO, image = NEW_IMAGE, runs = [result], lines: given } = {}) {
+export function expectForwardDone(result, dir, before, { to = TO, image = NEW_IMAGE, runs = [result], lines: given, backups = 1 } = {}) {
   expect(result.status, result.stderr).toBe(0);
   const lines = given ?? said(result);
   const [done, moved] = F5(to);
@@ -416,11 +418,11 @@ export function expectForwardDone(result, dir, before, { to = TO, image = NEW_IM
   expect(backupsBefore.filter(([path, value]) => after[path] !== value).map(([path]) => path), "nothing under backups/ removed or changed").toEqual([]);
   expect(runs.flatMap(restoreCalls), "restore.sh never run").toEqual([]);
   // One new verified backup, taken with Orbit left stopped.
-  expect(runs.flatMap(backupRuns).filter((line) => line.trim() === "backup.sh"), "one backup").toHaveLength(1);
+  expect(runs.flatMap(backupRuns).filter((line) => line.trim() === "backup.sh"), "one backup per forward run from the top").toHaveLength(backups);
   expect(runs.flatMap(backupRuns).filter((line) => line.startsWith("backup.sh --verify ")), "verified").toContain(`backup.sh --verify ${backup}`);
   expect(backup.startsWith(join(dir, "backups") + "/"), backup).toBe(true);
   expect(existsSync(backup) && before[backup.slice(dir.length + 1)] === undefined, "the backup is new and kept").toBe(true);
-  expect(runs.flatMap(backupEnv).filter((run) => run.argv.length === 0).map((run) => run.keepStopped), "ORBIT_BACKUP_KEEP_STOPPED=1").toEqual(["1"]);
+  expect(runs.flatMap(backupEnv).filter((run) => run.argv.length === 0).map((run) => run.keepStopped), "ORBIT_BACKUP_KEEP_STOPPED=1").toEqual(Array(backups).fill("1"));
   for (const run of runs) {
     const { from, to: start } = expectAppStoppedThroughSteps(run);
     const taken = callLines(run).findIndex((line) => line.trim() === "backup.sh");

@@ -1431,8 +1431,9 @@ ${recordSnapshotSource}
 const log = env.FAKE_BACKUP_LOG || env.FAKE_STATE_DIR + "/backup.log";
 fs.appendFileSync(log, JSON.stringify({ argv: args, script, release, scriptMode: (fs.statSync(script).mode & 0o777).toString(8), backupDir: env.ORBIT_BACKUP_DIR ?? null, cwd: process.cwd(), records: recordSnapshot() }) + "\n");
 if (env.FAKE_CALL_LOG) fs.appendFileSync(env.FAKE_CALL_LOG, "backup.sh " + args.join(" ") + "\n");
-// #2028: the "leave Orbit stopped" setting each run was given, in a log of its own (backup-env.jsonl in the state directory).
-if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/backup-env.jsonl", JSON.stringify({ argv: args, keepStopped: env.ORBIT_BACKUP_KEEP_STOPPED ?? null }) + "\n");
+// #2028: the "leave Orbit stopped" setting each run was given, in a log of its own: backup-env.jsonl beside the call
+// log (the run's log folder), so a run given its own FAKE_STATE_DIR (a killed run) still logs where its results are read.
+if (env.FAKE_CALL_LOG) fs.appendFileSync(env.FAKE_CALL_LOG.replace(/[^/]*$/, "") + "backup-env.jsonl",JSON.stringify({ argv: args, keepStopped: env.ORBIT_BACKUP_KEEP_STOPPED ?? null }) + "\n");
 if (args[0] === "--verify") {
   const code = Number(env.FAKE_BACKUP_VERIFY_EXIT || 0);
   if (code !== 0) {

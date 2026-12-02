@@ -40,6 +40,7 @@ import { dirname, join, relative } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { F1, F1_COMMAND, FORWARD_COMMAND } from "./update-forward-2028-fixture.mjs";
 import { recognisedVolume, runInstall, terminalFailure, treeSnapshot } from "./install-test-support.mjs";
 import { REPAIR_LINE, TO, installed, leftoverRecords, listAll, update, updateEnv } from "./install-update-1987-fixture.mjs";
 import {
@@ -119,12 +120,24 @@ function expectMarker(markerPath, recordPath, code, { exactHash = true } = {}) {
 }
 
 /** A refusal that wrote its marker and nothing else: the real-run line, the repair command, nothing run, the folder as it was. */
-function expectRefused(result, folder, code, before, { recordPath = folder.recordPath, recordBefore = recordText(folder), exactHash = true } = {}) {
+function expectRefused(result, folder, code, before, { recordPath = folder.recordPath, recordBefore = recordText(folder), exactHash = true, rollingBack = false } = {}) {
   expect(result.status, result.stderr).toBe(1);
-  expect(stderrOrbit(result)).toContain(REAL_RUN(PHRASE[code]));
+  if (rollingBack) {
+    // #2028 (section 4, `rollback-stopped`): a dead rolling-back record that no longer matches the folder gets F1 and
+    // the forward command in place of this refusal's line; the marker below is still written first. A staging-folder
+    // refusal outside the shapes #2021 knows may read as staging-unknown.
+    const codes = code === "staging-folder" ? ["rollback-stopped", "staging-unknown"] : ["rollback-stopped"];
+    const lines = stderrOrbit(result);
+    const at = lines.findIndex((line) => F1(codes).test(line));
+    expect(at, `F1 (${codes.join(" or ")}) in\n${lines.join("\n")}`).toBeGreaterThanOrEqual(0);
+    expect(lines[at + 1], "the command, on the line after").toBe(F1_COMMAND);
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${FORWARD_COMMAND}`]);
+  } else {
+    expect(stderrOrbit(result)).toContain(REAL_RUN(PHRASE[code]));
+    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
+    expect(terminalOf(result)).toMatch(/ action=repair .*recovery=command$/u);
+  }
   expect(stderrOrbit(result)).not.toContain(DOES_NOT_MATCH);
-  expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
-  expect(terminalOf(result)).toMatch(/ action=repair .*recovery=command$/u);
   expect(changesMade(result)).toEqual([]);
   expectMarker(markerOf(recordPath), recordPath, code, { exactHash });
   const after = filesOnly(folder.dir);
@@ -241,12 +254,12 @@ describe("install.sh --update: a refusal records its reason beside the record (#
     ],
   ];
 
-  it.each(cases)("%s: %s: the real-run line with the phrase, the marker with this record's hash, nothing else changed", (code, _label, shape) => {
+  it.each(cases)("%s: %s: the real-run line with the phrase (F1 and the forward command for a rolling-back record, #2028), the marker with this record's hash, nothing else changed", (code, label, shape) => {
     const folder = shape();
     const before = filesOnly(folder.dir);
     const recordBefore = recordText(folder);
     const result = update(folder.dir);
-    expectRefused(result, folder, code, before, { recordBefore });
+    expectRefused(result, folder, code, before, { recordBefore, rollingBack: label.startsWith("a rolling-back record") });
   });
 
   it("records-several: two unfinished records, a marker beside each with its own record's hash", () => {

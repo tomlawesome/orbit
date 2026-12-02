@@ -43,6 +43,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { F1, F1_COMMAND, FORWARD_COMMAND } from "./update-forward-2028-fixture.mjs";
 import { baseEnvironment, installScript, makeFakeBin, readOptional, recognisedVolume, runInstallOnTerminal, scratchDir, terminalFailure, treeSnapshot } from "./install-test-support.mjs";
 import {
   AGAIN_LINE,
@@ -447,6 +448,16 @@ function processesIn(dir) {
   return count;
 }
 
+// #2028: F1 for `codes`, the command on the line after, and the forward command as the recovery command.
+const STAGING_CODES = ["rollback-stopped", "staging-unknown"];
+function expectForwardRefusal(result, codes) {
+  const lines = said(result);
+  const at = lines.findIndex((line) => F1(codes).test(line));
+  expect(at, `F1 (${codes.join(" or ")}) in\n${lines.join("\n")}`).toBeGreaterThanOrEqual(0);
+  expect(lines[at + 1], "the command, on the line after").toBe(F1_COMMAND);
+  expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${FORWARD_COMMAND}`]);
+}
+
 describe("ruling S: the checks before anything is touched (#1988)", () => {
   const recordChanges = [
     ["no step line", { step: null }],
@@ -458,14 +469,15 @@ describe("ruling S: the checks before anything is touched (#1988)", () => {
     ["a relative backup path, the backup to be restored", { backup: "backups/orbit.tar" }],
     ["no backup line, the backup to be restored", { backup: null }],
   ];
-  it.each(recordChanges)("%s: the record-fields refusal (#2021), the folder byte-for-byte but for its marker, nothing run", (_label, changes) => {
+  // #2028 (section 4, `rollback-stopped`): a stopped rollback whose record no longer matches the folder is refused with
+  // F1 and the forward command; #2021's marker is still written first.
+  it.each(recordChanges)("%s: F1 and the forward command (#2028), #2021's record-fields marker first, the folder byte-for-byte but for its marker, nothing run", (_label, changes) => {
     const folder = rollingBack({ step: "files" });
     writeRecord(folder, changes);
     const shape = snapshot(folder);
     const result = finish(folder);
     expectUntouched(result, folder, { ...shape, refused: { code: "record-fields" } });
-    expect(said(result)).toContain(refusalLine("record-fields"));
-    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
+    expectForwardRefusal(result, ["rollback-stopped"]);
   });
 
   const folderChanges = [
@@ -519,7 +531,7 @@ describe("ruling S: the checks before anything is touched (#1988)", () => {
   // #2021 A2: the copy of the previous files (files/, its .env-orbit) is files-copy; the live image is live-image;
   // every staging shape (the guard and any other staging folder) is staging-folder.
   const reasonOf = (label) => (label.startsWith("files/") ? "files-copy" : label.startsWith("the live ORBIT_IMAGE") ? "live-image" : "staging-folder");
-  it.each(folderChanges)("%s: the refusal with its reason (#2021), the folder byte-for-byte but for its marker, nothing run", (label, change) => {
+  it.each(folderChanges)("%s: F1 and the forward command (#2028), #2021's marker with its reason first, the folder byte-for-byte but for its marker, nothing run", (label, change) => {
     const folder = rollingBack({ step: "files" });
     change(folder);
     const shape = snapshot(folder);
@@ -527,7 +539,7 @@ describe("ruling S: the checks before anything is touched (#1988)", () => {
     const result = finish(folder);
     const code = reasonOf(label);
     expectUntouched(result, folder, { ...shape, refused: { code } });
-    expect(said(result)).toContain(refusalLine(code));
+    expectForwardRefusal(result, code === "staging-folder" ? STAGING_CODES : ["rollback-stopped"]);
     if (linkBefore !== null) expect(lstatSync(join(folder.dir, GUARD)).isSymbolicLink()).toBe(linkBefore);
   });
 
@@ -1237,7 +1249,7 @@ describe("ruling T: the finishing run and the guard (#1988)", () => {
   it.skipIf(process.getuid?.() === 0).each([
     ["no permissions (000)", 0o000],
     ["readable but not searchable (600)", 0o600],
-  ])("a guard folder that cannot be read, %s, holding a file: the staging-folder refusal (#2021), the folder and its file untouched", (_label, mode) => {
+  ])("a guard folder that cannot be read, %s, holding a file: F1 and the forward command (#2028), #2021's staging-folder marker first, the folder and its file untouched", (_label, mode) => {
     const folder = rollingBack({ step: "files", guard: false });
     const guard = join(folder.dir, GUARD);
     mkdirSync(guard, { mode: 0o700 });
@@ -1257,7 +1269,7 @@ describe("ruling T: the finishing run and the guard (#1988)", () => {
     }
     expect(modeAfter, "the folder is there with its mode").toBe(mode);
     expectUntouched(result, folder, { ...shape, refused: { code: "staging-folder" } });
-    expect(said(result)).toContain(refusalLine("staging-folder"));
+    expectForwardRefusal(result, STAGING_CODES);
     expect(readFileSync(join(guard, "notes.txt"), "utf8")).toBe("someone's notes\n");
   });
 

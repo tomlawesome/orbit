@@ -29,7 +29,7 @@
 //   files removed (#2021 offers set aside) and #2021's R5 shape (a usable
 //   record beside a committed staging folder holding rollback/original).
 
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -128,6 +128,8 @@ describe("install.sh --update with ORBIT_UPDATE_FORWARD=yes, a no-way-back state
     }
     const copy = `${secrets}.orbit-rollback.424242`;
     cpSync(secrets, copy, { recursive: true, preserveTimestamps: true });
+    // cpSync makes the new folder with the default mode; a staged copy keeps the original's (as a rename would).
+    chmodSync(copy, statSync(secrets).mode & 0o7777);
     rmSync(secrets, { recursive: true });
     const before = treeSnapshot(built.dir);
     const copyEntries = Object.entries(before).filter(([path]) => path.startsWith(".orbit-secrets.orbit-rollback.424242"));

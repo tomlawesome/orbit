@@ -165,6 +165,8 @@ describe("install.sh --update, a forward record damaged at each step (#2028 forw
     const recordPath = recordPathOf(built.dir);
     garbled({ recordPath });
     expect(existsSync(recordPath)).toBe(true);
+    // Every backup that stands after the kill (the killed run's own, where it reached its backup step) is kept.
+    const backupsAfterKill = Object.entries(treeSnapshot(built.dir)).filter(([path]) => path.startsWith("backups/"));
     const held = unchangedView(built.dir);
     const refused = unattended(built.dir);
     expectUnchanged(refused, built.dir, held);
@@ -172,6 +174,10 @@ describe("install.sh --update, a forward record damaged at each step (#2028 forw
     const done = forward(built.dir);
     expectScreen(said(done), ["record-unusable", "guard-alone"]);
     expect(stepsSeen(done), "every step from the top").toEqual(STEPS);
-    expectForwardDone(done, built.dir, before, { runs: [killed, done] });
+    // Damaged at start, the killed run had taken its backup; the run from the top takes its own (spec: "the steps from
+    // the top").
+    expectForwardDone(done, built.dir, before, { runs: [killed, done], backups: step === "start" ? 2 : 1 });
+    const now = treeSnapshot(built.dir);
+    expect(backupsAfterKill.filter(([path, value]) => now[path] !== value).map(([path]) => path), "no earlier backup removed or changed").toEqual([]);
   });
 });
