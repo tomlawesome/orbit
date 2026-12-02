@@ -4150,12 +4150,15 @@ check_update_unfinished() {
 # 4. for a record whose state cannot be used (`unusable`) only: files/ in
 #    <dated folder>.
 update_rollback_signs() {
-  local dir="$1" found=""
+  local dir="$1" found="" path=""
   [[ ! -e .orbit-install-staging.rollback && ! -L .orbit-install-staging.rollback ]] || return 0
-  found="$(find "$repo_dir" -mindepth 1 -regextype posix-extended \
+  # Fail closed: a folder that cannot be read in full may hide a staged copy.
+  found="$(find "$repo_dir" -mindepth 1 \
     \( -path "${repo_dir}/orbit-install-backups" -o -path "${repo_dir}/backups" -o -path "$backup_directory" \) -prune \
-    -o -regex '.*\.orbit-rollback\.[0-9]+' -print -quit 2>/dev/null)" || true
-  [[ -z "$found" ]] || return 0
+    -o -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null)" || return 0
+  while IFS= read -r path; do
+    [[ ! "$path" =~ \.orbit-rollback\.[0-9]+$ ]] || return 0
+  done <<<"$found"
   [[ ! -e "${dir}/update-added" && ! -L "${dir}/update-added" ]] || return 0
   [[ ! -e "${dir}/update-added.list" && ! -L "${dir}/update-added.list" ]] || return 0
   [[ "${2:-}" == unusable ]] || return 1
@@ -4196,7 +4199,7 @@ update_unfinished_signs() {
     done
     ((raised == 0)) || continue
     case "$state" in
-      committed | started | rolling-back | backed-up) update_rollback_signs "$dir" || continue ;;
+      committed | started | rolling-back | backed-up | healthy | rolled-back | backing-up) update_rollback_signs "$dir" || continue ;;
       *) update_rollback_signs "$dir" unusable || continue ;;
     esac
     phrase="its record cannot be used, and the folder shows the previous version may have been partly put back"

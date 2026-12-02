@@ -3969,12 +3969,15 @@ update_guard_remove() {
 # 4. for a record whose state cannot be used (`unusable`) only: files/ in
 #    <dated folder>.
 update_rollback_signs() {
-  local dir="$1" found=""
+  local dir="$1" found="" path=""
   [[ ! -e "${target_dir}/${update_guard_name}" && ! -L "${target_dir}/${update_guard_name}" ]] || return 0
-  found="$(find "$target_dir" -mindepth 1 -regextype posix-extended \
+  # Fail closed: a folder that cannot be read in full may hide a staged copy.
+  found="$(find "$target_dir" -mindepth 1 \
     \( -path "${target_dir}/orbit-install-backups" -o -path "${target_dir}/backups" -o -path "$update_backup_dir" \) -prune \
-    -o -regex '.*\.orbit-rollback\.[0-9]+' -print -quit 2>/dev/null)" || true
-  [[ -z "$found" ]] || return 0
+    -o -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null)" || return 0
+  while IFS= read -r path; do
+    [[ ! "$path" =~ \.orbit-rollback\.[0-9]+$ ]] || return 0
+  done <<<"$found"
   [[ ! -e "${dir}/update-added" && ! -L "${dir}/update-added" ]] || return 0
   [[ ! -e "${dir}/update-added.list" && ! -L "${dir}/update-added.list" ]] || return 0
   [[ "${2:-}" == unusable ]] || return 1
@@ -4419,6 +4422,9 @@ update_read_earlier_records() {
           update_set_record_aside "$path"
         fi
         ;;
+      # States this installer writes on its way to finishing or before the
+      # engine: usable, so a leftover files/ is not a sign (#2028).
+      healthy | rolled-back | backing-up) update_set_record_aside "$path" ;;
       *) update_set_record_aside "$path" unusable ;;
     esac
   done
