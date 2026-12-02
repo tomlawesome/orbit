@@ -1006,6 +1006,21 @@ if [ -n "\${FAKE_MV_HANG_RECORD_WRITE:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ]; th
       if [ "$n" = "$FAKE_MV_HANG_RECORD_WRITE" ]; then echo "$$" > "$FAKE_STATE_DIR/hung-record-write"; sleep 120; fi ;;
   esac
 fi
+# #2028: FAKE_MV_HANG_RECORD_STEP=<step> stops the run just after the move that writes a forward record (state=forward)
+# holding step=<step> (the move done), writing hung-record-step (the hang's pid) to FAKE_STATE_DIR, until a signal kills it:
+# a kill point at the start of that step of the forward run.
+if [ -n "\${FAKE_MV_HANG_RECORD_STEP:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ]; then
+  last=""; prev=""
+  for a in "$@"; do prev="$last"; last="$a"; done
+  case "$last" in
+    update-record | */update-record)
+      if grep -qx "state=forward" "$prev" 2>/dev/null && grep -qx "step=\${FAKE_MV_HANG_RECORD_STEP}" "$prev" 2>/dev/null; then
+        /usr/bin/mv "$@" || exit 1
+        echo "$$" > "$FAKE_STATE_DIR/hung-record-step"
+        exec sleep 600 </dev/null >/dev/null 2>&1
+      fi ;;
+  esac
+fi
 # FAKE_MV_LOG (#1985): just before a move onto an update record, one JSON line: the temporary file and its mode and content, and what the record holds at that moment.
 if [ -n "\${FAKE_MV_LOG:-}" ]; then
   last=""; prev=""
@@ -1416,6 +1431,8 @@ ${recordSnapshotSource}
 const log = env.FAKE_BACKUP_LOG || env.FAKE_STATE_DIR + "/backup.log";
 fs.appendFileSync(log, JSON.stringify({ argv: args, script, release, scriptMode: (fs.statSync(script).mode & 0o777).toString(8), backupDir: env.ORBIT_BACKUP_DIR ?? null, cwd: process.cwd(), records: recordSnapshot() }) + "\n");
 if (env.FAKE_CALL_LOG) fs.appendFileSync(env.FAKE_CALL_LOG, "backup.sh " + args.join(" ") + "\n");
+// #2028: the "leave Orbit stopped" setting each run was given, in a log of its own (backup-env.jsonl in the state directory).
+if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/backup-env.jsonl", JSON.stringify({ argv: args, keepStopped: env.ORBIT_BACKUP_KEEP_STOPPED ?? null }) + "\n");
 if (args[0] === "--verify") {
   const code = Number(env.FAKE_BACKUP_VERIFY_EXIT || 0);
   if (code !== 0) {

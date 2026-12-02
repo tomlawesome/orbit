@@ -96,6 +96,9 @@ function copyOf(which) {
   return { dir, stamp: source.stamp, datedDir, recordPath: join(datedDir, "update-record") };
 }
 
+/** #2028 forward run: a copy of one of the killed rollbacks ("started" or "neverStarted"), undamaged. */
+export const killedCopy = (which) => copyOf(which);
+
 // --- damage ---------------------------------------------------------------------------------
 
 /** The record's content cannot be used: it is not `key=value` lines at all. */
