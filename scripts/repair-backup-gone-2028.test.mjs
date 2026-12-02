@@ -120,6 +120,25 @@ describe("repair.sh, case 5: the update's backup is gone (#2028)", () => {
     expect(COMMITTED_LINE.exec(found[0])[1], "the line names the backup").toContain(backup);
     expect(result.stderr, "not the forward command").not.toContain(COMMAND);
     expect(result.stderr + check.stderr).not.toMatch(WAY_BACK);
+    const plan = planned(result);
+    expect(plan.some((line) => line.startsWith("plan action=manual resolves=update-unfinished")), plan.join("\n")).toBe(true);
+    expect(plan.filter((line) => !line.startsWith("plan action=manual")), "every other action held").toEqual([]);
+  });
+
+  it("a dead `rolling-back` record that reached only `committed` (no restore due): its backup is not needed, so no RF and no backup-gone line, only today's unfinished-rollback line", () => {
+    const { targetDir, backup, state } = repairFolder(killedCopy("neverStarted").dir);
+    expect(state).toBe("rolling-back");
+    const check = runRepair(targetDir, ["--check"], STOPPED);
+    expect(check.stdout).toContain(FINDING);
+    const result = runRepair(targetDir, ["--plan"], STOPPED);
+    expect(result.stderr).toContain(
+      "The last update failed and putting the previous version back was interrupted. Keep Orbit stopped and run the update again from this folder: it finishes putting the previous version back before it does anything else.",
+    );
+    expect(lineMatching(result, RF_OPENING), "no RF").toEqual([]);
+    expect(result.stderr, "no backup-gone line").not.toContain(`${backup}`);
+    expect(result.stderr).not.toContain("is not there");
+    expect(result.stderr, "no forward command").not.toContain(COMMAND);
+    expect(result.stderr).not.toContain(ONLY_MOVED);
   });
 
   it.each(FORWARD_FOLDERS)("%s: %s: update-unfinished, RF with the backup-gone phrase, the \"only moved\" sentence and the command, every other action manual, nothing started, unchanged", (_id, _label, build) => {

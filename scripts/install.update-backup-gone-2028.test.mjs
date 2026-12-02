@@ -53,6 +53,7 @@ import {
   F2,
   FORWARD_COMMAND,
   NEW_IMAGE,
+  NOT_NEEDED,
   PROMPT_TAIL,
   backupRuns,
   buildTemplates,
@@ -232,6 +233,17 @@ describe("install.sh --update, case 5, record `committed` (the new version never
     expect(updateRecords(folder.dir)).toEqual([]);
   });
 
+  it("with ORBIT_UPDATE_FORWARD=yes: the \"no unfinished update here needs it\" line, then the same put-back, not the forward run", () => {
+    const folder = committedFolder("removed");
+    const backupsBefore = snapshotOf(folder.dir, "backups/");
+    const result = forward(folder.dir);
+    expect(said(result), "the setting is not needed here").toContain(NOT_NEEDED);
+    expect(said(result).filter((line) => F2_GONE.test(line)), "not the forward screen").toEqual([]);
+    expect(forwardRecords(folder.dir), "no forward record").toEqual([]);
+    expect(result.stdout.split("\n").filter((line) => line.startsWith("update forward ")), "no forward machine line").toEqual([]);
+    expectPutBack(result, folder, backupsBefore);
+  });
+
   it("on a terminal: no question asked, the previous version put back", async () => {
     const folder = committedFolder("removed");
     const backupsBefore = snapshotOf(folder.dir, "backups/");
@@ -283,3 +295,26 @@ describe("install.sh --update, case 5, the new version was started, its backup g
   });
 });
 
+
+// --- a rollback that reached only `committed`: no restore due, so its backup is not needed ----------
+
+describe("install.sh --update, a stopped rollback that reached only `committed` (no restore due), its backup gone (#2028 coordinator's decision)", () => {
+  it("finishes the rollback without the backup: no question, no backup-gone line, no forward command, data unchanged, the record gone", () => {
+    const folder = killedCopy("neverStarted");
+    expect(readRecord(folder)).toMatchObject({ state: "rolling-back", reached: "committed" });
+    const backup = loseBackup(folder);
+    const result = unattended(folder.dir);
+    expect(result.stderr + result.stdout, "no question").not.toMatch(/\/N\]: /u);
+    expect(said(result).filter((line) => line.includes(backup) && line.includes("is not there")), "no backup-gone line").toEqual([]);
+    expect(result.stdout + result.stderr, "no forward command").not.toContain(FORWARD_COMMAND);
+    expect(said(result)).toContain(
+      `Orbit installer: an earlier update in this folder, to ${TO}, failed, and putting the previous version, ${FROM}, back was interrupted. This run finishes that; it does not update. Your data is not changed.`,
+    );
+    const machine = result.stdout.replaceAll("\r", "").split("\n").filter((line) => line.startsWith("update rollback "));
+    expect(machine).toHaveLength(1);
+    expect(machine[0]).toMatch(/^update rollback result=complete files=restored containers=previous data=unchanged /u);
+    expect(restoreCalls(result)).toEqual([]);
+    expect(updateRecords(folder.dir), "the record gone").toEqual([]);
+    expect(envImage(folder.dir)).toBe(OLD_IMAGE);
+  });
+});
