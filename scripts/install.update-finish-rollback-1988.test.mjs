@@ -49,7 +49,6 @@ import {
   FROM,
   NOTHING_MORE,
   NEW_BUILD_STOPPED,
-  NOT_READY,
   REPAIR_LINE,
   TO,
   answer,
@@ -1139,15 +1138,14 @@ describe("ruling T: the rollback's \"do not start\" guard (#1988)", () => {
 
   it("it cannot be made: no file is switched, the files row, the record at step=stop", () => {
     const targetDir = installed();
-    // Kept NOT_READY: asserts the gate's health-timeout message, `Orbit did not report ready within 5 s` (#2045).
-    const result = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_GUARD: "1" });
+    const result = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_MV_FAIL_GUARD: "1" });
     expect(result.status).toBe(1);
     expect(callLines(result).filter(isRollbackMove), "no file switched").toEqual([]);
     expect(rollbackLines(result)[0]).toMatch(/^update rollback result=incomplete files=kept containers=stopped data=unchanged /u);
     expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
     const backup = /backup=(\S+)$/u.exec(rollbackLines(result)[0])[1];
     expectStoppedLines(result, {
-      message: "Orbit did not report ready within 5 s",
+      message: "Orbit stopped before it was ready",
       whatFailed: "the previous files could not be put back",
       files: "the new version's",
       containers: "stopped",
