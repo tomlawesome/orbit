@@ -19,6 +19,7 @@ import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { realPath } from "./install-test-support.mjs";
 import { updateDetached } from "./install-update-1988-fixture.mjs";
 import {
+  NEW_BUILD_STOPPED,
   NOT_READY,
   OLD_IMAGE,
   REPAIR_LINE,
@@ -77,6 +78,7 @@ describe("install.sh --update: the rollback keeps scripts/restore.sh until it ha
   it("A: a folder without scripts/restore.sh, the update fails after the new build started: the rollback completes, the restore ran with the update's backup, and the script is then in update-added/scripts/", () => {
     const targetDir = withoutRestoreScript();
     const before = folderState(targetDir);
+    // Kept NOT_READY: asserts the health-timeout reason (APP_TIMEOUT) (#2045).
     const result = update(targetDir, NOT_READY);
     expect(result.status).toBe(1);
     expect(callLines(result).some((line) => /^docker compose .* up\b/u.test(line) && !line.includes("--no-start")), "the new build was started").toBe(true);
@@ -94,6 +96,7 @@ describe("install.sh --update: the rollback keeps scripts/restore.sh until it ha
   it("B: the same folder, the restore fails: the rollback is incomplete, scripts/restore.sh is still in the folder, and the update run again finishes the rollback", () => {
     const targetDir = withoutRestoreScript();
     const before = folderState(targetDir);
+    // Kept NOT_READY: asserts the health-timeout reason (APP_TIMEOUT) (#2045).
     const first = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1" });
     const backup = expectIncompleteRollback(first, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
     expect(restoreRuns(first), "the restore was tried with the added script").toHaveLength(1);
@@ -112,7 +115,7 @@ describe("install.sh --update: the rollback keeps scripts/restore.sh until it ha
   it("C: the same folder, moving scripts/restore.sh aside after a good restore fails: the record is at health, the path is named, and the next run finishes without restoring again", () => {
     const targetDir = withoutRestoreScript();
     const before = folderState(targetDir);
-    const first = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_ADDED: "1" });
+    const first = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_MV_FAIL_ADDED: "1" });
     expect(first.status).toBe(1);
     const backup = backupPathOf(first.stdout);
     expect(restoreRuns(first), "the restore ran, and ran once").toHaveLength(1);
@@ -146,6 +149,7 @@ describe("install.sh --update: the rollback keeps scripts/restore.sh until it ha
   it("E: a folder that had scripts/restore.sh: the rollback uses the copy put back, and nothing of that name lands in update-added/", () => {
     const targetDir = installed();
     const before = folderState(targetDir);
+    // Kept NOT_READY: asserts the health-timeout reason (APP_TIMEOUT) (#2045).
     const result = update(targetDir, NOT_READY);
     expect(result.status).toBe(1);
     const backup = expectCompleteRollback(result, APP_TIMEOUT);
