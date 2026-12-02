@@ -24,12 +24,12 @@
 // installer keeps the record as `.stopped` and runs a fresh update, and Repair
 // raises no `update-unfinished` for it.
 
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect } from "vitest";
 
 import { copyInstalledFolder, scratchDir } from "./install-test-support.mjs";
-import { NEW_IMAGE, installed } from "./install-update-1987-fixture.mjs";
+import { NEW_IMAGE, OLD_IMAGE, installed } from "./install-update-1987-fixture.mjs";
 import { GUARD, addRecord, readRecord, updateKilledAt, updateRecords } from "./install-update-1988-fixture.mjs";
 
 export const STAMP = "20261127T101500Z";
@@ -127,6 +127,22 @@ function installedWithDamagedRecord() {
   const folder = { dir, stamp: STAMP, datedDir: dirname(recordPath), recordPath };
   garbled(folder);
   return folder;
+}
+
+/**
+ * A healthy v1.1.0 install holding a dead record in a state the installer writes and can use, with files/ still in its
+ * dated folder and nothing else (a run killed while removing its files copy). `healthy` names an earlier update to the
+ * live image; `rolled-back` and `backing-up` one from the live image to v1.2.0.
+ */
+function installedWithUsableRecordAndFiles(state) {
+  const dir = installed();
+  const earlier = `${OLD_IMAGE.slice(0, OLD_IMAGE.indexOf("@"))}@sha256:${"9".repeat(64)}`;
+  const [from, to] = state === "healthy" ? [earlier, OLD_IMAGE] : [OLD_IMAGE, NEW_IMAGE];
+  const recordPath = addRecord(dir, STAMP, { "from-image": from, "to-image": to, "to-version": "v1.2.0", state });
+  const datedDir = dirname(recordPath);
+  mkdirSync(join(datedDir, "files"), { mode: 0o700 });
+  writeFileSync(join(datedDir, "files", ".env-orbit"), `ORBIT_IMAGE=${from}\n`, { mode: 0o600 });
+  return { dir, stamp: STAMP, datedDir, recordPath, record: "kept" };
 }
 
 // --- the shapes -------------------------------------------------------------------------------
@@ -244,6 +260,12 @@ export const SHAPES = [
     held: false,
     build: () => ({ ...installedWithDamagedRecord(), record: "kept" }),
   },
+  ...["healthy", "rolled-back", "backing-up"].map((state) => ({
+    id: `${state}-with-files`,
+    label: `a dead \`${state}\` record (a state that can be used) with files/ and no other sign (files/ is a sign only for a record that cannot be used)`,
+    held: false,
+    build: () => installedWithUsableRecordAndFiles(state),
+  })),
   {
     id: "staged-name-in-backups-only",
     label: "a damaged record whose only staged-copy name is inside backups/ (not read for signs)",
@@ -256,6 +278,28 @@ export const SHAPES = [
     },
   },
 ];
+
+// --- the search fails closed ------------------------------------------------------------------
+
+/** The "no sign" shape: a damaged record and nothing else of an update (built fresh). */
+export const noSignShape = () => SHAPES.find((shape) => shape.id === "no-sign");
+/** Makes a folder of the person's own, `notes/` at the top of `dir`, holding one file; returns its path (still readable). */
+export function personalFolder(dir) {
+  const path = join(dir, "notes");
+  mkdirSync(path, { mode: 0o755 });
+  writeFileSync(join(path, "kept.txt"), "the person's own notes\n", { mode: 0o644 });
+  return path;
+}
+/** Runs `run` with `path` at mode 000 (the sign search cannot read it), its mode put back afterwards whatever happens. */
+export function whileUnreadable(path, run) {
+  chmodSync(path, 0o000);
+  try {
+    return run();
+  } finally {
+    chmodSync(path, 0o755);
+  }
+}
+export const runningAsRoot = process.getuid?.() === 0;
 
 // --- Repair's copy of a shape ---------------------------------------------------------------
 

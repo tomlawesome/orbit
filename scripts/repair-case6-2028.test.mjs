@@ -30,7 +30,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { makeFixture, runRepair, stderrLines, treeSnapshot } from "./repair-test-harness.mjs";
-import { SHAPES, buildKilledRollbacks, transplant } from "./update-case6-2028-shapes.mjs";
+import { SHAPES, buildKilledRollbacks, noSignShape, personalFolder, runningAsRoot, transplant, whileUnreadable } from "./update-case6-2028-shapes.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 3, hookTimeout: PROCESS_TEST_TIMEOUT_MS * 4 });
 
@@ -70,5 +70,24 @@ describe("repair.sh: a damaged record with no rollback sign is not held, as the 
   it.each(SHAPES.filter((shape) => !shape.held).map((shape) => [shape.id, shape.label, shape]))("%s: %s: no update-unfinished", (_id, _label, shape) => {
     const targetDir = repairFolder(shape);
     expect(runRepair(targetDir, ["--check"], STOPPED).stdout).not.toContain("class=update-unfinished");
+  });
+});
+
+describe("repair.sh: the sign search fails closed (#2028 case 6)", () => {
+  it.skipIf(runningAsRoot)("a damaged record with no sign, and a folder in the install folder that cannot be read: update-unfinished, every other action manual, nothing started, the folder unchanged", () => {
+    const targetDir = repairFolder(noSignShape());
+    const notes = personalFolder(targetDir);
+    const before = treeSnapshot(targetDir);
+    whileUnreadable(notes, () => {
+      expect(runRepair(targetDir, ["--check"], STOPPED).stdout).toContain(FINDING);
+      const plan = planned(runRepair(targetDir, ["--plan"], STOPPED));
+      expect(plan.some((line) => line.startsWith("plan action=manual resolves=update-unfinished")), plan.join("\n")).toBe(true);
+      expect(plan.filter((line) => !line.startsWith("plan action=manual")), "every other action manual").toEqual([]);
+      const result = runRepair(targetDir, ["--execute", "--safe-only"], { ...STOPPED, input: "y\n" });
+      expect(result.stdout).not.toMatch(/^execute action=(?!manual)/mu);
+      expect(startingCalls(result), stderrLines(result).join("\n")).toEqual([]);
+      expect(result.stateOf("orbit-app")).toBe("stopped");
+    });
+    expect(treeSnapshot(targetDir)).toBe(before);
   });
 });

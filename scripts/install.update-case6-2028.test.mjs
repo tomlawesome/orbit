@@ -43,7 +43,7 @@ import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { treeSnapshot } from "./install-test-support.mjs";
 import { envImage, update } from "./install-update-1987-fixture.mjs";
 import { NEW_IMAGE, callLines, changesMade, orbitLines, planFields, stoppedRecords } from "./install-update-1988-fixture.mjs";
-import { INTERIM, SHAPES, buildKilledRollbacks } from "./update-case6-2028-shapes.mjs";
+import { INTERIM, SHAPES, buildKilledRollbacks, noSignShape, personalFolder, runningAsRoot, whileUnreadable } from "./update-case6-2028-shapes.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 3, hookTimeout: PROCESS_TEST_TIMEOUT_MS * 4 });
 
@@ -75,6 +75,20 @@ describe("install.sh --update: a damaged record with no rollback sign is set asi
     expect(planFields(result.stdout).fields.resume).toBe("no");
     expect(interimLines(result)).toEqual([]);
     expect(envImage(folder.dir)).toBe(NEW_IMAGE);
+  });
+});
+
+describe("install.sh --update: the sign search fails closed (#2028 case 6)", () => {
+  it.skipIf(runningAsRoot)("a damaged record with no sign, and a folder in the install folder that cannot be read: refused, the record not renamed, the folder unchanged", () => {
+    const folder = noSignShape().build();
+    const notes = personalFolder(folder.dir);
+    const before = treeSnapshot(folder.dir);
+    const result = whileUnreadable(notes, () => update(folder.dir));
+    expect(result.status, result.stderr).not.toBe(0);
+    expect(interimLines(result), orbitLines(result.stderr).join("\n")).toHaveLength(1);
+    expect(changesMade(result), "no container started or stopped, no apply, backup or restore").toEqual([]);
+    expect(stoppedRecords(folder.dir), "the record is not set aside").toEqual([]);
+    expect(treeSnapshot(folder.dir), "the folder, byte for byte").toEqual(before);
   });
 });
 
