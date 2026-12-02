@@ -953,28 +953,6 @@
     },
     {
       "kind": "stale-package",
-      "image": "node:24-alpine",
-      "package": "libcrypto3",
-      "installedVersion": "3.5.9-r0",
-      "availableVersion": "3.5.9-r2",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-08",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt node:24-alpine with libcrypto3 3.5.9-r2; on 2026-12-01 the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced."
-    },
-    {
-      "kind": "stale-package",
-      "image": "node:24-alpine",
-      "package": "libssl3",
-      "installedVersion": "3.5.9-r0",
-      "availableVersion": "3.5.9-r2",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-08",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt node:24-alpine with libssl3 3.5.9-r2; on 2026-12-01 the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced."
-    },
-    {
-      "kind": "stale-package",
       "image": "postgres:18-alpine",
       "package": "libcrypto3",
       "installedVersion": "3.5.9-r0",
@@ -994,28 +972,6 @@
       "expiresOn": "2026-12-08",
       "trackingIssue": 2019,
       "rationale": "Upstream has not yet rebuilt postgres:18-alpine with libssl3 3.5.9-r2; on 2026-12-01 the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced."
-    },
-    {
-      "kind": "stale-package",
-      "image": "clamav/clamav:1.5.5",
-      "package": "libcrypto3",
-      "installedVersion": "3.5.9-r1",
-      "availableVersion": "3.5.9-r2",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-08",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt clamav/clamav:1.5.5 with libcrypto3 3.5.9-r2; on 2026-12-01 the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced."
-    },
-    {
-      "kind": "stale-package",
-      "image": "clamav/clamav:1.5.5",
-      "package": "libssl3",
-      "installedVersion": "3.5.9-r1",
-      "availableVersion": "3.5.9-r2",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-08",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt clamav/clamav:1.5.5 with libssl3 3.5.9-r2; on 2026-12-01 the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced."
     },
     {
       "kind": "stale-package",
@@ -1159,6 +1115,138 @@
       "trackingIssue": 2040,
       "installedVersion": "3.5.9-r1",
       "rationale": "CVE-2026-124709 is an OpenSSL flaw: memory can leak while QUIC streams are handled, so a peer can make the process run out of memory. It is in Alpine's libssl3 3.5.9-r1 in node:24-alpine, postgres:18-alpine and clamav/clamav:1.5.5. None of them makes or serves QUIC connections: postgres and ClamAV use OpenSSL for TLS and hashing only, node is not run with its experimental QUIC, and ClamAV's updater uses HTTP/3, the only QUIC path in libcurl, only when asked for it, which freshclam does not do. Fixed in Alpine 3.5.9-r2, published 2026-12-01; on that day each pinned digest is still the newest build of its tag. The orbit base image is not covered by intent: it is rebuilt and re-pinned with the fix. Owner 134a, 2026-12-01: 7 days."
+    },
+    {
+      "kind": "stale-package",
+      "image": "node:24-alpine",
+      "package": "libcrypto3",
+      "installedVersion": "3.5.9-r0",
+      "availableVersion": "3.5.10-r0",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-09",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt node:24-alpine with libcrypto3 3.5.10-r0; on 2026-12-02 the pin is the newest build of the tag. Owner answer 3a (2026-12-02, #2019, on the terms of 134a, #2040): named exception to 2026-12-09 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "node:24-alpine",
+      "package": "libssl3",
+      "installedVersion": "3.5.9-r0",
+      "availableVersion": "3.5.10-r0",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-09",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt node:24-alpine with libssl3 3.5.10-r0; on 2026-12-02 the pin is the newest build of the tag. Owner answer 3a (2026-12-02, #2019, on the terms of 134a, #2040): named exception to 2026-12-09 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "node:24-alpine",
+      "package": "busybox",
+      "installedVersion": "1.37.0-r31",
+      "availableVersion": "1.37.0-r32",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-09",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt node:24-alpine with busybox 1.37.0-r32; on 2026-12-02 the pin is the newest build of the tag. Owner answer 3a (2026-12-02, #2019, on the terms of 134a, #2040): named exception to 2026-12-09 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "node:24-alpine",
+      "package": "busybox-binsh",
+      "installedVersion": "1.37.0-r31",
+      "availableVersion": "1.37.0-r32",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-09",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt node:24-alpine with busybox-binsh 1.37.0-r32; on 2026-12-02 the pin is the newest build of the tag. Owner answer 3a (2026-12-02, #2019, on the terms of 134a, #2040): named exception to 2026-12-09 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "node:24-alpine",
+      "package": "ssl_client",
+      "installedVersion": "1.37.0-r31",
+      "availableVersion": "1.37.0-r32",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-09",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt node:24-alpine with ssl_client 1.37.0-r32; on 2026-12-02 the pin is the newest build of the tag. Owner answer 3a (2026-12-02, #2019, on the terms of 134a, #2040): named exception to 2026-12-09 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "clamav/clamav:1.5.5",
+      "package": "libcrypto3",
+      "installedVersion": "3.5.9-r1",
+      "availableVersion": "3.5.10-r0",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-09",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt clamav/clamav:1.5.5 with libcrypto3 3.5.10-r0; on 2026-12-02 the pin is the newest build of the tag. Owner answer 3a (2026-12-02, #2019, on the terms of 134a, #2040): named exception to 2026-12-09 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "clamav/clamav:1.5.5",
+      "package": "libssl3",
+      "installedVersion": "3.5.9-r1",
+      "availableVersion": "3.5.10-r0",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-09",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt clamav/clamav:1.5.5 with libssl3 3.5.10-r0; on 2026-12-02 the pin is the newest build of the tag. Owner answer 3a (2026-12-02, #2019, on the terms of 134a, #2040): named exception to 2026-12-09 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "clamav/clamav:1.5.5",
+      "package": "busybox",
+      "installedVersion": "1.37.0-r31",
+      "availableVersion": "1.37.0-r32",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-09",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt clamav/clamav:1.5.5 with busybox 1.37.0-r32; on 2026-12-02 the pin is the newest build of the tag. Owner answer 3a (2026-12-02, #2019, on the terms of 134a, #2040): named exception to 2026-12-09 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "clamav/clamav:1.5.5",
+      "package": "busybox-binsh",
+      "installedVersion": "1.37.0-r31",
+      "availableVersion": "1.37.0-r32",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-09",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt clamav/clamav:1.5.5 with busybox-binsh 1.37.0-r32; on 2026-12-02 the pin is the newest build of the tag. Owner answer 3a (2026-12-02, #2019, on the terms of 134a, #2040): named exception to 2026-12-09 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "clamav/clamav:1.5.5",
+      "package": "ssl_client",
+      "installedVersion": "1.37.0-r31",
+      "availableVersion": "1.37.0-r32",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-09",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt clamav/clamav:1.5.5 with ssl_client 1.37.0-r32; on 2026-12-02 the pin is the newest build of the tag. Owner answer 3a (2026-12-02, #2019, on the terms of 134a, #2040): named exception to 2026-12-09 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "ollama/ollama:0.40.19",
+      "package": "libssl3t64",
+      "installedVersion": "3.0.13-0ubuntu3.16",
+      "availableVersion": "3.0.13-0ubuntu3.17",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-09",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.19 with libssl3t64 3.0.13-0ubuntu3.17; on 2026-12-02 the pin is the newest build of the tag. Owner answer 3a (2026-12-02, #2019, on the terms of 134a, #2040): named exception to 2026-12-09 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "ollama/ollama:0.40.19",
+      "package": "openssl",
+      "installedVersion": "3.0.13-0ubuntu3.16",
+      "availableVersion": "3.0.13-0ubuntu3.17",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-09",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.19 with openssl 3.0.13-0ubuntu3.17; on 2026-12-02 the pin is the newest build of the tag. Owner answer 3a (2026-12-02, #2019, on the terms of 134a, #2040): named exception to 2026-12-09 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
     }
   ],
   "containerImages": [
