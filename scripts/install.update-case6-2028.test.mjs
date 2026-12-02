@@ -30,8 +30,11 @@
 //   Only update_guard_remove itself and update_guard_make (taking back a guard
 //   it could not finish making) may hold such an `rm`; update_guard_remove may
 //   be called only in update_roll_back after its `rolling-back health` record
-//   write (the rollback's health step). The forward run's start step does not
-//   exist yet and is not allowed for.
+//   write (the rollback's health step), and in update_finish_rollback only as
+//   `((restore == 1)) || update_guard_remove`: a finishing run past its restore,
+//   under a usable rolling-back record, is that step too (coordinator, review of
+//   987d14c94). The forward run's start step does not exist yet and is not
+//   allowed for.
 
 import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -105,10 +108,12 @@ describe("install.sh: a guard is removed only by the rollback's health step (#20
     expect(SOURCE.filter((text) => code(text) && /\bupdate_guard_alone\b/u.test(text)).map((text) => text.trim())).toEqual([]);
   });
 
-  it("update_guard_remove is called only in update_roll_back, after its `rolling-back health` record write", () => {
+  it("update_guard_remove is called only in update_roll_back after its `rolling-back health` record write, and in update_finish_rollback only when no restore is still to do", () => {
     const callers = functions.flatMap((fn) => fn.lines.filter((line) => callsRemove(line.text)).map((line) => ({ fn, ...line })));
     expect(callers.length, "the health step still removes the guard").toBeGreaterThan(0);
-    const outside = callers.filter(({ fn, number }) => {
+    const outside = callers.filter(({ fn, number, text }) => {
+      // A finishing run whose rollback is past its restore (no restore still to do) is the health step's removal too.
+      if (fn.name === "update_finish_rollback") return !/^\s*\(\(\s*restore\s*==\s*1\s*\)\)\s*\|\|\s*update_guard_remove(\s|$)/u.test(text);
       if (fn.name !== "update_roll_back") return true;
       const health = fn.lines.find((line) => code(line.text) && /update_write_record rolling-back health\b/u.test(line.text));
       return health === undefined || number < health.number;
