@@ -36,7 +36,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { scratchDir } from "./install-test-support.mjs";
 import { installed } from "./install-update-1987-fixture.mjs";
-import { readRecord, stoppedFolder, updateKilledAt, updateRecords, writeRecord } from "./install-update-1988-fixture.mjs";
+import { readRecord, setLiveImage, stoppedFolder, updateKilledAt, updateRecords, writeRecord } from "./install-update-1988-fixture.mjs";
 import { makeFixture, runRepair, stderrLines, treeSnapshot } from "./repair-test-harness.mjs";
 import { killedCopy, transplant } from "./update-case6-2028-shapes.mjs";
 import { buildTemplates, clearStaleLock } from "./update-forward-2028-fixture.mjs";
@@ -91,6 +91,12 @@ function repairFolder(source) {
   const backup = join(targetDir, "backups", basename(fields.backup));
   writeRecord({}, { backup }, recordPath);
   expect(existsSync(backup), "the backup is gone").toBe(false);
+  // The Repair fixture's own live image names neither of the record's images, which reads as a stale record; a real
+  // interrupted update leaves the live image one the record names, so it is set to the record's from-image.
+  if (fields.state === "committed" || fields.state === "started") {
+    expect(fields["from-image"], "the record names its from-image").toBeTruthy();
+    setLiveImage(targetDir, fields["from-image"]);
+  }
   // A safe action that would be planned without the hold (as the case 6 and forward Repair suites do).
   chmodSync(join(targetDir, ".orbit-secrets", "postgres-password"), 0o644);
   return { targetDir, backup, state: fields.state };
