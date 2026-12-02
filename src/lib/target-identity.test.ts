@@ -680,3 +680,45 @@ describe("validateTarget and isPreprovisionedInput: orbit-install-backups (redes
     expect(validateTarget(targetDir)).toEqual({ targetWasEmpty: false });
   });
 });
+
+describe("validateTarget in a forward plan-only run: .orbit-secrets missing beside a rollback's copy (#2028)", () => {
+  function seedWithoutSecrets(): void {
+    writeFileSync(join(targetDir, ".env-orbit"), "APP_URL=https://example.invalid\n", { mode: 0o600 });
+    writeFileSync(join(targetDir, "docker-compose.yml"), "services: {}\n");
+  }
+  const copy = (digits: string) => join(targetDir, `.orbit-secrets.orbit-rollback.${digits}`);
+
+  it("one copy: the plan run passes and reads the secrets from that copy", () => {
+    seedWithoutSecrets();
+    mkdirSync(copy("4242"), { mode: 0o700 });
+    expect(validateTarget(targetDir, { forward: "plan" })).toEqual({ targetWasEmpty: false, secretsDirectoryName: ".orbit-secrets.orbit-rollback.4242" });
+  });
+
+  it("one copy: the apply run and a run that is not forward are refused as before", () => {
+    seedWithoutSecrets();
+    mkdirSync(copy("4242"), { mode: 0o700 });
+    expect(() => validateTarget(targetDir, { forward: "apply" })).toThrow(TargetValidationRefusal);
+    expect(() => validateTarget(targetDir)).toThrow(TargetValidationRefusal);
+  });
+
+  it("several copies: refused", () => {
+    seedWithoutSecrets();
+    mkdirSync(copy("4242"), { mode: 0o700 });
+    mkdirSync(copy("4343"), { mode: 0o700 });
+    expect(() => validateTarget(targetDir, { forward: "plan" })).toThrow(TargetValidationRefusal);
+  });
+
+  it("no copy, or one that is not a folder: refused", () => {
+    seedWithoutSecrets();
+    expect(() => validateTarget(targetDir, { forward: "plan" })).toThrow(TargetValidationRefusal);
+    writeFileSync(copy("4242"), "not a folder\n", { mode: 0o600 });
+    expect(() => validateTarget(targetDir, { forward: "plan" })).toThrow(TargetValidationRefusal);
+  });
+
+  it(".orbit-secrets present: read as always, the copy beside it ignored", () => {
+    seedWithoutSecrets();
+    mkdirSync(join(targetDir, ".orbit-secrets"), { mode: 0o700 });
+    mkdirSync(copy("4242"), { mode: 0o700 });
+    expect(validateTarget(targetDir, { forward: "plan" })).toEqual({ targetWasEmpty: false });
+  });
+});

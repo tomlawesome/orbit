@@ -402,8 +402,8 @@ function pathExists(path: string): boolean {
   }
 }
 
-function readPostgresPasswordFacts(targetDir: string): PostgresPasswordFacts {
-  const path = join(targetDir, SECRETS_DIRECTORY, "postgres-password");
+function readPostgresPasswordFacts(targetDir: string, secretsDirectoryName: string): PostgresPasswordFacts {
+  const path = join(targetDir, secretsDirectoryName, "postgres-password");
   return { isRegularNonSymlinkFile: isRegularNonSymlinkFile(path), mode: isRegularNonSymlinkFile(path) ? lstatSync(path).mode & 0o777 : null };
 }
 
@@ -728,11 +728,13 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
 
   // validate_target (guarantee #7).
   let targetWasEmpty: boolean;
+  // #2028: a forward plan-only run reads a rollback's copy of .orbit-secrets where it stands (validateTarget).
+  let secretsDirectoryName: string | undefined;
   try {
     // #1988: a plan-only run reads the staging folder install.sh named, never changes it.
     const resumedStaging = context.planOnly === true ? context.planStaging : undefined;
     const forward = context.forward !== true ? undefined : context.planOnly === true ? "plan" : context.planned === true ? "apply" : undefined;
-    ({ targetWasEmpty } = validateTarget(context.targetDir, { resumedStaging, forward }));
+    ({ targetWasEmpty, secretsDirectoryName } = validateTarget(context.targetDir, { resumedStaging, forward }));
   } catch (error) {
     if (!(error instanceof TargetValidationRefusal)) throw error;
     return fail("host", "host", error.message);
@@ -791,7 +793,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
   // An open document-key rotation runs orbit-app through the kek-rotation
   // overlay; recreating it here would bring it back without the next key,
   // locking every row already rewrapped. Same refusal as restore's.
-  const documentKekNext = join(context.targetDir, SECRETS_DIRECTORY, "document-kek-next");
+  const documentKekNext = join(context.targetDir, secretsDirectoryName ?? SECRETS_DIRECTORY, "document-kek-next");
   if (isRegularNonSymlinkFile(documentKekNext)) {
     return fail(
       "host",
@@ -816,7 +818,7 @@ async function runInstallSteps(context: InstallContext, dependencies: InstallDep
       context.requestedComposeProjectName,
       context.facts.targetBasename,
       volumeState,
-      readPostgresPasswordFacts(context.targetDir),
+      readPostgresPasswordFacts(context.targetDir, secretsDirectoryName ?? SECRETS_DIRECTORY),
       hostFactsVolumeAdapter(context.facts),
       [context.facts.targetFolder, context.facts.targetFolderLogical].filter((folder): folder is string => folder !== undefined),
     );

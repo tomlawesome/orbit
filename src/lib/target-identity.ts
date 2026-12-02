@@ -209,6 +209,30 @@ export class TargetValidationRefusal extends Error {
 export interface ValidateTargetResult {
   /** Mirrors install.sh's `target_was_empty`: true for a genuinely empty target or one that only holds safe pre-provisioned input. */
   targetWasEmpty: boolean;
+  /**
+   * #2028: the folder, inside the target, this run reads the secrets from:
+   * `.orbit-secrets`, or in a forward plan-only run whose `.orbit-secrets`
+   * is missing, the one `.orbit-secrets.orbit-rollback.<digits>` copy that
+   * stands beside it (install.sh moves it into place in step 3). Given
+   * only then: absent means `.orbit-secrets`.
+   */
+  secretsDirectoryName?: string;
+}
+
+/** #2028: a rollback's copy of `.orbit-secrets` (install.sh's update_forward_set_aside_step moves it back in step 3). */
+const SECRETS_ROLLBACK_COPY = /^\.orbit-secrets\.orbit-rollback\.\d+$/u;
+
+/**
+ * #2028: in a forward plan-only run, the name of the one rollback copy of
+ * `.orbit-secrets` to read in its place, when `.orbit-secrets` is missing
+ * (no entry of any type) and exactly one copy stands beside it, a real
+ * non-symlink folder. Any other shape gives undefined: refused as before.
+ */
+export function forwardPlanSecretsCopy(targetDir: string): string | undefined {
+  if (existsAsAnyType(join(targetDir, SECRETS_DIRECTORY))) return undefined;
+  const copies = readdirSync(targetDir).filter((entry) => SECRETS_ROLLBACK_COPY.test(entry));
+  if (copies.length !== 1) return undefined;
+  return isRealNonSymlinkDirectory(join(targetDir, copies[0])) ? copies[0] : undefined;
 }
 
 /**
@@ -227,7 +251,10 @@ export function validateTarget(targetDir: string, options: { resumedStaging?: st
 
   const environmentFile = join(targetDir, ENVIRONMENT_FILE);
   const composeFile = join(targetDir, COMPOSE_FILE);
-  const secretsDirectory = join(targetDir, SECRETS_DIRECTORY);
+  // #2028: a forward plan-only run changes nothing, so a rollback's copy of
+  // `.orbit-secrets` is read where it stands; the apply run finds it moved in.
+  const secretsCopy = options.forward === "plan" ? forwardPlanSecretsCopy(targetDir) : undefined;
+  const secretsDirectory = join(targetDir, secretsCopy ?? SECRETS_DIRECTORY);
   if (
     isRegularNonSymlinkFile(environmentFile) &&
     isRegularNonSymlinkFile(composeFile) &&
@@ -265,7 +292,7 @@ export function validateTarget(targetDir: string, options: { resumedStaging?: st
         `A previous update was interrupted and left ${staging.join(" ")} behind in this deployment. If it holds a "committed" marker the update finished: remove it once you have confirmed the deployment is working. ${next}`,
       );
     }
-    return { targetWasEmpty: false };
+    return secretsCopy === undefined ? { targetWasEmpty: false } : { targetWasEmpty: false, secretsDirectoryName: secretsCopy };
   }
 
   if (isPreprovisionedInput(targetDir)) {
