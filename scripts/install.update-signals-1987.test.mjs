@@ -22,7 +22,7 @@ import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { repositoryRoot, runInstallSignalled, scratchDir } from "./install-test-support.mjs";
 import {
   NEW_IMAGE,
-  NOT_READY,
+  NEW_BUILD_STOPPED,
   OLD_IMAGE,
   ROLLBACK_RUNNING,
   WAITING_LINE,
@@ -139,7 +139,7 @@ describe("install.sh --update: an interrupt after the commit runs the rollback, 
 describe("install.sh --update: held steps (#1987 decision 9)", () => {
   it("a signal during the rollback, and a second one, do not cut it short: restore.sh runs to its end, exit 143", async () => {
     const targetDir = installed();
-    const result = await signalled(targetDir, { ...NOT_READY, FAKE_RESTORE_DELAY_MS: "3000" }, { signal: "SIGTERM", marker: "hung-restore", then: { signal: "SIGINT", afterMs: 500 } });
+    const result = await signalled(targetDir, { ...NEW_BUILD_STOPPED, FAKE_RESTORE_DELAY_MS: "3000" }, { signal: "SIGTERM", marker: "hung-restore", then: { signal: "SIGINT", afterMs: 500 } });
     expect(result.signalSent).toBe(true);
     expect(existsSync(join(result.stateDir, "restore-finished")), "restore.sh was not cut").toBe(true);
     expect(result.status, "the first signal's status").toBe(143);
@@ -179,7 +179,7 @@ describe("install.sh --update: the rollback's deploy lock (#1987 decision 3)", (
   it("holds the lock, <pid>:<uuid> and a newline, mode 0600, at every switch, and leaves none behind", () => {
     const targetDir = installed();
     const lockLog = join(scratchDir("locklog-1987"), "lock.jsonl");
-    const result = update(targetDir, { ...NOT_READY, FAKE_LOCK_LOG: lockLog, FAKE_LOCK_PATH: join(targetDir, LOCK_NAME) });
+    const result = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_LOCK_LOG: lockLog, FAKE_LOCK_PATH: join(targetDir, LOCK_NAME) });
     expect(result.status).toBe(1);
     expectCompleteRollback(result, /^phase=application /u);
     const seen = jsonLines(lockLog);
@@ -193,7 +193,7 @@ describe("install.sh --update: the rollback's deploy lock (#1987 decision 3)", (
 
   it("a lock older than the stale age is renamed to .stale-<pid>, removed, and taken", () => {
     const targetDir = installed();
-    const result = update(targetDir, { ...NOT_READY, FAKE_UP_HOOK: plantLock(STALE_SECONDS + 60) });
+    const result = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_UP_HOOK: plantLock(STALE_SECONDS + 60) });
     expect(result.status).toBe(1);
     expectCompleteRollback(result, /^phase=application /u);
     expect(result.calls).toMatch(new RegExp(`^mv .*${LOCK_NAME.replaceAll(".", "\\.")} \\S*${LOCK_NAME.replaceAll(".", "\\.")}\\.stale-\\d+$`, "mu"));
@@ -203,8 +203,8 @@ describe("install.sh --update: the rollback's deploy lock (#1987 decision 3)", (
 
   it("a younger lock is waited for, saying so once, and the rollback goes on when it goes", () => {
     const targetDir = installed();
-    // Planted at the start, removed 10 s later (after the 5 s wait has failed and the rollback has begun).
-    const result = update(targetDir, { ...NOT_READY, FAKE_UP_HOOK: plantLock(STALE_SECONDS - 120, `\n( sleep 10; rm -f ${LOCK_NAME} ) >/dev/null 2>&1 &`) });
+    // Planted at the `up`, removed 10 s later (the gate has failed at once, #2045, and the rollback is waiting for it).
+    const result = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_UP_HOOK: plantLock(STALE_SECONDS - 120, `\n( sleep 10; rm -f ${LOCK_NAME} ) >/dev/null 2>&1 &`) });
     expect(result.status).toBe(1);
     expect(result.stderr.split("\n").filter((line) => line === WAITING_LINE)).toHaveLength(1);
     expectCompleteRollback(result, /^phase=application /u);
@@ -213,7 +213,7 @@ describe("install.sh --update: the rollback's deploy lock (#1987 decision 3)", (
 
   it("a lock that is no longer this run's line is not removed on release", () => {
     const targetDir = installed();
-    const result = update(targetDir, { ...NOT_READY, FAKE_LOCK_SWAP: "1", FAKE_LOCK_PATH: join(targetDir, LOCK_NAME) });
+    const result = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_LOCK_SWAP: "1", FAKE_LOCK_PATH: join(targetDir, LOCK_NAME) });
     expect(result.status).toBe(1);
     expect(existsSync(join(result.logDir, "lock-swapped")), "the lock was rewritten at a switch").toBe(true);
     expect(readFileSync(join(targetDir, LOCK_NAME), "utf8")).toBe("1:someone-else\n");
@@ -235,7 +235,7 @@ function heldHarness(body) {
 describe("install.sh --update: held steps, found in review (#1987 decision 9)", () => {
   it("TERM then INT during a held docker inspect of the rollback: it runs to its end, and the run exits 143, the first signal's status", async () => {
     const targetDir = installed();
-    const result = await signalled(targetDir, { ...NOT_READY, FAKE_INSPECT_DELAY_MS: "2500" }, { signal: "SIGTERM", marker: "hung-inspect", then: { signal: "SIGINT", afterMs: 500 } });
+    const result = await signalled(targetDir, { ...NEW_BUILD_STOPPED, FAKE_INSPECT_DELAY_MS: "2500" }, { signal: "SIGTERM", marker: "hung-inspect", then: { signal: "SIGINT", afterMs: 500 } });
     expect(result.signalSent).toBe(true);
     expect(existsSync(join(result.stateDir, "inspect-finished")), "the held inspect was not cut").toBe(true);
     expect(result.status, result.stderr).toBe(143);
