@@ -48,6 +48,7 @@ import {
   AGAIN_LINE,
   FROM,
   NOTHING_MORE,
+  NEW_BUILD_STOPPED,
   NOT_READY,
   REPAIR_LINE,
   TO,
@@ -646,7 +647,7 @@ describe("ruling S: the restore at step=data, a restore under way, and the way o
   it("the journey: a rollback killed during its restore, then the marker and journal removed as --recover leaves them, then the update asks, restores and completes", async () => {
     const dir = installed();
     const stateDir = scratchDir("state-1988-journey");
-    const killed = await updateKilledAt(dir, { ...NOT_READY, FAKE_STATE_DIR: stateDir, FAKE_RESTORE_DELAY_MS: "60000" }, "hung-restore");
+    const killed = await updateKilledAt(dir, { ...NEW_BUILD_STOPPED, FAKE_STATE_DIR: stateDir, FAKE_RESTORE_DELAY_MS: "60000" }, "hung-restore");
     expect(killed.signalSent).toBe(true);
     const [recordPath] = updateRecords(dir);
     const folder = { dir, recordPath: join(dir, "orbit-install-backups", recordPath), stamp: recordPath.split("/")[0] };
@@ -695,6 +696,7 @@ describe("ruling S: a finishing run that cannot finish is not waved through (#19
 
   it("the previous build never reports ready: result=incomplete, step=health, the lines; a third run tries again and, healthy, completes with no restore", () => {
     const folder = rollingBack({ step: "containers" });
+    // Kept the 503s: asserts the rollback's health-timeout text, `did not report ready within 3 s` (#2045).
     const result = finish(folder, { FAKE_HEALTH_ANSWERS: JSON.stringify({ "*": [answer(503, { status: "starting", service: "orbit" })] }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3" });
     expect(result.status).toBe(1);
     expect(rollbackLines(result)).toEqual([`update rollback result=incomplete files=restored containers=stopped data=restored backup=${folder.backup}`]);
@@ -775,7 +777,7 @@ describe("ruling S: the files step can be run again (#1988)", () => {
     rmSync(join(dir, "scripts", "end-maintenance.sh"));
     const before = folderState(dir);
     const stateDir = scratchDir("state-1988-switch");
-    const killed = await updateKilledAt(dir, { ...NOT_READY, FAKE_STATE_DIR: stateDir, FAKE_MV_HANG_AFTER_SWITCH: ".env-orbit" }, "hung-switch");
+    const killed = await updateKilledAt(dir, { ...NEW_BUILD_STOPPED, FAKE_STATE_DIR: stateDir, FAKE_MV_HANG_AFTER_SWITCH: ".env-orbit" }, "hung-switch");
     expect(killed.signalSent).toBe(true);
     const [recordPath] = updateRecords(dir);
     const stamp = recordPath.split("/")[0];
@@ -804,7 +806,7 @@ describe("ruling S: the files step can be run again (#1988)", () => {
   });
 
   it("an update's rollback saves update-added.list in the record's folder, by temporary file and rename, before its first switch", () => {
-    const result = update(installed(), NOT_READY);
+    const result = update(installed(), NEW_BUILD_STOPPED);
     expect(result.status).toBe(1);
     const calls = callLines(result);
     const saved = callIndex(calls, (line) => line.startsWith("mv ") && line.endsWith("/update-added.list") && !/ \S*update-added\.list /u.test(`${line.slice(0, line.lastIndexOf(" "))} `));
@@ -1072,7 +1074,7 @@ describe("ruling S: two finishing runs on one record (#1988)", () => {
 
 describe("ruling S: database-volume= in the record (#1988)", () => {
   it("an update writes database-volume=<name> on every record write once the engine's outcome is known", () => {
-    const result = update(installed(), NOT_READY);
+    const result = update(installed(), NEW_BUILD_STOPPED);
     expect(result.status).toBe(1);
     const writes = recordWritesInCalls(result).map(({ fields }) => fields);
     const after = writes.slice(writes.findIndex((fields) => fields.state === "committed"));
@@ -1088,7 +1090,7 @@ describe("ruling T: the rollback's \"do not start\" guard (#1988)", () => {
 
   it("made after the stop and before the record is written step=files and the first file is switched; there during the restore; gone before the start", () => {
     const targetDir = installed();
-    const result = update(targetDir, NOT_READY);
+    const result = update(targetDir, NEW_BUILD_STOPPED);
     expect(result.status).toBe(1);
     const calls = callLines(result);
     const stop = rollbackStart(result);
@@ -1113,7 +1115,7 @@ describe("ruling T: the rollback's \"do not start\" guard (#1988)", () => {
 
   it("its shape: the name, a real folder, mode 700, one regular file README.txt, mode 600, the three lines", () => {
     const targetDir = installed();
-    const result = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1" });
+    const result = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_RESTORE_EXIT: "1" });
     expect(result.status).toBe(1);
     expect(stagingNames(targetDir)).toEqual([GUARD]);
     expectGuard(targetDir);
@@ -1130,13 +1132,14 @@ describe("ruling T: the rollback's \"do not start\" guard (#1988)", () => {
 
   it("the stop fails: no guard is made (it is made only after the stop has succeeded)", () => {
     const targetDir = installed();
-    const result = update(targetDir, { ...NOT_READY, FAKE_COMPOSE_STOP_ALL_FAIL: "1" });
+    const result = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_COMPOSE_STOP_ALL_FAIL: "1" });
     expect(result.status).toBe(1);
     expect(callLines(result).filter(isGuardWrite)).toEqual([]);
   });
 
   it("it cannot be made: no file is switched, the files row, the record at step=stop", () => {
     const targetDir = installed();
+    // Kept NOT_READY: asserts the gate's health-timeout message, `Orbit did not report ready within 5 s` (#2045).
     const result = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_GUARD: "1" });
     expect(result.status).toBe(1);
     expect(callLines(result).filter(isRollbackMove), "no file switched").toEqual([]);
@@ -1161,7 +1164,7 @@ describe("ruling T: the rollback's \"do not start\" guard (#1988)", () => {
     ["fails, leaving its journal", { FAKE_RESTORE_EXIT: "1", FAKE_RESTORE_LEAVES: "journal" }, "interrupted"],
   ])("the restore %s: the guard stays", (_label, extra, data) => {
     const targetDir = installed();
-    const result = update(targetDir, { ...NOT_READY, ...extra });
+    const result = update(targetDir, { ...NEW_BUILD_STOPPED, ...extra });
     expect(result.status).toBe(1);
     expect(rollbackLines(result)[0]).toContain(` data=${data} `);
     expectGuard(targetDir);
@@ -1169,7 +1172,8 @@ describe("ruling T: the rollback's \"do not start\" guard (#1988)", () => {
 
   it("the previous build is not ready after the restore succeeded: the guard is gone (the data step succeeded)", () => {
     const targetDir = installed();
-    const result = update(targetDir, { FAKE_HEALTH_ANSWERS: JSON.stringify({ "*": [answer(503, { status: "starting", service: "orbit" })] }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3" });
+    // Both builds' orbit-app exits: the update's gate and the rollback's both end at once (#2045).
+    const result = update(targetDir, { FAKE_CONTAINERS: JSON.stringify({ "orbit-app": { status: "running", byImage: { [NEW_IMAGE]: { status: "exited", exitCode: 1 }, [OLD_IMAGE]: { status: "exited", exitCode: 1 } } } }) });
     expect(result.status).toBe(1);
     expect(rollbackLines(result)[0]).toContain(" data=restored ");
     expect(stagingNames(targetDir)).toEqual([]);
