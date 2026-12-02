@@ -229,7 +229,13 @@ once Compose had started.
     rollback whose record no longer matches the folder, a record that cannot
     be used beside a rollback sign, a guard alone, a staging folder in a
     shape no update leaves, a committed staging folder holding
-    `rollback/original` with no record. The update then installs the
+    `rollback/original` with no record, an update whose backup is gone (any
+    unfinished record but the `committed` one below, or a rollback that
+    still has to restore). A `committed` record whose backup is gone,
+    with no staging entry, is not one: the new version never started, so
+    the update puts the previous version back as a rollback that reached
+    only `committed`, with no restore and no question, and says to run it
+    again. In the states above the update installs the
     current release fresh over the folder, with consent only:
     `ORBIT_UPDATE_FORWARD=yes`, or `forward` typed at its question. Its
     record says `state=forward` and the step: stop, guard, set-aside (what

@@ -354,8 +354,17 @@ sure all is well.
 Some unfinished updates have no way back: a rollback stopped part way whose
 record no longer matches the folder, a record that cannot be read beside
 what a rollback leaves, a `.orbit-install-staging.rollback` guard with no
-record, or a staging folder in a shape no update leaves. The update then
-changes nothing and ends with the command to run:
+record, a staging folder in a shape no update leaves, or an update whose
+backup is gone after the new version may have started. The update then changes
+nothing and ends with the command to run. When it is the backup that is
+gone, it also says: "If that backup was only moved, or its disk is not
+attached, put it back and run the update again instead."
+
+If the backup is gone but the new version was never started, there is no
+dead end: the update puts the previous version back itself, asks nothing,
+restores no data, and tells you to run the update again afterwards.
+
+The refusal looks like this:
 
 ```text
 Orbit installer: an earlier update in this folder did not finish, and putting the previous version back was interrupted and cannot be finished from its record, so nothing was touched. It can be neither carried on nor undone. The way out is to install v0.3.11 fresh over it: the previous version cannot be put back afterwards, your data is kept as it stands, and no backup is restored or removed. To do that, run the command below from this folder.

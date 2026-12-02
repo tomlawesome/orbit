@@ -4030,6 +4030,7 @@ restore_guard_refusal() {
 # with the committed marker; a record whose process is still running too.
 # Read only: the records, the staging folder and /proc.
 update_unfinished_text=""
+update_unfinished_gone="" update_unfinished_gone_record=""
 update_unfinished_live_pid=""
 update_unfinished_restore_ok=0
 update_unfinished_raised=()
@@ -4176,12 +4177,13 @@ update_rollback_signs() {
 readonly update_forward_command="ORBIT_UPDATE_FORWARD=yes ./update.sh"
 readonly update_forward_rollback_phrase="putting the previous version back was interrupted and cannot be finished from its record"
 
-# update_forward_line <phrase> [<what the record says>]: line RF.
+# update_forward_line <phrase> [<what the record says>] [<sentence>]: line
+# RF, with <sentence> (ending in a space) after the phrase when given.
 update_forward_line() {
   local says=""
   [[ -z "${2:-}" ]] || says=" (${2})"
-  printf "An update in this folder did not finish and can be neither carried on nor undone: %s%s. Repair's other actions stay held; keep Orbit stopped. The way out is to install the current release fresh over it: the previous version cannot be put back afterwards, your data is kept as it stands, and no backup is restored or removed. Run: %s" \
-    "$1" "$says" "$update_forward_command"
+  printf "An update in this folder did not finish and can be neither carried on nor undone: %s%s. %sRepair's other actions stay held; keep Orbit stopped. The way out is to install the current release fresh over it: the previous version cannot be put back afterwards, your data is kept as it stands, and no backup is restored or removed. Run: %s" \
+    "$1" "$says" "${3:-}" "$update_forward_command"
 }
 
 # update_record_says <record>: what the record says, as #2021's lines give
@@ -4310,6 +4312,17 @@ update_unfinished_signs() {
     [[ -e .orbit-install-staging.rollback || -L .orbit-install-staging.rollback ]]; then
     phrase='a "do not start" guard stands with no record of the rollback that made it'
   fi
+  # #2028 case 5: the backup a raised record needs is gone (backup-gone),
+  # unless #2021's marker already names that record.
+  for line in "${update_aside_records[@]:-}"; do
+    [[ "$line" != "${update_unfinished_gone_record%/update-record}" ]] || update_unfinished_gone_record=""
+  done
+  if [[ -z "$phrase" && -n "$update_unfinished_gone_record" ]]; then
+    printf -v phrase 'the backup its record names, %q, is not there' "$update_unfinished_gone"
+    says="$(update_record_says "$update_unfinished_gone_record")"
+    update_unfinished_held="$(update_forward_line "$phrase" "$says" "If that backup was only moved, or its disk is not attached, put it back and run the update again instead. ")"
+    return 0
+  fi
   if [[ -z "$phrase" ]] && ((${#update_unfinished_raised[@]} == 0 && ${#update_aside_records[@]} == 0)); then
     update_forward_staging_phrase
     phrase="$update_forward_phrase"
@@ -4324,7 +4337,7 @@ update_unfinished_signs() {
 # update_unfinished_restore_ok and update_unfinished_raised (every record
 # that raised, in glob order).
 update_unfinished_today() {
-  local path dir line key state backup from to_image pid pid_start has_pid status marked=0 raise live command quoted_dir quoted_backup
+  local path dir line key state backup from to_image pid pid_start has_pid status marked=0 raise live command quoted_dir quoted_backup reached step gone
   local live_image="" previous_image="" unmarked_one=0 copy_image="" copy_text="" record_backups="" journal_backups=""
   local -a records=() staging=()
   update_unfinished_text=""
@@ -4333,6 +4346,7 @@ update_unfinished_today() {
   update_unfinished_raised=()
   update_unfinished_unreadable=""
   update_unfinished_journal=0
+  update_unfinished_gone="" update_unfinished_gone_record=""
   [[ -d orbit-install-backups && ! -L orbit-install-backups ]] || return 0
   shopt -s nullglob dotglob
   records=(orbit-install-backups/*/update-record)
@@ -4355,7 +4369,7 @@ update_unfinished_today() {
     dir="${path%/update-record}"
     [[ -d "$dir" && ! -L "$dir" ]] || continue
     is_regular_non_symlink_file "$path" || continue
-    state="" backup="" from="" to_image="" pid="" pid_start="" has_pid=0
+    state="" backup="" from="" to_image="" pid="" pid_start="" has_pid=0 reached="" step=""
     # #2021 F.2: a record this account cannot read is no longer skipped: its
     # process cannot be shown dead, so it holds every action as a running
     # update does.
@@ -4368,6 +4382,8 @@ update_unfinished_today() {
         to-image) to_image="${line#*=}" ;;
         pid) pid="${line#*=}" has_pid=1 ;;
         pid-start) pid_start="${line#*=}" ;;
+        reached) reached="${line#*=}" ;;
+        step) step="${line#*=}" ;;
       esac
     done 2>/dev/null <"$path"; then
       [[ -n "$update_unfinished_unreadable" ]] || update_unfinished_unreadable="$path"
@@ -4401,6 +4417,10 @@ update_unfinished_today() {
     ((raise == 1)) || continue
     update_unfinished_raised+=("$path")
     [[ -z "$update_unfinished_text" ]] || continue
+    # #2028 case 5, as install.sh reads it (update_backup_gone there): the
+    # record's backup is not an absolute path to a regular file.
+    gone=0
+    [[ "$backup" == /* && "$backup" != *[[:cntrl:]]* ]] && is_regular_non_symlink_file "$backup" || gone=1
     if [[ "$state" == rolling-back ]]; then
       # #1988 ruling S: the next update finishes the rollback. Only a
       # restore under way has a command first: the update refuses until it
@@ -4426,6 +4446,10 @@ update_unfinished_today() {
         update_unfinished_journal=1
       else
         update_unfinished_text="The last update failed and putting the previous version back was interrupted. Keep Orbit stopped and run the update again from this folder: it finishes putting the previous version back before it does anything else."
+        # #2028 case 5: only a rollback that still restores needs the backup.
+        if ((gone == 1)) && [[ "$reached" == started && "$step" != health ]]; then
+          update_unfinished_gone="$backup" update_unfinished_gone_record="$path"
+        fi
       fi
     elif [[ "$state" != backed-up && "$unmarked_one" == 1 ]] && staging_unfinished_copy "${staging[0]}"; then
       # Q: a resumed apply run stopped inside its copy of the originals
@@ -4434,6 +4458,7 @@ update_unfinished_today() {
       update_unfinished_restore_ok=1
       printf -v quoted_backup '%q' "${backup//[[:cntrl:]]/}"
       update_unfinished_text="An update in this folder did not finish (its record, ${path}, says ${state//[^a-z-]/}). Run the update again from this folder: it carries that update on, or puts the previous version back; its backup ${quoted_backup} is the way back. If the update says a newer version has been released, run the command it prints."
+      ((gone == 0)) || update_unfinished_gone="$backup" update_unfinished_gone_record="$path"
     elif [[ "$state" != backed-up && "$unmarked_one" == 1 ]] &&
       [[ ! -e "${staging[0]}/rollback/original.partial" && ! -L "${staging[0]}/rollback/original.partial" ]] &&
       is_real_non_symlink_directory "${staging[0]}/rollback/original" &&
@@ -4453,6 +4478,12 @@ update_unfinished_today() {
     else
       printf -v quoted_backup '%q' "${backup//[[:cntrl:]]/}"
       update_unfinished_text="An update in this folder did not finish (its record, ${path}, says ${state//[^a-z-]/}). Run the update again from this folder: it carries that update on, or puts the previous version back; its backup ${quoted_backup} is the way back. If the update says a newer version has been released, run the command it prints."
+      if ((gone == 1)) && [[ "$state" == committed ]] && ((${#staging[@]} == 0)); then
+        # #2028 case 5: the update puts the previous version back itself.
+        update_unfinished_text="An update in this folder did not finish, and the backup its record names, ${quoted_backup}, is not there. The new version was never started. Run the update again from this folder: it puts the previous version back; then run it once more to update."
+      elif ((gone == 1)); then
+        update_unfinished_gone="$backup" update_unfinished_gone_record="$path"
+      fi
     fi
   done
   # A running update, or a record that cannot be read, holds every action
@@ -4463,11 +4494,15 @@ update_unfinished_today() {
 
 # update_unfinished_step <line> <class>: a line as a manual step; line RF
 # (#2028) on its own, ending with the command, as the running update's line
-# is, then the manual step.
+# is, then the manual step; case 5's put-back line on its own too.
 update_unfinished_step() {
   if [[ "$1" == "An update in this folder did not finish and can be neither carried on nor undone: "* ]]; then
     printf '%s\n' "$1" >&2
     printf 'manual step: install the current release fresh over the unfinished update with the command above, then re-run repair (resolves=%s)\n' "$2" >&2
+  elif [[ "$1" == "An update in this folder did not finish, and the backup its record names, "* ]]; then
+    # #2028 case 5, the new version never started: the line on its own too.
+    printf '%s\n' "$1" >&2
+    printf 'manual step: run the update from this folder to put the previous version back, then re-run repair (resolves=%s)\n' "$2" >&2
   else
     printf 'manual step: %s (resolves=%s)\n' "$1" "$2" >&2
   fi
@@ -4493,7 +4528,7 @@ print_update_unfinished_guidance() {
     # #2028 case 6 and the forward run.
     update_unfinished_step "$update_unfinished_held" "$1"
   else
-    printf 'manual step: %s (resolves=%s)\n' "$update_unfinished_text" "$1" >&2
+    update_unfinished_step "$update_unfinished_text" "$1"
   fi
 }
 

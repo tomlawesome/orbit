@@ -470,6 +470,7 @@ readonly update_forward_steps="stop guard set-aside files backup start"
 # phrase and records; update_forward_pending=1 once the run goes forward.
 update_forward_state="" update_forward_carry_record="" update_forward_pending=0 update_forward_db_down=0
 update_forward_not_needed_due=0 update_forward_carried_from="" update_forward_prewritten=0
+update_forward_gone_path="" update_putting_back=0
 declare -a update_forward_fields=()
 update_classifying=0 update_classify_fd="" update_forward_phrase_text="" update_forward_version=""
 update_forward_active=0 update_forward_step="" update_forward_aside="" update_forward_guard_due=0
@@ -3887,14 +3888,6 @@ update_refuse_newer_release() {
 Orbit installer:   ${rollback_recovery_command}"
 }
 
-# update_refuse_backup_gone <path>: the resume's refusal when the backup a
-# record names is not there (ruling S's check 5 too).
-update_refuse_backup_gone() {
-  local quoted
-  printf -v quoted '%q' "${1//[[:cntrl:]]/}"
-  update_refuse_repair "an earlier update in this folder did not finish, and the backup its record names, ${quoted}, is not there, so this update did not start and nothing was touched. That backup is the only way back to the version before that update; put it back, or run Repair from this folder to see what stands."
-}
-
 # update_guard_exact [text]: ruling T's guard in its exact shape here: a
 # real folder, mode 700, holding one regular file, README.txt, mode 600,
 # with the three lines (the rollback's, or <text>: #2028's forward run's).
@@ -4052,6 +4045,10 @@ update_forward_phrase() {
     rollback-stopped) update_forward_phrase_text="putting the previous version back was interrupted and cannot be finished from its record" ;;
     record-unusable) update_forward_phrase_text="its record cannot be used, and the folder shows the previous version may have been partly put back" ;;
     guard-alone) update_forward_phrase_text='a "do not start" guard stands with no record of the rollback that made it' ;;
+    backup-gone)
+      printf -v name '%q' "${update_forward_gone_path//[[:cntrl:]]/}"
+      update_forward_phrase_text="the backup its record names, ${name}, is not there"
+      ;;
     *)
       saved_options="$(shopt -p nullglob)" || true
       shopt -s nullglob
@@ -4090,7 +4087,9 @@ update_no_way_back() {
 # Where a usable record stands, #2021's marker is written first (with
 # today's reason; not on a plan-only run). Nothing else is touched.
 update_refuse_forward() {
-  local reason="$2" phrase="$3" head
+  local reason="$2" phrase="$3" head moved=""
+  # backup-gone: the backup may only have been moved (section 5).
+  [[ "$1" != backup-gone ]] || moved="If that backup was only moved, or its disk is not attached, put it back and run the update again instead. "
   shift 3
   head="an earlier update in this folder did not finish, and ${phrase}, so nothing was touched."
   if [[ "$plan_only" != 1 && -n "$reason" ]] && (($# > 0)); then
@@ -4098,7 +4097,7 @@ update_refuse_forward() {
   fi
   update_forward_set_version
   rollback_recovery_command="$update_forward_command"
-  update_refuse_earlier retry "${head} It can be neither carried on nor undone. The way out is to install ${update_forward_version} fresh over it: the previous version cannot be put back afterwards, your data is kept as it stands, and no backup is restored or removed. To do that, run the command below from this folder.
+  update_refuse_earlier retry "${head} It can be neither carried on nor undone. ${moved}The way out is to install ${update_forward_version} fresh over it: the previous version cannot be put back afterwards, your data is kept as it stands, and no backup is restored or removed. To do that, run the command below from this folder.
 Orbit installer:   ${update_forward_command}"
 }
 
@@ -4228,14 +4227,22 @@ update_journal_is_another_installs() {
 # nothing), whether the backup is restored again, consent when it is, then
 # #1987's rollback run again from its first step under this run's pid, and
 # its lines. Never returns: the run ends there, and never goes on to update.
+# `put-back` (#2028 case 5): a dead `committed` record whose backup is gone,
+# rolled back as a rollback that reached only `committed` (from its first
+# step, no restore, no question), with section 5's line.
 update_finish_rollback() {
-  local dir="$1" step="${ur[step]:-}" reached="${ur[reached]:-}" from_image="${ur[from-image]:-}" to_image="${ur[to-image]:-}"
+  local dir="$1" put_back="${2:-}" step="${ur[step]:-}" reached="${ur[reached]:-}" from_image="${ur[from-image]:-}" to_image="${ur[to-image]:-}"
   local backup="${ur[backup]:-}" volume="${ur[database-volume]:-}" to_version="${ur[to-version]:-}" live_image="" restore=0
   local from_version=none taken="an unknown time" mtime command quoted_dir quoted_backup="" saved_options answer="" yes=0
   local terminal_fd="" saved_terminal="" data_sentence="" backup_folder="$update_backup_dir" journal_folder="" record_text="" claimed=0
-  local others_folder=""
+  local others_folder="" volume_known=0 quoted_gone
   local -a staging_entries=()
   to_version="${to_version//[[:cntrl:]]/}"
+  [[ -z "${ur[database-volume]+set}" ]] || volume_known=1
+  if [[ "$put_back" == put-back ]]; then
+    step=stop reached=committed
+    update_putting_back=1
+  fi
   # The record as the checks read it: the take-over goes on only while it
   # is still this, byte for byte (S step 4, "as in G and L").
   bounded_head 10 65536 "${dir}/update-record" 2>/dev/null && record_text="$held_out"
@@ -4243,7 +4250,7 @@ update_finish_rollback() {
   # when the backup is to be restored, an absolute backup path.
   case "$step" in stop | files | containers | data | health) ;; *) update_no_way_back rollback-stopped record-fields "${dir}/update-record" ;; esac
   [[ "$reached" == committed || "$reached" == started ]] || update_no_way_back rollback-stopped record-fields "${dir}/update-record"
-  [[ -n "$from_image" && -n "${ur[database-volume]+set}" ]] || update_no_way_back rollback-stopped record-fields "${dir}/update-record"
+  [[ -n "$from_image" ]] && [[ "$put_back" == put-back || "$volume_known" == 1 ]] || update_no_way_back rollback-stopped record-fields "${dir}/update-record"
   [[ -z "$volume" || "$volume" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || update_no_way_back rollback-stopped record-fields "${dir}/update-record"
   # 2. The backup is restored again unless the new build never ran or the
   # record says the earlier restore succeeded.
@@ -4303,7 +4310,11 @@ update_finish_rollback() {
     update_refuse_earlier repair "The last update's rollback was interrupted, and the backup folder ${quoted_dir} holds an unfinished restore that belongs to another Orbit install. Finish that restore from its own install's folder, then run the update again. Each install needs its own backup folder."
   fi
   if ((restore == 1)); then
-    is_regular_non_symlink_file "$backup" || update_refuse_backup_gone "$backup"
+    # #2028 case 5: the backup to restore is gone: no way back.
+    if ! is_regular_non_symlink_file "$backup"; then
+      update_forward_gone_path="$backup"
+      update_no_way_back backup-gone "" "${dir}/update-record"
+    fi
     printf -v quoted_backup '%q' "$backup"
     mtime="$(stat -c %Y -- "$backup" 2>/dev/null)" || mtime=""
     update_format_time "$mtime"
@@ -4319,7 +4330,13 @@ update_finish_rollback() {
   # 3. Consent, only when the backup is restored. A --plan run never acts.
   command="./update.sh"
   ((restore == 0)) || command="ORBIT_FINISH_ROLLBACK=yes ./update.sh"
+  printf -v quoted_gone '%q' "${backup//[[:cntrl:]]/}"
   if [[ "$plan_only" == 1 ]]; then
+    if [[ "$put_back" == put-back ]]; then
+      rollback_recovery_command="$command"
+      update_refuse_earlier retry "an earlier update in this folder, to ${to_version}, did not finish, and the backup its record names, ${quoted_gone}, is not there. The new version was never started, so your data is as it was. Nothing was changed. To put the previous version, ${from_version}, back, run the command below from this folder; then run it once more to update.
+Orbit installer:   ${command}"
+    fi
     update_refuse_finish "$to_version" "$data_sentence" "$command"
   fi
   if ((restore == 1)); then
@@ -4345,6 +4362,10 @@ update_finish_rollback() {
     else
       update_refuse_finish "$to_version" "$data_sentence" "$command"
     fi
+  elif [[ "$put_back" == put-back ]]; then
+    [[ "$update_forward_not_needed_due" != 1 ]] || update_forward_say_not_needed
+    printf 'Orbit installer: an earlier update in this folder, to %s, did not finish, and the backup its record names, %s, is not there. The new version was never started, so your data is as it was: this run puts the previous version, %s, back; it does not update. Run the update again afterwards.\n' \
+      "$to_version" "$quoted_gone" "$from_version" >&2 || true
   else
     printf 'Orbit installer: an earlier update in this folder, to %s, failed, and putting the previous version, %s, back was interrupted. This run finishes that; it does not update. Your data is not changed.\n' \
       "$to_version" "$from_version" >&2 || true
@@ -4368,7 +4389,7 @@ update_finish_rollback() {
   update_record_state="rolling-back"
   update_rollback_reached="$reached"
   update_record_volume="$volume"
-  update_record_volume_known=1
+  update_record_volume_known="$volume_known"
   update_resume_taken=1
   update_plan_from="$from_version"
   update_plan_to="$to_version"
@@ -4601,7 +4622,8 @@ update_read_earlier_records() {
   done
   if [[ "$mode" == probe ]]; then
     for path in "${active[@]}"; do
-      if update_parse_record "$path" && [[ "${ur[state]:-}" == rolling-back ]]; then rolling=1; fi
+      # #2028 case 5: a put-back is done here too, before the pull.
+      if update_parse_record "$path" && { [[ "${ur[state]:-}" == rolling-back ]] || update_put_back_due; }; then rolling=1; fi
     done
     if ((rolling == 0)); then
       update_refuse_guard_alone
@@ -4731,15 +4753,18 @@ update_read_earlier_records() {
   update_files_copy_matches "$files" "$from_image" || update_refuse_unmatched files-copy "$path"
   [[ -n "${ur[to-image]:-}" && "${ur[to-image]}" == "$live_image" ]] ||
     update_refuse_unmatched live-image "$path"
+  # Never resumed without its recovery point. #2028 case 5: with the backup
+  # gone, a `committed` record (the new version never started) is put back;
+  # any other is the no-way-back state backup-gone (no #2021 marker).
+  update_resume_backup="${ur[backup]:-}"
+  if update_backup_gone "$update_resume_backup"; then
+    ! update_put_back_due || update_put_back "$dir"
+    update_forward_gone_path="$update_resume_backup"
+    update_no_way_back backup-gone "" "$path"
+  fi
   # N: this run carries the update on only with the build it was going to;
   # a newer release since is refused with the pinned update as the way out.
   [[ "${ur[to-image]}" == "$resolved_reference" ]] || update_refuse_newer_release "$path"
-  # Never resumed without its recovery point.
-  update_resume_backup="${ur[backup]:-}"
-  if [[ "$update_resume_backup" != /* || "$update_resume_backup" == *[[:cntrl:]]* ]] ||
-    ! is_regular_non_symlink_file "$update_resume_backup"; then
-    update_refuse_backup_gone "$update_resume_backup"
-  fi
   # #2010: resume's checks passed; an unverified copy that differs from the
   # folder is U, refused here, a plan-only run included.
   if [[ "$update_resume_staging_action" == unverified ]] && ! update_copy_matches_live "$staging_path"; then
@@ -4766,6 +4791,29 @@ update_read_earlier_records() {
   update_resume_state="$state"
   update_resume_from_image="$from_image"
   update_resume_when
+}
+
+# update_backup_gone <path>: a record's backup= is not an absolute path to
+# a regular file that is there.
+update_backup_gone() {
+  [[ "$1" != /* || "$1" == *[[:cntrl:]]* ]] || ! is_regular_non_symlink_file "$1"
+}
+
+# update_put_back_due: the record in ur is #2028 case 5's put-back: state
+# `committed`, its backup gone, no staging entry beside it (the reading's
+# update_read_staging).
+update_put_back_due() {
+  [[ "${ur[state]:-}" == committed ]] && ((staging_count == 0)) && update_backup_gone "${ur[backup]:-}"
+}
+
+# update_put_back <dir>: puts the previous version back (ruling S's run,
+# put-back). While update_classify reads, no forward is needed here.
+update_put_back() {
+  if [[ "$update_classifying" == 1 ]]; then
+    printf 'none' >&"$update_classify_fd"
+    exit 0
+  fi
+  update_finish_rollback "$1" put-back
 }
 
 # update_resume_when: when the interrupted update stopped (its record's
@@ -6789,6 +6837,8 @@ update_rollback_report() {
   # #1988 ruling S: a finishing run says what became of the earlier update.
   if [[ "${update_finishing:-0}" != 1 ]]; then
     printf 'Orbit installer: the update to %s failed: %s.\n' "$update_plan_to" "$4" >&2 || true
+  elif [[ "$rb_result" == complete && "${update_putting_back:-0}" == 1 ]]; then
+    printf 'Orbit installer: the update to %s that did not finish earlier has now been undone.\n' "$update_plan_to" >&2 || true
   elif [[ "$rb_result" == complete ]]; then
     printf 'Orbit installer: the update to %s that failed earlier has now been undone.\n' "$update_plan_to" >&2 || true
   else
