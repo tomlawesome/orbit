@@ -29,14 +29,14 @@
 // - "Nothing started" and "unchanged" are read as repair-forward-2028 reads
 //   them. The time limit is the harness's own vi.setConfig line.
 
-import { chmodSync, existsSync } from "node:fs";
-import { basename, join } from "node:path";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { scratchDir } from "./install-test-support.mjs";
-import { installed } from "./install-update-1987-fixture.mjs";
-import { readRecord, setLiveImage, stoppedFolder, updateKilledAt, updateRecords, writeRecord } from "./install-update-1988-fixture.mjs";
+import { copyInstalledFolder, runInstallSignalled, scratchDir } from "./install-test-support.mjs";
+import { installed, updateEnv } from "./install-update-1987-fixture.mjs";
+import { readRecord, setLiveImage, stagingFolder, stagingNames, stoppedFolder, updateKilledAt, updateRecords, writeRecord } from "./install-update-1988-fixture.mjs";
 import { makeFixture, runRepair, stderrLines, treeSnapshot } from "./repair-test-harness.mjs";
 import { killedCopy, transplant } from "./update-case6-2028-shapes.mjs";
 import { buildTemplates, clearStaleLock } from "./update-forward-2028-fixture.mjs";
@@ -81,7 +81,7 @@ async function buildCommitted() {
 }
 
 /** Transplants `source` into a Repair fixture, then points its record's backup= at a path in the fixture that is not there. */
-function repairFolder(source) {
+function repairFolder(source, shape = () => {}) {
   const targetDir = transplant(source, makeFixture());
   const records = updateRecords(targetDir);
   expect(records, "one update record").toHaveLength(1);
@@ -93,10 +93,11 @@ function repairFolder(source) {
   expect(existsSync(backup), "the backup is gone").toBe(false);
   // The Repair fixture's own live image names neither of the record's images, which reads as a stale record; a real
   // interrupted update leaves the live image one the record names, so it is set to the record's from-image.
-  if (fields.state === "committed" || fields.state === "started") {
+  if (["committed", "started", "backed-up"].includes(fields.state)) {
     expect(fields["from-image"], "the record names its from-image").toBeTruthy();
     setLiveImage(targetDir, fields["from-image"]);
   }
+  shape(targetDir);
   // A safe action that would be planned without the hold (as the case 6 and forward Repair suites do).
   chmodSync(join(targetDir, ".orbit-secrets", "postgres-password"), 0o644);
   return { targetDir, backup, state: fields.state };
@@ -168,5 +169,119 @@ describe("repair.sh, case 5: the update's backup is gone (#2028)", () => {
     expect(executed.stateOf("orbit-app")).toBe("stopped");
     expect(executed.stateOf("orbit-db")).toBe("stopped");
     expect(treeSnapshot(targetDir)).toBe(before);
+  });
+});
+
+// --- the wider case 5 (design call on #2028): Repair gives the same put-back line --------------------
+//
+// The shapes of the installer's suite. Those whose staging entry copies the live files are made in the Repair
+// fixture from its own live files, after the record is transplanted, so "matches the live files" holds there.
+
+const MANAGED = [
+  "docker-compose.yml", "docker-compose.mail.yml", "docker-compose.kek-rotation.yml", "docker-compose.no-document-key.yml", "docker-compose.scanner-off.yml",
+  ".env-orbit.example", "config/tika-config.json", "scripts/configure.sh", "scripts/installer-ui.sh", "scripts/backup.sh", "scripts/restore.sh", "scripts/repair.sh",
+  "scripts/export-recovery-bundle.sh", "scripts/import-recovery-bundle.sh", "scripts/end-maintenance.sh", "update.sh", ".env-orbit", ".orbit-secrets", ".orbit-files",
+];
+const STAGING_NAME = ".orbit-install-staging.abc123";
+function copyKeepingMode(source, destination) {
+  cpSync(source, destination, { recursive: true, preserveTimestamps: true });
+  const keep = (from, to) => {
+    const stats = lstatSync(from);
+    if (stats.isSymbolicLink()) return;
+    if (stats.isDirectory()) for (const entry of readdirSync(from)) keep(join(from, entry), join(to, entry));
+    chmodSync(to, stats.mode & 0o777);
+  };
+  keep(source, destination);
+}
+function liveCopyStaging(dir, { marked, signed }) {
+  const staging = join(dir, STAGING_NAME);
+  const original = join(staging, "rollback", "original");
+  mkdirSync(original, { recursive: true, mode: 0o700 });
+  for (const path of [staging, join(staging, "rollback"), original]) chmodSync(path, 0o700);
+  for (const path of MANAGED) {
+    if (!existsSync(join(dir, path))) continue;
+    mkdirSync(dirname(join(original, path)), { recursive: true, mode: 0o700 });
+    copyKeepingMode(join(dir, path), join(original, path));
+  }
+  if (marked) writeFileSync(join(staging, "committed"), "");
+  if (signed) writeFileSync(join(staging, "rollback", "original.whole"), "", { mode: 0o600 });
+}
+async function killedInCopy(dir) {
+  const stateDir = scratchDir("state-2028-gone-repair-copy");
+  const run = await runInstallSignalled(dir, updateEnv({ FAKE_STATE_DIR: stateDir, ORBIT_INSTALL_TEST_STOP_IN_COPY: `2:${stateDir}/hung-copy` }), {
+    signal: "SIGKILL",
+    marker: "hung-copy",
+    args: ["--plain", "--update"],
+  });
+  expect(run.signalSent, "the engine was killed inside its copy").toBe(true);
+  clearStaleLock(dir);
+  expect(stagingNames(dir)).toHaveLength(1);
+}
+
+let qCommitted; // the #1988 folder whose resumed run was killed inside its copy
+let qBackedUp; // a fresh update killed inside its copy: a dead `backed-up` record, no files/
+beforeAll(async () => {
+  if (qCommitted === undefined) {
+    qCommitted = stoppedFolder().dir;
+    await killedInCopy(qCommitted);
+  }
+  if (qBackedUp === undefined) {
+    qBackedUp = installed();
+    await killedInCopy(qBackedUp);
+  }
+});
+
+/** A copy of `dir` with its one record's state set to `state` (and, for `staging`, a staging folder made from files/). */
+function withState(dir, state, staging = null) {
+  const copy = copyInstalledFolder(dir);
+  const records = updateRecords(copy);
+  expect(records).toHaveLength(1);
+  const stamp = records[0].split("/")[0];
+  const folder = { dir: copy, recordPath: join(copy, "orbit-install-backups", records[0]), filesDir: join(copy, "orbit-install-backups", stamp, "files") };
+  writeRecord(folder, { state });
+  if (staging) stagingFolder(folder, staging);
+  return copy;
+}
+const markedNoOriginal = (dir) => {
+  mkdirSync(join(dir, STAGING_NAME, "rollback"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, STAGING_NAME, "committed"), "");
+};
+
+const REPAIR_SHAPES = [
+  ["backed-up, files/ standing, no staging", () => repairFolder(withState(stoppedFolder().dir, "backed-up"))],
+  ["backed-up, files/ standing beside a marked staging folder with no original", () => repairFolder(withState(stoppedFolder().dir, "backed-up", { marker: true, original: false }))],
+  ["backed-up, a marked, signed staging folder holding the previous files (finish)", () => repairFolder(withState(stoppedFolder().dir, "backed-up", { marker: true, original: true }))],
+  ["committed, beside Q's unfinished copy", () => repairFolder(withState(qCommitted, "committed"))],
+  ["committed, beside a marked staging folder with no original", () => repairFolder(committedSource, markedNoOriginal)],
+  ["committed, beside a marked, signed staging folder (a copy of the new files)", () => repairFolder(committedSource, (dir) => liveCopyStaging(dir, { marked: true, signed: true }))],
+  ["committed, beside an old-layout copy that matches the live files", () => repairFolder(committedSource, (dir) => liveCopyStaging(dir, { marked: false, signed: false }))],
+];
+
+describe("repair.sh, the wider case 5: the new version never started, the backup gone (#2028)", () => {
+  it.each(REPAIR_SHAPES)("%s: the put-back line, never \"its backup ... is the way back\", no RF, no forward command", (_label, build) => {
+    const { targetDir, backup } = build();
+    const check = runRepair(targetDir, ["--check"], STOPPED);
+    expect(check.stdout).toContain(FINDING);
+    const result = runRepair(targetDir, ["--plan"], STOPPED);
+    const found = lineMatching(result, COMMITTED_LINE);
+    expect(found, `the put-back line in\n${result.stderr}`).toHaveLength(1);
+    expect(COMMITTED_LINE.exec(found[0])[1], "the line names the backup").toContain(backup);
+    expect(lineMatching(result, RF_OPENING), "no RF").toEqual([]);
+    expect(result.stderr, "no forward command").not.toContain(COMMAND);
+    expect(result.stderr + check.stderr).not.toMatch(WAY_BACK);
+  });
+
+  it("backed-up, no files/ and no staging (the update just runs fresh): no put-back line, no RF, no backup-gone line, no forward command", () => {
+    const source = withState(qBackedUp, "backed-up");
+    for (const name of stagingNames(source)) rmSync(join(source, name), { recursive: true, force: true });
+    const { targetDir, backup } = repairFolder(source);
+    const result = runRepair(targetDir, ["--plan"], STOPPED);
+    const said = `${result.stdout}\n${result.stderr}`;
+    expect(lineMatching(result, COMMITTED_LINE), "no put-back line").toEqual([]);
+    expect(lineMatching(result, RF_OPENING), "no RF").toEqual([]);
+    expect(said, "no backup-gone line").not.toContain(`${backup}, is not there`);
+    expect(said).not.toContain(COMMAND);
+    expect(said).not.toMatch(WAY_BACK);
+    expect(said).not.toContain(FINDING);
   });
 });

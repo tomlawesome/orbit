@@ -39,14 +39,14 @@
 // - The time limit is the harness's own (the vi.setConfig line the other
 //   #2028 suites use); no limit is added or changed.
 
-import { existsSync, renameSync, rmSync } from "node:fs";
-import { basename, join } from "node:path";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { copyInstalledFolder, runInstallOnTerminal, scratchDir, terminalFailure, treeSnapshot } from "./install-test-support.mjs";
+import { copyInstalledFolder, runInstallOnTerminal, runInstallSignalled, scratchDir, terminalFailure, treeSnapshot } from "./install-test-support.mjs";
 import { FROM, OLD_IMAGE, TO, folderState, installed, updateEnv } from "./install-update-1987-fixture.mjs";
-import { planFields, refusalMarkers, stoppedFolder, updateDetached, updateKilledAt, updateRecords } from "./install-update-1988-fixture.mjs";
+import { changesMade, planFields, refusalMarkers, stagingFolder, stateBeforeUpdate, stoppedFolder, stoppedRecords, updateDetached, updateKilledAt, updateRecords } from "./install-update-1988-fixture.mjs";
 import { killedCopy } from "./update-case6-2028-shapes.mjs";
 import {
   F1_COMMAND,
@@ -54,6 +54,7 @@ import {
   FORWARD_COMMAND,
   NEW_IMAGE,
   NOT_NEEDED,
+  applyRuns,
   PROMPT_TAIL,
   backupRuns,
   buildTemplates,
@@ -196,7 +197,7 @@ function expectPutBack(result, folder, backupsBefore, lines = said(result)) {
   const at = lines.findIndex((line) => PUT_BACK.test(line));
   expect(at, `the case 5 line in\n${lines.join("\n")}`).toBeGreaterThanOrEqual(0);
   expect(PUT_BACK.exec(lines[at])[1], "the line names the backup").toContain(folder.backup);
-  expect(folderState(folder.dir), "the previous version's files, as before the update").toEqual(committedTemplate.before);
+  expect(folderState(folder.dir), "the previous version's files, as before the update").toEqual(folder.before ?? committedTemplate.before);
   expect(envImage(folder.dir)).toBe(OLD_IMAGE);
   const calls = callLines(result);
   const lastStart = calls.findLastIndex(isAppStart);
@@ -316,5 +317,224 @@ describe("install.sh --update, a stopped rollback that reached only `committed` 
     expect(restoreCalls(result)).toEqual([]);
     expect(updateRecords(folder.dir), "the record gone").toEqual([]);
     expect(envImage(folder.dir)).toBe(OLD_IMAGE);
+  });
+});
+
+// --- the wider case 5 (design call on #2028, "case 5 also covers `backed-up`, and `committed` beside a staging entry") ---
+//
+// Each shape: the new version never started, the backup the record names gone. Put back: the previous version
+// running, data untouched, no restore, the record and every staging entry gone, no forward command, and a second
+// run that updates normally; a plan-only run changes nothing and says the put-back line; with
+// ORBIT_UPDATE_FORWARD=yes the not-needed line, then the put-back.
+//
+// Choices made here: the `backed-up` shapes and Q's copy are built as the #1988 and #2010 suites build them (the
+// #1988 interrupted folder with its record rewritten; the real engine killed inside its copy); the `committed`
+// shapes with another staging entry are this suite's real `committed` folder beside that entry. A `committed`
+// record's marked, signed staging folder and its old-layout copy hold the live (new) files, as a resumed apply run
+// copies them. Where the take-over moves or removes a staging entry is not pinned, only that none is left.
+
+const MANAGED = [
+  "docker-compose.yml", "docker-compose.mail.yml", "docker-compose.kek-rotation.yml", "docker-compose.no-document-key.yml", "docker-compose.scanner-off.yml",
+  ".env-orbit.example", "config/tika-config.json", "scripts/configure.sh", "scripts/installer-ui.sh", "scripts/backup.sh", "scripts/restore.sh", "scripts/repair.sh",
+  "scripts/export-recovery-bundle.sh", "scripts/import-recovery-bundle.sh", "scripts/end-maintenance.sh", "update.sh", ".env-orbit", ".orbit-secrets", ".orbit-files",
+];
+const STAGING_NAME = ".orbit-install-staging.abc123";
+
+/** cpSync, each copied entry given its source's mode (as the #2010 suite's old-layout copy). */
+function copyKeepingMode(source, destination) {
+  cpSync(source, destination, { recursive: true, preserveTimestamps: true });
+  const keep = (from, to) => {
+    const stats = lstatSync(from);
+    if (stats.isSymbolicLink()) return;
+    if (stats.isDirectory()) for (const entry of readdirSync(from)) keep(join(from, entry), join(to, entry));
+    chmodSync(to, stats.mode & 0o777);
+  };
+  keep(source, destination);
+}
+/** A staging folder whose rollback/original copies the live managed files; `marked` and `signed` as the engine writes them. */
+function liveCopyStaging(dir, { marked, signed, shape = () => {} }) {
+  const staging = join(dir, STAGING_NAME);
+  const original = join(staging, "rollback", "original");
+  mkdirSync(original, { recursive: true, mode: 0o700 });
+  for (const path of [staging, join(staging, "rollback"), original]) chmodSync(path, 0o700);
+  for (const path of MANAGED) {
+    if (!existsSync(join(dir, path))) continue;
+    mkdirSync(dirname(join(original, path)), { recursive: true, mode: 0o700 });
+    copyKeepingMode(join(dir, path), join(original, path));
+  }
+  shape(original);
+  if (marked) writeFileSync(join(staging, "committed"), "");
+  if (signed) writeFileSync(join(staging, "rollback", "original.whole"), "", { mode: 0o600 });
+  return staging;
+}
+const differing = (original) => writeFileSync(join(original, "docker-compose.yml"), `${readFileSync(join(original, "docker-compose.yml"), "utf8")}# the previous file\n`);
+
+/** The real engine killed (SIGKILL) inside its copy of the originals, as the #1988 Q suite does it; the stale lock cleared. */
+async function killedInCopy(dir) {
+  const stateDir = scratchDir("state-2028-gone-copy");
+  const run = await runInstallSignalled(dir, updateEnv({ FAKE_STATE_DIR: stateDir, ORBIT_INSTALL_TEST_STOP_IN_COPY: `2:${stateDir}/hung-copy` }), {
+    signal: "SIGKILL",
+    marker: "hung-copy",
+    args: ["--plain", "--update"],
+  });
+  expect(run.signalSent, "the engine was killed inside its copy").toBe(true);
+  clearStaleLock(dir);
+  const staging = stagingNames(dir);
+  expect(staging, "one staging folder from the killed copy").toHaveLength(1);
+  expect(existsSync(join(dir, staging[0], "rollback", "original.partial")), "Q's unfinished copy").toBe(true);
+}
+
+let qCommitted; // the #1988 folder whose resumed run was killed inside its copy: { dir, stamp }
+let qBackedUp; // a fresh update killed inside its copy: a dead `backed-up` record, no files/
+async function buildCopyTemplates() {
+  if (qCommitted === undefined) {
+    const folder = stoppedFolder();
+    await killedInCopy(folder.dir);
+    qCommitted = { dir: folder.dir, stamp: folder.stamp };
+  }
+  if (qBackedUp === undefined) {
+    const dir = installed();
+    await killedInCopy(dir);
+    const records = updateRecords(dir);
+    expect(records).toHaveLength(1);
+    expect(readRecord({}, join(dir, "orbit-install-backups", records[0])).state).toBe("backed-up");
+    expect(existsSync(join(dir, "orbit-install-backups", records[0].split("/")[0], "files")), "no files/").toBe(false);
+    qBackedUp = { dir, stamp: records[0].split("/")[0] };
+  }
+}
+beforeAll(buildCopyTemplates);
+
+const folderAt = (dir, stamp) => ({
+  dir,
+  stamp,
+  datedDir: join(dir, "orbit-install-backups", stamp),
+  recordPath: join(dir, "orbit-install-backups", stamp, "update-record"),
+  filesDir: join(dir, "orbit-install-backups", stamp, "files"),
+});
+/** The #1988 interrupted folder, its record `backed-up`, then `staging` made, then its backup lost. */
+function backedUpShape(staging) {
+  const folder = stoppedFolder();
+  writeRecord(folder, { state: "backed-up" });
+  if (staging) stagingFolder(folder, staging);
+  folder.backup = loseBackup(folder);
+  folder.before = stateBeforeUpdate();
+  return folder;
+}
+/** This suite's real `committed` folder, `shape(dir)` beside it, then its backup lost. */
+function committedShape(shape) {
+  const folder = folderAt(copyInstalledFolder(committedTemplate.dir), committedTemplate.stamp);
+  shape(folder.dir);
+  folder.backup = loseBackup(folder);
+  folder.before = committedTemplate.before;
+  return folder;
+}
+/** A copy of a Q template, its record `state`, its backup lost. */
+function copyShape(template, state) {
+  const folder = folderAt(copyInstalledFolder(template.dir), template.stamp);
+  writeRecord(folder, { state });
+  folder.backup = loseBackup(folder);
+  folder.before = stateBeforeUpdate();
+  return folder;
+}
+
+const PUT_BACK_SHAPES = [
+  ["backed-up, files/ standing, no staging", () => backedUpShape(null)],
+  ["backed-up, files/ standing beside a marked staging folder with no original", () => backedUpShape({ marker: true, original: false })],
+  ["backed-up, a marked, signed staging folder holding the previous files (finish)", () => backedUpShape({ marker: true, original: true })],
+  ["committed, beside Q's unfinished copy", () => copyShape(qCommitted, "committed")],
+  ["committed, beside a marked staging folder with no original", () => committedShape((dir) => {
+    mkdirSync(join(dir, STAGING_NAME, "rollback"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, STAGING_NAME, "committed"), "");
+  })],
+  ["committed, beside a marked, signed staging folder (a copy of the new files)", () => committedShape((dir) => liveCopyStaging(dir, { marked: true, signed: true }))],
+  ["committed, beside an old-layout copy that matches the live files", () => committedShape((dir) => liveCopyStaging(dir, { marked: false, signed: false }))],
+];
+
+function expectSecondRunUpdates(dir) {
+  const second = updateDetached(dir);
+  expect(second.status, second.stderr).toBe(0);
+  expect(envImage(dir), "updated").toBe(NEW_IMAGE);
+  expect(backupRuns(second).filter((line) => line.trim() === "backup.sh"), "a fresh backup, as any update").toHaveLength(1);
+  expect(restoreCalls(second)).toEqual([]);
+  expect(said(second).filter((line) => line.includes("did not finish")), "an ordinary update").toEqual([]);
+  expect(updateRecords(dir)).toEqual([]);
+}
+
+describe("install.sh --update, the wider case 5: the new version never started, the backup gone, beside a staging entry or at `backed-up` (#2028)", () => {
+  it.each(PUT_BACK_SHAPES)("%s: the previous version put back, data untouched, the record and staging gone, no forward command; a second run updates normally", (_label, build) => {
+    const folder = build();
+    const backupsBefore = snapshotOf(folder.dir, "backups/");
+    const result = unattended(folder.dir);
+    expect(result.stderr + result.stdout, "no question").not.toMatch(/\/N\]: /u);
+    expectPutBack(result, folder, backupsBefore);
+    expectSecondRunUpdates(folder.dir);
+  });
+
+  it.each(PUT_BACK_SHAPES)("%s: a plan-only run: the put-back line, nothing settled, nothing changed", (_label, build) => {
+    const folder = build();
+    const before = unchangedView(folder.dir);
+    const staging = stagingNames(folder.dir);
+    const record = readFileSync(folder.recordPath, "utf8");
+    const result = unattended(folder.dir, {}, ["--plan"]);
+    const lines = said(result);
+    expect(lines.filter((line) => PUT_BACK.test(line)), `the put-back line in\n${lines.join("\n")}`).toHaveLength(1);
+    expect(changesMade(result), "no container started or stopped, no apply, backup or restore").toEqual([]);
+    expect(applyRuns(result)).toEqual([]);
+    expect(unchangedView(folder.dir), "the folder, byte for byte").toEqual(before);
+    expect(stagingNames(folder.dir), "the staging entry as it was").toEqual(staging);
+    expect(readFileSync(folder.recordPath, "utf8"), "the record as it was").toBe(record);
+    expect(result.stdout + result.stderr, "no forward command").not.toContain(FORWARD_COMMAND);
+  });
+
+  it.each(PUT_BACK_SHAPES)("%s: with ORBIT_UPDATE_FORWARD=yes: the not-needed line, then the put-back", (_label, build) => {
+    const folder = build();
+    const backupsBefore = snapshotOf(folder.dir, "backups/");
+    const result = forward(folder.dir);
+    expect(said(result), "the setting is not needed here").toContain(NOT_NEEDED);
+    expect(said(result).filter((line) => F2_GONE.test(line)), "not the forward screen").toEqual([]);
+    expect(forwardRecords(folder.dir)).toEqual([]);
+    expectPutBack(result, folder, backupsBefore);
+  });
+
+  it("killed between the staging step and the rollback's first record write: the next run finishes the put-back", async () => {
+    const folder = copyShape(qCommitted, "committed");
+    const backupsBefore = snapshotOf(folder.dir, "backups/");
+    const killed = await updateKilledAt(folder.dir, { FAKE_STATE_DIR: scratchDir("state-2028-gone-kill"), FAKE_MV_HANG_RECORD_WRITE: "1" }, "hung-record-write");
+    expect(killed.signalSent, `killed before the run's first record write\n${killed.stderr}`).toBe(true);
+    clearStaleLock(folder.dir);
+    expect(stagingNames(folder.dir), "the staging step was done: Q's copy removed").toEqual([]);
+    expect(readRecord(folder).state, "no record written yet").toBe("committed");
+    const result = unattended(folder.dir);
+    expectPutBack(result, folder, backupsBefore);
+    expectSecondRunUpdates(folder.dir);
+  });
+
+  it("committed, beside an old-layout copy that differs from the live files: #2010's refusal, unchanged", () => {
+    const folder = committedShape((dir) => liveCopyStaging(dir, { marked: false, signed: false, shape: differing }));
+    const before = unchangedView(folder.dir);
+    const result = unattended(folder.dir);
+    expect(result.status).toBe(1);
+    expect(
+      said(result).filter((line) => /^Orbit installer: an earlier install or update in this folder was stopped and left \S*\.orbit-install-staging\.abc123'?\. An older release made it without marking its copy of the previous files as whole, so the copy may be incomplete; nothing was put back and nothing was touched\./u.test(line)),
+      said(result).join("\n"),
+    ).toHaveLength(1);
+    expect(changesMade(result)).toEqual([]);
+    expect(unchangedView(folder.dir)).toEqual(before);
+    expect(said(result).filter((line) => PUT_BACK.test(line)), "not put back").toEqual([]);
+    expect(result.stdout + result.stderr, "no forward command").not.toContain(FORWARD_COMMAND);
+  });
+
+  it("backed-up beside Q's unfinished copy, no files/: Q's copy removed, the record set aside, a fresh update with a new backup", () => {
+    const folder = copyShape(qBackedUp, "backed-up");
+    const result = unattended(folder.dir);
+    expect(result.status, result.stderr).toBe(0);
+    expect(envImage(folder.dir)).toBe(NEW_IMAGE);
+    expect(stagingNames(folder.dir)).toEqual([]);
+    expect(existsSync(folder.recordPath), "the record set aside").toBe(false);
+    expect(stoppedRecords(folder.dir)).toHaveLength(1);
+    expect(backupRuns(result).filter((line) => line.trim() === "backup.sh"), "a fresh backup").toHaveLength(1);
+    expect(restoreCalls(result)).toEqual([]);
+    expect(said(result).filter((line) => PUT_BACK.test(line)), "not put back").toEqual([]);
+    expect(result.stdout + result.stderr, "no forward command").not.toContain(FORWARD_COMMAND);
   });
 });

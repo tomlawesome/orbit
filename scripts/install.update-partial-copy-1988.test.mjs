@@ -203,13 +203,18 @@ describe("a stopped copy of the originals under a committed or started record (#
     });
   });
 
-  it("resume's checks failing (the backup file gone): a refusal, the staging folder still there", () => {
+  // #2028 (case 5 widened, design call on #2028): a `committed` record beside Q's copy whose backup is gone is put
+  // back (the copy removed as the take-over does), no longer refused.
+  it("the backup file gone: the copy removed, the previous version put back, no backup restored, the record gone", () => {
     const folder = killedFolder();
+    lockGoneStale(folder.dir);
     rmSync(folder.backup);
     const result = update(folder.dir);
-    expect(result.status).toBe(1);
-    expect(stagingOf(folder.dir)).toHaveLength(1);
-    expect(stderrOrbit(result).filter((line) => REMOVED_LINE.test(line))).toEqual([]);
+    expect(stagingOf(folder.dir)).toEqual([]);
+    expect(stderrOrbit(result).some((line) => line.includes("The new version was never started") && line.includes(folder.backup)), stderrOrbit(result).join("\n")).toBe(true);
+    expect(envImage(folder.dir)).not.toBe(NEW_IMAGE);
+    expect(result.calls).not.toMatch(/^restore\.sh/mu);
+    expect(updateRecords(folder.dir)).toEqual([]);
   });
 
   it("resume's checks failing (the live image is not the record's to-image): the does-not-match refusal, the staging folder still there", () => {
