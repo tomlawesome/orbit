@@ -240,8 +240,8 @@ export function clearStaleLock(dir) {
   for (const name of readdirSync(dir).filter((entry) => entry.startsWith(".orbit-engine.lock"))) rmSync(join(dir, name), { force: true });
 }
 /** A forward run (consent given) killed with SIGKILL once the fake writes `marker` (hung-record-step: FAKE_MV_HANG_RECORD_STEP). */
-export async function killedForward(dir, env, marker = "hung-record-step") {
-  const run = await updateKilledAt(dir, { ORBIT_UPDATE_FORWARD: "yes", FAKE_STATE_DIR: scratchDir("state-2028f"), ...env }, marker);
+export async function killedForward(dir, env, marker = "hung-record-step", options = {}) {
+  const run = await updateKilledAt(dir, { ORBIT_UPDATE_FORWARD: "yes", FAKE_STATE_DIR: scratchDir("state-2028f"), ...env }, marker, [], options);
   clearStaleLock(dir);
   return run;
 }

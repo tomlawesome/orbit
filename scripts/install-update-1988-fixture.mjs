@@ -143,7 +143,10 @@ export function updateDetached(targetDir, extraEnv = {}, args = []) {
  * command would hold the run's output open. Resolves when the output closes: { signalSent, status, stdout, stderr,
  * logDir, calls }.
  */
-export function updateKilledAt(targetDir, extraEnv, marker, args = []) {
+// #2028 review: `whileHeld(pid)`, when given, is called once the marker appears and before the kill, with the held
+// run's pid, so a test can run something (a second update) while the first holds its step; its result is returned as
+// `held`.
+export function updateKilledAt(targetDir, extraEnv, marker, args = [], { whileHeld } = {}) {
   const stateDir = extraEnv.FAKE_STATE_DIR;
   const binDir = makeFakeBin();
   const logDir = mkdtempSync(join(tmpdir(), "orbit-install-log-"));
@@ -165,9 +168,17 @@ export function updateKilledAt(targetDir, extraEnv, marker, args = []) {
     let stdout = "";
     let stderr = "";
     let signalSent = false;
+    let held;
     const tryKill = () => {
       if (signalSent || !existsSync(join(stateDir, marker))) return;
       signalSent = true;
+      if (whileHeld) {
+        try {
+          held = whileHeld(child.pid);
+        } catch (error) {
+          held = { error };
+        }
+      }
       killGroup(child.pid);
       const hung = Number(readOptional(join(stateDir, marker)).trim());
       if (Number.isInteger(hung) && hung > 0) {
@@ -198,7 +209,7 @@ export function updateKilledAt(targetDir, extraEnv, marker, args = []) {
       clearInterval(poll);
       clearTimeout(deadline);
       killGroup(child.pid);
-      resolve({ signalSent, status, stdout, stderr, logDir, mvLog, calls: readOptional(join(logDir, "calls.log")) });
+      resolve({ signalSent, status, stdout, stderr, logDir, mvLog, held, calls: readOptional(join(logDir, "calls.log")) });
     });
   });
 }

@@ -24,7 +24,7 @@
 // - A dead forward record is `state=forward step=files` with a pid no process
 //   has, its to-version and to-image set, and no staging entry beside it.
 
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -76,6 +76,20 @@ function expectRF(targetDir, state, { parenthetical }) {
 
 // --- the forward fixture's folders, in a Repair fixture ------------------------------------
 
+/**
+ * #2028 review: with no usable record, RF leaves `(<what the record says>)` out (section 5), so the line names none of
+ * a record's details: no parenthetical before "Repair's other actions", no dated folder's name, no version.
+ */
+function expectNoRecordDetails(result, targetDir) {
+  const line = result.stderr.split("\n").find((text) => RF({ parenthetical: false }).test(text));
+  expect(line, result.stderr).toBeDefined();
+  expect(line, "no parenthetical").not.toMatch(/\)\. Repair's other actions stay held/u);
+  const stamps = existsSync(join(targetDir, "orbit-install-backups")) ? readdirSync(join(targetDir, "orbit-install-backups")) : [];
+  for (const stamp of stamps) expect(line, `no dated folder's name (${stamp})`).not.toContain(stamp);
+  expect(line, "no version").not.toMatch(/\bv\d+\.\d+\.\d+\b/u);
+  expect(line, "no record's fields").not.toMatch(/\b(state|step|to-version|to-image|from-image|backup)=/u);
+}
+
 function repairFolder(folder) {
   const targetDir = transplant(folder.build().dir, makeFixture());
   // A safe action that would be planned without the hold (as the case 6 Repair suite does).
@@ -86,7 +100,8 @@ function repairFolder(folder) {
 describe("repair.sh: a no-way-back state (#2028 forward)", () => {
   it.each(FOLDERS.map((folder) => [folder.id, folder.label, folder]))("%s: %s: update-unfinished, RF with the command, every other action manual, nothing started, unchanged", (_id, _label, folder) => {
     const targetDir = repairFolder(folder);
-    expectRF(targetDir, STOPPED, { parenthetical: folder.usable });
+    const rfPlan = expectRF(targetDir, STOPPED, { parenthetical: folder.usable });
+    if (!folder.usable) expectNoRecordDetails(rfPlan, targetDir);
     const before = treeSnapshot(targetDir);
     const result = runRepair(targetDir, ["--execute", "--safe-only"], { ...STOPPED, input: "y\n" });
     expect(result.stdout).not.toMatch(/^execute action=(?!manual)/mu);

@@ -285,6 +285,11 @@ function runEngine() {
   // of an install the menu chose (or a canned engine that is not an update), the run that writes, so the knobs apply.
   const planRun = rest.includes("--plan") && rest[rest.indexOf("--action") + 1] !== "auto";
   const writing = planRun ? {} : env;
+  // #2028 review: FAKE_ENGINE_KILL_STAGE=<stage> hands the apply run the engine's own SIGKILL point
+  // (ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE: transaction-begun, before the commit; transaction-committed, after it), so
+  // the engine dies there and leaves its staging folder; the fake docker then holds (hung-engine-killed) until the test
+  // kills the run: a power cut inside the apply run, before its clean-up.
+  if (writing.FAKE_ENGINE_KILL_STAGE) engineEnv.ORBIT_INSTALL_TEST_HARD_INTERRUPT_STAGE = writing.FAKE_ENGINE_KILL_STAGE;
   // A file the person saved in the folder while the engine was still running (redesign r2): written once, just before the engine hangs or exits.
   let personWrote = false;
   const personWrites = () => {
@@ -365,6 +370,7 @@ function runEngine() {
     exit(Number(env.FAKE_ENGINE_EXIT));
   }
   const result = spawnSync("node", ["--require", ${JSON.stringify(engineStdio)}, ${JSON.stringify(engineCli)}, ...rest.slice(1).map(translate)], { stdio: "inherit", env: engineEnv });
+  if (writing.FAKE_ENGINE_KILL_STAGE && result.signal === "SIGKILL") hang("engine-killed");
   // FAKE_PLAN_OUTCOME_PATCH: the same, for the plan run only (#1984: a plan that no longer matches the folder).
   const outcomePatch = planRun ? env.FAKE_PLAN_OUTCOME_PATCH : writing.FAKE_OUTCOME_PATCH;
   if (outcomePatch) {
@@ -512,6 +518,11 @@ function compose() {
     exit(0);
   }
   // #1985: install.sh starts Orbit again itself after a failed backup (compose start orbit-app).
+  // #2028 review: kill points in the forward run's start step, the only start of the whole stack (no service named):
+  // FAKE_HANG_START_ALL=before holds before the start does anything (the guard is already gone); =after holds once
+  // the start has been done (hung-start-all), until the test kills the run.
+  if (sub === "start" && !after.some((arg) => arg.startsWith("orbit-")) && env.FAKE_HANG_START_ALL === "before") hang("start-all");
+  if (sub === "start" && !after.some((arg) => arg.startsWith("orbit-")) && env.FAKE_HANG_START_ALL === "after" && env.FAKE_COMPOSE_START_FAIL !== "1") hang("start-all");
   if (sub === "start") exit(env.FAKE_COMPOSE_START_FAIL === "1" ? 1 : 0);
   if (sub === "logs") {
     // Container logs carry secrets (the claim code, database passwords): the installer must never ask.
