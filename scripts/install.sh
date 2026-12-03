@@ -5854,7 +5854,7 @@ update_forward_start_step() {
 # update_forward_run: the steps, from the top or, carried on, from the one
 # the record names; then done (F5). Never returns.
 update_forward_run() {
-  local saved_backup_dir="$backup_dir" dir step from=0 index quoted_aside quoted_backup
+  local saved_backup_dir="$backup_dir" dir step from=0 index quoted_aside quoted_backup shown sep=$'\x1f'
   local -a steps=()
   read -r -a steps <<<"$update_forward_steps"
   installer_ui_phase=backup
@@ -5864,10 +5864,25 @@ update_forward_run() {
   deploy_lock_take || fail_with failure retry "The deploy lock could not be taken; nothing was changed."
   update_forward_no_live_record
   # #1990: the folder classified again, by the same reading, under the lock:
-  # another forward run may have finished it since this one's answer.
+  # another forward run may have finished it since this one's answer. The
+  # consent covered the state shown, so only that same state goes on.
+  shown="${update_forward_state}${sep}${update_forward_fields[0]:-}${sep}${update_forward_carry_record}"
   update_classify
   case "$update_forward_state" in
-    nwb | carry) ;;
+    nwb | carry)
+      # The same state, and section 4's checks pass again, read in a subshell
+      # that says nothing and leaves the lock to this run.
+      if [[ "${update_forward_state}${sep}${update_forward_fields[0]:-}${sep}${update_forward_carry_record}" != "$shown" ]] ||
+        ! (
+          trap - EXIT INT TERM HUP
+          deploy_lock_held=0
+          exec >/dev/null 2>&1
+          update_forward_checks
+        ); then
+        deploy_lock_release || true
+        fail_with failure retry "The folder changed while this run waited for the deploy lock, so the fresh install did not start; nothing was changed. Run the update again."
+      fi
+      ;;
     none)
       deploy_lock_release || true
       flush_pending_ui_events
