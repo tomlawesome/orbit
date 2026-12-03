@@ -1297,7 +1297,8 @@ and `recreate-services` like the other `secret-*` findings.
 `secret-missing target=vapid-private-key` (#2053, `severity=warn`): the
 push-notification key file is absent or empty. It is always planned `manual`,
 never `regenerate-secret`, because the key is half of a pair whose other half
-is `VAPID_PUBLIC_KEY` in `.env-orbit`. The stderr line says to put back a kept
+is worked out from it (`VAPID_PUBLIC_KEY` in `.env-orbit` only records it, #2055),
+and a new key ends every subscription. The stderr line says to put back a kept
 copy of the file, or, with no copy, to run `bash scripts/configure.sh`, which
 makes a new pair, then update. `--execute` reports it `skipped` and writes
 nothing. It blocks `start-services` and `recreate-services` like the other

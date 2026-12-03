@@ -201,10 +201,26 @@ invalidate retained encrypted, session or database state.
 Note (#2053): the private push-notification key, `vapid-private-key`, is a
 fourth generated file that Repair checks like the other secrets
 (`secret-missing`, `secret-permissions`) and never regenerates. It is half of
-a pair whose public half is `VAPID_PUBLIC_KEY` in `.env-orbit`, and only the
+a pair whose public half is worked out from it (`VAPID_PUBLIC_KEY` in
+`.env-orbit` only records it, see the #2055 note below), and only the
 engine behind `configure.sh` makes a pair, so a missing key is always planned
 `manual`: put back a kept copy, or run `bash scripts/configure.sh`, then
-update.
+update. Repair still never makes a key: a new key ends every subscription,
+and the operator may hold a copy.
+
+Note (2026-12-03, #2055): the private push key is the only stored half of
+the pair. Orbit works the public key out from it every time it reads it (the
+notification worker and `/api/push/config` share one reader,
+`src/server/push-keys.ts`), so a restart between `configure.sh` and the
+update loads the whole new pair instead of a new private key with the old
+public key. `VAPID_PUBLIC_KEY` stays in `.env-orbit` as a record that
+`configure.sh` keeps equal to the private key, correcting it when it differs;
+nothing at run time trusts it (owner question O1, answered O1a). Pattern:
+single source of truth, derive the dependent value rather than store it.
+Staging both halves until the update was rejected: two files cannot be
+switched in one step, and a lost-key deployment could not start until then.
+The #2053 guidance, run `bash scripts/configure.sh` then update, is
+unchanged.
 
 ### 6. The credential checkpoint and the 28P01 recovery path
 

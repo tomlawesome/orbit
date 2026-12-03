@@ -564,10 +564,10 @@ set -Eeuo pipefail
 #
 #     EXCEPTION 4 (#2053) — vapid-private-key is UNCONDITIONALLY EXCLUDED
 #     from regenerate-secret: it is the private half of the push-notification
-#     key pair, whose public half is VAPID_PUBLIC_KEY in .env-orbit. Repair
-#     cannot make a P-256 pair (only the engine in the image can, through
-#     configure.sh), regenerate-secret would write the wrong shape and only
-#     one half, and its restart cannot load a new public half. Always planned
+#     key pair; Orbit works the public half out from it (VAPID_PUBLIC_KEY in
+#     .env-orbit only records it, #2055). Repair cannot make a P-256 key (only
+#     the engine can, through configure.sh), regenerate-secret would write the
+#     wrong shape, and a new key ends every subscription. Always planned
 #     as `manual`: put back a kept copy of the file, or run
 #     bash scripts/configure.sh, which makes a new pair, then update.
 #
@@ -2576,10 +2576,10 @@ resolve_secret_missing_action() {
     # apply when a specific retained-volume finding is also present).
     printf 'manual'
   elif [[ "$target" == vapid-private-key ]]; then
-    # #2053: the push-notification key is half of a P-256 pair whose public
-    # half is VAPID_PUBLIC_KEY in .env-orbit. regenerate-secret would write
-    # 64 hex characters, only the private half, and a restart would not load
-    # a new public half. Repair never makes one; always manual.
+    # #2053: the push key is half of a P-256 pair whose public half Orbit
+    # works out from it (VAPID_PUBLIC_KEY only records it, #2055).
+    # regenerate-secret would write 64 hex characters, not a P-256 key, and a
+    # new key ends every subscription. Repair never makes one; always manual.
     printf 'manual'
   else
     printf 'regenerate-secret'
