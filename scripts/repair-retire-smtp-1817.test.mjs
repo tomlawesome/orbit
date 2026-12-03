@@ -1358,15 +1358,24 @@ describe("#1848 a refused retirement does not stop the batch, and leaks no lock"
   it("12: a start-services in the same batch after a refused retirement is not refused as held (no lock handle leaks)", async () => {
     const targetDir = withMail();
     freeLock(targetDir);
-    // A refusal on retire's own checks (after the guard): the .env-orbit mode changes after the plan.
-    const result = await runRepairBetweenPlanAndExecute(targetDir, ["--execute", "--safe-only"], BATCH, () => chmodSync(join(targetDir, ".env-orbit"), 0o644));
-    expect(result.stdout).toContain(FAILED_LINE);
-    // #2054: the start now re-reads .env-orbit at execution too, so the same
-    // change refuses it, on that reason, never as held by a leaked lock.
-    expect(result.stdout).toContain("execute action=start-services resolves=services-not-running result=failed");
-    expect(result.stderr).not.toContain("running right now");
-    expect(result.stderr).toContain("start-services refused, nothing was changed: .env-orbit has changed or is not valid");
-    expect(spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status).toBe(0);
+    // #2054: the start re-reads .env-orbit too, so the refusal must be the
+    // retirement's own. A plain file where orbit-install-backups goes, put
+    // there after the plan: retire takes the lock, then cannot make its
+    // backup and refuses. The start in the same run must then take the same
+    // lock and finish.
+    const installBackups = join(targetDir, "orbit-install-backups");
+    {
+      const result = await runRepairBetweenPlanAndExecute(targetDir, ["--execute", "--safe-only"], BATCH, () => {
+        rmSync(installBackups, { recursive: true, force: true });
+        writeFileSync(installBackups, "");
+      });
+      expect(result.stderr).toContain("retire-smtp-lines refused, nothing was changed: the backup of .env-orbit could not be made in orbit-install-backups");
+      expect(result.stdout).toContain(FAILED_LINE);
+      expect(result.stdout).toContain("execute action=start-services resolves=services-not-running result=done");
+      expect(result.stderr).not.toContain("running right now");
+      expect(result.stderr).not.toContain("start-services refused");
+      expect(spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status).toBe(0);
+    }
   });
 
   it("12: a start-services in the same batch after a completed retirement is not refused as held", () => {
