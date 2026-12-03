@@ -97,7 +97,7 @@ const F1_GONE = new RegExp(
 const F2_GONE = new RegExp(`^Orbit installer: an earlier update in this folder did not finish, and ${GONE_PHRASE}\\. It can be neither carried on nor undone\\.$`, "u");
 /** Section 5, "Case 5, new version never started". */
 const PUT_BACK = new RegExp(
-  `^Orbit installer: an earlier update in this folder, to ${esc(TO)}, did not finish, and ${GONE_PHRASE}\\. The new version was never started, so your data is as it was: this run puts the previous version, ${esc(FROM)}, back; it does not update\\. Run the update again afterwards\\.$`,
+  `^Orbit installer: an earlier update in this folder, to ${esc(TO)}, did not finish, and ${GONE_PHRASE}\\. The new version was never started, so your data is as it was: this run puts the previous version, ${esc(FROM)}, back; it does not update\\.$`,
   "u",
 );
 /** The same line on a plan-only run (#1990): it says what a real run would do, so it does not disagree with "nothing was changed". */
