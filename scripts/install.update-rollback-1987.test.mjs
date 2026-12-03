@@ -760,10 +760,13 @@ describe("install.sh --update: a rollback that stops at step 4 or 5 stops everyt
     expectAppStoppedDatabaseLeft(result, restore);
   });
 
-  it("step 5 (the previous build never reports ready): the same one stop", () => {
+  // Amended by #2050: the rollback whose previous build never reports ready is closed as not-ready.
+  it("step 5 (the previous build never reports ready): the same one stop; result=not-ready, the record closed (#2050)", () => {
     const targetDir = installed();
     const result = update(targetDir, { FAKE_HEALTH_ANSWERS: JSON.stringify({ "*": [answer(503, { status: "starting", service: "orbit" })] }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3" });
-    expectIncompleteRollback(result, { fields: "files=restored containers=stopped data=restored", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    const backup = expectNotReadyRollback(result, { data: "restored", terminal: APP_TIMEOUT });
+    expectNotReadyLines(result, { whatFailed: "the previous version did not report ready within 3 s", data: "restored", backup, containers: "stopped, except the database" });
+    expect(leftoverRecords(targetDir), "the record closed").toEqual([]);
     const calls = callLines(result);
     const start = callIndex(calls, isStackStart, callIndex(calls, isRestore));
     const stops = serviceStops(result, start);

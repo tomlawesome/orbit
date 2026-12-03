@@ -16,9 +16,10 @@
 // - "No line contains 'update'" is checked over the whole --plan output, stdout
 //   and stderr, case-insensitive.
 // - The record put back by hand (test 15) is written into the update's own dated
-//   folder, naming the update's own backup, with today's `rolling-back` fields.
+//   folder (made again, 0700, when the close removed it as empty), naming the
+//   update's own backup, with today's `rolling-back` fields.
 
-import { chmodSync, lstatSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -51,7 +52,9 @@ function closedFolder(settings) {
   const backup = backupPathOf(result.stdout);
   const targetDir = transplant(source, makeFixture());
   // cpSync keeps the installer's modes; Repair's own checks want the update's folders private.
+  // The close removes an emptied dated folder and an emptied orbit-install-backups/ (update_release_record_dir).
   const kept = join(targetDir, "orbit-install-backups");
+  if (!existsSync(kept)) return { targetDir, backup };
   chmodSync(kept, 0o700);
   for (const path of walk(kept).map((entry) => join(kept, entry))) if (lstatSync(path).isDirectory()) chmodSync(path, 0o700);
   return { targetDir, backup };
@@ -76,8 +79,13 @@ describe("#2050: Repair on a folder whose not-ready rollback was closed", () => 
 
   it.each(CASES)("15: %s, with the record put back by hand at step=health: today's rolling-back line, every action manual (pinned)", (_label, settings) => {
     const { targetDir, backup } = closedFolder(settings);
-    const dated = readdirSync(join(targetDir, "orbit-install-backups")).filter((name) => /^\d{8}T\d{6}Z/u.test(name));
-    expect(dated, "the update's dated folder").toHaveLength(1);
+    // The update's dated folder, made again (0700) when the close removed it as empty.
+    const kept = join(targetDir, "orbit-install-backups");
+    const existing = existsSync(kept) ? readdirSync(kept).filter((name) => /^\d{8}T\d{6}Z/u.test(name)) : [];
+    expect(existing.length, "at most the update's one dated folder").toBeLessThanOrEqual(1);
+    const dated = existing.length === 1 ? existing : ["20261127T101500Z"];
+    mkdirSync(join(kept, dated[0]), { recursive: true, mode: 0o700 });
+    chmodSync(kept, 0o700);
     const record = { "from-image": FIXTURE_IMAGE, "to-image": NEW_IMAGE, backup, state: "rolling-back", step: "health", reached: "started", "database-volume": "repairtest_orbit-db-data" };
     writeFileSync(join(targetDir, "orbit-install-backups", dated[0], "update-record"), `${Object.entries(record).map(([key, value]) => `${key}=${value}`).join("\n")}\n`, { mode: 0o600 });
     const check = runRepair(targetDir, ["--check"], APP_STOPPED);

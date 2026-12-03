@@ -238,7 +238,10 @@ describe("#2050: a finishing run whose previous version does not start closes th
     const result = unattended(folder, PREVIOUS_STOPS);
     expect(result.status, result.stderr).not.toBe(0);
     expect(rollbackLineOf(result.stdout)).toMatch(/^update rollback result=not-ready /u);
-    expectNotReadyLines(result, { first: NOT_READY_N1P, whatFailed: STOPPED_TEXT, data: "unchanged", backup: folder.backup });
+    // The put-back's opening line, printed before the rollback runs, is unchanged and still names the update: the
+    // "never run the update again" check covers the lines from N1p on.
+    const fromN1p = said(result).slice(said(result).indexOf(NOT_READY_N1P));
+    expectNotReadyLines(result, { first: NOT_READY_N1P, whatFailed: STOPPED_TEXT, data: "unchanged", backup: folder.backup, said: fromN1p });
     expect(updateRecords(folder.dir), "the record is gone").toEqual([]);
     expectClosed(folder.dir, null);
   });
