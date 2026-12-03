@@ -18,8 +18,9 @@ export interface PushKeys {
 
 /** Errors from reading the private key (both forms set, an unreadable or empty file) pass through. */
 export function resolvePushKeys(environment: NodeJS.ProcessEnv = process.env): PushKeys {
-  const privateKey = readRuntimeSecret(environment, "VAPID_PRIVATE_KEY") ?? "";
-  const publicKey = deriveVapidPublicKey(privateKey.trim()) ?? "";
+  // The key derived from is the key handed to web-push: one trimmed value.
+  const privateKey = (readRuntimeSecret(environment, "VAPID_PRIVATE_KEY") ?? "").trim();
+  const publicKey = deriveVapidPublicKey(privateKey) ?? "";
   const record = environment.VAPID_PUBLIC_KEY ?? "";
   return { privateKey, publicKey, recordDiffers: record !== "" && publicKey !== "" && record !== publicKey };
 }
