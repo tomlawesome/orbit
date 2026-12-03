@@ -202,3 +202,22 @@ describe("install.sh --update, a forward run whose folder changed in what the pe
     expect(existsSync(other), "the record folder stays where the other run put it").toBe(true);
   });
 });
+
+describe("install.sh --update, a forward run whose record vanished under the lock, leaving only a sign (#1990)", () => {
+  it("no record, no staging entry, no guard, a staged copy standing: stops with the changed-folder line, the staged copy stays", () => {
+    const built = REPRESENTATIVE.build();
+    const copy = join(built.dir, ".env-orbit.orbit-rollback.1");
+    const racing = forwardRacing(built.dir, [built.recordPath, join(built.datedDir, "update-added.list")], `/usr/bin/cp -a -- '${join(built.dir, ".env-orbit")}' '${copy}'`);
+    expectStoppedUntouched(racing, built.dir);
+    expect(said(racing).filter((line) => /nothing/iu.test(line) && /(to do|needs doing)/iu.test(line)), "not the nothing-to-do line").toEqual([]);
+    expect(existsSync(copy), "the staged copy is where it was").toBe(true);
+  });
+
+  it("no record, no staged copy, a record-less dated folder holding update-added.list: stops with the changed-folder line", () => {
+    const built = REPRESENTATIVE.build();
+    const racing = forwardRacing(built.dir, [built.recordPath]);
+    expectStoppedUntouched(racing, built.dir);
+    expect(said(racing).filter((line) => /nothing/iu.test(line) && /(to do|needs doing)/iu.test(line)), "not the nothing-to-do line").toEqual([]);
+    expect(existsSync(join(built.datedDir, "update-added.list")), "update-added.list stays").toBe(true);
+  });
+});
