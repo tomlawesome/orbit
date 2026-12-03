@@ -33,7 +33,7 @@ import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { deadPid, makeGuard } from "./install-update-1988-fixture.mjs";
 import { FIXTURE_IMAGE, makeFixture, runRepair, stderrLines, treeSnapshot } from "./repair-test-harness.mjs";
 import { transplant } from "./update-case6-2028-shapes.mjs";
-import { FOLDERS, buildTemplates } from "./update-forward-2028-fixture.mjs";
+import { FOLDERS, NO_RECORD_SHAPES, buildTemplates } from "./update-forward-2028-fixture.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 3, hookTimeout: PROCESS_TEST_TIMEOUT_MS * 6 });
 
@@ -115,6 +115,36 @@ describe("repair.sh: a no-way-back state (#2028 forward)", () => {
     const targetDir = makeFixture();
     plant(targetDir, { state: "forward", step: "files", pid: String(deadPid()), "pid-start": "1" });
     expectRF(targetDir, STOPPED, { parenthetical: true });
+  });
+});
+
+// --- row 4 amended: a committed staging folder with no record, by its signs -------------------
+
+describe("repair.sh: row 4 amended, a committed staging folder with no record (#2028 forward)", () => {
+  const COMMITTED_LINE = `${STAGING} is marked committed by a completed install`;
+  it.each(NO_RECORD_SHAPES.filter((shape) => !shape.forward).map((shape) => [shape.id, shape.label, shape]))(
+    "%s: %s: no sign, so no RF: restore-transaction planned, and it fails with the 'is marked committed' line",
+    (_id, _label, shape) => {
+      const targetDir = transplant(shape.build().dir, makeFixture());
+      const plan = runRepair(targetDir, ["--plan"], STOPPED);
+      expect(plan.stderr, "no RF").not.toContain("ORBIT_UPDATE_FORWARD=yes");
+      expect(plan.stdout, "no update-unfinished").not.toContain(FINDING);
+      expect(planned(plan).filter((line) => line.startsWith("plan action=restore-transaction ")), planned(plan).join("\n")).toHaveLength(1);
+      const result = runRepair(targetDir, ["--execute", "--safe-only"], { ...STOPPED, input: "y\n" });
+      expect(result.stdout, result.stderr).toMatch(/^execute action=restore-transaction .*result=failed/mu);
+      expect(result.stderr).toContain(COMMITTED_LINE);
+      expect(result.stderr, "no RF").not.toContain("ORBIT_UPDATE_FORWARD=yes");
+      expect(existsSync(join(targetDir, STAGING, "committed")), "the staging folder left for the hand step").toBe(true);
+      expect(existsSync(join(targetDir, STAGING, "rollback", "original")), "its copy kept").toBe(true);
+    },
+  );
+
+  it("a staged <entry>.orbit-rollback.<digits> copy standing: the sign, so RF with the command and nothing offered", () => {
+    const shape = NO_RECORD_SHAPES.find((entry) => entry.forward);
+    const targetDir = transplant(shape.build().dir, makeFixture());
+    const before = treeSnapshot(targetDir);
+    expectNoRecordDetails(expectRF(targetDir, STOPPED, { parenthetical: false }), targetDir);
+    expect(treeSnapshot(targetDir)).toBe(before);
   });
 });
 

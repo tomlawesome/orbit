@@ -42,7 +42,7 @@
 //   do, the stale lock is cleared before the next run, since a stale lock is
 //   not this case and the next run would otherwise wait on it.
 
-import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { expect } from "vitest";
 
@@ -215,10 +215,72 @@ export const FOLDERS = [
       const folder = stoppedFolder();
       stagingFolder(folder, { marker: true, original: true });
       rmSync(folder.recordPath);
+      // The row 4 amendment: a sign of an unfinished update must stand too; update-added.list, in its record-less dated folder.
+      if (!existsSync(join(folder.datedDir, "update-added.list"))) writeFileSync(join(folder.datedDir, "update-added.list"), "", { mode: 0o600 });
       return folder;
     },
   },
 ];
+// --- row 4 amended: a committed staging folder with no record, by its signs ---------------------
+
+/**
+ * The staging-committed-no-record folder with no sign of an unfinished update or rollback: no orbit-install-backups/,
+ * no staged copy (the ordinary source is a finished install whose clean-up was killed).
+ */
+function committedNoRecord() {
+  const folder = stoppedFolder();
+  stagingFolder(folder, { marker: true, original: true });
+  rmSync(join(folder.dir, "orbit-install-backups"), { recursive: true, force: true });
+  for (const path of stagedCopies(folder.dir)) rmSync(join(folder.dir, path), { recursive: true, force: true });
+  return folder;
+}
+
+/**
+ * The amendment's four folders, each { id, label, forward (a sign stands, so both tools go forward), build() }. A
+ * record-less dated folder alone is not a sign; a staged copy is.
+ */
+export const NO_RECORD_SHAPES = [
+  {
+    id: "empty-dated-folder",
+    label: "a committed staging folder holding rollback/original, no record, an empty dated folder",
+    forward: false,
+    build: () => {
+      const folder = committedNoRecord();
+      mkdirSync(folder.datedDir, { recursive: true, mode: 0o700 });
+      return folder;
+    },
+  },
+  {
+    id: "originals-only",
+    label: "a committed staging folder holding rollback/original, no record, a dated folder holding only originals/",
+    forward: false,
+    build: () => {
+      const folder = committedNoRecord();
+      mkdirSync(join(folder.datedDir, "originals"), { recursive: true, mode: 0o700 });
+      cpSync(join(folder.dir, "docker-compose.yml"), join(folder.datedDir, "originals", "docker-compose.yml"), { preserveTimestamps: true });
+      return folder;
+    },
+  },
+  {
+    id: "no-backups-folder",
+    label: "a committed staging folder holding rollback/original, no record, no orbit-install-backups/",
+    forward: false,
+    build: committedNoRecord,
+  },
+  {
+    id: "staged-copy",
+    label: "a committed staging folder holding rollback/original, no record, no orbit-install-backups/, a staged <entry>.orbit-rollback.<digits> copy standing",
+    forward: true,
+    build: () => {
+      const folder = committedNoRecord();
+      cpSync(join(folder.dir, ".env-orbit"), join(folder.dir, ".env-orbit.orbit-rollback.424242"), { preserveTimestamps: true });
+      return folder;
+    },
+  },
+];
+/** The engine's refusal for a staging folder left behind (src/lib/target-identity.ts), its fixed words. */
+export const ENGINE_STAGING_REFUSAL = 'If it holds a "committed" marker the update finished: remove it once you have confirmed the deployment is working.';
+
 /** The folder most step tests run on: record-unusable (no guard, no usable record, Orbit stopped). */
 export const REPRESENTATIVE = FOLDERS.find((folder) => folder.id === "record-unusable");
 
