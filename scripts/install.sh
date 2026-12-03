@@ -474,7 +474,7 @@ update_forward_gone_path="" update_putting_back=0
 declare -a update_forward_fields=()
 update_classifying=0 update_classify_fd="" update_forward_phrase_text="" update_forward_version=""
 update_forward_active=0 update_forward_step="" update_forward_aside="" update_forward_guard_due=0
-update_forward_secrets_copy="" update_forward_said_not_needed=0 update_backup_keep_stopped=0
+update_forward_secrets_copy="" update_forward_clean=0 update_forward_reading_text="" update_forward_shown="" update_forward_said_not_needed=0 update_backup_keep_stopped=0
 
 # installer-ui.sh renders this script's own phases (build note F6). Here
 # it is sourced only from the deployment the engine has just committed,
@@ -5353,19 +5353,28 @@ update_forward_record_usable() {
 # update_classify: the full reading of the earlier records, in a subshell
 # that changes nothing (as a plan-only run reads), into
 # update_forward_state: nwb (update_forward_fields: code, marker reason,
-# phrase, records), carry (update_forward_carry_record), none, or refused
+# phrase, records), carry (update_forward_carry_record), none (with
+# update_forward_clean=1 when no unfinished update stands at all), or refused
 # (the reading refuses for another reason).
 update_classify() {
   local out="" status=0
   local -a parts=()
-  update_forward_state=none update_forward_carry_record="" update_forward_fields=()
+  update_forward_state=none update_forward_carry_record="" update_forward_fields=() update_forward_clean=0
   out="$(
     trap - EXIT INT TERM HUP
     exec {update_classify_fd}>&1 >/dev/null 2>&1
     update_classifying=1
     plan_only=1
     update_read_earlier_records
-    printf 'none' >&"$update_classify_fd"
+    # #1990: `none` with `clean` when no unfinished update stands at all (no
+    # record, no staging entry, no guard); a put-back says `none` alone.
+    update_read_staging
+    if ((${#update_others_seen[@]} == 0 && staging_count == 0)) &&
+      [[ ! -e "${target_dir}/${update_guard_name}" && ! -L "${target_dir}/${update_guard_name}" ]]; then
+      printf 'none\x1fclean' >&"$update_classify_fd"
+    else
+      printf 'none' >&"$update_classify_fd"
+    fi
   )" || status=$?
   if ((status != 0)); then
     update_forward_state=refused
@@ -5381,6 +5390,7 @@ update_classify() {
       update_forward_state=carry
       update_forward_carry_record="${parts[1]:-}"
       ;;
+    none) [[ "${parts[1]:-}" != clean ]] || update_forward_clean=1 ;;
   esac
   return 0
 }
@@ -5577,6 +5587,10 @@ update_forward_main() {
   [[ "$update_forward_state" != nwb ]] || update_forward_consented || update_refuse_forward "${update_forward_fields[@]}"
   update_forward_set_version
   update_forward_checks
+  # #1990: what the person is shown and consents to, read again under the
+  # deploy lock (update_forward_recheck).
+  update_forward_reading
+  update_forward_shown="$update_forward_reading_text"
   # Room and hard links, as any update, when the database answers;
   # otherwise in step 5.
   if [[ "$update_forward_db_down" != 1 ]]; then
@@ -5851,10 +5865,67 @@ update_forward_start_step() {
   update_app_gate "$resolved_reference" 0 || fail "${gate_message:-Orbit did not report ready}"
 }
 
+# update_forward_reading: the reading a forward run went on from, as one
+# text, into update_forward_reading_text: the state, every field (code,
+# marker reason, phrase, records), the carried record, whether .orbit-secrets
+# stands and the staged copy the checks chose for it, and every record the
+# reading finds (orbit-install-backups/*/update-record), so a dated folder
+# renamed since stops the run too.
+update_forward_reading() {
+  local sep=$'\x1f' secrets=no field saved_options
+  local -a records=()
+  [[ ! -e "${target_dir}/.orbit-secrets" && ! -L "${target_dir}/.orbit-secrets" ]] || secrets=yes
+  update_forward_reading_text="${update_forward_state}${sep}${update_forward_carry_record}${sep}${secrets}${sep}${update_forward_secrets_copy}"
+  for field in ${update_forward_fields[@]+"${update_forward_fields[@]}"}; do update_forward_reading_text+="${sep}${field}"; done
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  records=("${target_dir}"/orbit-install-backups/*/update-record)
+  eval "$saved_options"
+  update_forward_reading_text+="${sep}records"
+  for field in ${records[@]+"${records[@]}"}; do update_forward_reading_text+="${sep}${field}"; done
+}
+
+# update_forward_changed: the folder is not as it was consented to; the lock
+# goes and the run stops, nothing changed.
+update_forward_changed() {
+  deploy_lock_release || true
+  fail_with failure retry "The folder changed while this run waited for the deploy lock, so the fresh install did not start; nothing was changed. Run the update again."
+}
+
+# update_forward_recheck (#1990), under the deploy lock, before the first
+# step: the folder is read again by the same reading that chose the forward
+# run, and section 4's checks run again (in a subshell that says nothing and
+# leaves the lock to this run). With no unfinished update left at all
+# (another run finished it) the run says so and ends, exit 0. The consent
+# covered the reading shown (update_forward_shown, taken once the checks
+# passed, before the plan run and the question), so anything but that same
+# reading stops the run (update_forward_changed). Changes nothing.
+update_forward_recheck() {
+  local copy checked_fd
+  update_classify
+  if [[ "$update_forward_state" == none ]]; then
+    [[ "$update_forward_clean" == 1 ]] || update_forward_changed
+    deploy_lock_release || true
+    flush_pending_ui_events
+    printf 'Orbit installer: another run has already finished this; nothing needs doing, and nothing was changed.\n' >&2 || true
+    exit 0
+  fi
+  copy="$(
+    trap - EXIT INT TERM HUP
+    deploy_lock_held=0
+    exec {checked_fd}>&1 >/dev/null 2>&1
+    update_forward_checks
+    printf '%s' "$update_forward_secrets_copy" >&"$checked_fd"
+  )" || update_forward_changed
+  update_forward_secrets_copy="$copy"
+  update_forward_reading
+  [[ "$update_forward_reading_text" == "$update_forward_shown" ]] || update_forward_changed
+}
+
 # update_forward_run: the steps, from the top or, carried on, from the one
 # the record names; then done (F5). Never returns.
 update_forward_run() {
-  local saved_backup_dir="$backup_dir" dir step from=0 index quoted_aside quoted_backup shown sep=$'\x1f'
+  local saved_backup_dir="$backup_dir" dir step from=0 index quoted_aside quoted_backup
   local -a steps=()
   read -r -a steps <<<"$update_forward_steps"
   installer_ui_phase=backup
@@ -5863,37 +5934,7 @@ update_forward_run() {
   # stands (two runs that both answered at the question).
   deploy_lock_take || fail_with failure retry "The deploy lock could not be taken; nothing was changed."
   update_forward_no_live_record
-  # #1990: the folder classified again, by the same reading, under the lock:
-  # another forward run may have finished it since this one's answer. The
-  # consent covered the state shown, so only that same state goes on.
-  shown="${update_forward_state}${sep}${update_forward_fields[0]:-}${sep}${update_forward_carry_record}"
-  update_classify
-  case "$update_forward_state" in
-    nwb | carry)
-      # The same state, and section 4's checks pass again, read in a subshell
-      # that says nothing and leaves the lock to this run.
-      if [[ "${update_forward_state}${sep}${update_forward_fields[0]:-}${sep}${update_forward_carry_record}" != "$shown" ]] ||
-        ! (
-          trap - EXIT INT TERM HUP
-          deploy_lock_held=0
-          exec >/dev/null 2>&1
-          update_forward_checks
-        ); then
-        deploy_lock_release || true
-        fail_with failure retry "The folder changed while this run waited for the deploy lock, so the fresh install did not start; nothing was changed. Run the update again."
-      fi
-      ;;
-    none)
-      deploy_lock_release || true
-      flush_pending_ui_events
-      printf 'Orbit installer: another run has already finished this; nothing needs doing, and nothing was changed.\n' >&2 || true
-      exit 0
-      ;;
-    *)
-      deploy_lock_release || true
-      fail_with failure retry "The folder changed while this run waited for the deploy lock, so the fresh install did not start; nothing was changed. Run the update again."
-      ;;
-  esac
+  update_forward_recheck
   if [[ "$update_forward_state" == carry ]]; then
     update_parse_record "$update_forward_carry_record" || fail_with failure retry "The forward run's record could not be read again; nothing was changed."
     dir="${update_forward_carry_record%/update-record}"
