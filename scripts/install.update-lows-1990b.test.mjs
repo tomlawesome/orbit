@@ -10,7 +10,7 @@
 //     The entry is made by FAKE_RM_STAGING_HOOK, a command the fake `rm` runs right after it removed a staging
 //     entry (install-test-support.mjs); no wait, sleep or timer.
 // D3  the put-back's opening line ends "...it does not update."; a healthy put-back says on its closing lines
-//     `Orbit installer: run the update again to update to <to-version>.`; a not-ready one (#2050) says N1p to N5 and
+//     `Orbit installer: run the update again to update to <to-version>. Keep the lines above if you ask for help.` (#1990 L3); a not-ready one (#2050) says N1p to N5 and
 //     never "run the update again".
 //
 // Choices made here, where the spec gives no exact form:
@@ -207,7 +207,7 @@ const OPENING = new RegExp(
   `^Orbit installer: an earlier update in this folder, to ${esc(TO)}, did not finish, and the backup its record names, (.+), is not there\\. The new version was never started, so your data is as it was: this run puts the previous version, ${esc(FROM)}, back; it does not update\\.$`,
   "u",
 );
-const CLOSING = `Orbit installer: run the update again to update to ${TO}.`;
+const CLOSING = `Orbit installer: run the update again to update to ${TO}. Keep the lines above if you ask for help.`;
 const AGAIN = /run the update again/iu;
 const unattended = (folder, extra = {}) => updateDetached(folder.dir, { TZ: "UTC", ...extra });
 
@@ -258,7 +258,7 @@ describe("install.sh --update: a put-back holds off while a staging entry appear
 });
 
 describe("install.sh --update: a put-back never gives two next steps (#1990 D3)", () => {
-  it("the opening line ends at \"it does not update.\"; a healthy put-back closes with `run the update again to update to <to-version>.`", () => {
+  it("the opening line ends at \"it does not update.\"; a healthy put-back closes with `run the update again to update to <to-version>. Keep the lines above if you ask for help.`", () => {
     const folder = putBackFolder();
     const result = unattended(folder);
     expect(rollbackLineOf(result.stdout), result.stderr).toMatch(/^update rollback result=complete /u);
