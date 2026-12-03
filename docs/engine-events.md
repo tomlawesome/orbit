@@ -1294,6 +1294,16 @@ no secret is made; until the owner decides which batch it belongs to,
 `--execute` reports it `skipped` and writes nothing. It blocks `start-services`
 and `recreate-services` like the other `secret-*` findings.
 
+`secret-missing target=vapid-private-key` (#2053, `severity=warn`): the
+push-notification key file is absent or empty. It is always planned `manual`,
+never `regenerate-secret`, because the key is half of a pair whose other half
+is `VAPID_PUBLIC_KEY` in `.env-orbit`. The stderr line says to put back a kept
+copy of the file, or, with no copy, to run `bash scripts/configure.sh`, which
+makes a new pair, then update. `--execute` reports it `skipped` and writes
+nothing. It blocks `start-services` and `recreate-services` like the other
+`secret-*` findings. A wrong type or mode is `secret-permissions`, fixed by
+`fix-permissions` like any other secret. The diagnosis now counts 21 checks.
+
 `services-not-running` (#1535): a required service's container (`orbit-db`,
 `orbit-app`) is absent or not running. It replaces `database-unreachable` when
 the database container is absent or stopped; `database-unreachable` now means

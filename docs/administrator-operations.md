@@ -437,6 +437,16 @@ itself, so a different path for them in `.env-orbit` is not used. For any
 other `_FILE` setting, create the file yourself and add a matching read-only
 secret mount to the Compose service.
 
+If the private push key file (`.orbit-secrets/vapid-private-key`) is lost or
+empty, Orbit does not start, and Repair reports it but never makes a new one:
+the key is half of a pair whose other half is `VAPID_PUBLIC_KEY` in
+`.env-orbit`. If you kept a copy of the secrets folder, put the file back with
+mode 600 and nothing else changes. With no copy, run
+`bash scripts/configure.sh`, which makes a new pair and records both halves,
+then update so the app container is recreated with the new public key. No
+stored data is lost, but every browser's push subscription stops working
+until that browser subscribes again.
+
 In the table, "Orbit" means the Orbit container, which also runs the
 notification scheduler; there is no separate worker. A "digest" is a build's
 fingerprint: it identifies one exact build and nothing else. The "document

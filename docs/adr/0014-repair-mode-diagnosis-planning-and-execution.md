@@ -198,6 +198,14 @@ mutation code. `regenerate-secret` additionally keeps its retention guards:
 a document volume is retained — regeneration is only planned where it cannot
 invalidate retained encrypted, session or database state.
 
+Note (#2053): the private push-notification key, `vapid-private-key`, is a
+fourth generated file that Repair checks like the other secrets
+(`secret-missing`, `secret-permissions`) and never regenerates. It is half of
+a pair whose public half is `VAPID_PUBLIC_KEY` in `.env-orbit`, and only the
+engine behind `configure.sh` makes a pair, so a missing key is always planned
+`manual`: put back a kept copy, or run `bash scripts/configure.sh`, then
+update.
+
 ### 6. The credential checkpoint and the 28P01 recovery path
 
 The checkpoint for credential rotation is a credential checkpoint, not a data
