@@ -4007,8 +4007,9 @@ update_guard_remove() {
 # gets the entries (keys, relative), update_staged_parents the real folders
 # that hold them, update_staged_folders the listed entries that are real
 # folders; a folder that is missing, or a link, holds no staged copy the
-# rollback made. Fails closed: status 1 when a files/ copy cannot be read
-# in full. Reads only.
+# rollback made. Fails closed: status 1 when a files/ copy,
+# orbit-install-backups/ or a real dated folder in it cannot be read in
+# full. Reads only.
 update_staged_search() {
   local path parent copy
   local -A seen=()
@@ -4019,6 +4020,13 @@ update_staged_search() {
     update_staged_entries["$path"]=1
     [[ ! -d "${target_dir}/${path}" || -L "${target_dir}/${path}" ]] || update_staged_folders+=("${target_dir}/${path}")
   done
+  # orbit-install-backups/ and each real dated folder in it must be listed
+  # in full, or a files/ copy could be missed (#1990 L1); links are not
+  # followed, and a missing orbit-install-backups/ holds no copy.
+  copy="${target_dir}/orbit-install-backups"
+  if [[ -d "$copy" && ! -L "$copy" ]]; then
+    held_capture 0 find "$copy" -mindepth 1 -maxdepth 2 -printf '' || return 1
+  fi
   for copy in "${target_dir}"/orbit-install-backups/*/files; do
     [[ -d "$copy" && ! -L "$copy" ]] || continue
     held_capture 0 find "$copy" -mindepth 1 \( -path "${copy}/.orbit-secrets" -prune -printf '%P\n' \) \
@@ -4713,6 +4721,10 @@ update_read_earlier_records() {
     fi
     return 0
   fi
+  # #1990 L1: an orbit-install-backups/ that cannot be listed in full may
+  # hide a record, which cannot then be shown dead; repair.sh holds it the
+  # same way (update_unfinished_today).
+  find "$root" -mindepth 1 -maxdepth 1 -printf '' 2>/dev/null || update_refuse_unreadable "$root"
   saved_options="$(shopt -p nullglob)" || true
   shopt -s nullglob
   records=("$root"/*/update-record)
@@ -7191,7 +7203,7 @@ update_rollback_report() {
     fi
     # #1990 D3: a put-back's next step is the update it did not make.
     if [[ "${update_putting_back:-0}" == 1 ]]; then
-      printf 'Orbit installer: run the update again to update to %s.\n' "$update_plan_to" >&2 || true
+      printf 'Orbit installer: run the update again to update to %s. Keep the lines above if you ask for help.\n' "$update_plan_to" >&2 || true
     else
       printf 'Orbit installer: nothing more to do now. Run the update again later; keep the lines above if you ask for help.\n' >&2 || true
     fi

@@ -4149,7 +4149,8 @@ check_update_unfinished() {
 # depth; install.sh keeps the same search, sharing no code. A folder that is
 # missing, or a link, holds no staged copy the rollback made. Prints each
 # staged copy found, one per line; fails closed: status 1 when a folder it
-# reads, a files/ copy included, cannot be read in full. Reads only.
+# reads, a files/ copy, orbit-install-backups/ or a real dated folder in
+# it included, cannot be read in full. Reads only.
 update_staged_copies() {
   local path parent copy out=""
   local -a parents=() folders=()
@@ -4158,6 +4159,13 @@ update_staged_copies() {
     listed["$path"]=1
     [[ ! -d "${repo_dir}/${path}" || -L "${repo_dir}/${path}" ]] || folders+=("${repo_dir}/${path}")
   done
+  # orbit-install-backups/ and each real dated folder in it must be listed
+  # in full, or a files/ copy could be missed (#1990 L1); links are not
+  # followed, and a missing orbit-install-backups/ holds no copy.
+  copy="${repo_dir}/orbit-install-backups"
+  if [[ -d "$copy" && ! -L "$copy" ]]; then
+    find "$copy" -mindepth 1 -maxdepth 2 -printf '' 2>/dev/null || return 1
+  fi
   for copy in "${repo_dir}"/orbit-install-backups/*/files; do
     [[ -d "$copy" && ! -L "$copy" ]] || continue
     out="$(find "$copy" -mindepth 1 \( -path "${copy}/.orbit-secrets" -prune -printf '%P\n' \) \
@@ -4431,6 +4439,13 @@ update_unfinished_today() {
   update_unfinished_journal=0
   update_unfinished_gone="" update_unfinished_gone_record=""
   [[ -d orbit-install-backups && ! -L orbit-install-backups ]] || return 0
+  # #1990 L1: an orbit-install-backups/ that cannot be listed in full may
+  # hide a record, which cannot then be shown dead: held as a record that
+  # cannot be read is.
+  if ! find orbit-install-backups -mindepth 1 -maxdepth 1 -printf '' 2>/dev/null; then
+    update_unfinished_unreadable="orbit-install-backups"
+    return 0
+  fi
   shopt -s nullglob dotglob
   records=(orbit-install-backups/*/update-record)
   # install.sh's glob (update_read_staging).
