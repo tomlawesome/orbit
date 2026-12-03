@@ -4458,7 +4458,12 @@ update_unfinished_today() {
       update_unfinished_restore_ok=1
       printf -v quoted_backup '%q' "${backup//[[:cntrl:]]/}"
       update_unfinished_text="An update in this folder did not finish (its record, ${path}, says ${state//[^a-z-]/}). Run the update again from this folder: it carries that update on, or puts the previous version back; its backup ${quoted_backup} is the way back. If the update says a newer version has been released, run the command it prints."
-      ((gone == 0)) || update_unfinished_gone="$backup" update_unfinished_gone_record="$path"
+      if ((gone == 1)) && [[ "$state" == committed ]]; then
+        # #2028 case 5: the update removes the copy and puts the previous version back.
+        update_unfinished_text="An update in this folder did not finish, and the backup its record names, ${quoted_backup}, is not there. The new version was never started. Run the update again from this folder: it puts the previous version back; then run it once more to update."
+      elif ((gone == 1)); then
+        update_unfinished_gone="$backup" update_unfinished_gone_record="$path"
+      fi
     elif [[ "$state" != backed-up && "$unmarked_one" == 1 ]] &&
       [[ ! -e "${staging[0]}/rollback/original.partial" && ! -L "${staging[0]}/rollback/original.partial" ]] &&
       is_real_non_symlink_directory "${staging[0]}/rollback/original" &&
@@ -4478,10 +4483,10 @@ update_unfinished_today() {
     else
       printf -v quoted_backup '%q' "${backup//[[:cntrl:]]/}"
       update_unfinished_text="An update in this folder did not finish (its record, ${path}, says ${state//[^a-z-]/}). Run the update again from this folder: it carries that update on, or puts the previous version back; its backup ${quoted_backup} is the way back. If the update says a newer version has been released, run the command it prints."
-      if ((gone == 1)) && [[ "$state" == committed ]] && ((${#staging[@]} == 0)); then
+      if ((gone == 1)) && update_put_back_shape "$state" "$dir"; then
         # #2028 case 5: the update puts the previous version back itself.
         update_unfinished_text="An update in this folder did not finish, and the backup its record names, ${quoted_backup}, is not there. The new version was never started. Run the update again from this folder: it puts the previous version back; then run it once more to update."
-      elif ((gone == 1)); then
+      elif ((gone == 1)) && [[ "$state" != committed && "$state" != backed-up ]]; then
         update_unfinished_gone="$backup" update_unfinished_gone_record="$path"
       fi
     fi
@@ -4490,6 +4495,40 @@ update_unfinished_today() {
   # back, restore-transaction too.
   [[ -z "$update_unfinished_live_pid" && -z "$update_unfinished_unreadable" ]] || update_unfinished_restore_ok=0
   return 0
+}
+
+# update_put_back_shape <state> <dated folder>: #2028 case 5, a dead record
+# whose backup is gone in a shape the update puts back (the new version never
+# started): `committed` or `backed-up`, and the staging entries as
+# install.sh's resume accepts them before its backup check: none; one marked
+# folder holding no rollback/original (`committed`, or `backed-up` with its
+# files/), or a signed copy (`committed`: a copy of the new files;
+# `backed-up` with no files/: the commit's last move); for `committed`, Q's
+# unfinished copy or an old-layout copy matching the folder. Reads only; the
+# same shapes as install.sh's (update_read_earlier_records, then
+# update_put_back); the two share no code.
+update_put_back_shape() {
+  local entry
+  local -a staging=()
+  [[ "$1" == committed || "$1" == backed-up ]] || return 1
+  shopt -s nullglob dotglob
+  staging=(.orbit-install-staging*)
+  shopt -u nullglob dotglob
+  ((${#staging[@]} > 0)) || return 0
+  ((${#staging[@]} == 1)) && is_real_non_symlink_directory "${staging[0]}" || return 1
+  entry="${staging[0]}"
+  if is_regular_non_symlink_file "$entry/committed"; then
+    if ! update_aside_holds_original "$entry"; then
+      [[ "$1" == committed || -e "$2/files" || -L "$2/files" ]]
+      return
+    fi
+    staging_copy_signed "$entry" || return 1
+    [[ "$1" == committed || ( ! -e "$2/files" && ! -L "$2/files" ) ]]
+    return
+  fi
+  [[ "$1" == committed && ! -e "$entry/committed" && ! -L "$entry/committed" ]] || return 1
+  ! staging_unfinished_copy "$entry" || return 0
+  staging_copy_unverified "$entry" && restore_transaction_copy_matches_live "$entry"
 }
 
 # update_unfinished_step <line> <class>: a line as a manual step; line RF

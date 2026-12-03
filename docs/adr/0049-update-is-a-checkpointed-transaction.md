@@ -229,11 +229,13 @@ once Compose had started.
     rollback whose record no longer matches the folder, a record that cannot
     be used beside a rollback sign, a guard alone, a staging folder in a
     shape no update leaves, a committed staging folder holding
-    `rollback/original` with no record, an update whose backup is gone (any
-    unfinished record but the `committed` one below, or a rollback that
-    still has to restore). A `committed` record whose backup is gone,
-    with no staging entry, is not one: the new version never started, so
-    the update puts the previous version back as a rollback that reached
+    `rollback/original` with no record, an update whose backup is gone (a
+    `started` record, or a rollback that still has to restore). A
+    `committed` or `backed-up` record whose backup is gone is not one: the
+    new version never started, so once the staging entry beside it is
+    settled as the take-over settles it (ruling Q's copy, a marked staging
+    folder or a matching old-layout copy removed; a differing one keeps
+    #2010's refusal) the update puts the previous version back as a rollback that reached
     only `committed`, with no restore and no question, and says to run it
     again. In the states above the update installs the
     current release fresh over the folder, with consent only:

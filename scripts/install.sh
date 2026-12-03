@@ -4227,15 +4227,17 @@ update_journal_is_another_installs() {
 # nothing), whether the backup is restored again, consent when it is, then
 # #1987's rollback run again from its first step under this run's pid, and
 # its lines. Never returns: the run ends there, and never goes on to update.
-# `put-back` (#2028 case 5): a dead `committed` record whose backup is gone,
-# rolled back as a rollback that reached only `committed` (from its first
-# step, no restore, no question), with section 5's line.
+# `put-back` (#2028 case 5, from update_put_back, which has said its line
+# and settled the staging folder): a dead `committed` or `backed-up` record
+# whose backup is gone, rolled back as a rollback that reached only
+# `committed` (from its first step, no restore, no question), the resume's
+# checks not made again.
 update_finish_rollback() {
   local dir="$1" put_back="${2:-}" step="${ur[step]:-}" reached="${ur[reached]:-}" from_image="${ur[from-image]:-}" to_image="${ur[to-image]:-}"
   local backup="${ur[backup]:-}" volume="${ur[database-volume]:-}" to_version="${ur[to-version]:-}" live_image="" restore=0
   local from_version=none taken="an unknown time" mtime command quoted_dir quoted_backup="" saved_options answer="" yes=0
   local terminal_fd="" saved_terminal="" data_sentence="" backup_folder="$update_backup_dir" journal_folder="" record_text="" claimed=0
-  local others_folder="" volume_known=0 quoted_gone
+  local others_folder="" volume_known=0
   local -a staging_entries=()
   to_version="${to_version//[[:cntrl:]]/}"
   [[ -z "${ur[database-volume]+set}" ]] || volume_known=1
@@ -4260,16 +4262,20 @@ update_finish_rollback() {
   fi
   # The copy of the previous files (#1987 decision 5), and the live image
   # one of the record's two.
-  update_files_copy_matches "${dir}/files" "$from_image" || update_no_way_back rollback-stopped files-copy "${dir}/update-record"
-  if read_environment_value_into ORBIT_IMAGE 2>/dev/null; then live_image="$environment_value"; fi
-  [[ -n "$live_image" ]] && [[ "$live_image" == "$from_image" || ( -n "$to_image" && "$live_image" == "$to_image" ) ]] ||
-    update_no_way_back rollback-stopped live-image "${dir}/update-record"
+  # A put-back: the resume's own checks (the files copy, the live image, the
+  # staging folder, settled since) were made before it was chosen.
+  if [[ "$put_back" != put-back ]]; then
+    update_files_copy_matches "${dir}/files" "$from_image" || update_no_way_back rollback-stopped files-copy "${dir}/update-record"
+    if read_environment_value_into ORBIT_IMAGE 2>/dev/null; then live_image="$environment_value"; fi
+    [[ -n "$live_image" ]] && [[ "$live_image" == "$from_image" || ( -n "$to_image" && "$live_image" == "$to_image" ) ]] ||
+      update_no_way_back rollback-stopped live-image "${dir}/update-record"
+  fi
   # T: no staging folder here, or the guard alone in its exact shape.
   saved_options="$(shopt -p nullglob)" || true
   shopt -s nullglob
   staging_entries=(.orbit-install-staging*)
   eval "$saved_options"
-  if ((${#staging_entries[@]} > 0)); then
+  if [[ "$put_back" != put-back ]] && ((${#staging_entries[@]} > 0)); then
     # An emptied guard is one whose removal stopped part way, and a half-made
     # one a run killed inside update_guard_make left: this run removes the
     # one, or fills the other again.
@@ -4330,13 +4336,7 @@ update_finish_rollback() {
   # 3. Consent, only when the backup is restored. A --plan run never acts.
   command="./update.sh"
   ((restore == 0)) || command="ORBIT_FINISH_ROLLBACK=yes ./update.sh"
-  printf -v quoted_gone '%q' "${backup//[[:cntrl:]]/}"
   if [[ "$plan_only" == 1 ]]; then
-    if [[ "$put_back" == put-back ]]; then
-      rollback_recovery_command="$command"
-      update_refuse_earlier retry "an earlier update in this folder, to ${to_version}, did not finish, and the backup its record names, ${quoted_gone}, is not there. The new version was never started, so your data is as it was. Nothing was changed. To put the previous version, ${from_version}, back, run the command below from this folder; then run it once more to update.
-Orbit installer:   ${command}"
-    fi
     update_refuse_finish "$to_version" "$data_sentence" "$command"
   fi
   if ((restore == 1)); then
@@ -4363,9 +4363,8 @@ Orbit installer:   ${command}"
       update_refuse_finish "$to_version" "$data_sentence" "$command"
     fi
   elif [[ "$put_back" == put-back ]]; then
-    [[ "$update_forward_not_needed_due" != 1 ]] || update_forward_say_not_needed
-    printf 'Orbit installer: an earlier update in this folder, to %s, did not finish, and the backup its record names, %s, is not there. The new version was never started, so your data is as it was: this run puts the previous version, %s, back; it does not update. Run the update again afterwards.\n' \
-      "$to_version" "$quoted_gone" "$from_version" >&2 || true
+    # update_put_back said its line.
+    :
   else
     printf 'Orbit installer: an earlier update in this folder, to %s, failed, and putting the previous version, %s, back was interrupted. This run finishes that; it does not update. Your data is not changed.\n' \
       "$to_version" "$from_version" >&2 || true
@@ -4623,7 +4622,7 @@ update_read_earlier_records() {
   if [[ "$mode" == probe ]]; then
     for path in "${active[@]}"; do
       # #2028 case 5: a put-back is done here too, before the pull.
-      if update_parse_record "$path" && { [[ "${ur[state]:-}" == rolling-back ]] || update_put_back_due; }; then rolling=1; fi
+      if update_parse_record "$path" && { [[ "${ur[state]:-}" == rolling-back ]] || update_put_back_due "${path%/update-record}"; }; then rolling=1; fi
     done
     if ((rolling == 0)); then
       update_refuse_guard_alone
@@ -4754,11 +4753,19 @@ update_read_earlier_records() {
   [[ -n "${ur[to-image]:-}" && "${ur[to-image]}" == "$live_image" ]] ||
     update_refuse_unmatched live-image "$path"
   # Never resumed without its recovery point. #2028 case 5: with the backup
-  # gone, a `committed` record (the new version never started) is put back;
-  # any other is the no-way-back state backup-gone (no #2021 marker).
+  # gone, a `committed` or `backed-up` record (the new version never
+  # started), in a shape the resume accepts, is put back; any other is the
+  # no-way-back state backup-gone (no #2021 marker).
   update_resume_backup="${ur[backup]:-}"
   if update_backup_gone "$update_resume_backup"; then
-    ! update_put_back_due || update_put_back "$dir"
+    if [[ "$state" == committed || "$state" == backed-up ]]; then
+      # #2010: U keeps its refusal, checked here as below.
+      if [[ "$update_resume_staging_action" == unverified ]] && ! update_copy_matches_live "$staging_path"; then
+        update_refuse_unverified "$staging_path"
+      fi
+      update_resume_staging="$staging_path"
+      update_put_back "$dir" "$files"
+    fi
     update_forward_gone_path="$update_resume_backup"
     update_no_way_back backup-gone "" "$path"
   fi
@@ -4799,20 +4806,51 @@ update_backup_gone() {
   [[ "$1" != /* || "$1" == *[[:cntrl:]]* ]] || ! is_regular_non_symlink_file "$1"
 }
 
-# update_put_back_due: the record in ur is #2028 case 5's put-back: state
-# `committed`, its backup gone, no staging entry beside it (the reading's
-# update_read_staging).
+# update_put_back_due <dir>: the probe's test (the record in ur, in <dir>)
+# for #2028 case 5's put-back, done before the pull: the backup gone, the
+# record `committed`, or `backed-up` with its files/ or a marked staging
+# folder (so Q's copy beside a `backed-up` record, which the reading
+# removes for a fresh update, is never removed before the pull). The
+# reading decides; this only lets the probe read on.
 update_put_back_due() {
-  [[ "${ur[state]:-}" == committed ]] && ((staging_count == 0)) && update_backup_gone "${ur[backup]:-}"
+  local entry
+  update_backup_gone "${ur[backup]:-}" || return 1
+  [[ "${ur[state]:-}" != committed ]] || return 0
+  [[ "${ur[state]:-}" == backed-up ]] || return 1
+  [[ ! -e "$1/files" && ! -L "$1/files" ]] || return 0
+  for entry in .orbit-install-staging*; do
+    [[ ! -f "${entry}/committed" || -L "${entry}/committed" ]] || return 0
+  done
+  return 1
 }
 
-# update_put_back <dir>: puts the previous version back (ruling S's run,
+# update_put_back <dir> <files copy>: #2028 case 5, the new version never
+# started and the backup gone: the line, then (not on a plan-only run,
+# which changes nothing) the staging folder settled as the take-over
+# settles it (update_settle_staging) and the previous version put back as
+# a rollback that reached only `committed` (update_finish_rollback,
 # put-back). While update_classify reads, no forward is needed here.
 update_put_back() {
+  local from_version=none quoted
   if [[ "$update_classifying" == 1 ]]; then
     printf 'none' >&"$update_classify_fd"
     exit 0
   fi
+  if read_environment_value_into ORBIT_CONFIG_APPLIED_VERSION "${2}/.env-orbit" 2>/dev/null &&
+    [[ "$environment_value" =~ $semver_pattern ]]; then
+    from_version="$environment_value"
+  fi
+  printf -v quoted '%q' "${update_resume_backup//[[:cntrl:]]/}"
+  [[ "$update_forward_not_needed_due" != 1 ]] || update_forward_say_not_needed
+  printf 'Orbit installer: an earlier update in this folder, to %s, did not finish, and the backup its record names, %s, is not there. The new version was never started, so your data is as it was: this run puts the previous version, %s, back; it does not update. Run the update again afterwards.\n' \
+    "${ur[to-version]//[[:cntrl:]]/}" "$quoted" "$from_version" >&2 || true
+  if [[ "$plan_only" == 1 ]]; then
+    rollback_recovery_command="./update.sh"
+    update_refuse_earlier retry "this was a plan-only run, so nothing was changed. To put the previous version back, run the command below from this folder.
+Orbit installer:   ./update.sh"
+  fi
+  update_resume_dir="$1"
+  update_settle_staging
   update_finish_rollback "$1" put-back
 }
 
@@ -4919,17 +4957,16 @@ update_say_still_unfinished() {
     "$update_to_version" "${update_resume_backup//[[:cntrl:]]/}" >&2 || true
 }
 
-# update_take_over_record: G's resume, before the plan run, whose engine
-# refuses a folder with a staging folder in it. Under the deploy lock, each
-# checked again first: the commit's last move (rollback/original to the
-# record's files/, one rename), then the marked staging folder that holds
-# nothing to restore from. Then the record is this run's: written with its
-# pid (backed-up becomes committed), and the record this run wrote for
-# itself removed with its dated folder. The rollback is armed only once the
-# plan has passed: a No at the review, or a refusal, leaves the record for
-# the next run to resume, and never restores anything unasked.
-update_take_over_record() {
-  local own_record="$update_record" own_dir="$update_record_dir" staging="$update_resume_staging" ok=1 quoted new_state="$update_resume_state"
+# update_settle_staging: the take-over's staging step, also #2028 case 5's
+# put-back's (update_put_back): under the deploy lock, the staging folder
+# the reading named (update_resume_staging) is read again and settled as
+# update_resume_staging_action says: finish (the commit's last move, one
+# rename into the record's files/), unfinished (Q: removed), unverified
+# (#2010: P removed, U refused), remove or discard (a marked folder holding
+# nothing to restore from, or only a copy of the new files). Nothing to do
+# without an action. A refusal changes nothing it has not settled.
+update_settle_staging() {
+  local staging="$update_resume_staging" ok=1 quoted
   local files="${update_resume_dir}/files"
   if [[ -n "$update_resume_staging_action" ]]; then
     printf -v quoted '%q' "$staging"
@@ -4977,6 +5014,20 @@ update_take_over_record() {
     [[ "$update_resume_staging_action" != unfinished ]] || update_say_unfinished_copy_removed "$quoted"
     [[ "$update_resume_staging_action" != unverified ]] || update_say_unverified_removed "$quoted"
   fi
+}
+
+# update_take_over_record: G's resume, before the plan run, whose engine
+# refuses a folder with a staging folder in it. Under the deploy lock, each
+# checked again first: the commit's last move (rollback/original to the
+# record's files/, one rename), then the marked staging folder that holds
+# nothing to restore from. Then the record is this run's: written with its
+# pid (backed-up becomes committed), and the record this run wrote for
+# itself removed with its dated folder. The rollback is armed only once the
+# plan has passed: a No at the review, or a refusal, leaves the record for
+# the next run to resume, and never restores anything unasked.
+update_take_over_record() {
+  local own_record="$update_record" own_dir="$update_record_dir" new_state="$update_resume_state"
+  update_settle_staging
   # A temporary record file a killed run left before its rename: that run
   # is dead (its record is being taken over), and it was never a record.
   rm -f -- "${update_resume_dir}"/update-record.?????? 2>/dev/null || true

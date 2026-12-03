@@ -361,7 +361,8 @@ gone, it also says: "If that backup was only moved, or its disk is not
 attached, put it back and run the update again instead."
 
 If the backup is gone but the new version was never started, there is no
-dead end: the update puts the previous version back itself, asks nothing,
+dead end: the update clears away any unfinished working copy the stopped
+update left, puts the previous version back itself, asks nothing,
 restores no data, and tells you to run the update again afterwards.
 
 The refusal looks like this:

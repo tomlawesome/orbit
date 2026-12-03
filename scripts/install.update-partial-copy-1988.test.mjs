@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { copyInstalledFolder, makePreprovisionedDeployment, makeTarget, repositoryRoot, runInstall, runInstallSignalled, scratchDir } from "./install-test-support.mjs";
+import { copyInstalledFolder, makePreprovisionedDeployment, makeTarget, repositoryRoot, runInstall, runInstallSignalled, scratchDir, terminalFailure } from "./install-test-support.mjs";
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims } from "./repair-priv-shims.mjs";
 import { WAITING_LINE, envImage, installed, update, updateEnv } from "./install-update-1987-fixture.mjs";
@@ -20,10 +20,12 @@ import {
   stderrOrbit,
   stoppedFolder,
   stoppedRecords,
+  recoveryCommands,
   updateRecords,
   writeRecord,
 } from "./install-update-1988-fixture.mjs";
 import { TO } from "./install-update-1987-fixture.mjs";
+import { F1, F1_COMMAND, FORWARD_COMMAND } from "./update-forward-2028-fixture.mjs";
 
 // #1988 rulings Q (a copy of the originals stopped part way is never restored
 // from) and R (leftovers in a set-aside folder are offered, never removed
@@ -192,13 +194,26 @@ describe("a stopped copy of the originals under a committed or started record (#
       },
       "more than one staging folder": (staging) => cpSync(staging, `${staging}2`, { recursive: true }),
     };
+    // #2028 (section 4, `staging-unknown`): a staging shape with no step of its own gets F1 and the forward command in
+    // place of #2021's line (action=retry); the marker below is still written first. Only the committed marker beside
+    // original.partial is a shape with a step of its own (#2021's), so its refusal is today's.
+    const ownStep = new Set(["a committed marker beside original.partial"]);
     it.each(Object.keys(near))("%s", (name) => {
       const folder = killedFolder();
       near[name](folder.staging);
       const before = exactTree(folder.dir);
       const result = update(folder.dir);
       expect(result.status).toBe(1);
-      expect(stderrOrbit(result)).toContain(refusalLine("staging-folder"));
+      if (ownStep.has(name)) {
+        expect(stderrOrbit(result)).toContain(refusalLine("staging-folder"));
+      } else {
+        const lines = stderrOrbit(result);
+        const at = lines.findIndex((line) => F1(["staging-unknown"]).test(line));
+        expect(at, `F1 (staging-unknown) in\n${lines.join("\n")}`).toBeGreaterThanOrEqual(0);
+        expect(lines[at + 1], "the command, on the line after").toBe(F1_COMMAND);
+        expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${FORWARD_COMMAND}`]);
+        expect(terminalFailure(result.stdout) ?? "", "the outcome action (F1: retry)").toMatch(/ action=retry( |$)/u);
+      }
       expectRefusedFolder(folder.dir, [folder.recordPath], "staging-folder", before, exactTree);
     });
   });
