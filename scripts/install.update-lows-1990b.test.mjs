@@ -208,7 +208,7 @@ describe("install.sh --update: a put-back holds off while a staging entry appear
     expectF1(result, ["rollback-stopped"]);
     expect(restoreCalls(result), "no restore").toEqual([]);
     expect(changesMade(result), "no container started or stopped, no apply, backup or restore").toEqual([]);
-    expect(rollbackLineOf(result.stdout), "no rollback ran").toBeUndefined();
+    expect(result.stdout.split("\n").filter((line) => line.startsWith("update rollback ")), "no rollback ran").toEqual([]);
     expect(envImage(folder.dir), "no file switched back").toBe(NEW_IMAGE);
     expect(stagedCopies(folder.dir), "no staged copy made").toEqual([]);
     expect(updateRecords(folder.dir), "the record is still there").toHaveLength(1);
