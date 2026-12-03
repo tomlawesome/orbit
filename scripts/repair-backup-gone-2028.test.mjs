@@ -97,9 +97,10 @@ function repairFolder(source, shape = () => {}) {
     expect(fields["from-image"], "the record names its from-image").toBeTruthy();
     setLiveImage(targetDir, fields["from-image"]);
   }
-  shape(targetDir);
-  // A safe action that would be planned without the hold (as the case 6 and forward Repair suites do).
+  // A safe action that would be planned without the hold (as the case 6 and forward Repair suites do); made before
+  // `shape`, so a staging copy of the live files matches them.
   chmodSync(join(targetDir, ".orbit-secrets", "postgres-password"), 0o644);
+  shape(targetDir);
   return { targetDir, backup, state: fields.state };
 }
 
