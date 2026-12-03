@@ -4138,6 +4138,49 @@ check_update_unfinished() {
 # A record is never set aside, and a guard never removed, while a rollback
 # sign stands; the update refuses such a folder, and Repair holds it.
 
+# update_staged_copies (#1990 D1): the staged-copy search looks only where
+# staged copies are made: beside each entry of restore_transaction_paths
+# (the installer's update path list; install.sh keeps the same search over
+# its update_copy_paths, sharing no code), <entry>.orbit-rollback.<digits>,
+# and inside each listed entry that is a real folder, at any depth. A folder
+# that is missing, or a link, holds no staged copy the rollback made. Prints
+# each staged copy found, one per line; fails closed: status 1 when a folder
+# it reads cannot be read in full. Reads only.
+update_staged_copies() {
+  local path parent known base entry out=""
+  local -a parents=() folders=()
+  for path in "${restore_transaction_paths[@]}"; do
+    parent="$repo_dir"
+    [[ "$path" != */* ]] || parent="${repo_dir}/${path%/*}"
+    if [[ -d "$parent" && ! -L "$parent" ]]; then
+      for known in ${parents[@]+"${parents[@]}"}; do
+        [[ "$known" != "$parent" ]] || continue 2
+      done
+      parents+=("$parent")
+    fi
+  done
+  for path in "${restore_transaction_paths[@]}"; do
+    [[ ! -d "${repo_dir}/${path}" || -L "${repo_dir}/${path}" ]] || folders+=("${repo_dir}/${path}")
+  done
+  if ((${#parents[@]} > 0)); then
+    out="$(find "${parents[@]}" -mindepth 1 -maxdepth 1 -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null)" || return 1
+    while IFS= read -r path; do
+      [[ "${path#"$repo_dir"/}" =~ ^(.+)\.orbit-rollback\.[0-9]+$ && "$path" == "$repo_dir"/* ]] || continue
+      base="${BASH_REMATCH[1]}"
+      for entry in "${restore_transaction_paths[@]}"; do
+        [[ "$base" != "$entry" ]] || { printf '%s\n' "$path"; break; }
+      done
+    done <<<"$out"
+  fi
+  if ((${#folders[@]} > 0)); then
+    out="$(find "${folders[@]}" -mindepth 1 -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null)" || return 1
+    while IFS= read -r path; do
+      [[ ! "$path" =~ \.orbit-rollback\.[0-9]+$ ]] || printf '%s\n' "$path"
+    done <<<"$out"
+  fi
+  return 0
+}
+
 # update_rollback_signs <dated folder> [unusable|rolled-back]: true when a
 # rollback sign stands for the record in <dated folder>, read from the
 # folder, never from the record's words (beyond the state its caller
@@ -4145,9 +4188,8 @@ check_update_unfinished() {
 # the same list in the same order in its update_rollback_signs; the two
 # share no code):
 # 1. anything at the guard's name, .orbit-install-staging.rollback, in any form;
-# 2. a staged copy, <entry>.orbit-rollback.<digits>, anywhere in the install
-#    folder, not looking inside orbit-install-backups/, backups/ or the
-#    backup folder;
+# 2. a staged copy, <entry>.orbit-rollback.<digits>, of the update path
+#    list (update_staged_copies; #1990 D1);
 # 3. update-added/ or update-added.list in <dated folder>, except beside a
 #    `rolled-back` record, where they are a finished rollback's leftovers
 #    (one stopped between its `rolled-back` write and the record's removal;
@@ -4155,15 +4197,10 @@ check_update_unfinished() {
 # 4. for a record whose state cannot be used (`unusable`) only: files/ in
 #    <dated folder>.
 update_rollback_signs() {
-  local dir="$1" found="" path=""
+  local dir="$1" found=""
   [[ ! -e .orbit-install-staging.rollback && ! -L .orbit-install-staging.rollback ]] || return 0
-  # Fail closed: a folder that cannot be read in full may hide a staged copy.
-  found="$(find "$repo_dir" -mindepth 1 \
-    \( -path "${repo_dir}/orbit-install-backups" -o -path "${repo_dir}/backups" -o -path "$backup_directory" \) -prune \
-    -o -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null)" || return 0
-  while IFS= read -r path; do
-    [[ ! "$path" =~ \.orbit-rollback\.[0-9]+$ ]] || return 0
-  done <<<"$found"
+  # Fail closed: a listed folder that cannot be read in full may hide one.
+  found="$(update_staged_copies)" && [[ -z "$found" ]] || return 0
   if [[ "${2:-}" != rolled-back ]]; then
     [[ ! -e "${dir}/update-added" && ! -L "${dir}/update-added" ]] || return 0
     [[ ! -e "${dir}/update-added.list" && ! -L "${dir}/update-added.list" ]] || return 0
@@ -4237,20 +4274,14 @@ update_forward_staging_known() {
 # and today's handling stays. Reads only. The list, in this order (install.sh
 # keeps the same list in the same order in its update_no_record_signs; the
 # two share no code):
-# 1. a staged copy, <entry>.orbit-rollback.<digits>, anywhere in the install
-#    folder, not looking inside orbit-install-backups/, backups/ or the
-#    backup folder;
+# 1. a staged copy, <entry>.orbit-rollback.<digits>, of the update path
+#    list (update_staged_copies; #1990 D1);
 # 2. in any dated folder with no update-record: files/, update-added/,
 #    update-added.list, resume-files or update-refused, in any form.
 update_no_record_signs() {
-  local found="" path="" dir name
-  # Fail closed: a folder that cannot be read in full may hide a staged copy.
-  found="$(find "${repo_dir}" -mindepth 1 \
-    \( -path "${repo_dir}/orbit-install-backups" -o -path "${repo_dir}/backups" -o -path "$backup_directory" \) -prune \
-    -o -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null)" || return 0
-  while IFS= read -r path; do
-    [[ ! "$path" =~ \.orbit-rollback\.[0-9]+$ ]] || return 0
-  done <<<"$found"
+  local found="" dir name
+  # Fail closed: a listed folder that cannot be read in full may hide one.
+  found="$(update_staged_copies)" && [[ -z "$found" ]] || return 0
   [[ -d "${repo_dir}/orbit-install-backups" && ! -L "${repo_dir}/orbit-install-backups" ]] || return 1
   for dir in "${repo_dir}"/orbit-install-backups/*/; do
     dir="${dir%/}"

@@ -3993,6 +3993,81 @@ update_guard_remove() {
 # old and part new, so no fresh update starts. Ruling T's last clause (a
 # guard with no rolling-back record is removed) is withdrawn (ADR-0049).
 
+# update_staged_search (#1990 D1): where staged copies are made, the only
+# places the staged-copy search looks: beside each entry of the update path
+# list (update_copy_paths; repair.sh keeps the same search over its
+# restore_transaction_paths), and inside each listed entry that is a folder.
+# update_staged_parents gets the real folders that hold listed entries,
+# update_staged_folders the listed entries that are real folders; a folder
+# that is missing, or a link, holds no staged copy the rollback made.
+update_staged_search() {
+  local path parent known
+  update_staged_parents=()
+  update_staged_folders=()
+  for path in "${update_copy_paths[@]}"; do
+    parent="$target_dir"
+    [[ "$path" != */* ]] || parent="${target_dir}/${path%/*}"
+    if [[ -d "$parent" && ! -L "$parent" ]]; then
+      for known in ${update_staged_parents[@]+"${update_staged_parents[@]}"}; do
+        [[ "$known" != "$parent" ]] || continue 2
+      done
+      update_staged_parents+=("$parent")
+    fi
+  done
+  for path in "${update_copy_paths[@]}"; do
+    [[ ! -d "${target_dir}/${path}" || -L "${target_dir}/${path}" ]] || update_staged_folders+=("${target_dir}/${path}")
+  done
+}
+
+# update_staged_sibling <path>: true when <path> is a listed entry's own
+# staged copy, <target>/<entry>.orbit-rollback.<digits>.
+update_staged_sibling() {
+  local path="${1#"$target_dir"/}" base entry
+  [[ "$path" =~ ^(.+)\.orbit-rollback\.[0-9]+$ ]] || return 1
+  base="${BASH_REMATCH[1]}"
+  for entry in "${update_copy_paths[@]}"; do
+    [[ "$base" != "$entry" ]] || return 0
+  done
+  return 1
+}
+
+# The two finds of the search: each listed entry's siblings, then inside the
+# listed folders, at any depth.
+update_staged_find_siblings() {
+  find "${update_staged_parents[@]}" -mindepth 1 -maxdepth 1 -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null
+}
+update_staged_find_inside() {
+  find "${update_staged_folders[@]}" -mindepth 1 -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null
+}
+
+# update_staged_filter <find output> <siblings|inside>: each staged copy in
+# it, one per line.
+update_staged_filter() {
+  local path
+  while IFS= read -r path; do
+    [[ "$path" =~ \.orbit-rollback\.[0-9]+$ && "$path" == "$target_dir"/* ]] || continue
+    [[ "$2" == inside ]] || update_staged_sibling "$path" || continue
+    printf '%s\n' "$path"
+  done <<<"$1"
+}
+
+# update_staged_copies: the staged copies the search finds, one per line.
+# Fails closed: status 1 when a folder it reads cannot be read in full.
+# Reads only.
+update_staged_copies() {
+  local out=""
+  update_staged_search
+  if ((${#update_staged_parents[@]} > 0)); then
+    out="$(update_staged_find_siblings)" || return 1
+    update_staged_filter "$out" siblings
+  fi
+  if ((${#update_staged_folders[@]} > 0)); then
+    out="$(update_staged_find_inside)" || return 1
+    update_staged_filter "$out" inside
+  fi
+  return 0
+}
+
 # update_rollback_signs <dated folder> [unusable|rolled-back]: true when a
 # rollback sign stands for the record in <dated folder>, read from the
 # folder, never from the record's words (beyond the state its caller
@@ -4000,9 +4075,8 @@ update_guard_remove() {
 # the same list in the same order in its update_rollback_signs; the two
 # share no code):
 # 1. anything at the guard's name, in any form;
-# 2. a staged copy, <entry>.orbit-rollback.<digits>, anywhere in the install
-#    folder, not looking inside orbit-install-backups/, backups/ or the
-#    backup folder;
+# 2. a staged copy, <entry>.orbit-rollback.<digits>, of the update path
+#    list (update_staged_copies; #1990 D1);
 # 3. update-added/ or update-added.list in <dated folder> (the rollback's
 #    files step writes the list before its first switch; nothing else does),
 #    except beside a `rolled-back` record, where they are a finished
@@ -4011,15 +4085,10 @@ update_guard_remove() {
 # 4. for a record whose state cannot be used (`unusable`) only: files/ in
 #    <dated folder>.
 update_rollback_signs() {
-  local dir="$1" found="" path=""
+  local dir="$1" found=""
   [[ ! -e "${target_dir}/${update_guard_name}" && ! -L "${target_dir}/${update_guard_name}" ]] || return 0
-  # Fail closed: a folder that cannot be read in full may hide a staged copy.
-  found="$(find "$target_dir" -mindepth 1 \
-    \( -path "${target_dir}/orbit-install-backups" -o -path "${target_dir}/backups" -o -path "$update_backup_dir" \) -prune \
-    -o -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null)" || return 0
-  while IFS= read -r path; do
-    [[ ! "$path" =~ \.orbit-rollback\.[0-9]+$ ]] || return 0
-  done <<<"$found"
+  # Fail closed: a listed folder that cannot be read in full may hide one.
+  found="$(update_staged_copies)" && [[ -z "$found" ]] || return 0
   if [[ "${2:-}" != rolled-back ]]; then
     [[ ! -e "${dir}/update-added" && ! -L "${dir}/update-added" ]] || return 0
     [[ ! -e "${dir}/update-added.list" && ! -L "${dir}/update-added.list" ]] || return 0
@@ -4184,20 +4253,14 @@ update_refuse_staging() {
 # and today's handling stays. Reads only. The list, in this order (repair.sh
 # keeps the same list in the same order in its update_no_record_signs; the
 # two share no code):
-# 1. a staged copy, <entry>.orbit-rollback.<digits>, anywhere in the install
-#    folder, not looking inside orbit-install-backups/, backups/ or the
-#    backup folder;
+# 1. a staged copy, <entry>.orbit-rollback.<digits>, of the update path
+#    list (update_staged_copies; #1990 D1);
 # 2. in any dated folder with no update-record: files/, update-added/,
 #    update-added.list, resume-files or update-refused, in any form.
 update_no_record_signs() {
-  local found="" path="" dir name
-  # Fail closed: a folder that cannot be read in full may hide a staged copy.
-  found="$(find "${target_dir}" -mindepth 1 \
-    \( -path "${target_dir}/orbit-install-backups" -o -path "${target_dir}/backups" -o -path "$update_backup_dir" \) -prune \
-    -o -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null)" || return 0
-  while IFS= read -r path; do
-    [[ ! "$path" =~ \.orbit-rollback\.[0-9]+$ ]] || return 0
-  done <<<"$found"
+  local found="" dir name
+  # Fail closed: a listed folder that cannot be read in full may hide one.
+  found="$(update_staged_copies)" && [[ -z "$found" ]] || return 0
   [[ -d "${target_dir}/orbit-install-backups" && ! -L "${target_dir}/orbit-install-backups" ]] || return 1
   for dir in "${target_dir}"/orbit-install-backups/*/; do
     dir="${dir%/}"
@@ -4270,6 +4333,24 @@ update_journal_is_another_installs() {
   [[ "${update_small_text:0:32}" != "$theirs" ]]
 }
 
+# update_staging_stands: ruling T's staging test for a rollback that is
+# finished (update_finish_rollback): true unless there is no staging entry
+# here, or the guard alone in its exact shape. An emptied guard is one whose
+# removal stopped part way, and a half-made one a run killed inside
+# update_guard_make left: the rollback removes the one, or fills the other
+# again. Reads only.
+update_staging_stands() {
+  local saved_options
+  local -a entries=()
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  entries=(.orbit-install-staging*)
+  eval "$saved_options"
+  ((${#entries[@]} > 0)) || return 1
+  ! { ((${#entries[@]} == 1)) && [[ "${entries[0]}" == "$update_guard_name" ]] &&
+    { update_guard_exact || update_guard_emptied || update_guard_half_made; }; }
+}
+
 # update_finish_rollback <dir>: ruling S, for the one dead rolling-back
 # record (in ur), in <dir>. Its checks (reads only; a refusal touches
 # nothing), whether the backup is restored again, consent when it is, then
@@ -4279,14 +4360,13 @@ update_journal_is_another_installs() {
 # and settled the staging folder): a dead `committed` or `backed-up` record
 # whose backup is gone, rolled back as a rollback that reached only
 # `committed` (from its first step, no restore, no question), the resume's
-# checks not made again.
+# checks not made again but T, read again under the claim's lock (#1990 D2).
 update_finish_rollback() {
   local dir="$1" put_back="${2:-}" step="${ur[step]:-}" reached="${ur[reached]:-}" from_image="${ur[from-image]:-}" to_image="${ur[to-image]:-}"
   local backup="${ur[backup]:-}" volume="${ur[database-volume]:-}" to_version="${ur[to-version]:-}" live_image="" restore=0
-  local from_version=none taken="an unknown time" mtime command quoted_dir quoted_backup="" saved_options answer="" yes=0
+  local from_version=none taken="an unknown time" mtime command quoted_dir quoted_backup="" answer="" yes=0
   local terminal_fd="" saved_terminal="" data_sentence="" backup_folder="$update_backup_dir" journal_folder="" record_text="" claimed=0
   local others_folder="" volume_known=0
-  local -a staging_entries=()
   to_version="${to_version//[[:cntrl:]]/}"
   [[ -z "${ur[database-volume]+set}" ]] || volume_known=1
   if [[ "$put_back" == put-back ]]; then
@@ -4318,19 +4398,11 @@ update_finish_rollback() {
     [[ -n "$live_image" ]] && [[ "$live_image" == "$from_image" || ( -n "$to_image" && "$live_image" == "$to_image" ) ]] ||
       update_no_way_back rollback-stopped live-image "${dir}/update-record"
   fi
-  # T: no staging folder here, or the guard alone in its exact shape.
-  saved_options="$(shopt -p nullglob)" || true
-  shopt -s nullglob
-  staging_entries=(.orbit-install-staging*)
-  eval "$saved_options"
-  if [[ "$put_back" != put-back ]] && ((${#staging_entries[@]} > 0)); then
-    # An emptied guard is one whose removal stopped part way, and a half-made
-    # one a run killed inside update_guard_make left: this run removes the
-    # one, or fills the other again.
-    if ! { ((${#staging_entries[@]} == 1)) && [[ "${staging_entries[0]}" == "$update_guard_name" ]] &&
-      { update_guard_exact || update_guard_emptied || update_guard_half_made; }; }; then
-      update_no_way_back rollback-stopped staging-folder "${dir}/update-record"
-    fi
+  # T: no staging folder here, or the guard alone in its exact shape. A
+  # put-back settled its staging folder under the lock and let the lock go:
+  # it is read again under the claim's lock (#1990 D2).
+  if [[ "$put_back" != put-back ]] && update_staging_stands; then
+    update_no_way_back rollback-stopped staging-folder "${dir}/update-record"
   fi
   # No restore under way: the installer never touches one. Its journal is
   # looked for in the folder of the record's backup, where the update's own
@@ -4476,6 +4548,17 @@ update_finish_rollback() {
     update_record_state=""
     ! update_record_is_live || update_refuse_running "${ur[pid]:-}"
     update_refuse_repair "$update_does_not_match_text"
+  fi
+  # #1990 D2: a staging entry made between the put-back's settle and this
+  # lock is not missed: T, read again under the lock, refuses as above,
+  # before anything is written.
+  if [[ "$put_back" == put-back ]] && update_staging_stands; then
+    held_capture_done
+    deploy_lock_release
+    hold_end
+    update_record=""
+    update_record_state=""
+    update_no_way_back rollback-stopped staging-folder "${dir}/update-record"
   fi
   # Temporary files the dead run left before its renames, and captures of
   # runs that are gone. The record is this run's now and the lock is held,
@@ -4896,7 +4979,8 @@ update_put_back() {
   if [[ "$plan_only" == 1 ]]; then
     printf -v tail_text 'an update run puts the previous version, %s, back; it does not update.' "$from_version"
   else
-    printf -v tail_text 'this run puts the previous version, %s, back; it does not update. Run the update again afterwards.' "$from_version"
+    # #1990 D3: the next step is said once, by the rollback's closing lines.
+    printf -v tail_text 'this run puts the previous version, %s, back; it does not update.' "$from_version"
   fi
   printf 'Orbit installer: an earlier update in this folder, to %s, did not finish, and the backup its record names, %s, is not there. The new version was never started, so your data is as it was: %s\n' \
     "${ur[to-version]//[[:cntrl:]]/}" "$quoted" "$tail_text" >&2 || true
@@ -5750,7 +5834,7 @@ update_forward_guard_step() {
 # files, update-refused, update-record in this order; this list adds the
 # rollback's update-added and update-added.list. The two share no code.
 update_forward_set_aside_step() {
-  local root="${target_dir}/orbit-install-backups" name path other saved_options
+  local root="${target_dir}/orbit-install-backups" name path other saved_options found
   local -a others=()
   update_forward_write set-aside
   deploy_lock_take || fail "the deploy lock could not be taken"
@@ -5762,15 +5846,25 @@ update_forward_set_aside_step() {
   shopt -s nullglob
   others=("$root"/*/)
   eval "$saved_options"
-  # The staged copies, found as update_rollback_signs finds them.
-  held_capture 0 find "$target_dir" -mindepth 1 \
-    \( -path "$root" -o -path "${target_dir}/backups" -o -path "$update_backup_dir" \) -prune \
-    -o -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null || fail "the install folder could not be searched for staged copies"
+  # The staged copies, found by update_rollback_signs's bounded search
+  # (#1990 D1): an operator's own name elsewhere stays where it is.
+  update_staged_search
+  found=""
+  if ((${#update_staged_parents[@]} > 0)); then
+    held_capture 0 find "${update_staged_parents[@]}" -mindepth 1 -maxdepth 1 -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null ||
+      fail "the install folder could not be searched for staged copies"
+    found+="$(update_staged_filter "$held_out" siblings)"$'\n'
+  fi
+  if ((${#update_staged_folders[@]} > 0)); then
+    held_capture 0 find "${update_staged_folders[@]}" -mindepth 1 -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null ||
+      fail "the install folder could not be searched for staged copies"
+    found+="$(update_staged_filter "$held_out" inside)"
+  fi
   while IFS= read -r path; do
-    [[ "$path" =~ \.orbit-rollback\.[0-9]+$ && "$path" == "$target_dir"/* ]] || continue
+    [[ -n "$path" ]] || continue
     [[ -e "$path" || -L "$path" ]] || continue
     update_forward_move "$path" "${update_forward_aside}/${path#"$target_dir"/}"
-  done <<<"$held_out"
+  done <<<"$found"
   for other in ${others[@]+"${others[@]}"}; do
     other="${other%/}"
     [[ "$other" != "$update_record_dir" && -d "$other" && ! -L "$other" ]] || continue
@@ -7081,7 +7175,12 @@ update_rollback_report() {
     else
       printf 'Orbit installer: the previous version, %s, is running again with your settings and data as they were before the update.\n' "$update_plan_from" >&2 || true
     fi
-    printf 'Orbit installer: nothing more to do now. Run the update again later; keep the lines above if you ask for help.\n' >&2 || true
+    # #1990 D3: a put-back's next step is the update it did not make.
+    if [[ "${update_putting_back:-0}" == 1 ]]; then
+      printf 'Orbit installer: run the update again to update to %s.\n' "$update_plan_to" >&2 || true
+    else
+      printf 'Orbit installer: nothing more to do now. Run the update again later; keep the lines above if you ask for help.\n' >&2 || true
+    fi
   elif [[ "$rb_not_ready" == 1 ]]; then
     printf -v quoted_backup '%q' "$update_backup_path"
     if [[ "$rb_data" == restored ]]; then
