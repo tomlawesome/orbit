@@ -25,6 +25,8 @@ import { baseEnvironment, installScript, makeFakeBin, scratchDir } from "./insta
 import { updateEnv } from "./install-update-1987-fixture.mjs";
 import { changesMade } from "./install-update-1988-fixture.mjs";
 import {
+  FOLDERS,
+  GUARD,
   REPRESENTATIVE,
   applyRuns,
   buildTemplates,
@@ -44,7 +46,7 @@ beforeAll(buildTemplates);
  * A forward run (ORBIT_UPDATE_FORWARD=yes, no terminal) whose `ln` onto the deploy lock first removes `leftovers`
  * (absolute paths), once: the first run finished between this run's answer and its lock.
  */
-function forwardRacing(dir, leftovers) {
+function forwardRacing(dir, leftovers, alsoDo = "") {
   const binDir = makeFakeBin();
   const logDir = scratchDir("race-1990");
   const stateDir = scratchDir("race-state-1990");
@@ -59,6 +61,7 @@ for a in "$@"; do
       if [ ! -e "${stateDir}/finished" ]; then
         : > "${stateDir}/finished"
         for path in ${leftovers.map((path) => `'${path}'`).join(" ")}; do /usr/bin/rm -rf -- "$path"; done
+        ${alsoDo}
       fi ;;
   esac
 done
@@ -95,5 +98,40 @@ describe("install.sh --update, a forward run whose folder was finished by anothe
     expect(forwardRecords(built.dir), "no forward record").toEqual([]);
     expect(Object.keys(unchangedView(built.dir)).filter((path) => /set-aside|files\//u.test(path)), "no file moved into a set-aside or files copy").toEqual([]);
     expect(said(racing).filter((line) => line.includes("is running. The unfinished update is closed")), "not the forward run's completion").toEqual([]);
+  });
+});
+
+const CHANGED_LINE = "The folder changed while this run waited for the deploy lock, so the fresh install did not start; nothing was changed. Run the update again.";
+
+/** The run stopped on the changed-folder sentence and touched nothing. */
+function expectStoppedUntouched(racing, dir) {
+  expect(racing.finished, `the race happened\n${racing.stderr}`).toBe(true);
+  expect(racing.status, racing.stderr || racing.stdout).not.toBe(0);
+  const lines = said(racing);
+  expect(lines.filter((line) => line.includes(CHANGED_LINE)), `the changed-folder line in\n${lines.join("\n")}`).toHaveLength(1);
+  expect(changesMade(racing), "no container started or stopped, no apply, backup or restore").toEqual([]);
+  expect(callLines(racing).filter(isAppStop), "Orbit is not stopped").toEqual([]);
+  expect(applyRuns(racing), "no apply run").toEqual([]);
+  expect(forwardWrites(racing), "no step record written").toEqual([]);
+  expect(forwardRecords(dir), "no forward record").toEqual([]);
+  expect(existsSync(racing.mvLog) ? readFileSync(racing.mvLog, "utf8").trim() : "", "no file moved").toBe("");
+  expect(Object.keys(unchangedView(dir)).filter((path) => /set-aside|files\//u.test(path)), "no file moved into a set-aside or files copy").toEqual([]);
+}
+
+describe("install.sh --update, a forward run whose folder became a different state before it took the lock (#1990)", () => {
+  it("record-unusable that turns into guard-alone under the lock: stops with the changed-folder line, nothing changed", () => {
+    const built = REPRESENTATIVE.build();
+    const guardSource = join(FOLDERS.find((folder) => folder.id === "guard-alone").build().dir, GUARD);
+    const leftovers = [join(built.datedDir, "update-added.list"), built.recordPath];
+    // The other state: the leftovers gone and the forward guard standing, as a stopped rollback with its record removed.
+    const racing = forwardRacing(built.dir, leftovers, `/usr/bin/cp -a -- '${guardSource}' '${join(built.dir, GUARD)}'`);
+    expectStoppedUntouched(racing, built.dir);
+  });
+
+  it("record-unusable that turns into a refused shape (an unfinished restore) under the lock: stops with the changed-folder line, nothing changed", () => {
+    const built = REPRESENTATIVE.build();
+    // Nothing is removed: the folder keeps its signs and gains .orbit-restore-pending, which a forward run refuses.
+    const racing = forwardRacing(built.dir, [], `printf 'restore in progress\\n' > '${join(built.dir, ".orbit-restore-pending")}'`);
+    expectStoppedUntouched(racing, built.dir);
   });
 });
