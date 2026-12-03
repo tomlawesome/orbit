@@ -404,7 +404,7 @@ update_rollback_armed=0
 update_holding=0
 held_signal_status=""
 # The rollback's outcome, for its lines (update_rollback_report).
-rb_result="" rb_files="" rb_containers="" rb_data="" rb_what_failed="" rb_command=""
+rb_result="" rb_files="" rb_containers="" rb_data="" rb_what_failed="" rb_command="" rb_not_ready=0
 rb_files_text="" rb_containers_text="" rb_data_text="" rb_restore_line=""
 # The deploy lock the rollback's put-back holds (.orbit-engine.lock, as
 # src/lib/deploy-lock.ts takes it), and its content when this run holds it.
@@ -6769,7 +6769,7 @@ update_roll_back() {
   update_settle_record_volume
   printf -v quoted_backup '%q' "$update_backup_path"
   printf -v quoted_dir '%q' "$update_backup_dir"
-  rb_result=incomplete rb_files=kept rb_containers=stopped rb_data=unchanged
+  rb_result=incomplete rb_files=kept rb_containers=stopped rb_data=unchanged rb_not_ready=0
   rb_command="bash scripts/repair.sh --check" rb_restore_line="" rb_room_note=0 rb_added_stuck=""
   rb_files_text="the new version's" rb_containers_text="stopped" rb_data_text="not restored; the backup is ${quoted_backup}"
   rb_what_failed="the copy of the previous files is missing or does not match the update's record"
@@ -6958,21 +6958,52 @@ update_roll_back() {
     rollback_stop_app
     return 1
   fi
+  # #2050: the undo is complete from here. A start, a database or a gate
+  # that fails is an ordinary failed start: the record is closed as for a
+  # complete rollback, and the way out is Repair.
   if ! rollback_compose "$compose_up_timeout_seconds" start; then
+    rb_what_failed="the previous version's containers could not be started"
     rollback_stop_app
+    update_rollback_close_not_ready
     return 1
   fi
   if read_environment_value_into DOCUMENT_SCAN_MODE 2>/dev/null && [[ "$environment_value" == disabled ]]; then
     rollback_compose 60 rm -s -f orbit-clamav || true
   fi
-  if ! quiet_wait_database || ! update_app_gate "$from_image" 0; then
+  if ! quiet_wait_database; then
+    rb_what_failed="the previous version's database did not answer after the start"
     rollback_stop_app
+    update_rollback_close_not_ready
+    return 1
+  fi
+  if ! update_app_gate "$from_image" 0; then
+    case "$gate_message" in
+      "Orbit stopped before it was ready.") rb_what_failed="the previous version stopped before it was ready" ;;
+      "Orbit's container is not running the build this update installs.")
+        rb_what_failed="the previous version's container is not running the previous build" ;;
+    esac
+    rollback_stop_app
+    update_rollback_close_not_ready
     return 1
   fi
 
-  # Complete: rolled-back, then the copy and the record go; the backup and
-  # update-added/ stay.
-  update_write_record rolled-back || true
+  update_rollback_close_record || true
+  rb_result=complete
+  rb_containers=previous
+  installer_ui_event rollback installer completed rollback rollback 2>/dev/null || true
+  return 0
+}
+
+# update_rollback_close_record [must]: the close of an undo that is
+# complete: rolled-back, then the copy and the record go; the backup and
+# update-added/ stay. With `must` (#2050), a rolled-back that cannot be
+# written closes nothing and returns 1: the record stays rolling-back with
+# its files copy, for the next run to finish. A record that is rolled-back
+# but cannot be removed is a finished leftover the next run sets aside.
+update_rollback_close_record() {
+  if ! update_write_record rolled-back; then
+    [[ "${1:-}" != must ]] || return 1
+  fi
   held_or_plain rm -rf -- "${update_record_dir:?}/files" || true
   held_or_plain rm -f -- "${update_record_dir:?}/update-added.list" || true
   if held_or_plain rm -f -- "$update_record"; then
@@ -6980,9 +7011,23 @@ update_roll_back() {
     update_record_state=""
     update_release_record_dir
   fi
-  rb_result=complete
-  rb_containers=previous
-  installer_ui_event rollback installer completed rollback rollback 2>/dev/null || true
+  return 0
+}
+
+# update_rollback_close_not_ready (#2050): the undo is complete but the
+# previous version did not start. The record is closed as for a complete
+# rollback, with no completed event; the containers stay as
+# rollback_stop_app left them. Only a rolled-back that cannot be written
+# keeps today's outcome (incomplete, the next run finishes it). Never fails.
+update_rollback_close_not_ready() {
+  local quoted_backup
+  update_rollback_close_record must || return 0
+  rb_result=not-ready
+  rb_not_ready=1
+  if [[ "$rb_data" == unchanged ]]; then
+    printf -v quoted_backup '%q' "$update_backup_path"
+    rb_data_text="not changed by the update; the backup is ${quoted_backup}"
+  fi
   return 0
 }
 
@@ -7018,6 +7063,10 @@ update_rollback_report() {
   # #1988 ruling S: a finishing run says what became of the earlier update.
   if [[ "${update_finishing:-0}" != 1 ]]; then
     printf 'Orbit installer: the update to %s failed: %s.\n' "$update_plan_to" "$4" >&2 || true
+  elif [[ "$rb_not_ready" == 1 && "${update_putting_back:-0}" == 1 ]]; then
+    printf 'Orbit installer: the update to %s that did not finish earlier has now been undone, but the previous version did not start.\n' "$update_plan_to" >&2 || true
+  elif [[ "$rb_not_ready" == 1 ]]; then
+    printf 'Orbit installer: the update to %s that failed earlier has now been undone, but the previous version did not start.\n' "$update_plan_to" >&2 || true
   elif [[ "$rb_result" == complete && "${update_putting_back:-0}" == 1 ]]; then
     printf 'Orbit installer: the update to %s that did not finish earlier has now been undone.\n' "$update_plan_to" >&2 || true
   elif [[ "$rb_result" == complete ]]; then
@@ -7033,6 +7082,16 @@ update_rollback_report() {
       printf 'Orbit installer: the previous version, %s, is running again with your settings and data as they were before the update.\n' "$update_plan_from" >&2 || true
     fi
     printf 'Orbit installer: nothing more to do now. Run the update again later; keep the lines above if you ask for help.\n' >&2 || true
+  elif [[ "$rb_not_ready" == 1 ]]; then
+    printf -v quoted_backup '%q' "$update_backup_path"
+    if [[ "$rb_data" == restored ]]; then
+      printf 'Orbit installer: the previous version, %s, is back in this folder with your settings and data as they were before the update (data restored from %s), but it is not running: %s.\n' "$update_plan_from" "$quoted_backup" "$rb_what_failed" >&2 || true
+    else
+      printf 'Orbit installer: the previous version, %s, is back in this folder with your settings and data as they were before the update, but it is not running: %s.\n' "$update_plan_from" "$rb_what_failed" >&2 || true
+    fi
+    printf 'Orbit installer: Orbit is stopped. Files: %s. Containers: %s. Data: %s.\n' "$rb_files_text" "$rb_containers_text" "$rb_data_text" >&2 || true
+    printf 'Orbit installer: nothing is left for the update to finish. To see why Orbit is not starting, and to start it, run Repair in a terminal, from this folder:\n' >&2 || true
+    printf 'Orbit installer:   %s\n' "$rb_command" >&2 || true
   else
     printf 'Orbit installer: the previous version, %s, could not be put back: %s.\n' "$update_plan_from" "$rb_what_failed" >&2 || true
     printf 'Orbit installer: Orbit is stopped. Files: %s. Containers: %s. Data: %s.\n' "$rb_files_text" "$rb_containers_text" "$rb_data_text" >&2 || true

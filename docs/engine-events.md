@@ -531,7 +531,7 @@ Orbit installer: an earlier update in this folder did not finish, and its record
 - The update's rollback: `phase=rollback component=installer state=running
   reason=rollback action=rollback`, then `state=completed` when the previous
   version passed the same gate. Then one stdout line,
-  `update rollback result=<complete|incomplete> files=<restored|kept>
+  `update rollback result=<complete|incomplete|not-ready> files=<restored|kept>
   containers=<previous|stopped|unknown> data=<restored|unchanged|interrupted>
   backup=<path>`, its values percent-encoded as on the plan line
   (`containers=unknown`: not known to be stopped, because the stop failed
@@ -542,8 +542,16 @@ Orbit installer: an earlier update in this folder did not finish, and its record
   with no `recovery` field. A rollback that could not finish leaves Orbit
   stopped, prints the one command to run as the `recovery-command:` line,
   and ends with `action=repair recovery=command` ("Recovery command (v0)").
+  `result=not-ready` (#2050): the undo is complete (files restored, data
+  restored or never touched) but the previous version did not start, so
+  the record is closed as after a complete rollback; Orbit is stopped,
+  the `recovery-command:` line is `bash scripts/repair.sh --check` and the
+  action `repair`, as for `incomplete`. A close that cannot write
+  `rolled-back` reports `incomplete` instead, the record kept
+  `rolling-back`; one that wrote it but could not remove the record still
+  reports `not-ready`, and the next run sets that finished record aside.
   The backup is kept either way; the update's record is left only when the
-  rollback could not finish. A run that finishes an interrupted rollback
+  rollback could not finish (`incomplete`). A run that finishes an interrupted rollback
   (#1988 ruling S, "Finishing an interrupted rollback" below) prints this
   line with no plan line before it.
 
@@ -721,8 +729,8 @@ first") and waits for the run to end. Neither step has a time bound of the
 installer's own: the backup and the restore take as long as the data needs,
 and the stream keeps going.
 
-**The three outcomes.** An update that got past the commit ends in one of
-three shapes. Read them from the events and the exit status, never from the
+**The four outcomes.** An update that got past the commit ends in one of
+four shapes. Read them from the events and the exit status, never from the
 stderr lines.
 
 1. **Updated.** No `phase=rollback` events and no `update rollback` line.
@@ -745,11 +753,18 @@ stderr lines.
    written ("Recovery command (v0)"); while the record is left
    `rolling-back`, the next update finishes the rollback, so offer the
    update again once the command has run.
+4. **Undone, not started** (#2050). The `running` rollback event with no
+   `completed` one, then `update rollback result=not-ready ...`, the
+   `recovery-command: bash scripts/repair.sh --check` line, and the
+   terminal `failed` event with `action=repair recovery=command`. The
+   update is undone and its record closed, but the previous version did
+   not start; Orbit is stopped. Offer Repair; do not offer the update as
+   the next step (a later update is an ordinary one, with a fresh backup).
 
 A run that ends `failed` with no `update rollback` line stopped before the
 commit, or was refused, and changed nothing the update owns; its terminal
 event's action and any `recovery-command:` line say what comes next, as on
-any run. A run that finishes an interrupted rollback ends in shape 2 or 3,
+any run. A run that finishes an interrupted rollback ends in shape 2, 3 or 4,
 with three differences: no plan line comes before its `update rollback`
 line, its terminal event is `phase=backup component=backup state=failed
 reason=failure`, and it exits 1 even when the rollback is complete, because

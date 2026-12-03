@@ -165,6 +165,22 @@ The backup is kept. Anything you typed for settings during the failed
 update is asked again next time. If the rollback itself cannot finish, see
 [Go back after a failed update](#go-back-after-a-failed-update).
 
+**If the old version does not start.** Sometimes the old version is put back
+whole, files and data, but then does not start. The update is then finished
+with: Orbit is left stopped, and the last lines say so and point to Repair:
+
+```text
+Orbit installer: the update to v0.3.11 failed: Orbit did not report ready within 300 s.
+Orbit installer: the previous version, v0.3.9, is back in this folder with your settings and data as they were before the update (data restored from /srv/orbit/backups/orbit-20261127-101500.tar), but it is not running: the previous version did not report ready within 300 s.
+Orbit installer: Orbit is stopped. Files: the previous version's. Containers: stopped, except the database. Data: restored from /srv/orbit/backups/orbit-20261127-101500.tar.
+Orbit installer: nothing is left for the update to finish. To see why Orbit is not starting, and to start it, run Repair in a terminal, from this folder:
+Orbit installer:   bash scripts/repair.sh --check
+```
+
+Run Repair as the lines say: it shows why Orbit is not starting and can
+start it. You may also run the update again later: it is an ordinary update
+and starts from a fresh backup.
+
 **If it stops part-way** (a power cut, a reboot), run the update again: it
 reads the record the stopped update left and either starts afresh or carries
 that update on, with its backup as the way back. An update stopped while it

@@ -12,7 +12,8 @@ passed its health gate)
 #1988 (resume, and rulings S and T, notes 75029 and 75034: finishing an
 interrupted rollback and the "do not start" guard) and #1989 (these docs);
 #2021 (setting aside an update that cannot be carried on) and #2028 (a
-stopped rollback whose record cannot be trusted); #1456 (the fresh install's start record
+stopped rollback whose record cannot be trusted); #2050 (a rollback whose
+previous version does not start); #1456 (the fresh install's start record
 and rollback); ADR-0032 (the host shell around the engine); ADR-0034 (the
 engine owns every rule); ADR-0040 (the upgrade matrix)
 
@@ -124,6 +125,24 @@ once Compose had started.
    v0.3.9 already refuses to start Orbit beside any `.orbit-install-staging.*`
    folder. A start by hand with Compose is not prevented; the docs say not
    to.
+
+   **The rollback's record ends when the undo is complete (#2050).** The
+   transaction ends with the undo, not with the service's health: the end
+   record after undo in write-ahead-log recovery, or a saga whose
+   compensation has finished. Once the files are back, the data restored or
+   never touched, the guard gone and the deferred added file moved, a
+   previous version that does not start (`compose start`, the database or
+   the gate failing) is an ordinary failed start: the record is closed as a
+   complete rollback closes it, Orbit is left stopped, the run reports
+   `result=not-ready`, and its health is Repair's, which every release's
+   Repair already handles. Running the same rollback again would change
+   nothing between tries (a circuit breaker does not retry such a step), so
+   the next update is an ordinary one with a fresh backup. A close that
+   cannot write `rolled-back` removes nothing and keeps the record
+   `rolling-back`, for the next run to finish. A close that wrote
+   `rolled-back` but cannot remove the record still reports `not-ready`:
+   that record, beside `update-added/`, is a finished leftover the next run
+   sets aside (#1990).
 8. **An update deletes nothing before the gate.** An update never deletes a
    file from the deployment folder before the gate has passed, so a file only
    the old release managed is still there for the rollback. A release that
@@ -162,7 +181,7 @@ once Compose had started.
     restartable rollback, redone from the write-ahead record. Every step can
     be run again, so the next update in the folder runs the whole rollback
     again from its first step, and nothing else sets a `rolling-back` record
-    aside; it leaves only when the previous build passes the gate. That run
+    aside; it leaves once the undo is complete (decision 7, #2050). That run
     needs nothing from the new image and never goes on to update: the next
     run is a fresh update with its own backup. Time may have passed and Orbit
     may have been used since the rollback began, so before it restores the
