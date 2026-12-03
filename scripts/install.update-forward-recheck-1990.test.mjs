@@ -15,15 +15,15 @@
 // Choice made here: the line is pinned only as "nothing" and "to do" /
 // "needs doing" (the note gives no exact wording).
 
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
-import { baseEnvironment, installScript, makeFakeBin, scratchDir } from "./install-test-support.mjs";
-import { updateEnv } from "./install-update-1987-fixture.mjs";
-import { changesMade } from "./install-update-1988-fixture.mjs";
+import { baseEnvironment, copyInstalledFolder, installScript, makeFakeBin, scratchDir } from "./install-test-support.mjs";
+import { installed, updateEnv } from "./install-update-1987-fixture.mjs";
+import { changesMade, readRecord, updateKilledAt, updateRecords } from "./install-update-1988-fixture.mjs";
 import {
   FOLDERS,
   GUARD,
@@ -31,6 +31,9 @@ import {
   applyRuns,
   buildTemplates,
   callLines,
+  clearStaleLock,
+  garbled,
+  isAppStart,
   forwardRecords,
   forwardWrites,
   isAppStop,
@@ -40,7 +43,24 @@ import {
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 4, hookTimeout: PROCESS_TEST_TIMEOUT_MS * 6 });
 
-beforeAll(buildTemplates);
+let committedTemplate;
+
+/** The #2028 case 5 `committed` folder: the #1987 update killed before it writes `started`, then its backup removed. */
+async function buildCommittedTemplate() {
+  const dir = installed();
+  const run = await updateKilledAt(dir, { FAKE_STATE_DIR: scratchDir("state-1990-gone"), FAKE_MV_HANG_RECORD_WRITE: "4" }, "hung-record-write");
+  expect(run.signalSent, `the update was killed before writing \`started\`\n${run.stderr}`).toBe(true);
+  clearStaleLock(dir);
+  const records = updateRecords(dir);
+  expect(records, "one update record left by the killed update").toHaveLength(1);
+  const stamp = records[0].split("/")[0];
+  committedTemplate = { dir, stamp };
+}
+
+beforeAll(async () => {
+  await buildTemplates();
+  await buildCommittedTemplate();
+});
 
 /**
  * A forward run (ORBIT_UPDATE_FORWARD=yes, no terminal) whose `ln` onto the deploy lock first removes `leftovers`
@@ -104,7 +124,7 @@ describe("install.sh --update, a forward run whose folder was finished by anothe
 const CHANGED_LINE = "The folder changed while this run waited for the deploy lock, so the fresh install did not start; nothing was changed. Run the update again.";
 
 /** The run stopped on the changed-folder sentence and touched nothing. */
-function expectStoppedUntouched(racing, dir) {
+function expectStoppedUntouched(racing, dir, { filesCopyStands = false } = {}) {
   expect(racing.finished, `the race happened\n${racing.stderr}`).toBe(true);
   expect(racing.status, racing.stderr || racing.stdout).not.toBe(0);
   const lines = said(racing);
@@ -115,7 +135,8 @@ function expectStoppedUntouched(racing, dir) {
   expect(forwardWrites(racing), "no step record written").toEqual([]);
   expect(forwardRecords(dir), "no forward record").toEqual([]);
   expect(existsSync(racing.mvLog) ? readFileSync(racing.mvLog, "utf8").trim() : "", "no file moved").toBe("");
-  expect(Object.keys(unchangedView(dir)).filter((path) => /set-aside|files\//u.test(path)), "no file moved into a set-aside or files copy").toEqual([]);
+  // A committed folder already holds the previous files copy (files/); only a set-aside would be new.
+  expect(Object.keys(unchangedView(dir)).filter((path) => (filesCopyStands ? /set-aside/u : /set-aside|files\//u).test(path)), "no file moved into a set-aside or files copy").toEqual([]);
 }
 
 describe("install.sh --update, a forward run whose folder became a different state before it took the lock (#1990)", () => {
@@ -133,5 +154,51 @@ describe("install.sh --update, a forward run whose folder became a different sta
     // Nothing is removed: the folder keeps its signs and gains .orbit-restore-pending, which a forward run refuses.
     const racing = forwardRacing(built.dir, [], `printf 'restore in progress\\n' > '${join(built.dir, ".orbit-restore-pending")}'`);
     expectStoppedUntouched(racing, built.dir);
+  });
+});
+
+const secretsSign = (dir) => readdirSync(dir).filter((name) => /^\.orbit-secrets\.orbit-rollback\.\d+$/u.test(name));
+
+describe("install.sh --update, a forward run whose folder changed in what the person was shown, under the lock (#1990)", () => {
+  it("the secrets folder swapped for exactly one staged copy under the lock: stops with the changed-folder line, the staged copy stays", () => {
+    const built = REPRESENTATIVE.build();
+    const secrets = join(built.dir, ".orbit-secrets");
+    expect(existsSync(secrets), "secrets are present at consent").toBe(true);
+    expect(secretsSign(built.dir), "no staged secrets copy at consent").toEqual([]);
+    const copy = join(built.dir, ".orbit-secrets.orbit-rollback.424242");
+    const racing = forwardRacing(built.dir, [], `/usr/bin/cp -a -- '${secrets}' '${copy}' && /usr/bin/rm -rf -- '${secrets}'`);
+    expectStoppedUntouched(racing, built.dir);
+    expect(secretsSign(built.dir), "the staged copy is still where it was").toEqual([basename(copy)]);
+    expect(existsSync(copy), "the staged copy").toBe(true);
+    expect(existsSync(secrets), "the secrets folder was not put back").toBe(false);
+  });
+
+  it("the record turned into a `committed` one whose backup is gone (the previous version must be put back): stops with the changed-folder line, not nothing-to-do", () => {
+    const template = committedTemplate;
+    const dir = copyInstalledFolder(template.dir);
+    const datedDir = join(dir, "orbit-install-backups", template.stamp);
+    const recordPath = join(datedDir, "update-record");
+    const gone = readRecord({}, recordPath);
+    const backup = join(dir, "backups", basename(gone.backup));
+    rmSync(backup, { force: true });
+    const goodRecord = readFileSync(recordPath, "utf8").replace(/^backup=.*$/mu, `backup=${backup}`);
+    const folder = { dir, datedDir, recordPath };
+    // At consent: the record garbled and update-added.list standing, as in the representative folder.
+    garbled(folder);
+    writeFileSync(join(datedDir, "update-added.list"), "", { mode: 0o600 });
+    const good = join(scratchDir("good-record-1990"), "update-record");
+    writeFileSync(good, goodRecord, { mode: 0o600 });
+    const racing = forwardRacing(dir, [join(datedDir, "update-added.list")], `/usr/bin/cp -- '${good}' '${recordPath}'`);
+    expectStoppedUntouched(racing, dir, { filesCopyStands: true });
+    expect(said(racing).filter((line) => /nothing/iu.test(line) && /(to do|needs doing)/iu.test(line)), "not the nothing-to-do line").toEqual([]);
+    expect(callLines(racing).filter(isAppStart), "the new version never started").toEqual([]);
+  });
+
+  it("the same no-way-back code but the record in the shown text is another one (a later dated folder): stops with the changed-folder line", () => {
+    const built = REPRESENTATIVE.build();
+    const other = join(dirname(built.datedDir), "29990101-000000");
+    const racing = forwardRacing(built.dir, [], `/usr/bin/mv -- '${built.datedDir}' '${other}'`);
+    expectStoppedUntouched(racing, built.dir);
+    expect(existsSync(other), "the record folder stays where the other run put it").toBe(true);
   });
 });
