@@ -5367,10 +5367,12 @@ update_classify() {
     plan_only=1
     update_read_earlier_records
     # #1990: `none` with `clean` when no unfinished update stands at all (no
-    # record, no staging entry, no guard); a put-back says `none` alone.
+    # record, no staging entry, no guard, and no staged copy or dated folder's
+    # leftovers, update_no_record_signs); a put-back says `none` alone.
     update_read_staging
     if ((${#update_others_seen[@]} == 0 && staging_count == 0)) &&
-      [[ ! -e "${target_dir}/${update_guard_name}" && ! -L "${target_dir}/${update_guard_name}" ]]; then
+      [[ ! -e "${target_dir}/${update_guard_name}" && ! -L "${target_dir}/${update_guard_name}" ]] &&
+      ! update_no_record_signs; then
       printf 'none\x1fclean' >&"$update_classify_fd"
     else
       printf 'none' >&"$update_classify_fd"
