@@ -1426,7 +1426,18 @@ the safe batch ran or was declined (#1804).
 `start-services` (#1535, ADR-0014 amendment) resolves `services-not-running`
 in the safe batch, with `rollback=not-required expect=services-healthy`. It
 runs Compose's own reconcile with the deployment's project and files,
-`up -d --no-build --no-recreate` (never orphan removal), bounded at 300 s as
+scoped to the services not running (#2054):
+`up -d --no-build --no-deps <those services, in config order>` (never orphan
+removal, never `--force-recreate`). Compose makes a stopped container again
+when its settings changed, so a start loads the settings on disk into every
+container it starts and never into one that is running; a service left
+running is named on stderr (`Orbit repair: start-services left these running
+services as they are: <names>. If their settings changed since they were
+made, update to load them.`), and with nothing to start there is no Compose
+call. At execution it reads again `.env-orbit`, the Compose file and the
+secrets as `recreate-services` does, and refuses when the app container was
+not made from the image `ORBIT_IMAGE` names (or that cannot be compared) or
+when the services or their containers cannot be listed. Bounded at 300 s as
 `install.sh`'s Compose start is (#1518). It is planned only when the deployment
 is complete on disk and only Docker is missing: any `managed-file-*`,
 `compose-file-restorable`, `secret-*`, `secrets-directory-invalid`,

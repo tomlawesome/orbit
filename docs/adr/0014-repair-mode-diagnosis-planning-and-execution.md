@@ -444,6 +444,15 @@ image-identity, staging-evidence or retained-volume finding (8a) plans
 `--check` and `--plan` never start anything; the start runs only under
 `--execute`. Full contract in `docs/engine-events.md`, Repair stream.
 
+*Amended 2026-12-03 (#2054):* the command is now
+`up -d --no-build --no-deps <the services not running>`, without
+`--no-recreate`, so a start loads the settings on disk into every container it
+starts: Compose makes a stopped container again when its settings changed. A
+running service is never named, so a start still never touches a running one;
+Repair names the services it left alone. Before starting, Repair also refuses
+when the app container was not made from the image `ORBIT_IMAGE` names, so a
+start never switches versions.
+
 **2026-11-10 — repair does not start Orbit on an unfinished restore (issues
 #1804 and #1798).** A restore that stops partway leaves its journal and keeps
 Orbit stopped; starting Orbit then puts writes on data the rollback will throw

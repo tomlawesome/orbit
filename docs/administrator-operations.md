@@ -443,7 +443,9 @@ the key is half of a pair whose other half is `VAPID_PUBLIC_KEY` in
 `.env-orbit`. If you kept a copy of the secrets folder, put the file back with
 mode 600 and nothing else changes. With no copy, run
 `bash scripts/configure.sh`, which makes a new pair and records both halves,
-then update so the app container is recreated with the new public key. No
+then update so the app container is recreated with the new public key (if
+Orbit is stopped, a Repair start also loads the new public key into the
+containers it starts). No
 stored data is lost, but every browser's push subscription stops working
 until that browser subscribes again.
 

@@ -619,10 +619,12 @@ set -Eeuo pipefail
 #                                   decisions 7a and 8a, ADR-0014 amendment)
 #     mutation=service-start backup=not-required rollback=not-required
 #     expect=services-healthy. Compose's own reconcile against the
-#     deployment's own project and files: it creates a missing container or
-#     starts a stopped one and never touches a running one (--no-recreate),
-#     so no managed file, secret or volume changes and there is nothing to
-#     back up. Planned ONLY when the deployment is complete on disk and only
+#     deployment's own project and files, scoped to the services not running
+#     (#2054, `up -d --no-build --no-deps <those services>`): it creates a
+#     missing container, starts an unchanged stopped one as it is, makes a
+#     stopped one again on the settings on disk when they changed, and never
+#     touches a running one, so no managed file, secret or volume changes and
+#     there is nothing to back up. Planned ONLY when the deployment is complete on disk and only
 #     Docker is missing: any finding in start_services_preconditions (the
 #     managed-file, secret, configuration, Compose, Docker, ownership,
 #     version, image-identity, staging, retained-volume and folder-elsewhere
@@ -640,8 +642,12 @@ set -Eeuo pipefail
 #     holds it across the Compose call, a run starting meanwhile finds it
 #     held), the working_dir
 #     labels (refused on any label naming another folder, gone or not, or one
-#     it cannot trust) and the database container/volume, and refuses,
-#     changing nothing, with the reason on stderr (result=failed, exit 4).
+#     it cannot trust), .env-orbit, the Compose file and the secrets (the
+#     checks recreate-services makes, #2054), the app container's image
+#     against ORBIT_IMAGE (#2054: a start must not switch versions) and the
+#     database container/volume, and, under the lock, the services and their
+#     containers' states (#2054), and refuses, changing nothing, with the
+#     reason on stderr (result=failed, exit 4).
 #
 #   recreate-services            <- folder-moved (#1576)
 #     mutation=containers backup=not-required. Runs `docker compose
@@ -893,10 +899,14 @@ set -Eeuo pipefail
 #   start-services        Runs Compose's own reconcile for this deployment
 #                         (do_start_services): the same --project-name and
 #                         --env-file every other compose call here uses,
-#                         `up -d --no-build --no-recreate`, so a missing
-#                         container is created, a stopped one is started and
-#                         a running one is left exactly as it is; orphan
-#                         removal is never asked for. Bounded at
+#                         `up -d --no-build --no-deps <the services not
+#                         running>` (#2054), so a missing container is
+#                         created, a stopped one is started, made again on
+#                         the settings on disk when they changed, and a
+#                         running one is never named and left exactly as it
+#                         is (named on stderr); with nothing to start there
+#                         is no Compose call. Orphan removal is never asked
+#                         for. Bounded at
 #                         $docker_compose_up_timeout_seconds seconds and shielded
 #                         from INT/TERM/HUP the way install.sh's own start is
 #                         (#1518). A nonzero exit or timeout is reported
@@ -2095,7 +2105,7 @@ readonly -A manual_guidance=(
   # ADR-0004's recovery point is the actual rollback boundary here; repair
   # itself never applies, retries, or reverses a migration.
   [migration-failed]="restore this deployment from the pre-update recovery point captured before the migration ran, per the supported-upgrade recovery contract"
-  [image-identity-mismatch]="recreate the flagged container from the locally pinned image so its running image identity matches; repair never recreates a container on the operator's behalf"
+  [image-identity-mismatch]="recreate the flagged container from the locally pinned image so its running image identity matches; repair never changes which image a container runs"
   [deployment-version-unsupported]="this deployment's .env-orbit has no well-formed ORBIT_CONFIG_APPLIED_VERSION (docs/adr/0016); reinstall or update it with an Orbit release before running repair here"
   [document-volume-retained-without-key]="a document volume is retained for this deployment while document-kek is missing; restore the original key from backup, or knowingly accept the retained documents are unreadable, before creating a new key"
   # Keyed by the reason class (secret-missing), not by target, like every
@@ -6447,23 +6457,105 @@ docker_output_excerpt() {
   printf '%s' "$joined"
 }
 
+# #2054: true when this project's orbit-app container, if it has one in any
+# state, was made from the image ORBIT_IMAGE in .env-orbit names. A start with
+# no --no-recreate would otherwise let Compose replace the app on another
+# version and run its migrations, which is the update's job. Exactly one app
+# container, ORBIT_IMAGE in one of the two accepted forms
+# (check_application_container), and `docker image inspect` giving the id the
+# container's .Image holds (check_image_identity's comparison); anything else is
+# false. No app container: true, nothing to compare. A read at execution, never
+# a finding. Called before the lock is taken.
+start_image_proof_ok() {
+  local app_ids pinned_image pinned_image_id container_image_id
+  local -r image_id_pattern='^sha256:[0-9a-f]{64}$'
+  app_ids="$(timeout "$docker_probe_timeout" docker ps -a \
+    --filter "label=com.docker.compose.project=$project" \
+    --filter "label=com.docker.compose.service=orbit-app" \
+    --format '{{.ID}}' </dev/null 2>/dev/null)" || return 1
+  [[ -n "$app_ids" ]] || return 0
+  [[ "$app_ids" != *$'\n'* && "$app_ids" =~ ^[0-9a-f]{12,64}$ ]] || return 1
+  pinned_image="$(read_environment_value ORBIT_IMAGE 2>/dev/null)" || return 1
+  [[ "$pinned_image" =~ ^[A-Za-z0-9._:/-]+@sha256:[0-9a-f]{64}$ ||
+     "$pinned_image" =~ ^orbit-local:[0-9a-f]{12}$ ]] || return 1
+  pinned_image_id="$(timeout "$docker_probe_timeout" docker image inspect \
+    --format '{{.Id}}' "$pinned_image" </dev/null 2>/dev/null)" || return 1
+  [[ "$pinned_image_id" =~ $image_id_pattern ]] || return 1
+  container_image_id="$(timeout "$docker_probe_timeout" docker inspect \
+    --format '{{.Image}}' "$app_ids" </dev/null 2>/dev/null)" || return 1
+  [[ "$container_image_id" =~ $image_id_pattern ]] || return 1
+  [[ "$container_image_id" == "$pinned_image_id" ]]
+}
+
+# #2054: sets $start_set and $left_running (space-separated, in the order
+# `config --services` gives) for this deployment, read at execution: every
+# service the Compose files declare, minus those with any container of this
+# project whose state is not exited, created or dead. Returns 1, setting
+# neither, when either read fails, the service list is empty, or a name or a
+# container line is not one repair can trust.
+start_set=""
+left_running=""
+read_start_set() {
+  local services="" containers="" service state extra name
+  local -A busy=()
+  local -r name_pattern='^[A-Za-z0-9][A-Za-z0-9_.-]*$'
+  start_set=""
+  left_running=""
+  services="$(
+    [[ -z "$held_lock_fd" ]] || exec {held_lock_fd}<&-
+    timeout "$docker_probe_timeout" docker compose --project-name "$project" --env-file "$environment_file" config --services </dev/null 2>/dev/null)" || return 1
+  containers="$(
+    [[ -z "$held_lock_fd" ]] || exec {held_lock_fd}<&-
+    timeout "$docker_probe_timeout" docker ps -a \
+      --filter "label=com.docker.compose.project=$project" \
+      --format '{{.Label "com.docker.compose.service"}} {{.State}}' </dev/null 2>/dev/null)" || return 1
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    [[ "$name" =~ $name_pattern ]] || return 1
+  done <<< "$services"
+  [[ "$services" =~ [^[:space:]] ]] || return 1
+  while IFS=' ' read -r service state extra; do
+    [[ -n "$service$state$extra" ]] || continue
+    [[ "$service" =~ $name_pattern && "$state" =~ ^[a-z]+$ && -z "$extra" ]] || return 1
+    case "$state" in
+      exited | created | dead) ;;
+      *) busy[$service]=1 ;;
+    esac
+  done <<< "$containers"
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    if [[ -n "${busy[$name]:-}" ]]; then
+      left_running="${left_running:+$left_running }$name"
+    else
+      start_set="${start_set:+$start_set }$name"
+    fi
+  done <<< "$services"
+  return 0
+}
+
 # Compose's own reconcile, with this deployment's project and files (the same
 # --project-name/--env-file pair every other compose call here uses, so
-# COMPOSE_FILE in .env-orbit selects the files): it creates a missing
-# container and starts a stopped one, and --no-recreate leaves every running
-# container exactly as it is. It never builds, never removes a container
-# Compose does not know about, and never tears anything down. Bounded like install.sh's compose up (#1518):
-# `timeout` runs it in a process group of its own, INT/TERM/HUP are ignored
-# around the capture so a stop does not cut it part-way, and stdin is closed.
-# Returns 0 when Compose succeeds, 1 otherwise, with Docker's words on stderr
-# as one bounded `Docker said:` line. $1 is accepted for call-site symmetry.
+# COMPOSE_FILE in .env-orbit selects the files), scoped to the services that
+# are not running (#2054): `up -d --no-build --no-deps <those services>`.
+# Compose makes a stopped container again only when its settings changed,
+# starts an unchanged one as it is and creates a missing one; a running
+# container is never named, so never touched, and a service left alone is
+# named on stderr. No service to start: no Compose call (`up` with no names
+# means every service). It never builds, never removes a container Compose
+# does not know about, and never tears anything down. Bounded like
+# install.sh's compose up (#1518): `timeout` runs it in a process group of its
+# own, INT/TERM/HUP are ignored around the capture so a stop does not cut it
+# part-way, and stdin is closed. Returns 0 when Compose succeeds or there is
+# nothing to start, 1 otherwise, with Docker's words on stderr as one bounded
+# `Docker said:` line. $1 is accepted for call-site symmetry.
 do_start_services() {
-  local detail="" status=0 refusal=""
+  local detail="" status=0 refusal="" left_list=""
+  local -a start_services=()
   if [[ -z "$project" || "$docker_available" != 1 ]]; then
     return 1
   fi
-  # Everything a start depends on is read again here (#1798, #1804): the plan
-  # may be stale.
+  # Everything a start depends on is read again here (#1798, #1804, #2054):
+  # the plan may be stale.
   refusal="$(restore_guard_refusal)"
   if [[ -n "$refusal" ]]; then
     :
@@ -6473,6 +6565,16 @@ do_start_services() {
     refusal="another folder that still exists ($folder_elsewhere_path) holds this deployment's containers; run Repair or Update from there"
   elif [[ -n "$folder_old_path" ]]; then
     refusal="this deployment's containers were created in $folder_old_path, which no longer exists; re-run repair to plan recreate-services"
+  elif [[ -L "$environment_file" || ! -f "$environment_file" ]]; then
+    refusal="$environment_file is missing"
+  elif ! environment_file_ok_now; then
+    refusal="$environment_file has changed or is not valid (owner-only KEY=value lines naming this project)"
+  elif [[ -L "$compose_file" || ! -f "$compose_file" ]]; then
+    refusal="the Compose file $compose_file is missing"
+  elif ! secrets_all_ok_now; then
+    refusal="a secret is missing or has the wrong permissions"
+  elif ! start_image_proof_ok; then
+    refusal="the app container was not made from the image ORBIT_IMAGE in .env-orbit names, or repair could not compare the two; a start would switch Orbit to another version, so update instead"
   elif database_data_missing_now; then
     if [[ "$database_volume_list_failed" == 1 ]]; then
       refusal="there is no database container and repair could not list Docker's volumes, so it can't tell whether the database's data is there; check with docker volume ls, then re-run repair"
@@ -6486,20 +6588,37 @@ do_start_services() {
   # #1857 S2: a missing backups folder or lock file is made as the
   # deployment folder's owner.
   [[ -n "$refusal" ]] || { acquire_backup_restore_lock_as_owner; refusal="$lock_refusal"; }
+  # #2054: the start set is read under the lock, so it is what Compose acts on.
+  if [[ -z "$refusal" ]] && ! read_start_set; then
+    release_backup_restore_lock
+    refusal="repair could not list this deployment's services or their containers"
+  fi
   if [[ -n "$refusal" ]]; then
     printf 'Orbit repair: start-services refused, nothing was changed: %s.\n' "$refusal" >&2
     return 1
   fi
+  if [[ -z "$start_set" ]]; then
+    release_backup_restore_lock
+    return 0
+  fi
+  read -r -a start_services <<< "$start_set"
   detail="$(
     # #1893: repair's own process holds the backup/restore lock; the compose child does not.
     [[ -z "$held_lock_fd" ]] || exec {held_lock_fd}<&-
     set -o pipefail
     trap '' INT TERM HUP
     timeout --signal=TERM --kill-after=10s "${docker_compose_up_timeout_seconds}s" \
-      docker compose --project-name "$project" --env-file "$environment_file" up -d --no-build --no-recreate \
+      docker compose --project-name "$project" --env-file "$environment_file" up -d --no-build --no-deps "${start_services[@]}" \
       </dev/null 2>&1 | docker_output_excerpt)" || status=$?
   release_backup_restore_lock
-  [[ "$status" == 0 ]] && return 0
+  if [[ "$status" == 0 ]]; then
+    if [[ -n "$left_running" ]]; then
+      left_list="${left_running// /, }"
+      printf 'Orbit repair: start-services left these running services as they are: %s. If their settings changed since they were made, update to load them.\n' \
+        "$left_list" >&2 || true
+    fi
+    return 0
+  fi
   if [[ -n "$detail" ]]; then
     printf 'Orbit repair: Docker said: %s\n' "$detail" >&2 || true
   fi
