@@ -171,6 +171,26 @@ describe("#2050: an update's rollback whose previous version does not start clos
     expectAppStoppedDatabaseLeft(result, callIndex(calls, isStackStart, callIndex(calls, (line) => line.startsWith("restore.sh "))));
   });
 
+  it("1b: the `rolled-back` write succeeds but the record's removal fails: result=not-ready, N1 to N5 as test 1, the record reads rolled-back, no files/, no update-added.list, and a following update is ordinary", () => {
+    const dir = installed();
+    rmSync(join(dir, "scripts", "end-maintenance.sh"));
+    const result = update(dir, { ...PREVIOUS_NEVER_READY, FAKE_RM_RECORD_FAIL: "1" });
+    expect(result.status, result.stderr).toBe(1);
+    const backup = expectNotReadyRollback(result, { data: "restored", terminal: /^phase=application component=application state=failed /u });
+    expectNotReadyLines(result, { first: NEW_FAILED, whatFailed: TIMEOUT_TEXT, data: "restored", backup, containers: ROLLBACK_DB_LEFT });
+    expect(result.stderr).not.toContain("could not be put back");
+    expect(result.stderr).not.toContain("run the update again");
+    expect(recordLeft(dir).state, "the record reads rolled-back").toBe("rolled-back");
+    expect(datedEntries(dir).filter((path) => /(^|\/)files(\/|$)/u.test(path)), "no files/").toEqual([]);
+    expect(datedEntries(dir).filter((path) => path.endsWith("update-added.list")), "no update-added.list").toEqual([]);
+    expect(existsSync(backup), "the backup is kept").toBe(true);
+    expect(envImage(dir)).toBe(OLD_IMAGE);
+    const next = update(dir, PREVIOUS_NEVER_READY);
+    expectOrdinaryUpdate(next);
+    expect(next.stderr).not.toContain("record-unusable");
+    expect(next.stderr).not.toContain("can be neither carried on nor undone");
+  });
+
   it("2: the new version never started (reached=committed): data=unchanged, N2 without the bracket, `Data: not changed by the update; the backup is <path>`, no restore, the record closed", () => {
     const dir = installed();
     const result = update(dir, { FAKE_COMPOSE_CONFIG_FAIL: "1", FAKE_HEALTH_ANSWERS: JSON.stringify({ [OLD_IMAGE]: [STARTING] }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3" });

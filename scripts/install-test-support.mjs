@@ -1142,7 +1142,16 @@ exec /usr/bin/head "$@"
 `,
     // #1988 ruling T: FAKE_RM_GUARD_PARTIAL=1: removing the rollback's "do not start" guard folder fails part-way:
     // its README.txt goes, the folder stays, and rm exits 1.
+    // #2050: FAKE_RM_RECORD_FAIL=1 makes removing a dated folder's update-record fail (rm exits 1, nothing removed).
     rm: `#!/bin/sh
+if [ "\${FAKE_RM_RECORD_FAIL:-}" = 1 ]; then
+  for a in "$@"; do
+    case "$a" in */update-record | update-record)
+      printf "rm: cannot remove '%s': Permission denied\\n" "$a" >&2
+      exit 1 ;;
+    esac
+  done
+fi
 if [ "\${FAKE_RM_GUARD_PARTIAL:-}" = 1 ]; then
   for a in "$@"; do
     case "$a" in .orbit-install-staging.rollback | */.orbit-install-staging.rollback)
