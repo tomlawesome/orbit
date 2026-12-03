@@ -54,7 +54,7 @@ readonly journeys=(cancelled-repair signal-cleanup credential-drift idempotent-r
                    interrupted-configuration-migration
                    unsafe-permissions missing-files failed-db-migration
                    unhealthy-app successful-rollback locked-key
-                   start-loads-settings)
+                   start-loads-settings push-key-restart)
 
 # Acceptance criteria of #532 with no live evidence yet. Printed on every run
 # so the gap is visible in the log rather than implied by a green tick.
@@ -1763,6 +1763,59 @@ journey_start_loads_settings() {
   wait_for_health
   assert_baseline_healthy
   result_line start-loads-settings pass
+}
+
+# #2055 T18 -- WRITTEN, NOT YET RUN. Live runs wait until v0.3.10 ships, and it
+# needs the #2055 build to pass. Checked with `bash -n` only. Two things in it
+# are guesses to settle on the first live run: how the update is started
+# (update.sh with the install environment), and how the key the app hands out
+# is read (a one-line Node call inside the container, because /api/push/config
+# needs a sign-in; it reads the private key file the entrypoint copied in, so
+# it shows what the app works out from that file, not the HTTP answer itself).
+push_env_record() { sed -n 's/^VAPID_PUBLIC_KEY=//p' "$target/.env-orbit"; }
+container_push_record() { docker inspect orbit --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^VAPID_PUBLIC_KEY=//p'; }
+handed_out_push_key() {
+  docker exec orbit node -e 'const c=require("node:crypto");const k=require("node:fs").readFileSync("/run/orbit-secrets/orbit-vapid-private-key","utf8").trim();const e=c.createECDH("prime256v1");e.setPrivateKey(Buffer.from(k,"base64url"));process.stdout.write(e.getPublicKey().toString("base64url"))' 2>/dev/null
+}
+
+journey_push_key_restart() {
+  local app_before key_before record_before key_after status=0
+
+  app_before="$(container_id orbit)"
+  key_before="$(handed_out_push_key)"
+  record_before="$(container_push_record)"
+  [[ -n "$app_before" && -n "$key_before" && -n "$record_before" ]] ||
+    fail 'push-key-restart: could not read the app container, its push key or its record before the journey'
+
+  # A lost private key file, then configure.sh makes a new pair.
+  rm -f "$target/.orbit-secrets/vapid-private-key"
+  (cd "$target" && bash scripts/configure.sh </dev/null) >/dev/null 2>&1 ||
+    fail 'push-key-restart: configure.sh failed after the key file was removed'
+  [[ -s "$target/.orbit-secrets/vapid-private-key" ]] || fail 'push-key-restart: configure.sh did not make a new private key'
+
+  # A plain restart, no update: the container is the same one.
+  docker restart orbit >/dev/null 2>&1 || fail 'push-key-restart: could not restart the app'
+  wait_for_health
+  [[ "$(container_id orbit)" == "$app_before" ]] || fail 'push-key-restart: the restart made a new container, so it proves nothing'
+  [[ "$(container_push_record)" == "$record_before" ]] ||
+    fail 'push-key-restart: the container environment no longer holds the old VAPID_PUBLIC_KEY'
+  key_after="$(handed_out_push_key)"
+  [[ -n "$key_after" && "$key_after" != "$key_before" ]] || fail 'push-key-restart: the app still hands out the old public key'
+  [[ "$key_after" == "$(push_env_record)" ]] ||
+    fail 'push-key-restart: the key the app hands out is not the VAPID_PUBLIC_KEY line now in .env-orbit'
+
+  # Then the update: the handed-out key does not change.
+  (cd "$target" && env PATH="$workdir/shim:$PATH" \
+      COMPOSE_PROJECT_NAME="$project" \
+      ORBIT_REGISTRY="127.0.0.1:$registry_port" ORBIT_REPOSITORY="$repository" \
+      ORBIT_RELEASE_MANIFEST="$release_manifest" \
+      bash ./update.sh </dev/null) > "$workdir/push-key-update.log" 2>&1 || status=$?
+  [[ "$status" == 0 ]] || { tail -n 30 "$workdir/push-key-update.log" >&2; fail "push-key-restart: the update exited $status"; }
+  wait_for_health
+  [[ "$(handed_out_push_key)" == "$key_after" ]] || fail 'push-key-restart: the update changed the key the app hands out'
+
+  assert_baseline_healthy
+  result_line push-key-restart pass
 }
 
 # --- run ------------------------------------------------------------------
