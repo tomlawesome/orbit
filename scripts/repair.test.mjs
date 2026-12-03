@@ -114,6 +114,9 @@ function makeFixture({ withConfigure = true, withComposeAndEnv = true, withSecre
       writeFileSync(join(targetDir, ".orbit-secrets", name), "a".repeat(64) + "\n");
       chmodSync(join(targetDir, ".orbit-secrets", name), 0o600);
     }
+    // #2053: the push-notification key is a required secret file (43 base64url characters).
+    writeFileSync(join(targetDir, ".orbit-secrets", "vapid-private-key"), "A".repeat(43), { mode: 0o600 });
+    chmodSync(join(targetDir, ".orbit-secrets", "vapid-private-key"), 0o600);
   }
   return targetDir;
 }
@@ -392,7 +395,7 @@ describe("scripts/repair.sh --check", () => {
     const result = runRepair(targetDir, ["--check"]);
 
     expect(result.status, result.stderr + result.stdout).toBe(0);
-    expect(lines(result.stdout)).toEqual(["diagnosis result=healthy checked=20 skipped=0"]);
+    expect(lines(result.stdout)).toEqual(["diagnosis result=healthy checked=21 skipped=0"]);
   });
 
   // #1170: ClamAV is optional, on by default. DOCUMENT_SCAN_MODE is the
@@ -411,12 +414,12 @@ describe("scripts/repair.sh --check", () => {
       const targetDir = withScannerSettings(["DOCUMENT_SCAN_MODE=disabled", `COMPOSE_FILE=docker-compose.yml:${OVERLAY}`]);
       const result = runRepair(targetDir, ["--check"]);
       expect(result.status, result.stderr + result.stdout).toBe(0);
-      expect(lines(result.stdout)).toEqual(["diagnosis result=healthy checked=20 skipped=0"]);
+      expect(lines(result.stdout)).toEqual(["diagnosis result=healthy checked=21 skipped=0"]);
     });
 
     it("treats the default (no mode set, no overlay) as healthy", () => {
       const targetDir = withScannerSettings([]);
-      expect(lines(runRepair(targetDir, ["--check"]).stdout)).toEqual(["diagnosis result=healthy checked=20 skipped=0"]);
+      expect(lines(runRepair(targetDir, ["--check"]).stdout)).toEqual(["diagnosis result=healthy checked=21 skipped=0"]);
     });
 
     it("treats an explicit required mode with no overlay as healthy", () => {
@@ -564,7 +567,7 @@ describe("scripts/repair.sh --check", () => {
     expect(result.status, result.stderr + result.stdout).toBe(5);
     expect(lines(result.stdout)).toEqual([
       "finding class=not-orbit-directory target=directory severity=fail",
-      "diagnosis result=failed checked=1 skipped=19",
+      "diagnosis result=failed checked=1 skipped=20",
     ]);
   });
 
@@ -677,7 +680,7 @@ describe("scripts/repair.sh --check", () => {
     expect(result.status, result.stderr + result.stdout).toBe(3);
     expect(lines(result.stdout)).toEqual([
       "finding class=staging-evidence-present target=staging severity=warn",
-      "diagnosis result=attention checked=20 skipped=0",
+      "diagnosis result=attention checked=21 skipped=0",
     ]);
   });
 
@@ -796,7 +799,7 @@ describe("scripts/repair.sh --check", () => {
     const result = runRepair(targetDir, ["--check"]);
 
     expect(result.status, result.stderr + result.stdout).toBe(0);
-    expect(lines(result.stdout)).toEqual(["diagnosis result=healthy checked=20 skipped=0"]);
+    expect(lines(result.stdout)).toEqual(["diagnosis result=healthy checked=21 skipped=0"]);
   });
 
   it("the .orbit-config.rollback suffix literal agrees across the engine (writes it), repair.sh (restores it), and configure.sh (checks it) — ADR-0014 decision 7's mirroring bargain", () => {
@@ -981,7 +984,7 @@ describe("scripts/repair.sh --check", () => {
     expect(result.stdout).toContain("finding class=docker-unavailable target=application severity=info");
     expect(result.stdout).toContain("finding class=docker-unavailable target=image severity=info");
     expect(result.stdout).toContain("finding class=docker-unavailable target=configuration severity=info");
-    expect(lines(result.stdout).at(-1)).toBe("diagnosis result=healthy checked=11 skipped=9");
+    expect(lines(result.stdout).at(-1)).toBe("diagnosis result=healthy checked=12 skipped=9");
   });
 
   // #1316: when Docker cannot answer the configuration check (daemon
@@ -2767,7 +2770,7 @@ describe("scripts/repair.sh --execute --safe-only", () => {
       "execute action=manual resolves=not-orbit-directory result=skipped",
       "execution result=empty done=0 failed=0",
       "finding class=not-orbit-directory target=directory severity=fail",
-      "diagnosis result=failed checked=1 skipped=19",
+      "diagnosis result=failed checked=1 skipped=20",
     ]);
   });
 
@@ -2780,7 +2783,7 @@ describe("scripts/repair.sh --execute --safe-only", () => {
     expect(result.status, result.stderr + result.stdout).toBe(0);
     expect(lines(result.stdout)).toEqual([
       "execution result=empty done=0 failed=0",
-      "diagnosis result=healthy checked=20 skipped=0",
+      "diagnosis result=healthy checked=21 skipped=0",
     ]);
   });
 
@@ -4127,7 +4130,7 @@ describe("scripts/repair.sh --execute --dangerous (issue #261 slice 5, stage two
     // resolved it), and the trailing diagnosis is the very last thing
     // printed, reporting the deployment healthy.
     expect(result.stdout).not.toContain("finding class=database-credential-mismatch");
-    expect(lines(result.stdout).at(-1)).toBe("diagnosis result=healthy checked=19 skipped=1");
+    expect(lines(result.stdout).at(-1)).toBe("diagnosis result=healthy checked=20 skipped=1");
     expect(existsSync(dbAuthMarkerPath)).toBe(true);
 
     // The local secret was actually rotated to a fresh 64-hex value, distinct
@@ -5389,7 +5392,7 @@ describe("scripts/repair.sh --export-diagnostics (issue #531, ADR-0014 decision 
     expect(result.status, result.stderr + result.stdout).toBe(5);
     expect(lines(result.stdout)).toEqual([
       "finding class=not-orbit-directory target=directory severity=fail",
-      "diagnosis result=failed checked=1 skipped=19",
+      "diagnosis result=failed checked=1 skipped=20",
       "plan action=manual resolves=not-orbit-directory mutation=none backup=not-required target=directory rollback=not-required expect=operator-action",
       "plan result=manual-required actions=0 manual=1",
     ]);
@@ -5609,9 +5612,9 @@ describe("scripts/repair.sh: folder-moved and recreate-services (#1576 step 3)",
       expect(result.status, result.stderr + result.stdout).toBe(4);
     });
 
-    it("counts the new check: totals use 20", () => {
+    it("counts the new check: totals use 21", () => {
       const world = movedWorld();
-      expect(lines(world.run(["--check"]).stdout).at(-1)).toBe("diagnosis result=failed checked=20 skipped=0");
+      expect(lines(world.run(["--check"]).stdout).at(-1)).toBe("diagnosis result=failed checked=21 skipped=0");
     });
 
     it("reports folder-elsewhere (fail) when a label names another folder that still exists", () => {
@@ -5635,7 +5638,7 @@ describe("scripts/repair.sh: folder-moved and recreate-services (#1576 step 3)",
       const result = world.run(["--check"]);
       expect(result.stdout).not.toContain("folder-moved");
       expect(result.stdout).not.toContain("folder-elsewhere");
-      expect(lines(result.stdout)).toEqual(["diagnosis result=healthy checked=20 skipped=0"]);
+      expect(lines(result.stdout)).toEqual(["diagnosis result=healthy checked=21 skipped=0"]);
     });
 
     it("compares by physical path too: a label that is a symlink to this folder is this folder", () => {
@@ -5646,7 +5649,7 @@ describe("scripts/repair.sh: folder-moved and recreate-services (#1576 step 3)",
       const result = world.run(["--check"]);
       expect(result.stdout).not.toContain("folder-moved");
       expect(result.stdout).not.toContain("folder-elsewhere");
-      expect(lines(result.stdout)).toEqual(["diagnosis result=healthy checked=20 skipped=0"]);
+      expect(lines(result.stdout)).toEqual(["diagnosis result=healthy checked=21 skipped=0"]);
     });
 
     const malformed = [
@@ -5668,7 +5671,7 @@ describe("scripts/repair.sh: folder-moved and recreate-services (#1576 step 3)",
           expect(result.stderr).not.toContain("zzmark");
           expect(result.stdout + result.stderr).not.toContain("\u001b[31m");
         }
-        expect(lines(world.run(["--check"]).stdout).at(-1)).toBe("diagnosis result=healthy checked=19 skipped=1");
+        expect(lines(world.run(["--check"]).stdout).at(-1)).toBe("diagnosis result=healthy checked=20 skipped=1");
         expect(world.upLines()).toEqual([]);
       });
     }
@@ -5677,7 +5680,7 @@ describe("scripts/repair.sh: folder-moved and recreate-services (#1576 step 3)",
       const world = movedWorld();
       const result = world.run(["--check"], { unavailable: true });
       expect(result.stdout).not.toContain("folder-moved");
-      expect(lines(result.stdout).at(-1)).toBe("diagnosis result=healthy checked=11 skipped=9");
+      expect(lines(result.stdout).at(-1)).toBe("diagnosis result=healthy checked=12 skipped=9");
     });
   });
 

@@ -84,6 +84,9 @@ function makeFixture({ withConfigure = true } = {}) {
     writeFileSync(join(targetDir, ".orbit-secrets", name), "a".repeat(64) + "\n");
     chmodSync(join(targetDir, ".orbit-secrets", name), 0o600);
   }
+  // #2053: the push-notification key is a required secret file (43 base64url characters).
+  writeFileSync(join(targetDir, ".orbit-secrets", "vapid-private-key"), "A".repeat(43), { mode: 0o600 });
+  chmodSync(join(targetDir, ".orbit-secrets", "vapid-private-key"), 0o600);
   return targetDir;
 }
 
