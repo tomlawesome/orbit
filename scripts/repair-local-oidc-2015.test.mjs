@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -101,20 +102,33 @@ function expectClean(result) {
   expect(result.status, out).toBe(0);
 }
 
+// #2015 ruling (note 79990): with single sign-on off and no file, the finding is
+// secret-placeholder-missing (warn, exit 3), never secret-missing, and --check
+// writes nothing.
+function expectPlaceholderMissing(targetDir) {
+  const result = runCheck(targetDir);
+  const out = result.stderr + result.stdout;
+  expect(result.stdout, out).toContain("finding class=secret-placeholder-missing target=oidc-client-secret severity=warn");
+  expect(result.stdout, out).not.toContain("class=secret-missing target=oidc-client-secret");
+  expect(result.stdout, out).toMatch(/^diagnosis result=attention\b/m);
+  expect(result.status, out).toBe(3);
+  expect(existsSync(oidcSecretPath(targetDir)), out).toBe(false);
+}
+
 describe("repair.sh --check: OIDC client secret on a local-accounts install (#2015)", () => {
-  it("1. ORBIT_AUTH_OIDC absent and no oidc-client-secret file: healthy, exit 0", () => {
+  it("1. ORBIT_AUTH_OIDC absent and no oidc-client-secret file: secret-placeholder-missing, exit 3", () => {
     const targetDir = makeLocalFixture();
-    expectClean(runCheck(targetDir));
+    expectPlaceholderMissing(targetDir);
   });
 
-  it("2a. ORBIT_AUTH_OIDC= (empty) and no oidc-client-secret file: healthy, exit 0", () => {
+  it("2a. ORBIT_AUTH_OIDC= (empty) and no oidc-client-secret file: secret-placeholder-missing, exit 3", () => {
     const targetDir = makeLocalFixture(["ORBIT_AUTH_OIDC="]);
-    expectClean(runCheck(targetDir));
+    expectPlaceholderMissing(targetDir);
   });
 
-  it("2b. ORBIT_AUTH_OIDC=false and no oidc-client-secret file: healthy, exit 0", () => {
+  it("2b. ORBIT_AUTH_OIDC=false and no oidc-client-secret file: secret-placeholder-missing, exit 3", () => {
     const targetDir = makeLocalFixture(["ORBIT_AUTH_OIDC=false"]);
-    expectClean(runCheck(targetDir));
+    expectPlaceholderMissing(targetDir);
   });
 
   it("3. ORBIT_AUTH_OIDC=false and an empty oidc-client-secret: no finding for it", () => {
