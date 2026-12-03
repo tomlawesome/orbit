@@ -57,7 +57,10 @@ import {
   composeTrace,
   envImage,
   events,
+  expectNotReadyLines,
+  expectNotReadyRollback,
   expectStoppedLines,
+  NOT_READY_N1,
   installed,
   isNoStartUp,
   isStackStart,
@@ -715,26 +718,24 @@ describe("ruling S: a finishing run that cannot finish is not waved through (#19
     return stateDir;
   };
 
-  it("the previous build never reports ready: result=incomplete, step=health, the lines; a third run tries again and, healthy, completes with no restore", () => {
+  // Amended by #2050: the undo is complete when only the previous version will not come up, so the record is closed as
+  // not-ready and Repair is named; the next update is an ordinary one.
+  it("the previous build never reports ready: result=not-ready, the record closed, N1 then N2 to N5; the next update is an ordinary one (#2050)", () => {
     const folder = rollingBack({ step: "containers" });
     const result = finish(folder, { FAKE_HEALTH_ANSWERS: JSON.stringify({ "*": [answer(503, { status: "starting", service: "orbit" })] }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "3" });
     expect(result.status).toBe(1);
-    expect(rollbackLines(result)).toEqual([`update rollback result=incomplete files=restored containers=stopped data=restored backup=${folder.backup}`]);
-    expect(recoveryCommands(result.stdout)).toEqual([`recovery-command: ${REPAIR_LINE}`]);
-    expect(terminalOf(result)).toMatch(/ action=repair /u);
-    expectNotUndone(result, {
+    expectNotReadyRollback(result, { data: "restored", backup: folder.backup, terminal: /^phase=backup component=backup state=failed /u });
+    expect(said(result)).not.toContain(UNDONE);
+    expectNotReadyLines(result, {
+      first: NOT_READY_N1,
       whatFailed: "the previous version did not report ready within 3 s",
-      files: "the previous version's",
+      data: "restored",
+      backup: folder.backup,
       containers: "stopped, except the database",
-      data: `restored from ${folder.backup}`,
-      command: REPAIR_LINE,
     });
-    expect(readRecord(folder)).toMatchObject({ state: "rolling-back", step: "health", reached: "started" });
+    expect(leftoverRecords(folder.dir), "the record closed").toEqual([]);
     expect(stagingNames(folder.dir), "the data step succeeded: no guard").toEqual([]);
-    const third = unattended(folder);
-    expect(said(third)).toContain(NOT_CHANGED);
-    expect(restoreCalls(third)).toEqual([]);
-    expectFinished(third, folder, { data: "restored" });
+    expectFreshUpdate(folder);
   });
 
   it("restore.sh fails: step=data, data=unchanged, the repair line, the guard stays; a third run asks again", () => {

@@ -523,6 +523,13 @@ function compose() {
   // the start has been done (hung-start-all), until the test kills the run.
   if (sub === "start" && !after.some((arg) => arg.startsWith("orbit-")) && env.FAKE_HANG_START_ALL === "before") hang("start-all");
   if (sub === "start" && !after.some((arg) => arg.startsWith("orbit-")) && env.FAKE_HANG_START_ALL === "after" && env.FAKE_COMPOSE_START_FAIL !== "1") hang("start-all");
+  // #2050: in an update run the only start of the whole stack is the rollback's step 5. Each one writes start-all-called;
+  // FAKE_START_ALL_HOOK, a bash command, runs in the folder at each before it answers; FAKE_COMPOSE_START_ALL_FAIL=1 fails it.
+  if (sub === "start" && !after.some((arg) => arg.startsWith("orbit-"))) {
+    if (env.FAKE_STATE_DIR) fs.writeFileSync(stateFile("start-all-called"), "");
+    if (env.FAKE_START_ALL_HOOK) spawnSync("bash", ["-c", env.FAKE_START_ALL_HOOK], { stdio: "ignore" });
+    if (env.FAKE_COMPOSE_START_ALL_FAIL === "1") exit(1);
+  }
   if (sub === "start") exit(env.FAKE_COMPOSE_START_FAIL === "1" ? 1 : 0);
   if (sub === "logs") {
     // Container logs carry secrets (the claim code, database passwords): the installer must never ask.
@@ -684,6 +691,8 @@ function compose() {
     const failAfterUp = env.FAKE_PROBE_FAIL_AFTER_UP ?? "";
     if ((env.FAKE_PROBE_FAIL ?? "").split(",").includes(probe) && (failAfterUp !== "1" || upCalled)) exit(1);
     if (failAfterUp !== "1" && failAfterUp.split(",").includes(probe) && upCalled) exit(1);
+    // #2050: FAKE_PROBE_FAIL_AFTER_START_ALL: probes (comma-separated) that fail once a start of the whole stack has run.
+    if (probe && (env.FAKE_PROBE_FAIL_AFTER_START_ALL ?? "").split(",").includes(probe) && fs.existsSync(stateFile("start-all-called"))) exit(1);
     const transient = json("FAKE_PROBE_FAIL_TIMES", {})[probe];
     if (transient !== undefined && env.FAKE_STATE_DIR) {
       const counter = env.FAKE_STATE_DIR + "/probe-" + probe;
