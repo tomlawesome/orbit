@@ -1229,7 +1229,7 @@ The `plan action=` line's trailing three fields are #681's preview contract:
 the rollback point (`recovery-directory | backup-folder-except-secret |
 credential-checkpoint | prior-mode | not-required`), and `expect` names the
 expected result of the action succeeding (`files-restored |
-compose-file-restored | permissions-safe | secret-recreated |
+compose-file-restored | placeholder-restored | permissions-safe | secret-recreated |
 authentication-restored | services-healthy | smtp-lines-retired |
 configuration-valid | operator-action`). All three are closed enums; unknown-key tolerance means
 a pre-#681 consumer keeps working unchanged. `execution result=refused`
@@ -1281,7 +1281,18 @@ docker-unavailable                      stale-container
 document-volume-retained-without-key    unrelated-resource-present
 folder-elsewhere                        volume-retained-without-credentials
 folder-moved                            smtp-lines-retirable
+secret-placeholder-missing
 ```
+
+`secret-placeholder-missing` (#2015, `target=oidc-client-secret
+severity=warn`) replaces `secret-missing` when single sign-on is off in a
+trusted `.env-orbit` and `OIDC_CLIENT_SECRET_FILE` is not set: the absent
+file is the empty placeholder Docker needs, not a lost secret. It is planned
+as `restore-secret-placeholder` (`rollback=not-required
+expect=placeholder-restored`), with a stderr line saying the file is empty and
+no secret is made; until the owner decides which batch it belongs to,
+`--execute` reports it `skipped` and writes nothing. It blocks `start-services`
+and `recreate-services` like the other `secret-*` findings.
 
 `services-not-running` (#1535): a required service's container (`orbit-db`,
 `orbit-app`) is absent or not running. It replaces `database-unreachable` when
@@ -1355,6 +1366,7 @@ off — never the action's name.
 | --- | --- | --- |
 | `restore-transaction` | `reversible` | `required` |
 | `restore-compose-file` | `reversible` | `not-required` |
+| `restore-secret-placeholder` | `reversible` | `not-required` |
 | `fix-permissions` | `reversible` | `not-required` |
 | `regenerate-secret` | `reversible` | `not-required` |
 | `rotate-database-credential` | `credential-rotation` | `required` |

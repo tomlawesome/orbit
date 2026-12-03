@@ -388,6 +388,16 @@ without deleting its configuration, so you can turn it back on without
 re-entering anything; see
 [authentication.md](authentication.md#adding-oidc-later).
 
+With provider sign-in off, `.orbit-secrets/oidc-client-secret` is an empty
+file: Docker needs it to exist before it can start Orbit, and Orbit ignores
+it. If it goes missing, `bash scripts/repair.sh --check` reports
+`secret-placeholder-missing` and `--plan` lists `restore-secret-placeholder`,
+which puts back the empty file and never makes a secret. Repair does not yet
+run that step itself; until it does, create the empty file with mode `0600`
+yourself. If `.env-orbit` names `OIDC_CLIENT_SECRET_FILE`, a missing or empty
+file is a lost secret instead, reported as `secret-missing`; set it again with
+`bash scripts/configure.sh --set-oidc-secret`.
+
 The readiness check looks for required settings that are missing, secrets
 given both directly and as a file, and optional groups that are only partly
 configured. Its output has only field names and readiness categories, never

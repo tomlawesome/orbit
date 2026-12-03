@@ -217,7 +217,16 @@ set -Eeuo pipefail
 #   secrets-directory-invalid    — .orbit-secrets missing, symlinked, the
 #                                   wrong type, or not mode 700 (any one
 #                                   reason collapses to this single class).
-#   secret-missing                — a required secret file is absent or empty (secret_optional, #2015).
+#   secret-missing                — a required secret file is absent or empty. An
+#                                   empty oidc-client-secret is no finding when
+#                                   placeholder_ok holds (#2015).
+#   secret-placeholder-missing    — oidc-client-secret is absent while
+#                                   placeholder_ok holds: single sign-on off in
+#                                   a trusted .env-orbit and no
+#                                   OIDC_CLIENT_SECRET_FILE (#2015). Raised in
+#                                   place of secret-missing; severity warn. The
+#                                   empty file is what Docker needs to start;
+#                                   no secret is missing.
 #   secret-permissions            — a managed secret file is a symlink, the
 #                                   wrong type, or not mode 600.
 #   configuration-incomplete      — `configure.sh --check` exited non-zero
@@ -489,6 +498,17 @@ set -Eeuo pipefail
 #     the undo is removing the file. A present file is never touched, whether
 #     or not it matches the image (compose-file-drift only reports).
 #
+#   restore-secret-placeholder  <- secret-placeholder-missing (#2015)
+#     mutation=reversible backup=not-required rollback=not-required
+#     expect=placeholder-restored. Puts back the EMPTY oidc-client-secret
+#     file the installer writes when single sign-on is off: create-if-absent
+#     (an exclusive temporary file, then an atomic no-clobber rename), never
+#     replacing anything. It is never a secret (EXCEPTION 3 below). Nothing
+#     existed, so there is nothing to back up; the undo is deleting an empty
+#     file. Not yet executable: it is in neither batch until the owner
+#     decides whether it joins the stage-one safe set (#2015 O1), so
+#     --execute reports it skipped and writes nothing.
+#
 #   regenerate-secret           <- secret-missing, ONLY for a generated
 #                                   non-user secret whose regeneration
 #                                   cannot invalidate retained encrypted
@@ -533,7 +553,9 @@ set -Eeuo pipefail
 #     identity provider, not minted by Orbit, so a random replacement would
 #     not match what the provider has on file — it would just be a
 #     different wrong value. Always planned as `manual`, pointing at
-#     `bash scripts/configure.sh --set-oidc-secret`.
+#     `bash scripts/configure.sh --set-oidc-secret`. The empty placeholder
+#     single sign-on off needs is a different action
+#     (restore-secret-placeholder, above) and is never a secret.
 #
 #     NOTE (stage two, since this slice): despite being classified
 #     mutation=reversible above, regenerate-secret is NOT in stage one's
@@ -1812,6 +1834,7 @@ readonly -a class_order=(
   managed-file-permissions
   secrets-directory-invalid
   secret-missing
+  secret-placeholder-missing
   secret-permissions
   configuration-incomplete
   configuration-invalid
@@ -1853,6 +1876,9 @@ readonly -A action_for_class=(
   # image's own copy is not fabrication; the finding only exists when that
   # copy was actually read (see compose-file-restorable in the header).
   [compose-file-restorable]=restore-compose-file
+  # #2015: the empty oidc-client-secret file that single sign-on off needs;
+  # never a secret (placeholder_ok; SF2-F10 exception 3 in the header).
+  [secret-placeholder-missing]=restore-secret-placeholder
   [secrets-directory-invalid]=fix-permissions
   [secret-permissions]=fix-permissions
   [configuration-incomplete]=rerun-configuration
@@ -1934,6 +1960,7 @@ readonly -A mutation_for_action=(
   [restore-transaction]=reversible
   [fix-permissions]=reversible
   [restore-compose-file]=reversible
+  [restore-secret-placeholder]=reversible
   [regenerate-secret]=reversible
   [rotate-database-credential]=credential-rotation
   [restart-services]=service-restart
@@ -1956,6 +1983,7 @@ readonly -A backup_for_action=(
   [restore-transaction]=required
   [fix-permissions]=not-required
   [restore-compose-file]=not-required
+  [restore-secret-placeholder]=not-required
   [regenerate-secret]=not-required
   [rotate-database-credential]=required
   [restart-services]=not-required
@@ -1992,6 +2020,7 @@ readonly -A rollback_for_action=(
   [restore-transaction]=recovery-directory
   [fix-permissions]=prior-mode
   [restore-compose-file]=not-required
+  [restore-secret-placeholder]=not-required
   [regenerate-secret]=not-required
   [rotate-database-credential]=credential-checkpoint
   [restart-services]=not-required
@@ -2008,6 +2037,7 @@ readonly -A expected_for_action=(
   [restore-transaction]=files-restored
   [fix-permissions]=permissions-safe
   [restore-compose-file]=compose-file-restored
+  [restore-secret-placeholder]=placeholder-restored
   [regenerate-secret]=secret-recreated
   [rotate-database-credential]=authentication-restored
   [restart-services]=services-healthy
@@ -2529,6 +2559,13 @@ print_recreate_notice() {
     "$folder_old_path" >&2
 }
 
+# stderr line for restore-secret-placeholder (#2015): says the file is empty
+# and that no secret is made. Never stdout: a path is not stdout vocabulary.
+print_placeholder_notice() {
+  printf 'Orbit repair: restore-secret-placeholder will put back the empty file %s/oidc-client-secret, which Docker needs before it can start Orbit; single sign-on is off, so no secret is made or changed.\n' \
+    "$PWD/$secrets_directory" >&2
+}
+
 # stderr line for retire-smtp-lines (#1817): the one part of it with no undo.
 print_retire_smtp_notice() {
   # shellcheck disable=SC2016  # literal backticks: a command name, not an expansion
@@ -2561,6 +2598,7 @@ readonly -a start_services_preconditions=(
   managed-file-permissions
   secrets-directory-invalid
   secret-missing
+  secret-placeholder-missing
   secret-permissions
   configuration-incomplete
   configuration-invalid
@@ -2756,6 +2794,7 @@ print_plan_lines() {
         if [[ "$action" == recreate-services ]]; then
           print_recreate_notice
         fi
+        [[ "$action" == restore-secret-placeholder ]] && print_placeholder_notice
         [[ "$action" == retire-smtp-lines ]] && print_retire_smtp_notice
       fi
     done
@@ -2891,6 +2930,7 @@ print_plan_preview() {
       "$action" "$fclass" "${mutation_for_action[$action]}" "${backup_for_action[$action]}" \
       "$ftarget" "${rollback_for_action[$action]}" "${expected_for_action[$action]}"
     [[ "$action" == recreate-services ]] && print_recreate_notice
+    [[ "$action" == restore-secret-placeholder ]] && print_placeholder_notice
     [[ "$action" == retire-smtp-lines ]] && print_retire_smtp_notice
   done
 }
@@ -3076,13 +3116,21 @@ run_diagnosis() {
       add_finding secret-permissions "$name" fail
       secret_status["$name"]=bad
     elif [[ ! -e "$path" ]]; then
-      secret_optional "$name" || add_finding secret-missing "$name" warn
+      # #2015: with single sign-on off the absent file is the empty
+      # placeholder Docker needs, not a lost secret.
+      if placeholder_ok "$name"; then
+        add_finding secret-placeholder-missing "$name" warn
+      else
+        add_finding secret-missing "$name" warn
+      fi
       secret_status["$name"]=missing
     elif [[ ! -f "$path" ]]; then
       add_finding secret-permissions "$name" fail
       secret_status["$name"]=bad
     elif [[ ! -s "$path" ]]; then
-      secret_optional "$name" || add_finding secret-missing "$name" warn
+      # #2015: the empty placeholder itself is healthy; anywhere else an
+      # empty file is a missing secret.
+      placeholder_ok "$name" || add_finding secret-missing "$name" warn
       secret_status["$name"]=missing
     elif ! has_mode "$path" 600; then
       add_finding secret-permissions "$name" fail
@@ -6214,8 +6262,9 @@ scan_working_dir_labels() {
 
 # #2015: true for oidc-client-secret when OIDC is off, i.e. an owner-only,
 # readable .env-orbit has ORBIT_AUTH_OIDC absent, empty or false (the app reads
-# only "true" as on, config-contract.ts); its absence or emptiness is then no
-# finding. Any other value, or a file Repair cannot trust or read: required.
+# only "true" as on, config-contract.ts). Any other value, or a file Repair
+# cannot trust or read: required. placeholder_ok, below, adds the
+# OIDC_CLIENT_SECRET_FILE rule and is what the checks use.
 secret_optional() {
   local value=""
   [[ "$1" == oidc-client-secret && -f "$environment_file" && ! -L "$environment_file" && -r "$environment_file" ]] || return 1
@@ -6225,9 +6274,25 @@ secret_optional() {
   [[ -z "$value" || "$value" == false ]]
 }
 
+# #2015 ruling, "placeholder-ok": the empty oidc-client-secret file is the
+# right content. secret_optional (single sign-on off, .env-orbit trusted) and
+# OIDC_CLIENT_SECRET_FILE not set: the installer writes the placeholder only
+# then (configure-engine.ts ensureOidcSecretPlaceholder), and with the
+# variable set the container refuses an empty file. "Set" is a non-empty value
+# as read_environment_value reads it, or any export or indented line naming
+# it (fail closed); a commented line does not count.
+placeholder_ok() {
+  local value=""
+  secret_optional "$1" || return 1
+  value="$(read_environment_value OIDC_CLIENT_SECRET_FILE 2>/dev/null)" || value=""
+  [[ -z "$value" ]] || return 1
+  ! grep -Eq '^([[:blank:]]+|[[:blank:]]*export[[:blank:]]+)OIDC_CLIENT_SECRET_FILE[[:blank:]]*=' -- "$environment_file"
+}
+
 # True when every managed secret file is present, non-empty, a regular
-# non-symlink file with mode 600 inside a real mode-700 secrets directory (an
-# optional one, above, may be absent or empty). Read fresh at execution time,
+# non-symlink file with mode 600 inside a real mode-700 secrets directory
+# (#2015: the empty placeholder, above, may be an empty regular file; never
+# absent, which Docker cannot start with). Read fresh at execution time,
 # never taken from the diagnosis.
 secrets_all_ok_now() {
   local name path
@@ -6235,7 +6300,7 @@ secrets_all_ok_now() {
   has_mode "$secrets_directory" 700 || return 1
   for name in "${secret_names[@]}"; do
     path="$secrets_directory/$name"
-    if [[ ! -L "$path" && ( ! -e "$path" || ( -f "$path" && ! -s "$path" ) ) ]] && secret_optional "$name"; then continue; fi
+    if [[ ! -L "$path" && -f "$path" && ! -s "$path" ]] && placeholder_ok "$name"; then continue; fi
     [[ -f "$path" && ! -L "$path" && -s "$path" ]] || return 1
     has_mode "$path" 600 || return 1
   done
