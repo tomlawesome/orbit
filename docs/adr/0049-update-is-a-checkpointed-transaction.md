@@ -229,7 +229,10 @@ once Compose had started.
     rollback whose record no longer matches the folder, a record that cannot
     be used beside a rollback sign, a guard alone, a staging folder in a
     shape no update leaves, a committed staging folder holding
-    `rollback/original` with no record, an update whose backup is gone (a
+    `rollback/original` with no record while a sign of an unfinished
+    update or rollback stands (a staged `.orbit-rollback.<digits>` copy,
+    or an update's leavings in a dated folder with no record; with none,
+    restore-transaction and the engine's refusal stand as today), an update whose backup is gone (a
     `started` record, or a rollback that still has to restore). A
     `committed` or `backed-up` record whose backup is gone is not one: the
     new version never started, so once the staging entry beside it is

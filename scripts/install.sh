@@ -4171,13 +4171,54 @@ update_refuse_staging() {
   update_refuse_unmatched staging-folder "$@"
 }
 
+# update_no_record_signs: true when a sign of an unfinished update or
+# rollback stands beside a committed staging folder with no record (#2028
+# row 4 amended); without one the commit marker is proof of a whole folder
+# and today's handling stays. Reads only. The list, in this order (repair.sh
+# keeps the same list in the same order in its update_no_record_signs; the
+# two share no code):
+# 1. a staged copy, <entry>.orbit-rollback.<digits>, anywhere in the install
+#    folder, not looking inside orbit-install-backups/, backups/ or the
+#    backup folder;
+# 2. in any dated folder with no update-record: files/, update-added/,
+#    update-added.list, resume-files or update-refused, in any form.
+update_no_record_signs() {
+  local found="" path="" dir name
+  # Fail closed: a folder that cannot be read in full may hide a staged copy.
+  found="$(find "${target_dir}" -mindepth 1 \
+    \( -path "${target_dir}/orbit-install-backups" -o -path "${target_dir}/backups" -o -path "$update_backup_dir" \) -prune \
+    -o -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null)" || return 0
+  while IFS= read -r path; do
+    [[ ! "$path" =~ \.orbit-rollback\.[0-9]+$ ]] || return 0
+  done <<<"$found"
+  [[ -d "${target_dir}/orbit-install-backups" && ! -L "${target_dir}/orbit-install-backups" ]] || return 1
+  for dir in "${target_dir}"/orbit-install-backups/*/; do
+    dir="${dir%/}"
+    [[ -d "$dir" && ! -L "$dir" ]] || continue
+    [[ ! -e "$dir/update-record" && ! -L "$dir/update-record" ]] || continue
+    for name in files update-added update-added.list resume-files update-refused; do
+      [[ ! -e "$dir/$name" && ! -L "$dir/$name" ]] || return 0
+    done
+  done
+  return 1
+}
+
 # update_staging_no_record: staging entries with no active record (the
 # guard refused before): a committed folder holding rollback/original is
-# staging-committed-no-record, a shape no update leaves staging-unknown;
-# the shapes with a step of their own are left as today.
+# staging-committed-no-record while a sign stands (update_no_record_signs),
+# and with none is left to the engine's own refusal as today; a shape no
+# update leaves is staging-unknown; the shapes with a step of their own are
+# left as today.
 update_staging_no_record() {
   ((staging_count > 0)) || return 0
   if ((staging_count == 1 && staging_real == 1 && staging_marked == 1)) && update_staging_holds_original "$staging_path"; then
+    if ! update_no_record_signs; then
+      # Another way out stands (the engine's refusal names the hand step):
+      # the reading counts it as refused, so the setting's not-needed line
+      # is not said and the run says what it says without the setting.
+      [[ "$update_classifying" != 1 ]] || exit 1
+      return 0
+    fi
     update_no_way_back staging-committed-no-record ""
   fi
   update_staging_known_shape || update_no_way_back staging-unknown ""

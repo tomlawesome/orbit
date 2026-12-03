@@ -4225,10 +4225,44 @@ update_forward_staging_known() {
   [[ ! -e "$1/rollback" && ! -L "$1/rollback" ]]
 }
 
+# update_no_record_signs: true when a sign of an unfinished update or
+# rollback stands beside a committed staging folder with no record (#2028
+# row 4 amended); without one the commit marker is proof of a whole folder
+# and today's handling stays. Reads only. The list, in this order (install.sh
+# keeps the same list in the same order in its update_no_record_signs; the
+# two share no code):
+# 1. a staged copy, <entry>.orbit-rollback.<digits>, anywhere in the install
+#    folder, not looking inside orbit-install-backups/, backups/ or the
+#    backup folder;
+# 2. in any dated folder with no update-record: files/, update-added/,
+#    update-added.list, resume-files or update-refused, in any form.
+update_no_record_signs() {
+  local found="" path="" dir name
+  # Fail closed: a folder that cannot be read in full may hide a staged copy.
+  found="$(find "${repo_dir}" -mindepth 1 \
+    \( -path "${repo_dir}/orbit-install-backups" -o -path "${repo_dir}/backups" -o -path "$backup_directory" \) -prune \
+    -o -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null)" || return 0
+  while IFS= read -r path; do
+    [[ ! "$path" =~ \.orbit-rollback\.[0-9]+$ ]] || return 0
+  done <<<"$found"
+  [[ -d "${repo_dir}/orbit-install-backups" && ! -L "${repo_dir}/orbit-install-backups" ]] || return 1
+  for dir in "${repo_dir}"/orbit-install-backups/*/; do
+    dir="${dir%/}"
+    [[ -d "$dir" && ! -L "$dir" ]] || continue
+    [[ ! -e "$dir/update-record" && ! -L "$dir/update-record" ]] || continue
+    for name in files update-added update-added.list resume-files update-refused; do
+      [[ ! -e "$dir/$name" && ! -L "$dir/$name" ]] || return 0
+    done
+  done
+  return 1
+}
+
 # update_forward_staging_phrase: with no record raised or marked, the
 # staging entries as install.sh's update_staging_no_record reads them: one
-# committed folder holding rollback/original is staging-committed-no-record,
-# a shape no update leaves staging-unknown. Sets update_forward_phrase.
+# committed folder holding rollback/original is staging-committed-no-record
+# while a sign stands (update_no_record_signs), and with none is left to
+# restore-transaction as today; a shape no update leaves staging-unknown.
+# Sets update_forward_phrase.
 update_forward_staging_phrase() {
   local name list=""
   local -a staging=()
@@ -4241,6 +4275,7 @@ update_forward_staging_phrase() {
   done
   if ((${#staging[@]} == 1)) && is_real_non_symlink_directory "${staging[0]}" &&
     is_regular_non_symlink_file "${staging[0]}/committed" && update_aside_holds_original "${staging[0]}"; then
+    update_no_record_signs || return 0
     update_forward_phrase="${list} holds the previous version's files and no record says which update left it"
     return 0
   fi
