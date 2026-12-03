@@ -315,10 +315,10 @@ describe("D10: what recreate-services checks at execution, the start checks too"
     [
       ".env-orbit is made mode 644",
       (d) => chmodSync(environmentFile(d), 0o644),
-      /\/\.env-orbit has changed or is not valid \(owner-only KEY=value lines naming this project\)\.$/u,
+      /(?:^|\/)\.env-orbit has changed or is not valid \(owner-only KEY=value lines naming this project\)\.$/u,
     ],
-    [".env-orbit is removed", (d) => rmSync(environmentFile(d)), /\/\.env-orbit is missing\.$/u],
-    ["the Compose file is removed", (d) => rmSync(join(d, "docker-compose.yml")), /^the Compose file .*\/docker-compose\.yml is missing\.$/u],
+    [".env-orbit is removed", (d) => rmSync(environmentFile(d)), /(?:^|\/)\.env-orbit is missing\.$/u],
+    ["the Compose file is removed", (d) => rmSync(join(d, "docker-compose.yml")), /^the Compose file (?:.*\/)?docker-compose\.yml is missing\.$/u],
   ];
 
   it.each(CHANGES)("after the plan, %s: the matching refusal, no up", async (_label, change, reason) => {

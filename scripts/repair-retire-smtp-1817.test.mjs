@@ -1361,9 +1361,11 @@ describe("#1848 a refused retirement does not stop the batch, and leaks no lock"
     // A refusal on retire's own checks (after the guard): the .env-orbit mode changes after the plan.
     const result = await runRepairBetweenPlanAndExecute(targetDir, ["--execute", "--safe-only"], BATCH, () => chmodSync(join(targetDir, ".env-orbit"), 0o644));
     expect(result.stdout).toContain(FAILED_LINE);
-    expect(result.stdout).toContain("execute action=start-services resolves=services-not-running result=done");
+    // #2054: the start now re-reads .env-orbit at execution too, so the same
+    // change refuses it, on that reason, never as held by a leaked lock.
+    expect(result.stdout).toContain("execute action=start-services resolves=services-not-running result=failed");
     expect(result.stderr).not.toContain("running right now");
-    expect(result.stderr).not.toContain("start-services refused");
+    expect(result.stderr).toContain("start-services refused, nothing was changed: .env-orbit has changed or is not valid");
     expect(spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status).toBe(0);
   });
 
