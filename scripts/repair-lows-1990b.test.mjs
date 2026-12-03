@@ -18,7 +18,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { makeFixture, runRepair, treeSnapshot } from "./repair-test-harness.mjs";
-import { buildKilledRollbacks, noSignShape, runningAsRoot, transplant, whileUnreadable } from "./update-case6-2028-shapes.mjs";
+import { SHAPES, buildKilledRollbacks, noSignShape, runningAsRoot, transplant, whileUnreadable } from "./update-case6-2028-shapes.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 3, hookTimeout: PROCESS_TEST_TIMEOUT_MS * 4 });
 
@@ -88,5 +88,29 @@ describe("repair.sh: a staged copy under the update path list is still a rollbac
       expectHeld(targetDir);
     });
     expect(treeSnapshot(targetDir)).toBe(before);
+  });
+});
+
+describe("repair.sh: a staged copy beside an entry of the record's files/ copy is a sign, listed or not (#1990 D1)", () => {
+  /** A dead `healthy` record whose files/ holds `extra/thing` (not in the list), with extra/thing.orbit-rollback.1 beside the live entry. */
+  function folderWith({ inFiles }) {
+    const folder = SHAPES.find((shape) => shape.id === "healthy-with-files").build();
+    if (inFiles) {
+      mkdirSync(join(folder.datedDir, "files", "extra"), { recursive: true });
+      writeFileSync(join(folder.datedDir, "files", "extra", "thing"), "previous\n");
+    }
+    mkdirSync(join(folder.dir, "extra"), { recursive: true });
+    writeFileSync(join(folder.dir, "extra", "thing.orbit-rollback.1"), "staged\n");
+    const targetDir = transplant(folder.dir, makeFixture());
+    chmodSync(join(targetDir, ".orbit-secrets", "postgres-password"), 0o644);
+    return targetDir;
+  }
+
+  it("extra/thing in files/ and extra/thing.orbit-rollback.1 in the folder: update-unfinished, every other action manual", () => {
+    expectHeld(folderWith({ inFiles: true }));
+  });
+
+  it("the same name with no matching files/ entry: not a sign, no update-unfinished", () => {
+    expect(runRepair(folderWith({ inFiles: false }), ["--check"], STOPPED).stdout).not.toContain("class=update-unfinished");
   });
 });

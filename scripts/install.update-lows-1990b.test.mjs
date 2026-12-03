@@ -33,7 +33,7 @@ import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { treeSnapshot } from "./install-test-support.mjs";
 import { FROM, NOT_READY_N1P, TO, envImage, expectNotReadyLines, rollbackLineOf, update } from "./install-update-1987-fixture.mjs";
 import { NEW_IMAGE, OLD_IMAGE, changesMade, orbitLines, planFields, restoreCalls, stagingFolder, stoppedFolder, stoppedRecords, updateDetached, updateRecords, writeRecord } from "./install-update-1988-fixture.mjs";
-import { noSignShape, runningAsRoot, transplant, whileUnreadable } from "./update-case6-2028-shapes.mjs";
+import { SHAPES, noSignShape, runningAsRoot, transplant, whileUnreadable } from "./update-case6-2028-shapes.mjs";
 import { makeFixture, runRepair } from "./repair-test-harness.mjs";
 import { F1, F1_COMMAND, NO_RECORD_SHAPES, REPRESENTATIVE, buildTemplates, expectF1, forward, said, stagedCopies, stagingNames, unchangedView } from "./update-forward-2028-fixture.mjs";
 
@@ -139,6 +139,41 @@ describe("install.sh --update with ORBIT_UPDATE_FORWARD=yes: the set-aside moves
     expect(stagedCopies(built.dir).sort(), "no staged copy left but the operator's own").toEqual(Object.keys(kept).sort());
     const moved = Object.keys(treeSnapshot(built.dir)).filter((path) => /(^|\/)set-aside\/.*\.orbit-rollback\.\d+$/u.test(path));
     expect(moved.map((path) => path.replace(/^.*set-aside\//u, "")), "only the listed path's copy was set aside").toEqual([".env-orbit.orbit-rollback.424242"]);
+  });
+});
+
+// --- D1, the rollback's own entries: a file the record's files/ copy holds, outside the list ------------
+
+/** A dead `healthy` record whose files/ holds `extra/thing` (not in the update path list), `staged` for the copy beside it in the install folder. */
+function extraEntryFolder({ inFiles }) {
+  const folder = SHAPES.find((shape) => shape.id === "healthy-with-files").build();
+  if (inFiles) {
+    mkdirSync(join(folder.datedDir, "files", "extra"), { recursive: true });
+    writeFileSync(join(folder.datedDir, "files", "extra", "thing"), "previous\n");
+  }
+  mkdirSync(join(folder.dir, "extra"), { recursive: true });
+  writeFileSync(join(folder.dir, "extra", "thing.orbit-rollback.1"), "staged\n");
+  return folder;
+}
+
+describe("install.sh --update: a staged copy beside an entry of the record's files/ copy is a sign, listed or not (#1990 D1)", () => {
+  it("extra/thing in files/ and extra/thing.orbit-rollback.1 in the folder: a sign, refused, nothing started, the folder unchanged", () => {
+    const folder = extraEntryFolder({ inFiles: true });
+    const before = treeSnapshot(folder.dir);
+    const result = update(folder.dir);
+    expect(result.status, result.stderr).not.toBe(0);
+    expect(orbitLines(result.stderr).some((line) => /^Orbit installer: an earlier update in this folder did not finish, and .*, so nothing was touched\./u.test(line)), orbitLines(result.stderr).join("\n")).toBe(true);
+    expect(changesMade(result), "no container started or stopped, no apply, backup or restore").toEqual([]);
+    expect(stoppedRecords(folder.dir), "the record is not set aside").toEqual([]);
+    expect(treeSnapshot(folder.dir)).toEqual(before);
+  });
+
+  it("the same name with no matching files/ entry: not a sign, the record set aside, a fresh update", () => {
+    const folder = extraEntryFolder({ inFiles: false });
+    const result = update(folder.dir);
+    expect(result.status, result.stderr).toBe(0);
+    expect(orbitLines(result.stderr).filter((line) => line.includes("so nothing was touched"))).toEqual([]);
+    expect(envImage(folder.dir)).toBe(NEW_IMAGE);
   });
 });
 
