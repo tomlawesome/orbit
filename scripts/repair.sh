@@ -4139,37 +4139,46 @@ check_update_unfinished() {
 # sign stands; the update refuses such a folder, and Repair holds it.
 
 # update_staged_copies (#1990 D1): the staged-copy search looks only where
-# staged copies are made: beside each entry of restore_transaction_paths
-# (the installer's update path list; install.sh keeps the same search over
-# its update_copy_paths, sharing no code), <entry>.orbit-rollback.<digits>,
-# and inside each listed entry that is a real folder, at any depth. A folder
-# that is missing, or a link, holds no staged copy the rollback made. Prints
-# each staged copy found, one per line; fails closed: status 1 when a folder
-# it reads cannot be read in full. Reads only.
+# staged copies are made. The installer's rollback stages a copy,
+# <entry>.orbit-rollback.<digits>, beside each entry it puts back: every
+# entry of a dated folder's files/ copy (orbit-install-backups/<stamp>/files/,
+# every file below it and .orbit-secrets as one), all under
+# restore_transaction_paths (the installer's update path list) when the
+# update wrote them. So it looks beside each entry of that list and of every
+# files/ copy, and inside each listed entry that is a real folder, at any
+# depth; install.sh keeps the same search, sharing no code. A folder that is
+# missing, or a link, holds no staged copy the rollback made. Prints each
+# staged copy found, one per line; fails closed: status 1 when a folder it
+# reads, a files/ copy included, cannot be read in full. Reads only.
 update_staged_copies() {
-  local path parent known base entry out=""
+  local path parent copy out=""
   local -a parents=() folders=()
+  local -A listed=() seen=()
   for path in "${restore_transaction_paths[@]}"; do
+    listed["$path"]=1
+    [[ ! -d "${repo_dir}/${path}" || -L "${repo_dir}/${path}" ]] || folders+=("${repo_dir}/${path}")
+  done
+  for copy in "${repo_dir}"/orbit-install-backups/*/files; do
+    [[ -d "$copy" && ! -L "$copy" ]] || continue
+    out="$(find "$copy" -mindepth 1 \( -path "${copy}/.orbit-secrets" -prune -printf '%P\n' \) \
+      -o \( ! -type d -printf '%P\n' \) 2>/dev/null)" || return 1
+    while IFS= read -r path; do
+      [[ -z "$path" ]] || listed["$path"]=1
+    done <<<"$out"
+  done
+  for path in "${!listed[@]}"; do
     parent="$repo_dir"
     [[ "$path" != */* ]] || parent="${repo_dir}/${path%/*}"
-    if [[ -d "$parent" && ! -L "$parent" ]]; then
-      for known in ${parents[@]+"${parents[@]}"}; do
-        [[ "$known" != "$parent" ]] || continue 2
-      done
-      parents+=("$parent")
-    fi
-  done
-  for path in "${restore_transaction_paths[@]}"; do
-    [[ ! -d "${repo_dir}/${path}" || -L "${repo_dir}/${path}" ]] || folders+=("${repo_dir}/${path}")
+    [[ -z "${seen[$parent]:-}" ]] || continue
+    seen["$parent"]=1
+    [[ -d "$parent" && ! -L "$parent" ]] || continue
+    parents+=("$parent")
   done
   if ((${#parents[@]} > 0)); then
     out="$(find "${parents[@]}" -mindepth 1 -maxdepth 1 -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null)" || return 1
     while IFS= read -r path; do
       [[ "${path#"$repo_dir"/}" =~ ^(.+)\.orbit-rollback\.[0-9]+$ && "$path" == "$repo_dir"/* ]] || continue
-      base="${BASH_REMATCH[1]}"
-      for entry in "${restore_transaction_paths[@]}"; do
-        [[ "$base" != "$entry" ]] || { printf '%s\n' "$path"; break; }
-      done
+      [[ -z "${listed[${BASH_REMATCH[1]}]:-}" ]] || printf '%s\n' "$path"
     done <<<"$out"
   fi
   if ((${#folders[@]} > 0)); then

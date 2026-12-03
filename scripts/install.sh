@@ -417,6 +417,8 @@ deploy_lock_tmp=""
 update_plan_from="" update_plan_to="" update_rollback_reached="" update_exit_status=1
 gate_reason="" gate_message="" gate_lookup="" rb_room_note=0 rollback_room=""
 declare -a rollback_entries=() rollback_added=()
+declare -a update_staged_parents=() update_staged_folders=()
+declare -A update_staged_entries=()
 rollback_keep_staged=""
 # #1988: an earlier run's record, read before the plan run (rulings G and
 # I). update_resume=1 when this run resumes it; update_resume_taken=1 once
@@ -3994,41 +3996,53 @@ update_guard_remove() {
 # guard with no rolling-back record is removed) is withdrawn (ADR-0049).
 
 # update_staged_search (#1990 D1): where staged copies are made, the only
-# places the staged-copy search looks: beside each entry of the update path
-# list (update_copy_paths; repair.sh keeps the same search over its
-# restore_transaction_paths), and inside each listed entry that is a folder.
-# update_staged_parents gets the real folders that hold listed entries,
-# update_staged_folders the listed entries that are real folders; a folder
-# that is missing, or a link, holds no staged copy the rollback made.
+# places the staged-copy search looks. The rollback stages a copy beside
+# each entry it puts back (rollback_file_entries): every entry of a dated
+# folder's files/ copy (orbit-install-backups/<stamp>/files/, every file
+# below it and .orbit-secrets as one), all of them under the update path
+# list (update_copy_paths) when the update wrote them. So the search looks
+# beside each entry of the update path list and of every files/ copy, and
+# inside each listed entry that is a folder. repair.sh keeps the same search
+# (restore_transaction_paths); the two share no code. update_staged_entries
+# gets the entries (keys, relative), update_staged_parents the real folders
+# that hold them, update_staged_folders the listed entries that are real
+# folders; a folder that is missing, or a link, holds no staged copy the
+# rollback made. Fails closed: status 1 when a files/ copy cannot be read
+# in full. Reads only.
 update_staged_search() {
-  local path parent known
+  local path parent copy
+  local -A seen=()
+  update_staged_entries=()
   update_staged_parents=()
   update_staged_folders=()
   for path in "${update_copy_paths[@]}"; do
+    update_staged_entries["$path"]=1
+    [[ ! -d "${target_dir}/${path}" || -L "${target_dir}/${path}" ]] || update_staged_folders+=("${target_dir}/${path}")
+  done
+  for copy in "${target_dir}"/orbit-install-backups/*/files; do
+    [[ -d "$copy" && ! -L "$copy" ]] || continue
+    held_capture 0 find "$copy" -mindepth 1 \( -path "${copy}/.orbit-secrets" -prune -printf '%P\n' \) \
+      -o \( ! -type d -printf '%P\n' \) || return 1
+    while IFS= read -r path; do
+      [[ -z "$path" ]] || update_staged_entries["$path"]=1
+    done <<<"$held_out"
+  done
+  for path in "${!update_staged_entries[@]}"; do
     parent="$target_dir"
     [[ "$path" != */* ]] || parent="${target_dir}/${path%/*}"
-    if [[ -d "$parent" && ! -L "$parent" ]]; then
-      for known in ${update_staged_parents[@]+"${update_staged_parents[@]}"}; do
-        [[ "$known" != "$parent" ]] || continue 2
-      done
-      update_staged_parents+=("$parent")
-    fi
-  done
-  for path in "${update_copy_paths[@]}"; do
-    [[ ! -d "${target_dir}/${path}" || -L "${target_dir}/${path}" ]] || update_staged_folders+=("${target_dir}/${path}")
+    [[ -z "${seen[$parent]:-}" ]] || continue
+    seen["$parent"]=1
+    [[ -d "$parent" && ! -L "$parent" ]] || continue
+    update_staged_parents+=("$parent")
   done
 }
 
-# update_staged_sibling <path>: true when <path> is a listed entry's own
-# staged copy, <target>/<entry>.orbit-rollback.<digits>.
+# update_staged_sibling <path>: true when <path> is an entry's own staged
+# copy, <target>/<entry>.orbit-rollback.<digits>.
 update_staged_sibling() {
-  local path="${1#"$target_dir"/}" base entry
+  local path="${1#"$target_dir"/}"
   [[ "$path" =~ ^(.+)\.orbit-rollback\.[0-9]+$ ]] || return 1
-  base="${BASH_REMATCH[1]}"
-  for entry in "${update_copy_paths[@]}"; do
-    [[ "$base" != "$entry" ]] || return 0
-  done
-  return 1
+  [[ -n "${update_staged_entries[${BASH_REMATCH[1]}]:-}" ]]
 }
 
 # The two finds of the search: each listed entry's siblings, then inside the
@@ -4056,7 +4070,7 @@ update_staged_filter() {
 # Reads only.
 update_staged_copies() {
   local out=""
-  update_staged_search
+  update_staged_search || return 1
   if ((${#update_staged_parents[@]} > 0)); then
     out="$(update_staged_find_siblings)" || return 1
     update_staged_filter "$out" siblings
@@ -5848,7 +5862,7 @@ update_forward_set_aside_step() {
   eval "$saved_options"
   # The staged copies, found by update_rollback_signs's bounded search
   # (#1990 D1): an operator's own name elsewhere stays where it is.
-  update_staged_search
+  update_staged_search || fail "the install folder could not be searched for staged copies"
   found=""
   if ((${#update_staged_parents[@]} > 0)); then
     held_capture 0 find "${update_staged_parents[@]}" -mindepth 1 -maxdepth 1 -name '*.orbit-rollback.[0-9]*' -print 2>/dev/null ||
