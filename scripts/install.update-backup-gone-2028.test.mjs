@@ -100,6 +100,11 @@ const PUT_BACK = new RegExp(
   `^Orbit installer: an earlier update in this folder, to ${esc(TO)}, did not finish, and ${GONE_PHRASE}\\. The new version was never started, so your data is as it was: this run puts the previous version, ${esc(FROM)}, back; it does not update\\. Run the update again afterwards\\.$`,
   "u",
 );
+/** The same line on a plan-only run (#1990): it says what a real run would do, so it does not disagree with "nothing was changed". */
+const PUT_BACK_PLAN = new RegExp(
+  `^Orbit installer: an earlier update in this folder, to ${esc(TO)}, did not finish, and ${GONE_PHRASE}\\. The new version was never started, so your data is as it was: an update run puts the previous version, ${esc(FROM)}, back; it does not update\\.$`,
+  "u",
+);
 /** Today's lines that the build replaces here. */
 const OLD_GONE = "That backup is the only way back to the version before that update";
 const WAY_BACK = /its backup .* is the way back/u;
@@ -477,7 +482,8 @@ describe("install.sh --update, the wider case 5: the new version never started, 
     const record = readFileSync(folder.recordPath, "utf8");
     const result = unattended(folder.dir, {}, ["--plan"]);
     const lines = said(result);
-    expect(lines.filter((line) => PUT_BACK.test(line)), `the put-back line in\n${lines.join("\n")}`).toHaveLength(1);
+    expect(lines.filter((line) => PUT_BACK_PLAN.test(line)), `the plan-only put-back line in\n${lines.join("\n")}`).toHaveLength(1);
+    expect(lines.filter((line) => PUT_BACK.test(line) || line.includes("this run puts")), "not the real run's line").toEqual([]);
     expect(changesMade(result), "no container started or stopped, no apply, backup or restore").toEqual([]);
     expect(applyRuns(result)).toEqual([]);
     expect(unchangedView(folder.dir), "the folder, byte for byte").toEqual(before);
