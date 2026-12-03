@@ -75,7 +75,7 @@ exec /usr/bin/ln "$@"
     }),
     { label: "forwardRacing" },
   );
-  return { ...result, logDir, calls: existsSync(join(logDir, "calls.log")) ? readFileSync(join(logDir, "calls.log"), "utf8") : "", lockTakes, finished: existsSync(join(stateDir, "finished")) };
+  return { ...result, logDir, calls: existsSync(join(logDir, "calls.log")) ? readFileSync(join(logDir, "calls.log"), "utf8") : "", lockTakes, mvLog: join(stateDir, "mv.jsonl"), finished: existsSync(join(stateDir, "finished")) };
 }
 
 describe("install.sh --update, a forward run whose folder was finished by another run before it took the lock (#1990)", () => {
