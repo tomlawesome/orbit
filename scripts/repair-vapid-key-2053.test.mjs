@@ -168,7 +168,12 @@ describe("#2053 repair never makes the key", () => {
   it("V11. no file: the same finding whether VAPID_SUBJECT is set or not", () => {
     const withoutSubject = fixtureWithoutKey();
     const withSubject = fixtureWithoutKey();
-    appendFileSync(join(withSubject, ".env-orbit"), "VAPID_SUBJECT=mailto:ops@example.invalid\n");
+    // Push fully configured, as the installer writes it, so no configuration
+    // finding joins in: only the key file is absent.
+    appendFileSync(
+      join(withSubject, ".env-orbit"),
+      "VAPID_SUBJECT=mailto:ops@example.invalid\nVAPID_PUBLIC_KEY=BPlaceholderPublicKeyForTestsOnly0000000000000000000000000000000000000000000000000000000\nVAPID_PRIVATE_KEY_FILE=/run/orbit-secrets/orbit-vapid-private-key\n",
+    );
     for (const targetDir of [withoutSubject, withSubject]) {
       const result = runRepair(targetDir, ["--check"], RUNNING);
       const out = result.stderr + result.stdout;
