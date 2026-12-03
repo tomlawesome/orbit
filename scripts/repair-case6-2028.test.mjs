@@ -30,7 +30,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { makeFixture, runRepair, stderrLines, treeSnapshot } from "./repair-test-harness.mjs";
-import { SHAPES, buildKilledRollbacks, noSignShape, personalFolder, runningAsRoot, transplant, whileUnreadable } from "./update-case6-2028-shapes.mjs";
+import { SHAPES, buildKilledRollbacks, noSignShape, listedFolder, runningAsRoot, transplant, whileUnreadable } from "./update-case6-2028-shapes.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 3, hookTimeout: PROCESS_TEST_TIMEOUT_MS * 4 });
 
@@ -74,9 +74,9 @@ describe("repair.sh: a damaged record with no rollback sign is not held, as the 
 });
 
 describe("repair.sh: the sign search fails closed (#2028 case 6)", () => {
-  it.skipIf(runningAsRoot)("a damaged record with no sign, and a folder in the install folder that cannot be read: update-unfinished, every other action manual, nothing started, the folder unchanged", () => {
+  it.skipIf(runningAsRoot)("a damaged record with no sign, and a folder inside a listed path (.orbit-secrets/) that cannot be read: update-unfinished, every other action manual, nothing started, the folder unchanged", () => {
     const targetDir = repairFolder(noSignShape());
-    const notes = personalFolder(targetDir);
+    const notes = listedFolder(targetDir);
     const before = treeSnapshot(targetDir);
     whileUnreadable(notes, () => {
       expect(runRepair(targetDir, ["--check"], STOPPED).stdout).toContain(FINDING);

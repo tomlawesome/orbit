@@ -293,6 +293,13 @@ export function personalFolder(dir) {
   writeFileSync(join(path, "kept.txt"), "the person's own notes\n", { mode: 0o644 });
   return path;
 }
+/** #1990 D1: like personalFolder, but inside the listed folder .orbit-secrets/ (the update path list), which the sign search reads. */
+export function listedFolder(dir) {
+  const path = join(dir, ".orbit-secrets", "locked");
+  mkdirSync(path, { mode: 0o755 });
+  writeFileSync(join(path, "kept.txt"), "kept inside a listed folder\n", { mode: 0o644 });
+  return path;
+}
 /** Runs `run` with `path` at mode 000 (the sign search cannot read it), its mode put back afterwards whatever happens. */
 export function whileUnreadable(path, run) {
   chmodSync(path, 0o000);

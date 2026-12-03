@@ -33,8 +33,9 @@ import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { treeSnapshot } from "./install-test-support.mjs";
 import { FROM, NOT_READY_N1P, TO, envImage, expectNotReadyLines, rollbackLineOf, update } from "./install-update-1987-fixture.mjs";
 import { NEW_IMAGE, OLD_IMAGE, changesMade, orbitLines, planFields, restoreCalls, stagingFolder, stoppedFolder, stoppedRecords, updateDetached, updateRecords, writeRecord } from "./install-update-1988-fixture.mjs";
-import { noSignShape, runningAsRoot, whileUnreadable } from "./update-case6-2028-shapes.mjs";
-import { F1, REPRESENTATIVE, buildTemplates, expectF1, forward, said, stagedCopies, stagingNames, unchangedView } from "./update-forward-2028-fixture.mjs";
+import { noSignShape, runningAsRoot, transplant, whileUnreadable } from "./update-case6-2028-shapes.mjs";
+import { makeFixture, runRepair } from "./repair-test-harness.mjs";
+import { F1, F1_COMMAND, NO_RECORD_SHAPES, REPRESENTATIVE, buildTemplates, expectF1, forward, said, stagedCopies, stagingNames, unchangedView } from "./update-forward-2028-fixture.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 3, hookTimeout: PROCESS_TEST_TIMEOUT_MS * 6 });
 
@@ -138,6 +139,30 @@ describe("install.sh --update with ORBIT_UPDATE_FORWARD=yes: the set-aside moves
     expect(stagedCopies(built.dir).sort(), "no staged copy left but the operator's own").toEqual(Object.keys(kept).sort());
     const moved = Object.keys(treeSnapshot(built.dir)).filter((path) => /(^|\/)set-aside\/.*\.orbit-rollback\.\d+$/u.test(path));
     expect(moved.map((path) => path.replace(/^.*set-aside\//u, "")), "only the listed path's copy was set aside").toEqual([".env-orbit.orbit-rollback.424242"]);
+  });
+});
+
+// --- D1, the row-4 sign path (update_no_record_signs) ----------------------------------------
+
+describe("a committed staging folder with no record: only a staged-copy name under the update path list is a sign, in both tools (#1990 D1)", () => {
+  const shape = NO_RECORD_SHAPES.find((entry) => entry.id === "no-backups-folder");
+  const offers = (relative) => {
+    const plant = (dir) => {
+      mkdirSync(dirname(join(dir, relative)), { recursive: true });
+      writeFileSync(join(dir, relative), "planted\n");
+      return dir;
+    };
+    const update = updateDetached(plant(shape.build().dir), { TZ: "UTC" });
+    const repair = runRepair(transplant(plant(shape.build().dir), makeFixture()), ["--plan"], { db: "stopped", app: "stopped" });
+    return { update: said(update).includes(F1_COMMAND), repair: repair.stderr.includes("Run: ORBIT_UPDATE_FORWARD=yes ./update.sh") };
+  };
+
+  it("an operator file notes/x.orbit-rollback.1: today's no-sign handling, no forward offered by either", () => {
+    expect(offers("notes/x.orbit-rollback.1")).toEqual({ update: false, repair: false });
+  });
+
+  it("the same name inside a listed path (.orbit-secrets/): a sign, forward offered by both", () => {
+    expect(offers(".orbit-secrets/x.orbit-rollback.1")).toEqual({ update: true, repair: true });
   });
 });
 

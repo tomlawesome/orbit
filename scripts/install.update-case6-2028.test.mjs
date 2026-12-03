@@ -44,7 +44,7 @@ import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { treeSnapshot } from "./install-test-support.mjs";
 import { envImage, update } from "./install-update-1987-fixture.mjs";
 import { NEW_IMAGE, callLines, changesMade, orbitLines, planFields, stoppedRecords } from "./install-update-1988-fixture.mjs";
-import { SHAPES, buildKilledRollbacks, noSignShape, personalFolder, runningAsRoot, whileUnreadable } from "./update-case6-2028-shapes.mjs";
+import { SHAPES, buildKilledRollbacks, noSignShape, listedFolder, runningAsRoot, whileUnreadable } from "./update-case6-2028-shapes.mjs";
 import { F1, expectF1 } from "./update-forward-2028-fixture.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 3, hookTimeout: PROCESS_TEST_TIMEOUT_MS * 4 });
@@ -83,9 +83,9 @@ describe("install.sh --update: a damaged record with no rollback sign is set asi
 });
 
 describe("install.sh --update: the sign search fails closed (#2028 case 6)", () => {
-  it.skipIf(runningAsRoot)("a damaged record with no sign, and a folder in the install folder that cannot be read: refused, the record not renamed, the folder unchanged", () => {
+  it.skipIf(runningAsRoot)("a damaged record with no sign, and a folder inside a listed path (.orbit-secrets/) that cannot be read: refused, the record not renamed, the folder unchanged", () => {
     const folder = noSignShape().build();
-    const notes = personalFolder(folder.dir);
+    const notes = listedFolder(folder.dir);
     const before = treeSnapshot(folder.dir);
     const result = whileUnreadable(notes, () => update(folder.dir));
     expect(result.status, result.stderr).not.toBe(0);
