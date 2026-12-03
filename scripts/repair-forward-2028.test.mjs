@@ -126,6 +126,8 @@ describe("repair.sh: row 4 amended, a committed staging folder with no record (#
     "%s: %s: no sign, so no RF: restore-transaction planned, and it fails with the 'is marked committed' line",
     (_id, _label, shape) => {
       const targetDir = transplant(shape.build().dir, makeFixture());
+      // cpSync leaves these 0775; restore-transaction's 0700 check would refuse first (as the #1834 fixtures set them).
+      for (const path of [[STAGING], [STAGING, "rollback"], [STAGING, "rollback", "original"]]) chmodSync(join(targetDir, ...path), 0o700);
       const plan = runRepair(targetDir, ["--plan"], STOPPED);
       expect(plan.stderr, "no RF").not.toContain("ORBIT_UPDATE_FORWARD=yes");
       expect(plan.stdout, "no update-unfinished").not.toContain(FINDING);
