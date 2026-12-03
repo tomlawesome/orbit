@@ -438,7 +438,7 @@ other `_FILE` setting, create the file yourself and add a matching read-only
 secret mount to the Compose service.
 
 If the private push key file (`.orbit-secrets/vapid-private-key`) is lost or
-empty, Orbit does not start, and Repair reports it but never makes a new one:
+empty, Orbit cannot be started or recreated (a running app keeps its own copy until then), and Repair reports it but never makes a new one:
 the key is half of a pair whose other half is `VAPID_PUBLIC_KEY` in
 `.env-orbit`. If you kept a copy of the secrets folder, put the file back with
 mode 600 and nothing else changes. With no copy, run
