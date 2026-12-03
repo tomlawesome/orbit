@@ -3993,9 +3993,10 @@ update_guard_remove() {
 # old and part new, so no fresh update starts. Ruling T's last clause (a
 # guard with no rolling-back record is removed) is withdrawn (ADR-0049).
 
-# update_rollback_signs <dated folder> [unusable]: true when a rollback sign
-# stands for the record in <dated folder>, read from the folder, never from
-# the record's words. Reads only. The list, in this order (repair.sh keeps
+# update_rollback_signs <dated folder> [unusable|rolled-back]: true when a
+# rollback sign stands for the record in <dated folder>, read from the
+# folder, never from the record's words (beyond the state its caller
+# passes). Reads only. The list, in this order (repair.sh keeps
 # the same list in the same order in its update_rollback_signs; the two
 # share no code):
 # 1. anything at the guard's name, in any form;
@@ -4003,7 +4004,10 @@ update_guard_remove() {
 #    folder, not looking inside orbit-install-backups/, backups/ or the
 #    backup folder;
 # 3. update-added/ or update-added.list in <dated folder> (the rollback's
-#    files step writes the list before its first switch; nothing else does);
+#    files step writes the list before its first switch; nothing else does),
+#    except beside a `rolled-back` record, where they are a finished
+#    rollback's leftovers (one stopped between its `rolled-back` write and
+#    the record's removal; update-added/ always stays), not a sign (#1990);
 # 4. for a record whose state cannot be used (`unusable`) only: files/ in
 #    <dated folder>.
 update_rollback_signs() {
@@ -4016,8 +4020,10 @@ update_rollback_signs() {
   while IFS= read -r path; do
     [[ ! "$path" =~ \.orbit-rollback\.[0-9]+$ ]] || return 0
   done <<<"$found"
-  [[ ! -e "${dir}/update-added" && ! -L "${dir}/update-added" ]] || return 0
-  [[ ! -e "${dir}/update-added.list" && ! -L "${dir}/update-added.list" ]] || return 0
+  if [[ "${2:-}" != rolled-back ]]; then
+    [[ ! -e "${dir}/update-added" && ! -L "${dir}/update-added" ]] || return 0
+    [[ ! -e "${dir}/update-added.list" && ! -L "${dir}/update-added.list" ]] || return 0
+  fi
   [[ "${2:-}" == unusable ]] || return 1
   [[ ! -e "${dir}/files" && ! -L "${dir}/files" ]] || return 0
   return 1
@@ -4101,14 +4107,15 @@ update_refuse_forward() {
 Orbit installer:   ${update_forward_command}"
 }
 
-# update_refuse_if_signs <record> [unusable]: a rollback sign stands for
-# <record>, which would be set aside: the run stops in the no-way-back state
-# record-unusable. Called before anything is changed for that record.
+# update_refuse_if_signs <record> [unusable|rolled-back]: a rollback sign
+# stands for <record>, which would be set aside: the run stops in the
+# no-way-back state record-unusable. Called before anything is changed for
+# that record.
 update_refuse_if_signs() {
   ! update_rollback_signs "${1%/update-record}" "${2:-}" || update_no_way_back record-unusable ""
 }
 
-# update_set_record_aside <record> [unusable]: the record joins
+# update_set_record_aside <record> [unusable|rolled-back]: the record joins
 # update_set_aside, unless a rollback sign stands for it.
 update_set_record_aside() {
   update_refuse_if_signs "$@"
@@ -4655,8 +4662,10 @@ update_read_earlier_records() {
         fi
         ;;
       # States this installer writes on its way to finishing or before the
-      # engine: usable, so a leftover files/ is not a sign (#2028).
-      healthy | rolled-back | backing-up) update_set_record_aside "$path" ;;
+      # engine: usable, so a leftover files/ is not a sign (#2028). Beside a
+      # rolled-back record, update-added/ and its list are not either (#1990).
+      healthy | backing-up) update_set_record_aside "$path" ;;
+      rolled-back) update_set_record_aside "$path" rolled-back ;;
       *) update_set_record_aside "$path" unusable ;;
     esac
   done
@@ -4872,7 +4881,7 @@ update_put_back_due() {
 # a rollback that reached only `committed` (update_finish_rollback,
 # put-back). While update_classify reads, no forward is needed here.
 update_put_back() {
-  local from_version=none quoted
+  local from_version=none quoted tail_text
   if [[ "$update_classifying" == 1 ]]; then
     printf 'none' >&"$update_classify_fd"
     exit 0
@@ -4883,8 +4892,14 @@ update_put_back() {
   fi
   printf -v quoted '%q' "${update_resume_backup//[[:cntrl:]]/}"
   [[ "$update_forward_not_needed_due" != 1 ]] || update_forward_say_not_needed
-  printf 'Orbit installer: an earlier update in this folder, to %s, did not finish, and the backup its record names, %s, is not there. The new version was never started, so your data is as it was: this run puts the previous version, %s, back; it does not update. Run the update again afterwards.\n' \
-    "${ur[to-version]//[[:cntrl:]]/}" "$quoted" "$from_version" >&2 || true
+  # A plan-only run says what an update run would do (#1990): it changes nothing.
+  if [[ "$plan_only" == 1 ]]; then
+    printf -v tail_text 'an update run puts the previous version, %s, back; it does not update.' "$from_version"
+  else
+    printf -v tail_text 'this run puts the previous version, %s, back; it does not update. Run the update again afterwards.' "$from_version"
+  fi
+  printf 'Orbit installer: an earlier update in this folder, to %s, did not finish, and the backup its record names, %s, is not there. The new version was never started, so your data is as it was: %s\n' \
+    "${ur[to-version]//[[:cntrl:]]/}" "$quoted" "$tail_text" >&2 || true
   if [[ "$plan_only" == 1 ]]; then
     rollback_recovery_command="./update.sh"
     update_refuse_earlier retry "this was a plan-only run, so nothing was changed. To put the previous version back, run the command below from this folder.
@@ -5848,6 +5863,22 @@ update_forward_run() {
   # stands (two runs that both answered at the question).
   deploy_lock_take || fail_with failure retry "The deploy lock could not be taken; nothing was changed."
   update_forward_no_live_record
+  # #1990: the folder classified again, by the same reading, under the lock:
+  # another forward run may have finished it since this one's answer.
+  update_classify
+  case "$update_forward_state" in
+    nwb | carry) ;;
+    none)
+      deploy_lock_release || true
+      flush_pending_ui_events
+      printf 'Orbit installer: another run has already finished this; nothing needs doing, and nothing was changed.\n' >&2 || true
+      exit 0
+      ;;
+    *)
+      deploy_lock_release || true
+      fail_with failure retry "The folder changed while this run waited for the deploy lock, so the fresh install did not start; nothing was changed. Run the update again."
+      ;;
+  esac
   if [[ "$update_forward_state" == carry ]]; then
     update_parse_record "$update_forward_carry_record" || fail_with failure retry "The forward run's record could not be read again; nothing was changed."
     dir="${update_forward_carry_record%/update-record}"

@@ -4138,16 +4138,20 @@ check_update_unfinished() {
 # A record is never set aside, and a guard never removed, while a rollback
 # sign stands; the update refuses such a folder, and Repair holds it.
 
-# update_rollback_signs <dated folder> [unusable]: true when a rollback sign
-# stands for the record in <dated folder>, read from the folder, never from
-# the record's words. Reads only. The list, in this order (install.sh keeps
+# update_rollback_signs <dated folder> [unusable|rolled-back]: true when a
+# rollback sign stands for the record in <dated folder>, read from the
+# folder, never from the record's words (beyond the state its caller
+# passes). Reads only. The list, in this order (install.sh keeps
 # the same list in the same order in its update_rollback_signs; the two
 # share no code):
 # 1. anything at the guard's name, .orbit-install-staging.rollback, in any form;
 # 2. a staged copy, <entry>.orbit-rollback.<digits>, anywhere in the install
 #    folder, not looking inside orbit-install-backups/, backups/ or the
 #    backup folder;
-# 3. update-added/ or update-added.list in <dated folder>;
+# 3. update-added/ or update-added.list in <dated folder>, except beside a
+#    `rolled-back` record, where they are a finished rollback's leftovers
+#    (one stopped between its `rolled-back` write and the record's removal;
+#    update-added/ always stays), not a sign (#1990);
 # 4. for a record whose state cannot be used (`unusable`) only: files/ in
 #    <dated folder>.
 update_rollback_signs() {
@@ -4160,8 +4164,10 @@ update_rollback_signs() {
   while IFS= read -r path; do
     [[ ! "$path" =~ \.orbit-rollback\.[0-9]+$ ]] || return 0
   done <<<"$found"
-  [[ ! -e "${dir}/update-added" && ! -L "${dir}/update-added" ]] || return 0
-  [[ ! -e "${dir}/update-added.list" && ! -L "${dir}/update-added.list" ]] || return 0
+  if [[ "${2:-}" != rolled-back ]]; then
+    [[ ! -e "${dir}/update-added" && ! -L "${dir}/update-added" ]] || return 0
+    [[ ! -e "${dir}/update-added.list" && ! -L "${dir}/update-added.list" ]] || return 0
+  fi
   [[ "${2:-}" == unusable ]] || return 1
   [[ ! -e "${dir}/files" && ! -L "${dir}/files" ]] || return 0
   return 1
@@ -4338,7 +4344,9 @@ update_unfinished_signs() {
       continue
     fi
     case "$state" in
-      committed | started | rolling-back | backed-up | healthy | rolled-back | backing-up) update_rollback_signs "$dir" || continue ;;
+      committed | started | rolling-back | backed-up | healthy | backing-up) update_rollback_signs "$dir" || continue ;;
+      # A finished rollback's leftovers are not a sign (#1990).
+      rolled-back) update_rollback_signs "$dir" rolled-back || continue ;;
       *) update_rollback_signs "$dir" unusable || continue ;;
     esac
     phrase="its record cannot be used, and the folder shows the previous version may have been partly put back"
