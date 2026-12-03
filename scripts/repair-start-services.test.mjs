@@ -12,7 +12,7 @@ import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./
 // #1535: repair starts a deployment whose services are not running. Written
 // from the issue's specification alone: finding `services-not-running`, action
 // `start-services` (mutation=service-start, expect=services-healthy), run as
-// Compose's own reconcile `up -d --no-build --no-recreate`, never
+// Compose's own reconcile `up -d --no-build --no-deps <the services not running>` (#2054; it was `--no-recreate`), never
 // `--remove-orphans`, and only when the deployment is complete on disk.
 //
 // Harness: the same one scripts/repair.test.mjs uses -- repair.sh runs from a
@@ -37,7 +37,8 @@ const engineEventsDoc = readFileSync(join(repoDir, "docs", "engine-events.md"), 
 
 const DB_ID = "1111aaaa2222";
 const APP_ID = "3333bbbb4444";
-const COMPOSE_UP = "up -d --no-build --no-recreate";
+const COMPOSE_UP = "up -d --no-build --no-deps";
+const dockerWrapperSource = readFileSync(join(scriptsDir, "repair-test-docker-wrapper.sh"), "utf8");
 
 const scratchDirs = [];
 afterEach(() => {
@@ -104,8 +105,10 @@ function treeSnapshot(targetDir) {
 function runRepair(
   targetDir,
   args,
-  { db = "absent", app = "absent", dbReady = true, upFails = false, upStderr = "", docker = {}, input, env } = {},
+  { db = "absent", app = "absent", dbReady = true, upFails = false, upStderr = "", docker: dockerOptions = {}, input, env } = {},
 ) {
+  // #2054: the pinned image is present locally and is the one the app container was made from, as on a real install.
+  const docker = { imageInspect: { present: true }, ...dockerOptions };
   const binDir = scratchDir("orbit-repair-start-bin-");
   const engineDir = scratchDir("orbit-repair-start-engine-");
   const stateDir = scratchDir("orbit-repair-start-state-");
@@ -119,75 +122,11 @@ function runRepair(
   if (upFails) writeFileSync(join(stateDir, "up-fails"), "");
   writeFileSync(join(stateDir, "up-stderr"), upStderr);
   if (docker.unavailable) writeFileSync(join(stateDir, "passthrough"), "");
+  // #2054: the stateful docker is the shared wrapper (it models `config --services`, `up` naming services, the States Docker reports and the
+  // image id of a stopped container), so this suite and the others drive one fake.
   writeFileSync(
     join(binDir, "docker"),
-    [
-      "#!/usr/bin/env bash",
-      `S='${stateDir}'`,
-      `BASE='${join(binDir, "docker-base")}'`,
-      `DB_ID='${DB_ID}'`,
-      `APP_ID='${APP_ID}'`,
-      'printf "%s\\n" "$*" >> "$S/argv.log"',
-      '[[ -e "$S/passthrough" ]] && exec "$BASE" "$@"',
-      'state_of() { cat "$S/$1" 2>/dev/null || true; }',
-      'svc_of_id() { case "$1" in "$DB_ID") echo orbit-db ;; "$APP_ID") echo orbit-app ;; esac; }',
-      'case "${1:-}" in',
-      "  ps)",
-      "    svc=''; all=0; running_only=0",
-      '    for a in "$@"; do',
-      '      case "$a" in',
-      '        label=com.docker.compose.service=*) svc="${a##*=}" ;;',
-      "        -a|--all) all=1 ;;",
-      "        status=running) running_only=1 ;;",
-      "      esac",
-      "    done",
-      '    if [[ -n "$svc" ]]; then',
-      '      st="$(state_of "$svc")"',
-      '      [[ -z "$st" ]] && exit 0',
-      '      if [[ "$st" != running && ( "$all" == 0 || "$running_only" == 1 ) ]]; then exit 0; fi',
-      "    fi",
-      "    ;;",
-      "  inspect)",
-      '    target="${!#}"; svc="$(svc_of_id "$target")"',
-      '    if [[ -n "$svc" ]]; then',
-      '      st="$(state_of "$svc")"',
-      '      if [[ -z "$st" ]]; then printf "Error: No such object: %s\\n" "$target" >&2; exit 1; fi',
-      '      case "$*" in',
-      '        *"{{.State.Status}}"*) [[ "$st" == running ]] && echo running || echo exited; exit 0 ;;',
-      '        *"{{.State.Running}}"*) [[ "$st" == running ]] && echo true || echo false; exit 0 ;;',
-      "      esac",
-      '      if [[ "$st" != running ]]; then exit 1; fi',
-      "    fi",
-      "    ;;",
-      "  exec)",
-      '    for a in "$@"; do',
-      '      svc="$(svc_of_id "$a")"',
-      '      if [[ -n "$svc" ]]; then',
-      '        if [[ "$(state_of "$svc")" != running ]]; then',
-      '          printf "Error response from daemon: container %s is not running\\n" "$a" >&2; exit 1',
-      "        fi",
-      '        if [[ "$*" == *pg_isready* && -e "$S/db-not-ready" ]]; then exit 1; fi',
-      "      fi",
-      "    done",
-      "    ;;",
-      "  compose)",
-      "    is_up=0",
-      '    for a in "$@"; do [[ "$a" == up ]] && is_up=1; done',
-      '    if [[ "$is_up" == 1 ]]; then',
-      '      if [[ -e "$S/up-fails" ]]; then cat "$S/up-stderr" >&2; exit 1; fi',
-      '      recreate=1; [[ "$*" == *--no-recreate* ]] && recreate=0',
-      "      for svc in orbit-db orbit-app; do",
-      '        st="$(state_of "$svc")"',
-      '        if [[ "$st" == running && "$recreate" == 1 ]]; then printf recreated > "$S/$svc"; continue; fi',
-      '        [[ "$st" == running ]] || printf running > "$S/$svc"',
-      "      done",
-      "      exit 0",
-      "    fi",
-      "    ;;",
-      "esac",
-      'exec "$BASE" "$@"',
-      "",
-    ].join("\n"),
+    `#!/usr/bin/env bash\nS='${stateDir}'\nBASE='${join(binDir, "docker-base")}'\nDB_ID='${DB_ID}'\nAPP_ID='${APP_ID}'\n${dockerWrapperSource.split("\n").slice(1).join("\n")}`,
   );
   chmodSync(join(binDir, "docker"), 0o755);
 
@@ -423,18 +362,20 @@ describe("repair starts services that are not running (#1535)", () => {
     });
   });
 
-  it("a running orbit-app is not recreated while a stopped orbit-db is started (--no-recreate)", () => {
+  it("a running orbit-app is left out of the start: only the stopped orbit-db is named (--no-deps, #2054)", () => {
     const targetDir = makeFixture();
     const result = runRepair(targetDir, ["--execute", "--safe-only"], { db: "stopped", app: "running" });
 
     expect(result.stdout).toContain("execute action=start-services resolves=services-not-running result=done");
     const calls = composeUpCalls(result);
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toContain(COMPOSE_UP);
+    expect(calls[0]).toMatch(/ up -d --no-build --no-deps orbit-db$/u);
+    expect(calls[0]).not.toContain("orbit-app");
+    expect(calls[0]).not.toContain("--no-recreate");
     expect(calls[0]).not.toContain("--force-recreate");
     expect(calls[0]).not.toContain("--remove-orphans");
     expect(result.stateOf("orbit-db")).toBe("running");
-    // The shim records "recreated" if up is run without --no-recreate.
+    // The shim records "recreated" for a running service `up` is told to force-recreate.
     expect(result.stateOf("orbit-app")).toBe("running");
     expect(result.argv.filter((line) => /^(restart|rm|stop|kill) /u.test(line))).toEqual([]);
   });

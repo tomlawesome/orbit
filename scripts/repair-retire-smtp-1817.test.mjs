@@ -191,7 +191,7 @@ describe("#1817 finding smtp-lines-retirable", () => {
         expect(envOf(targetDir)).toContain("SMTP_HOST=smtp.example.test");
         expect(existsSync(secretPath(targetDir))).toBe(true);
         // A stopped container is started by Repair's own start-services; nothing else may bring the stack up.
-        expect(composeUpCalls(executed).filter((entry) => !entry.includes("--no-recreate"))).toEqual([]);
+        expect(composeUpCalls(executed).filter((entry) => !entry.includes("--no-deps"))).toEqual([]);
       });
     }
   });

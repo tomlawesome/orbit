@@ -311,7 +311,7 @@ describe("scripts/repair.sh: what it is allowed to do to a deployment", () => {
   // repair-start-services.test.mjs. #1576: the only other is
   // recreate-services' `up -d --no-build --force-recreate`, inside
   // do_recreate_services.
-  it("issues compose up only as start-services' --no-recreate or recreate-services' --force-recreate, each inside its own function", () => {
+  it("issues compose up only as start-services' --no-deps (#2054) or recreate-services' --force-recreate, each inside its own function", () => {
     const body = (name) => {
       const start = repairScriptSource.search(new RegExp(`^${name}\\(\\)`, "mu"));
       return [start, start < 0 ? -1 : repairScriptSource.indexOf("\n}\n", start)];
@@ -327,7 +327,7 @@ describe("scripts/repair.sh: what it is allowed to do to a deployment", () => {
         expect(retireFn, "compose up outside do_retire_smtp_lines").toBeGreaterThan(-1);
         expect(match.index).toBeGreaterThan(retireFn);
         expect(match.index).toBeLessThan(retireEnd);
-      } else if (match[0].includes("up -d --no-build --no-recreate")) {
+      } else if (match[0].includes("up -d --no-build --no-deps")) {
         expect(startFn, "compose up outside do_start_services").toBeGreaterThan(-1);
         expect(match.index).toBeGreaterThan(startFn);
         expect(match.index).toBeLessThan(startEnd);
