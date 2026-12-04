@@ -342,11 +342,13 @@ describe(`page draws are pdftoppm ${NEEDS_POPPLER}`, () => {
     const before = sandbox.lastPdfSandboxChildPidForTests();
     const started = Date.now();
     await expect(render(fileOf("tiny-step.pdf"), 1, 500)).resolves.toEqual({ outcome: "failed", stop: "timeout" });
-    expect(Date.now() - started).toBeLessThan(2_000);
+    // The "timeout" answer proves the clock stopped the draw; this ceiling only
+    // catches a draw left to run unbounded, never a slow runner (#2059).
+    expect(Date.now() - started).toBeLessThan(8_000);
     const pid = sandbox.lastPdfSandboxChildPidForTests();
     expect(pid).not.toBe(before);
     await expectPidGoneWithin(pid, 1_000);
-  }, 10_000);
+  }, 30_000);
 
   popplerIt("§1.5 line 11: with renderMemoryMb 8 the 300 dpi scan answers failed with stop memory (watchdog or Out of memory tail)", async () => {
     const file = stash("scan-300.pdf", colourScanPdf(300));
