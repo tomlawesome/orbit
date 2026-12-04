@@ -367,6 +367,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/archive-slot.test.mjs "an upload that drips for a long time (#1390) > is never cut while it keeps moving, however long it takes, and the slot stays held until the caller releases it"
 
 - 2026-11-21 · local, fix/1943-audit-h-held on 1c35745f (nothing near the archive slot) · full `npx vitest run` with 8 workers, 1668 s on a shared host · the stall timer fired (`The archive failed to upload`, archive-slot.js:314) while the drip was still moving. The file alone passed right after. First sighting.
+- 2026-12-04 · !1538 3429c2e0d · pipeline 6417 / fast 2/2 (job 77308) · failed after 1667 ms in a 1507 s run on a loaded runner; the change touched only the supply-chain policy and docs. Second sighting.
 
 ## archive-slot.spec.ts:171 "while one archive upload is in progress a second is refused at once, and goes through after it ends" — mobile-webkit
 
@@ -552,11 +553,6 @@ timeout on this one case rather than a global raise.
 ## classify (CI job) "fails at its last step with exit 1 and no message"
 
 - 2026-11-20 · !1439 7b273238 · pipeline 4965 / classify (job 59524) · the step after `fast_checks: stands on job 59091` exited 1 with nothing printed. Retried as job 59552, passed. First sighting.
-
-## scripts/check-svelte-server-parse.test.mjs "the client output check (#1267) > passes every component in web/src today"
-
-- 2026-11-20 · !1433 80582f500 · pipeline 4912 / fast (job 58965) · the check was killed at its 30 s deadline without exiting on a loaded runner. Passed in the retry (job 59031). First sighting.
-- 2026-11-27 · !1513 15e729057 · pipeline 5687 / fast 1/2 (job 69247) · the check was killed at its 30000 ms deadline without exiting, in a 915.43 s run (the only failure of 8,174 tests); the change is an allow-list file and touches none of it. Passed in the retry (job 69293). Second sighting.
 
 ## src/lib/backup-restore-cli.test.ts "runBackup > O2-R3: a SIGTERM while the adapter is dumping leaves the .orbit-backup.* scratch in place, and the next runBackup removes it"
 
