@@ -543,6 +543,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/v19-mail-sender-rows-1650.test.mjs "#1650: the desk lists the extra addresses > keeps the sign-in rows as they were, and draws no extra row when there is only the sign-in address"
 
 - 2026-11-20 · !1431 c13324bc · pipeline 4885 / fast (job 58706) · timed out at the 5 s default (5118 ms) in a 1507 s run on a loaded runner; the change touched only scripts/test-backup-restore.sh. Retried as job 58725, passed. First sighting.
+- 2026-12-04 · !1538 7c95a08b9 · pipeline 6406 / fast 2/2 (job 77181) · the whole file failed on a `beforeAll` hook timeout in a 1044 s run on a loaded runner; the change touched only the supply-chain policy and CHANGELOG. Retried as job 77222, passed. Second sighting.
 
 ## scripts/repair-owner-writes-1872.test.mjs "#1872 V7: ... > rotate-credential: a stalled owner step ends as timed out within the limit plus grace, no lock held, nothing left"
 
