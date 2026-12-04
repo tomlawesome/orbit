@@ -359,6 +359,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.interrupts-journal.test.mjs "B19: nothing is written under HOME, XDG_STATE_HOME or TMPDIR, whatever the run"
 
 - 2026-11-23 · !1453 9338b5a3f · pipeline 5244 / fast (job 62788) · `Test timed out in 45000ms` (51.9 s) on a loaded runner; the change touches no installer code. The rerun (job 62838) ran past the job's 30m limit, so it neither passed nor failed. First sighting.
+- 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 2/2 retry (job 77482) · `Test timed out in 45000ms` on a loaded runner, the only failure of 8,900 tests; the change touches no installer code. Second sighting.
 
 ## src/lib/install-transaction.interruption.test.ts "SIGKILL interruption leaves install.sh-equivalent recovery evidence > leaves the target untouched for an uncommitted managed path ..."
 
@@ -761,3 +762,11 @@ timeout on this one case rather than a global raise.
 ## scripts/release-readiness-limits-1866.test.mjs "fetchJson against a real server > parses a body under the cap"
 
 - 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 2/2 (job 77457) · `the thing did not answer within 1s` from a local test server on a loaded runner; the change touches none of it. First sighting.
+
+## src/server/boot.test.ts "scanner readiness diagnostics > reports unreachable only after the bounded startup window is exhausted"
+
+- 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 1/2 retry (job 77481) · `expected "vi.fn()" to be called 1 times, but got 2 times` (:927) on a loaded runner; the change touches none of it. First sighting.
+
+## src/server/portable-archive-import.test.ts "an import whose undo fails tells the administrators (#1421, on #1390's flow) > point 1 ... does not make the member wait on the alert" (and point 2's "raises import_undo_failed once" in the same run)
+
+- 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 1/2 retry (job 77481) · `expected 'waited' to be an instance of AppError` (:785), then point 2's alert mock was not called as expected, on a loaded runner; the change touches none of it. First sighting.
