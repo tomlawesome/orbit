@@ -23,7 +23,10 @@ const rel = (file) => path.relative(root, file);
 const walk = (dir) =>
   existsSync(dir)
     ? readdirSync(dir, { recursive: true, withFileTypes: true })
-        .filter((entry) => entry.isFile() && /\.(js|ts|svelte)$/.test(entry.name))
+        /* *.compiled.js is a test's short-lived copy (git-ignored, see
+           archive-controller-1975.test.mjs), not source: a parallel run can
+           list one and find it gone before the read. */
+        .filter((entry) => entry.isFile() && /\.(js|ts|svelte)$/.test(entry.name) && !entry.name.endsWith(".compiled.js"))
         .map((entry) => path.join(entry.parentPath ?? entry.path, entry.name))
     : [];
 
