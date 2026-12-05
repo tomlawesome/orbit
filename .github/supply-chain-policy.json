@@ -1525,6 +1525,28 @@
     },
     {
       "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libdrm2",
+      "installedVersion": "2.4.131-1",
+      "availableVersion": "2.4.134-3~ubuntu0.26.04.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-10",
+      "trackingIssue": 2056,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libdrm2 2.4.134-3~ubuntu0.26.04.1 (Ubuntu resolute-updates); on 2026-12-05 the pin is still the tag's current manifest. Added on the terms of owner answer 6a (2026-12-03, #2056): named, expiring 2026-12-10, so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libdrm-intel1",
+      "installedVersion": "2.4.131-1",
+      "availableVersion": "2.4.134-3~ubuntu0.26.04.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-10",
+      "trackingIssue": 2056,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libdrm-intel1 2.4.134-3~ubuntu0.26.04.1 (Ubuntu resolute-updates); on 2026-12-05 the pin is still the tag's current manifest. Added on the terms of owner answer 6a (2026-12-03, #2056): named, expiring 2026-12-10, so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
       "image": "ollama/ollama:0.40.19",
       "package": "bsdutils",
       "installedVersion": "1:2.39.3-9ubuntu6.6",
