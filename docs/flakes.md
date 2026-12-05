@@ -754,6 +754,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/pocket-inbox.test.mjs "the inbox on a phone, mounted > review & amend opens create's form pre-filled, and approves the amended values into the chosen section"
 
 - 2026-11-27 · !1513 15e729057 · pipeline 5687 / fast 1/2 retry (job 69293) · `AssertionError: expected 'true' not to be 'true'` at line 148: the send button's aria-disabled stayed 'true' past vi.waitFor, in a 826.02 s run; the same symptom as its sibling test, "#1584 web-wr9-3: an amendment the engine replayed says so, not 'added', and the sheet closes". The change is an allow-list file and touches none of it. Passed in job 69247 (the first run, same code) and in job 69331. First sighting.
+- 2026-12-04 · !1544 4cb92ceb1 · pipeline 6434 / fast 1/2 (job 77505) · the same line-148 `aria-disabled` stayed 'true' past vi.waitFor on a loaded runner; the change touches none of it. Retried as job 77511, passed. Second sighting.
 
 ## scripts/ci/handoff-job.test.mjs "handoff_to_github job (#1824) > is created on push pipelines for preview and hotfix/* and on no other event"
 
@@ -762,10 +763,6 @@ timeout on this one case rather than a global raise.
 ## scripts/release-readiness-limits-1866.test.mjs "fetchJson against a real server > parses a body under the cap"
 
 - 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 2/2 (job 77457) · `the thing did not answer within 1s` from a local test server on a loaded runner; the change touches none of it. First sighting.
-
-## src/server/boot.test.ts "scanner readiness diagnostics > reports unreachable only after the bounded startup window is exhausted"
-
-- 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 1/2 retry (job 77481) · `expected "vi.fn()" to be called 1 times, but got 2 times` (:927) on a loaded runner; the change touches none of it. First sighting.
 
 ## src/server/portable-archive-import.test.ts "an import whose undo fails tells the administrators (#1421, on #1390's flow) > point 1 ... does not make the member wait on the alert" (and point 2's "raises import_undo_failed once" in the same run)
 
