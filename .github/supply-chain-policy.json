@@ -821,6 +821,17 @@
     },
     {
       "kind": "stale-package",
+      "image": "postgres:18-alpine",
+      "package": "zstd",
+      "installedVersion": "1.5.7-r2",
+      "availableVersion": "1.6.0-r1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-10",
+      "trackingIssue": 2056,
+      "rationale": "Upstream has not yet rebuilt postgres:18-alpine with zstd 1.6.0-r1; on 2026-12-05 the pin is still the tag's current manifest. Added on the terms of owner answer 6a (2026-12-03, #2056): named, expiring 2026-12-10, so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
       "image": "clamav/clamav:1.5.5",
       "package": "libapk",
       "installedVersion": "3.0.9-r0",
