@@ -13,6 +13,8 @@ vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const script = join(scriptsDir, "check-base-image-current.sh");
 
+const WARNING = "warning: vulnerabilities are blocked by the scan of the built image";
+
 let workdir;
 
 beforeEach(() => {
@@ -94,6 +96,40 @@ function stubDockerReturningSingleManifest(manifestDigest) {
       `  cat <<'MANIFEST_EOF'`,
       manifestJson,
       "MANIFEST_EOF",
+      "  exit 0",
+      "fi",
+      "exit 1",
+      "",
+    ].join("\n"),
+  );
+  chmodSync(stub, 0o755);
+  return { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
+}
+
+/**
+ * A `docker` whose registry lookup reports the pinned digest (the tag has not
+ * moved) and whose `docker run` apk probe lists one pending upgrade, so the
+ * script reaches the stale-packages branch.
+ */
+function stubDockerWithStalePackages(pinnedDigest) {
+  const binDir = join(workdir, "bin");
+  mkdirSync(binDir, { recursive: true });
+  const stub = join(binDir, "docker");
+  const manifestJson = JSON.stringify({
+    manifests: [{ platform: { os: "linux", architecture: "amd64" }, digest: pinnedDigest }],
+  });
+  writeFileSync(
+    stub,
+    [
+      "#!/bin/sh",
+      'if [ "$1" = "manifest" ] && [ "$2" = "inspect" ]; then',
+      `  cat <<'MANIFEST_EOF'`,
+      manifestJson,
+      "MANIFEST_EOF",
+      "  exit 0",
+      "fi",
+      'if [ "$1" = "run" ]; then',
+      '  echo "(1/1) Upgrading libssl3 (3.5.9-r1 -> 3.5.9-r2)"',
       "  exit 0",
       "fi",
       "exit 1",
@@ -304,7 +340,8 @@ describe("scripts/check-base-image-current.sh -- moved tag vs. behind dev (#1027
 
     const result = runCheck(join(repoDir, "Dockerfile"), stubDockerReturningDigest(currentDigest));
 
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(3);
+    expect(result.stderr).toContain(WARNING);
     expect(result.stderr).toContain("dev' already pins the current digest");
     expect(result.stderr).toContain("Merge");
     expect(result.stderr).not.toContain("Update the first FROM");
@@ -324,7 +361,8 @@ describe("scripts/check-base-image-current.sh -- moved tag vs. behind dev (#1027
 
     const result = runCheck(join(repoDir, "Dockerfile"), stubDockerReturningDigest(currentDigest));
 
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(3);
+    expect(result.stderr).toContain(WARNING);
     expect(result.stderr).toContain("dev' already pins the current digest");
     expect(result.stderr).not.toContain("Update the first FROM");
   });
@@ -341,7 +379,8 @@ describe("scripts/check-base-image-current.sh -- moved tag vs. behind dev (#1027
 
     const result = runCheck(join(repoDir, "Dockerfile"), stubDockerReturningDigest(currentDigest));
 
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(3);
+    expect(result.stderr).toContain(WARNING);
     expect(result.stderr).toContain("the tag has moved.");
     expect(result.stderr).toContain("Update the first FROM");
   });
@@ -358,7 +397,8 @@ describe("scripts/check-base-image-current.sh -- moved tag vs. behind dev (#1027
 
     const result = runCheck(join(repoDir, "Dockerfile"), stubDockerReturningDigest(currentDigest));
 
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(3);
+    expect(result.stderr).toContain(WARNING);
     expect(result.stderr).toContain("the tag has moved.");
     expect(result.stderr).toContain("Update the first FROM");
   });
@@ -370,7 +410,8 @@ describe("scripts/check-base-image-current.sh -- moved tag vs. behind dev (#1027
 
     const result = runCheck(dockerfile, stubDockerReturningDigest(currentDigest));
 
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(3);
+    expect(result.stderr).toContain(WARNING);
     expect(result.stderr).toContain("the tag has moved.");
     expect(result.stderr).toContain("Update the first FROM");
   });
@@ -405,15 +446,42 @@ describe("scripts/check-base-image-current.sh -- single-manifest tag (#1483)", (
     expect(result.stderr).not.toContain("Update the first FROM");
   });
 
-  it("fails as a moved tag when the manifest digest differs from the pinned digest", () => {
+  it("warns, exiting 3, as a moved tag when the manifest digest differs from the pinned digest", () => {
     const pinnedDigest = digest(303);
     const currentDigest = digest(304);
     const dockerfile = writeDockerfile({ firstReference: `${pinnedTag}@${pinnedDigest}`, stages: 0 });
 
     const result = runCheck(dockerfile, stubDockerReturningSingleManifest(currentDigest));
 
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(3);
+    expect(result.stderr).toContain(WARNING);
     expect(result.stderr).toContain("the tag has moved.");
     expect(result.stderr).toContain("Update the first FROM");
+  });
+});
+
+// #2036: stale packages are a warning too; the scan of the built image blocks
+// vulnerabilities. A check that cannot see (exit 2) is still a failure.
+describe("scripts/check-base-image-current.sh -- stale packages warn (#2036)", () => {
+  const pinnedTag = "ghcr.io/tomlawesome/orbit-base-image:latest";
+
+  it("lists the pending upgrades, prints the warning and exits 3", () => {
+    const pinnedDigest = digest(401);
+    const dockerfile = writeDockerfile({ firstReference: `${pinnedTag}@${pinnedDigest}`, stages: 0 });
+
+    const result = runCheck(dockerfile, stubDockerWithStalePackages(pinnedDigest));
+
+    expect(result.status).toBe(3);
+    expect(result.stderr).toContain("Upgrading libssl3");
+    expect(result.stderr).toContain(WARNING);
+  });
+
+  it("still exits 2 when the registry cannot be reached", () => {
+    const dockerfile = writeDockerfile({ firstReference: `${pinnedTag}@${digest(402)}`, stages: 0 });
+
+    const result = runCheck(dockerfile);
+
+    expect(result.status).toBe(2);
+    expect(result.stderr).not.toContain(WARNING);
   });
 });

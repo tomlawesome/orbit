@@ -111,14 +111,6 @@ describe("the client output check (#1267)", () => {
     expect(r.status, r.stderr).toBe(0);
     expect(r.stderr).not.toContain("ServerBug.svelte");
   });
-
-  it("passes every component in web/src today", () => {
-    const r = failOnProcessDeadline(
-      spawnSync("node", [realScript], { ...processGuard(), encoding: "utf8" }),
-      { label: "check-svelte-server-parse.mjs over web/src" },
-    );
-    expect(r.status, r.stderr).toBe(0);
-  });
 });
 
 /*

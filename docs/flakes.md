@@ -19,6 +19,7 @@ test's own name, which does not move with the shard.
 ## src/server/documents/preview.test.ts "renderDocumentPagePreview (real pdftoppm/pdfinfo) > passes an already-raster PNG through, downscaling ..."
 
 - 2026-11-15 · !1325 dev 13eec37c · pipeline 4228 / fast (job 51590) · timed out at the 5s default on a loaded runner; retried as job 51647. First sighting.
+- 2026-12-05 · !1546 2b593a7b7 · pipeline 6469 / fast 1/2 (job 77847) · `Orbit could not draw a picture of this document` on a loaded runner; the change touches none of it. Retried as job 77932, passed. Second sighting.
 
 ## scripts/web-playwright-config.test.mjs "web/playwright.config.js rig projects > has the five rig projects"
 
@@ -359,6 +360,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.interrupts-journal.test.mjs "B19: nothing is written under HOME, XDG_STATE_HOME or TMPDIR, whatever the run"
 
 - 2026-11-23 · !1453 9338b5a3f · pipeline 5244 / fast (job 62788) · `Test timed out in 45000ms` (51.9 s) on a loaded runner; the change touches no installer code. The rerun (job 62838) ran past the job's 30m limit, so it neither passed nor failed. First sighting.
+- 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 2/2 retry (job 77482) · `Test timed out in 45000ms` on a loaded runner, the only failure of 8,900 tests; the change touches no installer code. Second sighting.
 
 ## src/lib/install-transaction.interruption.test.ts "SIGKILL interruption leaves install.sh-equivalent recovery evidence > leaves the target untouched for an uncommitted managed path ..."
 
@@ -367,6 +369,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/archive-slot.test.mjs "an upload that drips for a long time (#1390) > is never cut while it keeps moving, however long it takes, and the slot stays held until the caller releases it"
 
 - 2026-11-21 · local, fix/1943-audit-h-held on 1c35745f (nothing near the archive slot) · full `npx vitest run` with 8 workers, 1668 s on a shared host · the stall timer fired (`The archive failed to upload`, archive-slot.js:314) while the drip was still moving. The file alone passed right after. First sighting.
+- 2026-12-04 · !1538 3429c2e0d · pipeline 6417 / fast 2/2 (job 77308) · failed after 1667 ms in a 1507 s run on a loaded runner; the change touched only the supply-chain policy and docs. Second sighting.
 
 ## archive-slot.spec.ts:171 "while one archive upload is in progress a second is refused at once, and goes through after it ends" — mobile-webkit
 
@@ -540,10 +543,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-20 · !1433 f1ddf6952 · pipeline 4902 / fast (job 58884) · output ended before `VALUE=a中Xb` was printed. Passed in pipeline 4890 and locally on the same test code. First sighting.
 
-## tests/unit/v19-mail-sender-rows-1650.test.mjs "#1650: the desk lists the extra addresses > keeps the sign-in rows as they were, and draws no extra row when there is only the sign-in address"
-
-- 2026-11-20 · !1431 c13324bc · pipeline 4885 / fast (job 58706) · timed out at the 5 s default (5118 ms) in a 1507 s run on a loaded runner; the change touched only scripts/test-backup-restore.sh. Retried as job 58725, passed. First sighting.
-
 ## scripts/repair-owner-writes-1872.test.mjs "#1872 V7: ... > rotate-credential: a stalled owner step ends as timed out within the limit plus grace, no lock held, nothing left"
 
 - 2026-11-20 · !1431 c13324bc · pipeline 4885 / fast (job 58706) · failed in the same loaded 1507 s run; the change touched only scripts/test-backup-restore.sh. Retried as job 58725, passed. First sighting.
@@ -551,11 +550,6 @@ timeout on this one case rather than a global raise.
 ## classify (CI job) "fails at its last step with exit 1 and no message"
 
 - 2026-11-20 · !1439 7b273238 · pipeline 4965 / classify (job 59524) · the step after `fast_checks: stands on job 59091` exited 1 with nothing printed. Retried as job 59552, passed. First sighting.
-
-## scripts/check-svelte-server-parse.test.mjs "the client output check (#1267) > passes every component in web/src today"
-
-- 2026-11-20 · !1433 80582f500 · pipeline 4912 / fast (job 58965) · the check was killed at its 30 s deadline without exiting on a loaded runner. Passed in the retry (job 59031). First sighting.
-- 2026-11-27 · !1513 15e729057 · pipeline 5687 / fast 1/2 (job 69247) · the check was killed at its 30000 ms deadline without exiting, in a 915.43 s run (the only failure of 8,174 tests); the change is an allow-list file and touches none of it. Passed in the retry (job 69293). Second sighting.
 
 ## src/lib/backup-restore-cli.test.ts "runBackup > O2-R3: a SIGTERM while the adapter is dumping leaves the .orbit-backup.* scratch in place, and the next runBackup removes it"
 
@@ -629,11 +623,6 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-prune-undo-copies.test.mjs "install.sh --plain --update: nothing to prune (#1834 slice 5) > prints nothing about old copies when there is no orbit-install-backups folder, with or without the flag"
 
 - 2026-11-21 · !1447 cf420ec53 · pipeline 5080 / fast (job 60786) · `install.sh --update` exited 1 instead of 0, in a 1390 s full run on a loaded runner; the test doesn't print the child's stderr, so the cause is not shown. The audit fixes don't touch install.sh or this test. Passed locally at cf420ec53 three times in a row. First sighting.
-
-## src/server/documents/pdf-structure-sandbox-poppler.test.ts "page draws are pdftoppm (real pdftoppm/pdfinfo) > §1.5 line 10: the tiny-step tiling pattern is stopped by the clock (500 ms) with stop timeout ..." (:345)
-
-- 2026-11-21 · !1457 batch-b 1eb93654 · pipeline 5167 / fast (job 61981) · `expected 5194 to be less than 2000` in a 1445 s run on a loaded runner; the change touches none of it. First sighting.
-- 2026-11-25 · !1478 batch-a 767c273f · pipeline 5390 / fast (job 65086) · failed after 2193 ms on a loaded runner, three other pipelines running; the job then hit its 30-minute limit before printing the assertion. The change touches none of it.
 
 ## tests/integration/document-kept-previews.test.ts "pages drawn once and kept, encrypted (#1433 §2.6) (real pdftoppm/pdfinfo) > line 5: a view before the worker ran draws on demand ..." (:277)
 
@@ -766,3 +755,28 @@ timeout on this one case rather than a global raise.
 ## tests/unit/pocket-inbox.test.mjs "the inbox on a phone, mounted > review & amend opens create's form pre-filled, and approves the amended values into the chosen section"
 
 - 2026-11-27 · !1513 15e729057 · pipeline 5687 / fast 1/2 retry (job 69293) · `AssertionError: expected 'true' not to be 'true'` at line 148: the send button's aria-disabled stayed 'true' past vi.waitFor, in a 826.02 s run; the same symptom as its sibling test, "#1584 web-wr9-3: an amendment the engine replayed says so, not 'added', and the sheet closes". The change is an allow-list file and touches none of it. Passed in job 69247 (the first run, same code) and in job 69331. First sighting.
+- 2026-12-04 · !1544 4cb92ceb1 · pipeline 6434 / fast 1/2 (job 77505) · the same line-148 `aria-disabled` stayed 'true' past vi.waitFor on a loaded runner; the change touches none of it. Retried as job 77511, passed. Second sighting.
+
+## scripts/ci/handoff-job.test.mjs "handoff_to_github job (#1824) > is created on push pipelines for preview and hotfix/* and on no other event"
+
+- 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 1/2 (job 77456) · `Test timed out in 30000ms` in a 1050 s run on a loaded runner; the change touches none of it. First sighting.
+
+## scripts/release-readiness-limits-1866.test.mjs "fetchJson against a real server > parses a body under the cap"
+
+- 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 2/2 (job 77457) · `the thing did not answer within 1s` from a local test server on a loaded runner; the change touches none of it. First sighting.
+
+## src/server/portable-archive-import.test.ts "an import whose undo fails tells the administrators (#1421, on #1390's flow) > point 1 ... does not make the member wait on the alert" (and point 2's "raises import_undo_failed once" in the same run)
+
+- 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 1/2 retry (job 77481) · `expected 'waited' to be an instance of AppError` (:785), then point 2's alert mock was not called as expected, on a loaded runner; the change touches none of it. First sighting.
+
+## src/server/documents/pdf-structure-sandbox-poppler.test.ts "the structure check's stops, with a stand-in pdfinfo (§1.5 line 4) > line 4: ..." (:229)
+
+- 2026-12-05 · !1546 1b8b2fd02 · pipeline 6465 / fast 1/2 (job 77775) · `expected 2059 to be less than 2000`: the same wall-clock bound shape as #2059, on a loaded runner; the change touches none of it. Retried as job 77836, passed. First sighting.
+
+## scripts/install.update-retire-smtp.test.mjs "install.sh --plain --update: retire the SMTP lines (#1817) > source=ui imported-from-environment=true > restarts the stack on the rewritten file before the secret goes: the secret is still there at the last start"
+
+- 2026-12-05 · dev dcc2aaead · pipeline 6487 (nightly browsers) / fast 2/2 (job 78081) · `expected 1 to be +0` at line 167 (the update's exit status) after 11.8 s on a loaded runner; the test prints nothing of the child's stderr, so the cause is not shown. The same shape as the 2026-11-27 sighting under the `imported-from-environment=false` heading above. The same tree had passed in pipelines 6481 and 6484. Retried as job 78119, passed. First sighting.
+
+## scripts/repair.test.mjs "scripts/repair.sh EXIT trap (issue #383 finding 4) > removes the recovery directory even when killed during its creation, not only afterwards"
+
+- 2026-12-05 · dev dcc2aaead · pipeline 6487 (nightly browsers) / fast 2/2 (job 78081) · `Timed out waiting for stderr predicate` (:1015) after 5.4 s on a loaded runner, in the same run as the install.update-retire-smtp failure above. The same tree had passed in pipelines 6481 and 6484. Retried as job 78119, passed. First sighting.
