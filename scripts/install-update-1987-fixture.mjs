@@ -101,6 +101,8 @@ export function update(targetDir, extraEnv = {}) {
 export const newBuildAnswers = (answers) => JSON.stringify({ [NEW_IMAGE]: answers });
 export const answer = (status, body) => ({ status, body });
 export const NOT_READY = { FAKE_HEALTH_ANSWERS: newBuildAnswers([answer(503, { status: "starting", service: "orbit" })]), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "5" };
+/** The new build's orbit-app has exited after the `up`: the gate ends at once (application-startup), with no readiness bound of its own (#2039). */
+export const NEW_BUILD_STOPPED = { FAKE_CONTAINERS: JSON.stringify({ "orbit-app": { status: "running", byImage: { [NEW_IMAGE]: { status: "exited", exitCode: 1 } } } }) };
 
 // --- reading the results -------------------------------------------------------
 
