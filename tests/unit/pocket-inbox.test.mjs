@@ -25,6 +25,15 @@ import { subscribeWake } from "$lib/pocket/wake.js";
 
 const PAGE = "routes/inbox/+page.svelte";
 
+/* The review sheet's dry run waits DRY_RUN_DELAY_MS (300 ms, a real timer) after
+   an edit before it asks. These tests are about what the sheet does with the
+   answer, not the wait (completion-preview-ui.test.mjs proves that), so the
+   runner here has no delay: the rest of the module is the real one (#2039). */
+vi.mock("$lib/data/dry-run.js", async (importOriginal) => {
+  const real = /** @type {any} */ (await importOriginal());
+  return { ...real, dryRunner: (/** @type {any} */ options) => real.dryRunner({ ...options, delay: 0 }) };
+});
+
 /** The pair a receipt with an earlier approval still pending reports (#1396). */
 const PAIR = {
   operationId: "7a7a7a7a-7a7a-47a7-87a7-7a7a7a7a7a7a",
@@ -68,7 +77,13 @@ describe("the inbox on a phone, mounted", () => {
       "POST /api/reviewed-intake/approve": ({ body }) => { seen.approvals.push(body); return { outcome: "approved", itemId: "i-new" }; },
       ...overrides,
     });
-    vi.stubGlobal("fetch", api.fetch);
+    /** How many dry-run requests the stub has answered (the answer has been handed back to the page). */
+    const dryRuns = { answered: 0 };
+    vi.stubGlobal("fetch", async (/** @type {any} */ ...args) => {
+      const response = await api.fetch(...args);
+      if (api.calls.at(-1)?.body?.dryRun === true) dryRuns.answered += 1;
+      return response;
+    });
     vi.stubGlobal("matchMedia", (/** @type {string} */ query) => ({
       matches: true, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
     }));
@@ -84,7 +99,7 @@ describe("the inbox on a phone, mounted", () => {
     /* the page reads the inbox in its own onMount: the card is the proof it landed in the pocket's component */
     await vi.waitFor(() => expect(document.querySelector(".pk-inbox .p-row, .pk-inbox .p-card:not([aria-busy])")).not.toBeNull());
     await settle();
-    return { api, seen, wakes, settle };
+    return { api, seen, wakes, settle, dryRuns };
   }
 
   /** A button of the pocket's inbox (the page draws the desk's beside it) by its accessible name (aria-label, else its text). */
@@ -112,7 +127,7 @@ describe("the inbox on a phone, mounted", () => {
        sheet holds its button to the engine's dry run (ADR-0034, #1325), whose
        refusal for the one rule read here is answered as the engine does: a
        200 verdict (decision 3 amendment). */
-    const { seen, settle } = await mountInbox({
+    const { seen, settle, dryRuns } = await mountInbox({
       "GET /api/settings/reminders": () => ({ reminders: {
         emailEnabled: true, firstWarningDays: 30, finalWarningDays: 7,
         firstWarning: "30 days before closest approach", finalWarning: "7 days before", outboundMail: "configured" } }),
@@ -142,8 +157,11 @@ describe("the inbox on a phone, mounted", () => {
     click(chip("Services"));
     await settle();
     const provider = field("provider");
+    const asked = dryRuns.answered;
     provider.value = "Harbour Mutual plc";
     provider.dispatchEvent(new Event("input", { bubbles: true }));
+    /* the condition: the stub has answered the dry run this edit asked */
+    await vi.waitFor(() => expect(dryRuns.answered).toBeGreaterThan(asked));
     await settle();
     await vi.waitFor(() => expect(go.getAttribute("aria-disabled")).not.toBe("true"));
     click(go);
@@ -222,7 +240,7 @@ describe("the inbox on a phone, mounted", () => {
 
   it("#1584 web-wr9-3: an amendment the engine replayed says so, not 'added', and the sheet closes", async () => {
     /* the sheet's own check finds no pair; one has appeared by the time the approval reads the review */
-    const { seen, wakes, settle } = await mountInbox(reportPair((call) => call > 1));
+    const { seen, wakes, settle, dryRuns } = await mountInbox(reportPair((call) => call > 1));
     click(button("review & amend →"));
     await vi.waitFor(() => expect(dialog()?.querySelector("input")).not.toBeNull());
     await settle();
@@ -231,8 +249,10 @@ describe("the inbox on a phone, mounted", () => {
     await settle();
     const provider = /** @type {HTMLInputElement} */ (document.getElementById(
       [...sheet.querySelectorAll("label")].find((el) => el.textContent?.trim().startsWith("provider"))?.getAttribute("for") ?? ""));
+    const asked = dryRuns.answered;
     provider.value = "Harbour Mutual plc";
     provider.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(dryRuns.answered).toBeGreaterThan(asked));
     await settle();
     const go = /** @type {HTMLElement} */ (sheet.querySelector(".rv-go"));
     await vi.waitFor(() => expect(go.getAttribute("aria-disabled")).not.toBe("true"));

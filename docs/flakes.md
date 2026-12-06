@@ -574,6 +574,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-20 · !1433 eb548d90a · pipeline 4944 / fast retry (job 59336) · the html case timed out at 5 s and the text case then saw the mail sender called twice, not once. The file passed 3 of 3 locally and in job 59391. First sighting.
 - 2026-11-20 · !1441 68d651e2f · pipeline 4980 / fast retry (job 59988) · the same pair: html timed out at 5 s, text then saw the sender called twice. Second sighting.
+- Fixed 2026-12-01 · 0c258ecd1 · the module is loaded once at the top of the file, so no test pays the cold load inside its 5 s. 20 runs of 20 passed under load (#2039).
 
 ## tests/unit/v19-tour-chapter-done.test.mjs "the chapter played for real > played on from chapter 8, closes the drawer chapter 8 opened and leaves home exactly as it found it"
 
@@ -607,6 +608,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/pocket-inbox.test.mjs "the inbox on a phone, mounted > #1584 web-wr9-3: an amendment the engine replayed says so, not 'added', and the sheet closes"
 
 - 2026-11-21 · !1445 ee011d95c · pipeline 5061 / fast (job 60610) · the send button's aria-disabled stayed 'true' past vi.waitFor's 1 s, in a 1463 s full run on a loaded runner. Passed in jobs 60143, 60215, 60270 and 60418, and locally at ee011d95c six times at once (#1944). First sighting.
+- Fixed 2026-12-01 · 8db66ed70 · the test waits for the dry run's answer, with the 250 ms pause before it set to 0, and only then reads the button. 20 runs of 20 passed under load (#2037, #2039).
 
 ## scripts/repair.test.mjs "scripts/repair.sh --execute --dangerous: regenerate-secret (#530 slice) > a permissions change on the secrets directory during the approval window fails the step cleanly: reason=step-failed, exit 4, secret still absent and recoverable on retry"
 
@@ -729,6 +731,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/pocket-inbox.test.mjs "the inbox on a phone, mounted > #1584 web-wr9-3: an amendment the engine replayed says so, not 'added', and the sheet closes" (vi.waitFor default limit)
 
 - 2026-11-29 · feat/1988-resume 389047f83 · local full run (not CI) · `AssertionError: expected 'true' not to be 'true'` at line 238 (the `.rv-go` button still `aria-disabled` when the wait gave up); the branch touches nothing the inbox draws. The file passed on its own on the same commit (11 of 11). First sighting.
+- Fixed 2026-12-01 · 8db66ed70 · the test waits for the dry run's answer, with the 250 ms pause before it set to 0, and only then reads the button. 20 runs of 20 passed under load (#2037, #2039).
 
 ## scripts/repair-root-left-1897.test.mjs "repair blocked opening the FIFO" (line 247)
 
@@ -749,6 +752,7 @@ timeout on this one case rather than a global raise.
 ## src/cli/orbit.configure.test.ts "orbit configure --set-deployment-profile > standard clears the profile fields" and "... > wrong argument count exits 2 with a usage message"
 
 - 2026-11-26 · !1487 039cb685 · pipeline 5489 / fast 1/2 (job 66191) · both `Hook timed out in 10000ms` (11.5 s, 11.4 s) on a loaded runner; the change touches none of it. Passed on retry (job 66217). First sighting.
+- Fixed 2026-12-01 · 3fe7f20f8 and b03b619f1 · the argument-count case is a direct call with no child; the setup hook and the idempotence test's first run call the engine in-process, so no hook starts the real CLI inside its 10 s. No limit changed. 20 runs of 20 passed under load (#2039).
 
 ## tests/integration/mail-relay-sender-addresses-1650.test.ts "removal: DELETE /api/settings/mail-relay/senders/:id > answers 404 sender_address_unknown for an unknown id and for another member's row, and removes nothing" (integration)
 
@@ -802,6 +806,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/pocket-inbox.test.mjs "the inbox on a phone, mounted > review & amend opens create's form pre-filled, and approves the amended values into the chosen section"
 
 - 2026-11-27 · !1513 15e729057 · pipeline 5687 / fast 1/2 retry (job 69293) · `AssertionError: expected 'true' not to be 'true'` at line 148: the send button's aria-disabled stayed 'true' past vi.waitFor, in a 826.02 s run; the same symptom as its sibling test, "#1584 web-wr9-3: an amendment the engine replayed says so, not 'added', and the sheet closes". The change is an allow-list file and touches none of it. Passed in job 69247 (the first run, same code) and in job 69331. First sighting.
+- Fixed 2026-12-01 · 8db66ed70 · the test waits for the dry run's answer, with the 250 ms pause before it set to 0, and only then reads the button. 20 runs of 20 passed under load (#2037, #2039).
 
 ## scripts/install.update-retire-smtp.test.mjs "install.sh --plain --update: the SMTP undo copy (#1834 slice 1) > the kept copy has mode 600 in a folder with mode 700"
 
@@ -851,6 +856,7 @@ timeout on this one case rather than a global raise.
 - 2026-11-26 · !1500 7c2c7f43 · pipeline 5515 / fast (job 66449) · `Hook timed out in 10000ms` at line 117 in a 1608 s run on a loaded runner; the change (#1774) touches no mail-sender code. Two retries then hit the 30-minute job limit with the host load at 15 to 19 (#1933); the third (job 66741) passed. First sighting of the hook; the file's own test timed out on 2026-11-20 (above).
 - 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 2/2 (job 67898) · `Hook timed out in 10000ms` in the beforeAll that compiles the desk with Svelte's compiler, in a 1235 s shard on a loaded runner; the change touches neither. Second sighting.
 - 2026-11-29 · batch-a 5a8446a90 (the base-image pin and the change-log date only) · pipeline 5898 / fast 2/2 retry (job 71837, retried as job 71859) · `Hook timed out in 10000ms` at :117 while importing the Svelte compiler, on a loaded runner; the change touches neither. Third sighting of the hook: #2016. Same shape as the v19-mail-sender-check.test.mjs :117 heading below.
+- Fixed 2026-12-01 · 853342f63 · the compiler and the compiled screens come from the once-per-run store (#2016, #2017). 20 runs of 20 passed under load (#2039).
 
 ## tests/unit/v19-tour-chapter-other-households.test.mjs and tests/unit/v19-film-destroy-race.test.mjs (whole file: an uncaught error after its tests) (#1994)
 
@@ -858,6 +864,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 
 - 2026-11-27 · !1508 fix/1975-web-coverage 7dca4ebe0 (test-only) · pipeline for !1508 / fast 1/2 (job 67897) · `ReferenceError: window is not defined` from a veil.js timer (removeListeners, veil.js:282, via teardownOverlay's setTimeout at veil.js:405) firing after the file's window stub was gone; vitest counted it as an unhandled error. The change touches neither. First sighting.
 - 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 2/2 (job 68775) · the same `ReferenceError: window is not defined` from the veil.js timer (removeListeners, veil.js:282, via teardownOverlay at veil.js:343 and the setTimeout at veil.js:405), this time counted against `v19-film-destroy-race.test.mjs`, in a 1268 s shard on a loaded runner; no test failed for it. Second sighting.
+- Fixed 2026-12-01 · 5fcb5b4cd · one shared teardown drops the veil and its timer after every test (#1994). v19-film-destroy-race: 20 runs of 20 passed under load (#2039).
 
 ## src/server/boot.test.ts "scanner readiness diagnostics > reports a failed first ping as starting and temporarily blocks uploads"
 
@@ -875,11 +882,13 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 
 - 2026-11-27 · !1507 batch-a 24c0caf22 · pipeline 5628 / fast 1/2 (job 68170) · `expected 'true' not to be 'true'` in a 1014 s shard on a loaded runner; batch-a's last change (#1975) is test-only and touches neither. First sighting.
 - 2026-11-28 · !1519 a228319a (batch-a into dev; same tree as !1518) · pipeline 5754 / job 70211, retried as job 70324 · `expected 'true' not to be 'true'`; host load about 5 to 8. Second sighting.
+- Fixed 2026-12-01 · 8db66ed70 · the test waits for the dry run's answer, with the 250 ms pause before it set to 0, and only then reads the button. 20 runs of 20 passed under load (#2037, #2039).
 
 ## src/server/documents/image-sandbox.test.ts "the open check decodes in the sandbox child (#1572) > legitimate images are accepted, by a child, leaving none behind" and "the image check given a file (#1567 pattern, #1572) > accepts an image upload through classifyDocumentStructure ..." — #2003
 
 - 2026-11-27 · !1507 batch-a 24c0caf22 · pipeline 5628 / fast 1/2 (job 68369, a retry) · both got `structure_check_unavailable` for `supported_structure`: the sandbox child did not answer in time, in a 982 s shard on a loaded runner. Batch-a's last change (#1975) is test-only. First sighting.
 - 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · `accepts a 1x1 PNG padded to the size…` got `structure_check_unavailable`, expected `supported_structure`: the sandbox child did not answer in time; host load about 6. Third sighting (the first two: 2026-11-18, !1371, pipeline 4563, job 55116, under the `:185` heading above; 2026-11-27, !1507, pipeline 5628, job 68369): needs an issue.
+- Fixed 2026-12-01 · 13b046b81 · the sandbox's own clocks are stopped in the test; the child stays real (#2003). 20 runs of 20 passed under load (#2039).
 
 ## scripts/installer-ui.test.mjs "installer semantic UI > survives a signal storm across live menu redraws without a parse error (#625)"
 
@@ -892,6 +901,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## src/cli/orbit.configure.test.ts "orbit configure --set-deployment-profile > wrong argument count exits 2 with a usage message"
 
 - 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 1/2 (job 68774) · `runCli: the child was killed after its 30000ms deadline without exiting`, in a 1016 s shard on a loaded runner. Second sighting: the first is in batch-a's copy of this file (2026-11-26, !1487, pipeline 5489, job 66191, `Hook timed out in 10000ms`) and joins this heading when batch-a lands.
+- Fixed 2026-12-01 · 3fe7f20f8 and b03b619f1 · the argument-count case is a direct call with no child; the setup hook and the idempotence test's first run call the engine in-process, so no hook starts the real CLI inside its 10 s. No limit changed. 20 runs of 20 passed under load (#2039).
 
 ## scripts/release-readiness-limits-1866.test.mjs "every wait is bounded (R6) > times out when fetch ignores the signal and never settles"
 
