@@ -123,7 +123,10 @@ For a promotion into `preview` (`--target preview`):
   `src/release-notes/index.ts` imports it and lists it in `releaseNotes`.
 - `contains-target`: the source branch contains the target branch, so the
   semi-linear merge is not refused as needing a rebase.
-- `base-image`: `scripts/check-base-image-current.sh` passes on both axes.
+- `base-image`: `scripts/check-base-image-current.sh` could run. A moved tag or
+  stale packages only warn (exit 3; the readiness check passes and prints the
+  warning), because the scan of the built image blocks HIGH and CRITICAL
+  findings. A check that could not run (exit 2) fails.
 - `sidecar-pins`: `node scripts/sidecar-pins.mjs check --packages` passes.
 - `upgrade-matrix`: neither `ORBIT_UPGRADE_MATRIX` nor
   `ORBIT_UPGRADE_LAUNCHER` is `false` (the CI/CD variable or
@@ -131,7 +134,8 @@ For a promotion into `preview` (`--target preview`):
   three stable tags on GitLab.
 - `slow-gates-green`: on the newest `dev` pipeline (nightly or merge request)
   whose commit has the same tree as the source branch and that ran them,
-  `screens_chromium`, `smoke` and `fast` (coverage floors and headroom) are
+  `screens_chromium`, `smoke`, both `fast` shards and `fast_coverage` (the
+  coverage floors and headroom, measured on the merged shards since #1933) are
   green and no `rig_*` job failed. With none, it says which pipeline to run
   first. It reads the pipelines API with the read-only `ORBIT_REUSE_TOKEN` in CI
   (the job declares the `ci-read-tokens` environment, as `classify` does;

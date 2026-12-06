@@ -206,6 +206,10 @@ describe("strict startup ordering", () => {
     vi.clearAllMocks();
     vi.resetModules();
     resetAuthObservabilityForTests();
+    /* A ready scanner, so starting the server starts no real-clock retry loop
+       whose pings would land in the scanner tests below (#2060). */
+    mocks.pingClamAv.mockReset();
+    mocks.pingClamAv.mockResolvedValue(true);
     mocks.workerCalls.length = 0;
     mocks.otherStarts.length = 0;
     mocks.keyProblem = null;
