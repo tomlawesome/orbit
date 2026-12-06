@@ -810,6 +810,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/pocket-inbox.test.mjs "the inbox on a phone, mounted > review & amend opens create's form pre-filled, and approves the amended values into the chosen section"
 
 - 2026-11-27 · !1513 15e729057 · pipeline 5687 / fast 1/2 retry (job 69293) · `AssertionError: expected 'true' not to be 'true'` at line 148: the send button's aria-disabled stayed 'true' past vi.waitFor, in a 826.02 s run; the same symptom as its sibling test, "#1584 web-wr9-3: an amendment the engine replayed says so, not 'added', and the sheet closes". The change is an allow-list file and touches none of it. Passed in job 69247 (the first run, same code) and in job 69331. First sighting.
+- 2026-12-04 · !1544 4cb92ceb1 · pipeline 6434 / fast 1/2 (job 77505) · the same line-148 `aria-disabled` stayed 'true' past vi.waitFor on a loaded runner; the change touches none of it. Retried as job 77511, passed. Second sighting.
 - Fixed 2026-12-01 · 8db66ed70 · the test waits for the dry run's answer, with the 250 ms pause before it set to 0, and only then reads the button. 20 runs of 20 passed under load (#2037, #2039).
 
 ## scripts/install.update-retire-smtp.test.mjs "install.sh --plain --update: the SMTP undo copy (#1834 slice 1) > the kept copy has mode 600 in a folder with mode 700"
@@ -1152,7 +1153,6 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## scripts/install.update-gate-1987.test.mjs:70 (table row) "install.sh --update: one good answer (#1987 decision 1) > 200 that is not JSON is not a good answer: the update is rolled back at the bound with health-timeout"
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-164319-2985415.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
-- 2026-12-04 · !1544 4cb92ceb1 · pipeline 6434 / fast 1/2 (job 77505) · the same line-148 `aria-disabled` stayed 'true' past vi.waitFor on a loaded runner; the change touches none of it. Retried as job 77511, passed. Second sighting.
 
 ## scripts/ci/handoff-job.test.mjs "handoff_to_github job (#1824) > is created on push pipelines for preview and hotfix/* and on no other event"
 
