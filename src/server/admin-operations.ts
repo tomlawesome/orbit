@@ -28,7 +28,7 @@ import {
   MailInCredentialLockedError,
   verifyImapIngestionProviders,
 } from "@/server/mail-in/imap-ingestion";
-import { outgoingMailConfig, sendingConfigured, sendingImportedFromEnvironment, sendingImportSkipped, sendingSource } from "@/server/mail-in/sending-settings";
+import { outgoingMailConfig, resolveSendingAccount, sendingConfigured, sendingImportedFromEnvironment, sendingImportSkipped, sendingSource } from "@/server/mail-in/sending-settings";
 import { validUuid } from "@/lib/uuid";
 import { requireInstanceAdministrator } from "@/server/authorization";
 
@@ -98,6 +98,8 @@ const actionLabels: Record<string, string> = {
   // M7 slice 9 (#912, ADR-0022 §5): the primary-administrator recovery CLI's
   // own audit record, alongside `issueSetupToken`'s `setup_link_issued`.
   recovery_link_issued: "Recovery link issued",
+  // #1869: an administrator set a member's address; the payload never carries it.
+  email_address_set: "Email address set by an administrator",
 };
 
 /** Maps persisted actions to a bounded administrator-facing label. */
@@ -450,6 +452,9 @@ export async function verifySmtpProvider(actorUserId: string): Promise<{ result:
   if (providerVerificationState.__orbitAdminSmtpVerification?.lastStartedAt && now - providerVerificationState.__orbitAdminSmtpVerification.lastStartedAt < 1_000) return { result: "retrying" };
   const inFlight = (async () => {
     try {
+      /* A key that cannot open the stored password reads as an empty config
+         below, which would record "not set up"; say it is locked instead. */
+      if ((await resolveSendingAccount().catch(() => null))?.state === "locked") return "credential_locked";
       return await verifySmtpProviderConnection(await outgoingMailConfig());
     } catch {
       return "unsafe_input";

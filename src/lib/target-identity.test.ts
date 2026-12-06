@@ -384,6 +384,24 @@ describe("validateTarget (guarantee #7)", () => {
     expect(lstatSync(join(targetDir, ".orbit-engine.lock")).isFile()).toBe(true);
   });
 
+  it("A-R1: names a leftover .orbit-engine.lock.stale-<pid> instead of the generic refusal", () => {
+    writeFileSync(join(targetDir, ".orbit-engine.lock.stale-4242"), "1:owner\n", { mode: 0o600 });
+    expect(() => validateTarget(targetDir)).toThrow(/left \.orbit-engine\.lock\.stale-4242 behind/);
+  });
+
+  it("A-S1: reports both a staging leftover and a non-folder orbit-install-backups", () => {
+    mkdirSync(join(targetDir, ".orbit-install-staging.AbC123"), { mode: 0o700 });
+    writeFileSync(join(targetDir, "orbit-install-backups"), "");
+    let message = "";
+    try {
+      validateTarget(targetDir);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain(".orbit-install-staging.AbC123");
+    expect(message).toContain("orbit-install-backups");
+  });
+
   function seedRecognisedDeployment(): void {
     writeFileSync(join(targetDir, ".env-orbit"), "APP_URL=https://example.invalid\n", { mode: 0o600 });
     writeFileSync(join(targetDir, "docker-compose.yml"), "services: {}\n");
@@ -636,6 +654,23 @@ describe("validateTarget and isPreprovisionedInput: orbit-install-backups (redes
     expect(isPreprovisionedInput(targetDir)).toBe(false);
     expect(refusalOf(() => validateTarget(targetDir)).message).toContain("orbit-install-backups");
   });
+
+  // #1901 O-R1: a rollback's rename-aside (".<name>.orbit-restore.<pid>.aside") is install.sh's own entry, left only
+  // if a restore was interrupted; it must not make the engine refuse an otherwise fresh or pre-provisioned folder.
+  // #1943 O-S1 (ruling note 68569) narrows this: the aside is ignored only while its original is in the folder; a
+  // lone aside means a killed restore, so the folder is not empty and the engine refuses it, as install.sh does.
+  it.each([["..env-orbit.orbit-restore.4242.aside"], ["..orbit-secrets.orbit-restore.4242.aside"]])(
+    "a leftover %s is ignored beside its original, and a lone one is refused (#1943 O-S1)",
+    (aside) => {
+      writeFileSync(join(targetDir, aside), "left by an interrupted restore\n");
+      expect(() => validateTarget(targetDir)).toThrow(TargetValidationRefusal);
+      rmSync(join(targetDir, aside));
+      seedPreprovisioned();
+      writeFileSync(join(targetDir, aside), "left by an interrupted restore\n");
+      expect(isPreprovisionedInput(targetDir)).toBe(true);
+      expect(validateTarget(targetDir)).toEqual({ targetWasEmpty: true });
+    },
+  );
 
   it("a recognised deployment with a real orbit-install-backups directory is still a deployment", () => {
     writeFileSync(join(targetDir, ".env-orbit"), "APP_URL=https://example.invalid\n", { mode: 0o600 });

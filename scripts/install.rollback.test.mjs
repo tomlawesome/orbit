@@ -61,7 +61,15 @@ describe("install.sh: the UI helper it sources after the commit (guarantee #5)",
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("The deployment's installer UI helper is unavailable.");
     expect(result.stdout).toMatch(/state=failed reason=failure action=retry/);
-    expect(result.calls).not.toContain("compose --project-name");
+    // Starts nothing: the only compose calls are #1779's pre-engine readiness
+    // check (the read-only pg_isready probe and the single preflight one-off).
+    // No up, start, restart, pull, down or anything after the engine.
+    const composeCalls = result.calls.split("\n").filter((line) => line.includes("compose --project-name"));
+    const probes = composeCalls.filter((line) => / exec -T orbit-db\b.*pg_isready/u.test(line));
+    const preflights = composeCalls.filter((line) => / run --rm --no-deps -T .*--entrypoint node orbit-app \/opt\/orbit\/cli\/orbit\.js update --preflight /u.test(line));
+    expect(composeCalls.filter((line) => !probes.includes(line) && !preflights.includes(line))).toEqual([]);
+    expect(preflights.length).toBeLessThanOrEqual(1);
+    expect(composeCalls.join("\n")).not.toMatch(/ (up|start|restart|down|pull|create) /u);
   });
 });
 
@@ -314,6 +322,19 @@ describe("install.sh: a failed fresh install leaves its folder as it found it (#
     expect(retried.status).toBe(0);
   });
 
+});
+
+describe("install.sh: a database that died is not called an authentication failure (audit Low O-F9)", () => {
+  it("a fresh install whose database container exited reports a neutral reason, not database-auth-migration", () => {
+    const { targetDir, environment } = recoveryFixture();
+    const result = runInstall(targetDir, {
+      ...environment,
+      FAKE_PROBE_FAIL: "orbit-db",
+      FAKE_CONTAINERS: JSON.stringify({ "orbit-db": { status: "exited", exitCode: 1 } }),
+    });
+    expect(result.status).toBe(1);
+    expect(terminalFailure(result.stdout)).not.toContain("reason=database-auth-migration");
+  });
 });
 
 describe("install.sh: an interrupt rolls a fresh install back (#1456)", () => {

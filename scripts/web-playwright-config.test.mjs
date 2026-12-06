@@ -134,6 +134,50 @@ function projectsOf(name, seen = new Set()) {
   return projects;
 }
 
+/*
+ * #1964 step 1 (owner decisions 110a, 111a): a hung rig test fails fast. Every
+ * rig project carries the same limits, so no spec has to: expect timeout
+ * 15 s (RIG_EXPECT_MS), test timeout 60 s (RIG_TEST_MS), reduced motion on.
+ * The projects keep their own `use`; the others keep their limits and motion.
+ */
+describe("web/playwright.config.js rig time limits and motion (#1964)", () => {
+  it.each(RIG)("%s expects within 15 s and times a test out at 60 s", async (name) => {
+    const { config, byName } = await loadConfig();
+    const project = byName.get(name);
+    expect(project.expect?.timeout ?? config.expect?.timeout, "expect.timeout").toBe(15_000);
+    expect(setting(config, project, "timeout"), "timeout").toBe(60_000);
+  });
+
+  it.each(RIG)("%s reduces motion", async (name) => {
+    const { config, byName } = await loadConfig();
+    const project = byName.get(name);
+    expect(project.use?.reducedMotion ?? config.use?.reducedMotion).toBe("reduce");
+  });
+
+  it("keeps each rig project's own browser, device and service-worker setting", async () => {
+    const { byName } = await loadConfig();
+    expect(byName.get("rig-desktop").use.browserName).toBe("chromium");
+    expect(byName.get("rig-phone").use.browserName).toBe("chromium");
+    expect(byName.get("rig-phone").use.isMobile).toBe(true);
+    expect(byName.get("rig-firefox").use.browserName).toBe("firefox");
+    expect(byName.get("rig-webkit-desktop").use.browserName).toBe("webkit");
+    expect(byName.get("rig-webkit-desktop").use.serviceWorkers).toBe("block");
+    expect(byName.get("rig-webkit-phone").use.browserName).toBe("webkit");
+    expect(byName.get("rig-webkit-phone").use.isMobile).toBe(true);
+    expect(byName.get("rig-webkit-phone").use.serviceWorkers).toBe("block");
+  });
+
+  it.each(UNCHANGED)("%s keeps its timeouts and motion", async (name) => {
+    const { config, byName } = await loadConfig();
+    const project = byName.get(name);
+    expect(project.use?.reducedMotion ?? config.use?.reducedMotion).toBe("no-preference");
+    expect(project.expect?.timeout ?? config.expect?.timeout, "expect.timeout").not.toBe(15_000);
+    // pocket-measure sets 60 s itself; the rest take the config's, which is not the rig's.
+    if (name === "pocket-measure") expect(project.timeout).toBe(60_000);
+    else expect(setting(config, project, "timeout")).not.toBe(60_000);
+  });
+});
+
 describe("web/package.json rig scripts", () => {
   const cases = [
     ["rig", ["rig-desktop", "rig-phone"]],
@@ -376,5 +420,53 @@ describe("web/playwright.config.js CI sharding", () => {
 
   it.each(["0", "4", "-1", "x"])("throws when sharded with CI_NODE_INDEX=%s out of range", async (index) => {
     await expect(loadConfig({ CI: "true", CI_NODE_TOTAL: "3", CI_NODE_INDEX: index })).rejects.toThrow(/CI_NODE_INDEX/u);
+  });
+});
+
+/*
+ * #1744: in CI each rig project retries a failed test once, so a pass on retry
+ * can be reported as flaky. Local runs and every non-rig project keep zero
+ * retries. A project's own `retries` wins over the config-level one.
+ */
+describe("web/playwright.config.js retries (#1744)", () => {
+  const KEYS = ["CI", "CI_NODE_TOTAL", "CI_NODE_INDEX"];
+  let before;
+  beforeEach(() => {
+    before = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]));
+    for (const key of KEYS) delete process.env[key];
+  });
+  afterEach(() => {
+    for (const key of KEYS) {
+      if (before[key] === undefined) delete process.env[key];
+      else process.env[key] = before[key];
+    }
+  });
+
+  const retries = (config, project) => setting(config, project, "retries") ?? 0;
+
+  it.each(RIG)("%s retries once in CI", async (name) => {
+    const { config, byName } = await loadConfig({ CI: "true" });
+    expect(retries(config, byName.get(name))).toBe(1);
+  });
+
+  it.each(RIG)("%s does not retry on a local run", async (name) => {
+    const { config, byName } = await loadConfig({});
+    expect(retries(config, byName.get(name))).toBe(0);
+  });
+
+  it.each(UNCHANGED)("%s never retries, in CI or locally", async (name) => {
+    for (const env of [{ CI: "true" }, {}]) {
+      for (const key of KEYS) delete process.env[key];
+      const { config, byName } = await loadConfig(env);
+      expect(retries(config, byName.get(name)), `${name} ${JSON.stringify(env)}`).toBe(0);
+    }
+  });
+
+  it("no project outside the rig retries, in CI", async () => {
+    const { config } = await loadConfig({ CI: "true" });
+    for (const project of config.projects) {
+      if (RIG.includes(project.name)) continue;
+      expect(retries(config, project), project.name).toBe(0);
+    }
   });
 });

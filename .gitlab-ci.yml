@@ -13,12 +13,12 @@
 #
 # Three things are deliberately deferred, not forgotten:
 #
-#   1. The four steps of the old workflow's anchor that are neither inline
+#   1. Three steps of the old workflow's anchor that are neither inline
 #      shell nor a scripts/ci script: `scripts/preview-lane-preflight.sh`,
-#      `scripts/test-install-acceptance.sh`, `scripts/test-malware-scanner.sh`
-#      and `scripts/test-backup-restore.sh`. Each is a long-running suite of
-#      its own rather than a validation step, and each wants a lane here
-#      instead of a line in an existing job.
+#      `scripts/test-install-acceptance.sh` and `scripts/test-malware-scanner.sh`.
+#      Each is a long-running suite of its own rather than a validation step,
+#      and each wants a lane here instead of a line in an existing job. (The
+#      fourth, the backup/restore drill, is the nightly `backup_drill` job, #1927.)
 #   2. Provenance and SBOM attestation for operators. GitLab CE has no
 #      equivalent of actions/attest, so `publish-from-gitlab.yml` on GitHub
 #      still owns the operator-facing provenance/SBOM attestations over the GHCR digest.
@@ -208,8 +208,8 @@ workflow:
 # and a merge request into `dev` no longer starts any of them: the nine browser jobs
 # (`smoke`, `smoke_webkit`, `smoke_webkit_mobile`, `smoke_local_only`, and the
 # rig's `rig_chromium`, `rig_firefox`, `rig_webkit`, `film_webkit`, `screens_chromium`;
-# ADR-0039, #1615, #1692, #1546; the four rig jobs run as `parallel:` shards)
-# run here, every night on `dev`, and all but the four rig jobs also at
+# ADR-0039, #1615, #1692, #1546; the four rig jobs other than `screens_chromium` run as `parallel:` shards)
+# run here, every night on `dev`, and all but those four sharded rig jobs also at
 # promotion (the `preview` push; owner answer 125, #1763). The
 # nightly alone also runs `pocket_measure`, the full tap-floor measurement,
 # which never fails the pipeline (#1616).
@@ -218,7 +218,7 @@ workflow:
 # validation job. This is the one schedule that must run them, and only the
 # ones the browsers need: `classify`, `fast`, `fast_checks` (it builds the web
 # application the rig serves) and `build_image` (the image the smoke jobs test), then
-# the nine, `pocket_measure` and `browser_report` (#1546), and `nightly_report` last. Nothing else lists
+# the nine, `pocket_measure`, `backup_drill` (#1927) and `browser_report` (#1546), and `nightly_report` last. Nothing else lists
 # it, so no other job starts.
 #
 # The owner creates the schedule (Settings > CI/CD > Schedules); nothing here
@@ -267,7 +267,7 @@ workflow:
 # `smoke_local_only`, and `acceptance` and `repair_journeys` (`smoke`,
 # `smoke_webkit`, `smoke_webkit_mobile`, `rig_chromium`, `rig_firefox`,
 # `rig_webkit`, `film_webkit`, `screens_chromium`, `acceptance`, `repair_journeys`); `record_image` needs
-# them as optional, the four nightly-only rig jobs aside (#1763). One variable is set per event, so the two tests never
+# them as optional, the four nightly-only sharded rig jobs aside (#1763). One variable is set per event, so the two tests never
 # both match, and neither matches a schedule or a push elsewhere.
 .not_on_hotfix: &not_on_hotfix
   if: $CI_COMMIT_BRANCH =~ /^hotfix\// || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME =~ /^hotfix\//
@@ -403,7 +403,7 @@ variables:
   # 34555 (cosign v3.1.3, docker 29.9.0 CLI), 2026-10-10.
   # Current: pipeline 2867, job publish_signing 38298 (cosign v3.1.4,
   # docker 29.9.2 CLI), 2026-10-22.
-  ORBIT_SIGNING_IMAGE: registry.tomlawson.io/ai/orbit-base-image/signing@sha256:21dad4f1976d1118e1a142b82bebc7b7eaf76f242f39edb14790543c3c2661f3
+  ORBIT_SIGNING_IMAGE: registry.tomlawson.io/ai/orbit-base-image/signing@sha256:53e95636ca3d43654b432bbc962198f4bfe61d005a8c42d8e890db15835941ec
   # Where `build_image` pulls Orbit's base image from (#1101): this GitLab's own
   # registry, ai/orbit-base-image, instead of GHCR, so a GHCR outage cannot fail
   # the build. Passed as the Dockerfile's BASE_IMAGE_REGISTRY build arg, whose
@@ -411,19 +411,19 @@ variables:
   # the content, so both registries serve the same bytes.
   ORBIT_BASE_IMAGE_REGISTRY: registry.tomlawson.io/ai
   # build_launcher's job image (ADR-0031 #3): at least the Go version in
-  # launcher/pin.json's go.mod (go 1.27.2 at the pin this repository
-  # currently carries). 1.27.3 fixes CVE-2026-111943 (crypto/x509 refuses the
+  # launcher/pin.json's go.mod (go 1.27.4 at the pin this repository
+  # currently carries, v0.4.7). 1.27.3 fixes CVE-2026-111943 (crypto/x509 refuses the
   # compromised eMudhra intermediates), so the launcher binary built here
   # does not trust certificates forged with them (ai/orbit-launcher#280).
   # A pin bump to a launcher release needing a newer Go needs this bumped
   # alongside it -- build-launcher.sh's own toolchain check fails closed and
   # names the mismatch if it is not.
-  GOLANG_IMAGE: golang:1.27.3-bookworm@sha256:972b4110ba0f47539a975c31e52c64765e1ff19f2d74469ae4a595c6676e80a5
+  GOLANG_IMAGE: golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea
   # Same scanner build as the old workflow, so a finding here and a finding there
   # mean the same thing.
   TRIVY_IMAGE: aquasec/trivy@sha256:2e6c00d711ab4ae41d8a30c2c1fd3bd3b62704c177bb120f95012e939edfb3df
   # The digest scripts/test-integration.mjs pins for its disposable database.
-  POSTGRES_IMAGE: postgres:18-alpine@sha256:300ebd02c6d4de9ee27ad7f6855d5d21b4d3a4a5117767c1197d284c635d9736
+  POSTGRES_IMAGE: postgres:18-alpine@sha256:68e33adb18d9962952f00d5e3b8644305e10e375f98dd652bf6ee6a1836314ba
   # scripts/ci/start-installer-registry.sh's disposable loopback registry
   # (acceptance, repair_journeys via its own copy below, and
   # launcher_install_compat all start it). A plain Docker Hub name, which the
@@ -521,9 +521,9 @@ variables:
 #
 # Split from the download below because `supply_chain_image` never runs a
 # local trivy binary at all -- it scans through `docker run` inside
-# scripts/ci/scan-image.sh, whose own trivy, run without `--skip-db-update`,
-# already downloads into whatever TRIVY_CACHE_DIR points at when it finds no
-# current database there. Nothing here needs to invoke trivy a second time.
+# scripts/ci/scan-image.sh, which downloads into whatever TRIVY_CACHE_DIR
+# points at, in a step of its own, when it finds no database there. Nothing
+# here needs to invoke trivy a second time.
 .trivy_db_dir: &trivy_db_dir |
   trivy_db_dir="$CI_PROJECT_DIR/.trivy-db-cache/$(date -u +%Y-%m-%d)"
   if [ ! -d "$trivy_db_dir" ]; then
@@ -603,8 +603,8 @@ variables:
   #                     supply_chain_source
   #   ci             .gitlab-ci.yml, scripts/ci/, the classifier and the two
   #                  tests that read this file
-  #                  -> fast, fast_checks, fast_docker, gitleaks, private-details,
-  #                     supply_chain_source
+  #                  -> fast, fast_checks, fast_docker, fast_coverage, gitleaks,
+  #                     private-details, supply_chain_source, code_scanners
   #   no_change      a proven comparison that found no changed path, such
   #                  as a back-merge (#1597)
   #                  -> gitleaks, licence_policy, private-details,
@@ -615,14 +615,14 @@ variables:
   # unconditional -- a member runs whether or not its own axis would also have
   # asked for it, which is the point of a lane naming the job. `fast_docker` joined the `ci` lane's membership when
   # #950 split it out of `fast`, and `fast_checks` when #1831 did: both are the pipeline-definition change's own
-  # coverage, same as before the split.
+  # coverage, same as before the split. `fast_coverage` (#1933) holds `fast`'s floor check, so it joins with it.
   orbit_lane_admits() {
     case "${ORBIT_LANE:-full}:$1" in
       nightly_idle:*) echo "skipped: dev has not moved since the last nightly browser run (#1412)"; return 1 ;;
       nightly_yield:*) echo "skipped: a pipeline on preview or main is running; the nightly yields to it (#1546)"; return 1 ;;
       full:*) return 0 ;;
       ignore_policy:gitleaks | ignore_policy:licence_policy | ignore_policy:private-details | ignore_policy:supply_chain_source) return 0 ;;
-      ci:fast | ci:fast_checks | ci:fast_docker | ci:gitleaks | ci:private-details | ci:supply_chain_source) return 0 ;;
+      ci:fast | ci:fast_checks | ci:fast_docker | ci:fast_coverage | ci:gitleaks | ci:private-details | ci:supply_chain_source | ci:code_scanners) return 0 ;;
       no_change:gitleaks | no_change:licence_policy | no_change:private-details | no_change:supply_chain_source) return 0 ;;
     esac
     echo "skipped: the ${ORBIT_LANE:-full} lane does not run ${1} (#889)"
@@ -702,12 +702,18 @@ variables:
 # keep the full wait, unchanged by #945.
 #
 # `fast_checks` (#1831) is in every wait `fast` is in, and the rig jobs take
-# web/build from it; `fast` no longer publishes one, only coverage/.
+# web/build from it; `fast` no longer publishes one, only its shard blobs
+# (#1933; `fast_coverage` publishes coverage/).
 #
 # `fast_docker` (#950) joins every wait `fast` is in: it is the other half of
 # what `fast` used to be, on the coverage and correctness side, so a job that
 # had to wait for `fast` to pass must wait for both halves now, or a red
 # `fast_docker` would stop blocking anything.
+#
+# `fast_coverage` (#1933) joins every wait `fast` is in for the same reason:
+# the coverage floors moved there from `fast`, so a job that had to wait for
+# `fast` to pass must wait for the floors too, or a red floor would stop
+# blocking anything.
 #
 # `optional: true`, because a pipeline that does not create one of these jobs
 # -- a lane, a future rule -- must skip the wait rather than fail to build.
@@ -725,6 +731,9 @@ variables:
   - job: fast_docker
     artifacts: false
     optional: true
+  - job: fast_coverage
+    artifacts: false
+    optional: true
 
 # The same wait, for the two jobs that already took `fast`'s artefacts, and
 # that still wait on the policy jobs (#945 did not touch this anchor).
@@ -733,14 +742,19 @@ variables:
 # `fast_checks` publishes the built web application here, and the rig serves it
 # rather than building its own. A `needs:` that stopped delivering artefacts
 # would not fail — the gate would quietly rebuild — so the delivery says so.
+# `fast` itself is a waiting order only since #1933: its artefacts are now
+# the shards' Vitest blobs (about 20 MB each), which only `fast_coverage` reads.
 .needs_gated_with_fast_artifacts: &needs_gated_with_fast_artifacts
   - job: classify
     artifacts: true
   - job: fast
-    artifacts: true
+    artifacts: false
   - job: fast_checks
     artifacts: true
   - job: fast_docker
+    artifacts: false
+    optional: true
+  - job: fast_coverage
     artifacts: false
     optional: true
   - job: gitleaks
@@ -762,10 +776,13 @@ variables:
   - job: classify
     artifacts: true
   - job: fast
-    artifacts: true
+    artifacts: false
   - job: fast_checks
     artifacts: true
   - job: fast_docker
+    artifacts: false
+    optional: true
+  - job: fast_coverage
     artifacts: false
     optional: true
   - job: gitleaks
@@ -796,6 +813,9 @@ variables:
   - job: fast_docker
     artifacts: false
     optional: true
+  - job: fast_coverage
+    artifacts: false
+    optional: true
 
 # The same, for the jobs that stand a stack up (the browser suites,
 # `acceptance`, `repair_journeys`): they also wait for the quick, failure-prone
@@ -821,6 +841,9 @@ variables:
     artifacts: false
     optional: true
   - job: fast_docker
+    artifacts: false
+    optional: true
+  - job: fast_coverage
     artifacts: false
     optional: true
   - job: sidecar_images
@@ -1156,6 +1179,63 @@ variables:
     su node -s /bin/bash -c "cd '$CI_PROJECT_DIR' && $1"
   }
 
+# --- release readiness ---------------------------------------------------------
+
+# A promotion merge request: `dev` into `preview`, or `preview` into `main`
+# (#1860). The same shape as the back-merge template's test, the other way
+# round; a hotfix into `main` and the back-merges are not promotions.
+.promotion_mr: &promotion_mr
+  if: $CI_PIPELINE_SOURCE == "merge_request_event" && (($CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "dev" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview") || ($CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "preview" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"))
+
+# Release readiness (#1860, owner 2026-11-16): first on every promotion merge
+# request, and everything else waits for it: `classify`, which has no `needs:`,
+# waits for it by stage, every job rooted at `classify` waits through it, and
+# the other jobs with no `needs:` wait by stage too. The three cheap static
+# checks (gitleaks, private-details, flake_check) keep `needs: []` and start
+# beside it (decided on #1860: under a minute each). Anything else that would
+# start beside it fails scripts/ci/release-readiness-ci.test.mjs. It runs every check scripts/release-readiness.mjs knows in one go and
+# ends with the list of every failure, so nothing long runs on a promotion that
+# was never ready (v0.3.9 lost two days to checks that only ran at the end).
+# The same script runs locally before the promotion is opened
+# (docs/releasing.md). On no other pipeline: its rule list ends in `never`,
+# and no other job lists it under `needs:`, so those pipelines are unchanged.
+#
+# It reads earlier pipelines for the slow-gates check with the read-only
+# ORBIT_REUSE_TOKEN alone, as the reuse lookup does (#898), so it declares the
+# `ci-read-tokens` environment (owner 50a on #1860). It reads GHCR and the
+# handoff repository anonymously: both are public, and the handoff
+# repository's name comes from .github/workflows/publish-from-gitlab.yml.
+release_readiness:
+  stage: test
+  extends: .dind_service
+  image:
+    name: $NODE_IMAGE
+    pull_policy: if-not-present
+  timeout: 20m
+  # ORBIT_REUSE_TOKEN is scoped to this environment (owner, 2026-10-28; 50a on
+  # #1860). `prepare` records no deployment.
+  environment:
+    name: ci-read-tokens
+    action: prepare
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - *promotion_mr
+    - when: never
+  needs: []
+  variables:
+    # Full history: the record's signature is read from the last commit that
+    # touched it, and the containment check walks the target branch.
+    GIT_DEPTH: 0
+  script:
+    - *docker_cli
+    - |
+      set -eu
+      git fetch --quiet --tags origin \
+        "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+      node scripts/release-readiness.mjs --target "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" --remote origin
+
 # --- classify ----------------------------------------------------------------
 
 # Selects the cheapest lane that still exercises every changed boundary, using
@@ -1196,6 +1276,9 @@ classify:
     - *nightly_browsers
     - *not_scheduled
     - when: on_success
+  # No `needs:`, on purpose: by stage order this waits for `release_readiness`
+  # (stage `test`) on a promotion merge request (#1860), and everything rooted
+  # here waits through it.
   variables:
     # Full history: the comparison below needs the base commit, and the
     # classifier reads two lockfile snapshots out of Git.
@@ -1345,12 +1428,12 @@ classify:
     # the file above so they reach the pipeline in the same dotenv report. The
     # tags are fetched because the checkout carries none. With no tags every
     # slot is empty and every cell would SKIP, so on the pipelines that run the
-    # cells (the merge request into preview, owner 59a, and a push to
-    # hotfix/*) a failed fetch fails this job rather than letting the gate pass
-    # untested; elsewhere it is best effort.
+    # cells (the merge requests into preview, owner 59a, and into dev, #1752,
+    # and a push to hotfix/*) a failed fetch fails this job rather than letting
+    # the gate pass untested; elsewhere it is best effort.
     - |
       set -eu
-      if { [ "${CI_PIPELINE_SOURCE:-}" = "merge_request_event" ] && [ "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" = "preview" ]; } \
+      if { [ "${CI_PIPELINE_SOURCE:-}" = "merge_request_event" ] && case "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" in preview | dev) true ;; *) false ;; esac; } \
         || { [ "${CI_PIPELINE_SOURCE:-}" = "push" ] && case "${CI_COMMIT_BRANCH:-}" in hotfix/*) true ;; *) false ;; esac; }; then
         git fetch --quiet --tags origin || git fetch --quiet --tags origin
       else
@@ -1362,14 +1445,21 @@ classify:
     # on the merge request into preview, after a passed run, only a change to
     # what updates depend on runs them again. The gate never fails this job and
     # answers `run` on any doubt; a gate that fails or writes nothing counts as
-    # `run` too. Its file is kept as an artefact: the next pipeline on the same
-    # merge request reads it to find the commit a chain of skips relies on.
+    # `run` too. Its file is kept as an artefact: later pipelines into preview,
+    # on this merge request or another (#1767), read it to find the commit a
+    # chain of skips relies on and the slot tags the run had. The gate reads
+    # this pipeline's slot tags from its environment, so they are exported from
+    # classify.env first; only its UPGRADE_CELLS lines are appended back, since
+    # the slot lines are in classify.env already and dotenv is capped at twenty.
     - |
       set -u
       mkdir -p .orbit-upgrade
       rm -f .orbit-upgrade/gate.env
+      while IFS= read -r line; do
+        case "$line" in ORBIT_UPGRADE_SLOT_*=*) export "$line" ;; esac
+      done < classify.env
       if node scripts/ci/upgrade-cells-gate.mjs .orbit-upgrade/gate.env && [ -s .orbit-upgrade/gate.env ]; then
-        cat .orbit-upgrade/gate.env >> classify.env
+        sed -n '/^UPGRADE_CELLS/p' .orbit-upgrade/gate.env >> classify.env
       else
         echo "upgrade cells gate: no answer, so the cells run"
         printf 'UPGRADE_CELLS=run\n' > .orbit-upgrade/gate.env
@@ -1432,6 +1522,38 @@ classify:
 
 # --- fast --------------------------------------------------------------------
 
+# What `fast` runs (#1414), decided once for `fast` and `fast_coverage` (#1933)
+# from the same inputs: ORBIT_TEST_CHANGED_BASE set means the narrowed run,
+# empty the whole suite with the coverage ratchet.
+#
+# A merge request runs only the tests that import a changed file, with no
+# coverage (#1414, ADR-0039 section 6), except one from exactly batch-a or
+# batch-b into exactly dev, which runs the whole suite with the coverage
+# ratchet as the preview push does (owner 6a, #1812). Every other pipeline,
+# the push that lands on dev included, runs the whole suite with the ratchet.
+# A base the clone does not hold falls back to the whole suite, the fail-safe
+# direction. A changed file that is not JavaScript, TypeScript or Svelte (the
+# CI YAML, a Dockerfile) also runs the whole suite, because --changed cannot
+# see who reads it (Markdown keeps the narrow run, answer 34b); test-backend.sh
+# decides that, without coverage, as before, so `fast_coverage` stops on it
+# like any narrowed run.
+#
+# A list, not a scalar, so a job's `script:` takes it as one more item
+# (GitLab flattens nested script lists).
+.fast_run_mode: &fast_run_mode
+  - |
+    if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ] && [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ] \
+      && ! { [ "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" = "dev" ] \
+        && { [ "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" = "batch-a" ] || [ "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" = "batch-b" ]; }; } \
+      && git cat-file -e "${CI_MERGE_REQUEST_DIFF_BASE_SHA}^{commit}" 2> /dev/null; then
+      export ORBIT_TEST_CHANGED_BASE="$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+    else
+      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then
+        echo "the merge base is not in the clone: the whole suite runs"
+      fi
+      export ORBIT_TEST_CHANGED_BASE=""
+    fi
+
 # Split from one Docker-requiring job into two (#950, owner ruling on #923
 # rec 15a, 2026-09-09). It used to occupy the privileged `orbit-build` slot
 # for 219-312 s a pipeline, but per #923 finding 10 almost none of that work
@@ -1461,15 +1583,24 @@ classify:
 # *service* (rather than an in-job daemon) is enough for `fast_docker`: nothing
 # reachable from either of its two files bind-mounts a checkout or tmpdir path
 # into a container, only passes a build context over the API.
+#
+# Two `parallel:` shards since #1933 (103a): the whole suite had grown to
+# 1290-1440 s of a 30m limit on the runs note 70578 measured, so each shard
+# runs half the Vitest files and `fast_coverage` merges their coverage. A
+# shard cannot be faster than its slowest file (carry-previous-release's
+# tests, 689-822 s, #1861), so this buys headroom under the same limit, not a
+# smaller one. The `node --test` guards run in shard 1 only.
 fast:
   stage: fast
   extends: .node
-  # A hang detector, not a speed budget (#880, #1620). Set at 1.5x the 13m05s
-  # slowest green run of 2026-11-01, when this job also ran typecheck, lint and
-  # the web build (~4m); those moved to `fast_checks` (#1831), so 20m is now
-  # about 2x its Vitest share (~9m) and is kept until its runs are measured.
-  # This job runs test-backend.sh's `tests` phase.
-  timeout: 20m
+  # Still a hang detector, not a speed budget (#880, #1620). Measured: pipeline
+  # 4308 (2026-11-16) ran about 20m of wall time across 160 files on a
+  # changed-files run that touched repair.sh and install.sh, and hit the old
+  # 20m; 30m is about 1.5x that. Speeding up the slow repair and install tests
+  # is #1861. This job runs test-backend.sh's `tests` phase.
+  timeout: 30m
+  # Two shards (#1933 103a): `fast 1/2` and `fast 2/2`. See the note above.
+  parallel: 2
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
@@ -1507,31 +1638,18 @@ fast:
     # a permission refusal that root does not receive. See .drop_to_node.
     - *drop_to_node
     # ORBIT_TEST_SKIP_DOCKER excludes the suites fast_docker owns, below.
-    #
-    # A merge request runs only the tests that import a changed file, with no
-    # coverage (#1414, ADR-0039 section 6), except one from exactly batch-a or
-    # batch-b into exactly dev, which runs the whole suite with the coverage
-    # ratchet as the preview push does (owner 6a, #1812). Every other pipeline,
-    # the push that lands on dev included, runs the whole suite with the ratchet. The
-    # base is also passed on the command line because `su` is not relied on to
-    # carry the exported variable across. A base the clone does not hold
-    # falls back to the whole suite, the fail-safe direction.
-    # A changed file that is not JavaScript, TypeScript or Svelte (the CI YAML,
-    # a Dockerfile) also runs the whole suite, because --changed cannot see who reads it.
-    # Markdown is the exception: it keeps the narrow run (answer 34b).
+    # The run mode (narrowed or whole suite) is `.fast_run_mode`'s, shared with
+    # `fast_coverage` so both jobs decide alike. The base is also passed on the
+    # command line because `su` is not relied on to carry the exported
+    # variable across. Each shard runs half the Vitest files (#1933 103a);
+    # on the whole-suite branch it writes its coverage into its Vitest blob
+    # and `fast_coverage` merges the two and runs the floor check.
+    - *fast_run_mode
     - |
-      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ] && [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ] \
-        && ! { [ "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" = "dev" ] \
-          && { [ "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" = "batch-a" ] || [ "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" = "batch-b" ]; }; } \
-        && git cat-file -e "${CI_MERGE_REQUEST_DIFF_BASE_SHA}^{commit}" 2> /dev/null; then
-        export ORBIT_TEST_CHANGED_BASE="$CI_MERGE_REQUEST_DIFF_BASE_SHA"
-        orbit_as_node "ORBIT_TEST_CHANGED_BASE='$ORBIT_TEST_CHANGED_BASE' ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
+      if [ -n "${ORBIT_TEST_CHANGED_BASE:-}" ]; then
+        orbit_as_node "ORBIT_TEST_CHANGED_BASE='$ORBIT_TEST_CHANGED_BASE' ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
       else
-        if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then
-          echo "the merge base is not in the clone: the whole suite runs"
-        fi
-        unset ORBIT_TEST_CHANGED_BASE
-        orbit_as_node 'ORBIT_TEST_COVERAGE=true ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh'
+        orbit_as_node "ORBIT_TEST_COVERAGE=true ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
       fi
     # A narrowed run is never reuse evidence (#1414): the key does not carry
     # the run mode, so the dev push with the same tree would stand on it and
@@ -1542,6 +1660,73 @@ fast:
       else
         bash scripts/ci/reuse-evidence.sh "$CI_JOB_NAME"
       fi
+  # The shard's Vitest blob (blob-<index>-<count>.json, with its coverage map
+  # on the whole-suite branch) for `fast_coverage`, and the evidence. No
+  # coverage/: a shard's own report is half the suite and would mislead.
+  # Eight days, one past the seven-day reuse window, so a shard that a later
+  # pipeline stands on still has a blob to fetch (fast-coverage-blobs.sh).
+  artifacts:
+    name: orbit-fast-shard
+    paths:
+      - .vitest/blob/
+      - ci-evidence/
+    expire_in: 8 days
+    when: on_success
+
+# The coverage ratchet for the sharded `fast` (#1933 103a): Vitest's
+# documented shape for `--shard` with coverage, and the one `browser_report`
+# uses for Playwright. Each shard leaves a blob with its coverage map; this
+# merges them (istanbul's map merge), writes coverage/ as an unsharded run
+# does, and enforces the floors twice as before: vitest.config.ts's thresholds
+# on the merged map (the merge run sets no ORBIT_TEST_SHARD), then
+# coverage-floor-check.mjs. A floor breach fails this job, not a shard, so it
+# is in every wait `fast` is in. A narrowed run measures no floors (#1414) and
+# stops here, with no evidence, as `fast` does. A shard that stood on an
+# earlier run left no blob; fast-coverage-blobs.sh fetches it from that run or
+# fails. Its own reuse key keeps supply-chain/coverage-floors.mjs, which
+# `@source_only` denies: this job reads the floors.
+fast_coverage:
+  stage: fast
+  tags: [light]
+  extends: .node
+  # A hang detector: install about 2m, the merge and HTML report about 1-2m.
+  timeout: 10m
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *not_on_main_push
+    - *nightly_browsers
+    - *not_scheduled
+    - when: on_success
+  needs:
+    - job: classify
+      artifacts: true
+    - job: fast
+      artifacts: true
+  variables:
+    COREPACK_HOME: $CI_BUILDS_DIR/.corepack
+    # The same clone depth as `fast`, or *fast_run_mode could decide differently.
+    GIT_DEPTH: 0
+  script:
+    - *reach_helpers
+    - orbit_lane_admits fast_coverage || exit 0
+    - *reuse_gate
+    - *fast_run_mode
+    - |
+      if [ -n "${ORBIT_TEST_CHANGED_BASE:-}" ]; then
+        echo "no floors on a narrowed run (#1414): nothing to merge"
+        exit 0
+      fi
+    # Vitest and the v8 coverage provider only; see browser_report.
+    - pnpm install --frozen-lockfile --ignore-scripts
+    - *drop_to_node
+    - bash scripts/ci/fast-coverage-blobs.sh 2
+    # --reporter=dot replaces the test reporters for this run only: progress
+    # lines for ~930 files that run nowhere would mean nothing. The coverage
+    # reporters are the config's and write coverage/ as before.
+    - orbit_as_node 'pnpm exec vitest run --merge-reports .vitest/blob --coverage.enabled=true --reporter=dot'
+    - orbit_as_node 'node scripts/ci/coverage-floor-check.mjs'
+    - *reuse_evidence
   artifacts:
     name: orbit-coverage
     paths:
@@ -1585,6 +1770,12 @@ fast_checks:
     - pnpm install --frozen-lockfile
     # Unprivileged, as in `fast`. See .drop_to_node.
     - *drop_to_node
+    # No cosign telemetry, and no Rekor upload except the marked public proof (#1841).
+    - orbit_as_node 'node scripts/ci/check-cosign-calls.mjs'
+    # The GitHub workflows parse as GitHub parses them (#1592; owner answers
+    # 96 and 99a): GitHub's own @actions/workflow-parser, a devDependency
+    # pinned in the lockfile. Any parse or expression error fails the job.
+    - orbit_as_node 'node scripts/check-workflows.mjs'
     - orbit_as_node 'ORBIT_TEST_PHASE=checks bash scripts/test-backend.sh'
     # The render proof, run here as well as inside the image: the container
     # build is the authoritative gate but it is minutes away, and this fails in
@@ -1608,8 +1799,9 @@ fast_checks:
       # The built web application, so the rig jobs serve these bytes instead of
       # building their own copy (#1061, ADR-0028 slice 1). About 7 MB. A
       # `fast_checks` that stood on an earlier run leaves no web/build behind;
-      # that is safe rather than stale, because the rig's webServer checks the
-      # stamp and builds when there is nothing to serve.
+      # that is safe rather than stale, because the rig's webServer and
+      # `integration` (#1853) check the stamp and build when there is nothing
+      # to serve.
       - web/build/
       - ci-evidence/
     expire_in: 7 days
@@ -1622,9 +1814,9 @@ fast_checks:
 # container, so the dind *service* (`.dind_service`) is enough, and is what
 # `fast` used to carry for both.
 #
-# No `--coverage`: the coverage-bearing run is `fast`'s, and stays whole so
-# the ratchet floors in vitest.config.ts measure one consistent run rather
-# than two partial ones with no merge step. Neither src/lib file's own coverage
+# No `--coverage`: the ratchet floors in vitest.config.ts are measured once,
+# in `fast_coverage`, on the merged coverage of `fast`'s two shards (#1933),
+# and nothing here feeds that merge. Neither src/lib file's own coverage
 # contribution is currently double-counted or dropped in a way verified
 # against a live pipeline -- watch the first real run after this split for a
 # `src/lib/**` floor regression before assuming it is clear (recovery-bundle.ts's
@@ -1658,12 +1850,15 @@ fast_docker:
     # -- and node:22-bookworm carries every one of them except jq (pipeline
     # 1021). *docker_cli has just run `apt-get update`, so this is one package.
     - apt-get install -y -qq --no-install-recommends jq
+    # greenmail-roots.test.mjs (#1489) reads this image by tag and never builds
+    # it, so every spawn there keeps the standard process budget.
+    - docker build -q -t orbit-greenmail-roots:local tests/greenmail
     - pnpm install --frozen-lockfile
     - *drop_to_node
     # app-memory-limit-contract.test.mjs (#1429) and test-bed-compose.test.mjs
     # (#1158, #1445, run here since #1642) render `docker compose config`,
     # which needs the binary but no daemon.
-    - orbit_as_node 'pnpm exec vitest run src/lib/recovery-bundle.parity.test.ts scripts/test-e2e-local-reuse.test.mjs scripts/app-memory-limit-contract.test.mjs scripts/dev/test-bed-compose.test.mjs'
+    - orbit_as_node 'pnpm exec vitest run src/lib/recovery-bundle.parity.test.ts scripts/test-e2e-local-reuse.test.mjs scripts/app-memory-limit-contract.test.mjs scripts/dev/test-bed-compose.test.mjs scripts/greenmail-roots.test.mjs'
     - *reuse_evidence
   artifacts:
     name: orbit-fast-docker
@@ -1672,12 +1867,14 @@ fast_docker:
     expire_in: 7 days
     when: on_success
 
-# Blocks only on the way to publishing (#1755): merge requests into preview,
-# pushes to preview, merge requests into main and pushes to hotfix/*. On every
-# other pipeline it still runs and a failure is a warning (allow_failure), so a
-# new Alpine package release no longer stops dev work. Orbit pins its own base
-# image, so a stale base is a fixable condition rather than one to wait out;
-# Trivy still blocks real security holes everywhere.
+# Warns on a stale base (#2036): the check exits 3 when the tag has moved or
+# the pinned image's packages are behind, and `allow_failure: exit_codes: [3]`
+# keeps the pipeline passing on it, on every pipeline, publishing ones too.
+# The scan of the built image blocks HIGH and CRITICAL findings. Any other
+# failure (exit 2: the check could not run) fails the job on the way to
+# publishing (#1755): merge requests into preview, pushes to preview, merge
+# requests into main and pushes to hotfix/*; elsewhere the catch-all rule makes
+# it a warning, so a new Alpine package release no longer stops dev work.
 #
 # It waited on nothing and started immediately, because the check has nothing
 # to do with what changed. It now waits for `classify`, for the one thing that
@@ -1688,6 +1885,10 @@ base_image:
   stage: fast
   extends: .dind
   timeout: 10m
+  # Exit 3 is the warning (stale base); any other failure fails the job. A rule-level
+  # allow_failure replaces this, so the publishing rules carry none (#2036).
+  allow_failure:
+    exit_codes: [3]
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
@@ -1695,13 +1896,9 @@ base_image:
     - *not_on_main_push
     - *not_scheduled
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
-      allow_failure: false
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "preview"
-      allow_failure: false
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"
-      allow_failure: false
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//
-      allow_failure: false
     - when: on_success
       allow_failure: true
   needs:
@@ -1749,6 +1946,66 @@ signing_image_age:
     - bash scripts/check-signing-image-age.sh
 
 # --- policy ------------------------------------------------------------------
+
+# Code scanners, report-only (#1592; owner decision 96, 2026-11-24): shellcheck
+# on the shell scripts, zizmor on the GitHub workflows, ruff's S rules on the
+# Python, opengrep with the repository's own rules (.opengrep/rules) on the
+# TypeScript, JavaScript and Svelte. Each tool is a release binary pinned by
+# version and checksum (opengrep also by its Cosign signature) in
+# scripts/ci/ensure-<tool>.sh, which refuses anything else. Findings never
+# fail this job; a tool that cannot be fetched, verified or run does, and
+# allow_failure keeps that from blocking a merge while the reports are read.
+# Blocking comes later, at a stated threshold, with an ignore file holding a
+# reason and an expiry for each false alarm. One job for all four, so one
+# light-lane slot (#1933). Reports: .orbit-code-scan/<tool>.json.
+# No `*system_lane_gate`, unlike `supply_chain_source`: what these tools read
+# is code and scripts, so an ordinary change to src/ or a script is exactly
+# what they must see, system risk or not. They take a minute or two.
+code_scanners:
+  stage: policy
+  tags: [light]
+  image:
+    name: $NODE_IMAGE
+    pull_policy: if-not-present
+  timeout: 15m
+  allow_failure: true
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - *not_on_main_push
+    - *not_scheduled
+    - when: on_success
+  needs:
+    - job: classify
+      artifacts: true
+  variables:
+    ORBIT_TOOL_CACHE: $CI_PROJECT_DIR/.orbit-tools
+  # The downloads, kept between pipelines. Every run re-checks each cached
+  # binary against its pinned hash, so a cache entry is never trusted as is.
+  # Saved whatever the job's result, so one failing tool does not make the
+  # other three download again on every run.
+  cache:
+    key: code-scanners-tools
+    paths:
+      - .orbit-tools/
+    when: always
+  script:
+    - *reach_helpers
+    - orbit_lane_admits code_scanners || exit 0
+    - |
+      status=0
+      for tool in shellcheck zizmor ruff opengrep; do
+        echo "--- $tool"
+        bash "scripts/ci/scan-$tool.sh" || { echo "code_scanners: $tool did not complete"; status=1; }
+      done
+      exit "$status"
+  artifacts:
+    name: orbit-code-scan
+    paths:
+      - .orbit-code-scan/
+    expire_in: 7 days
+    when: always
 
 # Mirrors the old workflow's source policy job. Trivy runs as the job image rather
 # than through `docker run`: under dind a bind mount of the workspace would be
@@ -1815,6 +2072,25 @@ supply_chain_source:
         --output .orbit-supply-chain/source-raw.json \
         .
       trivy version --format json > .orbit-supply-chain/trivy-version.json
+      # Misconfiguration scan of every config file Trivy recognises -- here the
+      # Dockerfiles and compose files (root user, unpinned base, secrets in
+      # build args, no health check) -- report-only (#1592): it never
+      # changes this job's result, and its report is kept as an artifact so the
+      # noise can be read before it blocks. Its rule bundle comes through the
+      # image cache like the databases, not Trivy's mirror.gcr.io default.
+      misconfig_status=0
+      trivy config \
+        --checks-bundle-repository "$CI_IMAGE_CACHE_GHCR/aquasecurity/trivy-checks:2" \
+        --skip-dirs node_modules --skip-dirs web/node_modules \
+        --exit-code 0 \
+        --format json \
+        --output .orbit-supply-chain/misconfig.json \
+        . || misconfig_status=$?
+      if [ "$misconfig_status" -eq 0 ]; then
+        trivy convert --format table .orbit-supply-chain/misconfig.json || true
+      else
+        echo "supply_chain_source: the report-only misconfiguration scan did not complete (exit $misconfig_status); see above (#1592)"
+      fi
       set +e
       node scripts/supply-chain-policy.mjs source \
         --input .orbit-supply-chain/source-raw.json \
@@ -1828,6 +2104,7 @@ supply_chain_source:
     paths:
       - .orbit-supply-chain/source-evidence.json
       - .orbit-supply-chain/trivy-version.json
+      - .orbit-supply-chain/misconfig.json
     expire_in: 7 days
     when: always
 
@@ -2267,13 +2544,21 @@ flake_check:
 # The Chromium pixel screens are their own job, `screens_chromium` (#1546).
 #
 # Sharded (#1546, design note 52876, owner decision 97a): each rig job is a
-# `parallel:` matrix, `rig_chromium` 2, `rig_firefox` 2, `rig_webkit` 3,
+# `parallel:` matrix, `rig_chromium` 3, `rig_firefox` 2, `rig_webkit` 4,
 # `film_webkit` 2, about eight minutes a shard. web/playwright.config.js turns
 # GitLab's CI_NODE_INDEX and CI_NODE_TOTAL into Playwright's own `--shard`, so
 # every `rig:*` script shards itself. The count here must equal `shards` in
-# scripts/ci/job-inputs.json: the shard (`rig_webkit 2/3`) is the unit of
+# scripts/ci/job-inputs.json: the shard (`rig_webkit 2/4`) is the unit of
 # reuse evidence. Each shard also writes a blob report that `browser_report`
 # merges.
+# Two slots cap the nightly at two rig jobs at once (#1921): `rig-slot-webkit`
+# (`rig_webkit`, `film_webkit`) and `rig-slot-chromium` (`rig_chromium`,
+# `rig_firefox`, `screens_chromium`, `pocket_measure`), each a `resource_group`.
+# Shards of one job share its slot, so they run one after another. A
+# `resource_group` serialises the job across every pipeline on the project,
+# not only the nightly, so a rig job in a merge request waits for one running
+# elsewhere. Two because
+# 2 rig jobs plus 2 smoke jobs are 28 of the host's 32 CPUs; three went over.
 # The full tap-floor measurement is not here: it is `pocket_measure`, nightly
 # only (#1616).
 #
@@ -2285,12 +2570,14 @@ flake_check:
 rig_chromium:
   stage: acceptance
   tags: [light]
+  resource_group: rig-slot-chromium
   image:
     name: $PLAYWRIGHT_IMAGE
     pull_policy: if-not-present
-  # Two shards of about 6 minutes each (#1546); the screens are `screens_chromium`.
+  # Two shards of about 6 minutes each (#1546); three since #1964; the screens
+  # are `screens_chromium`.
   timeout: 15m
-  parallel: 2
+  parallel: 3
   variables:
     ORBIT_RIG_WORKERS: "3"
   # Nightly only (owner answer 125, #1763).
@@ -2355,6 +2642,7 @@ rig_chromium:
 rig_firefox:
   stage: acceptance
   tags: [light]
+  resource_group: rig-slot-chromium
   image:
     name: $PLAYWRIGHT_IMAGE
     pull_policy: if-not-present
@@ -2407,13 +2695,14 @@ rig_firefox:
 rig_webkit:
   stage: acceptance
   tags: [light]
+  resource_group: rig-slot-webkit
   image:
     name: $PLAYWRIGHT_IMAGE
     pull_policy: if-not-present
   # About 22 minutes on a loaded runner as one job (#1692); three shards of
-  # about 7 to 8 minutes each (#1546).
+  # about 7 to 8 minutes each (#1546); four since #1958.
   timeout: 20m
-  parallel: 3
+  parallel: 4
   variables:
     ORBIT_RIG_WORKERS: "3"
   # Nightly only (owner answer 125, #1763).
@@ -2459,6 +2748,7 @@ rig_webkit:
 film_webkit:
   stage: acceptance
   tags: [light]
+  resource_group: rig-slot-webkit
   image:
     name: $PLAYWRIGHT_IMAGE
     pull_policy: if-not-present
@@ -2511,6 +2801,7 @@ film_webkit:
 screens_chromium:
   stage: acceptance
   tags: [light]
+  resource_group: rig-slot-chromium
   image:
     name: $PLAYWRIGHT_IMAGE
     pull_policy: if-not-present
@@ -2606,12 +2897,18 @@ browser_report:
       # merge-reports needs only the Playwright package, not the postinstall scripts of the rest; the same lighter install as the rest of this file that skips them
       pnpm install --frozen-lockfile --ignore-scripts
       cd web
-      PLAYWRIGHT_HTML_OPEN=never PLAYWRIGHT_JUNIT_OUTPUT_NAME=junit.xml pnpm exec playwright merge-reports --reporter html,junit ./blob-report
+      PLAYWRIGHT_HTML_OPEN=never PLAYWRIGHT_JUNIT_OUTPUT_NAME=junit.xml PLAYWRIGHT_JSON_OUTPUT_NAME=report.json pnpm exec playwright merge-reports --reporter html,junit,json ./blob-report
+      cd ..
+      # A pass on retry is flaky (#1744): list it in flaky.txt. Exit 1 is a test that failed every try, which the rig jobs already report; only exit 2 (no usable report) fails this job.
+      rc=0; node scripts/ci/rig-flaky-report.mjs web/report.json flaky.txt web/junit.xml || rc=$?
+      if [ "$rc" -gt 1 ]; then exit "$rc"; fi
   artifacts:
     name: orbit-browser-report
     paths:
       - web/playwright-report/
       - web/junit.xml
+      - web/report.json
+      - flaky.txt
     reports:
       junit: web/junit.xml
     expire_in: 14 days
@@ -2634,6 +2931,7 @@ browser_report:
 pocket_measure:
   stage: acceptance
   tags: [light]
+  resource_group: rig-slot-chromium
   image:
     name: $PLAYWRIGHT_IMAGE
     pull_policy: if-not-present
@@ -2719,24 +3017,61 @@ pocket_measure_filing:
       node scripts/ci/nightly-browsers.mjs tap-floor pocket-measure.log
       echo "pocket_measure_filing: screens under the pocket floors, filed as a Low (#1616; non-blocking)"
 
+# The real-stack backup/restore drill (#1927, owner decision 72a): the old
+# workflow's `scripts/test-backup-restore.sh` step, run with `--own-stack` so it
+# builds an image from this checkout and installs a throwaway deployment of its
+# own (the borrowed-stack path needs the container-validation deployment, which
+# nothing here starts). Nightly only, on the schedule `.nightly_browsers`
+# describes, and never in a merge request or push pipeline. It is not allowed to
+# fail and sits in `acceptance`, before `maintenance`, so a red drill fails the
+# night and `nightly_report` files it like the other nightly checks.
+#
+# The in-job daemon rather than the dind service, as for `smoke`: the drill
+# publishes the app and a local registry on 127.0.0.1 and bind-mounts a
+# `mktemp -d` deployment directory, neither of which a dind service can reach.
+# 45m: the image build alone is "several minutes" (the script says so; the
+# `build_image` job gets 20m), then the install, and every restore scenario
+# waits up to 45 s for health.
+backup_drill:
+  stage: acceptance
+  extends: [.privileged_runner, .browser_suite]
+  timeout: 45m
+  interruptible: false
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - *nightly_browsers
+  needs: *needs_gated
+  script:
+    - *reach_helpers
+    - orbit_lane_admits backup_drill || exit 0
+    - *docker_in_job
+    - *resource_peak
+    - bash scripts/test-backup-restore.sh --own-stack
+  after_script:
+    # The drill removes its own stack on exit; this stops the daemon and
+    # deletes its store, which outlives the job on /builds (#823).
+    - *docker_in_job_teardown
+
 # The old workflow runs `pnpm test:integration`, which starts its own disposable
 # PostgreSQL container and reaches it on a published loopback port. That is not
 # reproducible under dind, so the database is a GitLab service on the same
 # pinned digest and the suite is driven directly with the environment
 # scripts/test-integration.mjs builds.
 #
-# Four shards (#1806): `vitest --shard` splits the files across four parallel
+# Five shards (#1806): `vitest --shard` splits the files across five parallel
 # jobs. Each job has its own postgres service, so its own database, migrated
 # by that job; no shard can collide with another. `needs: integration` waits
-# for all four, and each shard has its own reuse key (job-inputs.json
-# `shards`).
+# for all five, and each shard has its own reuse key (job-inputs.json
+# `shards`). At four, a shard ran 760-905 s against the 15m limit (#1971).
 integration:
   stage: acceptance
   tags: [light]
   extends: .node
-  parallel: 4
+  parallel: 5
   # One shard's budget, not a hang guard: each test fails on its own 15 s
-  # limit (vitest.config.ts). The single job reached 873 s (#1805); a quarter
+  # limit (vitest.config.ts). The single job reached 873 s (#1805); a fifth
   # of that plus install and migration leaves room to grow (#1806).
   timeout: 15m
   rules:
@@ -2775,6 +3110,10 @@ integration:
       # The document tests check and draw PDFs with the real poppler tools (#1436).
       command -v pdftoppm > /dev/null 2>&1 || { export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends poppler-utils fonts-liberation; }
       pnpm install --frozen-lockfile
+      # Some tests serve web/build. fast_checks hands it over, but a reused
+      # fast_checks leaves none behind (#1853): build it when it is missing or
+      # not this checkout's, as the rig jobs do.
+      node scripts/web-build-stamp.mjs check || pnpm --filter orbit-web build
       export DATABASE_URL="postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
       # A per-run 256-bit hexadecimal secret, the rule the runtime applies
       # (#578). Test-only and thrown away with the job.
@@ -3186,9 +3525,10 @@ supply_chain_image:
     # and TRIVY_INSECURE are exported by *trivy_db_dir just above. The script
     # passes the database repository and TRIVY_INSECURE into the scanner
     # container itself and mounts the cache directory in unmodified.
-    # scan-image.sh's own trivy, run without --skip-db-update, downloads into
-    # it exactly when it finds nothing current there -- the same check
-    # `*trivy_db_warm` makes explicitly for the other two scanner jobs.
+    # scan-image.sh downloads into it in a step of its own, with its own
+    # deadline, exactly when it finds no db/trivy.db there -- the same check
+    # `*trivy_db_warm` makes for the other two scanner jobs -- and only then
+    # runs the scans.
     - |
       set -eu
       TESTED_IMAGE_ID="$ORBIT_IMAGE_ID" \
@@ -3240,8 +3580,9 @@ supply_chain_image:
 smoke:
   stage: acceptance
   extends: [.privileged_runner, .browser_suite]
-  # 30m + the quarantine run after the gate (capped at 8m, agent-infra#30).
-  timeout: 40m
+  # The suite's own 35m cap + the quarantine run after it (capped at 8m,
+  # agent-infra#30): 43m (#1943 D-F3, owner 83a).
+  timeout: 43m
   needs: *needs_gated_image_checked
   # One heavy pipeline at a time (#1546, owner 1c): a later pipeline's smoke
   # queues behind an earlier one's instead of the two slowing each other.
@@ -3270,7 +3611,7 @@ smoke:
     - *stack_diagnostics_on_failure
     # The old workflow builds the disposable OIDC provider as a step of its own,
     # before the stack starts. Not extracted, because it is one command.
-    - docker compose --env-file .env-orbit $COMPOSE_FILES build orbit-oidc orbit-dkim-dns
+    - docker compose --env-file .env-orbit $COMPOSE_FILES build orbit-oidc orbit-dkim-dns orbit-greenmail
     - bash scripts/ci/start-acceptance-stack.sh
     - bash scripts/ci/verify-health-endpoint.sh
     - |
@@ -3298,7 +3639,8 @@ smoke:
         echo "skipped: no change to the v19 front end or the browser suite; no reuse evidence recorded"
         exit 0
       fi
-    - bash scripts/test-frontend.sh
+    - |
+      timeout -k 30s 35m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke: suite exceeded 35m; the runner is starved (#1921)"; fi; exit "$rc"; }
     # Quarantined tests (agent-infra#30): run and reported, never failing the job.
     - |
       timeout -k 30s 8m bash scripts/test-frontend.sh --quarantine || { echo "smoke: a quarantined test failed (non-blocking, capped at 8 minutes; see the issue named in the test)"; touch .quarantine-failed; }
@@ -3363,11 +3705,12 @@ smoke:
 # reuse key (scripts/ci/job-inputs.json) and artefacts -- so a red here means
 # the same as a red there.
 # Desktop alone now runs 28-31 minutes (pipelines 2640 and 2643, two jobs cut
-# off at 30m before the suite finished), so it gets 45m.
+# off at 30m before the suite finished), so its suite is capped at 40m, and
+# the job gets 48m: that cap + the 8m quarantine run (#1943 D-F3, owner 83a).
 smoke_webkit:
   stage: acceptance
   extends: [.privileged_runner, .browser_suite]
-  timeout: 45m
+  timeout: 48m
   needs: *needs_gated_image_checked
   # One heavy pipeline at a time (#1546, owner 1c): a later pipeline's smoke_webkit
   # queues behind an earlier one's instead of the two slowing each other.
@@ -3404,7 +3747,7 @@ smoke_webkit:
     - *stack_diagnostics_on_failure
     # The old workflow builds the disposable OIDC provider as a step of its own,
     # before the stack starts. Not extracted, because it is one command.
-    - docker compose --env-file .env-orbit $COMPOSE_FILES build orbit-oidc orbit-dkim-dns
+    - docker compose --env-file .env-orbit $COMPOSE_FILES build orbit-oidc orbit-dkim-dns orbit-greenmail
     - bash scripts/ci/start-acceptance-stack.sh
     - bash scripts/ci/verify-health-endpoint.sh
     - |
@@ -3430,7 +3773,8 @@ smoke_webkit:
         echo "skipped: no change to the v19 front end or the browser suite; no reuse evidence recorded"
         exit 0
       fi
-    - bash scripts/test-frontend.sh
+    - |
+      timeout -k 30s 40m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke_webkit: suite exceeded 40m; the runner is starved (#1921)"; fi; exit "$rc"; }
     # Quarantined tests (agent-infra#30): run and reported, never failing the job.
     - |
       timeout -k 30s 8m bash scripts/test-frontend.sh --quarantine || { echo "smoke_webkit: a quarantined test failed (non-blocking, capped at 8 minutes; see the issue named in the test)"; touch .quarantine-failed; }
@@ -3465,7 +3809,8 @@ smoke_webkit:
 smoke_webkit_mobile:
   stage: acceptance
   extends: [.privileged_runner, .browser_suite]
-  timeout: 30m
+  # The suite's own 25m cap + the 8m quarantine run (#1943 D-F3, owner 83a).
+  timeout: 33m
   needs: *needs_gated_image_checked
   # One heavy pipeline at a time (#1546, owner 1c): a later pipeline's smoke_webkit_mobile
   # queues behind an earlier one's instead of the two slowing each other.
@@ -3502,7 +3847,7 @@ smoke_webkit_mobile:
     - *stack_diagnostics_on_failure
     # The old workflow builds the disposable OIDC provider as a step of its own,
     # before the stack starts. Not extracted, because it is one command.
-    - docker compose --env-file .env-orbit $COMPOSE_FILES build orbit-oidc orbit-dkim-dns
+    - docker compose --env-file .env-orbit $COMPOSE_FILES build orbit-oidc orbit-dkim-dns orbit-greenmail
     - bash scripts/ci/start-acceptance-stack.sh
     - bash scripts/ci/verify-health-endpoint.sh
     - |
@@ -3528,7 +3873,8 @@ smoke_webkit_mobile:
         echo "skipped: no change to the v19 front end or the browser suite; no reuse evidence recorded"
         exit 0
       fi
-    - bash scripts/test-frontend.sh
+    - |
+      timeout -k 30s 25m bash scripts/test-frontend.sh || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke_webkit_mobile: suite exceeded 25m; the runner is starved (#1921)"; fi; exit "$rc"; }
     # Quarantined tests (agent-infra#30): run and reported, never failing the job.
     - |
       timeout -k 30s 8m bash scripts/test-frontend.sh --quarantine || { echo "smoke_webkit_mobile: a quarantined test failed (non-blocking, capped at 8 minutes; see the issue named in the test)"; touch .quarantine-failed; }
@@ -3644,7 +3990,7 @@ smoke_local_only:
       echo "local-only profile specs: $specs"
       # Word splitting is the point: $specs is a list of paths.
       # shellcheck disable=SC2086
-      node node_modules/@playwright/test/cli.js test --config tests/e2e/playwright.config.ts $specs
+      timeout -k 30s 25m node node_modules/@playwright/test/cli.js test --config tests/e2e/playwright.config.ts $specs || { rc=$?; if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "smoke_local_only: suite exceeded 25m; the runner is starved (#1921)"; fi; exit "$rc"; }
     - *reuse_evidence
   after_script:
     # No diagnostics here: this shell has no daemon to ask (#1100), so the
@@ -3845,15 +4191,47 @@ acceptance:
     expire_in: 7 days
     when: on_success
 
+# What an update depends on (#1752): the paths whose change starts the upgrade
+# cells on a merge request into `dev`. The union of the gate's updateRelevant
+# (scripts/ci/upgrade-cells-gate.mjs), UPGRADE_MATRIX_PATTERNS and LAUNCHER_PIN
+# (scripts/ci/upgrade-versions.mjs) and the cell's own files; a test fails when
+# they drift apart.
+.upgrade_cell_paths: &upgrade_cell_paths
+  - scripts/install.sh
+  - scripts/configure.sh
+  - scripts/installer-ui.sh
+  - scripts/configuration*.sh
+  - scripts/repair.sh
+  - scripts/get-orbit.sh
+  - scripts/update-and-start.sh
+  - scripts/container-entrypoint.sh
+  - .env-orbit.example
+  - docker-compose*.yml
+  - compose/**/*
+  - drizzle/**/*
+  - config/**/*
+  - src/db/migrations/**/*
+  - src/lib/install-orchestrator.ts
+  - src/lib/install-orchestrator/**/*
+  - launcher/pin.json
+  - scripts/ci/upgrade-*
+  - scripts/ci/upgrade-shapes/**/*
+  - scripts/ci/start-installer-registry.sh
+  - scripts/ci/write-test-manifest.sh
+  - scripts/ci/checkout-launcher-source.sh
+  - tests/oidc/**/*
+
 # The upgrade matrix (#1647, wired by #1665; ADR-0040): can an existing install
 # be updated to the candidate? One cell per old release x configuration shape,
 # each a fresh install of the old release, a seed, the candidate's own
 # `install.sh --update`, and the assertions (scripts/ci/upgrade-cell.sh).
 # It runs on any merge request into `preview` (in practice the `dev` ->
 # `preview` promotion; owner 59a, which overrides #1546's quick-checks-only rule
-# for these two jobs) and on a push to `hotfix/*`; never on the `preview` push,
-# a schedule, `main` or a merge request into any other branch. On a merge
-# request into `preview` a new commit re-runs the
+# for these two jobs), on a push to `hotfix/*`, and on a merge request into
+# `dev` that changes a path in `.upgrade_cell_paths` (#1752, owner 126a), where
+# GitLab's `changes:` decides at pipeline creation and the gate answers `run`.
+# Never on the `preview` push, a schedule, `main` or a merge request into any
+# other branch. On a merge request into `preview` a new commit re-runs the
 # cells only when it touches what updates depend on (owner 60a): `classify`
 # writes UPGRADE_CELLS=run|skip, and each job's first step honours a skip.
 #
@@ -3894,6 +4272,10 @@ upgrade_cell:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"
+      changes:
+        paths: *upgrade_cell_paths
+        compare_to: refs/heads/dev
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//
     - when: never
@@ -3926,6 +4308,7 @@ upgrade_cell:
 # TestLive_UpdateExistingDeployment (ai/orbit-launcher#331, pinned in
 # launcher/pin.json since v0.4.5). The launcher refuses root, so the whole cell
 # runs as orbit-ci, set up the way launcher_install_compat does it (#1560).
+# Promotion-only, not on dev merge requests (#1752): build_launcher_branch's changes: list is narrower, so the cell could start with no launcher.
 upgrade_cell_launcher:
   stage: acceptance
   extends: .privileged_runner
@@ -4184,6 +4567,7 @@ repair_journeys:
         - scripts/export-recovery-bundle.sh
         - scripts/import-recovery-bundle.sh
         - scripts/end-maintenance.sh
+        - scripts/start-maintenance.sh
         - scripts/update.sh
         - launcher/pin.json
         - scripts/ci/build-launcher.sh
@@ -4281,12 +4665,19 @@ launcher_install_compat:
     - job: fast_docker
       artifacts: false
       optional: true
-    # Exactly one of the two runs on any ref this job runs on (#1608).
+    - job: fast_coverage
+      artifacts: false
+      optional: true
+    # Exactly one of the two runs on any ref this job runs on (#1608). Ordering
+    # only: their archive is not downloaded by `needs:`, because GitLab fails a
+    # job whose needed artifacts have expired before its script runs, and
+    # build_launcher_branch's expire after 3 days. The script fetches the
+    # archive, or rebuilds it when it is gone (#1738 D-S2/D-S4).
     - job: build_launcher
-      artifacts: true
+      artifacts: false
       optional: true
     - job: build_launcher_branch
-      artifacts: true
+      artifacts: false
       optional: true
   variables:
     GITHUB_OUTPUT: $CI_PROJECT_DIR/.orbit-step-outputs
@@ -4385,9 +4776,13 @@ launcher_install_compat:
       bash scripts/ci/ensure-go-toolchain.sh .orbit-launcher-src/go.mod
     - export PATH="/usr/local/go/bin:$PATH"
     - go version
-    # The candidate binary is build_launcher's own artifact (ADR-0031 #3):
-    # the exact bytes record_image folds into the signed release manifest,
-    # not a fresh build from this job's own checkout of the launcher source.
+    # The candidate binary is the archive this pipeline's build job made
+    # (ADR-0031 #3): the exact bytes record_image folds into the signed release
+    # manifest. When that archive has expired (a late retry, #1738 D-S2/D-S4) it
+    # is rebuilt from the pinned source, and the rebuild must hash the same as
+    # the manifest's entry when the pipeline has a manifest; otherwise the job
+    # fails (scripts/ci/provide-launcher-archive.mjs).
+    - node scripts/ci/provide-launcher-archive.mjs "$CI_PROJECT_DIR/.orbit-launcher-artifacts"
     - |
       set -eu
       mkdir -p "$CI_PROJECT_DIR/.orbit-launcher-bin"
@@ -4655,6 +5050,7 @@ record_image:
       optional: true
     - job: supply_chain_source
     - job: fast
+    - job: fast_coverage
     - job: fast_checks
     - job: fast_docker
     - job: base_image
@@ -4812,10 +5208,10 @@ sign_evidence:
     # this job's own checkout rather than read from the artifact.
     - job: record_image
       artifacts: true
-    # The SBOM, whose sha256 the attestation signs as sbomSha256 (#1824): the
-    # SBOM itself is not signed, so this is what makes a swapped one on the
-    # way to GitHub fail verification. handoff_to_github hands over the same
-    # artifact.
+    # The SBOM, attested itself as a second, spdxjson attestation over the
+    # same digest with the same key (D-S6 43a, #1848). It then travels inside
+    # the saved image layout, so a swapped one on the way to GitHub fails
+    # verification; nothing hands the file over separately.
     - job: supply_chain_image
       artifacts: true
   script:
@@ -4963,9 +5359,8 @@ handoff_to_github:
     # .sig is this job's artifact.
     - job: sign_evidence
       artifacts: true
-    # The SBOM.
-    - job: supply_chain_image
-      artifacts: true
+    # No supply_chain_image: the SBOM is an attestation sign_evidence made,
+    # carried in the saved layout (D-S6 43a).
     # The two launcher archives.
     - job: build_launcher
       artifacts: true
@@ -5006,10 +5401,13 @@ handoff_to_github:
       "$cosign" verify-attestation --local-image --key cosign.pub --type "$predicate_type" \
         --insecure-ignore-tlog=true "$ORBIT_HANDOFF_IMAGE_DIR" > /dev/null ||
         { echo "handoff_to_github: the saved image carries no attestation under cosign.pub; GitHub would refuse it" >&2; exit 1; }
+      # The SBOM travels the same way, as sign_evidence's spdxjson attestation.
+      "$cosign" verify-attestation --local-image --key cosign.pub --type spdxjson \
+        --insecure-ignore-tlog=true "$ORBIT_HANDOFF_IMAGE_DIR" > /dev/null ||
+        { echo "handoff_to_github: the saved image carries no SBOM (spdxjson) attestation under cosign.pub; GitHub would refuse it" >&2; exit 1; }
       tar -C "$ORBIT_HANDOFF_IMAGE_DIR" -cf "$ORBIT_HANDOFF_DIR/orbit-image.oci.tar" .
       for file in \
         .orbit-supply-chain/gitlab-tested-image.json \
-        .orbit-supply-chain/image.spdx.json \
         .orbit-supply-chain/orbit-release-manifest.json \
         .orbit-supply-chain/orbit-release-manifest.json.sig \
         .orbit-launcher-artifacts/orbit-launcher_linux_amd64.tar.gz \
@@ -5502,7 +5900,8 @@ install_bootstrap_latest:
 #                       evidence. Environment scope `ci-read-tokens` (owner,
 #                       2026-10-28), as are ORBIT_BASE_IMAGE_PULL_USER/_TOKEN:
 #                       only the jobs declaring that environment -- classify,
-#                       build_image, launch_timing -- receive them; scripts/gitlab-ci-lanes.test.mjs keeps that list
+#                       build_image, launch_timing, release_readiness (owner
+#                       50a, #1860) -- receive them; scripts/gitlab-ci-lanes.test.mjs keeps that list
 #                       and the readers equal.
 #                       Unset, every reuse verdict on a merge request
 #                       is "runs", the safe direction. The unset paths are covered by

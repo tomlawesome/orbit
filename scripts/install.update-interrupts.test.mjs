@@ -71,7 +71,7 @@ describe("install.sh: an interrupt after an update's commit ends like a failure 
     const { targetDir, environment } = updateFixture();
     const result = await runInstallSignalled(
       targetDir,
-      { ...environment, FAKE_HANG_PROBE: "orbit-db", ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60" },
+      { ...environment, FAKE_HANG_PROBE: "orbit-db", FAKE_HANG_PROBE_AFTER_UP: "1", ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60" },
       { signal, marker: "hung-probe" },
     );
     expect(result.signalSent).toBe(true);
@@ -107,6 +107,7 @@ describe("install.sh: an interrupt after an update's commit ends like a failure 
       {
         ...environment,
         FAKE_HANG_PROBE: probe,
+        FAKE_HANG_PROBE_AFTER_UP: "1",
         ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60",
         ORBIT_INSTALLER_POLL_INTERVAL_SECONDS: "2",
       },
@@ -116,6 +117,25 @@ describe("install.sh: an interrupt after an update's commit ends like a failure 
     expect(result.status).toBe(143);
     expectOneTerminalFailure(result, terminal);
     expect(result.hungAlive).toBe(false);
+  });
+});
+
+describe("install.sh: a stop that arrives with a real failure keeps the cause (audit Low O-S3)", () => {
+  it("an update stopped during `compose up` that then fails for its own reason still shows Docker's reason", async () => {
+    const { targetDir, environment } = updateFixture();
+    const result = await runInstallSignalled(
+      targetDir,
+      {
+        ...environment,
+        FAKE_UP_DELAY: "3",
+        FAKE_COMPOSE_UP_FAIL: "1",
+        FAKE_COMPOSE_UP_STDERR: "Error: no space left on device\n",
+        ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60",
+      },
+      { signal: "SIGTERM", marker: "hung-up" },
+    );
+    expect(result.signalSent).toBe(true);
+    expect(result.stderr).toContain("no space left on device");
   });
 });
 

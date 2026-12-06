@@ -12,10 +12,11 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
+  mkdtempSync as makeTempDir,
   readFileSync,
   readdirSync,
   readlinkSync,
+  rmSync,
   statSync,
   watch,
   writeFileSync,
@@ -24,6 +25,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
+import { testCliBundle } from "./test-cli-bundle.mjs";
 import { ptyWatchdog } from "./pty-deadline.mjs";
 import { failOnProcessDeadline, processGuard, processWatchdog } from "./process-budget.mjs";
 import { DEPLOYMENT_ASSETS, deploymentAssetSource } from "../src/lib/deployment-assets.ts";
@@ -43,20 +45,32 @@ import { DEPLOYMENT_ASSETS, deploymentAssetSource } from "../src/lib/deployment-
 // docs/adr-notes/1212-bash-test-retirement.md.
 //
 // Fully mocked: a fake `docker` first on PATH answers the bootstrap's calls
-// from FAKE_* settings and runs the real engine from this checkout (through
-// tsx) for the one `docker run ... /opt/orbit/cli/orbit.js install`, with
+// from FAKE_* settings and runs the real engine from this checkout (the bundle the
+// Vitest globalSetup builds once per run) for the one `docker run ... /opt/orbit/cli/orbit.js install`, with
 // the bind mounts translated back to host paths -- so the shell and the
 // engine are exercised together without a daemon, an image or a network.
 
 export const installScript = fileURLToPath(new URL("./install.sh", import.meta.url));
 export const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
-export const engineTsx = join(repositoryRoot, "node_modules", "tsx", "dist", "cli.mjs");
-export const engineCli = join(repositoryRoot, "src", "cli", "orbit.ts");
+const engineCli = testCliBundle();
+const engineStdio = fileURLToPath(new URL("./test-engine-container-stdio.cjs", import.meta.url));
 
 export const repository = "example/orbit-fixture";
 export const registry = "fake-registry.example";
 export const imageRepository = `${registry}/${repository}`;
 export const digest = "a".repeat(64);
+// Every folder this module makes is removed when the process exits (group 6
+// L-S1); before, each run left more orbit-install-* folders behind.
+const madeFolders = [];
+process.on("exit", () => {
+  for (const folder of madeFolders) rmSync(folder, { recursive: true, force: true });
+});
+function mkdtempSync(prefix) {
+  const folder = makeTempDir(prefix);
+  madeFolders.push(folder);
+  return folder;
+}
+
 export const revision = "b".repeat(40);
 export const resolvedReference = `${imageRepository}@sha256:${digest}`;
 export const preflightSuccessLine =
@@ -211,13 +225,20 @@ function runEngine() {
     const outcomeIndex = rest.indexOf("--outcome");
     if (env.FAKE_ENGINE_OUTCOME !== undefined && outcomeIndex >= 0) {
       fs.writeFileSync(translate(rest[outcomeIndex + 1]), env.FAKE_ENGINE_OUTCOME, { mode: 0o600 });
+      // A work directory whose model-pull.out cannot be written (stands in for a full disk).
+      if (env.FAKE_LOCK_ORIGINALS === "1") {
+        // The copy of the originals cannot be removed afterwards (a read-only folder inside the install folder's backups).
+        const root = process.cwd() + "/orbit-install-backups";
+        if (fs.existsSync(root)) for (const stamp of fs.readdirSync(root)) if (fs.existsSync(root + "/" + stamp + "/originals")) fs.chmodSync(root + "/" + stamp + "/originals", 0o500);
+      }
+      if (env.FAKE_PLANT_PULL_OUT_DIR === "1") fs.mkdirSync(translate(rest[outcomeIndex + 1]).replace(/[^/]*$/, "") + "model-pull.out");
     }
     personWrites();
     // The canned engine committed (files and outcome written) and is still running (redesign r1).
     if (env.FAKE_ENGINE_HANG_AFTER === "1") hang("engine");
     exit(Number(env.FAKE_ENGINE_EXIT));
   }
-  const result = spawnSync("node", [${JSON.stringify(engineTsx)}, ${JSON.stringify(engineCli)}, ...rest.slice(1).map(translate)], { stdio: "inherit", env: engineEnv });
+  const result = spawnSync("node", ["--require", ${JSON.stringify(engineStdio)}, ${JSON.stringify(engineCli)}, ...rest.slice(1).map(translate)], { stdio: "inherit", env: engineEnv });
   if (env.FAKE_OUTCOME_PATCH) {
     // Make the real engine's outcome name another profile / ask for the model download.
     const outcomeAt = rest.indexOf("--outcome");
@@ -287,6 +308,14 @@ function compose() {
     }
     exit(0);
   }
+  // #1779: the update readiness one-off (compose run, orbit-app, update --preflight).
+  // It records its argv and the ORBIT_IMAGE it was given, prints FAKE_READINESS_STDOUT / FAKE_READINESS_STDERR and exits FAKE_READINESS_EXIT (default 0).
+  if (sub === "run" && argv.includes("orbit-app")) {
+    if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/readiness-oneoff.jsonl", JSON.stringify({ argv: argv.slice(1), orbitImage: env.ORBIT_IMAGE, composeFile: env.COMPOSE_FILE }) + "\\n");
+    if (env.FAKE_READINESS_STDOUT) out(env.FAKE_READINESS_STDOUT);
+    if (env.FAKE_READINESS_STDERR) process.stderr.write(env.FAKE_READINESS_STDERR);
+    exit(Number(env.FAKE_READINESS_EXIT ?? 0));
+  }
   // #1170: the scanner-off stop of a hidden orbit-clamav (compose rm -s -f).
   if (sub === "rm" && env.FAKE_COMPOSE_RM_FAIL === "1") exit(1);
   // #1542: a dropped service that cannot be stopped.
@@ -328,6 +357,14 @@ function compose() {
         secretPresent: fs.existsSync(".orbit-secrets/smtp-password"),
       };
       if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/up-trace.jsonl", JSON.stringify(state) + "\\n");
+      // Compose refuses to start when the mail overlay is listed in COMPOSE_FILE and the secret file it declares is missing (#1789 D-S3).
+      {
+        const listed = /^COMPOSE_FILE=(.*)$/m.exec(environment)?.[1] ?? env.COMPOSE_FILE ?? "";
+        if (/docker-compose\\.mail\\.yml/.test(listed) && !state.secretPresent) {
+          process.stderr.write("secret file ./.orbit-secrets/smtp-password not found: no such file or directory\\n");
+          exit(1);
+        }
+      }
       // A crash after the SMTP lines left .env-orbit: every start from then on fails.
       if (env.FAKE_UP_FAIL_AFTER_SMTP_RETIRED === "1" && !state.smtpLines && !state.overlayListed) exit(1);
     }
@@ -395,11 +432,17 @@ function compose() {
     // #1817: orbit mail-sending-status run in the app container. FAKE_MAIL_SENDING_STATUS is its stdout line, FAKE_MAIL_SENDING_STATUS_EXIT its exit status (default 0); unset, the command does not exist (an older image) and exits 1.
     if (text.includes("mail-sending-status")) {
       if (env.FAKE_MAIL_SENDING_STATUS === undefined) exit(1);
+      // #1834: FAKE_MAIL_SENDING_STATUS_AFTER_SECRET_GONE answers instead once .orbit-secrets/smtp-password is deleted: the re-check after the retirement (its exit status is FAKE_MAIL_SENDING_STATUS_AFTER_SECRET_GONE_EXIT, default 0).
+      if (env.FAKE_MAIL_SENDING_STATUS_AFTER_SECRET_GONE !== undefined && !fs.existsSync(".orbit-secrets/smtp-password")) {
+        out(env.FAKE_MAIL_SENDING_STATUS_AFTER_SECRET_GONE + "\\n");
+        exit(Number(env.FAKE_MAIL_SENDING_STATUS_AFTER_SECRET_GONE_EXIT ?? 0));
+      }
       out(env.FAKE_MAIL_SENDING_STATUS + "\\n");
       exit(Number(env.FAKE_MAIL_SENDING_STATUS_EXIT ?? 0));
     }
     const probe = ["orbit-tika", "orbit-ollama", "orbit-clamav", "orbit-db", "orbit-app"].find((name) => text.includes(name));
-    if (env.FAKE_HANG_PROBE && env.FAKE_HANG_PROBE === probe) hang("probe");
+    // FAKE_HANG_PROBE_AFTER_UP=1 hangs the probe only once up has been called, so a pre-engine readiness probe (#1779) is not caught.
+    if (env.FAKE_HANG_PROBE && env.FAKE_HANG_PROBE === probe && (env.FAKE_HANG_PROBE_AFTER_UP !== "1" || fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/up-called"))) hang("probe");
     if (after.at(-1) === "true") exit(env.FAKE_APP_RUNNING === "1" ? 0 : 1);
     if ((env.FAKE_PROBE_FAIL ?? "").split(",").includes(probe)) exit(1);
     const transient = json("FAKE_PROBE_FAIL_TIMES", {})[probe];
@@ -610,11 +653,45 @@ export function makeFakeBin() {
     writeFileSync(join(binDir, name), source);
     chmodSync(join(binDir, name), 0o755);
   }
+  // Pass-through shims so a test can fail a restore copy or watch which probes are bounded (audit Lows O-R4, b2 O-R2).
+  const shims = {
+    cp: `#!/bin/sh
+# FAKE_CP_FAIL_RESTORE=1: a copy whose source is inside an originals copy (the rollback's restore) fails.
+if [ "\${FAKE_CP_FAIL_RESTORE:-}" = 1 ]; then
+  after=0
+  for a in "$@"; do
+    if [ "$after" = 1 ]; then case "$a" in */originals/*) exit 1 ;; esac; break; fi
+    [ "$a" = "--" ] && after=1
+  done
+fi
+exec /usr/bin/cp "$@"
+`,
+    timeout: `#!/bin/sh
+# FAKE_TIMEOUT_LOG: one line per bounded command.
+if [ -n "\${FAKE_TIMEOUT_LOG:-}" ]; then printf '%s\\n' "$*" >> "$FAKE_TIMEOUT_LOG"; fi
+exec /usr/bin/timeout "$@"
+`,
+  };
+  for (const [name, source] of Object.entries(shims)) {
+    writeFileSync(join(binDir, name), source);
+    chmodSync(join(binDir, name), 0o755);
+  }
   return binDir;
 }
 
 export function makeTarget() {
   return mkdtempSync(join(tmpdir(), "orbit-install-target-"));
+}
+
+/**
+ * A copy of an already-installed folder, for a test that needs it only as its
+ * starting state (#1861): `cp -a` keeps modes, ownership, links and times, and
+ * the copy gets a fresh target of its own, so tests never share state.
+ */
+export function copyInstalledFolder(template) {
+  const targetDir = makeTarget();
+  execFileSync("cp", ["-a", `${template}/.`, targetDir]);
+  return targetDir;
 }
 
 /** A local-only pre-provisioned target (guarantee #6): the unattended install path. */
@@ -682,6 +759,11 @@ export function runInstall(targetDir, envOverrides = {}, args = []) {
     ...result,
     calls: readOptional(join(logDir, "calls.log")),
     engineRuns: readOptional(join(logDir, "engine.log"))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line)),
+    // #1779: the update readiness one-offs the fake docker recorded.
+    oneOffs: readOptional(join(logDir, "readiness-oneoff.jsonl"))
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line)),
@@ -871,7 +953,7 @@ export function pidAlive(pid) {
   }
 }
 
-export function runInstallSignalled(targetDir, envOverrides, { signal, marker }) {
+export function runInstallSignalled(targetDir, envOverrides, { signal, marker, settleMs = 0 }) {
   const binDir = makeFakeBin();
   const logDir = scratchDir("log");
   const stateDir = envOverrides.FAKE_STATE_DIR;
@@ -892,10 +974,15 @@ export function runInstallSignalled(targetDir, envOverrides, { signal, marker })
     let stdout = "";
     let stderr = "";
     let sent = false;
+    let stdoutAtSignal = "";
     const send = () => {
       if (sent || !existsSync(join(stateDir, marker))) return;
       sent = true;
-      killGroup(signal);
+      // settleMs: let output written before the marker reach us, then record what had been printed when the signal went out.
+      setTimeout(() => {
+        stdoutAtSignal = stdout;
+        killGroup(signal);
+      }, settleMs);
     };
     const watcher = watch(stateDir, send);
     const watchdog = processWatchdog({ label: "runInstallSignalled", kill: () => killGroup("SIGKILL") });
@@ -931,6 +1018,7 @@ export function runInstallSignalled(targetDir, envOverrides, { signal, marker })
         signal: closedBy,
         signalSent: sent,
         hungAlive,
+        stdoutAtSignal,
         stdout,
         stderr,
         calls: readOptional(join(logDir, "calls.log")),

@@ -47,6 +47,46 @@ describe("local document storage", () => {
     expect(handle.close).toHaveBeenCalledTimes(1);
   });
 
+  describe("readQuarantineHead (#1920)", () => {
+    it("returns the first headBytes of a larger file, and the file's size", async () => {
+      const { root, storage } = await createStorage();
+      const file = join(root, "big.bin");
+      const bytes = randomBytes(5_000);
+      await writeFile(file, bytes);
+
+      const result = await storage.readQuarantineHead(file, 10_000, 1_024);
+
+      expect(result.sizeBytes).toBe(5_000);
+      expect(result.head.length).toBe(1_024);
+      expect(result.head.equals(bytes.subarray(0, 1_024))).toBe(true);
+    });
+
+    it("returns the whole file when it is smaller than headBytes", async () => {
+      const { root, storage } = await createStorage();
+      const file = join(root, "small.bin");
+      const bytes = randomBytes(300);
+      await writeFile(file, bytes);
+
+      const result = await storage.readQuarantineHead(file, 10_000, 1_024);
+
+      expect(result.sizeBytes).toBe(300);
+      expect(result.head.equals(bytes)).toBe(true);
+    });
+
+    it("refuses an empty file, a file over maximumBytes and a directory as invalid quarantine, as readQuarantine does", async () => {
+      const { root, storage } = await createStorage();
+      const empty = join(root, "empty.bin");
+      const large = join(root, "large.bin");
+      await writeFile(empty, Buffer.alloc(0));
+      await writeFile(large, randomBytes(2_000));
+
+      for (const path of [empty, large, root]) {
+        await expect(storage.readQuarantineHead(path, 1_000, 100)).rejects.toMatchObject({ code: "document_quarantine_invalid", status: 422 });
+        await expect(storage.readQuarantineHead(path, 1_000, 100)).rejects.toBeInstanceOf(AppError);
+      }
+    });
+  });
+
   it("validates and reads ciphertext through one open handle", async () => {
     const storage = new LocalDocumentStorage("objects-root", "unused-quarantine-root");
     const key = "a".repeat(64);
@@ -85,6 +125,78 @@ describe("local document storage", () => {
       expect((await stat(received.quarantinePath)).mode & 0o777).toBe(0o600);
     }
   });
+
+  // #1605 SEC-D2/1 (revised, note 63063): the web server shim's minimum body rate destroys a
+  // stalled upload's socket, so the body stream errors. That path must clean up.
+  it("#1605: an upload whose body stream errors mid-way (socket destroyed) rejects, removes the partial quarantine file and closes the handle", async () => {
+    const { root, storage } = await createStorage();
+    const documentId = randomUUID();
+    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    let closeSpy: ReturnType<typeof vi.spyOn> | undefined;
+    vi.mocked(open).mockImplementationOnce(async (...args) => {
+      const real = await actual.open(...(args as Parameters<typeof actual.open>));
+      closeSpy = vi.spyOn(real, "close");
+      return real;
+    });
+    let sentFirst = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (!sentFirst) {
+          sentFirst = true;
+          controller.enqueue(Buffer.from("%PDF-1.7\n"));
+          return undefined;
+        }
+        controller.error(new Error("socket destroyed"));
+        return undefined;
+      },
+    }, { highWaterMark: 0 });
+
+    await expect(storage.receive(body, documentId, 1_024)).rejects.toThrow();
+    expect(await readdir(join(root, "quarantine"))).toEqual([]);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  // #1605 SEC-D2/1 (revised): storage keeps no idle timer; the socket layer owns stalls
+  // (scripts/web-server.mjs MinRate). A silent sender is not ended by storage itself.
+  it("#1605: storage has no idle timer of its own: a sender silent for a day is still pending, not ended with document_upload_timeout", async () => {
+    const { storage } = await createStorage();
+    let askedForMore!: () => void;
+    const stalled = new Promise<void>((resolve) => { askedForMore = resolve; });
+    let sentFirst = false;
+    let streamController!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { streamController = controller; },
+      pull(controller) {
+        if (!sentFirst) {
+          sentFirst = true;
+          controller.enqueue(Buffer.from("%PDF-1.7\n"));
+          return undefined;
+        }
+        askedForMore();
+        return new Promise<void>(() => undefined); // the sender went quiet
+      },
+    }, { highWaterMark: 0 });
+    vi.useFakeTimers();
+    let outcome: "pending" | "rejected" | "resolved" = "pending";
+    let failure: unknown;
+    let received!: Promise<void>;
+    try {
+      received = storage.receive(body, randomUUID(), 1_024).then(() => { outcome = "resolved"; }, (error: unknown) => { outcome = "rejected"; failure = error; });
+      await stalled;
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    // Real time lets any timer-driven cleanup (file removal, handle close) finish before the verdict.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const seen = outcome;
+    const seenFailure = failure;
+    // What the socket layer does: the body errors. Storage then cleans up.
+    streamController.error(new Error("socket destroyed"));
+    await received;
+    expect(seenFailure).toBeUndefined();
+    expect(seen).toBe("pending");
+  }, 20_000);
 
   it("removes partial quarantine content when the size limit is exceeded", async () => {
     const { root, storage } = await createStorage();

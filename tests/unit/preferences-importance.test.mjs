@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { userPreferences } from "../../src/db/schema";
 import { themePreferenceSchema } from "../../src/lib/preferences";
 
 /*
@@ -43,7 +44,9 @@ function stubDatabase() {
       values: (/** @type {Record<string, any>} */ values) => ({
         onConflictDoUpdate: async (/** @type {{ set: Record<string, any> }} */ { set }) => {
           writes.push(values);
-          stored = { ...base, ...(stored ?? {}), ...set, ...values };
+          // A first write stores the inserted values; a conflict applies only `set`, as the database does,
+          // so a field the route drops from its update is not rescued by the inserted values.
+          stored = stored === null ? { ...base, ...values } : { ...stored, ...set };
         },
       }),
     }),
@@ -90,11 +93,13 @@ describe("PUT /api/preferences planetSize", () => {
     expect((await response.json()).preference.planetSize).toBe(planetSize);
   });
 
-  it("defaults to \"cost\" when the body leaves it out, and stores that", async () => {
+  it("defaults to \"cost\" when the body leaves it out: not written (#1738 A-S1), the column default stores it", async () => {
     const { writes } = stubDatabase();
     const response = await put(whole({}));
     expect(response.status).toBe(200);
-    expect(writes[0].planetSize).toBe("cost");
+    expect(writes[0]).not.toHaveProperty("planetSize");
+    expect(userPreferences.planetSize.default).toBe("cost");
+    expect(userPreferences.planetSize.notNull).toBe(true);
     expect((await response.json()).preference.planetSize).toBe("cost");
   });
 
@@ -123,7 +128,9 @@ describe("PUT /api/preferences importanceOfferDismissed", () => {
     const { writes } = stubDatabase();
     const response = await put(whole({}));
     expect(response.status).toBe(200);
-    expect(writes[0].importanceOfferDismissed).toBe(false);
+    expect(writes[0]).not.toHaveProperty("importanceOfferDismissed");
+    expect(userPreferences.importanceOfferDismissed.default).toBe(false);
+    expect(userPreferences.importanceOfferDismissed.notNull).toBe(true);
     expect((await response.json()).preference.importanceOfferDismissed).toBe(false);
   });
 
@@ -181,7 +188,7 @@ describe("savePreferences carries both", () => {
     const { savePreferences } = await import("../../web/src/lib/data/workspace.js");
     await savePreferences({ planetSize: "cost" });
     expect(bodyOf()).toEqual({
-      theme: "dawn", textSize: "standard", emailNotifications: false, pushNotifications: true, labelDays: 120, skyDriver: "warning", planetSize: "cost", importanceOfferDismissed: true,
+      theme: "dawn", textSize: "standard", labelDays: 120, skyDriver: "warning", planetSize: "cost", importanceOfferDismissed: true,
     });
   });
 

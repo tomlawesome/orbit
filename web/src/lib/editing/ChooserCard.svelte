@@ -28,13 +28,14 @@
    *   · "importance": P's three tiles with the line of why (round 7 S);
    *   · "section": the tiles, each in its colour (Tiles.svelte);
    *   · "months": the period band stood up (RepeatBand.svelte);
-   *   · "reminders": day chips 7 / 14 / 30 / 60 / 90, several at once, each
+   *   · "reminders": day chips 1 / 3 / 7 / 14 / 30 / 60 / 90 and a field for any
+   *     number of days (#1892), several at once, each
    *     press a toggle that leaves the card standing (DayChips.svelte,
    *     #1468; the `ask`'s `days` are the chosen ones, its `value` is null);
    *   · "timezone", "currency": a filter over the household's pick-list
    *     (PickList.svelte, #1338; the `ask`'s value is the stored one).
    *
-   * A day, tile, cell or list row pressed (or Enter/Space on it) hands its
+   * A day, tile, cell or list row pressed (or Enter/Space on it; on a tile or a period cell an arrow only moves the highlight, #1494, #1930) hands its
    * value to `onpick`: a `YYYY-MM-DD` date, a section id, a type, the
    * period's months as a string, or a zone or currency code. Esc, anywhere while the card stands, calls
    * `onclose` before anything else hears it, so an open chooser takes Esc
@@ -52,10 +53,11 @@
    *   layout: "beside" | "sheet",
    *   onpick: (value: string) => void,
    *   onclose: () => void,
+   *   onclear?: () => void,
    * }} Props
    */
   /** @type {Props} */
-  let { ask, layout, onpick, onclose } = $props();
+  let { ask, layout, onpick, onclose, onclear } = $props();
 
   const CALENDAR = ["due", "snooze", "done"];
   /** What the body is for; a new one repaints it and moves focus into it. */
@@ -67,6 +69,13 @@
       : ask.key === "importance" ? "importance"
       : ask.key === "reminders" ? "days"
       : "tiles");
+
+  /** The tiles' and the period band's highlight: arrows stage a check here, a press, Enter or Space
+      lands it through `onpick`, Esc drops it with the card (#1494, #1930). Starts from
+      the ask's value each time the card opens or its ask changes. */
+  let staged = $derived(ask.value);
+  /** @param {string} v */
+  const stage = (v) => { staged = v; };
 
   /** @type {HTMLDivElement | undefined} */
   let body = $state();
@@ -104,17 +113,20 @@
     {#key asked}
       {#if kind === "calendar"}
         <Calendar value={ask.value} today={ask.today} {onpick} />
+        {#if onclear && ask.value}
+          <button type="button" class="clear" onclick={onclear}>clear date</button>
+        {/if}
       {:else if kind === "band"}
-        <RepeatBand choices={ask.choices} value={ask.value} label={ask.label} {onpick} />
+        <RepeatBand choices={ask.choices} value={staged} label={ask.label} onpick={stage} oncommit={onpick} />
       {:else if kind === "list" && (ask.key === "timezone" || ask.key === "currency")}
         <PickList kind={ask.key} value={ask.value ?? ""} {onpick} />
       {:else if kind === "days"}
         <DayChips days={ask.days ?? []} due={ask.due ?? null} {onpick} />
       {:else if kind === "importance"}
-        <ImportanceTiles value={ask.value} colour={ask.colour} {onpick} />
+        <ImportanceTiles value={staged} colour={ask.colour} onpick={stage} oncommit={onpick} />
         <p class="why">Shows as the planet's size when <b>planet size shows importance</b>. Under cost, the callout still says it.</p>
       {:else}
-        <Tiles choices={ask.choices} value={ask.value} label={ask.label} cols={2} {onpick} />
+        <Tiles choices={ask.choices} value={staged} label={ask.label} cols={2} onpick={stage} oncommit={onpick} />
       {/if}
     {/key}
   </div>
@@ -122,7 +134,7 @@
 
 <style>
   /* the reading card's glass, wearing the item card's open outline (round 5);
-     356px wide: 320px inside for seven 45px days */
+     356px wide: 320px inside for four 44px cells across */
   .chooser{box-sizing:border-box;width:356px;max-width:100%;padding:10px 18px 14px;
            background:var(--panel-raised);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
            border:1px solid var(--accent);border-radius:18px;color:var(--ink);
@@ -137,6 +149,11 @@
   .close:hover{color:var(--ink)}
   .close:focus-visible{outline:none;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--accent)}
   .kb{color:var(--ink-quiet)}
+  /* #1738 W-F23: a picked date goes back to none; a 44px target under the month */
+  .clear{display:block;min-height:44px;margin:6px auto 0;padding:0 14px;border:0;border-radius:999px;background:none;cursor:pointer;
+         font:var(--p-type-caps) var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink-mid)}
+  .clear:hover{color:var(--ink)}
+  .clear:focus-visible{outline:none;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--accent)}
   /* a pick-list is long: the card keeps to a screenful and the list scrolls */
   .body :global(.pick-options){max-height:min(46vh,360px);overflow-y:auto}
   .sheet .body :global(.pick-options){max-height:none}
@@ -148,7 +165,7 @@
 
   /* under 1200px: the phone's bottom sheet (CON-10) — full width, 18px
      shoulders, the grab, no sides or foot; the screen fixes it to the foot */
-  /* the Reminders sheet's own dark panel (Sheet.svelte), so the two phone sheets match */
+  /* the phone sheets share one dark panel (Sheet.svelte's) */
   .sheet{background:linear-gradient(var(--panel-raised), var(--panel-raised)), var(--bg);
          width:auto;max-width:none;max-height:88vh;overflow:auto;border-width:1px 0 0;border-radius:18px 18px 0 0;
          padding:10px 14px max(12px, env(safe-area-inset-bottom));backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
@@ -158,6 +175,8 @@
      calendar's next-month arrow lay over the close's lower edge (#1319) */
   .sheet .head{margin:-6px -6px 0}
   .sheet .kb{display:none}
+  /* #1892: the typed-days field at the pocket's 16px floor, so the phone never zooms on it */
+  .sheet .body :global(.own input){font-size:var(--p-type-input)}
 
   @keyframes beside{from{opacity:0;transform:translateX(-16px)}}
   @keyframes rise{from{transform:translateY(105%)}}

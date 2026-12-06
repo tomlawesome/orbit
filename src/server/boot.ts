@@ -9,10 +9,10 @@
 const SCANNER_STARTUP_WINDOW_MS = 180_000;
 const SCANNER_READINESS_RETRY_INTERVAL_MS = 5_000;
 /** How long the claim notice waits for the start-up reports: well past a healthy answer, and a third of the scanner ping's 30 s limit, so a hung report delays the link, never withholds it (#1450). */
-const STARTUP_REPORTS_WAIT_MS = 10_000;
+export const STARTUP_REPORTS_WAIT_MS = 10_000;
 
 /** Resolves when every report has settled or `waitMs` has passed, whichever is first; never rejects. */
-async function settleWithin(reports: Promise<unknown>[], waitMs: number): Promise<void> {
+export async function settleWithin(reports: Promise<unknown>[], waitMs: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const bound = new Promise<void>((resolve) => {
     timer = setTimeout(resolve, waitMs);
@@ -685,8 +685,8 @@ export async function registerNode(): Promise<void> {
 
   /* The last act of start-up (ADR-0022 §1). On an unclaimed instance this
      prints the claim notice, after the start-up reports above, so it lands
-     last in `docker logs orbit-app` until the first request arrives and the
-     operator can find it by reading the logs. On a claimed instance it generates nothing and
+     after them in `docker logs orbit-app`; later lines (a scanner retry, say)
+     can follow it, so the operator looks for the claim link in the log. On a claimed instance it generates nothing and
      prints nothing. It throws only when no code can be produced at all, which
      is a start-up fault like any other: an instance that is up and unclaimed
      always has a live code (ADR-0022 §3). */

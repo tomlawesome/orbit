@@ -112,7 +112,7 @@ via `docker exec -e PGPASSWORD`, never argv); application container identity
 and health, with an unhealthy container's own log classified into
 `database-schema-mismatch` or `database-below-floor` (#437) because those are
 not restartable and must not masquerade as `application-unhealthy`.
-[Superseded: the code now pipes the password over stdin into `docker exec -i` on the database container, not `docker exec -e PGPASSWORD` (#610) — repair.sh:3330-3333.]
+[Superseded: the code now pipes the password over stdin into `docker exec -i` on the database container, not `docker exec -e PGPASSWORD` (#610) — repair.sh:4080-4083.]
 
 The reason classes cover every distinction #261 names: `secret-missing`,
 `database-credential-mismatch`, `database-unreachable`,
@@ -218,8 +218,11 @@ AES-256-GCM) under an operator passphrase collected twice, hidden, over stdin
 only. The bundle is immediately decrypted back and compared byte-for-byte
 before anything else runs; any failure refuses the whole batch
 (`checkpoint-failed`, exit 4) with the database untouched. The bundle lives
-in a mode-0700 `.orbit-repair-checkpoint.*` directory, is never deleted by
-the script, and its path appears only as stderr guidance, never on stdout.
+in a mode-0700 `.orbit-repair-checkpoint.*` directory and its path appears
+only as stderr guidance, never on stdout. It was originally never deleted by
+the script; since the 2026-11-15 amendment below, an `--execute` run removes
+it once that run's own full re-check is clean, and keeps and names it
+otherwise.
 
 The 28P01 journey then runs as an ordered step iterator: checkpoint →
 generate a fresh 64-hex credential and stage it at a fixed mode-600 path →
@@ -246,8 +249,10 @@ not its functions: `restore-transaction` recognizes the
 `.orbit-install-staging.*` layout, restores only paths on the mirrored
 literal managed-path allowlist (never paths enumerated from the staging
 directory, so tampered staging cannot smuggle targets), refuses symlinked
-parents on both sides, refuses outright when the `committed` marker is
-present, and removes the staging directory only on full success. The delta
+parents on both sides, refuses when the `committed` marker is present (except
+for a staging folder that exactly matches the live files with no engine
+transaction active, which is removed instead; see the 2026-11-15 amendment),
+and removes the staging directory only on full success. The delta
 slice extends the same discipline to `configuration.sh`'s
 `.orbit-config.rollback` boundary: restore it only when the live `.env-orbit`
 fails validation and the rollback copy passes — deterministic, no guessing.
@@ -309,8 +314,11 @@ that could drift.
   repair stream exists beside the installer-ui event grammar. Both
   duplications are deliberate isolation with a named maintenance cost, held
   honest by tests and the catalogue until engine convergence.
-- Checkpoint bundles accumulate until the operator deletes them; repair never
-  deletes recovery material it created for the operator.
+- Repair never deletes recovery material it created for the operator, with
+  one exception: the credential checkpoint, removed after a clean full
+  re-check in the same run (amendment 2026-11-15), one that could check
+  Docker (addendum 2026-11-19). A checkpoint whose re-check is not clean is
+  kept until a later clean run removes it.
 - Schema-class diagnosis depends on the application's stable
   `reason=database_mismatch`/`database_below_floor` log vocabulary — a
   cross-layer contract that now must be kept like any other. (Note,
@@ -482,3 +490,56 @@ starting Orbit is safe. The lock stays opened read-only and is never created.
 Not taken, left to the owner: probing with a write-opened descriptor, as the
 engine does, which would make the check work on NFSv4 but would have repair
 create or change a file in the backups folder.
+
+**2026-11-15 — repair removes its credential checkpoint after a clean
+re-check (issue #1834; owner decision 11b, 2026-11-14).** Decision 6 and its
+"never deletes recovery material" consequence are amended for the credential
+checkpoint only. An `--execute` run removes the
+`.orbit-repair-checkpoint.*` directories that existed when it started, plus
+the one it created (never one another run creates mid-run), once its full
+re-diagnosis is clean (`diagnosis result=healthy`: no credential finding,
+services ready) and no action in the run failed; "Orbit started" is never
+enough. Why: the checkpoint holds the *old* database password, and after the
+`ALTER ROLE` lands it opens nothing except a volume snapshot the operator
+took themselves, so keeping it only leaves a stale credential on disk. If
+the re-check is not clean, the checkpoint is kept, its path is named on
+stderr, and the run says to re-run repair; a later `--execute` run removes
+it after its own clean re-check. `--check` and `--plan` never remove it.
+Only a real, readable directory holding nothing but the bundle is removed;
+anything else under that name is named and left alone. When repair refuses
+the deployment's version (exit 6), the kept line's next step is to fix the
+version, since a re-run would refuse the same way. Every other piece of recovery
+material keeps decision 6's rule, with one more exception (issue #1834, slice
+4): an `.orbit-install-staging.*` folder from a killed run is removed, even
+when marked committed, when no engine transaction is active (no
+`.orbit-engine.lock`, or a regular file older than the engine's ten-minute
+reclaim age) the lock file opens read-write and no other process holds it, at least one original was saved, and every saved file matches the live one exactly (no managed
+path live without a saved original, no differing mode). Otherwise the
+restore-transaction rules above apply unchanged.
+
+*Addendum 2026-11-18 (#1890, amends the #1820 addendum's "opened read-only"):*
+repair opens the backup/restore lock read-write only, never read-only,
+whoever runs it, and refuses a lock it cannot open that way as `unwritable`
+(exit 4 for the acquiring actions, as for `unreadable`). Why: a read-write
+open of a FIFO swapped in after the lstat returns at once (POSIX), where a
+read-only one waits for a writer, so the #1873 X3 lstat-open-fstat-compare
+holds with no wait. The open writes, truncates and changes nothing. The cost
+is a lock the user can read but not write, which the engine (mode 0600) and
+repair (`umask 077`) never make; root already opened it read-write. Rejected:
+(b) a timeout-bounded read-only open, which races the swap; (c) a helper
+that opens with `O_NONBLOCK` (python3, perl or node), which repair.sh does
+not depend on today.
+The same holds for the engine's `.orbit-engine.lock` (#1897): repair opens
+it read-write only before it removes a staging folder, and a lock that
+will not open that way, is not a regular file at the stat just before the
+open, or opens as anything but that same file, is never taken as idle; restore-transaction refuses, saying the lock "could
+not be opened for writing".
+#1899 (note 64000): `<>` creates a lock that vanished between the stat and the open, and no shell open avoids that (the stat's identity is the device, inode and change time, so a lock recreated on a reused inode number is still told apart, #1906), so the file is kept (a lock file is never deleted, which would split holders across two inodes) and made the owner's: empty, mode 0600 and, as root, chowned to the deployment folder's owner; the action still refuses, and a failed chown is named in the refusal.
+
+*Addendum 2026-11-19 (#1874 O-S2, amends the 2026-11-15 amendment's "clean"):*
+a clean re-check also needs Docker checked. `docker-unavailable` is info
+severity, so a re-check that never reached Docker can still read
+`diagnosis result=healthy`, yet nothing in it confirmed the rotated password
+works. Such a run keeps the checkpoint, says Docker could not be checked,
+and gives the next step (make the docker CLI and daemon reachable, then run
+repair again); the first later run whose re-check is clean removes it.

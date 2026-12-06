@@ -83,9 +83,25 @@ function ignorableBackupDirectory(targetDir: string, entry: string): boolean {
   return entry === INSTALL_BACKUPS_DIRECTORY && isRealNonSymlinkDirectory(join(targetDir, entry));
 }
 
-/** Every entry of the target but an ignorable orbit-install-backups directory. */
+/**
+ * #1901 O-R1: the rename-aside a rollback's restore_original_aside leaves
+ * only if it was interrupted (".<name>.orbit-restore.<pid>.aside"), which
+ * install.sh's snapshot_fresh_target ignores as the installer's own -- but
+ * only while its original is in the folder (#1943 O-S1). A lone aside means
+ * a killed restore, so it counts as an entry and the folder is not fresh,
+ * as install.sh stops the run for it.
+ */
+const ROLLBACK_ASIDE = /^\.(\.(?:env-orbit|orbit-secrets))\.orbit-restore\.\d+\.aside$/u;
+
+function ignorableRollbackAside(entries: readonly string[], entry: string): boolean {
+  const original = ROLLBACK_ASIDE.exec(entry)?.[1];
+  return original !== undefined && entries.includes(original);
+}
+
+/** Every entry of the target but an ignorable orbit-install-backups directory or a rollback aside beside its original. */
 function targetEntries(targetDir: string): string[] {
-  return readdirSync(targetDir).filter((entry) => !ignorableBackupDirectory(targetDir, entry));
+  const entries = readdirSync(targetDir);
+  return entries.filter((entry) => !ignorableBackupDirectory(targetDir, entry) && !ignorableRollbackAside(entries, entry));
 }
 
 // target_is_empty (install.sh:270-276): `shopt -s nullglob dotglob; entries=(*)`
@@ -232,19 +248,29 @@ export function validateTarget(targetDir: string): ValidateTargetResult {
   // The engine's deploy lock goes with it (#1212): a hard kill inside the
   // transaction leaves both, and the lock alone would otherwise turn a
   // pre-provisioned target into an unrecognisable one with no word why.
+  // A-R1: a lock reclaimed by a run that was then killed is left as
+  // `.orbit-engine.lock.stale-<pid>` (deploy-lock.ts), and is named too.
   const leftovers = readdirSync(targetDir)
-    .filter((entry) => entry.startsWith(".orbit-install-staging.") || entry === DEPLOY_LOCK_FILE_NAME)
+    .filter(
+      (entry) =>
+        entry.startsWith(".orbit-install-staging.") ||
+        entry === DEPLOY_LOCK_FILE_NAME ||
+        entry.startsWith(`${DEPLOY_LOCK_FILE_NAME}.stale-`),
+    )
     .sort();
+  const backupsPath = join(targetDir, INSTALL_BACKUPS_DIRECTORY);
+  const backupsNotFolder = existsAsAnyType(backupsPath) && !isRealNonSymlinkDirectory(backupsPath);
+  // A-S1: both problems are reported together, so fixing one does not reveal the other only on the next try.
+  const backupsProblem = `${INSTALL_BACKUPS_DIRECTORY} is not a folder, and the installer keeps its backups under that name. Rename it, then install again.`;
   if (leftovers.length > 0) {
     throw new TargetValidationRefusal(
-      `A previous install attempt was interrupted and left ${leftovers.join(" ")} behind in this directory. Review its contents, then remove ${leftovers.length === 1 ? "it" : "them"} (safe once you have confirmed no install is still in progress) and retry.`,
+      `A previous install attempt was interrupted and left ${leftovers.join(" ")} behind in this directory. Review its contents, then remove ${leftovers.length === 1 ? "it" : "them"} (safe once you have confirmed no install is still in progress) and retry.${backupsNotFolder ? ` Also, ${backupsProblem}` : ""}`,
     );
   }
 
-  const backupsPath = join(targetDir, INSTALL_BACKUPS_DIRECTORY);
-  if (existsAsAnyType(backupsPath) && !isRealNonSymlinkDirectory(backupsPath)) {
+  if (backupsNotFolder) {
     throw new TargetValidationRefusal(
-      `The installation directory is not empty and is not a recognizable Orbit deployment or safe pre-provisioned bootstrap: ${INSTALL_BACKUPS_DIRECTORY} is not a folder, and the installer keeps its backups under that name. Rename it, then install again.`,
+      `The installation directory is not empty and is not a recognizable Orbit deployment or safe pre-provisioned bootstrap: ${backupsProblem}`,
     );
   }
   throw new TargetValidationRefusal(

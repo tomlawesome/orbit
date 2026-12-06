@@ -15,7 +15,7 @@ readonly backup_directory
 readonly secrets_directory="$repo_dir/.orbit-secrets"
 readonly engine_name="orbit-restore-engine-$$" # unique to this run, so the EXIT trap can `docker wait` for it
 readonly journal_path="$backup_directory/.orbit-restore/restore.journal"
-# #1823 O-S1: write-ahead marker naming the journal, in a fixed place for repair.sh; dropped once that journal is gone.
+# #1823 O-S1: write-ahead marker naming the journal, in a fixed place for repair.sh; dropped once that journal is gone. #1848 O-R1: written whole or not at all (temp file, sync, then ln).
 readonly marker_path="$repo_dir/.orbit-restore-pending"; marker_new=false
 marker_names() { local named=""; [[ -f "$marker_path" && ! -L "$marker_path" ]] && { IFS= read -r named <"$marker_path"; } 2>/dev/null; printf '%s' "$named"; }
 drop_marker() { local named; named="$(marker_names)"; [[ -n "$named" && ! -e "$named" && ! -L "$named" ]] || return 0; rm -f -- "$marker_path" || true; }
@@ -39,6 +39,8 @@ read_environment_value() {
       # A CRLF .env-orbit is valid; drop the CR.
       value="${line#*=}"
       value="${value%$'\r'}"
+      # Compose drops blanks between the "=" and the value; so do we.
+      value="${value#"${value%%[![:blank:]]*}"}"
       # Read the value the way Compose's env-file parser does: a trailing
       # comment (spaces or tabs, then "#", to the end) comes off, then
       # trailing spaces and tabs, then one pair of matching quotes. Otherwise
@@ -151,7 +153,18 @@ require_deployment() {
 # key back, or puts back "no key" (#1420).
 # shellcheck disable=SC2317  # import-recovery-bundle.sh carries it unused
 require_live_key() {
+  refuse_dangling_key
   [[ -f "$secrets_directory/document-kek" && ! -L "$secrets_directory/document-kek" ]] || fail 'preflight/key failed; the configured document key is missing.'
+}
+
+# A dangling document-key link is neither a key nor its absence: name the link and how to put
+# the key back, never only "the key is missing" (#1536 O-F2, X-F3; #1603 O-S1, ops-2). The two
+# recovery paths pass `recovery`: they put the key back themselves (#1901 O-S2).
+refuse_dangling_key() {
+  if [[ -L "$secrets_directory/document-kek" && ! -e "$secrets_directory/document-kek" ]]; then
+    [[ "${1:-}" != recovery ]] || fail 'preflight/key failed; .orbit-secrets/document-kek is a link to a file that does not exist. This recovery puts the key back itself, so remove the link and run again: rm .orbit-secrets/document-kek, then run again.'
+    fail 'preflight/key failed; .orbit-secrets/document-kek is a link to a file that does not exist, so the key file is missing. Remove the link and restore the document key from your kept copy of the secrets directory: rm .orbit-secrets/document-kek && install -m 0600 /path/to/your/copy/document-kek .orbit-secrets/document-kek, then run again.'
+  fi
 }
 
 # Who owns what the engine writes (#1210 D5, #1258). The one-off runs as the
@@ -247,6 +260,32 @@ wait_for_health() {
     sleep 1
   done
 }
+# #1848 O-S1, called by restore.sh only: once a restore or --finish has
+# succeeded, ask the restored app whether outgoing mail is set up, with
+# repair's rule (mail_sending_gate_holds):
+# exactly one answer line, exit 0, source imported or ui. Anything else, a
+# failed exec or a timeout prints one line saying the SMTP password may have
+# to be entered again. Never changes the exit status; no copy is kept.
+# shellcheck disable=SC2317  # only restore.sh calls it
+mail_sending_notice() {
+  local answer project seconds="${ORBIT_RESTORE_MAIL_STATUS_SECONDS:-30}"
+  [[ "$seconds" =~ ^[1-9][0-9]{0,3}$ ]] || seconds=30
+  if project="$(derive_compose_project_name)" &&
+    answer="$(set -o pipefail
+      { timeout --signal=TERM --kill-after=1s "$seconds" \
+        docker compose --project-name "$project" --env-file "$environment_file" \
+        exec -T orbit-app node /opt/orbit/cli/orbit.js mail-sending-status </dev/null 2>/dev/null; } |
+        head -c 257 && printf x)"; then
+    answer="${answer%x}"
+    answer="${answer%$'\n'}"
+    if ((${#answer} <= 256)) &&
+      [[ "$answer" =~ ^mail-sending\ source=(imported|ui|none)\ imported-from-environment=(true|false)$ ]] &&
+      [[ "${BASH_REMATCH[1]}" != none ]]; then
+      return 0
+    fi
+  fi
+  printf '%s\n' "Orbit restore: outgoing mail is not set up on the restored data (or Orbit could not confirm it). If this backup was taken before the update that moved the SMTP password into Orbit's Mail settings, that password was deleted from the server and is not in the backup: enter it again in Administration > Mail." >&2
+}
 # --- End of the shared functions. -------------------------------------------
 
 yes_flag=() && recover=false && finish=false && backup_file=""
@@ -272,7 +311,7 @@ if [[ "$finish" == true ]]; then
   engine_host_identity
   run_engine "" restore --finish </dev/null || exit $?
   drop_marker
-  exit 0
+  mail_sending_notice; exit 0
 fi
 if [[ "$recover" == true ]]; then
   [[ -z "$backup_file" && "${#yes_flag[@]}" == 0 ]] || fail 'usage failed; --recover does not accept a new backup bundle.'
@@ -288,7 +327,7 @@ require_deployment health
 # A dangling document-key link is neither a key nor its absence: refuse it before Orbit is
 # touched, naming the link and what to do (#1536 O-F2, X-F3). It goes before the generic key
 # check, which follows the link and would only say the key is missing.
-[[ ! -L "$secrets_directory/document-kek" || -e "$secrets_directory/document-kek" ]] || fail 'preflight/key failed; .orbit-secrets/document-kek is a link to a file that does not exist. Remove the link and run again.'
+if [[ "$recover" == true ]]; then refuse_dangling_key recovery; else refuse_dangling_key; fi
 [[ "$recover" == true ]] || require_live_key
 engine_host_identity
 [[ "$recover" == true ]] || run_engine "$backup_file" restore --preflight /orbit-input/bundle.tar </dev/null || exit $?
@@ -313,8 +352,8 @@ restart_app() {
 trap restart_app EXIT
 marked="$(marker_names)"
 [[ -n "$marked" || ! ( -e "$marker_path" || -L "$marker_path" ) ]] || fail 'checkpoint/marker failed; .orbit-restore-pending in this folder is not a readable restore marker, so Orbit was not stopped. Check it, and remove it only if no restore is unfinished.'
-[[ -z "$marked" || "$marked" == "$journal_path" ]] || { [[ ! -e "$marked" && ! -L "$marked" ]] || fail "checkpoint/marker failed; an earlier restore is unfinished (its journal is $marked), so Orbit was not stopped. Run bash scripts/restore.sh --recover with ORBIT_BACKUP_DIR set to that journal's folder."; rm -f -- "$marker_path"; }
-[[ -e "$marker_path" ]] || { (set -o noclobber; printf '%s\n' "$journal_path" >"$marker_path") 2>/dev/null || fail 'checkpoint/marker failed; could not write the restore marker, so Orbit was not stopped.'; marker_new=true; }
+[[ -z "$marked" || "$marked" == "$journal_path" ]] || { [[ ! -e "$marked" && ! -L "$marked" ]] || { marked_dir="${marked%/.orbit-restore/restore.journal}"; marked_hint="Set ORBIT_BACKUP_DIR to the backups folder that holds it and run bash scripts/restore.sh --recover"; [[ -z "$marked_dir" || "$marked_dir" == "$marked" ]] || marked_hint="Run ORBIT_BACKUP_DIR=$(printf '%q' "$marked_dir") bash scripts/restore.sh --recover"; fail "checkpoint/marker failed; an earlier restore is unfinished (its journal is $marked), so Orbit was not stopped. $marked_hint"; }; rm -f -- "$marker_path"; }
+[[ -e "$marker_path" ]] || { { marker_temporary="$(mktemp "$marker_path.XXXXXX")" && chmod "$(printf '%o' "$((0666 & ~0$(umask)))")" "$marker_temporary" && printf '%s\n' "$journal_path" >"$marker_temporary" && sync -- "$marker_temporary" && ln -- "$marker_temporary" "$marker_path"; } 2>/dev/null && marker_written=0 || marker_written=$?; rm -f -- "${marker_temporary:-}" 2>/dev/null || true; ((marker_written == 0)) || fail 'checkpoint/marker failed; could not write the restore marker, so Orbit was not stopped.'; marker_new=true; }
 compose stop orbit-app >/dev/null 2>&1 || fail 'checkpoint/stop failed; Orbit was not stopped for a consistent recovery point.'
 app_stopped=true
 status=0
@@ -329,7 +368,7 @@ if [[ "$status" == 0 && -f "$journal_path" ]]; then
   if compose start orbit-app >/dev/null 2>&1 && wait_for_health; then
     run_engine "" restore --finish </dev/null ||
       fail 'finish failed; Orbit is running the restored data, but the restore journal and checkpoint could not be removed; run bash scripts/restore.sh --finish.'
-    exit 0
+    mail_sending_notice; exit 0
   fi
   compose stop orbit-app >/dev/null 2>&1 || printf 'Orbit could not be stopped again.\n' >&2
   printf '%s\n' "$keep_stopped_message" >&2
@@ -341,4 +380,4 @@ if [[ -f "$journal_path" ]]; then
 fi
 compose start orbit-app >/dev/null 2>&1 || fail 'health failed; Orbit could not be started again.'
 wait_for_health || fail 'health failed; Orbit did not become healthy after the restore.'
-exit "$status"
+[[ "$status" != 0 || "$recover" == true ]] || mail_sending_notice; exit "$status"

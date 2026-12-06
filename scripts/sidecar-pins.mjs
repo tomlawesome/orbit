@@ -20,8 +20,15 @@
 //      resolves elsewhere. Remedy: re-pin both places, which `sync` does.
 //   2. The pinned image's own packages are stale. The digest is still current
 //      but its distribution has published fixes since it was built. There is
-//      nothing to re-pin to: either upstream rebuilds, or the finding becomes
-//      a named expiring entry in the policy's `exceptions[]` (see #740).
+//      nothing to re-pin to: either upstream rebuilds, or each pending upgrade
+//      becomes a named expiring entry in the policy's `exceptions[]` (#740,
+//      #1950). The entry has `kind: "stale-package"` and names `image` (the
+//      pin's tag), `package`, `installedVersion` and `availableVersion`, plus
+//      `owner`, `rationale`, `expiresOn` and `trackingIssue`. An upgrade is
+//      covered only when all four naming fields match, so a newer available
+//      version, or an unparseable upgrade line, is still stale. When every
+//      pending upgrade is covered the status is `excepted`, which is not
+//      behind; an entry that matches nothing is reported as unused.
 //   3. Upstream has published a newer stable release, and the tag we pinned
 //      has *not* moved -- it still resolves to exactly the manifest we think
 //      it does, so axis 1 has nothing to say. A digest pin only ever answers
@@ -35,6 +42,19 @@
 //      nothing to compare, so this axis is skipped for it; a pre-release or
 //      differently-suffixed tag (`-rc*`, `-SNAPSHOT`, `-rocm`, `-slim`, ...)
 //      is never offered as the upgrade.
+//
+//      A newer release is required only once its image is at least
+//      MINIMUM_RELEASE_AGE_DAYS old (#1997), the rule version bumps follow: a
+//      minimum release age, as Renovate's `minimumReleaseAge`. The age is the
+//      `created` time in the tag's linux/amd64 image config. Newer releases
+//      are asked about newest first; the first old-enough one is the required
+//      release (`behind`). When every newer release is younger, the status is
+//      `cooling`: not behind and not blind, naming the newest young release
+//      (`coolingVersion`, `coolingTag`) and when it becomes required
+//      (`requiredFrom`). It fails strict: an unreadable build time is
+//      `unreachable`; a missing, unparsable or future time counts as old
+//      enough; after 10 young releases the next is required unasked.
+//      `--red` runs this axis with the age rule switched off.
 //
 // `sync` order (#1551): move the pin first, then sync. `sync` records the tag's
 // current index digest and today's date only when the pinned digest is that
@@ -77,6 +97,27 @@ const REGISTRY_FETCH_TIMEOUT_MS = 30_000;
 // tags, so this is a real cap, not a formality, but still far more than any
 // repo here has ever needed.
 const MAX_TAG_LIST_PAGES = 20;
+
+// The standing rule for version bumps: take the newest release that is at
+// least 3 days old, unless a newer one fixes a vulnerability (owner,
+// 2026-10-28). The upstream-release axis follows the same rule (#1997); a
+// vulnerable pin is the image scan's job, not this check's.
+export const MINIMUM_RELEASE_AGE_DAYS = 3;
+const MINIMUM_RELEASE_AGE_MS = MINIMUM_RELEASE_AGE_DAYS * 24 * 60 * 60 * 1000;
+// Fail strict, never open: at most this many newer releases are asked for
+// their build time; if every one is young, the next older is required unasked.
+const MAX_RELEASES_ASKED = 10;
+// An ISO 8601 date-time with an explicit zone; anything else is not trusted.
+const ISO_DATE_TIME_PATTERN =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/iu;
+// Every manifest and index media type a tag can resolve to, so the registry
+// never down-converts or refuses.
+const MANIFEST_ACCEPT = [
+  "application/vnd.oci.image.index.v1+json",
+  "application/vnd.docker.distribution.manifest.list.v2+json",
+  "application/vnd.oci.image.manifest.v1+json",
+  "application/vnd.docker.distribution.manifest.v2+json",
+].join(", ");
 
 // A pre-release marker never worth offering as an upgrade, wherever it lands
 // among a tag's hyphen-separated segments.
@@ -135,6 +176,21 @@ export function pendingUpgrades(manager, output) {
     return lines.filter((line) => line.startsWith("Inst "));
   }
   return [];
+}
+
+const APK_UPGRADE = /^\(\d+\/\d+\) Upgrading (\S+) \((\S+) -> (\S+)\)\s*$/u;
+const APT_UPGRADE = /^Inst (\S+) \[([^\]]+)\] \((\S+)(?: [^)]*)?\)/u;
+
+/**
+ * Split one pending-upgrade line into package, installed and available
+ * version, or null when the line has a shape we do not recognise (which is
+ * then never covered by an exception).
+ */
+export function parseUpgradeLine(manager, line) {
+  const match = (manager === "apk" ? APK_UPGRADE : APT_UPGRADE).exec(line);
+  return match
+    ? { package: match[1], installedVersion: match[2], availableVersion: match[3] }
+    : null;
 }
 
 /**
@@ -330,8 +386,7 @@ function nextTagsPageUrl(linkHeader, registryHost) {
  * this tool pins is public, so no credential is needed to read its tag list.
  * Works against Docker Hub and GHCR.
  */
-export async function dockerListTags(repository) {
-  const { repoPath, registryHost, tokenUrl } = registryForRepository(repository);
+async function anonymousRegistryToken(repository, tokenUrl) {
   const tokenResponse = await fetch(tokenUrl, {
     signal: AbortSignal.timeout(REGISTRY_FETCH_TIMEOUT_MS),
   });
@@ -345,6 +400,12 @@ export async function dockerListTags(repository) {
   if (!token) {
     throw new Error(`registry did not return an anonymous token for ${repository}`);
   }
+  return token;
+}
+
+export async function dockerListTags(repository) {
+  const { repoPath, registryHost, tokenUrl } = registryForRepository(repository);
+  const token = await anonymousRegistryToken(repository, tokenUrl);
 
   const tags = [];
   let url = `${registryHost}/v2/${repoPath}/tags/list?n=100`;
@@ -363,6 +424,47 @@ export async function dockerListTags(repository) {
     pages += 1;
   }
   return tags;
+}
+
+/**
+ * When a tag's image was built: the `created` field of its linux/amd64 image
+ * config, read through the registry v2 HTTP API with an anonymous token (tag
+ * manifest or index -> linux/amd64 manifest -> config blob). A
+ * single-architecture image (a plain manifest) is read directly. Any HTTP or
+ * network failure throws; a config with no `created` returns "", which the
+ * caller does not trust.
+ */
+export async function dockerTagPublishedAt(repository, tag) {
+  const { repoPath, registryHost, tokenUrl } = registryForRepository(repository);
+  const token = await anonymousRegistryToken(repository, tokenUrl);
+  const getJson = async (path, what) => {
+    const response = await fetch(`${registryHost}/v2/${repoPath}/${path}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: MANIFEST_ACCEPT },
+      signal: AbortSignal.timeout(REGISTRY_FETCH_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      throw new Error(`${repository}:${tag} ${what} request failed: HTTP ${response.status}`);
+    }
+    return response.json();
+  };
+
+  let manifest = await getJson(`manifests/${encodeURIComponent(tag)}`, "manifest");
+  if (Array.isArray(manifest?.manifests)) {
+    const platform = manifest.manifests.find(
+      (entry) =>
+        entry?.platform?.os === "linux" && entry?.platform?.architecture === "amd64",
+    );
+    if (typeof platform?.digest !== "string") {
+      throw new Error(`${repository}:${tag} has no linux/amd64 image in its index`);
+    }
+    manifest = await getJson(`manifests/${platform.digest}`, "linux/amd64 manifest");
+  }
+  const configDigest = manifest?.config?.digest;
+  if (typeof configDigest !== "string") {
+    throw new Error(`${repository}:${tag} has a manifest with no image config`);
+  }
+  const config = await getJson(`blobs/${configDigest}`, "image config");
+  return typeof config?.created === "string" ? config.created : "";
 }
 
 // --- Axis 0: drift between the two places a pin lives ------------------------
@@ -463,7 +565,7 @@ async function checkTag(entry, resolveTag) {
 
 // --- Axis 2: are the pinned image's own packages behind? ---------------------
 
-async function checkPackages(entry, simulatePackages) {
+async function checkPackages(entry, simulatePackages, exceptions = []) {
   let simulation;
   try {
     simulation = await simulatePackages(entry.reference);
@@ -492,14 +594,75 @@ async function checkPackages(entry, simulatePackages) {
       status: "current",
       manager,
       pending,
+      covered: [],
+      unused: exceptions
+        .filter((exception) => exception.kind === "stale-package" && exception.image === entry.tag)
+        .map((exception) => ({
+          package: exception.package,
+          installedVersion: exception.installedVersion,
+          availableVersion: exception.availableVersion,
+          expiresOn: exception.expiresOn,
+          trackingIssue: exception.trackingIssue,
+        })),
       summary: `packages are current for the release ${entry.tag} was built from`,
+    };
+  }
+  const own = exceptions.filter(
+    (exception) => exception.kind === "stale-package" && exception.image === entry.tag,
+  );
+  const used = new Set();
+  const covered = [];
+  const uncovered = [];
+  for (const line of pending) {
+    const parsed = parseUpgradeLine(manager, line);
+    const match = parsed
+      ? own.find(
+          (exception) =>
+            exception.package === parsed.package &&
+            exception.installedVersion === parsed.installedVersion &&
+            exception.availableVersion === parsed.availableVersion,
+        )
+      : undefined;
+    if (match) {
+      used.add(match);
+      covered.push({
+        line,
+        package: match.package,
+        installedVersion: match.installedVersion,
+        availableVersion: match.availableVersion,
+        expiresOn: match.expiresOn,
+        trackingIssue: match.trackingIssue,
+      });
+    } else {
+      uncovered.push(line);
+    }
+  }
+  const unused = own
+    .filter((exception) => !used.has(exception))
+    .map((exception) => ({
+      package: exception.package,
+      installedVersion: exception.installedVersion,
+      availableVersion: exception.availableVersion,
+      expiresOn: exception.expiresOn,
+      trackingIssue: exception.trackingIssue,
+    }));
+  if (uncovered.length === 0) {
+    return {
+      status: "excepted",
+      manager,
+      pending: [],
+      covered,
+      unused,
+      summary: `${covered.length} package upgrade(s) are available inside the pinned image, all covered by named expiring exceptions`,
     };
   }
   return {
     status: "stale",
     manager,
-    pending,
-    summary: `${pending.length} package upgrade(s) are available inside the pinned image`,
+    pending: uncovered,
+    covered,
+    unused,
+    summary: `${uncovered.length} package upgrade(s) are available inside the pinned image and not covered by an exception`,
   };
 }
 
@@ -514,7 +677,7 @@ async function checkPackages(entry, simulatePackages) {
  * "there was nothing to compare" are different findings with different
  * remedies (none, versus none needed).
  */
-async function checkRelease(entry, listTags) {
+async function checkRelease(entry, listTags, tagPublishedAt, now) {
   const { repository, tagName } = splitTagReference(entry.tag);
   const pinned = parseVersionTag(tagName);
   if (!pinned.valid) {
@@ -551,6 +714,7 @@ async function checkRelease(entry, listTags) {
     };
   }
   let latest = null;
+  const newer = [];
   for (const candidateTag of tags) {
     const candidate = parseVersionTag(candidateTag);
     // Never a rolling tag, never a pre-release, and only ever the same
@@ -558,11 +722,15 @@ async function checkRelease(entry, listTags) {
     // `-full` tags, never a bare release or a `-rocm`/`-slim` build.
     if (!candidate.valid || candidate.rolling || candidate.prerelease) continue;
     if (candidate.variant !== pinned.variant) continue;
+    const release = { versionParts: candidate.versionParts, tag: candidateTag };
     if (!latest || compareVersionParts(candidate.versionParts, latest.versionParts) > 0) {
-      latest = { versionParts: candidate.versionParts, tag: candidateTag };
+      latest = release;
+    }
+    if (compareVersionParts(candidate.versionParts, pinned.versionParts) > 0) {
+      newer.push(release);
     }
   }
-  if (!latest || compareVersionParts(latest.versionParts, pinned.versionParts) <= 0) {
+  if (newer.length === 0) {
     return {
       status: "current",
       pinnedVersion,
@@ -571,19 +739,102 @@ async function checkRelease(entry, listTags) {
       summary: `${repository} has not published a stable release newer than the pinned ${tagName}`,
     };
   }
+
+  // The minimum release age (#1997): newest first, the first release built at
+  // least MINIMUM_RELEASE_AGE_DAYS ago is the required one.
+  newer.sort((a, b) => compareVersionParts(b.versionParts, a.versionParts));
+  const nowMs = now.getTime();
+  let cooling = null;
+  let required = null;
+  let reason = null;
+  for (const [index, release] of newer.entries()) {
+    if (index >= MAX_RELEASES_ASKED) {
+      required = release;
+      reason = "capped";
+      break;
+    }
+    let builtAt;
+    try {
+      builtAt = await tagPublishedAt(repository, release.tag);
+    } catch (error) {
+      return {
+        status: "unreachable",
+        pinnedVersion,
+        latestVersion: null,
+        latestTag: null,
+        summary: `could not read when ${repository}:${release.tag} was built from its registry: ${
+          error instanceof Error ? error.message : "unknown failure"
+        }`,
+      };
+    }
+    const builtMs =
+      typeof builtAt === "string" && ISO_DATE_TIME_PATTERN.test(builtAt)
+        ? Date.parse(builtAt)
+        : Number.NaN;
+    if (!Number.isFinite(builtMs) || builtMs > nowMs) {
+      required = release;
+      reason = "untrusted";
+      break;
+    }
+    if (nowMs - builtMs >= MINIMUM_RELEASE_AGE_MS) {
+      required = release;
+      break;
+    }
+    cooling ??= { ...release, requiredFrom: new Date(builtMs + MINIMUM_RELEASE_AGE_MS) };
+  }
+
+  const coolingFields = {
+    coolingVersion: cooling ? cooling.versionParts.join(".") : null,
+    coolingTag: cooling ? cooling.tag : null,
+    requiredFrom: cooling ? cooling.requiredFrom.toISOString() : null,
+  };
+  const age = `${MINIMUM_RELEASE_AGE_DAYS} days`;
+  const youngNote = cooling
+    ? `${cooling.tag} was published less than ${age} ago and is not yet required (required from ${minuteOf(cooling.requiredFrom)})`
+    : null;
+  if (!required) {
+    return {
+      status: "cooling",
+      pinnedVersion,
+      latestVersion: pinnedVersion,
+      latestTag: tagName,
+      ...coolingFields,
+      summary: `${repository} published ${cooling.tag} less than ${age} ago; it is not required until ${minuteOf(cooling.requiredFrom)}; the pin ${tagName} is the newest release at least ${age} old`,
+    };
+  }
+  const notes = [];
+  if (reason === "untrusted") {
+    notes.push(`its build time could not be trusted, so it is treated as old enough`);
+  }
+  if (reason === "capped") {
+    notes.push(
+      `the ${MAX_RELEASES_ASKED} newer releases above it are all under ${age} old, so it is required without asking its age`,
+    );
+  }
+  if (youngNote) notes.push(youngNote);
   return {
     status: "behind",
     pinnedVersion,
-    latestVersion: latest.versionParts.join("."),
-    latestTag: latest.tag,
-    summary: `${repository} has published ${latest.tag}, newer than the pinned ${tagName}`,
+    latestVersion: required.versionParts.join("."),
+    latestTag: required.tag,
+    ...coolingFields,
+    summary: `${repository} has published ${required.tag}, newer than the pinned ${tagName}${
+      notes.length > 0 ? `; ${notes.join("; ")}` : ""
+    }`,
   };
+}
+
+/** An ISO 8601 time to the minute, e.g. `2026-11-30T21:00Z`. */
+function minuteOf(date) {
+  return `${date.toISOString().slice(0, 16)}Z`;
 }
 
 // --- The check ---------------------------------------------------------------
 
 const BEHIND_STATUSES = new Set(["drifted", "moved", "index-pin", "stale", "behind"]);
 const BLIND_STATUSES = new Set(["unreachable", "no-package-manager"]);
+// `cooling` is in neither set on purpose: a newer release younger than the
+// minimum release age is not required yet, so the run exits as if current.
 
 const SKIPPED_TAG_AXIS = {
   status: "skipped",
@@ -608,9 +859,9 @@ const SKIPPED_RELEASE_AXIS = {
 };
 
 /**
- * Run the axes over every covered entry. `resolveTag`, `simulatePackages` and
- * `listTags` are injectable so the unit tests can run every axis without
- * docker or a real registry.
+ * Run the axes over every covered entry. `resolveTag`, `simulatePackages`,
+ * `listTags`, `tagPublishedAt` and `now` are injectable so the unit tests can
+ * run every axis without docker, a real registry or the real clock.
  */
 export async function checkPins({
   policy,
@@ -618,6 +869,8 @@ export async function checkPins({
   resolveTag = dockerResolveTag,
   simulatePackages = dockerSimulatePackages,
   listTags = dockerListTags,
+  tagPublishedAt = dockerTagPublishedAt,
+  now = new Date(),
   packages = false,
   offline = false,
   drift = true,
@@ -631,11 +884,13 @@ export async function checkPins({
         ? checkDrift(entry, repoDir)
         : { status: "skipped", files: [], summary: "not checked" },
       tag: offline ? SKIPPED_TAG_AXIS : await checkTag(entry, resolveTag),
-      release: offline ? SKIPPED_RELEASE_AXIS : await checkRelease(entry, listTags),
+      release: offline
+        ? SKIPPED_RELEASE_AXIS
+        : await checkRelease(entry, listTags, tagPublishedAt, now),
       packages:
         offline || !packages
           ? SKIPPED_PACKAGE_AXIS
-          : await checkPackages(entry, simulatePackages),
+          : await checkPackages(entry, simulatePackages, policy.exceptions ?? []),
     };
     images.push({
       name: entry.name,
@@ -725,23 +980,43 @@ export function renderReport(result) {
     }
 
     lines.push(`- **Upstream release**: ${image.axes.release.summary}`);
-    if (image.axes.release.status === "behind") {
-      lines.push(`  - pinned release: \`${image.axes.release.pinnedVersion}\``);
+    const release = image.axes.release;
+    if (release.status === "behind") {
+      lines.push(`  - pinned release: \`${release.pinnedVersion}\``);
       lines.push(
-        `  - latest release: \`${image.axes.release.latestVersion}\` (\`${image.axes.release.latestTag}\`)`,
+        `  - required release: \`${release.latestVersion}\` (\`${release.latestTag}\`), the newest at least ${MINIMUM_RELEASE_AGE_DAYS} days old`,
       );
+      const younger = release.coolingTag
+        ? ` Do not take \`${release.coolingTag}\`: it is newer but not yet required (required from \`${release.requiredFrom}\`).`
+        : "";
       lines.push(
-        "  - Remedy: bump the tag to the new release, resolve its digest, and run `node scripts/sidecar-pins.mjs sync` to pin both places.",
+        `  - Remedy: bump the tag to \`${release.latestTag}\`, resolve its digest, and run \`node scripts/sidecar-pins.mjs sync\` to pin both places.${younger}`,
+      );
+    }
+    if (release.status === "cooling") {
+      lines.push(`  - pinned release: \`${release.pinnedVersion}\``);
+      lines.push(
+        `  - cooling release: \`${release.coolingVersion}\` (\`${release.coolingTag}\`), not required until \`${release.requiredFrom}\``,
       );
     }
 
     lines.push(`- **Packages inside the pin**: ${image.axes.packages.summary}`);
+    for (const covered of image.axes.packages.covered ?? []) {
+      lines.push(
+        `  - covered: ${covered.package} (${covered.installedVersion} -> ${covered.availableVersion}), exception expires ${covered.expiresOn}, tracking issue #${covered.trackingIssue}`,
+      );
+    }
     for (const pending of image.axes.packages.pending) {
       lines.push(`  - ${pending}`);
     }
+    for (const unused of image.axes.packages.unused ?? []) {
+      lines.push(
+        `  - note: unused exception for ${unused.package} (${unused.installedVersion} -> ${unused.availableVersion}), tracking issue #${unused.trackingIssue}; it matches no pending upgrade and can be removed`,
+      );
+    }
     if (image.axes.packages.status === "stale") {
       lines.push(
-        "  - Remedy: none here. The tag has not moved, so there is nothing to re-pin to. Wait for upstream to rebuild, or record a named, expiring entry in the policy's `exceptions[]` with an owner and a tracking issue (#740).",
+        "  - Remedy: none here. The tag has not moved, so there is nothing to re-pin to. Wait for upstream to rebuild, or record one named, expiring entry per upgrade in the policy's `exceptions[]`: `kind: \"stale-package\"` with `image`, `package`, `installedVersion`, `availableVersion`, `owner`, `rationale`, `expiresOn` and `trackingIssue` (#740, #1950). A newer available version needs a new entry.",
       );
     }
     lines.push("");
@@ -759,6 +1034,12 @@ export function renderReport(result) {
             ? "Every checked pin is in step with its upstream tag, the newest release upstream has published, and its own packages."
             : "Every checked pin matches the policy, is still the current manifest of its tag, and is not behind the newest release upstream has published. The packages inside each pin were not checked.",
   );
+  if (!result.behind && result.images.some((image) => image.axes.release.status === "cooling")) {
+    lines.push("");
+    lines.push(
+      `A release published less than ${MINIMUM_RELEASE_AGE_DAYS} days ago is not required yet (#1997); see "cooling release" above for when it will be.`,
+    );
+  }
   lines.push("");
   return `${lines.join("\n")}\n`;
 }
@@ -929,6 +1210,10 @@ async function runTagRedCheck({ policy, repoDir, resolveTag, entry, today, write
     },
     repoDir,
     resolveTag,
+    // Only the tag axis is under test here; the release axis must not reach
+    // a registry for tags or build times it never looks at.
+    listTags: async () => [],
+    tagPublishedAt: async () => new Date(0).toISOString(),
     drift: false,
     packages: false,
     today,
@@ -981,12 +1266,15 @@ async function runReleaseRedCheck({ policy, repoDir, listTags, entries, today, w
   const fakeTagName = `${decremented.join(".")}${parsed.variant ? `-${parsed.variant}` : ""}`;
   const fakeTag = `${repository}:${fakeTagName}`;
   write(
-    `sidecar pins: self-test. Pretending ${entry.tag} is pinned to ${fakeTag}, an older release than it really is, and asking the check whether upstream has published something newer. Nothing is written.\n`,
+    `sidecar pins: self-test. Pretending ${entry.tag} is pinned to ${fakeTag}, an older release than it really is, and asking the check whether upstream has published something newer. The minimum release age rule is switched off for this self-test: every release counts as old enough. Nothing is written.\n`,
   );
   const result = await checkPins({
     policy: { ...policy, containerImages: [{ ...entry, tag: fakeTag }] },
     repoDir,
     listTags,
+    // The age rule is switched off: every release reads as built long ago, so
+    // the self-test proves the version comparison, not today's build times.
+    tagPublishedAt: async () => new Date(0).toISOString(),
     // Only the release axis is under test here; give axis 1 a resolver that
     // never shells out to the real docker CLI, so this half of --red does
     // not depend on Docker being present.
@@ -1040,6 +1328,8 @@ export async function runSidecarPins(argv, deps = {}) {
     resolveTag = dockerResolveTag,
     simulatePackages = dockerSimulatePackages,
     listTags = dockerListTags,
+    tagPublishedAt = dockerTagPublishedAt,
+    now = new Date(),
     today = new Date().toISOString().slice(0, 10),
     write = (text) => process.stdout.write(text),
     writeError = (text) => process.stderr.write(text),
@@ -1126,6 +1416,8 @@ export async function runSidecarPins(argv, deps = {}) {
     resolveTag,
     simulatePackages,
     listTags,
+    tagPublishedAt,
+    now,
     packages: options.packages === true,
     offline: options.offline === true,
     only: options.only,
@@ -1140,7 +1432,7 @@ export async function runSidecarPins(argv, deps = {}) {
 
   if (result.exitCode === 1) {
     writeError(
-      "sidecar pins: at least one pin is behind. A moved tag, or a tag behind on releases, is re-pinned with `node scripts/sidecar-pins.mjs sync`; stale packages inside a current pin have no re-pin remedy and need upstream or a named expiring exception (#740).\n",
+      "sidecar pins: at least one pin is behind. A moved tag, or a tag behind on releases, is re-pinned with `node scripts/sidecar-pins.mjs sync`; stale packages inside a current pin have no re-pin remedy and need upstream or a named expiring `stale-package` exception naming image, package, installedVersion and availableVersion (#740, #1950).\n",
     );
   } else if (result.exitCode === 2) {
     writeError(

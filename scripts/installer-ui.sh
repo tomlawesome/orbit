@@ -3,6 +3,9 @@
 # Shared semantic renderer for the installer command centre. Callers pass only
 # fixed vocabulary values; invalid values are rendered as "unknown" rather
 # than copied into operator-visible output.
+#
+# Needs bash 4.1+: {fd}<> redirections, local -A, fractional read -t and
+# read -N all arrive by 4.1.
 
 installer_ui_mode="plain"
 installer_ui_started_at=0
@@ -100,7 +103,7 @@ installer_ui_safe_field() {
     state:waiting|state:starting|state:running|state:healthy|state:skipped|state:completed|state:blocked|state:failed)
       printf '%s' "$value"
       ;;
-    reason:initial|reason:target|reason:channel|reason:digest|reason:source-revision|reason:semantic-version|reason:revision|reason:configuration|reason:configuration-required|reason:discovery|reason:compose-config|reason:database-image|reason:service-start|reason:status-verified|reason:installed|reason:host-tools|reason:image-identity|reason:assets-verified|reason:configuration-migration|reason:provider-discovery|reason:compose-validation|reason:service-preparation|reason:database-health|reason:application-health|reason:optional-status|reason:deployment-ready|reason:docker-host|reason:image-registry|reason:configuration-failure|reason:provider-unavailable|reason:database-auth-migration|reason:application-startup|reason:health-timeout|reason:optional-unavailable|reason:failure|reason:rollback|reason:repair-unavailable|reason:update-path|reason:folder-moved|reason:unknown)
+    reason:initial|reason:target|reason:channel|reason:digest|reason:source-revision|reason:semantic-version|reason:revision|reason:configuration|reason:configuration-required|reason:discovery|reason:compose-config|reason:database-image|reason:service-start|reason:status-verified|reason:installed|reason:host-tools|reason:image-identity|reason:assets-verified|reason:configuration-migration|reason:provider-discovery|reason:compose-validation|reason:service-preparation|reason:database-health|reason:application-health|reason:optional-status|reason:deployment-ready|reason:docker-host|reason:image-registry|reason:configuration-failure|reason:provider-unavailable|reason:database-auth-migration|reason:application-startup|reason:health-timeout|reason:optional-unavailable|reason:failure|reason:rollback|reason:repair-unavailable|reason:update-path|reason:update-readiness|reason:folder-moved|reason:unknown)
       printf '%s' "$value"
       ;;
     action:begin|action:validate|action:pull|action:inspect|action:fetch|action:configure|action:verify|action:check|action:start|action:wait|action:health|action:skip|action:status|action:complete|action:retry|action:rollback|action:repair|action:continue|action:display|action:abort)
@@ -168,6 +171,36 @@ installer_ui_emit() {
   fi
 }
 
+# Reads one byte from fd $1 with timeout $2 into the caller-named variable $3.
+# Every timed read in this file goes through here (#1967): when read -t's timer
+# fires just as a byte lands, bash returns a status above 128 *and* keeps the
+# byte in the variable (the manual: "read saves any partial input"). Treating
+# every such status as "nothing arrived" dropped that key, which in the prune
+# prompt could turn " yes" or "yeas" into the exact "yes". So the variable is
+# checked before the status is trusted. -N 1 takes the byte whatever it is, so
+# Enter arrives as $'\n' or $'\r', not as an empty string.
+# Returns:
+#   0     a byte (status 0, or above 128 with the variable set). The value can
+#         be empty only on a bash that hands back a NUL byte (5.2 skips NULs
+#         inside read); callers treat an empty byte as no key at all.
+#   >128  a tick: the timer (or a trapped signal) fired with nothing read. The
+#         read's own status is passed through, normally 142.
+#   other EOF or a read error, status passed through.
+# Writes with printf -v, not command substitution; see installer_ui_read_key.
+installer_ui_read_byte() {
+  local __installer_ui_fd="$1" __installer_ui_timeout="$2" __installer_ui_outvar="$3"
+  local __installer_ui_byte="" __installer_ui_status=0
+  IFS= read -r -s -N 1 -t "$__installer_ui_timeout" -u "$__installer_ui_fd" __installer_ui_byte ||
+    __installer_ui_status=$?
+  if ((__installer_ui_status == 0)) ||
+    { ((__installer_ui_status > 128)) && [[ -n "$__installer_ui_byte" ]]; }; then
+    printf -v "$__installer_ui_outvar" '%s' "$__installer_ui_byte"
+    return 0
+  fi
+  printf -v "$__installer_ui_outvar" '%s' ''
+  return "$__installer_ui_status"
+}
+
 # Writes the decoded key name into the caller-named variable $2 rather than
 # printing it for command substitution. A command substitution would fork a
 # subshell per keystroke; a signal delivered to the calling process while that
@@ -177,7 +210,7 @@ installer_ui_emit() {
 installer_ui_read_key() {
   local terminal_fd="$1" outvar="$2" raw_key next read_status=0
 
-  IFS= read -r -s -n 1 -t 0.2 -u "$terminal_fd" raw_key || read_status=$?
+  installer_ui_read_byte "$terminal_fd" 0.2 raw_key || read_status=$?
   if [[ "$read_status" != 0 ]]; then
     if ((read_status > 128)); then
       printf -v "$outvar" '%s' 'timeout'
@@ -185,10 +218,13 @@ installer_ui_read_key() {
     fi
     return "$read_status"
   fi
-  if [[ -z "$raw_key" ]]; then
-    printf -v "$outvar" '%s' 'enter'
-    return 0
-  fi
+  # -N 1 delivers Enter as LF or CR (#1967); an empty byte is a NUL from a
+  # bash that passes NULs through, and must not become a key that edits or
+  # submits an answer.
+  case "$raw_key" in
+    $'\n'|$'\r') printf -v "$outvar" '%s' 'enter'; return 0 ;;
+    '') printf -v "$outvar" '%s' 'ignore'; return 0 ;;
+  esac
   if [[ "$raw_key" != $'\033' ]]; then
     case "$raw_key" in
       $'\004') return 1 ;;
@@ -199,7 +235,7 @@ installer_ui_read_key() {
     return 0
   fi
 
-  if ! IFS= read -r -s -n 1 -t 0.08 -u "$terminal_fd" next; then
+  if ! installer_ui_read_byte "$terminal_fd" 0.08 next; then
     printf -v "$outvar" '%s' 'escape'
     return 0
   fi
@@ -209,14 +245,14 @@ installer_ui_read_key() {
     # value as ordinary text.
     local osc_byte="" osc_index
     for ((osc_index = 0; osc_index < 256; osc_index++)); do
-      if ! IFS= read -r -s -n 1 -t 0.08 -u "$terminal_fd" osc_byte; then
+      if ! installer_ui_read_byte "$terminal_fd" 0.08 osc_byte; then
         printf -v "$outvar" '%s' 'ignore'
         return 0
       fi
       case "$osc_byte" in
         $'\a') printf -v "$outvar" '%s' 'ignore'; return 0 ;;
         $'\033')
-          if IFS= read -r -s -n 1 -t 0.08 -u "$terminal_fd" osc_byte &&
+          if installer_ui_read_byte "$terminal_fd" 0.08 osc_byte &&
             [[ "$osc_byte" == "\\" ]]; then
             printf -v "$outvar" '%s' 'ignore'
           else
@@ -237,7 +273,7 @@ installer_ui_read_key() {
     # from monopolising an input widget indefinitely.
     local prefix="$next" sequence="" final="" sequence_byte="" sequence_index
     for ((sequence_index = 0; sequence_index < 32; sequence_index++)); do
-      if ! IFS= read -r -s -n 1 -t 0.08 -u "$terminal_fd" sequence_byte; then
+      if ! installer_ui_read_byte "$terminal_fd" 0.08 sequence_byte; then
         printf -v "$outvar" '%s' 'ignore'
         return 0
       fi
@@ -297,7 +333,7 @@ installer_ui_read_paste() {
   local terminal_fd="$1" maximum="$2" outvar="$3" byte payload="" marker=$'\033[201~' read_status=0 idle_timeouts=0
   while true; do
     read_status=0
-    IFS= read -r -s -n 1 -t 0.2 -u "$terminal_fd" byte || read_status=$?
+    installer_ui_read_byte "$terminal_fd" 0.2 byte || read_status=$?
     if [[ "$read_status" != 0 ]]; then
       if ((read_status > 128)); then
         [[ "${interrupted:-0}" == 0 ]] || return 130
@@ -309,7 +345,13 @@ installer_ui_read_paste() {
     fi
     idle_timeouts=0
     [[ "$byte" != $'\004' ]] || return 1
-    [[ -n "$byte" ]] || byte=$'\n'
+    # With -N 1 a line break arrives as LF or CR, never empty (#1967); both
+    # become LF, which the control-character check below rejects. An empty
+    # byte (a passed-through NUL) adds nothing.
+    case "$byte" in
+      $'\n'|$'\r') byte=$'\n' ;;
+      '') continue ;;
+    esac
     payload+="$byte"
     if [[ "$payload" == *"$marker" ]]; then
       payload="${payload%"$marker"}"
@@ -481,13 +523,107 @@ installer_ui_select() {
   done
 }
 
+# Display width of $1 in terminal columns, set in installer_ui_width_result (no
+# subshell). wcwidth-style lookup (Markus Kuhn's wcwidth.c): characters whose
+# Unicode East Asian Width is W or F (ranges below, Unicode 15.1, lo hi pairs)
+# take two columns, everything else one. Combining and zero-width characters
+# are not handled.
+installer_ui_wide_ranges=(
+  0x1100 0x115F 0x231A 0x231B 0x2329 0x232A 0x23E9 0x23EC 0x23F0 0x23F0
+  0x23F3 0x23F3 0x25FD 0x25FE 0x2614 0x2615 0x2648 0x2653 0x267F 0x267F
+  0x2693 0x2693 0x26A1 0x26A1 0x26AA 0x26AB 0x26BD 0x26BE 0x26C4 0x26C5
+  0x26CE 0x26CE 0x26D4 0x26D4 0x26EA 0x26EA 0x26F2 0x26F3 0x26F5 0x26F5
+  0x26FA 0x26FA 0x26FD 0x26FD 0x2705 0x2705 0x270A 0x270B 0x2728 0x2728
+  0x274C 0x274C 0x274E 0x274E 0x2753 0x2755 0x2757 0x2757 0x2795 0x2797
+  0x27B0 0x27B0 0x27BF 0x27BF 0x2B1B 0x2B1C 0x2B50 0x2B50 0x2B55 0x2B55
+  0x2E80 0x2E99 0x2E9B 0x2EF3 0x2F00 0x2FD5 0x2FF0 0x303E 0x3041 0x3096
+  0x3099 0x30FF 0x3105 0x312F 0x3131 0x318E 0x3190 0x31E3 0x31EF 0x321E
+  0x3220 0x3247 0x3250 0x4DBF 0x4E00 0xA48C 0xA490 0xA4C6 0xA960 0xA97C
+  0xAC00 0xD7A3 0xF900 0xFAFF 0xFE10 0xFE19 0xFE30 0xFE52 0xFE54 0xFE66
+  0xFE68 0xFE6B 0xFF01 0xFF60 0xFFE0 0xFFE6 0x16FE0 0x16FE4 0x16FF0 0x16FF1
+  0x17000 0x187F7 0x18800 0x18CD5 0x18D00 0x18D08 0x1AFF0 0x1AFF3
+  0x1AFF5 0x1AFFB 0x1AFFD 0x1AFFE 0x1B000 0x1B122 0x1B132 0x1B132
+  0x1B150 0x1B152 0x1B155 0x1B155 0x1B164 0x1B167 0x1B170 0x1B2FB
+  0x1F004 0x1F004 0x1F0CF 0x1F0CF 0x1F18E 0x1F18E 0x1F191 0x1F19A
+  0x1F200 0x1F202 0x1F210 0x1F23B 0x1F240 0x1F248 0x1F250 0x1F251
+  0x1F260 0x1F265 0x1F300 0x1F320 0x1F32D 0x1F335 0x1F337 0x1F37C
+  0x1F37E 0x1F393 0x1F3A0 0x1F3CA 0x1F3CF 0x1F3D3 0x1F3E0 0x1F3F0
+  0x1F3F4 0x1F3F4 0x1F3F8 0x1F43E 0x1F440 0x1F440 0x1F442 0x1F4FC
+  0x1F4FF 0x1F53D 0x1F54B 0x1F54E 0x1F550 0x1F567 0x1F57A 0x1F57A
+  0x1F595 0x1F596 0x1F5A4 0x1F5A4 0x1F5FB 0x1F64F 0x1F680 0x1F6C5
+  0x1F6CC 0x1F6CC 0x1F6D0 0x1F6D2 0x1F6D5 0x1F6D7 0x1F6DC 0x1F6DF
+  0x1F6EB 0x1F6EC 0x1F6F4 0x1F6FC 0x1F7E0 0x1F7EB 0x1F7F0 0x1F7F0
+  0x1F90C 0x1F93A 0x1F93C 0x1F945 0x1F947 0x1F9FF 0x1FA70 0x1FA7C
+  0x1FA80 0x1FA88 0x1FA90 0x1FABD 0x1FABF 0x1FAC5 0x1FACE 0x1FADB
+  0x1FAE0 0x1FAE8 0x1FAF0 0x1FAF8 0x20000 0x2FFFD 0x30000 0x3FFFD
+)
+installer_ui_width_result=0
+installer_ui_width() {
+  local text="$1" c code n=0 i k
+  for ((i = 0; i < ${#text}; i++)); do
+    c="${text:i:1}"
+    printf -v code '%d' "'$c" 2>/dev/null || code=0
+    n=$((n + 1))
+    ((code >= 0x1100)) || continue
+    for ((k = 0; k < ${#installer_ui_wide_ranges[@]}; k += 2)); do
+      ((code >= installer_ui_wide_ranges[k])) || break
+      if ((code <= installer_ui_wide_ranges[k + 1])); then
+        n=$((n + 1))
+        break
+      fi
+    done
+  done
+  installer_ui_width_result=$n
+}
+
+# Cursor echo for a terminal that cannot repaint (TERM=dumb), without escape
+# sequences, as readline does: \b to move left, reprint to move right, and an
+# edit reprints the tail then backs over it. No-op unless plain_echo is set.
+# $4 is the text moved over; \b counts are display columns, not characters.
+installer_ui_plain_move() {
+  [[ "$2" == 1 ]] || return 0
+  if [[ "$3" == back ]]; then
+    local n
+    installer_ui_width "$4"
+    for ((n = 0; n < installer_ui_width_result; n++)); do printf '\b' >&"$1"; done
+  else
+    printf '%s' "$4" >&"$1"
+  fi
+}
+
+# $3 text backed over first, $4 inserted text, $5 tail after the cursor, $6 the
+# removed character (blanked with as many cells as its display width).
+installer_ui_plain_edit() {
+  [[ "$2" == 1 ]] || return 0
+  local n cells=0 blank=0
+  installer_ui_width "$3"
+  for ((n = 0; n < installer_ui_width_result; n++)); do printf '\b' >&"$1"; done
+  printf '%s' "$4$5" >&"$1"
+  if [[ -n "${6:-}" ]]; then
+    installer_ui_width "$6"
+    blank=$installer_ui_width_result
+    for ((n = 0; n < blank; n++)); do printf ' ' >&"$1"; done
+  fi
+  installer_ui_width "$5"
+  cells=$((installer_ui_width_result + blank))
+  for ((n = 0; n < cells; n++)); do printf '\b' >&"$1"; done
+}
+
 installer_ui_read_value() {
   [[ $# -eq 4 ]] || return 2
   local terminal_fd="$1" prompt="$2" maximum="$3" visibility="$4"
-  local value="" saved_state status=0 restore_status=0 interrupted=0 key insert="" cursor=0 tail=0 repaint=1
+  local value="" saved_state status=0 restore_status=0 interrupted=0 key insert="" cursor=0 tail=0 repaint=1 plain_echo=0
   [[ "$maximum" =~ ^[1-9][0-9]{0,5}$ ]] || return 2
   [[ "$visibility" == text || "$visibility" == secret ]] || return 2
   [[ "${TERM:-}" != dumb && "${ORBIT_INSTALLER_PLAIN:-0}" != 1 ]] || repaint=0
+  # Three cases. Repainting terminal: the line is redrawn, arrows move the
+  # cursor. Plain mode on a normal TERM (ORBIT_INSTALLER_PLAIN=1/--plain): no
+  # echo is repainted, the cursor stays at the end, arrow keys are ignored
+  # (#1834). TERM=dumb: visible text is echoed with no escape sequences, arrows
+  # and edits move the cursor by \b and reprint (plain_echo).
+  [[ "$visibility" != text ]] || ((repaint == 1)) || plain_echo=1
+  local arrows=1
+  [[ "${ORBIT_INSTALLER_PLAIN:-0}" != 1 || "${TERM:-}" == dumb ]] || arrows=0
 
   saved_state="$(stty -g <&"$terminal_fd" 2>/dev/null)" || return 1
   # Trap before raw mode, as in installer_ui_select: a signal landing between
@@ -517,19 +653,23 @@ installer_ui_read_value() {
         status=130
         break
         ;;
-      left) ((cursor > 0)) && cursor=$((cursor - 1)) ;;
-      right) ((cursor < ${#value})) && cursor=$((cursor + 1)) ;;
-      home) cursor=0 ;;
-      end) cursor=${#value} ;;
+      left) ((arrows == 0)) && continue; ((cursor > 0)) && { cursor=$((cursor - 1)); installer_ui_plain_move "$terminal_fd" "$plain_echo" back "${value:cursor:1}"; } ;;
+      right) ((arrows == 0)) && continue; ((cursor < ${#value})) && { installer_ui_plain_move "$terminal_fd" "$plain_echo" fwd "${value:cursor:1}"; cursor=$((cursor + 1)); } ;;
+      home) ((arrows == 0)) && continue; installer_ui_plain_move "$terminal_fd" "$plain_echo" back "${value:0:cursor}"; cursor=0 ;;
+      end) ((arrows == 0)) && continue; installer_ui_plain_move "$terminal_fd" "$plain_echo" fwd "${value:cursor}"; cursor=${#value} ;;
       backspace)
         if ((cursor > 0)); then
+          local removed="${value:cursor-1:1}"
           value="${value:0:cursor-1}${value:cursor}"
           cursor=$((cursor - 1))
+          installer_ui_plain_edit "$terminal_fd" "$plain_echo" "$removed" "" "${value:cursor}" "$removed"
         fi
         ;;
       delete)
         if ((cursor < ${#value})); then
+          local removed="${value:cursor:1}"
           value="${value:0:cursor}${value:cursor+1}"
+          installer_ui_plain_edit "$terminal_fd" "$plain_echo" "" "" "${value:cursor}" "$removed"
         fi
         ;;
       paste-start)
@@ -539,6 +679,7 @@ installer_ui_read_value() {
         }
         value="${value:0:cursor}${insert}${value:cursor}"
         cursor=$((cursor + ${#insert}))
+        installer_ui_plain_edit "$terminal_fd" "$plain_echo" "" "$insert" "${value:cursor}" ""
         ;;
       char:*)
         insert="${key#char:}"
@@ -548,13 +689,15 @@ installer_ui_read_value() {
         }
         value="${value:0:cursor}${insert}${value:cursor}"
         cursor=$((cursor + ${#insert}))
+        installer_ui_plain_edit "$terminal_fd" "$plain_echo" "" "$insert" "${value:cursor}" ""
         ;;
       *) ;;
     esac
 
     if [[ "$visibility" == text && "$repaint" == 1 ]]; then
       printf '\r\033[2K%s%s' "$prompt" "$value" >&"$terminal_fd"
-      tail=$((${#value} - cursor))
+      installer_ui_width "${value:cursor}"
+      tail=$installer_ui_width_result
       ((tail == 0)) || printf '\033[%dD' "$tail" >&"$terminal_fd"
     fi
   done

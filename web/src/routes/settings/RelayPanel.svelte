@@ -4,10 +4,10 @@
   import { dayMonth, plural } from "$lib/format.js";
   import { createArm } from "$lib/arm.js";
   import { ADMIN_PAUSED_WORDS, copyRelayAddress, relayAddressLabel } from "$lib/relay-address.js";
-  import { ROTATE_UNCHANGED, ROTATE_UNKNOWN, addSender, readRelay, removeSender, rotateRelay, rotateRelayReconciled, sendSenderCheck } from "$lib/data/workspace.js";
+  import { ROTATE_ALREADY_CHANGED, ROTATE_LIMITED, ROTATE_NOT_CONFIRMED, ROTATE_UNCHANGED, ROTATE_UNKNOWN, WorkspaceError, addSender, readRelay, removeSender, rotateRelay, rotateRelayReconciled, sendSenderCheck } from "$lib/data/workspace.js";
   import { failureWords } from "$lib/pocket/words.js";
   import {
-    checkRow, LINK_CHECKED, LINK_FAILED, alreadyCheckedWords, refusalWords, SENDING, sentWords,
+    checkRow, linkCheckedWords, LINK_FAILED, alreadyCheckedWords, refusalWords, SENDING, sentWords,
     withLearnt, ADD, ADD_PLACEHOLDER, AT_LIMIT, atLimit, extraRow, extrasOf, NOT_ADDED, NOT_REMOVED, REMOVE, REMOVE_ARMED, SEND_CHECK,
     removeArmedWords, withCheckSent,
   } from "./mail/sender.js";
@@ -105,6 +105,10 @@
     problemLine?.focus();
   };
 
+  /** #1848 W-R1: over the limits says so; any other refusal is the plain one. @param {unknown} error */
+  const rotateRefusalOf = (error) =>
+    error instanceof WorkspaceError && error.code === "relay_rotation_limited" ? ROTATE_LIMITED : ROTATE_UNCHANGED;
+
   /** @param {"rotate" | "pause" | "resume"} action */
   const act = async (action) => {
     if (shared.working) return;
@@ -114,17 +118,18 @@
     try {
       if (action === "rotate") {
         /* #1810 W-R2: a lost answer is re-read, and the screen says what it shows. */
-        const outcome = await rotateRelayReconciled(relay.address);
+        const before = relay.address;
+        const outcome = await rotateRelayReconciled(before);
         if (outcome.relay) shared.rotated = outcome.relay;
         if (outcome.rotated === null) await refuse(ROTATE_UNKNOWN);
-        else if (!outcome.rotated) await refuse(ROTATE_UNCHANGED);
+        else if (!outcome.rotated) await refuse(outcome.relay && outcome.relay.address !== before ? ROTATE_ALREADY_CHANGED : ROTATE_NOT_CONFIRMED);
       } else {
         shared.rotated = await rotateRelay(action);
       }
-    } catch {
+    } catch (error) {
       /* #1151 W2-R6: the same words as the phone's own copy of this act. */
       await refuse(action === "rotate"
-        ? ROTATE_UNCHANGED
+        ? rotateRefusalOf(error)
         : `not ${action === "pause" ? "paused" : "resumed"} — Orbit could not reach your relay`);
     } finally {
       shared.working = false;
@@ -251,7 +256,7 @@
      it); the phone's layout says it in its own way. */
   onMount(() => {
     if (!live || !landing) return;
-    if (landing === "verified") said = LINK_CHECKED;
+    if (landing === "verified") said = linkCheckedWords(relay);
     if (landing === "unverified") refuse(LINK_FAILED);
     onlanded();
   });
@@ -314,7 +319,7 @@
         <div class="sublabel">Sending addresses</div>
         {#if row && sender}
           <div class="kv"><span>sending from</span><span>{sender.address}</span></div>
-          <div class="kv"><span>sender check</span><b class={row.tone === "warm" ? "warm" : "on"}>{row.says}</b></div>
+          <div class="kv"><span>sender check</span><b class={row.tone === "warm" ? "warm" : "on"}>{row.says}{#if row.link}&#32;· <a href={resolve("/inbox")}>{row.link.text}</a>{/if}</b></div>
         {/if}
         <!-- The extras stand on their own (#1650 review): a member with no
              readable seeded row still lists, removes and adds them. -->

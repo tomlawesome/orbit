@@ -2,7 +2,7 @@
 # default, which is a plain Docker Hub name. CI leaves it empty too: the runner
 # hosts mirror Docker Hub through the image cache (ai/orbit#1510).
 ARG OIDC_BASE_IMAGE_PREFIX=
-FROM ${OIDC_BASE_IMAGE_PREFIX}node:24-alpine@sha256:ec318aabf188af4e5488847eea4b24452650b9917140563e140762526a37f1df
+FROM ${OIDC_BASE_IMAGE_PREFIX}node:24-alpine@sha256:799beaca4211c16c8f7f2694f74cb730473e3eb1828521ffbd3cc618d3db7b22
 
 RUN apk add --no-cache openssl
 

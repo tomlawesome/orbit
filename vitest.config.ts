@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { testWorkers } from "./scripts/test-workers.mjs";
 import { floors } from "./supply-chain/coverage-floors.mjs";
 import { configDefaults, defineConfig, type TestUserConfig } from "vitest/config";
 
@@ -43,6 +44,9 @@ const sharedAliases = {
   ),
 };
 
+// A CI `fast` shard (#1933 103a), e.g. "1/2": see reporters and thresholds below.
+const sharded = Boolean(process.env.ORBIT_TEST_SHARD);
+
 // Written as a typed constant rather than inline: `project` below is declared
 // on TestUserConfig, while a config file's `test` field is typed as the
 // narrower InlineConfig, which omits it. Vitest resolves both out of the same
@@ -60,6 +64,11 @@ const test: TestUserConfig = {
   // keep meaning what it meant before this fold -- no database required. A
   // --project on the command line overrides it.
   project: ["default"],
+  // The local worker cap (#1864). Root level on purpose: Vitest falls back to
+  // the root maxWorkers for every project that sets none, and an explicit
+  // `--maxWorkers` on the command line replaces the root value, which a cap
+  // written inside each project would shadow. CI sets no cap (see the helper).
+  ...testWorkers(),
   projects: [
     {
       resolve: {
@@ -83,17 +92,23 @@ const test: TestUserConfig = {
       test: {
         name: "default",
         environment: "node",
+        // Builds the orbit CLI once per run for the test shims (#1861).
+        globalSetup: ["./scripts/vitest-global-setup.mjs"],
         // One temporary root per test file, removed when the file ends (#654).
         // The suites leaked every mkdtemp they made: ~88k directories filled
         // this host's /tmp and started failing runs with ENOSPC.
         // The second gives every file a usable encryption key verdict (#1405);
         // a file about the key sets its own.
-        setupFiles: ["./tests/support/temp-root.ts", "./tests/support/key-usable.ts"],
+        setupFiles: ["./tests/support/temp-root.ts", "./tests/support/key-usable.ts", "./scripts/vitest-cli-bundle-setup.mjs"],
         // Vitest's defaults (5s / 10s) already fail a hung test rather than the
-        // whole job — pinned here, unchanged, so intent is explicit and can't
-        // silently drift. A handful of tests that spawn real subprocesses
-        // already declare their own longer `timeout` and are unaffected.
-        testTimeout: 5_000,
+        // whole job — pinned here so intent is explicit and can't silently
+        // drift. A handful of tests that spawn real subprocesses already
+        // declare their own longer `timeout` and are unaffected.
+        // In CI the test limit is 15 s (#1933, owner decision 81a): the shared
+        // runner is overcommitted and ordinary tests ran past 5 s there. It is
+        // a hang guard, sized like the integration project's below; locally it
+        // stays 5 s so a slow test still shows while it is being written.
+        testTimeout: process.env.CI === "true" ? 15_000 : 5_000,
         hookTimeout: 10_000,
         exclude: [
           ...configDefaults.exclude,
@@ -143,12 +158,16 @@ const test: TestUserConfig = {
           "scripts/corpus/stages-rerun.test.mjs",
           // Same reason: uses node:test. Run by scripts/test-backend.sh.
           "scripts/read-environment-value.test.mjs",
+          // Same reason (A-F4, #1789): uses node:test. Run by scripts/test-backend.sh.
+          "scripts/read-environment-value-blanks.test.mjs",
           // Same reason (#1557): uses node:test. Run by scripts/test-backend.sh.
           "scripts/test-backend-build-path.test.mjs",
           // Same reason (#1793): uses node:test. Run by scripts/test-backend.sh.
           "scripts/test-backend-poppler-precheck.test.mjs",
           // Same reason (#1099): uses node:test. Run by scripts/test-backend.sh.
           "scripts/ci/coverage-floor-check.test.mjs",
+          // Same reason (#1841): uses node:test. Run by scripts/test-backend.sh.
+          "scripts/ci/check-cosign-calls.test.mjs",
           // Same reason (#1681): uses node:test, against the e2e stack's DKIM
           // key stand-in started as a child process. Run by scripts/test-backend.sh.
           "tests/dkim-dns/server.test.mjs",
@@ -171,6 +190,8 @@ const test: TestUserConfig = {
                 "scripts/app-memory-limit-contract.test.mjs",
                 // #1158, #1445: renders the test bed's `docker compose config`.
                 "scripts/dev/test-bed-compose.test.mjs",
+                // #1489: builds tests/greenmail and runs it.
+                "scripts/greenmail-roots.test.mjs",
               ]
             : []),
         ],
@@ -216,7 +237,11 @@ const test: TestUserConfig = {
   //    where every test finished but the process still won't exit (an
   //    open handle — timer, socket, child process). Vitest recommends it
   //    by name for exactly that symptom.
-  reporters: ["default", "hanging-process", "./scripts/vitest-progress-reporter.mjs"],
+  //
+  // A `fast` shard in CI (#1933 103a: ORBIT_TEST_SHARD set) adds "blob", the
+  // file `fast_coverage` merges with `--merge-reports`. The merge run itself
+  // must not set ORBIT_TEST_SHARD: `--merge-reports` refuses "blob".
+  reporters: ["default", "hanging-process", "./scripts/vitest-progress-reporter.mjs", ...(sharded ? ["blob"] : [])],
   coverage: {
     provider: "v8",
     // web/src (#1066): the app's own JavaScript and TypeScript. Svelte
@@ -233,7 +258,9 @@ const test: TestUserConfig = {
       "web/src/lib/door/**",
       "web/src/**/*.d.ts",
     ],
-    reporter: ["text-summary", "json-summary", "html"],
+    // A shard's own report covers half the suite, so it writes only the
+    // summary line; the merge run writes the three as an unsharded run does.
+    reporter: sharded ? ["text-summary"] : ["text-summary", "json-summary", "html"],
     reportsDirectory: "coverage",
     // Ratchet, not target (#302): floors sit at the measured value rounded
     // down, so CI fails on regression and no percentage is a goal in itself.
@@ -242,9 +269,14 @@ const test: TestUserConfig = {
     // gain has to be locked in by raising the floor. Never lower one to make
     // a change pass. Vitest evaluates glob thresholds independently, so the
     // nested src/server/documents/** beside src/server/** is fine.
-    thresholds: Object.fromEntries(
-      Object.entries(floors).map(([key, metrics]) => [`${key}/**`, { ...metrics }]),
-    ),
+    //
+    // Off in a shard run only (#1933 103a): Vitest enforces thresholds on every
+    // run that writes coverage, and a shard sees about half the suite. The
+    // floors are enforced, unchanged, on the merged map: `fast_coverage`'s
+    // `--merge-reports` run reads this config with no shard set.
+    thresholds: sharded
+      ? undefined
+      : Object.fromEntries(Object.entries(floors).map(([key, metrics]) => [`${key}/**`, { ...metrics }])),
   },
 };
 

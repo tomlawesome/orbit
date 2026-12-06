@@ -16,8 +16,9 @@ import {
   writeReminders,
 } from "$lib/data/workspace.js";
 import { rereadAfterLanded } from "$lib/data/landed.js";
+import { renewStepAddress } from "$lib/flight/door-state.js";
 import { disableAlerts, enableAlerts, syncAlerts } from "$lib/push/alerts.js";
-import { alertsWords, intentOf, methodWords, stepUpReturnOf } from "./helm.js";
+import { alertsOutcomeWords, intentOf, methodWords, stepUpReturnOf } from "./helm.js";
 import { signOutOfDevice, signOutOfEveryDevice } from "./sign-out.js";
 
 /** @typedef {{ busy: boolean, problem: string | null }} Card */
@@ -64,6 +65,14 @@ export async function changeMethod(action, { hasPassword, currentPassword, newPa
     }
     if (action === "password_set" || action === "password_change") {
       const result = await writeLocalPassword({ password: newPassword, ...challenge });
+      /* Saved, but the account was marked again in between (#1881): this
+         browser's session is gone and only the hold is left, so the screen
+         does not carry on as if signed in; the door's renew step takes it. */
+      if (result.renew) {
+        location.assign(renewStepAddress(result.renew.refusedAt, "/settings"));
+        card.busy = false;
+        return;
+      }
       outcome = result.changed ? "password changed · every other device was signed out" : "password set";
     } else if (action === "password_remove") {
       await removeLocalPassword(challenge);
@@ -141,8 +150,10 @@ export async function toggleBrowserAlerts(isOn, { card, set, wake = quiet, curly
        read does. currentSubscription() only reports whether the browser still
        holds a subscription object, which stays true even after the server has
        refused it (e.g. it belongs to another account on a shared device). */
-    set(Boolean(await syncAlerts()));
-    card.problem = alertsWords(error, { curly });
+    const now = Boolean(await syncAlerts());
+    set(now);
+    // #1604 b1 W-S1: the words follow the tap and where the switch landed.
+    card.problem = alertsOutcomeWords(error, { turningOn: !isOn, now, curly });
   } finally {
     card.busy = false;
   }

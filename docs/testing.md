@@ -33,7 +33,9 @@ Three runners, and a check lives in the cheapest one that proves it
 - `pnpm test:e2e` runs browser tests against an application that is already
   running.
 - `pnpm test:coverage` produces V8 coverage for the fast suite, for
-  information only.
+  information only. CI measures the coverage floors in `fast_coverage`, from
+  the merged coverage of `fast`'s two shards (#1933); a local run is unsharded
+  and unchanged.
 
 The integration command needs Docker to be running. It never touches the
 developer's own Orbit database, containers or volumes. Every run makes up a
@@ -257,6 +259,16 @@ bash scripts/test-frontend.sh
 bash scripts/test-all.sh
 ```
 
+Run one full suite at a time: the host is shared, and two full runs at once
+push each other past the 5 s test timeout. Without `CI` set, Vitest runs at
+most `min(8, max(1, floor(availableParallelism / 2)))` workers, half the CPUs
+and never more than 8 (#1864). `ORBIT_TEST_WORKERS=<1 to 64>` replaces that cap
+in any environment, and a bad value stops the run at config load; an explicit
+`--maxWorkers` wins over both. CI sets no cap. Before a full run,
+`scripts/test-backend.sh` prints a load warning when the 1-minute load average
+is above the CPU count. A failure that is only a timeout, seen under that
+warning, is re-run once the host is quiet, not trusted.
+
 The frontend script targets `http://127.0.0.1:3000` by default; set
 `PLAYWRIGHT_BASE_URL` to test another non-production deployment. Use
 `ORBIT_SKIP_E2E=true bash scripts/test-all.sh` for the fast static and unit
@@ -356,7 +368,7 @@ Each script's own header holds its full usage.
 | `scripts/test-e2e-local.sh` | Local stack with disposable OIDC and GreenMail sidecars, then Playwright. `--profile local-only` swaps them for an Orbit with no identity provider and runs the short list in `tests/e2e/local-only-specs.txt`, which is what CI's `smoke_local_only` runs too (#916). `--reuse PROJECT` skips the build and `compose up` and runs Playwright against a stack a prior `--keep` run left up, identified by Compose's project/service labels and health-checked first; it never tears that stack down (#947). `--ci-cap` adds the cpu/memory overlay CI's acceptance stack runs under, so a local timing measurement transfers; off by default because an uncapped stack is the faster loop (#1080). **WebKit runs on this host only inside the CI Playwright image** (`mcr.microsoft.com/playwright:v1.63.0-noble`, already pulled): the host lacks WebKit's system packages, and that is not a reason to leave the check to a pipeline. The script does this itself for any run that includes a WebKit project (#1235); `--project desktop-webkit --spec <file>` with `--reuse` runs one file in WebKit alone. A change to a WebKit-affected e2e test is run locally on both WebKit projects before it is pushed; the pipeline is the second check, not the first (owner, 2026-10-06). |
 | `scripts/test-install-acceptance.sh` | Real fresh install to a healthy `/api/health`, asserting `docs/installer-guarantees.md`; OIDC discovery is a fixture, so no provider credentials are needed. |
 | `scripts/test-install-bootstrap.sh` | The direct bootstrap path (not a supported install entry since ADR-0031's 2026-10-04 amendment; `get-orbit.sh` is): fetches `install.sh` over the network from a branch, pipes it to bash, and proves the channel tag resolved to the digest the registry serves right now. Real network and registry; only OIDC discovery is redirected, to the `tests/oidc` sidecar. Non-interactive path only; `--red` proves the digest assertion fires. Runs two ways (#724): weekly, via the `install_bootstrap` job in `.gitlab-ci.yml` (maintenance stage, `INSTALL_BOOTSTRAP=true`), `--red` then the green run in that one job; and green-only, via `verify_bootstrap` in `.github/workflows/publish-from-gitlab.yml`, right after that workflow's `publish` job moves GHCR's `preview` tag, the publication path that can actually invalidate what the harness asserts. |
-| `scripts/test-backup-restore.sh` | Backup and restore acceptance drill. Locally run it with `--own-stack`: it builds the working tree, installs a throwaway deployment (Compose project `orbit-backup-drill`) and removes it on every exit (#1273). Needs a host with no Orbit stack and no `*orbit-db-data` volume. Without the flag it borrows the deployment `.env-orbit` names and never removes it, which is CI's path (#1241). |
+| `scripts/test-backup-restore.sh` | Backup and restore acceptance drill. Locally run it with `--own-stack`: it builds the working tree, installs a throwaway deployment (Compose project `orbit-backup-drill`) and removes it on every exit (#1273). Needs a host with no Orbit stack and no `*orbit-db-data` volume. With `--own-stack` it also uploads a real document through the app (`scripts/ci/upgrade-seed.sh seed`) and downloads it after every restore the drill expects to succeed and after the recovery-bundle import, so a document is proved to decrypt (#1199); needs `jq`. Without the flag it borrows the deployment `.env-orbit` names and never removes it; that path needs a deployment already running, which CI does not start. CI's nightly `backup_drill` job runs it with `--own-stack` (#1927; the borrowed path was #1241's). |
 | `scripts/test-repair-journeys.sh` | Live repair journeys: installs a real stack, breaks it, and proves `repair.sh` recovers it (`--list` shows which journeys are live and which are still absent). |
 | `scripts/test-malware-scanner.sh` | ClamAV detection. |
 | `scripts/test-secret-scan.sh` | Proves the `gitleaks` CI job's full-history scan fires: plants a synthetic secret in a throwaway `mktemp -d` git repo (never committed to Orbit) and asserts detection and redaction. |

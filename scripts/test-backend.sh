@@ -28,6 +28,24 @@ if [[ "$run_tests" == true ]] && { ! command -v pdfinfo > /dev/null 2>&1 || ! co
   exit 1
 fi
 
+# One line when the host is already busy (#1864); never fails the run.
+if [[ "$run_tests" == true ]]; then
+  bash "$repo_dir/scripts/test-load-warning.sh"
+fi
+
+# scripts/greenmail-roots.test.mjs (#1489) reads the GreenMail sidecar image by
+# tag and never builds it, so the build happens here, before the suite, as
+# fast_docker does in CI. No reachable daemon (or ORBIT_TEST_SKIP_DOCKER set):
+# no build, and the test skips and says so. A failed build stops the run: the
+# Dockerfile is code under test. The harnesses that copy this script into a
+# scratch repository (test-backend-*.test.mjs) carry no tests/greenmail.
+if [[ "$run_tests" == true && -z "${ORBIT_TEST_SKIP_DOCKER:-}" && -f "$repo_dir/tests/greenmail/Dockerfile" ]] && docker info > /dev/null 2>&1; then
+  docker build -q -t orbit-greenmail-roots:local "$repo_dir/tests/greenmail" > /dev/null || {
+    echo "test-backend: building tests/greenmail (the GreenMail sidecar image, #1489) failed; see the docker output above." >&2
+    exit 1
+  }
+fi
+
 # The lockfile guard (#901): catches the pnpm 11 -> 12.3.4 handoff writing an
 # @pnpm/exe block back into the lockfile. Runs via `node --test`, not Vitest --
 # see vitest.config.ts's exclude entry for why.
@@ -53,7 +71,20 @@ fi
 # guard.
 #
 # It and the node --test guards after it run in the `tests` phase (#1831).
-if [[ "$run_tests" == true ]]; then
+#
+# ORBIT_TEST_SHARD (#1933 103a): CI's `fast` runs the Vitest suite as two
+# shards, "1/2" and "2/2". The guards are not split, so they run in shard 1
+# only (or unsharded), and every check still runs in exactly one job (#1831).
+shard="${ORBIT_TEST_SHARD:-}"
+run_guards=false
+if [[ -z "$shard" || "$shard" == 1/* ]]; then
+  run_guards=true
+fi
+shard_args=()
+if [[ -n "$shard" ]]; then
+  shard_args=("--shard=$shard")
+fi
+if [[ "$run_tests" == true && "$run_guards" == true ]]; then
   committed_lockfile="$(mktemp)"
   trap 'rm -f "$committed_lockfile"' EXIT
   if git show HEAD:pnpm-lock.yaml > "$committed_lockfile" 2>/dev/null; then
@@ -97,9 +128,16 @@ if [[ "$run_tests" == true ]]; then
   # scripts that carry a copy and runs each.
   node --test scripts/read-environment-value.test.mjs
 
+  # Same reason (A-F4, #1789): blanks between "=" and the value, in repair.sh
+  # and end-maintenance.sh, read as Compose and the TypeScript reader do.
+  node --test scripts/read-environment-value-blanks.test.mjs
+
   # Same reason (#1099): uses node:test -- the per-directory coverage gate's own
   # tests. The gate itself runs after each coverage run below.
   node --test scripts/ci/coverage-floor-check.test.mjs
+
+  # Same reason (#1841): uses node:test -- the cosign call checker's own tests.
+  node --test scripts/ci/check-cosign-calls.test.mjs
 
   # Same reason (#1681): uses node:test -- the e2e stack's DKIM key stand-in
   # (tests/dkim-dns/server.mjs), started as a child process and queried over UDP.
@@ -138,27 +176,32 @@ fi
 # node_modules takes the direct-node path even with pnpm installed (#1557):
 # pnpm refuses a symlinked node_modules as its task-state directory
 # (ERR_PNPM_UNSAFE_TASK_RUN_STATE_PATH) and stops before a test runs.
-# A merge request selects tests with `--changed`, which follows imports only. A
-# test that reads a non-source file (CI YAML, a Dockerfile, a compose file) is
-# not reached that way, so a changed file of any other kind runs the whole
-# suite. A diff that fails or lists nothing keeps `--changed`: CI has already
-# checked the base exists before it sets it. --no-renames lists a renamed
-# file's old name too, so renaming a Dockerfile to x.ts still counts.
+# A merge request selects tests with `--changed`, which follows imports only
+# (#1934): test impact analysis with conservative over-selection by partition.
+# Two tiers widen it, chosen by scripts/ci/changed-test-tier.sh from the changed
+# paths. `whole`: a non-source file changed (CI YAML, a Dockerfile, a compose
+# file), so the whole suite runs. `unit`: app code under web/src/ or src/
+# changed, so the --changed selection runs and then all of tests/unit/, because
+# the tests that read .svelte or fixture files as text are not reached by
+# imports. Markdown stays narrow. A diff that fails or lists nothing keeps
+# `--changed`: CI has already checked the base exists before it sets it.
+# --no-renames lists a renamed file's old name too, so renaming a Dockerfile to
+# x.ts still counts.
 changed_base="${ORBIT_TEST_CHANGED_BASE:-}"
+changed_tier=changed
 if [[ -n "$changed_base" ]]; then
   if changed_files="$(git diff --no-renames --name-only "$changed_base"...HEAD 2>/dev/null)"; then
-    while IFS= read -r changed_file; do
-      case "$changed_file" in
-        # Markdown keeps the narrow run (owner, 2026-11-03, answer 34b): a
-        # docs test it breaks still fails in the whole-suite run on dev.
-        '' | *.js | *.mjs | *.cjs | *.ts | *.mts | *.cts | *.svelte | *.md) ;;
-        *)
-          printf 'Orbit tests: a non-source file changed (%s): the whole suite runs\n' "$changed_file"
-          changed_base=""
-          break
-          ;;
-      esac
-    done <<< "$changed_files"
+    changed_tier="$(printf '%s\n' "$changed_files" | bash scripts/ci/changed-test-tier.sh)"
+    case "$changed_tier" in
+      whole)
+        printf 'Orbit tests: a non-source file changed (%s): the whole suite runs\n' \
+          "$(printf '%s\n' "$changed_files" | grep -Evm1 '^$|\.(js|mjs|cjs|ts|mts|cts|svelte|md)$' || true)"
+        changed_base=""
+        ;;
+      unit)
+        printf 'Orbit tests: app code changed: all of tests/unit runs as well as the changed selection\n'
+        ;;
+    esac
   fi
 fi
 use_pnpm=false
@@ -188,14 +231,33 @@ if [[ "$use_pnpm" == true ]]; then
     node scripts/check-v19-types.mjs
   fi
   if [[ "$run_tests" == true ]]; then
-    if [[ -n "$changed_base" ]]; then
+    if [[ -n "$changed_base" && -n "$shard" ]]; then
+      # A narrowed shard may be handed no files at all (#1933).
+      pnpm exec vitest run --changed "$changed_base" "${shard_args[@]}" --passWithNoTests
+      # The unit tier (#1934), split across the shards like the rest.
+      if [[ "$changed_tier" == unit ]]; then
+        pnpm exec vitest run tests/unit "${shard_args[@]}" --passWithNoTests
+      fi
+    elif [[ -n "$changed_base" ]]; then
       # A merge request (#1414): only the tests that import a changed file, and
       # never coverage -- a partial run cannot measure the floors, so neither the
       # coverage run nor the floor check happens, whatever ORBIT_TEST_COVERAGE says.
       pnpm exec vitest run --changed "$changed_base"
+      # vitest intersects --changed with a path filter, so the unit tier is a
+      # second call (a test both changed and in tests/unit runs twice).
+      if [[ "$changed_tier" == unit ]]; then
+        pnpm exec vitest run tests/unit
+      fi
+    elif [[ "${ORBIT_TEST_COVERAGE:-false}" == "true" && -n "$shard" ]]; then
+      # A shard measures half the suite (#1933): it writes its coverage into
+      # its Vitest blob, and `fast_coverage` merges the blobs and runs the
+      # floor check on the whole.
+      pnpm exec vitest run --coverage "${shard_args[@]}"
     elif [[ "${ORBIT_TEST_COVERAGE:-false}" == "true" ]]; then
       pnpm test:coverage
       node scripts/ci/coverage-floor-check.mjs
+    elif [[ -n "$shard" ]]; then
+      pnpm exec vitest run "${shard_args[@]}"
     else
       pnpm test
     fi
@@ -224,14 +286,24 @@ elif command -v node >/dev/null 2>&1 && [[ -d node_modules ]]; then
     node scripts/check-v19-types.mjs
   fi
   if [[ "$run_tests" == true ]]; then
-    if [[ -n "$changed_base" ]]; then
-      # See the pnpm branch above (#1414).
+    # See the pnpm branch above (#1414, #1933).
+    if [[ -n "$changed_base" && -n "$shard" ]]; then
+      node node_modules/vitest/vitest.mjs run --changed "$changed_base" "${shard_args[@]}" --passWithNoTests
+      if [[ "$changed_tier" == unit ]]; then
+        node node_modules/vitest/vitest.mjs run tests/unit "${shard_args[@]}" --passWithNoTests
+      fi
+    elif [[ -n "$changed_base" ]]; then
       node node_modules/vitest/vitest.mjs run --changed "$changed_base"
+      if [[ "$changed_tier" == unit ]]; then
+        node node_modules/vitest/vitest.mjs run tests/unit
+      fi
+    elif [[ "${ORBIT_TEST_COVERAGE:-false}" == "true" && -n "$shard" ]]; then
+      node node_modules/vitest/vitest.mjs run --coverage "${shard_args[@]}"
     elif [[ "${ORBIT_TEST_COVERAGE:-false}" == "true" ]]; then
       node node_modules/vitest/vitest.mjs run --coverage
       node scripts/ci/coverage-floor-check.mjs
     else
-      node node_modules/vitest/vitest.mjs run
+      node node_modules/vitest/vitest.mjs run "${shard_args[@]}"
     fi
   fi
 else

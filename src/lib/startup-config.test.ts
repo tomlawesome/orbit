@@ -37,7 +37,6 @@ describe("startup configuration", () => {
   it.each([
     ["processing", { COMPOSE_PROFILES: "processing" }, "processing"],
     ["ai", { COMPOSE_PROFILES: "ai" }, "ai"],
-    ["mail", { SMTP_HOST: "smtp.example.invalid" }, "mail"],
     ["push", { VAPID_SUBJECT: "mailto:admin@example.invalid" }, "push"],
   ])("tolerates partial %s configuration and records a bounded disabled fallback", (_label, changes, field) => {
     expect(() => validateStartupConfiguration({ ...baseEnvironment(), ...changes })).not.toThrow();
@@ -48,6 +47,32 @@ describe("startup configuration", () => {
       fallback: "feature_disabled",
     }));
     expect(JSON.stringify(getConfigurationProblems())).not.toContain("example.invalid");
+  });
+
+  it("A-F13: a leftover SMTP_* line is not a mail problem: outgoing mail is the Mail card's sending row, not these lines", () => {
+    expect(() => validateStartupConfiguration({ ...baseEnvironment(), SMTP_HOST: "smtp.example.invalid" })).not.toThrow();
+    expect(getConfigurationProblems().map((problem) => problem.setting)).not.toContain("mail");
+  });
+
+  it.each([
+    ["WORKER_POLL_SECONDS", "5"],
+    ["WORKER_POLL_SECONDS", "4000"],
+    ["NOTIFICATION_MAX_ATTEMPTS", "0"],
+    ["NOTIFICATION_MAX_ATTEMPTS", "21"],
+  ])("A-D1 (#1879): %s=%s is reported as a non-blocking mail issue, not left to fail at use", (name, value) => {
+    expect(() => validateStartupConfiguration({ ...baseEnvironment(), [name]: value })).not.toThrow();
+    expect(getConfigurationProblems().map((problem) => problem.setting)).toContain("mail");
+    expect(getConfigurationProblems()).toContainEqual(expect.objectContaining({ setting: "mail", code: "configuration_optional" }));
+  });
+
+  it.each([
+    ["WORKER_POLL_SECONDS", "10"],
+    ["WORKER_POLL_SECONDS", "3600"],
+    ["NOTIFICATION_MAX_ATTEMPTS", "1"],
+    ["NOTIFICATION_MAX_ATTEMPTS", "20"],
+  ])("A-D1 (#1879): %s=%s in range raises nothing", (name, value) => {
+    expect(() => validateStartupConfiguration({ ...baseEnvironment(), [name]: value })).not.toThrow();
+    expect(getConfigurationProblems().map((problem) => problem.setting)).not.toContain("mail");
   });
 
   it.each([

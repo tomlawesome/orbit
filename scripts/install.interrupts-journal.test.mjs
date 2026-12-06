@@ -167,6 +167,50 @@ describe("install.sh: an engine killed hard on a fresh install is rolled back (O
   });
 });
 
+describe("install.sh: what the closing line claims when nothing was created (audit Lows O-F3, O-F5)", () => {
+  it("O-F3: an engine that dies having written nothing does not claim containers and volumes were removed", () => {
+    const { targetDir, environment } = privateStateFixture();
+    const result = runInstall(targetDir, { ...environment, FAKE_ENGINE_EXIT: "137" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).not.toContain("containers and volumes it created are removed");
+  });
+
+  it("O-F5: cancelling at the engine's menu (exit 130, nothing written) runs no rollback and does not report a failed install", () => {
+    const { targetDir, environment, before } = privateStateFixture();
+    const result = runInstall(targetDir, { ...environment, FAKE_ENGINE_EXIT: "130" });
+    expect(treeSnapshot(targetDir)).toEqual(before);
+    expect(result.stdout.split("\n").some((line) => /^phase=rollback /u.test(line))).toBe(false);
+    expect(result.stderr).not.toContain("rolled back");
+  });
+});
+
+describe("install.sh: rollback restore and copy release (audit Lows O-R4, O-S2)", () => {
+  it("O-R4: when putting an original back fails, what was in its place is not deleted first", () => {
+    const { targetDir, environment } = privateStateFixture();
+    const result = runInstall(targetDir, { ...environment, ...committedCanned(), FAKE_COMPOSE_UP_FAIL: "1", FAKE_CP_FAIL_RESTORE: "1" });
+    expect(result.status).not.toBe(0);
+    expect(existsSync(join(targetDir, ".env-orbit"))).toBe(true);
+  });
+
+  it("O-S2: a successful install whose originals copy cannot be deleted says so and still exits 0", () => {
+    const { targetDir, environment } = privateStateFixture();
+    let result;
+    try {
+      result = runInstall(targetDir, { ...environment, ...committedCanned(), FAKE_LOCK_ORIGINALS: "1" });
+    } finally {
+      // Make the scratch folder removable again.
+      for (const stamp of readdirSync(join(targetDir, "orbit-install-backups"), { withFileTypes: true })) {
+        if (stamp.isDirectory() && existsSync(join(targetDir, "orbit-install-backups", stamp.name, "originals"))) {
+          chmodSync(join(targetDir, "orbit-install-backups", stamp.name, "originals"), 0o700);
+        }
+      }
+    }
+    expect(result.stderr).toContain("could not remove the copy of this folder's original files");
+    expect(result.stdout).toContain("Orbit is ready.");
+    expect(result.status).toBe(0);
+  });
+});
+
 describe("install.sh: an interrupt while the engine runs, empty folder (redesign r1)", () => {
   it("SIGTERM after the engine committed: the folder is empty again, the output says it was rolled back, and a rerun installs", async () => {
     const targetDir = makeTarget();
@@ -908,6 +952,36 @@ describe("install.sh: the journal lists files, and the person's files are moved,
     expect(treeSnapshot(keptToo.old)).toEqual(keptToo.oldBefore);
     const stamp = onlyStamp(failing.targetDir, ["20200101T000000Z"]);
     expect(readOptional(join(stamp, "moved", "notes.txt"))).toBe(personNotes);
+  });
+
+  // #1834 slice 4: a run killed hard leaves its originals/ (the operator's own
+  // pre-provisioned files) in its dated folder. Later runs name it and never
+  // delete it, as they do moved/.
+  it("slice 4 (#1834): an earlier killed run's originals/ is named and left byte for byte, by a success and by a failure", () => {
+    const plant = (targetDir) => {
+      const old = join(backupsDir(targetDir), "20200101T000000Z");
+      mkdirSync(join(old, "originals", ".orbit-secrets"), { recursive: true, mode: 0o700 });
+      chmodSync(backupsDir(targetDir), 0o700);
+      chmodSync(old, 0o700);
+      writeFileSync(join(old, "originals", ".env-orbit"), "OIDC_CLIENT_ID=from-an-earlier-run\n", { mode: 0o600 });
+      writeFileSync(join(old, "originals", ".orbit-secrets", "oidc-client-secret"), "earlier-run-secret", { mode: 0o600 });
+      return { originals: join(old, "originals"), oldBefore: treeSnapshot(old), old };
+    };
+    const names = (result, path) => `${result.stdout}\n${result.stderr}`.includes(path);
+
+    const succeeding = recoveryFixture();
+    const kept = plant(succeeding.targetDir);
+    const success = runInstall(succeeding.targetDir, succeeding.environment);
+    expect(success.status).toBe(0);
+    expect(treeSnapshot(kept.old)).toEqual(kept.oldBefore);
+    expect(names(success, kept.originals)).toBe(true);
+
+    const failing = recoveryFixture();
+    const keptToo = plant(failing.targetDir);
+    const failure = runInstall(failing.targetDir, { ...failing.environment, ...committedCanned(), ...personNotesWrite, FAKE_COMPOSE_UP_FAIL: "1" });
+    expect(failure.status).toBe(1);
+    expect(treeSnapshot(keptToo.old)).toEqual(keptToo.oldBefore);
+    expect(names(failure, keptToo.originals)).toBe(true);
   });
 
   it.each([["a symlink"], ["a dangling symlink"], ["a regular file"]])("B9: %s at orbit-install-backups is refused before anything changes", (kind) => {
