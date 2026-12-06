@@ -3711,7 +3711,7 @@ backup_directory_unsearchable() {
 
 # read_small_file <file> <max>: at most <max> bytes of the regular file <file> into
 # small_file_text, reading no more than <max>+1; false when it is longer, holds a NUL,
-# or cannot be read (#2014 review: the engine reads these the same way).
+# or cannot be read (#2014 review: the engine tests differently; guarantee 74).
 read_small_file() {
   local LC_ALL=C chunk="" nul=0
   small_file_text=""

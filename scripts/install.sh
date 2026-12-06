@@ -3852,7 +3852,7 @@ update_guard_alone() {
 
 # update_read_small <file> <max>: at most <max> bytes of the regular file <file> into
 # update_small_text, reading no more than <max>+1; false when it is longer, holds a NUL,
-# or cannot be read (#2014 review: the engine reads these the same way).
+# or cannot be read (#2014 review: the engine tests differently; guarantee 74).
 update_read_small() {
   local LC_ALL=C chunk="" nul=0
   update_small_text=""

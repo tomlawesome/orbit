@@ -639,7 +639,7 @@ timeout on this one case rather than a global raise.
 
 ## tests/integration/document-kept-previews.test.ts "pages drawn once and kept, encrypted (#1433 §2.6) (real pdftoppm/pdfinfo) > line 5: a view before the worker ran draws on demand ..." (:277)
 
-- 2026-11-21 · !1457 batch-b 1eb93654 · pipeline 5167 / integration 1/4 (job 61922) · `expected 422 to be 200` on a loaded runner, alongside fast's poppler clock miss above; the change touches none of it. First sighting.
+- 2026-11-21 · !1457 batch-b 1eb93654 · pipeline 5167 / integration 1/4 (job 61922) · `expected 422 to be 200` on a loaded runner, alongside fast's poppler clock miss (pipeline 5167, job 61981; its heading was dropped once #1972 fixed its cause); the change touches none of it. First sighting.
 
 ## tests/integration/reviewed-intake-route-retry.test.ts (whole file: Postgres connection ended)
 
@@ -887,7 +887,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 ## src/server/documents/image-sandbox.test.ts "the open check decodes in the sandbox child (#1572) > legitimate images are accepted, by a child, leaving none behind" and "the image check given a file (#1567 pattern, #1572) > accepts an image upload through classifyDocumentStructure ..." — #2003
 
 - 2026-11-27 · !1507 batch-a 24c0caf22 · pipeline 5628 / fast 1/2 (job 68369, a retry) · both got `structure_check_unavailable` for `supported_structure`: the sandbox child did not answer in time, in a 982 s shard on a loaded runner. Batch-a's last change (#1975) is test-only. First sighting.
-- 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · `accepts a 1x1 PNG padded to the size…` got `structure_check_unavailable`, expected `supported_structure`: the sandbox child did not answer in time; host load about 6. Third sighting (the first two: 2026-11-18, !1371, pipeline 4563, job 55116, under the `:185` heading above; 2026-11-27, !1507, pipeline 5628, job 68369): needs an issue.
+- 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · `accepts a 1x1 PNG padded to the size…` got `structure_check_unavailable`, expected `supported_structure`: the sandbox child did not answer in time; host load about 6. Third sighting (the first two: 2026-11-18, !1371, pipeline 4563, job 55116, under the `:185` heading, dropped once #2003 fixed its cause; 2026-11-27, !1507, pipeline 5628, job 68369): needs an issue.
 - Fixed 2026-12-01 · 13b046b81 · the sandbox's own clocks are stopped in the test; the child stays real (#2003). 20 runs of 20 passed under load (#2039).
 
 ## scripts/installer-ui.test.mjs "installer semantic UI > survives a signal storm across live menu redraws without a parse error (#625)"
@@ -1103,7 +1103,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 
 ## scripts/install.rollback.test.mjs "install.sh: a failed fresh install leaves its folder as it found it (#1456) > never rolls back an update: a failed start keeps the committed deployment and its files, the record of the running build included" (:296)
 
-- 2026-11-29 · dev 0305c6512 · pipeline 5919 / fast 1/2 (job 72002, retried as job 72028) · timed out at 45000ms. First sighting.
+- 2026-11-29 · dev 0305c6512 · pipeline 5919 / fast 1/2 (job 72002, retried as job 72028) · timed out at 45000ms. First sighting. The test has since been overruled and replaced by #1987: `a failed compose up rolls the update back`, `scripts/install.update-rollback-1987.test.mjs:210`.
 
 ## scripts/install-retire-lock-1855.test.mjs "install.sh --plain --update: the SMTP retirement takes the backup/restore lock (#1855) > 1: the lock is held while .env-orbit is rewritten, while the secret is deleted and while the step record is removed, and free again afterwards"
 
@@ -1111,7 +1111,7 @@ Cause known: #1234's fix cancels the veil's fade timer in one test file only; an
 
 ## scripts/test-backup-restore.sh test_ordinary_rollback (:1288) "Orbit was not healthy after automatic rollback."
 
-- 2026-11-29 · dev 0305c6512 (the base-image re-pin since the last green drill) · pipeline 5919 / backup_drill (job 72021, retried as job 72047), alongside rig_webkit and smoke · `Orbit was not healthy after automatic rollback.` Cause, by reading: restore.sh:381 already waits for health before it exits after the rollback; the test then makes a single `curl --max-time 2` (`health_check`, :581), which can time out on a loaded runner while Orbit is up. First sighting. At a third, the fix belongs in the test's design; the time it allows is the owner's call.
+- 2026-11-29 · dev 0305c6512 (the base-image re-pin since the last green drill) · pipeline 5919 / backup_drill (job 72021, retried as job 72047), alongside rig_webkit and smoke · `Orbit was not healthy after automatic rollback.` Cause, by reading: restore.sh:383 already waits for health before it exits after the rollback; the test then makes a single `curl --max-time 2` (`health_check`, :581), which can time out on a loaded runner while Orbit is up. First sighting. At a third, the fix belongs in the test's design; the time it allows is the owner's call.
 
 ## web/tests/rig/v19-axe-sweep.spec.js:209 "the signed-in v19 sweep › /home with an item's drawer open, its preview up, then its chooser up, has no automated WCAG A/AA violations" — rig-desktop (Chromium)
 

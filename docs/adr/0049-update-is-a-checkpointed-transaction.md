@@ -122,6 +122,11 @@ once Compose had started.
    v0.3.9 already refuses to start Orbit beside any `.orbit-install-staging.*`
    folder. A start by hand with Compose is not prevented; the docs say not
    to.
+   *(Amended 2026-12-01, #2020 O-S1: when the previous release's folder had
+   no `scripts/restore.sh`, the one the update added stays in the folder
+   until the restore has succeeded, the restore runs with it, and only then
+   is it moved aside to `update-added/`; see guarantee 65 in
+   `docs/installer-guarantees.md`.)*
 8. **An update deletes nothing before the gate.** An update never deletes a
    file from the deployment folder before the gate has passed, so a file only
    the old release managed is still there for the rollback. A release that

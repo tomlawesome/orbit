@@ -593,7 +593,7 @@ id differs from this folder's `.orbit-install-id` (at most 4096 bytes, no NUL
 byte, else it cannot be compared) or this folder has none, and there is nothing at this
 folder's `.orbit-restore-pending`. Anything short of that is a restore under
 way, as above. Such a journal gives no refusal above and no
-`recovery-command:` line. When the backup is to be restored and that journal
+`recovery-command:` line. (The engine's own test differs: see guarantee 74.) When the backup is to be restored and that journal
 is in this run's backup folder, where the restore would run, the run refuses
 in the same read-only way, `action=repair` and no `recovery-command:` line,
 with `<dir>` that folder, shell-quoted:
@@ -1687,7 +1687,7 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   key, no plan facts, nothing staged. An install chosen carries on in the
   same run. `-e ORBIT_INSTALL_DATABASE_DOWN=1` is set on this run only.
 - `--plan` (with `--action update` only) is the update's plan run ("Update
-  plan (v0)" above): it stages nothing, and its outcome is `status=ok
+  (v0)", "Plan" above): it stages nothing, and its outcome is `status=ok
   plan=1` with `action`, `configure=1` for a Configure plan only ("Configure
   (v0)" above), `profile`, `scanner`, `from-version`,
   `from-digest`, `from-profile` and `from-scanner` (the deployment's
@@ -2089,7 +2089,7 @@ start guards below: a regular file (not a link) repair can read, at most
 65536 bytes with no NUL byte, with exactly one well-formed `install_id=` line
 whose id differs from this folder's `.orbit-install-id` (at most 4096 bytes,
 no NUL byte, else it cannot be compared) or this folder has none, and nothing at the
-marker's path. Repair reads that one line only, never through a link;
+marker's path. Repair reads that one line only, never through a link (the engine's own test differs: see guarantee 74);
 everything else above still counts. It is `manual` (run `restore.sh --finish` and follow what it
 says, which includes when Orbit may be started, or roll back with
 `restore.sh --recover`; repair reads nothing else in the journal, so its start command
