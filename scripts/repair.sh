@@ -5145,7 +5145,7 @@ restore_transaction_tree_modes() {
   local out status=0
   if [[ "${2:-}" != live || "$(id -u)" != 0 ]]; then
     (set -o pipefail && cd -- "$1" && find . -mindepth 1 -printf '%P %y %m\n' | LC_ALL=C sort)
-    return
+    return $?
   fi
   out="$(set -o pipefail
     as_folder_owner --pipe bash -c "$tree_modes_script" tree-modes "$1" </dev/null |
@@ -5940,7 +5940,7 @@ as_folder_owner() {
   fi
   if [[ "$(id -u)" != 0 || "$smtp_folder_uid" == 0 ]]; then
     "$@"
-    return
+    return $?
   fi
   [[ -n "$smtp_folder_uid" && -n "$smtp_owner_gid" ]] &&
     command -v setpriv >/dev/null 2>&1 && command -v setsid >/dev/null 2>&1 || return 1

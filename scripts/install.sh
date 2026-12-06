@@ -414,6 +414,22 @@ deploy_lock_held=0
 # The lock's temporary file while deploy_lock_take holds one: removed by the
 # exit's clean-up when the run is stopped during the wait (#1988).
 deploy_lock_tmp=""
+# #2025: the hard-link check's file and its link while check_hard_links holds
+# them, removed by the exit's clean-up whatever ends the run.
+link_check_tmp="" link_check_ln=""
+# link_check_drop: those two names removed, each only while it is a regular
+# file (both carry this run's pid and mktemp's suffix, so they are this
+# run's own; a copy `ln` made in place of a link goes too). A folder is
+# never removed, and neither is followed if it has become a symbolic link.
+link_check_drop() {
+  if [[ -n "$link_check_ln" && -f "$link_check_ln" && ! -L "$link_check_ln" ]]; then
+    rm -f -- "$link_check_ln" || true
+  fi
+  if [[ -n "$link_check_tmp" && ! -L "$link_check_tmp" ]]; then
+    rm -f -- "$link_check_tmp" || true
+  fi
+  link_check_tmp="" link_check_ln=""
+}
 update_plan_from="" update_plan_to="" update_rollback_reached="" update_exit_status=1
 gate_reason="" gate_message="" gate_lookup="" rb_room_note=0 rollback_room=""
 declare -a rollback_entries=() rollback_added=()
@@ -759,10 +775,11 @@ cleanup() {
   if [[ "$update_rollback_armed" == 1 && "$exit_status" != 0 ]]; then
     case "$exit_status" in 129 | 130 | 143) [[ -n "$stop_status" ]] || stop_status="$exit_status" ;; esac
     update_fail_and_roll_back failure "${installer_ui_phase:-host}" "${installer_ui_component:-host}" \
-      "it stopped before it finished (exit status ${exit_status})"
+      "it stopped before it finished (exit status ${exit_status})" "$exit_status"
     exit_status="$update_exit_status"
   fi
   deploy_lock_drop_tmp
+  link_check_drop
   deploy_lock_release || true
   # A copy kept because the folder could not be put back is the user's only
   # copy of their original files; print_rollback_obstacles named it.
@@ -1362,12 +1379,12 @@ bounded_compose_probe() {
   # In a held step (#1987) the probe is held too.
   if [[ "${update_holding:-0}" == 1 ]]; then
     held_run 5 docker compose --project-name "$compose_project_name" --env-file "$environment_file" "$@"
-    return
+    return $?
   fi
   if [[ "${optional_window:-0}" == 1 || "${rolling_forward:-0}" == 1 ]]; then
     run_interruptibly timeout --signal=TERM --kill-after=1s 5s \
       docker compose --project-name "$compose_project_name" --env-file "$environment_file" "$@" </dev/null
-    return
+    return $?
   fi
   timeout --signal=TERM --kill-after=1s 5s \
     docker compose --project-name "$compose_project_name" --env-file "$environment_file" "$@" </dev/null
@@ -4407,8 +4424,17 @@ update_resume_when() {
 
 # update_say_resume: the body's line, before the plan run (and its review).
 update_say_resume() {
+  local mtime
   printf 'Orbit installer: Continuing the update to %s that stopped on %s; its backup %s is the way back.\n' \
     "$(manifest_field "$release_manifest_path" version)" "$update_resume_stopped_on" "$update_resume_backup" >&2 || true
+  # #2034 (ruling U): that backup is an earlier run's, so restoring it needs a yes.
+  mtime="$(stat -c %Y -- "$update_resume_backup" 2>/dev/null)" || mtime=""
+  update_format_time "$mtime"
+  if [[ "${ORBIT_FINISH_ROLLBACK:-}" == yes ]]; then
+    printf 'Orbit installer: ORBIT_FINISH_ROLLBACK=yes is set: if this run fails or is stopped, that backup is restored without asking, and anything Orbit stored after %s is lost.\n' "$update_time_text" >&2 || true
+  else
+    printf 'Orbit installer: if this run fails, that backup is restored only after a yes: typed at the terminal, or ORBIT_FINISH_ROLLBACK=yes set beforehand. Restoring it loses anything Orbit stored after %s.\n' "$update_time_text" >&2 || true
+  fi
 }
 
 # update_set_to_version: ruling N's to-version= line, the manifest's version,
@@ -4843,7 +4869,7 @@ held_capture() {
   held_parts=()
   if [[ "$update_holding" == 1 && ( -z "$update_record_dir" || ! -d "$update_record_dir" || -L "$update_record_dir" ) ]]; then
     held_capture_pipe "$bound" "$@"
-    return
+    return $?
   fi
   if [[ "$update_holding" != 1 ]]; then
     if ((10#$bound > 0)); then
@@ -5797,8 +5823,19 @@ update_rollback_report() {
 # the signal's status when a signal started or arrived during the rollback,
 # else 1. Returns; the caller exits.
 update_fail_and_roll_back() {
-  local reason="$1" phase="$2" component="$3" message="$4" stopped_with="$stop_status"
+  local reason="$1" phase="$2" component="$3" message="$4" stopped_with="$stop_status" own_status="${5:-1}"
   update_rollback_armed=0
+  # #2034 (ruling U): a rollback undoes only its own change; going back to an
+  # older backup is a point-in-time restore, done only on a confirmation that
+  # names what is lost. A resumed run whose rollback would restore the
+  # backup an earlier run took (the record reached `started`, as
+  # update_roll_back reads it) settles the yes here, once, before anything
+  # is held, stopped or written. A no leaves what a hard kill here leaves.
+  if [[ "${update_resume:-0}" == 1 && "${update_finishing:-0}" != 1 && "${update_record_state:-}" == started ]] &&
+    ! update_resume_restore_consent "$message" "$stopped_with"; then
+    update_resume_declined "$reason" "$phase" "$component" "$message" "$stopped_with" "$own_status"
+    return 0
+  fi
   hold_begin
   [[ -z "$stopped_with" ]] || held_signal "$stopped_with"
   stop_status=""
@@ -5852,6 +5889,155 @@ refuse_separate_backups_mount() {
   fail "orbit-install-backups in $(printf '%q' "$target_dir") is on a different disk or mount from the folder, so the update cannot keep its copy of the previous files there. Nothing was changed and no backup was taken. Unmount it, then run the update again. To keep Orbit's backups on another disk, set ORBIT_BACKUP_DIR to a folder on that disk instead."
 }
 
+# update_resume_restore_consent <message> <stopped with>: #2034's yes, in
+# ruling U's order: ORBIT_FINISH_ROLLBACK=yes (the two lines, no question);
+# a stop, by signal or the engine's `stopped` outcome whatever its exit
+# status (no); a terminal, as ruling S's question reads one (the
+# two lines, then the question; only a typed `yes`); otherwise no. Sets
+# update_consent_backup and update_consent_taken for the lines of a no, and
+# update_consent_signal when a signal came while the question waited.
+update_consent_backup="" update_consent_taken="" update_consent_signal=""
+update_resume_restore_consent() {
+  local what="$1" mtime terminal_fd="" saved_terminal="" saved_traps="" answer=""
+  [[ -z "$2" ]] || what="it was interrupted"
+  what="${what%.}"
+  printf -v update_consent_backup '%q' "$update_backup_path"
+  mtime="$(stat -c %Y -- "$update_backup_path" 2>/dev/null)" || mtime=""
+  update_format_time "$mtime"
+  update_consent_taken="$update_time_text"
+  if [[ "${ORBIT_FINISH_ROLLBACK:-}" == yes ]]; then
+    update_say_resume_restore_asked "$what"
+    return 0
+  fi
+  [[ -z "$2" && "${engine_outcome[status]:-}" != stopped ]] || return 1
+  if [[ "${ORBIT_CONFIGURE_PROMPTS:-}" != machine && -t 2 ]] && update_load_reader &&
+    { exec {terminal_fd}<>/dev/tty; } 2>/dev/null; then
+    saved_traps="$(trap -p INT TERM HUP)"
+    trap 'update_consent_signal=130' INT; trap 'update_consent_signal=143' TERM; trap 'update_consent_signal=129' HUP
+    # As ruling S's question: out of canonical mode before the lines.
+    saved_terminal="$(stty -g <&"$terminal_fd" 2>/dev/null)" || saved_terminal=""
+    [[ -z "$saved_terminal" ]] || stty -echo -icanon min 1 time 0 <&"$terminal_fd" 2>/dev/null || true
+    update_say_resume_restore_asked "$what"
+    answer="$(installer_ui_read_text "$terminal_fd" 'Put the previous version back and restore that backup? Only "yes" does; anything else changes nothing [yes/N]: ' 16)" || answer=""
+    [[ -z "$saved_terminal" ]] || stty "$saved_terminal" <&"$terminal_fd" 2>/dev/null || true
+    exec {terminal_fd}>&-
+    trap - INT TERM HUP
+    eval "$saved_traps"
+    [[ -z "$update_consent_signal" && "$answer" == yes ]] && return 0
+  fi
+  return 1
+}
+
+# update_say_resume_restore_asked <what failed>: #2034's two lines.
+update_say_resume_restore_asked() {
+  [[ "$installer_ui_loaded" == 1 ]] || flush_pending_ui_events 2>/dev/null || true
+  printf 'Orbit installer: the update to %s did not finish: %s.\n' "$update_plan_to" "$1" >&2 || true
+  printf 'Orbit installer: putting the previous version, %s, back restores the backup %s, taken %s, which an earlier run of this update took. Anything Orbit stored after that is lost.\n' \
+    "$update_plan_from" "$update_consent_backup" "$update_consent_taken" >&2 || true
+}
+
+# update_resume_declined <reason> <phase> <component> <message> <stopped
+# with> <own status>: #2034's no. Nothing is put back, restored, stopped or
+# written: the record stays as the run left it, for the next run to carry
+# on from. The failure is the step it failed in (its reason kept, the next
+# step a retry), then the two lines of a no. Sets update_exit_status: the
+# signal's status, else the failure's own.
+update_resume_declined() {
+  local reason="$1" phase="$2" component="$3" message="$4" stopped_with="$5" note
+  stop_status=""
+  rolling_forward=0
+  optional_window=0
+  if [[ -n "$stopped_with" ]]; then
+    reason=failure
+    if [[ "$failure_outlived_stop" == 1 ]]; then
+      installer_failure_notes+=("$message")
+    else
+      installer_failure_detail=""
+      installer_failure_notes=()
+    fi
+    message="it was interrupted"
+  fi
+  message="${message%.}"
+  [[ "$installer_ui_loaded" == 1 ]] || flush_pending_ui_events 2>/dev/null || true
+  rollback_recovery_command=""
+  emit_terminal_failure "$phase" "$component" "$reason" retry
+  if [[ -n "$installer_failure_detail" ]]; then
+    printf 'Orbit installer: Docker said: %s\n' "$installer_failure_detail" >&2 || true
+  fi
+  for note in ${installer_failure_notes[@]+"${installer_failure_notes[@]}"}; do
+    printf 'Orbit installer: %s\n' "$note" >&2 || true
+  done
+  printf 'Orbit installer: the update to %s failed: %s.\n' "$update_plan_to" "$message" >&2 || true
+  printf "Orbit installer: nothing was put back and nothing was restored. The new version's files are in place, and its containers were started or were being started.\n" >&2 || true
+  printf 'Orbit installer: run the update again to carry on from here. If it fails again, it asks before it restores the backup %s, taken %s; with ORBIT_FINISH_ROLLBACK=yes set, it restores it without asking. Restoring it loses anything Orbit stored after that.\n' \
+    "$update_consent_backup" "$update_consent_taken" >&2 || true
+  update_exit_status="${stopped_with:-${update_consent_signal:-$6}}"
+}
+
+# --- the hard-link check (#2025, audit C O-L1) --------------------------------
+#
+# A preflight check: before a run changes anything, it tests that the folder
+# can make hard links (the backup's publishing, the restore marker, the
+# install id and the deploy lock all need them), and refuses with nothing
+# changed when it cannot. check_hard_links <folder> <install|backup>: makes
+# .orbit-link-check.<pid>.XXXXXX there, links it as the same name plus .ln,
+# confirms the link is the same file, removes both. A backup folder not made
+# yet is checked in the nearest folder above it that is there; nothing is
+# made. First it clears what a killed check left in that folder: regular files
+# of that exact name whose process is gone. A folder or a symbolic link of
+# that name, or a file of a live process, is left alone. `ln` speaks in the C
+# locale, so the cause can be told from its message: "Operation not
+# permitted", "Operation not supported" or "Function not implemented", or a
+# link that is not the same file, is the disk; anything else (read-only, no
+# room, no permission) is reported as it is, without blaming the disk.
+check_hard_links() {
+  local dir="$1" kind="$2" saved_options path name status out cause shown
+  if [[ "$kind" == backup ]]; then
+    while [[ ! -e "$dir" && ! -L "$dir" && "$dir" != / ]]; do dir="$(dirname -- "$dir")"; done
+  fi
+  saved_options="$(shopt -p nullglob)" || true
+  shopt -s nullglob
+  for path in "$dir"/.orbit-link-check.*; do
+    name="${path##*/}"
+    [[ "$name" =~ ^\.orbit-link-check\.([1-9][0-9]{0,9})\.[A-Za-z0-9]{6}(\.ln)?$ ]] || continue
+    [[ -f "$path" && ! -L "$path" ]] || continue
+    status=0
+    update_process_start "${BASH_REMATCH[1]}" || status=$?
+    ((status != 2)) || rm -f -- "$path" 2>/dev/null || true
+  done
+  eval "$saved_options"
+  shown="$(printf '%q' "$dir")"
+  cause=""
+  if out="$(LC_ALL=C mktemp "${dir}/.orbit-link-check.$$.XXXXXX" 2>&1)"; then
+    link_check_tmp="$out"
+    link_check_ln="${out}.ln"
+    if out="$(LC_ALL=C ln -- "$link_check_tmp" "$link_check_ln" 2>&1)"; then
+      if [[ ! -f "$link_check_ln" || -L "$link_check_ln" || ! "$link_check_ln" -ef "$link_check_tmp" ]]; then
+        cause=disk out="the link it made is not the same file"
+      fi
+    else
+      case "$out" in
+        *"Operation not permitted"* | *"Operation not supported"* | *"Function not implemented"*) cause=disk ;;
+        *) cause=other ;;
+      esac
+    fi
+  else
+    cause=other
+  fi
+  link_check_drop
+  [[ -n "$cause" ]] || return 0
+  # The system's error: the end of its message's first line, after the last ": ".
+  out="${out%%$'\n'*}"
+  out="${out##*: }"
+  [[ -n "$out" ]] || out="no error was given"
+  if [[ "$cause" == other ]]; then
+    fail_with hard-links retry "Orbit could not check that ${shown} can make hard links (${out}). Nothing was changed. Put that right, then run this again."
+  elif [[ "$kind" == backup ]]; then
+    fail_with hard-links abort "Orbit needs its backup folder on a disk that can make hard links, and ${shown} cannot (${out}). Nothing was changed. Set ORBIT_BACKUP_DIR to a folder on a disk that can: see \"What you need\" in docs/installing.md."
+  fi
+  fail_with hard-links abort "Orbit needs its folder on a disk that can make hard links, and ${shown} cannot (${out}). Nothing was changed. Use a folder on a disk that can; to move an existing install, see \"Moving or renaming the deployment folder\" in docs/operating.md."
+}
+
 # --- the bootstrap ------------------------------------------------------------
 
 installer_ui_event host host starting host-tools check
@@ -5877,6 +6063,17 @@ update_backup_dir="${ORBIT_BACKUP_DIR:-${target_dir}/backups}"
 [[ "$update_backup_dir" == /* ]] || update_backup_dir="${target_dir}/${update_backup_dir}"
 [[ "$update_backup_dir" != *[[:cntrl:]]* ]] ||
   fail "ORBIT_BACKUP_DIR contains a control character; set it to the backups folder's path."
+# #2025: every run that can write checks its folder can make hard links,
+# first, before anything is written, locked or pulled (an update's backup
+# folder too, and the menu's, whose early look at earlier records can put
+# back a stopped update from it). A plan-only run writes nothing, so it
+# makes no check.
+if [[ "$plan_only" != 1 ]]; then
+  check_hard_links "$target_dir" install
+  if [[ "$requested_action" == update || -z "$requested_action" ]]; then
+    check_hard_links "$update_backup_dir" backup
+  fi
+fi
 
 command -v docker >/dev/null 2>&1 || fail "Docker is required."
 docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required."

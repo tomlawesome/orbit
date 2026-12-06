@@ -108,7 +108,7 @@ cleanup() {
   local status=$?
   if [[ "$keep_mode" == 1 || ( "$status" -ne 0 && -n "${ORBIT_REPAIR_JOURNEYS_KEEP_ON_FAIL:-}" ) ]]; then
     note "keeping work directory: $target"
-    return
+    return 0
   fi
   if [[ -f "$target/.env-orbit" && -f "$target/docker-compose.yml" ]]; then
     chmod 600 "$target/.env-orbit" 2>/dev/null || true

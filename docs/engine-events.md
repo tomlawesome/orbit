@@ -412,8 +412,15 @@ finished (one rename, only when both sides are on one filesystem; otherwise
 the `committed` marker is removed and the run refuses as an update stopped
 while writing), a marked staging folder is removed, the record is written
 with this run's pid, and the line `Orbit installer: Continuing the update to
-<to> that stopped on <time>; its backup <path> is the way back.` comes
-before the plan run, whose plan line says `resume=yes` and ends
+<to> that stopped on <time>; its backup <path> is the way back.` and one
+more (#2034, ruling U; `<taken>` the backup file's modification time, as
+`27 November 2026, 10:15`), `Orbit installer: if this run fails, that
+backup is restored only after a yes: typed at the terminal, or
+ORBIT_FINISH_ROLLBACK=yes set beforehand. Restoring it loses anything Orbit
+stored after <taken>.`, or with `ORBIT_FINISH_ROLLBACK=yes` set `Orbit
+installer: ORBIT_FINISH_ROLLBACK=yes is set: if this run fails or is
+stopped, that backup is restored without asking, and anything Orbit stored
+after <taken> is lost.`, come before the plan run, whose plan line says `resume=yes` and ends
 `backup=<path>`. A No at its review leaves the record unfinished and
 resumable and ends stderr with `Orbit installer: the update to <to> is still
 unfinished. Run the update again to carry on with it; its backup <path> is
@@ -490,6 +497,39 @@ interrupted rollback" below).
   rollback could not finish. A run that finishes an interrupted rollback
   (#1988 ruling S, "Finishing an interrupted rollback" below) prints this
   line with no plan line before it.
+- A resumed update (`resume=yes`) whose rollback would restore the backup
+  an earlier run took (the record has reached `started`) first needs a yes
+  (#2034, ruling U), settled once when the run has failed, before anything
+  is held, stopped or written: `ORBIT_FINISH_ROLLBACK=yes` (any other
+  value is as if unset) is the yes whatever ended the run; otherwise a stop
+  by signal (INT, TERM or HUP, the engine's `stopped` outcome included) is a
+  no and asks nothing; otherwise, on a terminal (the conditions and the
+  reader of "Finishing an interrupted rollback"), only a typed `yes` is the
+  yes; otherwise no. With the setting, and before the question, two stderr
+  lines (`<what failed>` the failure's message, `it was interrupted` for a
+  stop; `<taken>` as above):
+
+  ```
+  Orbit installer: the update to <to-version> did not finish: <what failed>.
+  Orbit installer: putting the previous version, <from-version>, back restores the backup <path>, taken <taken>, which an earlier run of this update took. Anything Orbit stored after that is lost.
+  Put the previous version back and restore that backup? Only "yes" does; anything else changes nothing [yes/N]: 
+  ```
+
+  A yes runs the rollback above, unchanged. A no prints no `phase=rollback`
+  events and no `update rollback` line: the terminal `failed` event keeps
+  the failing step's phase, component and reason (`reason=failure` for a
+  stop), `action=retry`, no `recovery` field; then stderr has Docker's words
+  and the notes, `Orbit installer: the update to <to-version> failed: <what
+  failed>.`, `Orbit installer: nothing was put back and nothing was
+  restored. The new version's files are in place, and its containers were
+  started.` and `Orbit installer: run the update again to carry on from
+  here. If it fails again, it asks before it restores the backup <path>,
+  taken <taken>; with ORBIT_FINISH_ROLLBACK=yes set, it restores it without
+  asking. Restoring it loses anything Orbit stored after that.` Nothing is
+  stopped, put back or restored, no guard is made, and the record stays
+  `started` for the next run to carry on from. The exit status is the
+  signal's (130, 143 or 129), else the failure's own (1; 3 for the engine's
+  `repair` outcome).
 
 From the engine's outcome on (`reached=committed`), every write of the record
 also carries `database-volume=<name>` (empty when the outcome named none);
@@ -578,7 +618,9 @@ Finish putting the previous version back? Only "yes" does; anything else changes
 ```
 
 `ORBIT_FINISH_ROLLBACK=yes` is the yes, with the first two lines printed and
-no question; any other value is as if unset. Anything but yes touches
+no question; any other value is as if unset. It is the one setting, with
+one meaning, that also says yes on a resumed update (#2034, "Health gate
+and rollback"): the installer may restore a backup an earlier run took. Anything but yes touches
 nothing, leaves the record byte for byte as it was, removes this run's own
 record and dated folder, exits 130, and ends stderr with `Orbit installer:
 the previous version is still not back, and Orbit should stay stopped. Run
@@ -690,7 +732,11 @@ stderr lines.
    `rolling-back`, the next update finishes the rollback, so offer the
    update again once the command has run.
 
-A run that ends `failed` with no `update rollback` line stopped before the
+A resumed update that was not given the yes to restore an earlier run's
+backup (#2034, "Health gate and rollback" above) ends `failed`
+`action=retry` with no `update rollback` line and the new version in
+place: offer the update again, which carries it on. Any other run that
+ends `failed` with no `update rollback` line stopped before the
 commit, or was refused, and changed nothing the update owns; its terminal
 event's action and any `recovery-command:` line say what comes next, as on
 any run. A run that finishes an interrupted rollback ends in shape 2 or 3,
@@ -866,6 +912,7 @@ backup-verified
 backup-failure
 backup-unverified
 backup-space
+hard-links
 unknown
 ```
 

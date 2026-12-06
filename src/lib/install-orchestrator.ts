@@ -575,7 +575,7 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
  * #1988 (note 72943): the review when an interrupted update is resumed. The
  * `Backup` row names the file the update record names and when it was taken,
  * in the machine's own zone: a rollback after the resume returns to that
- * moment. `installed` is the release the interrupted update was leaving,
+ * moment, so it is done only after a yes (#2034, ruling U). `installed` is the release the interrupted update was leaving,
  * `target` the one it was going to. No room figures on the row; the
  * short-rollback-room line follows it as on a fresh update.
  */
@@ -603,9 +603,9 @@ export function resumeReviewText(
     "\n",
     `An earlier update to ${target.version} was interrupted. This carries on from where it\n`,
     "stopped. No new backup is taken: the one above was taken and checked before\n",
-    "that update changed anything. If the new version is not healthy within five\n",
-    "minutes, the update puts the old version back, with your settings and data\n",
-    "as they were when that backup was taken.\n\n",
+    "that update changed anything. If this run fails or is stopped, it asks before\n",
+    "it restores that backup, because anything Orbit stored after\n",
+    `${when} would be lost.\n\n`,
   ].join("");
 }
 
