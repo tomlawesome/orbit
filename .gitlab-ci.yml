@@ -1646,6 +1646,8 @@ fast:
     # `vitest --changed` (#1414): with a commit the clone lacks, Vitest runs
     # nothing and exits 0.
     GIT_DEPTH: 0
+    # The cap on Vitest workers, kept below the lane's CPU count so the job does not take the whole runner (#1993); the number is in this one place.
+    ORBIT_TEST_WORKERS: "4"
   script:
     - *reach_helpers
     - orbit_lane_admits fast || exit 0
@@ -1679,9 +1681,9 @@ fast:
     - *fast_run_mode
     - |
       if [ -n "${ORBIT_TEST_CHANGED_BASE:-}" ]; then
-        orbit_as_node "ORBIT_COSIGN='$ORBIT_COSIGN' ORBIT_TEST_CHANGED_BASE='$ORBIT_TEST_CHANGED_BASE' ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
+        orbit_as_node "ORBIT_COSIGN='$ORBIT_COSIGN' ORBIT_TEST_WORKERS='$ORBIT_TEST_WORKERS' ORBIT_TEST_CHANGED_BASE='$ORBIT_TEST_CHANGED_BASE' ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
       else
-        orbit_as_node "ORBIT_COSIGN='$ORBIT_COSIGN' ORBIT_TEST_COVERAGE=true ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
+        orbit_as_node "ORBIT_COSIGN='$ORBIT_COSIGN' ORBIT_TEST_WORKERS='$ORBIT_TEST_WORKERS' ORBIT_TEST_COVERAGE=true ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
       fi
     # A narrowed run is never reuse evidence (#1414): the key does not carry
     # the run mode, so the dev push with the same tree would stand on it and

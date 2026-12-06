@@ -264,7 +264,10 @@ push each other past the 5 s test timeout. Without `CI` set, Vitest runs at
 most `min(8, max(1, floor(availableParallelism / 2)))` workers, half the CPUs
 and never more than 8 (#1864). `ORBIT_TEST_WORKERS=<1 to 64>` replaces that cap
 in any environment, and a bad value stops the run at config load; an explicit
-`--maxWorkers` wins over both. CI sets no cap. Before a full run,
+`--maxWorkers` wins over both. In CI, the `fast` job sets
+`ORBIT_TEST_WORKERS` in its variables in `.gitlab-ci.yml`, to a number below
+its lane's CPU count, so the job does not take every CPU on a shared runner;
+other CI jobs set no cap. Before a full run,
 `scripts/test-backend.sh` prints a load warning when the 1-minute load average
 is above the CPU count. A failure that is only a timeout, seen under that
 warning, is re-run once the host is quiet, not trusted.
