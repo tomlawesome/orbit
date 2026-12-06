@@ -1665,6 +1665,17 @@
       "trackingIssue": 2051,
       "installedVersion": "7.5.22",
       "rationale": "CVE-2026-140231 (HIGH) is in tar 7.5.22 in node:24-alpine (test-only (tests/oidc and tests/dkim-dns; never shipped)). Fixed in 8.0.0; on 2026-12-04 each pinned digest is still the newest build of its tag, so there is nothing to re-pin to. Reachability inside each image was not checked. Orbit's own image is not affected. Two more tar findings in the same test-only image, on the terms of owner answer 4a (2026-12-02, #2051) and the 2026-12-10 horizon of 6a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-140229",
+      "package": "tar",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-10",
+      "trackingIssue": 2051,
+      "installedVersion": "7.5.22",
+      "rationale": "CVE-2026-140229 (HIGH) is in tar 7.5.22 in node:24-alpine (test-only (tests/oidc and tests/dkim-dns; never shipped)). Fixed in 8.0.0; on 2026-12-06 each pinned digest is still the newest build of its tag, so there is nothing to re-pin to. Reachability inside each image was not checked. Orbit's own image is not affected. One more tar finding in the same test-only image, found 2026-12-06, on the terms of owner answer 4a (2026-12-02, #2051) and the 2026-12-10 horizon of 6a; remove once upstream rebuilds and the pin is synced."
     }
   ],
   "containerImages": [

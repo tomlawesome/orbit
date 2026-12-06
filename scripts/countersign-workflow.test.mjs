@@ -287,11 +287,13 @@ describe("countersign workflow: evidence window from the tag date", () => {
     expect(run.value).toBe("7");
   });
 
-  it("refuses a lightweight tag (no tagger date) with an ::error:: naming the tag, and sets no window", () => {
+  it("accepts a lightweight tag (no tagger date): window stays 7, with a ::notice:: naming the tag and no ::error::", () => {
     const run = runWindow({ kind: "lightweight" });
-    expect(run.status).toBe(1);
-    expect(run.stdout + run.stderr).toMatch(/::error::[^\n]*v0\.3\.0/);
-    expect(run.value).toBeNull();
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.value).toBe("7");
+    const out = run.stdout + run.stderr;
+    expect(out).toMatch(/::notice::[^\n]*v0\.3\.0/);
+    expect(out).not.toContain("::error::");
   });
 
   it("refuses when the tag date cannot be read (no such tag), naming the tag, and sets no window", () => {
