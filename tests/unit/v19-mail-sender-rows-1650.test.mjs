@@ -130,7 +130,8 @@ beforeAll(async () => {
   );
   compiledPage = compileSvelte(join(web, "src/routes/settings/+page.svelte"));
   compiledInbox = compileSvelte(join(web, "src/routes/inbox/+page.svelte"));
-});
+  // Compiling two whole pages can outlast the 10 s default on a loaded runner (#2058).
+}, 120_000);
 afterAll(() => { rmSync(compiledDir, { recursive: true, force: true }); });
 
 /* ---- the stubbed server ---------------------------------------------------- */

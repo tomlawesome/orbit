@@ -16,16 +16,31 @@
 #      the one that mattered: #646 shipped a fixed-in-Alpine OpenSSL flaw for a
 #      month with the pin perfectly up to date.
 #
-# Neither is fixed here. This reports and exits non-zero; a person updates the
-# pin, or triggers a base rebuild, and starts the run again. Nothing is
-# rebuilt automatically and nothing is committed automatically (owner
-# decision, 2026-08-29).
+# Neither is fixed here. This reports and warns; a person updates the pin, or
+# triggers a base rebuild. Nothing is rebuilt automatically and nothing is
+# committed automatically (owner decision, 2026-08-29).
+#
+# Exit codes (#2036):
+#   0  the base image is current.
+#   3  a warning: the tag has moved (or this branch is behind dev), or the
+#      pinned image has stale packages. This does not block a release; the
+#      scan of the built image blocks HIGH and CRITICAL vulnerabilities, so
+#      staleness alone no longer needs to. CI allows exit 3 and only exit 3.
+#   2  the check could not run (unpinned FROM, registry or docker unreachable).
+#      A check that cannot see is not a pass, so this fails.
+#   1  no longer returned by the checks here; any other non-zero is a failure.
 set -euo pipefail
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dockerfile="${1:-$repo_dir/Dockerfile}"
 
 fail() { printf 'base image: %s\n' "$1" >&2; }
+
+# The closing line of every exit 3, so the reader knows the warning is not a block.
+warn_and_exit() {
+  fail "warning: vulnerabilities are blocked by the scan of the built image"
+  exit 3
+}
 
 # The first FROM, wherever it sits. This used to read line 1 literally, which
 # held only while the Dockerfile opened with its FROM; a comment block above it
@@ -179,7 +194,7 @@ elif [[ "$current_digest" != "$pinned_digest" ]]; then
       fail "This branch is behind '$dev_branch', not behind the registry. Merge"
       fail "'$dev_branch' into this branch and run again -- do not hand-edit the FROM"
       fail "line here, it would conflict with the re-pin already on '$dev_branch'."
-      exit 1
+      warn_and_exit
     fi
   fi
 
@@ -189,7 +204,7 @@ elif [[ "$current_digest" != "$pinned_digest" ]]; then
   fail "  $pinned_digest"
   fail ""
   fail "Update the first FROM in $dockerfile to the new digest and run again."
-  exit 1
+  warn_and_exit
 else
   printf 'base image: pinned digest is the current image of %s\n' "$pinned_tag"
 fi
@@ -221,7 +236,7 @@ if [[ -n "$pending" ]]; then
   fail ""
   fail "The tag has not moved, so there is nothing to re-pin to. Trigger a base"
   fail "image rebuild, publish it, pin the new digest, and run again."
-  exit 1
+  warn_and_exit
 fi
 
 printf 'base image: packages are current for its Alpine release\n'

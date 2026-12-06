@@ -3283,7 +3283,8 @@ describe("D-SEC2: the tap-floor filing token never meets a dependency install", 
 
 // #1755: base_image blocks only on the way to publishing; elsewhere it warns.
 // The rule shape assumed: the four skip rules first, in their order, then
-// `allow_failure: false` on the rules for the publishing pipelines, and a last
+// rules for the publishing pipelines with no allow_failure key (#2036: the
+// job-level `exit_codes: 3` applies, so they block except on exit 3), and a last
 // `when: on_success` with `allow_failure: true` for everything else.
 describe("base_image blocks only on the way to publishing (#1755)", () => {
   const kinds = {
@@ -3310,7 +3311,12 @@ describe("base_image blocks only on the way to publishing (#1755)", () => {
     for (const rule of rulesOf("base_image")) {
       if (rule.if !== undefined && !evaluate(rule.if, env)) continue;
       if ((rule.when ?? "on_success") === "never") return "never";
-      return String(rule.allow_failure ?? "false").trim() === "true" ? "warns" : "blocks";
+      // #2036: a publishing rule carries no allow_failure key, so the job-level
+      // `exit_codes: 3` applies and every other failure blocks. An explicit
+      // `allow_failure: false` is not accepted: it would replace the job-level
+      // value and make exit 3 block too.
+      if (rule.allow_failure === undefined) return "blocks";
+      return String(rule.allow_failure).trim() === "true" ? "warns" : "explicit-false";
     }
     return "never";
   };
@@ -3331,7 +3337,7 @@ describe("base_image blocks only on the way to publishing (#1755)", () => {
     const at = ["!reference [.backmerge-skip, job_rule]", "- *batch_intake_skip", "- *not_on_main_push", "- *not_scheduled"].map((item) => text.indexOf(item));
     expect(at.every((index) => index !== -1)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
-    expect(text.indexOf("allow_failure")).toBeGreaterThan(at[3]);
+    expect(text.indexOf("allow_failure: true")).toBeGreaterThan(at[3]);
   });
 
   it("leaves no job taking base_image's artefacts", () => {
@@ -3347,6 +3353,31 @@ describe("base_image blocks only on the way to publishing (#1755)", () => {
     expect(above).toMatch(/hotfix/u);
     expect(above).toMatch(/main/u);
     expect(above).not.toMatch(/^# Blocking, like the old workflow's job/mu);
+  });
+});
+
+// #2036: base_image passes with a warning on exit 3 (a stale base image) and
+// fails on any other non-zero exit, on every pipeline. As signing_image_age:
+// the tolerance is job-level only, since a rule-level allow_failure replaces it.
+describe("base_image tolerates exit 3 and only exit 3 (#2036)", () => {
+  const block = () => allBlocks.get("base_image") ?? "";
+
+  it("allows exit code 3 at job level", () => {
+    expect(block()).toMatch(/^ {2}allow_failure:\s*\n\s+exit_codes:\s*(?:3|\[\s*3\s*\])\s*$/mu);
+  });
+
+  // GitLab's rules:allow_failure is boolean and replaces the job-level value.
+  // So the publishing rules must carry no allow_failure key (job-level exit_codes
+  // applies: exit 3 passes, anything else fails), and only the catch-all rule
+  // keeps `allow_failure: true`, as ordinary branches never fail on this job.
+  it("only the last, catch-all rule sets allow_failure, and it is true", () => {
+    const rules = block().match(/^ {2}rules:\n((?: {4}.*\n| *\n)+)/mu)?.[1] ?? "";
+    const entries = rules.split(/^ {4}- /mu).slice(1);
+    expect(entries.length).toBeGreaterThan(1);
+    entries.slice(0, -1).forEach((entry) => expect(entry).not.toMatch(/allow_failure/u));
+    const last = entries[entries.length - 1];
+    expect(last).toMatch(/when:\s*on_success/u);
+    expect(last).toMatch(/allow_failure:\s*true/u);
   });
 });
 

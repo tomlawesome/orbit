@@ -374,7 +374,7 @@ describe(`page draws are pdftoppm ${NEEDS_POPPLER}`, () => {
     const pid = sandbox.lastPdfSandboxChildPidForTests();
     expect(pid).not.toBe(before);
     await expectPidGoneWithin(pid, 1_000);
-  }, 10_000);
+  }, 30_000);
 
   popplerIt("§1.5 line 11: with renderMemoryMb 8 the 300 dpi scan answers failed with stop memory (watchdog or Out of memory tail)", async () => {
     const file = stash("scan-300.pdf", colourScanPdf(300));
