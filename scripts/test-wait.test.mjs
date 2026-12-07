@@ -130,8 +130,10 @@ describe("nextTurn", () => {
 
   it("yields exactly one turn: a timer queued before it has run, one queued after has not", async () => {
     const order = [];
+    // eslint-disable-next-line no-restricted-syntax -- a fake-clock timer, queued to fix the order nextTurn must keep
     setTimeout(() => order.push("before"), 0);
     const turn = nextTurn().then(() => order.push("resumed"));
+    // eslint-disable-next-line no-restricted-syntax -- a fake-clock timer, queued to fix the order nextTurn must keep
     setTimeout(() => order.push("after"), 0);
 
     await vi.advanceTimersByTimeAsync(0);

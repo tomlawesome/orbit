@@ -414,16 +414,6 @@
       "count": 1
     }
   },
-  "tests/integration/document-kek-rotation-measure.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/document-kept-previews-measure.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "tests/integration/document-kept-previews.test.ts": {
     "no-restricted-syntax": {
       "count": 8
@@ -520,11 +510,6 @@
     }
   },
   "tests/integration/mail-sending-settings-1629.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/integration/metadata-tier2-measure.test.ts": {
     "no-restricted-syntax": {
       "count": 2
     }
