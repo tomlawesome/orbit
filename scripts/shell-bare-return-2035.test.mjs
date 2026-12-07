@@ -1,19 +1,13 @@
 // #2035: a bare `return` (no argument) takes the status of the last command run before a trap began when it runs
 // inside a trap handler, not the status of the command just run. So a function that can run under a trap must pass a
-// status on explicitly (`return $?`, `|| return`), never by a bare `return` straight after a command.
+// status on explicitly (`return $?`, `return 0`, `|| return $?`), never by a bare `return`.
 //
-// The rule, kept simple. A "bare return" is a line whose only word is `return` (an optional `;` or comment after it).
-// It is flagged when the previous non-blank, non-comment line is a COMMAND, meaning anything that is not one of:
-//   - an assignment-only line (`name=value`, `local name=value`, `declare|readonly|export name=value`, `name+=value`,
-//     `name[i]=value`);
-//   - a control line: one that opens or closes a block (`if`, `elif`, `else`, `then`, `for`, `while`, `until`, `do`,
-//     `done`, `fi`, `case`, `esac`, `{`, `}`), ends in `then`, `do`, `else` or `{`, or is a case label (`pattern)`) or `;;`.
-// A line continued with a trailing backslash is part of a command.
+// The rule. A "bare return" is a line whose only word is `return` (an optional `;` or comment after it). It is flagged
+// wherever it stands: after a command, an assignment, a block line (`fi`, `done`, `esac`, `}`), as the first line of a
+// branch or case, or as a function's first line. Under a trap each of those returns the pre-trap status (audit F L-F1,
+// #2070: the earlier rule let a bare return after an assignment or a block line through).
 // Also flagged, wherever it stands: `|| return` or `&& return` with no argument (the end of the line, or `;`, `}` or a
 // comment after it): under a trap `false || return` takes the pre-trap status too. `|| return $?` or `|| return 1` is fine.
-//
-// Flagged on purpose too: a bare return after a call that only reports (`add_finding ...`, `printf`, `note`): it is
-// "safer explicit" (`return 0`), so the guard asks for it.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -25,10 +19,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BARE_RETURN = /^\s*return\s*(;\s*)?(#.*)?$/u;
 const CONDITIONAL_BARE_RETURN = /(?:\|\||&&)\s*return\s*(?:;|\}|#.*|$)/u;
 const BLANK_OR_COMMENT = /^\s*(#.*)?$/u;
-const ASSIGNMENT_ONLY = /^\s*(?:(?:local|declare|readonly|export|typeset)(?:\s+-\w+)*\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=.*$/u;
-const CONTROL_LINE = /^\s*(?:if|elif|else|then|for|while|until|do|done|fi|case|esac|\{|\})\b.*$|^\s*(?:\{|\})\s*$|(?:\bthen|\bdo|\belse|\{)\s*(?:#.*)?$|^\s*[^\s()]+(?:\s*\|\s*[^\s()]+)*\)\s*(?:#.*)?$|;;\s*(?:#.*)?$/u;
 
-/** [{ line, text, previous }] for every bare return whose previous significant line is a command. */
+/** [{ line, text, previous }] for every bare return, with the significant line before it (for the message). */
 export function bareReturnsAfterCommands(source) {
   const rows = source.split("\n");
   const found = [];
@@ -40,10 +32,7 @@ export function bareReturnsAfterCommands(source) {
     if (!BARE_RETURN.test(text)) return;
     let at = index - 1;
     while (at >= 0 && BLANK_OR_COMMENT.test(rows[at])) at -= 1;
-    if (at < 0) return;
-    const previous = rows[at];
-    if (ASSIGNMENT_ONLY.test(previous) || CONTROL_LINE.test(previous)) return;
-    found.push({ line: index + 1, text: text.trim(), previous: previous.trim() });
+    found.push({ line: index + 1, text: text.trim(), previous: at < 0 ? "(the start of the file)" : rows[at].trim() });
   });
   return found;
 }
@@ -84,7 +73,7 @@ const shipped = execFileSync("/usr/bin/git", ["-C", ROOT, "ls-files", "scripts/*
   .split("\n")
   .filter(Boolean);
 
-describe("no shipped shell script passes a status on by a bare `return` after a command (#2035)", () => {
+describe("no shipped shell script passes a status on by a bare `return` (#2035)", () => {
   it("finds the shell scripts", () => {
     expect(shipped).toContain("scripts/install.sh");
     expect(shipped).toContain("scripts/repair.sh");
