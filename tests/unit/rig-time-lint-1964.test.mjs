@@ -84,7 +84,9 @@ describe("rig time-wait rules (spec 1-3)", () => {
       "export async function f(page, x) { await page.waitForTimeout(100); setTimeout(() => {}, 10); await x.go({ timeout: 5000 }); }",
       "",
     ].join("\n");
-    for (const path of ["web/tests/other/example.spec.js", "web/src/lib/example.js", "tests/unit/example.mjs"]) {
+    // #2039: web/tests/other and tests/ are now guarded by the wall-clock
+    // block, so this list is the folders still outside every guard.
+    for (const path of ["web/src/lib/example.js", "scripts/example.mjs", "src/lib/example.ts"]) {
       expect(await ruleIds(code, path), path).toEqual([]);
     }
   });
@@ -120,10 +122,11 @@ describe("the suppressions ratchet (spec 4-7)", () => {
   it("names every current offender by file, rule and count in eslint-suppressions.json", () => {
     expect(existsSync(REAL_SUPPRESSIONS), "eslint-suppressions.json exists").toBe(true);
     const data = JSON.parse(readFileSync(REAL_SUPPRESSIONS, "utf8"));
-    const files = Object.keys(data);
+    // #2039 widened the file to the other guarded test folders; this test
+    // still holds the rig's own entries to the same shape.
+    const files = Object.keys(data).filter((f) => f.startsWith(`${RIG}/`));
     expect(files.length).toBeGreaterThan(0);
     for (const f of files) {
-      expect(f.startsWith(`${RIG}/`), f).toBe(true);
       for (const [rule, v] of Object.entries(data[f])) {
         expect([PROPS, SYNTAX], `${f} ${rule}`).toContain(rule);
         expect(v.count, `${f} ${rule}`).toBeGreaterThan(0);

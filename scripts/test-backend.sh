@@ -212,6 +212,8 @@ if [[ "$use_pnpm" == true ]]; then
   if [[ "$run_checks" == true ]]; then
     pnpm typecheck
     pnpm lint
+    # Shell `sleep` inside test strings, which ESLint cannot see (#2039).
+    node scripts/ci/check-shell-sleep.mjs
     node scripts/check-rolldown-jsdoc-trap.mjs
     node scripts/check-svelte-server-parse.mjs
     # Only when there is not already a build of these exact sources (#1061). The
@@ -268,6 +270,7 @@ elif command -v node >/dev/null 2>&1 && [[ -d node_modules ]]; then
   if [[ "$run_checks" == true ]]; then
     node node_modules/typescript/bin/tsc --noEmit
     node node_modules/eslint/bin/eslint.js . --concurrency auto
+    node scripts/ci/check-shell-sleep.mjs
     node scripts/check-rolldown-jsdoc-trap.mjs
     node scripts/check-svelte-server-parse.mjs
     # Mirrors web/package.json's own `build`: the licence collector writes

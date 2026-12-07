@@ -1,4 +1,1004 @@
 {
+  "scripts/backup-restore-shell.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "scripts/ci/code-quality-scanners.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "scripts/ci/github-await-handoff.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "scripts/ci/github-prune-handoffs.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "scripts/ci/import-door.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "scripts/ci/nightly-browsers.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "scripts/cleanup-stacks.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "scripts/dev/get-orbit-preview.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "scripts/install-retire-lock-1855.test.mjs": {
+    "no-restricted-properties": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "scripts/install-test-support.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "scripts/install-undo-copy-1848.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "scripts/install.update-readiness-hardening.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "scripts/installer-ui.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "scripts/publish-channel.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "scripts/release-readiness-limits-1866.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "scripts/repair-compose-from-image.test.mjs": {
+    "no-restricted-properties": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "scripts/repair-lock-inherit-1893.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "scripts/repair-lock-rw-1890.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "scripts/repair-restore-guard.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "scripts/repair-retire-smtp-1817.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "scripts/repair-review-1804.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "scripts/repair-run-lock-1849.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "scripts/repair-signal-1919.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "scripts/repair-test-harness.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "scripts/repair.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "scripts/restore-pending-marker.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "scripts/sidecar-pins-release-age.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "scripts/test-e2e-local.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "scripts/test-frontend.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "scripts/test-support/fake-github.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "scripts/tool-parity.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "scripts/verify-validation-evidence.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "scripts/web-deploy.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "scripts/web-server-min-rate.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "scripts/web-server.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/cli/orbit.auth.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/cli/orbit.backup-restore.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/cli/orbit.mail-sending-status-decrypt.test.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/cli/orbit.rewrap-kek.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/cli/orbit.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/db/migrate.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/db/rewrap-kek.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/lib/backup-restore-cli.characterisation.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/lib/backup-restore-cli.test.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "src/lib/configuration-migration.parity.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/lib/configure-engine.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/lib/deploy-lock.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/lib/install-transaction.interruption.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/lib/install-transaction.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/server/about.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/server/archive-slot.test.ts": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "src/server/boot-claim-order.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/server/boot.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/server/document-worker-characterization.test.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/server/documents/image-sandbox-background-nice.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/server/documents/image-sandbox.test.ts": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "src/server/documents/pdf-structure-sandbox-file.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/server/documents/pdf-structure-sandbox-poppler.test.ts": {
+    "no-restricted-syntax": {
+      "count": 14
+    }
+  },
+  "src/server/documents/pdf-structure-sandbox-queue.test.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/server/documents/preview.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/server/documents/scanner-instream.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/server/documents/storage-unseal.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/server/documents/storage.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "src/server/portable-archive-container.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/server/portable-archive-import-stream.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/server/portable-archive-import.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/dkim-dns/server.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/e2e/archive-slot.spec.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/e2e/oidc-return-frames.spec.ts": {
+    "no-restricted-properties": {
+      "count": 4
+    },
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/e2e/support/database.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/e2e/support/exclusive-spec.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/e2e/support/mail.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/e2e/support/reset-gate.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "tests/e2e/support/signed-in.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/e2e/support/worker-identity.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/integration/account-lifecycle.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/admin-set-address-1869.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/integration/auth-session-contracts.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/bootstrap.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/document-content-hash-sealed.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/document-kek-rotation-measure.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/document-kept-previews-measure.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/document-kept-previews.test.ts": {
+    "no-restricted-syntax": {
+      "count": 8
+    }
+  },
+  "tests/integration/document-lifecycle.test.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/integration/document-read-memory.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/document-review-rulings.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/forced-reset-after-refusal-1881.test.ts": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "tests/integration/household-access-gate.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/household-lifecycle.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/integration/imap-attachment-hash-backfill.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/imap-attachment-hash-sealed.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/imap-attachment-legacy-duplicate.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/imap-attachment-processing.test.ts": {
+    "no-restricted-syntax": {
+      "count": 8
+    }
+  },
+  "tests/integration/imap-unsigned-row-window-1727.test.ts": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "tests/integration/item-lifecycle.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/integration/key-alert.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/mail-in-dkim-self-verification.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/integration/mail-in-relay-rotation.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/mail-relay-sender-addresses-1650.test.ts": {
+    "no-restricted-syntax": {
+      "count": 9
+    }
+  },
+  "tests/integration/mail-relay-sender-check-failures.test.ts": {
+    "no-restricted-syntax": {
+      "count": 7
+    }
+  },
+  "tests/integration/mail-relay-sender-read.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/mail-sending-settings-1629.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/integration/metadata-tier2-measure.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/integration/page-csp.test.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/integration/password-change-cancels-approvals-1898.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/integration/portable-archive-early-refusal-1797.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/integration/portable-archive-export-job.test.ts": {
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "tests/integration/portable-archive-lows-1799.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/portable-archive-review-export.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/portable-archive-review-lease.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/portable-archive-second-review.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/integration/portable-archive-spool-reserve-step-1820.test.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/integration/portable-archive-upload.test.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/integration/portable-archive-v2-stage-switch.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/portable-archive-v2.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/integration/portable-archive.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/recent-authentication.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/reviewed-intake-all-or-nothing-1398.test.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/integration/reviewed-intake-bound-at-1871.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/reviewed-intake-route-retry.test.ts": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "tests/integration/scanner-health-reconcile-1810.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/scanner-hold-1419.test.ts": {
+    "no-restricted-syntax": {
+      "count": 7
+    }
+  },
+  "tests/integration/server-api-lows-g4.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/integration/sign-in-approval-mail-limit-1882.test.ts": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "tests/integration/sign-in-approval-maybe-delivered-1896.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/sign-in-approval-resend-race-1891.test.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/integration/sign-in-approval-send-accounting-1915.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/sign-in-hold-1901.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/support/concurrency.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/integration/web-server-shim.test.ts": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "tests/integration/web-warm-up.test.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/support/poppler-sandbox.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/support/sandbox-test-helpers.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/support/svelte-page.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/administration-archive-storage-screens-1792.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/administration-demoted-1355.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/administration-draft-intent.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/administration-failed-card-screens.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/administration-mail-settings-screens.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/administration-page-previews-1433.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/archive-controller-1975.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/archive-early-refusal-1797.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/unit/archive-slot-engine-core-1774.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/archive-slot-role-check.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/unit/archive-slot-until-1797.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/unit/archive-slot-upload-spool-1792.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/unit/archive-slot.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "tests/unit/archive-spool-creation-full-disk-1797.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/archive-v2-stall.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/body-limit.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/create-read-controller-1354.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/create-too-large-lane-1810.test.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/drawer-attach-paper-read-failed-1905.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/drawer-papers-superseded-reread-1605.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/unit/drawer-reread-nonactive-1916.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/e2e-exclusive-lock.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/unit/home-1355-lows.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/unit/home-amend-reminders-follow-settings.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/unit/hooks-server-archive-slot.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/unit/hooks-server-shutdown.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "tests/unit/hooks-server-warm-up.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/unit/inbox-relay-address-copy.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/inbox-screens-landed-then-reread.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/inbox-terminal-outcomes-screen.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/mail-admin-paused-and-copy.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/pocket-administration.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/pocket-home-drawers.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/pocket-household.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/pocket-inbox.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/pocket-search-deleted-item-1604.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/pocket-sign-out-waits-for-history.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/unit/portable-archive-storage-inflight-spool-1797.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/preview-card-busy-retry-1446.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/unit/reminder-days-review-1892.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/unit/rotate-relay-reconciled-1810.test.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/settings-provider-sentence.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/sign-out-provider-session.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "tests/unit/staged-page-busy-retry-1446.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/staged-page.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/text-size-sync.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/unit/v19-arrival-create-retry.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/v19-create-drop-feedback.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/v19-create-reads-document.test.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/v19-home-event-horizon-and-pocket-label.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/v19-home-pocket-search-docs-concurrency.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/unit/v19-mail-sender-check.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/v19-mail-sender-rows-1650.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/v19-mail-sender-unsigned.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/v19-tour-test-kit.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/v19-tour-test-kit.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/v19-tour-veil.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/v19-tour-vocabulary.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "web/tests/fidelity/capture-docs-screenshots.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "web/tests/fidelity/door-station.spec.js": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "web/tests/fidelity/launch-timing.spec.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "web/tests/fidelity/pocket-review-shots.spec.js": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "web/tests/fidelity/tour-pocket-webkit.spec.js": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
   "web/tests/rig/archive-card-1354.spec.js": {
     "no-restricted-properties": {
       "count": 4
@@ -11,7 +1011,7 @@
   },
   "web/tests/rig/clock-support.spec.js": {
     "no-restricted-syntax": {
-      "count": 17
+      "count": 29
     }
   },
   "web/tests/rig/create-no-invalid-before-submit-1468.spec.js": {
@@ -94,7 +1094,7 @@
       "count": 1
     },
     "no-restricted-syntax": {
-      "count": 7
+      "count": 11
     }
   },
   "web/tests/rig/v19-home-drawer.spec.js": {
@@ -143,6 +1143,16 @@
   "web/tests/rig/v19-tour.spec.js": {
     "no-restricted-syntax": {
       "count": 1
+    }
+  },
+  "web/tests/rolldown-repro/run.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "web/tests/rolldown-repro/run.sigint.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
     }
   }
 }
