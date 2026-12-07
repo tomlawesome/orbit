@@ -840,7 +840,7 @@ export async function keepEditsAfterLostAnswer(error, sent, unknown) {
     .flatMap((household) => household.items ?? [])
     .find((one) => one.id === command.item.id)?.version;
   const ours = unknown.filter((one) => one.makes === current);
-  if (ours.length === 0) {
+  if (current === undefined || ours.length === 0) {
     throw new WorkspaceError("This item changed on another device; refresh and try again", { status: 409, code: "version_conflict" });
   }
   if (ours.every((one) => one.json === sent)) return;
