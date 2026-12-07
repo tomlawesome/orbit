@@ -661,16 +661,16 @@
      armed it first; "rotate every address" gets the same protocol from the
      start rather than shipping unarmed and needing its own fix later.
      One arm for the card's acts, keyed by act (lib/arm.js). */
-  /** @type {string | boolean} */
   /* #1957: disabling a person, as the phone does (pocket.svelte personActs):
      disable arms on the row it was pressed on; enable is one press. What
      happened is said on the People card. */
   let disableArmed = $state(/** @type {string | false} */ (false));
   const disableArm = createArm({ onchange: (next) => (disableArmed = next) });
   let peopleSaid = $state(/** @type {string | null} */ (null));
-  /** @type {import("./acts.svelte.js").Wake} */
+  /** @type {(text: string, options?: { failure?: boolean }) => void} */
   const sayPeople = (text, options) => { if (!options?.failure) peopleSaid = text; };
 
+  /** @type {string | boolean} */
   let mailboxArmed = $state(false);
   const mailboxArm = createArm({ onchange: (next) => (mailboxArmed = next) });
   /** @param {string} key @param {() => void} fire @param {HTMLElement | null} button */

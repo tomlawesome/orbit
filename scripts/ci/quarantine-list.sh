@@ -18,7 +18,12 @@ for dir in tests/e2e web/tests; do
     -o -name '*.ts' -o -name '*.mts' -o -name '*.cts' -o -name '*.tsx' \) ! -name 'playwright.config.*'
 done | sort | while IFS= read -r file; do
   grep -i '@quarantine' "$file" | while IFS= read -r line; do
-    title=$(printf '%s\n' "$line" | sed -n "s/^[[:space:]]*test([\"'\`]\([^\"'\`\$]*\)[\"'\`],.*/\1/p")
+    # A title in double quotes may hold an apostrophe, and one in single quotes a
+    # double quote: "an invited reader's landing" is still a title, not the file.
+    title=$(printf '%s\n' "$line" | sed -n \
+      -e "s/^[[:space:]]*test(\"\([^\"\`\$]*\)\",.*/\1/p" \
+      -e "s/^[[:space:]]*test('\([^'\`\$]*\)',.*/\1/p" \
+      -e "s/^[[:space:]]*test(\`\([^\"'\`\$]*\)\`,.*/\1/p")
     if [ -n "$title" ]; then
       printf '%s\n' "$title"
     else

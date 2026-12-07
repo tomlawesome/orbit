@@ -393,10 +393,10 @@ export function renewStepAddress(refusedAt, returnTo) {
  * is what lets the backstop itself be pinned without a browser or a real
  * clock, the same way {@link nextDoorState} is.
  *
- * @param {typeof DOOR | typeof UNCONFIGURED | typeof STARTING | typeof FAILED | typeof LOCKED} state
+ * @param {typeof DOOR | typeof UNCONFIGURED | typeof STARTING | typeof FAILED | typeof UNREACHED | typeof LOCKED} state
  * @param {number} deadline epoch ms after which STARTING gives up
  * @param {number} now epoch ms, the caller's own `Date.now()` read
- * @returns {typeof DOOR | typeof UNCONFIGURED | typeof STARTING | typeof FAILED | typeof LOCKED}
+ * @returns {typeof DOOR | typeof UNCONFIGURED | typeof STARTING | typeof FAILED | typeof UNREACHED | typeof LOCKED}
  */
 export function applyStartingBackstop(state, deadline, now) {
   if (state !== STARTING) return state;

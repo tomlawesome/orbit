@@ -168,7 +168,10 @@ const duskArrives = (page, tag) => expect.poll(() => page.evaluate(() => {
 
 for (const size of WIDTHS) {
   for (const world of [true, false]) {
-    test(`sign out from home's menu reaches the dusk (${size.label}, ${world ? "world forced" : "as the browser is"})`, async ({ page }, info) => {
+    // #2006: the narrow desk with the world forced is quarantined at its third
+    // sighting (agent-infra#30); the other variants stay in the gate.
+    const quarantined = size.label === "narrow desk" && world;
+    test(`sign out from home's menu reaches the dusk (${size.label}, ${world ? "world forced" : "as the browser is"})`, { tag: quarantined ? "@quarantine" : [] }, async ({ page }, info) => {
       test.setTimeout(240_000);
       const phone = onPhone(info);
       const desk = size.width >= 840;

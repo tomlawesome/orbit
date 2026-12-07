@@ -3649,17 +3649,17 @@ check_managed_file() {
   if [[ -L "$path" ]]; then
     add_finding managed-file-symlink "$target" fail
     managed_file_result=symlink
-    return
+    return 0
   fi
   if [[ ! -e "$path" || ! -f "$path" ]]; then
     add_finding managed-file-missing "$target" fail
     managed_file_result=missing
-    return
+    return 0
   fi
   if [[ -n "$require_mode" ]] && ! has_mode "$path" "$require_mode"; then
     add_finding managed-file-permissions "$target" fail
     managed_file_result=permissions
-    return
+    return 0
   fi
   managed_file_result=ok
 }

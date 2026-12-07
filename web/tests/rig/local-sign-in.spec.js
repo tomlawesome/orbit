@@ -117,7 +117,11 @@ test("no sign-in card sits over the climb, or the drawer it lands on", async ({ 
   await expectClickReaches(page, page.getByRole("button", { name: "name your own system" }), "the drawer's handle");
 });
 
-test("no sign-in card sits over the arrival with no climb owed", async ({ page }) => {
+/* #1962, #2047: quarantined at its third sighting (agent-infra#30): on a busy
+   runner WebKit's "name your own system" click waits out its time for a steady
+   element. Still run, after the gate, and reported; tests/quarantine.txt has
+   its review date. */
+test("no sign-in card sits over the arrival with no climb owed", { tag: "@quarantine" }, async ({ page }) => {
   test.setTimeout(120_000); // as its siblings: the arrival runs past 30 s on a busy WebKit runner (#1962)
   await watchCardLayer(page);
   await door("login", "local-card")(page);
@@ -140,7 +144,11 @@ test("no sign-in card sits over the arrival with no climb owed", async ({ page }
   await expect(page.locator(".nf .belong #hhname")).toBeVisible();
 });
 
-test("no sign-in card sits over the chooser and the count", async ({ page }) => {
+/* #2008: quarantined at its third sighting (agent-infra#30): on a busy runner
+   WebKit in CI's image paints a frame only every 10-30 s, so the waits for a
+   steady element before each scroll and click run out of time. Still run,
+   after the gate, and reported; tests/quarantine.txt has its review date. */
+test("no sign-in card sits over the chooser and the count", { tag: "@quarantine" }, async ({ page }) => {
   await watchCardLayer(page);
   await door("login", "local-card")(page);
   await page.goto("/?arrival=newcomer");
@@ -157,7 +165,10 @@ test("no sign-in card sits over the chooser and the count", async ({ page }) => 
   await expectClickReaches(page, page.locator(".nf .belong #hhname"), "the drawer's name field");
 });
 
-test("no sign-in card sits over an invited reader's landing", async ({ page, browserName }) => {
+/* #1962: quarantined at its third sighting (agent-infra#30): on a busy runner
+   WebKit's poll for the showwarp class runs out its 45 s. Still run, after the
+   gate, and reported; tests/quarantine.txt has its review date. */
+test("no sign-in card sits over an invited reader's landing", { tag: "@quarantine" }, async ({ page, browserName }) => {
   test.setTimeout(120_000);
   await watchCardLayer(page);
   await witnessBodyClasses(page);
