@@ -91,6 +91,17 @@ describe("refuses sleep followed by anything but infinity", () => {
     fails({ [T]: 'export const b = "echo hi; sleep 5; echo bye";\n' }, T, 1);
     fails({ [T]: "export const c = ['bash', '-c', 'echo ready; sleep 30'];\n" }, T, 1);
   });
+  it("the argv form spawn/execFile", () => {
+    fails({ [T]: 'spawn("sleep", ["1"]);\n' }, T, 1);
+    fails({ [T]: "execFile('sleep', [String(n)]);\n" }, T, 1);
+  });
+  it("an absolute path to sleep", () => {
+    fails({ [T]: 'export const a = "/bin/sleep 1";\n' }, T, 1);
+    fails({ [T]: 'export const b = "/usr/bin/sleep 2";\n' }, T, 1);
+  });
+  it("command sleep", () => {
+    fails({ [T]: 'export const a = "command sleep 1";\n' }, T, 1);
+  });
   it("in .ts, .js and .mjs files under every guarded folder", () => {
     const code = 'export const c = "sleep 3";\n';
     fails({ "src/lib/example.test.ts": code }, "src/lib/example.test.ts", 1);
@@ -110,6 +121,9 @@ describe("refuses sleep followed by anything but infinity", () => {
 describe("allows what is not a wait", () => {
   it("sleep infinity", () => {
     passes({ [T]: 'export const a = "sleep infinity";\nexport const b = ["sh", "-c", "trap : TERM; sleep infinity"];\n' });
+  });
+  it("the argv form with infinity", () => {
+    passes({ [T]: 'spawn("sleep", ["infinity"]);\nexport const a = "/bin/sleep infinity";\n' });
   });
   it("words that merely contain sleep", () => {
     passes({ [T]: 'export const a = "the sleeper asleep in sleepy hollow";\nexport const sleepMs = 5;\nexport const fn = () => sleepless();\nfunction sleepless() {}\n' });

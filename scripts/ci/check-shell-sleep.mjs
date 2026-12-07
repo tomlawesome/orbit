@@ -24,7 +24,10 @@ const BASELINE = "scripts/ci/check-shell-sleep-baseline.json";
 const CODE = /\.(?:[cm]?js|[cm]?ts)$/u;
 // `sleep` as a command word with a number, variable or quoted value after it.
 // Prose such as "the sleeper" or "sleep until ready" is not a command.
-const SLEEP = /(?<![\w$./-])sleep[ \t]+(?!infinity\b)[\d.$"'`(]/u;
+const SLEEP_SHELL = /(?:(?<![\w$./-])|(?<=\/bin\/))sleep[ \t]+(?!infinity\b)[\d.$"'`(]/u;
+// argv form: spawn("sleep", ["1"]), execFile("sleep", ...), ["sleep", "1"].
+const SLEEP_ARGV = /["'`]sleep["'`]\s*,\s*(?!\[?\s*["'`]infinity["'`])\S/u;
+const SLEEP = { test: (line) => SLEEP_SHELL.test(line) || SLEEP_ARGV.test(line) };
 
 function guarded(rel) {
   if (!CODE.test(rel) || rel.startsWith("tests/benchmarks/")) return false;

@@ -245,8 +245,10 @@ describe("the suppressions ratchet (spec: counted per file and rule)", () => {
     }
   });
 
-  it("passes on today's code in every guarded folder", () => {
-    const r = eslintCli(["scripts", "src", "tests", "web/tests", "--concurrency", "auto"]);
+  // The whole tree is linted by the checks job's `pnpm lint` (eslint .) against
+  // the same eslint-suppressions.json; this is a small fixed sample of it.
+  it("passes on today's code in a sample of the guarded folders", () => {
+    const r = eslintCli(["tests/unit", "scripts/ci"]);
     expect(r.out).toBe("");
     expect(r.status).toBe(0);
   }, 300_000);
