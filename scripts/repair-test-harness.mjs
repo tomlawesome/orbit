@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach } from "vitest";
 
 import { writeEngineDockerShim } from "./engine-docker-shim.mjs";
+import { installTimeoutShim } from "./test-support/timeout-shim.mjs";
 import { PROCESS_DEADLINE_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
 
 export const scriptsDir = dirname(fileURLToPath(import.meta.url));
@@ -121,18 +122,23 @@ export function prepareRepair(
   if (mailStatusExit !== undefined) writeFileSync(join(stateDir, "mail-status-exit"), String(mailStatusExit));
   // #1834: the answer once .orbit-secrets/smtp-password is deleted (the re-check after the retirement).
   if (mailStatusAfterSecretGone !== undefined) writeFileSync(join(stateDir, "mail-status-after-secret-gone"), `${mailStatusAfterSecretGone}\n`);
-  // Records every `timeout` invocation, then runs the next `timeout` on the PATH it was given (#1954: a privShims
-  // timeout shim when there is one, else the real one).
-  const nextTimeout = spawnSync("bash", ["-c", "command -v timeout"], { encoding: "utf8", env: { PATH: env?.PATH ?? process.env.PATH } }).stdout.trim() || "/usr/bin/timeout";
-  writeFileSync(join(binDir, "timeout"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> '${join(stateDir, "timeout.log")}'\nexec '${nextTimeout}' "$@"\n`);
-  chmodSync(join(binDir, "timeout"), 0o755);
+  // #2039 chunk 5: the shared timeout shim (scripts/test-support/timeout-shim.sh), which logs every call to
+  // timeout.log. A test that passes ORBIT_TIMEOUT_SHIM_DIR in `env` (timeoutShimEnv) gets no clock: a fake that
+  // hangs writes hung-<name> there. Without it the call goes on to the next `timeout` on PATH (#1954: a privShims
+  // timeout shim when there is one, else the real one), as repair's owner steps always do: they run under `env -i`.
+  installTimeoutShim(binDir);
   writeFileSync(
     join(binDir, "docker"),
     `#!/usr/bin/env bash\nS='${stateDir}'\nBASE='${join(binDir, "docker-base")}'\nDB_ID='${DB_ID}'\nAPP_ID='${APP_ID}'\n${WRAPPER.split("\n").slice(1).join("\n")}`,
   );
   chmodSync(join(binDir, "docker"), 0o755);
   // A restarting container makes the app-secret readability retry wait out its real 75s budget.
-  const merged = { HOME: process.env.HOME ?? tmpdir(), ORBIT_REPAIR_APP_SECRET_BUDGET: "1", ...env };
+  const merged = {
+    HOME: process.env.HOME ?? tmpdir(),
+    ORBIT_REPAIR_APP_SECRET_BUDGET: "1",
+    FAKE_TIMEOUT_LOG: join(stateDir, "timeout.log"),
+    ...env,
+  };
   merged.PATH = `${binDir}:${merged.PATH ?? process.env.PATH}`;
   const read = (name) => (existsSync(join(stateDir, name)) ? readFileSync(join(stateDir, name), "utf8") : "");
   const decorate = (result) => ({
@@ -144,6 +150,11 @@ export function prepareRepair(
     upTrace: read("up-trace.log").split("\n").filter(Boolean),
   });
   return { merged, decorate, stateDir };
+}
+
+/** The env entry that moves a repair run onto the clockless shim: { ORBIT_TIMEOUT_SHIM_DIR: <fresh dir> } (#2039). */
+export function timeoutShimEnv() {
+  return { ORBIT_TIMEOUT_SHIM_DIR: scratchDir("orbit-repair-timeout-shim-") };
 }
 
 export function runRepair(targetDir, args, options = {}) {

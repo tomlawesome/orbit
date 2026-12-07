@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims } from "./repair-priv-shims.mjs";
-import { makeFixture, scratchDir } from "./repair-test-harness.mjs";
+import { makeFixture, scratchDir, timeoutShimEnv } from "./repair-test-harness.mjs";
 
 // #1935: in smtp_owner_write the owner step's limit (ORBIT_REPAIR_OWNER_STEP_TIMEOUT) must time only the owner's
 // own write. Root's producer (the checkpoint encryption) is collected first, bounded by its own limit, and only
@@ -35,10 +35,14 @@ function mismatchFolder() {
   return { targetDir, state: { ...RUNNING, docker: { db: { present: true, ready: true, authResult: "mismatch" }, dbAuthMarkerPath: join(markers, "db-auth-marker") } } };
 }
 
-/** A `docker` in front of the harness's own that, on the checkpoint encryption call only, first waits `seconds` (the container starting slowly). */
-function slowEncryptDocker(seconds, { replace = false } = {}) {
+/**
+ * A `docker` in front of the harness's own that, on the checkpoint encryption call only, first waits `seconds` (the
+ * container starting slowly), or with `hang` never answers: it tells the timeout shim (#2039) and sleeps for ever, after
+ * leaving `hung-encrypt` in its own folder too (a later shim call clears the shim's copy). Returns the folder.
+ */
+function slowEncryptDocker(seconds, { hang = false } = {}) {
   const dir = scratchDir("orbit-1935-docker-");
-  const wait = replace ? `exec sleep ${seconds}` : `sleep ${seconds}`;
+  const wait = hang ? `: > '${dir}/hung-encrypt'; : > "$ORBIT_TIMEOUT_SHIM_DIR/hung-encrypt"; exec sleep infinity` : `sleep ${seconds}`;
   writeFileSync(join(dir, "docker"), `#!/usr/bin/env bash\nPATH="\${PATH#'${dir}':}"\nif [[ "$*" == *recovery-crypto.mjs*encrypt* ]]; then ${wait}; fi\nexec docker "$@"\n`);
   chmodSync(join(dir, "docker"), 0o755);
   return dir;
@@ -96,11 +100,15 @@ describe("#1935: the owner step's limit excludes root's producer", () => {
     }
   });
 
-  // Real time: the producer's own 30 s cap (docker_checkpoint_timeout, repair.sh:1726) plus the run itself, about 40 s.
+  // #2039: the producer's own 30 s cap (docker_checkpoint_timeout, repair.sh:1726) fires through the timeout shim,
+  // which ends the hung encryption on its marker: no real wait.
   it("a producer that hangs past its own 30 s cap still ends the step as failed, with no rotation", () => {
     const folder = mismatchFolder();
     const shims = shimsFor(folder.targetDir);
-    const result = rotate(shims, folder, { fakeBin: slowEncryptDocker(120, { replace: true }) });
+    const fakeBin = slowEncryptDocker(0, { hang: true });
+    const result = rotate(shims, folder, { env: timeoutShimEnv(), fakeBin });
+    expect(existsSync(join(fakeBin, "hung-encrypt")), "the hung encryption was never reached").toBe(true);
+    expect(result.timeoutCalls.some((line) => line.startsWith("30s docker ")), "the encryption did not run under its 30 s cap").toBe(true);
     expectNoRotation(result, shims, folder);
   });
 });

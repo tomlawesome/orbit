@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,11 +48,7 @@ function rig() {
     chmodSync(path, 0o755);
     return path;
   };
-  const run = (args, extra = {}) => {
-    const started = Date.now();
-    const r = spawnSync("sh", [SHIM, ...args], { encoding: "utf8", env: { PATH: process.env.PATH, ORBIT_TIMEOUT_SHIM_DIR: dir, ...extra }, timeout: 20_000, killSignal: "SIGKILL" });
-    return { ...r, ms: Date.now() - started };
-  };
+  const run = (args, extra = {}) => spawnSync("sh", [SHIM, ...args], { encoding: "utf8", env: { PATH: process.env.PATH, ORBIT_TIMEOUT_SHIM_DIR: dir, ...extra }, timeout: 20_000, killSignal: "SIGKILL" });
   const alive = () => { try { process.kill(Number(readFileSync(pidFile, "utf8")), 0); return true; } catch { return false; } };
   return { dir, fake, run, alive };
 }
@@ -91,7 +87,6 @@ describe("#2039 chunk 5: the shim contract", () => {
     const r = run(["30", fake("hang", `: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-hang"\nexec sleep infinity`)]);
     expect(r.status).toBe(124);
     expect(existsSync(join(dir, "hung-hang"))).toBe(true);
-    expect(r.ms, "the shim waited the bound out instead of noticing the marker").toBeLessThan(10_000);
     expect(alive(), "the hung command is still running").toBe(false);
   });
 
@@ -120,7 +115,6 @@ describe("#2039 chunk 5: the shim contract", () => {
     const cmd = fake("slow", `echo 31 > "$ORBIT_TIMEOUT_SHIM_DIR/simulated-slow"\nexit 0`);
     const r = run(["30", cmd]);
     expect(r.status).toBe(124);
-    expect(r.ms).toBeLessThan(5_000);
     expect(existsSync(join(dir, "simulated-slow"))).toBe(true);
   });
 
@@ -218,7 +212,9 @@ describe("#2039 chunk 5: one shared module, both harnesses install the same shim
 });
 
 describe("#2039 chunk 5: repair-owner-fixtures ends a hung child through the shim, not a real wait", () => {
-  it("runOwner with a docker that hangs returns in well under the cap, the marker proves it was reached", () => {
+  // No clock is asserted (#2039: no wall-clock testing): the hung docker was reached, the shim ended it (repair's
+  // availability probe saw a failure and said so), and the run was not ended by runOwner's own cap.
+  it("runOwner with a docker that hangs: the marker proves it was reached and repair reports docker unavailable", () => {
     const targetDir = makeFixture();
     const shims = privShims(targetDir, { root: false });
     const markers = mkdtempSync(join(tmpdir(), "orbit-owner-hung-"));
@@ -227,6 +223,9 @@ describe("#2039 chunk 5: repair-owner-fixtures ends a hung child through the shi
     chmodSync(join(stubs, "docker"), 0o755);
     const result = runOwner(targetDir, { shims, fakeBin: stubs, state: { db: "running", app: "running" }, capSeconds: 8, env: { ORBIT_TIMEOUT_SHIM_DIR: markers, ORBIT_REPAIR_OWNER_STEP_TIMEOUT: "2" } });
     expect(existsSync(join(markers, "hung-docker")), "the hung docker was never reached").toBe(true);
-    expect(result.ms, `repair waited out a real clock (${result.ms}ms)`).toBeLessThan(4_000);
+    expect(result.timeoutCalls[0], "repair's first bounded call is not the docker availability probe").toMatch(/ docker ps -a$/u);
+    expect(result.hung, "runOwner's cap ended the run: the shim did not end the hung docker").toBe(false);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("finding class=docker-unavailable target=container severity=info");
   });
 });

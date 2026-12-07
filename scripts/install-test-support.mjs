@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { testCliBundle } from "./test-cli-bundle.mjs";
 import { ptyWatchdog } from "./pty-deadline.mjs";
+import { installTimeoutShim } from "./test-support/timeout-shim.mjs";
 import { failOnProcessDeadline, processGuard, processWatchdog } from "./process-budget.mjs";
 import { DEPLOYMENT_ASSETS, deploymentAssetSource } from "../src/lib/deployment-assets.ts";
 
@@ -127,9 +128,14 @@ const flagValue = (flag) => {
 };
 const volumes = (env.FAKE_VOLUMES ?? "").split("\\n").filter(Boolean);
 const exit = (code) => process.exit(code);
-// Blocks until a signal kills this process (120s at most), after telling the test where it is.
+// Blocks until a signal kills this process (120s at most), after telling the test where it is. A test on the
+// timeout shim (#2039 chunk 5, ORBIT_TIMEOUT_SHIM_DIR set) gets hung-<name> there too, and no 120s: the shim ends it.
 function hang(name) {
   if (env.FAKE_STATE_DIR) fs.writeFileSync(env.FAKE_STATE_DIR + "/hung-" + name, String(process.pid));
+  if (env.ORBIT_TIMEOUT_SHIM_DIR) {
+    fs.writeFileSync(env.ORBIT_TIMEOUT_SHIM_DIR + "/hung-" + name, String(process.pid));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+  }
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);
 }
 
@@ -417,8 +423,10 @@ function compose() {
   }
   if (sub === "down") {
     if (env.FAKE_HANG_DOWN === "1") hang("down");
-    // A slow but healthy down: answers after this many seconds.
-    if (env.FAKE_DOWN_DELAY) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.FAKE_DOWN_DELAY) * 1000);
+    // A slow but healthy down: answers after this many seconds; on the timeout shim (#2039) it takes them as
+    // simulated seconds instead, and answers at once.
+    if (env.FAKE_DOWN_DELAY && env.ORBIT_TIMEOUT_SHIM_DIR) fs.writeFileSync(env.ORBIT_TIMEOUT_SHIM_DIR + "/simulated-down", env.FAKE_DOWN_DELAY + "\\n");
+    else if (env.FAKE_DOWN_DELAY) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.FAKE_DOWN_DELAY) * 1000);
     if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/down-log", (fs.existsSync("docker-compose.yml") ? "compose-file-present" : "compose-file-missing") + "\\n");
     if (env.FAKE_COMPOSE_DOWN_FAIL === "1") exit(1);
     if (env.FAKE_STATE_DIR) fs.writeFileSync(env.FAKE_STATE_DIR + "/model-pull-running", "");
@@ -666,17 +674,22 @@ if [ "\${FAKE_CP_FAIL_RESTORE:-}" = 1 ]; then
 fi
 exec /usr/bin/cp "$@"
 `,
-    timeout: `#!/bin/sh
-# FAKE_TIMEOUT_LOG: one line per bounded command.
-if [ -n "\${FAKE_TIMEOUT_LOG:-}" ]; then printf '%s\\n' "$*" >> "$FAKE_TIMEOUT_LOG"; fi
-exec /usr/bin/timeout "$@"
-`,
   };
   for (const [name, source] of Object.entries(shims)) {
     writeFileSync(join(binDir, name), source);
     chmodSync(join(binDir, name), 0o755);
   }
+  // #2039 chunk 5: the shared timeout shim, no clock (scripts/test-support/timeout-shim.sh).
+  installTimeoutShim(binDir);
   return binDir;
+}
+
+/**
+ * #2039 chunk 5: the env entry that moves an installer run onto the clockless timeout shim, for a test that proves a
+ * limit fires: a hang() then tells the shim, which ends it. Without it the shim hands each call to the real timeout.
+ */
+export function timeoutShimEnv() {
+  return { ORBIT_TIMEOUT_SHIM_DIR: mkdtempSync(join(tmpdir(), "orbit-install-timeout-shim-")) };
 }
 
 export function makeTarget() {
