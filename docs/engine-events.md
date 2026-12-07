@@ -522,7 +522,7 @@ interrupted rollback" below).
   and the notes, `Orbit installer: the update to <to-version> failed: <what
   failed>.`, `Orbit installer: nothing was put back and nothing was
   restored. The new version's files are in place, and its containers were
-  started.` and `Orbit installer: run the update again to carry on from
+  started or were being started.` and `Orbit installer: run the update again to carry on from
   here. If it fails again, it asks before it restores the backup <path>,
   taken <taken>; with ORBIT_FINISH_ROLLBACK=yes set, it restores it without
   asking. Restoring it loses anything Orbit stored after that.` Nothing is
