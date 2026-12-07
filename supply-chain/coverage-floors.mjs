@@ -50,7 +50,10 @@ export const floors = {
   // measured on `dev` 230e6396, pipeline 3049, job `fast` 39963, 2026-10-27
   // lines raised to 67 from MR pipeline 4182, job `fast`, 2026-11-15 (#1850:
   // the new unit tests; measured 67.09 on batch-a 873db3be)
-  "src/server": { statements: 61, branches: 56, functions: 63, lines: 67 },
+  // functions raised to 68 on the batch-b -> dev MR's HEADROOM check: batch-b
+  // 7a4afc93 plus the #1774 export-job unit tests measured 68.06 (lines 67.89),
+  // locally the way `fast` runs (2026-12-07)
+  "src/server": { statements: 61, branches: 56, functions: 68, lines: 67 },
   // measured on `dev` 230e6396, pipeline 3049, job `fast` 39963, 2026-10-27
   // kept as a sub-floor because it already had its own 75% statements
   // floor; floors only go up

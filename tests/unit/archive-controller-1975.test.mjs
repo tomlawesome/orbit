@@ -7,13 +7,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
  * #1975 / #1354: the archive card's one state machine, shared by the desk's
  * DeskArchive and the phone's PocketArchive. These tests drive the real
  * controller; the workspace calls are stood in, and nothing touches the network.
- * #1774: the write is the start of a background export job (answered 202 with
- * the job); the card then reads the job's state until it is done. A test that
- * needs a read drives it the way the browser does, by the tab becoming visible.
  */
 const ws = vi.hoisted(() => ({
   importPortableArchive: vi.fn(), previewPortableArchive: vi.fn(), readSignInMethods: vi.fn(),
-  startStepUp: vi.fn(), startPortableArchive: vi.fn(), fetchPortableArchiveState: vi.fn(), retryPortableArchive: vi.fn(),
+  startStepUp: vi.fn(),
+  /* #1774: the export is a job: POST starts it (202), GET {export, latest} follows it. */
+  startPortableArchive: vi.fn(), fetchPortableArchiveState: vi.fn(), retryPortableArchive: vi.fn(),
   wordsOf: (/** @type {unknown} */ e, fallback = "failed") => (e instanceof Error ? e.message : fallback),
 }));
 const mounts = vi.hoisted(() => ({ fns: /** @type {Array<() => void>} */ ([]) }));
@@ -64,25 +63,25 @@ vi.stubGlobal("sessionStorage", {
   setItem: (/** @type {string} */ k, /** @type {string} */ v) => { store.set(k, v); },
   removeItem: (/** @type {string} */ k) => { store.delete(k); },
 });
-/** The listeners the controller adds to the document, so a test can fire "the tab became visible". */
-const listeners = /** @type {Map<string, Array<() => void>>} */ (new Map());
-const doc = {
-  visibilityState: "visible",
+/* #1774: on mount the card listens for the tab coming back into view, to read the export job again. */
+const listeners = new Map();
+vi.stubGlobal("document", {
   getElementById: () => null,
-  addEventListener: (/** @type {string} */ type, /** @type {() => void} */ fn) => { listeners.set(type, [...(listeners.get(type) ?? []), fn]); },
-  removeEventListener: (/** @type {string} */ type, /** @type {() => void} */ fn) => { listeners.set(type, (listeners.get(type) ?? []).filter((one) => one !== fn)); },
-};
-vi.stubGlobal("document", doc);
+  visibilityState: "visible",
+  addEventListener: (/** @type {string} */ type, /** @type {() => void} */ fn) => { listeners.set(fn, type); },
+  removeEventListener: (/** @type {string} */ _type, /** @type {() => void} */ fn) => { listeners.delete(fn); },
+});
+/** The reader comes back to the tab: every mounted card reads the job again. */
+function backToTab() { for (const [fn, type] of listeners) if (type === "visibilitychange") fn(); }
 
 const LIMITS = { passphraseMin: 8, passphraseMax: 64, archiveFileBytes: 1000 };
 /** @param {string} code */
 const coded = (code) => Object.assign(new Error(code), { code });
 const PROOF = coded("recent_authentication_required");
 const WRITTEN = { id: "a1", expiresAt: "2026-11-26T12:00:00.000Z" };
-/** The 202 answer to a start: the job, queued. */
+/** The job a start answers with (202), and the read once the worker has written it (#1774). */
 const JOB = { id: "job-1", status: "pending", bytesDone: null, bytesTotal: null, createdAt: "2026-11-25T10:00:00Z", failureCode: null, failureMessage: null, canRetry: true };
-/** What a read says once the job is done. */
-const DONE_STATE = { export: { ...JOB, status: "completed", bytesDone: 10, bytesTotal: 10 }, latest: WRITTEN };
+const WRITTEN_STATE = { export: { ...JOB, status: "completed", bytesDone: 10, bytesTotal: 10 }, latest: WRITTEN };
 const PREVIEW = { items: 5, conflicts: [{ id: "c1" }, { id: "c2" }] };
 
 /** @param {Record<string, unknown>} [over] */
@@ -99,21 +98,17 @@ async function pick(ctl, f) {
   await ctl.chose({ currentTarget: input });
   return input;
 }
-/** The tab becomes visible: the card reads the job's state once. */
-async function becomeVisible() {
-  for (const fn of [...(listeners.get("visibilitychange") ?? [])]) fn();
-  await settle();
-}
 /** Writes an archive with a good passphrase. @param {any} ctl */
 function fillOut(ctl, pass = "correct horse") { ctl.passOut = pass; ctl.passAgain = pass; }
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
   for (const fn of Object.values(ws)) if (typeof fn.mockReset === "function") fn.mockReset();
-  mounts.fns.length = 0;
-  store.clear();
-  listeners.clear();
+  /* A household with no export yet, unless a test says otherwise. */
   ws.fetchPortableArchiveState.mockResolvedValue({ export: null, latest: null });
+  mounts.fns.length = 0;
+  listeners.clear();
+  store.clear();
 });
 
 describe("archive card: take it with you (#1354)", () => {
@@ -150,6 +145,7 @@ describe("archive card: take it with you (#1354)", () => {
   });
 
   it("writes the archive, sends the passphrase with no proof, clears the fields, and wakes with the deadline", async () => {
+    /* #1774: the start answers with the queued job; the card follows it to written. */
     ws.startPortableArchive.mockResolvedValue(JOB);
     const { ctl, wake } = make();
     for (const fn of mounts.fns) fn();
@@ -157,17 +153,23 @@ describe("archive card: take it with you (#1354)", () => {
     ctl.startExport();
     fillOut(ctl);
     ctl.writeArchive();
-    /* The start is on its way: the card stays on the form, held, until the job exists. */
-    expect(ctl.sending).toBe(true);
+    /* The start is on its way: the form holds, its button held by `sending`. */
     expect(ctl.outPhase).toBe("form");
+    expect(ctl.sending).toBe(true);
     await settle();
     expect(ws.startPortableArchive).toHaveBeenCalledWith("h1", { passphrase: "correct horse", currentPassword: undefined });
     expect(ctl.outPhase).toBe("queued");
     expect(ctl.sending).toBe(false);
+    expect([ctl.passOut, ctl.passAgain]).toEqual(["", ""]);
     expect(wake).not.toHaveBeenCalled();
-    /* The job finishes: the next read moves the card to "written". */
-    ws.fetchPortableArchiveState.mockResolvedValue(DONE_STATE);
-    await becomeVisible();
+    ws.fetchPortableArchiveState.mockResolvedValueOnce({ export: { ...JOB, status: "processing", bytesDone: 5, bytesTotal: 10 }, latest: null });
+    backToTab();
+    await settle();
+    expect(ctl.outPhase).toBe("writing");
+    expect(wake).not.toHaveBeenCalled();
+    ws.fetchPortableArchiveState.mockResolvedValueOnce(WRITTEN_STATE);
+    backToTab();
+    await settle();
     expect(ctl.outPhase).toBe("written");
     expect(ctl.written).toEqual(WRITTEN);
     expect([ctl.passOut, ctl.passAgain]).toEqual(["", ""]);
@@ -250,7 +252,9 @@ describe("archive card: recent-authentication challenge (#1132)", () => {
     await ctl.prove();
     expect(ws.startPortableArchive).toHaveBeenLastCalledWith("h1", { passphrase: "correct horse", currentPassword: "my password" });
     expect(ctl.challengeOpen).toBe(false);
+    /* #1774: the proven start answers with the job; the card follows it from 'queued'. */
     expect(ctl.outPhase).toBe("queued");
+    expect(ctl.sending).toBe(false);
     expect(ctl.proving).toBe(false);
   });
 
