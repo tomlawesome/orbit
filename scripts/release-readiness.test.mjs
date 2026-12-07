@@ -89,6 +89,7 @@ function goodLookups(overrides = {}) {
       { job: "screens_chromium", status: "success" },
       { job: "smoke", status: "success" },
       { job: "fast", status: "success" },
+      { job: "fast_coverage", status: "success" },
     ],
     releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: [...GUIDE_STEPS] }),
     guideCommit: async () => "abc123",
@@ -277,6 +278,16 @@ describe("check: base-image", () => {
   });
 });
 
+describe("check: base-image could not check (#2036)", () => {
+  it("is reported as a failure when the lookup rejects (script exit 2)", async () => {
+    await expectFails("base-image", "preview", {
+      baseImageCurrent: async () => {
+        throw new Error("check-base-image-current.sh could not check");
+      },
+    });
+  });
+});
+
 describe("check: sidecar-pins", () => {
   it("fails when the sidecar pins are not current", async () => {
     await expectFails("sidecar-pins", "preview", { sidecarPinsCurrent: async () => false });
@@ -338,6 +349,7 @@ describe("check: slow-gates-green", () => {
         { job: "screens_chromium", status: "failed" },
         { job: "smoke", status: "success" },
         { job: "fast", status: "success" },
+        { job: "fast_coverage", status: "success" },
       ],
     });
   });
@@ -346,6 +358,7 @@ describe("check: slow-gates-green", () => {
       slowGates: async () => [
         { job: "screens_chromium", status: "success" },
         { job: "fast", status: "success" },
+        { job: "fast_coverage", status: "success" },
       ],
     });
   });
@@ -355,6 +368,7 @@ describe("check: slow-gates-green", () => {
         { job: "screens_chromium", status: "success" },
         { job: "smoke", status: "failed" },
         { job: "fast", status: "success" },
+        { job: "fast_coverage", status: "success" },
       ],
     });
     expect(byId(report, "slow-gates-green").message).toContain("smoke");
