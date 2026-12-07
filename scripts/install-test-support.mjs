@@ -128,12 +128,14 @@ const flagValue = (flag) => {
 };
 const volumes = (env.FAKE_VOLUMES ?? "").split("\\n").filter(Boolean);
 const exit = (code) => process.exit(code);
+// The suffix of a marker for the timeout shim (#2039 chunk 5): ".<call>" under a shim call, else none.
+const shimCall = env.ORBIT_TIMEOUT_SHIM_CALL ? "." + env.ORBIT_TIMEOUT_SHIM_CALL : "";
 // Blocks until a signal kills this process (120s at most), after telling the test where it is. A test on the
-// timeout shim (#2039 chunk 5, ORBIT_TIMEOUT_SHIM_DIR set) gets hung-<name> there too, and no 120s: the shim ends it.
+// timeout shim (ORBIT_TIMEOUT_SHIM_DIR set) gets hung-<name>[.<call>] there too, and no 120s: the shim ends it.
 function hang(name) {
   if (env.FAKE_STATE_DIR) fs.writeFileSync(env.FAKE_STATE_DIR + "/hung-" + name, String(process.pid));
   if (env.ORBIT_TIMEOUT_SHIM_DIR) {
-    fs.writeFileSync(env.ORBIT_TIMEOUT_SHIM_DIR + "/hung-" + name, String(process.pid));
+    fs.writeFileSync(env.ORBIT_TIMEOUT_SHIM_DIR + "/hung-" + name + shimCall, String(process.pid));
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
   }
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);
@@ -425,7 +427,7 @@ function compose() {
     if (env.FAKE_HANG_DOWN === "1") hang("down");
     // A slow but healthy down: answers after this many seconds; on the timeout shim (#2039) it takes them as
     // simulated seconds instead, and answers at once.
-    if (env.FAKE_DOWN_DELAY && env.ORBIT_TIMEOUT_SHIM_DIR) fs.writeFileSync(env.ORBIT_TIMEOUT_SHIM_DIR + "/simulated-down", env.FAKE_DOWN_DELAY + "\\n");
+    if (env.FAKE_DOWN_DELAY && env.ORBIT_TIMEOUT_SHIM_DIR) fs.writeFileSync(env.ORBIT_TIMEOUT_SHIM_DIR + "/simulated-down" + shimCall, env.FAKE_DOWN_DELAY + "\\n");
     else if (env.FAKE_DOWN_DELAY) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.FAKE_DOWN_DELAY) * 1000);
     if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/down-log", (fs.existsSync("docker-compose.yml") ? "compose-file-present" : "compose-file-missing") + "\\n");
     if (env.FAKE_COMPOSE_DOWN_FAIL === "1") exit(1);

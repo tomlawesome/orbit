@@ -90,9 +90,21 @@ exec '__REAL__' "\${args[@]}"
  * ran-out" when it ended on its own after its 40 s. A stopped child exits on the TERM (it arrives with CONT); a
  * TERM-proof one logs the TERM, keeps waiting and can only end by KILL. stalledSteps() reads the two logs.
  */
-export function stallBody(kind, pidLog, sigLog) {
-  if (kind === "stop") return `echo $$ >> '${pidLog}'; trap 'echo "$$ TERM" >> '"'"'${sigLog}'"'"'; exit 1' TERM; kill -STOP $$`;
-  if (kind === "ignore-term") return `echo $$ >> '${pidLog}'; trap 'echo "$$ TERM" >> '"'"'${sigLog}'"'"'' TERM; for _i in $(seq 1 40); do sleep 1; done; echo "$$ ran-out" >> '${sigLog}'`;
+// #2039 chunk 5: under the timeout shim (ORBIT_TIMEOUT_SHIM_CALL set) a stalled child first writes
+// hung-stall.<call>, so the shim ends it with no clock; the TERM-proof one also writes ignored-term-stall.<call> from
+// its trap, so the shim's kill-after sends KILL, and it waits stopped (no 40 s of its own). Off the shim, as before.
+// `unscoped`: a stall that outlives its step (a child of the step in the step's own session, which the step's
+// timeout cannot reach) writes plain hung-stall, so root's readers of the pipe it holds, other calls, react too.
+// Out of the TERM's reach, it also writes plain ignored-term-stall first: the step that waits on it outlasts TERM,
+// so the kill-after ends it with KILL, as the grace of timeout(1) would.
+export function stallBody(kind, pidLog, sigLog, { unscoped = false } = {}) {
+  const SHIM_MARK = (marker) =>
+    unscoped ? `: > "$ORBIT_TIMEOUT_SHIM_DIR/ignored-term-${marker.replace(/^(hung|ignored-term)-/u, "")}"; : > "$ORBIT_TIMEOUT_SHIM_DIR/${marker}"` : `: > "$ORBIT_TIMEOUT_SHIM_DIR/${marker}.$ORBIT_TIMEOUT_SHIM_CALL"`;
+  if (kind === "stop") return `echo $$ >> '${pidLog}'; trap 'echo "$$ TERM" >> '"'"'${sigLog}'"'"'; exit 1' TERM; if [ -n "\${ORBIT_TIMEOUT_SHIM_CALL:-}" ]; then ${SHIM_MARK("hung-stall")}; fi; kill -STOP $$`;
+  if (kind === "ignore-term") {
+    const onShim = `trap 'echo "$$ TERM" >> '"'"'${sigLog}'"'"'; ${SHIM_MARK("ignored-term-stall")}' TERM; ${SHIM_MARK("hung-stall")}; while :; do kill -STOP $$; done`;
+    return `echo $$ >> '${pidLog}'; if [ -n "\${ORBIT_TIMEOUT_SHIM_CALL:-}" ]; then ${onShim}; fi; trap 'echo "$$ TERM" >> '"'"'${sigLog}'"'"'' TERM; for _i in $(seq 1 40); do sleep 1; done; echo "$$ ran-out" >> '${sigLog}'`;
+  }
   throw new Error(`unknown stall ${kind}`);
 }
 
@@ -190,7 +202,9 @@ function variantSnippet(variant, pidLog, sigLog) {
   const body = {
     stop: `${stallBody("stop", pidLog, sigLog)}; exit 1`,
     "ignore-term": `${stallBody("ignore-term", pidLog, sigLog)}; exit 1`,
-    grandchild: `sleep 25 & echo $! >> '${pidLog}'; exit 0`,
+    // #2039 chunk 5: under the timeout shim the grandchild sleeps for ever and writes an unscoped hung-grandchild:
+    // the stall is in root's readers of the pipe it holds, calls other than this step's, which react to it.
+    grandchild: `if [ -n "\${ORBIT_TIMEOUT_SHIM_CALL:-}" ]; then ( : > "$ORBIT_TIMEOUT_SHIM_DIR/hung-grandchild"; exec sleep infinity ) & echo $! >> '${pidLog}'; exit 0; fi; sleep 25 & echo $! >> '${pidLog}'; exit 0`,
     "run-then-stop": `${runFirst}; ${stallBody("stop", pidLog, sigLog)}; exit 1`,
     "run-then-ignore-term": `${runFirst}; ${stallBody("ignore-term", pidLog, sigLog)}; exit 1`,
     "run-then-flood": `while [[ $# -gt 0 && "$1" != -- ]]; do shift; done; shift; ( export ORBIT_TEST_PRIVDROP=1; "$@" ) >/dev/null 2>&1; head -c 8388608 /dev/zero | tr '\\0' a; exit 1`,
@@ -220,6 +234,9 @@ export function privShims(targetDir, { root = true, setpriv = true, setprivFail 
   const idLog = join(dir, "id.log");
   const pidLog = join(dir, "pids.log");
   const sigLog = join(dir, "signals.log");
+  // #2039 chunk 5: a stalling variant runs on the timeout shim (no clock): its marker directory goes in env.
+  const onShim = ["stop", "ignore-term", "grandchild", "run-then-stop", "run-then-ignore-term"].includes(variant?.kind);
+  const shimDir = onShim ? scratchDir("orbit-repair-timeout-shim-") : null;
   const write = (name, body) => {
     writeFileSync(join(dir, name), `#!/usr/bin/env bash\n${body}`);
     chmodSync(join(dir, name), 0o755);
@@ -288,7 +305,7 @@ exec "$@"
       return { tool, marker, sid, stdin, fds: fds.trim(), parent: rest.join("|"), line };
     });
   return {
-    env: { ORBIT_REPAIR_PROMPTS: "machine", PATH: path },
+    env: { ORBIT_REPAIR_PROMPTS: "machine", PATH: path, ...(shimDir ? { ORBIT_TIMEOUT_SHIM_DIR: shimDir } : {}) },
     toolCalls: () => read(toolLog),
     setprivCalls: () => read(privLog),
     chownCalls: () => read(chownLog),

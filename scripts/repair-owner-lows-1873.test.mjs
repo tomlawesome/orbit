@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ACTIONS, IMAGE_COMPOSE, composeFolder, runOwner } from "./repair-owner-fixtures.mjs";
 import { expectStalledStepsEnded, privShims, realTool, stallBody } from "./repair-priv-shims.mjs";
-import { composeUpCalls, scratchDir, treeSnapshot } from "./repair-test-harness.mjs";
+import { composeUpCalls, scratchDir, timeoutShimEnv, treeSnapshot } from "./repair-test-harness.mjs";
 
 // #1873 (spec: note on the issue, X1-X5): the Low gaps the inline review of the #1857/#1858 owner-write fix found.
 // Run as root in a folder another user owns (root is simulated by the setpriv shim of repair-priv-shims.mjs, a
@@ -63,7 +63,7 @@ function catHang(kind) {
   const dir = scratchDir("orbit-lows-cat-");
   const pids = join(dir, "pids.log");
   const signals = join(dir, "signals.log");
-  writeFileSync(join(dir, "cat"), `#!/usr/bin/env bash\nif [[ "\${ORBIT_TEST_PRIVDROP:-0}" == 1 ]]; then ${stallBody(kind, pids, signals)}; exit 1; fi\nexec '${realTool("cat")}' "$@"\n`);
+  writeFileSync(join(dir, "cat"), `#!/usr/bin/env bash\nif [[ "\${ORBIT_TEST_PRIVDROP:-0}" == 1 ]]; then ${stallBody(kind, pids, signals, { unscoped: true })}; exit 1; fi\nexec '${realTool("cat")}' "$@"\n`);
   chmodSync(join(dir, "cat"), 0o755);
   return {
     dir,
@@ -94,7 +94,8 @@ describe("#1873 X1/X5: a stopped, TERM-proof or flooding owner step leaves no te
         const hang = catHang(kind);
         const shims = privShims(targetDir);
         try {
-          const result = runOwner(targetDir, { shims, state, fakeBin, env: { ...LIMIT, PATH: `${hang.dir}:${shims.env.PATH}` }, capSeconds: STALL_CAP });
+          // #2039 chunk 5: on the timeout shim; the stalled `cat` tells it (stallBody, unscoped).
+          const result = runOwner(targetDir, { shims, state, fakeBin, env: { ...LIMIT, ...timeoutShimEnv(), PATH: `${hang.dir}:${shims.env.PATH}` }, capSeconds: STALL_CAP });
           expect(shims.setprivCalls().length, "no owner child was started").toBeGreaterThan(0);
           expectStopped(result, targetDir, vehicle.action, reason);
           // The stalled `cat` is a child of the owner step, not the step timeout signals, so only the step's own

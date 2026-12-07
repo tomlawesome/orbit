@@ -123,10 +123,11 @@ export function prepareRepair(
   // #1834: the answer once .orbit-secrets/smtp-password is deleted (the re-check after the retirement).
   if (mailStatusAfterSecretGone !== undefined) writeFileSync(join(stateDir, "mail-status-after-secret-gone"), `${mailStatusAfterSecretGone}\n`);
   // #2039 chunk 5: the shared timeout shim (scripts/test-support/timeout-shim.sh), which logs every call to
-  // timeout.log. A test that passes ORBIT_TIMEOUT_SHIM_DIR in `env` (timeoutShimEnv) gets no clock: a fake that
-  // hangs writes hung-<name> there. Without it the call goes on to the next `timeout` on PATH (#1954: a privShims
-  // timeout shim when there is one, else the real one), as repair's owner steps always do: they run under `env -i`.
-  installTimeoutShim(binDir);
+  // timeout.log. A test that passes ORBIT_TIMEOUT_SHIM_DIR in `env` (timeoutShimEnv, or privShims with a stall
+  // variant) gets no clock: a fake that hangs writes hung-<name>.<call> there. The directory is also written next
+  // to the shim, so repair's owner steps, run under `env -i`, find it. Without it the call goes on to the next
+  // `timeout` on PATH (#1954: a privShims timeout shim when there is one, else the real one).
+  installTimeoutShim(binDir, env?.ORBIT_TIMEOUT_SHIM_DIR);
   writeFileSync(
     join(binDir, "docker"),
     `#!/usr/bin/env bash\nS='${stateDir}'\nBASE='${join(binDir, "docker-base")}'\nDB_ID='${DB_ID}'\nAPP_ID='${APP_ID}'\n${WRAPPER.split("\n").slice(1).join("\n")}`,

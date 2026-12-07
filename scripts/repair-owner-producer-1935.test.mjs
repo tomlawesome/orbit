@@ -42,7 +42,7 @@ function mismatchFolder() {
  */
 function slowEncryptDocker(seconds, { hang = false } = {}) {
   const dir = scratchDir("orbit-1935-docker-");
-  const wait = hang ? `: > '${dir}/hung-encrypt'; : > "$ORBIT_TIMEOUT_SHIM_DIR/hung-encrypt"; exec sleep infinity` : `sleep ${seconds}`;
+  const wait = hang ? `: > '${dir}/hung-encrypt'; : > "$ORBIT_TIMEOUT_SHIM_DIR/hung-encrypt\${ORBIT_TIMEOUT_SHIM_CALL:+.$ORBIT_TIMEOUT_SHIM_CALL}"; exec sleep infinity` : `sleep ${seconds}`;
   writeFileSync(join(dir, "docker"), `#!/usr/bin/env bash\nPATH="\${PATH#'${dir}':}"\nif [[ "$*" == *recovery-crypto.mjs*encrypt* ]]; then ${wait}; fi\nexec docker "$@"\n`);
   chmodSync(join(dir, "docker"), 0o755);
   return dir;

@@ -2,24 +2,30 @@
 # #2039 ruling v2 section 4 B: the one fake `timeout` of the installer and repair test harnesses. Given a
 # marker directory it keeps no clock.
 #   timeout [-k D|--kill-after=D] [-s SIG|--signal=SIG] DURATION COMMAND [ARGS...]
-# With $ORBIT_TIMEOUT_SHIM_DIR set, the command runs and its status passes through, and:
-#   - a fake that hangs writes $ORBIT_TIMEOUT_SHIM_DIR/hung-<name> and then execs `sleep infinity`; once a hung-*
-#     marker appears the command gets SIG (TERM by default, then CONT), as timeout(1) would send it, and the shim
-#     exits 124. With -k, a command that shows it ignored that signal (writes ignored-term-<name> in the same
-#     directory, from its trap) gets KILL, as the kill-after grace would end it.
-#   - a slow fake writes simulated seconds to $ORBIT_TIMEOUT_SHIM_DIR/simulated-<name>; a largest value over the
-#     bound makes the exit 124 once the command has ended.
-#   hung-*, ignored-term-* and simulated-* files found at the start of a call are removed first.
-# Without it, the call goes to the next `timeout` on PATH (see below).
+# The marker directory is $ORBIT_TIMEOUT_SHIM_DIR or, when that is unset (a step the product runs under `env -i`),
+# the one line of .timeout-shim-dir next to the installed shim (installTimeoutShim(binDir, dir) writes it).
+# With one, the command runs with ORBIT_TIMEOUT_SHIM_DIR and ORBIT_TIMEOUT_SHIM_CALL=<this call's pid> exported,
+# its status passes through, and:
+#   - a fake that hangs writes hung-<name>.<call> (hung-<name> when it has no call) in the directory and then
+#     execs `sleep infinity`; once a marker of this call appears the command gets SIG (TERM by default, then CONT),
+#     as timeout(1) would send it, and the shim exits 124. With -k, a command that shows it ignored that signal
+#     (writes ignored-term-<name>[.<call>] from its trap) gets KILL, as the kill-after grace would end it.
+#   - a slow fake writes simulated seconds to simulated-<name>[.<call>]; a largest value over the bound makes the
+#     exit 124 once the command has ended.
+#   A call sees its own markers, and unscoped ones only while no nested shim call runs under it (a nested call
+#   registers itself as nested-<parent call>.<its call>). Unscoped markers, and this call's own, found at the start
+#   of a call are removed first.
+# Without a marker directory the call goes to the next `timeout` on PATH (see below).
 # $FAKE_TIMEOUT_LOG, when set, gets one line per call: the shim's own arguments.
-# Waiting for a marker uses wait_for_prefix from scripts/test-wait.sh, the one poll; this file never sleeps.
+# Waiting for a marker uses wait_until from scripts/test-wait.sh, the one poll; this file never sleeps.
 if [ -n "${FAKE_TIMEOUT_LOG:-}" ]; then printf '%s\n' "$*" >> "$FAKE_TIMEOUT_LOG"; fi
 
 shim=$(readlink -f "$0")
 dir=${ORBIT_TIMEOUT_SHIM_DIR:-}
+if [ -z "$dir" ] && [ -f "$(dirname "$0")/.timeout-shim-dir" ]; then IFS= read -r dir < "$(dirname "$0")/.timeout-shim-dir"; fi
 if [ -z "$dir" ]; then
-  # No marker directory (a test that has not moved onto the shim, or a step the product runs under `env -i`):
-  # hand the call to the next `timeout` on PATH, as the harnesses' old wrappers did.
+  # No marker directory (a test that has not moved onto the shim): hand the call to the next `timeout` on PATH,
+  # as the harnesses' old wrappers did.
   IFS_=$IFS; IFS=:
   for part in $PATH; do
     IFS=$IFS_
@@ -50,9 +56,42 @@ done
 duration=$1
 shift
 
-rm -f "$dir"/hung-* "$dir"/ignored-term-* "$dir"/simulated-*
+call=$$
+parent=${ORBIT_TIMEOUT_SHIM_CALL:-}
+
+# Scoped to another call: <prefix><name>.<digits>, digits not this call's.
+others() {
+  base=${1##*/}
+  suffix=${base##*.}
+  [ "$base" != "$suffix" ] || return 1
+  case $suffix in '' | *[!0-9]*) return 1 ;; esac
+  [ "$suffix" != "$call" ]
+}
+
+for f in "$dir"/hung-* "$dir"/ignored-term-* "$dir"/simulated-*; do
+  [ -e "$f" ] || continue
+  others "$f" || rm -f "$f"
+done
 
 . "$(dirname "$shim")/../test-wait.sh"
+
+nested_running() {
+  for n in "$dir/nested-$call".*; do
+    [ -e "$n" ] && return 0
+  done
+  return 1
+}
+
+# A marker with this prefix that this call reacts to: its own, or an unscoped one while nothing nested runs.
+seen() {
+  for f in "$dir/$1"*; do
+    [ -e "$f" ] || continue
+    others "$f" && continue
+    case ${f##*/} in *".$call") return 0 ;; esac
+    nested_running || return 0
+  done
+  return 1
+}
 
 # The bound in seconds: N, Ns, Nm, Nh or Nd, as timeout(1) reads it. 0 means no bound.
 bound=$(printf '%s\n' "$duration" | awk '{
@@ -79,6 +118,12 @@ signal_tree() {
   for p in $pids; do kill -s "$1" "$p" 2>/dev/null; done
 }
 
+if [ -n "$parent" ]; then
+  : > "$dir/nested-$parent.$call"
+  trap 'rm -f "$dir/nested-$parent.$call"' EXIT
+fi
+
+export ORBIT_TIMEOUT_SHIM_DIR="$dir" ORBIT_TIMEOUT_SHIM_CALL="$call"
 exec 3<&0
 "$@" <&3 3<&- &
 pid=$!
@@ -95,10 +140,10 @@ reap() {
   done
 }
 
-if wait_for_prefix "$dir/hung-" "$pid"; then
+if wait_until "$pid" seen hung-; then
   signal_tree "$signal" "$pid"
   signal_tree CONT "$pid"
-  if [ -n "$kill_after" ] && wait_for_prefix "$dir/ignored-term-" "$pid"; then signal_tree KILL "$pid"; fi
+  if [ -n "$kill_after" ] && wait_until "$pid" seen ignored-term-; then signal_tree KILL "$pid"; fi
   reap
   exit 124
 fi
@@ -106,6 +151,7 @@ reap
 status=$?
 for f in "$dir"/simulated-*; do
   [ -e "$f" ] || continue
+  others "$f" && continue
   if awk -v b="$bound" '{ if (b > 0 && $1 + 0 > b + 0) found = 1 } END { exit !found }' "$f"; then exit 124; fi
 done
 exit "$status"
