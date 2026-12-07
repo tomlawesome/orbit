@@ -135,6 +135,7 @@ test("no sign-in card sits over the climb, or the drawer it lands on", async ({ 
 });
 
 test("no sign-in card sits over the arrival with no climb owed", async ({ page }) => {
+  test.setTimeout(120_000); // as its siblings: the arrival runs past 30 s on a busy WebKit runner (#1962)
   await installClock(page);
   await watchCardLayer(page);
   await door("login", "local-card")(page);
@@ -176,6 +177,7 @@ test("no sign-in card sits over the chooser and the count", async ({ page }) => 
 });
 
 test("no sign-in card sits over an invited reader's landing", async ({ page }) => {
+  test.setTimeout(120_000);
   await installClock(page);
   await watchCardLayer(page);
   await witnessBodyClasses(page);

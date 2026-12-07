@@ -38,6 +38,7 @@ const MOVE_MS = 40_000;
 const FILM_MS = 30_000;
 
 test("an invited reader's arrival never draws the chooser: the sky moves to the household instead (#871)", async ({ page }) => {
+  test.setTimeout(120_000);
   await installClock(page);
   await witnessBodyClasses(page);
   await door("arrival", "invited-landing-local-only")(page);

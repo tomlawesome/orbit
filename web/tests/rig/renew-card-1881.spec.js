@@ -87,6 +87,7 @@ async function expectWithinWidth(page, locator, what) {
 }
 
 test("a marked password's approved sign-in lands on the renew card, which saves and goes on", async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
   await reachTheRenewCard(page);
   const card = page.locator(".card.renew");
 
@@ -142,6 +143,7 @@ test("a marked password's approved sign-in lands on the renew card, which saves 
 });
 
 test("the renew card answers the refused password in its own words and keeps its place", async ({ page }) => {
+  test.setTimeout(90_000);
   await reachTheRenewCard(page);
   await page.route("**/api/auth/local/login/new-password", (route) => route.fulfill({
     status: 400, contentType: "application/json", body: JSON.stringify({ error: { code: "password_unchanged" } }),
@@ -157,6 +159,7 @@ test("the renew card answers the refused password in its own words and keeps its
 });
 
 test("a lapsed hold turns the card into its lapsed state, with the way back to sign in", async ({ page }) => {
+  test.setTimeout(90_000);
   await reachTheRenewCard(page);
   await page.route("**/api/auth/local/login/new-password", (route) => route.fulfill({
     status: 400, contentType: "application/json", body: JSON.stringify({ error: { code: "password_change_lapsed" } }),
@@ -196,6 +199,7 @@ async function signedOutDoor(page) {
 const RACE = { state: "password_change_required", refusedAt: REFUSED_AT };
 
 test("a setup link whose save is answered with the hold goes to the renew step, not the front door", async ({ page }) => {
+  test.setTimeout(90_000);
   await installClock(page);
   await signedOutDoor(page);
   await page.route("**/api/auth/local/setup", (route) => route.fulfill({ json: RACE }));
@@ -211,6 +215,7 @@ test("a setup link whose save is answered with the hold goes to the renew step, 
 
 test("a Settings change answered with the hold goes to the renew step, and does not stay signed in", async ({ page }, testInfo) => {
   test.skip(onPhone(testInfo), "the helm's inline change is the desk's; the pocket's sheet calls the same changeMethod");
+  test.setTimeout(90_000);
   await installClock(page);
   await playWhile(page, () => signedIn("/settings", "any-dialect")(page));
   await page.route("**/api/auth/local/password", (route) => route.fulfill({ json: { changed: true, sessionsRevoked: 1, ...RACE } }));

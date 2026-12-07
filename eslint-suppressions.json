@@ -1,4 +1,9 @@
 {
+  "web/tests/rig/archive-card-1354.spec.js": {
+    "no-restricted-properties": {
+      "count": 4
+    }
+  },
   "web/tests/rig/clock-support.js": {
     "no-restricted-syntax": {
       "count": 2
@@ -14,12 +19,22 @@
       "count": 1
     }
   },
+  "web/tests/rig/household-acts-1354.spec.js": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
   "web/tests/rig/local-sign-in.spec.js": {
     "no-restricted-properties": {
-      "count": 1
+      "count": 3
     },
     "no-restricted-syntax": {
       "count": 3
+    }
+  },
+  "web/tests/rig/pocket-section-colour-chain-1943.spec.js": {
+    "no-restricted-properties": {
+      "count": 1
     }
   },
   "web/tests/rig/relay-lows-1810.spec.js": {
@@ -28,6 +43,9 @@
     }
   },
   "web/tests/rig/renew-card-1881.spec.js": {
+    "no-restricted-properties": {
+      "count": 5
+    },
     "no-restricted-syntax": {
       "count": 1
     }
@@ -39,10 +57,18 @@
   },
   "web/tests/rig/sign-out-descent.spec.js": {
     "no-restricted-properties": {
+      "count": 2
+    },
+    "no-restricted-syntax": {
+      "count": 8
+    }
+  },
+  "web/tests/rig/v19-archive.spec.js": {
+    "no-restricted-properties": {
       "count": 1
     },
     "no-restricted-syntax": {
-      "count": 6
+      "count": 1
     }
   },
   "web/tests/rig/v19-create.spec.js": {
@@ -79,6 +105,11 @@
   "web/tests/rig/v19-home-scroll.spec.js": {
     "no-restricted-syntax": {
       "count": 2
+    }
+  },
+  "web/tests/rig/v19-invitations.spec.js": {
+    "no-restricted-properties": {
+      "count": 1
     }
   },
   "web/tests/rig/v19-keyboard-pocket.spec.js": {

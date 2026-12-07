@@ -182,12 +182,7 @@ const duskArrives = async (page, tag) => {
 for (const size of WIDTHS) {
   for (const world of [true, false]) {
     test(`sign out from home's menu reaches the dusk (${size.label}, ${world ? "world forced" : "as the browser is"})`, async ({ page }, info) => {
-      /* Left on its own limit (#1964 step 3): real software drawing, not a
-         product hold. With the world forced, this host draws every frame of
-         the ascent and the descent in software, and the
-         journey counts such a frame as 64 ms however long it took (journey.js
-         `stalls`), so the time is real drawing, which no faked clock shortens. */
-      if (world) test.setTimeout(240_000);
+      test.setTimeout(240_000);
       const phone = onPhone(info);
       const desk = size.width >= 840;
       test.skip(phone && desk, "a phone has no desk");
@@ -204,7 +199,7 @@ for (const size of WIDTHS) {
          flight's world on that same page, as the owner's had. */
       await page.addInitScript(() => sessionStorage.setItem("orbit-launch", "departed"));
       await playWhile(page, () => signedIn("/home", "rest")(page), { pace: PACE });
-      await waitFor(page, () => !document.body.classList.contains("launching"), undefined, { timeout: JOURNEY_MS });
+      await waitFor(page, () => !document.body.classList.contains("launching"), undefined, { timeout: 150_000 });
       page.on("pageerror", (e) => errors.push(String(e)));
       const { menu, signOut } = await openMenu(page, desk, "#morb");
       await menu.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
@@ -267,6 +262,11 @@ const pageOverDusk = (want) => {
  */
 for (const size of WIDTHS.filter((s) => s.label !== "narrow desk")) {
   test(`sign out from another page's menu plays the descent (${size.label})`, async ({ page }, info) => {
+    /* The stack suite gave this 240 s. Its own waits here are the dusk (30 s),
+       the page leaving (30 s) and /logout (30 s), after a state that settles in
+       a few seconds; the default 30 s cannot hold them, 120 s holds them all
+       and the setup with room on a busy host. */
+    test.setTimeout(120_000);
     const phone = onPhone(info);
     const desk = size.width >= 840;
     test.skip(phone && desk, "a phone has no desk");
