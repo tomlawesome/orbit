@@ -16,7 +16,7 @@ import { APP, settle } from "./pocket-states.js";
  * second climb. So the "create" phase below is now the drawer's Create to the
  * navigation, and the "home" phase is home's ordinary arrival (POL-1's dial
  * coming in), not an ascent. The two phases and the report's shape are kept
- * so the `launch_timing` job keeps running; the numbers on either side of
+ * so the benchmark run keeps working; the numbers on either side of
  * #1263 are not like for like. The text below describes the hand-off as it
  * was until then.
  *
@@ -44,8 +44,9 @@ import { APP, settle } from "./pocket-states.js";
  *
  * Where it runs changed on #1048: this is the `launch-timing` Playwright
  * project, not the `fidelity` one, so the per-merge-request visual gate no
- * longer collects it. It runs once per promotion, from the `launch_timing`
- * job in .gitlab-ci.yml, because "the same way, run after run" is exactly
+ * longer collects it. It runs by hand on a quiet host
+ * (scripts/dev/run-benchmarks.sh, which runs `pnpm --filter orbit-web
+ * launch-timing`), no longer from a CI job, because "the same way, run after run" is exactly
  * what a shared machine could not give it.
  */
 
@@ -54,8 +55,8 @@ import { APP, settle } from "./pocket-states.js";
  * Where each pack's numbers are left for something other than a human to read
  * (#1048). The console line below is still what docs/launch-animation-timings
  * .md is written from; this is the same summary as JSON, one file per pack,
- * so the `launch_timing` CI job can carry a promotion's numbers forward and
- * set the next promotion's beside them. One file per pack rather than one
+ * so a by-hand run's numbers can be carried forward and the next run's set
+ * beside them. One file per pack rather than one
  * shared file because these tests run in sequence in one worker and a shared
  * file would need locking to stay honest about that.
  */

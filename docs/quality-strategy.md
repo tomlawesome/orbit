@@ -331,9 +331,9 @@ door imports) run with a job token that cannot read `ai/orbit-base-image`
 All three stay unprotected and masked, and are scoped to the `ci-read-tokens`
 environment (owner decision 11a, v0.3.2 audit, 2026-10-28): GitLab gives an
 environment-scoped variable only to jobs that declare that environment, so
-only `classify`, `build_image` and `release_readiness` receive
-them. Every other merge-request job, including those running a dependency
-branch's install and tests, sees none of them. The three jobs declare it with
+only `classify`, `build_image`, `release_readiness` and
+`signing_image_age` receive them. Every other merge-request job, including those running a dependency
+branch's install and tests, sees none of them. The four jobs declare it with
 `action: prepare`, which records no deployment;
 `scripts/gitlab-ci-lanes.test.mjs` checks that exactly the jobs reading the
 tokens declare it. Scope them in Settings > CI/CD > Variables > Edit >
@@ -808,7 +808,7 @@ regression and a bad one as a win.
 
 The spec is now its own Playwright project. `fidelity` runs the `fidelity`
 project — appearance, every front-end merge request, unchanged otherwise — and
-the `launch_timing` job runs the `launch-timing` project at the `dev` →
+the `launch_timing` job ran the `launch-timing` project at the `dev` →
 `preview` promotion: the push to `preview` that lands it (the merge request
 into `preview` runs the quick checks only, #1546). That `rules:` condition is
 written out rather than reusing `orbit_full_gate`, whose first arm matches every push
