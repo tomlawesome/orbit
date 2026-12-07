@@ -1,0 +1,285 @@
+import { ESLint } from "eslint";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+
+/**
+ * #2039 (ruling v2, section 6): the wall-clock regression guard. ESLint core
+ * rules (no-restricted-syntax / no-restricted-properties) plus ESLint bulk
+ * suppressions as a ratchet. Written from the spec before the rules existed.
+ *
+ * The rules are exercised through ESLint's API on small inline samples with
+ * the project config (never by reading the config text), the way
+ * rig-time-lint-1964.test.mjs does it. Which of the two core rules reports a
+ * pattern is the builder's choice, so a sample is judged by "any problem
+ * reported" (or none), not by rule id.
+ *
+ * Scope: scripts/**\/*.test.mjs and test-support modules, src/**\/*.test.ts,
+ * tests/**, web/tests/**, except tests/benchmarks/**. Not looked at: per-test
+ * timeouts, vi.setConfig, `timeout:` properties elsewhere, test.setTimeout.
+ */
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const ESLINT_BIN = join(ROOT, "node_modules/eslint/bin/eslint.js");
+const REAL_SUPPRESSIONS = join(ROOT, "eslint-suppressions.json");
+const eslint = new ESLint({ cwd: ROOT });
+
+async function problems(code, relPath) {
+  const [result] = await eslint.lintText(code, { filePath: join(ROOT, relPath) });
+  return result.messages;
+}
+
+const IN_SCOPE = [
+  "tests/unit/example.test.mjs",
+  "tests/support/example-support.ts",
+  "web/tests/other/example.spec.ts",
+  "src/lib/example.test.ts",
+  "scripts/example.test.mjs",
+];
+
+/** A snippet wrapped so nothing in it trips an unrelated rule. */
+const fn = (body) => `export async function probe(page, vi, expect, started, end, x) {\n${body}\n  return [page, vi, expect, started, end, x];\n}\n`;
+
+async function refused(body, paths = IN_SCOPE) {
+  for (const p of paths) {
+    const messages = await problems(fn(body), p);
+    expect(messages.length, `${p}: ${body}`).toBeGreaterThan(0);
+  }
+}
+async function allowed(body, paths = IN_SCOPE) {
+  for (const p of paths) {
+    const messages = await problems(fn(body), p);
+    expect(messages.map((m) => `${m.ruleId}: ${m.message}`), `${p}: ${body}`).toEqual([]);
+  }
+}
+
+describe("sleeps by name (spec 1, 2)", () => {
+  it("refuses page.waitForTimeout", async () => {
+    await refused("await page.waitForTimeout(100);");
+  });
+  it("refuses Atomics.wait", async () => {
+    await refused("Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);");
+  });
+  it("refuses a call to setTimeout, setInterval or setImmediate by name", async () => {
+    await refused("setTimeout(() => {}, 10);");
+    await refused("setInterval(() => {}, 10);");
+    await refused("setImmediate(() => {});");
+    await refused("await new Promise((r) => setTimeout(r, 10));");
+  });
+  it("refuses a sleep in a test-support module and under web/tests/rig", async () => {
+    await refused("setTimeout(() => {}, 10);", ["tests/helpers/wait-support.mjs", "web/tests/rig/example.spec.js"]);
+  });
+});
+
+describe("vi.waitFor / vi.waitUntil timeout option (spec 3)", () => {
+  it("refuses a timeout option on vi.waitFor", async () => {
+    await refused("await vi.waitFor(() => x(), { timeout: 2000 });");
+  });
+  it("refuses a timeout option on vi.waitUntil, even from a name", async () => {
+    await refused("await vi.waitUntil(() => x(), { timeout: 2000 });");
+    await refused("await vi.waitFor(() => x(), { interval: 10, timeout: WAIT_MS });");
+  });
+  it("allows vi.waitFor and vi.waitUntil without a timeout", async () => {
+    await allowed("await vi.waitFor(() => x());");
+    await allowed("await vi.waitFor(() => x(), { interval: 10 });");
+    await allowed("await vi.waitUntil(() => x());");
+  });
+});
+
+describe("clock reads that measure or wait (spec 4)", () => {
+  const clocks = ["Date.now()", "performance.now()", "process.hrtime()"];
+
+  it("refuses a clock read in the test of while, for, do-while and if", async () => {
+    for (const c of clocks) {
+      await refused(`while (${c} < end) { x(); }`);
+      await refused(`for (let i = 0; ${c} < end; i++) { x(i); }`);
+      await refused(`do { x(); } while (${c} < end);`);
+      await refused(`if (${c} > end) { x(); }`);
+    }
+  });
+  it("refuses process.hrtime.bigint() in a loop test", async () => {
+    await refused("while (process.hrtime.bigint() < end) { x(); }");
+  });
+  it("refuses a clock read inside an expect(...) chain", async () => {
+    for (const c of clocks) {
+      await refused(`expect(${c}).toBeGreaterThan(end);`);
+      await refused(`expect(${c} < end).toBe(true);`);
+    }
+  });
+  it("refuses a clock read minus a variable, however it is read", async () => {
+    await refused("const took = Date.now() - started; x(took);");
+    await refused("const took = performance.now() - started; x(took);");
+    await refused("const took = process.hrtime.bigint() - started; x(took);");
+  });
+  it("still refuses a subtraction of a variable inside an if body", async () => {
+    await refused("if (x) { const took = Date.now() - started; x(took); }");
+  });
+  it("allows a subtraction of an UPPER_CASE constant or a number", async () => {
+    await allowed("const since = Date.now() - HOUR_MS; x(since);");
+    await allowed("const since = Date.now() - 5; x(since);");
+    await allowed("const since = Date.now() - 86_400_000; x(since);");
+  });
+  it("allows a clock read that only makes data", async () => {
+    await allowed("const at = Date.now(); x({ at, made: Date.now() });");
+    await allowed("x({ createdAt: Date.now() });");
+  });
+  it("allows a clock read inside an if body (not its test)", async () => {
+    await allowed("if (x) { const at = Date.now(); x(at); }");
+    await allowed("while (x()) { const at = Date.now(); x(at); }");
+  });
+});
+
+describe("what the guard leaves alone (spec: not looked at, allowed)", () => {
+  it("does not look at per-test timeouts, vi.setConfig or other timeout: properties", async () => {
+    const code = [
+      "import { test, vi } from 'vitest';",
+      "vi.setConfig({ testTimeout: 5000 });",
+      "test.setTimeout(60000);",
+      "export const options = { timeout: 5000 };",
+      "export const t = () => test('slow', { timeout: 30_000 }, () => {});",
+      "export const e = async (loc) => loc.click({ timeout: 5000 });",
+      "",
+    ].join("\n");
+    for (const p of ["tests/unit/example.test.mjs", "scripts/example.test.mjs"]) {
+      const messages = await problems(code, p);
+      expect(messages.map((m) => `${m.ruleId}: ${m.message}`), p).toEqual([]);
+    }
+  });
+  it("allows fake-clock calls", async () => {
+    await allowed("vi.useFakeTimers(); vi.advanceTimersByTime(1000); await vi.runAllTimersAsync(); vi.useRealTimers();");
+    await allowed("await page.clock.install(); await page.clock.fastForward(1000); await page.clock.runFor(10);");
+  });
+  it("leaves benchmarks alone", async () => {
+    const code = fn("const t0 = performance.now(); x(); x(performance.now() - t0); await new Promise((r) => setTimeout(r, 10)); await page.waitForTimeout(5);");
+    expect(await problems(code, "tests/benchmarks/example.bench.mjs")).toEqual([]);
+    expect(await problems(code, "tests/benchmarks/deep/example.test.ts")).toEqual([]);
+  });
+  it("leaves files outside the scope alone", async () => {
+    const code = fn("await page.waitForTimeout(5); setTimeout(() => {}, 5); while (Date.now() < end) { x(); }");
+    for (const p of ["src/lib/example.ts", "web/src/lib/example.js", "scripts/example.mjs"]) {
+      expect(await problems(code, p), p).toEqual([]);
+    }
+  });
+  it("allows the shared wait modules", async () => {
+    const code = fn("await new Promise((r) => setTimeout(r, 10)); while (Date.now() - started < end) { x(); } Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);");
+    for (const p of ["scripts/process-budget.mjs", "scripts/test-wait.mjs"]) {
+      const messages = await problems(code, p);
+      expect(messages.map((m) => `${m.ruleId}: ${m.message}`), p).toEqual([]);
+    }
+  });
+  it("allows clock-support.js (the rig's own #1964 block is separate and stays)", async () => {
+    // No bare setTimeout here: that one stays with the rig's #1964 block.
+    const code = fn("while (Date.now() - started < end) { x(); } if (performance.now() > end) { x(); } Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1); await vi.waitFor(() => x(), { timeout: 5 });");
+    const messages = await problems(code, "web/tests/rig/clock-support.js");
+    expect(messages.filter((m) => !/#1964/.test(m.message)).map((m) => `${m.ruleId}: ${m.message}`)).toEqual([]);
+  });
+});
+
+describe("a single line switched off with a written reason (spec)", () => {
+  it("accepts eslint-disable-next-line with a reason", async () => {
+    await allowed("// eslint-disable-next-line no-restricted-syntax -- waits for a real child process to exit\nsetTimeout(() => {}, 10);");
+    await allowed("// eslint-disable-next-line no-restricted-properties -- the page runs a real video\nawait page.waitForTimeout(100);");
+    await allowed("// eslint-disable-next-line -- timing is the thing under test\nconst took = Date.now() - started; x(took);");
+  });
+  it("refuses eslint-disable-next-line with no reason", async () => {
+    await refused("// eslint-disable-next-line no-restricted-syntax\nsetTimeout(() => {}, 10);");
+    await refused("// eslint-disable-next-line no-restricted-properties\nawait page.waitForTimeout(100);");
+    await refused("// eslint-disable-next-line\nconst took = Date.now() - started; x(took);");
+  });
+  it("refuses a directive whose reason is empty", async () => {
+    await refused("// eslint-disable-next-line no-restricted-syntax --\nsetTimeout(() => {}, 10);");
+    await refused("// eslint-disable-next-line no-restricted-syntax --   \nsetTimeout(() => {}, 10);");
+  });
+  it("covers only the next line", async () => {
+    const body = "// eslint-disable-next-line no-restricted-syntax -- one real wait\nsetTimeout(() => {}, 10);\nsetTimeout(() => {}, 20);";
+    for (const p of IN_SCOPE) {
+      const messages = await problems(fn(body), p);
+      expect(messages.length, p).toBe(1);
+      expect(messages[0].line, p).toBe(4);
+    }
+  });
+});
+
+describe("the suppressions ratchet (spec: counted per file and rule)", () => {
+  const PROBE_REL = "tests/unit/zz-wallclock-probe-2039.mjs";
+  const PROBE_ABS = join(ROOT, PROBE_REL);
+  let dir;
+  afterEach(() => {
+    rmSync(PROBE_ABS, { force: true });
+    if (dir) rmSync(dir, { recursive: true, force: true });
+    dir = undefined;
+  });
+
+  function eslintCli(args) {
+    const r = spawnSync(process.execPath, [ESLINT_BIN, ...args], { cwd: ROOT, encoding: "utf8", timeout: 280_000 });
+    return { status: r.status, out: `${r.stdout}${r.stderr}` };
+  }
+
+  /** Probe with `n` waitForTimeout calls; temp suppressions listing `listed` of them. */
+  async function setup(n, listed) {
+    dir = mkdtempSync(join(tmpdir(), "wallclock-2039-"));
+    const body = Array.from({ length: n }, () => "  await page.waitForTimeout(100);").join("\n");
+    const code = `export async function probe(page) {\n${body}\n}\n`;
+    writeFileSync(PROBE_ABS, code);
+    const [first] = await problems(code, PROBE_REL);
+    expect(first?.ruleId, "the probe is reported at all").toBeTruthy();
+    const loc = join(dir, "suppressions.json");
+    const base = existsSync(REAL_SUPPRESSIONS) ? JSON.parse(readFileSync(REAL_SUPPRESSIONS, "utf8")) : {};
+    if (listed > 0) base[PROBE_REL] = { [first.ruleId]: { count: listed } };
+    writeFileSync(loc, JSON.stringify(base, null, 2));
+    return { loc, rule: first.ruleId };
+  }
+
+  it("lists offenders outside the rig in eslint-suppressions.json, by file, rule and count", () => {
+    const data = JSON.parse(readFileSync(REAL_SUPPRESSIONS, "utf8"));
+    const outside = Object.keys(data).filter((f) => !f.startsWith("web/tests/rig/"));
+    expect(outside.length).toBeGreaterThan(0);
+    for (const f of outside) {
+      expect(existsSync(join(ROOT, f)), `${f} exists`).toBe(true);
+      for (const [rule, v] of Object.entries(data[f])) {
+        expect(["no-restricted-syntax", "no-restricted-properties"], `${f} ${rule}`).toContain(rule);
+        expect(v.count, `${f} ${rule}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("passes on today's code in every guarded folder", () => {
+    const r = eslintCli(["scripts", "src", "tests", "web/tests", "--concurrency", "auto"]);
+    expect(r.out).toBe("");
+    expect(r.status).toBe(0);
+  }, 300_000);
+
+  it("fails on the first offender in an unlisted file", async () => {
+    const { loc, rule } = await setup(1, 0);
+    const r = eslintCli([PROBE_REL, "--suppressions-location", loc]);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain(rule);
+  }, 300_000);
+
+  it("fails when a listed file gains one more offender", async () => {
+    const { loc, rule } = await setup(2, 1);
+    const r = eslintCli([PROBE_REL, "--suppressions-location", loc]);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain(rule);
+  }, 300_000);
+
+  it("passes when the count matches exactly", async () => {
+    const { loc } = await setup(2, 2);
+    const r = eslintCli([PROBE_REL, "--suppressions-location", loc]);
+    expect(r.out).toBe("");
+    expect(r.status).toBe(0);
+  }, 300_000);
+
+  it("fails when a count could fall and was not pruned, then passes after pruning", async () => {
+    const { loc, rule } = await setup(1, 2);
+    const before = eslintCli([PROBE_REL, "--suppressions-location", loc]);
+    expect(before.status).not.toBe(0);
+    const prune = eslintCli([PROBE_REL, "--suppressions-location", loc, "--prune-suppressions"]);
+    expect(prune.status).toBe(0);
+    expect(JSON.parse(readFileSync(loc, "utf8"))[PROBE_REL]?.[rule]?.count).toBe(1);
+    const after = eslintCli([PROBE_REL, "--suppressions-location", loc]);
+    expect(after.status).toBe(0);
+  }, 300_000);
+});
