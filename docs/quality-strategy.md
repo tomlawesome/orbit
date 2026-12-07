@@ -331,7 +331,7 @@ door imports) run with a job token that cannot read `ai/orbit-base-image`
 All three stay unprotected and masked, and are scoped to the `ci-read-tokens`
 environment (owner decision 11a, v0.3.2 audit, 2026-10-28): GitLab gives an
 environment-scoped variable only to jobs that declare that environment, so
-only `classify`, `build_image` and `launch_timing` receive
+only `classify`, `build_image` and `release_readiness` receive
 them. Every other merge-request job, including those running a dependency
 branch's install and tests, sees none of them. The three jobs declare it with
 `action: prepare`, which records no deployment;
@@ -790,7 +790,12 @@ forge-native combined-state queue is available, only one release train is
 admitted to protected CI at a time while
 independent implementation and local validation continue concurrently.
 
-### Launch timing runs at the promotion gate, not on every merge (#1048)
+### Launch timing: by hand on a quiet host, no pipeline (#2039)
+
+Since #2039 (owner answer 46) no pipeline measures speed. The `launch_timing` job
+is gone; `scripts/dev/run-benchmarks.sh` runs the `launch-timing` project, the
+three speed tests under `tests/benchmarks/` and the report, by hand, on a quiet
+host. What follows is the history of why the measurement left every merge (#1048).
 
 Frame timings through the launch hand-off used to run on every front-end
 merge request, because `web/package.json`'s `fidelity` script was a bare

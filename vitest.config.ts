@@ -113,6 +113,10 @@ const test: TestUserConfig = {
         exclude: [
           ...configDefaults.exclude,
           ".agents/worktrees/**",
+          // Speed benchmarks never run in CI (#2039, owner answer 46); the
+          // by-hand scripts/dev/run-benchmarks.sh names them through the
+          // `benchmarks` project below.
+          "tests/benchmarks/**",
           // Same reason as .agents/worktrees/** above: a parallel agent's
           // checkout nested under here must never be collected as if it were
           // part of this tree — its state is someone else's in-progress work,
@@ -220,6 +224,21 @@ const test: TestUserConfig = {
            instead -- notification-worker's blackholed-SMTP test at `}, 20_000)`
            is the pattern, and 32 tests already follow it. Tightening this default
            per test would buy nothing but reintroduce the flake above. */
+        testTimeout: 15_000,
+        hookTimeout: 15_000,
+      },
+    },
+    {
+      // Speed benchmarks (#2039): only `--project benchmarks`, run by hand on a
+      // quiet host through scripts/dev/run-benchmarks.sh. The root `project`
+      // filter keeps this out of every default run, and no CI job names it.
+      resolve: { alias: sharedAliases },
+      test: {
+        name: "benchmarks",
+        environment: "node",
+        exclude: [...configDefaults.exclude],
+        include: ["tests/benchmarks/**/*.test.ts"],
+        fileParallelism: false,
         testTimeout: 15_000,
         hookTimeout: 15_000,
       },
