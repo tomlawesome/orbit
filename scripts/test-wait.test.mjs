@@ -55,13 +55,13 @@ describe("until", () => {
     expect(condition.mock.calls.length).toBeGreaterThan(1);
   });
 
-  it("has no limit of its own: still pending after a simulated day", async () => {
+  it("has no limit of its own: still pending past the 300 s hang guard", async () => {
     let ready = false;
     const done = until("patient", () => ready);
     let settled = false;
     done.then(() => { settled = true; }, () => { settled = true; });
 
-    await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+    await vi.advanceTimersByTimeAsync(400_000);
     expect(settled).toBe(false);
 
     ready = true;

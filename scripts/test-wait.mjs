@@ -2,7 +2,7 @@ import { onTestFailed } from "vitest";
 
 // The one place a poll interval is written. No limit of its own: the test's
 // own limit ends a wait, and names it through onTestFailed.
-const POLL_INTERVAL_MS = 500;
+const POLL_INTERVAL_MS = 50;
 
 /**
  * Poll `condition` until it returns a truthy value, and resolve with it.
