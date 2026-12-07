@@ -32,7 +32,7 @@ describe("a resumed record with an empty database-volume= line (#2020 O-F3 break
     expect(volume).toMatch(/_orbit-db-data$/u);
     writeRecord(folder, { "database-volume": "" });
     const outcome = `status=failed\nreason=failure\naction=retry\nmessage=The install engine failed.\ndatabase-volume=${volume}\n`;
-    const result = update(folder.dir, { FAKE_ENGINE_EXIT: "1", FAKE_ENGINE_OUTCOME: outcome, FAKE_VOLUME_GONE: "1" });
+    const result = update(folder.dir, { ORBIT_FINISH_ROLLBACK: "yes", FAKE_ENGINE_EXIT: "1", FAKE_ENGINE_OUTCOME: outcome, FAKE_VOLUME_GONE: "1" });
     expect(result.status).toBe(1);
     expect(orbitLines(result.stderr).join("\n")).toContain(`Orbit's database volume, ${volume}, is missing or could not be checked, and an empty one was not created`);
     expect(callLines(result).filter((line) => line.startsWith("docker volume create")), "no volume created").toEqual([]);

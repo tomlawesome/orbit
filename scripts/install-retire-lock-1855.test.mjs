@@ -354,15 +354,17 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
   // run, and since #1986 it first checks that folder has room for it: a folder that cannot hold the lock
   // file cannot hold the backup either, so the update is refused before the retirement is reached (the
   // lock follows ORBIT_BACKUP_DIR, see the next test).
-  it("3: a regular file where the backups folder goes: the update refuses at its room check (#1986), before its own backup (#1985) and the retirement, nothing changed", () => {
+  it("3: a regular file where the backups folder goes: the update refuses at the hard-link check (#2025), before its room check, its own backup and the retirement, nothing changed", () => {
     const targetDir = withSmtpLines(installedFolder());
     const snap = before(targetDir);
     writeFileSync(backupsDir(targetDir), "not a folder\n");
     const tree = treeSnapshot(targetDir);
     const result = update(targetDir);
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain("state=failed reason=backup-space action=retry");
+    expect(result.stdout).toContain("phase=host component=host state=failed reason=hard-links action=retry");
+    expect(result.stdout).not.toContain("reason=backup-space");
     expect(result.stdout).not.toContain(COMPLETION_LINE);
+    expect(existsSync(lockOf(targetDir))).toBe(false);
     expect(readFileSync(backupsDir(targetDir), "utf8")).toBe("not a folder\n");
     expect(upCalls(result)).toEqual([]);
     expect(treeSnapshot(targetDir)).toEqual(tree);
@@ -373,14 +375,15 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
   // #1986 note 73320's case: a backups folder that exists but is not writable. Its room can be measured,
   // so the room check passes; since #1985 the update's own backup is the first write into it, and that
   // fails, so the update stops at its backup, before the apply run and the retirement.
-  it("3: a backups folder that is not writable (mode 0500): the update refuses at its own backup (#1985), exit 1, no up, the folder and the lock path untouched", () => {
+  it("3: a backups folder that is not writable (mode 0500): the update refuses at the hard-link check (#2025), before its own backup (#1985), exit 1, no up, the folder and the lock path untouched", () => {
     const targetDir = withSmtpLines(installedFolder());
     const snap = before(targetDir);
     mkdirSync(backupsDir(targetDir), { mode: 0o500 });
     chmodSync(backupsDir(targetDir), 0o500);
     const result = update(targetDir);
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain("phase=backup component=backup state=failed reason=backup-failure action=retry");
+    expect(result.stdout).toContain("phase=host component=host state=failed reason=hard-links action=retry");
+    expect(result.stdout).not.toContain("reason=backup-failure");
     expect(result.stdout).not.toContain(COMPLETION_LINE);
     expect(upCalls(result)).toEqual([]);
     expect(lstatSync(backupsDir(targetDir)).mode & 0o777).toBe(0o500);

@@ -52,6 +52,7 @@ describe("a known database-volume name is never erased by an empty report (#2020
     const { folder, volume } = shaped(() => null);
     expect(readRecord(folder)["database-volume"]).toBeUndefined();
     const result = update(folder.dir, {
+      ORBIT_FINISH_ROLLBACK: "yes",
       FAKE_PLAN_OUTCOME_PATCH: JSON.stringify({ "database-volume": volume }),
       FAKE_ENGINE_EXIT: "1",
       FAKE_ENGINE_OUTCOME: `${FAILED}database-volume=\n`,
@@ -63,6 +64,7 @@ describe("a known database-volume name is never erased by an empty report (#2020
   it("V2b: no line in the record, the plan run names the volume, the apply run ends with no outcome: the rollback stops on the volume", () => {
     const { folder, volume } = shaped(() => null);
     const result = update(folder.dir, {
+      ORBIT_FINISH_ROLLBACK: "yes",
       FAKE_PLAN_OUTCOME_PATCH: JSON.stringify({ "database-volume": volume }),
       FAKE_ENGINE_EXIT: "1",
       FAKE_VOLUME_GONE: "1",
@@ -72,13 +74,14 @@ describe("a known database-volume name is never erased by an empty report (#2020
 
   it("V3: the record names the volume, the apply run reports ok with an empty database-volume=, the health check fails: the rollback stops on the volume", () => {
     const { folder, volume } = shaped((name) => name);
-    const result = update(folder.dir, { FAKE_OUTCOME_PATCH: JSON.stringify({ "database-volume": "" }), ...NOT_READY, FAKE_VOLUME_GONE: "1" });
+    const result = update(folder.dir, { ORBIT_FINISH_ROLLBACK: "yes", FAKE_OUTCOME_PATCH: JSON.stringify({ "database-volume": "" }), ...NOT_READY, FAKE_VOLUME_GONE: "1" });
     expectStoppedOn(result, folder, volume);
   });
 
   it("V4: the record names one volume, this run's engine names another that is missing: the rollback stops on the engine's name", () => {
     const { folder, volume: engineVolume } = shaped(() => "older_orbit-db-data");
     const result = update(folder.dir, {
+      ORBIT_FINISH_ROLLBACK: "yes",
       FAKE_ENGINE_EXIT: "1",
       FAKE_ENGINE_OUTCOME: `${FAILED}database-volume=${engineVolume}\n`,
       FAKE_VOLUMES: "older_orbit-db-data",
@@ -91,7 +94,7 @@ describe("a known database-volume name is never erased by an empty report (#2020
 
   it("V5 (guard): the record names a volume that is present, the apply run names none: the check passes and the rollback goes on", () => {
     const { folder, volume } = shaped((name) => name);
-    const result = update(folder.dir, { FAKE_ENGINE_EXIT: "1", FAKE_ENGINE_OUTCOME: FAILED });
+    const result = update(folder.dir, { ORBIT_FINISH_ROLLBACK: "yes", FAKE_ENGINE_EXIT: "1", FAKE_ENGINE_OUTCOME: FAILED });
     expect(result.status).toBe(1);
     expect(orbitLines(result.stderr).join("\n")).not.toContain(missingLine(volume));
     expect(rollbackLines(result)[0], "the rollback completed").toMatch(/^update rollback result=complete /u);
