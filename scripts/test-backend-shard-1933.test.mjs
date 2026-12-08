@@ -75,30 +75,37 @@ beforeEach(() => {
 // Each test runs the script as a child (60 s deadline) up to three times, so
 // the test's own limit sits above it, as in gitlab-ci-lanes.test.mjs (#1634).
 describe("test-backend.sh with ORBIT_TEST_SHARD (#1933)", { timeout: 75_000 }, () => {
-  it("shard 1/2 runs the node --test guards", () => {
-    const r = run(ctx, { ORBIT_TEST_SHARD: "1/2" });
+  it("shard 1/3 runs the node --test guards", () => {
+    const r = run(ctx, { ORBIT_TEST_SHARD: "1/3" });
     expect(r.guards.length).toBeGreaterThanOrEqual(4);
-    expect(r.lines.join("\n")).toContain("--shard=1/2");
+    expect(r.lines.join("\n")).toContain("--shard=1/3");
     // unsharded: same guards, no --shard
     const plain = run(setup());
     expect(plain.guards.length).toBeGreaterThanOrEqual(4);
     expect(plain.lines.join("\n")).not.toContain("--shard");
   });
 
-  it("shard 2/2 runs none of the node --test guards", () => {
-    const r = run(ctx, { ORBIT_TEST_SHARD: "2/2" });
+  it("shard 2/3 runs none of the node --test guards", () => {
+    const r = run(ctx, { ORBIT_TEST_SHARD: "2/3" });
     expect(r.guards).toEqual([]);
     expect(r.lines.filter((l) => /^node\t--test /u.test(l) && !/lockfile-no-pnpm-exe/u.test(l))).toEqual([]);
   });
 
+  it("shard 3/3 runs none of the node --test guards (guards stay in shard 1 only)", () => {
+    const r = run(ctx, { ORBIT_TEST_SHARD: "3/3" });
+    expect(r.guards).toEqual([]);
+    expect(r.lines.filter((l) => /^node\t--test /u.test(l) && !/lockfile-no-pnpm-exe/u.test(l))).toEqual([]);
+    expect(r.lines.join("\n")).toContain("--shard=3/3");
+  });
+
   it("a plain shard run gives vitest --shard=<index>/<count>", () => {
-    const r = run(ctx, { ORBIT_TEST_SHARD: "2/2" });
-    expect(r.lines.join("\n")).toContain("--shard=2/2");
+    const r = run(ctx, { ORBIT_TEST_SHARD: "2/3" });
+    expect(r.lines.join("\n")).toContain("--shard=2/3");
   });
 
   it("a coverage shard run is `vitest run --coverage --shard=...` and runs no floor check", () => {
-    const r = run(ctx, { ORBIT_TEST_SHARD: "1/2", ORBIT_TEST_COVERAGE: "true" });
-    expect(r.lines).toContain("pnpm\texec vitest run --coverage --shard=1/2");
+    const r = run(ctx, { ORBIT_TEST_SHARD: "1/3", ORBIT_TEST_COVERAGE: "true" });
+    expect(r.lines).toContain("pnpm\texec vitest run --coverage --shard=1/3");
     expect(r.floor).toEqual([]);
     expect(r.lines.join("\n")).not.toContain("test:coverage");
     // unsharded coverage (local runs) is unchanged: test:coverage, then the floor check
@@ -109,8 +116,8 @@ describe("test-backend.sh with ORBIT_TEST_SHARD (#1933)", { timeout: 75_000 }, (
 
   it("a narrowed shard run is `--changed <base> --shard=... --passWithNoTests`", () => {
     const base = spawnSync("git", ["rev-parse", "HEAD"], { cwd: ctx.repo, encoding: "utf8" }).stdout.trim();
-    const r = run(ctx, { ORBIT_TEST_SHARD: "2/2", ORBIT_TEST_CHANGED_BASE: base });
-    expect(r.lines).toContain(`pnpm\texec vitest run --changed ${base} --shard=2/2 --passWithNoTests`);
+    const r = run(ctx, { ORBIT_TEST_SHARD: "2/3", ORBIT_TEST_CHANGED_BASE: base });
+    expect(r.lines).toContain(`pnpm\texec vitest run --changed ${base} --shard=2/3 --passWithNoTests`);
     expect(r.floor).toEqual([]);
   });
 
@@ -125,26 +132,26 @@ describe("test-backend.sh with ORBIT_TEST_SHARD (#1933)", { timeout: 75_000 }, (
       return base;
     };
     const base = unitChange(ctx);
-    const r = run(ctx, { ORBIT_TEST_SHARD: "2/2", ORBIT_TEST_CHANGED_BASE: base });
-    expect(r.lines).toContain(`pnpm\texec vitest run --changed ${base} --shard=2/2 --passWithNoTests`);
-    expect(r.lines).toContain("pnpm\texec vitest run tests/unit --shard=2/2 --passWithNoTests");
+    const r = run(ctx, { ORBIT_TEST_SHARD: "2/3", ORBIT_TEST_CHANGED_BASE: base });
+    expect(r.lines).toContain(`pnpm\texec vitest run --changed ${base} --shard=2/3 --passWithNoTests`);
+    expect(r.lines).toContain("pnpm\texec vitest run tests/unit --shard=2/3 --passWithNoTests");
     const fallback = setup({ symlinkedModules: true });
     const fbase = unitChange(fallback);
-    const f = run(fallback, { ORBIT_TEST_SHARD: "2/2", ORBIT_TEST_CHANGED_BASE: fbase });
-    expect(f.lines).toContain(`node\tnode_modules/vitest/vitest.mjs run --changed ${fbase} --shard=2/2 --passWithNoTests`);
-    expect(f.lines).toContain("node\tnode_modules/vitest/vitest.mjs run tests/unit --shard=2/2 --passWithNoTests");
+    const f = run(fallback, { ORBIT_TEST_SHARD: "2/3", ORBIT_TEST_CHANGED_BASE: fbase });
+    expect(f.lines).toContain(`node\tnode_modules/vitest/vitest.mjs run --changed ${fbase} --shard=2/3 --passWithNoTests`);
+    expect(f.lines).toContain("node\tnode_modules/vitest/vitest.mjs run tests/unit --shard=2/3 --passWithNoTests");
   });
 
   it("the direct-node fallback mirrors the three branches", () => {
     const fallback = setup({ symlinkedModules: true });
     // pnpm is on PATH but node_modules is a symlink, so the script takes the direct-node path
-    const coverage = run(fallback, { ORBIT_TEST_SHARD: "1/2", ORBIT_TEST_COVERAGE: "true" });
-    expect(coverage.lines).toContain("node\tnode_modules/vitest/vitest.mjs run --coverage --shard=1/2");
+    const coverage = run(fallback, { ORBIT_TEST_SHARD: "1/3", ORBIT_TEST_COVERAGE: "true" });
+    expect(coverage.lines).toContain("node\tnode_modules/vitest/vitest.mjs run --coverage --shard=1/3");
     expect(coverage.floor).toEqual([]);
-    const plain = run(fallback, { ORBIT_TEST_SHARD: "2/2" });
-    expect(plain.lines).toContain("node\tnode_modules/vitest/vitest.mjs run --shard=2/2");
+    const plain = run(fallback, { ORBIT_TEST_SHARD: "2/3" });
+    expect(plain.lines).toContain("node\tnode_modules/vitest/vitest.mjs run --shard=2/3");
     const base = spawnSync("git", ["rev-parse", "HEAD"], { cwd: fallback.repo, encoding: "utf8" }).stdout.trim();
-    const narrowed = run(fallback, { ORBIT_TEST_SHARD: "2/2", ORBIT_TEST_CHANGED_BASE: base });
-    expect(narrowed.lines).toContain(`node\tnode_modules/vitest/vitest.mjs run --changed ${base} --shard=2/2 --passWithNoTests`);
+    const narrowed = run(fallback, { ORBIT_TEST_SHARD: "2/3", ORBIT_TEST_CHANGED_BASE: base });
+    expect(narrowed.lines).toContain(`node\tnode_modules/vitest/vitest.mjs run --changed ${base} --shard=2/3 --passWithNoTests`);
   });
 });

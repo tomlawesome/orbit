@@ -11,16 +11,18 @@ import { jobBlocks, readCi } from "./test-support/gitlab-ci.mjs";
 const ci = readCi();
 const blocks = jobBlocks(ci);
 const block = (name) => blocks.get(name) ?? "";
+const parallelOf = (name) => block(name).match(/^ {2}parallel: (\d+)/mu)?.[1];
 const entryIn = (text, job) => {
   const m = text.match(new RegExp(`^( *)- job: ${job}\\n((?:\\1 {2}[^\\n]*\\n)*)`, "mu"));
   return m ? m[0] : null;
 };
 
-describe("fast is two shards (#1933)", () => {
-  it("has parallel: 2 and keeps its 30m timeout, stage, needs and GIT_DEPTH", () => {
+describe("fast is three shards (#1933)", () => {
+  it("has parallel: 3 and keeps its 30m timeout, stage, needs and GIT_DEPTH", () => {
     const fast = block("fast");
-    expect(fast).toMatch(/^ {2}parallel: 2\s*$/mu);
+    expect(fast).toMatch(/^ {2}parallel: 3\s*(?:#.*)?$/mu);
     expect(fast).toMatch(/^ {2}timeout: 30m\s*$/mu);
+    expect(fast).not.toMatch(/^ {2}timeout: (?!30m)\S+/mu);
     expect(fast).toMatch(/^ {2}stage: fast\s*$/mu);
     expect(fast).toMatch(/GIT_DEPTH: 0/u);
     expect(fast).toMatch(/needs:\n {4}- job: classify/u);
@@ -28,6 +30,15 @@ describe("fast is two shards (#1933)", () => {
 
   it("passes its shard to test-backend.sh as ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL", () => {
     expect(block("fast")).toContain("ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL");
+  });
+
+  it("is exactly three shards, so the jobs are fast 1/3, fast 2/3 and fast 3/3", () => {
+    expect(parallelOf("fast")).toBe("3");
+    expect([1, 2, 3].map((i) => `fast ${i}/${parallelOf("fast")}`)).toEqual(["fast 1/3", "fast 2/3", "fast 3/3"]);
+    expect(block("fast")).not.toMatch(/^ {2}parallel: 2\b/mu);
+    // no shard count is hardcoded in the job: it comes from CI_NODE_TOTAL
+    expect(block("fast")).not.toMatch(/ORBIT_TEST_SHARD=\d+\//u);
+    expect(block("fast")).not.toMatch(/--shard[= ]\d+\/\d+/u);
   });
 
   it("uploads the vitest blob and evidence, no coverage/ directory, for 8 days", () => {
@@ -78,7 +89,7 @@ describe("fast_coverage (#1933)", () => {
 
   it("fetches the blobs, merges them without ORBIT_TEST_SHARD, then runs the floor check, in that order", () => {
     const job = block("fast_coverage");
-    const blobs = job.indexOf("scripts/ci/fast-coverage-blobs.sh 2");
+    const blobs = job.indexOf("scripts/ci/fast-coverage-blobs.sh 3");
     const merge = job.indexOf("--merge-reports .vitest/blob");
     const floors = job.indexOf("scripts/ci/coverage-floor-check.mjs");
     expect(blobs).toBeGreaterThan(-1);
@@ -87,6 +98,14 @@ describe("fast_coverage (#1933)", () => {
     expect(job).toContain("--coverage.enabled=true");
     expect(job).toContain("--reporter=dot");
     expect(job).not.toContain("ORBIT_TEST_SHARD");
+  });
+
+  it("merges all three shards: the blob count it asks for is fast's parallel (3), not two", () => {
+    const job = block("fast_coverage");
+    const count = job.match(/scripts\/ci\/fast-coverage-blobs\.sh (\d+)/u)?.[1];
+    expect(count).toBe("3");
+    expect(count).toBe(parallelOf("fast"));
+    expect(job).not.toMatch(/fast-coverage-blobs\.sh 2\b/u);
   });
 
   it("publishes coverage/ and ci-evidence/ as orbit-coverage for 7 days", () => {
