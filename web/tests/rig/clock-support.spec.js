@@ -125,9 +125,9 @@ async function twoPages(page) {
 test("after installClock the page's time stands still while the test idles", async ({ page }) => {
   await clockedPage(page);
   const before = await page.evaluate(() => Date.now());
-  // eslint-disable-next-line no-restricted-syntax -- a page-side timer, run on the faked clock: the timer is the thing this spec tests
+  // eslint-disable-next-line no-restricted-syntax -- a real idle in the test, not a wait: the claim under test is that real time passing leaves the page clock still
   await new Promise((r) => setTimeout(r, 500));
-  // eslint-disable-next-line no-restricted-syntax -- the real-time upper bound that tells faked seconds from real ones, value unchanged
+  // eslint-disable-next-line no-restricted-syntax -- reads the page's faked clock, which must not have moved
   expect(await page.evaluate(() => Date.now())).toBe(before);
 });
 
