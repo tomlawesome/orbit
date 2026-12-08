@@ -146,6 +146,10 @@ test("sign-out through the provider: the returning /logout document is staged fr
   try {
     await page.reload();
     await expect(bodyOf).toHaveAttribute("data-home-ready", "true");
+    /* #2039: the returning /logout's own session check (its onMount) proves it
+       has hydrated; listen before the sign-out so an early answer is not missed.
+       Ending on server-rendered markup alone let the next goto race hydration. */
+    const hydrated = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/auth/session" && new URL(r.request().frame().url()).pathname === "/logout");
     /* the menu this layout draws: the desk's account card, or the phone's
        hatch sheet (#morb), whose sign-out is the same createSignOut */
     if (test.info().project.name.startsWith("mobile")) {
@@ -160,6 +164,7 @@ test("sign-out through the provider: the returning /logout document is staged fr
        assertions below judge (showdusk and farewell on the document), not for
        a fixed time. */
     await until("a /logout frame carrying showdusk and farewell", () => frames.some((f) => f.doc === "/logout" && f.dusk && has(f, "showdusk") && has(f, "farewell")));
+    await hydrated;
 
     /* the document the provider sent back: asked for as /logout */
     const back = frames.filter((f) => f.doc === "/logout");
