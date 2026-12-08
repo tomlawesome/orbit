@@ -39,10 +39,10 @@ export function buildImapNotification(kind: ImapNotificationKind, reviewUrl: str
       subject: "Orbit received your forwarded email",
       preheader: "Orbit is processing the email you forwarded.",
       headline: "We received your email",
-      body: ["Orbit received the email you forwarded and is processing it. You will get another note when it is ready."],
+      body: ["Orbit received the email you forwarded and is processing it."],
       button: { label: "open your inbox", href: reviewUrl },
       footer,
-      text: `Orbit received the email you forwarded and is processing it. You will get another note when it is ready.\n\n${link}`,
+      text: `Orbit received the email you forwarded and is processing it.\n\n${link}`,
     });
   }
   return renderMail({
