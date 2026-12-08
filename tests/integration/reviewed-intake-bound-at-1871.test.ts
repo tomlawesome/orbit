@@ -57,14 +57,19 @@ describe("reviewed intake and bound_at (#1871)", () => {
     const fixture = await createIntegrationFixture("b1871-reviewed-bind");
     try {
       const { attachmentId, input } = await receiptWithAttachment(fixture, "b1871 reviewed bind", 1871001, true);
+      const before = Date.now();
       const outcome = await approveReviewedIntake(fixture.users.member.id, input);
+      const after = Date.now();
       expect(outcome.attachedAttachmentIds).toContain(attachmentId);
       const [staged] = await getDb().select({ id: imapIngestionAttachments.assignedDocumentId }).from(imapIngestionAttachments).where(eq(imapIngestionAttachments.id, attachmentId));
       const [state] = await getDb().execute(sql`select bound_at, delete_after, item_id from documents where id = ${staged!.id}`) as Array<{ bound_at: string | null; delete_after: string | null; item_id: string | null }>;
       expect(state.item_id).not.toBeNull();
       expect(state.delete_after).toBeNull();
       expect(state.bound_at, "bound_at set by the bind").not.toBeNull();
-      expect(Math.abs(new Date(state.bound_at!).getTime() - Date.now())).toBeLessThan(60_000);
+      // The bind happened inside the approval, so its stamp lies between the moments read around it.
+      const boundAt = new Date(state.bound_at!).getTime();
+      expect(boundAt).toBeGreaterThanOrEqual(before);
+      expect(boundAt).toBeLessThanOrEqual(after);
     } finally {
       await fixture.cleanup();
     }
