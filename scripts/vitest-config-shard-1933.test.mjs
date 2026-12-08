@@ -17,20 +17,20 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe("vitest.config.ts with ORBIT_TEST_SHARD (#1933)", () => {
   it("turns thresholds off in a shard run", async () => {
-    const test = await config("1/3");
+    const test = await config("1/4");
     expect(test.coverage.thresholds).toBeUndefined();
     // ... and on, per directory, when the same config is read with no shard (local and merge runs)
     expect(Object.keys((await config(undefined)).coverage.thresholds ?? {}).length).toBeGreaterThan(0);
   });
 
   it("adds the blob reporter, keeping today's three, in a shard run", async () => {
-    const test = await config("2/3");
+    const test = await config("2/4");
     expect(test.reporters).toEqual(["default", "hanging-process", "./scripts/vitest-progress-reporter.mjs", "blob"]);
     expect((await config(undefined)).reporters).not.toContain("blob");
   });
 
   it("writes only text-summary coverage in a shard run", async () => {
-    const test = await config("1/3");
+    const test = await config("1/4");
     expect(test.coverage.reporter).toEqual(["text-summary"]);
     expect((await config(undefined)).coverage.reporter).toEqual(["text-summary", "json-summary", "html"]);
   });

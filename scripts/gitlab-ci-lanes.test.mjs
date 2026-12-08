@@ -2287,7 +2287,7 @@ exit 0
    */
   const BROWSER_SHARDED = { rig_chromium: 3, rig_firefox: 2, rig_webkit: 4, film_webkit: 2 };
   // #1933 (103a): `fast` is Vitest shards; its blobs go to fast_coverage, not browser_report.
-  const SHARDED = { ...BROWSER_SHARDED, fast: 3 };
+  const SHARDED = { ...BROWSER_SHARDED, fast: 4 };
   const inputsJson = () => JSON.parse(readFileSync(new URL("./ci/job-inputs.json", import.meta.url), "utf8"));
   const parallelOf = (name) => allBlocks.get(name).match(/^ {2}parallel: (\S+)\s*(?:#.*)?$/mu)?.[1];
 

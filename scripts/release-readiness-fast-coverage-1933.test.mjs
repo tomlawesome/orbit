@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { SLOW_GATES, runReadiness } from "./release-readiness.mjs";
 
 /*
- * #1933 (103a): fast_coverage is a slow gate; all three fast shards count.
+ * #1933 (103a): fast_coverage is a slow gate; all four fast shards count.
  * Written from the ruling alone. Run: pnpm exec vitest run scripts/release-readiness-fast-coverage-1933.test.mjs
  */
 const root = mkdtempSync(join(tmpdir(), "rr-fast-coverage-"));
@@ -42,7 +42,7 @@ const lookups = (jobs) => ({
   evidenceAgeDays: async () => 2,
 });
 const ok = (job) => ({ job, status: "success" });
-const GREEN = [ok("screens_chromium"), ok("smoke"), ok("fast 1/3"), ok("fast 2/3"), ok("fast 3/3"), ok("fast_coverage")];
+const GREEN = [ok("screens_chromium"), ok("smoke"), ok("fast 1/4"), ok("fast 2/4"), ok("fast 3/4"), ok("fast 4/4"), ok("fast_coverage")];
 // #1953: the lookup returns one object; a same-tree pipeline that ran these
 // jobs settles each kind whose gates it ran (fast_coverage missing leaves the
 // fast gates unsettled).
@@ -68,13 +68,13 @@ describe("release-readiness slow gates with sharded fast (#1933)", () => {
     expect(SLOW_GATES).toContain("fast");
   });
 
-  it("passes when all three fast shards and fast_coverage are green", async () => {
+  it("passes when all four fast shards and fast_coverage are green", async () => {
     expect(SLOW_GATES).toContain("fast_coverage");
     expect((await gate(GREEN)).ok).toBe(true);
   });
 
-  it("fails when fast 1/2 is green but fast 2/2 failed", async () => {
-    const r = await gate([ok("screens_chromium"), ok("smoke"), ok("fast 1/3"), { job: "fast 2/3", status: "failed" }, ok("fast_coverage")]);
+  it("fails when fast 1/4 to 3/4 are green but fast 4/4 failed", async () => {
+    const r = await gate([ok("screens_chromium"), ok("smoke"), ok("fast 1/4"), ok("fast 2/4"), ok("fast 3/4"), { job: "fast 4/4", status: "failed" }, ok("fast_coverage")]);
     expect(r.ok).toBe(false);
     expect(r.message).toMatch(/\bfast\b(?!_)/u);
     expect(r.message).toContain("Fix it on dev");

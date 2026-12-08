@@ -356,7 +356,7 @@ describe("check: slow-gates-green", () => {
     "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, fast and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly) on this exact commit, then re-run this check";
   const RELAXED_SHA = "3c9d0e1f2a3b4c5d6e7f80910111213141516171";
   const BROWSER_JOBS = jobsOf(["screens_chromium", "smoke"]);
-  const FAST_JOBS = jobsOf(["fast 1/3", "fast 2/3", "fast 3/3", "fast_coverage"]);
+  const FAST_JOBS = jobsOf(["fast 1/4", "fast 2/4", "fast 3/4", "fast 4/4", "fast_coverage"]);
   const UNREACHABLE = ["docs/flakes.md", ".github/supply-chain-policy.json", "docker-compose.yml [orbit-ollama, orbit-ollama-model-pull]"];
   const relaxedBrowser = ({ id = 410, jobs = BROWSER_JOBS, unreachable = UNREACHABLE } = {}) => ({
     pipeline: pipelineRef(id, RELAXED_SHA),
@@ -414,7 +414,7 @@ describe("check: slow-gates-green", () => {
     expect(result.message).toContain("screens_chromium");
     expect(result.message).toContain("Fix it on dev");
 
-    const fast = exactFast({ jobs: [...jobsOf(["fast 1/3", "fast 2/3", "fast 3/3"]), { job: "fast_coverage", status: "canceled" }] });
+    const fast = exactFast({ jobs: [...jobsOf(["fast 1/4", "fast 2/4", "fast 3/4", "fast 4/4"]), { job: "fast_coverage", status: "canceled" }] });
     result = await check({ browser: relaxedBrowser(), fast, rejected: null, unread: null });
     expect(result.ok).toBe(false);
     expect(result.message).toContain(String(fast.pipeline.id));

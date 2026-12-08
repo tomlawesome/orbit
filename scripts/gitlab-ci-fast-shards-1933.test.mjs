@@ -17,10 +17,10 @@ const entryIn = (text, job) => {
   return m ? m[0] : null;
 };
 
-describe("fast is three shards (#1933)", () => {
-  it("has parallel: 3 and keeps its 30m timeout, stage, needs and GIT_DEPTH", () => {
+describe("fast is four shards (#1933)", () => {
+  it("has parallel: 4 and keeps its 30m timeout, stage, needs and GIT_DEPTH", () => {
     const fast = block("fast");
-    expect(fast).toMatch(/^ {2}parallel: 3\s*(?:#.*)?$/mu);
+    expect(fast).toMatch(/^ {2}parallel: 4\s*(?:#.*)?$/mu);
     expect(fast).toMatch(/^ {2}timeout: 30m\s*$/mu);
     expect(fast).not.toMatch(/^ {2}timeout: (?!30m)\S+/mu);
     expect(fast).toMatch(/^ {2}stage: fast\s*$/mu);
@@ -32,10 +32,10 @@ describe("fast is three shards (#1933)", () => {
     expect(block("fast")).toContain("ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL");
   });
 
-  it("is exactly three shards, so the jobs are fast 1/3, fast 2/3 and fast 3/3", () => {
-    expect(parallelOf("fast")).toBe("3");
-    expect([1, 2, 3].map((i) => `fast ${i}/${parallelOf("fast")}`)).toEqual(["fast 1/3", "fast 2/3", "fast 3/3"]);
-    expect(block("fast")).not.toMatch(/^ {2}parallel: 2\b/mu);
+  it("is exactly four shards, so the jobs are fast 1/4 to fast 4/4", () => {
+    expect(parallelOf("fast")).toBe("4");
+    expect([1, 2, 3, 4].map((i) => `fast ${i}/${parallelOf("fast")}`)).toEqual(["fast 1/4", "fast 2/4", "fast 3/4", "fast 4/4"]);
+    expect(block("fast")).not.toMatch(/^ {2}parallel: 3\b/mu);
     // no shard count is hardcoded in the job: it comes from CI_NODE_TOTAL
     expect(block("fast")).not.toMatch(/ORBIT_TEST_SHARD=\d+\//u);
     expect(block("fast")).not.toMatch(/--shard[= ]\d+\/\d+/u);
@@ -89,7 +89,7 @@ describe("fast_coverage (#1933)", () => {
 
   it("fetches the blobs, merges them without ORBIT_TEST_SHARD, then runs the floor check, in that order", () => {
     const job = block("fast_coverage");
-    const blobs = job.indexOf("scripts/ci/fast-coverage-blobs.sh 3");
+    const blobs = job.indexOf("scripts/ci/fast-coverage-blobs.sh 4");
     const merge = job.indexOf("--merge-reports .vitest/blob");
     const floors = job.indexOf("scripts/ci/coverage-floor-check.mjs");
     expect(blobs).toBeGreaterThan(-1);
@@ -100,12 +100,12 @@ describe("fast_coverage (#1933)", () => {
     expect(job).not.toContain("ORBIT_TEST_SHARD");
   });
 
-  it("merges all three shards: the blob count it asks for is fast's parallel (3), not two", () => {
+  it("merges all four shards: the blob count it asks for is fast's parallel (4), not three", () => {
     const job = block("fast_coverage");
     const count = job.match(/scripts\/ci\/fast-coverage-blobs\.sh (\d+)/u)?.[1];
-    expect(count).toBe("3");
+    expect(count).toBe("4");
     expect(count).toBe(parallelOf("fast"));
-    expect(job).not.toMatch(/fast-coverage-blobs\.sh 2\b/u);
+    expect(job).not.toMatch(/fast-coverage-blobs\.sh 3\b/u);
   });
 
   it("publishes coverage/ and ci-evidence/ as orbit-coverage for 7 days", () => {
