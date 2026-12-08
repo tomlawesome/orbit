@@ -1253,9 +1253,16 @@ export async function recordForwardSigning(senderAddressId: string, outcome: "si
 
 /**
  * Adds a further sending address to the member's own list (#1650, ADR-0017
- * amendment): an unchecked row, source `manual`, and no check mail — the
- * member presses `send check` for that. Under the member's lock, waited for,
- * so two presses at once make one row.
+ * amendment): an unchecked row, source `manual`, whose check mail is sent at
+ * once (#2076) through the same path as `send check` (`requestSenderCheck`),
+ * under the same rules, after the member's lock is released (the send takes
+ * it too). The row is added under that lock, waited for, so two presses at
+ * once make one row. The add succeeds whatever the send does: the answer
+ * carries `checkSent` (true when the check went out, or was counted and
+ * withheld, #1810) or `checkSent: false` with `checkRefusal`, the code and
+ * words of the refusal `send check` would have given, and the row stays
+ * unchecked for `send check`. An add that changes nothing sends nothing and
+ * carries neither field.
  *
  * Refusals: 400 `sender_address_invalid` for anything that is not one plain
  * address; 409 `sender_address_limit` at five rows, the sign-in row counted
@@ -1266,18 +1273,17 @@ export async function recordForwardSigning(senderAddressId: string, outcome: "si
  * already on the member's own list, the sign-in address included, is
  * answered with the list and nothing changes (`added: false`). The one
  * exception (#1823 A-S3): an unchecked extra address past its 14 days is
- * replaced by a fresh unchecked row, a new check link is sent for it
- * unless that send is refused (the row then waits for `send check`), and
- * the answer is `added: true`.
+ * replaced by a fresh unchecked row, one check link is sent for it, and the
+ * answer is `added: true`.
  */
 export async function addSenderAddress(
   userId: string,
   rawAddress: unknown,
   dependencies: SenderAddressDependencies = {},
-): Promise<{ added: boolean; senders: SenderAddressView[] }> {
+): Promise<{ added: boolean; senders: SenderAddressView[]; checkSent?: boolean; checkRefusal?: { code: string; message: string } }> {
   const address = typeof rawAddress === "string" ? normalizeSenderAddress(rawAddress) : undefined;
   if (!address) throw new AppError("sender_address_invalid", SENDER_ADDRESS_WORDS.invalid, 400);
-  let replacedId: string | undefined;
+  let addedId: string | undefined;
   const result = await withSenderLock(userId, async (executor) => {
     const now = dependencies.now?.() ?? new Date();
     /* The sign-in row is seeded first, so it is the one counted and the one an
@@ -1317,17 +1323,22 @@ export async function addSenderAddress(
       createdAt: now,
       updatedAt: now,
     });
-    if (existing) replacedId = id;
+    addedId = id;
     return { added: true, senders: await listSenderAddresses(userId, dependencies, executor) };
   }, { wait: true });
-  if (replacedId !== undefined) {
-    /* The new link for a replaced row. The add itself has succeeded: a refused
-       send (the member's rate limit, a locked key) leaves a plain unchecked
-       row the member can press `send check` on. */
-    await requestSenderCheck(userId, dependencies, replacedId).catch((error: unknown) => {
+  if (addedId !== undefined) {
+    /* The check for the new row (#2076; for a replaced row, #1823 A-S3). The
+       add itself has succeeded: a refused or failed send (the member's rate
+       limit, collection paused, a locked key, no mailer) leaves a plain
+       unchecked row the member can press `send check` on, and the answer says
+       so. Only refusals are answered; anything else is a real fault. */
+    try {
+      await requestSenderCheck(userId, dependencies, addedId);
+    } catch (error) {
       if (!(error instanceof AppError)) throw error;
-    });
-    return { added: true, senders: await listSenderAddresses(userId, dependencies) };
+      return { added: true, senders: await listSenderAddresses(userId, dependencies), checkSent: false, checkRefusal: { code: error.code, message: error.message } };
+    }
+    return { added: true, senders: await listSenderAddresses(userId, dependencies), checkSent: true };
   }
   return result;
 }

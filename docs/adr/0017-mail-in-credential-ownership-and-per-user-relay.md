@@ -702,7 +702,7 @@ addresses, the sign-in address included (`MAX_SENDER_ADDRESSES_PER_USER`).
 The `manual` source is live again for the extra ones, and
 `settings/mail-relay/senders` is back: `POST` with `{ address }` adds one
 (`addSenderAddress`), `DELETE …/senders/:id` removes one
-(`removeSenderAddress`). The add sends no check mail. The override box stays
+(`removeSenderAddress`). The add sends the new row's check mail at once, through the same path as `send check` (owner, 2026-12-08, #2076, superseding #1650 note 54553). The override box stays
 withdrawn. The sign-in address is still seeded, still follows the registered
 address, is never removable (409 `sender_address_seeded`), and is never made
 from an extra row. An extra row is exempt from the registered-address checks.

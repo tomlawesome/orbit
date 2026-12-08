@@ -19,7 +19,7 @@
   import { ADMIN_PAUSED_WORDS, copyRelayAddress, relayAddressLabel } from "$lib/relay-address.js";
   import {
     alreadyCheckedWords, checkRow, linkCheckedWords, LINK_FAILED, refusalWords, SENDING, SENT_WAKE, sentWords, withLearnt,
-    ADD, ADD_PLACEHOLDER, AT_LIMIT, atLimit, extraRow, extrasOf, NOT_ADDED, NOT_REMOVED, REMOVE, SEND_CHECK, removeArmedWords, withCheckSent,
+    ADD, ADD_PLACEHOLDER, AT_LIMIT, atLimit, afterAdd, extraRow, extrasOf, NOT_ADDED, NOT_REMOVED, REMOVE, SEND_CHECK, removeArmedWords, withCheckSent,
   } from "./mail/sender.js";
   import {
     ARMED_WORDS, NO_MAILBOX_ADMIN, NO_MAILBOX_LINK, NO_MAILBOX_MEMBER, NOTHING_YET, READY_WORDS, RELAY_NOT_READ, relayShape,
@@ -292,8 +292,15 @@
     relayProblem = null;
     relaySaid = "";
     try {
-      keepSenders(await addSender(address));
+      const added = await addSender(address);
+      keepSenders(added.senders);
       typed = "";
+      const after = afterAdd(added, address);
+      if (after.said) {
+        wake(SENT_WAKE);
+        relaySaid = after.said;
+      }
+      if (after.problem) await refuse(after.problem);
     } catch (error) {
       await refuse(refusalWords(error, NOT_ADDED));
     } finally {

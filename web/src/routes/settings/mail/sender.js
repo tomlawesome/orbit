@@ -167,6 +167,17 @@ export function extraRow(row, now = Date.now()) {
   return { says: `${live ? "check sent" : "unchecked"}${left}`, tone: "warm", canCheck: true };
 }
 
+/** What the member is told after an add (#2076): the check went out (the row itself
+ *  reads "check sent"), or the refusal's own words, the way a refused "send check" shows them.
+ *  @param {{ checkSent?: boolean, checkRefusal?: { message?: string } }} answer
+ *  @param {string} address
+ *  @returns {{ said?: string, problem?: string }} */
+export function afterAdd(answer, address) {
+  if (answer.checkSent === true) return { said: sentWords(address) };
+  const words = answer.checkRefusal?.message?.trim();
+  return words ? { problem: words } : {};
+}
+
 /** The list once a check has gone to one row: that row's link is out until `expiresAt`.
  *  @param {readonly SenderRow[]} senders
  *  @param {string} id

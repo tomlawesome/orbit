@@ -1,6 +1,7 @@
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
+import { holds, until } from "../../scripts/test-wait.mjs";
 import {
   auditLog,
   imapIngestionAttachments,
@@ -10,6 +11,7 @@ import {
   mailInRelays,
   mailInSecrets,
   mailInSenderAddresses,
+  mailInSenderCheckSends,
   mailInUnattributedReplies,
   users,
 } from "@/db/schema";
@@ -139,6 +141,7 @@ afterEach(async () => {
   await db.delete(imapIngestionMessages);
   await db.delete(imapRecipientAliases);
   await db.delete(mailInSenderAddresses);
+  await db.delete(mailInSenderCheckSends);
   await db.delete(mailInUnattributedReplies);
   await db.delete(mailInRelays);
   await db.update(mailInMailbox).set({ passwordSecretId: null, aliasKeySecretId: null });
@@ -159,6 +162,36 @@ function jsonInit(body: unknown) {
 
 async function addAddress(session: IntegrationSession, address: unknown) {
   return callRouteForSession((await sendersRoute()).POST, session, { url: SENDERS_URL, method: "POST", ...jsonInit({ address }) });
+}
+
+/* #2076: the add now sends the new row's check. These #1650 tests are about
+   what comes after an add (a press, a sweep, an arrival, the limits), so
+   this adds, waits for that one mail, then puts the row and the member's
+   send record back to "no check sent yet". The tests that are about the
+   add's own send use `addAddress`. */
+async function addQuiet(session: IntegrationSession, address: unknown) {
+  const before = mail.sent.length;
+  const response = await addAddress(session, address);
+  if (response.status !== 201) return response;
+  const { checkSent } = await response.clone().json() as { checkSent?: boolean };
+  /* A refused send (the minute, the day) delivers nothing; an address another member holds is counted, never delivered. */
+  if (checkSent) {
+    await until("the add's check mail is delivered, or withheld for a held address", async () => {
+      if (mail.sent.length > before) return true;
+      const holder = await userForVerifiedSender(String(address));
+      return holder !== undefined && holder !== session.userId;
+    });
+  }
+  mail.sent.length = before;
+  const userId = session.userId;
+  const view = (await listSenderAddresses(userId)).find((row) => row.address === address);
+  await getDb().delete(mailInSenderCheckSends).where(eq(mailInSenderCheckSends.userId, userId));
+  if (view) {
+    await getDb().update(mailInSenderAddresses)
+      .set({ verificationTokenDigest: null, verificationExpiresAt: null, checkSentAt: [] })
+      .where(eq(mailInSenderAddresses.id, view.id));
+  }
+  return response;
 }
 
 async function removeRow(session: IntegrationSession, id: string) {
@@ -199,7 +232,7 @@ async function idOf(userId: string, address: string): Promise<string> {
 
 /** Adds `address`, sends its check, and opens the link: the member now holds it verified. */
 async function addAndVerify(session: IntegrationSession, userId: string, address: string) {
-  expect((await addAddress(session, address)).status).toBeLessThan(300);
+  expect((await addQuiet(session, address)).status).toBeLessThan(300);
   passMinute();
   const id = await idOf(userId, address);
   const before = mail.sent.length;
@@ -225,7 +258,7 @@ describe("add: POST /api/settings/mail-relay/senders", () => {
     expect(await rowsOf(member().id)).toEqual([]);
   });
 
-  it("adds a further address as an unchecked row, answers with the list, and sends no mail", async () => {
+  it("adds a further address as an unchecked row, answers with the list, and sends its check mail (#2076)", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
 
@@ -235,17 +268,18 @@ describe("add: POST /api/settings/mail-relay/senders", () => {
     expect(response.headers.get("cache-control")).toContain("no-store");
     const body = await response.json() as { senders: Array<{ address: string; verified: boolean; verificationPending: boolean; source: string }> };
     expect(body.senders.map((row) => row.address)).toEqual([member().email, SECOND]);
-    expect(body.senders[1]).toMatchObject({ verified: false, verificationPending: false, source: "manual" });
-    expect(mail.sent).toEqual([]);
+    expect(body.senders[1]).toMatchObject({ verified: false, verificationPending: true, source: "manual" });
+    await until("the check mail is delivered", () => mail.sent.length >= 1);
+    expect(mail.sent.map((message) => message.to)).toEqual([SECOND]);
     expect(await listSenderAddresses(member().id)).toHaveLength(2);
   });
 
   it("normalises the address: case and spaces make no second row", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
 
-    const again = await addAddress(session, `  ${SECOND.toUpperCase()} `);
+    const again = await addQuiet(session, `  ${SECOND.toUpperCase()} `);
 
     expect(again.status).toBe(200);
     expect((await listSenderAddresses(member().id)).map((row) => row.address)).toEqual([member().email, SECOND]);
@@ -257,7 +291,7 @@ describe("add: POST /api/settings/mail-relay/senders", () => {
       const session = await fixture.session("member");
       await seedSenderAddress(member().id);
 
-      const response = await addAddress(session, address);
+      const response = await addQuiet(session, address);
 
       expect(response.status).toBe(400);
       const error = await errorOf(response);
@@ -291,10 +325,10 @@ describe("add: POST /api/settings/mail-relay/senders", () => {
   it("is idempotent for an address already on the member's list, the sign-in address included: 200, nothing sent", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
 
     for (const address of [SECOND, member().email]) {
-      const response = await addAddress(session, address);
+      const response = await addQuiet(session, address);
       expect(response.status).toBe(200);
       const body = await response.json() as { senders: Array<{ address: string }> };
       expect(body.senders.map((row) => row.address)).toEqual([member().email, SECOND]);
@@ -309,7 +343,7 @@ describe("add: POST /api/settings/mail-relay/senders", () => {
     const zFirst = "zz-added-first@example.test";
     const aSecond = "aa-added-second@example.test";
     const mThird = "mm-added-third@example.test";
-    for (const address of [zFirst, aSecond, mThird]) expect((await addAddress(session, address)).status).toBeLessThan(300);
+    for (const address of [zFirst, aSecond, mThird]) expect((await addQuiet(session, address)).status).toBeLessThan(300);
 
     expect((await listSenderAddresses(member().id)).map((row) => row.address)).toEqual([member().email, zFirst, aSecond, mThird]);
   });
@@ -318,7 +352,7 @@ describe("add: POST /api/settings/mail-relay/senders", () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
 
-    const [first, second] = await Promise.all([addAddress(session, SECOND), addAddress(session, SECOND)]);
+    const [first, second] = await Promise.all([addQuiet(session, SECOND), addQuiet(session, SECOND)]);
 
     expect(first.status).toBeLessThan(300);
     expect(second.status).toBeLessThan(300);
@@ -334,10 +368,10 @@ describe("the cap of five, counting the sign-in row", () => {
   it("accepts four extras beside the sign-in address and refuses the fifth with 409 sender_address_limit", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    for (const address of extras.slice(0, 4)) expect((await addAddress(session, address)).status).toBeLessThan(300);
+    for (const address of extras.slice(0, 4)) expect((await addQuiet(session, address)).status).toBeLessThan(300);
     expect(await rowsOf(member().id)).toHaveLength(5);
 
-    const response = await addAddress(session, extras[4]);
+    const response = await addQuiet(session, extras[4]);
 
     expect(response.status).toBe(409);
     const error = await errorOf(response);
@@ -349,18 +383,18 @@ describe("the cap of five, counting the sign-in row", () => {
   it("counts every row, checked or not, and still answers an address already on the list with 200 at the cap", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    for (const address of extras.slice(0, 4)) expect((await addAddress(session, address)).status).toBeLessThan(300);
+    for (const address of extras.slice(0, 4)) expect((await addQuiet(session, address)).status).toBeLessThan(300);
 
-    expect((await addAddress(session, extras[0])).status).toBe(200);
-    expect((await addAddress(session, member().email)).status).toBe(200);
-    expect((await addAddress(session, extras[4])).status).toBe(409);
+    expect((await addQuiet(session, extras[0])).status).toBe(200);
+    expect((await addQuiet(session, member().email)).status).toBe(200);
+    expect((await addQuiet(session, extras[4])).status).toBe(409);
   });
 
   it("counts the sign-in row even when the member has not opened Settings yet (no row seeded)", async () => {
     const session = await fixture.session("member");
-    for (const address of extras.slice(0, 4)) expect((await addAddress(session, address)).status).toBeLessThan(300);
+    for (const address of extras.slice(0, 4)) expect((await addQuiet(session, address)).status).toBeLessThan(300);
 
-    const response = await addAddress(session, extras[4]);
+    const response = await addQuiet(session, extras[4]);
 
     expect(response.status).toBe(409);
     expect((await errorOf(response)).code).toBe("sender_address_limit");
@@ -370,13 +404,13 @@ describe("the cap of five, counting the sign-in row", () => {
     const session = await fixture.session("member");
     const other = await fixture.session("owner");
     await seedSenderAddress(member().id);
-    for (const address of extras.slice(0, 4)) expect((await addAddress(session, address)).status).toBeLessThan(300);
-    expect((await addAddress(session, extras[4])).status).toBe(409);
+    for (const address of extras.slice(0, 4)) expect((await addQuiet(session, address)).status).toBeLessThan(300);
+    expect((await addQuiet(session, extras[4])).status).toBe(409);
 
     expect((await removeRow(session, await idOf(member().id, extras[0]))).status).toBeLessThan(300);
-    expect((await addAddress(session, extras[4])).status).toBeLessThan(300);
+    expect((await addQuiet(session, extras[4])).status).toBeLessThan(300);
 
-    expect((await addAddress(other, extras[0])).status).toBeLessThan(300);
+    expect((await addQuiet(other, extras[0])).status).toBeLessThan(300);
   });
 });
 
@@ -384,7 +418,7 @@ describe("send a check for an extra row: POST /verification with { id }", () => 
   it("sends one check mail to that row's address, answers 202 with it, and verifies only that row", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     const id = await idOf(member().id, SECOND);
 
     const response = await sendCheck(session, { id });
@@ -429,7 +463,7 @@ describe("send a check for an extra row: POST /verification with { id }", () => 
   it("answers 404 sender_address_unknown for an unknown id and for another member's row, and sends nothing", async () => {
     const session = await fixture.session("member");
     const other = await fixture.session("owner");
-    expect((await addAddress(other, THIRD)).status).toBeLessThan(300);
+    expect((await addQuiet(other, THIRD)).status).toBeLessThan(300);
     const othersId = await idOf(owner().id, THIRD);
 
     for (const id of [UNKNOWN_ID, othersId, "not-a-uuid"]) {
@@ -445,7 +479,7 @@ describe("send a check for an extra row: POST /verification with { id }", () => 
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
     await seedSenderAddress(owner().id);
-    expect((await addAddress(session, owner().email)).status).toBeLessThan(300);
+    expect((await addQuiet(session, owner().email)).status).toBeLessThan(300);
     const id = await idOf(member().id, owner().email);
     /* The owner proves the address without the drop having reached A's row. */
     await getDb().update(mailInSenderAddresses).set({ verifiedAt: new Date() }).where(eq(mailInSenderAddresses.userId, owner().id));
@@ -460,7 +494,7 @@ describe("send a check for an extra row: POST /verification with { id }", () => 
   it("sends the same request made twice at once as one mail", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     const id = await idOf(member().id, SECOND);
 
     const statuses = (await Promise.all([sendCheck(session, { id }), sendCheck(session, { id })])).map((response) => response.status).sort();
@@ -474,7 +508,7 @@ describe("the sign-in address's own check flow is unchanged (neighbouring case)"
   it("with no body, sends the check to the sign-in address even when the member holds extra rows", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
 
     const response = await sendCheck(session);
 
@@ -503,7 +537,7 @@ describe("the sign-in address's own check flow is unchanged (neighbouring case)"
   it("verifies the sign-in address through its link and leaves an unchecked extra row unchecked and non-attributing", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     expect((await sendCheck(session)).status).toBe(202);
 
     const opened = await openLink(session, tokenIn(mail.sent[0].text));
@@ -528,7 +562,7 @@ describe("the check-mail rate limit is shared across the member's rows", () => {
   it("refuses a second check inside a minute even for a different row, with 429 and no mail", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     expect((await sendCheck(session, { id: await idOf(member().id, SECOND) })).status).toBe(202);
 
     const response = await sendCheck(session);
@@ -542,7 +576,7 @@ describe("the check-mail rate limit is shared across the member's rows", () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
     const extras = ["lim-one", "lim-two", "lim-three", "lim-four"].map((name) => `${name}@example.test`);
-    for (const address of extras) expect((await addAddress(session, address)).status).toBeLessThan(300);
+    for (const address of extras) expect((await addQuiet(session, address)).status).toBeLessThan(300);
     const ids = [await idOf(member().id, member().email), ...await Promise.all(extras.map((address) => idOf(member().id, address)))];
 
     for (const id of ids) {
@@ -576,8 +610,8 @@ describe("removal: DELETE /api/settings/mail-relay/senders/:id", () => {
   it("removes an unchecked extra row and nothing else", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
-    expect((await addAddress(session, THIRD)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, THIRD)).status).toBeLessThan(300);
 
     const response = await removeRow(session, await idOf(member().id, SECOND));
 
@@ -627,7 +661,7 @@ describe("removal: DELETE /api/settings/mail-relay/senders/:id", () => {
   it("answers 404 sender_address_unknown for an unknown id and for another member's row, and removes nothing", async () => {
     const session = await fixture.session("member");
     const other = await fixture.session("owner");
-    expect((await addAddress(other, THIRD)).status).toBeLessThan(300);
+    expect((await addQuiet(other, THIRD)).status).toBeLessThan(300);
     const othersId = await idOf(owner().id, THIRD);
 
     for (const id of [UNKNOWN_ID, othersId]) {
@@ -648,7 +682,7 @@ describe("one verified holder per address; an unverified row holds nothing (the 
     await seedSenderAddress(owner().id);
     const seedBefore = (await rowsOf(owner().id))[0];
 
-    const added = await addAddress(a, ownersAddress());
+    const added = await addQuiet(a, ownersAddress());
 
     expect(added.status).toBeLessThan(300);
     const seedAfter = (await rowsOf(owner().id))[0];
@@ -663,7 +697,7 @@ describe("one verified holder per address; an unverified row holds nothing (the 
 
   it("lets A add an address before B is seeded for it; seeding B then leaves both rows standing, unverified", async () => {
     const a = await fixture.session("member");
-    expect((await addAddress(a, ownersAddress())).status).toBeLessThan(300);
+    expect((await addQuiet(a, ownersAddress())).status).toBeLessThan(300);
 
     await seedSenderAddress(owner().id);
 
@@ -677,7 +711,7 @@ describe("one verified holder per address; an unverified row holds nothing (the 
     const a = await fixture.session("member");
     const b = await fixture.session("owner");
     await seedSenderAddress(member().id);
-    expect((await addAddress(a, ownersAddress())).status).toBeLessThan(300);
+    expect((await addQuiet(a, ownersAddress())).status).toBeLessThan(300);
     expect((await sendCheck(b)).status).toBe(202);
 
     const opened = await openLink(b, tokenIn(mail.sent[0].text));
@@ -692,7 +726,7 @@ describe("one verified holder per address; an unverified row holds nothing (the 
     const a = await fixture.session("member");
     const b = await fixture.session("owner");
     await seedSenderAddress(member().id);
-    expect((await addAddress(a, ownersAddress())).status).toBeLessThan(300);
+    expect((await addQuiet(a, ownersAddress())).status).toBeLessThan(300);
     expect((await sendCheck(a, { id: await idOf(member().id, ownersAddress()) })).status).toBe(202);
     const aToken = tokenIn(mail.sent[0].text);
     expect((await sendCheck(b)).status).toBe(202);
@@ -711,8 +745,8 @@ describe("one verified holder per address; an unverified row holds nothing (the 
     await verifiedSenderFor(owner().id);
     await seedSenderAddress(member().id);
 
-    expect((await addAddress(a, ownersAddress())).status).toBe(201);
-    expect((await addAddress(a, ownersAddress().toUpperCase())).status).toBeLessThan(300);
+    expect((await addQuiet(a, ownersAddress())).status).toBe(201);
+    expect((await addQuiet(a, ownersAddress().toUpperCase())).status).toBeLessThan(300);
     const view = await listSenderAddresses(member().id);
     expect(view.map((row) => row.address)).toEqual([member().email, ownersAddress()]);
     expect(view[1].verified).toBe(false);
@@ -726,7 +760,7 @@ describe("one verified holder per address; an unverified row holds nothing (the 
     await seedSenderAddress(owner().id);
     await addAndVerify(b, owner().id, SECOND);
 
-    const response = await addAddress(a, SECOND);
+    const response = await addQuiet(a, SECOND);
 
     expect(response.status).toBe(201);
     expect((await listSenderAddresses(member().id)).find((row) => row.address === SECOND)?.verified).toBe(false);
@@ -736,14 +770,14 @@ describe("one verified holder per address; an unverified row holds nothing (the 
   it("does not let A's unverified row for an address attribute it, or change what a verified holder gets", async () => {
     const a = await fixture.session("member");
     await seedSenderAddress(owner().id);
-    expect((await addAddress(a, ownersAddress())).status).toBeLessThan(300);
+    expect((await addQuiet(a, ownersAddress())).status).toBeLessThan(300);
     expect(await verifiedSenderMatch(ownersAddress())).toEqual({ state: "no_match" });
   });
 
   it("does not let one member see or remove another's row through the list or the route", async () => {
     const a = await fixture.session("member");
     const b = await fixture.session("owner");
-    expect((await addAddress(b, THIRD)).status).toBeLessThan(300);
+    expect((await addQuiet(b, THIRD)).status).toBeLessThan(300);
     const response = await callRouteForSession((await sendersRoute()).POST, a, { url: SENDERS_URL, method: "POST", ...jsonInit({ address: SECOND }) });
     const body = JSON.stringify(await response.json());
     expect(body).not.toContain(THIRD);
@@ -794,7 +828,7 @@ describe("a forward from the second address is attributed to its member", () => 
     await reconcileImapRecipientAliases(await getImapIngestionConfig());
     const a = await fixture.session("owner");
     await verifiedSenderFor(owner().id);
-    expect((await addAddress(a, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(a, SECOND)).status).toBeLessThan(300);
 
     await collect(2002n, SECOND);
 
@@ -826,7 +860,7 @@ describe("the settings payload carries the list", () => {
     await seedSenderAddress(member().id);
     const zFirst = "zz-payload-first@example.test";
     const aSecond = "aa-payload-second@example.test";
-    for (const address of [zFirst, aSecond]) expect((await addAddress(session, address)).status).toBeLessThan(300);
+    for (const address of [zFirst, aSecond]) expect((await addQuiet(session, address)).status).toBeLessThan(300);
     expect((await sendCheck(session, { id: await idOf(member().id, aSecond) })).status).toBe(202);
 
     const relay = await readRelaySettings({ id: member().id, isInstanceAdmin: false }) as unknown as {
@@ -844,8 +878,8 @@ describe("the settings payload carries the list", () => {
     const session = await fixture.session("member");
     const other = await fixture.session("owner");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
-    expect((await addAddress(other, THIRD)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(other, THIRD)).status).toBeLessThan(300);
     const route = (await loadRoute("settings/mail-relay")).GET;
 
     const response = await callRouteForSession(route, session, { url: ROOT });
@@ -858,7 +892,7 @@ describe("the settings payload carries the list", () => {
   it("after a removal the payload no longer lists the row", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     expect((await removeRow(session, await idOf(member().id, SECOND))).status).toBeLessThan(300);
     const relay = await readRelaySettings({ id: member().id, isInstanceAdmin: false }) as unknown as { senders: Array<{ address: string }> };
     expect(relay.senders.map((row) => row.address)).toEqual([member().email]);
@@ -899,8 +933,8 @@ describe("an unchecked extra row is removed 14 days after it was added", () => {
   it("sweeps a 15-day unchecked extra row and keeps a 13-day one", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
-    expect((await addAddress(session, THIRD)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, THIRD)).status).toBeLessThan(300);
     await backdate(member().id, SECOND, 15);
     await backdate(member().id, THIRD, 13);
 
@@ -923,7 +957,7 @@ describe("an unchecked extra row is removed 14 days after it was added", () => {
   it("sweeps quietly: no mail is sent", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     await backdate(member().id, SECOND, 20);
     await purgeExpiredImapStaging(new Date());
     expect(await listSenderAddresses(member().id)).toHaveLength(1);
@@ -935,7 +969,7 @@ describe("an unchecked extra row is removed 14 days after it was added", () => {
   it("a check sent near the deadline defers removal to the link's lapse and never restarts the 14 days", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     await backdate(member().id, SECOND, 13.99);
     expect((await sendCheck(session, { id: await idOf(member().id, SECOND) })).status).toBe(202);
 
@@ -953,7 +987,7 @@ describe("an unchecked extra row is removed 14 days after it was added", () => {
   it("keeps a row past 14 days while the check link sent in its last day is still good, and the link still verifies", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     await backdate(member().id, SECOND, 13.5);
     expect((await sendCheck(session, { id: await idOf(member().id, SECOND) })).status).toBe(202);
     const token = tokenIn(mail.sent[0].text);
@@ -972,8 +1006,8 @@ describe("an unchecked extra row is removed 14 days after it was added", () => {
   it("still removes an unchecked row at 14 days when its link has lapsed, and one that never had a link", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
-    expect((await addAddress(session, THIRD)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, THIRD)).status).toBeLessThan(300);
     expect((await sendCheck(session, { id: await idOf(member().id, SECOND) })).status).toBe(202);
     await backdate(member().id, SECOND, 15);
     await backdate(member().id, THIRD, 15);
@@ -993,7 +1027,7 @@ describe("an unchecked extra row is removed 14 days after it was added", () => {
   it("says one day left, not none, for an overdue row whose link is still good", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     await backdate(member().id, SECOND, 13.5);
     expect((await sendCheck(session, { id: await idOf(member().id, SECOND) })).status).toBe(202);
     advanceClock(0.7 * DAY);
@@ -1007,10 +1041,10 @@ describe("an unchecked extra row is removed 14 days after it was added", () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
     const names = ["life-one", "life-two", "life-three", "life-four", "life-five"].map((name) => `${name}@example.test`);
-    for (const address of names.slice(0, 4)) expect((await addAddress(session, address)).status).toBeLessThan(300);
+    for (const address of names.slice(0, 4)) expect((await addQuiet(session, address)).status).toBeLessThan(300);
     await backdate(member().id, names[0], 15);
     await purgeExpiredImapStaging(new Date());
-    expect((await addAddress(session, names[4])).status).toBeLessThan(300);
+    expect((await addQuiet(session, names[4])).status).toBeLessThan(300);
   });
 });
 
@@ -1062,7 +1096,7 @@ describe("mail from a listed but unchecked address", () => {
     await ready();
     const session = await fixture.session("member");
     await verifiedSenderFor(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     return session;
   }
 
@@ -1227,7 +1261,7 @@ describe("mail from a listed but unchecked address", () => {
 
   it("goes with the row when the 14-day sweep removes it, and mail held under other rows stays", async () => {
     const session = await memberWithUncheckedSecond();
-    expect((await addAddress(session, THIRD)).status).toBeLessThan(300);
+    expect((await addQuiet(session, THIRD)).status).toBeLessThan(300);
     await arrive(3012n, SECOND);
     passMinute();
     await arrive(3013n, THIRD);
@@ -1248,8 +1282,8 @@ describe("mail from a listed but unchecked address", () => {
     const b = await fixture.session("owner");
     await verifiedSenderFor(member().id);
     await verifiedSenderFor(owner().id);
-    expect((await addAddress(a, SECOND)).status).toBeLessThan(300);
-    expect((await addAddress(b, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(a, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(b, SECOND)).status).toBeLessThan(300);
 
     await arrive(3014n, SECOND);
 
@@ -1280,7 +1314,7 @@ describe("mail from a listed but unchecked address", () => {
     const b = await fixture.session("owner");
     await arrive(3031n, SECOND);
     expect(await heldItems(member().id)).toHaveLength(1);
-    expect((await addAddress(b, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(b, SECOND)).status).toBeLessThan(300);
     expect((await sendCheck(b, { id: await idOf(owner().id, SECOND) })).status).toBe(202);
     const link = tokenIn(mail.sent.filter((message) => message.to === SECOND).at(-1)!.text);
 
@@ -1716,10 +1750,10 @@ describe("the settings payload carries each row's state and days left", () => {
        rows added on one frozen instant tie on created_at. */
     passMinute();
     await addAndVerify(session, member().id, SECOND);
-    expect((await addAddress(session, THIRD)).status).toBeLessThan(300);
+    expect((await addQuiet(session, THIRD)).status).toBeLessThan(300);
     passMinute();
     const fourth = "harlow-fourth-box@example.test";
-    expect((await addAddress(session, fourth)).status).toBeLessThan(300);
+    expect((await addQuiet(session, fourth)).status).toBeLessThan(300);
     passMinute();
     expect((await sendCheck(session, { id: await idOf(member().id, fourth) })).status).toBe(202);
 
@@ -1738,9 +1772,9 @@ describe("the settings payload carries each row's state and days left", () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
     await addAndVerify(session, member().id, SECOND);
-    expect((await addAddress(session, THIRD)).status).toBeLessThan(300);
+    expect((await addQuiet(session, THIRD)).status).toBeLessThan(300);
     const fourth = "harlow-fourth-box@example.test";
-    expect((await addAddress(session, fourth)).status).toBeLessThan(300);
+    expect((await addQuiet(session, fourth)).status).toBeLessThan(300);
     await backdate(member().id, THIRD, 5);
     await backdate(member().id, fourth, 13.5);
     await getDb().update(mailInSenderAddresses).set({ createdAt: daysAgo(100) }).where(eq(mailInSenderAddresses.id, await idOf(member().id, member().email)));
@@ -1757,7 +1791,7 @@ describe("the settings payload carries each row's state and days left", () => {
   it("says 14 days for a row added just now", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     const response = await callRouteForSession((await loadRoute("settings/mail-relay")).GET, session, { url: ROOT });
     const body = await response.json() as { relay: { senders: Sender[] } };
     expect(body.relay.senders.find((row) => row.address === SECOND)?.daysLeft).toBe(14);
@@ -1769,40 +1803,51 @@ describe("the settings payload carries each row's state and days left", () => {
 /* ------------------------------------------------------------------------- */
 
 describe("removing a row does not reset the member's send history (review 1)", () => {
+  /* #2076: the add sends the row's check, so the add is itself a send in the history. */
   it("refuses a check inside the minute after add, send, remove, re-add", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addAddress(session, SECOND)).status).toBe(201);
     passMinute();
     expect((await sendCheck(session, { id: await idOf(member().id, SECOND) })).status).toBe(202);
     expect((await removeRow(session, await idOf(member().id, SECOND))).status).toBeLessThan(300);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    const readded = await addAddress(session, SECOND);
+    expect(readded.status, "the add succeeds though its send is refused").toBe(201);
+    expect(((await readded.json()) as { checkRefusal?: { code: string } }).checkRefusal?.code).toBe("sender_check_too_soon");
 
     const again = await sendCheck(session, { id: await idOf(member().id, SECOND) });
 
     expect(again.status).toBe(429);
     expect((await errorOf(again)).code).toBe("sender_check_too_soon");
-    expect(mail.sent).toHaveLength(1);
+    await until("the add's and the press's check mails are delivered", () => mail.sent.length >= 2);
+    await holds(() => expect(mail.sent).toHaveLength(2));
   });
 
   it("sends at most five check mails in a day across any add and remove loop", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    const statuses: number[] = [];
+    const added: Array<boolean | undefined> = [];
+    const pressed: number[] = [];
     for (let round = 0; round < 7; round += 1) {
-      expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
       passMinute();
-      statuses.push((await sendCheck(session, { id: await idOf(member().id, SECOND) })).status);
+      const response = await addAddress(session, SECOND);
+      expect(response.status).toBe(201);
+      added.push(((await response.json()) as { checkSent?: boolean }).checkSent);
+      passMinute();
+      pressed.push((await sendCheck(session, { id: await idOf(member().id, SECOND) })).status);
       expect((await removeRow(session, await idOf(member().id, SECOND))).status).toBeLessThan(300);
     }
-    expect(mail.sent).toHaveLength(5);
-    expect(statuses).toEqual([202, 202, 202, 202, 202, 429, 429]);
+    /* Round 1: add 1, press 2. Round 2: add 3, press 4. Round 3: add 5, press refused. Then nothing. */
+    expect(added).toEqual([true, true, true, false, false, false, false]);
+    expect(pressed).toEqual([202, 202, 429, 429, 429, 429, 429]);
+    await until("five check mails are delivered", () => mail.sent.length >= 5);
+    await holds(() => expect(mail.sent).toHaveLength(5));
   });
 
   it("keeps the history when the sweep removes the row too", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addAddress(session, SECOND)).status).toBe(201);
     passMinute();
     expect((await sendCheck(session, { id: await idOf(member().id, SECOND) })).status).toBe(202);
     /* Past the 15 days no row outlives (#1810 item 5), so the sweep removes it
@@ -1810,7 +1855,7 @@ describe("removing a row does not reset the member's send history (review 1)", (
     await backdate(member().id, SECOND, 16);
     await purgeExpiredImapStaging(new Date());
     expect(await idOf(member().id, SECOND).catch(() => null)).toBeNull();
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addAddress(session, SECOND)).status).toBe(201);
     const again = await sendCheck(session, { id: await idOf(member().id, SECOND) });
     expect(again.status).toBe(429);
   });
@@ -1829,7 +1874,7 @@ describe("a sign-in address that changes to one already on the extra list (revie
   it("makes that row the seeded one: account or sso source, `sender` is it, no second row", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
 
     await changeSignIn(member().id, SECOND);
     const relay = await relayOf();
@@ -1842,7 +1887,7 @@ describe("a sign-in address that changes to one already on the extra list (revie
   it("is then not removable (409 sender_address_seeded) and never swept", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     await changeSignIn(member().id, SECOND);
     const [row] = (await relayOf()).senders;
 
@@ -1859,13 +1904,13 @@ describe("a sign-in address that changes to one already on the extra list (revie
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
     const extras = ["chg-one", "chg-two", "chg-three"].map((name) => `${name}@example.test`);
-    for (const address of [SECOND, ...extras]) expect((await addAddress(session, address)).status).toBeLessThan(300);
+    for (const address of [SECOND, ...extras]) expect((await addQuiet(session, address)).status).toBeLessThan(300);
 
     await changeSignIn(member().id, SECOND);
     expect((await relayOf()).senders).toHaveLength(4);
 
-    expect((await addAddress(session, "chg-four@example.test")).status).toBeLessThan(300);
-    const sixth = await addAddress(session, "chg-five@example.test");
+    expect((await addQuiet(session, "chg-four@example.test")).status).toBeLessThan(300);
+    const sixth = await addQuiet(session, "chg-five@example.test");
     expect(sixth.status).toBe(409);
     expect((await errorOf(sixth)).code).toBe("sender_address_limit");
   });
@@ -1877,8 +1922,8 @@ describe("two members verifying the same address at once (review 5)", () => {
     const b = await fixture.session("owner");
     await seedSenderAddress(member().id);
     await seedSenderAddress(owner().id);
-    expect((await addAddress(a, SECOND)).status).toBeLessThan(300);
-    expect((await addAddress(b, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(a, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(b, SECOND)).status).toBeLessThan(300);
     expect((await sendCheck(a, { id: await idOf(member().id, SECOND) })).status).toBe(202);
     expect((await sendCheck(b, { id: await idOf(owner().id, SECOND) })).status).toBe(202);
     return { a, b, aLink: tokenIn(mail.sent[0].text), bLink: tokenIn(mail.sent[1].text) };
@@ -1923,8 +1968,8 @@ describe("1810 item 2: an address another member has verified answers like any o
     const held = await verifiedSenderFor(owner().id);
     await seedSenderAddress(member().id);
 
-    const heldResponse = await addAddress(a, held);
-    const freeResponse = await addAddress(a, SECOND);
+    const heldResponse = await addQuiet(a, held);
+    const freeResponse = await addQuiet(a, SECOND);
 
     expect(heldResponse.status).toBe(201);
     expect(freeResponse.status).toBe(201);
@@ -1945,7 +1990,7 @@ describe("1810 item 2: an address another member has verified answers like any o
     /* A lists the address first; B then proves it, without the drop having reached A's row. */
     await seedSenderAddress(member().id);
     await seedSenderAddress(owner().id);
-    expect((await addAddress(session, owner().email)).status).toBeLessThan(300);
+    expect((await addQuiet(session, owner().email)).status).toBeLessThan(300);
     const id = await idOf(member().id, owner().email);
     await getDb().update(mailInSenderAddresses).set({ verifiedAt: new Date() }).where(eq(mailInSenderAddresses.userId, owner().id));
     return id;
@@ -1970,7 +2015,7 @@ describe("1810 item 2: an address another member has verified answers like any o
   it("still sends one mail for an address nobody holds", async () => {
     const a = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(a, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(a, SECOND)).status).toBeLessThan(300);
 
     expect((await sendCheck(a, { id: await idOf(member().id, SECOND) })).status).toBe(202);
 
@@ -1980,7 +2025,7 @@ describe("1810 item 2: an address another member has verified answers like any o
   it("counts the undelivered check against the daily five", async () => {
     const a = await fixture.session("member");
     const id = await rowHeldElsewhere(a);
-    expect((await addAddress(a, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(a, SECOND)).status).toBeLessThan(300);
 
     for (let press = 0; press < 5; press += 1) {
       passMinute();
@@ -2040,7 +2085,7 @@ describe("1810 item 4: a damaged extra sender row is kept, listed unreadable, an
   it("keeps mail held under a damaged unchecked row, still the member's", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     const id = await idOf(member().id, SECOND);
     const receiptId = await insertHeldReceipt(getDb(), member().id, id);
     await damage(id);
@@ -2056,7 +2101,7 @@ describe("1810 item 4: a damaged extra sender row is kept, listed unreadable, an
   it("PIN: the member can remove the damaged row, and its held mail is detached", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     const id = await idOf(member().id, SECOND);
     const receiptId = await insertHeldReceipt(getDb(), member().id, id);
     await damage(id);
@@ -2113,7 +2158,7 @@ describe("1810 R1: readRelaySettings lists a damaged extra row with its id and m
   it("an unchecked damaged row is in `senders` with its id and metadata_integrity_failed", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     const id = await idOf(member().id, SECOND);
     await damage(id);
 
@@ -2140,7 +2185,7 @@ describe("1810 R1: readRelaySettings lists a damaged extra row with its id and m
   it("the id the read gave removes the damaged row (200), and the next read no longer lists it", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     await damage(await idOf(member().id, SECOND));
     const listed = (await sendersOfRead()).find((one) => one.metadataStatus?.address === "metadata_integrity_failed");
     expect(listed, "the damaged row is in the read").toBeDefined();
@@ -2154,7 +2199,7 @@ describe("1810 R1: readRelaySettings lists a damaged extra row with its id and m
   it("PIN: a healthy row carries no metadataStatus, and the sign-in row is still first", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
 
     const rows = await sendersOfRead();
 
@@ -2172,14 +2217,14 @@ describe("1810 R2: the check press answers 202 before the mail is sent", () => {
   async function rowHeldElsewhere(session: IntegrationSession) {
     await seedSenderAddress(member().id);
     await seedSenderAddress(owner().id);
-    expect((await addAddress(session, owner().email)).status).toBeLessThan(300);
+    expect((await addQuiet(session, owner().email)).status).toBeLessThan(300);
     const id = await idOf(member().id, owner().email);
     await getDb().update(mailInSenderAddresses).set({ verifiedAt: new Date() }).where(eq(mailInSenderAddresses.userId, owner().id));
     return id;
   }
   async function freeRow(session: IntegrationSession) {
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     return idOf(member().id, SECOND);
   }
   const rowOfId = async (id: string) => (await getDb().select().from(mailInSenderAddresses).where(eq(mailInSenderAddresses.id, id)))[0];
@@ -2288,7 +2333,7 @@ describe("1810 item 5: no check can be sent once the 14 days have passed", () =>
   it("refuses a send past day 14 with 409 sender_address_lapsed and sends nothing, then the sweep removes the row and its mail", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     const id = await idOf(member().id, SECOND);
     const receiptId = await insertHeldReceipt(getDb(), member().id, id);
     await backdate(member().id, SECOND, 13.5);
@@ -2314,7 +2359,7 @@ describe("1810 item 5: no check can be sent once the 14 days have passed", () =>
   it("no row outlives 15 days: a row past that with a live link is removed", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, THIRD)).status).toBeLessThan(300);
+    expect((await addQuiet(session, THIRD)).status).toBeLessThan(300);
     await backdate(member().id, THIRD, 15.1);
     await getDb().update(mailInSenderAddresses).set({
       verificationTokenDigest: "f".repeat(64),
@@ -2329,7 +2374,7 @@ describe("1810 item 5: no check can be sent once the 14 days have passed", () =>
   it("a send every day cannot extend the row: the press on day 14 is refused and the row then goes", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, "renew-fourth@example.test")).status).toBeLessThan(300);
+    expect((await addQuiet(session, "renew-fourth@example.test")).status).toBeLessThan(300);
     const id = await idOf(member().id, "renew-fourth@example.test");
 
     for (let day = 0; day < 14; day += 1) {
@@ -2350,7 +2395,7 @@ describe("1810 item 5: no check can be sent once the 14 days have passed", () =>
   it("days left: 1 for an overdue row with a good link, 0 once the link has lapsed, never more than 1 whatever the stored expiry", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     const id = await idOf(member().id, SECOND);
     const daysLeft = async () => (await listSenderAddresses(member().id)).find((row) => row.id === id)?.daysLeft;
     await backdate(member().id, SECOND, 13.5);
@@ -2370,7 +2415,7 @@ describe("1810 item 5: no check can be sent once the 14 days have passed", () =>
   it("re-cut of the deadline case: a send at 15 days is refused, not honoured, and the sweep removes the row", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     await backdate(member().id, SECOND, 15);
 
     const response = await sendCheck(session, { id: await idOf(member().id, SECOND) });
@@ -2399,8 +2444,8 @@ describe("#1823 A-S2: the unchecked-address clock stops while the metadata key i
     // Fails today: the sweep ignores the outage, so the old row goes at once and nothing is credited.
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
-    expect((await addAddress(session, THIRD)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, THIRD)).status).toBeLessThan(300);
     const base = new Date();
     const [seeded, secondId, thirdId] = [await idOf(member().id, member().email), await idOf(member().id, SECOND), await idOf(member().id, THIRD)];
     const outageStart = at(base, -1);
@@ -2438,13 +2483,14 @@ describe("#1823 A-S3: adding an address whose unchecked row has lapsed past 14 d
     // Fails today: the add answers from the old row ("already on the list") and sends nothing.
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     const oldId = await idOf(member().id, SECOND);
     await backdate(member().id, SECOND, 15);
     mail.sent.length = 0;
 
     const response = await addAddress(session, SECOND);
 
+    await until("the new check mail is delivered", () => mail.sent.length >= 1);
     expect(response.status).toBeLessThan(300);
     const rows = (await rowsOf(member().id)).filter((row) => row.source === "manual");
     expect(rows, "one row for the address, not two").toHaveLength(1);
@@ -2458,11 +2504,11 @@ describe("#1823 A-S3: adding an address whose unchecked row has lapsed past 14 d
   it("an address that has not lapsed behaves as before: the same row, nothing sent", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    expect((await addAddress(session, SECOND)).status).toBeLessThan(300);
+    expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
     const oldId = await idOf(member().id, SECOND);
     await backdate(member().id, SECOND, 13);
 
-    const response = await addAddress(session, SECOND);
+    const response = await addQuiet(session, SECOND);
 
     expect(response.status).toBe(200);
     expect(await idOf(member().id, SECOND)).toBe(oldId);
