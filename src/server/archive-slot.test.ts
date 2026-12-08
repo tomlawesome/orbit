@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as slot from "@/server/archive-slot";
+
+import { until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1774 test 14: the archive slot core lives in the engine (`orbit/server/archive-slot`,
@@ -24,15 +26,28 @@ const claims: Claim[] = [];
 const take = (claim: Claim) => { claims.push(claim); return claim; };
 const takeLater = (promise: Promise<Claim>) => promise.then(take);
 const PENDING = Symbol("pending");
-const within = <T>(promise: Promise<T>, ms = 80) => Promise.race([promise, new Promise<typeof PENDING>((resolve) => setTimeout(() => resolve(PENDING), ms))]);
+/** What the promise has settled to after `ms` of fake time, or PENDING. */
+async function within<T>(promise: Promise<T>, ms = 80): Promise<T | typeof PENDING> {
+  let result: T | typeof PENDING = PENDING;
+  void promise.then((value) => { result = value; });
+  await vi.advanceTimersByTimeAsync(ms);
+  return result;
+}
+
+/* The slot's waits run on the fake clock, so a wait that runs out is a step, not a delay. */
+beforeEach(() => {
+  vi.useFakeTimers();
+});
 
 afterEach(async () => {
   delete process.env.ORBIT_ARCHIVE_SLOT_WAIT_MS;
-  const deadline = Date.now() + 2_000;
-  do {
+  // Waits a test left queued run out, so no waiter is handed the slot below.
+  await vi.runOnlyPendingTimersAsync();
+  vi.useRealTimers();
+  await until("the slot to be free", () => {
     for (const claim of claims.splice(0)) claim?.release();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  } while (slot.archiveSlotHeld() && Date.now() < deadline);
+    return !slot.archiveSlotHeld();
+  });
 });
 
 describe("the slot core", () => {
@@ -79,7 +94,7 @@ describe("the slot core", () => {
     const holder = take(slot.claimArchiveSlot())!;
     const gone = slot.awaitArchiveSlot({ waitMs: 30 });
     const next = takeLater(slot.awaitArchiveSlot({ waitMs: 60_000 }));
-    expect(await gone).toBeNull();
+    expect(await within(gone, 30)).toBeNull();
     holder.release();
     expect(await next).not.toBeNull();
   });
@@ -87,9 +102,8 @@ describe("the slot core", () => {
   it("reads the default wait from ORBIT_ARCHIVE_SLOT_WAIT_MS when none is given", async () => {
     process.env.ORBIT_ARCHIVE_SLOT_WAIT_MS = "40";
     take(slot.claimArchiveSlot());
-    const began = Date.now();
-    expect(await slot.awaitArchiveSlot()).toBeNull();
-    expect(Date.now() - began).toBeLessThan(2_000);
+    // Null after 40 ms of fake time: the 600000 ms default would still be waiting.
+    expect(await within(slot.awaitArchiveSlot(), 40)).toBeNull();
   });
 
   it("leaves the queue and resolves null when `until` or `signal` aborts, and at once when already aborted", async () => {

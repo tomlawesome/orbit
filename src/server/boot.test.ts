@@ -1021,6 +1021,7 @@ describe("kek rotation visibility at startup (#956)", () => {
 
   it("records the start once and warns with how long the rotation has been open", async () => {
     mocks.config.nextKeyId = "incoming-next-key-id";
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     const startedAt = new Date(Date.now() - 3 * 60 * 60 * 1_000);
     mocks.recordRotationStarted.mockResolvedValue({
       startedAt,
@@ -1103,6 +1104,7 @@ describe("start-up reports wait (#1450)", () => {
     vi.useFakeTimers();
     const { settleWithin } = await import("@/server/boot");
     let done = false;
+    // eslint-disable-next-line no-restricted-syntax -- a fake-clock timer: the test advances the clock; nothing waits on real time
     const slow = new Promise<void>((resolve) => setTimeout(resolve, 200));
     void settleWithin([Promise.resolve(), slow], 10_000).then(() => {
       done = true;

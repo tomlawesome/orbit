@@ -168,6 +168,7 @@ describe("getAboutFacts serves the saved answer and probes in the background (#1
     return value;
   }
 
+  // eslint-disable-next-line no-restricted-syntax -- a fake-clock timer: the test advances the clock; nothing waits on real time
   const after = (ms: number, value: string) => () => new Promise<string>((resolve) => setTimeout(() => resolve(value), ms));
 
   it("answers 'not known' at once on the very first call when the probes are slow, then serves what they found", async () => {

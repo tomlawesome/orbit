@@ -4,31 +4,6 @@
       "count": 1
     }
   },
-  "src/server/about.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/server/archive-slot.test.ts": {
-    "no-restricted-syntax": {
-      "count": 5
-    }
-  },
-  "src/server/boot-claim-order.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/server/boot.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "src/server/document-worker-characterization.test.ts": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
   "src/server/documents/image-sandbox-background-nice.test.ts": {
     "no-restricted-syntax": {
       "count": 1
@@ -70,21 +45,6 @@
     }
   },
   "src/server/documents/storage.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "src/server/portable-archive-container.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/server/portable-archive-import-stream.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/server/portable-archive-import.test.ts": {
     "no-restricted-syntax": {
       "count": 2
     }
