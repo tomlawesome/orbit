@@ -5,6 +5,10 @@ import { APP, onPhone, rememberWrites, RIG_EXPECT_MS, signedIn } from "./a11y-su
 import { pickImportance } from "./importance-support.js";
 import { pickKeyDate } from "./chooser-support.js";
 
+/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
+const LIMIT_500_MS = 500;
+const LIMIT_10S_MS = 10_000;
+
 /** @typedef {import("@playwright/test").Page} Page */
 
 /*
@@ -48,8 +52,8 @@ async function wheelToManifest(page) {
   const manifest = page.locator("#manifest-top");
   await expect(async () => {
     await page.mouse.wheel(0, 600);
-    await expect(manifest).toBeInViewport({ timeout: 500 });
-  }).toPass({ timeout: 10_000 });
+    await expect(manifest).toBeInViewport({ timeout: LIMIT_500_MS });
+  }).toPass({ timeout: LIMIT_10S_MS });
 }
 
 test("after a save, the sky scrolls down to the manifest", async ({ page }) => {

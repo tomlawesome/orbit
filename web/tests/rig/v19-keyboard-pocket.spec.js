@@ -13,6 +13,9 @@ import {
 import { pickPocketDate } from "./chooser-support.js";
 import { APP, onPhone, rememberWrites, RIG_EXPECT_MS, settle, signedIn } from "./a11y-support.js";
 
+/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
+const LIMIT_10S_MS = 10_000;
+
 /* The rig's waits (RIG_EXPECT_MS here; the 60 s test limit is the config's, #1964): the stack's explicit long waits are gone with its sign-in, but the host is shared. */
 const expect = baseExpect.configure({ timeout: RIG_EXPECT_MS });
 
@@ -334,7 +337,7 @@ test("item drawer (pocket): rescheduling, snooze and the way back work by keyboa
      `refused`); until then the button is aria-disabled (still in the Tab order,
      #1327) and Enter on it does nothing */
   const save = row.getByRole("group", { name: `Editing ${title}` }).getByRole("button", { name: "save" });
-  await expect(save).toBeEnabled({ timeout: 10_000 }).catch(async () => {
+  await expect(save).toBeEnabled({ timeout: LIMIT_10S_MS }).catch(async () => {
     throw new Error(`item drawer (pocket): save stayed disabled; the row read: ${await row.innerText()}`);
   });
   await tabTo(page, { tag: "BUTTON", textIncludes: "save" }, { screen: "item drawer (pocket), editing" });

@@ -4,6 +4,9 @@ import { APP, useFixtureScenes } from "../fidelity/pocket-states.js";
 import { RIG_EXPECT_MS } from "./a11y-support.js";
 import { completeLikeTheEngine, guardedRoute, ownWorkspace, snoozeLikeTheEngine, upsertCheckingTheVersion } from "./workspace-writes.js";
 
+/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
+const LIMIT_10S_MS = 10_000;
+
 /*
  * #1319 (owner-decisions section 34; design/v19/belt-purpose/round-3/
  * f-preview-beside-tracked.html): home's item drawer holds everything the belt
@@ -375,7 +378,7 @@ test.describe("on the desk", () => {
     await calendar.getByRole("button", { name: "Next month" }).click();
     await calendar.getByRole("button", { name: NEXT_MONTH_15 }).click();
     await expect(calendar).toHaveCount(0);
-    await expect(drawer.getByText("snoozed until")).toBeVisible({ timeout: 10_000 });
+    await expect(drawer.getByText("snoozed until")).toBeVisible({ timeout: LIMIT_10S_MS });
     expect(writes.sent("item.snooze").map((one) => [one.itemId, one.snoozedUntil])).toEqual([[MOT.id, "2026-09-15"]]);
 
     /* complete asks in the rows: the date (today), the cost, the notes as
@@ -431,7 +434,7 @@ test.describe("on the desk", () => {
     await expect(editing.getByRole("button", { name: "discard changes?" })).toBeVisible({ timeout: RIG_EXPECT_MS });
     await expect(provider).toHaveText("Northgate Services");
     await editing.getByRole("button", { name: "save" }).click();
-    await expect(drawer.getByText("Northgate Services")).toBeVisible({ timeout: 10_000 });
+    await expect(drawer.getByText("Northgate Services")).toBeVisible({ timeout: LIMIT_10S_MS });
     expect((await writes.itemOf(BOILER.id))?.item.provider).toBe("Northgate Services");
 
     /* and edited again: the second save lands too (#1319: an upsert sends
@@ -440,14 +443,14 @@ test.describe("on the desk", () => {
        does). The first edit closes only once its save and the reread both
        return, and a press on the pencil mid-edit does nothing, so wait for it
        to close before pressing again. */
-    await expect(pencil).toHaveAttribute("aria-pressed", "false", { timeout: 10_000 });
+    await expect(pencil).toHaveAttribute("aria-pressed", "false", { timeout: LIMIT_10S_MS });
     await expect(editing).toHaveCount(0);
     await pencil.click();
     await drawer.getByRole("textbox", { name: "provider" }).click();
     await page.keyboard.press("End");
     await page.keyboard.type(" Ltd");
     await drawer.getByRole("group", { name: `Editing ${BOILER.title}` }).getByRole("button", { name: "save" }).click();
-    await expect(drawer.getByText("Northgate Services Ltd")).toBeVisible({ timeout: 10_000 });
+    await expect(drawer.getByText("Northgate Services Ltd")).toBeVisible({ timeout: LIMIT_10S_MS });
     await expect(drawer.getByRole("alert")).toHaveCount(0);
     expect((await writes.itemOf(BOILER.id))?.item.provider).toBe("Northgate Services Ltd");
     expect(writes.sent("item.upsert").map((one) => one.item.version)).toEqual([3, 4]);
@@ -487,7 +490,7 @@ test.describe("on the desk", () => {
 
       /* the save answers with a refusal: it reads under the rows, which stay */
       save.release();
-      await expect(drawer.getByRole("alert")).toContainText(/not saved/, { timeout: 10_000 });
+      await expect(drawer.getByRole("alert")).toContainText(/not saved/, { timeout: LIMIT_10S_MS });
       await expect(editing).toBeVisible({ timeout: RIG_EXPECT_MS });
       await expect(title).toHaveText(typed);
     });
@@ -519,7 +522,7 @@ test.describe("on the desk", () => {
       await expect(drawer.getByRole("group", { name: `Actions for ${BOILER.title}` })).toHaveCount(0);
 
       save.release();
-      await expect(drawer.getByRole("alert")).toBeVisible({ timeout: 10_000 });
+      await expect(drawer.getByRole("alert")).toBeVisible({ timeout: LIMIT_10S_MS });
       await expect(drawer.getByRole("alert")).not.toHaveText("");
       await expect(completing).toBeVisible({ timeout: RIG_EXPECT_MS });
       await expect(notes).toHaveText(typed.after);
@@ -609,8 +612,8 @@ test.describe("on the phone", () => {
       .toHaveText("attached-late.pdf attached");
     /* the row has stayed open throughout: no close, no reopen */
     await expect(row).toHaveAttribute("data-open", "");
-    await expect(row.getByRole("heading", { name: /^documents$/i })).toBeVisible({ timeout: 10_000 });
-    await expect(row.getByRole("button", { name: "Open attached-late.pdf" })).toBeVisible({ timeout: 10_000 });
+    await expect(row.getByRole("heading", { name: /^documents$/i })).toBeVisible({ timeout: LIMIT_10S_MS });
+    await expect(row.getByRole("button", { name: "Open attached-late.pdf" })).toBeVisible({ timeout: LIMIT_10S_MS });
     await expect(row).toHaveAttribute("data-open", "");
   });
 
@@ -642,7 +645,7 @@ test.describe("on the phone", () => {
       await expect(row).toHaveAttribute("data-open", "");
 
       save.release();
-      await expect(row.getByRole("alert")).toContainText(/not saved/, { timeout: 10_000 });
+      await expect(row.getByRole("alert")).toContainText(/not saved/, { timeout: LIMIT_10S_MS });
       await expect(editing).toBeVisible({ timeout: RIG_EXPECT_MS });
       await expect(title).toHaveText(typed);
     });
@@ -673,7 +676,7 @@ test.describe("on the phone", () => {
       await expect(row).toHaveAttribute("data-open", "");
 
       save.release();
-      await expect(row.getByRole("alert")).toBeVisible({ timeout: 10_000 });
+      await expect(row.getByRole("alert")).toBeVisible({ timeout: LIMIT_10S_MS });
       await expect(completing).toBeVisible({ timeout: RIG_EXPECT_MS });
       await expect(notes).toHaveText(typed.after);
     });

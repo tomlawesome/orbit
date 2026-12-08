@@ -4,6 +4,9 @@ import { renderedFrames } from "../../../tests/e2e/support/frames";
 import { finiteMotionSettled } from "../fidelity/finite-motion.js";
 import { APP, door, onPhone, signedIn } from "./a11y-support.js";
 
+/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
+const LIMIT_30S_MS = 30_000;
+
 /** @typedef {import("@playwright/test").Page} Page */
 
 /*
@@ -78,7 +81,7 @@ async function settleSignedOut(page) {
     const surfaces = [...document.querySelectorAll(".world[data-rasterised], .grain[data-rasterised]")];
     return surfaces.some((surface) => surface.classList.contains("world"))
       && surfaces.every((surface) => /** @type {HTMLElement} */ (surface).dataset.rasterised === "ready");
-  }, undefined, { timeout: 30_000 });
+  }, undefined, { timeout: LIMIT_30S_MS });
   await finiteMotionSettled(page);
 }
 
@@ -99,7 +102,7 @@ async function drawerMotion(page, phone) {
   const drawer = phone
     ? page.locator(`.pocket .pk-below [data-row-key="${ITEM_ID}"]`)
     : page.locator(`[id="${ITEM_ID}-view"]`);
-  await expect(drawer.getByRole("group", { name: `Actions for ${ITEM_TITLE}` })).toBeVisible({ timeout: 30_000 });
+  await expect(drawer.getByRole("group", { name: `Actions for ${ITEM_TITLE}` })).toBeVisible({ timeout: LIMIT_30S_MS });
   await finiteMotionSettled(page);
   const open = await runningMotion(page);
   if (open.length > 0) problems.push(`/home?item=: the drawer open, still animating -> ${open.join(", ")}`);
