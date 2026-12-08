@@ -210,6 +210,7 @@ timeout on this one case rather than a global raise.
 ## v19-tour-chapter-add.test.mjs
 
 - 2026-10-09 · 73481e5e (#1345) · local scripts/test-backend.sh under parallel load · 5–7 s timeout; passed alone and on rerun
+- 2026-12-05 · !1553 463f1ec1c · pipeline 6503 / fast 1/2 (job 78277) · every test passed, but Vitest caught one unhandled `ReferenceError: window is not defined` from this file (a callback running after the test's page environment was torn down), so the job exited 1; the change touches only the supply-chain policy and docs. Retried as job 78283. Second sighting.
 
 ## notification-worker-health.test.ts — #1365
 
@@ -235,6 +236,7 @@ timeout on this one case rather than a global raise.
 ## v19-upload-limit.spec.ts:76 "an administrator lowers the upload limit, an over-limit upload is refused, and the default comes back" — desktop-chromium
 
 - 2026-10-13 · 3a297cc8 (!1065) · pipeline 2570 / smoke (job 36067) · failed its first attempt in 1.5 s, passed on the in-job retry. First sighting.
+- 2026-12-05 · preview 8ee50543a (v0.3.10 promotion, same tree as dev ba3a3aa4e) · pipeline 6520 / smoke (job 78523) · the card still read "1 MB set by an administrator" when "the configured default" was expected (5 s), on both attempts; the same tree passed smoke in nightly 6512 (job 78390). Second sighting.
 
 ## v19-tour.spec.ts:170 "a first-time reader gets the film, works its transport, and a second arrival stays silent" — desktop-webkit
 
@@ -306,10 +308,12 @@ timeout on this one case rather than a global raise.
 ## sign-out-descent.spec.ts:196 "sign out from home's menu reaches the dusk (narrow desk, world forced)" — desktop-chromium
 
 - 2026-10-25 · 9dba0fd1 (dev, !1092 merged; hand-started for browser evidence) · pipeline 2981 / smoke (job 39403) · "#1262: the forced world was not drawn beneath the descent", then "#1253: the dusk never arrived"; passed on the in-job retry. First sighting since the #1447 rewrite (2c37d733).
+- 2026-12-05 · dev ba3a3aa4e · pipeline 6512 (nightly browsers) / rig_chromium 1/3 (job 78373) · rig-desktop: `page.waitForFunction: Timeout 150000ms exceeded` on both world-forced cases (narrow desk and wide desk), on both attempts. No app or web code changed since the green nightly 6437 (2c61b788). Host load about 17. Retried as job 78395. Second sighting.
 
 ## sign-out-descent.spec.ts:267 "sign out from another page's menu plays the descent (phone-narrow)" — desktop-chromium
 
 - 2026-10-25 · 9dba0fd1 (dev, !1092 merged; hand-started for browser evidence) · pipeline 2981 / smoke (job 39403) · "#1253: the dusk never arrived" (`#dusk` absent); passed on the in-job retry. First sighting since the #1447 rewrite (2c37d733).
+- 2026-12-05 · dev ba3a3aa4e · pipeline 6512 (nightly browsers) / rig_chromium 1/3 (job 78373) · rig-desktop: failed its first attempt, passed on the in-job retry, in the same job as the two world-forced failures under the heading above. No app or web code changed since the green nightly 6437 (2c61b788). Retried as job 78395. Second sighting.
 
 ## v19-create.spec.ts:1256 "the desk's create form: dropping another file while Adding… shows still attaches the file that was picked" — desktop-firefox
 
@@ -699,6 +703,7 @@ timeout on this one case rather than a global raise.
 ## scripts/repair-retire-privdrop-1848.test.mjs "#1848 FIX-S1 addendum 4: the owner's identity, quiet successes, and clean error text > a child that succeeds but writes to stderr: the run still succeeds and the text is not printed"
 
 - 2026-11-26 · !1487 039cb685 · pipeline 5489 / fast 1/2 (job 66191) · `runRepair: child killed after its 30000ms deadline` on a loaded runner; the change touches none of it. Passed on retry (job 66217). First sighting.
+- 2026-12-06 · !1565 7f66fbd19 · pipeline 6578 / fast 1/2 (job 79173) · the child was killed at its 30 s deadline. Second sighting.
 
 ## src/cli/orbit.configure.test.ts "orbit configure --set-deployment-profile > standard clears the profile fields" and "... > wrong argument count exits 2 with a usage message"
 
@@ -723,6 +728,9 @@ timeout on this one case rather than a global raise.
 ## scripts/repair-owner-producer-1935.test.mjs "#1935: the owner step's limit excludes root's producer > a checkpoint encryption slower than the owner limit (2 s) but within its own does not fail the checkpoint; the rename goes through setpriv" and "... > control: the same run with no encryption delay rotates as before"
 
 - 2026-11-26 · !1497 a0971112 · pipeline 5496 / fast (job 66225) · both failed after about 15-17 s on a loaded runner: the checkpoint reported as failed, and the control's result empty; the change (a base image re-pin) touches none of it. First sighting.
+- 2026-12-05 · !1550 c371b24ac · pipeline 6491 / fast 1/2 (job 78122) · the owner step smtp-owner-write `timed out after 2 s`, so the checkpoint was reported as failed (:53), 19.4 s, on a loaded runner; the change touches only the supply-chain policy and docs. Retried as job 78171. Second sighting.
+- 2026-12-07 · !1566 · pipeline 6677 / fast 1/2 retry (job 80232) · the control's read "slower than the owner limit (2 s)" timed out after 2 s (#2038). Third sighting.
+- !1568 · pipeline 6711 (job 80526) · failed in the same job as installer-ui #1885 End-after-left-arrows and poppler line 4. Fourth sighting.
 
 ## tests/unit/document-preview-page-route.test.mjs "preview routes: ?page=N and X-Orbit-Page-Count (#1300) > draws page one when no page is asked for, and carries the page count"
 
@@ -731,6 +739,7 @@ timeout on this one case rather than a global raise.
 ## Fast job hits the 30-minute job limit on a loaded runner, no test failing (host)
 
 - 2026-11-26 · !1497 a0971112 · pipeline 5497 / fast (job 66247) · `job_execution_timeout` at 1807 s, no summary: 17,231 of 17,235 started tests done, none failed. Passed on retry (job 66391, 1333 s). First sighting.
+- 2026-12-06 · !1564 · fast 2/2 (job 78982) · hit the 30-minute job limit. Retried as job 79086. Evidence for the 24a condition on #2039 (limits reassessed if tests keep failing under them). Second sighting.
 
 ## upgrade_cell: [latest-1, mail] and [latest-1, secrets-file] hit the 8-minute job limit on a loaded runner, no step failing (host)
 
@@ -771,3 +780,89 @@ timeout on this one case rather than a global raise.
 ## scripts/repair.test.mjs "scripts/repair.sh EXIT trap (issue #383 finding 4) > removes the recovery directory even when killed during its creation, not only afterwards"
 
 - 2026-12-05 · dev dcc2aaead · pipeline 6487 (nightly browsers) / fast 2/2 (job 78081) · `Timed out waiting for stderr predicate` (:1015) after 5.4 s on a loaded runner, in the same run as the install.update-retire-smtp failure above. The same tree had passed in pipelines 6481 and 6484. Retried as job 78119, passed. First sighting.
+- 2026-12-06 · !1559 · fast 2/2 (job 78853) · failed again. Retried as job 78900. Second sighting.
+
+## smoke: the acceptance stack's app container reported unhealthy before any test ran (scripts/ci/start-acceptance-stack.sh:45)
+
+- 2026-12-05 · dev dcc2aaead · pipeline 6487 (nightly browsers) / smoke (job 78101) · `container orbit is unhealthy` 60 s after start on a loaded runner (health probe refused, then timed out at 3 s; one migration_integrity block that cleared 13 s later); no test ran. Retried as job 78150, passed. First sighting.
+
+## scripts/test-e2e-local.test.mjs "teardown removes everything the run created (#1241) > sweeps up a container of the project that `down` did not remove"
+
+- 2026-12-05 · !1550 c371b24ac · pipeline 6491 / fast 1/2 retry (job 78171) · `port 39729 (the Orbit application) is already in use`, exit 1 (:561): the port the test picked was taken on the shared runner host; the change touches only the supply-chain policy and docs. Retried as job 78172. First sighting.
+
+## scripts/install.model-and-restarts.test.mjs "install.sh: a crash-looping required container counts as stopped (#1456 round 2) > the database reporting `running` with a rising restart count: rolled back, retry, and the facts show restarts ..."
+
+- 2026-12-05 · !1553 463f1ec1c · pipeline 6503 / fast 2/2 (job 78278) · `runInstall: the child was killed after its 30000ms deadline without exiting` on a loaded runner; the change touches only the supply-chain policy and docs. Retried as job 78284. First sighting.
+
+## web/tests/rig/relay-in-settings-1509.spec.js:344 "a rotate in flight stays held, and its answer shows once it lands" and web/tests/rig/relay-lows-1810.spec.js:83 "W-R2: a rotate whose answer was lost but which applied" — rig-webkit-phone
+
+- 2026-12-05 · dev ba3a3aa4e · pipeline 6512 (nightly browsers) / rig_webkit 3/4 (job 78380) · both failed on both attempts (`the address the server now holds is shown`, `the second press fired the write`); archive-card-1354:219 and household-acts-1354:261 flaky in the same run (`element(s) not found`, ~45 s). No app or web code changed since the green nightly 6437 (2c61b788), where this shard passed. Retried as job 78404. First sighting.
+
+## tests/unit/sign-out-provider-session.test.mjs (whole file)
+
+- 2026-12-06 · !1564 · fast 1/2 (job 78981) · the whole file failed in setup (13 skipped, ~10 s). Retried. First sighting.
+
+## src/server/documents/image-sandbox.test.ts, the 40 Mpx JPEG test (full test name not recorded)
+
+- !1564 · fast 1/2 retry (job 79072) · failed, on different tests from the first attempt. Retried again. First sighting.
+
+## scripts/repair-retire-privdrop-1848.test.mjs, three tests (names not recorded)
+
+- !1564 · fast 1/2 retry (job 79072) · three tests failed, on different tests from the first attempt. Retried again. First sighting.
+
+## fast_checks job: hit its 10-minute limit inside svelte-check (host)
+
+- 2026-12-06 · !1564 · fast_checks (job 78984) · hit its 10-minute limit inside svelte-check (SIGTERM). Retried as job 79085. Evidence for the 24a condition on #2039 (limits reassessed if tests keep failing under them). First sighting.
+
+## tests/unit/pocket-inbox.test.mjs "#1584 web-wr9-3: an amendment the engine replayed says so…"
+
+- 2026-12-06 · !1564 · pipeline 6572 / fast 1/2 (job 79089) · failed with the runner focused on Orbit. Retried. First sighting. Cause removed by #2037 (fix/2039-sweep).
+- 2026-12-06 · !1565 7f66fbd19 · pipeline 6578 / fast 1/2 (job 79173) · `expected 'true' not to be 'true'`. Second sighting. Cause removed by #2037 (fix/2039-sweep).
+- 2026-12-07 · !1567 · pipeline 6697 / fast 1/2 (job 80324) · aria-disabled waitFor. Third sighting. Cause removed by #2037 (fix/2039-sweep).
+
+## tests/unit/pocket-inbox.test.mjs "review & amend"
+
+- 2026-12-06 · !1565 7f66fbd19 · pipeline 6578 / fast 1/2 (job 79173) · failed. First sighting. Cause removed by #2039 (fix/2039-sweep).
+- !1568 · pipeline 6711 (job 80565) · failed in the same job as install.backups slow compose down. Second sighting. Cause removed by #2039 (fix/2039-sweep).
+
+## src/cli/orbit.configure.test.ts "ai sets the profile and model"
+
+- 2026-12-06 · !1565 7f66fbd19 · pipeline 6578 / fast 1/2 (job 79173) · hook timed out at 10 s. First sighting.
+
+## scripts/install.rollback.test.mjs "install.sh: application readiness probe > answers ready, from orbit with exit 0"
+
+- 2026-12-06 · !1565 534eda54a · pipeline 6590 / fast 1/2 (job 79214) · failed at 3528 ms (siblings ~160 ms); file and install.sh identical on dev and batch-b; passes locally. First sighting.
+
+## scripts/install.backups.test.mjs "a slow but healthy compose down (4 s) is not a timeout"
+
+- 2026-12-06 · !1565 534eda54a · pipeline 6590 / fast 1/2 retry (job 79335) · failed at 12.4 s (#1976); the second crowding failure on this pipeline. First sighting. Cause removed by #2039 (fix/2039-sweep).
+- !1568 · pipeline 6711 (job 80565) · failed in the same job as pocket-inbox review & amend. Second sighting. Cause removed by #2039 (fix/2039-sweep).
+
+## src/server/documents/preview.test.ts "an image is drawn in one sandbox child run > starts exactly one child for a preview of a PNG"
+
+- 2026-12-07 · !1566 batch-b 534eda54a+merge · pipeline 6677 / fast 1/2 (job 80077) · AppError "could not draw a picture"; file and preview.ts the same on dev and batch-b. First sighting.
+
+## classify (CI job): job_token_expired after 8 minutes fetching sources (infra)
+
+- 2026-12-07 · !1566 batch-b 534eda54a+merge · pipeline 6677 / classify (job 80075) · `job_token_expired` after 8 minutes fetching sources. First sighting.
+
+## scripts/installer-ui.test.mjs "#1967 a pasted payload keeps a byte that came back with status 142"
+
+- 2026-12-07 · !1566 b5c43b3fb · pipeline 6706 / fast 1/2 (job 80455) · failed at 2195 ms (siblings ~15 ms). First sighting.
+
+## scripts/installer-ui.test.mjs #1885 End-after-left-arrows
+
+- !1568 · pipeline 6711 (job 80526) · failed in the same job as repair-owner-producer control and poppler line 4. First sighting.
+
+## src/server/documents/pdf-structure-sandbox-poppler.test.ts "line 4"
+
+- !1568 · pipeline 6711 (job 80526) · failed in the same job as installer-ui #1885 End-after-left-arrows and repair-owner-producer control. First sighting. Cause removed by #2039 (fix/2039-sweep).
+
+## src/lib/backup-restore-cli.test.ts:1665 "swaps the live KEK across filesystems" (sync cross-filesystem KEK swap)
+
+- 2026-12-08 · local, chunk 8 proof run 1 · 31 src test files running at once · hit its 20 s test limit; passed runs 2-3 and alone. Unchanged test. First sighting.
+- 2026-12-08 · local, chunk 8 rebase run · load 5.3 · timed out at 20 s; passes alone, 97/97. Second sighting.
+
+## web/tests/rig/household-acts-1354.spec.js — rig-phone
+
+- 2026-12-08 · f9c759170 · local, `--repeat-each`, shared host busy with the e2e stack · 13 of 102 runs timed out in settle(); unchanged code. First sighting.
