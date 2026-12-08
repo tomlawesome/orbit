@@ -92,6 +92,14 @@ describe("sleeps by name (spec 1, 2)", () => {
       await refused(`const wait = ${g}.setTimeout;`);
     }
   });
+  it("refuses a timer destructured out of a global object, renamed or not", async () => {
+    await refused("const { setTimeout: wait } = globalThis; wait(() => {}, 10);");
+    await refused("const { setInterval } = window;");
+    await refused("const { a, setImmediate: later } = global;");
+    await refused("let wait; ({ setTimeout: wait } = self);");
+    await refused("const { 'setTimeout': wait } = globalThis;");
+    await allowed("const { length } = globalThis; x(length);");
+  });
   it("refuses an import of the node timers modules, named, aliased, namespace, dynamic or required", async () => {
     for (const code of [
       'import { setTimeout } from "node:timers/promises";\nexport const x = 1;\n',
