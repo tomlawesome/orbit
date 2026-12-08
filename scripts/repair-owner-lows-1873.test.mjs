@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { ACTIONS, IMAGE_COMPOSE, composeFolder, runOwner } from "./repair-owner-fixtures.mjs";
-import { expectStalledStepsEnded, privShims, realTool, stallBody } from "./repair-priv-shims.mjs";
+import { expectShimEnded, expectStalledStepsEnded, privShims, realTool, stallBody } from "./repair-priv-shims.mjs";
+import { shimFired } from "./test-support/timeout-shim.mjs";
 import { composeUpCalls, scratchDir, timeoutShimEnv, treeSnapshot } from "./repair-test-harness.mjs";
 
 // #1873 (spec: note on the issue, X1-X5): the Low gaps the inline review of the #1857/#1858 owner-write fix found.
@@ -95,8 +96,11 @@ describe("#1873 X1/X5: a stopped, TERM-proof or flooding owner step leaves no te
         const shims = privShims(targetDir);
         try {
           // #2039 chunk 5: on the timeout shim; the stalled `cat` tells it (stallBody, unscoped).
-          const result = runOwner(targetDir, { shims, state, fakeBin, env: { ...LIMIT, ...timeoutShimEnv(), PATH: `${hang.dir}:${shims.env.PATH}` }, capSeconds: STALL_CAP });
+          const shimEnv = timeoutShimEnv();
+          const result = runOwner(targetDir, { shims, state, fakeBin, env: { ...LIMIT, ...shimEnv, PATH: `${hang.dir}:${shims.env.PATH}` }, capSeconds: STALL_CAP });
           expect(shims.setprivCalls().length, "no owner child was started").toBeGreaterThan(0);
+          const fired = shimFired(shimEnv.ORBIT_TIMEOUT_SHIM_DIR);
+          expect(fired.some((call) => /^hung-stall-\d+$/u.test(call.marker) && call.status === 124 && /^setsid .*setpriv /u.test(call.command)), `the shim did not end the owner step's call on the cat's marker: ${JSON.stringify(fired)}`).toBe(true);
           expectStopped(result, targetDir, vehicle.action, reason);
           // The stalled `cat` is a child of the owner step, not the step timeout signals, so only the step's own
           // timed-out line (with the limit it was given) is asserted here; the setpriv cases below check the signals.
@@ -122,6 +126,7 @@ describe("#1873 X1/X5: a stopped, TERM-proof or flooding owner step leaves no te
           expect(shims.setprivCalls().length, "no owner child was started").toBeGreaterThan(0);
           expectStopped(result, targetDir, vehicle.action, reason);
           if (stalls) expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+          if (stalls) expectShimEnded(shims);
         } finally {
           shims.cleanup();
         }
@@ -235,6 +240,7 @@ describe("#1873 X2: a rename that timed out but landed is done", () => {
       expect(shims.setprivCalls().some((line) => /mv\s+-nT/u.test(line)), `the owner's mv was never run:\n${shims.setprivCalls().join("\n")}`).toBe(true);
       expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
       expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+      expectShimEnded(shims);
       expect(result.stdout, `the landed restore was reported failed:\n${result.stderr.slice(0, 1500)}`).not.toContain(REAL_FAILED(compose));
       expect(result.stdout, result.stderr.slice(0, 1500)).toContain(compose.done);
       expect(readFileSync(join(targetDir, "docker-compose.yml")).equals(IMAGE_COMPOSE)).toBe(true);
@@ -252,6 +258,7 @@ describe("#1873 X2: a rename that timed out but landed is done", () => {
       expect(shims.setprivCalls().some((line) => /mv\s+-nT/u.test(line)), "the owner's mv was never run").toBe(true);
       expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
       expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+      expectShimEnded(shims);
       expect(result.stdout).not.toContain(compose.done);
       expect(result.stdout).toContain(REAL_FAILED(compose));
       expect(existsSync(join(targetDir, "docker-compose.yml"))).toBe(false);
@@ -472,6 +479,7 @@ describe("#1873 X5: the #1858 stall test covers every owner action, not only ret
           expect(shims.setprivCalls().length, "no owner child was started").toBeGreaterThan(0);
           expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
           expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+          expectShimEnded(shims);
           expect(result.stdout).not.toContain(action.done);
           expect(result.status).not.toBe(0);
           expect(orbitLines(result).some((line) => /timed out/iu.test(line)), `no 'timed out' line:\n${result.stderr.slice(0, 1500)}`).toBe(true);

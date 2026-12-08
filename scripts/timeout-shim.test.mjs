@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,22 +10,25 @@ import { runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims } from "./repair-priv-shims.mjs";
 import { makeFixture, prepareRepair } from "./repair-test-harness.mjs";
 import { makeFakeBin } from "./install-test-support.mjs";
+import { shimFired } from "./test-support/timeout-shim.mjs";
 
 // #2039 ruling v2 section 4 B, chunk 5: ONE fake `timeout` for the installer and repair harnesses. Written from the
 // spec alone; the contract:
 //
 //   Shim script:   scripts/test-support/timeout-shim.sh   (run as `timeout [-k D] [-s SIG] DURATION CMD ARGS...`)
 //   Marker dir:    $ORBIT_TIMEOUT_SHIM_DIR, given by the harness to the shim and to every fake it runs.
-//   Hung fake:     writes "$ORBIT_TIMEOUT_SHIM_DIR/hung-<name>", then `exec sleep infinity`. The shim notices the
+//   Hung fake:     writes "$ORBIT_TIMEOUT_SHIM_DIR/hung-<name>.$ORBIT_TIMEOUT_SHIM_CALL" (the shim exports the call;
+//                  plain hung-<name> without one), then `exec sleep infinity`. The shim notices the
 //                  marker while the command lives, kills the command (TERM, as timeout(1)) and exits 124 at once.
-//   Slow fake:     writes "$ORBIT_TIMEOUT_SHIM_DIR/simulated-<name>" holding simulated seconds (decimal number),
+//   Slow fake:     writes "$ORBIT_TIMEOUT_SHIM_DIR/simulated-<name>[.<call>]" holding simulated seconds (decimal),
 //                  then exits with its own status. The shim exits 124 if the largest simulated value is greater
 //                  than the bound, else passes the command's status through. The shim never sleeps for it.
-//   Stale files: the shim removes simulated-* and hung-* files found at the start of a call.
+//   Stale files: a call ignores unscoped markers older than itself and removes none but its own; the harness
+//                  clears the directory at setup (resetTimeoutShim). A call ended on a marker goes to fired.log.
 //   Command exits: its status passes through, no clock.
 //   Log:           when $FAKE_TIMEOUT_LOG is set, one line per call of the shim's own "$*" is appended.
 //   Shared module: scripts/test-support/timeout-shim.mjs exports TIMEOUT_SHIM_PATH (absolute path of the .sh) and
-//                  installTimeoutShim(binDir) which puts the shim at binDir/timeout and returns that path.
+//                  installTimeoutShim(binDir[, dir]) which puts the shim at binDir/timeout and returns that path.
 //   Both harnesses (makeFakeBin, prepareRepair) install it: their `timeout` is byte-identical to the shared script.
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -84,16 +87,16 @@ describe("#2039 chunk 5: the shim contract", () => {
 
   it("a hung fake: the shim kills it and exits 124 at once, with no real wait", () => {
     const { dir, fake, run, alive } = rig();
-    const r = run(["30", fake("hang", `: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-hang"\nexec sleep infinity`)]);
+    const r = run(["30", fake("hang", `: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-hang.$ORBIT_TIMEOUT_SHIM_CALL"\nexec sleep infinity`)]);
     expect(r.status).toBe(124);
-    expect(existsSync(join(dir, "hung-hang"))).toBe(true);
+    expect(shimFired(dir), "the shim did not record ending the call on its marker").toMatchObject([{ marker: "hung-hang", status: 124 }]);
     expect(alive(), "the hung command is still running").toBe(false);
   });
 
   it("a hung fake under `-k 5 30` and `60s` forms also ends in 124, and the process is gone", () => {
     for (const args of [["-k", "5", "30"], ["60s"], ["--kill-after=5", "30"], ["-s", "KILL", "30"]]) {
       const { fake, run, alive } = rig();
-      const r = run([...args, fake("hang", `: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-hang"\nexec sleep infinity`)]);
+      const r = run([...args, fake("hang", `: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-hang.$ORBIT_TIMEOUT_SHIM_CALL"\nexec sleep infinity`)]);
       expect(r.status, args.join(" ")).toBe(124);
       expect(alive(), args.join(" ")).toBe(false);
     }
@@ -101,7 +104,7 @@ describe("#2039 chunk 5: the shim contract", () => {
 
   it("a hung marker of any name counts (hung-<name>), a shell-script fake that execs sleep infinity", () => {
     const { fake, run } = rig();
-    const r = run(["5", fake("docker", `: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-docker"\nexec sleep infinity`)]);
+    const r = run(["5", fake("docker", `: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-docker.$ORBIT_TIMEOUT_SHIM_CALL"\nexec sleep infinity`)]);
     expect(r.status).toBe(124);
   });
 
@@ -112,21 +115,21 @@ describe("#2039 chunk 5: the shim contract", () => {
 
   it("slow but healthy: simulated seconds over the bound is 124, without waiting", () => {
     const { dir, fake, run } = rig();
-    const cmd = fake("slow", `echo 31 > "$ORBIT_TIMEOUT_SHIM_DIR/simulated-slow"\nexit 0`);
+    const cmd = fake("slow", `echo 31 > "$ORBIT_TIMEOUT_SHIM_DIR/simulated-slow.$ORBIT_TIMEOUT_SHIM_CALL"\nexit 0`);
     const r = run(["30", cmd]);
     expect(r.status).toBe(124);
-    expect(existsSync(join(dir, "simulated-slow"))).toBe(true);
+    expect(readdirSync(dir).some((name) => name.startsWith("simulated-slow.")), "the slow fake wrote no call-scoped simulated file").toBe(true);
   });
 
   it("slow but healthy: simulated seconds at or under the bound passes the command's status", () => {
     const { fake, run } = rig();
-    expect(run(["30", fake("slow", `echo 30 > "$ORBIT_TIMEOUT_SHIM_DIR/simulated-slow"\nexit 5`)]).status).toBe(5);
-    expect(run(["30", fake("slow", `echo 12.5 > "$ORBIT_TIMEOUT_SHIM_DIR/simulated-slow"\nexit 0`)]).status).toBe(0);
+    expect(run(["30", fake("slow", `echo 30 > "$ORBIT_TIMEOUT_SHIM_DIR/simulated-slow.$ORBIT_TIMEOUT_SHIM_CALL"\nexit 5`)]).status).toBe(5);
+    expect(run(["30", fake("slow", `echo 12.5 > "$ORBIT_TIMEOUT_SHIM_DIR/simulated-slow.$ORBIT_TIMEOUT_SHIM_CALL"\nexit 0`)]).status).toBe(0);
   });
 
   it("the bound is read in every form the call sites use: N, Ns, Nm, with -k or --kill-after", () => {
     const { fake, run } = rig();
-    const slow = (seconds) => fake("slow", `echo ${seconds} > "$ORBIT_TIMEOUT_SHIM_DIR/simulated-slow"\nexit 0`);
+    const slow = (seconds) => fake("slow", `echo ${seconds} > "$ORBIT_TIMEOUT_SHIM_DIR/simulated-slow.$ORBIT_TIMEOUT_SHIM_CALL"\nexit 0`);
     expect(run(["-k", "5", "30", slow(40)]).status).toBe(124);
     expect(run(["-k", "5", "30", slow(20)]).status).toBe(0);
     expect(run(["60s", slow(61)]).status).toBe(124);
@@ -136,11 +139,12 @@ describe("#2039 chunk 5: the shim contract", () => {
     expect(run(["--kill-after=5", "30", slow(31)]).status).toBe(124);
   });
 
-  it("a simulated-* file left from before the call is cleared by the shim, not counted", () => {
+  it("a simulated-* file left from before the call is not counted (nor removed: the harness clears markers)", () => {
     const { dir, fake, run } = rig();
     writeFileSync(join(dir, "simulated-other"), "100\n");
     // A stale simulated file from an earlier call must not leak into this one.
     expect(run(["30", fake("ok", "exit 0")]).status, "a simulated file left before the call was counted").toBe(0);
+    expect(existsSync(join(dir, "simulated-other")), "a shim call removed a marker it does not own").toBe(true);
   });
 
   it("no marker and no simulated file: the shim is a plain pass-through", () => {
@@ -204,7 +208,7 @@ describe("#2039 chunk 5: one shared module, both harnesses install the same shim
   it("the harness `timeout` ends a hung fake in 124 with its marker dir (installer bin)", () => {
     const bin = makeFakeBin();
     const dir = mkdtempSync(join(tmpdir(), "orbit-shim-marker-"));
-    writeFileSync(join(dir, "hanger"), `#!/bin/sh\n: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-hanger"\nexec sleep infinity\n`);
+    writeFileSync(join(dir, "hanger"), `#!/bin/sh\n: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-hanger.$ORBIT_TIMEOUT_SHIM_CALL"\nexec sleep infinity\n`);
     chmodSync(join(dir, "hanger"), 0o755);
     const r = spawnSync(join(bin, "timeout"), ["-k", "2", "30", join(dir, "hanger")], { encoding: "utf8", env: { PATH: process.env.PATH, ORBIT_TIMEOUT_SHIM_DIR: dir }, timeout: 20_000, killSignal: "SIGKILL" });
     expect(r.status).toBe(124);
@@ -212,17 +216,20 @@ describe("#2039 chunk 5: one shared module, both harnesses install the same shim
 });
 
 describe("#2039 chunk 5: repair-owner-fixtures ends a hung child through the shim, not a real wait", () => {
-  // No clock is asserted (#2039: no wall-clock testing): the hung docker was reached, the shim ended it (repair's
-  // availability probe saw a failure and said so), and the run was not ended by runOwner's own cap.
-  it("runOwner with a docker that hangs: the marker proves it was reached and repair reports docker unavailable", () => {
+  // No clock is asserted (#2039: no wall-clock testing): the shim's record (fired.log) shows it ended the probe's
+  // call on the docker's marker, which a shim that waited out the bound, or the real timeout, would not write.
+  it("runOwner with a docker that hangs: the shim ends the probe's call on its marker and repair reports docker unavailable", () => {
     const targetDir = makeFixture();
     const shims = privShims(targetDir, { root: false });
     const markers = mkdtempSync(join(tmpdir(), "orbit-owner-hung-"));
     const stubs = mkdtempSync(join(tmpdir(), "orbit-owner-hung-bin-"));
-    writeFileSync(join(stubs, "docker"), `#!/bin/sh\n: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-docker"\nexec sleep infinity\n`);
+    writeFileSync(join(stubs, "docker"), `#!/bin/sh\n: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-docker.$ORBIT_TIMEOUT_SHIM_CALL"\nexec sleep infinity\n`);
     chmodSync(join(stubs, "docker"), 0o755);
     const result = runOwner(targetDir, { shims, fakeBin: stubs, state: { db: "running", app: "running" }, capSeconds: 8, env: { ORBIT_TIMEOUT_SHIM_DIR: markers, ORBIT_REPAIR_OWNER_STEP_TIMEOUT: "2" } });
-    expect(existsSync(join(markers, "hung-docker")), "the hung docker was never reached").toBe(true);
+    const fired = shimFired(markers);
+    expect(fired.length, "the shim ended no call on a marker").toBeGreaterThan(0);
+    expect(fired[0].command, "the first call the shim ended is not the docker availability probe").toMatch(/^docker ps -a$/u);
+    for (const call of fired) expect(call, "a call was ended on something other than the docker's marker").toMatchObject({ marker: "hung-docker", status: 124 });
     expect(result.timeoutCalls[0], "repair's first bounded call is not the docker availability probe").toMatch(/ docker ps -a$/u);
     expect(result.hung, "runOwner's cap ended the run: the shim did not end the hung docker").toBe(false);
     expect(result.status).toBe(0);

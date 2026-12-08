@@ -15,7 +15,10 @@
  * its sleeps, and a count that could fall must be lowered with
  * --update-baseline. No baseline file means a count of zero everywhere.
  *
- * The guarded files match eslint.config.mjs (wallclockScope); keep the two in step.
+ * The guarded files are eslint.config.mjs's wallclockScope plus the test-support
+ * modules it does not name (TEST_SUPPORT, #2039 chunk 5 review: the ruling's
+ * scope includes them). Exempt: scripts/test-wait.sh, the one poll, and the
+ * timeout shim scripts/test-support/timeout-shim.sh (shell files, never scanned).
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
@@ -29,12 +32,15 @@ const SLEEP_SHELL = /(?:(?<![\w$./-])|(?<=\/bin\/))sleep[ \t]+(?!infinity\b)[\d.
 const SLEEP_ARGV = /["'`]sleep["'`]\s*,\s*(?!\[?\s*["'`]infinity["'`])\S/u;
 const SLEEP = { test: (line) => SLEEP_SHELL.test(line) || SLEEP_ARGV.test(line) };
 
+// Test-only modules outside wallclockScope's name patterns.
+const TEST_SUPPORT = new Set(["scripts/repair-owner-fixtures.mjs", "scripts/repair-priv-shims.mjs", "scripts/engine-docker-shim.mjs", "scripts/pty-deadline.mjs"]);
+
 function guarded(rel) {
   if (!CODE.test(rel) || rel.startsWith("tests/benchmarks/")) return false;
   if (rel.startsWith("tests/") || rel.startsWith("web/tests/")) return true;
   if (rel.startsWith("src/")) return rel.endsWith(".test.ts");
   if (rel.startsWith("scripts/")) {
-    return /\.test\.mjs$/u.test(rel) || rel.startsWith("scripts/test-support/") ||
+    return /\.test\.mjs$/u.test(rel) || rel.startsWith("scripts/test-support/") || TEST_SUPPORT.has(rel) || /\.fixture\.mjs$/u.test(rel) ||
       /(?:^|\/)[^/]*test-(?:support|harness)\.mjs$/u.test(rel) || rel === "scripts/test-wait.mjs" || rel === "scripts/process-budget.mjs";
   }
   return false;

@@ -12,6 +12,7 @@
   "scripts/repair-lock-inherit-1893.test.mjs": 1,
   "scripts/repair-lock-rw-1890.test.mjs": 1,
   "scripts/repair-owner-producer-1935.test.mjs": 1,
+  "scripts/repair-priv-shims.mjs": 4,
   "scripts/repair-restore-guard.test.mjs": 1,
   "scripts/repair-restore-lock-1902.test.mjs": 2,
   "scripts/repair-retire-cleanup-1848.test.mjs": 1,

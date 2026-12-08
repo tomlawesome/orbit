@@ -10,11 +10,14 @@
 #     execs `sleep infinity`; once a marker of this call appears the command gets SIG (TERM by default, then CONT),
 #     as timeout(1) would send it, and the shim exits 124. With -k, a command that shows it ignored that signal
 #     (writes ignored-term-<name>[.<call>] from its trap) gets KILL, as the kill-after grace would end it.
-#   - a slow fake writes simulated seconds to simulated-<name>[.<call>]; a largest value over the bound makes the
-#     exit 124 once the command has ended.
-#   A call sees its own markers, and unscoped ones only while no nested shim call runs under it (a nested call
-#   registers itself as nested-<parent call>.<its call>). Unscoped markers, and this call's own, found at the start
-#   of a call are removed first.
+#   - a slow fake writes simulated seconds to simulated-<name>[.<call>]; a value over the bound makes the exit 124
+#     once the command has ended (an unscoped one only if it appeared after the call started).
+#   A call sees its own markers, and unscoped ones that appear after it started, only while no nested shim call runs
+#   under it (a nested call registers itself as nested-<parent call>.<its call>). The marker counts only while the
+#   command still runs: a command that has exited keeps its own status, as with timeout(1).
+#   A call removes only markers scoped to itself (left by an earlier process with the same pid); the harness clears
+#   the rest once per test (resetTimeoutShim in timeout-shim.mjs).
+#   Each call ended on a marker appends "fired <call> <marker> 124 <duration> <command...>" to fired.log there.
 # Without a marker directory the call goes to the next `timeout` on PATH (see below).
 # $FAKE_TIMEOUT_LOG, when set, gets one line per call: the shim's own arguments.
 # Waiting for a marker uses wait_until from scripts/test-wait.sh, the one poll; this file never sleeps.
@@ -59,18 +62,24 @@ shift
 call=$$
 parent=${ORBIT_TIMEOUT_SHIM_CALL:-}
 
-# Scoped to another call: <prefix><name>.<digits>, digits not this call's.
-others() {
+# Scoped to a call: <prefix><name>.<digits>.
+scoped() {
   base=${1##*/}
   suffix=${base##*.}
   [ "$base" != "$suffix" ] || return 1
   case $suffix in '' | *[!0-9]*) return 1 ;; esac
-  [ "$suffix" != "$call" ]
 }
+# Scoped to another call.
+others() { scoped "$1" && [ "${1##*.}" != "$call" ]; }
 
+rm -f "$dir"/hung-*".$call" "$dir"/ignored-term-*".$call" "$dir"/simulated-*".$call"
+nl='
+'
+# Unscoped markers already there when this call starts are not this call's to react to.
+before=$nl
 for f in "$dir"/hung-* "$dir"/ignored-term-* "$dir"/simulated-*; do
   [ -e "$f" ] || continue
-  others "$f" || rm -f "$f"
+  scoped "$f" || before=$before${f##*/}$nl
 done
 
 . "$(dirname "$shim")/../test-wait.sh"
@@ -82,15 +91,23 @@ nested_running() {
   return 1
 }
 
-# A marker with this prefix that this call reacts to: its own, or an unscoped one while nothing nested runs.
+# A marker with this prefix that this call reacts to (its name goes to $found): its own, or an unscoped one that
+# appeared after this call started while nothing nested runs.
 seen() {
   for f in "$dir/$1"*; do
     [ -e "$f" ] || continue
     others "$f" && continue
-    case ${f##*/} in *".$call") return 0 ;; esac
+    found=${f##*/}
+    case $found in *".$call") found=${found%".$call"}; return 0 ;; esac
+    case $before in *"$nl$found$nl"*) continue ;; esac
     nested_running || return 0
   done
   return 1
+}
+
+# The command still runs (not exited, not a zombie waiting to be reaped).
+running() {
+  case $(ps -o stat= -p "$pid" 2>/dev/null) in '' | Z*) return 1 ;; esac
 }
 
 # The bound in seconds: N, Ns, Nm, Nh or Nd, as timeout(1) reads it. 0 means no bound.
@@ -140,7 +157,8 @@ reap() {
   done
 }
 
-if wait_until "$pid" seen hung-; then
+if wait_until "$pid" seen hung- && running; then
+  printf 'fired %s %s 124 %s %s\n' "$call" "$found" "$duration" "$*" >> "$dir/fired.log"
   signal_tree "$signal" "$pid"
   signal_tree CONT "$pid"
   if [ -n "$kill_after" ] && wait_until "$pid" seen ignored-term-; then signal_tree KILL "$pid"; fi
@@ -152,6 +170,7 @@ status=$?
 for f in "$dir"/simulated-*; do
   [ -e "$f" ] || continue
   others "$f" && continue
+  case $before in *"$nl${f##*/}$nl"*) continue ;; esac
   if awk -v b="$bound" '{ if (b > 0 && $1 + 0 > b + 0) found = 1 } END { exit !found }' "$f"; then exit 124; fi
 done
 exit "$status"

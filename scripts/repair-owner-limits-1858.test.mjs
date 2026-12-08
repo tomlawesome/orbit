@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { ACTIONS, mailFolder, runOwner } from "./repair-owner-fixtures.mjs";
-import { expectStalledStepsEnded, privShims, realTool } from "./repair-priv-shims.mjs";
+import { expectShimEnded, expectStalledStepsEnded, privShims, realTool } from "./repair-priv-shims.mjs";
 import { scratchDir, treeSnapshot } from "./repair-test-harness.mjs";
 
 // #1858 (spec: note 61727, T1-T5): run as root in a folder another user owns, every child repair runs as that
@@ -76,6 +76,7 @@ describe("#1858 T1, T2, T5: a stopped, TERM-proof or pipe-holding owner child en
           const result = runOwner(targetDir, { shims, state: { db: "running", app: "running" }, env: LIMIT, capSeconds: STALL_CAP });
           expect(shims.setprivCalls().length, "no owner child was started").toBeGreaterThan(0);
           if (kind !== "grandchild") expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+          expectShimEnded(shims);
           expectBounded(result, targetDir, before, reason, shims);
         } finally {
           shims.cleanup();
