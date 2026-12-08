@@ -22,6 +22,7 @@ import { classifyDocumentStructure } from "@/server/documents/validation";
 import { openMetadataReader } from "@/server/metadata/fields";
 import { resetLoggerForTests } from "@/lib/logger";
 import { purgeHeldImapAttachment, scanAndHoldImapAttachment, setImapHoldingPurgeImplementationForTests } from "@/server/mail-in/imap-attachment-holding";
+import { until } from "../../scripts/test-wait.mjs";
 import { cleanupIntegrationEnvironment, createIntegrationFixture, withRequiredScanMode as withRequiredScanModeKeepingConfig } from "./support/fixtures";
 import { callRoute, callRouteForSession, loadRoute } from "./support/request-event";
 import { syntheticJpeg, syntheticPdf as createSyntheticPdf } from "../support/synthetic-documents";
@@ -1008,13 +1009,14 @@ describe("authenticated encrypted document lifecycle", () => {
       await getDb().update(documentJobs).set({
         status: "processing",
         nextAttemptAt: new Date(Date.now() - 1_000),
+        // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
         lockedAt: new Date(Date.now() - 20 * 60 * 1_000),
         leaseExpiresAt: new Date(Date.now() - 1_000),
         leaseToken: randomUUID(),
       }).where(and(eq(documentJobs.documentId, documentId), eq(documentJobs.kind, "scan")));
 
       const firstWorker = runDocumentMaintenanceCycle();
-      await vi.waitFor(() => expect(scanFileWithClamAv).toHaveBeenCalledTimes(2));
+      await until("the first worker has scanned twice", () => vi.mocked(scanFileWithClamAv).mock.calls.length === 2);
       const duplicateWorker = runDocumentMaintenanceCycle();
       await duplicateWorker;
       expect(vi.mocked(scanFileWithClamAv)).toHaveBeenCalledTimes(2);
@@ -1457,6 +1459,7 @@ describe("authenticated encrypted document lifecycle", () => {
         expect(await start.storage.ciphertextExists(start.held.storageKey)).toBe(true);
         const config = getDocumentConfig();
         const objectFile = join(config.storageRoot, "objects", start.held.storageKey.slice(0, 2), start.held.storageKey.slice(2, 4), `${start.held.storageKey}.bin`);
+        // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
         const old = new Date(Date.now() - 25 * 60 * 60 * 1_000);
         await utimes(objectFile, old, old);
         await reconcileDocumentStorage();
@@ -1707,6 +1710,7 @@ describe("authenticated encrypted document lifecycle", () => {
     await getDb().update(documents).set({ deleteAfter: new Date(Date.now() - 1_000) }).where(eq(documents.id, documentId));
     await getDb().update(documentJobs).set({
       status: "processing",
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       lockedAt: new Date(Date.now() - 20 * 60 * 1_000),
       leaseExpiresAt: new Date(Date.now() - 60_000),
       leaseToken: randomUUID(),
