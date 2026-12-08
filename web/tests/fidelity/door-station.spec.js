@@ -154,41 +154,35 @@ for (const motion of /** @type {const} */ (["no-preference", "reduce"])) {
     test(motion === "reduce" ? "the ring stands at the card's station at once" : "the ring travels from the door's station to the card's", async ({ page }) => {
       const door = DOOR_STATES.find((s) => s.slug === "login" && s.state === "mixed");
       if (!door) throw new Error("no door state login · mixed in pocket-states.js");
+      if (motion === "reduce") await page.clock.install();
       await door.reach(page);
       await page.locator("#localopen").waitFor();
       await page.evaluate(() => document.fonts.ready);
 
       if (motion === "reduce") {
-        /* sampled in the page from the tap that opens the card: the first frame the ring exists in,
-           then after every finite animation has ended (none, under reduced motion) */
-        const samples = await page.evaluate(async () => {
-          /** @type {{t:number,centre:number,width:number}[]} */
-          const out = [];
-          const start = performance.now();
-          /** @type {HTMLElement} */ (document.querySelector("#localopen")).click();
-          const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
-          const sample = () => {
+        /* 800 ms of the page's own time, driven by its faked clock (timers and
+           rAF both): a frame (16 ms) at a time from the tap that opens the card,
+           the ring measured after each, then once every finite animation has ended */
+        /** @type {{t:number,centre:number,width:number}[]} */
+        const samples = [];
+        const sample = async (/** @type {number} */ t) => {
+          const box = await page.evaluate(() => {
             const ring = document.querySelector(".ringcard .bigring");
             if (!ring) return null;
             const r = ring.getBoundingClientRect();
-            // eslint-disable-next-line no-restricted-syntax -- measures the elapsed figure the log line reports, never waited on
-            return { t: performance.now() - start, centre: r.top + r.height / 2, width: r.width };
-          };
-          /* the first frame the ring exists in, then every finite animation or
-             transition it could travel by to its end, then frames after it */
-          let first = sample();
-          while (!first) { await frame(); first = sample(); }
-          out.push(first);
-          await Promise.all(document.getAnimations()
-            .filter((a) => Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
-            .map((a) => a.finished.catch(() => {})));
-          for (let i = 0; i < 3; i++) {
-            await frame();
-            const next = sample();
-            if (next) out.push(next);
-          }
-          return out;
-        });
+            return { centre: r.top + r.height / 2, width: r.width };
+          });
+          if (box) samples.push({ t, ...box });
+        };
+        await page.evaluate(() => /** @type {HTMLElement} */ (document.querySelector("#localopen")).click());
+        for (let t = 16; t <= 800; t += 16) {
+          await page.clock.runFor(16);
+          await sample(t);
+        }
+        await page.evaluate(() => Promise.all(document.getAnimations()
+          .filter((a) => Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
+          .map((a) => a.finished.catch(() => {}))));
+        await sample(800);
         expect(samples.length, "the card's ring never appeared").toBeGreaterThan(2);
         const first = samples[0];
         const last = samples[samples.length - 1];

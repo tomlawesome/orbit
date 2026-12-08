@@ -56,10 +56,15 @@ for (const theme of THEMES) {
       for (const shot of SHOTS) {
         test(`${shot.slug} · ${shot.state}`, async ({ page }) => {
           /* The door is photographed where it settles, as it is measured. */
-          if (shot.door) await page.emulateMedia({ reducedMotion: "reduce" });
+          if (shot.door) {
+            await page.emulateMedia({ reducedMotion: "reduce" });
+            await page.clock.install(); // the door's own timers (the resend countdown) run on it
+          }
           await page.addInitScript((id) => { try { localStorage.setItem("orbit-theme", id); } catch { /* none */ } }, theme);
           await shot.reach(page);
           await settle(page);
+          /* the door's own 900 ms, as the page counts it: the resend countdown's first tick */
+          if (shot.door) await page.clock.runFor(900);
           const dir = join(OUT, shot.slug);
           mkdirSync(dir, { recursive: true });
           await page.screenshot({ path: join(dir, `${shot.state}-${phone.name}-${theme}.png`) });

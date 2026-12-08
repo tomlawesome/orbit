@@ -373,9 +373,15 @@ async function settled(page) {
 
 /** Resolves once every finite CSS animation or transition now running has ended (their own end event).
  *  @param {import("@playwright/test").Page} page */
-const finiteCssEnded = (page) => page.evaluate(() => Promise.all(document.getAnimations()
-  .filter((a) => a.playState === "running" && Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
-  .map((a) => a.finished.catch(() => {}))));
+const finiteCssEnded = (page) => page.evaluate(async () => {
+  /* one rendered frame first, so a transition the step just triggered exists; a 1 ms animation on
+     the document timeline ends on a real frame (requestAnimationFrame is the faked clock's) */
+  await document.documentElement.animate([{}, {}], 1).finished;
+  await Promise.all(document.getAnimations()
+    .filter((a) => a.playState === "running" && Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
+    .map((a) => a.finished.catch(() => {})));
+});
+// Verified only in Chromium here; it still needs a WebKit run in CI.
 
 /**
  * THE FILM RUNS ON THE PAGE'S FAKED CLOCK (#1914). `openFilm` installs

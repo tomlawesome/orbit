@@ -32,18 +32,19 @@ const runScript = path.join(here, "run.mjs");
 const webRoot = path.resolve(here, "..", "..");
 const scratchRoute = path.join(webRoot, "src", "routes", "__rolldown_repro_782__");
 
-/** Resolves true once `predicate` holds; false if the child ends first (nothing to wait for then). */
+/** Resolves true once `predicate` holds. If the child ends first this rejects naming `label`
+ *  (until()'s own failure note is vitest's, a no-op under node:test, so the label is in the error). */
 async function waitUntil(label, predicate, child) {
-  const exited = new Promise((resolve) => child.once("exit", () => resolve("the child exited")));
+  const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve(`the child exited (${signal ?? code})`)));
   try {
     return await until(label, predicate, { unless: exited });
-  } catch {
-    return predicate();
+  } catch (error) {
+    throw new Error(`still waiting for ${label}: ${error.message}`, { cause: error });
   }
 }
 
 describe("run.mjs's Ctrl-C cleanup", () => {
-  it("removes the scratch route when interrupted mid-build", { timeout: 10_000 }, async () => {
+  it("removes the scratch route when interrupted mid-build", async () => {
     // Guard against a stale directory from an earlier, differently-failed
     // run confusing this test's own "it appeared" check below.
     rmSync(scratchRoute, { recursive: true, force: true });
@@ -87,7 +88,7 @@ describe("run.mjs's Ctrl-C cleanup", () => {
     }
   });
 
-  it("waits for the build child to actually close before exiting (#1151 RANGE-S8)", { timeout: 10_000 }, async () => {
+  it("waits for the build child to actually close before exiting (#1151 RANGE-S8)", async () => {
     rmSync(scratchRoute, { recursive: true, force: true });
 
     const fakeBuildDir = mkdtempSync(path.join(tmpdir(), "rolldown-repro-fake-build-"));
