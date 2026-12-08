@@ -88,8 +88,8 @@ describe("hooks.server init: warm-up (#1575)", () => {
     mocks.warmUp.mockImplementation(() => new Promise(() => {}));
     const { init } = await import("../../web/src/hooks.server.js");
     process.env.PORT = "3456";
-    const outcome = await Promise.race([init().then(() => "returned"), new Promise((r) => setTimeout(() => r("waiting"), 2_000))]);
-    expect(outcome).toBe("returned");
+    // init returns although warmUp never settles; a hang ends at the test's own limit.
+    await expect(init()).resolves.toBeUndefined();
 
     mocks.warmUp.mockImplementation(() => Promise.reject(new Error("boom")));
     await expect(init()).resolves.toBeUndefined();

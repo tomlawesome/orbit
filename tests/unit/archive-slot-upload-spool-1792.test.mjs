@@ -208,10 +208,9 @@ afterEach(async () => {
   vi.useRealTimers();
   for (const blocker of blockers) blocker.open();
   for (const clean of cleanups) clean();
-  await Promise.race([Promise.allSettled(pending), new Promise((resolve) => setTimeout(resolve, 3_000))]);
+  await Promise.allSettled(pending);
   // Whatever a failed test left behind, the next starts with the slot free.
-  const deadline = realNow() + 3_000;
-  while (slot.archiveSlotHeld() && realNow() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  await until(() => !slot.archiveSlotHeld(), "the archive slot is free", 3_000);
   delete process.env.ORBIT_ARCHIVE_SLOT_WAIT_MS;
 });
 

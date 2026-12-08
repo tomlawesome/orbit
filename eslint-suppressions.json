@@ -493,42 +493,7 @@
       "count": 1
     }
   },
-  "tests/unit/administration-draft-intent.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/archive-early-refusal-1797.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/unit/archive-slot-engine-core-1774.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/archive-slot-role-check.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "tests/unit/archive-slot-until-1797.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
   "tests/unit/archive-slot-upload-spool-1792.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "tests/unit/archive-slot.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 6
-    }
-  },
-  "tests/unit/archive-spool-creation-full-disk-1797.test.mjs": {
     "no-restricted-syntax": {
       "count": 1
     }
@@ -538,32 +503,12 @@
       "count": 1
     }
   },
-  "tests/unit/e2e-exclusive-lock.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "tests/unit/hooks-server-warm-up.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "tests/unit/pocket-sign-out-waits-for-history.test.mjs": {
     "no-restricted-syntax": {
       "count": 2
     }
   },
-  "tests/unit/portable-archive-storage-inflight-spool-1797.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "tests/unit/rotate-relay-reconciled-1810.test.js": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/staged-page.test.mjs": {
     "no-restricted-syntax": {
       "count": 1
     }

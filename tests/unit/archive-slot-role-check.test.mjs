@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "../support/archive-low-disk-safe.ts";
 import { archiveForm, encodeForm } from "../integration/support/portable-archive-upload.ts";
+import {  } from "../../scripts/test-wait.mjs";
 
 /*
  * #1390 review round, ruling 4: the slot is taken only after the role check.
@@ -211,12 +212,17 @@ async function completeRequest(route) {
  */
 function stalledAfter(prefix) {
   let controller;
+  /** @type {() => void} */
+  let reading = () => {};
   const body = new ReadableStream({
     start(c) {
       controller = c;
       if (prefix.length > 0) c.enqueue(prefix);
     },
-  });
+    pull() { reading(); },
+  }, { highWaterMark: 0 });
+  /* Settles once the request under test has asked for the first byte. */
+  body.reached = new Promise((resolve) => { reading = resolve; });
   cleanups.push(() => { try { controller.close(); } catch { /* already closed */ } });
   return body;
 }
@@ -225,8 +231,10 @@ describe("ruling 4: a signed-in person with no right to the household cannot tak
   it.each([PREVIEW, IMPORT, EXPORT])("%s: an outsider who opens a request and sends nothing does not make the owner's request busy", async (route) => {
     // Catches the slot taken in hooks.server.js on a session alone: the outsider's silent request holds it and the owner gets a 429.
     const { contentType } = await completeRequest(route);
-    const outsider = run(route, "outsider", stalledAfter(new Uint8Array(0)), contentType).catch(() => null);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const silent = stalledAfter(new Uint8Array(0));
+    const outsider = run(route, "outsider", silent, contentType).catch(() => null);
+    // The request has reached its body read (or been answered): the point where a slot would be taken.
+    await Promise.race([silent.reached, outsider]);
 
     const request = await completeRequest(route);
     const owner = await run(route, "owner", request.body, request.contentType);
@@ -244,8 +252,8 @@ describe("ruling 4: a signed-in person with no right to the household cannot tak
     const marker = bytes.indexOf('name="archive"');
     const fieldsEnd = bytes.indexOf("\r\n\r\n", marker) + 4;
     const outsider = run(route, "outsider", stalledAfter(new Uint8Array(bytes.subarray(0, fieldsEnd + 4))), full.contentType);
-    const answered = await Promise.race([outsider, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 2_000))]);
-    expect(answered, "the outsider is answered before the file arrives").not.toBe("still waiting");
+    // The file never arrives, so an answer at all is an answer before it.
+    const answered = await outsider;
     expect(answered.status).toBe(404);
 
     expect(slot.archiveSlotHeld(), "a refused outsider leaves the slot free").toBe(false);
@@ -354,8 +362,9 @@ describe("a caller who is not signed in", () => {
   it.each([PREVIEW, IMPORT, EXPORT])("%s: never claims the slot: while its request is open, the owner's is not refused", async (route) => {
     // Catches the slot claimed before the sign-in check: a signed-out request that sends nothing would hold it.
     const { contentType } = await completeRequest(route);
-    const signedOut = run(route, "nobody", stalledAfter(new Uint8Array(0)), contentType).catch(() => null);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const silent = stalledAfter(new Uint8Array(0));
+    const signedOut = run(route, "nobody", silent, contentType).catch(() => null);
+    await Promise.race([silent.reached, signedOut]);
     expect(slot.archiveSlotHeld()).toBe(false);
 
     const request = await completeRequest(route);

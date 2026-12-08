@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1797 review: a disk that is full when the spool file is CREATED (the
@@ -103,7 +104,7 @@ describe("#1797: a full disk when the spool file is created is the 507 refusal",
       expect(error.status).toBe(507);
       expect(error.message).toMatch(/^Orbit's disk has no room to take in an archive of this size \(about \d+\.\d GiB\)$/u);
       // Cancel or drain may finish a turn after the rejection.
-      for (let turn = 0; turn < 50 && !state.cancelled && !state.drained; turn += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+      await until("the request body is cancelled or drained", () => state.cancelled || state.drained);
       expect(state.cancelled || state.drained, "the request body was cancelled or drained").toBe(true);
     });
   }

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OWNER_GRACE_MS, holderOf, release, renew, tryAcquire } from "../e2e/support/exclusive-lock.ts";
 
 /*
@@ -25,6 +25,8 @@ import { OWNER_GRACE_MS, holderOf, release, renew, tryAcquire } from "../e2e/sup
  */
 
 const STALE_MS = 10 * 60 * 1000;
+/** The frozen "now" every age below is counted from. */
+const NOW = Date.UTC(2026, 0, 1);
 const DEAD_PID = 999999;
 
 /** @type {string} */
@@ -33,10 +35,13 @@ let parent;
 let path;
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   parent = mkdtempSync(join(tmpdir(), "orbit-exclusive-lock-test-"));
   path = join(parent, "lock");
 });
 afterEach(() => {
+  vi.useRealTimers();
   rmSync(parent, { recursive: true, force: true });
 });
 
@@ -48,7 +53,7 @@ const leaveLock = (owner) => {
 /** `holderOf` may answer with the pid itself or with the owner record. */
 /** Age the lock directory's mtime as if it had been created `ms` ago. */
 const ageDir = (ms) => {
-  const then = new Date(Date.now() - ms);
+  const then = new Date(NOW - ms);
   utimesSync(path, then, then);
 };
 const ownerSince = () => JSON.parse(readFileSync(join(path, "owner.json"), "utf8")).since;
@@ -74,7 +79,7 @@ describe("the exclusive lock", () => {
   });
 
   it("is taken over from a live holder once its lock is older than staleMs", () => {
-    leaveLock({ pid: process.pid, since: Date.now() - 2 * STALE_MS });
+    leaveLock({ pid: process.pid, since: NOW - 2 * STALE_MS });
     expect(tryAcquire(path, { pid: process.pid, staleMs: STALE_MS })).toBe(true);
     expect(pidOf(holderOf(path))).toBe(process.pid);
   });
@@ -148,7 +153,7 @@ describe("the exclusive lock", () => {
   });
 
   it("measures age from the last renew: a lock aged past staleMs and then renewed is not stale", () => {
-    leaveLock({ pid: process.pid, since: Date.now() - 2 * STALE_MS });
+    leaveLock({ pid: process.pid, since: NOW - 2 * STALE_MS });
     const now = Date.now();
     expect(renew(path, { pid: process.pid, now })).toBe(true);
     expect(tryAcquire(path, { pid: process.pid + 1, now, staleMs: STALE_MS })).toBe(false);
