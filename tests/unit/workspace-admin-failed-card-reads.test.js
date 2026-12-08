@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { holds, until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1443: the upload limit, document jobs, key rotation, metadata health and
@@ -179,7 +180,7 @@ describe("R6-FR3 (#1604): an older slow admin session read never replaces a newe
     const { readAdminScreen, readSession } = await import("../../web/src/lib/data/workspace.js");
 
     const screen = readAdminScreen();
-    await vi.waitFor(() => expect(sessionCalls).toBe(1));
+    await until("waiting for sessionCalls).toBe(1)", holds(() => expect(sessionCalls).toBe(1)));
     /* A newer read (a sign-in change elsewhere on the page) answers first. */
     expect((await readSession({ refresh: true })).user.id).toBe("newer");
 

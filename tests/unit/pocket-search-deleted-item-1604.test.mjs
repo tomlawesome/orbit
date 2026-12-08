@@ -7,7 +7,7 @@ import { fixtureApi } from "../support/fixture-api.mjs";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
 import { subscribeWake } from "$lib/pocket/wake.js";
 import { readHome } from "$lib/data/workspace.js";
-import { nextTurn } from "../../scripts/test-wait.mjs";
+import { holds, nextTurn, until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1604 W-R9, owner ruling BUILD (lows-g2-rulings.md): on a phone, tapping a
@@ -76,7 +76,7 @@ describe("pocket search: a result for an item deleted elsewhere (#1604 W-R9)", (
     stopWatching = subscribeWake((entry) => { if (replay) { replay = false; return; } if (entry) { wakes.push(entry.message); entries.push(entry); } });
     const onchanged = vi.fn(async () => {});
     const { component, flushSync } = await loader.mount(host, { first: before, onchanged }, { url: "http://localhost/home" });
-    await vi.waitFor(() => expect(document.querySelector(".pocket .pk-below [data-row]")).not.toBeNull());
+    await until("waiting for document.querySelector(\".pocket .pk-below [data-row]\")).not.toBeNull()", holds(() => expect(document.querySelector(".pocket .pk-below [data-row]")).not.toBeNull()));
     const { flushSync: flush } = await runtime();
     const settle = async () => { await nextTurn(); flush(); };
     await settle();
@@ -106,7 +106,7 @@ describe("pocket search: a result for an item deleted elsewhere (#1604 W-R9)", (
     const { before, component, onchanged, wakes, entries, paperReads, settle } = await mountPocket(shown);
     $(".msearch").click();
     await settle();
-    await vi.waitFor(() => expect(paperReads[MOT.id]).toBe(1));
+    await until("waiting for paperReads[MOT.id]).toBe(1)", holds(() => expect(paperReads[MOT.id]).toBe(1)));
     await settle();
     /* the car's MOT is deleted on another device; home's data has caught up, the cached paper has not */
     const after = structuredClone(before);

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "../support/archive-low-disk-safe.ts";
 import { archiveForm, encodeForm, fileContentOffset, readStream } from "../integration/support/portable-archive-upload.ts";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1797 (an over-limit archive upload is refused early; spec: GitLab note
@@ -38,8 +39,6 @@ const HOUSEHOLD_A2 = "11111111-1111-4111-8111-222222222222";
 const HOUSEHOLD_B = "22222222-2222-4222-8222-222222222222";
 const HOUSEHOLD_C = "33333333-3333-4333-8333-333333333333";
 const HOUSEHOLD_D = "44444444-4444-4444-8444-444444444444";
-
-const realImmediate = globalThis.setImmediate;
 
 const mocks = vi.hoisted(() => ({
   readSession: vi.fn(),
@@ -253,7 +252,7 @@ afterEach(async () => {
 // --- helpers ----------------------------------------------------------------
 
 /** One real turn of the event loop, so file-system work in flight can complete. */
-const turn = () => new Promise((resolve) => realImmediate(resolve));
+const turn = nextTurn;
 
 async function settle(turns = 20) {
   for (let index = 0; index < turns; index += 1) await turn();

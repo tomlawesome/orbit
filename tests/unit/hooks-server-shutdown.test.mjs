@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTurn } from "../../scripts/test-wait.mjs";
+import { holds, nextTurn, until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1583: the app was killed after Docker's 10 s grace period on every stop.
@@ -71,7 +71,7 @@ describe("hooks.server shutdown", () => {
   it("closes the database pool, once, when adapter-node emits sveltekit:shutdown", async () => {
     process.emit(SHUTDOWN_EVENT);
 
-    await vi.waitFor(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1));
+    await until("waiting for mocks.shutDownDatabase).toHaveBeenCalledTimes(1)", holds(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1)));
     await nextTurn();
     expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1);
   });
@@ -79,7 +79,7 @@ describe("hooks.server shutdown", () => {
   it("triggers the terminal close, not the reopenable one, on sveltekit:shutdown", async () => {
     process.emit(SHUTDOWN_EVENT);
 
-    await vi.waitFor(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1));
+    await until("waiting for mocks.shutDownDatabase).toHaveBeenCalledTimes(1)", holds(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1)));
     await nextTurn();
     expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1);
     expect(mocks.closeDatabase).not.toHaveBeenCalled();
@@ -92,7 +92,7 @@ describe("hooks.server shutdown", () => {
   it("logs a shutdown line in the operational protocol", async () => {
     process.emit(SHUTDOWN_EVENT);
 
-    await vi.waitFor(() => expect(mocks.shutDownDatabase).toHaveBeenCalled());
+    await until("waiting for mocks.shutDownDatabase).toHaveBeenCalled()", holds(() => expect(mocks.shutDownDatabase).toHaveBeenCalled()));
     expect(loggedRecords()).toContainEqual(
       expect.objectContaining({ event: "shutdown.signal", state: "stopping" }),
     );
@@ -103,11 +103,10 @@ describe("hooks.server shutdown", () => {
 
     expect(() => process.emit(SHUTDOWN_EVENT)).not.toThrow();
 
-    await vi.waitFor(() =>
+    await until("waiting for  [...mocks.log.warn.mock.calls, ...mocks.log.error.mock.calls].map(([record]) => record), ).toContainEqual(expect.object", holds(() =>
       expect(
         [...mocks.log.warn.mock.calls, ...mocks.log.error.mock.calls].map(([record]) => record),
-      ).toContainEqual(expect.objectContaining({ event: "database.connection" })),
-    );
+      ).toContainEqual(expect.objectContaining({ event: "database.connection" }))));
     await nextTurn();
     expect(unhandled).toEqual([]);
     // The record names the failure by code; the error's own text stays out.
@@ -122,7 +121,7 @@ describe("hooks.server shutdown", () => {
     expect(process.listenerCount(SHUTDOWN_EVENT)).toBe(1);
 
     process.emit(SHUTDOWN_EVENT);
-    await vi.waitFor(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1));
+    await until("waiting for mocks.shutDownDatabase).toHaveBeenCalledTimes(1)", holds(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1)));
     await nextTurn();
     expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1);
   });

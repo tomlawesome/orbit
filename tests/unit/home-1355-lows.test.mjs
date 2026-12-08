@@ -8,7 +8,7 @@ import { fixtureApi } from "../support/fixture-api.mjs";
 import { createPageLoader, runtime, web } from "../support/svelte-page.mjs";
 import { subscribeWake } from "$lib/pocket/wake.js";
 import { HELD_COMPLETION_KEY } from "$lib/data/held-completion.js";
-import { nextTurn } from "../../scripts/test-wait.mjs";
+import { holds, nextTurn, until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1355 (two of its five Lows, spec: the 2026-11-01 note), mounted on the desk
@@ -109,7 +109,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
   /** Opens a row with the page's own click, and waits for its drawer. @param {string} id @param {() => Promise<void>} settle */
   async function openRow(id, settle) {
     $$(`.desk a.item[id="${id}"]`)[0].click();
-    await vi.waitFor(() => expect($$(`.desk [id="${id}-view"]`)).toHaveLength(1));
+    await until("waiting for $$(`.desk [id=\"${id}-view\"]`)).toHaveLength(1)", holds(() => expect($$(`.desk [id="${id}-view"]`)).toHaveLength(1)));
     await settle();
   }
   /* the offline banner by its own words: a row's done-but-unread line is also a p-error alert */
@@ -117,7 +117,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
     .map((el) => el.textContent ?? "").find((text) => text.startsWith("Orbit could not reach your home")) ?? null;
   const desk = async (/** @type {Parameters<typeof mountHome>} */ ...how) => {
     const mounted = await mountHome(...how);
-    await vi.waitFor(() => expect($$(".desk a.item.suggest")).toHaveLength(1));
+    await until("waiting for $$(\".desk a.item.suggest\")).toHaveLength(1)", holds(() => expect($$(".desk a.item.suggest")).toHaveLength(1)));
     await mounted.settle();
     return mounted;
   };
@@ -135,14 +135,14 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
         return fixtureApi().fetch("/api/workspace").then((r) => r.json());
       },
     }, first);
-    await vi.waitFor(() => expect(banner()).toContain("could not reach your home"));
+    await until("waiting for banner()).toContain(\"could not reach your home\")", holds(() => expect(banner()).toContain("could not reach your home")));
     /* a later read, by a path that is neither the mount nor the pocket's onchanged: approving reads home again */
     await openRow("r-insurance", settle);
     await press("Add to orbit", settle);
     await press("tap again to approve", settle);
     await settle();
-    await vi.waitFor(() => expect(seen.approvals).toHaveLength(1));
-    await vi.waitFor(() => expect(workspaceReads).toBeGreaterThan(1));
+    await until("waiting for seen.approvals).toHaveLength(1)", holds(() => expect(seen.approvals).toHaveLength(1)));
+    await until("waiting for workspaceReads).toBeGreaterThan(1)", holds(() => expect(workspaceReads).toBeGreaterThan(1)));
     for (let turn = 0; turn < 5; turn += 1) await settle();
     expect(calls(api, "/api/reviewed-intake/approve")).toBe(1);
     expect(banner(), "the banner still claims home cannot be reached after a read that worked").toBeNull();
@@ -159,7 +159,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
     await openRow("i-gutter", settle);
     await press("Retire Gutter clearing", settle);
     await press("Retire Gutter clearing: press again to confirm", settle);
-    await vi.waitFor(() => expect(calls(api, "/api/workspace/commands")).toBe(1));
+    await until("waiting for calls(api, \"/api/workspace/commands\")).toBe(1)", holds(() => expect(calls(api, "/api/workspace/commands")).toBe(1)));
     for (let turn = 0; turn < 5; turn += 1) await settle();
     expect(reads(), "home was read again").toBeGreaterThan(readsBefore);
     await openRow("r-insurance", settle);
@@ -224,7 +224,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
     await openRow("r-insurance", settle);
     await press("review & amend →", settle);
     await press("add to orbit", settle);
-    await vi.waitFor(() => expect(down.on).toBe(true));
+    await until("waiting for down.on).toBe(true)", holds(() => expect(down.on).toBe(true)));
     await settleMany(settle);
     expect(wakes.some((words) => doneUnread.test(words)), `the wake said ${JSON.stringify(wakes)}`).toBe(true);
     expect(banner(), "a failed re-read after the act raised the offline banner").toBeNull();
@@ -236,7 +236,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
       "GET /api/workspace": homeRead,
       "POST /api/reviewed-intake/approve": () => { down.on = true; return { outcome: "approved", itemId: "i-new" }; },
     });
-    await vi.waitFor(() => expect(document.querySelector(".pocket .pk-below [data-row]")).not.toBeNull());
+    await until("waiting for document.querySelector(\".pocket .pk-below [data-row]\")).not.toBeNull()", holds(() => expect(document.querySelector(".pocket .pk-below [data-row]")).not.toBeNull()));
     await settle();
     const catch_ = /** @type {HTMLElement} */ ($$(".pocket .pk-signals [data-row]").find((el) => el.textContent?.includes("Home insurance")));
     /** @param {string} name */
@@ -250,7 +250,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
     await settle();
     await tap("review & amend →");
     await tap("add to orbit");
-    await vi.waitFor(() => expect(down.on).toBe(true));
+    await until("waiting for down.on).toBe(true)", holds(() => expect(down.on).toBe(true)));
     await settleMany(settle);
     expect(banner(), "the pocket's failed re-read raised the offline banner").toBeNull();
     expect(wakes.some((words) => doneUnread.test(words)), `the failure did not reach the act: the wake said ${JSON.stringify(wakes)}`).toBe(true);
@@ -267,7 +267,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
       "GET /api/workspace": homeRead,
       "POST /api/workspace/commands": () => { down.on = true; return { ok: true }; },
     });
-    await vi.waitFor(() => expect(calls(api, "/api/workspace/commands")).toBe(1));
+    await until("waiting for calls(api, \"/api/workspace/commands\")).toBe(1)", holds(() => expect(calls(api, "/api/workspace/commands")).toBe(1)));
     await settleMany(settle);
     expect(wakes.some((words) => doneUnread.test(words)), `the wake said ${JSON.stringify(wakes)}`).toBe(true);
     expect(banner(), "a failed re-read after the held completion raised the banner").toBeNull();
@@ -283,13 +283,13 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
       "GET /api/workspace": () => (down.on ? new Response(JSON.stringify({ error: { message: "down" } }), { status: 503 }) : sky()),
       "POST /api/households/*/join-requests": () => { down.on = true; return {}; },
     });
-    await vi.waitFor(() => expect($$("[data-ask]")).toHaveLength(1));
+    await until("waiting for $$(\"[data-ask]\")).toHaveLength(1)", holds(() => expect($$("[data-ask]")).toHaveLength(1)));
     await settle();
     const askRow = () => $$("[data-ask]")[0];
     askRow().click();
     await settle();
     $$(".askcard button.yes")[0].click();
-    await vi.waitFor(() => expect(calls(api, "/api/households/hh-seaside-4551/join-requests")).toBe(1));
+    await until("waiting for calls(api, \"/api/households/hh-seaside-4551/join-requests\")).toBe(1)", holds(() => expect(calls(api, "/api/households/hh-seaside-4551/join-requests")).toBe(1)));
     await settleMany(settle);
     expect(wakes.some((words) => doneUnread.test(words)), `the wake said ${JSON.stringify(wakes)}`).toBe(true);
     expect(banner(), "a failed re-read after the request raised the offline banner").toBeNull();
@@ -311,12 +311,12 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
         return reads === 1 ? new Response(JSON.stringify({ error: { message: "down" } }), { status: 503 }) : fixtureApi().fetch("/api/workspace").then((r) => r.json());
       },
     }, first);
-    await vi.waitFor(() => expect(banner()).toContain("could not reach your home"));
+    await until("waiting for banner()).toContain(\"could not reach your home\")", holds(() => expect(banner()).toContain("could not reach your home")));
     /* a later read by another path: retiring an item reads home again */
     await openRow("i-gutter", settle);
     await press("Retire Gutter clearing", settle);
     await press("Retire Gutter clearing: press again to confirm", settle);
-    await vi.waitFor(() => expect(calls(api, "/api/workspace/commands")).toBe(1));
+    await until("waiting for calls(api, \"/api/workspace/commands\")).toBe(1)", holds(() => expect(calls(api, "/api/workspace/commands")).toBe(1)));
     await settleMany(settle);
     expect(reads).toBeGreaterThan(1);
     expect(banner(), "the banner outlived a read that worked").toBeNull();

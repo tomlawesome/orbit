@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { holds, until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1584 W-R5, X-R1, X-R2, W-R13, X-R3: a drawer act that landed is never
@@ -221,7 +222,7 @@ describe("a paper removed or restored from the reader is not read back as refuse
     expect(say).not.toHaveBeenCalled();
     wake.mock.calls[0][1].undo();
 
-    await vi.waitFor(() => expect(say).toHaveBeenCalledWith("open", expect.stringMatching(DONE)));
+    await until("waiting for say).toHaveBeenCalledWith(\"open\", expect.stringMatching(DONE))", holds(() => expect(say).toHaveBeenCalledWith("open", expect.stringMatching(DONE))));
     expect(wake).toHaveBeenCalledTimes(1);
     expect(wake.mock.calls.some((c) => c[1]?.failure)).toBe(false);
   });
@@ -250,7 +251,7 @@ describe("a paper removed or restored from the reader is not read back as refuse
     const { acts, wake } = make({ reread: goodRead() });
     await acts.removePaper(paper);
     wake.mock.calls[0][1].undo();
-    await vi.waitFor(() => expect(wake).toHaveBeenCalledWith("couldn't restore bill.pdf — try again", { failure: true }));
+    await until("waiting for wake).toHaveBeenCalledWith(\"couldn't restore bill.pdf — try again\", { failure: true })", holds(() => expect(wake).toHaveBeenCalledWith("couldn't restore bill.pdf — try again", { failure: true })));
   });
 
   it("happy path pins the order: the papers are read before the removed wake, and nothing is said", async () => {

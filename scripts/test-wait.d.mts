@@ -5,3 +5,5 @@
 export function until<T>(label: string, condition: () => T | Promise<T>, options?: { unless?: Promise<unknown> }): Promise<NonNullable<T>>;
 
 export function nextTurn(): Promise<void>;
+
+export function holds(assertion: () => unknown): () => Promise<boolean>;

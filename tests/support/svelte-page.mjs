@@ -28,6 +28,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 export const web = join(root, "web");
@@ -56,7 +57,7 @@ export const runtime = () => import(/* @vite-ignore */ pathToFileURL(join(svelte
 
 /** Lets pending promises and timers of a page settle, a few turns. */
 export async function settle(turns = 8) {
-  for (let i = 0; i < turns; i += 1) await new Promise((r) => setTimeout(r, 0));
+  for (let i = 0; i < turns; i += 1) await nextTurn();
 }
 
 /* The timeouts are per test file, set once for every test and hook in it. */

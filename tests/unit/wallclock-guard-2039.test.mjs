@@ -251,10 +251,10 @@ describe("the suppressions ratchet (spec: counted per file and rule)", () => {
     return { loc, rule: first.ruleId };
   }
 
-  it("lists offenders outside the rig in eslint-suppressions.json, by file, rule and count", () => {
+  it("lists no offender outside the rig in eslint-suppressions.json (cleared in #2039 chunk 15a)", () => {
     const data = JSON.parse(readFileSync(REAL_SUPPRESSIONS, "utf8"));
     const outside = Object.keys(data).filter((f) => !f.startsWith("web/tests/rig/"));
-    expect(outside.length).toBeGreaterThan(0);
+    expect(outside).toEqual([]);
     for (const f of outside) {
       expect(existsSync(join(ROOT, f)), `${f} exists`).toBe(true);
       for (const [rule, v] of Object.entries(data[f])) {

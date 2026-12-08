@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { fixtureApi } from "../support/fixture-api.mjs";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
 import { subscribeWake } from "$lib/pocket/wake.js";
-import { nextTurn } from "../../scripts/test-wait.mjs";
+import { holds, nextTurn, until } from "../../scripts/test-wait.mjs";
 
 /*
  * HOME'S DRAWERS ON A PHONE (#1120, review round §2.1), mounted in happy-dom
@@ -82,7 +82,7 @@ describe("home's drawers on a phone, mounted", () => {
     const { flushSync } = await runtime();
     /** Lets promises and timers at zero run, then draws what they changed. */
     const settle = async () => { await nextTurn(); flushSync(); };
-    await vi.waitFor(() => expect(document.querySelector(".pocket .pk-below [data-row]")).not.toBeNull());
+    await until("waiting for document.querySelector(\".pocket .pk-below [data-row]\")).not.toBeNull()", holds(() => expect(document.querySelector(".pocket .pk-below [data-row]")).not.toBeNull()));
     await settle();
     return { api, seen, wakes, settle };
   }
@@ -178,12 +178,12 @@ describe("home's drawers on a phone, mounted", () => {
     HTMLElement.prototype.scrollIntoView = /** @type {any} */ (function () { scrolled.push(/** @type {any} */ (this)); });
     try {
       const { settle } = await mountHome({ url: "http://localhost/home?item=i-chimney" });
-      await vi.waitFor(() => expect(row("below", "Chimney sweep")).not.toBeNull());
+      await until("waiting for row(\"below\", \"Chimney sweep\")).not.toBeNull()", holds(() => expect(row("below", "Chimney sweep")).not.toBeNull()));
       await settle();
       const chimney = /** @type {HTMLElement} */ (row("below", "Chimney sweep"));
       expect(isOpen(chimney)).toBe(true);
       /* ...and put on screen: the phone scrolls the row it opened (pocket.svelte openRow). */
-      await vi.waitFor(() => expect(scrolled, "the opened row is scrolled on screen").toContain(chimney));
+      await until("waiting for scrolled, \"the opened row is scrolled on screen\").toContain(chimney)", holds(() => expect(scrolled, "the opened row is scrolled on screen").toContain(chimney)));
       expect(reachable(group("Actions for Chimney sweep", chimney))).toBe(true);
     } finally {
       HTMLElement.prototype.scrollIntoView = original;
@@ -192,7 +192,7 @@ describe("home's drawers on a phone, mounted", () => {
 
   it("a suggestion's address opens its row in the signals", async () => {
     const { settle } = await mountHome({ url: "http://localhost/home?item=r-insurance" });
-    await vi.waitFor(() => expect(isOpen(row("signals", "Home insurance"))).toBe(true));
+    await until("waiting for isOpen(row(\"signals\", \"Home insurance\"))).toBe(true)", holds(() => expect(isOpen(row("signals", "Home insurance"))).toBe(true)));
     await settle();
     expect(loader.navigation.goto).not.toHaveBeenCalled();
   });
@@ -212,7 +212,7 @@ describe("home's drawers on a phone, mounted", () => {
     expect(control("tap again to add Home insurance renewal to your orbit", catch_)).not.toBeNull();
     expect(mounted.seen.approvals).toHaveLength(0);
     click(control("tap again to add Home insurance renewal to your orbit", catch_));
-    await vi.waitFor(() => expect(mounted.seen.approvals).toHaveLength(1));
+    await until("waiting for mounted.seen.approvals).toHaveLength(1)", holds(() => expect(mounted.seen.approvals).toHaveLength(1)));
     expect(mounted.seen.approvals[0]).toMatchObject({
       sectionId: "s-home", action: "create_separate", attachmentIds: ["a-1"],
       source: { kind: "mailbox_draft", receiptId: "r-insurance", draftVersion: 3 },
@@ -242,7 +242,7 @@ describe("home's drawers on a phone, mounted", () => {
     type($('[data-ed="provider"]', catch_), "Harbour Mutual plc");
     await settle();
     click(control("add to orbit", amending));
-    await vi.waitFor(() => expect(seen.approvals).toHaveLength(1));
+    await until("waiting for seen.approvals).toHaveLength(1)", holds(() => expect(seen.approvals).toHaveLength(1)));
     expect(seen.approvals[0]).toMatchObject({
       action: "create_separate", attachmentIds: ["a-1"],
       source: { kind: "mailbox_draft", receiptId: "r-insurance", draftVersion: 3 },
@@ -250,7 +250,7 @@ describe("home's drawers on a phone, mounted", () => {
       item: { title: "Home insurance, corrected", provider: "Harbour Mutual plc", cost: "£400.00", currency: "GBP",
         dueDate: "2026-10-03", scheduleKind: "renewal", recurrenceMonths: 12 },
     });
-    await vi.waitFor(() => expect(wakes).toContain("added to your orbit · Home insurance, corrected"));
+    await until("waiting for wakes).toContain(\"added to your orbit · Home insurance, corrected\")", holds(() => expect(wakes).toContain("added to your orbit · Home insurance, corrected")));
     expect(loader.navigation.goto).not.toHaveBeenCalled();
   });
 
@@ -294,11 +294,11 @@ describe("home's drawers on a phone, mounted", () => {
     type($('[data-ed="title"]', catch_), "Home insurance, corrected");
     await settle();
     click(control("add to orbit", /** @type {HTMLElement} */ (group("Amending Home insurance renewal", catch_))));
-    await vi.waitFor(() => expect(seen.approvals).toHaveLength(1));
+    await until("waiting for seen.approvals).toHaveLength(1)", holds(() => expect(seen.approvals).toHaveLength(1)));
     /* the pair verbatim, not the corrected title */
     expect(seen.approvals[0]).toEqual({ ...PAIR.request, operationId: PAIR.operationId });
     expect(seen.approvals[0].item.title).toBe("Home insurance renewal");
-    await vi.waitFor(() => expect(wakes.some((words) => words.includes("earlier approval"))).toBe(true));
+    await until("waiting for wakes.some((words) => words.includes(\"earlier approval\"))).toBe(true)", holds(() => expect(wakes.some((words) => words.includes("earlier approval"))).toBe(true)));
     expect(wakes.some((words) => words.includes("added to your orbit"))).toBe(false);
     expect(document.body.textContent).not.toMatch(/not added/i);
   });

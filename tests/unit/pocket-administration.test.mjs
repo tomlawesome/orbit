@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { fixtureApi } from "../support/fixture-api.mjs";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
 import { subscribeWake } from "$lib/pocket/wake.js";
-import { nextTurn } from "../../scripts/test-wait.mjs";
+import { holds, nextTurn, until } from "../../scripts/test-wait.mjs";
 
 /*
  * ADMINISTRATION ON A PHONE (#1123, proposal §2.12 and §2.11; owner decisions
@@ -86,7 +86,7 @@ describe("administration on a phone, mounted", () => {
     const { flushSync } = await runtime();
     /** Lets promises and timers at zero run, then draws what they changed. */
     const settle = async () => { await nextTurn(); flushSync(); };
-    await vi.waitFor(() => expect(document.querySelector(".ad-pocket [data-ad=people] .p-row")).not.toBeNull());
+    await until("waiting for document.querySelector(\".ad-pocket [data-ad=people] .p-row\")).not.toBeNull()", holds(() => expect(document.querySelector(".ad-pocket [data-ad=people] .p-row")).not.toBeNull()));
     await settle();
     return { api, wakes, entries, reread, settle };
   }
@@ -145,7 +145,7 @@ describe("administration on a phone, mounted", () => {
     expect(control("tap again to disable Emma Harlow", emma)).not.toBeNull();
     expect(api.calls.filter((call) => call.method === "PATCH")).toHaveLength(0);
     click(control("tap again to disable Emma Harlow", emma));
-    await vi.waitFor(() => expect(wakes.some((words) => words.includes("Emma Harlow is disabled"))).toBe(true));
+    await until("waiting for wakes.some((words) => words.includes(\"Emma Harlow is disabled\"))).toBe(true)", holds(() => expect(wakes.some((words) => words.includes("Emma Harlow is disabled"))).toBe(true)));
     expect(api.calls.filter((call) => call.method === "PATCH")).toHaveLength(1);
   });
 
@@ -189,7 +189,7 @@ describe("administration on a phone, mounted", () => {
     click(control("Disable Emma Harlow", emma));
     await settle();
     click(control("tap again to disable Emma Harlow", emma));
-    await vi.waitFor(() => expect($("[data-ad=people] .p-error")).not.toBeNull());
+    await until("waiting for $(\"[data-ad=people] .p-error\")).not.toBeNull()", holds(() => expect($("[data-ad=people] .p-error")).not.toBeNull()));
     const card = text($("[data-ad=people] .p-error"));
     expect(card).toContain("done —");
     expect(card).toContain("reload");
@@ -221,7 +221,7 @@ describe("administration on a phone, mounted", () => {
     expect($("button.arm", sheet).classList.contains("armed")).toBe(true);
     click($("button.arm", sheet));
 
-    await vi.waitFor(() => expect($("[data-ad=systems] .ad-said.ok")).not.toBeNull());
+    await until("waiting for $(\"[data-ad=systems] .ad-said.ok\")).not.toBeNull()", holds(() => expect($("[data-ad=systems] .ad-said.ok")).not.toBeNull()));
     expect(dialog("Delete Aunt May’s Cottage now")?.closest(".p-sheet-layer.open") ?? null).toBeNull();
     const said = text($("[data-ad=systems] .ad-said.ok"));
     expect(said).toContain("Aunt May’s Cottage is gone for good");

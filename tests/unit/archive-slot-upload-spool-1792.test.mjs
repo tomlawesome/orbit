@@ -34,8 +34,6 @@ const HOUSEHOLD_B = "22222222-2222-4222-8222-222222222222";
 const HOUSEHOLD_C = "33333333-3333-4333-8333-333333333333";
 const HOUSEHOLD_D = "44444444-4444-4444-8444-444444444444";
 
-const realImmediate = globalThis.setImmediate;
-
 const mocks = vi.hoisted(() => ({
   readSession: vi.fn(),
   requireSession: vi.fn(),
@@ -221,7 +219,8 @@ function fakeClock() {
 }
 
 /** One real turn of the event loop, so file-system work in flight can complete. */
-const turn = () => new Promise((resolve) => realImmediate(resolve));
+// eslint-disable-next-line no-restricted-syntax -- one event-loop turn waiting for no duration, taken with setImmediate because the fake clock covers setTimeout
+const turn = () => new Promise((resolve) => setImmediate(resolve));
 
 async function settle(turns = 20) {
   for (let index = 0; index < turns; index += 1) await turn();
@@ -387,6 +386,7 @@ describe("R1: a slow upload does not hold the archive slot", () => {
     const trickle = new ReadableStream({
       async pull(controller) {
         if (offset >= request.bytes.length) { controller.close(); return; }
+        // eslint-disable-next-line no-restricted-syntax -- fixture timer on the fake clock: the trickling body's pause
         if (offset > 0) await new Promise((resolve) => setTimeout(resolve, 20_000));
         const end = offset === 0 ? request.fileStart : Math.min(offset + KIB, request.bytes.length);
         controller.enqueue(new Uint8Array(request.bytes.subarray(offset, end)));

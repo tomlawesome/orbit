@@ -49,3 +49,18 @@ export function until(label, condition, { unless } = {}) {
 export function nextTurn() {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
+
+/**
+ * Turn an assertion (a function that throws until the state is right) into a
+ * condition for until(): true once it stops throwing, false while it throws.
+ */
+export function holds(assertion) {
+  return async () => {
+    try {
+      await assertion();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+}
