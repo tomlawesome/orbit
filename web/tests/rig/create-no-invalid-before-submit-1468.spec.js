@@ -3,8 +3,8 @@ import { expect, test } from "@playwright/test";
 import { APP } from "../fidelity/pocket-states.js";
 import { nameTheEntry } from "./chooser-support.js";
 
-/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
-const LIMIT_10S_MS = 10_000;
+/** How long the create form's server answer may take to be counted; value unchanged by #2039, its own reason not recorded. */
+const ANSWER_ARRIVES_MS = 10_000;
 
 /*
  * #1468 test-bed defect: "The submitted data is invalid" showed above Add, on
@@ -41,7 +41,7 @@ test("naming the entry and picking a section shows no 'submitted data is invalid
   if (onPhone()) await page.getByRole("textbox", { name: "name", exact: true }).fill("Boiler service");
   else { await page.locator("#card[data-ready]").waitFor({ state: "attached" }); await nameTheEntry(page, "Boiler service"); }
   await page.getByRole("group", { name: /^section/ }).getByRole("button", { name: "Home" }).click();
-  await expect.poll(() => answered, { timeout: LIMIT_10S_MS }).toBeGreaterThan(0);
+  await expect.poll(() => answered, { timeout: ANSWER_ARRIVES_MS }).toBeGreaterThan(0);
   /* the answer is in the page, and two frames have painted since: whatever it shows is shown */
   await expect.poll(() => received).toBeGreaterThan(0);
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(undefined)))));

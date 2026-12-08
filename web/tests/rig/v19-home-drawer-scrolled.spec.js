@@ -4,10 +4,12 @@ import { renderedFrames } from "../../../tests/e2e/support/frames";
 import { settled } from "../../../tests/e2e/support/keyboard";
 import { APP, RIG_EXPECT_MS, onPhone, signedIn } from "./a11y-support.js";
 
-/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
-const LIMIT_120S_MS = 120_000;
-const LIMIT_500_MS = 500;
-const LIMIT_10S_MS = 10_000;
+/** One wheel attempt inside toPass: the row must be in view within it, else wheel again. */
+const WHEEL_ATTEMPT_MS = 500;
+/** The whole wheel-until-manifest-in-view loop (toPass). */
+const WHEEL_TO_MANIFEST_MS = 10_000;
+/** The per-test limit of this describe, longer than the rig's 60 s for its scrolled-drawer journeys; value unchanged by #2039, its own reason not recorded. */
+const DRAWER_SCROLLED_TEST_MS = 120_000;
 
 /** @typedef {import("@playwright/test").Page} Page */
 
@@ -46,7 +48,7 @@ test.use({ baseURL: APP });
    renderer, and far fewer on a loaded runner, so 60 frames outlasted the test
    there (#1615, #1611, #1693). A test needs several passes, so the timeout
    stays raised. */
-test.describe.configure({ timeout: LIMIT_120S_MS });
+test.describe.configure({ timeout: DRAWER_SCROLLED_TEST_MS });
 
 test.beforeEach(({}, testInfo) => {
   test.skip(onPhone(testInfo), "the north star's drawer is the desk's; the pocket's north star is a link to Add");
@@ -65,8 +67,8 @@ async function wheelToManifest(page) {
   const manifest = page.locator("#manifest-top");
   await expect(async () => {
     await page.mouse.wheel(0, 600);
-    await expect(manifest).toBeInViewport({ timeout: LIMIT_500_MS });
-  }).toPass({ timeout: LIMIT_10S_MS });
+    await expect(manifest).toBeInViewport({ timeout: WHEEL_ATTEMPT_MS });
+  }).toPass({ timeout: WHEEL_TO_MANIFEST_MS });
 }
 
 /** The window's scroll position once it has stopped moving (20 frames the page
@@ -307,7 +309,7 @@ async function homeWithRowOpenedThenScrolledOn(page) {
   await page.mouse.move((viewport?.width ?? 1280) / 2, (viewport?.height ?? 800) / 2);
   await expect(async () => {
     await page.mouse.wheel(0, 300);
-    await expect(row).toBeInViewport({ timeout: LIMIT_500_MS });
+    await expect(row).toBeInViewport({ timeout: WHEEL_ATTEMPT_MS });
   }).toPass({ timeout: RIG_EXPECT_MS });
   await restingScrollY(page);
   /* #1717: the farthest the page can scroll once the row is closed again. The

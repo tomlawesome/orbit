@@ -3,8 +3,8 @@ import { expect, test } from "@playwright/test";
 import { APP, onPhone } from "./a11y-support.js";
 import { openRow } from "../fidelity/pocket-states.js";
 
-/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
-const LIMIT_9S_MS = 9_000;
+/** How long the warning moment may take to clear after a leave press; value unchanged by #2039, its own reason not recorded. */
+const WARN_MOMENT_CLEARS_MS = 9_000;
 
 /*
  * THE HOUSEHOLD PAGE'S MEMBER ACTS, AS A PERSON SEES THEM (#1354 part 2), written
@@ -294,11 +294,11 @@ test.describe("the owner cannot leave", () => {
       await row.getByRole("button", { name: "Leave Harlow Home" }).click();
       await said(page, "an owner can’t leave · hand the system over first");
       await expect(page.locator(".hh-moment.warn")).toBeVisible();
-      await expect(page.locator(".hh-moment.warn")).toHaveCount(0, { timeout: LIMIT_9S_MS });
+      await expect(page.locator(".hh-moment.warn")).toHaveCount(0, { timeout: WARN_MOMENT_CLEARS_MS });
     } else {
       await page.getByRole("button", { name: "leave this system" }).click();
       await said(page, "an owner can’t be removed and can’t leave — hand the system over first");
-      await expect(page.locator(".moment.warn")).toHaveCount(0, { timeout: LIMIT_9S_MS });
+      await expect(page.locator(".moment.warn")).toHaveCount(0, { timeout: WARN_MOMENT_CLEARS_MS });
     }
     expect(sent).toEqual([]);
   });

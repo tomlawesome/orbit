@@ -7,8 +7,8 @@ import { installClock, playFor, playWhile } from "./clock-support.js";
 import { afterSentRequests } from "./request-order-support.js";
 import { guardedRoute } from "./workspace-writes.js";
 
-/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
-const LIMIT_90S_MS = 90_000;
+/** The per-test limit of this describe, longer than the rig's 60 s for the archive journeys; value unchanged by #2039, its own reason not recorded. */
+const ARCHIVE_JOURNEY_TEST_MS = 90_000;
 
 /*
  * #1002: the desk archive card (DeskArchive.svelte, which reuses
@@ -170,7 +170,7 @@ async function openCard(page, phone) {
 }
 
 test.describe("the export as a background job (#1774)", () => {
-  test.describe.configure({ timeout: LIMIT_90S_MS });
+  test.describe.configure({ timeout: ARCHIVE_JOURNEY_TEST_MS });
 
   test("start: queued at once with no download, then the writing line with its numbers, then ready with one download and (pocket) the toast once", async ({ page }, testInfo) => {
     const phone = onPhone(testInfo);

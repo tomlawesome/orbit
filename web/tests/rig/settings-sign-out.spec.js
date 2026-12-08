@@ -2,8 +2,8 @@ import { expect, test } from "@playwright/test";
 
 import { APP, onPhone, RIG_EXPECT_MS, signedIn } from "./a11y-support.js";
 
-/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
-const LIMIT_30S_MS = 30_000;
+/** How long the dusk and the return from the provider to /logout may take (#1439); value unchanged by #2039, its own reason not recorded. */
+const SIGN_OUT_SETTLES_MS = 30_000;
 
 /** @typedef {import("@playwright/test").Page} Page */
 /** @typedef {import("@playwright/test").Locator} Locator */
@@ -139,8 +139,8 @@ for (const leaving of LEAVING) {
     await expect.poll(() => page.evaluate(() => {
       const d = document.getElementById("dusk");
       return d ? getComputedStyle(d).opacity : "absent";
-    }).catch(() => "navigating"), { message: "#1439: the dusk never arrived", timeout: LIMIT_30S_MS }).toBe("1");
-    await expect(page, "#1439: the sign-out never came back from the provider to /logout").toHaveURL(/\/logout$/u, { timeout: LIMIT_30S_MS });
+    }).catch(() => "navigating"), { message: "#1439: the dusk never arrived", timeout: SIGN_OUT_SETTLES_MS }).toBe("1");
+    await expect(page, "#1439: the sign-out never came back from the provider to /logout").toHaveURL(/\/logout$/u, { timeout: SIGN_OUT_SETTLES_MS });
     expect(new URL(page.url()).origin, "the way back is Orbit's own /logout, not the provider's").toBe(new URL(APP).origin);
     await expect(page.getByRole("link", { name: "Sign back in" })).toBeVisible({ timeout: RIG_EXPECT_MS });
 

@@ -5,8 +5,8 @@ import { expect, test } from "@playwright/test";
 import { gotoCreate } from "../../../tests/e2e/support/keyboard";
 import { APP, door, onPhone, RIG_EXPECT_MS, settle, signedIn } from "./a11y-support.js";
 
-/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
-const LIMIT_30S_MS = 30_000;
+/** How long sign-out may take to reach /logout; value unchanged by #2039, its own reason not recorded. */
+const LOGOUT_ARRIVES_MS = 30_000;
 
 /** @typedef {import("@playwright/test").Locator} Locator */
 /** @typedef {import("@playwright/test").Page} Page */
@@ -337,7 +337,7 @@ test.describe("#496 screen-reader walkthrough of the core journeys", () => {
     }
     /* the descent plays before /logout (the stack suite allowed 30 s; the recorded flake was this wait,
        #1637). The test's own limit sits above the wait so a hang fails here, on the wait. */
-    await expect(page).toHaveURL(/\/logout$/, { timeout: LIMIT_30S_MS });
+    await expect(page).toHaveURL(/\/logout$/, { timeout: LOGOUT_ARRIVES_MS });
     await expect(page.getByRole("link", { name: "Sign back in" })).toBeVisible({ timeout: RIG_EXPECT_MS });
     expect(revoked, "the sign-out control sent the logout request, once").toBe(1);
 

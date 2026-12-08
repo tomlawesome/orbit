@@ -13,9 +13,10 @@ import {
 } from "../../../tests/e2e/support/keyboard";
 import { APP, door, onPhone, rememberWrites, RIG_EXPECT_MS, signedIn } from "./a11y-support.js";
 
-/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
-const LIMIT_10S_MS = 10_000;
-const LIMIT_30S_MS = 30_000;
+/** How long a sign-in redirect or the save control may take to be ready; value unchanged by #2039, its own reason not recorded. */
+const KEYBOARD_STEP_MS = 10_000;
+/** How long sign-out may take to reach /logout or the provider; value unchanged by #2039, its own reason not recorded. */
+const SIGN_OUT_SETTLES_MS = 30_000;
 
 /* The rig's waits (RIG_EXPECT_MS here; the 60 s test limit is the config's, #1964): the stack's explicit long waits are gone with its sign-in, but the host is shared. */
 const expect = baseExpect.configure({ timeout: RIG_EXPECT_MS });
@@ -182,7 +183,7 @@ test("arrive: the sign-in door opens by Tab and Enter alone", async ({ page }) =
      beat, asking to come back to where the reader was. */
   const request = await handedOff;
   expect(new URL(request.url()).searchParams.get("returnTo"), "sign-in: the press asks to return to the door's own address").toBe("/");
-  await page.waitForURL((url) => !url.pathname.startsWith("/login") && url.pathname !== "/", { timeout: LIMIT_10S_MS });
+  await page.waitForURL((url) => !url.pathname.startsWith("/login") && url.pathname !== "/", { timeout: KEYBOARD_STEP_MS });
 });
 
 test("home: every control is reachable, focus is visible, and Tab is not trapped", async ({ page }) => {
@@ -301,7 +302,7 @@ test("item drawer: rescheduling, snooze and the way back work by keyboard", asyn
      `refused`); until then the button is aria-disabled (still in the Tab order,
      #1327) and Enter on it does nothing */
   const save = drawer.getByRole("group", { name: `Editing ${ITEM_TITLE}` }).getByRole("button", { name: "save" });
-  await expect(save).toBeEnabled({ timeout: LIMIT_10S_MS }).catch(async () => {
+  await expect(save).toBeEnabled({ timeout: KEYBOARD_STEP_MS }).catch(async () => {
     throw new Error(`item drawer: save stayed disabled; the drawer read: ${await drawer.innerText()}`);
   });
   await tabTo(page, { tag: "BUTTON", textIncludes: "save" }, { screen: "item drawer, editing" });
@@ -452,7 +453,7 @@ test("sign out: the one-press control ends the session by keyboard alone", async
   expect(signOut?.focusVisible, "home: the sign-out control has no visible focus indicator").toBe(true);
   await page.keyboard.press("Enter"); // revokes the session, then plays the descent (one press: owner, 2026-10-06)
 
-  await expect(page).toHaveURL(/\/logout$/, { timeout: LIMIT_30S_MS });
+  await expect(page).toHaveURL(/\/logout$/, { timeout: SIGN_OUT_SETTLES_MS });
   await expect(page.getByRole("link", { name: "Sign back in" })).toBeVisible();
   expect(revoked, "sign out: the logout request was never sent").toBe(1);
   const session = await page.evaluate(async () => {
@@ -482,7 +483,7 @@ test("sign out: home passes the provider's logout address from the answer on to 
   await tabTo(page, { selector: ".signout" }, { screen: "home account panel" });
   await page.keyboard.press("Enter");
 
-  await expect(page).toHaveURL(PROVIDER, { timeout: LIMIT_30S_MS });
+  await expect(page).toHaveURL(PROVIDER, { timeout: SIGN_OUT_SETTLES_MS });
   expect(revoked, "sign out: the logout request was never sent").toBe(1);
 });
 

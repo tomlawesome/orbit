@@ -2,8 +2,8 @@ import { expect, test } from "@playwright/test";
 
 import { APP, RIG_EXPECT_MS, onPhone, signedIn } from "./a11y-support.js";
 
-/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
-const LIMIT_10S_MS = 10_000;
+/** How long the kit sheet may take to open at the tour's "Your sky" step; value unchanged by #2039, its own reason not recorded. */
+const KIT_SHEET_OPENS_MS = 10_000;
 
 /** @typedef {import("@playwright/test").Page} Page */
 
@@ -83,7 +83,7 @@ test("a first-time reader gets the film, works its transport, and a second arriv
 
     /* §4.4: docking to the top edge while a kit sheet is up. */
     await jump(page, 10); /* "Your sky" */
-    await expect(page.locator(".p-sheet-layer.open")).toBeVisible({ timeout: LIMIT_10S_MS });
+    await expect(page.locator(".p-sheet-layer.open")).toBeVisible({ timeout: KIT_SHEET_OPENS_MS });
     await expect(transport).toHaveClass(/\btop\b/);
   }
 

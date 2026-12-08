@@ -5,9 +5,10 @@ import { cardLayerSamples, watchCardLayer } from "../../../tests/e2e/support/car
 import { APP, door } from "./a11y-support.js";
 import { installClock, waitFor } from "./clock-support.js";
 
-/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
-const LIMIT_10S_MS = 10_000;
-const LIMIT_30S_MS = 30_000;
+/** How long a click at the control's centre may take to land on the control. */
+const CENTRE_CLICK_MS = 10_000;
+/** How long the arrival after local sign-in may take on a busy runner (#1962); value unchanged by #2039, its own reason not recorded. */
+const SIGN_IN_ARRIVAL_MS = 30_000;
 
 /** @typedef {import("@playwright/test").Page} Page */
 /** @typedef {import("@playwright/test").Locator} Locator */
@@ -96,7 +97,7 @@ async function expectClickReaches(page, control, where) {
     if (!hit) return "nothing at the control's centre";
     if (hit.closest(".ringcard")) return "the sign-in card layer";
     return element === hit || element.contains(hit) ? "the control" : `something else: <${hit.tagName.toLowerCase()} class="${hit.className}">`;
-  }), { message: `${where}: a click at the control's centre`, timeout: LIMIT_10S_MS }).toBe("the control");
+  }), { message: `${where}: a click at the control's centre`, timeout: CENTRE_CLICK_MS }).toBe("the control");
 }
 
 test("no sign-in card sits over the climb, or the drawer it lands on", async ({ page }) => {
@@ -123,7 +124,7 @@ test("no sign-in card sits over the climb, or the drawer it lands on", async ({ 
   await page.fill("#idpassword", "a fixture password");
   await page.locator("#idbtn").click();
 
-  await expect(page).toHaveURL(/\/\?arrival=newcomer/, { timeout: LIMIT_30S_MS });
+  await expect(page).toHaveURL(/\/\?arrival=newcomer/, { timeout: SIGN_IN_ARRIVAL_MS });
   await untilBodyClassSeen(page, "showwarp");
   await expect(page.locator(".nf")).toBeAttached();
   /* mid-climb */
@@ -168,7 +169,7 @@ test("no sign-in card sits over the chooser and the count", async ({ page }) => 
   await door("login", "local-card")(page);
   await page.goto("/?arrival=newcomer");
 
-  await expect(page.getByRole("heading", { name: "where do you belong?" })).toBeVisible({ timeout: LIMIT_30S_MS });
+  await expect(page.getByRole("heading", { name: "where do you belong?" })).toBeVisible({ timeout: SIGN_IN_ARRIVAL_MS });
   await expect(page.locator("body")).toHaveClass(/\bbelong\b/);
   await expect(page.locator(".nf .disc")).toBeVisible();
   await expectNoCardLayer(page, "the chooser");

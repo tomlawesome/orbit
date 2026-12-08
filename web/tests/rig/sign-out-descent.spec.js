@@ -3,10 +3,12 @@ import { expect, test } from "@playwright/test";
 import { APP, onPhone, signedIn } from "./a11y-support.js";
 import { installClock, playWhile, waitFor } from "./clock-support.js";
 
-/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
-const LIMIT_60S_MS = 60_000;
-const LIMIT_30S_MS = 30_000;
-const LIMIT_150S_MS = 150_000;
+/** How long the descent film may take to start playing (the orb to appear); value unchanged by #2039, its own reason not recorded. */
+const DESCENT_PLAYS_MS = 60_000;
+/** How long each step of sign-out (dusk, menu closing, /logout, page gone) may take; value unchanged by #2039, its own reason not recorded. */
+const SIGN_OUT_SETTLES_MS = 30_000;
+/** How long the launch film may take to end (body loses .launching) in page time; value unchanged by #2039, its own reason not recorded. */
+const LAUNCH_ENDS_MS = 150_000;
 
 /** @typedef {import("@playwright/test").Page} Page */
 
@@ -159,7 +161,7 @@ async function openMenu(page, desk, pocketOrb) {
     const box = orb?.getBoundingClientRect();
     const hit = box && box.width ? document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) : null;
     return Boolean(orb && hit && (orb === hit || orb.contains(hit)));
-  }, desk ? "button.orb" : pocketOrb, { timeout: LIMIT_60S_MS, pace: PACE });
+  }, desk ? "button.orb" : pocketOrb, { timeout: DESCENT_PLAYS_MS, pace: PACE });
   if (desk) {
     await page.locator("button.orb").click();
     const menu = page.locator("#account");
@@ -181,7 +183,7 @@ const duskArrives = async (page, tag) => {
   await expect.poll(() => page.evaluate(() => {
     const d = document.getElementById("dusk");
     return d ? getComputedStyle(d).opacity : "absent";
-  }), { message: `${tag}: the dusk never arrived`, timeout: LIMIT_30S_MS }).toBe("1");
+  }), { message: `${tag}: the dusk never arrived`, timeout: SIGN_OUT_SETTLES_MS }).toBe("1");
 };
 
 for (const size of WIDTHS) {
@@ -204,7 +206,7 @@ for (const size of WIDTHS) {
          flight's world on that same page, as the owner's had. */
       await page.addInitScript(() => sessionStorage.setItem("orbit-launch", "departed"));
       await playWhile(page, () => signedIn("/home", "rest")(page), { pace: PACE });
-      await waitFor(page, () => !document.body.classList.contains("launching"), undefined, { timeout: LIMIT_150S_MS });
+      await waitFor(page, () => !document.body.classList.contains("launching"), undefined, { timeout: LAUNCH_ENDS_MS });
       page.on("pageerror", (e) => errors.push(String(e)));
       const { menu, signOut } = await openMenu(page, desk, "#morb");
       await menu.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
@@ -219,11 +221,11 @@ for (const size of WIDTHS) {
          world in software that was past the default 5 s (#1716), so the end
          state is waited for as long as the dusk is */
       await untilMenuGone(page, desk, desk ? "#account" : '.p-sheet-layer:has(nav[aria-label="Go to"])');
-      if (desk) await expect.soft(menu, "#1262: the menu is still open after sign-out started").not.toHaveClass(/open/, { timeout: LIMIT_30S_MS });
-      else await expect(menu, "#1262: the menu is still open after sign-out started").toBeHidden({ timeout: LIMIT_30S_MS });
+      if (desk) await expect.soft(menu, "#1262: the menu is still open after sign-out started").not.toHaveClass(/open/, { timeout: SIGN_OUT_SETTLES_MS });
+      else await expect(menu, "#1262: the menu is still open after sign-out started").toBeHidden({ timeout: SIGN_OUT_SETTLES_MS });
       await duskArrives(page, "#1262");
       await untilLogout(page);
-      await expect(page, "#1262: the address never became /logout").toHaveURL(/\/logout$/, { timeout: LIMIT_30S_MS });
+      await expect(page, "#1262: the address never became /logout").toHaveURL(/\/logout$/, { timeout: SIGN_OUT_SETTLES_MS });
       await expect(page.getByRole("link", { name: "Sign back in" })).toBeVisible();
 
       const drawn = await page.evaluate(() => /** @type {any} */ (window).__descent ?? null);
@@ -299,9 +301,9 @@ for (const size of WIDTHS.filter((s) => s.label !== "narrow desk")) {
        .page, the phone's main), and at least one must be drawn at all, or
        a width whose other dialect is display:none would pass for nothing. */
     await waitFor(page, pageOverDusk, "gone", { timeout: JOURNEY_MS, pace: PACE });
-    await expect.poll(() => page.evaluate(pageOverDusk, null), { message: "#1253: the page is still showing over the dusk", timeout: LIMIT_30S_MS }).toBe("gone");
+    await expect.poll(() => page.evaluate(pageOverDusk, null), { message: "#1253: the page is still showing over the dusk", timeout: SIGN_OUT_SETTLES_MS }).toBe("gone");
     await untilLogout(page);
-    await expect(page, "#1253: the address never became /logout").toHaveURL(/\/logout$/, { timeout: LIMIT_30S_MS });
+    await expect(page, "#1253: the address never became /logout").toHaveURL(/\/logout$/, { timeout: SIGN_OUT_SETTLES_MS });
     await expect(page.getByRole("link", { name: "Sign back in" })).toBeVisible();
 
     const drawn = await page.evaluate(() => /** @type {any} */ (window).__descent ?? null);
