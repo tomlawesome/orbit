@@ -109,7 +109,13 @@ if (mode && argv[0] === "compose" && argv.includes("run") && argv.includes("orbi
   if (mode === "hang" || mode === "hang-early") {
     if (mode === "hang-early") {
       fs.writeFileSync(env.FAKE_STATE_DIR + "/oneoff-early", String(process.pid));
-      while (!fs.existsSync(env.FAKE_STATE_DIR + "/go")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      // Ends with its parent (the installer), so a test that fails before dropping go leaves nothing polling.
+      const parent = process.ppid;
+      const parentAlive = () => { try { process.kill(parent, 0); return true; } catch { return false; } };
+      while (!fs.existsSync(env.FAKE_STATE_DIR + "/go")) {
+        if (!parentAlive()) process.exit(1);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      }
     }
     fs.writeFileSync(env.FAKE_STATE_DIR + "/oneoff-started", String(process.pid));
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);

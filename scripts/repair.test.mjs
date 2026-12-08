@@ -5964,12 +5964,12 @@ describe("scripts/repair.sh EXIT trap (issue #383 finding 4)", () => {
     const testWait = join(dirname(fileURLToPath(import.meta.url)), "test-wait.sh");
     writeFileSync(
       join(shimDir, "mkdir"),
-      ['#!/usr/bin/env bash', '/bin/mkdir "$@"; rc=$?', `case "$*" in *.orbit-repair-recovery.*) source '${testWait}'; wait_for_path '${go}';; esac`, 'exit "$rc"'].join("\n"),
+      ['#!/usr/bin/env bash', '/bin/mkdir "$@"; rc=$?', `case "$*" in *.orbit-repair-recovery.*) source '${testWait}'; wait_for_path '${go}' "$PPID";; esac`, 'exit "$rc"'].join("\n"),
       { mode: 0o755 },
     );
     writeFileSync(
       join(shimDir, "mktemp"),
-      ['#!/usr/bin/env bash', 'created="$(/usr/bin/mktemp "$@")" || exit', "printf '%s\\n' \"$created\"", `case "$created" in *.orbit-repair-recovery.*) source '${testWait}'; wait_for_path '${go}';; esac`].join("\n"),
+      ['#!/usr/bin/env bash', 'created="$(/usr/bin/mktemp "$@")" || exit', "printf '%s\\n' \"$created\"", `case "$created" in *.orbit-repair-recovery.*) source '${testWait}'; wait_for_path '${go}' "$PPID";; esac`].join("\n"),
       { mode: 0o755 },
     );
 
