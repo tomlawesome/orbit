@@ -261,12 +261,14 @@ export async function enterSpecFile(options: {
   for (;;) {
     /* #2039: no limit of the poll's own; the hook's timeout
        (GATE_HOOK_TIMEOUT_MS) ends a wait and until() names it in the report. */
-    const verdict = await until(() => `the other workers' files to end at the reset gate (#1080): ${JSON.stringify(withGate((gate) => gate.attending))} is still inside a spec file`, () => {
+    let holders = "{}";
+    const verdict = await until(() => `the other workers' files to end at the reset gate (#1080): ${holders} is still inside a spec file`, () => {
       const answer = withGate((gate) => {
         /* Leaving my own previous file's teardown behind is the first thing I
            do, so a worker moving from one file to the next never blocks the
            reset it is itself waiting for. */
         delete gate.attending[worker];
+        holders = JSON.stringify(gate.attending);
         if (due && !gate.resetWanted) gate.resetWanted = due;
         due = null;
 
