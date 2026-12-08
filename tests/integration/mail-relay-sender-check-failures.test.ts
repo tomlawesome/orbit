@@ -656,10 +656,14 @@ describe("M-R8: a send attempt counts when it starts, and the mailer call holds 
 
   it("a second press while the first is stuck in the mailer is refused sender_check_too_soon, not queued behind it", async () => {
     mail.mode = "stall";
+    /* A deadline nothing here reaches: only the test's release can free the mailer, so an answer below came while it was stuck. */
+    setSenderSendDeadlineForTests(10 * 60 * SECOND);
     const first = outcomeOf(requestSenderCheck(fixture.users.member.id));
     let second: Promise<Outcome> | undefined;
     try {
       await untilMailerHasTheMessage();
+      // The first press answered while its mail is still stuck: it holds no lock across the mailer.
+      expect(await first).toEqual({ ok: true });
 
       second = outcomeOf(requestSenderCheck(fixture.users.member.id));
       // A press queued behind the stuck one would never answer: the test's own limit ends it.
@@ -674,13 +678,17 @@ describe("M-R8: a send attempt counts when it starts, and the mailer call holds 
   it("the relay settings read for that member resolves while the mailer is stuck", async () => {
     await turnMailInOn();
     mail.mode = "stall";
+    /* A deadline nothing here reaches: only the test's release can free the mailer, so an answer below came while it was stuck. */
+    setSenderSendDeadlineForTests(10 * 60 * SECOND);
     const first = outcomeOf(requestSenderCheck(fixture.users.member.id));
     let reading: Promise<unknown> | undefined;
     try {
       await untilMailerHasTheMessage();
+      // The press answered while its mail is still stuck: it holds no lock across the mailer.
+      expect(await first).toEqual({ ok: true });
 
       reading = readRelaySettings(memberActor());
-      // A read held up by the stuck mailer would never answer: the test's own limit ends it.
+      // A read held up by the stuck mailer would never answer (nothing frees it but the release below): the test's own limit ends it.
       const result = await reading.then(() => "read" as const);
 
       expect(result).toBe("read");

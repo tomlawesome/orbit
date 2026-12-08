@@ -85,7 +85,10 @@ const page = (path: string) => get(path, { accept: "text/html" });
 
 async function waitUntilAnswering(): Promise<void> {
   const exited = new Promise<string>((resolve) => {
-    child?.once("exit", (code) => resolve(`the app exited with ${code} before it answered; output:\n${output}`));
+    const gone = (code: number | null) => resolve(`the app exited with ${code} before it answered; output:\n${output}`);
+    // One that already left will not say so again.
+    if (child && (child.exitCode !== null || child.signalCode !== null)) gone(child.exitCode);
+    else child?.once("exit", gone);
   });
   await until("the app answers /api/health", () => new Promise<boolean>((resolve) => {
     const request = http.get({ host: "127.0.0.1", port, path: "/api/health", agent: false }, (response) => {

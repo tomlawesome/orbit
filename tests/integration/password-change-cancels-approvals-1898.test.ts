@@ -59,10 +59,13 @@ beforeEach(async () => {
   await setUpSending(administrator.id);
 });
 
-/** Jumps the clock a second on (the Date stays frozen there until the test ends), so the next stamp is later than every earlier one without waiting for time to pass (#2039). */
-function moveClockOn() {
+/**
+ * Moves the clock (the Date stays frozen there until the test ends) instead of waiting for time to pass (#2039).
+ * Forward, it orders later stamps after earlier ones. An approval's own created_at is the database's now(), which no fake Date reaches, so a password change that must come BEFORE an approval moves the clock back, and one that must come AFTER it moves it forward.
+ */
+function moveClock(byMs: number) {
   vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(Date.now() + 1_000);
+  vi.setSystemTime(Date.now() + byMs);
 }
 
 afterEach(async () => {
@@ -217,10 +220,11 @@ describe("a password change cancels pending sign-in approvals (#1898)", () => {
 
   it("control: an approval asked for after the change still works", async () => {
     const account = await seedAccount("control");
+    // The password changes a minute before the approval's own (database) creation time.
+    moveClock(-60_000);
     const { token } = await issueSetupToken(account.id, "recovery");
     expect((await post(consumeSetup, "/api/auth/local/setup", { token, password: NEW_PASSWORD })).status).toBe(200);
     await getDb().delete(sessions).where(eq(sessions.userId, account.id));
-    moveClockOn();
     mail.sent.length = 0;
 
     const typed = await typePassword(account.email, NEW_PASSWORD);
@@ -236,7 +240,7 @@ describe("a password change cancels pending sign-in approvals (#1898)", () => {
     // password change leaves the new password unmarked"); this holds it for the cancelled case too.
     const account = await seedAccount("not-me");
     const pending = await leaveAnApprovalPending(account.email);
-    moveClockOn();
+    moveClock(1_000);
     const { token } = await issueSetupToken(account.id, "recovery");
     expect((await post(consumeSetup, "/api/auth/local/setup", { token, password: NEW_PASSWORD })).status).toBe(200);
 

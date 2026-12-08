@@ -39,6 +39,7 @@ const FACTS = { userAgent: null, clientAddress: null };
 let fixture: IntegrationFixture;
 let delivered: string[];
 
+/* A real wait (#2039, kept): this delay holds the first caller inside the mailer while the others race it. A gate that waits for N callers to arrive cannot replace it: a correct build refuses or queues the others (a fix may hold its lock across the send), so they never all reach the mailer, and the same mailer serves tests with one caller and with many. */
 const slowMailer = {
   async sendEmail(notification: SmtpNotification) {
     await new Promise((resolve) => setTimeout(resolve, MAIL_DELAY_MS));

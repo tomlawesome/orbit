@@ -76,7 +76,10 @@ function post(path: string, headers: Record<string, string>): Promise<Answer> {
 /** Resolves once `/api/health` answers on `targetPort`; ends with the reason if `app` exits first. */
 function answersHealth(targetPort: number, app: ChildProcess, collected: () => string): Promise<unknown> {
   const exited = new Promise<string>((resolve) => {
-    app.once("exit", (code) => resolve(`the app exited with ${code} before it answered; output:\n${collected()}`));
+    const gone = (code: number | null) => resolve(`the app exited with ${code} before it answered; output:\n${collected()}`);
+    // One that already left will not say so again.
+    if (app.exitCode !== null || app.signalCode !== null) gone(app.exitCode);
+    else app.once("exit", gone);
   });
   return until("the app answers /api/health", () => new Promise<boolean>((resolve) => {
     const request = http.get({ host: "127.0.0.1", port: targetPort, path: "/api/health" }, (response) => {
