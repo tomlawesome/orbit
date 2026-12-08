@@ -189,31 +189,6 @@
       "count": 1
     }
   },
-  "web/tests/fidelity/capture-docs-screenshots.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "web/tests/fidelity/door-station.spec.js": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "web/tests/fidelity/launch-timing.spec.js": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "web/tests/fidelity/pocket-review-shots.spec.js": {
-    "no-restricted-properties": {
-      "count": 1
-    }
-  },
-  "web/tests/fidelity/tour-pocket-webkit.spec.js": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
   "web/tests/rig/clock-support.js": {
     "no-restricted-syntax": {
       "count": 2
@@ -340,16 +315,6 @@
   "web/tests/rig/v19-tour.spec.js": {
     "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "web/tests/rolldown-repro/run.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "web/tests/rolldown-repro/run.sigint.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
     }
   }
 }
