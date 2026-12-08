@@ -85,7 +85,7 @@
       "deny": [
         "@source_only"
       ],
-      "shards": 2
+      "shards": 3
     },
     "fast_coverage": {
       "deny": [

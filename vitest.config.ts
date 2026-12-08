@@ -44,7 +44,7 @@ const sharedAliases = {
   ),
 };
 
-// A CI `fast` shard (#1933 103a), e.g. "1/2": see reporters and thresholds below.
+// A CI `fast` shard (#1933 103a), e.g. "1/3": see reporters and thresholds below.
 const sharded = Boolean(process.env.ORBIT_TEST_SHARD);
 
 // Written as a typed constant rather than inline: `project` below is declared
@@ -265,7 +265,7 @@ const test: TestUserConfig = {
       "web/src/lib/door/**",
       "web/src/**/*.d.ts",
     ],
-    // A shard's own report covers half the suite, so it writes only the
+    // A shard's own report covers part of the suite, so it writes only the
     // summary line; the merge run writes the three as an unsharded run does.
     reporter: sharded ? ["text-summary"] : ["text-summary", "json-summary", "html"],
     reportsDirectory: "coverage",
@@ -278,7 +278,7 @@ const test: TestUserConfig = {
     // nested src/server/documents/** beside src/server/** is fine.
     //
     // Off in a shard run only (#1933 103a): Vitest enforces thresholds on every
-    // run that writes coverage, and a shard sees about half the suite. The
+    // run that writes coverage, and a shard sees only part of the suite. The
     // floors are enforced, unchanged, on the merged map: `fast_coverage`'s
     // `--merge-reports` run reads this config with no shard set.
     thresholds: sharded
