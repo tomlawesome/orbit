@@ -8,6 +8,9 @@ import { guardedRoute } from "./workspace-writes.js";
 import { INTERNAL_ERROR, SUGGESTION, rememberMailDecisions } from "./mail-support.js";
 import { pickImportance } from "./importance-support.js";
 
+/** This test stays on real time so a one-frame focus drop is caught, which outruns the rig's RIG_TEST_MS. */
+const REAL_TIME_FOCUS_TEST_MS = 120_000;
+
 /** How long focus may take to settle on an element while the page's clock runs; value unchanged by #2039, its own reason not recorded. */
 const FOCUS_HELD_MS = 60_000;
 /** A best-effort click or focus on the amend control; its failure is swallowed, so this only bounds how long it tries. */
@@ -329,7 +332,8 @@ for (const journey of JOURNEYS) {
     /* Left on real time (#1964 step 3): this test proves a focus that drops
        for a single frame is caught, and stepping the clock 120 ms at a time
        could let such a drop fall between two looks. It keeps its own limit. */
-    test.setTimeout(120_000);
+    // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: this test stays on real time so a one-frame focus drop is caught, which outruns the rig's RIG_TEST_MS
+    test.setTimeout(REAL_TIME_FOCUS_TEST_MS);
     await journey.fire(page);
     await expect(shownText(page, journey.words), `${journey.name}: the failure is shown`).toBeVisible();
     /* The end state, not a single read the instant the failure shows: focus may
@@ -561,6 +565,7 @@ test.describe("focusHeld waits for a painted frame (#1705)", () => {
     await expect(nameField).toBeFocused();
     await page.evaluate((late) => {
       window.requestAnimationFrame = (callback) =>
+        // eslint-disable-next-line no-restricted-syntax -- runs in the page: the delayed frame callback is the late frame this test is about, not a wait in the test
         /** @type {number} */ (/** @type {unknown} */ (setTimeout(() => callback(performance.now()), late)));
     }, LATE_MS);
   }

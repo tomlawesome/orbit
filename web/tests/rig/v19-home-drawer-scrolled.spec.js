@@ -4,6 +4,9 @@ import { renderedFrames } from "../../../tests/e2e/support/frames";
 import { settled } from "../../../tests/e2e/support/keyboard";
 import { APP, RIG_EXPECT_MS, onPhone, signedIn } from "./a11y-support.js";
 
+/** About 25-35 painted frames by design, and a loaded WebKit paints seconds apart. */
+const SMOOTH_SCROLL_TEST_MS = 300_000;
+
 /** One wheel attempt inside toPass: the row must be in view within it, else wheel again. */
 const WHEEL_ATTEMPT_MS = 500;
 /** The whole wheel-until-manifest-in-view loop (toPass). */
@@ -239,7 +242,8 @@ async function pressNorthStarOnce(page, restedAt, how = "click") {
 test("a smooth scroll set off as the drawer's transition ends is seen as the page moving", async ({ page }) => {
   /* about 25-35 painted frames from the press to the end of the wait, by
      design (the drawer is held for 20); a loaded WebKit paints seconds apart */
-  test.setTimeout(300_000);
+  // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: about 25-35 painted frames by design, and a loaded WebKit paints seconds apart
+  test.setTimeout(SMOOTH_SCROLL_TEST_MS);
   await homeScrolledToManifest(page);
   const restedAt = await restingScrollY(page);
   await page.evaluate(() => {

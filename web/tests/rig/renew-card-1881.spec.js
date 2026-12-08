@@ -3,6 +3,9 @@ import { expect, test } from "@playwright/test";
 import { APP, door, onPhone, signedIn } from "./a11y-support.js";
 import { installClock, playWhile, waitFor } from "./clock-support.js";
 
+/** Each test signs in on a clocked page and then reaches the renew card, longer than the rig's RIG_TEST_MS on a loaded runner. */
+const RENEW_TEST_MS = 90_000;
+
 /** How long the newcomer arrival may take to reach its URL on a busy runner; value unchanged by #2039, its own reason not recorded. */
 const ARRIVAL_URL_MS = 30_000;
 
@@ -90,7 +93,8 @@ async function expectWithinWidth(page, locator, what) {
 }
 
 test("a marked password's approved sign-in lands on the renew card, which saves and goes on", async ({ page }, testInfo) => {
-  test.setTimeout(90_000);
+  // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: each test signs in on a clocked page and then reaches the renew card, longer than the rig's RIG_TEST_MS on a loaded runner
+  test.setTimeout(RENEW_TEST_MS);
   await reachTheRenewCard(page);
   const card = page.locator(".card.renew");
 
@@ -146,7 +150,8 @@ test("a marked password's approved sign-in lands on the renew card, which saves 
 });
 
 test("the renew card answers the refused password in its own words and keeps its place", async ({ page }) => {
-  test.setTimeout(90_000);
+  // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: each test signs in on a clocked page and then reaches the renew card, longer than the rig's RIG_TEST_MS on a loaded runner
+  test.setTimeout(RENEW_TEST_MS);
   await reachTheRenewCard(page);
   await page.route("**/api/auth/local/login/new-password", (route) => route.fulfill({
     status: 400, contentType: "application/json", body: JSON.stringify({ error: { code: "password_unchanged" } }),
@@ -162,7 +167,8 @@ test("the renew card answers the refused password in its own words and keeps its
 });
 
 test("a lapsed hold turns the card into its lapsed state, with the way back to sign in", async ({ page }) => {
-  test.setTimeout(90_000);
+  // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: each test signs in on a clocked page and then reaches the renew card, longer than the rig's RIG_TEST_MS on a loaded runner
+  test.setTimeout(RENEW_TEST_MS);
   await reachTheRenewCard(page);
   await page.route("**/api/auth/local/login/new-password", (route) => route.fulfill({
     status: 400, contentType: "application/json", body: JSON.stringify({ error: { code: "password_change_lapsed" } }),
@@ -202,7 +208,8 @@ async function signedOutDoor(page) {
 const RACE = { state: "password_change_required", refusedAt: REFUSED_AT };
 
 test("a setup link whose save is answered with the hold goes to the renew step, not the front door", async ({ page }) => {
-  test.setTimeout(90_000);
+  // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: each test signs in on a clocked page and then reaches the renew card, longer than the rig's RIG_TEST_MS on a loaded runner
+  test.setTimeout(RENEW_TEST_MS);
   await installClock(page);
   await signedOutDoor(page);
   await page.route("**/api/auth/local/setup", (route) => route.fulfill({ json: RACE }));
@@ -218,7 +225,8 @@ test("a setup link whose save is answered with the hold goes to the renew step, 
 
 test("a Settings change answered with the hold goes to the renew step, and does not stay signed in", async ({ page }, testInfo) => {
   test.skip(onPhone(testInfo), "the helm's inline change is the desk's; the pocket's sheet calls the same changeMethod");
-  test.setTimeout(90_000);
+  // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: each test signs in on a clocked page and then reaches the renew card, longer than the rig's RIG_TEST_MS on a loaded runner
+  test.setTimeout(RENEW_TEST_MS);
   await installClock(page);
   await playWhile(page, () => signedIn("/settings", "any-dialect")(page));
   await page.route("**/api/auth/local/password", (route) => route.fulfill({ json: { changed: true, sessionsRevoked: 1, ...RACE } }));

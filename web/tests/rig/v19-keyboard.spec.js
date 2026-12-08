@@ -215,13 +215,13 @@ test("home: the account panel and the three drawers are light-dismiss by keyboar
 test("home: an Enter on the avatar before home goes live still opens the account panel", async ({ page }) => {
   await installKeyboardAudit(page);
   /* The read is held until the test has pressed, not for a stretch of real
-     time: `release` is called right after the press. The 20 s timer is only a
-     safety so a test that fails before pressing cannot leave the page hanging. */
+     time: `release` is called right after the press, and the `finally` below
+     calls it too, so a test that fails before pressing cannot leave the page
+     hanging. */
   /** @type {() => void} */
   let release = () => {};
   const pressed = new Promise((resolve) => {
     release = () => resolve(undefined);
-    setTimeout(release, 20_000);
   });
   await page.route("**/api/workspace", async (route) => {
     await pressed;

@@ -79,6 +79,7 @@ export async function waitFor(page, fn, arg, { timeout = 30_000, pace = 0 } = {}
       throw new Error(`not reached in ${timeout} ms of the page's own time${seen}`);
     }
     await page.clock.fastForward(STEP);
+    // eslint-disable-next-line no-restricted-syntax -- the pace is a real-time gap on purpose: the page's faked time must not race ahead of a slow network wait (see playWhile)
     if (pace) await new Promise((r) => setTimeout(r, pace));
   }
 }
@@ -110,6 +111,7 @@ export async function playWhile(page, action, { pace = 16 } = {}) {
   running.then(() => { settled = true; }, () => { settled = true; });
   while (!settled) {
     await page.clock.fastForward(STEP);
+    // eslint-disable-next-line no-restricted-syntax -- the pace is a real-time gap on purpose: the page's faked time must not race ahead of a slow network wait
     if (!settled) await new Promise((r) => setTimeout(r, pace));
   }
   return running;

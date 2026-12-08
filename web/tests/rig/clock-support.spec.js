@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 
 import { installClock, isClocked, playFor, playWhile, waitFor } from "./clock-support.js";
 
+/* eslint-disable no-restricted-syntax -- this spec tests the shared clock module: the real timers, page timers and real-time bounds it reads are the thing under test (#2039) */
+
 /*
  * The shared rig clock helper (#1964 step 3): installClock, isClocked, waitFor
  * and playFor, lifted from the film's own waitFor / playFor. A tiny page of

@@ -3,6 +3,11 @@ import { expect, test } from "@playwright/test";
 import { APP, onPhone, signedIn } from "./a11y-support.js";
 import { installClock, playWhile, waitFor } from "./clock-support.js";
 
+/** The page leaving (30 s) and /logout (30 s) follow a settle of seconds, per size and world mode. */
+const SIGN_OUT_WORLD_TEST_MS = 240_000;
+/** The page leaving (30 s) and /logout (30 s) follow a settle of seconds; the rig's RIG_TEST_MS cannot hold them. */
+const SIGN_OUT_TEST_MS = 120_000;
+
 /** How long the descent film may take to start playing (the orb to appear); value unchanged by #2039, its own reason not recorded. */
 const DESCENT_PLAYS_MS = 60_000;
 /** How long each step of sign-out (dusk, menu closing, /logout, page gone) may take; value unchanged by #2039, its own reason not recorded. */
@@ -189,7 +194,8 @@ const duskArrives = async (page, tag) => {
 for (const size of WIDTHS) {
   for (const world of [true, false]) {
     test(`sign out from home's menu reaches the dusk (${size.label}, ${world ? "world forced" : "as the browser is"})`, async ({ page }, info) => {
-      test.setTimeout(240_000);
+      // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: the page leaving (30 s) and /logout (30 s) follow a settle of seconds, per size and world mode
+      test.setTimeout(SIGN_OUT_WORLD_TEST_MS);
       const phone = onPhone(info);
       const desk = size.width >= 840;
       test.skip(phone && desk, "a phone has no desk");
@@ -273,7 +279,8 @@ for (const size of WIDTHS.filter((s) => s.label !== "narrow desk")) {
        the page leaving (30 s) and /logout (30 s), after a state that settles in
        a few seconds; the default 30 s cannot hold them, 120 s holds them all
        and the setup with room on a busy host. */
-    test.setTimeout(120_000);
+    // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: the page leaving (30 s) and /logout (30 s) follow a settle of seconds; the rig's RIG_TEST_MS cannot hold them
+    test.setTimeout(SIGN_OUT_TEST_MS);
     const phone = onPhone(info);
     const desk = size.width >= 840;
     test.skip(phone && desk, "a phone has no desk");

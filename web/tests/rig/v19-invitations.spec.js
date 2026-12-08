@@ -4,6 +4,9 @@ import { bodyClassAdds, bodyClassSeen, witnessBodyClasses } from "../../../tests
 import { door } from "./a11y-support.js";
 import { installClock, waitFor } from "./clock-support.js";
 
+/** The arrival film is FILM_MS of page time, played in real navigations beyond the rig's RIG_TEST_MS. */
+const INVITED_ARRIVAL_TEST_MS = 120_000;
+
 /*
  * #871, moved to the rig (ADR-0039, #1611) from tests/e2e/v19-invitations.spec.ts:
  * an invited reader's arrival never draws the chooser. The sky moves to the
@@ -38,7 +41,8 @@ const MOVE_MS = 40_000;
 const FILM_MS = 30_000;
 
 test("an invited reader's arrival never draws the chooser: the sky moves to the household instead (#871)", async ({ page }) => {
-  test.setTimeout(120_000);
+  // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: the arrival film is FILM_MS of page time, played in real navigations beyond the rig's RIG_TEST_MS
+  test.setTimeout(INVITED_ARRIVAL_TEST_MS);
   await installClock(page);
   await witnessBodyClasses(page);
   await door("arrival", "invited-landing-local-only")(page);
