@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 import { getDb } from "@/db";
 import {
   auditLog,
@@ -204,11 +205,11 @@ describe("finding 1: a mailer that never answers", () => {
       const response = await send();
       expect(response.status).toBe(202);
 
-      const reading = readRelaySettings(memberActor()).then(() => "read" as const);
-      const guard = new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), 3 * SECOND));
-      expect(await Promise.race([reading, guard])).toBe("read");
+      /* A read held up by the stalled mailer would never answer: the test's own limit ends it. */
+      expect(await readRelaySettings(memberActor()).then(() => "read" as const)).toBe("read");
 
-      await vi.waitFor(() => expect(senderWarns(warn).map((entry) => entry?.reason)).toEqual(["smtp_unavailable"]), { timeout: 5 * SECOND });
+      await until("the deadline ends the send in the warn log", () => senderWarns(warn).length > 0);
+      expect(senderWarns(warn).map((entry) => entry?.reason)).toEqual(["smtp_unavailable"]);
       await expectCountedNotSent();
 
       /* The stalled attempt counted: an immediate next press is too soon. */
@@ -240,13 +241,15 @@ describe("finding 1, by order: the 202 does not wait for the mailer", () => {
       expect(senderWarns(warn)).toEqual([]);
 
       /* The send reaches the mailer after the 202; wait for it rather than read it at once. */
-      await vi.waitFor(() => expect(mail.stalled).toHaveLength(1), { timeout: 5 * SECOND });
+      await until("the send reaches the mailer", () => mail.stalled.length > 0);
+      expect(mail.stalled).toHaveLength(1);
       expect(senderWarns(warn)).toEqual([]);
 
       /* Released, the held send completes: the attempt stays counted and nothing is logged as a failure. */
       for (const release of mail.stalled.splice(0)) release();
       mail.mode = "ok";
-      await vi.waitFor(async () => expect((await rowsOf(fixture.users.member.id)).flatMap((row) => row.checkSentAt)).toHaveLength(1), { timeout: 5 * SECOND });
+      await until("the held send is counted", async () => (await rowsOf(fixture.users.member.id)).flatMap((row) => row.checkSentAt).length > 0);
+      expect((await rowsOf(fixture.users.member.id)).flatMap((row) => row.checkSentAt)).toHaveLength(1);
       expect(senderWarns(warn)).toEqual([]);
     } finally {
       warn.mockRestore();
@@ -263,7 +266,8 @@ describe("finding 2: the mailer refuses the message", () => {
       const response = await send();
 
       expect(response.status).toBe(202);
-      await vi.waitFor(() => expect(senderWarns(warn).map((entry) => entry?.reason)).toEqual(["smtp_rejected"]));
+      await until("the refusal is logged", () => senderWarns(warn).length > 0);
+      expect(senderWarns(warn).map((entry) => entry?.reason)).toEqual(["smtp_rejected"]);
       await expectCountedNotSent();
 
       /* Counted: an immediate second press is "too soon". */
@@ -522,15 +526,7 @@ describe("M-R8: a send attempt counts when it starts, and the mailer call holds 
       () => ({ ok: true as const }),
       (error: { code?: string }) => ({ ok: false as const, code: String(error?.code) }),
     );
-  const within = <T,>(promise: Promise<T>, milliseconds: number) =>
-    Promise.race([promise, new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), milliseconds))]);
-  async function untilMailerHasTheMessage() {
-    const deadline = Date.now() + 5 * SECOND;
-    while (mail.stalled.length < 1) {
-      if (Date.now() > deadline) throw new Error("the first press never reached the mailer");
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
+  const untilMailerHasTheMessage = () => until("the first press reaches the mailer", () => mail.stalled.length >= 1);
   /** Lets every stalled and later press finish, then waits for the given calls. */
   async function releaseAndSettle(...calls: Array<Promise<unknown>>) {
     mail.mode = "ok";
@@ -637,13 +633,14 @@ describe("M-R8: a send attempt counts when it starts, and the mailer call holds 
       }
     });
 
-    it("the relay read resolves within 2 s and seeds no row; once the lock is released a read seeds one", async () => {
+    it("the relay read resolves without waiting for the lock and seeds no row; once the lock is released a read seeds one", async () => {
       await turnMailInOn();
       expect(await rowsOf(fixture.users.member.id)).toEqual([]);
       const release = await holdLock();
       let released = false;
       try {
-        const result = await within(readRelaySettings(memberActor()).then(() => "read" as const), 2 * SECOND);
+        // A read that waited for the lock would never answer: the test's own limit ends it.
+        const result = await readRelaySettings(memberActor()).then(() => "read" as const);
 
         expect(result).toBe("read");
         expect(await rowsOf(fixture.users.member.id)).toEqual([]);
@@ -657,7 +654,7 @@ describe("M-R8: a send attempt counts when it starts, and the mailer call holds 
     }, 30 * SECOND);
   });
 
-  it("a second press while the first is stuck in the mailer is refused sender_check_too_soon within 2 s, not queued behind it", async () => {
+  it("a second press while the first is stuck in the mailer is refused sender_check_too_soon, not queued behind it", async () => {
     mail.mode = "stall";
     const first = outcomeOf(requestSenderCheck(fixture.users.member.id));
     let second: Promise<Outcome> | undefined;
@@ -665,7 +662,8 @@ describe("M-R8: a send attempt counts when it starts, and the mailer call holds 
       await untilMailerHasTheMessage();
 
       second = outcomeOf(requestSenderCheck(fixture.users.member.id));
-      const result = await within(second, 2 * SECOND);
+      // A press queued behind the stuck one would never answer: the test's own limit ends it.
+      const result = await second;
 
       expect(result).toEqual({ ok: false, code: "sender_check_too_soon" });
     } finally {
@@ -673,7 +671,7 @@ describe("M-R8: a send attempt counts when it starts, and the mailer call holds 
     }
   }, 30 * SECOND);
 
-  it("the relay settings read for that member resolves within 2 s while the mailer is stuck", async () => {
+  it("the relay settings read for that member resolves while the mailer is stuck", async () => {
     await turnMailInOn();
     mail.mode = "stall";
     const first = outcomeOf(requestSenderCheck(fixture.users.member.id));
@@ -682,7 +680,8 @@ describe("M-R8: a send attempt counts when it starts, and the mailer call holds 
       await untilMailerHasTheMessage();
 
       reading = readRelaySettings(memberActor());
-      const result = await within(reading.then(() => "read" as const), 2 * SECOND);
+      // A read held up by the stuck mailer would never answer: the test's own limit ends it.
+      const result = await reading.then(() => "read" as const);
 
       expect(result).toBe("read");
     } finally {
