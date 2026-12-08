@@ -1,27 +1,7 @@
 {
-  "scripts/backup-restore-shell.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "scripts/ci/code-quality-scanners.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
   "scripts/install-test-support.mjs": {
     "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "scripts/install.update-readiness-hardening.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "scripts/restore-pending-marker.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
     }
   },
   "src/cli/orbit.auth.test.ts": {

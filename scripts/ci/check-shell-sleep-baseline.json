@@ -1,7 +1,6 @@
 {
   "scripts/ci/carry-previous-release.test.mjs": 1,
   "scripts/ci/check-shell-sleep.test.mjs": 20,
-  "scripts/ci/code-quality-scanners.test.mjs": 1,
   "scripts/ci/import-door.test.mjs": 1,
   "scripts/clamav-first-update.test.mjs": 1,
   "scripts/install-retire-lock-1855.test.mjs": 1,

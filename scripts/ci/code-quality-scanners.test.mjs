@@ -270,7 +270,10 @@ case "$1" in
   logs) report ;;
   kill|stop|rm) touch "$FAKE_DOCKER_LOG.stopped"; exit 0 ;;
   wait)
-    if [[ "$FAKE_DOCKER_HANG" == 1 && ! -e "$FAKE_DOCKER_LOG.stopped" ]]; then sleep 60; fi
+    if [[ "$FAKE_DOCKER_HANG" == 1 && ! -e "$FAKE_DOCKER_LOG.stopped" ]]; then
+      [[ -z "\${ORBIT_TIMEOUT_SHIM_DIR:-}" ]] || : > "$ORBIT_TIMEOUT_SHIM_DIR/hung-docker-wait\${ORBIT_TIMEOUT_SHIM_CALL:+.$ORBIT_TIMEOUT_SHIM_CALL}"
+      exec sleep infinity
+    fi
     echo "\${FAKE_DOCKER_RUN_EXIT:-0}" ;;
   run)
     if [[ "$detached" == 1 ]]; then echo fakecontainer; exit 0; fi
@@ -291,7 +294,7 @@ esac`,
     ...extra,
   });
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
-  return { dir, reports, env, calls };
+  return { dir, log, reports, env, calls };
 }
 
 const flagValue = (argv, flag) => {
@@ -332,7 +335,6 @@ describe("scan-knip.sh", () => {
 
   it("bounds the wait for a container that floods stdout and then never exits", () => {
     const w = knipWorld({ dockerExit: 0 });
-    const started = Date.now();
     const r = spawnSync("bash", [at("scripts/ci/scan-knip.sh")], {
       encoding: "utf8",
       cwd: tmpdir(),
@@ -340,9 +342,10 @@ describe("scan-knip.sh", () => {
       killSignal: "SIGKILL",
       env: { PATH: `${join(w.dir, "bin")}:${process.env.PATH}`, HOME: process.env.HOME ?? tmpdir(), ...w.env({ FAKE_DOCKER_FLOOD: "1", FAKE_DOCKER_HANG: "1" }) },
     });
-    // Not a hung wait: the script ended by itself, well inside the fake's 60 s hang, and failed.
+    // Not a hung wait: the script ended by itself and failed, having killed the container (the fake's stop marker).
     expect(r.error?.code, "scan-knip waited on the container without a bound").not.toBe("ETIMEDOUT");
-    expect(Date.now() - started).toBeLessThan(25_000);
+    expect(existsSync(`${w.log}.stopped`), "scan-knip never killed the container").toBe(true);
+    expect(r.stderr).toMatch(/over the \d+-byte cap; container killed; failing/u);
     expect(r.status).not.toBe(0);
   });
 

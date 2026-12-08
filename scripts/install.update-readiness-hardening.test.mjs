@@ -302,11 +302,11 @@ function interrupted(signal, { mode = "hang", trigger = "oneoff-started", extraE
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk) => (stderr += chunk));
     child.stdout.resume();
-    let sentAt = 0;
+    let sent = false;
     const closed = new Promise((resolveClosed) => child.once("close", resolveClosed));
     until("the trigger to hold before the signal", ready, { unless: closed }).then(
       () => {
-        sentAt = Date.now();
+        sent = true;
         send(signal);
         writeFileSync(join(logDir, "go"), ""); // releases a hang-early fake now that the signal is out
       },
@@ -333,15 +333,16 @@ function interrupted(signal, { mode = "hang", trigger = "oneoff-started", extraE
       if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
       if (group) send("SIGKILL");
       const calls = readOptional(join(logDir, "calls.log"));
-      resolve({ code, closedBy, started: sentAt > 0, elapsedMs: sentAt ? Date.now() - sentAt : -1, oneOffAlive, stderr, calls, before, after: treeSnapshot(targetDir) });
+      resolve({ code, closedBy, started: sent, oneOffAlive, stderr, calls, before, after: treeSnapshot(targetDir) });
     });
   });
 }
 
 function expectInterruptedCleanly(result, status) {
   expect(result.started, "the signal was sent").toBe(true);
-  expect(result.elapsedMs, "ended well inside the 60 s bound").toBeLessThan(8000);
+  // #2039: acted on at once, not after the 60 s bound: the signal's own exit, and no line that the check timed out.
   expect(result.code).toBe(status);
+  expect(result.stderr).not.toContain(TIMEOUT_NOTE);
   const run = result.calls.split("\n").findIndex((line) => line.includes("update --preflight"));
   expect(run).toBeGreaterThanOrEqual(0);
   const name = /--name (orbit-update-preflight-[0-9]+)/u.exec(result.calls)?.[1];
@@ -358,7 +359,7 @@ describe("#1842 item 4: INT, TERM and HUP during the check act at once", () => {
     ["SIGTERM", 143],
     ["SIGINT", 130],
     ["SIGHUP", 129],
-  ])("%s ends the installer within a few seconds with exit %i, the one-off stopped and removed, nothing changed", async (signal, status) => {
+  ])("%s ends the installer at once with exit %i, the one-off stopped and removed, nothing changed", async (signal, status) => {
     expectInterruptedCleanly(await interrupted(signal), status);
   });
 
@@ -370,7 +371,7 @@ describe("#1842 item 4: INT, TERM and HUP during the check act at once", () => {
     const result = await interrupted("SIGTERM", { mode: "huge", trigger: "hung-engine", extraEnv: { FAKE_ONEOFF_BLANK: "10", FAKE_READINESS_EXIT: "0", FAKE_ENGINE_HANG_BEFORE: "1" }, group: true });
     expect(result.started, "the engine was reached").toBe(true);
     expect(result.code).toBe(143);
-    expect(result.elapsedMs).toBeLessThan(8000);
+    expect(result.stderr).not.toContain(TIMEOUT_NOTE);
     expect(removals(result.calls)).toEqual([]);
   });
 });
