@@ -202,7 +202,12 @@ test.describe("the export as a background job (#1774)", () => {
     await expect(c.panel).toContainText("ready until");
     if (phone) {
       /* The wake: once, and only because the page saw the job complete. */
-      await playWhile(page, () => expect(page.getByText(/the archive is written/)).toHaveCount(1));
+      /* The wake is one toast whose words are in two places by design: the
+         polite live region and the drawn line (Wake.svelte:26 and :30). Both
+         are up until the wake's own 4 s hold ends (wake.js:36), so on the
+         paused clock the toast is asserted by each of them, once. */
+      await expect(page.locator(".p-wake-host").getByRole("status").filter({ hasText: /the archive is written/ })).toHaveCount(1);
+      await expect(page.locator(".p-wake-host .msg").filter({ hasText: /the archive is written/ })).toHaveCount(1);
     }
     /* The poll stops once nothing is live: no further reads. */
     const reads = server.reads;

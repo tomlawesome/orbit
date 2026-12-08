@@ -65,31 +65,30 @@ async function wheelToManifest(page) {
 }
 
 /** The window's scroll position once it has stopped moving (20 frames the page
- *  drew in a row at the same place, or 3 of them and the browser's `scrollend`),
+ *  drew in a row at the same place with no `scroll` or `scrollend` between),
  *  so a smooth scroll in flight is not mistaken for where the page is resting.
  * @param {Page} page */
 async function restingScrollY(page) {
   const rest = await page.evaluate(
     () =>
       new Promise((resolve) => {
-        /* End events, not a clock (#2039): `scrollend` says a scroll in flight
-           (a smooth one, a wheel's) has landed; 20 frames at the same place
-           say the same for a page nothing is moving, where no event comes. */
+        /* End events, not a clock (#2039): every `scroll` or `scrollend` the
+           browser fires, and every move seen at a frame, starts the count of
+           still frames again, so the page is resting only after 20 drawn
+           frames with no scroll event and no move since the last one. */
         let last = window.scrollY;
         let still = 0;
         let drawn = 0;
-        let landed = false;
-        document.addEventListener("scrollend", () => { landed = true; });
+        const again = () => { still = 0; };
+        document.addEventListener("scroll", again);
+        document.addEventListener("scrollend", again);
         const look = () => {
           const now = window.scrollY;
           if (Math.abs(now - last) < 1) still += 1;
-          else {
-            still = 0;
-            landed = false;
-          }
+          else still = 0;
           last = now;
           drawn += 1;
-          if (still >= 20 || (still >= 3 && landed)) resolve(now);
+          if (still >= 20) resolve(now);
           else if (drawn > 3_000) resolve(-1);
           else requestAnimationFrame(look);
         };
