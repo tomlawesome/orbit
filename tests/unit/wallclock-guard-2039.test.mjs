@@ -88,7 +88,7 @@ describe("sleeps by name (spec 1, 2)", () => {
   });
 });
 
-describe("vi.waitFor / vi.waitUntil timeout option (spec 3)", () => {
+describe("vi.waitFor / vi.waitUntil (spec 3)", () => {
   it("refuses a timeout option on vi.waitFor", async () => {
     await refused("await vi.waitFor(() => x(), { timeout: 2000 });");
   });
@@ -96,10 +96,14 @@ describe("vi.waitFor / vi.waitUntil timeout option (spec 3)", () => {
     await refused("await vi.waitUntil(() => x(), { timeout: 2000 });");
     await refused("await vi.waitFor(() => x(), { interval: 10, timeout: WAIT_MS });");
   });
-  it("allows vi.waitFor and vi.waitUntil without a timeout", async () => {
-    await allowed("await vi.waitFor(() => x());");
-    await allowed("await vi.waitFor(() => x(), { interval: 10 });");
-    await allowed("await vi.waitUntil(() => x());");
+  it("refuses vi.waitFor and vi.waitUntil without a timeout: their own 1 s default is a limit", async () => {
+    await refused("await vi.waitFor(() => x());");
+    await refused("await vi.waitFor(() => x(), { interval: 10 });");
+    await refused("await vi.waitUntil(() => x());");
+  });
+  it("names until() in the message", async () => {
+    const messages = await problems(fn("await vi.waitFor(() => x());"), "src/lib/example.test.ts");
+    expect(messages.map((m) => m.message)).toContain("vi.waitFor/vi.waitUntil end after their own 1 s default; wait with until() from scripts/test-wait.mjs, which has no limit of its own (#2039)");
   });
 });
 

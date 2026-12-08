@@ -4,6 +4,16 @@
       "count": 1
     }
   },
+  "src/server/admin-operations.test.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "src/server/boot.test.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
   "src/server/documents/scanner-instream.test.ts": {
     "no-restricted-syntax": {
       "count": 2
@@ -75,6 +85,11 @@
       "count": 1
     }
   },
+  "tests/integration/admin-alert.test.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
   "tests/integration/admin-set-address-1869.test.ts": {
     "no-restricted-syntax": {
       "count": 2
@@ -102,7 +117,7 @@
   },
   "tests/integration/document-lifecycle.test.ts": {
     "no-restricted-syntax": {
-      "count": 3
+      "count": 4
     }
   },
   "tests/integration/document-read-memory.test.ts": {
@@ -177,12 +192,12 @@
   },
   "tests/integration/mail-relay-sender-addresses-1650.test.ts": {
     "no-restricted-syntax": {
-      "count": 9
+      "count": 11
     }
   },
   "tests/integration/mail-relay-sender-check-failures.test.ts": {
     "no-restricted-syntax": {
-      "count": 7
+      "count": 8
     }
   },
   "tests/integration/mail-relay-sender-read.test.ts": {
@@ -257,7 +272,7 @@
   },
   "tests/integration/portable-archive.test.ts": {
     "no-restricted-syntax": {
-      "count": 1
+      "count": 3
     }
   },
   "tests/integration/recent-authentication.test.ts": {
@@ -350,9 +365,19 @@
       "count": 1
     }
   },
+  "tests/unit/administration-landed-then-reread.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
   "tests/unit/archive-early-refusal-1797.test.mjs": {
     "no-restricted-syntax": {
       "count": 1
+    }
+  },
+  "tests/unit/archive-slot-role-check.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
     }
   },
   "tests/unit/archive-slot-upload-spool-1792.test.mjs": {
@@ -365,12 +390,92 @@
       "count": 1
     }
   },
+  "tests/unit/home-1355-lows.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 14
+    }
+  },
+  "tests/unit/home-drawer-landed-then-reread.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/unit/hooks-server-archive-slot.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "tests/unit/hooks-server-shutdown.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 5
+    }
+  },
+  "tests/unit/pocket-administration.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "tests/unit/pocket-home-drawers.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 9
+    }
+  },
+  "tests/unit/pocket-household.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/pocket-inbox.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 20
+    }
+  },
+  "tests/unit/pocket-search-deleted-item-1604.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
   "tests/unit/pocket-sign-out-waits-for-history.test.mjs": {
     "no-restricted-syntax": {
       "count": 2
     }
   },
   "tests/unit/rotate-relay-reconciled-1810.test.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/sign-out-held-bounce.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/unit/text-size-sync.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "tests/unit/v19-create-drop-feedback.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "tests/unit/v19-home-event-horizon-and-pocket-label.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/workspace-admin-failed-card-reads.test.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/workspace-json.test.js": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "tests/unit/workspace-sign-out-late-401-1355.test.js": {
     "no-restricted-syntax": {
       "count": 1
     }
