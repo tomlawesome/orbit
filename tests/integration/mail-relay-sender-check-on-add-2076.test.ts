@@ -10,8 +10,8 @@ import {
   mailInSenderCheckSends,
 } from "@/db/schema";
 import { setRelayIngestPaused } from "@/server/mail-in/relays";
-import { addSenderAddress, listSenderAddresses, requestSenderCheck, seedSenderAddress } from "@/server/mail-in/sender-addresses";
-import { holds, until } from "../../scripts/test-wait.mjs";
+import { addSenderAddress, listSenderAddresses, removeSenderAddress, seedSenderAddress } from "@/server/mail-in/sender-addresses";
+import { until } from "../../scripts/test-wait.mjs";
 import { cleanupIntegrationEnvironment, createIntegrationFixture, type IntegrationFixture, type IntegrationSession } from "./support/fixtures";
 import { callRouteForSession, loadRoute } from "./support/request-event";
 import { clearSending, setUpSending } from "./support/mail-sending-1629";
@@ -130,7 +130,7 @@ describe("#2076: adding a sending address sends its check mail", () => {
     expect(answer.checkSent).toBe(true);
     expect(answer.checkRefusal).toBeUndefined();
     await until("the check mail is delivered", () => mail.sent.length >= 1);
-    await holds(() => expect(mail.sent).toHaveLength(1));
+    expect(mail.sent).toHaveLength(1);
     expect(mail.sent[0]!.to).toBe(SECOND);
     expect(mail.sent[0]!.text).toMatch(/token=[A-Za-z0-9_-]+/);
     const row = (await rowsOf(member().id)).find((entry) => entry.source === "manual")!;
@@ -156,22 +156,23 @@ describe("#2076: adding a sending address sends its check mail", () => {
     expect(answer.senders.map((row) => row.address)).toContain(THIRD);
     const unlinked = (await rowsOf(member().id)).filter((row) => row.source === "manual" && row.verificationTokenDigest === null);
     expect(unlinked, "the refused row is an unchecked row with no link").toHaveLength(1);
-    await holds(() => expect(mail.sent).toHaveLength(1));
+    expect(mail.sent).toHaveLength(1);
   });
 
   it("a refused send (daily limit) still adds the row, answers 'not sent' and leaves it unchecked", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
-    const addresses = ["lim-one", "lim-two", "lim-three", "lim-four"].map((name) => `${name}@example.test`);
-    for (const address of addresses) {
+    /* Five sends in a day; each row is removed so the list never reaches its
+       five-row cap. Removed rows keep their sends in the member's log. */
+    for (const name of ["lim-one", "lim-two", "lim-three", "lim-four", "lim-five"]) {
       passMinute();
+      const address = `${name}@example.test`;
       expect((await addAddress(session, address)).status).toBe(201);
+      const added = (await listSenderAddresses(member().id)).find((row) => row.address === address)!;
+      await removeSenderAddress(member().id, added.id);
     }
-    await until("four check mails delivered", () => mail.sent.length >= 4);
-    // The sign-in row's own press is the fifth send of the day; the next add is the sixth.
-    passMinute();
-    await requestSenderCheck(member().id, {});
     await until("five check mails delivered", () => mail.sent.length >= 5);
+    expect(await sendsLogged()).toBe(5);
     passMinute();
 
     const response = await addAddress(session, THIRD);
@@ -180,9 +181,10 @@ describe("#2076: adding a sending address sends its check mail", () => {
     const answer = await answerOf(response);
     expect(answer.checkSent).toBe(false);
     expect(answer.checkRefusal?.code).toBe("sender_check_daily_limit");
-    const row = (await rowsOf(member().id)).find((entry) => entry.source === "manual" && entry.verificationTokenDigest === null);
+    const row = (await rowsOf(member().id)).find((entry) => entry.source === "manual");
     expect(row, "the sixth address is on the list, unchecked").toBeDefined();
     expect(row!.verifiedAt).toBeNull();
+    expect(row!.verificationTokenDigest).toBeNull();
     expect(mail.sent).toHaveLength(5);
   });
 
@@ -214,7 +216,7 @@ describe("#2076: adding a sending address sends its check mail", () => {
     expect(result.added).toBe(true);
     expect(result.senders.map((row) => row.address)).toContain(SECOND);
     await until("the mailer was tried once", () => sendMail.mock.calls.length >= 1);
-    await holds(() => expect(sendMail).toHaveBeenCalledTimes(1));
+    expect(sendMail).toHaveBeenCalledTimes(1);
     const row = (await rowsOf(member().id)).find((entry) => entry.source === "manual")!;
     expect(row.verifiedAt).toBeNull();
     expect(result).toMatchObject({ checkSent: true });
@@ -238,11 +240,11 @@ describe("#2076: adding a sending address sends its check mail", () => {
     expect(await sendsLogged()).toBe(loggedBefore);
     expect((await rowsOf(member().id)).map((row) => [row.id, row.checkSentAt.length])).toEqual(rowsBefore.map((row) => [row.id, row.checkSentAt.length]));
     const delivered = mail.sent.length;
-    await holds(() => expect(mail.sent.length).toBeLessThanOrEqual(delivered));
+    expect(mail.sent.length).toBeLessThanOrEqual(delivered);
     expect(mail.sent.filter((message) => message.to === member().email)).toEqual([]);
   });
 
-  it("sends nothing while collection is paused: the row is added, unchecked, and the answer says not sent", async () => {
+  it("sends exactly one check on add while collection is paused: only the automatic held-mail re-send stops on pause", async () => {
     const session = await fixture.session("member");
     await seedSenderAddress(member().id);
     await setRelayIngestPaused(member().id, true);
@@ -251,14 +253,15 @@ describe("#2076: adding a sending address sends its check mail", () => {
 
     expect(response.status).toBe(201);
     const answer = await answerOf(response);
-    expect(answer.checkSent).toBe(false);
-    expect(answer.checkRefusal?.message).toBeTruthy();
-    expect(answer.senders.map((row) => row.address)).toContain(SECOND);
+    expect(answer.checkSent).toBe(true);
+    expect(answer.checkRefusal).toBeUndefined();
+    await until("the check mail is delivered", () => mail.sent.length >= 1);
+    expect(mail.sent).toHaveLength(1);
+    expect(mail.sent[0]!.to).toBe(SECOND);
     const row = (await rowsOf(member().id)).find((entry) => entry.source === "manual")!;
     expect(row.verifiedAt).toBeNull();
-    expect(row.verificationTokenDigest).toBeNull();
-    await holds(() => expect(mail.sent).toEqual([]));
-    expect(await sendsLogged()).toBe(0);
+    expect(row.verificationTokenDigest).not.toBeNull();
+    expect(await sendsLogged()).toBe(1);
   });
 
   it("#1810: an address another member holds verified is counted but never delivered, and the answer is the same as any add", async () => {
@@ -276,7 +279,7 @@ describe("#2076: adding a sending address sends its check mail", () => {
     expect(row.verifiedAt).toBeNull();
     expect(row.checkSentAt, "the send is counted").toHaveLength(1);
     expect(await sendsLogged(), "and logged against the member").toBe(1);
-    await holds(() => expect(mail.sent).toEqual([]));
+    expect(mail.sent).toEqual([]);
   });
 
   it("#1823 A-S3: re-adding a lapsed row replaces it and sends once, not twice", async () => {
@@ -293,7 +296,7 @@ describe("#2076: adding a sending address sends its check mail", () => {
     expect(response.status).toBe(201);
     expect((await answerOf(response)).checkSent).toBe(true);
     await until("the new check mail is delivered", () => mail.sent.length >= 1);
-    await holds(() => expect(mail.sent).toHaveLength(1));
+    expect(mail.sent).toHaveLength(1);
     expect(mail.sent[0]!.to).toBe(SECOND);
     expect((await rowsOf(member().id)).filter((row) => row.source === "manual")).toHaveLength(1);
     expect(await sendsLogged(), "the first add and the re-add: two sends in all").toBe(2);
