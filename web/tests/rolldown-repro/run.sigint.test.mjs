@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { until } from "../../../scripts/test-wait.mjs";
 
 /*
  * W3-S2 (#1151): run.mjs's own header promises it "always removes the
@@ -31,17 +32,18 @@ const runScript = path.join(here, "run.mjs");
 const webRoot = path.resolve(here, "..", "..");
 const scratchRoute = path.join(webRoot, "src", "routes", "__rolldown_repro_782__");
 
-async function waitUntil(predicate, { timeoutMs = 10_000, intervalMs = 50 } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return true;
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+/** Resolves true once `predicate` holds; false if the child ends first (nothing to wait for then). */
+async function waitUntil(label, predicate, child) {
+  const exited = new Promise((resolve) => child.once("exit", () => resolve("the child exited")));
+  try {
+    return await until(label, predicate, { unless: exited });
+  } catch {
+    return predicate();
   }
-  return predicate();
 }
 
 describe("run.mjs's Ctrl-C cleanup", () => {
-  it("removes the scratch route when interrupted mid-build", async () => {
+  it("removes the scratch route when interrupted mid-build", { timeout: 10_000 }, async () => {
     // Guard against a stale directory from an earlier, differently-failed
     // run confusing this test's own "it appeared" check below.
     rmSync(scratchRoute, { recursive: true, force: true });
@@ -63,7 +65,7 @@ describe("run.mjs's Ctrl-C cleanup", () => {
     });
 
     try {
-      const appeared = await waitUntil(() => existsSync(scratchRoute));
+      const appeared = await waitUntil("the scratch route", () => existsSync(scratchRoute), child);
       assert.ok(appeared, "the scratch route never appeared -- this is a test-setup problem, not the fix under test");
 
       child.kill("SIGINT");
@@ -85,7 +87,7 @@ describe("run.mjs's Ctrl-C cleanup", () => {
     }
   });
 
-  it("waits for the build child to actually close before exiting (#1151 RANGE-S8)", async () => {
+  it("waits for the build child to actually close before exiting (#1151 RANGE-S8)", { timeout: 10_000 }, async () => {
     rmSync(scratchRoute, { recursive: true, force: true });
 
     const fakeBuildDir = mkdtempSync(path.join(tmpdir(), "rolldown-repro-fake-build-"));
@@ -125,12 +127,13 @@ describe("run.mjs's Ctrl-C cleanup", () => {
     });
 
     try {
-      const appeared = await waitUntil(() => existsSync(readyMarker));
+      const appeared = await waitUntil("the fake build child", () => existsSync(readyMarker), child);
       assert.ok(appeared, "the fake build child never started -- this is a test-setup problem, not the fix under test");
 
       const sentAt = Date.now();
       child.kill("SIGINT");
       await new Promise((resolve) => child.once("exit", resolve));
+      // eslint-disable-next-line no-restricted-syntax -- measures how long run.mjs takes to exit after SIGINT
       const elapsedMs = Date.now() - sentAt;
 
       assert.ok(

@@ -364,12 +364,18 @@ async function settled(page) {
   for (let i = 0; i < 440 && !done; i++) {
     await page.clock.fastForward(50);
     /* CSS animations and transitions run on the real document timeline, which
-       the faked clock does not move: a few real ms between steps lets them
-       finish without the film running far ahead of what the sampler sees */
-    await new Promise((r) => setTimeout(r, 20));
+       the faked clock does not move: letting the finite ones end between steps
+       keeps the film from running far ahead of what the sampler sees */
+    await finiteCssEnded(page);
   }
   await wait;
 }
+
+/** Resolves once every finite CSS animation or transition now running has ended (their own end event).
+ *  @param {import("@playwright/test").Page} page */
+const finiteCssEnded = (page) => page.evaluate(() => Promise.all(document.getAnimations()
+  .filter((a) => a.playState === "running" && Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
+  .map((a) => a.finished.catch(() => {}))));
 
 /**
  * THE FILM RUNS ON THE PAGE'S FAKED CLOCK (#1914). `openFilm` installs
@@ -390,13 +396,13 @@ const vnow = (page) => page.evaluate(() => Date.now());
 /**
  * Waits for `fn` to be truthy in the page. On a page with the faked clock the
  * clock is run on between looks; `timeout` is then faked milliseconds, and a
- * miss throws as `waitForFunction` does. `pace` is real ms between steps, for
- * a wait on something on the real document timeline (a CSS transition), which
- * the faked clock does not move.
+ * miss throws as `waitForFunction` does. `cssEnds` lets the finite CSS
+ * animations and transitions end between steps, for a wait on something on the
+ * real document timeline, which the faked clock does not move.
  * @param {import("@playwright/test").Page} page
- * @param {(arg: any) => any} fn @param {any} [arg] @param {{ timeout?: number, pace?: number }} [options]
+ * @param {(arg: any) => any} fn @param {any} [arg] @param {{ timeout?: number, cssEnds?: boolean }} [options]
  */
-async function waitFor(page, fn, arg, { timeout = 30_000, pace = 0 } = {}) {
+async function waitFor(page, fn, arg, { timeout = 30_000, cssEnds = false } = {}) {
   if (!CLOCKED.has(page)) { await page.waitForFunction(fn, arg, { timeout }); return; }
   /* 120 ms a step, one frame each: the film takes at most 120 ms from a frame
      (clock.js frameDelta), so this is its full pace with a seventh of the
@@ -405,7 +411,7 @@ async function waitFor(page, fn, arg, { timeout = 30_000, pace = 0 } = {}) {
     if (await page.evaluate(fn, arg)) return;
     if (spent >= timeout) throw new Error(`not reached in ${timeout} ms of the film's own time`);
     await page.clock.fastForward(120);
-    if (pace) await new Promise((r) => setTimeout(r, pace));
+    if (cssEnds) await finiteCssEnded(page);
   }
 }
 
@@ -439,7 +445,7 @@ async function pillSettled(page) {
     if (!pill) return true;
     return pill.style.opacity !== "0"
       && !pill.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === "opacity" && (a.playState === "running" || a.pending));
-  }, null, { timeout: 20_000, pace: 20 }).catch(() => {});
+  }, null, { timeout: 20_000, cssEnds: true }).catch(() => {});
   await settled(page);
 }
 
@@ -1330,7 +1336,7 @@ test.describe("chapter 4's manifest holds rows to point at on a new household (#
         await page.evaluate(() => /** @type {any} */ (window).__stop());
         /* nothing staged is left: waited for as an end state (20s at most;
            what is still there then is counted below) */
-        await waitFor(page, (sel) => document.querySelectorAll(sel).length === 0, STAGED, { timeout: 20_000, pace: 20 }).catch(() => {});
+        await waitFor(page, (sel) => document.querySelectorAll(sel).length === 0, STAGED, { timeout: 20_000, cssEnds: true }).catch(() => {});
         const left = await page.evaluate((s) => document.querySelectorAll(s).length, STAGED);
         if (left) wrong.push(`stopped at manifest-today: ${left} staged nodes left on the page`);
       } catch {

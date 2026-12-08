@@ -135,6 +135,7 @@ function installFrameLog() {
       if (document.body?.dataset.homeReady !== "true") return;
       seen.disconnect();
       homeReadyAt = performance.now();
+      // eslint-disable-next-line no-restricted-syntax -- measures the home window: the 1.8s the frames are recorded for
       setTimeout(() => flush("window"), HOME_WINDOW_MS);
     });
     /* `document`, not its root element: this runs before the page has one. */

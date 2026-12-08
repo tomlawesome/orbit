@@ -159,18 +159,33 @@ for (const motion of /** @type {const} */ (["no-preference", "reduce"])) {
       await page.evaluate(() => document.fonts.ready);
 
       if (motion === "reduce") {
-        /* sampled in the page, frame by frame, from the tap that opens the card */
+        /* sampled in the page from the tap that opens the card: the first frame the ring exists in,
+           then after every finite animation has ended (none, under reduced motion) */
         const samples = await page.evaluate(async () => {
           /** @type {{t:number,centre:number,width:number}[]} */
           const out = [];
           const start = performance.now();
           /** @type {HTMLElement} */ (document.querySelector("#localopen")).click();
-          while (performance.now() - start < 800) {
-            await new Promise((resolve) => requestAnimationFrame(resolve));
+          const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+          const sample = () => {
             const ring = document.querySelector(".ringcard .bigring");
-            if (!ring) continue;
+            if (!ring) return null;
             const r = ring.getBoundingClientRect();
-            out.push({ t: performance.now() - start, centre: r.top + r.height / 2, width: r.width });
+            // eslint-disable-next-line no-restricted-syntax -- measures the elapsed figure the log line reports, never waited on
+            return { t: performance.now() - start, centre: r.top + r.height / 2, width: r.width };
+          };
+          /* the first frame the ring exists in, then every finite animation or
+             transition it could travel by to its end, then frames after it */
+          let first = sample();
+          while (!first) { await frame(); first = sample(); }
+          out.push(first);
+          await Promise.all(document.getAnimations()
+            .filter((a) => Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
+            .map((a) => a.finished.catch(() => {})));
+          for (let i = 0; i < 3; i++) {
+            await frame();
+            const next = sample();
+            if (next) out.push(next);
           }
           return out;
         });

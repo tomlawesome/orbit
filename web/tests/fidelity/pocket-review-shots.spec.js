@@ -60,7 +60,6 @@ for (const theme of THEMES) {
           await page.addInitScript((id) => { try { localStorage.setItem("orbit-theme", id); } catch { /* none */ } }, theme);
           await shot.reach(page);
           await settle(page);
-          if (shot.door) await page.waitForTimeout(900);
           const dir = join(OUT, shot.slug);
           mkdirSync(dir, { recursive: true });
           await page.screenshot({ path: join(dir, `${shot.state}-${phone.name}-${theme}.png`) });
