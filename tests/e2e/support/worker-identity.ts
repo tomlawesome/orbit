@@ -192,6 +192,27 @@ export async function ensureWorkerAdministrator(page: Page): Promise<void> {
         throw new Error(`#1080: no account for ${email} — the worker administrator must sign in before promotion`);
       }
       if (!target.isInstanceAdmin) {
+        /* #2073: giving administrator access re-challenges the acting
+           administrator (#1633, intent administrator_set). The first
+           administrator has no password, so the challenge is a step-up
+           through the provider, the same round trip ensureLocalPassword
+           walks; its proof cookie stays in this context and the PUT spends it. */
+        const started = await primary.request.post("/api/auth/step-up/start", {
+          headers: await sessionHeaders(primary),
+          maxRedirects: 0,
+          data: { intent: "administrator_set", returnTo: "/home" },
+        });
+        if (started.status() !== 302) {
+          throw new Error(`#2073: the step-up for promoting ${email} did not start (HTTP ${started.status()})`);
+        }
+        const provider = started.headers()["location"];
+        if (!provider) throw new Error("#2073: the step-up named no provider to go to");
+        const appHost = new URL(primary.url()).host;
+        await primary.goto(provider);
+        await primary.getByRole("link", { name: "Orbit Administrator" }).click();
+        /* The callback mints the proof, then the app sends the browser on
+           (home, or the arrival for a reader with no household, #840). */
+        await primary.waitForURL((url) => url.host === appHost && !url.pathname.startsWith("/api/auth/"));
         const granted = await primary.request.put("/api/admin/users", {
           headers: await sessionHeaders(primary),
           data: { userId: target.id, administrator: true },
