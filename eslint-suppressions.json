@@ -105,31 +105,6 @@
       "count": 1
     }
   },
-  "tests/integration/document-content-hash-sealed.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/document-kept-previews.test.ts": {
-    "no-restricted-syntax": {
-      "count": 8
-    }
-  },
-  "tests/integration/document-lifecycle.test.ts": {
-    "no-restricted-syntax": {
-      "count": 4
-    }
-  },
-  "tests/integration/document-read-memory.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/document-review-rulings.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "tests/integration/forced-reset-after-refusal-1881.test.ts": {
     "no-restricted-syntax": {
       "count": 4
@@ -222,16 +197,6 @@
   },
   "tests/integration/portable-archive-early-refusal-1797.test.ts": {
     "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/integration/portable-archive-export-job.test.ts": {
-    "no-restricted-syntax": {
-      "count": 6
-    }
-  },
-  "tests/integration/portable-archive-lows-1799.test.ts": {
-    "no-restricted-syntax": {
       "count": 1
     }
   },
@@ -242,67 +207,12 @@
   },
   "tests/integration/portable-archive-review-lease.test.ts": {
     "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "tests/integration/portable-archive-second-review.test.ts": {
-    "no-restricted-syntax": {
       "count": 2
-    }
-  },
-  "tests/integration/portable-archive-spool-reserve-step-1820.test.ts": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "tests/integration/portable-archive-upload.test.ts": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "tests/integration/portable-archive-v2-stage-switch.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/portable-archive-v2.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/integration/portable-archive.test.ts": {
-    "no-restricted-syntax": {
-      "count": 3
     }
   },
   "tests/integration/recent-authentication.test.ts": {
     "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "tests/integration/reviewed-intake-all-or-nothing-1398.test.ts": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "tests/integration/reviewed-intake-bound-at-1871.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/reviewed-intake-route-retry.test.ts": {
-    "no-restricted-syntax": {
-      "count": 4
-    }
-  },
-  "tests/integration/scanner-health-reconcile-1810.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/scanner-hold-1419.test.ts": {
-    "no-restricted-syntax": {
-      "count": 7
     }
   },
   "tests/integration/server-api-lows-g4.test.ts": {
@@ -331,11 +241,6 @@
     }
   },
   "tests/integration/sign-in-hold-1901.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/support/concurrency.ts": {
     "no-restricted-syntax": {
       "count": 1
     }

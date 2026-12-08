@@ -96,10 +96,8 @@ async function spoolFiles(): Promise<string[]> {
 
 /** Polls `read` until it gives `length` entries, and returns that reading; the test's own limit ends a wait that never comes. */
 async function settleOn(read: () => Promise<string[]>, length: number): Promise<string[]> {
-  return until(`${length} upload spool file(s)`, async () => {
-    const seen = await read();
-    return seen.length === length ? seen : false;
-  });
+  await until(`${length} upload spool file(s)`, async () => (await read()).length === length);
+  return read();
 }
 
 /**
