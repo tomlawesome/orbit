@@ -35,6 +35,7 @@
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 import { getDb } from "@/db";
 import { auditLog, instanceAuthority, localCredentials, sessions, signInApprovals, users } from "@/db/schema";
 import { passwordChangeCookieName, pendingSignInCookieName, sessionCookieName } from "@/lib/auth/cookies";
@@ -515,15 +516,11 @@ describe("a lost pending answer is re-issued from the spent approval (#1901 ruli
    still answer `unknown`, never the change-password hold. Written from the
    finding alone, against the real routes and a real row lock. */
 describe("a spent approval that minted a session never turns into a hold on replay (#1943 SEC-H1)", () => {
-  const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
-
   async function waitForALockWait(): Promise<void> {
-    for (let waited = 0; waited < 5_000; waited += 25) {
+    await until("the refusal waits on the credential's row lock", async () => {
       const rows = await getDb().execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
-      if (Number(rows[0]!.n) > 0) return;
-      await sleep(25);
-    }
-    throw new Error("the refusal never waited on the credential's row lock, so the race was not staged");
+      return Number(rows[0]!.n) > 0;
+    });
   }
 
   it("a mark stamped before the mint and committed after it: the replay is unknown, with no hold", async () => {

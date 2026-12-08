@@ -59,7 +59,14 @@ beforeEach(async () => {
   await setUpSending(administrator.id);
 });
 
+/** Jumps the clock a second on (the Date stays frozen there until the test ends), so the next stamp is later than every earlier one without waiting for time to pass (#2039). */
+function moveClockOn() {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + 1_000);
+}
+
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   await clearSending();
   const db = getDb();
@@ -213,7 +220,7 @@ describe("a password change cancels pending sign-in approvals (#1898)", () => {
     const { token } = await issueSetupToken(account.id, "recovery");
     expect((await post(consumeSetup, "/api/auth/local/setup", { token, password: NEW_PASSWORD })).status).toBe(200);
     await getDb().delete(sessions).where(eq(sessions.userId, account.id));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    moveClockOn();
     mail.sent.length = 0;
 
     const typed = await typePassword(account.email, NEW_PASSWORD);
@@ -229,7 +236,7 @@ describe("a password change cancels pending sign-in approvals (#1898)", () => {
     // password change leaves the new password unmarked"); this holds it for the cancelled case too.
     const account = await seedAccount("not-me");
     const pending = await leaveAnApprovalPending(account.email);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    moveClockOn();
     const { token } = await issueSetupToken(account.id, "recovery");
     expect((await post(consumeSetup, "/api/auth/local/setup", { token, password: NEW_PASSWORD })).status).toBe(200);
 

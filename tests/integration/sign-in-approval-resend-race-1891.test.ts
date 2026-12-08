@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 import { getDb } from "@/db";
 import { signInApprovals } from "@/db/schema";
 import { createLocalUserAndSendSetupLink } from "@/server/local-credentials/setup-mail";
@@ -68,6 +69,7 @@ async function pending(userId: string, secondsAgo = 600): Promise<{ id: string; 
     claimHash: createHash("sha256").update(claim, "utf8").digest("hex"),
     expiresAt: new Date(Date.now() + 3_600_000),
     sendCount: 1,
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     lastSentAt: new Date(Date.now() - secondsAgo * 1000),
   }).returning({ id: signInApprovals.id });
   return { id: row.id, claim };
@@ -244,7 +246,7 @@ describe("a resend whose send fails undoes itself and nothing more (#1891)", () 
     const failing = {
       async sendEmail(notification: SmtpNotification) {
         attempted = tokenIn(notification);
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await nextTurn();
         throw relayRefused();
       },
     };
