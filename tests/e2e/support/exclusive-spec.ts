@@ -37,7 +37,7 @@ export function exclusiveSpecFile(name: string): void {
        poll is 50 ms; counted, not timed): it treats a worker silent for its
        running expiry as dead. */
     let attempts = 0;
-    await until(`the ${name} lock held by pid ${holderOf(lockPath) ?? "unknown"}`, () => {
+    await until(() => `the ${name} lock held by pid ${holderOf(lockPath) ?? "unknown"}`, () => {
       attempts += 1;
       if (attempts % HEARTBEAT_EVERY === 0) stillInsideSpecFile();
       return tryAcquire(lockPath, { pid: process.pid, staleMs: STALE_MS });

@@ -10,18 +10,21 @@ const POLL_INTERVAL_MS = 50;
 /**
  * Poll `condition` until it returns a truthy value, and resolve with it.
  * `unless` is a promise: if it settles first, the wait rejects naming the label.
+ * `label` may be a function, read again on every poll, so a long wait names
+ * what holds it now rather than what held it when it began.
  */
 export function until<T>(
-  label: string,
+  label: string | (() => string),
   condition: () => T | Promise<T>,
   { unless }: { unless?: Promise<unknown> } = {},
 ): Promise<Exclude<Awaited<T>, null | undefined | false | 0 | "">> {
   let pending = true;
+  const nameOf = () => (typeof label === "function" ? label() : label);
   let annotations: { type: string; description?: string }[] | undefined;
   let note: { type: string; description?: string } | undefined;
   try {
     annotations = test.info().annotations;
-    note = { type: "still waiting for", description: label };
+    note = { type: "still waiting for", description: nameOf() };
     annotations.push(note);
   } catch {
     // Not inside a test or hook: nothing to annotate.
@@ -38,12 +41,13 @@ export function until<T>(
     };
     if (unless) {
       unless.then(
-        (reason) => finish(reject, new Error(`gave up waiting for ${label}${reason === undefined ? "" : `: ${String(reason)}`}`)),
-        (reason: unknown) => finish(reject, new Error(`gave up waiting for ${label}: ${reason instanceof Error ? reason.message : String(reason)}`)),
+        (reason) => finish(reject, new Error(`gave up waiting for ${nameOf()}${reason === undefined ? "" : `: ${String(reason)}`}`)),
+        (reason: unknown) => finish(reject, new Error(`gave up waiting for ${nameOf()}: ${reason instanceof Error ? reason.message : String(reason)}`)),
       );
     }
     const poll = async () => {
       try {
+        if (note) note.description = nameOf();
         const value = await condition();
         if (!pending) return;
         if (value) return finish(resolve, value);
