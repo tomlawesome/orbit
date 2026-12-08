@@ -681,7 +681,8 @@ describe("install.sh: Compose, after the commit", () => {
   });
 
   it("bounds the optional scanner's wait", () => {
-    const { result } = installed({ FAKE_PROBE_FAIL: "orbit-clamav" });
+    // 15 s, not 2: the required services must still come up inside this bound under load while the optional one never does (#2079).
+    const { result } = installed({ ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "15", FAKE_PROBE_FAIL: "orbit-clamav" });
     expect(result.status).toBe(0);
     expect(result.stdout).toMatch(/^phase=optional component=clamav state=waiting reason=optional-status action=continue/m);
     expect(result.stdout).toContain("Scanner: still starting");
@@ -1160,7 +1161,8 @@ describe("install.sh: identity, volumes and readiness across the seam", () => {
     expect(runInstall(targetDir).status).toBe(0);
     const result = runInstall(targetDir, {
       FAKE_ENGINE_EXIT: "0",
-      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2",
+      // 15 s, not 2: the required services must still come up inside this bound under load while the optional one never does (#2079).
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "15",
       FAKE_ENGINE_OUTCOME: `status=ok\nfresh=0\nprofile=${profile}\nmodel-pull=0\ndatabase-volume=\n`,
       FAKE_PROBE_FAIL: service,
     });

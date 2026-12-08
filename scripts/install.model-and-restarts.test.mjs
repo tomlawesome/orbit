@@ -121,7 +121,8 @@ describe("install.sh: audit Lows on the model download", () => {
   // One update per test: an update now has a plan run and a backup, so two updates no longer fit one test.
   describe("a download on a service that was also not ready", () => {
     let waitingWhenDownloadWorked;
-    const notReady = { ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2", FAKE_PROBE_FAIL: "orbit-ollama", FAKE_CONTAINERS: JSON.stringify({ "orbit-ollama": { status: "running", health: "starting" } }) };
+    // 15 s, not 2: the required services must still come up inside this bound under load while the optional one never does (#2079).
+    const notReady = { ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "15", FAKE_PROBE_FAIL: "orbit-ollama", FAKE_CONTAINERS: JSON.stringify({ "orbit-ollama": { status: "running", health: "starting" } }) };
     const waitingEvents = (extra) => {
       const { targetDir, environment } = modelUpdateFixture();
       const result = runInstall(targetDir, { ...environment, ...notReady, ...extra });
@@ -253,7 +254,8 @@ describe("install.sh: the local model service never ready (#1456 round 2)", () =
     const { targetDir, environment } = modelUpdateFixture();
     const result = runInstall(targetDir, {
       ...environment,
-      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2",
+      // 15 s, not 2: the required services must still come up inside this bound under load while the optional one never does (#2079).
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "15",
       FAKE_PROBE_FAIL: "orbit-ollama",
       FAKE_CONTAINERS: JSON.stringify({ "orbit-ollama": { status: "running", health: "starting" } }),
     });

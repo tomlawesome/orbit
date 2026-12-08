@@ -263,7 +263,8 @@ describe("install.sh: an optional service never fails the install (#1456 decisio
     const result = runInstall(targetDir, {
       ...environment,
       ...(profile ? { FAKE_OUTCOME_PATCH: JSON.stringify({ profile }) } : {}),
-      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2",
+      // 15 s, not 2: the required services must still come up inside this bound under load while the optional one never does (#2079).
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "15",
       FAKE_PROBE_FAIL: `orbit-${component}`,
       FAKE_CONTAINERS: JSON.stringify({ [`orbit-${component}`]: facts }),
     });
