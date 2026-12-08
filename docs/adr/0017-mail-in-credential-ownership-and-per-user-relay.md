@@ -800,7 +800,7 @@ there is never a second seeded row.
 
 **Build decisions (note 55373, for the owner to overrule).** The check mail
 for an extra address says the mail "cannot be added to Orbit" until it is
-checked; no check mail goes while the member has paused collection; at five
+checked; no check mail is sent automatically when held mail arrives while the member has paused collection (the send on add and `send check` are not held back by a pause, #2076); at five
 addresses the limit answered before "unavailable" (that refusal is gone since #1810); held mail has no "review &
 amend"; held mail is stored with no attribution (`attributed_by` null) and
 expires when its row is removed. A verify that loses a race by deadlock or

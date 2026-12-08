@@ -328,7 +328,7 @@ describe("add: POST /api/settings/mail-relay/senders", () => {
     expect((await addQuiet(session, SECOND)).status).toBeLessThan(300);
 
     for (const address of [SECOND, member().email]) {
-      const response = await addQuiet(session, address);
+      const response = await addAddress(session, address);
       expect(response.status).toBe(200);
       const body = await response.json() as { senders: Array<{ address: string }> };
       expect(body.senders.map((row) => row.address)).toEqual([member().email, SECOND]);
@@ -1855,7 +1855,9 @@ describe("removing a row does not reset the member's send history (review 1)", (
     await backdate(member().id, SECOND, 16);
     await purgeExpiredImapStaging(new Date());
     expect(await idOf(member().id, SECOND).catch(() => null)).toBeNull();
-    expect((await addAddress(session, SECOND)).status).toBe(201);
+    const readded = await addAddress(session, SECOND);
+    expect(readded.status).toBe(201);
+    expect(((await readded.json()) as { checkRefusal?: { code: string } }).checkRefusal?.code, "the history survived the sweep").toBe("sender_check_too_soon");
     const again = await sendCheck(session, { id: await idOf(member().id, SECOND) });
     expect(again.status).toBe(429);
   });
@@ -2508,7 +2510,7 @@ describe("#1823 A-S3: adding an address whose unchecked row has lapsed past 14 d
     const oldId = await idOf(member().id, SECOND);
     await backdate(member().id, SECOND, 13);
 
-    const response = await addQuiet(session, SECOND);
+    const response = await addAddress(session, SECOND);
 
     expect(response.status).toBe(200);
     expect(await idOf(member().id, SECOND)).toBe(oldId);

@@ -154,6 +154,7 @@ export const SENDER_CHECK_WORDS = {
   unreadable: "not sent — Orbit cannot read the address it holds for you. ask your administrator",
   noAppUrl: "not sent — Orbit does not know its own web address. ask your administrator",
   badAppUrl: "not sent — Orbit's web address is not a web (http or https) address. ask your administrator",
+  failed: "not sent — something went wrong on our side. press send check to try again",
   lapsed: "not sent — that address was not checked within 14 days and is being removed. add it again",
 } as const;
 
@@ -1331,12 +1332,18 @@ export async function addSenderAddress(
        add itself has succeeded: a refused or failed send (the member's rate
        limit, collection paused, a locked key, no mailer) leaves a plain
        unchecked row the member can press `send check` on, and the answer says
-       so. Only refusals are answered; anything else is a real fault. */
+       so. An unexpected fault answers the same way, with generic words. */
     try {
       await requestSenderCheck(userId, dependencies, addedId);
     } catch (error) {
-      if (!(error instanceof AppError)) throw error;
-      return { added: true, senders: await listSenderAddresses(userId, dependencies), checkSent: false, checkRefusal: { code: error.code, message: error.message } };
+      const refusal = error instanceof AppError
+        ? { code: error.code, message: error.message }
+        : { code: "sender_check_failed", message: SENDER_CHECK_WORDS.failed };
+      if (!(error instanceof AppError)) {
+        /* The row is saved: an unexpected fault is logged, never a 500 for the add. */
+        log.warn({ event: "mail-relay.sender", state: "degraded", reason: "other", action: "inspect_admin_diagnostics", impact: "sender_check_required" });
+      }
+      return { added: true, senders: await listSenderAddresses(userId, dependencies), checkSent: false, checkRefusal: refusal };
     }
     return { added: true, senders: await listSenderAddresses(userId, dependencies), checkSent: true };
   }
