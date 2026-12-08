@@ -57,6 +57,18 @@ describe("fast is four shards (#1933)", () => {
   });
 });
 
+describe("fast shards run one after another, per pipeline", () => {
+  const group = () => block("fast").match(/^ {2}resource_group: *(\S+)\s*$/mu)?.[1];
+
+  it("has a resource_group, so the four shards queue instead of sharing the runner's CPUs", () => {
+    expect(group()).toBeDefined();
+  });
+
+  it("keys the resource_group on $CI_PIPELINE_ID, so other pipelines' fast jobs are not blocked", () => {
+    expect(group()).toContain("$CI_PIPELINE_ID");
+  });
+});
+
 describe("fast_coverage (#1933)", () => {
   it("exists in stage fast on the light runner, extending .node, with a 10m timeout", () => {
     const job = block("fast_coverage");

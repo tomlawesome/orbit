@@ -544,6 +544,10 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-20 · !1433 602b02c06 · pipeline 4890 / fast (job 58758) · `Test timed out in 5000ms` on a loaded runner. Passed in pipeline 4902 on the same test code. First sighting.
 
+## scripts/installer-ui.test.mjs "installer text prompts with double-width characters (#1885) > shows exactly the stored value after home then typing before a ⌚ character on a repainting terminal"
+
+- 2026-12-08 · !1569 0f4800134 · pipeline 6874 / fast 1/4 (job 81861) · stdout ended `VALUE=Ya`, not `VALUE=Y⌚a`, with four shards side by side on one runner host; the change (fast shard count) touches none of it. The group passed locally, 28 of 28. First sighting.
+
 ## scripts/installer-ui.test.mjs "installer text prompts with double-width characters (#1885) > shows exactly the stored value after right arrow across a wide character on a repainting terminal"
 
 - 2026-11-20 · !1433 f1ddf6952 · pipeline 4902 / fast (job 58884) · output ended before `VALUE=a中Xb` was printed. Passed in pipeline 4890 and locally on the same test code. First sighting.
