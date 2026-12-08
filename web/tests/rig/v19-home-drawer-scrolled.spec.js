@@ -65,29 +65,31 @@ async function wheelToManifest(page) {
 }
 
 /** The window's scroll position once it has stopped moving (20 frames the page
- *  drew in a row at the same place, or at least 3 of them over 1 s, whichever
- *  comes first), so a smooth scroll in flight is not mistaken for where the
- *  page is resting. The time bound is for a loaded runner, where a WebKit frame
- *  takes seconds and 20 of them outlast the test (#1693).
+ *  drew in a row at the same place, or 3 of them and the browser's `scrollend`),
+ *  so a smooth scroll in flight is not mistaken for where the page is resting.
  * @param {Page} page */
 async function restingScrollY(page) {
   const rest = await page.evaluate(
     () =>
       new Promise((resolve) => {
+        /* End events, not a clock (#2039): `scrollend` says a scroll in flight
+           (a smooth one, a wheel's) has landed; 20 frames at the same place
+           say the same for a page nothing is moving, where no event comes. */
         let last = window.scrollY;
         let still = 0;
-        let stillSince = performance.now();
         let drawn = 0;
+        let landed = false;
+        document.addEventListener("scrollend", () => { landed = true; });
         const look = () => {
           const now = window.scrollY;
           if (Math.abs(now - last) < 1) still += 1;
           else {
             still = 0;
-            stillSince = performance.now();
+            landed = false;
           }
           last = now;
           drawn += 1;
-          if (still >= 20 || (still >= 3 && performance.now() - stillSince >= 1000)) resolve(now);
+          if (still >= 20 || (still >= 3 && landed)) resolve(now);
           else if (drawn > 3_000) resolve(-1);
           else requestAnimationFrame(look);
         };
@@ -133,34 +135,34 @@ async function waitAndMeasure(page) {
     () =>
       new Promise((done) => {
         const drawer = /** @type {HTMLElement} */ (document.querySelector("#createdrawer"));
+        const finite = () =>
+          drawer.getAnimations({ subtree: true }).filter((a) => a.effect?.getComputedTiming().iterations !== Infinity);
         let frames = 0;
         let still = 0;
         let lastY = window.scrollY;
-        /* when the drawer was first seen finished: a smooth scroll set off
-           then can take a few frames to move the page under load, so the
-           wait also gives it half a second (a wait, not a measured time) */
-        let finishedAt = 0;
-        const drawerUnfinished = () =>
-          drawer
-            .getAnimations({ subtree: true })
-            .some((a) => a.effect?.getComputedTiming().iterations !== Infinity && a.playState !== "finished");
+        /* The drawer's own animations end by their `finished` promises. A
+           smooth scroll set off as they end has no event before it starts
+           (this is the one window with no end event: it asks that something
+           does NOT start), so once they are done the page must also be seen
+           still for 30 drawn frames, a count of frames, not of time. */
+        const AFTER = 30;
+        let ended = false;
         const count = () => {
           frames += 1;
-          // A frame counts as still only once the drawer's own animations have finished.
-          if (drawerUnfinished()) { still = 0; finishedAt = 0; }
-          else {
-            if (!finishedAt) finishedAt = performance.now();
-            still = window.scrollY === lastY ? still + 1 : 0;
-          }
+          still = window.scrollY === lastY ? still + 1 : 0;
           lastY = window.scrollY;
-          requestAnimationFrame(count);
+          if (ended && frames >= 10 && still >= AFTER && finite().every((a) => a.playState === "finished")) done(undefined);
+          else requestAnimationFrame(count);
+        };
+        const untilFinished = async () => {
+          for (let pending = finite(); pending.some((a) => a.playState !== "finished"); pending = finite()) {
+            await Promise.all(pending.map((a) => a.finished.catch(() => {})));
+          }
+          ended = true;
+          still = 0;
         };
         requestAnimationFrame(count);
-        const look = () => {
-          if (frames >= 10 && still >= 3 && finishedAt && performance.now() - finishedAt >= 500 && !drawerUnfinished()) done(undefined);
-          else setTimeout(look, 50);
-        };
-        look();
+        untilFinished();
       }),
   );
   const farthest = await page.evaluate(() => {
