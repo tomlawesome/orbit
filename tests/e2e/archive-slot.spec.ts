@@ -1,3 +1,4 @@
+import { until } from "./support/until";
 import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
 import { resetDatabaseBetweenSpecFiles } from "./support/database";
 import { exclusiveSpecFile } from "./support/exclusive-spec";
@@ -206,8 +207,17 @@ test("while one archive upload is in progress a second from the same account is 
       data: { passphrase: PASSPHRASE, includeDocuments: true, currentPassword: workerFixturePassword(READER()) },
     });
     expect(written.ok(), `the archive was not written (HTTP ${written.status()}): ${await written.text()}`).toBe(true);
-    const { archive } = (await written.json()) as { archive: { downloadUrl: string } };
-    const downloaded = await page.request.get(archive.downloadUrl, { maxRetries: 2 });
+    /* #2074: the export is a background job since #1774 (202 with the job);
+       the archive's address is on the same route's read once it has finished. */
+    let failExport: (reason: string) => void = () => {};
+    const exportFailed = new Promise<string>((resolve) => { failExport = resolve; });
+    const latest = await until("the archive export to finish", async () => {
+      const state = await page.request.get(`/api/households/${source.id}/portable-archives`, { maxRetries: 2 });
+      const { export: job, latest } = (await state.json()) as { export: { status: string } | null; latest: { downloadUrl: string } | null };
+      if (job?.status === "failed") failExport(`the export job failed: ${JSON.stringify(job)}`);
+      return latest;
+    }, { unless: exportFailed });
+    const downloaded = await page.request.get(latest.downloadUrl, { maxRetries: 2 });
     expect(downloaded.ok()).toBe(true);
     const file = { name: "orbit-archive.json", mimeType: "application/json", buffer: await downloaded.body() };
 
