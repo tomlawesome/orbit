@@ -4,41 +4,6 @@
       "count": 1
     }
   },
-  "src/cli/orbit.auth.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/cli/orbit.backup-restore.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/cli/orbit.mail-sending-status-decrypt.test.ts": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "src/cli/orbit.rewrap-kek.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "src/cli/orbit.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/db/migrate.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/db/rewrap-kek.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
   "src/lib/backup-restore-cli.characterisation.test.ts": {
     "no-restricted-syntax": {
       "count": 1

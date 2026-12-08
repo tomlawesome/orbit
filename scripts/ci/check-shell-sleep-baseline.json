@@ -11,7 +11,6 @@
   "scripts/repair-retire-cleanup-1848.test.mjs": 1,
   "scripts/repair-signal-1919.test.mjs": 2,
   "scripts/web-deploy.test.mjs": 1,
-  "src/cli/orbit.backup-restore.test.ts": 1,
   "src/lib/backup-restore-cli.characterisation.test.ts": 1,
   "src/lib/backup-restore-cli.test.ts": 5,
   "src/server/documents/pdf-page-count.test.ts": 1,
