@@ -337,7 +337,7 @@
       "count": 1
     },
     "no-restricted-syntax": {
-      "count": 9
+      "count": 4
     }
   },
   "web/tests/rig/v19-home-drawer.spec.js": {
