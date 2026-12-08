@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { claimInstanceAsAdministrator } from "./bootstrap";
 import { sessionHeaders } from "./households";
+import { until } from "./until";
 
 /**
  * #1080: one administrator per Playwright worker.
@@ -109,19 +110,13 @@ export function workerFixturePassword(account: string): string {
  * (v19-screen-reader.spec.ts documents the same race). Wait for the session
  * to say `authenticated` before asking anything that needs it.
  */
-export async function waitForAuthenticatedSession(page: Page, timeoutMs = 15_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
+export async function waitForAuthenticatedSession(page: Page): Promise<void> {
+  await until("the session to say authenticated after the sign-in click (#1080)", async () => {
     const response = await page.request.get("/api/auth/session", { maxRetries: 2 });
-    if (response.ok()) {
-      const session = (await response.json()) as { authenticated?: boolean };
-      if (session.authenticated) return;
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`#1080: no authenticated session within ${timeoutMs}ms of the sign-in click`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
+    if (!response.ok()) return false;
+    const session = (await response.json()) as { authenticated?: boolean };
+    return session.authenticated === true;
+  });
 }
 
 /**

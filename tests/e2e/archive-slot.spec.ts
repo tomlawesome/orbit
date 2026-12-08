@@ -96,7 +96,7 @@ function holdPreviewOpen(origin: string, headers: Record<string, string>, househ
   let outcome: { status: number } | { error: string } | null = null;
   let taken = () => {};
   const firstChunkTaken = new Promise<void>((resolve) => { taken = resolve; });
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let timer: NodeJS.Timeout | undefined;
   const encoder = new TextEncoder();
   /* An archive upload as the card sends one (#1566), held in its file part:
      the account's checks have passed and the file is being taken in when the
@@ -104,6 +104,7 @@ function holdPreviewOpen(origin: string, headers: Record<string, string>, househ
   const body = new ReadableStream<Uint8Array>({
     start(stream) {
       stream.enqueue(encoder.encode(`${previewHead(householdId)}O`));
+      // eslint-disable-next-line no-restricted-syntax -- the held upload IS a slow sender: one byte per interval is the request under test, not a wait for something else
       timer = setInterval(() => {
         try { stream.enqueue(encoder.encode(" ")); } catch { clearInterval(timer); }
       }, 5_000);
@@ -356,6 +357,7 @@ async function largePostFromPage(page: Page, path: string, size: number, csrfOve
 
 /** How long the answer took: reported, never asserted -- speed is a figure to read, not a gate (agent-infra#30, #1447). */
 function logElapsed(testInfo: TestInfo, started: number) {
+  // eslint-disable-next-line no-restricted-syntax -- reported, never asserted (the docblock above)
   const elapsed = `${Date.now() - started} ms`;
   testInfo.annotations.push({ type: "elapsed", description: elapsed });
   console.log(`${testInfo.title}: answered in ${elapsed}`);

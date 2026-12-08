@@ -85,7 +85,7 @@ const wallclockScope = [
   "scripts/**/*.fixture.mjs",
   "src/**/*.test.ts", "tests/**/*.{js,mjs,cjs,ts,mts}", "web/tests/**/*.{js,mjs,cjs,ts,mts}",
 ];
-const wallclockShared = ["scripts/process-budget.mjs", "scripts/test-wait.mjs"];
+const wallclockShared = ["scripts/process-budget.mjs", "scripts/test-wait.mjs", "tests/e2e/support/until.ts"];
 
 export default defineConfig([
   /* Was `eslint-config-next`'s two configs until the cut (#735). Next brought

@@ -3,12 +3,13 @@ import { join } from "node:path";
 import { test } from "@playwright/test";
 import { holderOf, release, renew, tryAcquire } from "./exclusive-lock";
 import { stackKey, stillInsideSpecFile } from "./reset-gate";
+import { until } from "./until";
 
-const RETRY_MS = 250;
-const STILL_WAITING_MS = 30_000;
+const HEARTBEAT_EVERY = 600;
 const STALE_MS = 600_000;
-/** Longer than STALE_MS so the loud give-up can fire: a lock nobody renews is
- *  taken over at STALE_MS, and a waiter still stuck after that is a real fault. */
+/** Longer than STALE_MS: a lock nobody renews is taken over at STALE_MS, and a
+ *  waiter still stuck after that is a real fault, which the hook's timeout
+ *  below ends (#2039: no limit of the poll's own). */
 const GIVE_UP_MS = 900_000;
 
 /**
@@ -28,28 +29,19 @@ export function exclusiveSpecFile(name: string): void {
 
   test.beforeAll(async () => {
     if (test.info().config.workers <= 1) return;
-    /* Past this file's own give-up, so the loud error naming the holder fires
-       before Playwright's generic hook timeout (the reset gate's is 660 s). */
+    /* Past STALE_MS, so the hook's own timeout ends a waiter stuck on a lock
+       nobody renews (the reset gate's is 660 s). */
     test.setTimeout(GIVE_UP_MS + 60_000);
 
-    const started = Date.now();
-    let announced = 0;
-    while (!tryAcquire(lockPath, { pid: process.pid, staleMs: STALE_MS })) {
-      const waiting = Date.now() - started;
-      const holder = holderOf(lockPath);
-      if (waiting > GIVE_UP_MS) {
-        throw new Error(
-          `#1316: still waiting for the ${name} lock after ${Math.round(waiting / 1000)}s, held by pid ${holder ?? "unknown"}`,
-        );
-      }
-      if (waiting - announced > STILL_WAITING_MS) {
-        announced = waiting;
-        /* The reset gate treats a worker silent for its running expiry as dead. */
-        stillInsideSpecFile();
-        console.log(`#1316: still waiting for the ${name} lock held by pid ${holder ?? "unknown"}`);
-      }
-      await new Promise((resume) => setTimeout(resume, RETRY_MS));
-    }
+    /* A sign of life at the reset gate every HEARTBEAT_EVERY attempts (the
+       poll is 50 ms; counted, not timed): it treats a worker silent for its
+       running expiry as dead. */
+    let attempts = 0;
+    await until(`the ${name} lock held by pid ${holderOf(lockPath) ?? "unknown"}`, () => {
+      attempts += 1;
+      if (attempts % HEARTBEAT_EVERY === 0) stillInsideSpecFile();
+      return tryAcquire(lockPath, { pid: process.pid, staleMs: STALE_MS });
+    });
     held = true;
   });
 

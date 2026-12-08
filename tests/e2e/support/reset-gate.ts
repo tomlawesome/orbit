@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { until } from "./until";
 
 /**
  * #1080: the moment at which putting the whole database back to its seed is
@@ -102,7 +103,6 @@ const RUNNING_EXPIRY_MS = 300_000;
  *  holder died mid-update. Every critical section here is a few file reads. */
 const LOCK_EXPIRY_MS = 15_000;
 
-const POLL_MS = 150;
 
 /**
  * How long a worker may legitimately wait at the gate, and what the hook that
@@ -116,16 +116,13 @@ const POLL_MS = 150;
  * that way -- the wait is not the spec's own time and must not be charged to
  * it.
  *
- * So the hook that waits is given a budget of its own, and the gate gives up
- * inside it with a message that says what it was waiting for. The give-up is
- * a backstop for a gate that has gone wrong, not a tuning knob: a run that
- * reaches it is broken, and would otherwise hang until the job's timeout with
- * nothing in the log. Progress is reported while waiting so a long run is
- * never silent.
+ * So the hook that waits is given a budget of its own, and that timeout (the
+ * poll has none, #2039) ends a wait, with until() naming what it was waiting
+ * for in the report. It is a backstop for a gate that has gone wrong, not a
+ * tuning knob: a run that reaches it is broken.
  */
 const GIVE_UP_MS = 600_000;
 export const GATE_HOOK_TIMEOUT_MS = GIVE_UP_MS + 60_000;
-const STILL_WAITING_MS = 30_000;
 
 /**
  * One gate per stack, so two acceptance stacks on the same host never share
@@ -195,6 +192,7 @@ function withGate<T>(change: (gate: Gate) => T): T {
     } catch {
       let age = 0;
       try {
+        // eslint-disable-next-line no-restricted-syntax -- a lease: the lock's age is the stamp its holder wrote, and one older than LOCK_EXPIRY_MS is a holder that died
         age = Date.now() - Number(readFileSync(join(lock, "since"), "utf8"));
       } catch {
         /* The holder has not written its stamp yet, or has just released. */
@@ -222,6 +220,7 @@ function withGate<T>(change: (gate: Gate) => T): T {
  * process would cost more than the pause.
  */
 function pause(ms: number): void {
+  // eslint-disable-next-line no-restricted-properties -- a synchronous back-off between attempts at an atomic mkdir lock; it cannot await without letting a second hook interleave, and no event says the other holder is done
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(1, Math.round(ms)));
 }
 
@@ -259,44 +258,33 @@ export async function enterSpecFile(options: {
 
   const waitingSince = Date.now();
   let waited = false;
-  let announced = 0;
   for (;;) {
-    const verdict = withGate((gate) => {
-      /* Leaving my own previous file's teardown behind is the first thing I
-         do, so a worker moving from one file to the next never blocks the
-         reset it is itself waiting for. */
-      delete gate.attending[worker];
-      if (due && !gate.resetWanted) gate.resetWanted = due;
-      due = null;
+    /* #2039: no limit of the poll's own; the hook's timeout
+       (GATE_HOOK_TIMEOUT_MS) ends a wait and until() names it in the report. */
+    const verdict = await until("the other workers' files to end at the reset gate (#1080)", () => {
+      const answer = withGate((gate) => {
+        /* Leaving my own previous file's teardown behind is the first thing I
+           do, so a worker moving from one file to the next never blocks the
+           reset it is itself waiting for. */
+        delete gate.attending[worker];
+        if (due && !gate.resetWanted) gate.resetWanted = due;
+        due = null;
 
-      if (!gate.resetWanted) {
+        if (!gate.resetWanted) {
+          gate.attending[worker] = { pid: process.pid, phase: "running", since: Date.now() };
+          return "go" as const;
+        }
+        if (Object.keys(gate.attending).length > 0) return "wait" as const;
+
+        /* Alone, with a reset outstanding. Claim the file before releasing the
+           lock so nobody slips in behind the restore, then do it. */
         gate.attending[worker] = { pid: process.pid, phase: "running", since: Date.now() };
-        return "go" as const;
-      }
-      if (Object.keys(gate.attending).length > 0) return "wait" as const;
-
-      /* Alone, with a reset outstanding. Claim the file before releasing the
-         lock so nobody slips in behind the restore, then do it. */
-      gate.attending[worker] = { pid: process.pid, phase: "running", since: Date.now() };
-      return "reset" as const;
+        return "reset" as const;
+      });
+      if (answer === "wait") waited = true;
+      return answer === "wait" ? null : answer;
     });
 
-    if (verdict === "wait") {
-      waited = true;
-      const waiting = Date.now() - waitingSince;
-      if (waiting > GIVE_UP_MS) {
-        throw new Error(
-          `#1080: still waiting at the reset gate after ${Math.round(waiting / 1000)}s. `
-          + `${JSON.stringify(withGate((gate) => gate.attending))} is still inside a spec file.`,
-        );
-      }
-      if (waiting - announced > STILL_WAITING_MS) {
-        announced = waiting;
-        console.log(`#1080: ${Math.round(waiting / 1000)}s at the reset gate, waiting for the other workers' files to end`);
-      }
-      await new Promise((resume) => setTimeout(resume, POLL_MS));
-      continue;
-    }
     if (verdict === "reset") {
       const reason = withGate((gate) => gate.resetWanted);
       console.log(`#1080: resetting for the cohort -- ${reason ?? "a reset was asked for"}`);
@@ -312,6 +300,7 @@ export async function enterSpecFile(options: {
       });
     }
     if (waited) {
+      // eslint-disable-next-line no-restricted-syntax -- reported only, never asserted
       console.log(`#1080: waited ${Date.now() - waitingSince}ms at the reset gate`);
     }
     return;
