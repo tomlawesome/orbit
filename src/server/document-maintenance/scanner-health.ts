@@ -9,6 +9,13 @@
  * finds the scanner answering ends an open outage, so a later failure is a
  * new outage with its own start time; held documents are scanned by the
  * existing retry.
+ *
+ * #2080: the alert waits until the scanner has failed every check for
+ * `SCANNER_ALERT_AFTER_MS` (the "pending" period before "firing" of an alert
+ * rule), so a scanner restarted by an update sends nothing. A held upload
+ * follows the same rule: it can alert only once the health check has itself
+ * seen the outage last that long. An alerted outage that ends sends one
+ * "back" mail.
  */
 import { count, eq } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -18,6 +25,16 @@ import { endAdminAlertFault, raiseAdminAlert } from "@/server/admin-alert";
 
 /** The one fault key a scanner outage is mailed under, whoever noticed it. */
 export const SCANNER_UNAVAILABLE_FAULT_KEY = "malware-scanner";
+
+/** How long the scanner must have failed every check before the alert fires (#2080). */
+export const SCANNER_ALERT_AFTER_MS = 5 * 60 * 1_000;
+
+/**
+ * When the current run of failed checks began, or null while the last check
+ * passed. Process-local: a restart starts the count again, which only delays
+ * an alert.
+ */
+let failingSince: Date | null = null;
 
 /** How often the maintenance cycle checks the scanner. */
 export const SCANNER_HEALTH_CHECK_INTERVAL_MS = 5 * 60 * 1_000;
@@ -57,6 +74,15 @@ let outageSeen = true;
 let alertsInFlight = 0;
 let outageGeneration = 0;
 
+/**
+ * The held-upload path (#2080): alerts only if the health check has seen the
+ * scanner fail for the whole grace period, and then as the check would.
+ */
+export async function alertScannerUnavailableFromUpload(now: Date): Promise<void> {
+  if (failingSince === null || now.getTime() - failingSince.getTime() < SCANNER_ALERT_AFTER_MS) return;
+  await alertScannerUnavailable(failingSince);
+}
+
 /** Tells the administrators the scanner is down. Never throws. */
 export async function alertScannerUnavailable(occurredAt: Date): Promise<void> {
   outageSeen = true;
@@ -76,7 +102,7 @@ export async function alertScannerUnavailable(occurredAt: Date): Promise<void> {
 
 /**
  * Pings the scanner once. A ping that answers false or throws is a failure,
- * and raises the alert. Answers whether the scanner answered.
+ * and, once the failures have lasted five minutes, raises the alert. Answers whether the scanner answered.
  */
 export async function runScannerHealthCheck(
   deps: { ping: () => Promise<boolean> },
@@ -89,8 +115,9 @@ export async function runScannerHealthCheck(
     reachable = false;
   }
   if (reachable) {
+    failingSince = null;
     const gen = outageGeneration;
-    if (outageSeen && await endAdminAlertFault("scanner_unavailable", SCANNER_UNAVAILABLE_FAULT_KEY, options.now)
+    if (outageSeen && await endAdminAlertFault("scanner_unavailable", SCANNER_UNAVAILABLE_FAULT_KEY, options.now, true)
       && alertsInFlight === 0 && outageGeneration === gen) {
       outageSeen = false;
     }
@@ -103,6 +130,9 @@ export async function runScannerHealthCheck(
     action: "check_scanner",
     impact: "document_upload_blocked",
   });
-  await alertScannerUnavailable(options.now);
+  failingSince ??= options.now;
+  if (options.now.getTime() - failingSince.getTime() >= SCANNER_ALERT_AFTER_MS) {
+    await alertScannerUnavailable(failingSince);
+  }
   return false;
 }
