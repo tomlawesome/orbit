@@ -253,14 +253,12 @@ if [ -f '${join(dir, "refuse-delete")}' ]; then
   done
 fi
 # A marker that holds the push open until the test releases it, so a signal
-# can reach the import while it waits on the push.
+# can reach the import while it waits on the push. The wait is test-wait.sh's
+# (#2039); it also ends if the receiving git process goes.
 if [ -f '${join(dir, "hold-push")}' ]; then
   : > '${join(dir, "push-reached")}'
-  i=0
-  while [ ! -f '${join(dir, "release-push")}' ] && [ "$i" -lt 400 ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
+  . '${join(ciDir, "..", "test-wait.sh")}'
+  wait_for_path '${join(dir, "release-push")}' "$PPID"
 fi
 `,
   );

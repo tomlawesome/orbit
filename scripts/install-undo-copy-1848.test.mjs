@@ -16,6 +16,8 @@ import { describe, expect, it, vi } from "vitest";
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard, processWatchdog } from "./process-budget.mjs";
 import { baseEnvironment, installScript, makeFakeBin, makePreprovisionedDeployment, makeTarget, recognisedVolume, runInstallOnTerminal } from "./install-test-support.mjs";
 
+const scriptsDir = import.meta.dirname;
+
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const ENV_FORM = "ORBIT_REMOVE_OLD_UNDO_COPIES";
@@ -342,15 +344,18 @@ describe("#1915 O-R1 install.sh exit cleanup as a background job on a terminal",
       "set -m",
       `bash ${installScript} --plain --update </dev/null >/dev/null 2>&1 &`,
       "pid=$!",
-      "result=timeout",
-      "for _ in $(seq 1 150); do",
-      "  sleep 0.2",
+      // #2039: test-wait.sh's wait, no try count; the test's own limit (the timer below) bounds it.
+      `. '${join(scriptsDir, "test-wait.sh")}'`,
+      "result=",
+      "settled() {",
       '  state="$(ps -o stat= -p "$pid" 2>/dev/null | tr -d " ")"',
       '  case "$state" in',
-      '    "" | Z*) result=finished; break ;;',
-      "    T*) result=stopped; break ;;",
+      '    "" | Z*) result=finished ;;',
+      "    T*) result=stopped ;;",
+      "    *) return 1 ;;",
       "  esac",
-      "done",
+      "}",
+      "wait_until '' settled",
       'kill -KILL "$pid" 2>/dev/null',
       'printf "\\nBG-RESULT=%s\\n" "$result"',
     ].join("\n");

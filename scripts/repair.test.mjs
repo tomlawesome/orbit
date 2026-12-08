@@ -5959,17 +5959,18 @@ describe("scripts/repair.sh EXIT trap (issue #383 finding 4)", () => {
     // current shape, mktemp for the shape #655 fixed, so this test keeps
     // its teeth if that construction ever comes back.
     const shimDir = mkdtempSync(join(tmpdir(), "orbit-repair-window-"));
-    // The shims hold the recovery directory's creation open until the test drops `go`, so there is no window to miss.
-    const go = join(shimDir, "go");
-    const testWait = join(dirname(fileURLToPath(import.meta.url)), "test-wait.sh");
+    // #2039: each shim holds creation open until the test has sent its TERM and writes `release` (test-wait.sh's
+    // wait; it also ends if repair.sh, the shim's parent, goes), so the TERM always lands inside the window.
+    const release = join(shimDir, "release");
+    const holdOpen = `. '${join(scriptsDir, "test-wait.sh")}'; [[ "$*" != *orbit-repair-recovery* ]] || { : > '${release}-held'; wait_for_path '${release}' "$PPID"; }`;
     writeFileSync(
       join(shimDir, "mkdir"),
-      ['#!/usr/bin/env bash', '/bin/mkdir "$@"; rc=$?', `case "$*" in *.orbit-repair-recovery.*) source '${testWait}'; wait_for_path '${go}' "$PPID";; esac`, 'exit "$rc"'].join("\n"),
+      ['#!/usr/bin/env bash', '/bin/mkdir "$@"; rc=$?', holdOpen, 'exit "$rc"'].join("\n"),
       { mode: 0o755 },
     );
     writeFileSync(
       join(shimDir, "mktemp"),
-      ['#!/usr/bin/env bash', 'created="$(/usr/bin/mktemp "$@")" || exit', "printf '%s\\n' \"$created\"", `case "$created" in *.orbit-repair-recovery.*) source '${testWait}'; wait_for_path '${go}' "$PPID";; esac`].join("\n"),
+      ['#!/usr/bin/env bash', 'created="$(/usr/bin/mktemp "$@")" || exit', "printf '%s\\n' \"$created\"", holdOpen].join("\n"),
       { mode: 0o755 },
     );
 
@@ -5995,8 +5996,9 @@ describe("scripts/repair.sh EXIT trap (issue #383 finding 4)", () => {
       );
 
       spawned.child.kill("SIGTERM");
-      writeFileSync(go, "");
+      writeFileSync(release, "");
       const result = await spawned.exited;
+      expect(existsSync(`${release}-held`), "no shim held the recovery folder's creation open").toBe(true);
       expect(result.signal).toBe("SIGTERM");
 
       const afterKill = readdirSync(targetDir).filter((name) => name.startsWith(".orbit-repair-recovery."));

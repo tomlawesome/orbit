@@ -1,9 +1,7 @@
 {
   "scripts/ci/carry-previous-release.test.mjs": 1,
   "scripts/ci/check-shell-sleep.test.mjs": 20,
-  "scripts/ci/import-door.test.mjs": 1,
   "scripts/clamav-first-update.test.mjs": 1,
-  "scripts/install-undo-copy-1848.test.mjs": 1,
   "scripts/process-budget.test.mjs": 3,
   "scripts/pty-deadline.test.mjs": 5,
   "scripts/repair-compose-from-image.test.mjs": 1,
