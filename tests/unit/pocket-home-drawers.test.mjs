@@ -178,7 +178,7 @@ describe("home's drawers on a phone, mounted", () => {
     HTMLElement.prototype.scrollIntoView = /** @type {any} */ (function () { scrolled.push(/** @type {any} */ (this)); });
     try {
       const { settle } = await mountHome({ url: "http://localhost/home?item=i-chimney" });
-      await until("row(\"below\" not to be null", holds(() => expect(row("below", "Chimney sweep")).not.toBeNull()));
+      await until("the Chimney sweep row is drawn below", holds(() => expect(row("below", "Chimney sweep")).not.toBeNull()));
       await settle();
       const chimney = /** @type {HTMLElement} */ (row("below", "Chimney sweep"));
       expect(isOpen(chimney)).toBe(true);
@@ -192,7 +192,7 @@ describe("home's drawers on a phone, mounted", () => {
 
   it("a suggestion's address opens its row in the signals", async () => {
     const { settle } = await mountHome({ url: "http://localhost/home?item=r-insurance" });
-    await until("isOpen(row(\"signals\" to be true", holds(() => expect(isOpen(row("signals", "Home insurance"))).toBe(true)));
+    await until("the Home insurance row is open in signals", holds(() => expect(isOpen(row("signals", "Home insurance"))).toBe(true)));
     await settle();
     expect(loader.navigation.goto).not.toHaveBeenCalled();
   });

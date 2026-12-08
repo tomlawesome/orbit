@@ -159,7 +159,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
     await openRow("i-gutter", settle);
     await press("Retire Gutter clearing", settle);
     await press("Retire Gutter clearing: press again to confirm", settle);
-    await until("calls(api to be 1", holds(() => expect(calls(api, "/api/workspace/commands")).toBe(1)));
+    await until("one workspace command was sent", holds(() => expect(calls(api, "/api/workspace/commands")).toBe(1)));
     for (let turn = 0; turn < 5; turn += 1) await settle();
     expect(reads(), "home was read again").toBeGreaterThan(readsBefore);
     await openRow("r-insurance", settle);
@@ -267,7 +267,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
       "GET /api/workspace": homeRead,
       "POST /api/workspace/commands": () => { down.on = true; return { ok: true }; },
     });
-    await until("calls(api to be 1", holds(() => expect(calls(api, "/api/workspace/commands")).toBe(1)));
+    await until("one workspace command was sent", holds(() => expect(calls(api, "/api/workspace/commands")).toBe(1)));
     await settleMany(settle);
     expect(wakes.some((words) => doneUnread.test(words)), `the wake said ${JSON.stringify(wakes)}`).toBe(true);
     expect(banner(), "a failed re-read after the held completion raised the banner").toBeNull();
@@ -289,7 +289,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
     askRow().click();
     await settle();
     $$(".askcard button.yes")[0].click();
-    await until("calls(api to be 1", holds(() => expect(calls(api, "/api/households/hh-seaside-4551/join-requests")).toBe(1)));
+    await until("one join request was sent", holds(() => expect(calls(api, "/api/households/hh-seaside-4551/join-requests")).toBe(1)));
     await settleMany(settle);
     expect(wakes.some((words) => doneUnread.test(words)), `the wake said ${JSON.stringify(wakes)}`).toBe(true);
     expect(banner(), "a failed re-read after the request raised the offline banner").toBeNull();
@@ -316,7 +316,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
     await openRow("i-gutter", settle);
     await press("Retire Gutter clearing", settle);
     await press("Retire Gutter clearing: press again to confirm", settle);
-    await until("calls(api to be 1", holds(() => expect(calls(api, "/api/workspace/commands")).toBe(1)));
+    await until("one workspace command was sent", holds(() => expect(calls(api, "/api/workspace/commands")).toBe(1)));
     await settleMany(settle);
     expect(reads).toBeGreaterThan(1);
     expect(banner(), "the banner outlived a read that worked").toBeNull();

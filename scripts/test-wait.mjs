@@ -4,7 +4,12 @@ import { onTestFailed } from "vitest";
 // own limit ends a wait, and names it through onTestFailed.
 const POLL_INTERVAL_MS = 50;
 
-const lastErrorText = (condition) => (condition?.lastError ? `\n  last assertion failure: ${condition.lastError.message ?? String(condition.lastError)}` : "");
+const LAST_ERROR_CHARS = 2000;
+const lastErrorText = (condition) => {
+  if (!condition?.lastError) return "";
+  const text = String(condition.lastError.message ?? condition.lastError);
+  return `\n  last assertion failure: ${text.length > LAST_ERROR_CHARS ? `${text.slice(0, LAST_ERROR_CHARS)} ...` : text}`;
+};
 
 /**
  * Poll `condition` until it returns a truthy value, and resolve with it.

@@ -103,7 +103,7 @@ describe("hooks.server shutdown", () => {
 
     expect(() => process.emit(SHUTDOWN_EVENT)).not.toThrow();
 
-    await until("a database warning or error is logged", holds(() =>
+    await until("a database.connection record is logged as a warning or error", holds(() =>
       expect(
         [...mocks.log.warn.mock.calls, ...mocks.log.error.mock.calls].map(([record]) => record),
       ).toContainEqual(expect.objectContaining({ event: "database.connection" }))));
