@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 
 import { APP } from "../fidelity/pocket-states.js";
 import { onPhone, signedIn, withDecorationHidden } from "./a11y-support.js";
+import { installClock, playFor, playWhile } from "./clock-support.js";
+import { afterSentRequests } from "./request-order-support.js";
 import { guardedRoute } from "./workspace-writes.js";
 
 /*
@@ -169,8 +171,11 @@ test.describe("the export as a background job (#1774)", () => {
 
   test("start: queued at once with no download, then the writing line with its numbers, then ready with one download and (pocket) the toast once", async ({ page }, testInfo) => {
     const phone = onPhone(testInfo);
+    /* The card polls every 2 s while a job is live: the page's own timer, so the
+       clock is the test's to move (#2039). */
+    await installClock(page);
     const server = await exportJobRoutes(page, { export: null, latest: null });
-    const c = await openCard(page, phone);
+    const c = await playWhile(page, () => openCard(page, phone));
     await c.startButton.click();
     await c.card.getByLabel("a passphrase for the file").fill(PASSPHRASE);
     await c.card.getByLabel("the passphrase again").fill(PASSPHRASE);
@@ -179,29 +184,30 @@ test.describe("the export as a background job (#1774)", () => {
     await act.click(); // fire
 
     /* Queued within one poll, and nothing to download yet. */
-    await expect(c.panel).toContainText("queued", { timeout: EXPORT_SETTLE });
+    await playWhile(page, () => expect(c.panel).toContainText("queued", { timeout: EXPORT_SETTLE }));
     await expect(c.panel).toContainText("Orbit is finishing another archive first");
     await expect(c.download).toHaveCount(0);
     expect(server.starts).toHaveLength(1);
     expect(server.starts[0]).toMatchObject({ passphrase: PASSPHRASE });
 
     server.state = { export: job("processing", { bytesDone: GIB, bytesTotal: 4 * GIB }), latest: null };
-    await expect(c.panel).toContainText("writing the archive", { timeout: EXPORT_SETTLE });
+    await playWhile(page, () => expect(c.panel).toContainText("writing the archive", { timeout: EXPORT_SETTLE }));
     await expect(c.panel).toContainText(" of ");
     await expect(c.panel).toContainText("25%");
     await expect(c.download).toHaveCount(0);
 
     server.state = { export: job("completed", { bytesDone: 4 * GIB, bytesTotal: 4 * GIB }), latest: READY };
-    await expect(c.download).toHaveCount(1, { timeout: EXPORT_SETTLE });
+    await playWhile(page, () => expect(c.download).toHaveCount(1, { timeout: EXPORT_SETTLE }));
     await expect(c.download).toHaveAttribute("href", READY.downloadUrl);
     await expect(c.panel).toContainText("ready until");
     if (phone) {
       /* The wake: once, and only because the page saw the job complete. */
-      await expect(page.getByText(/the archive is written/)).toHaveCount(1);
+      await playWhile(page, () => expect(page.getByText(/the archive is written/)).toHaveCount(1));
     }
     /* The poll stops once nothing is live: no further reads. */
     const reads = server.reads;
-    await page.waitForTimeout(5_000);
+    await playFor(page, 5_000);
+    await afterSentRequests(page);
     expect(server.reads - reads, "no polling once completed").toBeLessThanOrEqual(1);
   });
 

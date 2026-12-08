@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { renderedFrames } from "../../../tests/e2e/support/frames";
 import { settled } from "../../../tests/e2e/support/keyboard";
-import { APP, onPhone, signedIn } from "./a11y-support.js";
+import { APP, RIG_EXPECT_MS, onPhone, signedIn } from "./a11y-support.js";
 
 /** @typedef {import("@playwright/test").Page} Page */
 
@@ -302,7 +302,7 @@ async function homeWithRowOpenedThenScrolledOn(page) {
   await expect(async () => {
     await page.mouse.wheel(0, 300);
     await expect(row).toBeInViewport({ timeout: 500 });
-  }).toPass({ timeout: 15_000 });
+  }).toPass({ timeout: RIG_EXPECT_MS });
   await restingScrollY(page);
   /* #1717: the farthest the page can scroll once the row is closed again. The
      open row's drawer makes the page 273px taller at 1600x1000, so a page
@@ -328,7 +328,7 @@ async function homeWithRowOpenedThenScrolledOn(page) {
      the two and the press then sees the page "move" on. */
   await expect.poll(
     () => page.evaluate(() => window.scrollY),
-    { timeout: 15_000, message: "the page did not take both wheels" },
+    { timeout: RIG_EXPECT_MS, message: "the page did not take both wheels" },
   ).toBeGreaterThanOrEqual(target - TOLERANCE);
   const restedAt = await restingScrollY(page);
   expect(restedAt - openedAt, "the page did not scroll on past where the row was opened (too short?)").toBeGreaterThan(200);

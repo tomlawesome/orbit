@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import { APP } from "../fidelity/pocket-states.js";
 import { onPhone, signedIn } from "./a11y-support.js";
 import { guardedRoute } from "./workspace-writes.js";
+import { afterSentRequests } from "./request-order-support.js";
 
 /*
  * #1354: the archive card's behaviour as a person sees it, on the desk
@@ -292,7 +293,7 @@ test("a quick double tap sends one write, and confirming twice answers one", asy
   /* Two taps in the same instant: the first arms, the second fires. */
   await c.act(/write the archive/).evaluate((button) => { for (let tap = 0; tap < 2; tap += 1) /** @type {HTMLElement} */ (button).click(); });
   await expect.poll(() => seen.writes.length).toBe(1);
-  await page.waitForTimeout(500);
+  await afterSentRequests(page);
   expect(seen.writes).toEqual([{ proof: false }]);
   releaseFirst();
   await expect(c.challenge).toBeVisible();
@@ -300,7 +301,7 @@ test("a quick double tap sends one write, and confirming twice answers one", asy
   await c.proof.fill("my-account-password");
   await c.confirm.evaluate((button) => { for (let tap = 0; tap < 2; tap += 1) /** @type {HTMLElement} */ (button).click(); });
   await expect.poll(() => seen.writes.length).toBe(2);
-  await page.waitForTimeout(500);
+  await afterSentRequests(page);
   expect(seen.writes).toEqual([{ proof: false }, { proof: true }]);
   releaseProof();
   await expect(c.card.getByText(/orbit-export-abc-123\.orbit/)).toBeVisible();
@@ -441,13 +442,13 @@ test("bringing one in: a quick double tap sends one request, and confirming twic
   await expect(bring).toBeVisible();
   await bring.evaluate((button) => { for (let tap = 0; tap < 2; tap += 1) /** @type {HTMLElement} */ (button).click(); });
   await expect(c.challenge).toBeVisible();
-  await page.waitForTimeout(500);
+  await afterSentRequests(page);
   expect(seen.imports).toEqual([{ proof: false }]);
 
   await c.proof.fill("my-account-password");
   await c.confirm.evaluate((button) => { for (let tap = 0; tap < 2; tap += 1) /** @type {HTMLElement} */ (button).click(); });
   await expect.poll(() => seen.imports.length).toBe(2);
-  await page.waitForTimeout(500);
+  await afterSentRequests(page);
   expect(seen.imports).toEqual([{ proof: false }, { proof: true }]);
   release();
   await expect(c.card.getByText("brought in 2 entries from Source Home")).toBeVisible();
