@@ -51,20 +51,14 @@ function resolverFor() {
   return resolver;
 }
 
-/** Until the server answers at all (any DNS answer, NXDOMAIN included), or 10 s. */
-async function waitUntilAnswering() {
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    if (child.exitCode !== null) throw new Error(`server.mjs exited (${child.exitCode}) before answering:\n${output}`);
-    try {
-      await resolverFor().resolveTxt(NAME);
-      return;
-    } catch (error) {
-      if (error?.code === "ENOTFOUND" || error?.code === "ENODATA") return;
-      if (Date.now() > deadline) throw new Error(`server.mjs never answered on 127.0.0.1:${port} (${error?.code}):\n${output}`);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  }
+/** Resolves when the server says it is answering (its start-up line); rejects if it exits first. */
+function waitUntilAnswering() {
+  return new Promise((resolve, reject) => {
+    const answering = () => /answering TXT/.test(output);
+    child.once("exit", (code) => reject(new Error(`server.mjs exited (${code}) before answering:\n${output}`)));
+    child.stdout.on("data", () => { if (answering()) resolve(); });
+    if (answering()) resolve();
+  });
 }
 
 before(async () => {

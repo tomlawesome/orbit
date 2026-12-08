@@ -42,6 +42,7 @@ let delivered: string[];
 /* A real wait (#2039, kept): this delay holds the first caller inside the mailer while the others race it. A gate that waits for N callers to arrive cannot replace it: a correct build refuses or queues the others (a fix may hold its lock across the send), so they never all reach the mailer, and the same mailer serves tests with one caller and with many. */
 const slowMailer = {
   async sendEmail(notification: SmtpNotification) {
+    // eslint-disable-next-line no-restricted-syntax -- a slow mailer holds the first caller inside the send while the others race it: the real lapse is the fixture (#2039 kept)
     await new Promise((resolve) => setTimeout(resolve, MAIL_DELAY_MS));
     delivered.push(notification.to);
   },

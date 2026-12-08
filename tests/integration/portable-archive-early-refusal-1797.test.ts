@@ -114,6 +114,7 @@ function gatedBody(bytes: Uint8Array, gateAt: number) {
 
 /* The early check ends silently when it does not refuse, so "it did not refuse" has no later event to wait for: a window is all there is (#2039 escape, listed on the issue). */
 const PENDING = Symbol("pending");
+// eslint-disable-next-line no-restricted-syntax -- the early check ends silently when it does not refuse, so a real window is all there is (#2039 escape)
 const within = <T>(promise: Promise<T>, ms: number) => Promise.race([promise, new Promise<typeof PENDING>((resolve) => setTimeout(() => resolve(PENDING), ms))]);
 
 /** Posts the import as a gated upload, and says where P is in the request body. */

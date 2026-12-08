@@ -86,6 +86,7 @@ afterAll(async () => {
 
 type Fixture = IntegrationFixture;
 
+// eslint-disable-next-line no-restricted-syntax -- no event says the export's other reads are done or parked, so this window stays real (#2039 escape)
 const realDelay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const isZero = (bytes: Uint8Array) => bytes.every((byte) => byte === 0);
 
