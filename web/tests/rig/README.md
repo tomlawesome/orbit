@@ -17,3 +17,7 @@ rules only:
 There is no suppressions file and no count: the rules are absolute (#2039).
 A line that truly needs a timer or a limit says why, on the line above:
 `// eslint-disable-next-line no-restricted-properties -- <reason>`.
+
+To wait: a Playwright `expect(...)` or locator wait, or `waitFor`/`playWhile`
+in `clock-support.js` for a paused clock; never a sleep. See "Waiting in
+tests" in `docs/testing.md`.

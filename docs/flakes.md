@@ -299,11 +299,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-10-22 · 39134f33 (!1081) · pipeline 2875 / `smoke_firefox` job 38354 · failed its first attempt, passed on Playwright's retry in the same run. The same screen as the layout-and-themes axe flake above, from the sweep spec. First sighting.
 
-## install.backups.test.mjs:358 "a slow but healthy `compose down` (4 s) is not a timeout: the rollback completes, no cause line, all three volumes removed (guards FR2)"
-
-- 2026-10-23 · c1d9a453 (!1088, which changes no installer code) · pipeline 2932 / `fast` job 38895 · the output carried "Docker did not finish within": the fake's 4 s `compose down` overran its 6 s cap. The `fast` job took 584 s, near its limit, so the runner was loaded. Wall-clock-under-load shape (#1447). First sighting.
-- 2026-11-26 · !1498 test/1964-step1-release 6c3c402f (rig config and a dev merge; no installer code) · pipeline 5558 / fast 1/2 (job 67132, 737 s) · the output carried "Docker did not finish within 8 s": the fake's 4 s `compose down` overran the 8 s limit on a busy runner. Retried as job 67159. Second sighting.
-
 ## document-lifecycle.test.ts "recovers an outage-staged upload after the bounded retry delay without re-upload" (integration)
 
 - 2026-10-23 · 14491076 (the !1088 merge; same tree passed `integration` in MR pipeline 2933) · `dev` push pipeline 2934 / `integration` job 38935 · `lifecycle` was `rejected`, expected `available` (`tests/integration/document-lifecycle.test.ts:662`): the retry after the bounded delay had not landed when the test looked. Retried as job 38942: passed. Wall-clock shape (#1447). First sighting.
@@ -596,10 +591,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-21 · !1445 ee011d95c · pipeline 5061 / fast (job 60610) · the second update exited 1, not 0, in a 1463 s full run on a loaded runner. Passed in jobs 60143, 60215 and 60270, and locally at ee011d95c six times at once (#1944). The assertion now prints the update's stderr. First sighting.
 
-## tests/unit/pocket-inbox.test.mjs "the inbox on a phone, mounted > #1584 web-wr9-3: an amendment the engine replayed says so, not 'added', and the sheet closes"
-
-- 2026-11-21 · !1445 ee011d95c · pipeline 5061 / fast (job 60610) · the send button's aria-disabled stayed 'true' past vi.waitFor's 1 s, in a 1463 s full run on a loaded runner. Passed in jobs 60143, 60215, 60270 and 60418, and locally at ee011d95c six times at once (#1944). First sighting.
-
 ## scripts/repair.test.mjs "scripts/repair.sh --execute --dangerous: regenerate-secret (#530 slice) > a permissions change on the secrets directory during the approval window fails the step cleanly: reason=step-failed, exit 4, secret still absent and recoverable on retry"
 
 - 2026-11-21 · !1450 692921fe0 · pipeline 5077 / fast (job 60776) · `Timed out waiting for stderr predicate`, then spawnRepair killed the child after 20 s without output, at the `type 'regenerate'` prompt, in a 1523 s full run on a loaded runner. The change touches none of repair.sh. Passed in job 60770 (pipeline 5076, same batch-a base) and locally. First sighting.
@@ -761,11 +752,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-27 · !1513 15e729057 · pipeline 5687 / fast 2/2 (job 69248) · `expected 1 to be +0` at line 153 (the update's exit status), in a 1112.32 s run; the test prints nothing of the child's stderr, so the cause is not shown. The change is an allow-list file and touches none of it. Passed in the retry (job 69294). First sighting.
 
-## tests/unit/pocket-inbox.test.mjs "the inbox on a phone, mounted > review & amend opens create's form pre-filled, and approves the amended values into the chosen section"
-
-- 2026-11-27 · !1513 15e729057 · pipeline 5687 / fast 1/2 retry (job 69293) · `AssertionError: expected 'true' not to be 'true'` at line 148: the send button's aria-disabled stayed 'true' past vi.waitFor, in a 826.02 s run; the same symptom as its sibling test, "#1584 web-wr9-3: an amendment the engine replayed says so, not 'added', and the sheet closes". The change is an allow-list file and touches none of it. Passed in job 69247 (the first run, same code) and in job 69331. First sighting.
-- 2026-12-04 · !1544 4cb92ceb1 · pipeline 6434 / fast 1/2 (job 77505) · the same line-148 `aria-disabled` stayed 'true' past vi.waitFor on a loaded runner; the change touches none of it. Retried as job 77511, passed. Second sighting.
-
 ## scripts/ci/handoff-job.test.mjs "handoff_to_github job (#1824) > is created on push pipelines for preview and hotfix/* and on no other event"
 
 - 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 1/2 (job 77456) · `Test timed out in 30000ms` in a 1050 s run on a loaded runner; the change touches none of it. First sighting.
@@ -777,10 +763,6 @@ timeout on this one case rather than a global raise.
 ## src/server/portable-archive-import.test.ts "an import whose undo fails tells the administrators (#1421, on #1390's flow) > point 1 ... does not make the member wait on the alert" (and point 2's "raises import_undo_failed once" in the same run)
 
 - 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 1/2 retry (job 77481) · `expected 'waited' to be an instance of AppError` (:785), then point 2's alert mock was not called as expected, on a loaded runner; the change touches none of it. First sighting.
-
-## src/server/documents/pdf-structure-sandbox-poppler.test.ts "the structure check's stops, with a stand-in pdfinfo (§1.5 line 4) > line 4: ..." (:229)
-
-- 2026-12-05 · !1546 1b8b2fd02 · pipeline 6465 / fast 1/2 (job 77775) · `expected 2059 to be less than 2000`: the same wall-clock bound shape as #2059, on a loaded runner; the change touches none of it. Retried as job 77836, passed. First sighting.
 
 ## scripts/install.update-retire-smtp.test.mjs "install.sh --plain --update: retire the SMTP lines (#1817) > source=ui imported-from-environment=true > restarts the stack on the rewritten file before the secret goes: the secret is still there at the last start"
 

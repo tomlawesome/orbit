@@ -1,3 +1,15 @@
+// Waiting in a test (#2039). until(label, cond, {unless}) polls on a real
+// setTimeout; holds(assertion) turns an assertion into a condition for it;
+// nextTurn() is one macrotask yield. None has a limit of its own: the test's
+// limit ends a wait.
+//
+// until() cannot run under vi.useFakeTimers(): its poll uses the faked
+// setTimeout, so the fake clock must be advanced for it to tick, and a wait
+// that needs real I/O hangs. A test that fakes setTimeout takes a file-local
+// turn on a real setImmediate captured before the fake clock, with a
+// one-line disable saying so, and loops over it for its own until(); see
+// tests/unit/archive-slot-upload-spool-1792.test.mjs (the turn) and
+// tests/unit/archive-early-refusal-1797.test.mjs (the local until loop).
 import { onTestFailed } from "vitest";
 
 // The one place a poll interval is written. No limit of its own: the test's
