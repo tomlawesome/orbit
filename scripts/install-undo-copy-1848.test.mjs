@@ -18,6 +18,19 @@ import { baseEnvironment, installScript, makeFakeBin, makePreprovisionedDeployme
 
 const scriptsDir = import.meta.dirname;
 
+// What a test's command under `script` runs first: it records the session `script` started (`ps -o sid=`).
+const recordSession = (sidFile) => `ps -o sid= -p $$ | tr -d ' ' > '${sidFile}'`;
+
+/**
+ * Kills every process in the session `script` started (recorded by recordSession): the installer stays in that
+ * session even in a process group of its own (`set -m`), so killing `script` alone could leave a hung installer
+ * running. The test's bound is unchanged; this only makes its timeout clean up.
+ */
+function killSession(sidFile) {
+  const sid = existsSync(sidFile) ? readFileSync(sidFile, "utf8").trim() : "";
+  if (/^[1-9]\d*$/u.test(sid)) spawnSync("pkill", ["-KILL", "-s", sid]);
+}
+
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const ENV_FORM = "ORBIT_REMOVE_OLD_UNDO_COPIES";
@@ -215,13 +228,14 @@ describe("#1874 O-R2 install.sh prune: Ctrl-C at the undo-copy prompt", () => {
     const binDir = makeFakeBin();
     const logDir = mkdtempSync(join(tmpdir(), "orbit-install-log-"));
     const env = { ...baseEnvironment(binDir, logDir), ...updateEnv() };
-    const command = `trap : INT; bash ${installScript} --plain --update; printf '\\nSTTY-BEGIN\\n'; stty -a; printf 'STTY-END\\n'`;
+    const sidFile = join(logDir, "session.sid");
+    const command = `${recordSession(sidFile)}; trap : INT; bash ${installScript} --plain --update; printf '\\nSTTY-BEGIN\\n'; stty -a; printf 'STTY-END\\n'`;
     const output = await new Promise((resolve, reject) => {
       const child = spawn("script", ["-qeE", "never", "-c", command, "/dev/null"], { cwd: targetDir, env });
       let stdout = "";
       let sent = false;
       // Today's single limit (PROCESS_TEST_TIMEOUT_MS) as both deadlines, so none is lowered.
-      const watchdog = processWatchdog({ label: "install on a terminal", kill: () => child.kill("SIGKILL"), idleMs: PROCESS_TEST_TIMEOUT_MS, ceilingMs: PROCESS_TEST_TIMEOUT_MS });
+      const watchdog = processWatchdog({ label: "install on a terminal", kill: () => { killSession(sidFile); child.kill("SIGKILL"); }, idleMs: PROCESS_TEST_TIMEOUT_MS, ceilingMs: PROCESS_TEST_TIMEOUT_MS });
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk) => {
         stdout += chunk;
@@ -253,13 +267,14 @@ describe("#1874 install.sh prune: Ctrl-C at the undo-copy prompt with stdin redi
     const binDir = makeFakeBin();
     const logDir = mkdtempSync(join(tmpdir(), "orbit-install-log-"));
     const env = { ...baseEnvironment(binDir, logDir), ...updateEnv() };
-    const command = `trap : INT; bash ${installScript} --plain --update </dev/null; printf '\\nSTTY-BEGIN\\n'; stty -a; printf 'STTY-END\\n'`;
+    const sidFile = join(logDir, "session.sid");
+    const command = `${recordSession(sidFile)}; trap : INT; bash ${installScript} --plain --update </dev/null; printf '\\nSTTY-BEGIN\\n'; stty -a; printf 'STTY-END\\n'`;
     const output = await new Promise((resolve, reject) => {
       const child = spawn("script", ["-qeE", "never", "-c", command, "/dev/null"], { cwd: targetDir, env });
       let stdout = "";
       let sent = false;
       // Today's single limit (PROCESS_TEST_TIMEOUT_MS) as both deadlines, so none is lowered.
-      const watchdog = processWatchdog({ label: "install on a terminal", kill: () => child.kill("SIGKILL"), idleMs: PROCESS_TEST_TIMEOUT_MS, ceilingMs: PROCESS_TEST_TIMEOUT_MS });
+      const watchdog = processWatchdog({ label: "install on a terminal", kill: () => { killSession(sidFile); child.kill("SIGKILL"); }, idleMs: PROCESS_TEST_TIMEOUT_MS, ceilingMs: PROCESS_TEST_TIMEOUT_MS });
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk) => {
         stdout += chunk;
@@ -340,7 +355,9 @@ describe("#1915 O-R1 install.sh exit cleanup as a background job on a terminal",
     const binDir = makeFakeBin();
     const logDir = mkdtempSync(join(tmpdir(), "orbit-install-log-"));
     const env = { ...baseEnvironment(binDir, logDir), ...updateEnv() };
+    const sidFile = join(logDir, "session.sid");
     const driver = [
+      recordSession(sidFile),
       "set -m",
       `bash ${installScript} --plain --update </dev/null >/dev/null 2>&1 &`,
       "pid=$!",
@@ -363,7 +380,7 @@ describe("#1915 O-R1 install.sh exit cleanup as a background job on a terminal",
       const child = spawn("script", ["-qeE", "never", "-c", `bash -c '${driver.replaceAll("'", "'\\''")}'`, "/dev/null"], { cwd: targetDir, env });
       let stdout = "";
       // Today's single limit (PROCESS_TEST_TIMEOUT_MS) as both deadlines, so none is lowered.
-      const watchdog = processWatchdog({ label: "install on a terminal", kill: () => child.kill("SIGKILL"), idleMs: PROCESS_TEST_TIMEOUT_MS, ceilingMs: PROCESS_TEST_TIMEOUT_MS });
+      const watchdog = processWatchdog({ label: "install on a terminal", kill: () => { killSession(sidFile); child.kill("SIGKILL"); }, idleMs: PROCESS_TEST_TIMEOUT_MS, ceilingMs: PROCESS_TEST_TIMEOUT_MS });
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk) => { stdout += chunk; });
       child.on("error", reject);
@@ -392,9 +409,10 @@ describe("#1915 O-R1 install.sh exit cleanup in the terminal's foreground", () =
     const base = { ...baseEnvironment(binDir, logDir), ...updateEnv() };
     const env = { ...base, PATH: `${shim}:${base.PATH}` };
     await new Promise((resolve, reject) => {
-      const child = spawn("script", ["-qeE", "never", "-c", `bash ${installScript} --plain --update </dev/null >/dev/null 2>&1`, "/dev/null"], { cwd: targetDir, env });
+      const sidFile = join(logDir, "session.sid");
+      const child = spawn("script", ["-qeE", "never", "-c", `${recordSession(sidFile)}; bash ${installScript} --plain --update </dev/null >/dev/null 2>&1`, "/dev/null"], { cwd: targetDir, env });
       // Today's single limit (PROCESS_TEST_TIMEOUT_MS) as both deadlines, so none is lowered.
-      const watchdog = processWatchdog({ label: "install on a terminal", kill: () => child.kill("SIGKILL"), idleMs: PROCESS_TEST_TIMEOUT_MS, ceilingMs: PROCESS_TEST_TIMEOUT_MS });
+      const watchdog = processWatchdog({ label: "install on a terminal", kill: () => { killSession(sidFile); child.kill("SIGKILL"); }, idleMs: PROCESS_TEST_TIMEOUT_MS, ceilingMs: PROCESS_TEST_TIMEOUT_MS });
       child.on("error", reject);
       child.on("close", () => {
         watchdog.stop();

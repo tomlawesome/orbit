@@ -143,7 +143,7 @@ function killHolder(holder) {
   }
 }
 
-/** Starts `flock -x lock sleep 120` in its own process group and waits until the lock is really held. */
+/** Starts `flock -x lock sleep infinity` in its own process group and waits until the lock is really held. */
 async function startHolder(lock) {
   mkdirSync(dirname(lock), { recursive: true });
   const holder = spawn("flock", ["-x", lock, "sleep", "infinity"], { stdio: "ignore", detached: true });
