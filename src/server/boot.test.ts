@@ -173,6 +173,7 @@ vi.mock("@/server/portable-archive-repository", () => ({
 import { resetAuthObservabilityForTests } from "@/lib/auth/observability";
 /* The real helper: the mock above keeps every export except `log`. */
 import { operationalDetail } from "@/lib/logger";
+import { holds, until } from "../../scripts/test-wait.mjs";
 
 /* The Next-runtime boundary tests went with `src/instrumentation.ts` (#735):
    there is no Edge runtime to guard against any more, and SvelteKit's `init`
@@ -721,7 +722,7 @@ describe("strict startup ordering", () => {
       mocks.sendKeyAlert.mockImplementation(async () => { phaseAtSend = boot.getBootPhase(); });
 
       await boot.registerNode();
-      await vi.waitFor(() => expect(mocks.sendKeyAlert).toHaveBeenCalledTimes(1));
+      await until("waiting for mocks.sendKeyAlert).toHaveBeenCalledTimes(1)", holds(() => expect(mocks.sendKeyAlert).toHaveBeenCalledTimes(1)));
 
       expect(phaseAtSend).toBe("running");
       expect(mocks.sendKeyAlert).toHaveBeenCalledWith(expect.objectContaining({ verdict: "unusable", reason: "missing" }));
@@ -734,7 +735,7 @@ describe("strict startup ordering", () => {
       const boot = await import("./boot");
 
       await expect(boot.registerNode()).resolves.toBeUndefined();
-      await vi.waitFor(() => expect(mocks.sendKeyAlert).toHaveBeenCalledTimes(1));
+      await until("waiting for mocks.sendKeyAlert).toHaveBeenCalledTimes(1)", holds(() => expect(mocks.sendKeyAlert).toHaveBeenCalledTimes(1)));
 
       expect(boot.getBootPhase()).toBe("running");
       expect(JSON.stringify(mocks.log.error.mock.calls) + JSON.stringify(mocks.log.warn.mock.calls)).not.toContain("10.0.0.5");
@@ -744,7 +745,7 @@ describe("strict startup ordering", () => {
       const { registerNode } = await import("./boot");
 
       await registerNode();
-      await vi.waitFor(() => expect(mocks.sendKeyRestoredNotice).toHaveBeenCalledTimes(1));
+      await until("waiting for mocks.sendKeyRestoredNotice).toHaveBeenCalledTimes(1)", holds(() => expect(mocks.sendKeyRestoredNotice).toHaveBeenCalledTimes(1)));
 
       expect(mocks.sendKeyAlert).not.toHaveBeenCalled();
     });

@@ -25,7 +25,7 @@ import {
 } from "../../../tests/support/pdf-measure/fixtures";
 import {
   darkPixelsIn,
-  expectPidGoneWithin,
+  expectPidGone,
   type FileOnDisk,
   jpegFrameSize,
   jpegOf,
@@ -352,7 +352,7 @@ describe(`page draws are pdftoppm ${NEEDS_POPPLER}`, () => {
     await expect(render(fileOf("tiny-step.pdf"), 1, 500)).resolves.toEqual({ outcome: "failed", stop: "timeout" });
     const pid = sandbox.lastPdfSandboxChildPidForTests();
     expect(pid).not.toBe(before);
-    await expectPidGoneWithin(pid, 1_000);
+    await expectPidGone(pid);
   }, 30_000);
 
   popplerIt("§1.5 line 11: with renderMemoryMb 8 the 300 dpi scan answers failed with stop memory (watchdog or Out of memory tail)", async () => {

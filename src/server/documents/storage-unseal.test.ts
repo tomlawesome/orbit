@@ -702,6 +702,7 @@ describe("streamVerifiedPlaintext (#1571)", () => {
 
     const stream = await openStream(storage, stored).stream;
     const afterPassOne = watched.reads;
+    // eslint-disable-next-line no-restricted-syntax -- quiet window on real file reads: no event says an unread stream has stopped reading (#2039 escape)
     await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(watched.reads - afterPassOne).toBeLessThanOrEqual(2);
