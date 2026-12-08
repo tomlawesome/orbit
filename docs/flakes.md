@@ -1069,10 +1069,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-29 · dev 0305c6512 · pipeline 5919 / rig_chromium 1/3 (job 72205, retried as job 72283; the job hit its own time limit, job_execution_timeout at 904 s, after a 14.3-minute main run on a loaded host) · flaky: failed its first attempt and passed on Playwright's retry. First sighting.
 
-## scripts/install.update-resume-1988.test.mjs:464 "install.sh --update: a `backed-up` record, read against the folder (#1988 ruling G) > a lock left by a killed engine: the waiting line once, then the move, the removal and the resume"
-
-- 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-160212-2134500.log · `AssertionError: expected [] to have a length of 1 but got +0` at :472, the line that counts the waiting line in stderr. The file rerun alone on the same code passed. First sighting.
-
 ## scripts/install.update-rollback-1987.test.mjs:255 "install.sh --update: a complete rollback (#1987) > after the rollback's start, removes orbit-clamav when the put-back .env-orbit has DOCUMENT_SCAN_MODE=disabled"
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-160212-2134500.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.

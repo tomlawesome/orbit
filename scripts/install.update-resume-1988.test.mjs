@@ -466,13 +466,41 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
     expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
   });
 
-  it("a lock left by a killed engine: the waiting line once, then the move, the removal and the resume", () => {
+  it("a lock left by a killed engine: the waiting line once, then the move, the removal and the resume", async () => {
     const folder = backedUp({ staging: { marker: true, original: true }, keepFiles: false });
     const lock = join(folder.dir, LOCK_NAME);
+    // A fresh lock: the installer sees a live one and says so. The test ages it past stale only once that line has
+    // appeared, so the order never depends on how long the run took to get there.
     writeFileSync(lock, "4242:00000000-0000-4000-8000-000000000000\n", { mode: 0o600 });
-    const when = new Date(Date.now() - (STALE_SECONDS - 3) * 1000);
-    utimesSync(lock, when, when);
-    const result = update(folder.dir);
+    const logDir = scratchDir("log-lock-1988");
+    const mvLog = join(scratchDir("mvlog-1988"), "mv.jsonl");
+    const child = spawn("bash", [installScript, "--plain", "--update"], {
+      cwd: folder.dir,
+      env: { ...baseEnvironment(makeFakeBin(), logDir), ...updateEnv({ FAKE_MV_LOG: mvLog }) },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let aged = false;
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      if (!aged && stderr.includes(WAITING_LINE)) {
+        aged = true;
+        const past = new Date(Date.now() - (STALE_SECONDS + 5) * 1000);
+        utimesSync(lock, past, past);
+      }
+    });
+    const status = await new Promise((resolve) => {
+      const watchdog = setTimeout(() => child.kill("SIGKILL"), PROCESS_TEST_TIMEOUT_MS * 2);
+      child.on("close", (code) => {
+        clearTimeout(watchdog);
+        resolve(code);
+      });
+    });
+    const result = { status, stdout, stderr, logDir, mvLog, calls: readOptional(join(logDir, "calls.log")) };
     expect(result.status, result.stderr).toBe(0);
     expect(stderrOrbit(result).filter((line) => line === WAITING_LINE)).toHaveLength(1);
     expect(stderrOrbit(result).filter((line) => line.includes(RESUME_LINE(TO)))).toHaveLength(1);
