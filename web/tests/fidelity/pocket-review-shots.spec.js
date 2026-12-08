@@ -1,4 +1,4 @@
-import { test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -80,6 +80,14 @@ for (const theme of THEMES) {
               });
             }
             await page.clock.runFor(900);
+            /* The photograph must show the countdown running, not an empty or a stale card: the
+               60 s wait the state set has begun to fall (1 to 60 s left, the host's own pace
+               decides how far), and the resend state offers its button instead. */
+            if (shot.state === "waiting-countdown") {
+              await expect(page.locator(".waiting-wait")).toHaveText(/^you can ask for another in ([1-9]|[1-5]\d|60)s$/);
+            } else if (shot.state === "waiting-resend") {
+              await expect(page.locator("#resendapproval")).toBeVisible();
+            }
           } else {
             await settle(page);
           }

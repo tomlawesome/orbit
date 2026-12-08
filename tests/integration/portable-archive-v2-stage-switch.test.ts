@@ -26,7 +26,6 @@ import { requireHouseholdAccess } from "@/server/workspace-access";
 import { cleanupIntegrationEnvironment, createIntegrationFixture, withRequiredScanMode, type IntegrationFixture } from "./support/fixtures";
 import { archiveForm } from "./support/portable-archive-upload";
 import { errorOf, postForm, proofCookie } from "./support/portable-archive-routes";
-import { until } from "../../scripts/test-wait.mjs";
 import { loadRoute } from "./support/request-event";
 import { seedStoredDocuments } from "./support/stored-documents";
 import { syntheticPdf } from "../support/synthetic-documents";
@@ -202,17 +201,22 @@ describe("§4 line 26: the lease heartbeat advances after each document", () => 
     // Catches a heartbeat written once at the start: a long import would look stale to the sweep after an hour.
     const { target, file } = await archiveWith("arch1390-heartbeat", 3);
     const renewals: string[] = [];
+    // Only Date is faked, and it stands still until moved: the lease is stamped with `new Date()` to the millisecond, so each document gets its own moment by a step of the fake clock, not by waiting for a real tick.
+    vi.useFakeTimers({ toFake: ["Date"] });
     hooks.afterUpload = async () => {
-      // Each document gets its own moment, so a renewal is visible as a change: the lease is stamped to the millisecond, so wait for the clock to tick over.
-      const read = Date.now();
-      await until("the clock has moved on", () => Date.now() > read);
+      vi.setSystemTime(Date.now() + 1_000);
     };
     hooks.beforeUpload = async (index) => {
       if (index === 0) return;
       const rows = await getDb().execute(sql`select lease_renewed_at::text as renewed from portable_archive_imports where household_id = ${target.household.id}`);
       renewals.push(String((rows[0] as { renewed: string | null } | undefined)?.renewed));
     };
-    const response = await importThroughRoute(target, file);
+    let response: Response;
+    try {
+      response = await importThroughRoute(target, file);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(response.status).toBe(200);
     expect(renewals).toHaveLength(2);
     expect(renewals[0], "lease_renewed_at is set once a document has staged").not.toMatch(/^(null|undefined)$/);
