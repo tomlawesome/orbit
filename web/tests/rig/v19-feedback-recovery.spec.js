@@ -8,6 +8,10 @@ import { guardedRoute } from "./workspace-writes.js";
 import { INTERNAL_ERROR, SUGGESTION, rememberMailDecisions } from "./mail-support.js";
 import { pickImportance } from "./importance-support.js";
 
+/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
+const LIMIT_60S_MS = 60_000;
+const LIMIT_3S_MS = 3_000;
+
 /** @typedef {import("@playwright/test").Page} Page */
 /** @typedef {import("@playwright/test").Route} Route */
 
@@ -332,7 +336,7 @@ for (const journey of JOURNEYS) {
        to hold one element for a run of painted frames, and a focus that only
        passed through an element on its way to the page (T-Q2) is not that. */
     await expect
-      .poll(() => focusHeld(page), { message: `${journey.name}: focus is held on an element, not dropped to the page`, timeout: 60_000 })
+      .poll(() => focusHeld(page), { message: `${journey.name}: focus is held on an element, not dropped to the page`, timeout: LIMIT_60S_MS })
       .not.toMatch(/^(body|moving)$/);
   });
 }
@@ -391,7 +395,7 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
    *  a decision that landed), that is for the checks below to report, not a
    *  wait to time out on.
    * @param {import("@playwright/test").Locator} control */
-  const press = (control) => control.click({ force: true, timeout: 3_000 }).catch(() => undefined);
+  const press = (control) => control.click({ force: true, timeout: LIMIT_3S_MS }).catch(() => undefined);
 
   /** Two painted frames: whatever the last press opens synchronously is on the page by then. @param {Page} page */
   const framesPainted = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(undefined)))));
@@ -468,7 +472,7 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
       await press(dismiss);
       await press(dismiss);
       await press(amend);
-      await amend.focus({ timeout: 3_000 }).catch(() => undefined);
+      await amend.focus({ timeout: LIMIT_3S_MS }).catch(() => undefined);
       await page.keyboard.press("Enter");
       await framesPainted(page);
       await expect.soft(page.getByRole("group", { name: /^Amending/ }), "review & amend did not open").toHaveCount(0);
@@ -507,7 +511,7 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
         await press(pill);
       }
       await press(amend);
-      await amend.focus({ timeout: 3_000 }).catch(() => undefined);
+      await amend.focus({ timeout: LIMIT_3S_MS }).catch(() => undefined);
       await page.keyboard.press("Enter");
       await framesPainted(page);
       await expect.soft(page.getByRole("dialog"), "review & amend did not open").toHaveCount(0);

@@ -3,6 +3,9 @@ import { expect, test } from "@playwright/test";
 import { APP } from "../fidelity/pocket-states.js";
 import { completeLikeTheEngine, ownWorkspace } from "./workspace-writes.js";
 
+/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
+const LIMIT_10S_MS = 10_000;
+
 /*
  * #1161, "C · unrolled" (design/v19/search/round-1/BUILD.md): `#explore` and
  * the strip that draws above it, replacing POL-9's command palette. The pure
@@ -143,7 +146,7 @@ test("hovering a mark selects it", async ({ page }) => {
   /* Hover the mark's own body (drawn last in its group), as a reader does: the
      group's box also spans the gap up to its label, and that empty middle is
      the SVG's, not the mark's. */
-  await marks.nth(1).locator(":scope > :last-child").hover({ timeout: 10_000 });
+  await marks.nth(1).locator(":scope > :last-child").hover({ timeout: LIMIT_10S_MS });
   await expect(page.locator("#explore-results li").nth(1)).toHaveAttribute("aria-selected", "true");
 });
 
@@ -221,7 +224,7 @@ test.describe(() => {
     await completeAct.click();
 
     await expect(page.locator("#strip")).toBeHidden();
-    await expect(page.locator('.p-wake-host [role="status"]')).toHaveText(/^done — .*reload/, { timeout: 10_000 });
+    await expect(page.locator('.p-wake-host [role="status"]')).toHaveText(/^done — .*reload/, { timeout: LIMIT_10S_MS });
     await expect(page.locator('.p-wake-host [role="alert"]')).toHaveText("");
     await expect(page.getByText(/couldn.t complete it/)).toHaveCount(0);
 
