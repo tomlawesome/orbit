@@ -538,27 +538,7 @@
       "count": 1
     }
   },
-  "tests/unit/body-limit.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/create-too-large-lane-1810.test.js": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "tests/unit/e2e-exclusive-lock.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "tests/unit/home-amend-reminders-follow-settings.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/unit/hooks-server-archive-slot.test.mjs": {
     "no-restricted-syntax": {
       "count": 3
     }
@@ -578,27 +558,7 @@
       "count": 1
     }
   },
-  "tests/unit/preview-card-busy-retry-1446.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "tests/unit/reminder-days-review-1892.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
   "tests/unit/rotate-relay-reconciled-1810.test.js": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/sign-out-provider-session.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 5
-    }
-  },
-  "tests/unit/staged-page-busy-retry-1446.test.mjs": {
     "no-restricted-syntax": {
       "count": 1
     }
@@ -606,46 +566,6 @@
   "tests/unit/staged-page.test.mjs": {
     "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "tests/unit/text-size-sync.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "tests/unit/v19-arrival-create-retry.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/v19-create-drop-feedback.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/v19-create-reads-document.test.js": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/v19-tour-test-kit.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/v19-tour-test-kit.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/v19-tour-veil.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/v19-tour-vocabulary.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
     }
   },
   "web/tests/fidelity/capture-docs-screenshots.mjs": {

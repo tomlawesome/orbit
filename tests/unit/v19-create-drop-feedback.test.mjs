@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { screenScope } from "../../web/src/lib/teardown.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1244: dragging a file over the desk's drop zone gave no sign it had
@@ -58,9 +59,12 @@ let wireDropFeedback;
 /** @type {{ clear: () => void, say: (text: string) => void }} */
 let feedback;
 
+let rafId = 0;
+const rafCancelled = new Set();
+
 beforeEach(async () => {
-  vi.stubGlobal("requestAnimationFrame", (/** @type {() => void} */ fn) => setTimeout(fn, 0));
-  vi.stubGlobal("cancelAnimationFrame", (/** @type {number} */ id) => clearTimeout(id));
+  vi.stubGlobal("requestAnimationFrame", (/** @type {() => void} */ fn) => { const id = ++rafId; void nextTurn().then(() => { if (!rafCancelled.has(id)) fn(); }); return id; });
+  vi.stubGlobal("cancelAnimationFrame", (/** @type {number} */ id) => { rafCancelled.add(id); });
   document.body.className = "";
   document.body.innerHTML = `
     <div id="outside">elsewhere</div>

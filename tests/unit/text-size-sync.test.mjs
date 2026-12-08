@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1180 review: serialised saves with merged picks (M2), first-load sync that
@@ -65,7 +66,7 @@ describe("savePreferences, quick picks", () => {
     const a = savePreferences({ theme: "dawn" });
     const b = savePreferences({ textSize: "large" });
     await vi.waitFor(() => expect(puts).toHaveLength(1));
-    await new Promise((r) => setTimeout(r, 20));
+    for (let turn = 0; turn < 10; turn += 1) await nextTurn();
     expect(puts).toHaveLength(1);
     release();
     await Promise.all([a, b]);
@@ -118,11 +119,11 @@ describe("observeTextSize", () => {
     const stop = observeTextSize((v) => seen.push(v));
     expect(seen).toEqual(["large"]);
     applyTextSize("standard");
-    await new Promise((r) => setTimeout(r, 10));
+    for (let turn = 0; turn < 5; turn += 1) await nextTurn();
     expect(seen).toEqual(["large", "standard"]);
     stop();
     applyTextSize("extra-large");
-    await new Promise((r) => setTimeout(r, 10));
+    for (let turn = 0; turn < 5; turn += 1) await nextTurn();
     expect(seen).toEqual(["large", "standard"]);
   });
 });

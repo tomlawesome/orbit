@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createEmptyWorkspace, workspaceSchema } from "@/lib/workspace";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1316 (GAP-U1): the first-run create must survive a lost reply. The create
@@ -222,7 +223,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const settle = async () => { await new Promise((done) => setTimeout(done, 80)); };
+const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await nextTurn(); };
 
 /** Mounts Arrival on an empty instance and returns the first administrator's two moves. */
 async function mountOnEmptyInstance() {

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { amendedOf, draftOf, editsOf, proposedItemOf } from "../../web/src/lib/editing/item-draft.js";
 import { reminderPairOf } from "../../web/src/routes/create/entry.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1316 (round 4, finding S1), on the gap #1389 left: owner decision 7a on
@@ -131,18 +132,22 @@ let readInits = [];
 const realSetTimeout = globalThis.setTimeout;
 /** @type {() => void} */
 let answerRead = () => {};
+/** The slow read answers when the test says its 1000 ms have passed. @type {() => void} */
+let answerSlow = () => {};
 beforeEach(() => {
   readMode = "pair";
   readInits = [];
   /** @type {Promise<void>} */
   const gate = new Promise((done) => { answerRead = () => done(); });
+  /** @type {Promise<void>} */
+  const slowGate = new Promise((done) => { answerSlow = () => done(); });
   vi.stubGlobal("fetch", vi.fn(async (/** @type {string} */ url, /** @type {any} */ init) => {
     const href = String(url);
     const json = (/** @type {unknown} */ body, status = 200) => new Response(JSON.stringify(body), { status });
     if (href.includes("/api/settings/reminders")) {
       readInits.push(init);
       if (readMode === "never") return new Promise(() => {});
-      if (readMode === "slow") await new Promise((done) => setTimeout(done, 1000));
+      if (readMode === "slow") await slowGate;
       if (readMode === "gated") await gate;
       if (readMode === "fails") return json({ error: { code: "unavailable", message: "not today" } }, 503);
       return json({
@@ -221,7 +226,7 @@ describe("#1316 S1: review & amend (home/drawer-acts.svelte.js)", () => {
 /* ---- #1316 round 5, U2: the read is awaited, so the screen can move on ---- */
 
 /** Real time for the stubbed answer to travel through fetch, Response and the awaits. */
-const settle = () => new Promise((done) => setTimeout(done, 25));
+const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await nextTurn(); };
 
 /**
  * The shared `startAmend` with the drawer's state mutable between the press
@@ -320,6 +325,7 @@ describe("review & amend waits safely for the reminder pair (#1316 r5 U2)", () =
       try {
         const pressed = s.press();
         await vi.advanceTimersByTimeAsync(1000);
+        answerSlow();
         await Promise.race([pressed, new Promise((done) => realSetTimeout(done, 500))]);
         expect(s.started).toHaveLength(1);
         expect(s.started[0].reminderDays).toEqual(MEMBER_PAIR);
