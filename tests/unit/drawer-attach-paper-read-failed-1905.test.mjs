@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1905: on the phone (Home pocket) an attach whose paper read failed never
@@ -38,7 +39,7 @@ beforeEach(() => {
   wakes.wake.mockReset();
 });
 
-const tick = () => new Promise((r) => setTimeout(r, 0));
+const tick = () => nextTurn();
 
 /**
  * A phone household of SEARCH_DOC_CONCURRENCY + 1 items carrying papers: the

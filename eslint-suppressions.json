@@ -493,37 +493,7 @@
       "count": 1
     }
   },
-  "tests/unit/administration-archive-storage-screens-1792.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/administration-demoted-1355.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "tests/unit/administration-draft-intent.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/administration-failed-card-screens.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/administration-mail-settings-screens.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/administration-page-previews-1433.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/archive-controller-1975.test.mjs": {
     "no-restricted-syntax": {
       "count": 1
     }
@@ -573,27 +543,7 @@
       "count": 1
     }
   },
-  "tests/unit/create-read-controller-1354.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "tests/unit/create-too-large-lane-1810.test.js": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/drawer-attach-paper-read-failed-1905.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/drawer-papers-superseded-reread-1605.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/unit/drawer-reread-nonactive-1916.test.mjs": {
     "no-restricted-syntax": {
       "count": 1
     }
@@ -601,11 +551,6 @@
   "tests/unit/e2e-exclusive-lock.test.mjs": {
     "no-restricted-syntax": {
       "count": 3
-    }
-  },
-  "tests/unit/home-1355-lows.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
     }
   },
   "tests/unit/home-amend-reminders-follow-settings.test.mjs": {
@@ -618,57 +563,7 @@
       "count": 3
     }
   },
-  "tests/unit/hooks-server-shutdown.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 5
-    }
-  },
   "tests/unit/hooks-server-warm-up.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/unit/inbox-relay-address-copy.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/inbox-screens-landed-then-reread.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/inbox-terminal-outcomes-screen.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/mail-admin-paused-and-copy.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/pocket-administration.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/pocket-home-drawers.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/pocket-household.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/pocket-inbox.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/pocket-search-deleted-item-1604.test.mjs": {
     "no-restricted-syntax": {
       "count": 1
     }
@@ -694,11 +589,6 @@
     }
   },
   "tests/unit/rotate-relay-reconciled-1810.test.js": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/settings-provider-sentence.test.mjs": {
     "no-restricted-syntax": {
       "count": 1
     }
@@ -738,31 +628,6 @@
       "count": 1
     }
   },
-  "tests/unit/v19-home-event-horizon-and-pocket-label.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/v19-home-pocket-search-docs-concurrency.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/unit/v19-mail-sender-check.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/v19-mail-sender-rows-1650.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/unit/v19-mail-sender-unsigned.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "tests/unit/v19-tour-test-kit.mjs": {
     "no-restricted-syntax": {
       "count": 1
@@ -780,7 +645,7 @@
   },
   "tests/unit/v19-tour-vocabulary.test.mjs": {
     "no-restricted-syntax": {
-      "count": 4
+      "count": 2
     }
   },
   "web/tests/fidelity/capture-docs-screenshots.mjs": {

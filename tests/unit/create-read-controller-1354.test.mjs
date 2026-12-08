@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1354 part 3: one controller for reading a picked or dropped document on
@@ -71,7 +72,7 @@ function fake() {
   });
   return { readPicked, call };
 }
-const tick = () => new Promise((r) => setTimeout(r, 0));
+const tick = () => nextTurn();
 
 async function build(handlers = {}) {
   const { createReadController } = await import("../../web/src/routes/create/read-controller.svelte.js");

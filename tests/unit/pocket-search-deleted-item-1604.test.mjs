@@ -7,6 +7,7 @@ import { fixtureApi } from "../support/fixture-api.mjs";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
 import { subscribeWake } from "$lib/pocket/wake.js";
 import { readHome } from "$lib/data/workspace.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1604 W-R9, owner ruling BUILD (lows-g2-rulings.md): on a phone, tapping a
@@ -77,7 +78,7 @@ describe("pocket search: a result for an item deleted elsewhere (#1604 W-R9)", (
     const { component, flushSync } = await loader.mount(host, { first: before, onchanged }, { url: "http://localhost/home" });
     await vi.waitFor(() => expect(document.querySelector(".pocket .pk-below [data-row]")).not.toBeNull());
     const { flushSync: flush } = await runtime();
-    const settle = async () => { await new Promise((done) => setTimeout(done, 0)); flush(); };
+    const settle = async () => { await nextTurn(); flush(); };
     await settle();
     void flushSync;
     return { before, component: /** @type {any} */ (component), onchanged, wakes, entries, paperReads, settle };

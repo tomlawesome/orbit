@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { fixtureApi } from "../support/fixture-api.mjs";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
 import { subscribeWake } from "$lib/pocket/wake.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * HOME'S DRAWERS ON A PHONE (#1120, review round §2.1), mounted in happy-dom
@@ -80,7 +81,7 @@ describe("home's drawers on a phone, mounted", () => {
     await loader.mount(PAGE, { data: { view: null, fixtures: true } }, { url });
     const { flushSync } = await runtime();
     /** Lets promises and timers at zero run, then draws what they changed. */
-    const settle = async () => { await new Promise((done) => setTimeout(done, 0)); flushSync(); };
+    const settle = async () => { await nextTurn(); flushSync(); };
     await vi.waitFor(() => expect(document.querySelector(".pocket .pk-below [data-row]")).not.toBeNull());
     await settle();
     return { api, seen, wakes, settle };

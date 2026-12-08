@@ -5,6 +5,7 @@ import { fixtureApi } from "../support/fixture-api.mjs";
 import { INBOX_FIXTURE } from "../../web/src/lib/data/fixtures/inbox.js";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
 import { subscribeWake } from "$lib/pocket/wake.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * THE INBOX ON A PHONE (#1120, proposal §2.6), mounted in happy-dom over the
@@ -80,7 +81,7 @@ describe("the inbox on a phone, mounted", () => {
     await loader.mount(PAGE);
     const { flushSync } = await runtime();
     /** Lets promises and timers at zero run, then draws what they changed. */
-    const settle = async () => { await new Promise((done) => setTimeout(done, 0)); flushSync(); };
+    const settle = async () => { await nextTurn(); flushSync(); };
     /* the page reads the inbox in its own onMount: the card is the proof it landed in the pocket's component */
     await vi.waitFor(() => expect(document.querySelector(".pk-inbox .p-row, .pk-inbox .p-card:not([aria-busy])")).not.toBeNull());
     await settle();

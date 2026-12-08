@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1575: hooks.server.js's init() starts the warm-up and does not wait for it.
@@ -48,7 +49,7 @@ describe("hooks.server init: warm-up (#1575)", () => {
     Object.assign(process.env, env);
     const { init } = await import("../../web/src/hooks.server.js");
     await init();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTurn();
   }
   const options = () => mocks.warmUp.mock.calls[0]?.[0];
 

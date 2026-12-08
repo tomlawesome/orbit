@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { landOnSettings, settingsAnswer, showOnly } from "./support/settings-relay-mount.mjs";
 import { RELAY_FIXTURE } from "../../web/src/lib/data/fixtures/relay.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1650 screens, from note 49429 (the view), note 54816 (days left, held mail)
@@ -228,7 +229,7 @@ const phoneQuery = {
 const settle = async () => {
   const { flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   for (let turn = 0; turn < 6; turn += 1) {
-    await new Promise((done) => setTimeout(done, 0));
+    await nextTurn();
     flushSync();
   }
 };

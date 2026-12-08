@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { fixtureApi } from "../support/fixture-api.mjs";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
 import { subscribeWake } from "$lib/pocket/wake.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * ADMINISTRATION ON A PHONE (#1123, proposal §2.12 and §2.11; owner decisions
@@ -84,7 +85,7 @@ describe("administration on a phone, mounted", () => {
     await loader.mount(PAGE, { data: { fixtures: true } });
     const { flushSync } = await runtime();
     /** Lets promises and timers at zero run, then draws what they changed. */
-    const settle = async () => { await new Promise((done) => setTimeout(done, 0)); flushSync(); };
+    const settle = async () => { await nextTurn(); flushSync(); };
     await vi.waitFor(() => expect(document.querySelector(".ad-pocket [data-ad=people] .p-row")).not.toBeNull());
     await settle();
     return { api, wakes, entries, reread, settle };

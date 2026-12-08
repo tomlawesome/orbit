@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1583: the app was killed after Docker's 10 s grace period on every stop.
@@ -71,7 +72,7 @@ describe("hooks.server shutdown", () => {
     process.emit(SHUTDOWN_EVENT);
 
     await vi.waitFor(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1));
-    await new Promise((resolve) => setImmediate(resolve));
+    await nextTurn();
     expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1);
   });
 
@@ -79,7 +80,7 @@ describe("hooks.server shutdown", () => {
     process.emit(SHUTDOWN_EVENT);
 
     await vi.waitFor(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1));
-    await new Promise((resolve) => setImmediate(resolve));
+    await nextTurn();
     expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1);
     expect(mocks.closeDatabase).not.toHaveBeenCalled();
   });
@@ -107,7 +108,7 @@ describe("hooks.server shutdown", () => {
         [...mocks.log.warn.mock.calls, ...mocks.log.error.mock.calls].map(([record]) => record),
       ).toContainEqual(expect.objectContaining({ event: "database.connection" })),
     );
-    await new Promise((resolve) => setImmediate(resolve));
+    await nextTurn();
     expect(unhandled).toEqual([]);
     // The record names the failure by code; the error's own text stays out.
     expect(JSON.stringify(loggedRecords())).not.toContain("secret-host-detail");
@@ -122,7 +123,7 @@ describe("hooks.server shutdown", () => {
 
     process.emit(SHUTDOWN_EVENT);
     await vi.waitFor(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1));
-    await new Promise((resolve) => setImmediate(resolve));
+    await nextTurn();
     expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1);
   });
 
@@ -136,7 +137,7 @@ describe("hooks.server shutdown", () => {
 
     expect(exitSpy).toHaveBeenCalledWith(1);
     process.emit(SHUTDOWN_EVENT);
-    await new Promise((resolve) => setImmediate(resolve));
+    await nextTurn();
     expect(mocks.shutDownDatabase).not.toHaveBeenCalled();
   });
 });

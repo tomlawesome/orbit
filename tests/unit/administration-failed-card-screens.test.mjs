@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 import { Window } from "happy-dom";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1443: the desk and phone administration screens say so, with a "try again",
@@ -194,7 +195,7 @@ function screen(failed = []) {
   };
 }
 
-const FLUSH = async () => { for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
+const FLUSH = async () => { for (let i = 0; i < 8; i += 1) await nextTurn(); };
 
 /** The error rows of one layout whose text starts with `lead`. Desk rows are .adminproblem, phone rows .p-error. */
 const rows = (/** @type {"desk" | "phone"} */ layout) =>

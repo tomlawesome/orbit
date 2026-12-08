@@ -14,6 +14,7 @@ import {
   archiveFileProblem, passphraseProblem,
 } from "../../web/src/routes/household/[id]/archive.js";
 import { sizeLabel } from "../../web/src/lib/format.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 const identity = { name: "Harlow Home", timezone: "Europe/London", currency: "GBP" };
 const sections = [
@@ -175,7 +176,7 @@ describe("the household page on a phone, mounted", () => {
     /** Lets promises and timers at zero run, then draws what they changed. */
     const settle = async () => {
       if (clock) await vi.advanceTimersByTimeAsync(0);
-      else await new Promise((done) => setTimeout(done, 0));
+      else await nextTurn();
       flushSync();
     };
     await settle();

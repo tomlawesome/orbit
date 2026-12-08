@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 import { Window } from "happy-dom";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 
 /*
@@ -154,7 +155,7 @@ afterEach(() => {
 
 afterEach(() => { delete (/** @type {any} */ (globalThis)).__commandArchiveStorage; });
 
-const FLUSH = async () => { for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
+const FLUSH = async () => { for (let i = 0; i < 8; i += 1) await nextTurn(); };
 const FAILED_KEYS = ["relay", "services", "instance", "owners", "users", "contact", "uploadLimit", "mailLimit", "sending", "operations", "rotation", "metadata", "recoveryBundle", "archiveStorage"];
 const GIB = 1_073_741_824;
 

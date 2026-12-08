@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 import { Window } from "happy-dom";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1584 (web-inbox-3): a failed message that was removed is never read back
@@ -207,7 +208,7 @@ function screen({ review = [REVIEW], failed = [FAILURE] } = {}) {
   };
 }
 
-const FLUSH = async () => { for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
+const FLUSH = async () => { for (let i = 0; i < 8; i += 1) await nextTurn(); };
 const settle = async () => { flushSync(); await FLUSH(); };
 
 /**

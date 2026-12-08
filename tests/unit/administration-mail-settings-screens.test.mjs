@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 import { Window } from "happy-dom";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1630 and #1626, mounted: the real +page.svelte (desk layout and the phone's
@@ -150,7 +151,7 @@ afterEach(() => {
 
 afterEach(() => { delete (/** @type {any} */ (globalThis)).__commandMailbox; });
 
-const FLUSH = async () => { for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
+const FLUSH = async () => { for (let i = 0; i < 8; i += 1) await nextTurn(); };
 const FAILED_KEYS = ["relay", "services", "instance", "owners", "users", "contact", "uploadLimit", "operations", "rotation", "metadata", "recoveryBundle"];
 
 /** The mailbox as /api/admin/mailbox answers it. @param {Record<string, any>} [over] */

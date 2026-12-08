@@ -8,6 +8,7 @@ import { fixtureApi } from "../support/fixture-api.mjs";
 import { createPageLoader, runtime, web } from "../support/svelte-page.mjs";
 import { subscribeWake } from "$lib/pocket/wake.js";
 import { HELD_COMPLETION_KEY } from "$lib/data/held-completion.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1355 (two of its five Lows, spec: the 2026-11-01 note), mounted on the desk
@@ -89,7 +90,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
     }));
     await loader.mount(PAGE, { data: { view, fixtures: true } }, { url });
     const { flushSync } = await runtime();
-    const settle = async () => { await new Promise((done) => setTimeout(done, 0)); flushSync(); };
+    const settle = async () => { await nextTurn(); flushSync(); };
     return { api, seen, settle };
   }
   const $$ = (/** @type {string} */ selector) => /** @type {HTMLElement[]} */ ([...document.querySelectorAll(selector)]);
@@ -207,7 +208,7 @@ describe("home's banner and arm, mounted on the desk (#1355)", () => {
     }));
     await loader.mount(PAGE, { data: { view: null, fixtures: true } }, { url: "http://localhost/home" });
     const { flushSync } = await runtime();
-    const settle = async () => { await new Promise((done) => setTimeout(done, 0)); flushSync(); };
+    const settle = async () => { await nextTurn(); flushSync(); };
     return { api, seen, settle };
   }
   const doneUnread = /^done —/u;

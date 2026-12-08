@@ -11,6 +11,7 @@ import {
   holdFor,
 } from "../../web/src/lib/tour/vocabulary.js";
 import { box, playOut, setReducedMotion, settle } from "./v19-tour-test-kit.mjs";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #866: the film's chapters are written in the vocabulary, so what the
@@ -1109,9 +1110,9 @@ describe("#1174: the chrome follows the page", () => {
     const { clock, ctx } = stage();
     const row = ctx.ctl({ sel: ".row" });
     const said = ctx.callout("Same law as the dial.", row, "bottom");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTurn();
     clock.advance(200);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTurn();
     const note = document.querySelector(".tourfilm-callout");
     const before = parseFloat(note.style.top);
     expect(before).toBeGreaterThanOrEqual(560);
