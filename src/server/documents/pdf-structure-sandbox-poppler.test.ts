@@ -1,6 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
+import { until } from "../../../scripts/test-wait.mjs";
 import { syntheticOwnerPasswordPdf, syntheticUserPasswordPdf } from "../../../tests/support/encrypted-pdf-documents";
 import { largeFixtureDirectory, removeFixtureDirectory, writeFixtureFile } from "../../../tests/support/large-pdf";
 import {
@@ -95,6 +98,8 @@ afterAll(() => {
   removeFixtureDirectory(directory);
 });
 
+const testWaitSh = fileURLToPath(new URL("../../../scripts/test-wait.sh", import.meta.url));
+
 /**
  * §1.5 line 16: no test leaves a child behind. Only children of this file are
  * looked for: each is given a path inside this file's own `directory`, whereas
@@ -103,9 +108,7 @@ afterAll(() => {
  */
 afterEach(async () => {
   setLimits(undefined);
-  const deadline = Date.now() + 1_000;
-  while (sandbox.pdfStructureSandboxInFlightForTests() !== 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
-  expect(sandbox.pdfStructureSandboxInFlightForTests(), "§1.5 line 16: a child still in flight after the test").toBe(0);
+  await until("§1.5 line 16: every child of the test to be reaped", () => sandbox.pdfStructureSandboxInFlightForTests() === 0);
   expect(processesNaming([directory]), "§1.5 line 16: a poppler child outlived its test").toEqual([]);
 });
 
@@ -222,11 +225,10 @@ describe("the structure check's stops, with a stand-in pdfinfo (§1.5 line 4)", 
 
   it("line 4: a check whose child is stopped by the clock answers structure_check_unavailable", async () => {
     const marker = join(directory, "ran-pdfinfo-slow");
-    const tool = writeStubTool(directory, "pdfinfo-slow", `: > "${marker}"\n/bin/sleep 5\n/usr/bin/printf '${ONE_PAGE_PDFINFO.replaceAll("\n", "\\n")}'`);
+    // Never finishes: only the product's wall clock (the budget passed in) can end it.
+    const tool = writeStubTool(directory, "pdfinfo-slow", `: > "${marker}"\nexec /bin/sleep infinity`);
     setLimits({ pdfinfoPath: tool, wallMs: 300 });
-    const started = Date.now();
     await expect(sandbox.inspectPdfStructureInSandbox(fileOf("synthetic.pdf"))).resolves.toEqual({ reason: "structure_check_unavailable" });
-    expect(Date.now() - started).toBeLessThan(2_000);
     expect(existsSync(marker), "the stand-in never ran, so no clock stopped it").toBe(true);
   }, 10_000);
 
@@ -269,6 +271,7 @@ describe(`page draws are pdftoppm ${NEEDS_POPPLER}`, () => {
     const { result, peakBytes } = await peakChildMemory(() => render(file, 1, HANG_GUARD_MS));
     expect(result.outcome).toBe("drawn");
     // Reported, not gated (#1912): the elapsed time is not asserted; the test's own timeout only guards a hang.
+    // eslint-disable-next-line no-restricted-syntax -- reported, not asserted (#1912): a log line for whoever reads the run, no wait and no gate
     console.log(`[#1912] §1.5 line 6 600 dpi scan drew in ${Date.now() - started} ms (production budget ${DOCUMENT_PREVIEW_RENDER_BUDGET_MS} ms; reported, not asserted)`);
     expect(peakBytes).toBeGreaterThan(0);
     expect(peakBytes).toBeLessThan(64 * MiB);
@@ -282,6 +285,7 @@ describe(`page draws are pdftoppm ${NEEDS_POPPLER}`, () => {
     const started = Date.now();
     const { result, peakBytes } = await peakChildMemory(() => render(file, 1, HANG_GUARD_MS));
     expect(result.outcome).toBe("drawn");
+    // eslint-disable-next-line no-restricted-syntax -- reported, not asserted (#1912): a log line for whoever reads the run, no wait and no gate
     console.log(`[#1912] §1.5 line 7 ${_name} drew in ${Date.now() - started} ms (design note: 5 s; reported, not asserted)`);
     expect(peakBytes).toBeGreaterThan(0);
     expect(peakBytes).toBeLessThan(64 * MiB);
@@ -340,11 +344,9 @@ describe(`page draws are pdftoppm ${NEEDS_POPPLER}`, () => {
 
   popplerIt("§1.5 line 10: the tiny-step tiling pattern is stopped by the clock (500 ms) with stop timeout, the child gone within 1 s", async () => {
     const before = sandbox.lastPdfSandboxChildPidForTests();
-    const started = Date.now();
+    // The "timeout" answer proves the clock stopped the draw; a draw left to run
+    // unbounded never answers, and the test's own limit fails it (#2059).
     await expect(render(fileOf("tiny-step.pdf"), 1, 500)).resolves.toEqual({ outcome: "failed", stop: "timeout" });
-    // The "timeout" answer proves the clock stopped the draw; this ceiling only
-    // catches a draw left to run unbounded, never a slow runner (#2059).
-    expect(Date.now() - started).toBeLessThan(8_000);
     const pid = sandbox.lastPdfSandboxChildPidForTests();
     expect(pid).not.toBe(before);
     await expectPidGoneWithin(pid, 1_000);
@@ -407,15 +409,19 @@ describe("the page draw's answer is checked (§1.5 line 12), with a stand-in pdf
 });
 
 describe("the child's kernel limits, environment and priority, with stand-in tools", () => {
-  /** A stand-in that copies its own `/proc/self/limits` (and environment) where the test can read them, then answers. */
-  function recordingTools(tag: string, sleepSeconds = 0): { pdfinfo: string; pdftoppm: string; out: (tool: string) => string } {
+  /**
+   * A stand-in that copies its own `/proc/self/limits` (and environment) where the test can read them, then answers.
+   * With `hold`, pdftoppm waits after recording until the test creates that file.
+   */
+  function recordingTools(tag: string, hold?: string): { pdfinfo: string; pdftoppm: string; out: (tool: string) => string } {
     const out = (tool: string) => join(directory, `${tag}-${tool}`);
     const jpegPath = join(directory, `${tag}.jpg`);
     writeFileSync(jpegPath, jpegOf(848, 1_200));
-    const record = (tool: string) => `/bin/cat /proc/$$/limits > "${out(tool)}.limits"\n/bin/cat /proc/$$/stat > "${out(tool)}.stat"\n: > "${out(tool)}.ran"\n${sleepSeconds ? `/bin/sleep ${sleepSeconds}\n` : ""}`;
+    const record = (tool: string) => `/bin/cat /proc/$$/limits > "${out(tool)}.limits"\n/bin/cat /proc/$$/stat > "${out(tool)}.stat"\n: > "${out(tool)}.ran"\n`;
+    const held = hold ? `. "${testWaitSh}"\nwait_for_path "${hold}"\n` : "";
     return {
       pdfinfo: writeStubTool(directory, `${tag}-pdfinfo`, `${record("pdfinfo")}/usr/bin/printf '${ONE_PAGE_PDFINFO.replaceAll("\n", "\\n")}'`),
-      pdftoppm: writeStubTool(directory, `${tag}-pdftoppm`, `${record("pdftoppm")}exec /bin/cat "${jpegPath}"`),
+      pdftoppm: writeStubTool(directory, `${tag}-pdftoppm`, `${record("pdftoppm")}${held}exec /bin/cat "${jpegPath}"`),
       out,
     };
   }
@@ -444,17 +450,19 @@ describe("the child's kernel limits, environment and priority, with stand-in too
   }, 10_000);
 
   it("§1.5 line 15: the child's environment is empty (/proc/<pid>/environ read while it runs)", async () => {
-    const tools = recordingTools("environ", 2);
+    const release = join(directory, "release-environ");
+    const tools = recordingTools("environ", release);
     setLimits({ pdfinfoPath: tools.pdfinfo, pdftoppmPath: tools.pdftoppm });
     process.env.ORBIT_TEST_SECRET_SHAPED = "must-not-reach-the-child";
     try {
       const drawing = render(fileOf("synthetic.pdf"), 1, 15_000);
-      const deadline = Date.now() + 3_000;
-      while (!existsSync(`${tools.out("pdftoppm")}.ran`) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
-      expect(existsSync(`${tools.out("pdftoppm")}.ran`), "the stand-in pdftoppm never started").toBe(true);
+      await until("the stand-in pdftoppm to start", () => existsSync(`${tools.out("pdftoppm")}.ran`), {
+        unless: drawing.then((result) => `the draw answered first: ${JSON.stringify(result)}`),
+      });
       const pid = sandbox.lastPdfSandboxChildPidForTests();
       const environ = readFileSync(`/proc/${pid}/environ`, "latin1");
       expect(environ.split("\0").filter(Boolean)).toEqual([]);
+      writeFileSync(release, "");
       await drawing;
     } finally {
       delete process.env.ORBIT_TEST_SECRET_SHAPED;
@@ -479,29 +487,25 @@ describe("the child's kernel limits, environment and priority, with stand-in too
 });
 
 describe("§1.5 line 14 and D5: three slot pools, with stand-in tools", () => {
-  /** A stand-in pdftoppm that is slow (1.5 s) for page 2 only, and a pdfinfo that says 3 pages. */
-  function poolTools(hold?: string, log?: string): { pdfinfo: string; pdftoppm: string } {
+  /** A stand-in pdftoppm that is held for page 2 only, and a pdfinfo that says 3 pages. */
+  function poolTools(hold: string, log?: string): { pdfinfo: string; pdftoppm: string } {
     const jpegPath = join(directory, "pool.jpg");
     writeFileSync(jpegPath, jpegOf(848, 1_200));
     return {
       pdfinfo: writeStubTool(directory, "pool-pdfinfo", "/usr/bin/printf 'Pages:          3\\nEncrypted:      no\\nPage    1 size: 595 x 842 pts (A4)\\n'"),
       // Arguments: -f <page> -l <page> ..., so $2 is the page.
-      // With `hold`, page 2 waits until the test creates that file instead of sleeping.
-      pdftoppm: writeStubTool(directory, "pool-pdftoppm", `${log ? `/bin/echo start >> "${log}"\n` : ""}if [ "$2" = "2" ]; then ${hold ? `while [ ! -e "${hold}" ]; do /bin/sleep 0.02; done` : "/bin/sleep 1.5"}; fi\n${log ? `/bin/echo end >> "${log}"\n` : ""}exec /bin/cat "${jpegPath}"`),
+      // Page 2 waits until the test creates the `hold` file.
+      pdftoppm: writeStubTool(directory, "pool-pdftoppm", `${log ? `/bin/echo start >> "${log}"\n` : ""}if [ "$2" = "2" ]; then . "${testWaitSh}"; wait_for_path "${hold}"; fi\n${log ? `/bin/echo end >> "${log}"\n` : ""}exec /bin/cat "${jpegPath}"`),
     };
   }
 
   async function untilInFlight(count: number): Promise<void> {
-    const deadline = Date.now() + 2_000;
-    while (sandbox.pdfStructureSandboxInFlightForTests() < count && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(sandbox.pdfStructureSandboxInFlightForTests()).toBeGreaterThanOrEqual(count);
+    await until(`${count} sandbox job(s) in flight`, () => sandbox.pdfStructureSandboxInFlightForTests() >= count);
   }
 
-  /** Waits for `count` view draws to be queued for a slot; the bound is a hang guard only. */
+  /** Waits for `count` view draws to be queued for a slot; the test's own limit is the hang guard. */
   async function untilViewWaiting(count: number): Promise<void> {
-    const deadline = Date.now() + 2_000;
-    while (sandbox.pdfStructureSandboxViewWaitingForTests() < count && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(sandbox.pdfStructureSandboxViewWaitingForTests(), "the second render never queued behind the first").toBeGreaterThanOrEqual(count);
+    await until("the second render to queue behind the first", () => sandbox.pdfStructureSandboxViewWaitingForTests() >= count);
   }
 
   it("line 14: with check 1 / view 1, a render holding the view slot does not delay a structure check (the check completes while the render is still held)", async () => {

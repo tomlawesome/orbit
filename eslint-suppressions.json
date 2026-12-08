@@ -4,36 +4,6 @@
       "count": 1
     }
   },
-  "src/server/documents/image-sandbox-background-nice.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/server/documents/image-sandbox.test.ts": {
-    "no-restricted-syntax": {
-      "count": 4
-    }
-  },
-  "src/server/documents/pdf-structure-sandbox-file.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/server/documents/pdf-structure-sandbox-poppler.test.ts": {
-    "no-restricted-syntax": {
-      "count": 14
-    }
-  },
-  "src/server/documents/pdf-structure-sandbox-queue.test.ts": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "src/server/documents/preview.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
   "src/server/documents/scanner-instream.test.ts": {
     "no-restricted-syntax": {
       "count": 2
@@ -41,12 +11,12 @@
   },
   "src/server/documents/storage-unseal.test.ts": {
     "no-restricted-syntax": {
-      "count": 2
+      "count": 1
     }
   },
   "src/server/documents/storage.test.ts": {
     "no-restricted-syntax": {
-      "count": 2
+      "count": 1
     }
   },
   "tests/dkim-dns/server.test.mjs": {

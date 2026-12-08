@@ -292,6 +292,7 @@ describe("sweeping abandoned temporary files (#1316 PR1-10)", () => {
   async function plant(path: string, ageMs: number): Promise<void> {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, "unfinished write");
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     const when = new Date(Date.now() - ageMs);
     await utimes(path, when, when);
   }

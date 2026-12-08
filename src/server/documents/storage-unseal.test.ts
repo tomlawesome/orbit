@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, truncate, writeFile, type 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { until } from "../../../scripts/test-wait.mjs";
 
 // Watches the reads (to see the read buffer, and to count them), the handles
 // opened, and the order of fsync and the
@@ -720,7 +721,8 @@ describe("streamVerifiedPlaintext (#1571)", () => {
     expect(openDescriptors()).toBeGreaterThan(before);
     await reader.cancel();
     const readsAtCancel = watched.reads;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Once the handle is closed no read can follow, so the reads below are final.
+    await until("the stream's handle to close", () => watched.handles[handlesBefore]!.fd === -1 && openDescriptors() === before);
 
     expect(watched.handles[handlesBefore]!.fd).toBe(-1);
     expect(openDescriptors()).toBe(before);
