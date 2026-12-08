@@ -445,9 +445,14 @@ test("bringing one in: a quick double tap sends one request, and confirming twic
   await c.card.getByRole("button", { name: "look inside" }).click();
   const bring = c.card.getByRole("button", { name: /bring in 2 entries|^tap again/ }).first();
   await expect(bring).toBeVisible();
-  /* The picked file itself: a read of it queues behind the reads the page's
-     taps start (checkFileReadable, before every import), so once it returns,
-     any send those taps would make has been made. */
+  /* Nothing in the page marks the second tap as handled: the controller's
+     guards (inPhase "bringing", proving) answer it in the same turn with no
+     state of their own to show, and the one thing a wrongful second tap would
+     still wait on is checkFileReadable (archive-controller.svelte.js:437), a
+     read of this picked File. The barrier is a read of the same File after
+     the taps. ASSUMPTION: the browser serves reads of one File in the order
+     they were asked for; it does not promise it, so this narrows the window
+     but is not a proof. */
   const picked = await page.evaluateHandle(() => /** @type {any} */ (window).__pickedFile);
   const readsDone = () => picked.evaluate((file) => /** @type {File} */ (file).slice(0, 1).arrayBuffer().then(() => true));
   await bring.evaluate((button) => { for (let tap = 0; tap < 2; tap += 1) /** @type {HTMLElement} */ (button).click(); });

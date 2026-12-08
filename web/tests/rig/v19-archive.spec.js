@@ -176,6 +176,22 @@ test.describe("the export as a background job (#1774)", () => {
     await installClock(page);
     const server = await exportJobRoutes(page, { export: null, latest: null });
     const c = await playWhile(page, () => openCard(page, phone));
+    /* The wakes the page raises, counted as they rise: the polite live region
+       goes from empty to words once per wake. wake() keeps one entry and
+       replaces it, so a count of the elements could not see a second wake
+       after the first was put away; this one does (wakes in the same turn
+       with the same words cannot be told apart in the page at all). */
+    await page.evaluate(() => {
+      const host = document.querySelector(".p-wake-host");
+      const w = /** @type {any} */ (window);
+      w.__wakesRaised = [];
+      let up = false;
+      if (host) new MutationObserver(() => {
+        const text = host.querySelector('[role="status"]')?.textContent?.trim() ?? "";
+        if (text && !up) w.__wakesRaised.push(text);
+        up = Boolean(text);
+      }).observe(host, { subtree: true, childList: true, characterData: true });
+    });
     await c.startButton.click();
     await c.card.getByLabel("a passphrase for the file").fill(PASSPHRASE);
     await c.card.getByLabel("the passphrase again").fill(PASSPHRASE);
@@ -214,6 +230,11 @@ test.describe("the export as a background job (#1774)", () => {
     await playFor(page, 5_000);
     await afterSentRequests(page);
     expect(server.reads - reads, "no polling once completed").toBeLessThanOrEqual(1);
+    if (phone) {
+      /* 5 s of the page's time has passed: the toast's 4 s hold is over and no second wake came. */
+      expect(await page.evaluate(() => /** @type {any} */ (window).__wakesRaised), "one wake for the export").toEqual([expect.stringMatching(/the archive is written/)]);
+      await expect(page.locator(".p-wake-host").getByRole("status")).toHaveText("");
+    }
   });
 
   test("a reload while the job is writing opens the card in writing, not at rest", async ({ page }, testInfo) => {
