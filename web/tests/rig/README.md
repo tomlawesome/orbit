@@ -14,12 +14,6 @@ rules only:
   number. A limit a spec must state comes from a named constant, such as
   `RIG_EXPECT_MS` or `RIG_TEST_MS` in `a11y-support.js`.
 
-Today's offenders are counted per file and rule in `eslint-suppressions.json`
-at the repo root (ESLint's bulk suppressions). `eslint .` fails if a count
-goes up, including a first offender in a file not listed. Never raise a count
-or add a file to the list by hand, and never run `--suppress-all`.
-
-When you remove an offender, the count no longer matches and `eslint .` fails
-until you prune the list from the repo root, then commit the smaller file:
-
-    npx eslint . --prune-suppressions
+There is no suppressions file and no count: the rules are absolute (#2039).
+A line that truly needs a timer or a limit says why, on the line above:
+`// eslint-disable-next-line no-restricted-properties -- <reason>`.

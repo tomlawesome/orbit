@@ -28,8 +28,8 @@ const rigRestrictedSyntax = [
 ];
 
 /* #2039 (ruling v2, section 6): the wall-clock guard. Tests wait on events or
-   a fake clock, never on real time. ESLint core rules plus bulk suppressions
-   (eslint-suppressions.json, a count that may only fall) are the ratchet;
+   a fake clock, never on real time. ESLint core rules, absolute
+   (no suppressions file, #2039 chunk 15b);
    scripts/ci/check-shell-sleep.mjs covers `sleep` written inside a string.
    No plugin package: the one local rule below lives in this file. */
 const clockReads = (p = "") => [
@@ -138,9 +138,8 @@ export default defineConfig([
      sleep or set their own limits: the rig config holds one 15 s / 60 s
      guard. A limit a spec still states comes from a named constant (e.g.
      RIG_EXPECT_MS in web/tests/rig/a11y-support.js), so the number lives in
-     one place. Today's offenders are counted in eslint-suppressions.json
-     (ESLint's bulk suppressions); a count may only fall. See
-     web/tests/rig/README.md. */
+     one place. A spec that must state one says why in an inline
+     disable. See web/tests/rig/README.md. */
   {
     files: ["web/tests/rig/**/*.{js,mjs,ts}"],
     rules: {

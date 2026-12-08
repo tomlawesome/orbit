@@ -6,26 +6,22 @@
  * scripts/test-wait.sh (the wait_for_path helper, which is a shell file and so
  * is never scanned).
  *
- * Usage: node scripts/ci/check-shell-sleep.mjs [--root <dir>] [--update-baseline]
+ * Usage: node scripts/ci/check-shell-sleep.mjs [--root <dir>]
  * Prints `file:line: reason` per problem and exits 1, or exits 0 silently.
  *
  * Escape: a comment line directly above the sleep, `// shell-sleep-ok -- <reason>` (`#` inside shell text),
  * lets that one line through; the reason is required.
  *
- * Ratchet, as eslint-suppressions.json does for the JS rules: today's
- * offenders are counted per file in scripts/ci/check-shell-sleep-baseline.json
- * (under the root). A file may only go down; a file over its count reports all
- * its sleeps, and a count that could fall must be lowered with
- * --update-baseline. No baseline file means a count of zero everywhere.
+ * No baseline and no counts: every unescaped sleep in a guarded file fails
+ * (#2039 chunk 15b closed the ratchet).
  *
  * The guarded files match eslint.config.mjs (wallclockScope, which names the
  * test-support modules in TEST_SUPPORT too); keep the two in step. Exempt: scripts/test-wait.sh, the one poll, and the
  * timeout shim scripts/test-support/timeout-shim.sh (shell files, never scanned).
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 
-const BASELINE = "scripts/ci/check-shell-sleep-baseline.json";
 const CODE = /\.(?:[cm]?js|[cm]?ts)$/u;
 // `sleep` as a command word with a number, variable or quoted value after it.
 // Prose such as "the sleeper" or "sleep until ready" is not a command.
@@ -82,26 +78,9 @@ const args = process.argv.slice(2);
 const rootAt = args.indexOf("--root");
 const root = resolve(rootAt >= 0 ? args[rootAt + 1] : ".");
 const found = findings(root);
-const baselinePath = join(root, BASELINE);
-
-if (args.includes("--update-baseline")) {
-  const counts = {};
-  for (const [file, lines] of [...found].sort(([a], [b]) => a.localeCompare(b))) counts[file] = lines.length;
-  writeFileSync(baselinePath, `${JSON.stringify(counts, null, 2)}\n`);
-  process.exit(0);
-}
-
-const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, "utf8")) : {};
 const out = [];
 const reason = "`sleep` followed by anything but `infinity` waits on real time (#2039): wait for the thing itself (a file, a port, a log line)";
-for (const [file, lines] of found) {
-  const allowed = baseline[file] ?? 0;
-  if (lines.length > allowed) for (const n of lines) out.push(`${file.split(sep).join("/")}:${n}: ${reason}`);
-}
-for (const [file, allowed] of Object.entries(baseline)) {
-  const now = found.get(file)?.length ?? 0;
-  if (now < allowed) out.push(`${relative(root, join(root, file))}:1: baseline lists ${allowed} sleeps but ${now} remain; lower it with --update-baseline`);
-}
+for (const [file, lines] of found) for (const n of lines) out.push(`${file.split(sep).join("/")}:${n}: ${reason}`);
 if (out.length) {
   console.log(out.join("\n"));
   process.exit(1);

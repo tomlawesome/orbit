@@ -4,12 +4,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 /**
  * #2039 (ruling v2, section 6): the wall-clock regression guard. ESLint core
- * rules (no-restricted-syntax / no-restricted-properties) plus ESLint bulk
- * suppressions as a ratchet. Written from the spec before the rules existed.
+ * rules (no-restricted-syntax / no-restricted-properties), absolute: no
+ * suppressions file and no shell-check baseline (chunk 15b). Written from the spec before the rules existed.
  *
  * The rules are exercised through ESLint's API on small inline samples with
  * the project config (never by reading the config text), the way
@@ -23,7 +23,6 @@ import { afterEach, describe, expect, it } from "vitest";
  */
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const ESLINT_BIN = join(ROOT, "node_modules/eslint/bin/eslint.js");
-const REAL_SUPPRESSIONS = join(ROOT, "eslint-suppressions.json");
 const eslint = new ESLint({ cwd: ROOT });
 
 async function problems(code, relPath) {
@@ -221,86 +220,42 @@ describe("a single line switched off with a written reason (spec)", () => {
   });
 });
 
-describe("the suppressions ratchet (spec: counted per file and rule)", () => {
-  const PROBE_REL = "tests/unit/zz-wallclock-probe-2039.mjs";
-  const PROBE_ABS = join(ROOT, PROBE_REL);
-  let dir;
-  afterEach(() => {
-    rmSync(PROBE_ABS, { force: true });
-    if (dir) rmSync(dir, { recursive: true, force: true });
-    dir = undefined;
-  });
-
+describe("no ratchet: no suppressions and no baseline (chunk 15b)", () => {
   function eslintCli(args) {
     const r = spawnSync(process.execPath, [ESLINT_BIN, ...args], { cwd: ROOT, encoding: "utf8", timeout: 280_000 });
     return { status: r.status, out: `${r.stdout}${r.stderr}` };
   }
 
-  /** Probe with `n` waitForTimeout calls; temp suppressions listing `listed` of them. */
-  async function setup(n, listed) {
-    dir = mkdtempSync(join(tmpdir(), "wallclock-2039-"));
-    const body = Array.from({ length: n }, () => "  await page.waitForTimeout(100);").join("\n");
-    const code = `export async function probe(page) {\n${body}\n}\n`;
-    writeFileSync(PROBE_ABS, code);
-    const [first] = await problems(code, PROBE_REL);
-    expect(first?.ruleId, "the probe is reported at all").toBeTruthy();
-    const loc = join(dir, "suppressions.json");
-    const base = existsSync(REAL_SUPPRESSIONS) ? JSON.parse(readFileSync(REAL_SUPPRESSIONS, "utf8")) : {};
-    if (listed > 0) base[PROBE_REL] = { [first.ruleId]: { count: listed } };
-    writeFileSync(loc, JSON.stringify(base, null, 2));
-    return { loc, rule: first.ruleId };
-  }
+  it("has no eslint suppressions file and no shell-sleep baseline", () => {
+    expect(existsSync(join(ROOT, "eslint-suppressions.json"))).toBe(false);
+    expect(existsSync(join(ROOT, "scripts/ci/check-shell-sleep-baseline.json"))).toBe(false);
+  });
 
-  it("lists no offender outside the rig in eslint-suppressions.json (cleared in #2039 chunk 15a)", () => {
-    const data = JSON.parse(readFileSync(REAL_SUPPRESSIONS, "utf8"));
-    const outside = Object.keys(data).filter((f) => !f.startsWith("web/tests/rig/"));
-    expect(outside).toEqual([]);
-    for (const f of outside) {
-      expect(existsSync(join(ROOT, f)), `${f} exists`).toBe(true);
-      for (const [rule, v] of Object.entries(data[f])) {
-        expect(["no-restricted-syntax", "no-restricted-properties"], `${f} ${rule}`).toContain(rule);
-        expect(v.count, `${f} ${rule}`).toBeGreaterThan(0);
-      }
+  it("names no suppression anywhere: lint config, package scripts, CI or the shell check", () => {
+    for (const rel of ["eslint.config.mjs", "package.json", "scripts/ci/check-shell-sleep.mjs"]) {
+      const text = readFileSync(join(ROOT, rel), "utf8");
+      expect(text, rel).not.toMatch(/eslint-suppressions|--suppress-all|--prune-suppressions|--update-baseline|check-shell-sleep-baseline/u);
     }
   });
 
-  // The whole tree is linted by the checks job's `pnpm lint` (eslint .) against
-  // the same eslint-suppressions.json; this is a small fixed sample of it.
+  it("fails on a first offender in any file, with no count to hide behind", () => {
+    const dir = mkdtempSync(join(tmpdir(), "wallclock-2039-"));
+    try {
+      const rel = "tests/unit/zz-wallclock-probe-2039.mjs";
+      writeFileSync(join(ROOT, rel), "export async function probe(page) {\n  await page.waitForTimeout(100);\n}\n");
+      const r = eslintCli([rel]);
+      expect(r.status).toBe(1);
+      expect(r.out).toContain("no-restricted-properties");
+    } finally {
+      rmSync(join(ROOT, "tests/unit/zz-wallclock-probe-2039.mjs"), { force: true });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  // The whole tree is linted by the checks job's `pnpm lint` (eslint .); this is a small fixed sample of it.
   it("passes on today's code in a sample of the guarded folders", () => {
     const r = eslintCli(["tests/unit", "scripts/ci"]);
     expect(r.out).toBe("");
     expect(r.status).toBe(0);
-  }, 300_000);
-
-  it("fails on the first offender in an unlisted file", async () => {
-    const { loc, rule } = await setup(1, 0);
-    const r = eslintCli([PROBE_REL, "--suppressions-location", loc]);
-    expect(r.status).toBe(1);
-    expect(r.out).toContain(rule);
-  }, 300_000);
-
-  it("fails when a listed file gains one more offender", async () => {
-    const { loc, rule } = await setup(2, 1);
-    const r = eslintCli([PROBE_REL, "--suppressions-location", loc]);
-    expect(r.status).toBe(1);
-    expect(r.out).toContain(rule);
-  }, 300_000);
-
-  it("passes when the count matches exactly", async () => {
-    const { loc } = await setup(2, 2);
-    const r = eslintCli([PROBE_REL, "--suppressions-location", loc]);
-    expect(r.out).toBe("");
-    expect(r.status).toBe(0);
-  }, 300_000);
-
-  it("fails when a count could fall and was not pruned, then passes after pruning", async () => {
-    const { loc, rule } = await setup(1, 2);
-    const before = eslintCli([PROBE_REL, "--suppressions-location", loc]);
-    expect(before.status).not.toBe(0);
-    const prune = eslintCli([PROBE_REL, "--suppressions-location", loc, "--prune-suppressions"]);
-    expect(prune.status).toBe(0);
-    expect(JSON.parse(readFileSync(loc, "utf8"))[PROBE_REL]?.[rule]?.count).toBe(1);
-    const after = eslintCli([PROBE_REL, "--suppressions-location", loc]);
-    expect(after.status).toBe(0);
   }, 300_000);
 });
