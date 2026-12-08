@@ -110,6 +110,7 @@ export function stallBody(kind, pidLog, sigLog, { unscoped = false } = {}) {
   if (kind === "stop") return `echo $$ >> '${pidLog}'; trap 'echo "$$ TERM" >> '"'"'${sigLog}'"'"'; exit 1' TERM; if [ -n "\${ORBIT_TIMEOUT_SHIM_CALL:-}" ]; then ${SHIM_MARK("hung-stall")}; fi; kill -STOP $$`;
   if (kind === "ignore-term") {
     const onShim = `trap 'echo "$$ TERM" >> '"'"'${sigLog}'"'"'; ${SHIM_MARK("ignored-term-stall")}' TERM; ${SHIM_MARK("hung-stall")}; while :; do kill -STOP $$; done`;
+    // shell-sleep-ok -- fallback with no timeout shim: a step that really outlasts TERM until the kill-after ends it
     return `echo $$ >> '${pidLog}'; if [ -n "\${ORBIT_TIMEOUT_SHIM_CALL:-}" ]; then ${onShim}; fi; trap 'echo "$$ TERM" >> '"'"'${sigLog}'"'"'' TERM; for _i in $(seq 1 40); do sleep 1; done; echo "$$ ran-out" >> '${sigLog}'`;
   }
   throw new Error(`unknown stall ${kind}`);
@@ -178,6 +179,7 @@ export function expectStalledStepsEnded(steps, result, limitSeconds) {
 // not the command).
 function slowSleep() {
   const slowdown = Number(process.env.ORBIT_TEST_STEP_SLOWDOWN ?? 0);
+  // shell-sleep-ok -- a real delay the runner asks for (ORBIT_TEST_STEP_SLOWDOWN, a loaded runner); off by default
   return slowdown > 0 ? `sleep ${slowdown}; ` : "";
 }
 
@@ -242,6 +244,7 @@ function variantSnippet(variant, pidLog, sigLog) {
     // #2039 chunk 5: under the timeout shim the grandchild sleeps for ever and, once the step has exited (its own
     // call then keeps status 0), writes an unscoped hung-grandchild-<pid>: the stall is in root's readers of the pipe
     // it holds, calls other than this step's, which react to it. The wait is test-wait.sh's poll.
+    // shell-sleep-ok -- fallback with no timeout shim: a grandchild that really outlives the step
     grandchild: `if [ -n "\${ORBIT_TIMEOUT_SHIM_CALL:-}" ]; then step=$$; ( . '${TEST_WAIT}'; wait_until "$step" false; : > "$ORBIT_TIMEOUT_SHIM_DIR/hung-grandchild-$BASHPID"; exec sleep infinity ) & echo $! >> '${pidLog}'; exit 0; fi; sleep 25 & echo $! >> '${pidLog}'; exit 0`,
     "run-then-stop": `${runFirst}; ${stallBody("stop", pidLog, sigLog)}; exit 1`,
     "run-then-ignore-term": `${runFirst}; ${stallBody("ignore-term", pidLog, sigLog)}; exit 1`,
@@ -286,6 +289,7 @@ export function privShims(targetDir, { root = true, setpriv = true, setprivFail 
       "setpriv",
       `# A setpriv call with only --pdeathsig is not a privilege drop (#1893): pass it through, unlogged.
 case " $* " in *" --reuid"*|*" --regid"*|*" --init-groups "*|*" --clear-groups "*) ;; *" --pdeathsig"*) while [[ $# -gt 0 && "$1" != -- ]]; do shift; done; shift; exec "$@";; esac
+# shell-sleep-ok -- a real delay the runner asks for (ORBIT_TEST_SETPRIV_SLOWDOWN, a loaded runner); off by default
 [[ $(wc -l < '${privLog}' 2>/dev/null || echo 0) -lt 3 ]] && sleep ${Number(process.env.ORBIT_TEST_SETPRIV_SLOWDOWN ?? 0)}
 [[ "\${ORBIT_TEST_RAN_FIRST:-}" == 1 ]] || printf '%s\\n' "$*" >> '${privLog}'
 ok=0

@@ -9,6 +9,9 @@
  * Usage: node scripts/ci/check-shell-sleep.mjs [--root <dir>] [--update-baseline]
  * Prints `file:line: reason` per problem and exits 1, or exits 0 silently.
  *
+ * Escape: a comment line directly above the sleep, `// shell-sleep-ok -- <reason>` (`#` inside shell text),
+ * lets that one line through; the reason is required.
+ *
  * Ratchet, as eslint-suppressions.json does for the JS rules: today's
  * offenders are counted per file in scripts/ci/check-shell-sleep-baseline.json
  * (under the root). A file may only go down; a file over its count reports all
@@ -29,6 +32,9 @@ const CODE = /\.(?:[cm]?js|[cm]?ts)$/u;
 const SLEEP_SHELL = /(?:(?<![\w$./-])|(?<=\/bin\/))sleep[ \t]+(?!infinity\b)[\d.$"'`(]/u;
 // argv form: spawn("sleep", ["1"]), execFile("sleep", ...), ["sleep", "1"].
 const SLEEP_ARGV = /["'`]sleep["'`]\s*,\s*(?!\[?\s*["'`]infinity["'`])\S/u;
+// The inline escape, for a sleep that is not a wait (a fixture timer, a real lapse the product must see): the line
+// above it is a JS or shell comment `shell-sleep-ok -- <reason>`. Covers the next line only; no reason, no escape.
+const ESCAPE = /^\s*(?:\/\/|#)\s*shell-sleep-ok\s+--\s+\S/u;
 const SLEEP = { test: (line) => SLEEP_SHELL.test(line) || SLEEP_ARGV.test(line) };
 
 // Test-only modules outside wallclockScope's name patterns.
@@ -62,7 +68,7 @@ function findings(root) {
       const lines = readFileSync(join(root, rel), "utf8").split("\n");
       lines.forEach((line, i) => {
         if (/^\s*(?:\/\/|\/\*|\*)/u.test(line)) return;
-        if (SLEEP.test(line)) {
+        if (SLEEP.test(line) && !(i > 0 && ESCAPE.test(lines[i - 1]))) {
           if (!found.has(rel)) found.set(rel, []);
           found.get(rel).push(i + 1);
         }

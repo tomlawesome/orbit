@@ -20,7 +20,7 @@ function run(command, options = {}) {
 
 describe("process budgets", () => {
   it("names the deadline for a child killed on it, instead of an exit-code assertion", () => {
-    const result = run("sleep 30", processGuard(250));
+    const result = run("sleep infinity", processGuard(250));
 
     expect(result.status).toBeNull();
     expect(() => failOnProcessDeadline(result, { label: "runCli", deadlineMs: 250 }))
@@ -28,7 +28,7 @@ describe("process budgets", () => {
   });
 
   it("carries the output captured before the kill", () => {
-    const result = run("echo reached-configure; sleep 30", processGuard(500));
+    const result = run("echo reached-configure; sleep infinity", processGuard(500));
 
     expect(() => failOnProcessDeadline(result, { label: "runCli", deadlineMs: 500 }))
       .toThrow(/reached-configure/u);
@@ -48,7 +48,7 @@ describe("process budgets", () => {
   });
 
   it("guards with SIGKILL, so a child ignoring SIGTERM still dies on the deadline", () => {
-    const result = run("trap '' TERM; sleep 30", processGuard(250));
+    const result = run("trap '' TERM; sleep infinity", processGuard(250));
 
     expect(result.signal).toBe("SIGKILL");
     expect(result.error?.code).toBe("ETIMEDOUT");

@@ -77,6 +77,7 @@ function startRun({ windowSeconds = 1, rmSeconds = 0, ignoreWindow = false } = {
 if [[ "$*" == *orbit-repair-recovery* ]]; then
   ${ignoreWindow ? "trap '' TERM INT HUP" : ""}
   : > '${marks}/window'
+  # shell-sleep-ok -- a real window the signal must land in: the worker holds after making the recovery folder
   ${ignoreWindow ? `source '${testWait}'; wait_for_path '${marks}/go'` : `sleep ${windowSeconds}`}
   : > '${marks}/window-over'
 fi
@@ -89,6 +90,7 @@ exit "$rc"
     `#!/usr/bin/env bash
 if [[ "$*" == *orbit-repair-recovery* && ${rmSeconds} != 0 ]]; then
   : > '${marks}/rm-started'
+  # shell-sleep-ok -- a real window the signal must land in: the removal is stretched past the signal
   sleep ${rmSeconds}
 fi
 exec /bin/rm "$@"

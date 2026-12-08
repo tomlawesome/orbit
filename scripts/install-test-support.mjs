@@ -994,6 +994,7 @@ export function runInstallSignalled(targetDir, envOverrides, { signal, marker, s
       if (sent || !existsSync(join(stateDir, marker))) return;
       sent = true;
       // settleMs: let output written before the marker reach us, then record what had been printed when the signal went out.
+      // eslint-disable-next-line no-restricted-syntax -- settleMs is a real settle: the signal goes out a real moment after the marker so output written before it is counted (a measurement of what was printed)
       setTimeout(() => {
         stdoutAtSignal = stdout;
         killGroup(signal);

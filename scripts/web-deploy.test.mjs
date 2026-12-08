@@ -57,6 +57,7 @@ function stubPnpmSlow(directory, { logPath, holdSeconds = 1 }) {
     [
       "#!/bin/sh",
       `printf 'ACQUIRED %s\\n' "$(date +%s%N)" >> ${JSON.stringify(logPath)}`,
+      // shell-sleep-ok -- a real hold: the second deploy must find the first still holding the lock
       `sleep ${holdSeconds}`,
       `printf '{"corrupted-by-the-stub":true}\\n' > ${JSON.stringify(workspaceState)}`,
       `printf 'RELEASING %s\\n' "$(date +%s%N)" >> ${JSON.stringify(logPath)}`,

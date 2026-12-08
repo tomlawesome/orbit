@@ -330,6 +330,7 @@ describe("repair.sh's compose restore is durable and leaves no scratch file (aud
   it("O-S2: a run killed mid-restore leaves no scratch file once a later run has finished", async () => {
     const targetDir = makeDeployment({});
     runRepair(targetDir, ["--execute", "--safe-only"], {
+      // shell-sleep-ok -- a real lapse after the kill: the hook's shell must not return into repair.sh before the kill lands
       raceHook: 'if compgen -G "$PWD/.docker-compose.yml.repair*" >/dev/null; then pkill -9 -f "$PWD/scripts/repair.sh"; sleep 2; fi',
     });
     // The killed run's `timeout docker run` child outlives repair.sh (it holds

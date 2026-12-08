@@ -37,13 +37,13 @@ function mismatchFolder() {
 }
 
 /**
- * A `docker` in front of the harness's own that, on the checkpoint encryption call only, first waits `seconds` (the
+ * A `docker` in front of the harness's own that, on the checkpoint encryption call only, first takes `seconds` of the timeout shim's simulated clock (the
  * container starting slowly), or with `hang` never answers: it tells the timeout shim (#2039, hung-encrypt.<call>)
  * and sleeps for ever. Returns the folder.
  */
 function slowEncryptDocker(seconds, { hang = false } = {}) {
   const dir = scratchDir("orbit-1935-docker-");
-  const wait = hang ? `: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-encrypt\${ORBIT_TIMEOUT_SHIM_CALL:+.$ORBIT_TIMEOUT_SHIM_CALL}"; exec sleep infinity` : `sleep ${seconds}`;
+  const wait = hang ? `: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-encrypt\${ORBIT_TIMEOUT_SHIM_CALL:+.$ORBIT_TIMEOUT_SHIM_CALL}"; exec sleep infinity` : `printf '%s\\n' ${seconds} > "$ORBIT_TIMEOUT_SHIM_DIR/simulated-encrypt\${ORBIT_TIMEOUT_SHIM_CALL:+.$ORBIT_TIMEOUT_SHIM_CALL}"`;
   writeFileSync(join(dir, "docker"), `#!/usr/bin/env bash\nPATH="\${PATH#'${dir}':}"\nif [[ "$*" == *recovery-crypto.mjs*encrypt* ]]; then ${wait}; fi\nexec docker "$@"\n`);
   chmodSync(join(dir, "docker"), 0o755);
   return dir;
