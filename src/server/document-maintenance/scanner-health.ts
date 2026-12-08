@@ -3,12 +3,14 @@
  *
  * Standard pattern: a periodic health check that raises a rate-limited alert.
  * The document-maintenance cycle runs the check every five minutes while
- * scanning is enabled; a held upload raises the same alert. Both use one
+ * scanning is enabled; the alert goes once the scanner has failed every check
+ * for 5 minutes, and a held upload raises it only then (#2080). Both use one
  * fault key, so the 24-hour repeat limit in `admin-alert.ts` covers both and
  * an outage is mailed once a day, however it was noticed. A check that
  * finds the scanner answering ends an open outage, so a later failure is a
  * new outage with its own start time; held documents are scanned by the
- * existing retry.
+ * existing retry. One "scanner is back" mail follows when an alerted outage
+ * ends.
  *
  * #2080: the alert waits until the scanner has failed every check for
  * `SCANNER_ALERT_AFTER_MS` (the "pending" period before "firing" of an alert
