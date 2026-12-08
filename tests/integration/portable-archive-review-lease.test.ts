@@ -238,6 +238,7 @@ describe("ruling 9: phase 0 refuses a second open import in the household", () =
     const [row] = await getDb().insert(portableArchiveImports).values({
       householdId: fixture.household.id,
       actorUserId: fixture.users.owner.id,
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       startedAt: new Date(Date.now() - options.renewedMinutesAgo * 60_000),
       finishedAt: null,
       createdSectionIds: [],

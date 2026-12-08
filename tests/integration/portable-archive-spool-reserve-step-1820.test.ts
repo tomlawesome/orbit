@@ -22,6 +22,7 @@ import { createPortableArchive, spoolPortableArchiveUpload } from "@/server/port
 import { portableArchives } from "@/db/schema";
 import { getDb } from "@/db";
 import { eq } from "drizzle-orm";
+import { nextTurn, until } from "../../scripts/test-wait.mjs";
 import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
 
 const disk = vi.hoisted(() => ({
@@ -29,6 +30,9 @@ const disk = vi.hoisted(() => ({
   free: null as number | null,
   /** While set, statfs waits for it before answering (FR-A-S2-a holds a step's free-space read open). */
   gate: null as Promise<void> | null,
+  /** How many statfs reads have reached the gate, and how many have come through it. */
+  held: 0,
+  released: 0,
 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -37,7 +41,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     ...original,
     statfs: (async (path: Parameters<typeof original.statfs>[0], options?: Parameters<typeof original.statfs>[1]) => {
       const real = await original.statfs(path, options as never);
-      if (disk.gate) await disk.gate;
+      if (disk.gate) {
+        disk.held += 1;
+        await disk.gate;
+        disk.released += 1;
+      }
       return disk.free === null ? real : Object.assign(Object.create(Object.getPrototypeOf(real)), real, { bavail: disk.free, bfree: disk.free, bsize: 1 });
     }) as typeof original.statfs,
   };
@@ -84,13 +92,15 @@ async function end(spool: Spool | null | undefined) {
   await spool.done.then((written) => written.dispose(), () => undefined);
 }
 
-/** Whether `done` settles within `ms`, and how. */
-function settledWithin(done: Promise<unknown>, ms: number) {
-  return Promise.race([
-    done.then(() => ({ outcome: "resolved" as const }), (error: unknown) => ({ outcome: "rejected" as const, error })),
-    new Promise<{ outcome: "pending" }>((resolve) => setTimeout(() => resolve({ outcome: "pending" }), ms)),
-  ]);
-}
+/** How `done` ended; it waits for the end, so the test's own limit bounds it. */
+const outcomeOf = (done: Promise<unknown>) =>
+  done.then(() => ({ outcome: "resolved" as const }), (error: unknown) => ({ outcome: "rejected" as const, error }));
+
+/** Whether `done` has ended by the next turn of the event loop (long enough for anything already queued to land), and how. */
+const outcomeNow = (done: Promise<unknown>) => Promise.race([
+  outcomeOf(done),
+  nextTurn().then(() => ({ outcome: "pending" as const })),
+]);
 
 /** Upload spool files under the archive store. */
 async function spoolFiles(): Promise<string[]> {
@@ -149,7 +159,7 @@ describe("#1820 A-S2: an upload spool reserves in steps, not its declared size",
       disk.free = MARGIN + STEP / 2; // the disk shrank
       a.controller.enqueue(new Uint8Array(STEP));
       a.controller.enqueue(new Uint8Array(KIB));
-      const settled = await settledWithin(a.spool.done, 5_000);
+      const settled = await outcomeOf(a.spool.done);
       expect(settled.outcome, "not refused part-way").toBe("rejected");
       expect((settled as { error: unknown }).error).toMatchObject({ code: "archive_storage_full", status: 507 });
       expect(await spoolFiles(), "no spool file after the refusal").toEqual([]);
@@ -177,15 +187,15 @@ describe("#1820 A-S2: an upload spool reserves in steps, not its declared size",
       await b.spool.whenWritten(KIB);
       // A's second step does not fit beside B's first.
       a.controller.enqueue(new Uint8Array(STEP));
-      const settled = await settledWithin(a.spool.done, 5_000);
+      const settled = await outcomeOf(a.spool.done);
       expect(settled.outcome, "A's second step was not refused").toBe("rejected");
       expect((settled as { error: unknown }).error).toMatchObject({ code: "archive_storage_full", status: 507 });
-      expect((await settledWithin(b.spool.done, 200)).outcome, "B is still open").toBe("pending");
+      expect((await outcomeNow(b.spool.done)).outcome, "B is still open").toBe("pending");
       // A's unfilled grant was released: B's second step now fits.
       b.controller.enqueue(new Uint8Array(STEP));
       const written = await Promise.race([b.spool.whenWritten(KIB + STEP), b.spool.done.then(() => -1, () => -1)]);
       expect(written, "B took a step-sized chunk once A had ended").toBeGreaterThanOrEqual(KIB + STEP);
-      expect((await settledWithin(b.spool.done, 200)).outcome, "B is still open after its second step").toBe("pending");
+      expect((await outcomeNow(b.spool.done)).outcome, "B is still open after its second step").toBe("pending");
     } finally {
       await end(a?.spool);
       await end(b?.spool);
@@ -219,13 +229,16 @@ describe("#1820 A-S2: an upload spool reserves in steps, not its declared size",
     const run = await spoolWith(GIB);
     let openGate!: () => void;
     disk.gate = new Promise<void>((resolve) => { openGate = resolve; });
+    const heldBefore = disk.held;
     run.controller.enqueue(new Uint8Array(KIB)); // asks for its first step; the free-space read is held open
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await until("the step's free-space read is held open", () => disk.held > heldBefore);
     run.spool.abort(new Error("gone while the step was being read"));
     await run.spool.done.then((written) => written.dispose(), () => undefined);
     disk.gate = null;
+    const releasedBefore = disk.released;
     openGate();
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await until("the held free-space read has come back", () => disk.released > releasedBefore);
+    await nextTurn(); // what the spool does with the answer is queued behind it
 
     expect(await admits(GIB), "the late step was not reserved").toBe(true);
     disk.free = Math.ceil(need(GIB + 4 * MIB));

@@ -26,6 +26,7 @@ import { requireHouseholdAccess } from "@/server/workspace-access";
 import { cleanupIntegrationEnvironment, createIntegrationFixture, withRequiredScanMode, type IntegrationFixture } from "./support/fixtures";
 import { archiveForm } from "./support/portable-archive-upload";
 import { errorOf, postForm, proofCookie } from "./support/portable-archive-routes";
+import { until } from "../../scripts/test-wait.mjs";
 import { loadRoute } from "./support/request-event";
 import { seedStoredDocuments } from "./support/stored-documents";
 import { syntheticPdf } from "../support/synthetic-documents";
@@ -202,8 +203,9 @@ describe("§4 line 26: the lease heartbeat advances after each document", () => 
     const { target, file } = await archiveWith("arch1390-heartbeat", 3);
     const renewals: string[] = [];
     hooks.afterUpload = async () => {
-      // Each document gets its own moment, so a renewal is visible as a change.
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      // Each document gets its own moment, so a renewal is visible as a change: the lease is stamped to the millisecond, so wait for the clock to tick over.
+      const read = Date.now();
+      await until("the clock has moved on", () => Date.now() > read);
     };
     hooks.beforeUpload = async (index) => {
       if (index === 0) return;
