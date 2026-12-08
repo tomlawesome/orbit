@@ -118,7 +118,7 @@ describe("#1915 O-S2: discard_staging_root counts a timed-out rename that landed
     const shims = privShims(folder.targetDir, { variant: { kind: "run-then-stop", match: "*mv*-n*-T*orbit-install-staging*" } });
     try {
       const result = runOwner(folder.targetDir, { shims, state: folder.state, env: LIMIT, capSeconds: 40 });
-      expectShimEnded(shims);
+      expectShimEnded(shims, Number(LIMIT.ORBIT_REPAIR_OWNER_STEP_TIMEOUT));
       expect(shims.setprivCalls().some((line) => /mv\s+-n\s+-T/u.test(line)), "the owner's rename never ran").toBe(true);
       expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
       expect(result.stdout, `the landed rename was reported failed:\n${result.stderr.slice(0, 1500)}`).not.toContain(FAILED);
@@ -134,7 +134,7 @@ describe("#1915 O-S2: discard_staging_root counts a timed-out rename that landed
     const shims = privShims(folder.targetDir, { variant: { kind: "stop", match: "*mv*-n*-T*orbit-install-staging*" } });
     try {
       const result = runOwner(folder.targetDir, { shims, state: folder.state, env: LIMIT, capSeconds: 40 });
-      expectShimEnded(shims);
+      expectShimEnded(shims, Number(LIMIT.ORBIT_REPAIR_OWNER_STEP_TIMEOUT));
       expect(result.stdout).not.toContain(DONE);
       expect(names(folder.targetDir, ".orbit-install-staging.")).toEqual([STAGING]);
     } finally {
@@ -151,7 +151,7 @@ describe("#1915 O-R2: a config-rollback restore whose rename timed out but lande
     const shims = privShims(targetDir, { variant: { kind: "run-then-stop", match: "*mv*-fT*" } });
     try {
       const result = runOwner(targetDir, { shims, state, env: LIMIT, capSeconds: 40 });
-      expectShimEnded(shims);
+      expectShimEnded(shims, Number(LIMIT.ORBIT_REPAIR_OWNER_STEP_TIMEOUT));
       expect(shims.setprivCalls().some((line) => /mv\s+-fT/u.test(line)), "the owner's mv was never run").toBe(true);
       expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
       expect(result.stdout, `the landed restore was reported failed:\n${result.stderr.slice(0, 1500)}`).not.toContain(action.done.replace("result=done", "result=failed"));
@@ -168,7 +168,7 @@ describe("#1915 O-R2: a config-rollback restore whose rename timed out but lande
     const shims = privShims(targetDir, { variant: { kind: "stop", match: "*mv*-fT*" } });
     try {
       const result = runOwner(targetDir, { shims, state, env: LIMIT, capSeconds: 40 });
-      expectShimEnded(shims);
+      expectShimEnded(shims, Number(LIMIT.ORBIT_REPAIR_OWNER_STEP_TIMEOUT));
       expect(result.stdout).not.toContain(action.done);
     } finally {
       shims.cleanup();

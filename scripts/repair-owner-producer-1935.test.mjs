@@ -95,7 +95,7 @@ describe("#1935: the owner step's limit excludes root's producer", () => {
       const result = rotate(shims, folder, { env: LIMIT, fakeBin: slowEncryptDocker(0) });
       expect(shims.setprivCalls().filter((line) => /smtp-owner-write/u.test(line)), "the owner write never went through setpriv").not.toEqual([]);
       expect(orbitLines(result).filter((line) => /timed out/iu.test(line)), `no 'Orbit repair:' line says the step timed out:\n${result.stderr.slice(0, 1500)}`).not.toEqual([]);
-      expectShimEnded(shims);
+      expectShimEnded(shims, Number(LIMIT.ORBIT_REPAIR_OWNER_STEP_TIMEOUT));
       expectNoRotation(result, shims, folder);
     } finally {
       shims.cleanup();

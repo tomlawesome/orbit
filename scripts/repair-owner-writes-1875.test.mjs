@@ -175,7 +175,7 @@ describe("#1875 W1: update-config renames the staged password as the owner, unde
         expect(setprivNaming(shims, / -- mv\b.*repair-staged-postgres-password\s+\S*postgres-password$/u), "the rename never went through setpriv").not.toEqual([]);
         expectBounded(result, folder, reason);
         if (kind === "stop") expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
-        if (kind === "stop") expectShimEnded(shims);
+        if (kind === "stop") expectShimEnded(shims, STALL_SECONDS);
         expect(result.stdout).not.toContain(DONE);
         expect(existsSync(stagedPath(folder.targetDir)), "the staged file is gone").toBe(true);
         expect(readFileSync(join(folder.targetDir, ".orbit-secrets", "postgres-password"), "utf8")).toBe(ORIGINAL);
@@ -223,7 +223,7 @@ describe("#1875 W2: old credential checkpoints are removed as the owner, under t
         expect(setprivNaming(shims, / -- rm\b.*orbit-repair-checkpoint/u), "the removal never went through setpriv").not.toEqual([]);
         expectBounded(result, folder, reason);
         if (kind === "stop") expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
-        if (kind === "stop") expectShimEnded(shims);
+        if (kind === "stop") expectShimEnded(shims, STALL_SECONDS);
         const kept = checkpointsIn(folder.targetDir);
         expect(kept, "the checkpoint was removed anyway").toHaveLength(1);
         expect(orbitLines(result).filter((line) => line.includes(kept[0]) && /kept/u.test(line)), `no line says the checkpoint ${kept[0]} was kept:\n${result.stderr.slice(0, 1500)}`).not.toEqual([]);

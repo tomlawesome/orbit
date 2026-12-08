@@ -76,7 +76,7 @@ describe("#1858 T1, T2, T5: a stopped, TERM-proof or pipe-holding owner child en
           const result = runOwner(targetDir, { shims, state: { db: "running", app: "running" }, env: LIMIT, capSeconds: STALL_CAP });
           expect(shims.setprivCalls().length, "no owner child was started").toBeGreaterThan(0);
           if (kind !== "grandchild") expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
-          expectShimEnded(shims);
+          expectShimEnded(shims, STALL_SECONDS);
           expectBounded(result, targetDir, before, reason, shims);
         } finally {
           shims.cleanup();

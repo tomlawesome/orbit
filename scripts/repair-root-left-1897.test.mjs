@@ -107,7 +107,7 @@ describe("#1897 T1: as root, the tree-mode listing of the owner's live tree runs
         expect(setprivNaming(shims, /find/u), `the tree-mode find never went through setpriv:\n${result.stderr.slice(0, 1200)}`).not.toEqual([]);
         expect(result.hung, "repair was still running after the test's own cap").toBe(false);
         if (kind === "stop") expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
-        if (kind === "stop") expectShimEnded(shims);
+        if (kind === "stop") expectShimEnded(shims, STALL_SECONDS);
         expect(result.stderr, "a listing that did not finish was compared as the same").not.toMatch(SAME_LINE);
         expect(orbitLines(result).some((line) => reason.test(line)), `no 'Orbit repair:' line ${reason}:\n${result.stderr.slice(0, 1200)}`).toBe(true);
       } finally {

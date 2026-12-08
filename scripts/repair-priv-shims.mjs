@@ -130,17 +130,17 @@ function running(pid) {
   }
 }
 
+/** repair.sh's owner_step_grace (repair.sh:1590): root's reader of an owner step is bounded at the limit plus this. */
+export const OWNER_STEP_GRACE = 5;
+
 /**
- * #1933 (owner 77a): what a stalled owner step must show, in place of a time budget. Every child the shim stalled
- * received TERM, did not end on its own (so a TERM-proof one was ended by KILL), and was gone when repair returned;
- * and repair printed the line that the step timed out after `limitSeconds` s and was stopped.
+ * #2039 chunk 5 (review): the timeout shim, not a clock, ended the stall, and the call it ended carried the bound
+ * the product gave it. A stalled step ends its own call (the shim's record names `setsid ... setpriv ...`, the
+ * hung-stall marker and the step limit `limitSeconds`); a grandchild holding the pipe ends only root's reader of it
+ * (`head`, bounded at the limit plus OWNER_STEP_GRACE), never the step's call, which exited 0 before the
+ * grandchild's marker appeared.
  */
-/**
- * #2039 chunk 5 (review): the timeout shim, not a clock, ended the stall. A stalled step ends its own call (the
- * shim's record names `setsid ... setpriv ...` and the hung-stall marker); a grandchild holding the pipe ends only
- * root's reader of it (`head`), never the step's call, which exited 0 before the grandchild's marker appeared.
- */
-export function expectShimEnded(shims) {
+export function expectShimEnded(shims, limitSeconds) {
   const fired = shims.fired();
   const all = JSON.stringify(fired);
   if (shims.variantKind === "grandchild") {
@@ -149,10 +149,17 @@ export function expectShimEnded(shims) {
       expect(call.marker, all).toMatch(/^hung-grandchild-\d+$/u);
       expect(call.command, `a call other than root's reader of the pipe was ended: ${all}`).toMatch(/^head /u);
     }
+    expect(fired.some((call) => call.duration === String(limitSeconds + OWNER_STEP_GRACE)), `no reader call ended carried the bound ${limitSeconds} + ${OWNER_STEP_GRACE}: ${all}`).toBe(true);
     return;
   }
-  expect(fired.some((call) => call.marker === "hung-stall" && call.status === 124 && /^setsid .*setpriv /u.test(call.command)), `the shim did not end the step's own call on its stall marker: ${all}`).toBe(true);
+  expect(fired.some((call) => call.marker === "hung-stall" && call.status === 124 && call.duration === String(limitSeconds) && /^setsid .*setpriv /u.test(call.command)), `the shim did not end the step's own call, bounded at ${limitSeconds}, on its stall marker: ${all}`).toBe(true);
 }
+
+/**
+ * #1933 (owner 77a): what a stalled owner step must show, in place of a time budget. Every child the shim stalled
+ * received TERM, did not end on its own (so a TERM-proof one was ended by KILL), and was gone when repair returned;
+ * and repair printed the line that the step timed out after `limitSeconds` s and was stopped.
+ */
 
 export function expectStalledStepsEnded(steps, result, limitSeconds) {
   expect(steps.length, "no owner child stalled, so the test proves nothing").toBeGreaterThan(0);
@@ -177,11 +184,12 @@ function slowSleep() {
 // #1954: the timeout shim of a run-then-stop or run-then-ignore-term variant. repair.sh starts every owner step as
 // `timeout -k <grace> <limit> setsid --wait setpriv <options> -- <command>`, so the step's clock covers the command.
 // For a setpriv call the setpriv shim would accept (the same user/group/no-new-privs check, not setprivFail) that
-// matches the variant, this shim runs <command> as the owner first (after any slowdown) and only then starts the real
-// timeout, telling the setpriv shim (ORBIT_TEST_RAN_FIRST=1) to only stall. The command has therefore landed before
+// matches the variant, this shim runs <command> as the owner first (after any slowdown) and only then starts the
+// step's timeout (timeout(1), or with a marker directory the timeout shim, below), telling the setpriv shim
+// (ORBIT_TEST_RAN_FIRST=1) to only stall. The command has therefore landed before
 // the clock starts, whatever the runner's speed: the limit decides only how long the stall lasts, not the outcome.
 // The setpriv call is logged here, before anything else, so a slow start of the setpriv shim cannot lose it.
-// Every other accepted setpriv step runs directly, under no clock at all (the real timeout is not run): its own
+// Every other accepted setpriv step runs directly, under no clock at all (no timeout is run): its own
 // work is not what is under test, and a loaded runner must not cut it short (a cut-short earlier step also keeps the run from ever
 // reaching the stalled one, #1954). Calls that are not setpriv steps pass through unchanged.
 // #2039 chunk 5: with `shimDir` the step's timeout is the timeout shim, not timeout(1): this wrapper runs after the
