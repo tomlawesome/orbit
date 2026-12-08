@@ -260,11 +260,6 @@
       "count": 2
     }
   },
-  "web/tests/rig/archive-card-1354.spec.js": {
-    "no-restricted-properties": {
-      "count": 4
-    }
-  },
   "web/tests/rig/clock-support.js": {
     "no-restricted-syntax": {
       "count": 2
@@ -291,11 +286,6 @@
     },
     "no-restricted-syntax": {
       "count": 3
-    }
-  },
-  "web/tests/rig/pocket-section-colour-chain-1943.spec.js": {
-    "no-restricted-properties": {
-      "count": 1
     }
   },
   "web/tests/rig/relay-lows-1810.spec.js": {
@@ -325,14 +315,6 @@
     }
   },
   "web/tests/rig/v19-archive.spec.js": {
-    "no-restricted-properties": {
-      "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "web/tests/rig/v19-create.spec.js": {
     "no-restricted-syntax": {
       "count": 1
     }
@@ -355,7 +337,7 @@
       "count": 1
     },
     "no-restricted-syntax": {
-      "count": 11
+      "count": 9
     }
   },
   "web/tests/rig/v19-home-drawer.spec.js": {
