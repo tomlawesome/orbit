@@ -1,14 +1,1 @@
-{
-  "scripts/ci/carry-previous-release.test.mjs": 1,
-  "scripts/ci/check-shell-sleep.test.mjs": 20,
-  "scripts/clamav-first-update.test.mjs": 1,
-  "scripts/process-budget.test.mjs": 3,
-  "scripts/pty-deadline.test.mjs": 5,
-  "scripts/repair-compose-from-image.test.mjs": 1,
-  "scripts/repair-owner-producer-1935.test.mjs": 1,
-  "scripts/repair-priv-shims.mjs": 4,
-  "scripts/repair-restore-lock-1902.test.mjs": 2,
-  "scripts/repair-retire-cleanup-1848.test.mjs": 1,
-  "scripts/repair-signal-1919.test.mjs": 2,
-  "scripts/web-deploy.test.mjs": 1
-}
+{}
