@@ -82,7 +82,7 @@ describe("signing out and the held 401 bounce (#1558)", () => {
 
     const leaving = signOut();
     const outcome = leaving.catch((error) => error);
-    await until("waiting for fetch).toHaveBeenCalledWith(\"/api/auth/logout\", expect.anything())", holds(() => expect(fetch).toHaveBeenCalledWith("/api/auth/logout", expect.anything())));
+    await until("fetch to have been called with \"/api/auth/logout\", expect.anything()", holds(() => expect(fetch).toHaveBeenCalledWith("/api/auth/logout", expect.anything())));
     await expect(readSessions()).rejects.toMatchObject({ status: 401 });
     expect(assign).not.toHaveBeenCalled();
     release(undefined);
@@ -105,7 +105,7 @@ describe("signing out and the held 401 bounce (#1558)", () => {
     const { signOut, readSessions } = await import("../../web/src/lib/data/workspace.js");
 
     const leaving = signOut();
-    await until("waiting for fetch).toHaveBeenCalledWith(\"/api/auth/logout\", expect.anything())", holds(() => expect(fetch).toHaveBeenCalledWith("/api/auth/logout", expect.anything())));
+    await until("fetch to have been called with \"/api/auth/logout\", expect.anything()", holds(() => expect(fetch).toHaveBeenCalledWith("/api/auth/logout", expect.anything())));
     await expect(readSessions()).rejects.toMatchObject({ status: 401 });
     release(undefined);
 

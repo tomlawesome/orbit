@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { until } from "../../../scripts/test-wait.mjs";
 
 /*
  * W3-S2 (#1151): run.mjs's own header promises it "always removes the
@@ -32,15 +31,15 @@ const runScript = path.join(here, "run.mjs");
 const webRoot = path.resolve(here, "..", "..");
 const scratchRoute = path.join(webRoot, "src", "routes", "__rolldown_repro_782__");
 
-/** Resolves true once `predicate` holds. If the child ends first this rejects naming `label`
- *  (until()'s own failure note is vitest's, a no-op under node:test, so the label is in the error). */
-async function waitUntil(label, predicate, child) {
-  const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve(`the child exited (${signal ?? code})`)));
-  try {
-    return await until(label, predicate, { unless: exited });
-  } catch (error) {
-    throw new Error(`still waiting for ${label}: ${error.message}`, { cause: error });
+async function waitUntil(predicate, { timeoutMs = 10_000, intervalMs = 50 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  // eslint-disable-next-line no-restricted-syntax -- node:test gives this test no limit of its own, so this per-wait deadline is the only bound on a hang
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    // eslint-disable-next-line no-restricted-syntax -- node:test gives this test no limit of its own, so this per-wait deadline is the only bound on a hang
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
+  return predicate();
 }
 
 describe("run.mjs's Ctrl-C cleanup", () => {
@@ -66,7 +65,7 @@ describe("run.mjs's Ctrl-C cleanup", () => {
     });
 
     try {
-      const appeared = await waitUntil("the scratch route", () => existsSync(scratchRoute), child);
+      const appeared = await waitUntil(() => existsSync(scratchRoute));
       assert.ok(appeared, "the scratch route never appeared -- this is a test-setup problem, not the fix under test");
 
       child.kill("SIGINT");
@@ -128,7 +127,7 @@ describe("run.mjs's Ctrl-C cleanup", () => {
     });
 
     try {
-      const appeared = await waitUntil("the fake build child", () => existsSync(readyMarker), child);
+      const appeared = await waitUntil(() => existsSync(readyMarker));
       assert.ok(appeared, "the fake build child never started -- this is a test-setup problem, not the fix under test");
 
       const sentAt = Date.now();

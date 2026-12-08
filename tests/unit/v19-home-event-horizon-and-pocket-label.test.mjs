@@ -55,7 +55,7 @@ describe("the home page, mounted", () => {
     }));
     await loader.mount(PAGE, { data: { view: null, fixtures: true } }, { url: "http://localhost/home" });
     const { flushSync } = await runtime();
-    await until("waiting for document.querySelector(pocket ? \".pocket .skies, .pocket .mdial\" : \".dialwrap\")).not.toBeNull()", holds(() => expect(document.querySelector(pocket ? ".pocket .skies, .pocket .mdial" : ".dialwrap")).not.toBeNull()));
+    await until("document.querySelector(pocket ? \".pocket .skies, .pocket .mdial\" : \".dialwrap\") not to be null", holds(() => expect(document.querySelector(pocket ? ".pocket .skies, .pocket .mdial" : ".dialwrap")).not.toBeNull()));
     await nextTurn();
     flushSync();
   }

@@ -76,7 +76,7 @@ describe("sign-out and a late 401 (#1355)", () => {
     const { signOut, readSessions } = await import("../../web/src/lib/data/workspace.js");
 
     const inFlight = readSessions().catch((error) => error);
-    await until("waiting for fetch).toHaveBeenCalledWith(\"/api/auth/sessions\", expect.anything())", holds(() => expect(fetch).toHaveBeenCalledWith("/api/auth/sessions", expect.anything())));
+    await until("fetch to have been called with \"/api/auth/sessions\", expect.anything()", holds(() => expect(fetch).toHaveBeenCalledWith("/api/auth/sessions", expect.anything())));
     await expect(signOut()).resolves.toBeNull();
     answerRead(undefined);
 

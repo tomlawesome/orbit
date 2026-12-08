@@ -51,13 +51,16 @@ function resolverFor() {
   return resolver;
 }
 
-/** Resolves when the server says it is answering (its start-up line); rejects if it exits first. */
+/** Resolves when the server says it is answering (its start-up line); rejects if it exits first or 10 s pass. */
 function waitUntilAnswering() {
   return new Promise((resolve, reject) => {
     const answering = () => /answering TXT/.test(output);
-    child.once("exit", (code) => reject(new Error(`server.mjs exited (${code}) before answering:\n${output}`)));
-    child.stdout.on("data", () => { if (answering()) resolve(); });
-    if (answering()) resolve();
+    // eslint-disable-next-line no-restricted-syntax -- node:test gives this test no limit of its own, so this 10 s start-up deadline is the only bound on a hang
+    const deadline = setTimeout(() => reject(new Error(`server.mjs never answered on 127.0.0.1:${port}:\n${output}`)), 10_000);
+    const done = (settle, value) => { clearTimeout(deadline); settle(value); };
+    child.once("exit", (code) => done(reject, new Error(`server.mjs exited (${code}) before answering:\n${output}`)));
+    child.stdout.on("data", () => { if (answering()) done(resolve); });
+    if (answering()) done(resolve);
   });
 }
 

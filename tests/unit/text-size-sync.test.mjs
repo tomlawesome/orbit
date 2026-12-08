@@ -65,7 +65,7 @@ describe("savePreferences, quick picks", () => {
     const { savePreferences } = await import(/* @vite-ignore */ url("lib/data/workspace.js"));
     const a = savePreferences({ theme: "dawn" });
     const b = savePreferences({ textSize: "large" });
-    await until("waiting for puts).toHaveLength(1)", holds(() => expect(puts).toHaveLength(1)));
+    await until("puts to have length 1", holds(() => expect(puts).toHaveLength(1)));
     for (let turn = 0; turn < 10; turn += 1) await nextTurn();
     expect(puts).toHaveLength(1);
     release();
@@ -77,7 +77,7 @@ describe("savePreferences, quick picks", () => {
   it("#1604 W-S2: a theme pick sends no notification-channel fields, so a flip made meanwhile is not reverted", async () => {
     const { savePreferences } = await import(/* @vite-ignore */ url("lib/data/workspace.js"));
     const saved = savePreferences({ theme: "dawn" });
-    await until("waiting for puts).toHaveLength(1)", holds(() => expect(puts).toHaveLength(1)));
+    await until("puts to have length 1", holds(() => expect(puts).toHaveLength(1)));
     release();
     await saved;
     expect(puts[0]).toMatchObject({ theme: "dawn" });

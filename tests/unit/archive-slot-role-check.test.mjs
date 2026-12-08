@@ -269,7 +269,7 @@ describe("ruling 4: a signed-in person with no right to the household cannot tak
     const marker = bytes.indexOf('name="archive"');
     const fieldsEnd = bytes.indexOf("\r\n\r\n", marker) + 4;
     const running = run(route, "owner", stalledAfter(new Uint8Array(bytes.subarray(0, fieldsEnd + 4))), first.contentType).catch(() => null);
-    await until("waiting for slot.uploadLaneHeld(\"owner-1\")).toBe(true)", holds(() => expect(slot.uploadLaneHeld("owner-1")).toBe(true)));
+    await until("slot.uploadLaneHeld(\"owner-1\") to be true", holds(() => expect(slot.uploadLaneHeld("owner-1")).toBe(true)));
 
     const second = await completeRequest(route);
     const refused = await run(route, "owner", second.body, second.contentType);
@@ -350,7 +350,7 @@ describe("a caller who is not signed in", () => {
     mocks.importPortableArchive.mockImplementationOnce(async (input) => { await new Response(input.archive).arrayBuffer(); await processing; return { importedItems: 1, documentsExcluded: 0 }; });
     const first = await completeRequest(IMPORT);
     const holder = run(IMPORT, "owner", first.body, first.contentType).catch(() => null);
-    await until("waiting for slot.archiveSlotHeld()).toBe(true)", holds(() => expect(slot.archiveSlotHeld()).toBe(true)));
+    await until("slot.archiveSlotHeld() to be true", holds(() => expect(slot.archiveSlotHeld()).toBe(true)));
 
     const request = await completeRequest(route);
     const response = await run(route, "nobody", request.body, request.contentType);

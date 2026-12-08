@@ -4,6 +4,8 @@ import { onTestFailed } from "vitest";
 // own limit ends a wait, and names it through onTestFailed.
 const POLL_INTERVAL_MS = 50;
 
+const lastErrorText = (condition) => (condition?.lastError ? `\n  last assertion failure: ${condition.lastError.message ?? String(condition.lastError)}` : "");
+
 /**
  * Poll `condition` until it returns a truthy value, and resolve with it.
  * `unless` is a promise: if it settles first, the wait rejects naming the label.
@@ -12,7 +14,7 @@ export function until(label, condition, { unless } = {}) {
   let pending = true;
   try {
     onTestFailed(() => {
-      if (pending) console.error(`Still waiting for: ${label}`);
+      if (pending) console.error(`Still waiting for: ${label}${lastErrorText(condition)}`);
     });
   } catch {
     // Not inside a test: nothing to annotate.
@@ -27,8 +29,8 @@ export function until(label, condition, { unless } = {}) {
     };
     if (unless) {
       unless.then(
-        (reason) => finish(reject, new Error(`gave up waiting for ${label}${reason === undefined ? "" : `: ${String(reason)}`}`)),
-        (reason) => finish(reject, new Error(`gave up waiting for ${label}: ${reason?.message ?? String(reason)}`)),
+        (reason) => finish(reject, new Error(`gave up waiting for ${label}${reason === undefined ? "" : `: ${String(reason)}`}${lastErrorText(condition)}`)),
+        (reason) => finish(reject, new Error(`gave up waiting for ${label}: ${reason?.message ?? String(reason)}${lastErrorText(condition)}`)),
       );
     }
     const poll = async () => {
@@ -52,15 +54,21 @@ export function nextTurn() {
 
 /**
  * Turn an assertion (a function that throws until the state is right) into a
- * condition for until(): true once it stops throwing, false while it throws.
+ * condition for until(): true once it stops throwing, false while it throws,
+ * as vi.waitFor retried. The last thing it threw is kept on `lastError`, and
+ * until() reports it when the wait gives up or the test fails.
  */
 export function holds(assertion) {
-  return async () => {
+  const condition = async () => {
     try {
       await assertion();
+      condition.lastError = undefined;
       return true;
-    } catch {
+    } catch (error) {
+      condition.lastError = error;
       return false;
     }
   };
+  condition.lastError = undefined;
+  return condition;
 }

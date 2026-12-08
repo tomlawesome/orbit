@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { nextTurn, until } from "./test-wait.mjs";
+import { holds, nextTurn, until } from "./test-wait.mjs";
 
 /*
  * #2039 chunk 2, section 2 of the wall-clock ruling. Paths assumed:
@@ -102,6 +102,19 @@ describe("until", () => {
     const callsAtStop = condition.mock.calls.length;
     await vi.advanceTimersByTimeAsync(10_000);
     expect(condition.mock.calls.length).toBe(callsAtStop);
+  });
+});
+
+describe("holds", () => {
+  it("retries on any throw, and a failed wait reports the last assertion failure", async () => {
+    const gaveUp = nextTurn().then(() => "test gave up");
+    await expect(until("a state that never arrives", holds(() => expect(1).toBe(2)), { unless: gaveUp }))
+      .rejects.toThrow(/gave up waiting for a state that never arrives[\s\S]*last assertion failure: expected 1 to be 2/u);
+  });
+  it("resolves once the assertion stops throwing", async () => {
+    let ready = false;
+    void nextTurn().then(() => { ready = true; });
+    await until("the flag", holds(() => expect(ready).toBe(true)));
   });
 });
 

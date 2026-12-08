@@ -71,7 +71,7 @@ describe("hooks.server shutdown", () => {
   it("closes the database pool, once, when adapter-node emits sveltekit:shutdown", async () => {
     process.emit(SHUTDOWN_EVENT);
 
-    await until("waiting for mocks.shutDownDatabase).toHaveBeenCalledTimes(1)", holds(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1)));
+    await until("mocks.shutDownDatabase to have been called times 1", holds(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1)));
     await nextTurn();
     expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1);
   });
@@ -79,7 +79,7 @@ describe("hooks.server shutdown", () => {
   it("triggers the terminal close, not the reopenable one, on sveltekit:shutdown", async () => {
     process.emit(SHUTDOWN_EVENT);
 
-    await until("waiting for mocks.shutDownDatabase).toHaveBeenCalledTimes(1)", holds(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1)));
+    await until("mocks.shutDownDatabase to have been called times 1", holds(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1)));
     await nextTurn();
     expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1);
     expect(mocks.closeDatabase).not.toHaveBeenCalled();
@@ -92,7 +92,7 @@ describe("hooks.server shutdown", () => {
   it("logs a shutdown line in the operational protocol", async () => {
     process.emit(SHUTDOWN_EVENT);
 
-    await until("waiting for mocks.shutDownDatabase).toHaveBeenCalled()", holds(() => expect(mocks.shutDownDatabase).toHaveBeenCalled()));
+    await until("mocks.shutDownDatabase to have been called", holds(() => expect(mocks.shutDownDatabase).toHaveBeenCalled()));
     expect(loggedRecords()).toContainEqual(
       expect.objectContaining({ event: "shutdown.signal", state: "stopping" }),
     );
@@ -103,7 +103,7 @@ describe("hooks.server shutdown", () => {
 
     expect(() => process.emit(SHUTDOWN_EVENT)).not.toThrow();
 
-    await until("waiting for  [...mocks.log.warn.mock.calls, ...mocks.log.error.mock.calls].map(([record]) => record), ).toContainEqual(expect.object", holds(() =>
+    await until("a database warning or error is logged", holds(() =>
       expect(
         [...mocks.log.warn.mock.calls, ...mocks.log.error.mock.calls].map(([record]) => record),
       ).toContainEqual(expect.objectContaining({ event: "database.connection" }))));
@@ -121,7 +121,7 @@ describe("hooks.server shutdown", () => {
     expect(process.listenerCount(SHUTDOWN_EVENT)).toBe(1);
 
     process.emit(SHUTDOWN_EVENT);
-    await until("waiting for mocks.shutDownDatabase).toHaveBeenCalledTimes(1)", holds(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1)));
+    await until("mocks.shutDownDatabase to have been called times 1", holds(() => expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1)));
     await nextTurn();
     expect(mocks.shutDownDatabase).toHaveBeenCalledTimes(1);
   });

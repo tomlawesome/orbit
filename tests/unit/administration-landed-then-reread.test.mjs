@@ -360,7 +360,7 @@ describe("disable and hard delete: a failed re-read after a landed command is sa
     expect(card.busy).toBeNull();
 
     wake.mock.calls[0][1].undo();
-    await until("waiting for calls).toHaveLength(2)", holds(() => expect(calls).toHaveLength(2)));
+    await until("calls to have length 2", holds(() => expect(calls).toHaveLength(2)));
     expect(calls[1]).toEqual(["p1", false]);
   });
 

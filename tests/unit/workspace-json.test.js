@@ -380,7 +380,7 @@ describe("a 401 after the reader signed out (#1520)", () => {
     const { signOut, readSessions } = await import("../../web/src/lib/data/workspace.js");
 
     const leaving = signOut();
-    await until("waiting for fetch).toHaveBeenCalledWith(\"/api/auth/logout\", expect.anything())", holds(() => expect(fetch).toHaveBeenCalledWith("/api/auth/logout", expect.anything())));
+    await until("fetch to have been called with \"/api/auth/logout\", expect.anything()", holds(() => expect(fetch).toHaveBeenCalledWith("/api/auth/logout", expect.anything())));
     await expect(readSessions()).rejects.toMatchObject({ status: 401 });
     release(undefined);
     await expect(leaving).resolves.toBeNull();

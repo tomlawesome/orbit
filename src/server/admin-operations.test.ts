@@ -47,7 +47,7 @@ describe("administrator mailbox provider verification bounds", () => {
     mocks.verify.mockReturnValueOnce(new Promise<string>((resolve) => { resolveFirst = resolve; }));
 
     const first = verifyImapIngestionProvider("admin-user");
-    await until("waiting for mocks.verify).toHaveBeenCalledTimes(1)", holds(() => expect(mocks.verify).toHaveBeenCalledTimes(1)));
+    await until("mocks.verify to have been called times 1", holds(() => expect(mocks.verify).toHaveBeenCalledTimes(1)));
     await expect(verifyImapIngestionProvider("admin-user")).resolves.toEqual({ result: "verification_pending" });
     resolveFirst?.("available");
     await expect(first).resolves.toEqual({ result: "available" });

@@ -722,7 +722,7 @@ describe("strict startup ordering", () => {
       mocks.sendKeyAlert.mockImplementation(async () => { phaseAtSend = boot.getBootPhase(); });
 
       await boot.registerNode();
-      await until("waiting for mocks.sendKeyAlert).toHaveBeenCalledTimes(1)", holds(() => expect(mocks.sendKeyAlert).toHaveBeenCalledTimes(1)));
+      await until("mocks.sendKeyAlert to have been called times 1", holds(() => expect(mocks.sendKeyAlert).toHaveBeenCalledTimes(1)));
 
       expect(phaseAtSend).toBe("running");
       expect(mocks.sendKeyAlert).toHaveBeenCalledWith(expect.objectContaining({ verdict: "unusable", reason: "missing" }));
@@ -735,7 +735,7 @@ describe("strict startup ordering", () => {
       const boot = await import("./boot");
 
       await expect(boot.registerNode()).resolves.toBeUndefined();
-      await until("waiting for mocks.sendKeyAlert).toHaveBeenCalledTimes(1)", holds(() => expect(mocks.sendKeyAlert).toHaveBeenCalledTimes(1)));
+      await until("mocks.sendKeyAlert to have been called times 1", holds(() => expect(mocks.sendKeyAlert).toHaveBeenCalledTimes(1)));
 
       expect(boot.getBootPhase()).toBe("running");
       expect(JSON.stringify(mocks.log.error.mock.calls) + JSON.stringify(mocks.log.warn.mock.calls)).not.toContain("10.0.0.5");
@@ -745,7 +745,7 @@ describe("strict startup ordering", () => {
       const { registerNode } = await import("./boot");
 
       await registerNode();
-      await until("waiting for mocks.sendKeyRestoredNotice).toHaveBeenCalledTimes(1)", holds(() => expect(mocks.sendKeyRestoredNotice).toHaveBeenCalledTimes(1)));
+      await until("mocks.sendKeyRestoredNotice to have been called times 1", holds(() => expect(mocks.sendKeyRestoredNotice).toHaveBeenCalledTimes(1)));
 
       expect(mocks.sendKeyAlert).not.toHaveBeenCalled();
     });

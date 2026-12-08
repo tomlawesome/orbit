@@ -167,7 +167,7 @@ function begin(event, resolve) {
 }
 
 /** Waits until a gated resolve has been entered, i.e. the slot has been claimed. */
-const entered = (resolve) => until("waiting for resolve).toHaveBeenCalled()", holds(() => expect(resolve).toHaveBeenCalled()));
+const entered = (resolve) => until("resolve to have been called", holds(() => expect(resolve).toHaveBeenCalled()));
 
 /** The slot is free: an archive request now runs its route and is not refused. */
 async function expectSlotFree(route = PREVIEW) {
@@ -215,7 +215,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
     it("is refused at once with a 429 by the route while another archive request is in progress, and the route's work never runs", async () => {
       const first = gatedClaimingResolver();
       const running = begin(eventFor(PREVIEW), first.resolve);
-      await until("waiting for slot.archiveSlotHeld()).toBe(true)", holds(() => expect(slot.archiveSlotHeld()).toBe(true)));
+      await until("slot.archiveSlotHeld() to be true", holds(() => expect(slot.archiveSlotHeld()).toBe(true)));
 
       for (const route of SLOT_ROUTES) {
         const second = claimingResolver();
@@ -231,7 +231,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
     it("never buffers the refused caller's upload: it is answered, then read to its end and thrown away", async () => {
       const first = gatedClaimingResolver();
       begin(eventFor(IMPORT), first.resolve);
-      await until("waiting for slot.archiveSlotHeld()).toBe(true)", holds(() => expect(slot.archiveSlotHeld()).toBe(true)));
+      await until("slot.archiveSlotHeld() to be true", holds(() => expect(slot.archiveSlotHeld()).toBe(true)));
 
       const chunks = 4;
       let pulled = 0;
@@ -423,7 +423,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
     it("is refused at once with 429 archive_busy by the route while another archive request is in progress", async () => {
       const first = gatedClaimingResolver();
       const running = begin(eventFor(PREVIEW), first.resolve);
-      await until("waiting for slot.archiveSlotHeld()).toBe(true)", holds(() => expect(slot.archiveSlotHeld()).toBe(true)));
+      await until("slot.archiveSlotHeld() to be true", holds(() => expect(slot.archiveSlotHeld()).toBe(true)));
 
       for (const route of [PREVIEW, IMPORT]) {
         const { body } = countingUpload(256 * 1024);
