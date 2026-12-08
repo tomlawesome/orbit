@@ -44,7 +44,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS } from "../process-budget.mjs";
+import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS, processWatchdog } from "../process-budget.mjs";
+import { until } from "../test-wait.mjs";
 
 /* Each test runs the import once or twice, plus git; well inside this on a quiet host, generous on a busy one. */
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
@@ -313,12 +314,11 @@ function run(cmd, args, { cwd, env, onSpawn }) {
     let stderr = "";
     child.stdout.on("data", (d) => (stdout += d));
     child.stderr.on("data", (d) => (stderr += d));
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`${args[0]} killed on a ${PROCESS_DEADLINE_MS} ms deadline\nstdout:\n${stdout}\nstderr:\n${stderr}`));
-    }, PROCESS_DEADLINE_MS);
+    // Today's single limit (PROCESS_DEADLINE_MS) as both deadlines, so none is lowered.
+    const watchdog = processWatchdog({ label: args[0], kill: () => child.kill("SIGKILL"), idleMs: PROCESS_DEADLINE_MS, ceilingMs: PROCESS_DEADLINE_MS });
     child.on("close", (status) => {
-      clearTimeout(timer);
+      watchdog.stop();
+      if (watchdog.reason) return reject(watchdog.error({ stdout, stderr }));
       resolve({ status, stdout, stderr });
     });
   });
@@ -1084,8 +1084,7 @@ describe("import-door.sh leaves nothing in TMPDIR once it exits (D1-F1, #1316)",
     const pending = runImportWith(world, { TMPDIR: tmp }, { onSpawn: (spawned) => (child = spawned) });
 
     const reached = join(world.bare, "push-reached");
-    const deadline = Date.now() + PROCESS_DEADLINE_MS;
-    while (!existsSync(reached) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+    await until("the push to reach the fake GitLab", () => existsSync(reached), { unless: pending });
     expect(existsSync(reached), "the push reached the fake GitLab").toBe(true);
     child.kill(signal);
     writeFileSync(join(world.bare, "release-push"), "");

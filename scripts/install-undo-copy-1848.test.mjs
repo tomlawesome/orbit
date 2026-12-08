@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
+import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard, processWatchdog } from "./process-budget.mjs";
 import { baseEnvironment, installScript, makeFakeBin, makePreprovisionedDeployment, makeTarget, recognisedVolume, runInstallOnTerminal } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
@@ -218,7 +218,8 @@ describe("#1874 O-R2 install.sh prune: Ctrl-C at the undo-copy prompt", () => {
       const child = spawn("script", ["-qeE", "never", "-c", command, "/dev/null"], { cwd: targetDir, env });
       let stdout = "";
       let sent = false;
-      const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`timed out; output so far: ${stdout}`)); }, PROCESS_TEST_TIMEOUT_MS);
+      // Today's single limit (PROCESS_TEST_TIMEOUT_MS) as both deadlines, so none is lowered.
+      const watchdog = processWatchdog({ label: "install on a terminal", kill: () => child.kill("SIGKILL"), idleMs: PROCESS_TEST_TIMEOUT_MS, ceilingMs: PROCESS_TEST_TIMEOUT_MS });
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk) => {
         stdout += chunk;
@@ -228,7 +229,11 @@ describe("#1874 O-R2 install.sh prune: Ctrl-C at the undo-copy prompt", () => {
         }
       });
       child.on("error", reject);
-      child.on("close", () => { clearTimeout(timer); resolve(stdout); });
+      child.on("close", () => {
+        watchdog.stop();
+        if (watchdog.reason) return reject(watchdog.error({ stdout }));
+        resolve(stdout);
+      });
     });
     const settings = output.replace(/\r/gu, "").split("STTY-BEGIN\n")[1]?.split("STTY-END")[0] ?? "";
     expect(settings, `no stty output in: ${output}`).not.toBe("");
@@ -251,7 +256,8 @@ describe("#1874 install.sh prune: Ctrl-C at the undo-copy prompt with stdin redi
       const child = spawn("script", ["-qeE", "never", "-c", command, "/dev/null"], { cwd: targetDir, env });
       let stdout = "";
       let sent = false;
-      const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`timed out; output so far: ${stdout}`)); }, PROCESS_TEST_TIMEOUT_MS);
+      // Today's single limit (PROCESS_TEST_TIMEOUT_MS) as both deadlines, so none is lowered.
+      const watchdog = processWatchdog({ label: "install on a terminal", kill: () => child.kill("SIGKILL"), idleMs: PROCESS_TEST_TIMEOUT_MS, ceilingMs: PROCESS_TEST_TIMEOUT_MS });
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk) => {
         stdout += chunk;
@@ -261,7 +267,11 @@ describe("#1874 install.sh prune: Ctrl-C at the undo-copy prompt with stdin redi
         }
       });
       child.on("error", reject);
-      child.on("close", () => { clearTimeout(timer); resolve(stdout); });
+      child.on("close", () => {
+        watchdog.stop();
+        if (watchdog.reason) return reject(watchdog.error({ stdout }));
+        resolve(stdout);
+      });
     });
     const settings = output.replace(/\r/gu, "").split("STTY-BEGIN\n")[1]?.split("STTY-END")[0] ?? "";
     expect(settings, `no stty output in: ${output}`).not.toBe("");
@@ -347,11 +357,16 @@ describe("#1915 O-R1 install.sh exit cleanup as a background job on a terminal",
     const output = await new Promise((resolve, reject) => {
       const child = spawn("script", ["-qeE", "never", "-c", `bash -c '${driver.replaceAll("'", "'\\''")}'`, "/dev/null"], { cwd: targetDir, env });
       let stdout = "";
-      const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`timed out; output so far: ${stdout}`)); }, PROCESS_TEST_TIMEOUT_MS);
+      // Today's single limit (PROCESS_TEST_TIMEOUT_MS) as both deadlines, so none is lowered.
+      const watchdog = processWatchdog({ label: "install on a terminal", kill: () => child.kill("SIGKILL"), idleMs: PROCESS_TEST_TIMEOUT_MS, ceilingMs: PROCESS_TEST_TIMEOUT_MS });
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk) => { stdout += chunk; });
       child.on("error", reject);
-      child.on("close", () => { clearTimeout(timer); resolve(stdout); });
+      child.on("close", () => {
+        watchdog.stop();
+        if (watchdog.reason) return reject(watchdog.error({ stdout }));
+        resolve(stdout);
+      });
     });
     expect(output.replace(/\r/gu, "")).toContain("BG-RESULT=finished");
   });
@@ -373,9 +388,14 @@ describe("#1915 O-R1 install.sh exit cleanup in the terminal's foreground", () =
     const env = { ...base, PATH: `${shim}:${base.PATH}` };
     await new Promise((resolve, reject) => {
       const child = spawn("script", ["-qeE", "never", "-c", `bash ${installScript} --plain --update </dev/null >/dev/null 2>&1`, "/dev/null"], { cwd: targetDir, env });
-      const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("timed out")); }, PROCESS_TEST_TIMEOUT_MS);
+      // Today's single limit (PROCESS_TEST_TIMEOUT_MS) as both deadlines, so none is lowered.
+      const watchdog = processWatchdog({ label: "install on a terminal", kill: () => child.kill("SIGKILL"), idleMs: PROCESS_TEST_TIMEOUT_MS, ceilingMs: PROCESS_TEST_TIMEOUT_MS });
       child.on("error", reject);
-      child.on("close", () => { clearTimeout(timer); resolve(); });
+      child.on("close", () => {
+        watchdog.stop();
+        if (watchdog.reason) return reject(watchdog.error());
+        resolve();
+      });
     });
     const calls = existsSync(sttyLog) ? readFileSync(sttyLog, "utf8").split("\n").filter(Boolean) : [];
     const saved = calls.indexOf("-g");

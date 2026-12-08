@@ -17,7 +17,7 @@ import { afterEach } from "vitest";
 
 import { writeEngineDockerShim } from "./engine-docker-shim.mjs";
 import { installTimeoutShim } from "./test-support/timeout-shim.mjs";
-import { PROCESS_DEADLINE_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
+import { PROCESS_DEADLINE_MS, failOnProcessDeadline, processGuard, processWatchdog } from "./process-budget.mjs";
 
 export const scriptsDir = dirname(fileURLToPath(import.meta.url));
 export const repoDir = join(scriptsDir, "..");
@@ -189,12 +189,11 @@ export function runRepairBetweenPlanAndExecute(targetDir, args, options, between
     let stdout = "";
     let stderr = "";
     let released = false;
-    const killer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`repair.sh did not finish within ${PROCESS_DEADLINE_MS}ms; stdout so far:\n${stdout}`));
-    }, PROCESS_DEADLINE_MS);
+    // Today's single limit (the whole run, PROCESS_DEADLINE_MS), so the idle limit equals it.
+    const watchdog = processWatchdog({ label: "repair.sh", kill: () => child.kill("SIGKILL"), idleMs: PROCESS_DEADLINE_MS });
     child.stdout.on("data", (chunk) => {
       stdout += chunk;
+      watchdog.touch();
       if (!released && /^prompt field=\S+ kind=confirm/mu.test(stdout)) {
         released = true;
         Promise.resolve(between({ stateDir })).then(
@@ -212,7 +211,11 @@ export function runRepairBetweenPlanAndExecute(targetDir, args, options, between
     child.stderr.on("data", (chunk) => (stderr += chunk));
     child.on("error", reject);
     child.on("close", (status) => {
-      clearTimeout(killer);
+      watchdog.stop();
+      if (watchdog.reason) {
+        reject(watchdog.error({ stdout, stderr }));
+        return;
+      }
       resolve(decorate({ status, stdout, stderr }));
     });
   });

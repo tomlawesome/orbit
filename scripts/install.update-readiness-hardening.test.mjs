@@ -17,7 +17,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS, processWatchdog } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import {
   baseEnvironment,
   digest,
@@ -296,22 +297,30 @@ function interrupted(signal, { mode = "hang", trigger = "oneoff-started", extraE
     child.stderr.on("data", (chunk) => (stderr += chunk));
     child.stdout.resume();
     let sentAt = 0;
-    const poll = setInterval(() => {
-      if (!sentAt && ready()) {
+    const closed = new Promise((resolveClosed) => child.once("close", resolveClosed));
+    until("the trigger to hold before the signal", ready, { unless: closed }).then(
+      () => {
         sentAt = Date.now();
         send(signal);
-      }
-    }, 10);
+      },
+      () => {}, // the installer ended first: nothing to signal
+    );
     const hungPid = () => Number(readOptional(join(logDir, "oneoff-started")) || readOptional(join(logDir, "oneoff-early")) || readOptional(join(logDir, "hung-engine"))) || 0;
-    const watchdog = setTimeout(() => {
-      const pid = hungPid();
-      if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
-      send("SIGKILL");
-    }, PROCESS_DEADLINE_MS - 5000);
+    // Today's limit (PROCESS_DEADLINE_MS - 5000) as both deadlines, so none is lowered.
+    const watchdog = processWatchdog({
+      label: "the installer with a hanging one-off",
+      kill: () => {
+        const pid = hungPid();
+        if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+        send("SIGKILL");
+      },
+      idleMs: PROCESS_DEADLINE_MS - 5000,
+      ceilingMs: PROCESS_DEADLINE_MS - 5000,
+    });
     child.on("error", reject);
     child.on("close", (code, closedBy) => {
-      clearInterval(poll);
-      clearTimeout(watchdog);
+      watchdog.stop();
+      if (watchdog.reason) return reject(watchdog.error({ stderr }));
       const pid = hungPid();
       const oneOffAlive = pid > 0 && pidAlive(pid);
       if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
