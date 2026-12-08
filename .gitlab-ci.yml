@@ -1631,6 +1631,10 @@ fast:
   timeout: 30m
   # Four shards (#1933 103a; more since the v0.3.11 landing outgrew two): `fast 1/4`..`fast 4/4`. See the note above.
   parallel: 4
+  # One shard at a time within a pipeline: side by side they share one runner
+  # host's CPUs and the last ran out of time (6864, 6874; #1861). Per pipeline,
+  # so other pipelines' fast jobs do not queue behind these.
+  resource_group: fast-$CI_PIPELINE_ID
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
