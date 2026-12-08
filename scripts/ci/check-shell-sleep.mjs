@@ -15,9 +15,8 @@
  * its sleeps, and a count that could fall must be lowered with
  * --update-baseline. No baseline file means a count of zero everywhere.
  *
- * The guarded files are eslint.config.mjs's wallclockScope plus the test-support
- * modules it does not name (TEST_SUPPORT, #2039 chunk 5 review: the ruling's
- * scope includes them). Exempt: scripts/test-wait.sh, the one poll, and the
+ * The guarded files match eslint.config.mjs (wallclockScope, which names the
+ * test-support modules in TEST_SUPPORT too); keep the two in step. Exempt: scripts/test-wait.sh, the one poll, and the
  * timeout shim scripts/test-support/timeout-shim.sh (shell files, never scanned).
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";

@@ -76,6 +76,9 @@ const wallclockPlugin = {
 const wallclockScope = [
   "scripts/**/*.test.mjs", "scripts/test-support/**/*.{js,mjs,ts}", "scripts/*-test-support.mjs", "scripts/*test-harness.mjs",
   "scripts/process-budget.mjs", "scripts/test-wait.mjs",
+  // #2039 chunk 5 review: the test-support modules the name patterns above miss (check-shell-sleep scans the same).
+  "scripts/repair-priv-shims.mjs", "scripts/repair-owner-fixtures.mjs", "scripts/engine-docker-shim.mjs", "scripts/pty-deadline.mjs",
+  "scripts/**/*.fixture.mjs",
   "src/**/*.test.ts", "tests/**/*.{js,mjs,cjs,ts,mts}", "web/tests/**/*.{js,mjs,cjs,ts,mts}",
 ];
 const wallclockShared = ["scripts/process-budget.mjs", "scripts/test-wait.mjs"];
