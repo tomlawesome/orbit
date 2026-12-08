@@ -34,52 +34,6 @@
       "count": 2
     }
   },
-  "tests/e2e/archive-slot.spec.ts": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "tests/e2e/oidc-return-frames.spec.ts": {
-    "no-restricted-properties": {
-      "count": 4
-    },
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "tests/e2e/support/database.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/e2e/support/exclusive-spec.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/e2e/support/mail.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/e2e/support/reset-gate.ts": {
-    "no-restricted-properties": {
-      "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 4
-    }
-  },
-  "tests/e2e/support/signed-in.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/e2e/support/worker-identity.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
   "tests/integration/portable-archive-early-refusal-1797.test.ts": {
     "no-restricted-syntax": {
       "count": 1
