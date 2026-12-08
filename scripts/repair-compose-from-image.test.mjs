@@ -357,7 +357,7 @@ describe("repair.sh's compose restore is durable and leaves no scratch file (aud
     // repair holds its own, by a process that outlives the repair under test.
     const liveScratch = join(targetDir, ".docker-compose.yml.repair.AbC123");
     writeFileSync(liveScratch, "half-written by another repair\n");
-    const holder = spawn("flock", [liveScratch, "-c", "echo locked; sleep 30"], { stdio: ["ignore", "pipe", "ignore"] });
+    const holder = spawn("flock", [liveScratch, "-c", "echo locked; exec sleep infinity"], { stdio: ["ignore", "pipe", "ignore"], detached: true });
     try {
       await new Promise((resolve, reject) => {
         holder.stdout.once("data", resolve);
@@ -368,7 +368,7 @@ describe("repair.sh's compose restore is durable and leaves no scratch file (aud
       expect(existsSync(join(targetDir, "docker-compose.yml")), result.combined).toBe(true);
       expect(existsSync(liveScratch), result.combined).toBe(true);
     } finally {
-      holder.kill("SIGKILL");
+      try { process.kill(-holder.pid, "SIGKILL"); } catch { /* gone */ }
     }
   });
 

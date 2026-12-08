@@ -309,9 +309,12 @@ describe.skipIf(isRoot)("#1890 L3: `held` and `untestable` keep their meaning", 
   const LOCK_REASON = "a backup, restore or export is running right now; wait for it to end, then re-run repair.";
 
   async function holdLock(path) {
-    const holder = spawn("flock", ["-x", path, "sleep", "60"], { stdio: "ignore" });
+    const holder = spawn("flock", ["-x", path, "sleep", "infinity"], { stdio: "ignore", detached: true });
     await until("the background flock to take the lock", () => spawnSync("flock", ["-n", path, "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
-    return () => holder.kill("SIGKILL");
+    // flock forks its `sleep infinity`: kill the group, or the sleep outlives flock holding the lock.
+    return () => {
+      try { process.kill(-holder.pid, "SIGKILL"); } catch { /* gone */ }
+    };
   }
 
   it("a lock another process holds flock on is reported held (writable lock), not unwritable", async () => {

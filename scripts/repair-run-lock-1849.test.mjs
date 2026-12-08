@@ -22,13 +22,18 @@ const DANGEROUS_REFUSED = "dangerous result=refused done=0 failed=0 reason=repai
 const RUNNING_LINE = /another Repair run is working on this folder.*wait for it to finish.*run Repair again/iu;
 const WITHOUT_LOCK = /without the lock/iu;
 
-// Holds `flock -x <dir>` (a directory, read-only descriptor) from a background process.
+// Holds `flock -x <dir>` (a directory, read-only descriptor) from a background process, its own process group, until
+// releaseHolder kills that group (flock forks its `sleep infinity`, which would outlive flock alone).
+function releaseHolder(holder) {
+  try { process.kill(-holder.pid, "SIGKILL"); } catch { /* gone */ }
+}
+
 async function holdFolderLock(dir) {
-  const holder = spawn("flock", ["-x", dir, "sleep", "30"], { stdio: "ignore" });
+  const holder = spawn("flock", ["-x", dir, "sleep", "infinity"], { stdio: "ignore", detached: true });
   try {
     await until("the background flock to take the lock", () => spawnSync("flock", ["-n", dir, "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
   } catch (error) {
-    holder.kill("SIGKILL");
+    releaseHolder(holder);
     throw error;
   }
   return holder;
@@ -104,7 +109,7 @@ describe("#1849: a held folder lock refuses --execute", () => {
       expect(treeSnapshot(targetDir)).toBe(before);
       expect(contents(targetDir)).toEqual(beforeContents);
     } finally {
-      holder.kill("SIGKILL");
+      releaseHolder(holder);
     }
   });
 
@@ -121,7 +126,7 @@ describe("#1849: a held folder lock refuses --execute", () => {
       expect(result.stderr).toMatch(RUNNING_LINE);
       expect(treeSnapshot(targetDir)).toBe(before);
     } finally {
-      holder.kill("SIGKILL");
+      releaseHolder(holder);
     }
   });
 
@@ -138,7 +143,7 @@ describe("#1849: a held folder lock refuses --execute", () => {
         expect(result.stderr).not.toMatch(RUNNING_LINE);
       }
     } finally {
-      holder.kill("SIGKILL");
+      releaseHolder(holder);
     }
   });
 });

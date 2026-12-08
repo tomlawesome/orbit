@@ -1131,7 +1131,7 @@ async function holdLock(lockPath) {
   mkdirSync(join(lockPath, ".."), { recursive: true });
   // Its own process group: flock's child `sleep` inherits the locked descriptor,
   // so release kills the whole group and waits until the lock is free again.
-  const holder = spawn("flock", ["-x", lockPath, "sleep", "60"], { stdio: "ignore", detached: true });
+  const holder = spawn("flock", ["-x", lockPath, "sleep", "infinity"], { stdio: "ignore", detached: true });
   await until("the background flock to take the lock", () => spawnSync("flock", ["-n", lockPath, "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
   return async () => {
     process.kill(-holder.pid, "SIGKILL");

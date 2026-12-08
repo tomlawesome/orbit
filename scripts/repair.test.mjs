@@ -3926,7 +3926,7 @@ describe("scripts/repair.sh --execute --safe-only", () => {
     const targetDir = makeFixture({ withConfigure: false });
     makeMatchingStaging(targetDir, { committed: true });
     const lockPath = join(targetDir, ".orbit-engine.lock");
-    const holder = spawn("flock", ["--exclusive", lockPath, "bash", "-c", "echo held; sleep 60"], { stdio: ["ignore", "pipe", "ignore"] });
+    const holder = spawn("flock", ["--exclusive", lockPath, "bash", "-c", "echo held; exec sleep infinity"], { stdio: ["ignore", "pipe", "ignore"], detached: true });
     try {
       await new Promise((resolve, reject) => {
         holder.stdout.once("data", resolve);
@@ -3937,7 +3937,7 @@ describe("scripts/repair.sh --execute --safe-only", () => {
       expect(hasStaging(targetDir)).toBe(true);
       expect(result.stderr).toContain(".orbit-install-staging.abc123");
     } finally {
-      holder.kill("SIGKILL");
+      try { process.kill(-holder.pid, "SIGKILL"); } catch { /* gone */ }
     }
   });
 

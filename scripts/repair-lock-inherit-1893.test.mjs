@@ -46,7 +46,7 @@ function sleepHook(pidFile) {
     `printf() {
   if [[ -n "\${S:-}" && "\${1:-}" == '%s\\n' && "\${2:-}" == compose* && " \${2} " == *" up "* && ! -e '${pidFile}' ]]; then
     builtin printf '%s\\n' "$$" > '${pidFile}'
-    exec sleep 120
+    exec sleep infinity
   fi
   builtin printf "$@"
 }
