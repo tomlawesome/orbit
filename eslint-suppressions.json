@@ -1,48 +1,10 @@
 {
   "scripts/backup-restore-shell.test.mjs": {
     "no-restricted-syntax": {
-      "count": 5
-    }
-  },
-  "scripts/ci/code-quality-scanners.test.mjs": {
-    "no-restricted-syntax": {
       "count": 2
     }
   },
-  "scripts/ci/github-await-handoff.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "scripts/ci/github-prune-handoffs.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "scripts/ci/import-door.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "scripts/ci/nightly-browsers.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "scripts/cleanup-stacks.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "scripts/dev/get-orbit-preview.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "scripts/install-retire-lock-1855.test.mjs": {
-    "no-restricted-properties": {
-      "count": 1
-    },
+  "scripts/ci/code-quality-scanners.test.mjs": {
     "no-restricted-syntax": {
       "count": 2
     }
@@ -52,135 +14,12 @@
       "count": 1
     }
   },
-  "scripts/install-undo-copy-1848.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 4
-    }
-  },
   "scripts/install.update-readiness-hardening.test.mjs": {
     "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "scripts/installer-ui.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "scripts/publish-channel.test.mjs": {
-    "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "scripts/release-readiness-limits-1866.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "scripts/repair-compose-from-image.test.mjs": {
-    "no-restricted-properties": {
-      "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "scripts/repair-lock-inherit-1893.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "scripts/repair-lock-rw-1890.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "scripts/repair-owner-fixtures.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "scripts/repair-restore-guard.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "scripts/repair-retire-smtp-1817.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "scripts/repair-review-1804.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 4
-    }
-  },
-  "scripts/repair-run-lock-1849.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "scripts/repair-signal-1919.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "scripts/repair-test-harness.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "scripts/repair.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
     }
   },
   "scripts/restore-pending-marker.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "scripts/sidecar-pins-release-age.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 4
-    }
-  },
-  "scripts/test-e2e-local.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "scripts/test-frontend.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "scripts/test-support/fake-github.mjs": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "scripts/tool-parity.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "scripts/verify-validation-evidence.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "scripts/web-deploy.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "scripts/web-server-min-rate.test.mjs": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "scripts/web-server.test.mjs": {
     "no-restricted-syntax": {
       "count": 2
     }

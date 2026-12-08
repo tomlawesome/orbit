@@ -257,6 +257,7 @@ describe("publish-channel.sh", () => {
 
   it("refuses a policy with an expired exception, before anything is tagged (#1828)", () => {
     const policy = farFuturePolicy(JSON.parse(readFileSync(REAL_POLICY, "utf8")));
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     policy.exceptions[0].expiresOn = yesterday;
     const { result, calls } = run({ policy });

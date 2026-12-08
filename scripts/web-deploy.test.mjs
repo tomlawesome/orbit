@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard, processWatchdog } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 
 // Tests here run scripts/web-deploy.sh under sh; a spawn that takes tens of
 // milliseconds quiet takes seconds on a starved core (#698). Budget and
@@ -188,8 +189,9 @@ describe("scripts/web-deploy.sh serializes concurrent runs (#1151 D1-S3)", () =>
 
     const first = runDeployAsync(binA, join(stubDir, "target-a"));
     // A real head start, so this test is about mutual exclusion while held,
-    // not about which of two simultaneous callers wins the race.
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 200));
+    // not about which of two simultaneous callers wins the race: the second
+    // starts once the first has taken the lock (its stub has logged ACQUIRED).
+    await until("the first run to take the lock", () => existsSync(logPath) && /^ACQUIRED /mu.test(readFileSync(logPath, "utf8")));
     const second = runDeployAsync(binB, join(stubDir, "target-b"));
 
     const [firstResult, secondResult] = await Promise.all([first, second]);

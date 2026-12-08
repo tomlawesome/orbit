@@ -16,7 +16,7 @@
   "scripts/repair-restore-guard.test.mjs": 1,
   "scripts/repair-restore-lock-1902.test.mjs": 2,
   "scripts/repair-retire-cleanup-1848.test.mjs": 1,
-  "scripts/repair-retire-smtp-1817.test.mjs": 2,
+  "scripts/repair-retire-smtp-1817.test.mjs": 1,
   "scripts/repair-review-1804.test.mjs": 2,
   "scripts/repair-run-lock-1849.test.mjs": 1,
   "scripts/repair-signal-1919.test.mjs": 2,

@@ -93,6 +93,7 @@ const COSIGN_STUB = [
 ].join("\n");
 
 function isoDaysAgo(days) {
+  // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   return new Date(Date.now() - days * 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/u, "Z");
 }
 
