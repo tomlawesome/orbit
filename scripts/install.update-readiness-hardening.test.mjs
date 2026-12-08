@@ -88,7 +88,7 @@ function installedFolder({ folderName, composeFile = "services: {}\n", projectNa
 // The wrapper docker. FAKE_ONEOFF_MODE: hang (records its start in oneoff-started, then sleeps),
 // huge (FAKE_ONEOFF_PREFIX, then blank lines up to FAKE_ONEOFF_BLANK bytes, then FAKE_ONEOFF_SUFFIX, exit FAKE_READINESS_EXIT),
 // endless (FAKE_ONEOFF_PREFIX, blank lines up to 16384 bytes, the marker line, then blank lines until stdout closes or 8 s pass).
-// hang-early writes oneoff-early first, sleeps 0.3 s, then behaves as hang. FAKE_EPIPE_EXIT=1: a failed write exits 1 at once.
+// hang-early writes oneoff-early first, holds until the test drops the `go` file (after it has sent its signal), then behaves as hang. FAKE_EPIPE_EXIT=1: a failed write exits 1 at once.
 // FAKE_RM_FAIL=1 makes `docker rm -f` exit 1 after logging it. Everything else goes to the shared fake docker.
 const wrapperScript = (realDocker) => `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -109,7 +109,7 @@ if (mode && argv[0] === "compose" && argv.includes("run") && argv.includes("orbi
   if (mode === "hang" || mode === "hang-early") {
     if (mode === "hang-early") {
       fs.writeFileSync(env.FAKE_STATE_DIR + "/oneoff-early", String(process.pid));
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+      while (!fs.existsSync(env.FAKE_STATE_DIR + "/go")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     }
     fs.writeFileSync(env.FAKE_STATE_DIR + "/oneoff-started", String(process.pid));
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);
@@ -302,6 +302,7 @@ function interrupted(signal, { mode = "hang", trigger = "oneoff-started", extraE
       () => {
         sentAt = Date.now();
         send(signal);
+        writeFileSync(join(logDir, "go"), ""); // releases a hang-early fake now that the signal is out
       },
       () => {}, // the installer ended first: nothing to signal
     );

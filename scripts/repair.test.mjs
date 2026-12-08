@@ -5959,14 +5959,17 @@ describe("scripts/repair.sh EXIT trap (issue #383 finding 4)", () => {
     // current shape, mktemp for the shape #655 fixed, so this test keeps
     // its teeth if that construction ever comes back.
     const shimDir = mkdtempSync(join(tmpdir(), "orbit-repair-window-"));
+    // The shims hold the recovery directory's creation open until the test drops `go`, so there is no window to miss.
+    const go = join(shimDir, "go");
+    const testWait = join(dirname(fileURLToPath(import.meta.url)), "test-wait.sh");
     writeFileSync(
       join(shimDir, "mkdir"),
-      ['#!/usr/bin/env bash', '/bin/mkdir "$@"; rc=$?', "sleep 0.3", 'exit "$rc"'].join("\n"),
+      ['#!/usr/bin/env bash', '/bin/mkdir "$@"; rc=$?', `case "$*" in *.orbit-repair-recovery.*) source '${testWait}'; wait_for_path '${go}';; esac`, 'exit "$rc"'].join("\n"),
       { mode: 0o755 },
     );
     writeFileSync(
       join(shimDir, "mktemp"),
-      ['#!/usr/bin/env bash', 'created="$(/usr/bin/mktemp "$@")" || exit', "printf '%s\\n' \"$created\"", "sleep 0.3"].join("\n"),
+      ['#!/usr/bin/env bash', 'created="$(/usr/bin/mktemp "$@")" || exit', "printf '%s\\n' \"$created\"", `case "$created" in *.orbit-repair-recovery.*) source '${testWait}'; wait_for_path '${go}';; esac`].join("\n"),
       { mode: 0o755 },
     );
 
@@ -5992,6 +5995,7 @@ describe("scripts/repair.sh EXIT trap (issue #383 finding 4)", () => {
       );
 
       spawned.child.kill("SIGTERM");
+      writeFileSync(go, "");
       const result = await spawned.exited;
       expect(result.signal).toBe("SIGTERM");
 

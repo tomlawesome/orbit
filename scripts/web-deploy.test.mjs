@@ -191,7 +191,7 @@ describe("scripts/web-deploy.sh serializes concurrent runs (#1151 D1-S3)", () =>
     // A real head start, so this test is about mutual exclusion while held,
     // not about which of two simultaneous callers wins the race: the second
     // starts once the first has taken the lock (its stub has logged ACQUIRED).
-    await until("the first run to take the lock", () => existsSync(logPath) && /^ACQUIRED /mu.test(readFileSync(logPath, "utf8")));
+    await until("the first run to take the lock", () => existsSync(logPath) && /^ACQUIRED /mu.test(readFileSync(logPath, "utf8")), { unless: first });
     const second = runDeployAsync(binB, join(stubDir, "target-b"));
 
     const [firstResult, secondResult] = await Promise.all([first, second]);

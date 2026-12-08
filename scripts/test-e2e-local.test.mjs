@@ -511,8 +511,8 @@ function finish(child) {
 
 const runToEnd = (fx, args, extraEnv) => finish(runScript(fx, args, extraEnv));
 
-async function waitForFile(path) {
-  await until(`${path} to appear`, () => existsSync(path));
+async function waitForFile(path, unless) {
+  await until(`${path} to appear`, () => existsSync(path), { unless });
 }
 
 const dockerCalls = (fx) =>
@@ -598,7 +598,7 @@ describe("teardown removes everything the run created (#1241)", () => {
       const marker = join(fx.dir, "suite-running");
       const child = runScript(fx, chromium, { FAKE_SUITE_HANG: marker });
       const done = finish(child);
-      await waitForFile(marker);
+      await waitForFile(marker, done);
       // The whole process group, as Ctrl-C in a terminal does: the suite dies
       // and the script's trap is what is left to run.
       process.kill(-child.pid, signal);

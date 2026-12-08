@@ -58,7 +58,7 @@ describe("process budgets", () => {
     expect(deadlineError({ label: "d", deadlineMs: 20_000, reason: "idle" }).message)
       .toMatch(/produced no output for 20000ms.*stuck/u);
     expect(deadlineError({ label: "d", deadlineMs: 60_000, reason: "ceiling" }).message)
-      .toMatch(/still producing output 60000ms after it started.*retry loop/u);
+      .toMatch(/did not finish within 60000ms of starting.*retry loop/u);
   });
 
   it("keeps the guard below the verdict, so the driver speaks first", () => {

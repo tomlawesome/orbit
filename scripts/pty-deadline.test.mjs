@@ -115,7 +115,7 @@ describe("pty deadline reporting", () => {
 
   it("calls a child that is still printing at the ceiling a retry loop or a slow machine", async () => {
     await expect(driveWithWatchdog("while true; do echo tick; sleep 0.05; done", { idleMs: 2_000, ceilingMs: 400 }))
-      .rejects.toThrow(/still producing output 400ms after it started.*retry loop, or a machine slower/u);
+      .rejects.toThrow(/did not finish within 400ms of starting.*retry loop that keeps printing, or a machine slower/u);
   });
 
   it("re-arms the idle deadline on every chunk, so a slow but live child is not killed", async () => {

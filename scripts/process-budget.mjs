@@ -93,8 +93,8 @@ function describeKill(reason, deadlineMs) {
       return `produced no output for ${deadlineMs}ms and was killed. It is stuck -- waiting for `
         + "input it never received, or hung -- not slow: a slow child keeps printing.";
     case "ceiling":
-      return `was still producing output ${deadlineMs}ms after it started and was killed. `
-        + "That is a retry loop, or a machine slower than any this budget was set from.";
+      return `did not finish within ${deadlineMs}ms of starting and was killed. `
+        + "That is a retry loop that keeps printing, or a machine slower than any this budget was set from.";
     default:
       return `was killed after its ${deadlineMs}ms deadline without exiting, so there is no `
         + "exit code to assert. This is a hang or a slow runner, not a wrong exit status.";

@@ -1,10 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { until } from "./test-wait.mjs";
+import { nextTurn, until } from "./test-wait.mjs";
 import { makeFixture, prepareRepair, scratchDir } from "./repair-test-harness.mjs";
 
 // #1919 (design ruling, note 65893): an interrupted repair must always remove its private recovery copy
@@ -54,7 +55,8 @@ const recoveryCopies = (targetDir) => readdirSync(targetDir).filter((name) => na
  * Starts `repair.sh --execute --safe-only` in its own process group, under a wrapper shell that records the run's
  * exit status. `windowSeconds`: how long the mkdir shim holds the worker after it made the recovery folder.
  * `rmSeconds`: how long the rm shim stretches the removal of the recovery folder (0: no stretch).
- * `ignoreWindow`: the mkdir shim ignores TERM/INT/HUP (a child that does not die of the group's signal).
+ * `ignoreWindow`: the mkdir shim ignores TERM/INT/HUP (a child that does not die of the group's signal), and holds
+ * the worker until the test drops the `go` mark instead of for `windowSeconds`, so the window cannot close early.
  */
 function startRun({ windowSeconds = 1, rmSeconds = 0, ignoreWindow = false } = {}) {
   const targetDir = makeFixture();
@@ -67,6 +69,7 @@ function startRun({ windowSeconds = 1, rmSeconds = 0, ignoreWindow = false } = {
   mkdirSync(shims);
   const marks = join(work, "marks");
   mkdirSync(marks);
+  const testWait = join(dirname(fileURLToPath(import.meta.url)), "test-wait.sh");
   writeFileSync(
     join(shims, "mkdir"),
     `#!/usr/bin/env bash
@@ -74,7 +77,7 @@ function startRun({ windowSeconds = 1, rmSeconds = 0, ignoreWindow = false } = {
 if [[ "$*" == *orbit-repair-recovery* ]]; then
   ${ignoreWindow ? "trap '' TERM INT HUP" : ""}
   : > '${marks}/window'
-  sleep ${windowSeconds}
+  ${ignoreWindow ? `source '${testWait}'; wait_for_path '${marks}/go'` : `sleep ${windowSeconds}`}
   : > '${marks}/window-over'
 fi
 exit "$rc"
@@ -124,7 +127,7 @@ exec /bin/rm "$@"
   };
   // `flock -n` on the folder: exit 1 while a run (its lock holder) still holds the one-run-per-folder lock.
   const lockHeld = () => spawnSync("flock", ["-n", targetDir, "true"]).status === 1;
-  return { run, closed, targetDir, mark, status, output, atWindow, lockHeld, pgid: run.pid };
+  return { run, closed, targetDir, marks, mark, status, output, atWindow, lockHeld, pgid: run.pid };
 }
 
 const done = async (r) => {
@@ -226,12 +229,16 @@ describe("#1919: a child that ignores the signal", () => {
     const { worker } = await r.atWindow();
     expect(r.lockHeld(), "the folder lock is not held before the signal").toBe(true);
     process.kill(-r.pgid, "SIGTERM");
+    // The shim holds the window until `go`, and the signal is already delivered when kill returns, so the
+    // step is still in progress for as many samples as are taken.
     const freeEarly = [];
-    await until("the step's child to end", () => {
+    for (let sample = 0; sample < 25; sample += 1) {
       if (!r.lockHeld() && !r.mark("window-over")) freeEarly.push("lock free");
       if (!alive(worker) && !r.mark("window-over")) freeEarly.push("worker gone");
-      return r.mark("window-over");
-    });
+      await nextTurn();
+    }
+    writeFileSync(join(r.marks, "go"), "");
+    await until("the step's child to end", () => r.mark("window-over"));
     expect(freeEarly, "the run let go before the step it was in had ended").toEqual([]);
     expect(await done(r)).toBe(143);
     expect(recoveryCopies(r.targetDir)).toEqual([]);

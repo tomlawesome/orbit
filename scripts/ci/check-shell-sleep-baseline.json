@@ -20,7 +20,7 @@
   "scripts/repair-review-1804.test.mjs": 2,
   "scripts/repair-run-lock-1849.test.mjs": 1,
   "scripts/repair-signal-1919.test.mjs": 2,
-  "scripts/repair.test.mjs": 3,
+  "scripts/repair.test.mjs": 1,
   "scripts/test-backup-restore.test.mjs": 2,
   "scripts/web-deploy.test.mjs": 1,
   "src/cli/orbit.backup-restore.test.ts": 1,
