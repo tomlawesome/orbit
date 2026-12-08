@@ -80,121 +80,6 @@
       "count": 2
     }
   },
-  "tests/integration/account-lifecycle.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/admin-alert.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/integration/admin-set-address-1869.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/integration/auth-session-contracts.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/bootstrap.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/forced-reset-after-refusal-1881.test.ts": {
-    "no-restricted-syntax": {
-      "count": 4
-    }
-  },
-  "tests/integration/household-access-gate.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/household-lifecycle.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/integration/imap-attachment-hash-backfill.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/imap-attachment-hash-sealed.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/imap-attachment-legacy-duplicate.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/imap-attachment-processing.test.ts": {
-    "no-restricted-syntax": {
-      "count": 8
-    }
-  },
-  "tests/integration/imap-unsigned-row-window-1727.test.ts": {
-    "no-restricted-syntax": {
-      "count": 4
-    }
-  },
-  "tests/integration/item-lifecycle.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/integration/key-alert.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/mail-in-dkim-self-verification.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/integration/mail-in-relay-rotation.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/mail-relay-sender-addresses-1650.test.ts": {
-    "no-restricted-syntax": {
-      "count": 11
-    }
-  },
-  "tests/integration/mail-relay-sender-check-failures.test.ts": {
-    "no-restricted-syntax": {
-      "count": 8
-    }
-  },
-  "tests/integration/mail-relay-sender-read.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/mail-sending-settings-1629.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "tests/integration/page-csp.test.ts": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "tests/integration/password-change-cancels-approvals-1898.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
   "tests/integration/portable-archive-early-refusal-1797.test.ts": {
     "no-restricted-syntax": {
       "count": 1
@@ -210,49 +95,14 @@
       "count": 2
     }
   },
-  "tests/integration/recent-authentication.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/server-api-lows-g4.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
   "tests/integration/sign-in-approval-mail-limit-1882.test.ts": {
-    "no-restricted-syntax": {
-      "count": 4
-    }
-  },
-  "tests/integration/sign-in-approval-maybe-delivered-1896.test.ts": {
     "no-restricted-syntax": {
       "count": 1
     }
   },
   "tests/integration/sign-in-approval-resend-race-1891.test.ts": {
     "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "tests/integration/sign-in-approval-send-accounting-1915.test.ts": {
-    "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "tests/integration/sign-in-hold-1901.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "tests/integration/web-server-shim.test.ts": {
-    "no-restricted-syntax": {
-      "count": 5
-    }
-  },
-  "tests/integration/web-warm-up.test.ts": {
-    "no-restricted-syntax": {
-      "count": 3
     }
   },
   "tests/support/poppler-sandbox.ts": {
