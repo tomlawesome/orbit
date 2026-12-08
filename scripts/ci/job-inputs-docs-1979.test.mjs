@@ -59,7 +59,7 @@ const NAMED_NOT_READ = [
   {
     path: "docs/adr-notes/1212-bash-test-retirement.md",
     mentions: [
-      "scripts/install.bootstrap.test.mjs:1044",
+      "scripts/install.bootstrap.test.mjs:1045",
     ],
     reason: "named in a code comment as background; never opened",
   },

@@ -121,7 +121,7 @@ describe("install.sh: audit Lows on the model download", () => {
   // One update per test: an update now has a plan run and a backup, so two updates no longer fit one test.
   describe("a download on a service that was also not ready", () => {
     let waitingWhenDownloadWorked;
-    const notReady = { FAKE_PROBE_FAIL: "orbit-ollama", FAKE_CONTAINERS: JSON.stringify({ "orbit-ollama": { status: "running", health: "starting" } }) };
+    const notReady = { ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2", FAKE_PROBE_FAIL: "orbit-ollama", FAKE_CONTAINERS: JSON.stringify({ "orbit-ollama": { status: "running", health: "starting" } }) };
     const waitingEvents = (extra) => {
       const { targetDir, environment } = modelUpdateFixture();
       const result = runInstall(targetDir, { ...environment, ...notReady, ...extra });
@@ -173,6 +173,7 @@ describe("install.sh: an update's failures after the commit start the rollback (
         FAKE_PS: JSON.stringify(own.ps),
         FAKE_CONTAINER_IMAGES: JSON.stringify(own.images),
         // After the start: a database that is already down before the plan is refused earlier, before any backup (#1985 decision 2, #1986).
+        ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2",
         FAKE_PROBE_FAIL_AFTER_UP: service,
         FAKE_STATE_DIR: scratchDir("state"),
         FAKE_CONTAINERS: JSON.stringify({ [service]: facts }),
@@ -198,6 +199,7 @@ describe("install.sh: printed recovery commands work as printed (#1456 round 2)"
     const result = runInstall(targetDir, {
       ...environment,
       FAKE_COMPOSE_STRICT: "1",
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2",
       FAKE_PROBE_FAIL: "orbit-db",
       FAKE_CONTAINERS: JSON.stringify({ "orbit-db": { status: "running", health: "starting" } }),
     });
@@ -251,6 +253,7 @@ describe("install.sh: the local model service never ready (#1456 round 2)", () =
     const { targetDir, environment } = modelUpdateFixture();
     const result = runInstall(targetDir, {
       ...environment,
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2",
       FAKE_PROBE_FAIL: "orbit-ollama",
       FAKE_CONTAINERS: JSON.stringify({ "orbit-ollama": { status: "running", health: "starting" } }),
     });

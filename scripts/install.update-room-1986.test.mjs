@@ -295,7 +295,7 @@ describe("install.sh --update: where and how the free space is measured (#1986)"
     const result = update(targetDir, ["--plain", "--update"], {
       FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), ORBIT_BACKUP_DIR: "deep/nested/backups",
       // The application fails its health check once the services are up: the apply run fails.
-      FAKE_PROBE_FAIL: "orbit-app", FAKE_PROBE_FAIL_AFTER_UP: "1",
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2", FAKE_PROBE_FAIL: "orbit-app", FAKE_PROBE_FAIL_AFTER_UP: "1",
     });
     expect(result.status).not.toBe(0);
     expect(result.engineRuns.some((run) => !run.rest.includes("--plan")), "the apply run ran").toBe(true);
