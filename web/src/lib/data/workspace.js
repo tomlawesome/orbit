@@ -216,7 +216,8 @@
  * @typedef {object} FiledEntry
  * @property {string} itemId
  * @property {string} [title]
- * @property {string} [sourceDocument]
+ * @property {?string} [documentName] first filed document, null when none
+ * @property {number} [documentCount]
  * @property {string} [filedAt]
  */
 
