@@ -80,6 +80,7 @@ describe("configuration contract port: every captured configuration.sh case", ()
       if (input.lock !== undefined) {
         writeFileSync(lockPath, input.lock);
         if (input.lockAgeMinutes) {
+          // eslint-disable-next-line no-restricted-syntax -- makes a lock mtime from the case's age; measures nothing
           const stale = new Date(Date.now() - input.lockAgeMinutes * 60_000);
           utimesSync(lockPath, stale, stale);
         }

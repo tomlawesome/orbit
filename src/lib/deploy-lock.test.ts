@@ -12,6 +12,9 @@ import { DEPLOY_LOCK_FILE_NAME, acquireDeployLock } from "./deploy-lock";
 class TestLockRefusal extends Error {}
 const makeError = (message: string): Error => new TestLockRefusal(message);
 
+/** Older than the lock's staleness window, so the lock reads as abandoned. */
+const TWENTY_MINUTES_MS = 20 * 60 * 1000;
+
 let dir: string;
 let lockPath: string;
 
@@ -42,7 +45,7 @@ describe("acquireDeployLock", () => {
 
   it("reclaims a lock older than the staleness window", () => {
     writeFileSync(lockPath, "crashed\n");
-    const old = new Date(Date.now() - 20 * 60 * 1000);
+    const old = new Date(Date.now() - TWENTY_MINUTES_MS);
     utimesSync(lockPath, old, old);
     const release = acquireDeployLock(dir, "test op", makeError);
     expect(readFileSync(lockPath, "utf8")).not.toBe("crashed\n");

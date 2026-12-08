@@ -4,44 +4,6 @@
       "count": 1
     }
   },
-  "src/lib/backup-restore-cli.characterisation.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/lib/backup-restore-cli.test.ts": {
-    "no-restricted-properties": {
-      "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 6
-    }
-  },
-  "src/lib/configuration-migration.parity.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/lib/configure-engine.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/lib/deploy-lock.test.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/lib/install-transaction.interruption.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "src/lib/install-transaction.test.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
   "src/server/about.test.ts": {
     "no-restricted-syntax": {
       "count": 1

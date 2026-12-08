@@ -3,7 +3,11 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { processWatchdog } from "../../scripts/process-budget.mjs";
+import { until } from "../../scripts/test-wait.mjs";
 
 // #1316 PR2-7: a test can make statfs report a small free space for one
 // directory tree (the work directory) and the truth everywhere else. Inert
@@ -90,34 +94,34 @@ const UPDATED_KEY = "d".repeat(64);
 
 // The other party in the backup/restore lock tests is the real `flock`
 // utility, used the way scripts/backup.sh and scripts/restore.sh use it.
-function sleepMs(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
 /** True when nobody holds the flock: `flock -n <file> true` exits 0. */
 function lockIsFree(lockPath: string): boolean {
   return spawnSync("flock", ["-n", lockPath, "true"]).status === 0;
 }
 
-function waitForLock(lockPath: string, free: boolean): void {
-  const deadline = Date.now() + 10_000;
-  while (lockIsFree(lockPath) !== free) {
-    if (Date.now() > deadline) throw new Error(`flock at ${lockPath} never became ${free ? "free" : "held"}`);
-    sleepMs(20);
-  }
+/** True once the process has a child: the blocking call a paused step stands on. */
+function blockingChildStarted(pid: number): boolean {
+  return spawnSync("pgrep", ["-P", String(pid)]).status === 0;
 }
 
-/** Holds the flock from another process, as a running backup.sh/restore.sh does. */
-function holdLockInAnotherProcess(lockPath: string): ChildProcess {
-  const holder = spawn("flock", [lockPath, "-c", "sleep 30"], { detached: true, stdio: "ignore" });
-  waitForLock(lockPath, false);
+const testWaitSh = fileURLToPath(new URL("../../scripts/test-wait.sh", import.meta.url));
+
+/** Holds the flock from another process, as a running backup.sh/restore.sh does, until killed. */
+async function holdLockInAnotherProcess(lockPath: string): Promise<ChildProcess> {
+  const holder = spawn("flock", [lockPath, "-c", "exec sleep infinity"], { detached: true, stdio: "ignore" });
+  try {
+    await until(`the holder to take the flock at ${lockPath}`, () => !lockIsFree(lockPath), { unless: new Promise((resolve) => holder.once("exit", resolve)) });
+  } catch (error) {
+    if (holder.pid !== undefined) process.kill(-holder.pid, "SIGKILL");
+    throw error;
+  }
   return holder;
 }
 
-function killLockHolder(holder: ChildProcess, lockPath: string): void {
+async function killLockHolder(holder: ChildProcess, lockPath: string): Promise<void> {
   // The process group: flock -c runs `sleep` in a child that shares the fd.
   if (holder.pid !== undefined) process.kill(-holder.pid, "SIGKILL");
-  waitForLock(lockPath, true);
+  await until(`the flock at ${lockPath} to be free`, () => lockIsFree(lockPath));
 }
 
 function reportsFor(storageKey: string, contentLength: number): CorrespondenceReports {
@@ -354,14 +358,14 @@ describe("runBackup", () => {
   // the TS lock was a create-and-close marker file the Bash scripts'
   // `exec {fd}>file; flock -n $fd` neither saw nor respected, so the TS side
   // now takes that same flock on .orbit-backup-restore.lock.
-  it("refuses while another process holds the shared flock, and runs once it is released (#1151 RANGE-R6/S3/S4)", () => {
+  it("refuses while another process holds the shared flock, and runs once it is released (#1151 RANGE-R6/S3/S4)", async () => {
     const documentsRoot = join(sandbox, "docs-backup-lock");
     buildDocumentTree(documentsRoot, ORIGINAL_KEY, 10);
     const backupDirectory = join(sandbox, "backup-lock-backups");
     const adapter = new FakeAdapter(documentsRoot, ORIGINAL_KEY, 10);
     mkdirSync(backupDirectory, { recursive: true, mode: 0o700 });
     const lockPath = join(backupDirectory, ".orbit-backup-restore.lock");
-    const holder = holdLockInAnotherProcess(lockPath);
+    const holder = await holdLockInAnotherProcess(lockPath);
 
     try {
       let caught: unknown;
@@ -375,7 +379,7 @@ describe("runBackup", () => {
       expect(adapter.appRunning).toBe(true); // stopApp was never reached.
       expect(readdirSync(backupDirectory)).toEqual([".orbit-backup-restore.lock"]); // Nothing written.
     } finally {
-      killLockHolder(holder, lockPath);
+      await killLockHolder(holder, lockPath);
     }
 
     const result = runBackup({ backupDirectory, documentKekHex: LIVE_KEK, adapter, now: new Date("2026-03-04T05:06:07Z") });
@@ -510,8 +514,8 @@ const adapter = {
     writeFileSync(output, JSON.stringify(reports));
     writeSync(1, "dumping\\n");
     // #1933: held until the SIGTERM ends the process (the test kills the group's leftover sleep), so the signal
-    // lands mid-dump however slowly the runner gets to it; a 1 s dump could end first on a loaded runner.
-    spawnSync("sleep", ["30"]);
+    // lands mid-dump however slowly the runner gets to it; a dump that ends could end first on a loaded runner.
+    spawnSync("sleep", ["infinity"]);
   },
   pgRestoreListOk: () => true,
   collectDocumentsArchive: (output) => createTar(config.documentsRoot, output, ["."]),
@@ -541,27 +545,33 @@ runBackup({
       let err = "";
       let signalled = false;
       let killedOnDeadline = false;
-      const deadline = setTimeout(() => {
-        killedOnDeadline = true;
-        process.kill(-child.pid!, "SIGKILL");
-      }, 15_000);
+      const closed = new Promise((resolveClosed) => child.once("close", resolveClosed));
+      const watchdog = processWatchdog({
+        label: "backup-sigterm child",
+        kill: () => {
+          killedOnDeadline = true;
+          process.kill(-child.pid!, "SIGKILL");
+        },
+      });
       child.stdout.on("data", (chunk: Buffer) => {
         out += chunk.toString();
+        watchdog.touch();
         if (!signalled && out.includes("dumping")) {
           signalled = true;
-          // Let the blocking call start, then signal the backup process alone.
-          setTimeout(() => process.kill(child.pid!, "SIGTERM"), 300);
+          // Once the blocking call has started, signal the backup process alone.
+          until("the dump's blocking child to start", () => blockingChildStarted(child.pid!), { unless: closed }).then(() => process.kill(child.pid!, "SIGTERM"), reject);
         }
       });
       child.stderr.on("data", (chunk: Buffer) => {
         err += chunk.toString();
+        watchdog.touch();
       });
       child.on("error", (error) => {
-        clearTimeout(deadline);
+        watchdog.stop();
         reject(error);
       });
       child.on("close", (closeStatus, closeSignal) => {
-        clearTimeout(deadline);
+        watchdog.stop();
         try {
           process.kill(-child.pid!, "SIGKILL");
         } catch {
@@ -948,11 +958,11 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
       expect([...adapter.openStageDatabases]).toEqual([]);
     });
 
-    it("O2-F2: passes while another process holds the backup/restore lock (a preflight changes nothing, so it needs no lock)", () => {
+    it("O2-F2: passes while another process holds the backup/restore lock (a preflight changes nothing, so it needs no lock)", async () => {
       const { backupDirectory, restorePaths, adapter } = setup();
       const updateBundlePath = buildBundle(join(sandbox, "preflight-lock-source"), UPDATED_KEY, 22, LIVE_KEK, join(sandbox, "preflight-lock-backups"));
       const lockPath = join(backupDirectory, ".orbit-backup-restore.lock");
-      const holder = holdLockInAnotherProcess(lockPath);
+      const holder = await holdLockInAnotherProcess(lockPath);
       try {
         const result = runRestore({
           backupTarPath: updateBundlePath,
@@ -966,7 +976,7 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
         expect(result.outcome).toBe("preflight-passed");
         expect(lockIsFree(lockPath)).toBe(false); // still the other process's
       } finally {
-        killLockHolder(holder, lockPath);
+        await killLockHolder(holder, lockPath);
       }
     });
 
@@ -1010,7 +1020,8 @@ describe("runRestore (restore.sh's main flow :897-933, including check_capacity 
 // drops nothing it did not create.
 describe("leftover stage databases (#1316)", () => {
   const DAY_MS = 24 * 60 * 60 * 1000;
-  const staleName = () => `orbit_restore_stage_${Date.now() - 2 * DAY_MS}_1`;
+  const TWO_DAYS_MS = 2 * DAY_MS;
+  const staleName = () => `orbit_restore_stage_${Date.now() - TWO_DAYS_MS}_1`;
   const recentName = () => `orbit_restore_stage_${Date.now() - 60_000}_1`;
 
   function setup(): { documentsRoot: string; restorePaths: ReturnType<typeof deriveRestorePaths>; adapter: FakeAdapter } {
@@ -1302,14 +1313,14 @@ describe("runExportRecoveryBundle (export-recovery-bundle.sh's orchestration)", 
 
   // #1316: export shares the backup/restore flock, so it cannot run while a
   // backup or restore is in progress against the same backups directory.
-  it("#1316: refuses with restore-locked while another process holds the backup/restore lock", () => {
+  it("#1316: refuses with restore-locked while another process holds the backup/restore lock", async () => {
     const documentsRoot = join(sandbox, "docs-export-lock");
     const sourceBundlePath = buildBundle(documentsRoot, ORIGINAL_KEY, 10, LIVE_KEK, join(sandbox, "source-backups-export-lock"));
     const adapter = new FakeAdapter(documentsRoot, ORIGINAL_KEY, 10);
     const recoveryDirectory = join(sandbox, "recovery-backups-export-lock");
     mkdirSync(recoveryDirectory, { recursive: true, mode: 0o700 });
     const lockPath = join(recoveryDirectory, ".orbit-backup-restore.lock");
-    const holder = holdLockInAnotherProcess(lockPath);
+    const holder = await holdLockInAnotherProcess(lockPath);
     const passphrase = "correct horse battery staple";
 
     try {
@@ -1332,14 +1343,14 @@ describe("runExportRecoveryBundle (export-recovery-bundle.sh's orchestration)", 
       expect(adapter.recordExportedCalls).toBe(0);
       expect(readdirSync(recoveryDirectory)).toEqual([".orbit-backup-restore.lock"]); // Nothing written.
     } finally {
-      killLockHolder(holder, lockPath);
+      await killLockHolder(holder, lockPath);
     }
   });
 
   // #1316: when another process holds the lock AND a journal exists, the
   // holder answers first: the journal may be that holder's own in-flight
   // restore, so "restore-unfinished" would be wrong.
-  it("#1316: refuses with restore-locked, not restore-unfinished, when another process holds the lock and a restore journal exists", () => {
+  it("#1316: refuses with restore-locked, not restore-unfinished, when another process holds the lock and a restore journal exists", async () => {
     const documentsRoot = join(sandbox, "docs-backup-lock-journal");
     buildDocumentTree(documentsRoot, ORIGINAL_KEY, 10);
     const backupDirectory = join(sandbox, "backup-lock-journal-backups");
@@ -1347,7 +1358,7 @@ describe("runExportRecoveryBundle (export-recovery-bundle.sh's orchestration)", 
     writeFileSync(join(backupDirectory, ".orbit-restore", "restore.journal"), "format_version=1\nstate=database-restored\n", { mode: 0o600 });
     const adapter = new FakeAdapter(documentsRoot, ORIGINAL_KEY, 10);
     const lockPath = join(backupDirectory, ".orbit-backup-restore.lock");
-    const holder = holdLockInAnotherProcess(lockPath);
+    const holder = await holdLockInAnotherProcess(lockPath);
 
     try {
       let caught: unknown;
@@ -1360,7 +1371,7 @@ describe("runExportRecoveryBundle (export-recovery-bundle.sh's orchestration)", 
       expect((caught as BackupRestoreCliRefusal).code).toBe("restore-locked");
       expect(adapter.stopCalls).toBe(0);
     } finally {
-      killLockHolder(holder, lockPath);
+      await killLockHolder(holder, lockPath);
     }
   });
 
@@ -1590,7 +1601,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
   // `restore-locked` while another process holds the lock, so the refusal tells
   // the operator what to wait for rather than a fault the bundle may not have.
   // Today the unpack and checksum preflight run first and win.
-  it("#1316: refuses with restore-locked, not import-preflight-failed, when the lock is held and the bundle's inner checksum is wrong", () => {
+  it("#1316: refuses with restore-locked, not import-preflight-failed, when the lock is held and the bundle's inner checksum is wrong", async () => {
     const passphrase = "correct horse battery staple";
     const { recoveryBundlePath: goodBundlePath } = buildRecoveryBundle(UPDATED_KEY, 22, UPDATED_KEY, passphrase);
 
@@ -1613,7 +1624,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
     mkdirSync(backupDirectory, { recursive: true, mode: 0o700 });
     const adapter = new FakeAdapter(liveDocumentsRoot, ORIGINAL_KEY, 10);
     const lockPath = join(backupDirectory, ".orbit-backup-restore.lock");
-    const holder = holdLockInAnotherProcess(lockPath);
+    const holder = await holdLockInAnotherProcess(lockPath);
 
     try {
       let caught: unknown;
@@ -1636,7 +1647,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
       expect((caught as BackupRestoreCliRefusal).code).toBe("restore-locked");
       expect(readFileSync(liveDocumentKekFile, "utf8").trim()).toBe(LIVE_KEK); // Nothing changed.
     } finally {
-      killLockHolder(holder, lockPath);
+      await killLockHolder(holder, lockPath);
     }
   });
 
@@ -2025,6 +2036,7 @@ describe("runImportRecoveryBundle (import-recovery-bundle.sh's orchestration, li
       names: { recoveryBundlePath: string; passphrase: string; liveDocumentsRoot: string; liveDocumentKekFile: string; backupDirectory: string },
     ): Promise<{ stdout: string; stderr: string; killedOnDeadline: boolean; status: number | null; closeSignal: NodeJS.Signals | null }> {
       const rollbackFile = `${names.liveDocumentKekFile}.import-rollback`;
+      const goFile = join(sandbox, `import-${pauseAt}-go`);
       const srcLib = import.meta.dirname;
       const childScript = join(sandbox, `import-${pauseAt}-child.mts`);
       writeFileSync(
@@ -2063,8 +2075,9 @@ const adapter = {
       // The step is a child that outlives the signal (docker stop signals
       // only the one-off's PID 1, never its pg_restore child), so a process
       // that handles the signal finishes the step with the signal pending.
+      // The step ends once the test has sent the signal and written goFile.
       writeSync(1, "paused\\n");
-      spawnSync("sleep", ["1"]);
+      spawnSync("bash", ["-c", '. "$1" && wait_for_path "$2"', "step", config.testWaitSh, config.goFile]);
     }
     stages.set(name, JSON.parse(readFileSync(dumpPath, "utf8")));
     return true;
@@ -2095,7 +2108,7 @@ runImportRecoveryBundle({
   confirmRestore: () => {
     if (config.pauseAt === "confirm") {
       writeSync(1, "paused\\n");
-      spawnSync("sleep", ["30"]);
+      spawnSync("sleep", ["infinity"]);
     }
     return true;
   },
@@ -2103,7 +2116,7 @@ runImportRecoveryBundle({
     afterCheckpoint: () => {
       if (config.pauseAt !== "checkpoint") return;
       writeSync(1, "paused\\n");
-      spawnSync("sleep", ["30"]);
+      spawnSync("sleep", ["infinity"]);
     },
   },
 });
@@ -2117,7 +2130,7 @@ runImportRecoveryBundle({
             "--import",
             "tsx",
             childScript,
-            JSON.stringify({ documentId: DOCUMENT_ID, storageKey: ORIGINAL_KEY, documentsRoot: names.liveDocumentsRoot, rollbackFile, pauseAt, ...names }),
+            JSON.stringify({ documentId: DOCUMENT_ID, storageKey: ORIGINAL_KEY, documentsRoot: names.liveDocumentsRoot, rollbackFile, pauseAt, goFile, testWaitSh, ...names }),
           ],
           { cwd: process.cwd(), detached: true, stdio: ["ignore", "pipe", "pipe"] },
         );
@@ -2125,28 +2138,38 @@ runImportRecoveryBundle({
         let err = "";
         let signalled = false;
         let killedOnDeadline = false;
-        const deadline = setTimeout(() => {
-          killedOnDeadline = true;
-          process.kill(-child.pid!, "SIGKILL");
-        }, 20_000);
+        const closed = new Promise((resolveClosed) => child.once("close", resolveClosed));
+        const watchdog = processWatchdog({
+          label: `import paused at ${pauseAt}`,
+          kill: () => {
+            killedOnDeadline = true;
+            process.kill(-child.pid!, "SIGKILL");
+          },
+        });
         child.stdout.on("data", (chunk: Buffer) => {
           out += chunk.toString();
+          watchdog.touch();
           if (!signalled && out.includes("paused")) {
             signalled = true;
-            // Let the blocking call start, then signal the import process
-            // alone, as docker stop does to the one-off's PID 1.
-            setTimeout(() => process.kill(child.pid!, signal), 300);
+            // Once the blocking call has started, signal the import process
+            // alone, as docker stop does to the one-off's PID 1; then let a
+            // step that outlives the signal finish.
+            until("the paused step's blocking child to start", () => blockingChildStarted(child.pid!), { unless: closed }).then(() => {
+              process.kill(child.pid!, signal);
+              writeFileSync(goFile, "");
+            }, reject);
           }
         });
         child.stderr.on("data", (chunk: Buffer) => {
           err += chunk.toString();
+          watchdog.touch();
         });
         child.on("error", (error) => {
-          clearTimeout(deadline);
+          watchdog.stop();
           reject(error);
         });
         child.on("close", (status, closeSignal) => {
-          clearTimeout(deadline);
+          watchdog.stop();
           // A grandchild (the blocking sleep) can outlive the child; reap it.
           try {
             process.kill(-child.pid!, "SIGKILL");
@@ -2920,17 +2943,17 @@ runImportRecoveryBundle({
       ).toThrow(expect.objectContaining({ code: "restore-journal-exists" }));
     });
 
-    it("O2-F2: passes while another process holds the backup/restore lock (a preflight changes nothing, so it needs no lock)", () => {
+    it("O2-F2: passes while another process holds the backup/restore lock (a preflight changes nothing, so it needs no lock)", async () => {
       const { recoveryBundlePath } = buildRecoveryBundle(UPDATED_KEY, 22, UPDATED_KEY, "correct horse battery staple");
       const { liveDocumentKekFile, backupDirectory, adapter } = importTarget("lock");
       const lockPath = join(backupDirectory, ".orbit-backup-restore.lock");
-      const holder = holdLockInAnotherProcess(lockPath);
+      const holder = await holdLockInAnotherProcess(lockPath);
       try {
         const result = runImportRecoveryBundle({ recoveryBundlePath, passphrase: "x", liveDocumentKekFile, backupDirectory, adapter, preflightOnly: true, importConfirmed: true, confirmRestore: () => true });
         expect(result.outcome).toBe("preflight-passed");
         expect(lockIsFree(lockPath)).toBe(false); // still the other process's
       } finally {
-        killLockHolder(holder, lockPath);
+        await killLockHolder(holder, lockPath);
       }
     });
 
@@ -2953,7 +2976,7 @@ runImportRecoveryBundle({
 });
 
 describe("runRestore cross-process lock (O2-R7, shared file name #1151 RANGE-S4)", () => {
-  it("refuses while another process holds the shared flock against the same backup directory", () => {
+  it("refuses while another process holds the shared flock against the same backup directory", async () => {
     const liveDocumentsRoot = join(sandbox, "live-docs-restore-lock");
     buildDocumentTree(liveDocumentsRoot, ORIGINAL_KEY, 10);
     const backupDirectory = join(sandbox, "restore-lock-backups");
@@ -2964,7 +2987,7 @@ describe("runRestore cross-process lock (O2-R7, shared file name #1151 RANGE-S4)
     const paths = deriveRestorePaths(backupDirectory, documentKekFile);
     mkdirSync(backupDirectory, { recursive: true, mode: 0o700 });
     const lockPath = join(backupDirectory, ".orbit-backup-restore.lock");
-    const holder = holdLockInAnotherProcess(lockPath);
+    const holder = await holdLockInAnotherProcess(lockPath);
 
     const workDir = mkdtempSync(join(sandbox, "restore-lock-work-"));
     try {
@@ -2982,7 +3005,7 @@ describe("runRestore cross-process lock (O2-R7, shared file name #1151 RANGE-S4)
       expect(existsSync(paths.journalPath)).toBe(false);
       expect(adapter.appRunning).toBe(true);
     } finally {
-      killLockHolder(holder, lockPath);
+      await killLockHolder(holder, lockPath);
     }
   });
 });
