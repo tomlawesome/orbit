@@ -34,7 +34,7 @@ Three runners, and a check lives in the cheapest one that proves it
   running.
 - `pnpm test:coverage` produces V8 coverage for the fast suite, for
   information only. CI measures the coverage floors in `fast_coverage`, from
-  the merged coverage of `fast`'s three shards (#1933); a local run is unsharded
+  the merged coverage of `fast`'s four shards (#1933); a local run is unsharded
   and unchanged.
 
 The integration command needs Docker to be running. It never touches the

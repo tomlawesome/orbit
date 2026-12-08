@@ -72,8 +72,8 @@ fi
 #
 # It and the node --test guards after it run in the `tests` phase (#1831).
 #
-# ORBIT_TEST_SHARD (#1933 103a): CI's `fast` runs the Vitest suite as three
-# shards, "1/3" to "3/3". The guards are not split, so they run in shard 1
+# ORBIT_TEST_SHARD (#1933 103a): CI's `fast` runs the Vitest suite as four
+# shards, "1/4" to "4/4". The guards are not split, so they run in shard 1
 # only (or unsharded), and every check still runs in exactly one job (#1831).
 shard="${ORBIT_TEST_SHARD:-}"
 run_guards=false

@@ -44,7 +44,7 @@ const sharedAliases = {
   ),
 };
 
-// A CI `fast` shard (#1933 103a), e.g. "1/3": see reporters and thresholds below.
+// A CI `fast` shard (#1933 103a), e.g. "1/4": see reporters and thresholds below.
 const sharded = Boolean(process.env.ORBIT_TEST_SHARD);
 
 // Written as a typed constant rather than inline: `project` below is declared
