@@ -2,6 +2,9 @@ import { expect, test } from "@playwright/test";
 
 import { APP, onPhone, RIG_EXPECT_MS, signedIn } from "./a11y-support.js";
 
+/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
+const LIMIT_30S_MS = 30_000;
+
 /** @typedef {import("@playwright/test").Page} Page */
 /** @typedef {import("@playwright/test").Locator} Locator */
 
@@ -136,8 +139,8 @@ for (const leaving of LEAVING) {
     await expect.poll(() => page.evaluate(() => {
       const d = document.getElementById("dusk");
       return d ? getComputedStyle(d).opacity : "absent";
-    }).catch(() => "navigating"), { message: "#1439: the dusk never arrived", timeout: 30_000 }).toBe("1");
-    await expect(page, "#1439: the sign-out never came back from the provider to /logout").toHaveURL(/\/logout$/u, { timeout: 30_000 });
+    }).catch(() => "navigating"), { message: "#1439: the dusk never arrived", timeout: LIMIT_30S_MS }).toBe("1");
+    await expect(page, "#1439: the sign-out never came back from the provider to /logout").toHaveURL(/\/logout$/u, { timeout: LIMIT_30S_MS });
     expect(new URL(page.url()).origin, "the way back is Orbit's own /logout, not the provider's").toBe(new URL(APP).origin);
     await expect(page.getByRole("link", { name: "Sign back in" })).toBeVisible({ timeout: RIG_EXPECT_MS });
 

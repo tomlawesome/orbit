@@ -3,6 +3,9 @@ import { expect, test } from "@playwright/test";
 import { APP, door, onPhone, signedIn } from "./a11y-support.js";
 import { installClock, playWhile, waitFor } from "./clock-support.js";
 
+/* Explicit waits this spec keeps (#2039): each is the limit it always had. */
+const LIMIT_30S_MS = 30_000;
+
 /** @typedef {import("@playwright/test").Page} Page */
 /** @typedef {import("@playwright/test").Locator} Locator */
 
@@ -138,7 +141,7 @@ test("a marked password's approved sign-in lands on the renew card, which saves 
   await expect(page.locator("#idbtn")).toBeEnabled();
   await page.locator("#idbtn").click();
 
-  await expect(page).toHaveURL(/\/\?arrival=newcomer/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/\?arrival=newcomer/, { timeout: LIMIT_30S_MS });
   expect(posted).toEqual([{ password: NEW_PASSWORD, passwordAgain: NEW_PASSWORD }]);
 });
 
