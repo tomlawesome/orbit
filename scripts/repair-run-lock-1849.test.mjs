@@ -4,6 +4,7 @@ import { delimiter, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import { makeFixture, runRepair, runRepairBetweenPlanAndExecute, scratchDir, treeSnapshot } from "./repair-test-harness.mjs";
 
 // #1849: one `repair.sh --execute` run per deployment folder. The run takes
@@ -24,13 +25,11 @@ const WITHOUT_LOCK = /without the lock/iu;
 // Holds `flock -x <dir>` (a directory, read-only descriptor) from a background process.
 async function holdFolderLock(dir) {
   const holder = spawn("flock", ["-x", dir, "sleep", "30"], { stdio: "ignore" });
-  const deadline = Date.now() + 10_000;
-  while (spawnSync("flock", ["-n", dir, "true"]).status === 0) {
-    if (Date.now() > deadline) {
-      holder.kill("SIGKILL");
-      throw new Error("the background flock never took the folder lock");
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
+  try {
+    await until("the background flock to take the lock", () => spawnSync("flock", ["-n", dir, "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
+  } catch (error) {
+    holder.kill("SIGKILL");
+    throw error;
   }
   return holder;
 }

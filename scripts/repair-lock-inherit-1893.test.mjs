@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { makeFixture, prepareRepair, runRepair, scratchDir } from "./repair-test-harness.mjs";
+import { until } from "./test-wait.mjs";
 
 // #1893 (spec note 63796): only the repair run itself holds the #1849
 // one-run-per-folder lock (a read-only descriptor of the folder). No child it
@@ -63,16 +64,6 @@ const alive = (pid) => {
   }
 };
 
-async function until(check, what) {
-  const deadline = Date.now() + PROCESS_DEADLINE_MS;
-  for (;;) {
-    const value = check();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
-
 // Starts a --execute run whose docker call sleeps; resolves once the sleeping child exists.
 async function startRunWithChild(targetDir) {
   const pidFile = join(scratchDir("orbit-lock-inherit-pid-"), "child.pid");
@@ -80,7 +71,7 @@ async function startRunWithChild(targetDir) {
   const run = spawn("bash", [join(targetDir, "scripts", "repair.sh"), ...SAFE], { cwd: targetDir, env: merged, stdio: "ignore", detached: true });
   started.push({ pid: run.pid, group: run.pid });
   const exited = new Promise((resolve) => run.once("close", (code, signal) => resolve({ code, signal })));
-  const childPid = await until(() => existsSync(pidFile) && Number(readFileSync(pidFile, "utf8").trim()) > 0 && Number(readFileSync(pidFile, "utf8").trim()), "the sleeping docker child");
+  const childPid = await until("the sleeping docker child", () => existsSync(pidFile) && Number(readFileSync(pidFile, "utf8").trim()) > 0 && Number(readFileSync(pidFile, "utf8").trim()));
   started.push({ pid: childPid, group: null });
   return { run, childPid, exited, stateDir };
 }
@@ -125,7 +116,7 @@ describe("#1893 K2: after TERM, INT or HUP the lock is held while the step's chi
       expect(alive(childPid), "the docker child should still be alive after the second run").toBe(true);
       // The child ends; the run then exits without starting another step.
       process.kill(childPid, "SIGKILL");
-      await until(() => !alive(childPid), "the docker child to end");
+      await until("the docker child to end", () => !alive(childPid));
       const end = await exited;
       expect(dockerCalls(), "a repair step ran after the stop").toBe(before);
       expect(end.signal, "the run should end by the signal it was sent").toBe(signal);

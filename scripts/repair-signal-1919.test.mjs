@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSy
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import { makeFixture, prepareRepair, scratchDir } from "./repair-test-harness.mjs";
 
 // #1919 (design ruling, note 65893): an interrupted repair must always remove its private recovery copy
@@ -32,16 +33,6 @@ afterEach(() => {
   }
 });
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function until(check, what) {
-  const deadline = Date.now() + PROCESS_DEADLINE_MS;
-  for (;;) {
-    const value = check();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await sleep(10);
-  }
-}
 const alive = (pid) => {
   try {
     process.kill(pid, 0);
@@ -127,7 +118,7 @@ exec /bin/rm "$@"
     },
   };
   const atWindow = async () => {
-    await until(() => recoveryCopies(targetDir).length > 0 && mark("window"), "the run to open its recovery copy");
+    await until("the run to open its recovery copy", () => recoveryCopies(targetDir).length > 0 && mark("window"));
     // The processes the tests signal; the holder and its worker both exist by now.
     return { holder: probe.holder(), worker: probe.worker() };
   };
@@ -192,7 +183,7 @@ describe("#1919: the holder says once that the stop was asked for", () => {
     const r = startRun({ windowSeconds: 2 });
     const { holder } = await r.atWindow();
     process.kill(holder, "SIGTERM");
-    await until(() => r.output().includes(STOP_LINE) || r.status() !== null, "the holder's stop line or the end of the run");
+    await until("the holder's stop line or the end of the run", () => r.output().includes(STOP_LINE) || r.status() !== null);
     process.kill(holder, "SIGTERM");
     process.kill(holder, "SIGHUP");
     // With TERM and HUP both pending bash runs the lower-numbered HUP first, so the exit is 129 or 143.
@@ -215,7 +206,7 @@ describe("#1919: repeated signals while the worker cleans up", () => {
     const r = startRun({ windowSeconds: 1, rmSeconds: 2 });
     const { worker } = await r.atWindow();
     process.kill(worker, "SIGTERM");
-    await until(() => r.mark("rm-started"), "the worker to start removing the copy");
+    await until("the worker to start removing the copy", () => r.mark("rm-started"));
     for (const signal of ["SIGTERM", "SIGINT", "SIGHUP", "SIGTERM"]) {
       try {
         process.kill(worker, signal);
@@ -236,11 +227,11 @@ describe("#1919: a child that ignores the signal", () => {
     expect(r.lockHeld(), "the folder lock is not held before the signal").toBe(true);
     process.kill(-r.pgid, "SIGTERM");
     const freeEarly = [];
-    while (!r.mark("window-over")) {
+    await until("the step's child to end", () => {
       if (!r.lockHeld() && !r.mark("window-over")) freeEarly.push("lock free");
       if (!alive(worker) && !r.mark("window-over")) freeEarly.push("worker gone");
-      await sleep(25);
-    }
+      return r.mark("window-over");
+    });
     expect(freeEarly, "the run let go before the step it was in had ended").toEqual([]);
     expect(await done(r)).toBe(143);
     expect(recoveryCopies(r.targetDir)).toEqual([]);

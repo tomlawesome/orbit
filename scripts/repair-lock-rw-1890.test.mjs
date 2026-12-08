@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import { ACTIONS, runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims, realTool } from "./repair-priv-shims.mjs";
 import { composeUpCalls, makeFixture, runRepair, scratchDir, treeSnapshot } from "./repair-test-harness.mjs";
@@ -309,11 +310,7 @@ describe.skipIf(isRoot)("#1890 L3: `held` and `untestable` keep their meaning", 
 
   async function holdLock(path) {
     const holder = spawn("flock", ["-x", path, "sleep", "60"], { stdio: "ignore" });
-    const deadline = Date.now() + 10_000;
-    while (spawnSync("flock", ["-n", path, "true"]).status === 0) {
-      if (Date.now() > deadline) throw new Error("the background flock never took the lock");
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
+    await until("the background flock to take the lock", () => spawnSync("flock", ["-n", path, "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
     return () => holder.kill("SIGKILL");
   }
 

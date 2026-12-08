@@ -35,6 +35,7 @@ import { delimiter, dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import {
   baseEnvironment,
   installScript,
@@ -132,7 +133,6 @@ const stableEnvOf = (targetDir) =>
 const secretPath = (targetDir) => join(targetDir, ".orbit-secrets", "smtp-password");
 const stdoutLines = (result) => result.stdout.split("\n");
 const upCalls = (result) => result.calls.split("\n").filter((entry) => /--env-file \.env-orbit up -d/u.test(entry));
-const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /** The process group of a holder is killed, so the `sleep` under `flock` goes too and the lock is released. */
 function killHolder(holder) {
@@ -144,29 +144,21 @@ function killHolder(holder) {
 }
 
 /** Starts `flock -x lock sleep 120` in its own process group and waits until the lock is really held. */
-function startHolder(lock) {
+async function startHolder(lock) {
   mkdirSync(dirname(lock), { recursive: true });
   const holder = spawn("flock", ["-x", lock, "sleep", "120"], { stdio: "ignore", detached: true });
   cleanups.push(() => killHolder(holder));
-  const deadline = Date.now() + 10_000;
-  while (spawnSync("flock", ["-n", lock, "true"]).status === 0) {
-    if (Date.now() > deadline) throw new Error("the background flock never took the lock");
-    sleepMs(25);
-  }
+  await until("the background flock to take the lock", () => spawnSync("flock", ["-n", lock, "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
   return holder;
 }
 
 /** Releases a holder and waits until the lock is free. */
-function stopHolder(holder, lock) {
+async function stopHolder(holder, lock) {
   killHolder(holder);
-  const deadline = Date.now() + 10_000;
-  while (spawnSync("flock", ["-n", lock, "true"]).status !== 0) {
-    if (Date.now() > deadline) throw new Error("the lock was never released");
-    sleepMs(25);
-  }
+  await until("the lock to be released", () => spawnSync("flock", ["-n", lock, "true"]).status === 0);
 }
 
-const holdLock = (targetDir) => startHolder(lockOf(targetDir));
+const holdLock = async (targetDir) => startHolder(lockOf(targetDir));
 
 const lockIsFree = (targetDir) => spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status === 0;
 
@@ -266,10 +258,10 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expect(lockIsFree(targetDir)).toBe(true);
   });
 
-  it("2: with the lock held by another process, the retirement is skipped, one stdout line says why, nothing changes, exit 0", () => {
+  it("2: with the lock held by another process, the retirement is skipped, one stdout line says why, nothing changes, exit 0", async () => {
     const targetDir = withSmtpLines(installedFolder());
     const snap = before(targetDir);
-    holdLock(targetDir);
+    await holdLock(targetDir);
     const result = update(targetDir);
     expect(result.status).toBe(0);
     expect(stdoutLines(result).filter((entry) => entry === HELD_LINE)).toHaveLength(1);
@@ -279,13 +271,13 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expect(upCalls(result)).toHaveLength(1);
   });
 
-  it("2: a held lock also stops a resumed retirement: the undo copy and the step record stay as they were", () => {
+  it("2: a held lock also stops a resumed retirement: the undo copy and the step record stay as they were", async () => {
     const targetDir = withSmtpLines(installedFolder());
     expect(update(targetDir, imported, { env: GATE_FAILS_AFTER }).status).toBe(0);
     const recordBefore = readFileSync(join(targetDir, RECORD), "utf8");
     const copies = readdirSync(join(targetDir, "orbit-install-backups")).sort();
     const envBefore = stableEnvOf(targetDir);
-    holdLock(targetDir);
+    await holdLock(targetDir);
     const result = update(targetDir);
     expect(result.status).toBe(0);
     expect(stdoutLines(result)).toContain(HELD_LINE);
@@ -294,11 +286,11 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expect(stableEnvOf(targetDir)).toBe(envBefore);
   });
 
-  it("2: once the holder is gone the next update retires the lines", () => {
+  it("2: once the holder is gone the next update retires the lines", async () => {
     const targetDir = withSmtpLines(installedFolder());
-    const holder = holdLock(targetDir);
+    const holder = await holdLock(targetDir);
     expect(update(targetDir).stdout).toContain(HELD_LINE);
-    stopHolder(holder, lockOf(targetDir));
+    await stopHolder(holder, lockOf(targetDir));
     const result = update(targetDir);
     expect(result.status).toBe(0);
     expect(stdoutLines(result)).toContain(COMPLETION_LINE);
@@ -357,10 +349,10 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expectUntouched(targetDir, snap);
   });
 
-  it("the backups folder follows ORBIT_BACKUP_DIR, relative to the target: a lock held there stops the retirement", () => {
+  it("the backups folder follows ORBIT_BACKUP_DIR, relative to the target: a lock held there stops the retirement", async () => {
     const targetDir = withSmtpLines(installedFolder());
     const snap = before(targetDir);
-    startHolder(join(targetDir, "elsewhere", ".orbit-backup-restore.lock"));
+    await startHolder(join(targetDir, "elsewhere", ".orbit-backup-restore.lock"));
     const result = update(targetDir, imported, { env: { ORBIT_BACKUP_DIR: "elsewhere" } });
     expect(result.status).toBe(0);
     expect(stdoutLines(result)).toContain(HELD_LINE);
@@ -394,9 +386,9 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expect(stdoutLines(result).filter((entry) => /flock/iu.test(entry))).toHaveLength(1);
   });
 
-  it("4: with no flock on PATH a lock file held by another process does not stop the retirement", () => {
+  it("4: with no flock on PATH a lock file held by another process does not stop the retirement", async () => {
     const targetDir = withSmtpLines(installedFolder());
-    holdLock(targetDir);
+    await holdLock(targetDir);
     const noFlock = dirWithoutFlock();
     const result = update(targetDir, imported, { pathFor: (binDir) => `${binDir}:${noFlock}` });
     expect(result.status).toBe(0);

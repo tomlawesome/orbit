@@ -21,6 +21,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { writeEngineDockerShim } from "./engine-docker-shim.mjs";
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard, processWatchdog } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 
 // Tests here run scripts/repair.sh under bash, some asynchronously; a spawn
 // that takes tens of milliseconds quiet takes seconds on a starved core
@@ -1002,26 +1003,12 @@ function spawnRepair(targetDir, args, dockerOptions = {}, { env } = {}) {
   return { child, exited, stdoutSoFar: () => stdout, stderrSoFar: () => stderr };
 }
 
-// Resolves once `predicate(accumulatedStderr)` first becomes true, or
-// rejects after `timeoutMs` — used to wait for a specific prompt to appear
+// Resolves once `predicate(accumulatedStderr)` first becomes true, or rejects
+// if the child ends first — used to wait for a specific prompt to appear
 // on a spawnRepair() child's stderr before acting on it (e.g. sending a
 // signal), without a fixed sleep.
-function waitForStderr(spawned, predicate, timeoutMs = 5000) {
-  return new Promise((resolve, reject) => {
-    if (predicate(spawned.stderrSoFar())) {
-      resolve();
-      return;
-    }
-    const timer = setTimeout(() => reject(new Error("Timed out waiting for stderr predicate")), timeoutMs);
-    const handler = () => {
-      if (predicate(spawned.stderrSoFar())) {
-        clearTimeout(timer);
-        spawned.child.stderr.off("data", handler);
-        resolve();
-      }
-    };
-    spawned.child.stderr.on("data", handler);
-  });
+function waitForStderr(spawned, predicate) {
+  return until("the awaited line on repair's stderr", () => predicate(spawned.stderrSoFar()), { unless: spawned.exited });
 }
 
 // Snapshots every path/mode/mtime under targetDir, for asserting "zero
@@ -5998,16 +5985,11 @@ describe("scripts/repair.sh EXIT trap (issue #383 finding 4)", () => {
       // the shim holding creation open, is while repair.sh is still inside
       // it. Polling the filesystem rather than a log line keeps the trigger
       // the precondition itself.
-      const deadline = Date.now() + 10_000;
-      let appeared = false;
-      while (Date.now() < deadline) {
-        if (readdirSync(targetDir).some((name) => name.startsWith(".orbit-repair-recovery."))) {
-          appeared = true;
-          break;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
-      expect(appeared).toBe(true);
+      await until(
+        "the recovery directory to appear",
+        () => readdirSync(targetDir).some((name) => name.startsWith(".orbit-repair-recovery.")),
+        { unless: spawned.exited },
+      );
 
       spawned.child.kill("SIGTERM");
       const result = await spawned.exited;

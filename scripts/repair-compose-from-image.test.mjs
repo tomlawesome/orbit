@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 
 /*
  * #1484: repair.sh puts back a MISSING docker-compose.yml from the
@@ -326,7 +327,7 @@ describe("repair.sh's compose restore is durable and leaves no scratch file (aud
     expect(wholeFilesystem || (file && folder), `sync calls: ${JSON.stringify(calls)}`).toBe(true);
   });
 
-  it("O-S2: a run killed mid-restore leaves no scratch file once a later run has finished", () => {
+  it("O-S2: a run killed mid-restore leaves no scratch file once a later run has finished", async () => {
     const targetDir = makeDeployment({});
     runRepair(targetDir, ["--execute", "--safe-only"], {
       raceHook: 'if compgen -G "$PWD/.docker-compose.yml.repair*" >/dev/null; then pkill -9 -f "$PWD/scripts/repair.sh"; sleep 2; fi',
@@ -334,11 +335,7 @@ describe("repair.sh's compose restore is durable and leaves no scratch file (aud
     // The killed run's `timeout docker run` child outlives repair.sh (it holds
     // none of spawnSync's pipes) and inherits the #1849 folder lock until it
     // exits; the later run starts once that run is wholly gone.
-    const deadline = Date.now() + 10_000;
-    while (spawnSync("flock", ["-n", targetDir, "true"]).status !== 0) {
-      if (Date.now() > deadline) throw new Error("the killed run never released the folder lock");
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-    }
+    await until("the killed run to release the folder lock", () => spawnSync("flock", ["-n", targetDir, "true"]).status === 0);
     const second = runRepair(targetDir, ["--execute", "--safe-only"]);
     expect(existsSync(join(targetDir, "docker-compose.yml")), second.combined).toBe(true);
     expect(readdirSync(targetDir).filter((name) => name.startsWith(".docker-compose.yml.repair"))).toEqual([]);

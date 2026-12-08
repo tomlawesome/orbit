@@ -4,6 +4,7 @@ import { delimiter, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import { composeUpCalls, makeFixture, runRepair, runRepairBetweenPlanAndExecute, scratchDir } from "./repair-test-harness.mjs";
 
 // The inline review findings of 8dbebcb0, as recorded on #1804 (points 1-5, 7,
@@ -188,10 +189,7 @@ describe("#1804 review 9: who holds the lock", () => {
     const targetDir = makeFixture();
     mkdirSync(join(targetDir, "backups"));
     const holder = spawn("flock", ["-x", lockOf(targetDir), "sleep", "60"], { stdio: "ignore" });
-    const deadline = Date.now() + 10_000;
-    while (spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status === 0 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
+    await until("the background flock to take the lock", () => spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
     try {
       const result = runRepair(targetDir, ["--execute", "--safe-only"], STOPPED);
       expect(result.status).toBe(4);
@@ -229,10 +227,7 @@ describe("#1804: flock not on PATH", () => {
     const targetDir = makeFixture();
     mkdirSync(join(targetDir, "backups"));
     const holder = spawn("flock", ["-x", lockOf(targetDir), "sleep", "60"], { stdio: "ignore" });
-    const deadline = Date.now() + 10_000;
-    while (spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status === 0 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
+    await until("the background flock to take the lock", () => spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
     try {
       const noFlock = pathWithoutFlock();
       expect(spawnSync("bash", ["-c", "command -v flock"], { env: { PATH: noFlock } }).status).not.toBe(0);
