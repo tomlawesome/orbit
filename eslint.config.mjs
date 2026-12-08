@@ -45,12 +45,14 @@ const wallclockProperties = [
   { object: "Atomics", property: "wait", message: `Atomics.wait blocks on real time. ${WAIT_HINT}` },
 ];
 const TIMERS = ["setTimeout", "setInterval", "setImmediate"];
+const TIMER_MODULES = String.raw`/^(node:)?timers(\/promises)?$/`;
 const timerCall = (names) => ({ selector: `CallExpression[callee.type='Identifier']:matches(${names.map((n) => `[callee.name='${n}']`).join(", ")})`, message: `A timer call is a sleep. ${WAIT_HINT}` });
 const wallclockSyntax = [
   timerCall(["setTimeout", "setInterval", "setImmediate"]),
-  /* An alias gets past the call rule above: `globalThis.setTimeout(...)`, or the bare name used as a value (`const wait = setTimeout`, passed on, assigned). */
-  { selector: `MemberExpression[object.name='globalThis']:matches(${TIMERS.map((n) => `[property.name='${n}']`).join(", ")})`, message: `A timer reached through globalThis is a sleep. ${WAIT_HINT}` },
-  { selector: `Identifier:matches(${TIMERS.map((n) => `[name='${n}']`).join(", ")}):not(CallExpression > .callee):not(MemberExpression > .property):not(Property > .key):not(ImportSpecifier *):not(ExportSpecifier *)`, message: `A timer function used as a value is an alias for a sleep. ${WAIT_HINT}` },
+  /* An alias gets past the call rule above: `globalThis.setTimeout(...)` (also window, self, global; dotted, quoted or in a template), an import from node:timers, or the bare name used as a value (`const wait = setTimeout`, passed on, assigned). `typeof setTimeout` only asks whether it exists. */
+  { selector: `MemberExpression[object.name=/^(globalThis|window|self|global)$/]:matches(${TIMERS.map((n) => `[computed=false][property.name='${n}'], [property.value='${n}'], [property.quasis.0.value.cooked='${n}']`).join(", ")})`, message: `A timer reached through a global object is a sleep. ${WAIT_HINT}` },
+  { selector: `:matches(ImportDeclaration[source.value=${TIMER_MODULES}], ImportExpression[source.value=${TIMER_MODULES}], CallExpression[callee.name='require'][arguments.0.value=${TIMER_MODULES}])`, message: `node:timers (and timers/promises) hold the sleeps. ${WAIT_HINT}` },
+  { selector: `Identifier:matches(${TIMERS.map((n) => `[name='${n}']`).join(", ")}):not(CallExpression > .callee):not(MemberExpression > .property):not(Property > .key):not(ImportSpecifier *):not(ExportSpecifier *):not(UnaryExpression[operator='typeof'] > .argument)`, message: `A timer function used as a value is an alias for a sleep. ${WAIT_HINT}` },
   { selector: "CallExpression:matches([callee.object.name='vi'][callee.property.name='waitFor'], [callee.object.name='vi'][callee.property.name='waitUntil'])", message: "vi.waitFor/vi.waitUntil end after their own 1 s default; wait with until() from scripts/test-wait.mjs, which has no limit of its own (#2039)" },
   { selector: `:matches(IfStatement, WhileStatement, DoWhileStatement, ForStatement) > .test:matches(${CLOCK}, :has(${CLOCK}))`, message: `A clock read in a loop or if test is a timed wait. ${WAIT_HINT}` },
   { selector: `CallExpression[callee.name='expect'] ${CLOCK}`, message: `A clock read inside expect() asserts on real time. ${WAIT_HINT}` },

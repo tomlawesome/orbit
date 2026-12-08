@@ -79,6 +79,36 @@ describe("sleeps by name (spec 1, 2)", () => {
     await refused("x(setInterval);");
     await refused("globalThis.setTimeout = x;");
   });
+  it("refuses a timer reached through a quoted or template key", async () => {
+    await refused('globalThis["setTimeout"](() => {}, 10);');
+    await refused("globalThis['setInterval'](() => {}, 10);");
+    await refused("globalThis[`setImmediate`](() => {});");
+  });
+  it("refuses a timer reached through window, self or global", async () => {
+    for (const g of ["window", "self", "global"]) {
+      await refused(`${g}.setTimeout(() => {}, 10);`);
+      await refused(`${g}.setInterval(() => {}, 10);`);
+      await refused(`${g}["setTimeout"](() => {}, 10);`);
+      await refused(`const wait = ${g}.setTimeout;`);
+    }
+  });
+  it("refuses an import of the node timers modules, named, aliased, namespace, dynamic or required", async () => {
+    for (const code of [
+      'import { setTimeout } from "node:timers/promises";\nexport const x = 1;\n',
+      'import { setTimeout as sleep } from "timers/promises";\nexport const x = 1;\n',
+      'import * as timers from "node:timers";\nexport const x = timers;\n',
+      'import { scheduler } from "node:timers/promises";\nexport const x = scheduler;\n',
+      'export const x = await import("node:timers/promises");\n',
+      'const t = require("node:timers/promises");\nexport const x = t;\n',
+    ]) {
+      for (const p of IN_SCOPE) {
+        expect((await problems(code, p)).length, `${p}: ${code}`).toBeGreaterThan(0);
+      }
+    }
+  });
+  it("does not refuse `typeof setTimeout`, which only asks whether it exists", async () => {
+    await allowed('const has = typeof setTimeout === "function" && typeof setInterval !== "undefined"; x(has);');
+  });
   it("allows the fake-timer APIs that name a timer as a string", async () => {
     await allowed("vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] }); vi.spyOn(globalThis, 'setTimeout'); await vi.advanceTimersByTimeAsync(10);");
   });
