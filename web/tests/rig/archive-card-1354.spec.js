@@ -435,19 +435,31 @@ test("bringing one in: a quick double tap sends one request, and confirming twic
     },
   });
   const c = await openBringIn(page, phone);
+  /* Keep the picked File before the page's own handler takes it (the input is cleared after). */
+  await page.evaluate(() => document.addEventListener("change", (event) => {
+    const t = /** @type {HTMLInputElement} */ (event.target);
+    if (t.type === "file") /** @type {any} */ (window).__pickedFile = t.files?.[0];
+  }, true));
   await c.card.locator('input[type="file"]').setInputFiles(archiveFile());
   await c.card.getByLabel("the file's passphrase").fill(PASSPHRASE);
   await c.card.getByRole("button", { name: "look inside" }).click();
   const bring = c.card.getByRole("button", { name: /bring in 2 entries|^tap again/ }).first();
   await expect(bring).toBeVisible();
+  /* The picked file itself: a read of it queues behind the reads the page's
+     taps start (checkFileReadable, before every import), so once it returns,
+     any send those taps would make has been made. */
+  const picked = await page.evaluateHandle(() => /** @type {any} */ (window).__pickedFile);
+  const readsDone = () => picked.evaluate((file) => /** @type {File} */ (file).slice(0, 1).arrayBuffer().then(() => true));
   await bring.evaluate((button) => { for (let tap = 0; tap < 2; tap += 1) /** @type {HTMLElement} */ (button).click(); });
-  await expect(c.challenge).toBeVisible();
+  await expect(c.challenge).toBeVisible(); // the first tap's own send has answered
+  await readsDone();
   await afterSentRequests(page);
   expect(seen.imports).toEqual([{ proof: false }]);
 
   await c.proof.fill("my-account-password");
   await c.confirm.evaluate((button) => { for (let tap = 0; tap < 2; tap += 1) /** @type {HTMLElement} */ (button).click(); });
-  await expect.poll(() => seen.imports.length).toBe(2);
+  await expect.poll(() => seen.imports.length).toBe(2); // the confirm's own send has arrived
+  await readsDone();
   await afterSentRequests(page);
   expect(seen.imports).toEqual([{ proof: false }, { proof: true }]);
   release();
