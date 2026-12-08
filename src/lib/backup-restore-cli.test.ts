@@ -99,9 +99,9 @@ function lockIsFree(lockPath: string): boolean {
   return spawnSync("flock", ["-n", lockPath, "true"]).status === 0;
 }
 
-/** True once the process has a child: the blocking call a paused step stands on. */
-function blockingChildStarted(pid: number): boolean {
-  return spawnSync("pgrep", ["-P", String(pid)]).status === 0;
+/** True once the blocking `command` a paused step stands on runs in the child's process group (pgid = the detached child's pid). */
+function blockingChildStarted(pgid: number, command: string): boolean {
+  return spawnSync("pgrep", ["-g", String(pgid), "-x", command]).status === 0;
 }
 
 const testWaitSh = fileURLToPath(new URL("../../scripts/test-wait.sh", import.meta.url));
@@ -559,7 +559,7 @@ runBackup({
         if (!signalled && out.includes("dumping")) {
           signalled = true;
           // Once the blocking call has started, signal the backup process alone.
-          until("the dump's blocking child to start", () => blockingChildStarted(child.pid!), { unless: closed }).then(() => process.kill(child.pid!, "SIGTERM"), reject);
+          until("the dump's blocking child to start", () => blockingChildStarted(child.pid!, "sleep"), { unless: closed }).then(() => process.kill(child.pid!, "SIGTERM"), reject);
         }
       });
       child.stderr.on("data", (chunk: Buffer) => {
@@ -2154,7 +2154,7 @@ runImportRecoveryBundle({
             // Once the blocking call has started, signal the import process
             // alone, as docker stop does to the one-off's PID 1; then let a
             // step that outlives the signal finish.
-            until("the paused step's blocking child to start", () => blockingChildStarted(child.pid!), { unless: closed }).then(() => {
+            until("the paused step's blocking child to start", () => blockingChildStarted(child.pid!, pauseAt === "staging" ? "bash" : "sleep"), { unless: closed }).then(() => {
               process.kill(child.pid!, signal);
               writeFileSync(goFile, "");
             }, reject);

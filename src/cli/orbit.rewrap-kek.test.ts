@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTurn } from "../../scripts/test-wait.mjs";
+import { nextTurn, until } from "../../scripts/test-wait.mjs";
 import { deriveDocumentKeyId, resetDocumentConfigForTests } from "@/server/documents/config";
 import type { RotationKeys, RotationProgress, SkippedOnOlderKey } from "@/server/documents/rewrap-worker";
 
@@ -101,9 +101,7 @@ async function run(entry: "pnpm" | "orbit", args: string[]): Promise<RunResult> 
   resetDocumentConfigForTests();
   vi.resetModules();
   await import(entry === "pnpm" ? "../db/rewrap-kek" : "./orbit");
-  await vi.waitFor(() => {
-    if (exitCode === undefined && process.exitCode === undefined && !state.calls.includes("closeDatabase")) throw new Error("still running");
-  }, { interval: 5 });
+  await until("the command to exit or close the database", () => exitCode !== undefined || process.exitCode !== undefined || state.calls.includes("closeDatabase"));
   for (let turn = 0; turn < 5; turn += 1) await nextTurn();
   const code = exitCode ?? Number(process.exitCode ?? 0);
   process.exitCode = undefined;

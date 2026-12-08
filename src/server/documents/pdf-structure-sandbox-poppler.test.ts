@@ -228,7 +228,10 @@ describe("the structure check's stops, with a stand-in pdfinfo (§1.5 line 4)", 
     // Never finishes: only the product's wall clock (the budget passed in) can end it.
     const tool = writeStubTool(directory, "pdfinfo-slow", `: > "${marker}"\nexec /bin/sleep infinity`);
     setLimits({ pdfinfoPath: tool, wallMs: 300 });
-    await expect(sandbox.inspectPdfStructureInSandbox(fileOf("synthetic.pdf"))).resolves.toEqual({ reason: "structure_check_unavailable" });
+    const { result, records } = await withLogRecords(() => sandbox.inspectPdfStructureInSandbox(fileOf("synthetic.pdf")));
+    expect(result).toEqual({ reason: "structure_check_unavailable" });
+    // The stop reason the sandbox logs: its clock, not a crash or a missing tool.
+    expect(records.some((record) => record.fields.event === "document.inspection" && String(record.fields.detail).includes("stopped the check: timeout"))).toBe(true);
     expect(existsSync(marker), "the stand-in never ran, so no clock stopped it").toBe(true);
   }, 10_000);
 
