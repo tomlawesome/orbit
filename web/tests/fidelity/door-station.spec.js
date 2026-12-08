@@ -161,8 +161,10 @@ for (const motion of /** @type {const} */ (["no-preference", "reduce"])) {
 
       if (motion === "reduce") {
         /* 800 ms of the page's own time, driven by its faked clock (timers and
-           rAF both): a frame (16 ms) at a time from the tap that opens the card,
-           the ring measured after each, then once every finite animation has ended */
+           rAF both) and paused first, so only what is run below passes: a frame
+           (16 ms) at a time from the tap that opens the card, the ring measured
+           after each, then once every finite animation has ended */
+        await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 100));
         /** @type {{t:number,centre:number,width:number}[]} */
         const samples = [];
         const sample = async (/** @type {number} */ t) => {

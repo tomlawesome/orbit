@@ -375,7 +375,8 @@ async function settled(page) {
  *  @param {import("@playwright/test").Page} page */
 const finiteCssEnded = (page) => page.evaluate(async () => {
   /* one rendered frame first, so a transition the step just triggered exists; a 1 ms animation on
-     the document timeline ends on a real frame (requestAnimationFrame is the faked clock's) */
+     the document timeline ends on a real frame (the film's clock fires requestAnimationFrame only
+     when a step runs it, so it cannot be the frame here) */
   await document.documentElement.animate([{}, {}], 1).finished;
   await Promise.all(document.getAnimations()
     .filter((a) => a.playState === "running" && Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))

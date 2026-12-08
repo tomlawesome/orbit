@@ -58,13 +58,31 @@ for (const theme of THEMES) {
           /* The door is photographed where it settles, as it is measured. */
           if (shot.door) {
             await page.emulateMedia({ reducedMotion: "reduce" });
-            await page.clock.install(); // the door's own timers (the resend countdown) run on it
+            await page.clock.install(); // the door's own timers (the resend countdown) run on it, paused below
           }
           await page.addInitScript((id) => { try { localStorage.setItem("orbit-theme", id); } catch { /* none */ } }, theme);
           await shot.reach(page);
-          await settle(page);
-          /* the door's own 900 ms, as the page counts it: the resend countdown's first tick */
-          if (shot.door) await page.clock.runFor(900);
+          if (shot.door) {
+            /* The page's clock stands still from here, so how long the host takes cannot move the
+               countdown: only the 900 ms run below passes (its first tick, as before). settle()
+               waits on requestAnimationFrame and timers, which a paused clock never fires, so a
+               door shot settles on what does not need them: the network, the fonts, and the
+               finite CSS animations on the document's own timeline. */
+            await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 100));
+            await page.waitForLoadState("networkidle").catch(() => {});
+            await page.evaluate(() => document.fonts.ready);
+            for (let round = 0; round < 3; round++) {
+              await page.evaluate(async () => {
+                await document.documentElement.animate([{}, {}], 1).finished; // one real frame
+                await Promise.all(document.getAnimations()
+                  .filter((a) => a.playState === "running" && Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
+                  .map((a) => a.finished.catch(() => {})));
+              });
+            }
+            await page.clock.runFor(900);
+          } else {
+            await settle(page);
+          }
           const dir = join(OUT, shot.slug);
           mkdirSync(dir, { recursive: true });
           await page.screenshot({ path: join(dir, `${shot.state}-${phone.name}-${theme}.png`) });
