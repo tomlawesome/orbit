@@ -68,6 +68,21 @@ describe("sleeps by name (spec 1, 2)", () => {
     await refused("setImmediate(() => {});");
     await refused("await new Promise((r) => setTimeout(r, 10));");
   });
+  it("refuses a timer reached through globalThis", async () => {
+    await refused("globalThis.setTimeout(() => {}, 10);");
+    await refused("globalThis.setInterval(() => {}, 10);");
+    await refused("await new Promise((r) => globalThis.setImmediate(r));");
+  });
+  it("refuses a timer function aliased or used as a value", async () => {
+    await refused("const realSetTimeout = setTimeout; realSetTimeout(() => {}, 10);");
+    await refused("const realSetTimeout = globalThis.setTimeout;");
+    await refused("const later = (f) => schedule(f, setImmediate);");
+    await refused("x(setInterval);");
+    await refused("globalThis.setTimeout = x;");
+  });
+  it("allows the fake-timer APIs that name a timer as a string", async () => {
+    await allowed("vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] }); vi.spyOn(globalThis, 'setTimeout'); await vi.advanceTimersByTimeAsync(10);");
+  });
   it("refuses a sleep in a test-support module and under web/tests/rig", async () => {
     await refused("setTimeout(() => {}, 10);", ["tests/helpers/wait-support.mjs", "web/tests/rig/example.spec.js"]);
   });

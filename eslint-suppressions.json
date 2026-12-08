@@ -169,7 +169,7 @@
   },
   "tests/e2e/archive-slot.spec.ts": {
     "no-restricted-syntax": {
-      "count": 2
+      "count": 3
     }
   },
   "tests/e2e/oidc-return-frames.spec.ts": {
@@ -370,7 +370,7 @@
   },
   "tests/integration/portable-archive-review-lease.test.ts": {
     "no-restricted-syntax": {
-      "count": 1
+      "count": 3
     }
   },
   "tests/integration/portable-archive-second-review.test.ts": {
@@ -493,9 +493,14 @@
       "count": 1
     }
   },
-  "tests/unit/archive-slot-upload-spool-1792.test.mjs": {
+  "tests/unit/archive-early-refusal-1797.test.mjs": {
     "no-restricted-syntax": {
       "count": 1
+    }
+  },
+  "tests/unit/archive-slot-upload-spool-1792.test.mjs": {
+    "no-restricted-syntax": {
+      "count": 2
     }
   },
   "tests/unit/archive-v2-stall.test.mjs": {

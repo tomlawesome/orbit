@@ -128,8 +128,6 @@ let readMode = "pair";
 /** The `init` of every settings read, so a test can see its abort signal. */
 /** @type {any[]} */
 let readInits = [];
-/** The real timer, taken before any test fakes the clock. */
-const realSetTimeout = globalThis.setTimeout;
 /** @type {() => void} */
 let answerRead = () => {};
 /** The slow read answers when the test says its 1000 ms have passed. @type {() => void} */
@@ -326,7 +324,8 @@ describe("review & amend waits safely for the reminder pair (#1316 r5 U2)", () =
         const pressed = s.press();
         await vi.advanceTimersByTimeAsync(1000);
         answerSlow();
-        await Promise.race([pressed, new Promise((done) => realSetTimeout(done, 500))]);
+        // The answered read lets the press finish; a press that hangs ends at the test's own limit.
+        await pressed;
         expect(s.started).toHaveLength(1);
         expect(s.started[0].reminderDays).toEqual(MEMBER_PAIR);
       } finally {

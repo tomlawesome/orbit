@@ -45,10 +45,17 @@ afterEach(() => {
   rmSync(parent, { recursive: true, force: true });
 });
 
+/** The directory is made on the real clock but the code under test reads the frozen one: stamp it with the frozen now. */
+const stampNow = () => {
+  const frozen = new Date(NOW);
+  utimesSync(path, frozen, frozen);
+};
+
 /** Leave a lock behind as another worker would have: the directory and its owner file. */
 const leaveLock = (owner) => {
   mkdirSync(path);
   writeFileSync(join(path, "owner.json"), typeof owner === "string" ? owner : JSON.stringify(owner));
+  stampNow();
 };
 /** `holderOf` may answer with the pid itself or with the owner record. */
 /** Age the lock directory's mtime as if it had been created `ms` ago. */
@@ -116,6 +123,7 @@ describe("the exclusive lock", () => {
 
   it("holds a fresh lock directory with no owner.json, and takes over an aged one", () => {
     mkdirSync(path);
+    stampNow();
     expect(tryAcquire(path, { pid: process.pid + 1, staleMs: STALE_MS })).toBe(false);
     expect(existsSync(path)).toBe(true);
 

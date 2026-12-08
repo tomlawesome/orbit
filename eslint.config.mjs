@@ -44,9 +44,13 @@ const wallclockProperties = [
   { property: "waitForTimeout", message: `page.waitForTimeout is a sleep. ${WAIT_HINT}` },
   { object: "Atomics", property: "wait", message: `Atomics.wait blocks on real time. ${WAIT_HINT}` },
 ];
+const TIMERS = ["setTimeout", "setInterval", "setImmediate"];
 const timerCall = (names) => ({ selector: `CallExpression[callee.type='Identifier']:matches(${names.map((n) => `[callee.name='${n}']`).join(", ")})`, message: `A timer call is a sleep. ${WAIT_HINT}` });
 const wallclockSyntax = [
   timerCall(["setTimeout", "setInterval", "setImmediate"]),
+  /* An alias gets past the call rule above: `globalThis.setTimeout(...)`, or the bare name used as a value (`const wait = setTimeout`, passed on, assigned). */
+  { selector: `MemberExpression[object.name='globalThis']:matches(${TIMERS.map((n) => `[property.name='${n}']`).join(", ")})`, message: `A timer reached through globalThis is a sleep. ${WAIT_HINT}` },
+  { selector: `Identifier:matches(${TIMERS.map((n) => `[name='${n}']`).join(", ")}):not(CallExpression > .callee):not(MemberExpression > .property):not(Property > .key):not(ImportSpecifier *):not(ExportSpecifier *)`, message: `A timer function used as a value is an alias for a sleep. ${WAIT_HINT}` },
   { selector: "CallExpression:matches([callee.object.name='vi'][callee.property.name='waitFor'], [callee.object.name='vi'][callee.property.name='waitUntil']) > ObjectExpression > Property:matches([key.name='timeout'], [key.value='timeout'])", message: "vi.waitFor/vi.waitUntil take their limit from the config, not a `timeout` option (#2039)." },
   { selector: `:matches(IfStatement, WhileStatement, DoWhileStatement, ForStatement) > .test:matches(${CLOCK}, :has(${CLOCK}))`, message: `A clock read in a loop or if test is a timed wait. ${WAIT_HINT}` },
   { selector: `CallExpression[callee.name='expect'] ${CLOCK}`, message: `A clock read inside expect() asserts on real time. ${WAIT_HINT}` },

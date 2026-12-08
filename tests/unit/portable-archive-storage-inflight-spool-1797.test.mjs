@@ -66,7 +66,8 @@ describe("#1797 section 7 test 1: the spool in flight", () => {
   it("spool() returns at once, while its source has not ended", async () => {
     const feed = source();
     feed.send(bytes(100));
-    const inflight = await Promise.resolve(storage.spool(feed.stream));
+    // A spool that waits for the source to end would lose this race to the yields.
+    const inflight = await Promise.race([Promise.resolve(storage.spool(feed.stream)), (async () => { for (let turn = 0; turn < 20; turn += 1) await nextTurn(); return PENDING; })()]);
     expect(inflight, "spool() did not wait for the source to end").not.toBe(PENDING);
     expect(typeof inflight.whenWritten).toBe("function");
     expect(typeof inflight.prefix).toBe("function");

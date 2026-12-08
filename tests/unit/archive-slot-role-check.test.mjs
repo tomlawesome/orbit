@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "../support/archive-low-disk-safe.ts";
 import { archiveForm, encodeForm } from "../integration/support/portable-archive-upload.ts";
-import {  } from "../../scripts/test-wait.mjs";
 
 /*
  * #1390 review round, ruling 4: the slot is taken only after the role check.
