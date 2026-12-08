@@ -85,10 +85,15 @@ const COLUMN = "documents.content_sha256" as const;
 const sha256 = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 const pdf = (label: string) => syntheticPdf(`sealed hash test ${label}`);
 /** Resolves once a query is blocked on a row lock, or when `running` has settled without one (the backfill may finish first); a failure of `running` is left for the caller's own await. */
-const blockedOnLock = (running: Promise<unknown>) => until("a query is waiting on a row lock", async () => {
-  const rows = await getDb().execute(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
-  return Number((rows[0] as { n: number }).n) > 0;
-}, { unless: running }).then(() => undefined, () => undefined);
+async function blockedOnLock(running: Promise<unknown>): Promise<void> {
+  let finished = false;
+  running.then(() => { finished = true; }, () => { finished = true; });
+  await until("a query is waiting on a row lock", async () => {
+    if (finished) return true;
+    const rows = await getDb().execute(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+    return Number((rows[0] as { n: number }).n) > 0;
+  });
+}
 
 /* ---- requests ---- */
 

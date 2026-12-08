@@ -190,11 +190,13 @@ describe("#1820 A-S2: an upload spool reserves in steps, not its declared size",
       const settled = await outcomeOf(a.spool.done);
       expect(settled.outcome, "A's second step was not refused").toBe("rejected");
       expect((settled as { error: unknown }).error).toMatchObject({ code: "archive_storage_full", status: 507 });
+      // B has no chunk in flight here, and a refusal of B can only come out of handling one, so there is nothing of B's still to land.
       expect((await outcomeNow(b.spool.done)).outcome, "B is still open").toBe("pending");
       // A's unfilled grant was released: B's second step now fits.
       b.controller.enqueue(new Uint8Array(STEP));
       const written = await Promise.race([b.spool.whenWritten(KIB + STEP), b.spool.done.then(() => -1, () => -1)]);
       expect(written, "B took a step-sized chunk once A had ended").toBeGreaterThanOrEqual(KIB + STEP);
+      // whenWritten returned: the step's free-space read, grant and write are done, and B has nothing further queued.
       expect((await outcomeNow(b.spool.done)).outcome, "B is still open after its second step").toBe("pending");
     } finally {
       await end(a?.spool);
@@ -238,7 +240,8 @@ describe("#1820 A-S2: an upload spool reserves in steps, not its declared size",
     const releasedBefore = disk.released;
     openGate();
     await until("the held free-space read has come back", () => disk.released > releasedBefore);
-    await nextTurn(); // what the spool does with the answer is queued behind it
+    // After the held read returns, the spool's handling is microtasks only (freeSpaceAt returns the statfs result, then the transform checks `settled` and the free figure: no I/O, no timer), so one macrotask turn drains it.
+    await nextTurn();
 
     expect(await admits(GIB), "the late step was not reserved").toBe(true);
     disk.free = Math.ceil(need(GIB + 4 * MIB));
