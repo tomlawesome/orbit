@@ -8,7 +8,7 @@
   import { failureWords } from "$lib/pocket/words.js";
   import {
     checkRow, linkCheckedWords, LINK_FAILED, alreadyCheckedWords, notDoneWords, SENDING, sentWords,
-    withLearnt, ADD, ADD_PLACEHOLDER, AT_LIMIT, atLimit, extraRow, extrasOf, REMOVE, REMOVE_ARMED, SEND_CHECK,
+    withLearnt, ADD, ADD_PLACEHOLDER, AT_LIMIT, atLimit, afterAdd, extraRow, extrasOf, REMOVE, REMOVE_ARMED, SEND_CHECK,
     removeArmedWords, withCheckSent,
   } from "./mail/sender.js";
   import {
@@ -175,8 +175,12 @@
     problem = null;
     said = "";
     try {
-      keepSenders(await addSender(address));
+      const added = await addSender(address);
+      keepSenders(added.senders);
       typed = "";
+      const after = afterAdd(added, address);
+      if (after.said) said = after.said;
+      if (after.problem) await refuse(after.problem);
     } catch (error) {
       await refuse(notDoneWords("not added", error));
     } finally {
