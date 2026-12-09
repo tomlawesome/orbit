@@ -754,13 +754,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-26 · !1497 a0971112 · pipeline 5496 / fast (job 66225) · `expected 1 to be +0` after 9.3 s in a 1656 s run on a loaded runner, one of four load failures in the job; the change (a base image re-pin) touches none of it. First sighting.
 
-## scripts/repair-owner-producer-1935.test.mjs "#1935: the owner step's limit excludes root's producer > a checkpoint encryption slower than the owner limit (2 s) but within its own does not fail the checkpoint; the rename goes through setpriv" and "... > control: the same run with no encryption delay rotates as before" — #2090
-
-- 2026-11-26 · !1497 a0971112 · pipeline 5496 / fast (job 66225) · both failed after about 15-17 s on a loaded runner: the checkpoint reported as failed, and the control's result empty; the change (a base image re-pin) touches none of it. First sighting.
-- 2026-12-05 · !1550 c371b24ac · pipeline 6491 / fast 1/2 (job 78122) · the owner step smtp-owner-write `timed out after 2 s`, so the checkpoint was reported as failed (:53), 19.4 s, on a loaded runner; the change touches only the supply-chain policy and docs. Retried as job 78171. Second sighting.
-- 2026-12-07 · !1566 · pipeline 6677 / fast 1/2 retry (job 80232) · the control's read "slower than the owner limit (2 s)" timed out after 2 s (#2038). Third sighting.
-- 2026-12-07 · !1568 49e57e356 · pipeline 6711 / fast (job 80526) · failed in the same job as installer-ui #1885 End-after-left-arrows and poppler line 4. Fourth sighting.
-
 ## Fast job hits the 30-minute job limit on a loaded runner, no test failing (host)
 
 - 2026-11-26 · !1497 a0971112 · pipeline 5497 / fast (job 66247) · `job_execution_timeout` at 1807 s, no summary: 17,231 of 17,235 started tests done, none failed. Passed on retry (job 66391, 1333 s). First sighting.
@@ -866,11 +859,6 @@ timeout on this one case rather than a global raise.
 ## src/lib/backup-restore-cli.test.ts "runImportRecoveryBundle > O2-R1: a signal ends the import where it stands; recovery is the next run's job > a SIGTERM while the inner restore is staging ends the import by the signal and leaves the original key in .import-rollback"
 
 - 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 2/2 (job 68926, a second retry) · `Test timed out in 20000ms` at :2171 after 22.1 s, with the host load between 5 and 15; the same commit passed it in jobs 68775 and 68860. The third run of this shard to lose one different process-starting test to a timeout (see #1992). First sighting.
-
-## scripts/repair-owner-producer-1935.test.mjs "#1935: the owner step's limit excludes root's producer > control: the same run with no encryption delay rotates as before"
-
-- 2026-11-28 · !1516 a8bc7928 (CI and readiness scripts, a policy JSON, a test harness and the changelog; touches neither test) · pipeline 5705 / fast 1/2 (job 69568, a 1054 s run) · the step smtp-owner-write "timed out after 2 s and was stopped", so the checkpoint was reported as failed; host load about 34-100 after a reboot. Retried as job 69686. Second sighting: the first is in batch-a's copy of this file (2026-11-26, !1497, pipeline 5496, job 66225) and joins this heading when batch-a lands.
-- 2026-11-28 · !1519 a228319a (batch-a into dev; same tree as !1518) · pipeline 5754 / job 70211, retried as job 70324 · `AssertionError` whose message is the repair's "pre-rotation checkpoint created and verified" output; host load about 5 to 8. Second sighting.
 
 ## web/tests/fidelity/pocket-home-drawers.spec.js:280 "the north star rests in the dial's corner, floats once the dial has scrolled off, and comes back"
 
@@ -1157,12 +1145,6 @@ timeout on this one case rather than a global raise.
 ## fast_checks job: hit its 10-minute limit inside svelte-check (host)
 
 - 2026-12-06 · !1564 · fast_checks (job 78984) · hit its 10-minute limit inside svelte-check (SIGTERM). Retried as job 79085. Evidence for the 24a condition on #2039 (limits reassessed if tests keep failing under them). First sighting.
-
-## tests/unit/pocket-inbox.test.mjs "#1584 web-wr9-3: an amendment the engine replayed says so…" — #2091
-
-- 2026-12-06 · !1564 · pipeline 6572 / fast 1/2 (job 79089) · failed with the runner focused on Orbit. Retried. First sighting. Cause removed by #2037 (fix/2039-sweep).
-- 2026-12-06 · !1565 7f66fbd19 · pipeline 6578 / fast 1/2 (job 79173) · `expected 'true' not to be 'true'`. Second sighting. Cause removed by #2037 (fix/2039-sweep).
-- 2026-12-07 · !1567 · pipeline 6697 / fast 1/2 (job 80324) · aria-disabled waitFor. Third sighting. Cause removed by #2037 (fix/2039-sweep).
 
 ## tests/unit/pocket-inbox.test.mjs "review & amend"
 
