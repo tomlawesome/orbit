@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { nextTurn } from "../../scripts/test-wait.mjs";
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 /*
  * #1444 (moved from tests/e2e/settings-provider-sentence.spec.ts, #1612):
  * under "sign out of every device" settings adds that it "signs you out of
@@ -84,7 +86,7 @@ async function build(/** @type {string} */ file) {
     compiled.set(file, stub);
     return stub;
   }
-  const { compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href);
+  const compile = await svelteCompile();
   let js = compile(readFileSync(file, "utf8"), { filename: file, generate: "client", dev: false }).js.code
     .replaceAll("'svelte/internal/client'", quoted(join(svelteSrc, "internal/client/index.js")))
     .replaceAll("'svelte/internal/disclose-version'", quoted(join(svelteSrc, "internal/disclose-version.js")))

@@ -113,9 +113,9 @@ describe("what a search result draws (#1438)", () => {
     expect(listedItems(hits, rows)).toEqual([{ id: "gone", title: "Old policy", days: null }]);
   });
 
-  it("writes the cost, with an estimate marked, and nothing for an item without one", () => {
+  it("writes the cost, never marked as an estimate (#1619), and nothing for an item without one", () => {
     expect(costLabel(rows[0])).toBe("£45.00");
-    expect(costLabel(rows[1])).toBe("~£54.00");
+    expect(costLabel(rows[1])).toBe("£54.00");
     expect(costLabel(rows[2])).toBe("");
   });
 });

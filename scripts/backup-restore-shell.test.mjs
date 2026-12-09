@@ -44,7 +44,11 @@ function scratchDir(prefix) {
 // FAKE_ENGINE_STDOUT, creates FAKE_ENGINE_JOURNAL (an unfinished restore)
 // when set, and exits FAKE_ENGINE_STATUS. A `--preflight` run does none of
 // that: it exits FAKE_PREFLIGHT_STATUS (default 0), as the engine's
-// preflight leaves no journal and prints nothing on success. Every run
+// preflight leaves no journal and prints nothing on success; it writes
+// FAKE_PREFLIGHT_STDERR, when set, to standard error first, as a refusal does. An
+// `--owner-check` run with no --preflight (restore.sh --recover and --finish
+// ask whose journal it is first, #2014) likewise only exits
+// FAKE_OWNER_CHECK_STATUS (default 0): the engine's owner check changes nothing. Every run
 // appends to FAKE_ENGINE_STDIN_KIND_LOG whether its standard input was
 // /dev/null. FAKE_ENGINE_IMPORT_ROLLBACK, when set, is a path the full run
 // creates: the previous key an interrupted import leaves beside the live
@@ -56,6 +60,8 @@ function scratchDir(prefix) {
 // TERM and HUP and keeps running that long after the first, then appends an
 // ["engine-exited"] line to FAKE_DOCKER_LOG and exits; it writes
 // FAKE_ENGINE_JOURNAL_AFTER_SIGNAL (a journal path) only at that point.
+// FAKE_ENGINE_STDERR, when set, is written to standard error by the full run
+// (not a --preflight run), as an engine refusal is (A-S2).
 // FAKE_FINISH_STATUS, when set, is the exit status of a \`restore --finish\` run
 // alone, which then does nothing else (#1316 R1-4).
 // \`docker wait <name>\` and \`docker stop <name>\` are accepted and recorded
@@ -108,7 +114,11 @@ if (verb === "run") {
     const devNull = statSync("/dev/null");
     appendFileSync(process.env.FAKE_ENGINE_STDIN_KIND_LOG, (stdin.isCharacterDevice() && stdin.rdev === devNull.rdev ? "devnull" : "other") + "\\n");
   }
-  if (argv.includes("--preflight")) process.exit(Number(process.env.FAKE_PREFLIGHT_STATUS || 0));
+  if (argv.includes("--preflight")) {
+    if (process.env.FAKE_PREFLIGHT_STDERR) process.stderr.write(process.env.FAKE_PREFLIGHT_STDERR);
+    process.exit(Number(process.env.FAKE_PREFLIGHT_STATUS || 0));
+  }
+  if (argv.includes("--owner-check")) process.exit(Number(process.env.FAKE_OWNER_CHECK_STATUS || 0));
   if (argv.includes("--finish") && process.env.FAKE_FINISH_STATUS) process.exit(Number(process.env.FAKE_FINISH_STATUS));
   if (process.env.FAKE_ENGINE_STDIN_LOG) {
     let input = "";
@@ -124,6 +134,7 @@ if (verb === "run") {
     writeFileSync(process.env.FAKE_ENGINE_IMPORT_ROLLBACK, "b".repeat(64) + "\\n");
   }
   if (process.env.FAKE_ENGINE_STDOUT) process.stdout.write(process.env.FAKE_ENGINE_STDOUT);
+  if (process.env.FAKE_ENGINE_STDERR) process.stderr.write(process.env.FAKE_ENGINE_STDERR);
   if (process.env.FAKE_ENGINE_HANG_READY) {
     if (process.env.FAKE_ENGINE_EXIT_AFTER_SIGNAL_MS) {
       // A slow engine: it survives TERM and HUP (as \`trap '' TERM HUP\` would), keeps working
@@ -559,12 +570,12 @@ describe("refusals that never reach docker", () => {
     expect(secretsSnapshot(deployment)).toEqual(before);
   });
 
-  it("restore.sh --recover with no document key at all still runs: stop, engine, start", () => {
+  it("restore.sh --recover with no document key at all still runs: owner check, stop, engine, start", () => {
     const deployment = makeDeployment({ key: false });
     const result = run(deployment, "restore.sh", ["--recover"]);
     expect(result.status).toBe(0);
     expect(result.stderr).not.toContain("document key is missing");
-    expect(verbs(result.calls)).toEqual(["stop", "run", "start"]);
+    expect(verbs(result.calls)).toEqual(["run", "stop", "run", "start"]);
     expect(existsSync(join(deployment.deployDir, ".orbit-secrets", "document-kek"))).toBe(false);
   });
 
@@ -778,10 +789,11 @@ describe("the stop / engine / start rule (E3)", () => {
     expect(result.stderr).toContain("--recover");
   });
 
-  // A bundle is validated while Orbit runs (E3a); --recover has none, so it stops first as before.
+  // A bundle is validated while Orbit runs (E3a); --recover has none, but asks the engine
+  // whose journal it is before it stops Orbit (#2014, note section 4).
   const RESTORE_CASES = [
     ["restore.sh", ["--yes"], ["run", "stop", "run"]],
-    ["restore.sh", ["--recover"], ["stop", "run"]],
+    ["restore.sh", ["--recover"], ["run", "stop", "run"]],
     ["import-recovery-bundle.sh", [], ["run", "stop", "run"]],
   ];
 
@@ -1027,15 +1039,16 @@ describe("the stop / engine / start rule (E3)", () => {
   // #1316 R1-4: restore.sh --finish finishes a journal left by an earlier
   // restore whose own --finish never ran or failed. Orbit is already running
   // the restored data, so it must not be stopped or started.
-  it("restore.sh --finish runs the engine once with `restore --finish` and neither stops nor starts orbit-app (#1316 R1-4)", () => {
+  it("restore.sh --finish runs the engine's owner check, then `restore --finish` once, and neither stops nor starts orbit-app (#1316 R1-4, #2014)", () => {
     const deployment = makeDeployment();
     writeJournal(deployment, "database-restored");
     const result = run(deployment, "restore.sh", ["--finish"], { env: { FAKE_CURL_STATUS: "0", ORBIT_RESTORE_HEALTH_SECONDS: "1" } });
     expect(result.status, result.stderr).toBe(0);
     const runs = engineRuns(result.calls);
-    expect(runs).toHaveLength(1);
-    expect(runs[0].command).toEqual(["/opt/orbit/cli/orbit.js", "restore", "--finish", "--dir", "/orbit-deploy"]);
-    expect(verbs(result.calls)).toEqual(["run"]);
+    expect(runs).toHaveLength(2);
+    expect(runs[0].command).toEqual(["/opt/orbit/cli/orbit.js", "restore", "--owner-check", "--finish", "--dir", "/orbit-deploy"]);
+    expect(runs[1].command).toEqual(["/opt/orbit/cli/orbit.js", "restore", "--finish", "--dir", "/orbit-deploy"]);
+    expect(verbs(result.calls)).toEqual(["run", "run"]);
     expect(result.calls.filter((call) => call.includes("stop") || call.includes("start"))).toEqual([]);
   });
 
@@ -1043,12 +1056,13 @@ describe("the stop / engine / start rule (E3)", () => {
   // restored data is proven to work. With Orbit unhealthy, --finish runs no
   // engine command (journal and checkpoint stay), touches no container, and
   // names --recover as the way back.
-  it("restore.sh --finish with an unhealthy Orbit fails, runs no engine command, stops/starts nothing and names --recover (#1316 3a)", () => {
+  // #2014 review: the owner question comes first, so it is the one engine run here.
+  it("restore.sh --finish with an unhealthy Orbit fails, runs only the engine's owner check, stops/starts nothing and names --recover (#1316 3a, #2014)", () => {
     const deployment = makeDeployment();
     writeJournal(deployment, "database-restored");
     const result = run(deployment, "restore.sh", ["--finish"], { env: { FAKE_CURL_STATUS: "7", ORBIT_RESTORE_HEALTH_SECONDS: "1" } });
     expect(result.status).not.toBe(0);
-    expect(engineRuns(result.calls)).toEqual([]);
+    expect(engineRuns(result.calls).map((engine) => engine.command)).toEqual([["/opt/orbit/cli/orbit.js", "restore", "--owner-check", "--finish", "--dir", "/orbit-deploy"]]);
     expect(result.calls.filter((call) => call.includes("stop") || call.includes("start"))).toEqual([]);
     expect(result.stderr).toMatch(/not healthy/i);
     expect(result.stderr).toContain("bash scripts/restore.sh --recover");
@@ -1057,13 +1071,14 @@ describe("the stop / engine / start rule (E3)", () => {
   // #1316 (audit): a journal still at state=checkpointed means the data was
   // never restored; Orbit runs the old data, so a health probe proves nothing.
   // --finish must refuse before probing and point at --recover.
-  it("restore.sh --finish on a checkpointed journal makes no health probe, runs no engine, and says keep Orbit stopped and --recover (#1316)", () => {
+  // #2014 review: the owner question comes before the state check, so it is the one engine run here.
+  it("restore.sh --finish on a checkpointed journal makes no health probe, runs only the engine's owner check, and says keep Orbit stopped and --recover (#1316, #2014)", () => {
     const deployment = makeDeployment();
     writeJournal(deployment, "checkpointed");
     const result = run(deployment, "restore.sh", ["--finish"], { env: { FAKE_CURL_STATUS: "7", ORBIT_RESTORE_HEALTH_SECONDS: "1" } });
     expect(result.status).toBe(1);
     expect(result.probes).toEqual([]);
-    expect(engineRuns(result.calls)).toEqual([]);
+    expect(engineRuns(result.calls).map((engine) => engine.command)).toEqual([["/opt/orbit/cli/orbit.js", "restore", "--owner-check", "--finish", "--dir", "/orbit-deploy"]]);
     expect(result.calls.filter((call) => call.includes("stop") || call.includes("start"))).toEqual([]);
     expect(result.stderr).toContain("keep Orbit stopped");
     expect(result.stderr).toContain("bash scripts/restore.sh --recover");
@@ -1073,15 +1088,16 @@ describe("the stop / engine / start rule (E3)", () => {
   // #1316 (audit): with no journal there is nothing to wait for. --finish
   // hands straight to the engine (which reports nothing to finish) and does
   // not probe health or claim a journal is kept.
-  it("restore.sh --finish with no journal makes no health probe and runs the engine once with `restore --finish`, exiting 0 (#1316)", () => {
+  it("restore.sh --finish with no journal makes no health probe and runs the owner check, then `restore --finish` once, exiting 0 (#1316, #2014)", () => {
     const deployment = makeDeployment();
     const result = run(deployment, "restore.sh", ["--finish"], { env: { FAKE_CURL_STATUS: "7", ORBIT_RESTORE_HEALTH_SECONDS: "1" } });
     expect(result.status, result.stderr).toBe(0);
     expect(result.probes).toEqual([]);
     const runs = engineRuns(result.calls);
-    expect(runs).toHaveLength(1);
-    expect(runs[0].command).toEqual(["/opt/orbit/cli/orbit.js", "restore", "--finish", "--dir", "/orbit-deploy"]);
-    expect(verbs(result.calls)).toEqual(["run"]);
+    expect(runs).toHaveLength(2);
+    expect(runs[0].command).toEqual(["/opt/orbit/cli/orbit.js", "restore", "--owner-check", "--finish", "--dir", "/orbit-deploy"]);
+    expect(runs[1].command).toEqual(["/opt/orbit/cli/orbit.js", "restore", "--finish", "--dir", "/orbit-deploy"]);
+    expect(verbs(result.calls)).toEqual(["run", "run"]);
   });
 
   it("restore.sh reports a restore that never became healthy, and fails", () => {
@@ -1110,8 +1126,9 @@ describe("the stop / engine / start rule (E3)", () => {
 // only then stop it for the full run.
 describe("validate the bundle before stopping Orbit (E3a)", () => {
   const PREFLIGHT_CASES = [
-    ["restore.sh", ["--yes"], ["restore", "--preflight", "/orbit-input/bundle.tar"]],
-    ["restore.sh", [], ["restore", "--preflight", "/orbit-input/bundle.tar"]],
+    // #2014: restore.sh's preflight also asks whose journal is in the folder, before the marker and the stop.
+    ["restore.sh", ["--yes"], ["restore", "--owner-check", "--preflight", "/orbit-input/bundle.tar"]],
+    ["restore.sh", [], ["restore", "--owner-check", "--preflight", "/orbit-input/bundle.tar"]],
     ["import-recovery-bundle.sh", [], ["import-recovery-bundle", "--preflight", "/orbit-input/bundle.tar"]],
   ];
 
@@ -1146,6 +1163,44 @@ describe("validate the bundle before stopping Orbit (E3a)", () => {
     expect(result.probes).toEqual([]);
   });
 
+  // #1965: the engine's refusal line (here, a backup from a newer Orbit)
+  // reaches the person as the engine wrote it, and nothing follows it: no
+  // stop, no full run, no checkpoint.
+  it.each(PREFLIGHT_CASES)("%s %j: shows the preflight's refusal line unchanged and stops there (#1965)", (script, flags) => {
+    const deployment = makeDeployment();
+    const bundle = join(deployment.deployDir, "b.tar");
+    writeFileSync(bundle, "bundle");
+    const line =
+      "orbit: preflight/migrations failed; this backup was made by a newer Orbit than this one. Update Orbit to the release that made the backup, or newer, then restore again. Nothing was changed.\n";
+    const result = run(deployment, script, [...flags, bundle], { env: { ...yesEnv(flags), FAKE_PREFLIGHT_STATUS: "1", FAKE_PREFLIGHT_STDERR: line } });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(line);
+    expect(verbs(result.calls)).toEqual(["run"]);
+  });
+
+  // A-S2 ruling ("verify, then use"): the --preflight run has no key and makes
+  // no database check, so a backup from a newer Orbit is refused by the full
+  // run, after the script stopped Orbit. That refusal leaves no journal, no
+  // import-rollback and no import-no-key file: the script starts Orbit again,
+  // exits with the engine's status, and the engine's line reaches the person.
+  it("import-recovery-bundle.sh: a full run refused for a newer backup, leaving nothing behind, starts Orbit again and shows the engine's line (A-S2)", () => {
+    const deployment = makeDeployment();
+    const bundle = join(deployment.deployDir, "b.tar");
+    writeFileSync(bundle, "bundle");
+    const line =
+      "orbit: preflight/migrations failed; this backup was made by a newer Orbit than this one. Update Orbit to the release that made the backup, or newer, then restore again. Nothing was changed.\n";
+    const result = run(deployment, "import-recovery-bundle.sh", [bundle], { env: { FAKE_ENGINE_STATUS: "1", FAKE_ENGINE_STDERR: line } });
+    expect(existsSync(deployment.journal)).toBe(false);
+    expect(existsSync(join(deployment.deployDir, ".orbit-secrets", "document-kek.import-rollback"))).toBe(false);
+    expect(existsSync(join(deployment.deployDir, ".orbit-secrets", "document-kek.import-no-key"))).toBe(false);
+    expect(result.status).toBe(1);
+    expect(verbs(result.calls)).toEqual(["run", "stop", "run", "start"]);
+    const [preflight, full] = engineRuns(result.calls);
+    expect(preflight.command).toContain("--preflight");
+    expect(full.command).not.toContain("--preflight");
+    expect(result.stderr).toContain(line);
+  });
+
   it.each(PREFLIGHT_CASES)("%s %j: a preflight that finds the lock held (exit 75) touches nothing", (script, flags) => {
     const deployment = makeDeployment();
     const bundle = join(deployment.deployDir, "b.tar");
@@ -1156,11 +1211,14 @@ describe("validate the bundle before stopping Orbit (E3a)", () => {
     expect(result.probes).toEqual([]);
   });
 
-  it("restore.sh --recover has no bundle to validate: it stops, runs and starts as before", () => {
+  it("restore.sh --recover has no bundle to validate: it asks the engine's owner check, then stops, runs and starts (#2014)", () => {
     const deployment = makeDeployment();
     const result = run(deployment, "restore.sh", ["--recover"]);
-    expect(verbs(result.calls)).toEqual(["stop", "run", "start"]);
-    expect(engineRuns(result.calls).map((engine) => engine.command)).toEqual([["/opt/orbit/cli/orbit.js", "restore", "--recover", "--dir", "/orbit-deploy"]]);
+    expect(verbs(result.calls)).toEqual(["run", "stop", "run", "start"]);
+    expect(engineRuns(result.calls).map((engine) => engine.command)).toEqual([
+      ["/opt/orbit/cli/orbit.js", "restore", "--owner-check", "--recover", "--dir", "/orbit-deploy"],
+      ["/opt/orbit/cli/orbit.js", "restore", "--recover", "--dir", "/orbit-deploy"],
+    ]);
   });
 
   it("import-recovery-bundle.sh asks for the passphrase once, in the full run", () => {

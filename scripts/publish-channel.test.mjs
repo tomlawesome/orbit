@@ -344,3 +344,109 @@ describe("publish-channel.sh", () => {
     expect(result.stderr).toContain(`resolves to ${OTHER_DIGEST}, expected ${DIGEST}`);
   });
 });
+
+/*
+ * #1231, architecture ruling 2026-11-27 (key split, small form). The publish
+ * rehearsal runs this script unchanged against a disposable loopback registry
+ * with ORBIT_PUBLISH_REHEARSAL=true; no other code path is added. So the two
+ * halves are kept apart by refusals: a rehearsal cannot reach the project
+ * registry or run in a push pipeline (the one that publishes), and a real
+ * release cannot run against a loopback registry. Each refusal happens before
+ * anything is read from the registry, and names its reason.
+ */
+describe("publish-channel.sh and the publish rehearsal (#1231)", () => {
+  const LOOPBACK = "127.0.0.1:5000/ai/orbit";
+  const LOCALHOST = "localhost:5000/ai/orbit";
+  const rehearsal = { ORBIT_PUBLISH_REHEARSAL: "true", CI_PIPELINE_SOURCE: "merge_request_event" };
+  const touchedNothing = (calls) => expect(calls()).toEqual([]);
+
+  for (const registry of [LOOPBACK, LOCALHOST]) {
+    it(`with the rehearsal flag, on a merge request pipeline, tags the channel in ${registry.split("/")[0]}`, () => {
+      const { result, calls } = run({ env: { ...rehearsal, CI_REGISTRY_IMAGE: registry } });
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain(`published ${DIGEST} as ${registry}:preview`);
+      const create = calls().find((call) => call[1]?.includes("imagetools create"));
+      expect(create[1]).toContain(`--tag ${registry}:preview`);
+      // Everything a real run checks still runs: the evidence verifier is
+      // called for the same digest, against the rehearsal registry.
+      expect(calls().find((call) => call[0] === "verify")).toEqual(["verify", registry, DIGEST, COMMIT, "preview"]);
+      expect(calls().some((call) => call[0] === "manifest-verify")).toBe(true);
+    });
+  }
+
+  it("with the rehearsal flag, refuses a registry that is not loopback (the project registry), naming the reason", () => {
+    const { result, calls } = run({ env: { ...rehearsal } });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/^publish-channel: .*rehearsal.*loopback/imu);
+    expect(result.stderr).toContain(IMAGE);
+    touchedNothing(calls);
+  });
+
+  const lookalikes = [
+    ["a host that only starts with 127.0.0.1", "127.0.0.1.evil.example/ai/orbit"],
+    ["a host that only starts with localhost", "localhost.evil.example:5000/ai/orbit"],
+    ["a loopback address inside the path", "registry.example/127.0.0.1:5000/ai/orbit"],
+  ];
+  for (const [name, registry] of lookalikes) {
+    it(`with the rehearsal flag, refuses ${name}`, () => {
+      const { result, calls } = run({ env: { ...rehearsal, CI_REGISTRY_IMAGE: registry } });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toMatch(/^publish-channel: .*loopback/imu);
+      touchedNothing(calls);
+    });
+  }
+
+  it("with the rehearsal flag, refuses a push pipeline even against a loopback registry, naming the reason", () => {
+    const { result, calls } = run({
+      env: { ORBIT_PUBLISH_REHEARSAL: "true", CI_PIPELINE_SOURCE: "push", CI_REGISTRY_IMAGE: LOOPBACK },
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/^publish-channel: .*rehearsal.*push/imu);
+    touchedNothing(calls);
+  });
+
+  it("with the rehearsal flag, refuses a push pipeline against the project registry (both refusals apply)", () => {
+    const { result, calls } = run({ env: { ORBIT_PUBLISH_REHEARSAL: "true", CI_PIPELINE_SOURCE: "push" } });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/^publish-channel: .*rehearsal/imu);
+    touchedNothing(calls);
+  });
+
+  for (const registry of [LOOPBACK, LOCALHOST]) {
+    it(`without the rehearsal flag, refuses the loopback registry ${registry.split("/")[0]}, naming the reason`, () => {
+      const { result, calls } = run({ env: { CI_PIPELINE_SOURCE: "push", CI_REGISTRY_IMAGE: registry } });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toMatch(/^publish-channel: .*loopback/imu);
+      expect(result.stderr).toContain("ORBIT_PUBLISH_REHEARSAL");
+      touchedNothing(calls);
+    });
+  }
+
+  it("treats any value other than true as no flag: a loopback registry is refused", () => {
+    for (const value of ["false", "1", ""]) {
+      const { result, calls } = run({ env: { ORBIT_PUBLISH_REHEARSAL: value, CI_REGISTRY_IMAGE: LOOPBACK } });
+      expect(result.status, `ORBIT_PUBLISH_REHEARSAL=${value}`).not.toBe(0);
+      expect(result.stderr).toMatch(/^publish-channel: .*loopback/imu);
+      touchedNothing(calls);
+    }
+  });
+
+  it("without the flag, a real run on a push to the project registry is unchanged", () => {
+    const { result } = run({ env: { CI_PIPELINE_SOURCE: "push" } });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`published ${DIGEST} as ${IMAGE}:preview`);
+  });
+
+  // The tag-nothing dry-run flag the issue first asked for is not built: the
+  // disposable registry replaces it, and tagging there proves more.
+  it("no longer reads ORBIT_PUBLISH_DRY_RUN", () => {
+    expect(readFileSync(script, "utf8")).not.toContain("ORBIT_PUBLISH_DRY_RUN");
+    const { result, calls } = run({ env: { ORBIT_PUBLISH_DRY_RUN: "1" } });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`published ${DIGEST} as ${IMAGE}:preview`);
+    expect(calls().some((call) => call[1]?.includes("imagetools create"))).toBe(true);
+  });
+});

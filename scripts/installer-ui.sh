@@ -94,16 +94,16 @@ installer_ui_safe_field() {
   local value="$2"
 
   case "$field:$value" in
-    phase:bootstrap|phase:host|phase:identity|phase:assets|phase:configuration|phase:oidc|phase:compose|phase:preparation|phase:database|phase:application|phase:optional|phase:complete|phase:rollback)
+    phase:bootstrap|phase:host|phase:identity|phase:backup|phase:assets|phase:configuration|phase:oidc|phase:compose|phase:preparation|phase:database|phase:application|phase:optional|phase:complete|phase:rollback)
       printf '%s' "$value"
       ;;
-    component:installer|component:host|component:image|component:assets|component:configuration|component:oidc|component:compose|component:database|component:application|component:clamav|component:tika|component:ollama)
+    component:installer|component:host|component:image|component:backup|component:assets|component:configuration|component:oidc|component:compose|component:database|component:application|component:clamav|component:tika|component:ollama)
       printf '%s' "$value"
       ;;
     state:waiting|state:starting|state:running|state:healthy|state:skipped|state:completed|state:blocked|state:failed)
       printf '%s' "$value"
       ;;
-    reason:initial|reason:target|reason:channel|reason:digest|reason:source-revision|reason:semantic-version|reason:revision|reason:configuration|reason:configuration-required|reason:discovery|reason:compose-config|reason:database-image|reason:service-start|reason:status-verified|reason:installed|reason:host-tools|reason:image-identity|reason:assets-verified|reason:configuration-migration|reason:provider-discovery|reason:compose-validation|reason:service-preparation|reason:database-health|reason:application-health|reason:optional-status|reason:deployment-ready|reason:docker-host|reason:image-registry|reason:configuration-failure|reason:provider-unavailable|reason:database-auth-migration|reason:application-startup|reason:health-timeout|reason:optional-unavailable|reason:failure|reason:rollback|reason:repair-unavailable|reason:update-path|reason:update-readiness|reason:folder-moved|reason:unknown)
+    reason:initial|reason:target|reason:channel|reason:digest|reason:source-revision|reason:semantic-version|reason:revision|reason:configuration|reason:configuration-required|reason:discovery|reason:compose-config|reason:database-image|reason:service-start|reason:status-verified|reason:installed|reason:host-tools|reason:image-identity|reason:assets-verified|reason:configuration-migration|reason:provider-discovery|reason:compose-validation|reason:service-preparation|reason:database-health|reason:application-health|reason:optional-status|reason:deployment-ready|reason:docker-host|reason:image-registry|reason:configuration-failure|reason:provider-unavailable|reason:database-auth-migration|reason:application-startup|reason:health-timeout|reason:optional-unavailable|reason:failure|reason:rollback|reason:repair-unavailable|reason:update-path|reason:update-readiness|reason:folder-moved|reason:backup-point|reason:backup-verified|reason:backup-failure|reason:backup-unverified|reason:backup-space|reason:hard-links|reason:unknown)
       printf '%s' "$value"
       ;;
     action:begin|action:validate|action:pull|action:inspect|action:fetch|action:configure|action:verify|action:check|action:start|action:wait|action:health|action:skip|action:status|action:complete|action:retry|action:rollback|action:repair|action:continue|action:display|action:abort)

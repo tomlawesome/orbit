@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { landOnSettings, settingsAnswer, showOnly } from "./support/settings-relay-mount.mjs";
 import { RELAY_FIXTURE } from "../../web/src/lib/data/fixtures/relay.js";
+import { svelteCompile } from "../support/svelte-compiled.mjs";
 import { clockOf, dayMonth, localZone } from "../../web/src/lib/format.js";
 import { nextTurn } from "../../scripts/test-wait.mjs";
 
@@ -116,7 +117,7 @@ function compileSvelte(/** @type {string} */ file) {
 }
 
 beforeAll(async () => {
-  ({ compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href));
+  compile = await svelteCompile();
   /* Inside the checkout (tmp/ is git-ignored), so the module resolves Svelte,
      the $lib alias and the vitest transforms the way any web/ module does. */
   mkdirSync(resolve(import.meta.dirname, "../../tmp"), { recursive: true });
@@ -460,7 +461,9 @@ describe.each(LAYOUTS)("#1410: %s presses the button", (_name, pocket, sentWords
     expect(buttonSaying("send the check email")).toBeNull();
   });
 
-  const NOT_REACHED = "not sent — Orbit could not reach your relay. try again";
+  const NOT_ANSWERED = "not sent — Orbit didn't answer. try again";
+  const NOT_READ = "not sent — Orbit's answer couldn't be read. try again";
+  const answered = (/** @type {number} */ status) => `not sent — Orbit answered ${status} but didn't say why. try again`;
   const engineWords = (/** @type {string} */ code) => `not sent — the engine's words for ${code}`;
   it.each([
     ["409 sender_address_unavailable", () => refusal(409, "sender_address_unavailable"), engineWords("sender_address_unavailable")],
@@ -471,11 +474,12 @@ describe.each(LAYOUTS)("#1410: %s presses the button", (_name, pocket, sentWords
     ["503 metadata_locked", () => refusal(503, "metadata_locked"), engineWords("metadata_locked")],
     ["503 a mailer refusal or timeout code", () => refusal(503, "sender_check_mailer_timeout"), engineWords("sender_check_mailer_timeout")],
     ["500 with a code the screen does not know, and a message", () => refusal(500, "something_new"), engineWords("something_new")],
-    ["500 with a code and no usable message", () => json({ error: { code: "something_new" } }, 500), NOT_REACHED],
-    ["500 with an empty message", () => json({ error: { code: "something_new", message: "" } }, 500), NOT_REACHED],
-    ["503 encryption_key_unavailable from the gate, a bare string with no message", () => json({ error: "encryption_key_unavailable" }, 503), NOT_REACHED],
-    ["502 from a proxy, with no JSON", () => new Response("<html>bad gateway</html>", { status: 502 }), NOT_REACHED],
-    ["no answer at all", () => { throw new TypeError("Failed to fetch"); }, NOT_REACHED],
+    ["500 with a code and no usable message", () => json({ error: { code: "something_new" } }, 500), answered(500)],
+    ["500 with an empty message", () => json({ error: { code: "something_new", message: "" } }, 500), answered(500)],
+    ["503 encryption_key_unavailable from the gate, a bare string with no message", () => json({ error: "encryption_key_unavailable" }, 503), answered(503)],
+    ["502 from a proxy, with no JSON", () => new Response("<html>bad gateway</html>", { status: 502 }), answered(502)],
+    ["200 with an HTML body", () => new Response("<html>welcome</html>", { status: 200 }), NOT_READ],
+    ["no answer at all", () => { throw new TypeError("Failed to fetch"); }, NOT_ANSWERED],
   ])("%s: its words show in an alert that takes focus", async (_case, answer, words) => {
     await mountScreen({ sender: UNCHECKED, pocket });
     server.answer = answer;

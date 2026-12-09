@@ -98,7 +98,7 @@ Coverage is collected for diagnostic visibility. The initial baseline does not
 fail on a global percentage.
 
 1. Publish text and machine-readable coverage from `fast_coverage`, which
-   merges the coverage of `fast`'s two shards (#1933).
+   merges the coverage of `fast`'s five shards (#1933).
 2. Use uncovered critical modules and branches to refine risk-ranked issues.
 3. Exclude generated declarations, tests, and intentionally declarative assets;
    do not exclude difficult production code merely to improve a number.
@@ -108,9 +108,9 @@ fail on a global percentage.
    above it, so a gain is locked in by raising the floor. Floors only go up and
    are set at the measured value rounded down; a change that needs a lower
    floor needs more tests. CI measures the floors once, in `fast_coverage`:
-   `fast` runs as two shards (`ORBIT_TEST_SHARD`, #1933), each writes its
+   `fast` runs as five shards (`ORBIT_TEST_SHARD`, #1933), each writes its
    coverage into a Vitest blob with the thresholds off (Vitest enforces them
-   per run, and a shard sees half the suite), and `fast_coverage` merges the
+   per run, and a shard sees only part of the suite), and `fast_coverage` merges the
    blobs with `vitest --merge-reports`, which enforces the thresholds on the
    merged map, then runs the floor check. The merge gives the same totals as
    one unsharded run. To get numbers that match CI, run the unsharded
@@ -511,7 +511,10 @@ for the same thing.
 those scripts are the acceptance stage's own checks, so a change confined to
 the CI-definition lane's own merge request does not exercise them: that lane
 runs `fast`, `fast_checks`, `fast_docker`, `gitleaks`, `supply_chain_source`, `code_scanners` and `knip_scan` only, and
-skips the acceptance stage entirely. `scripts/ci/` matches no path in
+skips the acceptance stage entirely. One exception (#1231): where a merge
+request changes the publish path, `build_image` and `build_launcher_branch`
+build in this lane too, so that `publish_rehearsal` has an image to publish;
+the jobs that test the image still skip. `scripts/ci/` matches no path in
 `classifyCiRisk`'s `fastPatterns`, `systemPatterns` or `integrationPatterns`,
 so it falls through to the function's catch-all default, `CI_RISK.SYSTEM`
 (`scripts/classify-changed-paths.mjs`) — the same default `.gitleaksignore`

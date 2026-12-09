@@ -10,7 +10,7 @@ import { auditLog, documentCrypto, documents, documentStagingObjects, dueEvents,
 import { AppError } from "@/lib/app-error";
 import { householdOwnerLockKey } from "@/lib/auth/authority-locks";
 import { CALENDAR_DATE_MESSAGE, calendarDate } from "@/lib/calendar-date";
-import { COST_MINOR_MAX, NOTES_MAX, PROVIDER_MAX, RECURRENCE_MAX, REFERENCE_MAX, sectionAccents, sectionColours, sectionIcons, SUBTYPE_MAX, TITLE_MAX } from "@/lib/domain";
+import { COST_MINOR_MAX, MAX_SECTIONS_PER_HOUSEHOLD, NOTES_MAX, PROVIDER_MAX, RECURRENCE_MAX, REFERENCE_MAX, sectionAccents, sectionColours, sectionIcons, SUBTYPE_MAX, TITLE_MAX } from "@/lib/domain";
 import { log, operationalDetail } from "@/lib/logger";
 import { MIN_PASSWORD_LENGTH, passwordLength } from "@/lib/password-length";
 import { currencyCode } from "@/lib/platform-lists";
@@ -73,10 +73,9 @@ const importedItemSchema = z.object({
 const importedDocumentSchema = z.object({ id: z.string().uuid(), itemId: z.string().uuid().nullable(), displayName: z.string().trim().min(1), lifecycle: z.string() }).passthrough();
 // The base64 stays in the payload file (#1521); `Base64Text` says where.
 const importedDocumentBytesSchema = z.object({ id: z.string().uuid(), contentBase64: z.instanceof(Base64Text) });
-// `.max(12)` and `.max(500)` mirror `householdWorkspaceSchema.sections` and
-// `.items` so an archive that parses cleanly here cannot still brick the
-// household by count alone.
-const MAX_SECTIONS_PER_HOUSEHOLD = 12;
+// The section cap (the shared `MAX_SECTIONS_PER_HOUSEHOLD`) and the 500-item cap
+// mirror `householdWorkspaceSchema.sections` and `.items` so an archive that
+// parses cleanly here cannot still brick the household by count alone.
 const importedArchiveSchema = z.object({ format: z.literal("orbit-portable-archive"), version: z.literal(1), household: z.object({ name: z.string().trim().min(1).max(100) }), sections: z.array(importedSectionSchema).max(MAX_SECTIONS_PER_HOUSEHOLD), items: z.array(importedItemSchema).max(500), dueEvents: z.array(z.unknown()).optional(), reminderRules: z.array(z.unknown()).optional(), documents: z.array(importedDocumentSchema), documentBytes: z.array(importedDocumentBytesSchema).optional() });
 
 // Format v2 (#1390): the v1 payload's fields, version 2, the documents' bytes

@@ -3,7 +3,7 @@
 // parts run in parallel (#1377). Fixtures and helpers: install-test-support.mjs.
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
@@ -35,6 +35,8 @@ import {
   componentEvents,
   recoveryCommands,
   modelUpdateFixture,
+  appendLocalModelProfile,
+  expectRecoveryCommand,
 } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
@@ -47,7 +49,7 @@ describe("install.sh: the confirmed model download (#1456 decision, #1474)", () 
   function modelFixture() {
     const fixture = recoveryFixture();
     expect(runInstall(fixture.targetDir, fixture.environment).status).toBe(0);
-    appendFileSync(join(fixture.targetDir, ".env-orbit"), "OLLAMA_MODEL=llama3.2:1b\n");
+    appendLocalModelProfile(fixture.targetDir);
     const own = recognisedVolume("orbit");
     return {
       ...fixture,
@@ -116,17 +118,27 @@ describe("install.sh: audit Lows on the model download", () => {
     expect(`${result.stdout}\n${result.stderr}`).toContain(dockerReason);
   });
 
-  it("O-R3: a failed download on a service that was also not ready adds no waiting event of its own", () => {
-    const { targetDir, environment } = modelUpdateFixture();
-    const notReady = { FAKE_PROBE_FAIL: "orbit-ollama", FAKE_CONTAINERS: JSON.stringify({ "orbit-ollama": { status: "running", health: "starting" } }) };
-    const continues = (extra) => {
+  // One update per test: an update now has a plan run and a backup, so two updates no longer fit one test.
+  describe("a download on a service that was also not ready", () => {
+    let waitingWhenDownloadWorked;
+    // 15 s, not 2: the required services must still come up inside this bound under load while the optional one never does (#2079).
+    const notReady = { ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "15", FAKE_PROBE_FAIL: "orbit-ollama", FAKE_CONTAINERS: JSON.stringify({ "orbit-ollama": { status: "running", health: "starting" } }) };
+    const waitingEvents = (extra) => {
+      const { targetDir, environment } = modelUpdateFixture();
       const result = runInstall(targetDir, { ...environment, ...notReady, ...extra });
       expect(result.status).toBe(0);
       return componentEvents(result.stdout, "ollama").filter((line) => / state=waiting .* action=continue /.test(line)).length;
     };
-    const downloadWorked = continues({});
-    const downloadFailed = continues({ FAKE_MODEL_PULL_FAIL: "1" });
-    expect(downloadFailed).toBeLessThanOrEqual(downloadWorked);
+
+    it("when the download worked: counts the waiting events", () => {
+      waitingWhenDownloadWorked = waitingEvents({});
+      expect(waitingWhenDownloadWorked).toBeGreaterThanOrEqual(0);
+    });
+
+    it("O-R3: a failed download on a service that was also not ready adds no waiting event of its own", () => {
+      expect(waitingWhenDownloadWorked, "the download-worked test must run first").toBeDefined();
+      expect(waitingEvents({ FAKE_MODEL_PULL_FAIL: "1" })).toBeLessThanOrEqual(waitingWhenDownloadWorked);
+    });
   });
 
   it("O-R2: the ready screen and claim line are already printed when the model download starts", async () => {
@@ -142,11 +154,14 @@ describe("install.sh: audit Lows on the model download", () => {
   });
 });
 
-describe("install.sh: an update's failures are unchanged by the decision (#1456 decision)", () => {
+// #1987 (note 74182, point 11): after the commit an update whose new build fails the gate is rolled
+// back. Here the probe fails for both builds (the update is to the same release), so the rollback is
+// attempted, cannot finish, and the run ends `repair` with the one recovery command (decision 7).
+describe("install.sh: an update's failures after the commit start the rollback (#1987, replacing the #1456 decision)", () => {
   it.each([
     ["the database exited", "orbit-db", { status: "exited", exitCode: 1, restarts: 3 }],
     ["the application is still running but not ready", "orbit-app", { status: "running", health: "starting" }],
-  ])("when %s during an update: no rollback, files kept, `repair`", (_name, service, facts) => {
+  ])("when %s during an update: the rollback runs, cannot finish, files kept, `repair` with the repair command", (_name, service, facts) => {
     const targetDir = makeTarget();
     makePreprovisionedDeployment(targetDir);
     expect(runInstall(targetDir).status).toBe(0);
@@ -158,7 +173,10 @@ describe("install.sh: an update's failures are unchanged by the decision (#1456 
         FAKE_VOLUMES: own.volume,
         FAKE_PS: JSON.stringify(own.ps),
         FAKE_CONTAINER_IMAGES: JSON.stringify(own.images),
-        FAKE_PROBE_FAIL: service,
+        // After the start: a database that is already down before the plan is refused earlier, before any backup (#1985 decision 2, #1986).
+        ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2",
+        FAKE_PROBE_FAIL_AFTER_UP: service,
+        FAKE_STATE_DIR: scratchDir("state"),
         FAKE_CONTAINERS: JSON.stringify({ [service]: facts }),
       },
       ["--update"],
@@ -168,7 +186,11 @@ describe("install.sh: an update's failures are unchanged by the decision (#1456 
     expect(result.calls).not.toContain("volume rm");
     expect(result.calls).not.toContain(" down ");
     expect(Object.keys(treeSnapshot(targetDir))).toEqual(expect.arrayContaining(Object.keys(before)));
-    expect(eventLines(result.stdout).some((line) => /^phase=rollback /.test(line))).toBe(false);
+    const rollbackEvents = eventLines(result.stdout).filter((line) => /^phase=rollback /.test(line));
+    expect(rollbackEvents.some((line) => / state=running /.test(line)), "a rollback running event").toBe(true);
+    expect(rollbackEvents.some((line) => / state=completed /.test(line))).toBe(false);
+    expect(result.stdout.split("\n").some((line) => line.startsWith("update rollback result=incomplete "))).toBe(true);
+    expectRecoveryCommand(result, "bash scripts/repair.sh --check", "repair");
   });
 });
 
@@ -178,6 +200,7 @@ describe("install.sh: printed recovery commands work as printed (#1456 round 2)"
     const result = runInstall(targetDir, {
       ...environment,
       FAKE_COMPOSE_STRICT: "1",
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2",
       FAKE_PROBE_FAIL: "orbit-db",
       FAKE_CONTAINERS: JSON.stringify({ "orbit-db": { status: "running", health: "starting" } }),
     });
@@ -231,6 +254,8 @@ describe("install.sh: the local model service never ready (#1456 round 2)", () =
     const { targetDir, environment } = modelUpdateFixture();
     const result = runInstall(targetDir, {
       ...environment,
+      // 15 s, not 2: the required services must still come up inside this bound under load while the optional one never does (#2079).
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "15",
       FAKE_PROBE_FAIL: "orbit-ollama",
       FAKE_CONTAINERS: JSON.stringify({ "orbit-ollama": { status: "running", health: "starting" } }),
     });

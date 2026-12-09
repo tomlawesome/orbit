@@ -88,11 +88,11 @@ describe("offline fallback page", () => {
     expect(existsSync(path)).toBe(true);
   });
 
-  it("names Orbit and says it needs a connection and will carry on when it is back", () => {
+  it("names Orbit and says only what Orbit saw: offline when the browser says so, otherwise that it does not know why (#1384)", () => {
     const text = html();
     expect(text).toMatch(/Orbit/);
-    expect(text).toMatch(/connection/i);
-    expect(text).toMatch(/household/i);
+    expect(text).toMatch(/You(?:'|&#39;|&rsquo;|’)re offline/);
+    expect(text).toMatch(/doesn(?:'|&#39;|&rsquo;|’)t know why/i);
   });
 
   it("has a try again control that reloads", () => {

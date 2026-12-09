@@ -11,6 +11,8 @@ import { until } from "../../scripts/test-wait.mjs";
 /** Poll until `check` stops throwing; the test's own limit ends the wait. */
 const untilHolds = (label, check) => until(label, () => { try { check(); return true; } catch { return false; } });
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 /*
  * #1316 (owner decision 9a, 2026-10-12, ships in v0.3): signing out must end
  * the IDENTITY PROVIDER's session too, not only Orbit's.
@@ -50,7 +52,8 @@ const untilHolds = (label, check) => until(label, () => { try { check(); return 
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const web = createRequire(path.join(ROOT, "web/package.json"));
-const { compile, compileModule } = web("svelte/compiler");
+const compile = await svelteCompile({ compiler: true, recipes: ["named"] });
+const { compileModule } = compile;
 const read = (/** @type {string} */ rel) => readFileSync(path.join(ROOT, rel), "utf8");
 const url = (/** @type {string} */ file) => pathToFileURL(file).href;
 

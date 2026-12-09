@@ -49,6 +49,20 @@ function slowEncryptDocker(seconds, { hang = false } = {}) {
   return dir;
 }
 
+/**
+ * Like slowEncryptDocker(0), plus an event record instead of a clock (#2039): when the checkpoint encryption returns,
+ * the shim notes whether the owner step's temp file (`postgres-password.orbkek.XXXXXX`, which the owner script creates
+ * before it reads a byte) already exists in the checkpoint folder. With the producer collected first it cannot yet.
+ */
+function recordingEncryptDocker() {
+  const dir = slowEncryptDocker(0);
+  const log = join(dir, "events.log");
+  const script = `#!/usr/bin/env bash\nPATH="\${PATH#'${dir}':}"\nif [[ "$*" == *recovery-crypto.mjs*encrypt* ]]; then\n  docker "$@"; rc=$?\n  shopt -s nullglob; owner=(.orbit-repair-checkpoint.*/postgres-password.orbkek.??????)\n  if (( \${#owner[@]} )); then echo "producer-done owner-temp=present" >> '${log}'; else echo "producer-done owner-temp=absent" >> '${log}'; fi\n  exit $rc\nfi\nexec docker "$@"\n`;
+  writeFileSync(join(dir, "docker"), script);
+  chmodSync(join(dir, "docker"), 0o755);
+  return { dir, events: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []) };
+}
+
 function rotate(shims, folder, options = {}) {
   return runOwner(folder.targetDir, { shims, state: folder.state, args: ["--execute", "--dangerous"], input: `rotate\n${PASSPHRASE}\n${PASSPHRASE}\n`, capSeconds: 90, ...options });
 }
@@ -84,8 +98,14 @@ describe("#1935: the owner step's limit excludes root's producer", () => {
   it("control: the same run with no encryption delay rotates as before", () => {
     const folder = mismatchFolder();
     const shims = shimsFor(folder.targetDir);
-    const result = rotate(shims, folder, { env: LIMIT, fakeBin: slowEncryptDocker(0) });
+    const recorder = recordingEncryptDocker();
+    // No short owner-step limit here (#2039): a run that must finish inside a real 2 s clock only fails on a busy host.
+    // The order check below holds when the code is right, but cannot reliably catch a producer piped into a
+    // concurrent owner step: with no delay the producer usually returns before the owner step's forks create
+    // its temp file. The first test (3 s producer, 2 s limit) is the detector for that regression.
+    const result = rotate(shims, folder, { fakeBin: recorder.dir });
     expectRotated(result, shims, folder);
+    expect(recorder.events(), "the owner step had already started when root's producer finished").toEqual(["producer-done owner-temp=absent"]);
   });
 
   it("an owner step that itself stalls is still timed out: the checkpoint fails, no rotation, nothing left behind, no lock held", () => {

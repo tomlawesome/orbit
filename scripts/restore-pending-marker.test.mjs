@@ -28,7 +28,9 @@ const scratch = (prefix) => {
 };
 
 // Fake docker. `stop` records whether the marker existed (and its content) at
-// that moment. The engine (`compose run`): --preflight does nothing; --recover
+// that moment. The engine (`compose run`): --preflight does nothing; a run with
+// --owner-check and no --preflight (#2014) exits FAKE_OWNER_CHECK_STATUS
+// (default 0) and does nothing else; --recover
 // and --finish remove FAKE_JOURNAL; a full restore writes FAKE_JOURNAL with
 // state=FAKE_JOURNAL_STATE when that is set. Exit FAKE_ENGINE_STATUS.
 const FAKE_DOCKER = `#!/usr/bin/env node
@@ -66,6 +68,8 @@ if (verb === "exec") {
 }
 if (verb === "run") {
   if (argv.includes("--preflight")) process.exit(0);
+  // #2014: restore.sh asks the owner question first; it changes nothing.
+  if (argv.includes("--owner-check")) process.exit(Number(process.env.FAKE_OWNER_CHECK_STATUS || 0));
   const journal = process.env.FAKE_JOURNAL;
   if (argv.includes("--recover") || argv.includes("--finish")) {
     fs.rmSync(journal, { force: true });

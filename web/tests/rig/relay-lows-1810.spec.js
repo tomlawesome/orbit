@@ -99,7 +99,7 @@ test.describe("W-R2: a rotate whose answer was lost but which applied", () => {
  * `try again`, which re-reads the relay only. Not "no address yet", not an
  * address pill, not the status row, not the Sending addresses half.
  */
-const NOT_READ = "not shown — Orbit could not reach your relay";
+const NOT_READ = "Orbit couldn't read your relay — reload to try again";
 const ADD_BOX = "another address you send from";
 
 /**

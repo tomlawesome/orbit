@@ -58,6 +58,21 @@ const classifyDocumentStructure = async (...args: Parameters<typeof classifyVerd
  */
 
 const TEST_TIMEOUT_MS = 30_000;
+
+/**
+ * #2003: runs one sandbox job with only setTimeout/clearTimeout faked (the #1972 pattern), so the sandbox's start-up
+ * and wall clocks are armed but cannot fire on a slow runner. The real child, its pipes and the memory watchdog
+ * (setInterval) keep running on real time, and the job settles when the child has really answered and exited.
+ * The real clock is back before this returns.
+ */
+async function withStoppedSandboxClock<T>(run: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    return await run();
+  } finally {
+    vi.useRealTimers();
+  }
+}
 const SIZE_LIMIT = 50 * MB;
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -196,7 +211,7 @@ describe("the open check decodes in the sandbox child (#1572)", () => {
       setSandboxLimits({ wallMs: 30_000 });
       const before = lastPdfSandboxChildPidForTests();
 
-      const captured = await withCapturedLogs(() => classifyDocumentStructure(build(), mediaType));
+      const captured = await withCapturedLogs(() => withStoppedSandboxClock(() => classifyDocumentStructure(build(), mediaType)));
 
       expect(captured.result).toBe("supported_structure");
       expect(lastPdfSandboxChildPidForTests(), "the decode ran in a child").not.toBe(before);
@@ -213,7 +228,7 @@ describe("the open check decodes in the sandbox child (#1572)", () => {
       const bytes = paddedImage(build(), SIZE_LIMIT);
       const before = lastPdfSandboxChildPidForTests();
 
-      await expect(classifyDocumentStructure(bytes, mediaType)).resolves.toBe("supported_structure");
+      await expect(withStoppedSandboxClock(() => classifyDocumentStructure(bytes, mediaType))).resolves.toBe("supported_structure");
 
       expect(lastPdfSandboxChildPidForTests(), "the decode ran in a child").not.toBe(before);
       expect(pdfStructureSandboxInFlightForTests()).toBe(0);

@@ -445,3 +445,180 @@ describe("commit marker (issue #383 finding 2, install.sh:1569-1582 parity)", ()
     }
   });
 });
+
+// #1985 decision 4: on an update the commit keeps the previous managed files
+// instead of releasing them. `commit({ keepOriginalsAt })` moves
+// rollback/original there by rename as part of the commit; the destination is
+// relative to the folder, must not exist, and its parent must be a real
+// directory inside the folder. If the move fails the transaction rolls back and
+// nothing has changed. Without the option, commit releases the copy as today.
+describe("commit({ keepOriginalsAt }) keeps the previous managed files (#1985)", () => {
+  const stamp = "20260101T000000Z";
+  const keepAt = `orbit-install-backups/${stamp}/files`;
+  const previousEnv = "APP_URL=https://old.example.invalid\nOLD_ONLY=1\n";
+  const previousSecret = "previous-secret-bytes\n";
+
+  /** A folder with an installed state, a begun transaction over it and every managed path changed (the files by staged rename, the secrets directory in place). */
+  function updatedFolder(options: { backupsParent?: boolean } = {}) {
+    writeFileSync(join(targetDir, ".env-orbit"), previousEnv, { mode: 0o600 });
+    mkdirSync(join(targetDir, ".orbit-secrets"), { mode: 0o700 });
+    writeFileSync(join(targetDir, ".orbit-secrets", "document-kek"), previousSecret, { mode: 0o600 });
+    if (options.backupsParent !== false) mkdirSync(join(targetDir, "orbit-install-backups", stamp), { recursive: true, mode: 0o700 });
+    const tx = InstallTransaction.begin(targetDir, [envManaged, secretsManaged, { path: "docker-compose.yml", type: "file" }]);
+    // An existing, non-empty directory cannot be renamed over (ENOTEMPTY; the engine commits .orbit-secrets by rename only on a
+    // fresh install), so the update's change to it is made in place, as the engine's own writes into it are.
+    writeFileSync(join(targetDir, ".orbit-secrets", "document-kek"), "new-secret-bytes\n", { mode: 0o600 });
+    tx.writeStagedFile(".env-orbit", "APP_URL=https://new.example.invalid\n", 0o600);
+    tx.commitMove(".env-orbit", "file");
+    tx.writeStagedFile("docker-compose.yml", "services: {}\n", 0o644);
+    tx.commitMove("docker-compose.yml", "file");
+    return tx;
+  }
+
+  // #1987 decision F: an update never deletes a file only the old release managed. The transaction is only handed the
+  // new release's managed paths, so a file outside that list is neither backed up nor removed by begin, the commit or the keep.
+  it("a file only the old release managed (not in the new managed list) survives begin and commit (#1987 decision F)", () => {
+    mkdirSync(join(targetDir, "scripts"));
+    writeFileSync(join(targetDir, "scripts", "old-only.sh"), "#!/bin/sh\n# only the old release managed this\n", { mode: 0o755 });
+    const tx = updatedFolder();
+    expect(readFileSync(join(targetDir, "scripts", "old-only.sh"), "utf8")).toBe("#!/bin/sh\n# only the old release managed this\n");
+    tx.commit({ keepOriginalsAt: keepAt });
+    expect(readFileSync(join(targetDir, "scripts", "old-only.sh"), "utf8")).toBe("#!/bin/sh\n# only the old release managed this\n");
+    expect(lstatSync(join(targetDir, "scripts", "old-only.sh")).mode & 0o777).toBe(0o755);
+    expect(existsSync(join(targetDir, keepAt, "scripts", "old-only.sh"))).toBe(false);
+    tx.dispose();
+  });
+
+  /** Everything under the folder except the staging directory, with contents, so "nothing has changed" can be compared whole. */
+  function folderContents(): Record<string, string | null> {
+    const found: Record<string, string | null> = {};
+    const walk = (relative: string) => {
+      for (const name of readdirSync(join(targetDir, relative))) {
+        if (name.startsWith(STAGING_DIRECTORY_PREFIX)) continue;
+        const path = join(relative, name);
+        if (lstatSync(join(targetDir, path)).isDirectory()) {
+          found[path] = null;
+          walk(path);
+        } else {
+          found[path] = readFileSync(join(targetDir, path), "utf8");
+        }
+      }
+    };
+    walk("");
+    return found;
+  }
+
+  /** A commit that fails leaves nothing committed, whether commit() threw or rolled back and returned. */
+  function failedCommit(tx: InstallTransaction, keepOriginalsAt: string) {
+    try {
+      tx.commit({ keepOriginalsAt });
+    } catch {
+      // either way, the check below is what counts
+    }
+    expect(tx.isCommitted()).toBe(false);
+    tx.dispose();
+  }
+
+  it("moves every previously existing managed path to the destination, byte for byte, with its mode", () => {
+    const tx = updatedFolder();
+    tx.commit({ keepOriginalsAt: keepAt });
+    const kept = join(targetDir, keepAt);
+    expect(readFileSync(join(kept, ".env-orbit"), "utf8")).toBe(previousEnv);
+    expect(readFileSync(join(kept, ".orbit-secrets", "document-kek"), "utf8")).toBe(previousSecret);
+    expect(mode(join(kept, ".env-orbit"))).toBe(0o600);
+    expect(mode(join(kept, ".orbit-secrets"))).toBe(0o700);
+    // docker-compose.yml did not exist before the transaction, so there is nothing of it to keep.
+    expect(existsSync(join(kept, "docker-compose.yml"))).toBe(false);
+    expect(readdirSync(kept).sort()).toEqual([".env-orbit", ".orbit-secrets"]);
+    // The new files are what is in the folder now, and the transaction is committed.
+    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe("APP_URL=https://new.example.invalid\n");
+    expect(tx.isCommitted()).toBe(true);
+    expect(existsSync(join(tx.stagingDir, "committed"))).toBe(true);
+  });
+
+  it("moves the rollback copy by rename: it is no longer under the staging directory", () => {
+    const tx = updatedFolder();
+    tx.commit({ keepOriginalsAt: keepAt });
+    expect(existsSync(tx.originalDir)).toBe(false);
+    tx.dispose();
+    // Releasing the staging directory afterwards takes nothing of the kept files with it.
+    expect(readdirSync(targetDir).filter((name) => name.startsWith(STAGING_DIRECTORY_PREFIX))).toEqual([]);
+    expect(readFileSync(join(targetDir, keepAt, ".env-orbit"), "utf8")).toBe(previousEnv);
+  });
+
+  it("releases the rollback copy as today when the option is not given: nothing is kept anywhere", () => {
+    const tx = updatedFolder();
+    tx.commit();
+    tx.dispose();
+    expect(readdirSync(targetDir).filter((name) => name.startsWith(STAGING_DIRECTORY_PREFIX))).toEqual([]);
+    expect(existsSync(join(targetDir, keepAt))).toBe(false);
+    expect(readdirSync(join(targetDir, "orbit-install-backups", stamp))).toEqual([]);
+    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe("APP_URL=https://new.example.invalid\n");
+  });
+
+  it("a destination that already exists: the commit fails, the transaction rolls back, nothing has changed", () => {
+    const tx = updatedFolder();
+    mkdirSync(join(targetDir, keepAt));
+    writeFileSync(join(targetDir, keepAt, "someone-elses-file"), "keep me\n");
+    failedCommit(tx, keepAt);
+    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe(previousEnv);
+    expect(readFileSync(join(targetDir, ".orbit-secrets", "document-kek"), "utf8")).toBe(previousSecret);
+    expect(existsSync(join(targetDir, "docker-compose.yml"))).toBe(false);
+    expect(readdirSync(join(targetDir, keepAt))).toEqual(["someone-elses-file"]);
+    expect(readdirSync(targetDir).filter((name) => name.startsWith(STAGING_DIRECTORY_PREFIX))).toEqual([]);
+  });
+
+  it("a parent that does not exist: the commit fails and nothing has changed (the parent is not created)", () => {
+    const tx = updatedFolder({ backupsParent: false });
+    failedCommit(tx, keepAt);
+    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe(previousEnv);
+    expect(readFileSync(join(targetDir, ".orbit-secrets", "document-kek"), "utf8")).toBe(previousSecret);
+    expect(existsSync(join(targetDir, "docker-compose.yml"))).toBe(false);
+    expect(existsSync(join(targetDir, "orbit-install-backups"))).toBe(false);
+  });
+
+  it("a parent that is a symlink out of the folder: the commit fails and nothing has changed", () => {
+    const outside = mkdtempSync(join(tmpdir(), "orbit-install-tx-outside-"));
+    try {
+      const tx = updatedFolder({ backupsParent: false });
+      mkdirSync(join(targetDir, "orbit-install-backups"));
+      symlinkSync(outside, join(targetDir, "orbit-install-backups", stamp));
+      failedCommit(tx, keepAt);
+      expect(readdirSync(outside)).toEqual([]);
+      expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe(previousEnv);
+      expect(readFileSync(join(targetDir, ".orbit-secrets", "document-kek"), "utf8")).toBe(previousSecret);
+      expect(existsSync(join(targetDir, "docker-compose.yml"))).toBe(false);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("a destination outside the folder: the commit fails and nothing has changed", () => {
+    const outside = mkdtempSync(join(tmpdir(), "orbit-install-tx-outside-"));
+    try {
+      const tx = updatedFolder();
+      failedCommit(tx, join(outside, "files"));
+      expect(readdirSync(outside)).toEqual([]);
+      expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe(previousEnv);
+      expect(readFileSync(join(targetDir, ".orbit-secrets", "document-kek"), "utf8")).toBe(previousSecret);
+      expect(existsSync(join(targetDir, "docker-compose.yml"))).toBe(false);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("a failed commit leaves the folder as it was before the transaction began, whole", () => {
+    writeFileSync(join(targetDir, "notes.txt"), "the person's own file\n");
+    const before = (() => {
+      writeFileSync(join(targetDir, ".env-orbit"), previousEnv, { mode: 0o600 });
+      mkdirSync(join(targetDir, "orbit-install-backups", stamp), { recursive: true });
+      mkdirSync(join(targetDir, keepAt));
+      return folderContents();
+    })();
+    const tx = InstallTransaction.begin(targetDir, [envManaged]);
+    tx.writeStagedFile(".env-orbit", "APP_URL=https://new.example.invalid\n", 0o600);
+    tx.commitMove(".env-orbit", "file");
+    failedCommit(tx, keepAt);
+    expect(folderContents()).toEqual(before);
+  });
+});

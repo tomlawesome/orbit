@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { repoRoot, sourcedFiles } from "./test-support/sourced-files.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
@@ -523,6 +524,12 @@ printf '{"payloadType":"application/vnd.in-toto+json","payload":"%s","signatures
     for (const file of ["release-metadata-patterns.sh", "ci/verify-validation-evidence.sh"]) {
       copyFileSync(new URL(`./${file}`, import.meta.url), join(root, "scripts", file));
     }
+    // #1231: the verifier sources the helper that decides which key is
+    // trusted (and whatever that sources), so it travels with it.
+    for (const file of sourcedFiles(new URL("./ci/verify-validation-evidence.sh", import.meta.url).pathname)) {
+      mkdirSync(dirname(join(root, relative(repoRoot, file))), { recursive: true });
+      copyFileSync(file, join(root, relative(repoRoot, file)));
+    }
     copyFileSync(new URL("../cosign.pub", import.meta.url), join(root, "cosign.pub"));
     for (const [name, body] of [["crane", CRANE], ["cosign", COSIGN]]) {
       writeFileSync(join(bin, name), body);
@@ -585,7 +592,6 @@ printf '{"payloadType":"application/vnd.in-toto+json","payload":"%s","signatures
         GITHUB_OUTPUT: outputFile,
         GITHUB_WORKSPACE: root,
         ORBIT_COSIGN: join(bin, "cosign"),
-        COSIGN_PUBLIC_KEY: join(root, "cosign.pub"),
         STUB_LOG: log,
         STUB_DIR: stub,
         STUB_IMAGE_DIGEST: IMAGE_DIGEST,

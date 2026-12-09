@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { writeEngineDockerShim } from "./engine-docker-shim.mjs";
+import { FIXTURE_IMAGE, FIXTURE_IMAGE_DIGEST, dockerShimScript } from "./repair-docker-shim.mjs";
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
 
 // #1535: repair starts a deployment whose services are not running. Written
@@ -17,8 +18,8 @@ import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./
 // Harness: the same one scripts/repair.test.mjs uses -- repair.sh runs from a
 // copied fixture with a fake `docker` ahead of the real one on PATH. That
 // suite's fixture builders are not exported (importing the file would register
-// its tests here), so the base shim source is lifted from it and the fixture
-// builders are repeated in the same shape. The base shim cannot say a container
+// its tests here), so the base shim comes from repair-docker-shim.mjs and the
+// fixture builders are repeated in the same shape. The base shim cannot say a container
 // exists but is stopped, nor accept `compose up`, so a thin stateful wrapper
 // sits in front of it: one state file per service (absent file = no container;
 // "running" or "stopped"), which `compose ... up` flips to running, exactly as a
@@ -34,17 +35,6 @@ const installerUiSource = readFileSync(join(scriptsDir, "installer-ui.sh"), "utf
 const environmentExampleSource = readFileSync(join(repoDir, ".env-orbit.example"), "utf8");
 const engineEventsDoc = readFileSync(join(repoDir, "docs", "engine-events.md"), "utf8");
 
-const baseHarnessSource = readFileSync(join(scriptsDir, "repair.test.mjs"), "utf8");
-const shimStart = baseHarnessSource.indexOf("function dockerShimScript(");
-const shimEnd = baseHarnessSource.indexOf("\nfunction makeFakeBin(");
-if (shimStart < 0 || shimEnd < shimStart) throw new Error("repair.test.mjs no longer defines dockerShimScript");
-const FIXTURE_IMAGE_DIGEST = `sha256:${"d".repeat(64)}`;
-const FIXTURE_IMAGE = `ghcr.io/tomlawesome/orbit@${FIXTURE_IMAGE_DIGEST}`;
-const dockerShimScript = new Function(
-  "recoveryCryptoScriptPath",
-  "FIXTURE_IMAGE",
-  `${baseHarnessSource.slice(shimStart, shimEnd)}\nreturn dockerShimScript;`,
-)(join(scriptsDir, "recovery-crypto.mjs"), FIXTURE_IMAGE);
 const DB_ID = "1111aaaa2222";
 const APP_ID = "3333bbbb4444";
 const COMPOSE_UP = "up -d --no-build --no-recreate";

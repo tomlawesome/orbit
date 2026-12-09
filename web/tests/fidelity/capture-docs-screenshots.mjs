@@ -179,11 +179,11 @@ try {
   // one — answering the one route that card reads.
   await withPage(browser, { reducedMotion: "reduce" }, async (page) => {
     await page.route(`${APP}/api/admin/recovery-bundle`, (route) =>
-      route.fulfill({ json: { recoveryBundle: { exported: false, exportedAt: null } } }));
+      route.fulfill({ json: { recoveryBundle: { exported: false, exportedAt: null, rotationCompletedAt: null } } }));
     await page.goto(`${APP}/administration`, { waitUntil: "load" });
     await page.waitForFunction(adminSettle);
     await finishLoad(page);
-    const card = page.locator(".card.wide.rotation", { has: page.locator("h2", { hasText: "No recovery bundle exported" }) });
+    const card = page.locator(".card.wide.warncard", { has: page.locator("h2", { hasText: "No recovery bundle exported" }) });
     await card.waitFor({ state: "visible" });
     await shoot(page, card, "admin-no-recovery-bundle.png");
   });

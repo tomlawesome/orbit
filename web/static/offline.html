@@ -16,6 +16,8 @@
   img { width: 72px; height: 72px; }
   h1 { margin: 1rem 0 .5rem; font-size: 1.5rem; font-weight: 600; }
   p { margin: 0 0 1.5rem; color: #8b95b6; }
+  p.note { margin-top: -1rem; font-size: .875rem; }
+  [hidden] { display: none; }
   button {
     font: inherit; color: #060b1c; background: #d8b45a;
     border: 0; border-radius: .5rem; padding: .6rem 1.4rem; cursor: pointer;
@@ -27,8 +29,45 @@
 <main>
   <img src="/icon.svg" alt="" width="72" height="72" />
   <h1>Orbit</h1>
-  <p>Orbit needs a connection to show your household, and will carry on when it is back.</p>
-  <button type="button" onclick="location.reload()">try again</button>
+  <!-- #1384: say only what the browser saw. Offline when it says so; any
+       other failed navigation (server down, a refused certificate, DNS, a
+       proxy) looks the same to the worker, so the page says it doesn't know. -->
+  <section id="offline" hidden>
+    <p>You're offline. Orbit will carry on when the connection is back.</p>
+    <button type="button" id="reload">try again</button>
+  </section>
+  <section id="unknown" hidden>
+    <p>Orbit couldn't reach its server, and doesn't know why. It may be down, or something between you and it may be in the way.</p>
+    <p class="note">Trying again asks the browser directly, so it can show its own message if it has one.</p>
+    <button type="button" id="direct">try again</button>
+  </section>
 </main>
+<script>
+  (function () {
+    var offline = navigator.onLine === false;
+    document.getElementById(offline ? "offline" : "unknown").hidden = false;
+    document.getElementById("reload").onclick = function () { location.reload(); };
+    /* The worker stays registered (it holds the push subscription). The
+       page asks it to leave the next navigation to the browser, which then
+       shows its own page (a certificate warning, "server not found"); reload
+       once on its answer, or after a second without one. */
+    document.getElementById("direct").onclick = function () {
+      var sw = navigator.serviceWorker;
+      var controller = sw && sw.controller;
+      if (!controller || typeof MessageChannel !== "function") { location.reload(); return; }
+      var done = false;
+      var channel = new MessageChannel();
+      function go() {
+        if (done) return;
+        done = true;
+        try { channel.port1.close(); } catch (e) {}
+        location.reload();
+      }
+      channel.port1.onmessage = go;
+      setTimeout(go, 1000);
+      try { controller.postMessage({ type: "orbit:direct" }, [channel.port2]); } catch (e) { go(); }
+    };
+  })();
+</script>
 </body>
 </html>

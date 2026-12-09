@@ -72,8 +72,8 @@ fi
 #
 # It and the node --test guards after it run in the `tests` phase (#1831).
 #
-# ORBIT_TEST_SHARD (#1933 103a): CI's `fast` runs the Vitest suite as two
-# shards, "1/2" and "2/2". The guards are not split, so they run in shard 1
+# ORBIT_TEST_SHARD (#1933 103a): CI's `fast` runs the Vitest suite as five
+# shards, "1/5" to "5/5". The guards are not split, so they run in shard 1
 # only (or unsharded), and every check still runs in exactly one job (#1831).
 shard="${ORBIT_TEST_SHARD:-}"
 run_guards=false
@@ -251,7 +251,7 @@ if [[ "$use_pnpm" == true ]]; then
         pnpm exec vitest run tests/unit
       fi
     elif [[ "${ORBIT_TEST_COVERAGE:-false}" == "true" && -n "$shard" ]]; then
-      # A shard measures half the suite (#1933): it writes its coverage into
+      # A shard measures part of the suite (#1933): it writes its coverage into
       # its Vitest blob, and `fast_coverage` merges the blobs and runs the
       # floor check on the whole.
       pnpm exec vitest run --coverage "${shard_args[@]}"

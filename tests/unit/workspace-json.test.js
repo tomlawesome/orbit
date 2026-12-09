@@ -35,11 +35,11 @@ describe("json() on a 2xx response", () => {
     await expect(json(response)).resolves.toEqual({ hello: "world" });
   });
 
-  it("raises the same 'could not be reached' error a non-2xx with no body raises, rather than returning null", async () => {
+  it("says the answer could not be read, rather than returning null", async () => {
     const response = fakeResponse({ ok: true, status: 200, parseFails: true });
     await expect(json(response)).rejects.toBeInstanceOf(WorkspaceError);
     await expect(json(response)).rejects.toMatchObject({
-      message: "Orbit could not be reached (200)",
+      message: "Orbit's answer couldn't be read (200)",
       status: 200,
     });
   });
@@ -62,7 +62,7 @@ describe("json() on a non-2xx response", () => {
   it("falls back to a generic message when the body cannot be read at all", async () => {
     const response = fakeResponse({ ok: false, status: 502, parseFails: true });
     await expect(json(response)).rejects.toMatchObject({
-      message: "Orbit could not be reached (502)",
+      message: "Orbit answered 502 but didn't say why",
       status: 502,
     });
   });

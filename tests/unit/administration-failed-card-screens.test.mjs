@@ -8,6 +8,8 @@ import { Window } from "happy-dom";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { nextTurn } from "../../scripts/test-wait.mjs";
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 /*
  * #1443: the desk and phone administration screens say so, with a "try again",
  * when a card's read failed (upload limit, document jobs, key rotation,
@@ -43,7 +45,7 @@ import { nextTurn } from "../../scripts/test-wait.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const web = createRequire(path.join(ROOT, "web/package.json"));
-const { compile } = web("svelte/compiler");
+const compile = await svelteCompile({ compiler: true });
 const url = (/** @type {string} */ file) => pathToFileURL(file).href;
 const nativeImport = (/** @type {string} */ specifier) => import(/* @vite-ignore */ specifier);
 
@@ -121,7 +123,7 @@ function load(file) {
   const out = path.join(dir, String(built.size) + "-" + path.basename(file).replace(/\.svelte$/u, "") + ".mjs");
   built.set(file, out);
   let code = readFileSync(file, "utf8");
-  if (file.endsWith(".svelte")) code = compile(code, { generate: "client", filename: file }).js.code;
+  if (file.endsWith(".svelte")) code = compile(code, { generate: "client", filename: file, dev: false }).js.code;
   const runtime = /** @type {Record<string, string>} */ (RUNTIME());
   code = code.replace(/((?:from|import)\s*\(?\s*)(["'])([^"'\n]+)\2/gu, (whole, lead, quote, spec) => {
     if (spec in runtime) return `${lead}${quote}${runtime[spec]}${quote}`;

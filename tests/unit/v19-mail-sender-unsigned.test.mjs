@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 import { landOnSettings, settingsAnswer, showOnly } from "./support/settings-relay-mount.mjs";
 import { RELAY_FIXTURE } from "../../web/src/lib/data/fixtures/relay.js";
 import { clockOf, dayMonth, localZone } from "../../web/src/lib/format.js";
@@ -116,7 +118,7 @@ function compileSvelte(/** @type {string} */ file) {
 }
 
 beforeAll(async () => {
-  ({ compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href));
+  compile = await svelteCompile();
   mkdirSync(resolve(import.meta.dirname, "../../tmp"), { recursive: true });
   compiledDir = mkdtempSync(resolve(import.meta.dirname, "../../tmp/mail-sender-unsigned-"));
   writeFileSync(join(compiledDir, "empty.mjs"), "export {};");

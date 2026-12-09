@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -178,7 +178,10 @@ function run({ lines = [envelope()], sbomLines = null, cosignFail = null, env = 
         ORBIT_REF: "preview",
         ORBIT_POLICY_VERSION: POLICY,
         ORBIT_COSIGN: cosign,
-        COSIGN_PUBLIC_KEY: publicKey,
+        // #1231 amendment 2 F: the rehearsal key counts only in a merge request pipeline.
+        CI_PIPELINE_SOURCE: "merge_request_event",
+        ORBIT_PUBLISH_REHEARSAL: "true",
+        ORBIT_REHEARSAL_PUBLIC_KEY: publicKey,
         STUB_LOG: logFile,
         STUB_COSIGN_OUTPUT: outputFile,
         STUB_COSIGN_SBOM_OUTPUT: sbomOutputFile,
@@ -701,11 +704,101 @@ describe("verify-validation-evidence.sh", () => {
     );
   });
 
-  it("fails closed, naming the file, when the committed public key is absent", () => {
-    const { result } = run({ env: { COSIGN_PUBLIC_KEY: "/nonexistent/cosign.pub" } });
+  it("fails closed, naming the file, when the rehearsal public key is absent", () => {
+    const { result } = run({ env: { ORBIT_REHEARSAL_PUBLIC_KEY: "/nonexistent/cosign.pub" } });
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("the validation public key is not at /nonexistent/cosign.pub");
     expect(result.stderr).toContain("without it nothing can be verified");
+  });
+
+  // #1231, architecture ruling 2026-11-27 (key split): the release key is the
+  // committed cosign.pub, full stop. The only override is the rehearsal's own
+  // variable, honoured only together with ORBIT_PUBLISH_REHEARSAL=true.
+  describe("which public key it trusts (#1231)", () => {
+    const releaseKey = realpathSync(join(dirname(script), "..", "..", "cosign.pub"));
+    const keyOf = (calls) => calls()[0][1].match(/--key (\S+)/u)?.[1];
+    const noOverride = { ORBIT_PUBLISH_REHEARSAL: undefined, ORBIT_REHEARSAL_PUBLIC_KEY: undefined };
+
+    it("takes the committed cosign.pub when no variable names a key", () => {
+      const { result, calls } = run({ env: noOverride });
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+      expect(keyOf(calls)).toBe(releaseKey);
+    });
+
+    it("takes ORBIT_REHEARSAL_PUBLIC_KEY when ORBIT_PUBLISH_REHEARSAL=true is also set", () => {
+      const { result, calls } = run();
+      expect(result.status).toBe(0);
+      expect(keyOf(calls)).toMatch(/\/cosign\.pub$/u);
+      expect(keyOf(calls)).not.toBe(releaseKey);
+    });
+
+    it("refuses ORBIT_REHEARSAL_PUBLIC_KEY on its own, before cosign runs, naming both variables", () => {
+      const { result, calls } = run({ env: { ORBIT_PUBLISH_REHEARSAL: undefined } });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("ORBIT_REHEARSAL_PUBLIC_KEY");
+      expect(result.stderr).toContain("ORBIT_PUBLISH_REHEARSAL");
+      expect(calls()).toEqual([]);
+    });
+
+    it("refuses ORBIT_REHEARSAL_PUBLIC_KEY when ORBIT_PUBLISH_REHEARSAL is anything but true", () => {
+      for (const value of ["false", "1", ""]) {
+        const { result, calls } = run({ env: { ORBIT_PUBLISH_REHEARSAL: value } });
+        expect(result.status, `ORBIT_PUBLISH_REHEARSAL=${value}`).not.toBe(0);
+        expect(calls()).toEqual([]);
+      }
+    });
+
+    // Amendment to the ruling (2026-11-27): the rule is one sourced helper, so a
+    // rehearsal in a push pipeline is refused here too, not only in publish-channel.sh.
+    it("refuses the rehearsal pair in a push pipeline, naming the flag and the push", () => {
+      const { result, calls } = run({ env: { CI_PIPELINE_SOURCE: "push" } });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("ORBIT_PUBLISH_REHEARSAL");
+      expect(result.stderr).toMatch(/push/u);
+      expect(calls()).toEqual([]);
+    });
+
+    // Amendment 2, F: the rehearsal key is honoured in a merge request pipeline only.
+    it("refuses the rehearsal pair in every pipeline but a merge request's: unset or empty source, schedule, web, api", () => {
+      for (const source of [undefined, "", "schedule", "web", "api"]) {
+        const { result, calls } = run({ env: { CI_PIPELINE_SOURCE: source } });
+        expect(result.status, `CI_PIPELINE_SOURCE=${JSON.stringify(source)}`).not.toBe(0);
+        expect(result.stderr).toContain("ORBIT_PUBLISH_REHEARSAL");
+        expect(calls()).toEqual([]);
+      }
+    });
+
+    it("accepts the rehearsal pair in a merge request pipeline", () => {
+      const { result } = run({ env: { CI_PIPELINE_SOURCE: "merge_request_event" } });
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+    });
+
+    it("a release in a push pipeline, with no rehearsal variable, still trusts the committed key", () => {
+      const { result, calls } = run({ env: { ...noOverride, CI_PIPELINE_SOURCE: "push" } });
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+      expect(keyOf(calls)).toBe(releaseKey);
+    });
+
+    it("refuses COSIGN_PUBLIC_KEY whenever it is set, pointing at docs/releasing.md", () => {
+      const { result, calls } = run({ env: { ...noOverride, COSIGN_PUBLIC_KEY: releaseKey } });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("COSIGN_PUBLIC_KEY");
+      expect(result.stderr).toContain("docs/releasing.md");
+      expect(result.stderr).toContain("do not create any COSIGN_* variables");
+      expect(calls()).toEqual([]);
+    });
+
+    it("refuses COSIGN_PUBLIC_KEY even beside the rehearsal pair, and even when it is empty", () => {
+      for (const value of ["/some/key.pub", ""]) {
+        const { result, calls } = run({ env: { COSIGN_PUBLIC_KEY: value } });
+        expect(result.status, `COSIGN_PUBLIC_KEY=${JSON.stringify(value)}`).not.toBe(0);
+        expect(result.stderr).toContain("do not create any COSIGN_* variables");
+        expect(calls()).toEqual([]);
+      }
+    });
   });
 
   it("rejects a malformed digest as misconfiguration, not a refusal", () => {

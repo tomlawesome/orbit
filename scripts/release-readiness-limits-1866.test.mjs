@@ -495,6 +495,44 @@ describe("child environment keeps the documented overrides (R5 extras)", () => {
   });
 });
 
+/*
+ * Amendment to the #1231 ruling (2026-11-27), C: a readiness check can never run
+ * under a rehearsal key. release-readiness.mjs is unchanged: it forwards
+ * COSIGN_PUBLIC_KEY (the verifier now refuses it loudly) and forwards neither
+ * rehearsal variable, even when both are in its own environment.
+ */
+describe("the rehearsal variables never reach the evidence verifier (#1231)", () => {
+  const REHEARSAL = { ORBIT_PUBLISH_REHEARSAL: "true", ORBIT_REHEARSAL_PUBLIC_KEY: "fake-placeholder-value" };
+
+  it("forwards COSIGN_PUBLIC_KEY and neither ORBIT_PUBLISH_REHEARSAL nor ORBIT_REHEARSAL_PUBLIC_KEY to verify-validation-evidence.sh", async () => {
+    installFakeDocker();
+    const dir = newRepo();
+    const dump = join(root, `rehearsal-evidence-${counter++}.txt`);
+    writeFileSync(dump, "");
+    writeExec(join(dir, "scripts", "ci", "verify-validation-evidence.sh"), `#!/bin/bash\nenv >> "${dump}"\necho "recorded at 2026-11-10T00:00:00Z"\n`);
+    const before = Object.fromEntries(Object.keys({ ...REHEARSAL, COSIGN_PUBLIC_KEY: "" }).map((name) => [name, process.env[name]]));
+    Object.assign(process.env, REHEARSAL, { COSIGN_PUBLIC_KEY: "fake-placeholder-value" });
+    try {
+      await realLookups({ repoDir: dir, target: "preview" }).evidenceAgeDays();
+    } finally {
+      for (const [name, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+    const names = envNames(dump);
+    expect(names.has("COSIGN_PUBLIC_KEY")).toBe(true);
+    for (const name of Object.keys(REHEARSAL)) expect(names.has(name), `${name} reached the child`).toBe(false);
+  });
+
+  it("names neither rehearsal variable among the variables it forwards", () => {
+    const text = readFileSync(new URL("./release-readiness.mjs", import.meta.url), "utf8");
+    const forwarded = /const CHILD_ENV_NAMES = \[([^\]]*)\]/u.exec(text)?.[1] ?? "";
+    expect(forwarded).toContain('"COSIGN_PUBLIC_KEY"');
+    expect(forwarded).not.toContain("REHEARSAL");
+  });
+});
+
 describe("every wait is bounded (R6)", () => {
   const never = () => new Promise(() => {});
   const FIVE_SECONDS = 5000;

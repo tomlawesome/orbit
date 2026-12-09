@@ -183,5 +183,7 @@ describe("W-R1 (#1848): the conditional rotate on the client", () => {
     const workspace = await import("../../web/src/lib/data/workspace.js");
     expect(workspace.ROTATE_LIMITED).toBe("not rotated — rotated too often lately. your address is unchanged; try again later");
     expect(workspace.ROTATE_NOT_CONFIRMED).toBe("rotate not confirmed — your address still reads the same. try again");
+    /* #1384 row 8: the browser's two requests got no answer; Orbit's link to the relay is not what failed */
+    expect(workspace.ROTATE_UNKNOWN).toBe("rotate not confirmed — Orbit didn't answer. reload to see your address");
   });
 });

@@ -5,6 +5,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 /*
  * Picking a theme on the home desk's account card must behave like every
  * other theme pick: the page changes, the server is told (savePreferences),
@@ -38,7 +40,7 @@ afterEach(() => vi.restoreAllMocks());
  */
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const web = createRequire(path.join(ROOT, "web/package.json"));
-const { compile } = web("svelte/compiler");
+const compile = await svelteCompile({ recipes: ["named"] });
 const url = (/** @type {string} */ file) => pathToFileURL(file).href;
 /** @type {string} */
 let dir;

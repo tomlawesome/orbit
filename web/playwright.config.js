@@ -93,7 +93,7 @@ export default defineConfig({
    */
   projects: [
     { name: "fidelity", workers: 1,
-      testIgnore: ["**/launch-timing.spec.js", "**/door-reveal-timing.spec.js", "**/pocket-measure.spec.js", "**/tour-pocket-webkit.spec.js"] },
+      testIgnore: ["**/launch-timing.spec.js", "**/door-reveal-timing.spec.js", "**/pocket-measure.spec.js", "**/tour-pocket-webkit.spec.js", "**/ring-faults.spec.js", "**/clock-settle.spec.js"] },
     { name: "launch-timing", workers: 1, testMatch: "**/launch-timing.spec.js" },
     /* the door's first light, timed (2026-10-06 ruling: button by 2s,
        sunrise by 3.5s): a measurement like launch-timing, so outside the
@@ -136,7 +136,7 @@ export default defineConfig({
        phone at a time, as `fidelity` itself; fullyParallel so a CI shard splits by test and not by file (#1546); the played film is ~1:42 under
        reduced motion, so the per-test limit is set by the spec. */
     { name: "pocket-webkit", workers: 1, fullyParallel: true,
-      testMatch: ["**/tour-pocket-webkit.spec.js", "**/pocket-belong-drawer.spec.js"],
+      testMatch: ["**/tour-pocket-webkit.spec.js", "**/pocket-belong-drawer.spec.js", "**/ring-faults.spec.js", "**/clock-settle.spec.js"],
       use: { browserName: "webkit", isMobile: true, hasTouch: true, deviceScaleFactor: 2,
         viewport: { width: 390, height: 844 } } },
     /* The rig (#1614, ADR-0039): the cheapest runner that proves a front-end

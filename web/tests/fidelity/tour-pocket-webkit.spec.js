@@ -3,6 +3,9 @@ import { expect, test } from "@playwright/test";
 import { THEME_PACKS } from "../../src/lib/theme.js";
 import { installFilmEnded } from "./film-ended.js";
 import { finiteMotionSettled } from "./finite-motion.js";
+import { installRingFaults } from "./ring-faults.js";
+import { finiteCssEnded, settledOnClock } from "./clock-settle.js";
+import { installPillMotion, PILL_ARRIVE_MS, restedPill } from "./pill-motion.js";
 import { APP } from "./pocket-states.js";
 
 
@@ -216,39 +219,10 @@ function sample() {
       break;
     }
   }
-  /* Every ring must be the outline of something real: the film's own
-     account (`__lit`, vocabulary.js's litBoxes) gives each ring beside the
-     box of the element it was drawn round as it measures NOW — the two must
-     agree to a pixel, the element must still be in the document and shown,
-     and no ring may be up that the film does not account for (one left
-     behind by a screen change). The rings' own frame after a scroll is
-     allowed for by the caller (two samples running). */
-  const rings = [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("#orbit-tour-film .tourfilm-ring"))]
-    .filter((r) => r.style.opacity !== "0");
-  /** @type {{ ring: {x:number,y:number,w:number,h:number}, target: {x:number,y:number,w:number,h:number}, connected: boolean, shown: boolean, sel: string }[]} */
-  const lit = /** @type {any} */ (window).__lit?.() ?? [];
-  if (rings.length > lit.length) faults.push(`${rings.length - lit.length} ring(s) the film does not account for`);
-  for (const one of lit) {
-    const where = `${one.sel} at ${Math.round(one.ring.x)},${Math.round(one.ring.y)} ${Math.round(one.ring.w)}x${Math.round(one.ring.h)}`;
-    if (!one.connected) { faults.push(`a ring round an element no longer in the document: ${where}`); continue; }
-    if (one.ring.w < 1 || one.ring.h < 1 || one.target.w < 1 || one.target.h < 1) { faults.push(`a ring round nothing (0x0): ${where}`); continue; }
-    const off = one.ring.x + one.ring.w <= 0 || one.ring.y + one.ring.h <= 0 || one.ring.x >= window.innerWidth || one.ring.y >= window.innerHeight;
-    if (off) continue; /* a control the page has scrolled away is not on the screen to mislead */
-    if (!one.shown) faults.push(`a ring round something a reader cannot see: ${where}`);
-    const drift = Math.max(Math.abs(one.ring.x - one.target.x), Math.abs(one.ring.y - one.target.y),
-      Math.abs(one.ring.w - one.target.w), Math.abs(one.ring.h - one.target.h));
-    /* The ring growing out of the dot (vocabulary.js's growInto, 200ms) is
-       the design's own motion, not a ring in the wrong place: a ring with
-       that animation still running is in transit. */
-    const el = rings.find((r) => { const b = r.getBoundingClientRect(); return Math.abs(b.left - one.ring.x) < 0.5 && Math.abs(b.top - one.ring.y) < 0.5; });
-    if (el && el.getAnimations().some((a) => !(a instanceof CSSTransition) && a.playState === "running")) continue;
-    /* Likewise the control pressing itself (vocabulary.js's press, 240ms):
-       the ring follows it frame by frame, and a starved browser's frame
-       can be a tenth of a second late. */
-    if ([...document.querySelectorAll(one.sel)].some((t) => t.getAnimations().some((a) => !(a instanceof CSSTransition) && a.playState === "running"))) continue;
-    /* 2px is the lift: the control rises 2px inside its ring (applyLift). */
-    if (drift > 2.5) faults.push(`a ring ${Math.round(drift)}px off its element: ${where}`);
-  }
+  /* The rings: ring-faults.js, put in the page by openFilm. */
+  const ringCheck = /** @type {any} */ (window).__ringFaults;
+  if (typeof ringCheck !== "function") faults.push("the ring check is not installed (installRingFaults)");
+  else faults.push(...ringCheck());
   const reading = /** @type {any} */ (window).__reading?.();
   return {
     faults,
@@ -327,6 +301,8 @@ async function openFilm(page, { fakeClock = true } = {}) {
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
   page.on("pageerror", (error) => errors.push(error.message));
   await installFilmEnded(page);
+  await installRingFaults(page);
+  await installPillMotion(page);
   /* #1895: this headless WebKit has no push service, and on a desk context
      (which, unlike an isMobile one, exposes PushManager) the first
      `pushManager.getSubscription()` blocks the page's main thread for good.
@@ -356,33 +332,29 @@ async function openFilm(page, { fakeClock = true } = {}) {
  */
 async function settled(page) {
   if (!CLOCKED.has(page)) { await finiteMotionSettled(page); return; }
-  /* its frames are the faked clock's: step it along until the wait ends. The
-     steps outlast the page-side 20 s bound (finite-motion.js) by 2 s, so a
-     wait that cannot end ends by that bound's own answer, not a test timeout */
-  let done = false;
-  const wait = finiteMotionSettled(page).finally(() => { done = true; });
-  for (let i = 0; i < 440 && !done; i++) {
-    await page.clock.fastForward(50);
-    /* CSS animations and transitions run on the real document timeline, which
-       the faked clock does not move: letting the finite ones end between steps
-       keeps the film from running far ahead of what the sampler sees */
-    await finiteCssEnded(page);
-  }
-  await wait;
+  /* its frames are the faked clock's: clock-settle.js steps it along. When
+     the page's watch (#1973) says its moment has come, the stepping stops,
+     the test acts, and the settle carries on to rest as before */
+  while ((await settledOnClock(page, { stopWhen: WATCH.get(page)?.when ?? null })) === "stopped") await serveWatch(page);
 }
 
-/** Resolves once every finite CSS animation or transition now running has ended (their own end event).
+/** A moment a test must act in, per page (#1973): `when` is an in-page
+ *  predicate, `act` what the test does then. Every settle and every wait on
+ *  the faked clock stops stepping for it, so the film cannot be stepped
+ *  past it. It is served once, then gone.
+ *  @type {WeakMap<import("@playwright/test").Page, { when: () => unknown, act: () => Promise<void> }>} */
+const WATCH = new WeakMap();
+
+/** Acts on the page's watch if its moment is now; whether it did.
  *  @param {import("@playwright/test").Page} page */
-const finiteCssEnded = (page) => page.evaluate(async () => {
-  /* one rendered frame first, so a transition the step just triggered exists; a 1 ms animation on
-     the document timeline ends on a real frame (the film's clock fires requestAnimationFrame only
-     when a step runs it, so it cannot be the frame here) */
-  await document.documentElement.animate([{}, {}], 1).finished;
-  await Promise.all(document.getAnimations()
-    .filter((a) => a.playState === "running" && Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
-    .map((a) => a.finished.catch(() => {})));
-});
-// Verified only in Chromium here; it still needs a WebKit run in CI.
+async function serveWatch(page) {
+  const watch = WATCH.get(page);
+  if (!watch || !(await page.evaluate(watch.when))) return false;
+  WATCH.delete(page);
+  await watch.act();
+  return true;
+}
+
 
 /**
  * THE FILM RUNS ON THE PAGE'S FAKED CLOCK (#1914). `openFilm` installs
@@ -419,6 +391,7 @@ async function waitFor(page, fn, arg, { timeout = 30_000, cssEnds = false } = {}
     if (spent >= timeout) throw new Error(`not reached in ${timeout} ms of the film's own time`);
     await page.clock.fastForward(120);
     if (cssEnds) await finiteCssEnded(page);
+    await serveWatch(page);
   }
 }
 
@@ -442,17 +415,17 @@ async function runClockToHold(page, mark, cap = 400_000) {
   }
 }
 
-/** The pill at rest: not between places (20s at most for a move that never
- *  arrives, which the sample after it then reports as a fault), then the
- *  page settled.
+/** The pill at rest: not between places (pill-motion.js, PILL_ARRIVE_MS at
+ *  most for a move that never arrives, which the sample after it then
+ *  reports as a fault), then the page settled.
  *  @param {import("@playwright/test").Page} page */
 async function pillSettled(page) {
   await waitFor(page, () => {
     const pill = document.getElementById("orbit-tour-transport");
     if (!pill) return true;
-    return pill.style.opacity !== "0"
-      && !pill.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === "opacity" && (a.playState === "running" || a.pending));
-  }, null, { timeout: 20_000, cssEnds: true }).catch(() => {});
+    const w = /** @type {any} */ (window);
+    return w.__pillMotion(w.__readPill(pill)) === "still";
+  }, null, { timeout: PILL_ARRIVE_MS, cssEnds: true }).catch(() => {});
   await settled(page);
 }
 
@@ -504,9 +477,10 @@ function sampleTransport() {
   const state = `${pill.className || "home"}`;
   /* A pill fading between its places (transport.js's moveDock: out at the
      old place, in at the new) is moving, not faint — unless it stays that
-     way, which the caller times. */
-  const moving = pill.style.opacity === "0"
-    || pill.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === "opacity" && (a.playState === "running" || a.pending));
+     way, which the caller times. pill-motion.js says which (#1974). */
+  const motion = /** @type {any} */ (window).__pillMotion;
+  if (typeof motion !== "function") faults.push("the pill check is not installed (installPillMotion)");
+  const moving = typeof motion === "function" && motion(/** @type {any} */ (window).__readPill(pill)) === "moving";
   if (opacity < 0.95) faults.push(`pill ${moving ? "moving between places" : "faint"} (opacity ${opacity.toFixed(2)}, ${state})`);
   /* In front: whatever answers a hit test on the pill must be the pill. */
   /** @type {[number, number, string][]} */
@@ -764,6 +738,27 @@ test.describe("the pocket film in WebKit (#1174)", () => {
       let tapTook = false;
       /** @type {string | null} */
       let tapRead = null;
+      const CHIP = '#pocket-entry .pc-chip[data-imp="low"]';
+      const tapChip = async () => {
+        tapped = true;
+        await page.locator(CHIP).tap({ force: true });
+        /* read at once, before the film moves on and off the form; null when
+           the chip is gone, which is asserted below and not read as "not pressed" */
+        tapRead = await page.evaluate((sel) => document.querySelector(sel)?.getAttribute("aria-pressed") ?? null, CHIP);
+        tapTook = tapRead === "true";
+      };
+      /* #1973: a settle or a wait can step the faked clock past the film's
+         whole stay on the form, so the tap is also a watch that every one of
+         them stops for: the reader taps the moment the chip is drawn */
+      WATCH.set(page, {
+        when: () => {
+          const w = /** @type {any} */ (window);
+          const at = w.__reading?.()?.chapter ?? -1;
+          return w.__chapters?.[at]?.id === "add" && location.pathname === "/create"
+            && Boolean(document.querySelector('#pocket-entry .pc-chip[data-imp="low"]'));
+        },
+        act: tapChip,
+      });
       let done = false;
       let samples = 0;
       let barSeen = false;
@@ -813,13 +808,14 @@ test.describe("the pocket film in WebKit (#1174)", () => {
           /** @type {any} */
           let restedDetail = null;
           if (!s.ended && s.faults.some((f) => !isOver(f))) {
-            for (let round = 0; round < 3; round++) {
-              await pillSettled(page);
-              const rested = await page.evaluate(sampleTransport);
-              pillFaults = rested && !rested.ended ? rested.faults.filter((f) => !isOver(f)) : [];
-              restedDetail = rested && !rested.ended ? rested.detail : null;
-              if (!pillFaults.some((f) => f.startsWith("pill moving"))) break;
-            }
+            pillFaults = await restedPill({
+              settle: () => pillSettled(page),
+              sample: async () => {
+                const rested = await page.evaluate(sampleTransport);
+                restedDetail = rested && !rested.ended ? rested.detail : null;
+                return { faults: rested && !rested.ended ? rested.faults.filter((f) => !isOver(f)) : [] };
+              },
+            });
           }
           pillFaults = [...over, ...pillFaults];
           const seen = [...pillFaults, ...(m?.faults ?? [])];
@@ -857,14 +853,9 @@ test.describe("the pocket film in WebKit (#1174)", () => {
              one can only be the reader's tap getting through. The suggestion
              chip this used went with item types (#1468, ADR-0044). */
           if (!tapped && chapterIds[s.chapter] === "add" && s.url === "/create") {
-            const chip = page.locator('#pocket-entry .pc-chip[data-imp="low"]');
-            if (await chip.count()) {
-              tapped = true;
-              await chip.tap({ force: true });
-              /* read at once, before the film moves on and off the form; null when
-                 the chip is gone, which is asserted below and not read as "not pressed" */
-              tapRead = await page.evaluate(() => document.querySelector('#pocket-entry .pc-chip[data-imp="low"]')?.getAttribute("aria-pressed") ?? null);
-              tapTook = tapRead === "true";
+            if (await page.locator(CHIP).count()) {
+              WATCH.delete(page);
+              await tapChip();
               await settled(page);
             }
           }

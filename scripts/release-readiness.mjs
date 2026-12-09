@@ -34,6 +34,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parseVersion } from "./calculate-version.mjs";
+import { EXIT_ONLY_PACKAGE_UPDATES, PACKAGE_UPDATE_MARKER } from "./sidecar-pins.mjs";
+import { FETCH_TIMEOUT_MS, MAX_JSON_BYTES, errorText, fetchJson } from "./bounded-fetch.mjs";
+import { CI_COMPOSE_FILES, browserUnreachable, composeServiceChange } from "./classify-changed-paths.mjs";
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -59,13 +62,19 @@ export const MAIN_CHECKS = Object.freeze([
   "evidence-window",
 ]);
 
-/** The jobs that must be green on a dev pipeline with the source branch's tree. */
-export const SLOW_GATES = Object.freeze(["screens_chromium", "smoke", "fast", "fast_coverage"]);
+/**
+ * The jobs that must be green before a promotion into preview, in two kinds
+ * judged separately (#1953, ADR-0050): the browser gates may stand on an
+ * earlier dev pipeline whose tree differs only in paths the browsers cannot
+ * reach; the fast gates need a dev pipeline with exactly the source tree.
+ */
+export const BROWSER_GATES = Object.freeze(["screens_chromium", "smoke"]);
+export const FAST_GATES = Object.freeze(["fast", "fast_coverage"]);
+export const SLOW_GATES = Object.freeze([...BROWSER_GATES, ...FAST_GATES]);
 // Time limits (#1860 review): a hung registry, API or script fails its check.
 export const SCRIPT_TIMEOUT_MS = 10 * 60 * 1000;
 export const GIT_TIMEOUT_MS = 2 * 60 * 1000;
-export const FETCH_TIMEOUT_MS = 30 * 1000;
-export const MAX_JSON_BYTES = 8 * 1024 * 1024;
+export { FETCH_TIMEOUT_MS, MAX_JSON_BYTES, fetchJson };
 // The GitHub mirror whose owner holds GHCR's image and the handoff repository.
 export const GITHUB_REPOSITORY = "tomlawesome/orbit";
 export const EVIDENCE_WINDOW_DAYS = 7;
@@ -74,8 +83,6 @@ export const RECORD_DIR = "docs/releases";
 export const GUIDE_CHANGED = "guide changed; re-read docs/releasing.md and regenerate the record";
 
 const STEP_STATUSES = new Set(["done", "not-needed", "after-merge"]);
-
-const errorText = (error) => (error instanceof Error ? error.message : String(error));
 
 // --- checks -----------------------------------------------------------------
 
@@ -157,34 +164,108 @@ function checkUpgradeMatrix(state) {
     : { ok: false, message: problems.join("; ") };
 }
 
-function checkSlowGates(jobs) {
-  if (!Array.isArray(jobs)) {
-    return {
-      ok: false,
-      message:
-        "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, fast and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly) on this exact commit, then re-run this check",
-    };
-  }
-  // A parallel job is named "name i/n"; every shard counts.
-  const base = (name) => String(name).replace(/ \d+\/\d+$/u, "");
+const NO_SLOW_GATES_PIPELINE =
+  "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, fast and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly) on this exact commit, then re-run this check";
+
+// A parallel job is named "name i/n"; every shard counts.
+const jobBase = (name) => String(name).replace(/ \d+\/\d+$/u, "");
+const ranGates = (jobs, gates) => gates.every((gate) => jobs.some((job) => jobBase(job.job) === gate));
+const listed = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join(""));
+const pipelineText = (pipeline) => `pipeline ${pipeline.id} (${pipeline.url})`;
+
+function isSettled(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    value.pipeline !== null &&
+    typeof value.pipeline === "object" &&
+    Array.isArray(value.jobs)
+  );
+}
+
+/** What is wrong with the gates on one settled pipeline, as short phrases. */
+function gateProblems(jobs, gates, { rig }) {
   const problems = [];
-  for (const gate of SLOW_GATES) {
-    const runs = jobs.filter((job) => base(job.job) === gate);
+  for (const gate of gates) {
+    const runs = jobs.filter((job) => jobBase(job.job) === gate);
     if (runs.length === 0) problems.push(`${gate} did not run`);
     else {
       const bad = runs.filter((job) => job.status !== "success");
       if (bad.length > 0) problems.push(`${gate} is ${[...new Set(bad.map((job) => job.status))].join("/")}`);
     }
   }
-  for (const job of jobs) {
-    if (/^rig_/u.test(base(job.job)) && job.status === "failed") problems.push(`${job.job} failed`);
+  if (rig) {
+    for (const job of jobs) {
+      if (/^rig_/u.test(jobBase(job.job)) && job.status === "failed") problems.push(`${job.job} failed`);
+    }
   }
-  return problems.length === 0
-    ? { ok: true, message: "screens_chromium, smoke, fast and fast_coverage are green on a dev pipeline with this tree" }
-    : {
-        ok: false,
-        message: `the newest dev pipeline with this tree is not green: ${problems.join(", ")}. Fix it on dev and re-run the nightly browser pipeline on the new commit`,
-      };
+  return problems;
+}
+
+/**
+ * Judges the slow-gates lookup: `{ browser, fast, rejected, unread }`, each
+ * settled kind naming the pipeline it stands on (#1953 build note). Anything
+ * else, a missing `unread` key included, is "no pipeline found".
+ */
+function checkSlowGates(gates) {
+  const shaped =
+    gates !== null &&
+    typeof gates === "object" &&
+    !Array.isArray(gates) &&
+    ["browser", "fast", "rejected", "unread"].every((key) => Object.hasOwn(gates, key)) &&
+    (gates.browser === null || isSettled(gates.browser)) &&
+    (gates.fast === null || isSettled(gates.fast));
+  if (!shaped) return { ok: false, message: NO_SLOW_GATES_PIPELINE };
+  const { browser, fast, rejected, unread } = gates;
+  const rejectedText =
+    rejected && typeof rejected === "object" && rejected.pipeline
+      ? `the newest earlier dev pipeline, ${pipelineText(rejected.pipeline)} at ${rejected.pipeline.sha}, was not accepted for the browser gates because ${rejected.reaching} can reach them`
+      : null;
+  // #1953 ruling (note 74840): a newer dev run whose commit is not in the
+  // checkout cannot be judged, so the check fails closed at it.
+  const unreadText =
+    unread && typeof unread === "object" && unread.pipeline
+      ? `dev ${pipelineText(unread.pipeline)} at ${unread.pipeline.sha} is a newer run this check cannot read, because its commit is not in this checkout, and the check does not look past a run it cannot read (ADR-0050); fetch dev`
+      : null;
+  if (!browser && !fast) {
+    const extra = [rejectedText, unreadText].filter(Boolean);
+    return { ok: false, message: [NO_SLOW_GATES_PIPELINE, ...extra].join("; ") };
+  }
+
+  const failures = [];
+  if (browser) {
+    const problems = gateProblems(browser.jobs, BROWSER_GATES, { rig: true });
+    if (problems.length > 0) failures.push(`${pipelineText(browser.pipeline)}, accepted for ${listed(BROWSER_GATES)}, is not green: ${problems.join(", ")}`);
+  }
+  if (fast) {
+    const problems = gateProblems(fast.jobs, FAST_GATES, { rig: false });
+    if (problems.length > 0) failures.push(`${pipelineText(fast.pipeline)}, accepted for ${listed(FAST_GATES)}, is not green: ${problems.join(", ")}`);
+  }
+  const unproven = [];
+  if (!browser) {
+    unproven.push(
+      unreadText
+        ? `${listed(BROWSER_GATES)} are unproven: ${unreadText}${rejectedText ? `; ${rejectedText}` : ""}`
+        : `${listed(BROWSER_GATES)} are unproven: no dev pipeline has this tree, or an earlier one from the last ${EVIDENCE_WINDOW_DAYS} days differing only in paths the browsers cannot reach (ADR-0050), and ran them; run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly)${rejectedText ? `; ${rejectedText}` : ""}`,
+    );
+  }
+  if (!fast) {
+    unproven.push(`${listed(FAST_GATES)} are unproven: no dev pipeline with exactly this tree ran them; run a pipeline on dev on this exact commit`);
+  }
+  if (failures.length > 0 || unproven.length > 0) {
+    const parts = [];
+    if (failures.length > 0) parts.push(`${failures.join("; ")}. Fix it on dev and re-run the nightly browser pipeline on the new commit`);
+    if (unproven.length > 0) parts.push(`${unproven.join("; ")}, then re-run this check`);
+    return { ok: false, message: parts.join(". ") };
+  }
+  if (browser.match === "exact") {
+    return { ok: true, message: "screens_chromium, smoke, fast and fast_coverage are green on a dev pipeline with this tree" };
+  }
+  const paths = Array.isArray(browser.unreachable) ? browser.unreachable : [];
+  return {
+    ok: true,
+    message: `${listed(BROWSER_GATES)} are green on the earlier dev ${pipelineText(browser.pipeline)} at ${browser.pipeline.sha}, whose tree differs from this one only in paths the browsers cannot reach (ADR-0050): ${paths.join(", ")}; ${listed(FAST_GATES)} are green on dev ${pipelineText(fast.pipeline)} with this tree`,
+  };
 }
 
 function checkReleaseRecord(version, record, guideBlob, guideSteps) {
@@ -285,13 +366,26 @@ export async function runReadiness({ target, repoDir, lookups }) {
             ok: false,
             message: "the base image pin is not current (scripts/check-base-image-current.sh): re-pin the Dockerfile's FROM on dev, or rebuild orbit-base-image, then re-run",
           },
-    "sidecar-pins": async () =>
-      (await lookups.sidecarPinsCurrent())
+    "sidecar-pins": async () => {
+      const current = await lookups.sidecarPinsCurrent();
+      // #1996: a lookup may report `{ packageUpdates }` -- unexcepted package
+      // updates inside unmoved tags and nothing else -- which passes with a
+      // warning. `true` is current and anything else fails, as before.
+      if (current && typeof current === "object" && Array.isArray(current.packageUpdates) && current.packageUpdates.length > 0) {
+        const named = current.packageUpdates.map((update) => `${update.package} ${update.installedVersion} -> ${update.availableVersion} in ${update.image}`).join("; ");
+        return {
+          ok: true,
+          warning: true,
+          message: `WARNING: ${current.packageUpdates.length} package update(s) inside unmoved pinned tags have no named exception: ${named}. The pinned images are unchanged, so this does not block the promotion (the image scan blocks known vulnerabilities); the scheduled sidecar freshness check will fail until each has a stale-package exception in .github/supply-chain-policy.json`,
+        };
+      }
+      return current === true
         ? { ok: true, message: "the sidecar pins are current" }
         : {
             ok: false,
             message: "the sidecar pins are not current (node scripts/sidecar-pins.mjs check --packages): run node scripts/sidecar-pins.mjs sync on dev and merge the re-pin",
-          },
+          };
+    },
     "upgrade-matrix": async () => checkUpgradeMatrix((await lookups.upgradeMatrix()) ?? {}),
     "slow-gates-green": async () => checkSlowGates(await lookups.slowGates()),
     "release-record": async () => {
@@ -326,8 +420,8 @@ export async function runReadiness({ target, repoDir, lookups }) {
   const results = [];
   for (const id of ids) {
     try {
-      const { ok, message } = await checks[id]();
-      results.push({ id, ok: ok === true, message: String(message) });
+      const { ok, message, warning } = await checks[id]();
+      results.push({ id, ok: ok === true, message: String(message), ...(ok === true && warning === true ? { warning: true } : {}) });
     } catch (error) {
       results.push({ id, ok: false, message: `could not check: ${errorText(error) || "unknown error"}` });
     }
@@ -461,75 +555,6 @@ function scriptTail(result) {
   return `${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim().split("\n").filter(Boolean).slice(-3).join(" | ");
 }
 
-/**
- * GET a JSON body with a time limit that runs until the body is read and a size
- * cap counted as bytes arrive. `what` names the call in errors; the URL's query
- * and the headers are never in them.
- */
-export async function fetchJson(url, headers, what, { timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_JSON_BYTES } = {}) {
-  const signal = AbortSignal.timeout(timeoutMs);
-  const timedOut = () => new Error(`${what} did not answer within ${timeoutMs / 1000}s`);
-  const tooBig = () => new Error(`${what} sent more than the ${maxBytes}-byte cap`);
-  // A stub or a stalled socket may ignore the signal, so every wait also races it.
-  const limited = (promise) =>
-    new Promise((resolve, reject) => {
-      if (signal.aborted) return reject(timedOut());
-      const onAbort = () => reject(timedOut());
-      signal.addEventListener("abort", onAbort, { once: true });
-      promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
-    });
-  const notJson = () => new Error(`${what} sent a body that is not JSON`);
-  const isTimeout = (error) => error?.name === "TimeoutError" || error?.name === "AbortError";
-  let response;
-  try {
-    response = await limited(fetch(url, { headers, signal }));
-  } catch (error) {
-    if (isTimeout(error) || signal.aborted) throw timedOut();
-    throw new Error(`${what} could not be reached: ${errorText(error)}`);
-  }
-  if (!response.ok) throw new Error(`${what} answered ${response.status}`);
-  const declared = Number(response.headers?.get?.("content-length"));
-  if (declared > maxBytes) throw new Error(`${what} sent ${declared} bytes, over the ${maxBytes}-byte cap`);
-  if (!response.body || typeof response.body.getReader !== "function") {
-    // No body stream (a stub that only parses): check the size after parsing.
-    let body;
-    try {
-      body = await limited(response.json());
-    } catch (error) {
-      if (error instanceof SyntaxError) throw notJson();
-      if (isTimeout(error) || signal.aborted || error?.message === timedOut().message) throw timedOut();
-      throw new Error(`${what} could not be read: ${errorText(error)}`);
-    }
-    if (Buffer.byteLength(JSON.stringify(body) ?? "") > maxBytes) throw tooBig();
-    return body;
-  }
-  const reader = response.body.getReader();
-  const chunks = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await limited(reader.read());
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        reader.cancel().catch(() => {});
-        throw tooBig();
-      }
-      chunks.push(value);
-    }
-  } catch (error) {
-    if (error?.message === tooBig().message) throw error;
-    reader.cancel().catch(() => {});
-    if (isTimeout(error) || signal.aborted || error?.message === timedOut().message) throw timedOut();
-    throw new Error(`${what} could not be read: ${errorText(error)}`);
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } catch {
-    throw notJson();
-  }
-}
-
 /** The handoff repository's name, from the publish workflow (a non-secret source; #1824). */
 export function handoffRepository(repoDir) {
   const workflow = readFileSync(join(repoDir, ".github", "workflows", "publish-from-gitlab.yml"), "utf8");
@@ -559,7 +584,54 @@ function gitlabApi(repoDir, remote) {
   return { get };
 }
 
-async function newestSameTreeDevPipelineJobs({ repoDir, remote, sourceSha }) {
+const COMMIT_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
+
+/** A file's text at a commit, or null when the commit's tree has no such file. Git failing throws. */
+function fileAt(repoDir, sha, path) {
+  if (git(repoDir, ["ls-tree", "--name-only", sha, "--", path]) === "") return null;
+  const result = runWithLimit("git", ["show", `${sha}:${path}`], { cwd: repoDir, timeout: GIT_TIMEOUT_MS });
+  if (result.status !== 0) throw new Error(`git show ${path} failed at ${sha}`);
+  return result.stdout;
+}
+
+/**
+ * Whether the browser gates can tell `candidateSha`'s tree from the source's
+ * (#1953): every differing path, from git, judged by browserUnreachable, with
+ * docker-compose.yml judged per service. Returns { unreachable, reaching },
+ * both ready to print; `reaching` is the first reaching path or null.
+ */
+function browserReach(repoDir, candidateSha, sourceSha) {
+  const paths = git(repoDir, ["diff", "--no-renames", "--name-only", candidateSha, sourceSha]).split("\n").filter(Boolean);
+  let compose;
+  if (paths.includes("docker-compose.yml")) {
+    const otherComposeTexts = [candidateSha, sourceSha].flatMap((sha) => CI_COMPOSE_FILES.map((path) => fileAt(repoDir, sha, path)));
+    compose = composeServiceChange(fileAt(repoDir, candidateSha, "docker-compose.yml"), fileAt(repoDir, sourceSha, "docker-compose.yml"), {
+      otherComposeTexts: otherComposeTexts.filter((text) => text !== null),
+    });
+  }
+  const verdict = browserUnreachable(paths, { compose });
+  const first = verdict.reaching[0];
+  return {
+    unreachable: verdict.unreachable.map((path) => (path === "docker-compose.yml" ? `${path} [${compose.services.join(", ")}]` : path)),
+    reaching: first === undefined ? null : first === "docker-compose.yml" && compose ? `${first} (${compose.reason})` : first,
+  };
+}
+
+/**
+ * The slow-gates evidence for the source tree (#1953 build note): dev's recent
+ * pipelines, newest first, each kind of gate settled by the first pipeline
+ * that ran it and whose tree that kind cannot tell from the source's. Same
+ * tree (ref dev, or a merge request into dev): either kind. Different tree:
+ * the browser gates only, from a ref-dev pipeline created within
+ * EVIDENCE_WINDOW_DAYS whose commit is in the checkout and whose every
+ * differing path the browsers cannot reach. Fail closed (#1953 ruling, note
+ * 74840): the first such candidate whose commit is not in the checkout (or
+ * whose sha is not a commit id), met before the browser gates are settled, is
+ * recorded as `unread` and no later candidate may settle the browser gates;
+ * the walk goes on for the fast gates, which use the API alone. Never fetches.
+ * Returns `{ browser, fast, rejected, unread }`.
+ */
+async function slowGateEvidence({ repoDir, remote, sourceSha }) {
   const api = gitlabApi(repoDir, remote);
   const [onDev, onMergeRequests] = await Promise.all([
     api.get("/pipelines?ref=dev&order_by=id&sort=desc&per_page=40"),
@@ -567,30 +639,58 @@ async function newestSameTreeDevPipelineJobs({ repoDir, remote, sourceSha }) {
   ]);
   const candidates = [...onDev, ...onMergeRequests].sort((a, b) => b.id - a.id);
   const targets = new Map();
-  for (const pipeline of candidates) {
-    const mr = /^refs\/merge-requests\/(\d+)\//u.exec(pipeline.ref ?? "");
-    if (mr) {
-      if (!targets.has(mr[1])) targets.set(mr[1], (await api.get(`/merge_requests/${mr[1]}`)).target_branch);
-      if (targets.get(mr[1]) !== "dev") continue;
-    } else if (pipeline.ref !== "dev") continue;
-    const compare = await api.get(
-      `/repository/compare?from=${pipeline.sha}&to=${sourceSha}&straight=true`,
-    );
-    if ((compare.diffs ?? []).length > 0) continue;
+  const readJobs = async (pipeline) => {
     const jobs = [];
     for (let page = 1; page <= 10; page += 1) {
       const batch = await api.get(`/pipelines/${pipeline.id}/jobs?per_page=100&page=${page}`);
       jobs.push(...batch);
       if (batch.length < 100) break;
     }
-    const named = jobs.map((job) => ({ job: job.name, status: job.status }));
-    // A same-tree pipeline that never ran the slow gates (an ordinary merge
-    // request into dev) is no evidence either way: look further back.
-    if (!SLOW_GATES.every((gate) => named.some((job) => job.job.replace(/ \d+\/\d+$/u, "") === gate))) continue;
     process.stderr.write(`slow gates: read pipeline ${pipeline.id} (${pipeline.web_url ?? pipeline.sha})\n`);
-    return named;
+    return jobs.map((job) => ({ job: job.name, status: job.status }));
+  };
+  let browser = null;
+  let fast = null;
+  let rejected = null;
+  let unread = null;
+  for (const pipeline of candidates) {
+    if ((browser || unread) && fast) break;
+    const mr = /^refs\/merge-requests\/(\d+)\//u.exec(pipeline.ref ?? "");
+    if (mr) {
+      if (!targets.has(mr[1])) targets.set(mr[1], (await api.get(`/merge_requests/${mr[1]}`)).target_branch);
+      if (targets.get(mr[1]) !== "dev") continue;
+    } else if (pipeline.ref !== "dev") continue;
+    const ref = { id: pipeline.id, url: pipeline.web_url ?? `pipeline ${pipeline.id}`, sha: pipeline.sha };
+    const compare = await api.get(
+      `/repository/compare?from=${pipeline.sha}&to=${sourceSha}&straight=true`,
+    );
+    if ((compare.diffs ?? []).length === 0) {
+      // A same-tree pipeline that ran neither kind (an ordinary merge request
+      // into dev) is no evidence either way: look further back.
+      const jobs = await readJobs(pipeline);
+      if (!browser && !unread && ranGates(jobs, BROWSER_GATES)) browser = { pipeline: ref, match: "exact", unreachable: [], jobs };
+      if (!fast && ranGates(jobs, FAST_GATES)) fast = { pipeline: ref, jobs };
+      continue;
+    }
+    // A merge-request pipeline runs the branch's own CI file (ADR-0042 section
+    // 1), so only a pipeline on dev itself counts for the relaxed match.
+    if (browser || unread || mr) continue;
+    if (!(daysSince(pipeline.created_at) <= EVIDENCE_WINDOW_DAYS)) continue;
+    if (!COMMIT_SHA.test(String(pipeline.sha)) || !gitSucceeds(repoDir, ["cat-file", "-e", `${pipeline.sha}^{commit}`])) {
+      process.stderr.write(`slow gates: stopped at pipeline ${pipeline.id} for the browser gates: its commit ${pipeline.sha} is not in this checkout\n`);
+      unread = { pipeline: ref };
+      continue;
+    }
+    const reach = browserReach(repoDir, pipeline.sha, sourceSha);
+    if (reach.reaching !== null) {
+      process.stderr.write(`slow gates: pipeline ${pipeline.id} not accepted for the browser gates: ${reach.reaching} can reach them\n`);
+      rejected ??= { pipeline: ref, reaching: reach.reaching };
+      continue;
+    }
+    const jobs = await readJobs(pipeline);
+    if (ranGates(jobs, BROWSER_GATES)) browser = { pipeline: ref, match: "relaxed", unreachable: reach.unreachable, jobs };
   }
-  return null;
+  return { browser, fast, rejected, unread };
 }
 
 function resolveDigest(reference) {
@@ -650,8 +750,14 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
       return result.status === 0 || result.status === 3;
     },
     sidecarPinsCurrent: async () => {
-      const result = runWithLimit(process.execPath, [join(repoDir, "scripts", "sidecar-pins.mjs"), "check", "--packages"], { cwd: repoDir, env: scriptEnv() });
+      const result = runWithLimit(process.execPath, [join(repoDir, "scripts", "sidecar-pins.mjs"), "check", "--packages", "--warn-package-updates"], { cwd: repoDir, env: scriptEnv() });
       if (result.status === 2) throw new Error(`sidecar-pins.mjs could not check every image: ${scriptTail(result)}`);
+      if (result.status === EXIT_ONLY_PACKAGE_UPDATES) {
+        // Exit 3 only ever means unexcepted package updates in unmoved tags (#1996). A missing or unreadable findings line is a failure, never a pass.
+        const line = String(result.stdout ?? "").split("\n").find((text) => text.startsWith(PACKAGE_UPDATE_MARKER));
+        const updates = line ? parsePackageUpdates(line.slice(PACKAGE_UPDATE_MARKER.length)) : null;
+        if (updates) return { packageUpdates: updates };
+      }
       if (result.status !== 0) process.stderr.write(`sidecar pins: ${scriptTail(result)}\n`);
       return result.status === 0;
     },
@@ -675,7 +781,7 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
         newestStable: stableTags(remoteTags).slice(0, 3),
       };
     },
-    slowGates: async () => newestSameTreeDevPipelineJobs({ repoDir, remote, sourceSha }),
+    slowGates: async () => slowGateEvidence({ repoDir, remote, sourceSha }),
     releaseRecord: async (version) => {
       const path = `${RECORD_DIR}/${version}.md`;
       const text = show(path);
@@ -745,6 +851,20 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
   };
 }
 
+/** The findings line behind sidecar-pins exit 3, or null unless every entry names an image, a package and both versions. */
+function parsePackageUpdates(text) {
+  try {
+    const updates = JSON.parse(text);
+    const valid =
+      Array.isArray(updates) &&
+      updates.length > 0 &&
+      updates.every((update) => ["image", "package", "installedVersion", "availableVersion"].every((key) => typeof update?.[key] === "string" && update[key] !== ""));
+    return valid ? updates : null;
+  } catch {
+    return null;
+  }
+}
+
 // --- CLI ----------------------------------------------------------------------
 
 export function parseCliArguments(argv) {
@@ -767,9 +887,19 @@ export function renderReport(report) {
   const lines = [`Release readiness for a promotion into ${report.target}${report.version ? ` (${report.version})` : ""}:`];
   for (const result of report.results) lines.push(`  ${result.ok ? "ok  " : "FAIL"} ${result.id}: ${result.message}`);
   const failed = report.results.filter((result) => !result.ok);
+  const warned = report.results.filter((result) => result.warning === true);
+  // A warning must not scroll past unseen (#1996): repeat it apart from the check lines, and carry it into the summary.
+  if (warned.length > 0) {
+    lines.push("", "!!! WARNING !!!");
+    for (const result of warned) lines.push(`  ${result.id}: ${result.message}`);
+    lines.push("");
+  }
+  const count = `${warned.length} warning${warned.length === 1 ? "" : "s"}`;
   lines.push(
     failed.length === 0
-      ? "Ready: every check passed."
+      ? warned.length === 0
+        ? "Ready: every check passed."
+        : `Ready, with ${count} (${warned.map((result) => result.id).join(", ")}): every check passed, but read the WARNING above.`
       : `Not ready: ${failed.length} of ${report.results.length} checks failed (${failed.map((result) => result.id).join(", ")}). Fix each and run again; do not open the promotion until this passes.`,
   );
   return `${lines.join("\n")}\n`;

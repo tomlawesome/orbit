@@ -912,6 +912,15 @@ export function readScannerMode(deployDir: string): ScannerMode {
   return readAssignedValue(content, "DOCUMENT_SCAN_MODE") === "disabled" ? "off" : "on";
 }
 
+/** The raw CLAMAV_MEMORY_LIMIT in the deployment's environment file (#2004); undefined when there is no file or the key is unset. */
+export function readScannerMemoryLimit(deployDir: string): string | undefined {
+  try {
+    return readAssignedValue(readFileSync(join(deployDir, ENVIRONMENT_FILE_NAME), "utf8"), "CLAMAV_MEMORY_LIMIT");
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The managed-key writes that bring COMPOSE_FILE in step with
  * DOCUMENT_SCAN_MODE (decision 2 of the #1170 design): `disabled` lists the

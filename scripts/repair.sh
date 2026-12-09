@@ -159,6 +159,16 @@ set -Eeuo pipefail
 # REASON CLASSES (this slice)
 # -----------------------------
 #   not-orbit-directory          — no Orbit installation evidence found at all.
+#   update-unfinished            — (#1988) an update's record,
+#                                   orbit-install-backups/<stamp>/update-record,
+#                                   in committed, started or rolling-back, or
+#                                   in backed-up with its files/ copy or a
+#                                   staging folder with the committed marker
+#                                   (a .stopped record never). Severity fail,
+#                                   target deployment, planned manual with the
+#                                   update's own line for that state; while
+#                                   it stands every other action is planned
+#                                   manual, so nothing is changed.
 #   restore-unfinished           — (#1804) a restore left its journal:
 #                                   anything at
 #                                   <backups>/.orbit-restore/restore.journal
@@ -217,7 +227,7 @@ set -Eeuo pipefail
 #   secrets-directory-invalid    — .orbit-secrets missing, symlinked, the
 #                                   wrong type, or not mode 700 (any one
 #                                   reason collapses to this single class).
-#   secret-missing                — a managed secret file is absent or empty.
+#   secret-missing                — a required secret file is absent or empty (secret_optional, #2015).
 #   secret-permissions            — a managed secret file is a symlink, the
 #                                   wrong type, or not mode 600.
 #   configuration-incomplete      — `configure.sh --check` exited non-zero
@@ -668,6 +678,7 @@ set -Eeuo pipefail
 #                                    docker-unavailable,
 #                                    database-unreachable,
 #                                    restore-unfinished,
+#                                    update-unfinished,
 #                                    service-restarting,
 #                                    database-volume-missing.
 #     mutation=none backup=not-required. Each of these findings lacks a
@@ -1805,6 +1816,7 @@ readonly -a restore_transaction_paths=(
 
 readonly -a class_order=(
   not-orbit-directory
+  update-unfinished
   restore-unfinished
   managed-file-missing
   compose-file-restorable
@@ -1922,6 +1934,9 @@ readonly -A action_for_class=(
   # --recover; a container that keeps restarting needs its logs read; a
   # missing database volume would be a new, empty database if started.
   [restore-unfinished]=manual
+  # #1988: an unfinished update is carried on or rolled back by the update
+  # itself; while it stands nothing else is planned to run either.
+  [update-unfinished]=manual
   [service-restarting]=manual
   [database-volume-missing]=manual
   # #1817 (warn, owner decision 7a): Orbit holds outgoing mail in its own
@@ -2146,6 +2161,7 @@ has_mode() {
   [[ "$(stat -c '%a' -- "$1" 2>/dev/null)" == "$2" ]]
 }
 
+# read_environment_value <key> [<file>]: from .env-orbit, or from <file>.
 read_environment_value() {
   local requested_key="$1" line value="" found=0 head tail quote
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -2178,7 +2194,7 @@ read_environment_value() {
       esac
       found=1
     fi
-  done < "$environment_file"
+  done < "${2:-$environment_file}"
   [[ "$found" == 1 ]] || return 1
   printf '%s' "$value"
 }
@@ -2529,6 +2545,19 @@ print_recreate_notice() {
     "$folder_old_path" >&2
 }
 
+# #2010: after the plan line of restore-transaction, when the one staging
+# folder holds a copy with no completion sign (an older release's).
+print_unverified_copy_notice() {
+  local -a staging=()
+  local saved_options
+  saved_options="$(shopt -p nullglob dotglob)" || true
+  shopt -s nullglob dotglob
+  staging=(.orbit-install-staging.*)
+  eval "$saved_options"
+  ((${#staging[@]} == 1)) && staging_copy_unverified "${staging[0]}" || return 0
+  printf 'Orbit repair: %s was left by an older release, which did not mark its copy of the previous files as whole. Repair does not restore from it: with --execute it removes the folder if every file in that copy matches the one in this folder, and otherwise changes nothing.\n' "$(clean_name "${staging[0]}")" >&2
+}
+
 # stderr line for retire-smtp-lines (#1817): the one part of it with no undo.
 print_retire_smtp_notice() {
   # shellcheck disable=SC2016  # literal backticks: a command name, not an expansion
@@ -2682,6 +2711,8 @@ print_manual_guidance() {
   elif [[ "$fclass" == restore-unfinished ]]; then
     printf 'manual step: %s (resolves=%s)\n' "$(restore_unfinished_guidance)" "$fclass" >&2
     print_restore_start_hint "$fclass"
+  elif [[ "$fclass" == update-unfinished ]]; then
+    print_update_unfinished_guidance "$fclass"
   elif [[ "$fclass" == database-volume-missing && "$database_volume_list_failed" == 1 ]]; then
     # #1804 review 4: the list failed, so the data may well be there.
     printf "manual step: repair could not list Docker's volumes, so it can't tell whether the database's data is there; check with docker volume ls, then re-run repair (resolves=%s)\n" \
@@ -2708,10 +2739,12 @@ print_plan_lines() {
   local volume_retained_without_credentials=0
   local document_volume_retained=0
   local recreate_planned=0
+  local update_unfinished_found=0
 
   for entry in "${findings[@]:-}"; do
     [[ -n "$entry" ]] || continue
     IFS='|' read -r fclass ftarget fseverity <<< "$entry"
+    [[ "$fclass" == update-unfinished ]] && update_unfinished_found=1
     [[ "$fclass" == volume-retained-without-credentials ]] && volume_retained_without_credentials=1
     [[ "$fclass" == document-volume-retained-without-key ]] && document_volume_retained=1
     [[ "$fclass" == folder-moved && "$(resolve_folder_moved_action)" == recreate-services ]] && recreate_planned=1
@@ -2739,6 +2772,12 @@ print_plan_lines() {
       else
         action="${action_for_class[$fclass]:-manual}"
       fi
+      # #1988: nothing that changes the folder or the stack is planned while
+      # an update is unfinished; the update carries it on or rolls it back.
+      if [[ "$update_unfinished_found" == 1 ]] &&
+        ! [[ "$update_unfinished_restore_ok" == 1 && "$fclass" == staging-evidence-present && "$action" == restore-transaction ]]; then
+        action=manual
+      fi
       # #1576: a recreate creates and starts every service, so neither
       # restart-services nor start-services is also planned in a run that
       # recreates.
@@ -2757,6 +2796,7 @@ print_plan_lines() {
           print_recreate_notice
         fi
         [[ "$action" == retire-smtp-lines ]] && print_retire_smtp_notice
+        [[ "$action" == restore-transaction && "$fclass" == staging-evidence-present ]] && print_unverified_copy_notice
       fi
     done
   done
@@ -2798,6 +2838,7 @@ compute_plan_entries() {
   local volume_retained_without_credentials=0
   local document_volume_retained=0
   local recreate_planned=0
+  local update_unfinished_found=0
   plan_entries=()
   plan_actions_count=0
   plan_manual_count=0
@@ -2806,6 +2847,7 @@ compute_plan_entries() {
   for entry in "${findings[@]:-}"; do
     [[ -n "$entry" ]] || continue
     IFS='|' read -r fclass ftarget fseverity <<< "$entry"
+    [[ "$fclass" == update-unfinished ]] && update_unfinished_found=1
     [[ "$fclass" == volume-retained-without-credentials ]] && volume_retained_without_credentials=1
     [[ "$fclass" == document-volume-retained-without-key ]] && document_volume_retained=1
     [[ "$fclass" == folder-moved && "$(resolve_folder_moved_action)" == recreate-services ]] && recreate_planned=1
@@ -2833,6 +2875,12 @@ compute_plan_entries() {
         action="$(resolve_folder_moved_action)"
       else
         action="${action_for_class[$fclass]:-manual}"
+      fi
+      # #1988: nothing that changes the folder or the stack is planned while
+      # an update is unfinished; the update carries it on or rolls it back.
+      if [[ "$update_unfinished_found" == 1 ]] &&
+        ! [[ "$update_unfinished_restore_ok" == 1 && "$fclass" == staging-evidence-present && "$action" == restore-transaction ]]; then
+        action=manual
       fi
       [[ ( "$action" == restart-services || "$action" == start-services ) && "$recreate_planned" == 1 ]] && continue
 
@@ -3044,6 +3092,12 @@ run_diagnosis() {
   # start/recreate actions rather than describing the deployment's files.
   restore_journal_present && add_finding restore-unfinished restore warn
 
+  # --- An unfinished update (#1988) ------------------------------------------
+  #
+  # Not a counted step either: it reads the update records, the staging
+  # folder and /proc, never Docker. The same reading as install.sh's.
+  check_update_unfinished
+
   # --- Step 1: managed files (.env-orbit, docker-compose.yml) ----------------
 
   managed_file_result=""
@@ -3076,13 +3130,13 @@ run_diagnosis() {
       add_finding secret-permissions "$name" fail
       secret_status["$name"]=bad
     elif [[ ! -e "$path" ]]; then
-      add_finding secret-missing "$name" warn
+      secret_optional "$name" || add_finding secret-missing "$name" warn
       secret_status["$name"]=missing
     elif [[ ! -f "$path" ]]; then
       add_finding secret-permissions "$name" fail
       secret_status["$name"]=bad
     elif [[ ! -s "$path" ]]; then
-      add_finding secret-missing "$name" warn
+      secret_optional "$name" || add_finding secret-missing "$name" warn
       secret_status["$name"]=missing
     elif ! has_mode "$path" 600; then
       add_finding secret-permissions "$name" fail
@@ -3513,17 +3567,17 @@ check_managed_file() {
   if [[ -L "$path" ]]; then
     add_finding managed-file-symlink "$target" fail
     managed_file_result=symlink
-    return
+    return 0
   fi
   if [[ ! -e "$path" || ! -f "$path" ]]; then
     add_finding managed-file-missing "$target" fail
     managed_file_result=missing
-    return
+    return 0
   fi
   if [[ -n "$require_mode" ]] && ! has_mode "$path" "$require_mode"; then
     add_finding managed-file-permissions "$target" fail
     managed_file_result=permissions
-    return
+    return 0
   fi
   managed_file_result=ok
 }
@@ -3655,16 +3709,59 @@ backup_directory_unsearchable() {
   return 0
 }
 
+# read_small_file <file> <max>: at most <max> bytes of the regular file <file> into
+# small_file_text, reading no more than <max>+1; false when it is longer, holds a NUL,
+# or cannot be read (#2014 review: the engine tests differently; guarantee 74).
+read_small_file() {
+  local LC_ALL=C chunk="" nul=0
+  small_file_text=""
+  while IFS= read -r -d '' chunk; do
+    nul=1
+    small_file_text+="$chunk"
+  done < <(head -c "$(($2 + 1))" -- "$1" 2>/dev/null)
+  small_file_text+="$chunk"
+  ((nul == 0 && ${#small_file_text} <= $2)) && [[ -f "$1" && -r "$1" ]]
+}
+
+# #2014: true only when the restore journal at $1 is shown to be another
+# install's: a regular file (not a link) repair can read, with exactly one
+# well-formed install_id= line, whose id differs from this folder's
+# .orbit-install-id or this folder has none, and nothing at this folder's
+# .orbit-restore-pending. Anything short of that is false (fail closed). Only
+# the install_id line is used, never through a link (ADR-0014, narrowed).
+restore_journal_is_another_installs() {
+  local journal="$1" line theirs="" count=0 id_file="$repo_dir/.orbit-install-id" LC_ALL=C
+  [[ ! -e "$restore_marker_path" && ! -L "$restore_marker_path" ]] || return 1
+  [[ -f "$journal" && ! -L "$journal" && -r "$journal" ]] || return 1
+  # Over 65536 bytes, or a NUL anywhere, and it is not shown to be anyone's.
+  read_small_file "$journal" 65536 || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == install_id=* ]] || continue
+    count=$((count + 1))
+    theirs="${line#install_id=}"
+  done <<<"${small_file_text%$'\n'}"
+  ((count == 1)) && [[ "$theirs" =~ ^[0123456789abcdef]{32}$ ]] || return 1
+  [[ -e "$id_file" || -L "$id_file" ]] || return 0
+  [[ -f "$id_file" && ! -L "$id_file" && -r "$id_file" ]] || return 1
+  read_small_file "$id_file" 4096 || return 1
+  # Exactly 32 lowercase hex and a newline; anything else cannot be compared.
+  [[ ${#small_file_text} == 33 && "${small_file_text:32}" == $'\n' && "${small_file_text:0:32}" =~ ^[0123456789abcdef]{32}$ ]] || return 1
+  [[ "${small_file_text:0:32}" != "$theirs" ]]
+}
+
 # #1804 point 1: true when the restore journal is present: anything at its
 # path, a symlink too (dangling or not), or a journal folder that exists but
 # cannot be searched, or a backups folder that cannot be searched (fail
-# closed). Never follows, reads or removes it.
+# closed). Never follows or removes it. #2014: a journal shown to be another
+# install's does not count (restore_journal_is_another_installs).
 restore_journal_present() {
   # #1823 O-S1: the marker restore.sh writes before it stops Orbit. Anything
   # there counts, whatever it is and wherever ORBIT_BACKUP_DIR points.
   [[ -e "$restore_marker_path" || -L "$restore_marker_path" ]] && return 0
   backup_directory_unsearchable && return 0
-  [[ -e "$restore_journal_path" || -L "$restore_journal_path" ]] && return 0
+  if [[ -e "$restore_journal_path" || -L "$restore_journal_path" ]]; then
+    restore_journal_is_another_installs "$restore_journal_path" || return 0
+  fi
   if [[ -e "$restore_journal_directory" || -L "$restore_journal_directory" ]]; then
     [[ -d "$restore_journal_directory" && -x "$restore_journal_directory" ]] || return 0
   fi
@@ -3910,6 +4007,229 @@ restore_guard_refusal() {
     # #1899: in this shell, so $lock_own_problem reaches the refusal.
     probe_backup_restore_lock
     lock_state_refusal "$lock_probe_state"
+  fi
+}
+
+# --- an unfinished update (#1988) ---------------------------------------------
+#
+# The update's write-ahead record, read as install.sh reads it (rulings G
+# and I, note 74625): orbit-install-backups/<stamp>/update-record, never a
+# .stopped one. update-unfinished stands for a record in committed, started
+# or rolling-back, or in backed-up with its files/ copy or a staging folder
+# with the committed marker; a record whose process is still running too.
+# Read only: the records, the staging folder and /proc.
+update_unfinished_text=""
+update_unfinished_live_pid=""
+update_unfinished_restore_ok=0
+
+# repair_process_start <pid>: field 22 of /proc/<pid>/stat into
+# repair_proc_start; 2 when no process has that pid, 1 when that cannot be
+# told or read, 0 when read. The same test as install.sh's.
+repair_proc_start=""
+repair_process_start() {
+  local stat="" rest
+  local -a fields=()
+  repair_proc_start=""
+  [[ "$1" =~ ^[1-9][0-9]{0,9}$ && -r /proc/self/stat ]] || return 1
+  [[ -e "/proc/$1" ]] || return 2
+  if ! { IFS= read -r stat || [[ -n "$stat" ]]; } <"/proc/$1/stat" 2>/dev/null; then
+    [[ -e "/proc/$1" ]] || return 2
+    return 1
+  fi
+  rest="${stat##*) }"
+  read -ra fields <<<"$rest"
+  repair_proc_start="${fields[19]:-}"
+  [[ "$repair_proc_start" =~ ^[0-9]+$ ]] || { repair_proc_start=""; return 1; }
+  return 0
+}
+
+# staging_unfinished_copy <staging>: #1988 ruling Q's shape "the copy was
+# not finished", as install.sh reads it (update_staging_unfinished): a real
+# folder with no committed marker, holding nothing or only a real rollback
+# folder, which holds nothing or only a real folder original.partial. No file
+# Orbit uses was changed by the run that left it; nothing reads that folder.
+staging_unfinished_copy() {
+  local ok=0
+  local -a entries=()
+  [[ -d "$1" && ! -L "$1" && -r "$1" && -x "$1" ]] || return 1
+  shopt -s nullglob dotglob
+  entries=("$1"/*)
+  if ((${#entries[@]} == 0)); then
+    ok=1
+  elif ((${#entries[@]} == 1)) && [[ "${entries[0]}" == "$1/rollback" ]] && is_real_non_symlink_directory "$1/rollback" &&
+    [[ -r "$1/rollback" && -x "$1/rollback" ]]; then
+    entries=("$1/rollback"/*)
+    if ((${#entries[@]} == 0)); then
+      ok=1
+    elif ((${#entries[@]} == 1)) && [[ "${entries[0]}" == "$1/rollback/original.partial" ]] &&
+      is_real_non_symlink_directory "$1/rollback/original.partial"; then
+      ok=1
+    fi
+  fi
+  shopt -u nullglob dotglob
+  ((ok == 1))
+}
+
+# #2010: the completion sign the engine writes beside rollback/original once
+# the copy is whole, before the first file is changed. staging_copy_signed
+# <staging>: the verified copy: the sign a regular file, not a link, in a
+# real rollback folder beside a real folder rollback/original, with no
+# original.partial. Its contents are not read.
+staging_copy_signed() {
+  is_real_non_symlink_directory "$1/rollback" &&
+    is_real_non_symlink_directory "$1/rollback/original" &&
+    [[ ! -e "$1/rollback/original.partial" && ! -L "$1/rollback/original.partial" ]] &&
+    is_regular_non_symlink_file "$1/rollback/original.whole"
+}
+
+# staging_copy_unverified <staging> (#2010): the old layout: a real folder
+# with no committed marker, a real rollback folder holding a real folder
+# original, no original.partial and no sign. No release before #2010 writes
+# the sign, so such a copy may have been stopped part way and is never
+# restored from.
+staging_copy_unverified() {
+  is_real_non_symlink_directory "$1" &&
+    [[ ! -e "$1/committed" && ! -L "$1/committed" ]] &&
+    is_real_non_symlink_directory "$1/rollback" &&
+    is_real_non_symlink_directory "$1/rollback/original" &&
+    [[ ! -e "$1/rollback/original.partial" && ! -L "$1/rollback/original.partial" ]] &&
+    [[ ! -e "$1/rollback/original.whole" && ! -L "$1/rollback/original.whole" ]]
+}
+
+check_update_unfinished() {
+  local path dir line key state backup from to_image pid pid_start has_pid status marked=0 raise live command quoted_dir quoted_backup
+  local live_image="" previous_image="" unmarked_one=0 copy_image="" copy_text="" record_backups="" journal_backups=""
+  local -a records=() staging=()
+  update_unfinished_text=""
+  update_unfinished_live_pid=""
+  update_unfinished_restore_ok=0
+  [[ -d orbit-install-backups && ! -L orbit-install-backups ]] || return 0
+  shopt -s nullglob dotglob
+  records=(orbit-install-backups/*/update-record)
+  # install.sh's glob (update_read_staging).
+  staging=(.orbit-install-staging*)
+  shopt -u nullglob dotglob
+  for path in "${staging[@]}"; do
+    [[ -d "$path" && ! -L "$path" ]] && is_regular_non_symlink_file "$path/committed" && marked=1
+  done
+  # M (b): exactly one staging folder, a real one, with no committed marker.
+  if ((${#staging[@]} == 1)) && [[ -d "${staging[0]}" && ! -L "${staging[0]}" ]] &&
+    [[ ! -e "${staging[0]}/committed" && ! -L "${staging[0]}/committed" ]]; then
+    unmarked_one=1
+  fi
+  if is_regular_non_symlink_file "$environment_file"; then
+    live_image="$(read_environment_value ORBIT_IMAGE 2>/dev/null)" || live_image=""
+    previous_image="$(read_environment_value ORBIT_PREVIOUS_IMAGE 2>/dev/null)" || previous_image=""
+  fi
+  for path in "${records[@]}"; do
+    dir="${path%/update-record}"
+    [[ -d "$dir" && ! -L "$dir" ]] || continue
+    is_regular_non_symlink_file "$path" || continue
+    state="" backup="" from="" to_image="" pid="" pid_start="" has_pid=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      key="${line%%=*}"
+      case "$key" in
+        state) state="${line#*=}" ;;
+        backup) backup="${line#*=}" ;;
+        from-image) from="${line#*=}" ;;
+        to-image) to_image="${line#*=}" ;;
+        pid) pid="${line#*=}" has_pid=1 ;;
+        pid-start) pid_start="${line#*=}" ;;
+      esac
+    done <"$path" || continue
+    # Ruling I, with O: dead when that can be shown; a pid= that is not a
+    # process number was never written by a running update, so it is dead.
+    live=0
+    if [[ "$has_pid" == 1 && "$pid" =~ ^[1-9][0-9]{0,9}$ ]]; then
+      status=0
+      repair_process_start "$pid" || status=$?
+      if ((status == 1)); then
+        live=1
+      elif ((status == 0)) && [[ -z "$pid_start" || "$pid_start" == "$repair_proc_start" ]]; then
+        live=1
+      fi
+    fi
+    # A running update, whatever its state.
+    if ((live == 1)); then
+      update_unfinished_live_pid="$pid"
+      continue
+    fi
+    raise=0
+    case "$state" in
+      # Stale, as install.sh reads it: from-image is neither image here.
+      committed | started) [[ -z "$from" || ("$from" != "$live_image" && "$from" != "$previous_image") ]] || raise=1 ;;
+      rolling-back) raise=1 ;;
+      backed-up) [[ ! -e "$dir/files" && ! -L "$dir/files" && "$marked" == 0 ]] || raise=1 ;;
+    esac
+    ((raise == 1)) || continue
+    [[ -z "$update_unfinished_text" ]] || continue
+    if [[ "$state" == rolling-back ]]; then
+      # #1988 ruling S: the next update finishes the rollback. Only a
+      # restore under way has a command first: the update refuses until it
+      # is recovered. Its journal is in the folder of the record's backup,
+      # as install.sh reads it.
+      record_backups="$backup_directory"
+      if [[ "$backup" == /?*/* && "$backup" != *[[:cntrl:]]* ]]; then record_backups="${backup%/*}"; fi
+      journal_backups=""
+      for quoted_dir in "$record_backups" "$backup_directory"; do
+        # #2014: a journal shown to be another install's is not a restore under way here.
+        if [[ -e "${quoted_dir}/.orbit-restore/restore.journal" || -L "${quoted_dir}/.orbit-restore/restore.journal" ]] &&
+          ! restore_journal_is_another_installs "${quoted_dir}/.orbit-restore/restore.journal"; then
+          journal_backups="$quoted_dir"
+          break
+        fi
+      done
+      if [[ -n "$journal_backups" || -e .orbit-restore-pending || -L .orbit-restore-pending ]]; then
+        [[ -n "$journal_backups" ]] || journal_backups="$record_backups"
+        command="bash scripts/restore.sh --recover"
+        printf -v quoted_dir '%q' "$journal_backups"
+        [[ "$journal_backups" == "$PWD/backups" ]] || command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
+        update_unfinished_text="The last update's rollback was interrupted. Keep Orbit stopped and run ${command} (or bash scripts/restore.sh --finish if Orbit is running the restored data), then run the update again."
+      else
+        update_unfinished_text="The last update failed and putting the previous version back was interrupted. Keep Orbit stopped and run the update again from this folder: it finishes putting the previous version back before it does anything else."
+      fi
+    elif [[ "$state" != backed-up && "$unmarked_one" == 1 ]] && staging_unfinished_copy "${staging[0]}"; then
+      # Q: a resumed apply run stopped inside its copy of the originals
+      # changed no file; restore-transaction only removes that folder. The
+      # guidance is the general one: the update removes it itself.
+      update_unfinished_restore_ok=1
+      printf -v quoted_backup '%q' "${backup//[[:cntrl:]]/}"
+      update_unfinished_text="An update in this folder did not finish (its record, ${path}, says ${state//[^a-z-]/}). Run the update again from this folder: it carries that update on, or puts the previous version back; its backup ${quoted_backup} is the way back. If the update says a newer version has been released, run the command it prints."
+    elif [[ "$state" != backed-up && "$unmarked_one" == 1 ]] &&
+      [[ ! -e "${staging[0]}/rollback/original.partial" && ! -L "${staging[0]}/rollback/original.partial" ]] &&
+      is_real_non_symlink_directory "${staging[0]}/rollback/original" &&
+      staging_copy_signed "${staging[0]}" &&
+      is_regular_non_symlink_file "${staging[0]}/rollback/original/.env-orbit" &&
+      copy_text="$(LC_ALL=C timeout -k "$owner_step_grace" "$owner_step_timeout" bash -c "$owner_read_script" owner-read \
+        "${staging[0]}/rollback/original/.env-orbit" "$owner_read_cap" "$owner_open_timeout" 2>/dev/null)" &&
+      copy_image="$(read_environment_value ORBIT_IMAGE <(printf '%s' "$copy_text") 2>/dev/null)" &&
+      [[ -n "$to_image" && "$copy_image" == "$to_image" ]]; then
+      # M (b): a resumed apply run stopped while writing; restore-transaction
+      # puts the files back as that update left them. Q: checked, not
+      # assumed: the copy's .env-orbit names the record's to-image. #2010:
+      # only a signed copy; without the sign every action is manual and the
+      # guidance is the general one below (the update handles the folder).
+      update_unfinished_restore_ok=1
+      update_unfinished_text="An update in this folder was stopped while it was writing its files. Repair puts them back as that update left them; then run the update again from this folder, which carries that update on or puts the previous version back."
+    else
+      printf -v quoted_backup '%q' "${backup//[[:cntrl:]]/}"
+      update_unfinished_text="An update in this folder did not finish (its record, ${path}, says ${state//[^a-z-]/}). Run the update again from this folder: it carries that update on, or puts the previous version back; its backup ${quoted_backup} is the way back. If the update says a newer version has been released, run the command it prints."
+    fi
+  done
+  [[ -n "$update_unfinished_text" || -n "$update_unfinished_live_pid" ]] || return 0
+  # A running update holds every action back, restore-transaction too.
+  [[ -z "$update_unfinished_live_pid" ]] || update_unfinished_restore_ok=0
+  add_finding update-unfinished deployment fail
+}
+
+# The guidance for update-unfinished: a running update's line on its own
+# (ruling I), else the update's own line for the record's state.
+print_update_unfinished_guidance() {
+  if [[ -n "$update_unfinished_live_pid" ]]; then
+    printf 'An update is running in this folder (process %s); wait for it to finish.\n' "$update_unfinished_live_pid" >&2
+    printf 'manual step: wait for the update running in this folder to finish, then re-run repair (resolves=%s)\n' "$1" >&2
+  else
+    printf 'manual step: %s (resolves=%s)\n' "$update_unfinished_text" "$1" >&2
   fi
 }
 
@@ -4825,7 +5145,7 @@ restore_transaction_tree_modes() {
   local out status=0
   if [[ "${2:-}" != live || "$(id -u)" != 0 ]]; then
     (set -o pipefail && cd -- "$1" && find . -mindepth 1 -printf '%P %y %m\n' | LC_ALL=C sort)
-    return
+    return $?
   fi
   out="$(set -o pipefail
     as_folder_owner --pipe bash -c "$tree_modes_script" tree-modes "$1" </dev/null |
@@ -4857,7 +5177,7 @@ restore_transaction_originals_match_live() {
     [[ "$had_backup" == 1 ]] || continue
     saved=1
     [[ ! -L "$backup_path" && ! -L "$path" && ! -L "$(dirname -- "$path")" ]] || return 1
-    [[ "$(stat -c %a -- "$backup_path")" == "$(stat -c %a -- "$path")" ]] || return 1
+    backup_modes="$(stat -c %a -- "$backup_path")" && live_modes="$(stat -c %a -- "$path")" && [[ -n "$backup_modes" && "$backup_modes" == "$live_modes" ]] || return 1
     if [[ -f "$backup_path" ]]; then
       # #1875 W3: as root, both sides through the bounded read and a
       # SHA-256 compare (never CRC32, which the folder's owner can forge);
@@ -4893,6 +5213,50 @@ restore_transaction_originals_match_live() {
   [[ "$saved" == 1 ]]
 }
 
+# #2010 case P: true only when every file, folder and entry an unverified
+# copy holds under the fixed allowlist exists in the deployment folder at the
+# same place with the same type, mode and bytes. What the folder has and the
+# copy lacks is ignored, so a copy holding none of the paths matches. A link
+# on either side, a path through a linked parent, or a read that fails or
+# runs out of time never matches. The limits are those of
+# restore_transaction_originals_match_live: a held file as root through the
+# bounded read, a held folder's bytes compared as the folder's owner in one
+# owner step, its listing through restore_transaction_tree_modes.
+# shellcheck disable=SC2016 # expanded by the child bash
+readonly copy_bytes_script='set -o pipefail; cd -- "$1" && find . -mindepth 1 -type f -print0 | { while IFS= read -r -d "" f; do cmp -s -- "$f" "$2/$f" || exit 1; done; }'
+restore_transaction_copy_matches_live() {
+  local staging_root="$1" path backup_path backup_sum live_sum backup_modes live_modes
+  for path in "${restore_transaction_paths[@]}"; do
+    backup_path="$staging_root/rollback/original/$path"
+    [[ -e "$backup_path" || -L "$backup_path" ]] || continue
+    [[ -e "$path" || -L "$path" ]] || return 1
+    [[ ! -L "$backup_path" && ! -L "$path" && ! -L "$(dirname -- "$path")" && ! -L "$(dirname -- "$backup_path")" ]] || return 1
+    backup_modes="$(stat -c %a -- "$backup_path")" && live_modes="$(stat -c %a -- "$path")" && [[ -n "$backup_modes" && "$backup_modes" == "$live_modes" ]] || return 1
+    if [[ -f "$backup_path" ]]; then
+      [[ -f "$path" ]] || return 1
+      if [[ "$(id -u)" == 0 ]]; then
+        backup_sum="$(folder_file_checksum "$backup_path")" || return 1
+        live_sum="$(folder_file_checksum "$path")" || return 1
+        [[ -n "$backup_sum" && "$backup_sum" == "$live_sum" ]] || return 1
+      else
+        cmp -s -- "$backup_path" "$path" || return 1
+      fi
+    elif [[ -d "$backup_path" ]]; then
+      [[ -d "$path" ]] || return 1
+      backup_modes="$(restore_transaction_tree_modes "$backup_path")" || return 1
+      live_modes="$(restore_transaction_tree_modes "$path" live)" || return 1
+      # Only folders and regular files in the copy; a link, or a name the
+      # listing splits, is never a match.
+      [[ -z "$backup_modes" ]] || ! LC_ALL=C grep -Evq ' [fd] [0-7]+$' <<<"$backup_modes" || return 1
+      [[ -z "$(LC_ALL=C comm -23 <(printf '%s\n' "$backup_modes") <(printf '%s\n' "$live_modes"))" ]] || return 1
+      as_folder_owner bash -c "$copy_bytes_script" copy-bytes "$PWD/$backup_path" "$PWD/$path" || return 1
+    else
+      return 1
+    fi
+  done
+  return 0
+}
+
 # #1876 O-R3: rename to a tombstone, then delete. Renames the staging folder
 # $1, in place, to `.orbit-repair-discard.<same suffix>` (one atomic step, so
 # a kill part way through the removal never leaves a half-emptied folder that
@@ -4923,7 +5287,7 @@ do_restore_transaction() {
   local -a staging_matches=()
   local -a touched=()
   local staging_root path parent backup_path live_backup_path had_backup have_live
-  local live_secret_path live_secret_backup_path dated_backup_path changed
+  local live_secret_path live_secret_backup_path dated_backup_path changed committed_without_original
 
   # #1872 V1/V2: as root in a folder another user owns, every folder, copy,
   # move and removal below is the owner's (as_folder_owner): the recovery
@@ -4939,15 +5303,73 @@ do_restore_transaction() {
   staging_root="${staging_matches[0]}"
 
   is_real_non_symlink_directory "$staging_root" || return 1
+  # #1988 ruling Q: a copy of the originals that was stopped part way is
+  # never restored from (original.partial is never read). With no engine
+  # running, the folder is removed and no managed path is changed.
+  if staging_unfinished_copy "$staging_root"; then
+    if engine_lock_idle; then
+      discard_staging_root "$staging_root" || return 1
+      printf 'Orbit repair: removed %s; no install is running and it held only an unfinished copy made before any file was changed, so there was nothing to restore.\n' "$(clean_name "$staging_root")" >&2
+      return 0
+    fi
+    if [[ "$engine_lock_problem" == unwritable ]]; then
+      printf "Orbit repair: refusing restore-transaction; repair can't check whether an install is running: the engine lock at %s could not be opened for writing by the user running repair (repair opens it read-write so that the open can never wait, and only as the regular file it checked); make sure no install or update is running, then run repair as root or as the deployment folder's owner, or make the lock file writable for the user running repair%s.\n" \
+        "$engine_lock_path" "$lock_own_problem" >&2
+    fi
+    return 1
+  fi
   is_real_non_symlink_directory "$staging_root/rollback" || return 1
   has_mode "$staging_root/rollback" 700 || return 1
-  is_real_non_symlink_directory "$staging_root/rollback/original" || return 1
-  has_mode "$staging_root/rollback/original" 700 || return 1
+  # #1985: an update's commit writes the committed marker and then moves
+  # rollback/original into the update's own folder, so an update killed
+  # after its commit and before its clean-up leaves a committed staging
+  # folder with no rollback/original. It holds nothing to restore from.
+  committed_without_original=0
+  if [[ ! -e "$staging_root/rollback/original" && ! -L "$staging_root/rollback/original" &&
+    -f "$staging_root/committed" && ! -L "$staging_root/committed" ]]; then
+    committed_without_original=1
+  else
+    is_real_non_symlink_directory "$staging_root/rollback/original" || return 1
+    has_mode "$staging_root/rollback/original" 700 || return 1
+  fi
+
+  # #2010: a copy with no completion sign, left by an older release, is
+  # never restored from. With no engine running: P (every file it holds
+  # matches the one in the folder) removes the folder; U (anything else)
+  # refuses with nothing changed. A sign that is not a regular file proves
+  # nothing either way, and nothing is done. No managed path is ever
+  # changed, removed or moved aside here.
+  if [[ "$committed_without_original" != 1 && ! -e "$staging_root/committed" && ! -L "$staging_root/committed" ]]; then
+    if staging_copy_unverified "$staging_root"; then
+      if ! engine_lock_idle; then
+        if [[ "$engine_lock_problem" == unwritable ]]; then
+          printf "Orbit repair: refusing restore-transaction; repair can't check whether an install is running: the engine lock at %s could not be opened for writing by the user running repair (repair opens it read-write so that the open can never wait, and only as the regular file it checked); make sure no install or update is running, then run repair as root or as the deployment folder's owner, or make the lock file writable for the user running repair%s.\n" \
+            "$engine_lock_path" "$lock_own_problem" >&2
+        fi
+        return 1
+      fi
+      if restore_transaction_copy_matches_live "$staging_root"; then
+        discard_staging_root "$staging_root" || return 1
+        printf 'Orbit repair: removed %s; no install is running and every file in its copy matches the one in this folder, so there was nothing to restore. An older release left it without marking the copy whole, so no file missing from the copy was touched.\n' "$(clean_name "$staging_root")" >&2
+        return 0
+      fi
+      printf 'Orbit repair: refusing restore-transaction; %s was left by an older release, which did not mark its copy of the previous files as whole, so the copy may be incomplete. Nothing was restored and nothing was changed.\n' "$(clean_name "$staging_root")" >&2
+      printf 'Orbit repair: if Orbit is working, or you only want to update, move %s out of this folder and run the update again. To get a file back as it was, copy it by hand from %s/rollback/original. Keep the folder until Orbit is working.\n' "$(clean_name "$staging_root")" "$(clean_name "$staging_root")" >&2
+      return 1
+    fi
+    staging_copy_signed "$staging_root" || return 1
+  fi
 
   # #1834 slice 4: with no engine transaction live, a staging folder whose
   # restore would change nothing (committed or not) is removed rather than
-  # refused; anything else falls through to the refusals and the restore.
-  if engine_lock_idle && restore_transaction_originals_match_live "$staging_root"; then
+  # refused, and so is a committed one with nothing to restore from (#1985);
+  # anything else falls through to the refusals and the restore.
+  if [[ "$committed_without_original" == 1 ]] && engine_lock_idle; then
+    discard_staging_root "$staging_root" || return 1
+    printf 'Orbit repair: removed %s; no install is running and it was left by an update that had already committed its files, so it held nothing to restore.\n' "$(clean_name "$staging_root")" >&2
+    return 0
+  fi
+  if [[ "$committed_without_original" != 1 ]] && engine_lock_idle && restore_transaction_originals_match_live "$staging_root"; then
     discard_staging_root "$staging_root" || return 1
     printf 'Orbit repair: removed %s; no install is running and restoring from it would change nothing (every saved file matches the live one).\n' "$(clean_name "$staging_root")" >&2
     return 0
@@ -5518,7 +5940,7 @@ as_folder_owner() {
   fi
   if [[ "$(id -u)" != 0 || "$smtp_folder_uid" == 0 ]]; then
     "$@"
-    return
+    return $?
   fi
   [[ -n "$smtp_folder_uid" && -n "$smtp_owner_gid" ]] &&
     command -v setpriv >/dev/null 2>&1 && command -v setsid >/dev/null 2>&1 || return 1
@@ -6212,15 +6634,30 @@ scan_working_dir_labels() {
   return 0
 }
 
+# #2015: true for oidc-client-secret when OIDC is off, i.e. an owner-only,
+# readable .env-orbit has ORBIT_AUTH_OIDC absent, empty or false (the app reads
+# only "true" as on, config-contract.ts); its absence or emptiness is then no
+# finding. Any other value, or a file Repair cannot trust or read: required.
+secret_optional() {
+  local value=""
+  [[ "$1" == oidc-client-secret && -f "$environment_file" && ! -L "$environment_file" && -r "$environment_file" ]] || return 1
+  has_mode "$environment_file" 600 || return 1
+  # Absent only if no line names the key at all (export, padding, comments).
+  value="$(read_environment_value ORBIT_AUTH_OIDC 2>/dev/null)" || ! grep -q ORBIT_AUTH_OIDC -- "$environment_file" || return 1
+  [[ -z "$value" || "$value" == false ]]
+}
+
 # True when every managed secret file is present, non-empty, a regular
-# non-symlink file with mode 600 inside a real mode-700 secrets directory. Read
-# fresh at execution time, never taken from the diagnosis.
+# non-symlink file with mode 600 inside a real mode-700 secrets directory (an
+# optional one, above, may be absent or empty). Read fresh at execution time,
+# never taken from the diagnosis.
 secrets_all_ok_now() {
   local name path
   is_real_non_symlink_directory "$secrets_directory" || return 1
   has_mode "$secrets_directory" 700 || return 1
   for name in "${secret_names[@]}"; do
     path="$secrets_directory/$name"
+    if [[ ! -L "$path" && ( ! -e "$path" || ( -f "$path" && ! -s "$path" ) ) ]] && secret_optional "$name"; then continue; fi
     [[ -f "$path" && ! -L "$path" && -s "$path" ]] || return 1
     has_mode "$path" 600 || return 1
   done

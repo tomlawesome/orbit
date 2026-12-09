@@ -4,8 +4,10 @@
  * them. Use inside a test file that starts with `// @vitest-environment happy-dom`.
  *
  * The suite has no Svelte plugin, so the page and every .svelte file it
- * reaches are compiled here with Svelte's own compiler (runes modules,
- * .svelte.js, with compileModule) into a throwaway folder under tmp/
+ * reaches are taken compiled from the run's store (svelte-compiled.mjs, the
+ * page recipe; runes modules, .svelte.js, through compileModule; #2017) or,
+ * for a test host outside web/src, compiled by Svelte's own compiler, and
+ * written into a throwaway folder under tmp/
  * (git-ignored, inside the checkout so the output resolves the $lib alias and
  * vitest's transforms like any web/ module), their imports pointed at the real
  * files. Plain .js imports are left to vitest, so a test's vi.mock() of a
@@ -29,6 +31,8 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { vi } from "vitest";
 import { nextTurn } from "../../scripts/test-wait.mjs";
+
+import { stripJsdoc, svelteCompile, svelteStored } from "./svelte-compiled.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 export const web = join(root, "web");
@@ -93,9 +97,10 @@ export function createPageLoader(name, options = {}) {
   /** @type {Map<string, string>} */
   let compiled = new Map();
   let count = 0;
+  /* The compiler, for what the store does not hold (a test host): loaded once, on first use. */
   /** @type {Promise<any> | null} */
-  let compilerModule = null;
-  const compiler = () => (compilerModule ??= import(/* @vite-ignore */ pathToFileURL(join(svelteSrc, "compiler/index.js")).href));
+  let fallback = null;
+  const compiler = () => (fallback ??= svelteCompile({ compiler: true, recipes: ["page"] }));
   const navigation = { goto: vi.fn(async (/** @type {unknown[]} */ ..._args) => {}) };
   /** @type {any} */ (globalThis).__svelteTestNavigation = navigation;
 
@@ -146,15 +151,18 @@ export function createPageLoader(name, options = {}) {
       compiled.set(file, out);
       return out;
     }
-    const { compile, compileModule } = await compiler();
     // JSDoc comments carry no behaviour, and the compiler prints one on an
     // arrow's parameter with the parameter wrapped in brackets, which is not
-    // JavaScript: they are dropped before compiling.
-    const source = readFileSync(file, "utf8").replace(/\/\*\*(?:(?!\*\/)[^])*\*\//g, "");
-    let js = (file.endsWith(".svelte")
-      ? compile(source, { filename: file, generate: "client", dev: false })
-      : compileModule(source, { filename: file, generate: "client", dev: false })
-    ).js.code.replace(/^import\s+["'][^"']+\.css["'];?$/gm, "");
+    // JavaScript: they are dropped before compiling (stripJsdoc says so too).
+    const source = stripJsdoc(readFileSync(file, "utf8"));
+    const entry = file.endsWith(".svelte") ? "compile" : "compileModule";
+    const compileOptions = { filename: file, generate: "client", dev: false };
+    let code = svelteStored({ entry, source, options: compileOptions });
+    if (code === null) {
+      const compile = await compiler();
+      code = (entry === "compile" ? compile : compile.compileModule)(source, compileOptions).js.code;
+    }
+    let js = /** @type {string} */ (code).replace(/^import\s+["'][^"']+\.css["'];?$/gm, "");
     const specifiers = [...js.matchAll(/(?:from|import)\s*\(?\s*(["'])([^"'\n]+)\1/g)].map((m) => m[2]);
     for (const spec of new Set(specifiers)) {
       /** @type {string | null} */
