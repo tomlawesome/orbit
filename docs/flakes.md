@@ -320,7 +320,7 @@ timeout on this one case rather than a global raise.
 - 2026-11-29 · dev 0305c6512 · pipeline 5919 / rig_chromium 1/3 (job 72205, retried as job 72283; the job hit its own time limit, job_execution_timeout at 904 s, after a 14.3-minute main run on a loaded host) · flaky, narrow desk and wide desk, both world forced: each failed its first attempt at the 150 s wait at :183 and passed on Playwright's retry. Another sighting for #2006.
 - 2026-12-05 · dev ba3a3aa4e · pipeline 6512 (nightly browsers) / rig_chromium 1/3 (job 78373) · rig-desktop: `page.waitForFunction: Timeout 150000ms exceeded` on both world-forced cases (narrow desk and wide desk), on both attempts. No app or web code changed since the green nightly 6437 (2c61b788). Host load about 17. Retried as job 78395. Second sighting.
 
-## sign-out-descent.spec.ts:267 "sign out from another page's menu plays the descent (phone-narrow)" — desktop-chromium
+## web/tests/rig/sign-out-descent.spec.js:289 "sign out from another page's menu plays the descent (phone-narrow)" (was sign-out-descent.spec.ts:267) — desktop-chromium — #2089
 
 - 2026-10-25 · 9dba0fd1 (dev, !1092 merged; hand-started for browser evidence) · pipeline 2981 / smoke (job 39403) · "#1253: the dusk never arrived" (`#dusk` absent); passed on the in-job retry. First sighting since the #1447 rewrite (2c37d733).
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone, then job 70727; 70736 passed it; now `web/tests/rig/sign-out-descent.spec.js:212`) · failed both attempts in both job runs: `locator.click` on the "sign out" pill in the menu sheet (`.p-sheet-layer`) timed out after 15 s waiting for it to be stable. Second sighting.
@@ -754,12 +754,12 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-26 · !1497 a0971112 · pipeline 5496 / fast (job 66225) · `expected 1 to be +0` after 9.3 s in a 1656 s run on a loaded runner, one of four load failures in the job; the change (a base image re-pin) touches none of it. First sighting.
 
-## scripts/repair-owner-producer-1935.test.mjs "#1935: the owner step's limit excludes root's producer > a checkpoint encryption slower than the owner limit (2 s) but within its own does not fail the checkpoint; the rename goes through setpriv" and "... > control: the same run with no encryption delay rotates as before"
+## scripts/repair-owner-producer-1935.test.mjs "#1935: the owner step's limit excludes root's producer > a checkpoint encryption slower than the owner limit (2 s) but within its own does not fail the checkpoint; the rename goes through setpriv" and "... > control: the same run with no encryption delay rotates as before" — #2090
 
 - 2026-11-26 · !1497 a0971112 · pipeline 5496 / fast (job 66225) · both failed after about 15-17 s on a loaded runner: the checkpoint reported as failed, and the control's result empty; the change (a base image re-pin) touches none of it. First sighting.
 - 2026-12-05 · !1550 c371b24ac · pipeline 6491 / fast 1/2 (job 78122) · the owner step smtp-owner-write `timed out after 2 s`, so the checkpoint was reported as failed (:53), 19.4 s, on a loaded runner; the change touches only the supply-chain policy and docs. Retried as job 78171. Second sighting.
 - 2026-12-07 · !1566 · pipeline 6677 / fast 1/2 retry (job 80232) · the control's read "slower than the owner limit (2 s)" timed out after 2 s (#2038). Third sighting.
-- !1568 · pipeline 6711 (job 80526) · failed in the same job as installer-ui #1885 End-after-left-arrows and poppler line 4. Fourth sighting.
+- 2026-12-07 · !1568 49e57e356 · pipeline 6711 / fast (job 80526) · failed in the same job as installer-ui #1885 End-after-left-arrows and poppler line 4. Fourth sighting.
 
 ## Fast job hits the 30-minute job limit on a loaded runner, no test failing (host)
 
@@ -1146,19 +1146,19 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-06 · !1564 · fast 1/2 (job 78981) · the whole file failed in setup (13 skipped, ~10 s). Retried. First sighting.
 
-## src/server/documents/image-sandbox.test.ts, the 40 Mpx JPEG test (full test name not recorded)
+## src/server/documents/image-sandbox.test.ts "the open check decodes in the sandbox child (#1572) > legitimate images are accepted, by a child, leaving none behind > accepts the progressive 40 Mpx JPEG through classifyDocumentStructure"
 
-- !1564 · fast 1/2 retry (job 79072) · failed, on different tests from the first attempt. Retried again. First sighting.
+- 2026-12-06 · !1564 · pipeline 6561 / fast 1/2 retry (job 79072) · failed at 5256 ms, on different tests from the first attempt. Retried again. First sighting.
 
-## scripts/repair-retire-privdrop-1848.test.mjs, three tests (names not recorded)
+## scripts/repair-retire-privdrop-1848.test.mjs "#1848 FIX-S1 addendum 2, item 2 > every child runs in a new session, not the one repair (and its terminal) belongs to" and "item 3 > with the folder in a group that is not U's primary group, every setpriv call uses U's primary gid and --init-groups" and "item 3 > with the folder in U's own group, the calls are the same shape (U's gid, --init-groups, no --clear-groups)"
 
-- !1564 · fast 1/2 retry (job 79072) · three tests failed, on different tests from the first attempt. Retried again. First sighting.
+- 2026-12-06 · !1564 · pipeline 6561 / fast 1/2 retry (job 79072) · the three tests named in the heading failed (each about 30 s), on different tests from the first attempt. Retried again. First sighting.
 
 ## fast_checks job: hit its 10-minute limit inside svelte-check (host)
 
 - 2026-12-06 · !1564 · fast_checks (job 78984) · hit its 10-minute limit inside svelte-check (SIGTERM). Retried as job 79085. Evidence for the 24a condition on #2039 (limits reassessed if tests keep failing under them). First sighting.
 
-## tests/unit/pocket-inbox.test.mjs "#1584 web-wr9-3: an amendment the engine replayed says so…"
+## tests/unit/pocket-inbox.test.mjs "#1584 web-wr9-3: an amendment the engine replayed says so…" — #2091
 
 - 2026-12-06 · !1564 · pipeline 6572 / fast 1/2 (job 79089) · failed with the runner focused on Orbit. Retried. First sighting. Cause removed by #2037 (fix/2039-sweep).
 - 2026-12-06 · !1565 7f66fbd19 · pipeline 6578 / fast 1/2 (job 79173) · `expected 'true' not to be 'true'`. Second sighting. Cause removed by #2037 (fix/2039-sweep).
@@ -1167,7 +1167,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/pocket-inbox.test.mjs "review & amend"
 
 - 2026-12-06 · !1565 7f66fbd19 · pipeline 6578 / fast 1/2 (job 79173) · failed. First sighting. Cause removed by #2039 (fix/2039-sweep).
-- !1568 · pipeline 6711 (job 80565) · failed in the same job as install.backups slow compose down. Second sighting. Cause removed by #2039 (fix/2039-sweep).
+- 2026-12-07 · !1568 49e57e356 · pipeline 6711 / fast (job 80565) · failed in the same job as install.backups slow compose down. Second sighting. Cause removed by #2039 (fix/2039-sweep).
 
 ## src/cli/orbit.configure.test.ts "ai sets the profile and model"
 
@@ -1180,7 +1180,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.backups.test.mjs "a slow but healthy compose down (4 s) is not a timeout"
 
 - 2026-12-06 · !1565 534eda54a · pipeline 6590 / fast 1/2 retry (job 79335) · failed at 12.4 s (#1976); the second crowding failure on this pipeline. First sighting. Cause removed by #2039 (fix/2039-sweep).
-- !1568 · pipeline 6711 (job 80565) · failed in the same job as pocket-inbox review & amend. Second sighting. Cause removed by #2039 (fix/2039-sweep).
+- 2026-12-07 · !1568 49e57e356 · pipeline 6711 / fast (job 80565) · failed in the same job as pocket-inbox review & amend. Second sighting. Cause removed by #2039 (fix/2039-sweep).
 
 ## src/server/documents/preview.test.ts "an image is drawn in one sandbox child run > starts exactly one child for a preview of a PNG"
 
@@ -1196,11 +1196,11 @@ timeout on this one case rather than a global raise.
 
 ## scripts/installer-ui.test.mjs #1885 End-after-left-arrows
 
-- !1568 · pipeline 6711 (job 80526) · failed in the same job as repair-owner-producer control and poppler line 4. First sighting.
+- 2026-12-07 · !1568 49e57e356 · pipeline 6711 / fast (job 80526) · failed in the same job as repair-owner-producer control and poppler line 4. First sighting.
 
 ## src/server/documents/pdf-structure-sandbox-poppler.test.ts "line 4"
 
-- !1568 · pipeline 6711 (job 80526) · failed in the same job as installer-ui #1885 End-after-left-arrows and repair-owner-producer control. First sighting. Cause removed by #2039 (fix/2039-sweep).
+- 2026-12-07 · !1568 49e57e356 · pipeline 6711 / fast (job 80526) · failed in the same job as installer-ui #1885 End-after-left-arrows and repair-owner-producer control. First sighting. Cause removed by #2039 (fix/2039-sweep).
 
 ## src/lib/backup-restore-cli.test.ts:1665 "swaps the live KEK across filesystems" (sync cross-filesystem KEK swap)
 
