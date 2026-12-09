@@ -257,7 +257,7 @@ describe("containsTarget", () => {
 
 describe("slowGates (GitLab API stubbed)", () => {
   const GREEN = ["screens_chromium", "smoke", "fast", "fast_coverage"].map((job) => ({ name: job, status: "success" }));
-  const FAST_ONLY = ["fast 1/4", "fast 2/4", "fast 3/4", "fast 4/4", "fast_coverage"].map((job) => ({ name: job, status: "success" }));
+  const FAST_ONLY = ["fast 1/5", "fast 2/5", "fast 3/5", "fast 4/5", "fast 5/5", "fast_coverage"].map((job) => ({ name: job, status: "success" }));
   const asJobs = (list) => list.map(({ name, status }) => ({ job: name, status }));
   const urlOf = (id) => `https://gitlab.example.test/p/${id}`;
   const hoursAgo = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString();
