@@ -198,6 +198,30 @@ mutation code. `regenerate-secret` additionally keeps its retention guards:
 a document volume is retained — regeneration is only planned where it cannot
 invalidate retained encrypted, session or database state.
 
+Note (#2053): the private push-notification key, `vapid-private-key`, is a
+fourth generated file that Repair checks like the other secrets
+(`secret-missing`, `secret-permissions`) and never regenerates. It is half of
+a pair whose public half is worked out from it (`VAPID_PUBLIC_KEY` in
+`.env-orbit` only records it, see the #2055 note below), and only the
+engine behind `configure.sh` makes a pair, so a missing key is always planned
+`manual`: put back a kept copy, or run `bash scripts/configure.sh`, then
+update. Repair still never makes a key: a new key ends every subscription,
+and the operator may hold a copy.
+
+Note (2026-12-03, #2055): the private push key is the only stored half of
+the pair. Orbit works the public key out from it every time it reads it (the
+notification worker and `/api/push/config` share one reader,
+`src/server/push-keys.ts`), so a restart between `configure.sh` and the
+update loads the whole new pair instead of a new private key with the old
+public key. `VAPID_PUBLIC_KEY` stays in `.env-orbit` as a record that
+`configure.sh` keeps equal to the private key, correcting it when it differs;
+nothing at run time trusts it (owner question O1, answered O1a). Pattern:
+single source of truth, derive the dependent value rather than store it.
+Staging both halves until the update was rejected: two files cannot be
+switched in one step, and a lost-key deployment could not start until then.
+The #2053 guidance, run `bash scripts/configure.sh` then update, is
+unchanged.
+
 ### 6. The credential checkpoint and the 28P01 recovery path
 
 The checkpoint for credential rotation is a credential checkpoint, not a data
@@ -435,6 +459,15 @@ image-identity, staging-evidence or retained-volume finding (8a) plans
 `manual` instead, naming the first of them. Diagnosis remains read-only:
 `--check` and `--plan` never start anything; the start runs only under
 `--execute`. Full contract in `docs/engine-events.md`, Repair stream.
+
+*Amended 2026-12-03 (#2054):* the command is now
+`up -d --no-build --no-deps <the services not running>`, without
+`--no-recreate`, so a start loads the settings on disk into every container it
+starts: Compose makes a stopped container again when its settings changed. A
+running service is never named, so a start still never touches a running one;
+Repair names the services it left alone. Before starting, Repair also refuses
+when the app container was not made from the image `ORBIT_IMAGE` names, so a
+start never switches versions.
 
 **2026-11-10 — repair does not start Orbit on an unfinished restore (issues
 #1804 and #1798).** A restore that stops partway leaves its journal and keeps

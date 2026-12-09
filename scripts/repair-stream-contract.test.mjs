@@ -239,7 +239,7 @@ describe("repair stream v0 contract", () => {
       expect(bashWordArray("safe_action_classes")).toContain("recreate-services");
       expect(bashMap("mutation_for_action")["recreate-services"]).toBe("containers");
       expect(bashMap("backup_for_action")["recreate-services"]).toBe("not-required");
-      expect(repairSource).toMatch(/readonly total_checks=20\b/u);
+      expect(repairSource).toMatch(/readonly total_checks=21\b/u);
     });
 
     it("docs/engine-events.md lists both classes and the recreate-services row", () => {

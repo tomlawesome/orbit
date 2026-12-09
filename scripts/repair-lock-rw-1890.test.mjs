@@ -27,7 +27,7 @@ const LOCK = ["backups", ".orbit-backup-restore.lock"];
 const lockOf = (targetDir) => join(targetDir, ...LOCK);
 const NOT_ROOT = { root: false, setpriv: false };
 const orbitLines = (result) => result.stderr.split("\n").filter((line) => line.startsWith("Orbit repair:"));
-const NO_COMPOSE_UP = (result) => composeUpCalls(result).filter((line) => !line.includes("--no-recreate"));
+const NO_COMPOSE_UP = (result) => composeUpCalls(result).filter((line) => !line.includes("--no-deps"));
 
 // L2: the refusal words (the cause is the one #1873's unwritable refusal pins).
 const WORDS = [

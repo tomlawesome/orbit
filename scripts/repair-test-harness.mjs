@@ -75,6 +75,9 @@ export function makeFixture() {
     writeFileSync(join(targetDir, ".orbit-secrets", name), "a".repeat(64) + "\n");
     chmodSync(join(targetDir, ".orbit-secrets", name), 0o600);
   }
+  // #2053: the push-notification key is a required secret file (43 base64url characters).
+  writeFileSync(join(targetDir, ".orbit-secrets", "vapid-private-key"), "A".repeat(43), { mode: 0o600 });
+  chmodSync(join(targetDir, ".orbit-secrets", "vapid-private-key"), 0o600);
   return targetDir;
 }
 
@@ -91,8 +94,10 @@ const WRAPPER = readFileSync(join(scriptsDir, "repair-test-docker-wrapper.sh"), 
 // `db` / `app`: "absent" | "stopped" | "running" | "restarting".
 export function prepareRepair(
   targetDir,
-  { db = "absent", app = "absent", dbReady = true, upFails = false, upStderr = "", docker = {}, env, restartingProbeFails = false, multiRestarting = false, mailStatus, mailStatusExit, mailStatusAfterSecretGone } = {},
+  { db = "absent", app = "absent", dbReady = true, upFails = false, upStderr = "", docker: dockerOptions = {}, env, restartingProbeFails = false, multiRestarting = false, mailStatus, mailStatusExit, mailStatusAfterSecretGone, stateFiles = {} } = {},
 ) {
+  // #2054: the pinned image is present locally and is the one the app container was made from, as on a real install.
+  const docker = { imageInspect: { present: true }, ...dockerOptions };
   const binDir = scratchDir("orbit-repair-1804-bin-");
   const engineDir = scratchDir("orbit-repair-1804-engine-");
   const stateDir = scratchDir("orbit-repair-1804-state-");
@@ -102,6 +107,8 @@ export function prepareRepair(
   for (const [name, state] of [["orbit-db", db], ["orbit-app", app]]) {
     if (state !== "absent") writeFileSync(join(stateDir, name), state);
   }
+  // #2054: any other file the docker wrapper reads from its state folder (config-services, changed-<service>, second-app, ...).
+  for (const [name, content] of Object.entries(stateFiles)) writeFileSync(join(stateDir, name), content);
   if (!dbReady) writeFileSync(join(stateDir, "db-not-ready"), "");
   if (upFails) writeFileSync(join(stateDir, "up-fails"), "");
   writeFileSync(join(stateDir, "up-stderr"), upStderr);
@@ -161,6 +168,7 @@ exec '__NEXT__' "$@"
     ...result,
     argv: read("argv.log").split("\n").filter(Boolean),
     stateOf: (service) => read(service) || "absent",
+    stateFileExists: (name) => existsSync(join(stateDir, name)),
     timeoutCalls: read("timeout.log").split("\n").filter(Boolean),
     // One "<smtp lines> <overlay listed> <secret present>" per `compose up`, in order (#1817).
     upTrace: read("up-trace.log").split("\n").filter(Boolean),
