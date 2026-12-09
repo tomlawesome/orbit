@@ -384,23 +384,23 @@
       "kind": "vulnerability",
       "scope": "image",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-11",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1541,
       "id": "CVE-2026-109383",
       "package": "undici",
       "installedVersion": "6.28.0",
-      "rationale": "Bundled with npm inside node:24-alpine, used only by tests/oidc/Dockerfile (the test sign-in provider CI stands up); not a shipped sidecar and no operator runs it. Fixed in undici 6.29.1, but no Node 24 release bundles it yet (checked 2026-10-28). Clears when scripts/sidecar-pins.mjs sync moves the pin to a rebuilt node:24-alpine (#1541). Granted so that the scan's blanket exit-3 tolerance could go (#1548), 2026-10-29. Renewed 2026-11-25 to 2026-12-11: the pinned image's tag head still carries the package (no upstream rebuild)."
+      "rationale": "Bundled with npm inside node:24-alpine, used only by tests/oidc/Dockerfile (the test sign-in provider CI stands up); not a shipped sidecar and no operator runs it. Fixed in undici 6.29.1, but no Node 24 release bundles it yet (checked 2026-10-28). Clears when scripts/sidecar-pins.mjs sync moves the pin to a rebuilt node:24-alpine (#1541). Granted so that the scan's blanket exit-3 tolerance could go (#1548), 2026-10-29. Renewed 2026-11-25 to 2026-12-11: the pinned image's tag head still carries the package (no upstream rebuild). Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
     },
     {
       "kind": "vulnerability",
       "scope": "image",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-11",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1541,
       "id": "CVE-2026-87018",
       "package": "undici",
       "installedVersion": "6.28.0",
-      "rationale": "Bundled with npm inside node:24-alpine, used only by tests/oidc/Dockerfile (the test sign-in provider CI stands up); not a shipped sidecar and no operator runs it. Fixed in undici 6.29.1, but no Node 24 release bundles it yet (checked 2026-10-28). Clears when scripts/sidecar-pins.mjs sync moves the pin to a rebuilt node:24-alpine (#1541). Granted so that the scan's blanket exit-3 tolerance could go (#1548), 2026-10-29. Renewed 2026-11-25 to 2026-12-11: the pinned image's tag head still carries the package (no upstream rebuild)."
+      "rationale": "Bundled with npm inside node:24-alpine, used only by tests/oidc/Dockerfile (the test sign-in provider CI stands up); not a shipped sidecar and no operator runs it. Fixed in undici 6.29.1, but no Node 24 release bundles it yet (checked 2026-10-28). Clears when scripts/sidecar-pins.mjs sync moves the pin to a rebuilt node:24-alpine (#1541). Granted so that the scan's blanket exit-3 tolerance could go (#1548), 2026-10-29. Renewed 2026-11-25 to 2026-12-11: the pinned image's tag head still carries the package (no upstream rebuild). Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
     },
     {
       "kind": "vulnerability",
@@ -408,9 +408,9 @@
       "id": "CVE-2026-114938",
       "package": "openjdk-25-jre-headless",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1918,
-      "rationale": "Java runtime in apache/tika:4.2.0-2-full; Tika runs on it to parse uploaded documents, so reachability has not been ruled out. Fixed in the 25.0.5 update 1 build (Debian revision 2-1~26.04.1); installedVersion is left out because the scanner's four-part Java version reads as a network address to the private-details check. No published Tika image ships it yet (checked 2026-11-19 on 4.2.0-full, 4.2.1-SNAPSHOT-full and the 4.3.0-SNAPSHOT-full nightly). Owner granted 7 days and a re-check, 2026-11-19 (#1918, 69a). Renewed 2026-11-20 to 2026-12-03: still no stable Tika image with the fixed Java, only the 4.3.0-SNAPSHOT-full nightly (#1918); owner 50a, 2026-11-20. Renewed 2026-11-25 to 2026-12-10: the pinned image's tag head still carries the package (no upstream rebuild)."
+      "rationale": "Java runtime in apache/tika:4.2.0-2-full; Tika runs on it to parse uploaded documents, so reachability has not been ruled out. Fixed in the 25.0.5 update 1 build (Debian revision 2-1~26.04.1); installedVersion is left out because the scanner's four-part Java version reads as a network address to the private-details check. No published Tika image ships it yet (checked 2026-11-19 on 4.2.0-full, 4.2.1-SNAPSHOT-full and the 4.3.0-SNAPSHOT-full nightly). Owner granted 7 days and a re-check, 2026-11-19 (#1918, 69a). Renewed 2026-11-20 to 2026-12-03: still no stable Tika image with the fixed Java, only the 4.3.0-SNAPSHOT-full nightly (#1918); owner 50a, 2026-11-20. Renewed 2026-11-25 to 2026-12-10: the pinned image's tag head still carries the package (no upstream rebuild). Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
     },
     {
       "kind": "vulnerability",
@@ -451,10 +451,10 @@
       "id": "CVE-2026-97054",
       "package": "stdlib",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1922,
       "installedVersion": "v1.24.6",
-      "rationale": "CVE-2026-97054 is a Go net/http flaw: an HTTP/1 server that uses MaxBytesReader can panic if its handler reads the body while writing the response header. It is in the Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine. gosu only drops privileges and then runs postgres; it serves no HTTP, so the flaw is not reachable. Fixed in Go 1.26.11 and 1.27.4, but no postgres image ships gosu built on either yet. Owner 47a, 2026-11-19: 14 days. Renewed 2026-11-25 to 2026-12-10: the pinned image's tag head still carries the package (no upstream rebuild)."
+      "rationale": "CVE-2026-97054 is a Go net/http flaw: an HTTP/1 server that uses MaxBytesReader can panic if its handler reads the body while writing the response header. It is in the Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine. gosu only drops privileges and then runs postgres; it serves no HTTP, so the flaw is not reachable. Fixed in Go 1.26.11 and 1.27.4, but no postgres image ships gosu built on either yet. Owner 47a, 2026-11-19: 14 days. Renewed 2026-11-25 to 2026-12-10: the pinned image's tag head still carries the package (no upstream rebuild). Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
     },
     {
       "kind": "vulnerability",
@@ -462,10 +462,10 @@
       "id": "CVE-2026-97054",
       "package": "stdlib",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1922,
       "installedVersion": "v1.26.10",
-      "rationale": "CVE-2026-97054 is a Go net/http flaw: an HTTP/1 server that uses MaxBytesReader can panic if its handler reads the body while writing the response header. It is in the Go standard library compiled into /usr/bin/ollama in ollama/ollama:0.40.17 (built with go1.26.10, checked 2026-11-21). Orbit runs Ollama only under the optional ai profile, on the internal network, with no published port (ADR-0025), so only Orbit's app can reach it and the worst case is a crash and restart. Fixed in Go 1.26.11 and 1.27.4, but no Ollama image ships a build on either yet. Owner 47a, 2026-11-19: 14 days. Checked 2026-11-24 inside 0.40.18: still go1.26.10. Renewed 2026-11-25 to 2026-12-10: the pinned image's tag head still carries the package (no upstream rebuild)."
+      "rationale": "CVE-2026-97054 is a Go net/http flaw: an HTTP/1 server that uses MaxBytesReader can panic if its handler reads the body while writing the response header. It is in the Go standard library compiled into /usr/bin/ollama in ollama/ollama:0.40.17 (built with go1.26.10, checked 2026-11-21). Orbit runs Ollama only under the optional ai profile, on the internal network, with no published port (ADR-0025), so only Orbit's app can reach it and the worst case is a crash and restart. Fixed in Go 1.26.11 and 1.27.4, but no Ollama image ships a build on either yet. Owner 47a, 2026-11-19: 14 days. Checked 2026-11-24 inside 0.40.18: still go1.26.10. Renewed 2026-11-25 to 2026-12-10: the pinned image's tag head still carries the package (no upstream rebuild). Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
     },
     {
       "kind": "vulnerability",
@@ -473,10 +473,10 @@
       "id": "CVE-2026-86144",
       "package": "libxml2",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1948,
       "installedVersion": "2.13.9-r2",
-      "rationale": "CVE-2026-86144 is a libxml2 flaw, in Alpine's libxml2 2.13.9-r2 in postgres:18-alpine and clamav/clamav:1.5.5. Fixed in Alpine 2.13.9-r3, but neither image has been rebuilt with it: on 2026-11-21 both pinned digests are still the newest upstream builds of their tags (sidecar-pins check). ClamAV reads untrusted files, so this is the one to clear first; remove this entry as soon as a rebuilt image is pinned. Owner 91a, 2026-11-21: 14 days. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies."
+      "rationale": "CVE-2026-86144 is a libxml2 flaw, in Alpine's libxml2 2.13.9-r2 in postgres:18-alpine and clamav/clamav:1.5.5. Fixed in Alpine 2.13.9-r3, but neither image has been rebuilt with it: on 2026-11-21 both pinned digests are still the newest upstream builds of their tags (sidecar-pins check). ClamAV reads untrusted files, so this is the one to clear first; remove this entry as soon as a rebuilt image is pinned. Owner 91a, 2026-11-21: 14 days. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies. Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
     },
     {
       "kind": "vulnerability",
@@ -484,10 +484,10 @@
       "id": "CVE-2026-11979",
       "package": "libxml2",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1948,
       "installedVersion": "2.13.9-r2",
-      "rationale": "CVE-2026-11979 is a libxml2 flaw, in Alpine's libxml2 2.13.9-r2 in postgres:18-alpine, first blocked by the 2026-11-27 scan. Fixed in Alpine 2.13.9-r5, but upstream has not rebuilt the image: on 2026-11-27 the pinned amd64 manifest (built 2026-11-18) is still the newest build of the tag. Postgres uses libxml2 only for its SQL XML functions, which no Orbit product code calls; the one caller is the e2e test helper's table count. Owner 122a, 2026-11-27: until 2026-12-07, with the libxml2 stale-package entry; remove once a rebuilt image is pinned. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies."
+      "rationale": "CVE-2026-11979 is a libxml2 flaw, in Alpine's libxml2 2.13.9-r2 in postgres:18-alpine, first blocked by the 2026-11-27 scan. Fixed in Alpine 2.13.9-r5, but upstream has not rebuilt the image: on 2026-11-27 the pinned amd64 manifest (built 2026-11-18) is still the newest build of the tag. Postgres uses libxml2 only for its SQL XML functions, which no Orbit product code calls; the one caller is the e2e test helper's table count. Owner 122a, 2026-11-27: until 2026-12-07, with the libxml2 stale-package entry; remove once a rebuilt image is pinned. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies. Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
     },
     {
       "kind": "vulnerability",
@@ -495,10 +495,10 @@
       "id": "CVE-2026-86138",
       "package": "libxml2",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1948,
       "installedVersion": "2.13.9-r2",
-      "rationale": "CVE-2026-86138 is a libxml2 flaw, in Alpine's libxml2 2.13.9-r2 in postgres:18-alpine, first blocked by the 2026-11-27 scan. Fixed in Alpine 2.13.9-r4, but upstream has not rebuilt the image: on 2026-11-27 the pinned amd64 manifest (built 2026-11-18) is still the newest build of the tag. Postgres uses libxml2 only for its SQL XML functions, which no Orbit product code calls; the one caller is the e2e test helper's table count. Owner 122a, 2026-11-27: until 2026-12-07, with the libxml2 stale-package entry; remove once a rebuilt image is pinned. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies."
+      "rationale": "CVE-2026-86138 is a libxml2 flaw, in Alpine's libxml2 2.13.9-r2 in postgres:18-alpine, first blocked by the 2026-11-27 scan. Fixed in Alpine 2.13.9-r4, but upstream has not rebuilt the image: on 2026-11-27 the pinned amd64 manifest (built 2026-11-18) is still the newest build of the tag. Postgres uses libxml2 only for its SQL XML functions, which no Orbit product code calls; the one caller is the e2e test helper's table count. Owner 122a, 2026-11-27: until 2026-12-07, with the libxml2 stale-package entry; remove once a rebuilt image is pinned. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies. Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
     },
     {
       "kind": "vulnerability",
@@ -506,10 +506,10 @@
       "id": "CVE-2026-86139",
       "package": "libxml2",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1948,
       "installedVersion": "2.13.9-r2",
-      "rationale": "CVE-2026-86139 is a libxml2 flaw, in Alpine's libxml2 2.13.9-r2 in postgres:18-alpine, first blocked by the 2026-11-27 scan. Fixed in Alpine 2.13.9-r4, but upstream has not rebuilt the image: on 2026-11-27 the pinned amd64 manifest (built 2026-11-18) is still the newest build of the tag. Postgres uses libxml2 only for its SQL XML functions, which no Orbit product code calls; the one caller is the e2e test helper's table count. Owner 122a, 2026-11-27: until 2026-12-07, with the libxml2 stale-package entry; remove once a rebuilt image is pinned. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies."
+      "rationale": "CVE-2026-86139 is a libxml2 flaw, in Alpine's libxml2 2.13.9-r2 in postgres:18-alpine, first blocked by the 2026-11-27 scan. Fixed in Alpine 2.13.9-r4, but upstream has not rebuilt the image: on 2026-11-27 the pinned amd64 manifest (built 2026-11-18) is still the newest build of the tag. Postgres uses libxml2 only for its SQL XML functions, which no Orbit product code calls; the one caller is the e2e test helper's table count. Owner 122a, 2026-11-27: until 2026-12-07, with the libxml2 stale-package entry; remove once a rebuilt image is pinned. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies. Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
     },
     {
       "kind": "vulnerability",
@@ -517,10 +517,10 @@
       "id": "CVE-2026-86140",
       "package": "libxml2",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1948,
       "installedVersion": "2.13.9-r2",
-      "rationale": "CVE-2026-86140 is a libxml2 flaw, in Alpine's libxml2 2.13.9-r2 in postgres:18-alpine, first blocked by the 2026-11-27 scan. Fixed in Alpine 2.13.9-r4, but upstream has not rebuilt the image: on 2026-11-27 the pinned amd64 manifest (built 2026-11-18) is still the newest build of the tag. Postgres uses libxml2 only for its SQL XML functions, which no Orbit product code calls; the one caller is the e2e test helper's table count. Owner 122a, 2026-11-27: until 2026-12-07, with the libxml2 stale-package entry; remove once a rebuilt image is pinned. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies."
+      "rationale": "CVE-2026-86140 is a libxml2 flaw, in Alpine's libxml2 2.13.9-r2 in postgres:18-alpine, first blocked by the 2026-11-27 scan. Fixed in Alpine 2.13.9-r4, but upstream has not rebuilt the image: on 2026-11-27 the pinned amd64 manifest (built 2026-11-18) is still the newest build of the tag. Postgres uses libxml2 only for its SQL XML functions, which no Orbit product code calls; the one caller is the e2e test helper's table count. Owner 122a, 2026-11-27: until 2026-12-07, with the libxml2 stale-package entry; remove once a rebuilt image is pinned. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies. Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
     },
     {
       "kind": "vulnerability",
@@ -528,10 +528,10 @@
       "id": "CVE-2026-86142",
       "package": "libxml2",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1948,
       "installedVersion": "2.13.9-r2",
-      "rationale": "CVE-2026-86142 is a libxml2 flaw, in Alpine's libxml2 2.13.9-r2 in postgres:18-alpine, first blocked by the 2026-11-27 scan. Fixed in Alpine 2.13.9-r4, but upstream has not rebuilt the image: on 2026-11-27 the pinned amd64 manifest (built 2026-11-18) is still the newest build of the tag. Postgres uses libxml2 only for its SQL XML functions, which no Orbit product code calls; the one caller is the e2e test helper's table count. Owner 122a, 2026-11-27: until 2026-12-07, with the libxml2 stale-package entry; remove once a rebuilt image is pinned. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies."
+      "rationale": "CVE-2026-86142 is a libxml2 flaw, in Alpine's libxml2 2.13.9-r2 in postgres:18-alpine, first blocked by the 2026-11-27 scan. Fixed in Alpine 2.13.9-r4, but upstream has not rebuilt the image: on 2026-11-27 the pinned amd64 manifest (built 2026-11-18) is still the newest build of the tag. Postgres uses libxml2 only for its SQL XML functions, which no Orbit product code calls; the one caller is the e2e test helper's table count. Owner 122a, 2026-11-27: until 2026-12-07, with the libxml2 stale-package entry; remove once a rebuilt image is pinned. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies. Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
     },
     {
       "kind": "vulnerability",
@@ -539,10 +539,10 @@
       "id": "CVE-2026-86143",
       "package": "libxml2",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1948,
       "installedVersion": "2.13.9-r2",
-      "rationale": "CVE-2026-86143 is a libxml2 flaw, in Alpine's libxml2 2.13.9-r2 in postgres:18-alpine, first blocked by the 2026-11-27 scan. Fixed in Alpine 2.13.9-r4, but upstream has not rebuilt the image: on 2026-11-27 the pinned amd64 manifest (built 2026-11-18) is still the newest build of the tag. Postgres uses libxml2 only for its SQL XML functions, which no Orbit product code calls; the one caller is the e2e test helper's table count. Owner 122a, 2026-11-27: until 2026-12-07, with the libxml2 stale-package entry; remove once a rebuilt image is pinned. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies."
+      "rationale": "CVE-2026-86143 is a libxml2 flaw, in Alpine's libxml2 2.13.9-r2 in postgres:18-alpine, first blocked by the 2026-11-27 scan. Fixed in Alpine 2.13.9-r4, but upstream has not rebuilt the image: on 2026-11-27 the pinned amd64 manifest (built 2026-11-18) is still the newest build of the tag. Postgres uses libxml2 only for its SQL XML functions, which no Orbit product code calls; the one caller is the e2e test helper's table count. Owner 122a, 2026-11-27: until 2026-12-07, with the libxml2 stale-package entry; remove once a rebuilt image is pinned. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies. Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
     },
     {
       "kind": "vulnerability",
@@ -550,10 +550,10 @@
       "id": "CVE-2026-97054",
       "package": "stdlib",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1948,
       "installedVersion": "v1.27.3",
-      "rationale": "CVE-2026-97054 is a Go net/http flaw: an HTTP/1 server that uses MaxBytesReader can panic if its handler reads the body while writing the response header. It is in the Go standard library compiled into /usr/bin/pebble in apache/tika:4.2.0-2-full. The image's entrypoint runs Java (TikaServerCli) directly and never starts pebble, so the flaw is not reachable. Fixed in Go 1.26.11 and 1.27.4, but on 2026-11-21 the pinned digest is still the newest build of 4.2.0-full (tagged 4.2.0-2-full since; the same image, pebble on go1.27.3, checked 2026-11-24) and no newer Tika release exists. Owner 91a, 2026-11-21: 14 days. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies."
+      "rationale": "CVE-2026-97054 is a Go net/http flaw: an HTTP/1 server that uses MaxBytesReader can panic if its handler reads the body while writing the response header. It is in the Go standard library compiled into /usr/bin/pebble in apache/tika:4.2.0-2-full. The image's entrypoint runs Java (TikaServerCli) directly and never starts pebble, so the flaw is not reachable. Fixed in Go 1.26.11 and 1.27.4, but on 2026-11-21 the pinned digest is still the newest build of 4.2.0-full (tagged 4.2.0-2-full since; the same image, pebble on go1.27.3, checked 2026-11-24) and no newer Tika release exists. Owner 91a, 2026-11-21: 14 days. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies. Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
     },
     {
       "kind": "stale-package",
@@ -562,9 +562,9 @@
       "installedVersion": "14ubuntu6.2",
       "availableVersion": "14ubuntu6.3",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with base-files 14ubuntu6.3; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-07: the pinned image's tag head still carries the package (no upstream rebuild). Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship."
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with base-files 14ubuntu6.3; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-07: the pinned image's tag head still carries the package (no upstream rebuild). Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a)."
     },
     {
       "kind": "stale-package",
@@ -573,31 +573,9 @@
       "installedVersion": "5.40.1-7ubuntu0.3",
       "availableVersion": "5.40.1-7ubuntu0.5",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with the newer perl-base; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-07: the pinned image's tag head still carries the package (no upstream rebuild). Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. On 2026-12-04 Ubuntu published 5.40.1-7ubuntu0.5 in place of 0.4; the entry now names it, same terms and expiry."
-    },
-    {
-      "kind": "stale-package",
-      "image": "apache/tika:4.2.0-2-full",
-      "package": "libapt-pkg7.0",
-      "installedVersion": "3.2.0",
-      "availableVersion": "3.2.1ubuntu0.1",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
-      "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libapt-pkg7.0 3.2.1ubuntu0.1; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-07: the pinned image's tag head still carries the package (no upstream rebuild). Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship."
-    },
-    {
-      "kind": "stale-package",
-      "image": "apache/tika:4.2.0-2-full",
-      "package": "apt",
-      "installedVersion": "3.2.0",
-      "availableVersion": "3.2.1ubuntu0.1",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
-      "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with apt 3.2.1ubuntu0.1; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-07: the pinned image's tag head still carries the package (no upstream rebuild). Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship."
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with the newer perl-base; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-07: the pinned image's tag head still carries the package (no upstream rebuild). Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. On 2026-12-04 Ubuntu published 5.40.1-7ubuntu0.5 in place of 0.4; the entry now names it, same terms and expiry. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a)."
     },
     {
       "kind": "stale-package",
@@ -606,9 +584,9 @@
       "installedVersion": "10.46-1build1",
       "availableVersion": "10.46-1ubuntu0.1",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libpcre2-8-0 10.46-1ubuntu0.1; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-07: the pinned image's tag head still carries the package (no upstream rebuild). Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship."
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libpcre2-8-0 10.46-1ubuntu0.1; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-07: the pinned image's tag head still carries the package (no upstream rebuild). Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a)."
     },
     {
       "kind": "stale-package",
@@ -617,9 +595,9 @@
       "installedVersion": "2026e-0ubuntu0.26.04.1",
       "availableVersion": "2026f-0ubuntu0.26.04.1",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with tzdata 2026f-0ubuntu0.26.04.1; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-07: the pinned image's tag head still carries the package (no upstream rebuild). Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship."
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with tzdata 2026f-0ubuntu0.26.04.1; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-07: the pinned image's tag head still carries the package (no upstream rebuild). Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a)."
     },
     {
       "kind": "stale-package",
@@ -628,9 +606,9 @@
       "installedVersion": "3.3.1-1build1",
       "availableVersion": "3.3.1-1ubuntu0.1",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with python3-oauthlib 3.3.1-1ubuntu0.1; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-07: the pinned image's tag head still carries the package (no upstream rebuild). Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship."
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with python3-oauthlib 3.3.1-1ubuntu0.1; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-07: the pinned image's tag head still carries the package (no upstream rebuild). Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a)."
     },
     {
       "kind": "stale-package",
@@ -639,9 +617,9 @@
       "installedVersion": "1.2.1-3build1",
       "availableVersion": "1.2.1-3ubuntu0.26.04.1",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libspeex1 1.2.1-3ubuntu0.26.04.1; the pin is the newest build of the tag (checked 2026-11-25). Owner decision 114a (2026-11-25): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship."
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libspeex1 1.2.1-3ubuntu0.26.04.1; the pin is the newest build of the tag (checked 2026-11-25). Owner decision 114a (2026-11-25): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a)."
     },
     {
       "kind": "stale-package",
@@ -650,9 +628,9 @@
       "installedVersion": "1:0.9.12-1build1",
       "availableVersion": "1:0.9.12-1ubuntu0.26.04.1",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libxrender1 1:0.9.12-1ubuntu0.26.04.1; the pin is the newest build of the tag (checked 2026-11-25). Owner decision 114a (2026-11-25): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship."
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libxrender1 1:0.9.12-1ubuntu0.26.04.1; the pin is the newest build of the tag (checked 2026-11-25). Owner decision 114a (2026-11-25): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a)."
     },
     {
       "kind": "stale-package",
@@ -661,9 +639,9 @@
       "installedVersion": "1.22.1-2ubuntu4.1",
       "availableVersion": "1.22.1-2ubuntu4.3",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libgssapi-krb5-2 1.22.1-2ubuntu4.3; the pin is the newest build of the tag (checked 2026-11-26). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship."
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libgssapi-krb5-2 1.22.1-2ubuntu4.3; the pin is the newest build of the tag (checked 2026-11-26). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a)."
     },
     {
       "kind": "stale-package",
@@ -672,9 +650,9 @@
       "installedVersion": "1.22.1-2ubuntu4.1",
       "availableVersion": "1.22.1-2ubuntu4.3",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libkrb5-3 1.22.1-2ubuntu4.3; the pin is the newest build of the tag (checked 2026-11-26). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship."
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libkrb5-3 1.22.1-2ubuntu4.3; the pin is the newest build of the tag (checked 2026-11-26). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a)."
     },
     {
       "kind": "stale-package",
@@ -683,9 +661,9 @@
       "installedVersion": "1.22.1-2ubuntu4.1",
       "availableVersion": "1.22.1-2ubuntu4.3",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libkrb5support0 1.22.1-2ubuntu4.3; the pin is the newest build of the tag (checked 2026-11-26). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship."
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libkrb5support0 1.22.1-2ubuntu4.3; the pin is the newest build of the tag (checked 2026-11-26). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a)."
     },
     {
       "kind": "stale-package",
@@ -694,20 +672,9 @@
       "installedVersion": "1.22.1-2ubuntu4.1",
       "availableVersion": "1.22.1-2ubuntu4.3",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libk5crypto3 1.22.1-2ubuntu4.3; the pin is the newest build of the tag (checked 2026-11-26). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship."
-    },
-    {
-      "kind": "stale-package",
-      "image": "apache/tika:4.2.0-2-full",
-      "package": "libxi6",
-      "installedVersion": "2:1.8.2-2",
-      "availableVersion": "2:1.8.2-2ubuntu0.26.04.1",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
-      "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libxi6 2:1.8.2-2ubuntu0.26.04.1; the pin is the newest build of the tag (checked 2026-11-27). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship."
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libk5crypto3 1.22.1-2ubuntu4.3; the pin is the newest build of the tag (checked 2026-11-26). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a)."
     },
     {
       "kind": "stale-package",
@@ -716,9 +683,9 @@
       "installedVersion": "2.10.1-4ubuntu1.4",
       "availableVersion": "2.10.1-4ubuntu1.5",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-10",
+      "expiresOn": "2026-12-17",
       "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with python3-jwt 2.10.1-4ubuntu1.5; the pin is the newest build of the tag (checked 2026-11-27). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship."
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with python3-jwt 2.10.1-4ubuntu1.5; the pin is the newest build of the tag (checked 2026-11-27). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a)."
     },
     {
       "kind": "stale-package",
@@ -1489,6 +1456,391 @@
       "trackingIssue": 2051,
       "installedVersion": "7.5.22",
       "rationale": "CVE-2026-140229 (HIGH) is in tar 7.5.22 in node:24-alpine (test-only (tests/oidc and tests/dkim-dns; never shipped)). Fixed in 8.0.0; on 2026-12-06 each pinned digest is still the newest build of its tag, so there is nothing to re-pin to. Reachability inside each image was not checked. Orbit's own image is not affected. One more tar finding in the same test-only image, found 2026-12-06, on the terms of owner answer 4a (2026-12-02, #2051) and the 2026-12-10 horizon of 6a; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-08: upstream not rebuilt; renewed 7 days (owner 47a)."
+    },
+    {
+      "kind": "stale-package",
+      "image": "postgres:18-alpine",
+      "package": "libffi",
+      "installedVersion": "3.8.2-r1",
+      "availableVersion": "3.8.3-r0",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt postgres:18-alpine with libffi 3.8.3-r0; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libc-gconv-modules-extra",
+      "installedVersion": "2.43-2ubuntu2.4",
+      "availableVersion": "2.43-2ubuntu2.8",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libc-gconv-modules-extra 2.43-2ubuntu2.8; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libc6",
+      "installedVersion": "2.43-2ubuntu2.4",
+      "availableVersion": "2.43-2ubuntu2.8",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libc6 2.43-2ubuntu2.8; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libc-bin",
+      "installedVersion": "2.43-2ubuntu2.4",
+      "availableVersion": "2.43-2ubuntu2.8",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libc-bin 2.43-2ubuntu2.8; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libzstd1",
+      "installedVersion": "1.5.7+dfsg-3",
+      "availableVersion": "1.5.7+dfsg-3ubuntu0.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libzstd1 1.5.7+dfsg-3ubuntu0.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libexpat1",
+      "installedVersion": "2.7.4-1ubuntu0.2",
+      "availableVersion": "2.7.4-1ubuntu0.5",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libexpat1 2.7.4-1ubuntu0.5; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "login.defs",
+      "installedVersion": "1:4.17.4-2ubuntu3",
+      "availableVersion": "1:4.17.4-2ubuntu3.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with login.defs 1:4.17.4-2ubuntu3.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "passwd",
+      "installedVersion": "1:4.17.4-2ubuntu3",
+      "availableVersion": "1:4.17.4-2ubuntu3.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with passwd 1:4.17.4-2ubuntu3.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "dbus-session-bus-common",
+      "installedVersion": "1.16.2-2ubuntu4",
+      "availableVersion": "1.16.2-2ubuntu4.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with dbus-session-bus-common 1.16.2-2ubuntu4.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "dbus-daemon",
+      "installedVersion": "1.16.2-2ubuntu4",
+      "availableVersion": "1.16.2-2ubuntu4.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with dbus-daemon 1.16.2-2ubuntu4.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "dbus-bin",
+      "installedVersion": "1.16.2-2ubuntu4",
+      "availableVersion": "1.16.2-2ubuntu4.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with dbus-bin 1.16.2-2ubuntu4.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "dbus-system-bus-common",
+      "installedVersion": "1.16.2-2ubuntu4",
+      "availableVersion": "1.16.2-2ubuntu4.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with dbus-system-bus-common 1.16.2-2ubuntu4.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "dbus",
+      "installedVersion": "1.16.2-2ubuntu4",
+      "availableVersion": "1.16.2-2ubuntu4.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with dbus 1.16.2-2ubuntu4.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libdbus-1-3",
+      "installedVersion": "1.16.2-2ubuntu4",
+      "availableVersion": "1.16.2-2ubuntu4.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libdbus-1-3 1.16.2-2ubuntu4.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libheif-plugin-aomdec",
+      "installedVersion": "1.21.2-3ubuntu0.7",
+      "availableVersion": "1.21.2-3ubuntu0.8",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libheif-plugin-aomdec 1.21.2-3ubuntu0.8; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libheif1",
+      "installedVersion": "1.21.2-3ubuntu0.7",
+      "availableVersion": "1.21.2-3ubuntu0.8",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libheif1 1.21.2-3ubuntu0.8; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libicu78",
+      "installedVersion": "78.2-2ubuntu1",
+      "availableVersion": "78.2-2ubuntu1.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libicu78 78.2-2ubuntu1.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libmysqlclient24",
+      "installedVersion": "8.4.13-0ubuntu0.26.04.2",
+      "availableVersion": "8.4.13.1-0ubuntu0.26.04.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libmysqlclient24 8.4.13.1-0ubuntu0.26.04.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libpq5",
+      "installedVersion": "18.6-0ubuntu0.26.04.1",
+      "availableVersion": "18.7-0ubuntu0.26.04.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libpq5 18.7-0ubuntu0.26.04.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libsndfile1",
+      "installedVersion": "1.2.2-4",
+      "availableVersion": "1.2.2-4ubuntu0.26.04.2",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libsndfile1 1.2.2-4ubuntu0.26.04.2; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libopenjp2-7",
+      "installedVersion": "2.5.4-1ubuntu0.1",
+      "availableVersion": "2.5.4-1ubuntu0.2",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libopenjp2-7 2.5.4-1ubuntu0.2; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "ollama/ollama:0.40.21",
+      "package": "libc6",
+      "installedVersion": "2.39-0ubuntu8.12",
+      "availableVersion": "2.39-0ubuntu8.13",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.21 with libc6 2.39-0ubuntu8.13; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "ollama/ollama:0.40.21",
+      "package": "libc-bin",
+      "installedVersion": "2.39-0ubuntu8.12",
+      "availableVersion": "2.39-0ubuntu8.13",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.21 with libc-bin 2.39-0ubuntu8.13; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "ollama/ollama:0.40.21",
+      "package": "libzstd1",
+      "installedVersion": "1.5.5+dfsg2-2build1.1",
+      "availableVersion": "1.5.5+dfsg2-2ubuntu0.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.21 with libzstd1 1.5.5+dfsg2-2ubuntu0.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "ollama/ollama:0.40.21",
+      "package": "libexpat1",
+      "installedVersion": "2.6.1-2ubuntu0.8",
+      "availableVersion": "2.6.1-2ubuntu0.9",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.21 with libexpat1 2.6.1-2ubuntu0.9; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "ollama/ollama:0.40.21",
+      "package": "libicu74",
+      "installedVersion": "74.2-1ubuntu3.2",
+      "availableVersion": "74.2-1ubuntu3.3",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.21 with libicu74 74.2-1ubuntu3.3; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-140118",
+      "package": "tar",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "installedVersion": "7.5.22",
+      "rationale": "CVE-2026-140118 is in the npm tar package 7.5.22 bundled with Node.js in node:24-alpine (fixed in tar 8.0.0). The pin is the newest build of node:24-alpine on 2026-12-09, so there is no image to re-pin to. The sidecars run on Orbit's internal network with no published port. Owner decision 67a (2026-12-09, #2094): named exception to 2026-12-17, in line with the other upstream image exceptions; wait for the upstream fix."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-140119",
+      "package": "tar",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "installedVersion": "7.5.22",
+      "rationale": "CVE-2026-140119 is in the npm tar package 7.5.22 bundled with Node.js in node:24-alpine (fixed in tar 8.0.0). The pin is the newest build of node:24-alpine on 2026-12-09, so there is no image to re-pin to. The sidecars run on Orbit's internal network with no published port. Owner decision 67a (2026-12-09, #2094): named exception to 2026-12-17, in line with the other upstream image exceptions; wait for the upstream fix."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-136270",
+      "package": "libc6",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "installedVersion": "2.39-0ubuntu8.12",
+      "rationale": "CVE-2026-136270 is in Ubuntu's glibc 2.39-0ubuntu8.12 (libc6) in ollama/ollama:0.40.21 (fixed in 2.39-0ubuntu8.13). The pin is the newest release and build of ollama on 2026-12-09, so there is no image to re-pin to. Orbit runs Ollama only under the optional ai profile, with no internet access and no published port (ADR-0025). Owner decision 67a (2026-12-09, #2094): named exception to 2026-12-17, in line with the other upstream image exceptions; wait for the upstream fix."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-136270",
+      "package": "libc-bin",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "installedVersion": "2.39-0ubuntu8.12",
+      "rationale": "CVE-2026-136270 is in Ubuntu's glibc 2.39-0ubuntu8.12 (libc-bin) in ollama/ollama:0.40.21 (fixed in 2.39-0ubuntu8.13). The pin is the newest release and build of ollama on 2026-12-09, so there is no image to re-pin to. Orbit runs Ollama only under the optional ai profile, with no internet access and no published port (ADR-0025). Owner decision 67a (2026-12-09, #2094): named exception to 2026-12-17, in line with the other upstream image exceptions; wait for the upstream fix."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "tar",
+      "installedVersion": "1.35+dfsg-4ubuntu0.4",
+      "availableVersion": "1.35+dfsg-4ubuntu0.5",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with tar 1.35+dfsg-4ubuntu0.5; on 2026-12-09 the pin is the newest build of the tag. Added under owner answer 66a by the lead (2026-12-09, #2019; the owner can overrule): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libxi6",
+      "installedVersion": "2:1.8.2-2",
+      "availableVersion": "2:1.8.2-2ubuntu0.26.04.2",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libxi6 2:1.8.2-2ubuntu0.26.04.2; on 2026-12-09 the pin is the newest build of the tag. Added under owner answer 66a by the lead (2026-12-09, #2019; the owner can overrule): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "ollama/ollama:0.40.21",
+      "package": "tar",
+      "installedVersion": "1.35+dfsg-3ubuntu0.4",
+      "availableVersion": "1.35+dfsg-3ubuntu0.5",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt ollama/ollama:0.40.21 with tar 1.35+dfsg-3ubuntu0.5; on 2026-12-09 the pin is the newest build of the tag. Added under owner answer 66a by the lead (2026-12-09, #2019; the owner can overrule): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libapt-pkg7.0",
+      "installedVersion": "3.2.0",
+      "availableVersion": "3.2.2ubuntu0.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libapt-pkg7.0 3.2.2ubuntu0.1; on 2026-12-09 the pin is the newest build of the tag. Added under owner answer 66a by the lead (2026-12-09, #2019; the owner can overrule): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "apt",
+      "installedVersion": "3.2.0",
+      "availableVersion": "3.2.2ubuntu0.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with apt 3.2.2ubuntu0.1; on 2026-12-09 the pin is the newest build of the tag. Added under owner answer 66a by the lead (2026-12-09, #2019; the owner can overrule): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced."
     }
   ],
   "containerImages": [
