@@ -140,11 +140,10 @@ function cardTop(title: string, preheader: string): string {
   @keyframes orbit-title  { from { opacity: 0; letter-spacing: .10em; transform: translateY(8px); } to { opacity: 1; letter-spacing: 0; transform: none; } }
   @keyframes orbit-settle { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
   @keyframes orbit-bloom  { 0% { box-shadow: 0 0 0 0 rgba(125,211,252,.55); } 100% { box-shadow: 0 0 0 18px rgba(125,211,252,0); } }
-  .o-facts  { animation: orbit-settle 1.4s ease-out 4.8s 1 both; }
 
   @media (prefers-reduced-motion: reduce) {
     .o-s1, .o-s2, .o-s3, .o-s4, .o-s5, .o-s6, .o-sun, .o-glow-in, .o-glow-out, .o-in, .o-mid, .o-out,
-    .o-mark, .o-t1, .o-t2, .o-t3, .o-title, .o-lede, .o-act, .o-button, .o-facts { animation: none; }
+    .o-mark, .o-t1, .o-t2, .o-t3 { animation: none; }
   }
 </style>
 </head>
