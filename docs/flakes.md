@@ -901,10 +901,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · `runRepair` child killed after its 30000ms deadline; host load about 6. First sighting.
 
-## src/server/documents/pdf-structure-sandbox-poppler.test.ts "the structure check's stops, with a stand-in pdfinfo (§1.5 line 4) > line 4: …stopped by the clock answers structure_check_unavailable"
-
-- 2026-11-28 · !1518 4da8d1e1 (a Dockerfile base-image pin and a review note; no tested code) · pipeline 5735 / fast 1/2 (job 70036, retried as job 70168, result pending) · the timing check took 2773 ms, expected under 2000; host load about 6. First sighting.
-
 ## src/lib/recovery-bundle.determinism.test.ts "determinism > contrast: the ORBKEK envelope is deliberately non-deterministic (fresh salt/IV every call, recovery-crypto.mjs #3)"
 
 - 2026-11-28 · !1519 a228319a (batch-a into dev; same tree as !1518) · pipeline 5754 / job 70212, retried as job 70325 · `Test timed out in 30000ms`; host load about 5 to 8. First sighting.
@@ -1179,10 +1175,6 @@ timeout on this one case rather than a global raise.
 ## scripts/installer-ui.test.mjs #1885 End-after-left-arrows
 
 - 2026-12-07 · !1568 49e57e356 · pipeline 6711 / fast (job 80526) · failed in the same job as repair-owner-producer control and poppler line 4. First sighting.
-
-## src/server/documents/pdf-structure-sandbox-poppler.test.ts "line 4"
-
-- 2026-12-07 · !1568 49e57e356 · pipeline 6711 / fast (job 80526) · failed in the same job as installer-ui #1885 End-after-left-arrows and repair-owner-producer control. First sighting. Cause removed by #2039 (fix/2039-sweep).
 
 ## src/lib/backup-restore-cli.test.ts:1665 "swaps the live KEK across filesystems" (sync cross-filesystem KEK swap)
 

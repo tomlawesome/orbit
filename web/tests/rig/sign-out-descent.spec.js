@@ -224,7 +224,7 @@ for (const size of WIDTHS) {
          static-page helper waits under, so readiness joins the climb's own
          wait (owner's answer 136a). */
       await playWhile(page, () => page.goto("/home", { waitUntil: "load" }), { pace: PACE });
-      await waitFor(page, () => document.body.dataset.homeReady === "true" && !document.body.classList.contains("launching"), undefined, { timeout: LAUNCH_ENDS_MS });
+      await waitFor(page, () => document.body.dataset.homeReady === "true" && !document.body.classList.contains("launching"), undefined, { timeout: LAUNCH_ENDS_MS, pace: PACE });
       page.on("pageerror", (e) => errors.push(String(e)));
       const { menu, signOut } = await openMenu(page, desk, "#morb");
       await menu.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));

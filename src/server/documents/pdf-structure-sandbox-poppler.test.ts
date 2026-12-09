@@ -379,7 +379,7 @@ describe(`page draws are pdftoppm ${NEEDS_POPPLER}`, () => {
     expect(growthBytes).toBeLessThan(8 * MiB);
   }, 120_000);
 
-  popplerIt("§1.5 line 10: the tiny-step tiling pattern is stopped by the clock (500 ms) with stop timeout, the child gone within 1 s", async () => {
+  popplerIt("§1.5 line 10: the tiny-step tiling pattern is stopped by the clock (500 ms) with stop timeout, and the child gone", async () => {
     const before = sandbox.lastPdfSandboxChildPidForTests();
     // The clock is fake (#1972): the stop comes from the job's own 500 ms budget, whatever the runner's speed; the
     // child is checked on the real clock.
