@@ -795,6 +795,10 @@ timeout on this one case rather than a global raise.
 ## tests/dkim-dns/server.test.mjs "answers NXDOMAIN for example.test" (:112)
 
 - 2026-11-26 · !1503 40dc2c23 · pipeline 5576 / fast (job 67409) · `ETIMEOUT` instead of `ENOTFOUND`: the test's resolver gives the local stand-in DNS server 500 ms and one try, and the answer came too late; the change (flake fixes, a parser bump) touches neither the server nor the test. Passed three times in a row locally on the same commit. First sighting.
+## tests/dkim-dns/server.test.mjs "answers the configured name with the whole record, split into strings of at most 255 bytes" (:91)
+
+- 2026-12-09 · !1569 930271210 · pipeline 6918 / fast 1/4 (job 82295) · `queryTxt ETIMEOUT` on the first query: the same 500 ms, one-try resolver as the :112 heading above, on a runner where every job ran slower than in pipeline 6899 (fast_checks 452 s against 363 s); the only change since 6899, a merge of batch-a's postgres re-pin, touches neither the server nor the test, and shard 1/4 passed in 6899. First sighting.
+
 ## scripts/repair-retire-privdrop-1848.test.mjs "#1848 FIX-S1 addendum 2, item 2: the setpriv child inherits nothing from root's process > every child runs in a new session, not the one repair (and its terminal) belongs to"
 
 - 2026-11-26 · !1503 388d0010 · pipeline 5580 / fast (job 67489) · hit the 30 s test limit on a loaded runner: the file took 711 s against 241 s in a passing batch-b run (job 67155); the change touches only the timeout shim's run-then-stop path, which this file does not use. The file passed locally on the same commit (205 s). First sighting.
