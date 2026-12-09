@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { nextTurn } from "../../scripts/test-wait.mjs";
 import { svelteCompile } from "../support/svelte-compiled.mjs";
 
 /*
@@ -52,7 +53,6 @@ for (const key of ["addEventListener", "removeEventListener", "dispatchEvent"]) 
   Object.defineProperty(globalThis, key, { value: /** @type {any} */ (win)[key].bind(win), configurable: true, writable: true });
 }
 
-const DONE = /^done —.*reload/i;
 const SRC = path.join(ROOT, "web/src");
 
 /** @type {string} */
@@ -190,7 +190,7 @@ function screen(filed) {
   };
 }
 
-const FLUSH = async () => { for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
+const FLUSH = async () => { for (let i = 0; i < 8; i += 1) await nextTurn(); };
 
 /** Mount the page on a read that answers `filed`; the filed line of the first entry. @param {any[]} filed */
 async function fromLine(filed) {

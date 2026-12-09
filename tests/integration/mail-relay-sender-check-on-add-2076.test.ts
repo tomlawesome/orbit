@@ -115,6 +115,7 @@ const DAY = 86_400_000;
 async function backdate(userId: string, address: string, days: number) {
   const view = (await listSenderAddresses(userId)).find((row) => row.address === address);
   if (!view) throw new Error(`no row for ${address}`);
+  // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   await getDb().update(mailInSenderAddresses).set({ createdAt: new Date(Date.now() - days * DAY) }).where(eq(mailInSenderAddresses.id, view.id));
 }
 
