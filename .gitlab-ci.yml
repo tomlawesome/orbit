@@ -1339,7 +1339,14 @@ hotfix_tag_free:
     name: $NODE_IMAGE
     pull_policy: if-not-present
   timeout: 5m
+  # The tag lookup runs release-readiness code, which reads the read-only
+  # tokens (owner 50a on #1860), so the job declares their environment.
+  environment:
+    name: ci-read-tokens
+    action: prepare
   rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
     - if: $HOTFIX_PREVIEW_MR == "true" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^hotfix\// && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
   needs: []
   variables:
@@ -1374,6 +1381,8 @@ hotfix_promotion_gate:
   timeout: 10m
   allow_failure: true
   rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "preview"
   needs: []
   variables:
@@ -1778,9 +1787,9 @@ fast:
   needs:
     - job: classify
       artifacts: true
-    - job: hotfix_promotion_gate
-      artifacts: true
-      optional: true
+    # Flow style on purpose: the gate is absent from batch-intake pipelines, and
+    # an optional need on an absent job is no dependency there.
+    - { job: hotfix_promotion_gate, artifacts: true, optional: true }
   variables:
     # Beside the project directory rather than in the invoking user's home, so
     # the pnpm corepack activates as root below is the pnpm the `node` user
@@ -1883,9 +1892,9 @@ fast_coverage:
       artifacts: true
     - job: fast
       artifacts: true
-    - job: hotfix_promotion_gate
-      artifacts: true
-      optional: true
+    # Flow style on purpose: the gate is absent from batch-intake pipelines, and
+    # an optional need on an absent job is no dependency there.
+    - { job: hotfix_promotion_gate, artifacts: true, optional: true }
   variables:
     COREPACK_HOME: $CI_BUILDS_DIR/.corepack
     # The same clone depth as `fast`, or *fast_run_mode could decide differently.
@@ -1942,9 +1951,9 @@ fast_checks:
   needs:
     - job: classify
       artifacts: true
-    - job: hotfix_promotion_gate
-      artifacts: true
-      optional: true
+    # Flow style on purpose: the gate is absent from batch-intake pipelines, and
+    # an optional need on an absent job is no dependency there.
+    - { job: hotfix_promotion_gate, artifacts: true, optional: true }
   variables:
     # See `fast`.
     COREPACK_HOME: $CI_BUILDS_DIR/.corepack
@@ -2815,12 +2824,8 @@ flake_check:
     - *not_on_main_push
     - *not_scheduled
     - when: on_success
-  needs:
-    - job: hotfix_promotion_gate
-      artifacts: true
-      optional: true
+  needs: []
   script:
-    - *hotfix_promoted_skip
     - sh scripts/ci/quarantine-list.sh > quarantine-list.txt
     - sh scripts/ci/flake-check.sh --quarantined quarantine-list.txt docs/flakes.md
 
@@ -5803,9 +5808,9 @@ publish_rehearsal:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
-    - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
+    - *hotfix_preview_skip
     - *rehearsal_rules
   needs:
     - job: build_image
