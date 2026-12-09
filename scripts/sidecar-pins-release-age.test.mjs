@@ -514,8 +514,11 @@ describe("release age: which tags are asked about", () => {
       return result.images[0].axes.release.status;
     };
 
-    expect(await run(new Date(Date.now() - 1 * HOUR))).toBe("cooling");
-    expect(await run(new Date(Date.now() - 10 * 24 * HOUR))).toBe("behind");
+    const ONE_HOUR_AGO = Date.now() - HOUR;
+    const TEN_DAYS = 10 * 24 * HOUR;
+    const TEN_DAYS_AGO = Date.now() - TEN_DAYS;
+    expect(await run(new Date(ONE_HOUR_AGO))).toBe("cooling");
+    expect(await run(new Date(TEN_DAYS_AGO))).toBe("behind");
   });
 });
 

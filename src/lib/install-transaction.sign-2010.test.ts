@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "../../scripts/process-budget.mjs";
+import { until } from "../../scripts/test-wait.mjs";
 import { DEPLOY_LOCK_FILE_NAME } from "./deploy-lock";
 import { InstallTransaction, STAGING_DIRECTORY_PREFIX, type ManagedPath } from "./install-transaction";
 
@@ -83,16 +84,7 @@ async function stopAt(env: Record<string, string>, marker: string): Promise<void
   });
   const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
   try {
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`the engine never reached the stop point (${Object.keys(env).join(" ")})`)), 20_000);
-      const poll = () => {
-        if (existsSync(marker)) {
-          clearTimeout(timer);
-          resolve();
-        } else setTimeout(poll, 25);
-      };
-      poll();
-    });
+    await until(`the engine to reach the stop point (${Object.keys(env).join(" ")})`, () => existsSync(marker), { unless: exited.then(() => "the engine exited first") });
   } finally {
     try {
       process.kill(-child.pid!, "SIGKILL");

@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { nextTurn, until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1797 spec section 7 test 1: `PortableArchiveStorage.spool()` starts the
@@ -24,10 +25,9 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 afterEach(() => { for (const end of hold.splice(0)) end(); });
 
 const tmpFiles = () => (existsSync(root) ? readdirSync(root).filter((name) => name.endsWith(".upload.tmp")) : []);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const PENDING = Symbol("pending");
-/** The promise's value, or PENDING when it has not settled within `ms`. */
-const within = (promise, ms = 300) => Promise.race([promise, sleep(ms).then(() => PENDING)]);
+/** The promise's value, or PENDING when it has not settled after `turns` macrotask yields (not a duration). */
+const within = (promise, turns = 20) => Promise.race([promise, (async () => { for (let turn = 0; turn < turns; turn += 1) await nextTurn(); return PENDING; })()]);
 
 /** A source the test feeds by hand; `state` records cancellation. */
 function source() {
@@ -66,7 +66,8 @@ describe("#1797 section 7 test 1: the spool in flight", () => {
   it("spool() returns at once, while its source has not ended", async () => {
     const feed = source();
     feed.send(bytes(100));
-    const inflight = await within(Promise.resolve(storage.spool(feed.stream)));
+    // A spool that waits for the source to end would lose this race to the yields.
+    const inflight = await Promise.race([Promise.resolve(storage.spool(feed.stream)), (async () => { for (let turn = 0; turn < 20; turn += 1) await nextTurn(); return PENDING; })()]);
     expect(inflight, "spool() did not wait for the source to end").not.toBe(PENDING);
     expect(typeof inflight.whenWritten).toBe("function");
     expect(typeof inflight.prefix).toBe("function");
@@ -80,11 +81,11 @@ describe("#1797 section 7 test 1: the spool in flight", () => {
     const feed = source();
     feed.send(bytes(100));
     const inflight = await storage.spool(feed.stream);
-    expect(await within(inflight.whenWritten(100))).toBe(100);
+    expect(await inflight.whenWritten(100)).toBe(100);
     const waiting = inflight.whenWritten(150);
-    expect(await within(waiting, 150), "50 bytes short: still waiting").toBe(PENDING);
+    expect(await within(waiting), "50 bytes short: still waiting").toBe(PENDING);
     feed.send(bytes(100, 100));
-    expect(await within(waiting)).toBeGreaterThanOrEqual(150);
+    expect(await waiting).toBeGreaterThanOrEqual(150);
     inflight.abort(new Error("test over"));
     await inflight.done.catch(() => undefined);
   });
@@ -95,7 +96,7 @@ describe("#1797 section 7 test 1: the spool in flight", () => {
     const inflight = await storage.spool(feed.stream);
     const waiting = inflight.whenWritten(1000);
     feed.end();
-    expect(await within(waiting)).toBe(200);
+    expect(await waiting).toBe(200);
     const spooled = await inflight.done;
     expect(spooled.sizeBytes).toBe(200);
     await spooled.dispose();
@@ -106,11 +107,11 @@ describe("#1797 section 7 test 1: the spool in flight", () => {
     const all = bytes(300);
     feed.send(all.subarray(0, 200));
     const inflight = await storage.spool(feed.stream);
-    await within(inflight.whenWritten(200));
-    const first = await within(readAll(inflight.prefix(150)));
+    await inflight.whenWritten(200);
+    const first = await readAll(inflight.prefix(150));
     expect(first).not.toBe(PENDING);
     expect(first.equals(all.subarray(0, 150))).toBe(true);
-    expect(await within(inflight.done, 150), "the spool is still running").toBe(PENDING);
+    expect(await within(inflight.done), "the spool is still running").toBe(PENDING);
     feed.send(all.subarray(200));
     feed.end();
     const spooled = await inflight.done;
@@ -123,16 +124,16 @@ describe("#1797 section 7 test 1: the spool in flight", () => {
     const feed = source();
     feed.send(bytes(100));
     const inflight = await storage.spool(feed.stream);
-    await within(inflight.whenWritten(100));
+    await inflight.whenWritten(100);
     expect(tmpFiles(), "the spool file exists while it runs").toHaveLength(1);
     const reason = new Error("over quota");
     const done = inflight.done.then(() => ({ ok: true }), (error) => ({ error }));
     inflight.abort(reason);
     inflight.abort(new Error("second"));
-    const outcome = await within(done);
+    const outcome = await done;
     expect(outcome.error).toBe(reason);
     expect(feed.state.cancelled, "the source was cancelled").toBe(true);
-    for (let tries = 0; tries < 50 && tmpFiles().length > 0; tries += 1) await sleep(20);
+    await until("the spool file is removed", () => tmpFiles().length === 0);
     expect(tmpFiles()).toEqual([]);
   });
 

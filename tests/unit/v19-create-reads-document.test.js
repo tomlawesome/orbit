@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1245, the other half: a document picked on the desk's /create is read
@@ -306,7 +307,7 @@ describe("[1316] a suggested value someone has begun editing is theirs, not the 
     page: Promise.resolve({ kind: "up", url: "blob:page-one", scanned: true }),
     read: Promise.resolve({ kind: "read", extracted: true, suggestions, message: "" }),
   });
-  const settle = () => new Promise((done) => setTimeout(done, 20));
+  const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await nextTurn(); };
   const pick = async (/** @type {string} */ name) => {
     const picker = /** @type {HTMLInputElement} */ (document.querySelector('#card input[type="file"]'));
     Object.defineProperty(picker, "files", { configurable: true, value: [new File([new Uint8Array([37, 80, 68, 70])], name, { type: "application/pdf" })] });

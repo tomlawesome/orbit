@@ -4,6 +4,7 @@ import { AppError } from "@/lib/app-error";
 import { COST_MINOR_MAX } from "@/lib/domain";
 import { sealedArchiveFile } from "../../tests/support/sealed-archive";
 import { KDF_TEST_TIMEOUT_MS } from "../../scripts/process-budget.mjs";
+import { until } from "../../scripts/test-wait.mjs";
 import { archiveStream } from "../../tests/integration/support/portable-archive-upload";
 
 /**
@@ -688,6 +689,7 @@ describe("portable archive import is all-or-nothing (#1151 RANGE-R2)", () => {
       queue(mocks.selectQueues, "portable_archive_imports", [{
         id: "stale-import-1", householdId, actorUserId: userId, finishedAt: null,
         createdItemIds: [], createdSectionIds: [],
+        // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
         startedAt: new Date(Date.now() - 2 * 60 * 60 * 1_000),
       }]);
     }
@@ -786,8 +788,12 @@ describe("an import whose undo fails tells the administrators (#1421, on #1390's
   }
 
   const neverAnswers = () => new Promise<undefined>(() => undefined);
-  const withinSeconds = <T,>(work: Promise<T>) =>
-    Promise.race([work, new Promise<"waited">((resolve) => setTimeout(() => resolve("waited"), 3_000))]);
+  /** What `work` settles to while the alert never answers; a wait on the alert hangs and the test's own limit names this wait. */
+  const settledWithoutTheAlert = async <T,>(work: Promise<T>) => {
+    let outcome: { value: T } | undefined;
+    void work.then((value) => { outcome = { value }; });
+    return (await until("the import to settle while the alert never answers", () => outcome)).value;
+  };
 
   describe("point 1: a document fails to restore and the undo then fails", () => {
     function seed() {
@@ -819,7 +825,7 @@ describe("an import whose undo fails tells the administrators (#1421, on #1390's
     it("does not make the member wait on the alert", async () => {
       seed();
       mocks.raiseAdminAlert.mockImplementationOnce(neverAnswers);
-      const failure = await withinSeconds(runImport().catch((error: unknown) => error));
+      const failure = await settledWithoutTheAlert(runImport().catch((error: unknown) => error));
       expect(failure).toBeInstanceOf(AppError);
       expect(failure).toMatchObject({ code: "archive_import_failed" });
       expect(mocks.raiseAdminAlert).toHaveBeenCalledTimes(1);
@@ -856,7 +862,7 @@ describe("an import whose undo fails tells the administrators (#1421, on #1390's
     it("does not make the member wait on the alert", async () => {
       seed();
       mocks.raiseAdminAlert.mockImplementationOnce(neverAnswers);
-      const failure = await withinSeconds(runImport().catch((error: unknown) => error));
+      const failure = await settledWithoutTheAlert(runImport().catch((error: unknown) => error));
       expect(failure).toBeInstanceOf(AppError);
       expect(failure).toMatchObject({ code: "archive_import_failed", message: `Nothing was imported, and ${tidySentence}` });
       expect(mocks.raiseAdminAlert).toHaveBeenCalledTimes(1);

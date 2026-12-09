@@ -25,6 +25,7 @@ import { runKekRotationToCompletion, rotationRemaining, type RotationKeys } from
 import { scanFileWithClamAv } from "@/server/documents/scanner";
 import { LocalDocumentStorage } from "@/server/documents/storage";
 import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
+import { nextTurn, until } from "../../scripts/test-wait.mjs";
 import { archiveStream } from "./support/portable-archive-upload";
 import { openV2, v2PayloadOf } from "../support/portable-archive-v2";
 import { callRoute, callRouteForSession, loadRoute } from "./support/request-event";
@@ -198,10 +199,9 @@ async function previewAudits(documentId: string) {
     .where(and(eq(auditLog.entityId, documentId), eq(auditLog.action, "document_previewed")));
 }
 
-/** Waits up to 2 s for the in-flight count to drop to zero. */
+/** Waits for the in-flight count to drop to zero; the test's own limit bounds it. */
 async function settled(): Promise<void> {
-  const deadline = Date.now() + 2_000;
-  while (pdfStructureSandboxInFlightForTests() !== 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  await until("no PDF structure check is in flight", () => pdfStructureSandboxInFlightForTests() === 0);
 }
 
 describe(`pages drawn once and kept, encrypted (#1433 §2.6) ${NEEDS_POPPLER}`, () => {
@@ -510,6 +510,7 @@ describe(`pages drawn once and kept, encrypted (#1433 §2.6) ${NEEDS_POPPLER}`, 
       const path = previewObjectPath(key);
       await mkdir(join(path, ".."), { recursive: true });
       await writeFile(path, randomBytes(64));
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       const at = new Date(Date.now() - hoursOld * 3_600_000);
       await utimes(path, at, at);
       return key;
@@ -560,7 +561,7 @@ describe(`pages drawn once and kept, encrypted (#1433 §2.6) ${NEEDS_POPPLER}`, 
     const ownCmdline = readFileSync("/proc/self/cmdline", "latin1");
     const seen = new Set<number>();
     const before = lastPdfSandboxChildPidForTests();
-    const sampler = setInterval(() => {
+    const sample = () => {
       const pid = lastPdfSandboxChildPidForTests();
       if (pid === undefined || pid === before) return;
       try {
@@ -573,14 +574,19 @@ describe(`pages drawn once and kept, encrypted (#1433 §2.6) ${NEEDS_POPPLER}`, 
         if (cmdline === "" || cmdline === ownCmdline || cmdline.split("\0")[0]!.split("/").pop() === "nice") return;
         seen.add(niceOf(pid));
       } catch {
-        // gone between polls
+        // gone between samples
       }
-    }, 2);
-    try {
-      await (await previewWorker()).runPreviewWorkerOnce();
-    } finally {
-      clearInterval(sampler);
+    };
+    // Sample the child's priority between turns for as long as the slice runs.
+    let running = true;
+    let failure: unknown;
+    const slice = (await previewWorker()).runPreviewWorkerOnce().then(() => undefined, (error: unknown) => { failure = error; }).finally(() => { running = false; });
+    while (running) {
+      sample();
+      await nextTurn();
     }
+    await slice;
+    if (failure) throw failure;
     expect([...seen]).toEqual([Math.min(19, own + 10)]);
   }, 60_000);
 
@@ -591,8 +597,7 @@ describe(`pages drawn once and kept, encrypted (#1433 §2.6) ${NEEDS_POPPLER}`, 
     const worker = await previewWorker();
     const slice = worker.runPreviewWorkerOnce();
     // Delete once the first page is in.
-    const deadline = Date.now() + 10_000;
-    while ((await previewRows(documentId)).length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    await until("the first page is drawn", async () => (await previewRows(documentId)).length > 0);
     expect((await callRouteForSession(deleteDocument, session, { url: `http://127.0.0.1:3000/api/documents/${documentId}`, method: "DELETE", params: { documentId } })).status).toBe(200);
     await slice; // completes without error
     const drawnAtDelete = (await previewRows(documentId)).length;
@@ -604,17 +609,15 @@ describe(`pages drawn once and kept, encrypted (#1433 §2.6) ${NEEDS_POPPLER}`, 
     // Object keys are random and say nothing of their document, so an orphan is an
     // object that appeared during the test and that NO row ever refers to. Other
     // tests' pages are written a moment before their row, so give every added
-    // object until the deadline to be referenced; a real orphan never is.
+    // object time to be referenced; a real orphan never is, and the test's own limit ends the wait.
     const added = (await previewObjectKeys()).filter((key) => !objectsBefore.has(key));
-    const settleBy = Date.now() + 15_000;
     let unreferenced: string[] = added;
-    for (;;) {
+    await until("every added object is referenced", async () => {
       const rows = await getDb().execute(sql`select storage_key from document_previews where storage_key is not null`) as unknown as Array<{ storage_key: string }>;
       const anyRow = new Set(rows.map((row) => row.storage_key));
       unreferenced = added.filter((key) => !anyRow.has(key) && !referenced.has(key));
-      if (unreferenced.length === 0 || Date.now() > settleBy) break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+      return unreferenced.length === 0;
+    });
     expect(unreferenced, "orphan preview objects").toEqual([]);
   }, 60_000);
 

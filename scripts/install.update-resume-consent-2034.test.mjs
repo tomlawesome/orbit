@@ -39,7 +39,8 @@ import { existsSync, readFileSync, readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
-import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { PROCESS_TEST_TIMEOUT_MS, processWatchdog } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import { baseEnvironment, installScript, makeFakeBin, readOptional, runInstallOnTerminal, runInstallSignalled, scratchDir, stagingLeftovers, terminalFailure, treeSnapshot } from "./install-test-support.mjs";
 import {
   FROM,
@@ -152,24 +153,21 @@ function onTerminalSignalled(folder, extra, signal) {
         // gone
       }
     };
-    const poll = setInterval(() => {
-      if (sent || !existsSync(join(stateDir, "hung-probe"))) return;
-      const pid = findInstaller(stateDir);
-      if (pid === undefined) return;
+    const closed = new Promise((resolve) => child.once("close", resolve));
+    until("the probe to hang with the installer found", () => existsSync(join(stateDir, "hung-probe")) && findInstaller(stateDir), { unless: closed }).then((pid) => {
       sent = true;
       process.kill(pid, signal);
       killHung();
-    }, 50);
-    const deadline = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`the run was not signalled:\n${stdout}`));
-    }, 120_000);
+    }, () => {
+      // the run ended without hanging: `signalSent` is false and the test says so
+    });
+    const watchdog = processWatchdog({ label: "an update signalled on a terminal", kill: () => child.kill("SIGKILL"), idleMs: 120_000, ceilingMs: 120_000 });
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.on("error", reject);
     child.on("close", (status) => {
-      clearInterval(poll);
-      clearTimeout(deadline);
+      watchdog.stop();
+      if (watchdog.reason) return reject(watchdog.error({ stdout }));
       resolve({ status, signalSent: sent, stdout, stderr: "", logDir: stateDir, calls: readOptional(join(logDir, "calls.log")), mvLog });
     });
   });

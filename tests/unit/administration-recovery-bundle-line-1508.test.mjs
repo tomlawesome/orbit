@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { fixtureApi } from "../support/fixture-api.mjs";
+import { holds, nextTurn, until } from "../../scripts/test-wait.mjs";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
 import { SESSION_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
 import { FLOOR, readPocketSources, tapFloorProblems, tokensOf } from "./pocket-tap-floor-lib.mjs";
@@ -71,9 +72,9 @@ describe("the recovery-bundle line, desk and phone, mounted (#1508)", () => {
     }));
     await loader.mount(PAGE, { data: { fixtures: true } });
     const { flushSync } = await runtime();
-    const settle = async () => { await new Promise((done) => setTimeout(done, 0)); flushSync(); };
-    await vi.waitFor(() => expect(document.querySelector(".page #people")).not.toBeNull());
-    await vi.waitFor(() => expect(document.querySelector(".ad-pocket [data-ad=people] .p-row")).not.toBeNull());
+    const settle = async () => { await nextTurn(); flushSync(); };
+    await until("the people section to show", holds(() => expect(document.querySelector(".page #people")).not.toBeNull()));
+    await until("a pocket people row to show", holds(() => expect(document.querySelector(".ad-pocket [data-ad=people] .p-row")).not.toBeNull()));
     await settle();
     await settle();
     const saves = () => api.calls.filter((call) => call.method === "PUT" && call.path === "/api/preferences");
@@ -204,14 +205,14 @@ describe("the recovery-bundle line, desk and phone, mounted (#1508)", () => {
 
       const before = Date.now();
       click(deskDismiss());
-      await vi.waitFor(() => expect(saves()).toHaveLength(1));
+      await until("one preference save", holds(() => expect(saves()).toHaveLength(1)));
       const after = Date.now();
       const sent = saves()[0].body.recoveryBundleWarningDismissedAt;
       expect(typeof sent).toBe("string");
       expect(new Date(sent).toISOString()).toBe(sent);
       expect(Date.parse(sent)).toBeGreaterThanOrEqual(before - 1000);
       expect(Date.parse(sent)).toBeLessThanOrEqual(after + 1000);
-      await vi.waitFor(() => expect(deskLine()).toBeNull());
+      await until("the desk line to go", holds(() => expect(deskLine()).toBeNull()));
       expect(drawn(), "gone from both layouts, with no reload").toEqual({ desk: false, phone: false });
     });
 
@@ -302,13 +303,13 @@ describe("the recovery-bundle line, desk and phone, mounted (#1508)", () => {
 
       const before = Date.now();
       click(phoneArm(sheet));
-      await vi.waitFor(() => expect(saves()).toHaveLength(1));
+      await until("one preference save", holds(() => expect(saves()).toHaveLength(1)));
       const after = Date.now();
       const sent = saves()[0].body.recoveryBundleWarningDismissedAt;
       expect(new Date(sent).toISOString()).toBe(sent);
       expect(Date.parse(sent)).toBeGreaterThanOrEqual(before - 1000);
       expect(Date.parse(sent)).toBeLessThanOrEqual(after + 1000);
-      await vi.waitFor(() => expect(phoneBundle()).toBeNull());
+      await until("the phone bundle line to go", holds(() => expect(phoneBundle()).toBeNull()));
       expect(drawn(), "hidden on both layouts").toEqual({ desk: false, phone: false });
     });
   });

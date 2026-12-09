@@ -28,7 +28,9 @@ import {
   PROCESS_TEST_TIMEOUT_MS,
   failOnProcessDeadline,
   processGuard,
+  processWatchdog,
 } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 
 // #731: --project is variadic in the pinned Playwright, so `--project NAME
 // SPEC` reads SPEC as a second project name instead of a file filter. This
@@ -488,14 +490,20 @@ function finish(child) {
     let stderr = "";
     child.stdout.on("data", (d) => (stdout += d));
     child.stderr.on("data", (d) => (stderr += d));
-    const deadline = setTimeout(() => {
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {}
-      reject(new Error(`killed on a deadline of ${PROCESS_DEADLINE_MS}ms\nstderr: ${stderr}`));
-    }, PROCESS_DEADLINE_MS);
+    // Today's single limit (PROCESS_DEADLINE_MS) as both deadlines, so none is lowered.
+    const watchdog = processWatchdog({
+      label: "test-e2e-local.sh",
+      kill: () => {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {}
+      },
+      idleMs: PROCESS_DEADLINE_MS,
+      ceilingMs: PROCESS_DEADLINE_MS,
+    });
     child.on("close", (status, signal) => {
-      clearTimeout(deadline);
+      watchdog.stop();
+      if (watchdog.reason) return reject(watchdog.error({ stderr }));
       resolve({ status, signal, stdout, stderr });
     });
   });
@@ -503,12 +511,8 @@ function finish(child) {
 
 const runToEnd = (fx, args, extraEnv) => finish(runScript(fx, args, extraEnv));
 
-async function waitForFile(path) {
-  const stop = Date.now() + PROCESS_DEADLINE_MS - 5_000;
-  while (!existsSync(path)) {
-    if (Date.now() > stop) throw new Error(`${path} never appeared`);
-    await new Promise((r) => setTimeout(r, 25));
-  }
+async function waitForFile(path, unless) {
+  await until(`${path} to appear`, () => existsSync(path), { unless });
 }
 
 const dockerCalls = (fx) =>
@@ -594,7 +598,7 @@ describe("teardown removes everything the run created (#1241)", () => {
       const marker = join(fx.dir, "suite-running");
       const child = runScript(fx, chromium, { FAKE_SUITE_HANG: marker });
       const done = finish(child);
-      await waitForFile(marker);
+      await waitForFile(marker, done);
       // The whole process group, as Ctrl-C in a terminal does: the suite dies
       // and the script's trap is what is left to run.
       process.kill(-child.pid, signal);

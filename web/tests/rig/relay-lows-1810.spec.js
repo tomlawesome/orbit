@@ -2,6 +2,9 @@ import { expect, test } from "@playwright/test";
 
 import { APP, onPhone, settle } from "./a11y-support.js";
 
+/** How long the remove button may take to show on the card; value unchanged by #2039, its own reason not recorded. */
+const REMOVE_BUTTON_SHOWS_MS = 7000;
+
 /** @typedef {import("@playwright/test").Page} Page */
 
 /*
@@ -251,7 +254,7 @@ test.describe("W-S: remove is arm, then tap again", () => {
     const card = mailCard(page, testInfo);
     await removeButton(card, testInfo).click();
     await expect(armedRemove(card, testInfo)).toBeVisible();
-    await expect(removeButton(card, testInfo)).toBeVisible({ timeout: 7000 });
+    await expect(removeButton(card, testInfo)).toBeVisible({ timeout: REMOVE_BUTTON_SHOWS_MS });
     await expect(armedLine(card)).toHaveCount(0);
     expect(served.deletes).toEqual([]);
   });

@@ -2,6 +2,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1975 / #1354: the archive card's one state machine, shared by the desk's
@@ -100,7 +101,7 @@ async function pick(ctl, f) {
 }
 /** Writes an archive with a good passphrase. @param {any} ctl */
 function fillOut(ctl, pass = "correct horse") { ctl.passOut = pass; ctl.passAgain = pass; }
-const settle = () => new Promise((r) => setTimeout(r, 0));
+const settle = () => nextTurn();
 
 beforeEach(() => {
   for (const fn of Object.values(ws)) if (typeof fn.mockReset === "function") fn.mockReset();

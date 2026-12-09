@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "../../scripts/process-budget.mjs";
+import { until } from "../../scripts/test-wait.mjs";
 import { BackupRestoreCliRefusal, runBackup, runExportRecoveryBundle, runImportRecoveryBundle, runRecoverRestore, runRestore } from "./backup-restore-cli";
 import { type BackupDockerAdapter, createTar } from "./recovery-bundle";
 import { type RestoreDockerAdapter, RestoreEngineRefusal, deriveRestorePaths } from "./restore-engine";
@@ -117,11 +118,13 @@ function lockIsFree(lockPath: string): boolean {
   return spawnSync("flock", ["-n", lockPath, "true"]).status === 0;
 }
 
-function holdLock(lockPath: string): ChildProcess {
-  const holder = spawn("flock", [lockPath, "-c", "sleep 30"], { detached: true, stdio: "ignore" });
-  const deadline = Date.now() + 10_000;
-  while (lockIsFree(lockPath)) {
-    if (Date.now() > deadline) throw new Error("the lock was never taken");
+async function holdLock(lockPath: string): Promise<ChildProcess> {
+  const holder = spawn("flock", [lockPath, "-c", "exec sleep infinity"], { detached: true, stdio: "ignore" });
+  try {
+    await until("the holder to take the lock", () => !lockIsFree(lockPath), { unless: new Promise((resolve) => holder.once("exit", resolve)) });
+  } catch (error) {
+    if (holder.pid !== undefined) process.kill(-holder.pid, "SIGKILL");
+    throw error;
   }
   return holder;
 }
@@ -144,11 +147,11 @@ describe("the backup/restore lock (scripts/backup-restore-lock.test.mjs, #1151 O
     expect(lockHeldWhenRead).toBe(true);
   });
 
-  it("restore --recover refuses while another backup or restore holds the lock", () => {
+  it("restore --recover refuses while another backup or restore holds the lock", async () => {
     const { paths } = deployment();
     mkdirSync(paths.backupDirectory, { recursive: true, mode: 0o700 });
     const lockPath = join(paths.backupDirectory, ".orbit-backup-restore.lock");
-    const holder = holdLock(lockPath);
+    const holder = await holdLock(lockPath);
     try {
       let caught: unknown;
       try {

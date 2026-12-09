@@ -37,9 +37,22 @@ export async function settle(page) {
   await page.waitForLoadState("networkidle").catch(() => {});
   await page.evaluate(() => document.fonts.ready);
   for (let round = 0; round < 6; round++) {
-    await page.waitForTimeout(120);
+    await framesPainted(page, 2);
     if (!(await finiteMotionSettled(page))) break;
   }
+}
+
+/**
+ * Resolves once `n` frames have painted: the page's own beat, never a span of
+ * time (#1964), so a slow host only makes the wait longer.
+ * @param {Page} page
+ * @param {number} n
+ */
+function framesPainted(page, n) {
+  return page.evaluate((left) => new Promise((done) => {
+    const next = () => (left-- > 0 ? requestAnimationFrame(next) : done(undefined));
+    next();
+  }), n);
 }
 
 /**
@@ -98,7 +111,7 @@ async function drag(page, el, dy) {
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
   for (let i = 1; i <= 8; i++) {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x, y: from.y + (dy * i) / 8 }] });
-    await page.waitForTimeout(16);
+    await framesPainted(page, 1); // a move a frame
   }
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await cdp.detach();

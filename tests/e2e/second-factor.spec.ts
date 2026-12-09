@@ -221,7 +221,7 @@ test("a password alone signs nobody in: the emailed approval is what opens the d
   await expect(page).toHaveURL(/\/login$/);
   expect((await page.request.get("/api/auth/session", { maxRetries: 2 })).status()).toBe(401);
 
-  const link = await waitForApprovalLink(OUTSIDER().email, 60_000, knocked);
+  const link = await waitForApprovalLink(OUTSIDER().email, knocked);
   await decideOnAnotherDevice(browser, link, "#approveyes");
 
   /* The waiting tab lets itself in, on its own, with no further typing. */
@@ -238,7 +238,7 @@ test("\"this wasn't me\" turns the sign-in away, and the next sign-in must choos
   const knocked = await typeThePassword(page);
   await expect(page.locator(".card.waiting")).toBeVisible({ timeout: 30_000 });
 
-  const refused = await waitForApprovalLink(OUTSIDER().email, 60_000, knocked);
+  const refused = await waitForApprovalLink(OUTSIDER().email, knocked);
   await decideOnAnotherDevice(browser, refused, "#approveno");
 
   /* The tab is told, and stays out. */
@@ -252,7 +252,7 @@ test("\"this wasn't me\" turns the sign-in away, and the next sign-in must choos
      was; saving one is the way in. */
   const knockedAgain = await typeThePassword(page);
   await expect(page.locator(".card.waiting")).toBeVisible({ timeout: 30_000 });
-  const approved = await waitForApprovalLink(OUTSIDER().email, 60_000, knockedAgain);
+  const approved = await waitForApprovalLink(OUTSIDER().email, knockedAgain);
   await decideOnAnotherDevice(browser, approved, "#approveyes");
 
   const renew = page.locator(".card.renew");

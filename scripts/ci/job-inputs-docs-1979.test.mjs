@@ -52,7 +52,7 @@ const NAMED_NOT_READ = [
   {
     path: "docs/adr-notes/1211-bash-test-retirement.md",
     mentions: [
-      "src/lib/backup-restore-cli.characterisation.test.ts:17",
+      "src/lib/backup-restore-cli.characterisation.test.ts:18",
     ],
     reason: "named in a code comment as background; never opened",
   },
@@ -75,7 +75,7 @@ const NAMED_NOT_READ = [
   {
     path: "docs/adr-notes/296-backup-port-plan.md",
     mentions: [
-      "src/lib/backup-restore-cli.test.ts:81",
+      "src/lib/backup-restore-cli.test.ts:84",
       "src/lib/backup-restore-cli.parity.test.ts:14",
       "src/lib/recovery-bundle.test.ts:63",
       "src/lib/restore-engine.capacity.test.ts:17",
@@ -130,10 +130,10 @@ const NAMED_NOT_READ = [
       "scripts/browser-reach-honesty-1953.test.mjs:255",
       "scripts/browser-reach-honesty-1953.test.mjs:257",
       "scripts/classify-browser-reach-1953.test.mjs:31",
-      "scripts/release-readiness-lookups.test.mjs:802",
-      "scripts/release-readiness-lookups.test.mjs:804",
+      "scripts/release-readiness-lookups.test.mjs:803",
       "scripts/release-readiness-lookups.test.mjs:805",
-      "scripts/release-readiness-lookups.test.mjs:817",
+      "scripts/release-readiness-lookups.test.mjs:806",
+      "scripts/release-readiness-lookups.test.mjs:818",
       "scripts/release-readiness.test.mjs:360",
     ],
     reason: "named in comments and test titles, and used as a sample path in test input strings; the report writes sighting text for it but nothing opens it",

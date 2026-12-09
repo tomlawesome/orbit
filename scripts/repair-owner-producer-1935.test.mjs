@@ -3,8 +3,9 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { runOwner } from "./repair-owner-fixtures.mjs";
-import { privShims } from "./repair-priv-shims.mjs";
-import { makeFixture, scratchDir } from "./repair-test-harness.mjs";
+import { expectShimEnded, privShims } from "./repair-priv-shims.mjs";
+import { makeFixture, scratchDir, timeoutShimEnv } from "./repair-test-harness.mjs";
+import { shimFired } from "./test-support/timeout-shim.mjs";
 
 // #1935: in smtp_owner_write the owner step's limit (ORBIT_REPAIR_OWNER_STEP_TIMEOUT) must time only the owner's
 // own write. Root's producer (the checkpoint encryption) is collected first, bounded by its own limit, and only
@@ -35,10 +36,14 @@ function mismatchFolder() {
   return { targetDir, state: { ...RUNNING, docker: { db: { present: true, ready: true, authResult: "mismatch" }, dbAuthMarkerPath: join(markers, "db-auth-marker") } } };
 }
 
-/** A `docker` in front of the harness's own that, on the checkpoint encryption call only, first waits `seconds` (the container starting slowly). */
-function slowEncryptDocker(seconds, { replace = false } = {}) {
+/**
+ * A `docker` in front of the harness's own that, on the checkpoint encryption call only, first takes `seconds` of the timeout shim's simulated clock (the
+ * container starting slowly), or with `hang` never answers: it tells the timeout shim (#2039, hung-encrypt.<call>)
+ * and sleeps for ever. Returns the folder.
+ */
+function slowEncryptDocker(seconds, { hang = false } = {}) {
   const dir = scratchDir("orbit-1935-docker-");
-  const wait = replace ? `exec sleep ${seconds}` : `sleep ${seconds}`;
+  const wait = hang ? `: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-encrypt\${ORBIT_TIMEOUT_SHIM_CALL:+.$ORBIT_TIMEOUT_SHIM_CALL}"; exec sleep infinity` : `printf '%s\\n' ${seconds} > "$ORBIT_TIMEOUT_SHIM_DIR/simulated-encrypt\${ORBIT_TIMEOUT_SHIM_CALL:+.$ORBIT_TIMEOUT_SHIM_CALL}"`;
   writeFileSync(join(dir, "docker"), `#!/usr/bin/env bash\nPATH="\${PATH#'${dir}':}"\nif [[ "$*" == *recovery-crypto.mjs*encrypt* ]]; then ${wait}; fi\nexec docker "$@"\n`);
   chmodSync(join(dir, "docker"), 0o755);
   return dir;
@@ -110,17 +115,23 @@ describe("#1935: the owner step's limit excludes root's producer", () => {
       const result = rotate(shims, folder, { env: LIMIT, fakeBin: slowEncryptDocker(0) });
       expect(shims.setprivCalls().filter((line) => /smtp-owner-write/u.test(line)), "the owner write never went through setpriv").not.toEqual([]);
       expect(orbitLines(result).filter((line) => /timed out/iu.test(line)), `no 'Orbit repair:' line says the step timed out:\n${result.stderr.slice(0, 1500)}`).not.toEqual([]);
+      expectShimEnded(shims, Number(LIMIT.ORBIT_REPAIR_OWNER_STEP_TIMEOUT));
       expectNoRotation(result, shims, folder);
     } finally {
       shims.cleanup();
     }
   });
 
-  // Real time: the producer's own 30 s cap (docker_checkpoint_timeout, repair.sh:1726) plus the run itself, about 40 s.
+  // #2039: the producer's own 30 s cap (docker_checkpoint_timeout, repair.sh:1726) fires through the timeout shim,
+  // which ends the hung encryption on its marker: no real wait.
   it("a producer that hangs past its own 30 s cap still ends the step as failed, with no rotation", () => {
     const folder = mismatchFolder();
     const shims = shimsFor(folder.targetDir);
-    const result = rotate(shims, folder, { fakeBin: slowEncryptDocker(120, { replace: true }) });
+    const fakeBin = slowEncryptDocker(0, { hang: true });
+    const shimEnv = timeoutShimEnv();
+    const result = rotate(shims, folder, { env: shimEnv, fakeBin });
+    const fired = shimFired(shimEnv.ORBIT_TIMEOUT_SHIM_DIR);
+    expect(fired.some((call) => call.marker === "hung-encrypt" && call.status === 124 && call.duration === "30s" && /^docker .*recovery-crypto\.mjs.*encrypt/u.test(call.command)), `the shim did not end the encryption's 30 s call on its marker: ${JSON.stringify(fired)}`).toBe(true);
     expectNoRotation(result, shims, folder);
   });
 });

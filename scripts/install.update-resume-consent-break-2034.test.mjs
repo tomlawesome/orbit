@@ -9,7 +9,7 @@ import { readFileSync, readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
-import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { PROCESS_TEST_TIMEOUT_MS, processWatchdog } from "./process-budget.mjs";
 import { baseEnvironment, installScript, makeFakeBin, readOptional, scratchDir, treeSnapshot } from "./install-test-support.mjs";
 import { NEW_IMAGE, NOT_READY, callLines, composeRest, envImage, isUpdateUp, recordWrites, restoreRuns, updateEnv } from "./install-update-1987-fixture.mjs";
 import { buildInterruptedTemplate, readRecord, restoreCalls, stoppedFolder, writeRecord } from "./install-update-1988-fixture.mjs";
@@ -57,15 +57,15 @@ function runSignalThenYes(folder, signal) {
       signalled = true;
       const pid = findInstaller(stateDir);
       if (pid !== undefined) process.kill(pid, signal);
-      setTimeout(() => child.stdin.write("yes\r"), 500);
+      /* no wait between the two: kill() has made the signal pending on the installer before the yes is written, and
+         its trap only records the signal; the answer is judged after the read returns, so the signal always counts */
+      child.stdin.write("yes\r");
     });
-    const deadline = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`no result:\n${stdout}`));
-    }, 150_000);
+    const watchdog = processWatchdog({ label: "a signalled restore question", kill: () => child.kill("SIGKILL"), idleMs: 150_000, ceilingMs: 150_000 });
     child.on("error", reject);
     child.on("close", (status) => {
-      clearTimeout(deadline);
+      watchdog.stop();
+      if (watchdog.reason) return reject(watchdog.error({ stdout }));
       resolve({ status, signalled, stdout, stderr: "", logDir, calls: readOptional(join(logDir, "calls.log")), mvLog });
     });
   });

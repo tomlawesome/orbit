@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import { composeUpCalls, makeFixture, repoDir, runRepair, runRepairBetweenPlanAndExecute, scratchDir, scriptsDir, stderrLines, treeSnapshot } from "./repair-test-harness.mjs";
 
 // #1817: repair.sh retires the SMTP lines once Orbit holds outgoing mail in its
@@ -1130,19 +1131,11 @@ async function holdLock(lockPath) {
   mkdirSync(join(lockPath, ".."), { recursive: true });
   // Its own process group: flock's child `sleep` inherits the locked descriptor,
   // so release kills the whole group and waits until the lock is free again.
-  const holder = spawn("flock", ["-x", lockPath, "sleep", "60"], { stdio: "ignore", detached: true });
-  const deadline = Date.now() + 10_000;
-  while (spawnSync("flock", ["-n", lockPath, "true"]).status === 0) {
-    if (Date.now() > deadline) throw new Error("the background flock never took the lock");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  return () => {
+  const holder = spawn("flock", ["-x", lockPath, "sleep", "infinity"], { stdio: "ignore", detached: true });
+  await until("the background flock to take the lock", () => spawnSync("flock", ["-n", lockPath, "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
+  return async () => {
     process.kill(-holder.pid, "SIGKILL");
-    const freeBy = Date.now() + 10_000;
-    while (spawnSync("flock", ["-n", lockPath, "true"]).status !== 0) {
-      if (Date.now() > freeBy) throw new Error("the background flock never let the lock go");
-      spawnSync("sleep", ["0.05"]);
-    }
+    await until("the background flock to let the lock go", () => spawnSync("flock", ["-n", lockPath, "true"]).status === 0);
   };
 }
 
@@ -1242,7 +1235,7 @@ describe("#1848 retire-smtp-lines is refused while the backup/restore lock canno
       const result = runRepair(targetDir, ["--execute", "--safe-only"], { ...RETIRE_OPTIONS, ...MACHINE });
       expectRefused(result, targetDir, before, LOCK_REASON);
     } finally {
-      release();
+      await release();
     }
     expectCleanRunFinishes(targetDir);
   });
@@ -1256,7 +1249,7 @@ describe("#1848 retire-smtp-lines is refused while the backup/restore lock canno
       const result = runRepair(targetDir, ["--execute", "--safe-only"], { ...RETIRE_OPTIONS, input: "y\n", env: { ...MACHINE.env, ...envFor(custom) } });
       expectRefused(result, targetDir, before, LOCK_REASON);
     } finally {
-      release();
+      await release();
     }
     expectCleanRunFinishes(targetDir, envFor(custom));
   });
@@ -1348,7 +1341,7 @@ describe("#1848 a refused retirement does not stop the batch, and leaks no lock"
       expect(result.status).toBe(4);
       expect(lstatSync(join(targetDir, ".orbit-secrets", "session-secret")).mode & 0o777).toBe(0o600);
     } finally {
-      release();
+      await release();
     }
   });
 
