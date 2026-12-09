@@ -388,6 +388,16 @@ without deleting its configuration, so you can turn it back on without
 re-entering anything; see
 [authentication.md](authentication.md#adding-oidc-later).
 
+With provider sign-in off, `.orbit-secrets/oidc-client-secret` is an empty
+file: Docker needs it to exist before it can start Orbit, and Orbit ignores
+it. If it goes missing, `bash scripts/repair.sh --check` reports
+`secret-placeholder-missing` and `--plan` lists `restore-secret-placeholder`,
+which puts back the empty file and never makes a secret. Repair does not yet
+run that step itself; until it does, create the empty file with mode `0600`
+yourself. If `.env-orbit` names `OIDC_CLIENT_SECRET_FILE`, a missing or empty
+file is a lost secret instead, reported as `secret-missing`; set it again with
+`bash scripts/configure.sh --set-oidc-secret`.
+
 The readiness check looks for required settings that are missing, secrets
 given both directly and as a file, and optional groups that are only partly
 configured. Its output has only field names and readiness categories, never
@@ -426,6 +436,17 @@ Orbit under `/run/orbit-secrets/`. Compose sets those four `_FILE` paths
 itself, so a different path for them in `.env-orbit` is not used. For any
 other `_FILE` setting, create the file yourself and add a matching read-only
 secret mount to the Compose service.
+
+If the private push key file (`.orbit-secrets/vapid-private-key`) is lost or
+empty, Orbit cannot be started or recreated (a running app keeps its own copy until then), and Repair reports it but never makes a new one:
+the key is half of a pair whose other half is worked out from this file, and
+`VAPID_PUBLIC_KEY` in `.env-orbit` only records it. If you kept a copy of the secrets folder, put the file back with
+mode 600 and nothing else changes. With no copy, run
+`bash scripts/configure.sh`, which makes a new pair and records both halves,
+then update. Orbit works out the public key from the private key file each
+time it starts, so a restart before the update loads the whole new pair. No
+stored data is lost, but every browser's push subscription stops working
+until that browser subscribes again.
 
 In the table, "Orbit" means the Orbit container, which also runs the
 notification scheduler; there is no separate worker. A "digest" is a build's
@@ -497,7 +518,7 @@ key-encryption key" is the master key that protects each document's own key.
 | `OPERATOR_ALERT_ADDRESS` | Orbit | Where Orbit writes about its encryption key. Not a secret. While the key is missing Orbit cannot mail at all (see "Restoring the document key-encryption key"), so this address hears once the key is back. Needs sending set up; unset, Orbit only logs. Set it at install time. | `you@example.com` |
 | `MAIL_IN_DKIM_DNS_SERVERS` | Orbit | Optional DNS server(s) asked only for the DKIM keys that prove who sent inbound mail, comma-separated `host[:port]` or `ip[:port]`. Unset, Orbit uses the system resolver. Set it when that resolver cannot answer TXT queries faithfully (split-horizon, filtering). The server named here is trusted for attribution: whoever answers its TXT lookups decides whose forwards are accepted, so point it only at a resolver you control. A malformed value stops mail collection (mail waits in the mailbox, nothing is deleted) and is logged as `configuration_invalid` until fixed. | `192.0.2.53:53` |
 | `VAPID_SUBJECT` | Orbit | Contact address sent with browser push notifications. VAPID is the standard for browser and PWA push; it is not Pushover. | `mailto:admin@example.com` |
-| `VAPID_PUBLIC_KEY` | Orbit and the browser | Public push key generated for this deployment. | `<base64url-public-key>` |
+| `VAPID_PUBLIC_KEY` | `configure.sh` | A record of the public push key, kept by `configure.sh`; Orbit works the key out from the private key and does not read this line. | `<base64url-public-key>` |
 | `VAPID_PRIVATE_KEY` | Orbit | Direct private push key. Leave empty when the file form is used. | `<base64url-private-key>` |
 | `VAPID_PRIVATE_KEY_FILE` | Orbit | File containing the private push key. | `/run/orbit-secrets/orbit-vapid-private-key` |
 | `WORKER_POLL_SECONDS` | Orbit | Seconds between checks of the notification queue. | `60` |
