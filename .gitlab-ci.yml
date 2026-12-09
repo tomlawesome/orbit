@@ -1615,9 +1615,9 @@ classify:
 # runs its share of the Vitest files and `fast_coverage` merges their coverage. A
 # shard cannot be faster than its slowest file (carry-previous-release's
 # tests, 689-822 s, #1861), so this buys headroom under the same limit, not a
-# smaller one. Four since the v0.3.11 landing: pipelines 6749 and 6844 hit
-# 30m in both of two shards, and 6864 in one of three (Vitest splits by file
-# hash, not time), after about 5,500 s of new installer test files; the limit
+# smaller one. Five since the v0.3.11 landing: pipelines 6749 and 6844 hit
+# 30m in both of two shards, 6864 in one of three, and 6918 in one of four
+# (Vitest splits by file hash, not time), after about 5,500 s of new installer test files; the limit
 # stays (owner 45). Splitting by measured file time is the proper fix (#1861). The `node --test` guards
 # run in shard 1 only.
 fast:
@@ -1629,8 +1629,8 @@ fast:
   # 20m; 30m is about 1.5x that. Speeding up the slow repair and install tests
   # is #1861. This job runs test-backend.sh's `tests` phase.
   timeout: 30m
-  # Four shards (#1933 103a; more since the v0.3.11 landing outgrew two): `fast 1/4`..`fast 4/4`. See the note above.
-  parallel: 4
+  # Five shards (#1933 103a; more since the v0.3.11 landing outgrew two): `fast 1/5`..`fast 5/5`. See the note above.
+  parallel: 5
   # One shard at a time within a pipeline: side by side they share one runner
   # host's CPUs and the last ran out of time (6864, 6874; #1861). Per pipeline,
   # so other pipelines' fast jobs do not queue behind these.
@@ -1683,9 +1683,9 @@ fast:
     # The run mode (narrowed or whole suite) is `.fast_run_mode`'s, shared with
     # `fast_coverage` so both jobs decide alike. The base is also passed on the
     # command line because `su` is not relied on to carry the exported
-    # variable across. Each shard runs a quarter of the Vitest files (#1933 103a);
+    # variable across. Each shard runs a fifth of the Vitest files (#1933 103a);
     # on the whole-suite branch it writes its coverage into its Vitest blob
-    # and `fast_coverage` merges the four and runs the floor check.
+    # and `fast_coverage` merges the five and runs the floor check.
     - *fast_run_mode
     - |
       if [ -n "${ORBIT_TEST_CHANGED_BASE:-}" ]; then
@@ -1762,7 +1762,7 @@ fast_coverage:
     # Vitest and the v8 coverage provider only; see browser_report.
     - pnpm install --frozen-lockfile --ignore-scripts
     - *drop_to_node
-    - bash scripts/ci/fast-coverage-blobs.sh 4
+    - bash scripts/ci/fast-coverage-blobs.sh 5
     # --reporter=dot replaces the test reporters for this run only: progress
     # lines for ~930 files that run nowhere would mean nothing. The coverage
     # reporters are the config's and write coverage/ as before.
@@ -1857,7 +1857,7 @@ fast_checks:
 # `fast` used to carry for both.
 #
 # No `--coverage`: the ratchet floors in vitest.config.ts are measured once,
-# in `fast_coverage`, on the merged coverage of `fast`'s four shards (#1933),
+# in `fast_coverage`, on the merged coverage of `fast`'s five shards (#1933),
 # and nothing here feeds that merge. Neither src/lib file's own coverage
 # contribution is currently double-counted or dropped in a way verified
 # against a live pipeline -- watch the first real run after this split for a
