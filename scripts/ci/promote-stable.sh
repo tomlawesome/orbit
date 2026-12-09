@@ -331,10 +331,32 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
     printf 'PRIVATE-TOKEN: %s\n' "$GITLAB_RELEASE_TOKEN" > "${manifest_dir}/header"
     # No --location (#1679 D-SEC1a): curl would send the PRIVATE-TOKEN
     # header on to whatever host a redirect named.
-    curl --silent --show-error --fail --max-time 60 \
-      --header @"${manifest_dir}/header" --output "$ORBIT_RELEASE_MANIFEST" \
-      "${CI_API_V4_URL%/}/projects/${CI_PROJECT_ID}/jobs/artifacts/${source_branch//\//%2F}/raw/.orbit-supply-chain/orbit-release-manifest.json?job=record_image" ||
-      ORBIT_RELEASE_MANIFEST=""
+    api_curl() {
+      curl --silent --show-error --fail --max-time 60 --header @"${manifest_dir}/header" "$@"
+    }
+    manifest_url=""
+    if [[ "$source_branch" == hotfix/* ]]; then
+      # A hotfix branch is deleted when it merges (remove_source_branch_after_merge),
+      # so the branch-ref URL would 404: find the tested commit's record_image
+      # job through its pipeline instead (#2066).
+      project_api="${CI_API_V4_URL%/}/projects/${CI_PROJECT_ID}"
+      record_job=""
+      pipelines="$(api_curl "${project_api}/pipelines?sha=${tested_commit}" 2> /dev/null)" || pipelines=""
+      while IFS= read -r pipeline_id; do
+        [[ -n "$pipeline_id" ]] || continue
+        jobs="$(api_curl "${project_api}/pipelines/${pipeline_id}/jobs?per_page=100" 2> /dev/null)" || continue
+        record_job="$(printf '%s' "$jobs" | run_node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const j=JSON.parse(d).find(x=>x.name==="record_image"&&x.status==="success");if(j)process.stdout.write(String(j.id))}catch{}})' 2> /dev/null)" || record_job=""
+        [[ -z "$record_job" ]] || break
+      done < <(printf '%s' "$pipelines" | run_node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{for(const p of JSON.parse(d))console.log(p.id)}catch{}})' 2> /dev/null || true)
+      [[ -n "$record_job" ]] || {
+        rm -rf "$manifest_dir"
+        fail "no successful record_image job found for the tested commit ${tested_commit}, so ${source_branch}'s signed release manifest cannot be fetched and the update-path cross-check (#1667) cannot run."
+      }
+      manifest_url="${project_api}/jobs/${record_job}/artifacts/.orbit-supply-chain/orbit-release-manifest.json"
+    else
+      manifest_url="${CI_API_V4_URL%/}/projects/${CI_PROJECT_ID}/jobs/artifacts/${source_branch//\//%2F}/raw/.orbit-supply-chain/orbit-release-manifest.json?job=record_image"
+    fi
+    api_curl --output "$ORBIT_RELEASE_MANIFEST" "$manifest_url" || ORBIT_RELEASE_MANIFEST=""
     rm -f "${manifest_dir}/header"
     [[ -n "$ORBIT_RELEASE_MANIFEST" ]] || {
       rm -rf "$manifest_dir"

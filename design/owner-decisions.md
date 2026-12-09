@@ -1873,11 +1873,12 @@ supersedes the earlier options A to C (note 83150).
 - The `preview` push after that merge skips what the hotfix branch already
   proved, but only when the merge's second parent has an identical tree, an
   image from a `hotfix/*` branch, and evidence the unchanged verifier accepts.
+  `gitleaks`, `private-details` and `flake_check` are never skipped.
   Any doubt runs the full lane. No new evidence is signed and no `sha-<merge
   commit>` tag is made.
 - Stable promotion walks identical-tree second parents, at most three hops.
 - The `preview` into `dev` back-merge runs the browser and acceptance suites
-  when it is not empty; a failure opens the nightly-browsers issue.
+  when it is not empty; a failure opens its own issue for the back-merge, not the nightly's.
 
 ## 49. One card for every mail Orbit sends (owner, 2026-11-07)
 

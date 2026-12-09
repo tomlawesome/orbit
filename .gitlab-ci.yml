@@ -725,10 +725,12 @@ variables:
 # before any work and before `*reuse_gate`, and a skipped job never gets to
 # `*reuse_evidence`: a skip writes no evidence, so nothing later stands on it.
 # Put first in every job a `preview` push starts except `gitleaks`,
-# `private-details` and `publish_channel`. HOTFIX_PROMOTED is unset elsewhere,
-# so the job goes on.
+# `private-details`, `flake_check` and `publish_channel`. It skips only when
+# HOTFIX_PROMOTED=true AND CI_PIPELINE_SOURCE=push, so a pipeline variable set
+# by hand on a web, api, trigger, schedule or merge request pipeline cannot
+# skip the suites. HOTFIX_PROMOTED is unset elsewhere, so the job goes on.
 .hotfix_promoted_skip: &hotfix_promoted_skip |
-  if [ "${HOTFIX_PROMOTED:-}" = "true" ]; then
+  if [ "${HOTFIX_PROMOTED:-}" = "true" ] && [ "${CI_PIPELINE_SOURCE:-}" = "push" ]; then
     echo "skipped: a hotfix branch already ran this for the merged tree (#2066)"
     exit 0
   fi
@@ -1788,8 +1790,10 @@ fast:
   needs:
     - job: classify
       artifacts: true
-    # Flow style on purpose: the gate is absent from batch-intake pipelines, and
-    # an optional need on an absent job is no dependency there.
+    # Flow style, so batch-intake-ci.test.mjs's regex, which reads only block
+    # style, does not see this optional need: the gate is absent from
+    # batch-intake pipelines, and an optional need on an absent job is no
+    # dependency there.
     - { job: hotfix_promotion_gate, artifacts: true, optional: true }
   variables:
     # Beside the project directory rather than in the invoking user's home, so
@@ -1893,8 +1897,10 @@ fast_coverage:
       artifacts: true
     - job: fast
       artifacts: true
-    # Flow style on purpose: the gate is absent from batch-intake pipelines, and
-    # an optional need on an absent job is no dependency there.
+    # Flow style, so batch-intake-ci.test.mjs's regex, which reads only block
+    # style, does not see this optional need: the gate is absent from
+    # batch-intake pipelines, and an optional need on an absent job is no
+    # dependency there.
     - { job: hotfix_promotion_gate, artifacts: true, optional: true }
   variables:
     COREPACK_HOME: $CI_BUILDS_DIR/.corepack
@@ -1952,8 +1958,10 @@ fast_checks:
   needs:
     - job: classify
       artifacts: true
-    # Flow style on purpose: the gate is absent from batch-intake pipelines, and
-    # an optional need on an absent job is no dependency there.
+    # Flow style, so batch-intake-ci.test.mjs's regex, which reads only block
+    # style, does not see this optional need: the gate is absent from
+    # batch-intake pipelines, and an optional need on an absent job is no
+    # dependency there.
     - { job: hotfix_promotion_gate, artifacts: true, optional: true }
   variables:
     # See `fast`.

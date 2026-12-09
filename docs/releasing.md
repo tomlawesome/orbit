@@ -283,19 +283,26 @@ gate and it signs the evidence; the steps after it only avoid repeating that.
    any error, runs the full lane. The gate never fails the pipeline.
 3. **If promoted,** every test, build and publish job ends at the top of its
    script, before any reuse evidence is written, except `gitleaks`,
-   `private-details` and `publish_channel`. `handoff_to_github` is not re-run.
+   `private-details`, `flake_check` and `publish_channel`. `handoff_to_github` is not re-run.
    Nothing new is signed, no `sha-<merge commit>` tag is made and no new release
    manifest is written. `publish_channel` moves the GitLab `preview` tag to the
    hotfix image: it finds the tested commit as promote-stable does (the second
-   parent, with an identical tree), and runs the same verifier for it. GHCR's
+   parent, with an identical tree), and runs the same verifier for it. On this
+   second-parent path `publish_channel` does not run `verify-release-manifest.sh`,
+   because no manifest is made for the merge commit; the hotfix tip's signed
+   manifest is checked again at stable promotion. GHCR's
    `preview` already moved on the hotfix push, so nothing is done there.
 4. **Merge `preview` into `main`.** `promote_stable` follows identical-tree
    second parents up to three hops: `main`, then the preview merge commit (no
-   image), then the hotfix tip (the image).
+   image), then the hotfix tip (the image). For a `hotfix/*` source,
+   `promote-stable` finds the signed release manifest by commit, not by
+   branch: it looks up the tested commit's pipeline and fetches the manifest
+   from its successful `record_image` job, because a hotfix branch is deleted
+   when it merges.
 5. **Back-merge `preview` into `dev`.** If it changes any file it runs `smoke`,
    `smoke_webkit`, `smoke_webkit_mobile`, `acceptance`, `repair_journeys` and
    `screens_chromium`, the suites the hotfix skipped. A failure files the same
-   issue as the nightly browser run (`nightly_report`, the existing token). An
+   issue, titled for the back-merge and naming its merge request and head commit (`nightly_report`, the existing token); it never touches the nightly issue. An
    empty back-merge still runs only `backmerge-check`.
 
 ## Automatic preview version
