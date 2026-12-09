@@ -231,8 +231,8 @@ const CURL_STUB = [
   // #2066: the pipeline and job lookups that find a hotfix's record_image job.
   'url="${recorded[${#recorded[@]}-1]}"',
   'case "$url" in',
-  '  *"/pipelines?sha="*) printf \'%s\' "${STUB_PIPELINES:-[{\\"id\\":501,\\"status\\":\\"success\\"}]}"; exit 0 ;;',
-  '  *"/pipelines/"*"/jobs"*) printf \'%s\' "${STUB_JOBS:-[{\\"id\\":9001,\\"name\\":\\"record_image\\",\\"status\\":\\"success\\"}]}"; exit 0 ;;',
+  `  *"/pipelines?sha="*) d='[{"id":501,"status":"success"}]'; printf '%s' "\${STUB_PIPELINES:-$d}"; exit 0 ;;`,
+  `  *"/pipelines/"*"/jobs"*) d='[{"id":9001,"name":"record_image","status":"success"}]'; printf '%s' "\${STUB_JOBS:-$d}"; exit 0 ;;`,
   "esac",
   "printf '%s' '{\"name\":\"ok\"}'",
   "exit 0",
