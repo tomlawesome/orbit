@@ -67,4 +67,15 @@ describe("process budgets", () => {
     expect(PROCESS_DEADLINE_MS).toBeGreaterThanOrEqual(6 * 5_000);
     expect(KDF_TEST_TIMEOUT_MS).toBeGreaterThan(5_000);
   });
+
+  it("sets the hang guard at 300 s and the test verdict 15 s above it (#2039)", () => {
+    expect(PROCESS_DEADLINE_MS).toBe(300_000);
+    expect(PROCESS_TEST_TIMEOUT_MS).toBe(PROCESS_DEADLINE_MS + 15_000);
+  });
+
+  it("calls a deadline kill a hang, not a slow runner (#2039)", () => {
+    const message = deadlineError({ label: "runCli", deadlineMs: 300_000 }).message;
+    expect(message).toContain("killed after its 300000ms deadline");
+    expect(message).not.toMatch(/slow runner/u);
+  });
 });

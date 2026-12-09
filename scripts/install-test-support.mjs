@@ -1256,7 +1256,7 @@ export function baseEnvironment(binDir, logDir) {
     ORBIT_REPOSITORY: repository,
     ORBIT_REGISTRY: registry,
     ORBIT_RELEASE_MANIFEST: releaseManifestPath,
-    ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2",
+    // No readiness time-out: install.sh's real 180 s applies; a test of the wait sets its own (#2079, owner 50a).
     ORBIT_INSTALLER_POLL_INTERVAL_SECONDS: "1",
     FAKE_DOCKER_REVISION: revision,
     FAKE_DOCKER_VERSION: "v1.2.0",

@@ -8,8 +8,11 @@ import { CORRESPONDENCE_QUERIES, type CorrespondenceReports, type RestoreDockerA
 
 // Independent test for #1965's recovery-import rule, written from the spec
 // only: a backup made by a newer Orbit is refused (reason
-// backup-newer-than-orbit) in the --preflight run and again in the full run,
-// before Orbit is stopped or the document key is swapped.
+// backup-newer-than-orbit) in the full run, before Orbit is stopped or the
+// document key is swapped. Ruling A-S2 on #1965 (2026-11-30): the --preflight
+// run has no key, cannot verify the backup first, and so does not check the
+// backup's migrations; the full run checks them after the passphrase, the
+// backup's HMAC and the dump's checksum pass.
 
 const DOC_ID = "11111111-1111-4111-8111-111111111111";
 const LIVE_KEK = "a".repeat(64);
@@ -210,22 +213,28 @@ function refusal(fn: () => unknown): { code?: string; message: string } {
 describe("recovery import: backup newer than this Orbit (#1965)", () => {
   const newer = [...IMAGE, "m4"];
 
-  it.each([
-    ["--preflight run", true],
-    ["full run", false],
-  ])("refuses in the %s with backup-newer-than-orbit and the exact line", (_name, preflightOnly) => {
+  it("refuses in the full run with backup-newer-than-orbit and the exact line", () => {
     const { run } = setup(newer);
-    const e = refusal(() => run(preflightOnly));
+    const e = refusal(() => run(false));
     expect(e.code).toBe("backup-newer-than-orbit");
     expect(e.message).toContain(NEWER_LINE);
   });
 
-  it.each([
-    ["--preflight run", true],
-    ["full run", false],
-  ])("%s: Orbit is not stopped, the key is not swapped, nothing is restored", (_name, preflightOnly) => {
+  it("--preflight run: returns without refusing and leaves everything untouched (the backup's migrations are not checked there)", () => {
     const { adapter, kekFile, backupDirectory, run } = setup(newer);
-    refusal(() => run(preflightOnly));
+    expect(run(true)).toEqual({ outcome: "preflight-passed" });
+    expect(adapter.calls).not.toContain("stopApp");
+    expect(adapter.calls).not.toContain("restoreActiveDatabase");
+    expect(adapter.calls).not.toContain("replaceDocuments");
+    expect(readFileSync(kekFile, "utf8").trim()).toBe(LIVE_KEK);
+    expect(existsSync(`${kekFile}.import-rollback`)).toBe(false);
+    expect(existsSync(deriveRestorePaths(backupDirectory, kekFile).journalPath)).toBe(false);
+    expect(adapter.listStageDatabases()).toEqual([]);
+  });
+
+  it("full run: at the refusal Orbit is not stopped, the key is not swapped, nothing is restored", () => {
+    const { adapter, kekFile, backupDirectory, run } = setup(newer);
+    refusal(() => run(false));
     expect(adapter.calls).not.toContain("stopApp");
     expect(adapter.calls).not.toContain("restoreActiveDatabase");
     expect(adapter.calls).not.toContain("replaceDocuments");
@@ -238,26 +247,33 @@ describe("recovery import: backup newer than this Orbit (#1965)", () => {
 
   it("a newer backup with several extra entries is refused the same way", () => {
     const { run } = setup([...IMAGE, "m4", "m5"]);
-    expect(refusal(() => run(true)).code).toBe("backup-newer-than-orbit");
+    expect(refusal(() => run(false)).code).toBe("backup-newer-than-orbit");
   });
 });
 
 describe("recovery import: different history (#1965)", () => {
-  it.each([
-    ["--preflight run", true],
-    ["full run", false],
-  ])("%s: an entry that differs at the same position is refused with backup-migrations-mismatch", (_name, preflightOnly) => {
+  it("full run: an entry that differs at the same position is refused with backup-migrations-mismatch, before any change", () => {
     const { adapter, kekFile, run } = setup(["m1", "other", "m3"]);
-    const e = refusal(() => run(preflightOnly));
+    const e = refusal(() => run(false));
     expect(e.code).toBe("backup-migrations-mismatch");
     expect(e.message).toContain(MISMATCH_LINE);
+    expect(adapter.calls).not.toContain("stopApp");
+    expect(adapter.calls).not.toContain("restoreActiveDatabase");
+    expect(adapter.calls).not.toContain("replaceDocuments");
+    expect(readFileSync(kekFile, "utf8").trim()).toBe(LIVE_KEK);
+    expect(existsSync(`${kekFile}.import-rollback`)).toBe(false);
+  });
+
+  it("--preflight run: a different history is not checked, the run returns and changes nothing", () => {
+    const { adapter, kekFile, run } = setup(["m1", "other", "m3"]);
+    expect(run(true)).toEqual({ outcome: "preflight-passed" });
     expect(adapter.calls).not.toContain("stopApp");
     expect(readFileSync(kekFile, "utf8").trim()).toBe(LIVE_KEK);
   });
 
   it("a differing entry plus extra entries is still a mismatch, not newer", () => {
     const { run } = setup(["m1", "other", "m3", "m4"]);
-    expect(refusal(() => run(true)).code).toBe("backup-migrations-mismatch");
+    expect(refusal(() => run(false)).code).toBe("backup-migrations-mismatch");
   });
 });
 
@@ -284,9 +300,18 @@ describe("recovery import: older or empty journal goes through (#1965)", () => {
 });
 
 describe("recovery import: unreadable journal (spec: refuse, backup-migrations-unreadable)", () => {
-  it("refuses a missing journal before Orbit is touched", () => {
+  it("full run: refuses a missing journal before Orbit is touched", () => {
+    const { adapter, kekFile, run } = setup(null);
+    expect(refusal(() => run(false)).code).toBe("backup-migrations-unreadable");
+    expect(adapter.calls).not.toContain("stopApp");
+    expect(adapter.calls).not.toContain("restoreActiveDatabase");
+    expect(adapter.calls).not.toContain("replaceDocuments");
+    expect(readFileSync(kekFile, "utf8").trim()).toBe(LIVE_KEK);
+  });
+
+  it("--preflight run: a missing journal is not checked, the run returns and stops nothing", () => {
     const { adapter, run } = setup(null);
-    expect(refusal(() => run(true)).code).toBe("backup-migrations-unreadable");
+    expect(run(true)).toEqual({ outcome: "preflight-passed" });
     expect(adapter.calls).not.toContain("stopApp");
   });
 });

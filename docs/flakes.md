@@ -544,6 +544,10 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-20 · !1433 602b02c06 · pipeline 4890 / fast (job 58758) · `Test timed out in 5000ms` on a loaded runner. Passed in pipeline 4902 on the same test code. First sighting.
 
+## scripts/installer-ui.test.mjs "installer text prompts with double-width characters (#1885) > shows exactly the stored value after home then typing before a ⌚ character on a repainting terminal"
+
+- 2026-12-08 · !1569 0f4800134 · pipeline 6874 / fast 1/4 (job 81861) · stdout ended `VALUE=Ya`, not `VALUE=Y⌚a`, with four shards side by side on one runner host; the change (fast shard count) touches none of it. The group passed locally, 28 of 28. First sighting.
+
 ## scripts/installer-ui.test.mjs "installer text prompts with double-width characters (#1885) > shows exactly the stored value after right arrow across a wide character on a repainting terminal"
 
 - 2026-11-20 · !1433 f1ddf6952 · pipeline 4902 / fast (job 58884) · output ended before `VALUE=a中Xb` was printed. Passed in pipeline 4890 and locally on the same test code. First sighting.
@@ -791,6 +795,10 @@ timeout on this one case rather than a global raise.
 ## tests/dkim-dns/server.test.mjs "answers NXDOMAIN for example.test" (:112)
 
 - 2026-11-26 · !1503 40dc2c23 · pipeline 5576 / fast (job 67409) · `ETIMEOUT` instead of `ENOTFOUND`: the test's resolver gives the local stand-in DNS server 500 ms and one try, and the answer came too late; the change (flake fixes, a parser bump) touches neither the server nor the test. Passed three times in a row locally on the same commit. First sighting.
+## tests/dkim-dns/server.test.mjs "answers the configured name with the whole record, split into strings of at most 255 bytes" (:91)
+
+- 2026-12-09 · !1569 930271210 · pipeline 6918 / fast 1/4 (job 82295) · `queryTxt ETIMEOUT` on the first query: the same 500 ms, one-try resolver as the :112 heading above, on a runner where every job ran slower than in pipeline 6899 (fast_checks 452 s against 363 s); the only change since 6899, a merge of batch-a's postgres re-pin, touches neither the server nor the test, and shard 1/4 passed in 6899. First sighting.
+
 ## scripts/repair-retire-privdrop-1848.test.mjs "#1848 FIX-S1 addendum 2, item 2: the setpriv child inherits nothing from root's process > every child runs in a new session, not the one repair (and its terminal) belongs to"
 
 - 2026-11-26 · !1503 388d0010 · pipeline 5580 / fast (job 67489) · hit the 30 s test limit on a loaded runner: the file took 711 s against 241 s in a passing batch-b run (job 67155); the change touches only the timeout shim's run-then-stop path, which this file does not use. The file passed locally on the same commit (205 s). First sighting.
@@ -1065,10 +1073,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-29 · dev 0305c6512 · pipeline 5919 / rig_chromium 1/3 (job 72205, retried as job 72283; the job hit its own time limit, job_execution_timeout at 904 s, after a 14.3-minute main run on a loaded host) · flaky: failed its first attempt and passed on Playwright's retry. First sighting.
 
-## scripts/install.update-resume-1988.test.mjs:464 "install.sh --update: a `backed-up` record, read against the folder (#1988 ruling G) > a lock left by a killed engine: the waiting line once, then the move, the removal and the resume"
-
-- 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-160212-2134500.log · `AssertionError: expected [] to have a length of 1 but got +0` at :472, the line that counts the waiting line in stderr. The file rerun alone on the same code passed. First sighting.
-
 ## scripts/install.update-rollback-1987.test.mjs:255 "install.sh --update: a complete rollback (#1987) > after the rollback's start, removes orbit-clamav when the put-back .env-orbit has DOCUMENT_SCAN_MODE=disabled"
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-160212-2134500.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
@@ -1084,6 +1088,10 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-signals-1987.test.mjs:236 "install.sh --update: held steps, found in review (#1987 decision 9) > TERM then INT during a held docker inspect of the rollback: it runs to its end, and the run exits 143, the first signal's status"
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstallSignalled: the child was still producing output 30000ms after it started and was killed`. The file rerun alone on the same code passed. First sighting.
+
+## scripts/install.update-signals-1987.test.mjs:244 "TERM and INT both pending while a held command's output is captured (held_capture): the first signal's status, 143, is kept"
+
+- 2026-12-08 · !1569 9cb36947e · pipeline 6864 / fast 2/3 (job 81766) · `expected 'x=out signal=130' to be 'x=out signal=143'` on a loaded runner; the change (three fast shards, #2079's harness wait) touches none of it. Run alone three times locally at load 9-12, passed each time. First sighting.
 
 ## scripts/install.update-gate-1987.test.mjs:70 (table row) "install.sh --update: one good answer (#1987 decision 1) > 200 that is not JSON is not a good answer: the update is rolled back at the bound with health-timeout"
 

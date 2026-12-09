@@ -423,7 +423,7 @@ variables:
   # mean the same thing.
   TRIVY_IMAGE: aquasec/trivy@sha256:2e6c00d711ab4ae41d8a30c2c1fd3bd3b62704c177bb120f95012e939edfb3df
   # The digest scripts/test-integration.mjs pins for its disposable database.
-  POSTGRES_IMAGE: postgres:18-alpine@sha256:68e33adb18d9962952f00d5e3b8644305e10e375f98dd652bf6ee6a1836314ba
+  POSTGRES_IMAGE: postgres:18-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411
   # scripts/ci/start-installer-registry.sh's disposable loopback registry
   # (acceptance, repair_journeys via its own copy below, and
   # launcher_install_compat all start it). A plain Docker Hub name, which the
@@ -1610,12 +1610,16 @@ classify:
 # reachable from either of its two files bind-mounts a checkout or tmpdir path
 # into a container, only passes a build context over the API.
 #
-# Two `parallel:` shards since #1933 (103a): the whole suite had grown to
+# `parallel:` shards since #1933 (103a): the whole suite had grown to
 # 1290-1440 s of a 30m limit on the runs note 70578 measured, so each shard
-# runs half the Vitest files and `fast_coverage` merges their coverage. A
+# runs its share of the Vitest files and `fast_coverage` merges their coverage. A
 # shard cannot be faster than its slowest file (carry-previous-release's
 # tests, 689-822 s, #1861), so this buys headroom under the same limit, not a
-# smaller one. The `node --test` guards run in shard 1 only.
+# smaller one. Five since the v0.3.11 landing: pipelines 6749 and 6844 hit
+# 30m in both of two shards, 6864 in one of three, and 6918 in one of four
+# (Vitest splits by file hash, not time), after about 5,500 s of new installer test files; the limit
+# stays (owner 45). Splitting by measured file time is the proper fix (#1861). The `node --test` guards
+# run in shard 1 only.
 fast:
   stage: fast
   extends: .node
@@ -1625,8 +1629,12 @@ fast:
   # 20m; 30m is about 1.5x that. Speeding up the slow repair and install tests
   # is #1861. This job runs test-backend.sh's `tests` phase.
   timeout: 30m
-  # Two shards (#1933 103a): `fast 1/2` and `fast 2/2`. See the note above.
-  parallel: 2
+  # Five shards (#1933 103a; more since the v0.3.11 landing outgrew two): `fast 1/5`..`fast 5/5`. See the note above.
+  parallel: 5
+  # One shard at a time within a pipeline: side by side they share one runner
+  # host's CPUs and the last ran out of time (6864, 6874; #1861). Per pipeline,
+  # so other pipelines' fast jobs do not queue behind these.
+  resource_group: fast-$CI_PIPELINE_ID
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
@@ -1675,9 +1683,9 @@ fast:
     # The run mode (narrowed or whole suite) is `.fast_run_mode`'s, shared with
     # `fast_coverage` so both jobs decide alike. The base is also passed on the
     # command line because `su` is not relied on to carry the exported
-    # variable across. Each shard runs half the Vitest files (#1933 103a);
+    # variable across. Each shard runs a fifth of the Vitest files (#1933 103a);
     # on the whole-suite branch it writes its coverage into its Vitest blob
-    # and `fast_coverage` merges the two and runs the floor check.
+    # and `fast_coverage` merges the five and runs the floor check.
     - *fast_run_mode
     - |
       if [ -n "${ORBIT_TEST_CHANGED_BASE:-}" ]; then
@@ -1696,7 +1704,7 @@ fast:
       fi
   # The shard's Vitest blob (blob-<index>-<count>.json, with its coverage map
   # on the whole-suite branch) for `fast_coverage`, and the evidence. No
-  # coverage/: a shard's own report is half the suite and would mislead.
+  # coverage/: a shard's own report is part of the suite and would mislead.
   # Eight days, one past the seven-day reuse window, so a shard that a later
   # pipeline stands on still has a blob to fetch (fast-coverage-blobs.sh).
   artifacts:
@@ -1754,7 +1762,7 @@ fast_coverage:
     # Vitest and the v8 coverage provider only; see browser_report.
     - pnpm install --frozen-lockfile --ignore-scripts
     - *drop_to_node
-    - bash scripts/ci/fast-coverage-blobs.sh 2
+    - bash scripts/ci/fast-coverage-blobs.sh 5
     # --reporter=dot replaces the test reporters for this run only: progress
     # lines for ~930 files that run nowhere would mean nothing. The coverage
     # reporters are the config's and write coverage/ as before.
@@ -1849,7 +1857,7 @@ fast_checks:
 # `fast` used to carry for both.
 #
 # No `--coverage`: the ratchet floors in vitest.config.ts are measured once,
-# in `fast_coverage`, on the merged coverage of `fast`'s two shards (#1933),
+# in `fast_coverage`, on the merged coverage of `fast`'s five shards (#1933),
 # and nothing here feeds that merge. Neither src/lib file's own coverage
 # contribution is currently double-counted or dropped in a way verified
 # against a live pipeline -- watch the first real run after this split for a

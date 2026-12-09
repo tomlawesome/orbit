@@ -166,9 +166,26 @@ exec '__NEXT__' "$@"
   return { merged, decorate, stateDir };
 }
 
+// Circuit breaker (#2039): once a run in this file is killed by the hang guard,
+// later runs fail at once instead of each waiting out the guard. Module state is
+// per test file under Vitest.
+let hangGuardHit = false;
+
 export function runRepair(targetDir, args, options = {}) {
+  if (hangGuardHit) throw new Error("runRepair: an earlier run in this file hit the hang guard; not started");
   const { merged, decorate } = prepareRepair(targetDir, options);
-  const result = failOnProcessDeadline(
+  let result;
+  try {
+    result = runRepairGuarded(targetDir, args, options, merged);
+  } catch (error) {
+    if (/killed after its/u.test(String(error?.message))) hangGuardHit = true;
+    throw error;
+  }
+  return decorate(result);
+}
+
+function runRepairGuarded(targetDir, args, options, merged) {
+  return failOnProcessDeadline(
     // `interleave` sends stderr into stdout's pipe, so one capture keeps the order of the two (#1878 L-F6).
     spawnSync("bash", options.interleave
       ? ["-c", 'exec bash "$@" 2>&1', "repair", join(targetDir, "scripts", "repair.sh"), ...args]
@@ -181,7 +198,6 @@ export function runRepair(targetDir, args, options = {}) {
     }),
     { label: "runRepair" },
   );
-  return decorate(result);
 }
 
 // Runs repair.sh in machine-prompt mode, so the execution waits on a
@@ -198,6 +214,7 @@ export function runRepairBetweenPlanAndExecute(targetDir, args, options, between
     let stderr = "";
     let released = false;
     const killer = setTimeout(() => {
+      hangGuardHit = true;
       child.kill("SIGKILL");
       reject(new Error(`repair.sh did not finish within ${PROCESS_DEADLINE_MS}ms; stdout so far:\n${stdout}`));
     }, PROCESS_DEADLINE_MS);

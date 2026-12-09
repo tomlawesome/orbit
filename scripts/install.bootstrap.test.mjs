@@ -636,7 +636,8 @@ describe("install.sh: Compose, after the commit", () => {
   function installed(extra = {}) {
     const targetDir = makeTarget();
     makePreprovisionedDeployment(targetDir);
-    return { targetDir, result: runInstall(targetDir, extra) };
+    // #2079: these reach the health time-out, so they set the small bound themselves.
+    return { targetDir, result: runInstall(targetDir, { ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2", ...extra }) };
   }
 
   it("reports an invalid Compose configuration as a plain failure, never a reconfigure, and starts nothing (#1227)", () => {
@@ -680,7 +681,8 @@ describe("install.sh: Compose, after the commit", () => {
   });
 
   it("bounds the optional scanner's wait", () => {
-    const { result } = installed({ FAKE_PROBE_FAIL: "orbit-clamav" });
+    // 15 s, not 2: the required services must still come up inside this bound under load while the optional one never does (#2079).
+    const { result } = installed({ ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "15", FAKE_PROBE_FAIL: "orbit-clamav" });
     expect(result.status).toBe(0);
     expect(result.stdout).toMatch(/^phase=optional component=clamav state=waiting reason=optional-status action=continue/m);
     expect(result.stdout).toContain("Scanner: still starting");
@@ -1143,7 +1145,7 @@ describe("install.sh: identity, volumes and readiness across the seam", () => {
   it("withholds completion with a bounded health-timeout when the application runs but never reports ready", () => {
     const targetDir = makeTarget();
     makePreprovisionedDeployment(targetDir);
-    const result = runInstall(targetDir, { FAKE_PROBE_FAIL: "orbit-app", FAKE_CONTAINERS: JSON.stringify({ "orbit-app": { status: "running", health: "starting" } }) });
+    const result = runInstall(targetDir, { ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2", FAKE_PROBE_FAIL: "orbit-app", FAKE_CONTAINERS: JSON.stringify({ "orbit-app": { status: "running", health: "starting" } }) });
     expect(result.status).toBe(1);
     expect(result.stdout).toMatch(/^phase=application component=application state=failed reason=health-timeout action=repair/m);
     expect(result.stderr).toMatch(/Orbit did not report ready within \d+ s; it is left running/);
@@ -1159,6 +1161,8 @@ describe("install.sh: identity, volumes and readiness across the seam", () => {
     expect(runInstall(targetDir).status).toBe(0);
     const result = runInstall(targetDir, {
       FAKE_ENGINE_EXIT: "0",
+      // 15 s, not 2: the required services must still come up inside this bound under load while the optional one never does (#2079).
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "15",
       FAKE_ENGINE_OUTCOME: `status=ok\nfresh=0\nprofile=${profile}\nmodel-pull=0\ndatabase-volume=\n`,
       FAKE_PROBE_FAIL: service,
     });
