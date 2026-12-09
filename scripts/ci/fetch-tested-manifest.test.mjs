@@ -1,0 +1,139 @@
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+
+import { describe, expect, it, vi } from "vitest";
+
+import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "../process-budget.mjs";
+
+/*
+ * #2066 (note 83499): scripts/ci/fetch-tested-manifest.sh <commit> <outdir>
+ * <header-file> is the one place that finds a tested commit's signed release
+ * manifest: `pipelines?sha=<commit>`, each pipeline's jobs, the record_image
+ * job with status success, then `.orbit-supply-chain/orbit-release-manifest.json`
+ * and `orbit-release-manifest.json.sig` from `jobs/<id>/artifacts/`. The caller
+ * owns the header file (a token), so the helper never builds a credential.
+ * Written before the helper; curl is a stub, as in promote-stable.test.mjs.
+ *
+ * Assumed: both files land in <outdir> under those two names; the helper reads
+ * CI_API_V4_URL and CI_PROJECT_ID; a miss exits non-zero naming the commit.
+ */
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
+
+const script = new URL("./fetch-tested-manifest.sh", import.meta.url).pathname;
+const COMMIT = "e".repeat(40);
+const MANIFEST = '{"imageDigest":"sha256:' + "1".repeat(64) + '"}';
+
+const CURL_STUB = [
+  "#!/usr/bin/env bash",
+  "set -uo pipefail",
+  'out=""; url=""; rec=()',
+  'while [ "$#" -gt 0 ]; do',
+  '  case "$1" in',
+  '    --output) out="$2"; rec+=("$1" "$2"); shift 2; continue ;;',
+  '    --header) rec+=("$1"); shift; arg="$1"; if [ "${arg#@}" != "$arg" ] && [ -f "${arg#@}" ]; then rec+=("@<$(cat "${arg#@}")>"); else rec+=("$arg"); fi; shift; continue ;;',
+  '    -*) rec+=("$1") ;;',
+  '    *) url="$1"; rec+=("$1") ;;',
+  "  esac",
+  "  shift",
+  "done",
+  "printf 'curl\\x1f' >> \"$STUB_LOG\"; printf '%s\\x1f' \"${rec[@]}\" >> \"$STUB_LOG\"; printf '\\x1e' >> \"$STUB_LOG\"",
+  'if [ -n "${STUB_FAIL_URL:-}" ] && [[ "$url" == *"$STUB_FAIL_URL"* ]]; then echo "curl: (22) 404" >&2; exit 22; fi',
+  'case "$url" in',
+  '  *"/pipelines?sha="*) printf \'%s\' "${STUB_PIPELINES:-[]}" ;;',
+  '  *"/pipelines/7/jobs"*) printf \'%s\' "${STUB_JOBS_7:-[]}" ;;',
+  '  *"/pipelines/8/jobs"*) printf \'%s\' "${STUB_JOBS_8:-[]}" ;;',
+  '  *"/artifacts/"*) [ -z "$out" ] || printf \'%s\' "ARTIFACT $url" > "$out" ;;',
+  "esac",
+  "exit 0",
+  "",
+].join("\n");
+
+function run({ pipelines = [{ id: 7 }], jobs7 = [{ id: 9001, name: "record_image", status: "success" }], jobs8 = [], failUrl = "" } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "fetch-manifest-"));
+  const log = join(dir, "calls.log");
+  writeFileSync(log, "");
+  writeFileSync(join(dir, "curl"), CURL_STUB);
+  chmodSync(join(dir, "curl"), 0o755);
+  const header = join(dir, "header");
+  writeFileSync(header, "JOB-TOKEN: TEST-JOB-TOKEN-NOT-REAL\n");
+  const out = join(dir, "out");
+  mkdirSync(out);
+  const result = failOnProcessDeadline(
+    spawnSync("bash", [script, COMMIT, out, header], {
+      encoding: "utf8",
+      env: {
+        PATH: `${dir}:${process.env.PATH}`,
+        CI_API_V4_URL: "https://gitlab.example.test/api/v4",
+        CI_PROJECT_ID: "49",
+        STUB_LOG: log,
+        STUB_PIPELINES: JSON.stringify(pipelines),
+        STUB_JOBS_7: JSON.stringify(jobs7),
+        STUB_JOBS_8: JSON.stringify(jobs8),
+        STUB_FAIL_URL: failUrl,
+      },
+      ...processGuard(),
+    }),
+    { label: "fetch-tested-manifest" },
+  );
+  const calls = readFileSync(log, "utf8").split("\x1e").filter(Boolean).map((c) => c.split("\x1f").filter(Boolean));
+  const urls = calls.map((call) => call.find((part) => part.startsWith("http")) ?? "");
+  return { result, calls, urls, out };
+}
+
+describe("scripts/ci/fetch-tested-manifest.sh (#2066)", () => {
+  it("finds the successful record_image job through the tested commit's pipeline and downloads the manifest and its .sig", () => {
+    const { result, urls, out } = run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(urls.some((u) => u.includes(`/projects/49/pipelines?sha=${COMMIT}`)), JSON.stringify(urls)).toBe(true);
+    expect(urls.some((u) => /\/pipelines\/7\/jobs/u.test(u))).toBe(true);
+    expect(urls).toContain("https://gitlab.example.test/api/v4/projects/49/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json");
+    expect(urls).toContain("https://gitlab.example.test/api/v4/projects/49/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json.sig");
+    expect(readFileSync(join(out, "orbit-release-manifest.json"), "utf8")).toContain("orbit-release-manifest.json");
+    expect(existsSync(join(out, "orbit-release-manifest.json.sig"))).toBe(true);
+  });
+
+  it("sends the caller's header file on every request and follows no redirect", () => {
+    const { calls } = run();
+    expect(calls.length).toBeGreaterThanOrEqual(4);
+    for (const call of calls) {
+      expect(call, JSON.stringify(call)).toContain("@<JOB-TOKEN: TEST-JOB-TOKEN-NOT-REAL\n>");
+      expect(call).not.toContain("--location");
+      expect(call).not.toContain("-L");
+      expect(call.filter((part) => !part.startsWith("@<")).join(" ")).not.toContain("TEST-JOB-TOKEN-NOT-REAL");
+    }
+  });
+
+  it("looks through every pipeline of the commit: a later one may hold the job", () => {
+    const { result, urls } = run({ pipelines: [{ id: 8 }, { id: 7 }], jobs8: [{ id: 5, name: "fast", status: "success" }] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(urls.some((u) => u.includes("/jobs/9001/artifacts/"))).toBe(true);
+  });
+
+  it("fails, naming the commit, when no pipeline ran for it", () => {
+    const { result, out } = run({ pipelines: [] });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(COMMIT);
+    expect(existsSync(join(out, "orbit-release-manifest.json"))).toBe(false);
+  });
+
+  it("fails, naming the commit, when no record_image job succeeded", () => {
+    const { result } = run({ jobs7: [{ id: 9001, name: "record_image", status: "failed" }, { id: 9002, name: "fast", status: "success" }] });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(COMMIT);
+  });
+
+  it("fails when the manifest's .sig cannot be downloaded", () => {
+    const { result } = run({ failUrl: "orbit-release-manifest.json.sig" });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/sig/iu);
+  });
+
+  it("fails when the manifest cannot be downloaded", () => {
+    const { result } = run({ failUrl: "/artifacts/.orbit-supply-chain/orbit-release-manifest.json" });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).not.toMatch(/No such file/u);
+    expect(result.stderr).toContain(COMMIT);
+  });
+});

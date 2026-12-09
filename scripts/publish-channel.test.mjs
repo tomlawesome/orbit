@@ -143,11 +143,41 @@ const VERIFY_STUB = [
 const MANIFEST_VERIFY_STUB = [
   "#!/usr/bin/env bash",
   "set -uo pipefail",
-  "printf 'manifest-verify\\x1f%s\\x1e' \"$1\" >> \"$STUB_LOG\"",
+  "printf 'manifest-verify\\x1f%s\\x1f%s\\x1e' \"$1\" \"${2:-}\" >> \"$STUB_LOG\"",
   'if [ -n "${STUB_MANIFEST_VERIFY_FAIL:-}" ]; then',
   "  printf 'verify-release-manifest: %s\\n' \"$STUB_MANIFEST_VERIFY_FAIL\" >&2",
   '  exit 1',
   "fi",
+  "exit 0",
+  "",
+].join("\n");
+
+// #2066 (note 83499): the second-parent path fetches the tested commit's
+// manifest and .sig by commit with CI_JOB_TOKEN. The stub records each call,
+// showing a header file's contents inline, and answers the pipeline, job and
+// artifact routes (fetch-tested-manifest.sh).
+const CURL_STUB = [
+  "#!/usr/bin/env bash",
+  "set -uo pipefail",
+  'out=""; url=""; rec=()',
+  'while [ "$#" -gt 0 ]; do',
+  '  case "$1" in',
+  '    --output) out="$2"; rec+=("$1" "$2"); shift 2; continue ;;',
+  '    --header) rec+=("$1"); shift; arg="$1"; if [ "${arg#@}" != "$arg" ] && [ -f "${arg#@}" ]; then rec+=("@<$(cat "${arg#@}")>"); else rec+=("$arg"); fi; shift; continue ;;',
+  '    -*) rec+=("$1") ;;',
+  '    *) url="$1"; rec+=("$1") ;;',
+  "  esac",
+  "  shift",
+  "done",
+  "printf 'curl\\x1f' >> \"$STUB_LOG\"; printf '%s\\x1f' \"${rec[@]}\" >> \"$STUB_LOG\"; printf '\\x1e' >> \"$STUB_LOG\"",
+  'if [ -n "${STUB_CURL_FAIL_URL:-}" ] && [[ "$url" == *"$STUB_CURL_FAIL_URL"* ]]; then echo "curl: (22) 404" >&2; exit 22; fi',
+  'pipelines_default=\'[{"id":7}]\'; jobs_default=\'[{"id":9001,"name":"record_image","status":"success"}]\'',
+  'case "$url" in',
+  '  *"/pipelines?sha="*) printf \'%s\' "${STUB_PIPELINES:-$pipelines_default}" ;;',
+  '  *"/pipelines/"*"/jobs"*) printf \'%s\' "${STUB_JOBS:-$jobs_default}" ;;',
+  '  *".sig") [ -z "$out" ] || printf sig > "$out" ;;',
+  `  *"/artifacts/"*) d='{"imageDigest":"'"$STUB_TESTED_DIGEST"'"}'; [ -z "$out" ] || printf '%s' "\${STUB_MANIFEST_BODY:-$d}" > "$out" ;;`,
+  "esac",
   "exit 0",
   "",
 ].join("\n");
@@ -182,6 +212,7 @@ function run({
     ["docker", DOCKER_STUB],
     ["verify", VERIFY_STUB],
     ["manifest-verify", MANIFEST_VERIFY_STUB],
+    ["curl", CURL_STUB],
   ]) {
     writeFileSync(join(dir, name), content);
     chmodSync(join(dir, name), 0o755);
@@ -211,6 +242,10 @@ function run({
         ORBIT_SUPPLY_CHAIN_POLICY: policyFile,
         ORBIT_RELEASE_MANIFEST_FILE: manifestFile,
         ORBIT_VERIFY_MANIFEST_SCRIPT: join(dir, "manifest-verify"),
+        CI_API_V4_URL: "https://gitlab.example.test/api/v4",
+        CI_PROJECT_ID: "49",
+        CI_JOB_TOKEN: "TEST-JOB-TOKEN-NOT-REAL",
+        STUB_TESTED_DIGEST: DIGEST,
         STUB_LOG: logFile,
         STUB_DIGESTS_DIR: digestsDir,
         STUB_LABEL_REVISION: labelRevision,
@@ -526,7 +561,7 @@ describe("a preview push at a merge commit (#2066)", () => {
 
   const created = (calls) => calls.some((call) => call[1]?.includes("imagetools create"));
 
-  function runAt(shape, { p2Image = true, headImage = false, noEvidenceFile = true, ...options } = {}) {
+  function runAt(shape, { p2Image = true, headImage = false, noEvidenceFile = true, env: extraEnv = {}, ...options } = {}) {
     const repo = makeRepo(shape);
     const seedTags = {};
     if (p2Image && repo.p2) seedTags[`${IMAGE}:sha-${repo.p2}`] = DIGEST;
@@ -541,7 +576,9 @@ describe("a preview push at a merge commit (#2066)", () => {
       labelRevision: tested,
       embeddedRevision: tested,
       labelSourceBranch: "hotfix/x",
-      env: { ...GIT_ENV, ...options.env },
+      // The local manifest file is absent: on this path the tested commit's own
+      // manifest is fetched (#2066, note 83499), never a file of this pipeline.
+      env: { ...GIT_ENV, ORBIT_RELEASE_MANIFEST_FILE: "/nonexistent-dir/orbit-release-manifest.json", ...extraEnv },
       ...options,
     });
     return { ...outcome, repo };
@@ -638,5 +675,100 @@ describe("a preview push at a merge commit (#2066)", () => {
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     expect(calls().find((call) => call[0] === "verify")).toEqual(["verify", IMAGE, DIGEST, repo.head, "preview"]);
+  });
+
+  // #2066 (note 83499): the manifest check is not skipped on this path. The
+  // tested commit's record_image manifest and .sig are fetched by commit with
+  // CI_JOB_TOKEN alone, verified by the unchanged verifier, and its imageDigest
+  // must equal exactly the digest being tagged.
+  describe("the manifest of the tested commit", () => {
+    const curls = (calls) => calls.filter((call) => call[0] === "curl");
+    const urlOf = (call) => call.find((part) => part.startsWith("http")) ?? "";
+
+    it("fetches P2's manifest and .sig through its record_image job and verifies them with the unchanged verifier", () => {
+      const { result, calls, repo } = runAt("identical");
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+      const recorded = calls();
+      const urls = curls(recorded).map(urlOf);
+      expect(urls.some((u) => u.includes(`/pipelines?sha=${repo.p2}`)), JSON.stringify(urls)).toBe(true);
+      expect(urls.some((u) => u.endsWith("/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json"))).toBe(true);
+      expect(urls.some((u) => u.endsWith("/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json.sig"))).toBe(true);
+      const verify = recorded.find((call) => call[0] === "manifest-verify");
+      expect(verify, "the manifest verifier runs").toBeDefined();
+      expect(verify[1]).toContain("orbit-release-manifest.json");
+      expect(verify[2] ?? "").toMatch(/\.sig$/u);
+      // Before the tag is created.
+      expect(recorded.findIndex((call) => call[0] === "manifest-verify")).toBeLessThan(
+        recorded.findIndex((call) => call[1]?.includes("imagetools create")),
+      );
+    });
+
+    it("no longer says there is no release manifest for the merge commit", () => {
+      const { result } = runAt("identical");
+      expect(`${result.stdout}${result.stderr}`).not.toContain("no release manifest for the merge commit");
+      expect(readFileSync(script, "utf8")).not.toContain("no release manifest for the merge commit");
+    });
+
+    it("uses CI_JOB_TOKEN only, as a JOB-TOKEN header file, never on a command line", () => {
+      const { calls } = runAt("identical", { env: { GITLAB_RELEASE_TOKEN: "SENTINEL-RELEASE-TOKEN-NOT-REAL" } });
+      const sent = curls(calls());
+      expect(sent.length).toBeGreaterThanOrEqual(4);
+      for (const call of sent) {
+        expect(call.some((part) => part.startsWith("@<") && part.includes("JOB-TOKEN: TEST-JOB-TOKEN-NOT-REAL")), JSON.stringify(call)).toBe(true);
+        expect(call.filter((part) => !part.startsWith("@<")).join(" ")).not.toContain("TEST-JOB-TOKEN-NOT-REAL");
+        expect(JSON.stringify(call)).not.toContain("SENTINEL-RELEASE-TOKEN-NOT-REAL");
+        expect(call).not.toContain("--location");
+      }
+      expect(JSON.stringify(calls())).not.toContain("SENTINEL-RELEASE-TOKEN-NOT-REAL");
+    });
+
+    it("never reads GITLAB_RELEASE_TOKEN: the script does not mention it", () => {
+      expect(readFileSync(script, "utf8")).not.toContain("GITLAB_RELEASE_TOKEN");
+    });
+
+    it("calls the shared helper scripts/ci/fetch-tested-manifest.sh rather than its own lookup", () => {
+      const source = readFileSync(script, "utf8");
+      expect(source).toContain("fetch-tested-manifest.sh");
+      expect(source).not.toContain("pipelines?sha=");
+    });
+
+    it.each([
+      ["no pipeline ran for the tested commit", { STUB_PIPELINES: "[]" }],
+      ["no record_image job succeeded", { STUB_JOBS: JSON.stringify([{ id: 9001, name: "record_image", status: "failed" }]) }],
+      ["the manifest download 404s", { STUB_CURL_FAIL_URL: "orbit-release-manifest.json" }],
+      ["the .sig download 404s", { STUB_CURL_FAIL_URL: "orbit-release-manifest.json.sig" }],
+      ["the verifier fails", { STUB_MANIFEST_VERIFY_FAIL: "openssl could not verify orbit-release-manifest.json.sig" }],
+    ])("refuses, before tagging, when %s", (_name, env) => {
+      const { result, calls } = runAt("identical", { env });
+      expect(result.status).not.toBe(0);
+      expect(created(calls())).toBe(false);
+    });
+
+    it("passes the manifest verifier's own message through when it fails", () => {
+      const { result } = runAt("identical", { env: { STUB_MANIFEST_VERIFY_FAIL: "openssl could not verify" } });
+      expect(result.stderr).toContain("verify-release-manifest: openssl could not verify");
+    });
+
+    it.each([
+      ["names another digest", JSON.stringify({ imageDigest: OTHER_DIGEST })],
+      ["has no imageDigest", JSON.stringify({ image: { digest: DIGEST } })],
+      ["has an imageDigest that is not a string", JSON.stringify({ imageDigest: 12345 })],
+      ["has an imageDigest that only contains the digest", JSON.stringify({ imageDigest: `${DIGEST}0` })],
+      ["is not JSON", "not json"],
+    ])("refuses, naming imageDigest, when the manifest %s", (_name, body) => {
+      const { result, calls } = runAt("identical", { env: { STUB_MANIFEST_BODY: body } });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toMatch(/imageDigest/u);
+      expect(created(calls())).toBe(false);
+    });
+
+    it("the normal path is unchanged: it verifies the local artifact file and fetches nothing", () => {
+      const { result, calls } = run();
+      expect(result.status, result.stderr).toBe(0);
+      const recorded = calls();
+      expect(curls(recorded)).toEqual([]);
+      expect(recorded.find((call) => call[0] === "manifest-verify")[1]).toContain("orbit-release-manifest.json");
+    });
   });
 });

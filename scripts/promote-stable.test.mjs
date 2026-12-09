@@ -1286,6 +1286,12 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
     }
   });
 
+  it("#2066: the hotfix lookup goes through the shared scripts/ci/fetch-tested-manifest.sh, not an inline pipelines?sha= lookup", () => {
+    const source = readFileSync(script, "utf8");
+    expect(source).toContain("fetch-tested-manifest.sh");
+    expect(source).not.toContain("pipelines?sha=");
+  });
+
   it("tells the reader who cannot re-run record_image that the tested build's manifest can be given through ORBIT_RELEASE_MANIFEST", () => {
     // The downloaded manifest does not name the digest being promoted (preview has moved on).
     const { result } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined } });
