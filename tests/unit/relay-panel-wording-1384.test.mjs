@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { RELAY_FIXTURE } from "../../web/src/lib/data/fixtures/relay.js";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
+import { holds, nextTurn, until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1384 rows 8 and 9 (ruling, note 72326), the desk's relay panel mounted for
@@ -28,7 +29,7 @@ async function mountPanel(relay, opts = {}) {
   const props = { relay, shared: { rotated: null, sentExpires: null, checked: false, working: false }, failures: [], waiting: 0, admin: opts.admin ?? false, live: true, landing: null };
   const { flushSync } = await runtime();
   await loader.mount(PANEL, props);
-  const settle = async () => { await new Promise((done) => setTimeout(done, 0)); flushSync(); };
+  const settle = async () => { await nextTurn(); flushSync(); };
   await settle();
   return { settle };
 }
@@ -73,7 +74,7 @@ describe("a rotate that gets no answer (#1384 assertion 10)", () => {
     button(/^rotate address$/u)?.click();
     await settle();
     button(/^tap again to rotate$/u)?.click();
-    await vi.waitFor(() => expect(alertText()).not.toBeNull());
+    await until("the alert to show", holds(() => expect(alertText()).not.toBeNull()));
     expect(alertText()).toBe("rotate not confirmed — Orbit didn't answer. reload to see your address");
   });
 });

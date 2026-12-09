@@ -1,5 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { nextTurn, until } from "../../scripts/test-wait.mjs";
+
 /*
  * #1450: the claim link is printed after the normal start-up lines, so it is
  * the last line at start-up, and later lines (a scanner retry) can follow it, so
@@ -12,23 +14,38 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
  * from "@/lib/auth/bootstrap" (replaced here by a recorder), and "the usual
  * start-up lines" are the three reports that run without being awaited today:
  * the scanner readiness line, the document-reading line and the PDF sandbox
- * self-check line. Each stand-in takes a real (short) while, as a scanner
- * ping does, so a start-up that does not wait for them prints the claim first.
+ * self-check line. Each stand-in answers only when the test opens its gate,
+ * in the order the test chooses, as a slow scanner ping would, so a start-up
+ * that does not wait for them prints the claim first.
  */
 
-const mocks = vi.hoisted(() => ({
-  /** Everything an operator would see, in order: each log line as the real logger renders it, the claim notice as "CLAIM". */
-  order: [] as string[],
-  scanMode: "required" as "required" | "disabled",
-  pingDelayMs: 25,
-  pingResult: true,
-  sandboxDelayMs: 25,
-  sandboxProblem: "proc_unreadable" as string | undefined,
-  tikaReports: true,
-  claimPrints: 0,
-}));
+type Gate = { called: boolean; opened: Promise<void>; open: () => void };
 
-const later = <T>(ms: number, value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+const mocks = vi.hoisted(() => {
+  /** A stand-in waits on its gate; the test opens it once the stand-in has been asked. */
+  const gate = (): Gate => {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => { open = resolve; });
+    return { called: false, opened, open };
+  };
+  return {
+    /** Everything an operator would see, in order: each log line as the real logger renders it, the claim notice as "CLAIM". */
+    order: [] as string[],
+    scanMode: "required" as "required" | "disabled",
+    pingResult: true,
+    sandboxProblem: "proc_unreadable" as string | undefined,
+    tikaReports: true,
+    claimPrints: 0,
+    gate,
+    gates: { ping: gate(), sandbox: gate() },
+  };
+});
+
+async function answerAfterGate<T>(gate: Gate, value: () => T): Promise<T> {
+  gate.called = true;
+  await gate.opened;
+  return value();
+}
 
 vi.mock("@/server/documents/config", () => ({
   getDocumentConfig: () => ({
@@ -43,7 +60,7 @@ vi.mock("@/server/documents/config", () => ({
     keyId === config.keyId ? config.keyEncryptionKey : undefined,
 }));
 vi.mock("@/server/documents/scanner", () => ({
-  pingClamAv: async () => later(mocks.pingDelayMs, mocks.pingResult),
+  pingClamAv: async () => answerAfterGate(mocks.gates.ping, () => mocks.pingResult),
 }));
 vi.mock("@/server/documents/tika", () => ({
   reportDocumentReadingStatus: () => {
@@ -51,7 +68,7 @@ vi.mock("@/server/documents/tika", () => ({
   },
 }));
 vi.mock("@/server/documents/pdf-structure-sandbox", () => ({
-  pdfSandboxSelfCheck: async () => later(mocks.sandboxDelayMs, mocks.sandboxProblem),
+  pdfSandboxSelfCheck: async () => answerAfterGate(mocks.gates.sandbox, () => mocks.sandboxProblem),
 }));
 vi.mock("@/server/documents/rewrap-worker", () => ({ recordRotationStarted: vi.fn() }));
 vi.mock("@/lib/auth/bootstrap", () => ({
@@ -117,9 +134,8 @@ describe("the claim link is printed after the normal start-up lines (#1450)", ()
     mocks.order.length = 0;
     mocks.claimPrints = 0;
     mocks.scanMode = "required";
-    mocks.pingDelayMs = 25;
     mocks.pingResult = true;
-    mocks.sandboxDelayMs = 25;
+    mocks.gates = { ping: mocks.gate(), sandbox: mocks.gate() };
     mocks.sandboxProblem = "proc_unreadable";
     mocks.tikaReports = true;
     /* The real logger runs, so these are the lines as an operator reads them. */
@@ -136,12 +152,20 @@ describe("the claim link is printed after the normal start-up lines (#1450)", ()
     vi.unstubAllEnvs();
   });
 
-  async function start(): Promise<string[]> {
+  /** Starts up, answering the slow reports in `answerOrder` (the last one is the slowest). */
+  async function start(answerOrder: Array<keyof typeof mocks.gates> = ["ping", "sandbox"]): Promise<string[]> {
     const { registerNode } = await import("./boot");
-    await registerNode();
-    /* Give any report that start-up did not wait for time to land, so a
-       failure shows where the claim notice really sat, not a half-written list. */
-    await later(120, undefined);
+    const run = registerNode();
+    const failed = run.then(() => new Promise<never>(() => {}), (error: unknown) => error);
+    for (const name of answerOrder) {
+      await until(`start-up to ask the ${name} stand-in`, () => mocks.gates[name].called, { unless: failed });
+      await nextTurn();
+      mocks.gates[name].open();
+    }
+    await run;
+    /* Let any report that start-up did not wait for land, so a failure
+       shows where the claim notice really sat, not a half-written list. */
+    await nextTurn();
     return [...mocks.order];
   }
 
@@ -165,21 +189,19 @@ describe("the claim link is printed after the normal start-up lines (#1450)", ()
 
   it("prints it after the lines of a scanner that is switched off", async () => {
     mocks.scanMode = "disabled";
-    const written = await start();
+    const written = await start(["sandbox"]);
     expect(at(written, "document.scanner state=disabled")).toBeGreaterThan(-1);
     expect(written.indexOf("CLAIM")).toBeGreaterThan(at(written, "document.scanner state=disabled"));
   });
 
   it("prints it last when the PDF sandbox is the slowest report", async () => {
-    mocks.sandboxDelayMs = 60;
-    const written = await start();
+    const written = await start(["ping", "sandbox"]);
     expect(at(written, "document.inspection state=degraded")).toBeGreaterThan(-1);
     expect(written.at(-1)).toBe("CLAIM");
   });
 
   it("prints it last when the scanner is the slowest report", async () => {
-    mocks.pingDelayMs = 60;
-    const written = await start();
+    const written = await start(["sandbox", "ping"]);
     expect(at(written, "document.scanner state=ready")).toBeGreaterThan(-1);
     expect(written.at(-1)).toBe("CLAIM");
   });
@@ -188,7 +210,7 @@ describe("the claim link is printed after the normal start-up lines (#1450)", ()
     mocks.scanMode = "disabled";
     mocks.tikaReports = false;
     mocks.sandboxProblem = undefined;
-    const written = await start();
+    const written = await start(["sandbox"]);
     expect(written.at(-1)).toBe("CLAIM");
     expect(mocks.claimPrints).toBe(1);
   });

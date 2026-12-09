@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { nextTurn, until } from "../../scripts/test-wait.mjs";
+
 // `orbit mail-sending-status` decrypt gate (#1817, inline review of b342ca61):
 // when the mail_sending row exists but Orbit cannot decrypt its password (the
 // document key is missing, or the decrypt throws), deleting the SMTP password
@@ -113,11 +115,9 @@ async function runCli(): Promise<{ status: number; stdout: string; stderr: strin
   // (the CLI's import by itself is resolved past the "@/db" mock).
   await import("../server/mail-in/sending-settings");
   await import("./orbit");
-  const deadline = Date.now() + 3000;
-  while (Date.now() < deadline && !exited && stdout === "") {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  // Every path of the command ends in process.exit (mocked above).
+  await until("the command to call process.exit", () => exited);
+  await nextTurn();
   return { status: exitStatus ?? (typeof process.exitCode === "number" ? process.exitCode : 0), stdout, stderr };
 }
 

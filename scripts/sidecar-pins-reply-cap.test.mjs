@@ -302,6 +302,7 @@ describe("the time limit covers the whole read, body included", () => {
     // Stand in for the 30 s limit: any timeout signal fires after 50 ms.
     vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
       const controller = new AbortController();
+      // eslint-disable-next-line no-restricted-syntax -- the limit under test, scaled down: this timer IS the time limit the read must obey, not a wait in the test
       setTimeout(() => controller.abort(new DOMException("timed out", "TimeoutError")), 50);
       return controller.signal;
     });

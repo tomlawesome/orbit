@@ -79,7 +79,8 @@ describe("readPdfPageCountInSandbox's stops, with a stand-in pdfinfo", () => {
   }, 10_000);
 
   it("answers failed/timeout when the child is stopped by the clock", async () => {
-    const tool = writeStubTool(directory, "pdfinfo-slow", `/bin/sleep 5\n/usr/bin/printf '${ONE_PAGE_PDFINFO.replaceAll("\n", "\\n")}'`);
+    // Never finishes: the product's own wall clock (the budget passed in) must stop it.
+    const tool = writeStubTool(directory, "pdfinfo-slow", "exec /bin/sleep infinity");
     setPdfStructureSandboxLimitsForTests({ pdfinfoPath: tool, wallMs: 300 });
     expect(await countOf("slow.pdf", Buffer.from("%PDF-1.7\n"))).toEqual({ outcome: "failed", stop: "timeout" });
   }, 10_000);

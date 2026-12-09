@@ -42,6 +42,7 @@ const failFor5Minutes = async (start: Date) => {
   await runScannerHealthCheck({ ping: ping(false) }, { now: start });
   await runScannerHealthCheck({ ping: ping(false) }, { now: new Date(start.getTime() + 5 * 60_000) });
 };
+// eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000);
 
 /** An outage mailed two hours ago, under the scanner's fault key, noticed by "another process". */

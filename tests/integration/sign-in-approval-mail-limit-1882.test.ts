@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 import { getDb } from "@/db";
 import { signInApprovals, signInApprovalSends } from "@/db/schema";
 import { createLocalUserAndSendSetupLink } from "@/server/local-credentials/setup-mail";
@@ -38,8 +39,10 @@ const FACTS = { userAgent: null, clientAddress: null };
 let fixture: IntegrationFixture;
 let delivered: string[];
 
+/* A real wait (#2039, kept): this delay holds the first caller inside the mailer while the others race it. A gate that waits for N callers to arrive cannot replace it: a correct build refuses or queues the others (a fix may hold its lock across the send), so they never all reach the mailer, and the same mailer serves tests with one caller and with many. */
 const slowMailer = {
   async sendEmail(notification: SmtpNotification) {
+    // eslint-disable-next-line no-restricted-syntax -- a slow mailer holds the first caller inside the send while the others race it: the real lapse is the fixture (#2039 kept)
     await new Promise((resolve) => setTimeout(resolve, MAIL_DELAY_MS));
     delivered.push(notification.to);
   },
@@ -70,6 +73,7 @@ async function pending(userId: string): Promise<{ id: string; claim: string }> {
     claimHash: createHash("sha256").update(claim, "utf8").digest("hex"),
     expiresAt: new Date(Date.now() + 3_600_000),
     sendCount: 1,
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     lastSentAt: new Date(Date.now() - 10 * 60_000),
   }).returning({ id: signInApprovals.id });
   return { id: row.id, claim };
@@ -80,6 +84,7 @@ async function alreadySent(userId: string, count: number): Promise<void> {
   if (count === 0) return;
   const history = await pending(userId);
   await getDb().insert(signInApprovalSends).values(
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     Array.from({ length: count }, () => ({ approvalId: history.id, userId, sentAt: new Date(Date.now() - 10 * 60_000) })),
   );
 }
@@ -237,7 +242,7 @@ function flakyMailer(failures: number) {
     asked: 0,
     async sendEmail(notification: SmtpNotification) {
       const mine = mailer.asked++;
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await nextTurn();
       if (mine < failures) throw new Error("relay refused");
       delivered.push(notification.to);
     },

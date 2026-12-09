@@ -29,8 +29,6 @@ import { cleanupIntegrationEnvironment, createIntegrationFixture, type Integrati
  * that touches it fails at run time.
  */
 
-const MAIL_DELAY_MS = 250;
-
 let fixture: IntegrationFixture;
 let delivered: Array<{ to: string; text: string }>;
 
@@ -253,18 +251,23 @@ describe("concurrent resends still send one mail (#1891, #1896)", () => {
     const userId = await account();
     const approval = await pendingWithLink(userId);
     const attempted: string[] = [];
+    /* The mailer is held until the other press has been answered, so the two presses overlap for certain. */
+    let answered!: () => void;
+    const otherAnswered = new Promise<void>((resolve) => { answered = resolve; });
     const slowTimingOut = {
       async sendEmail(notification: SmtpNotification) {
         attempted.push(tokenIn(notification));
-        await new Promise((resolve) => setTimeout(resolve, MAIL_DELAY_MS));
+        await otherAnswered;
         throw timedOut();
       },
     };
 
-    const results = await Promise.all([
+    const presses = [
       resendSignInApproval(approval.claim, { mailer: slowTimingOut }),
       resendSignInApproval(approval.claim, { mailer: slowTimingOut }),
-    ]);
+    ];
+    for (const press of presses) press.then(answered, answered);
+    const results = await Promise.all(presses);
 
     expect(results.filter((r) => r.state === "sent")).toHaveLength(1);
     expect(results.filter((r) => r.state === "too_soon")).toHaveLength(1);

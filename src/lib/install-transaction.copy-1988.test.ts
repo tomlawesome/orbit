@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "../../scripts/process-budget.mjs";
+import { until } from "../../scripts/test-wait.mjs";
 import { DEPLOY_LOCK_FILE_NAME } from "./deploy-lock";
 import { InstallTransaction, STAGING_DIRECTORY_PREFIX, type ManagedPath } from "./install-transaction";
 
@@ -64,16 +65,7 @@ async function stopInsideCopy(n: number): Promise<void> {
     env: { ...process.env, ORBIT_INSTALL_TEST_STOP_IN_COPY: `${n}:${marker}` },
   });
   const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("the engine never reached the stop point inside the copy")), 20_000);
-    const poll = () => {
-      if (existsSync(marker)) {
-        clearTimeout(timer);
-        resolve();
-      } else setTimeout(poll, 25);
-    };
-    poll();
-  });
+  await until("the engine to reach the stop point inside the copy", () => existsSync(marker), { unless: exited.then(() => "the engine exited first") });
   process.kill(-child.pid!, "SIGKILL");
   await exited;
 }

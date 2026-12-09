@@ -76,6 +76,7 @@ function lockGoneStale(dir) {
   const lock = join(dir, LOCK_NAME);
   expect(lstatSync(lock).isFile(), "the killed engine left its lock").toBe(true);
   expect(STALE_SECONDS).toBeGreaterThan(0);
+  // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   const when = new Date(Date.now() - (STALE_SECONDS + 60) * 1000);
   utimesSync(lock, when, when);
 }
@@ -161,6 +162,7 @@ describe("a stopped copy of the originals under a committed or started record (#
     const lockName = /export const DEPLOY_LOCK_FILE_NAME = "([^"]+)";/u.exec(readFileSync(join(repositoryRoot, "src", "lib", "deploy-lock.ts"), "utf8"))[1];
     const lock = join(folder.dir, lockName);
     writeFileSync(lock, "4242:00000000-0000-4000-8000-000000000000\n", { mode: 0o600 });
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     const when = new Date(Date.now() - 597 * 1000);
     utimesSync(lock, when, when);
     const result = update(folder.dir);

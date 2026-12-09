@@ -117,6 +117,15 @@ beforeEach(async () => {
   vi.spyOn(oidc, "discoverProvider").mockResolvedValue(METADATA);
 });
 
+/**
+ * Moves the clock (the Date stays frozen there until the test ends) instead of waiting for time to pass (#2039).
+ * Forward, it orders later stamps after earlier ones. An approval's own created_at is the database's now(), which no fake Date reaches, so a password change that must come BEFORE an approval moves the clock back, and one that must come AFTER it moves it forward.
+ */
+function moveClock(byMs: number) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + byMs);
+}
+
 afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -306,7 +315,7 @@ describe("refusing a sign-in marks the account (#1881)", () => {
     await refuseASignIn(account.email);
     const firstRefusal = Date.now();
     mail.sent.length = 0;
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    moveClock(1_000);
     await refuseASignIn(account.email);
     mail.sent.length = 0;
 
@@ -771,7 +780,7 @@ describe("the hold cannot be forged or outlived (#1881 review)", () => {
 
   it("voids an old hold once a second refusal re-marks the account", async () => {
     const { account, hold } = await landOnTheStep("re-marked");
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    moveClock(1_000);
     mail.sent.length = 0;
     await refuseASignIn(account.email);
     const before = await passwordHashOf(account.id);
@@ -1006,7 +1015,7 @@ describe("a stale approval cannot mark a password it was never for (#1881 fix re
     // An approval asked for with the old password, still waiting in the mailbox.
     await typePassword(account.email);
     const staleToken = mailedToken();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    moveClock(1_000);
 
     // The password changes (a recovery link) before anybody answers that mail.
     const { token } = await issueSetupToken(account.id, "recovery");
@@ -1024,9 +1033,10 @@ describe("a stale approval cannot mark a password it was never for (#1881 fix re
 
   it("still marks for an approval made after the last change (the guard for the case above)", async () => {
     const account = await seedAccount("fresh-approval");
+    // The password changes a minute before the approval's own (database) creation time.
+    moveClock(-60_000);
     const { token } = await issueSetupToken(account.id, "recovery");
     await expectSavedAndSignedIn(await post(consumeSetup, "/api/auth/local/setup", { token, password: NEW_PASSWORD }), account.id);
-    await new Promise((resolve) => setTimeout(resolve, 20));
     mail.sent.length = 0;
 
     await refuseASignIn(account.email, NEW_PASSWORD);

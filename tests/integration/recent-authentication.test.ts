@@ -144,6 +144,7 @@ describe("recent authentication: the password challenge (ADR-0023 §5)", () => {
     /* Sixteen minutes old: #263 refused this outright and asked for a fresh
        sign-in. The window is gone, so what decides is the password. */
     await getDb().update(sessions)
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       .set({ createdAt: new Date(Date.now() - 16 * 60 * 1000) })
       .where(eq(sessions.id, actor.sessionId));
 

@@ -1,9 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 
 import { scratchDir } from "./repair-test-harness.mjs";
+import { shimFired, TIMEOUT_SHIM_PATH } from "./test-support/timeout-shim.mjs";
+
+const TEST_WAIT = join(dirname(fileURLToPath(import.meta.url)), "test-wait.sh");
 
 // Shared by the repair privilege-drop tests (#1848, #1857, #1858): root is simulated by PATH shims, since the
 // tests have no real root. Moved here unchanged from repair-retire-privdrop-1848.test.mjs, plus the `variant`
@@ -72,15 +76,17 @@ exec '__REAL__' "\${args[@]}"
 `.replaceAll("\\${", "${");
 
 // What a misbehaving setpriv does (#1858): `variant` is { kind, match } where match is a bash case pattern over the
-// setpriv call's whole argument string (default: every call). Each variant bounds its own lifetime (a leak ends
-// within ~40 s) and logs the pids it leaves, for privShims().cleanup().
+// setpriv call's whole argument string (default: every call). Off the timeout shim each variant bounds its own
+// lifetime (a leak ends within ~40 s); on it (#2039 chunk 5, every stalling variant) a stall writes a shim marker
+// and lasts until it is signalled. Either way it logs the pids it leaves, for privShims().cleanup().
 // Except run-then-stop, a variant never runs the command it was asked to, so it leaves nothing in the folder.
 //   stop        SIGSTOPs itself
-//   ignore-term ignores TERM (it logs it, stallBody) and waits (at most 40 s)
-//   grandchild  leaves a background process (25 s) holding stdout and stderr, and exits 0
+//   ignore-term ignores TERM (it logs it, stallBody) and waits (off the shim at most 40 s; on it, stopped, until KILL)
+//   grandchild  leaves a background process holding stdout and stderr, and exits 0 (off the shim the process lasts
+//               25 s; on it, it writes its marker once the step has exited and lasts until it is killed)
 //   run-then-stop  runs the command it was asked to (as the owner), then SIGSTOPs itself: the step made its
 //               change and then timed out (#1872 V10)
-//   run-then-ignore-term  runs the command it was asked to, then ignores TERM and waits (at most 40 s) (#1873)
+//   run-then-ignore-term  runs the command it was asked to, then ignores TERM and waits, as ignore-term (#1873)
 //   (#1954: both run-then-stop and run-then-ignore-term run the command before the step's clock starts, timeoutShim)
 //   run-then-flood  runs the command it was asked to (its output discarded), then writes 8 MiB to stdout and exits 1 (#1873)
 //   flood       writes 8 MiB (no newline) to stdout and to stderr, and exits 1
@@ -90,9 +96,23 @@ exec '__REAL__' "\${args[@]}"
  * ran-out" when it ended on its own after its 40 s. A stopped child exits on the TERM (it arrives with CONT); a
  * TERM-proof one logs the TERM, keeps waiting and can only end by KILL. stalledSteps() reads the two logs.
  */
-export function stallBody(kind, pidLog, sigLog) {
-  if (kind === "stop") return `echo $$ >> '${pidLog}'; trap 'echo "$$ TERM" >> '"'"'${sigLog}'"'"'; exit 1' TERM; kill -STOP $$`;
-  if (kind === "ignore-term") return `echo $$ >> '${pidLog}'; trap 'echo "$$ TERM" >> '"'"'${sigLog}'"'"'' TERM; for _i in $(seq 1 40); do sleep 1; done; echo "$$ ran-out" >> '${sigLog}'`;
+// #2039 chunk 5: under the timeout shim (ORBIT_TIMEOUT_SHIM_CALL set) a stalled child first writes
+// hung-stall.<call>, so the shim ends it with no clock; the TERM-proof one also writes ignored-term-stall.<call> from
+// its trap, so the shim's kill-after sends KILL, and it waits stopped (no 40 s of its own). Off the shim, as before.
+// `unscoped`: a stall that outlives its step (a child of the step in the step's own session, which the step's
+// timeout cannot reach) writes plain hung-stall-<pid>, so root's readers of the pipe it holds, other calls, react
+// too (each call reacts only to unscoped markers newer than itself, hence the pid). Out of the TERM's reach, it also
+// writes plain ignored-term-stall-<pid> first: the step that waits on it outlasts TERM, so the kill-after ends it
+// with KILL, as the grace of timeout(1) would.
+export function stallBody(kind, pidLog, sigLog, { unscoped = false } = {}) {
+  const SHIM_MARK = (marker) =>
+    unscoped ? `: > "$ORBIT_TIMEOUT_SHIM_DIR/ignored-term-${marker.replace(/^(hung|ignored-term)-/u, "")}-$$"; : > "$ORBIT_TIMEOUT_SHIM_DIR/${marker}-$$"` : `: > "$ORBIT_TIMEOUT_SHIM_DIR/${marker}.$ORBIT_TIMEOUT_SHIM_CALL"`;
+  if (kind === "stop") return `echo $$ >> '${pidLog}'; trap 'echo "$$ TERM" >> '"'"'${sigLog}'"'"'; exit 1' TERM; if [ -n "\${ORBIT_TIMEOUT_SHIM_CALL:-}" ]; then ${SHIM_MARK("hung-stall")}; fi; kill -STOP $$`;
+  if (kind === "ignore-term") {
+    const onShim = `trap 'echo "$$ TERM" >> '"'"'${sigLog}'"'"'; ${SHIM_MARK("ignored-term-stall")}' TERM; ${SHIM_MARK("hung-stall")}; while :; do kill -STOP $$; done`;
+    // shell-sleep-ok -- fallback with no timeout shim: a step that really outlasts TERM until the kill-after ends it
+    return `echo $$ >> '${pidLog}'; if [ -n "\${ORBIT_TIMEOUT_SHIM_CALL:-}" ]; then ${onShim}; fi; trap 'echo "$$ TERM" >> '"'"'${sigLog}'"'"'' TERM; for _i in $(seq 1 40); do sleep 1; done; echo "$$ ran-out" >> '${sigLog}'`;
+  }
   throw new Error(`unknown stall ${kind}`);
 }
 
@@ -111,11 +131,37 @@ function running(pid) {
   }
 }
 
+/** repair.sh's owner_step_grace (repair.sh:1590): root's reader of an owner step is bounded at the limit plus this. */
+export const OWNER_STEP_GRACE = 5;
+
+/**
+ * #2039 chunk 5 (review): the timeout shim, not a clock, ended the stall, and the call it ended carried the bound
+ * the product gave it. A stalled step ends its own call (the shim's record names `setsid ... setpriv ...`, the
+ * hung-stall marker and the step limit `limitSeconds`); a grandchild holding the pipe ends only root's reader of it
+ * (`head`, bounded at the limit plus OWNER_STEP_GRACE), never the step's call, which exited 0 before the
+ * grandchild's marker appeared.
+ */
+export function expectShimEnded(shims, limitSeconds) {
+  const fired = shims.fired();
+  const all = JSON.stringify(fired);
+  if (shims.variantKind === "grandchild") {
+    expect(fired.length, "the shim ended no call on the grandchild's marker").toBeGreaterThan(0);
+    for (const call of fired) {
+      expect(call.marker, all).toMatch(/^hung-grandchild-\d+$/u);
+      expect(call.command, `a call other than root's reader of the pipe was ended: ${all}`).toMatch(/^head /u);
+    }
+    expect(fired.some((call) => call.duration === String(limitSeconds + OWNER_STEP_GRACE)), `no reader call ended carried the bound ${limitSeconds} + ${OWNER_STEP_GRACE}: ${all}`).toBe(true);
+    return;
+  }
+  expect(fired.some((call) => call.marker === "hung-stall" && call.status === 124 && call.duration === String(limitSeconds) && /^setsid .*setpriv /u.test(call.command)), `the shim did not end the step's own call, bounded at ${limitSeconds}, on its stall marker: ${all}`).toBe(true);
+}
+
 /**
  * #1933 (owner 77a): what a stalled owner step must show, in place of a time budget. Every child the shim stalled
  * received TERM, did not end on its own (so a TERM-proof one was ended by KILL), and was gone when repair returned;
  * and repair printed the line that the step timed out after `limitSeconds` s and was stopped.
  */
+
 export function expectStalledStepsEnded(steps, result, limitSeconds) {
   expect(steps.length, "no owner child stalled, so the test proves nothing").toBeGreaterThan(0);
   for (const step of steps) {
@@ -133,20 +179,24 @@ export function expectStalledStepsEnded(steps, result, limitSeconds) {
 // not the command).
 function slowSleep() {
   const slowdown = Number(process.env.ORBIT_TEST_STEP_SLOWDOWN ?? 0);
+  // shell-sleep-ok -- a real delay the runner asks for (ORBIT_TEST_STEP_SLOWDOWN, a loaded runner); off by default
   return slowdown > 0 ? `sleep ${slowdown}; ` : "";
 }
 
 // #1954: the timeout shim of a run-then-stop or run-then-ignore-term variant. repair.sh starts every owner step as
 // `timeout -k <grace> <limit> setsid --wait setpriv <options> -- <command>`, so the step's clock covers the command.
 // For a setpriv call the setpriv shim would accept (the same user/group/no-new-privs check, not setprivFail) that
-// matches the variant, this shim runs <command> as the owner first (after any slowdown) and only then starts the real
-// timeout, telling the setpriv shim (ORBIT_TEST_RAN_FIRST=1) to only stall. The command has therefore landed before
+// matches the variant, this shim runs <command> as the owner first (after any slowdown) and only then starts the
+// step's timeout (timeout(1), or with a marker directory the timeout shim, below), telling the setpriv shim
+// (ORBIT_TEST_RAN_FIRST=1) to only stall. The command has therefore landed before
 // the clock starts, whatever the runner's speed: the limit decides only how long the stall lasts, not the outcome.
 // The setpriv call is logged here, before anything else, so a slow start of the setpriv shim cannot lose it.
-// Every other accepted setpriv step runs directly, under no clock at all (the real timeout is not run): its own
+// Every other accepted setpriv step runs directly, under no clock at all (no timeout is run): its own
 // work is not what is under test, and a loaded runner must not cut it short (a cut-short earlier step also keeps the run from ever
 // reaching the stalled one, #1954). Calls that are not setpriv steps pass through unchanged.
-function timeoutShim(variant, dbGid, setprivFail, privLog) {
+// #2039 chunk 5: with `shimDir` the step's timeout is the timeout shim, not timeout(1): this wrapper runs after the
+// step's `env -i`, so it hands the shim its marker directory itself.
+function timeoutShim(variant, dbGid, setprivFail, privLog, shimDir) {
   return String.raw`args=("$@")
 relax=0
 while [[ $# -gt 0 && "$1" != setpriv ]]; do shift; done
@@ -170,7 +220,7 @@ if [[ "$relax" == 1 ]]; then
   while [[ "\${args[$i]}" == -* ]]; do case "\${args[$i]}" in -k|-s) i=$((i + 2));; *) i=$((i + 1));; esac; done
   exec "\${args[@]:$((i + 1))}"
 fi
-exec '__REAL__' "\${args[@]}"
+__ONSHIM__exec '__REAL__' "\${args[@]}"
 `
     .replaceAll("\\${", "${")
     .replaceAll("__UID__", String(UID))
@@ -179,7 +229,8 @@ exec '__REAL__' "\${args[@]}"
     .replaceAll("__MATCH__", variant.match ?? "*")
     .replaceAll("__PRIVLOG__", privLog)
     .replaceAll("__SLOW__", slowSleep())
-    .replaceAll("__REAL__", realTool("timeout"));
+    .replaceAll("__ONSHIM__", shimDir ? `export ORBIT_TIMEOUT_SHIM_DIR='${shimDir}'\n` : "")
+    .replaceAll("__REAL__", shimDir ? TIMEOUT_SHIM_PATH : realTool("timeout"));
 }
 
 function variantSnippet(variant, pidLog, sigLog) {
@@ -190,7 +241,11 @@ function variantSnippet(variant, pidLog, sigLog) {
   const body = {
     stop: `${stallBody("stop", pidLog, sigLog)}; exit 1`,
     "ignore-term": `${stallBody("ignore-term", pidLog, sigLog)}; exit 1`,
-    grandchild: `sleep 25 & echo $! >> '${pidLog}'; exit 0`,
+    // #2039 chunk 5: under the timeout shim the grandchild sleeps for ever and, once the step has exited (its own
+    // call then keeps status 0), writes an unscoped hung-grandchild-<pid>: the stall is in root's readers of the pipe
+    // it holds, calls other than this step's, which react to it. The wait is test-wait.sh's poll.
+    // shell-sleep-ok -- fallback with no timeout shim: a grandchild that really outlives the step
+    grandchild: `if [ -n "\${ORBIT_TIMEOUT_SHIM_CALL:-}" ]; then step=$$; ( . '${TEST_WAIT}'; wait_until "$step" false; : > "$ORBIT_TIMEOUT_SHIM_DIR/hung-grandchild-$BASHPID"; exec sleep infinity ) & echo $! >> '${pidLog}'; exit 0; fi; sleep 25 & echo $! >> '${pidLog}'; exit 0`,
     "run-then-stop": `${runFirst}; ${stallBody("stop", pidLog, sigLog)}; exit 1`,
     "run-then-ignore-term": `${runFirst}; ${stallBody("ignore-term", pidLog, sigLog)}; exit 1`,
     "run-then-flood": `while [[ $# -gt 0 && "$1" != -- ]]; do shift; done; shift; ( export ORBIT_TEST_PRIVDROP=1; "$@" ) >/dev/null 2>&1; head -c 8388608 /dev/zero | tr '\\0' a; exit 1`,
@@ -220,6 +275,9 @@ export function privShims(targetDir, { root = true, setpriv = true, setprivFail 
   const idLog = join(dir, "id.log");
   const pidLog = join(dir, "pids.log");
   const sigLog = join(dir, "signals.log");
+  // #2039 chunk 5: a stalling variant runs on the timeout shim (no clock): its marker directory goes in env.
+  const onShim = ["stop", "ignore-term", "grandchild", "run-then-stop", "run-then-ignore-term"].includes(variant?.kind);
+  const shimDir = onShim ? scratchDir("orbit-repair-timeout-shim-") : null;
   const write = (name, body) => {
     writeFileSync(join(dir, name), `#!/usr/bin/env bash\n${body}`);
     chmodSync(join(dir, name), 0o755);
@@ -231,6 +289,7 @@ export function privShims(targetDir, { root = true, setpriv = true, setprivFail 
       "setpriv",
       `# A setpriv call with only --pdeathsig is not a privilege drop (#1893): pass it through, unlogged.
 case " $* " in *" --reuid"*|*" --regid"*|*" --init-groups "*|*" --clear-groups "*) ;; *" --pdeathsig"*) while [[ $# -gt 0 && "$1" != -- ]]; do shift; done; shift; exec "$@";; esac
+# shell-sleep-ok -- a real delay the runner asks for (ORBIT_TEST_SETPRIV_SLOWDOWN, a loaded runner); off by default
 [[ $(wc -l < '${privLog}' 2>/dev/null || echo 0) -lt 3 ]] && sleep ${Number(process.env.ORBIT_TEST_SETPRIV_SLOWDOWN ?? 0)}
 [[ "\${ORBIT_TEST_RAN_FIRST:-}" == 1 ]] || printf '%s\\n' "$*" >> '${privLog}'
 ok=0
@@ -244,7 +303,7 @@ export ORBIT_TEST_PRIVDROP=1
 exec "$@"
 `,
     );
-    if (variant?.kind === "run-then-stop" || variant?.kind === "run-then-ignore-term") write("timeout", timeoutShim(variant, dbGid, setprivFail, privLog));
+    if (variant?.kind === "run-then-stop" || variant?.kind === "run-then-ignore-term") write("timeout", timeoutShim(variant, dbGid, setprivFail, privLog, shimDir));
   }
   for (const tool of [...TOOLS, ...extraTools]) {
     const rule = toolFail?.tool === tool ? `if [[ "\${ORBIT_TEST_PRIVDROP:-0}" == 1 ]]; then case "$*" in ${toolFail.match}) ${toolFail.emit}${toolFail.pass ? "" : "; exit 1"};; esac; fi` : "";
@@ -288,7 +347,7 @@ exec "$@"
       return { tool, marker, sid, stdin, fds: fds.trim(), parent: rest.join("|"), line };
     });
   return {
-    env: { ORBIT_REPAIR_PROMPTS: "machine", PATH: path },
+    env: { ORBIT_REPAIR_PROMPTS: "machine", PATH: path, ...(shimDir ? { ORBIT_TIMEOUT_SHIM_DIR: shimDir } : {}) },
     toolCalls: () => read(toolLog),
     setprivCalls: () => read(privLog),
     chownCalls: () => read(chownLog),
@@ -297,6 +356,9 @@ exec "$@"
     children,
     /** The children a stop or ignore-term variant stalled (stalledSteps); for a grandchild variant, meaningless. */
     stalledSteps: () => stalledSteps(pidLog, sigLog),
+    /** The calls the timeout shim ended on a stall's marker (shimFired); [] when the variant is not on the shim. */
+    fired: () => (shimDir ? shimFired(shimDir) : []),
+    variantKind: variant?.kind ?? null,
     /** Kills every process a misbehaving setpriv variant left behind (pids it logged). */
     cleanup: () => {
       for (const pid of read(pidLog)) spawnSync("kill", ["-KILL", pid], { stdio: "ignore" });

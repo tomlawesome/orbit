@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { playOut } from "./v19-tour-test-kit.mjs";
+import { until } from "../../scripts/test-wait.mjs";
 
 /* #1360: nine chapter tests' own playOut copies returned normally when a
    chapter hung. The shared one must fail the test instead. */
@@ -12,7 +13,7 @@ const clock = () => {
 describe("playOut (#1360)", () => {
   it("returns the simulated time a finished chapter took", async () => {
     const film = clock();
-    const chapter = new Promise((done) => { const wait = () => (film.now >= 300 ? done() : setTimeout(wait, 0)); wait(); });
+    const chapter = until("the film clock reaches 300", () => film.now >= 300);
     expect(await playOut(film, chapter)).toBeGreaterThanOrEqual(300);
   });
 

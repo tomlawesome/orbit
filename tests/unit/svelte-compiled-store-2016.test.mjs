@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, inject, vi } from "vitest";
 
+const TWO_HOURS_MS = 2 * 3_600_000;
+
 /*
  * #2016 (compile the Svelte screens once per run): the compiled-screen store.
  *
@@ -132,7 +134,7 @@ describe("#2016 filling the store", () => {
     const old = join(store, `bbbb.js.${other}.tmp`);
     writeFileSync(fresh, "in flight");
     writeFileSync(old, "abandoned");
-    const longAgo = new Date(Date.now() - 2 * 3_600_000);
+    const longAgo = new Date(Date.now() - TWO_HOURS_MS);
     utimesSync(old, longAgo, longAgo);
     await fillStore({ root, store });
     expect(existsSync(fresh)).toBe(true);

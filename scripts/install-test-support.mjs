@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { testCliBundle } from "./test-cli-bundle.mjs";
 import { ptyWatchdog } from "./pty-deadline.mjs";
+import { installTimeoutShim } from "./test-support/timeout-shim.mjs";
 import { failOnProcessDeadline, processGuard, processWatchdog } from "./process-budget.mjs";
 import { DEPLOYMENT_ASSETS, deploymentAssetSource } from "../src/lib/deployment-assets.ts";
 
@@ -53,6 +54,8 @@ export const installScript = fileURLToPath(new URL("./install.sh", import.meta.u
 export const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
 const engineCli = testCliBundle();
 const engineStdio = fileURLToPath(new URL("./test-engine-container-stdio.cjs", import.meta.url));
+// #2039: the one poll a shell fake waits with (wait_for_path).
+const TEST_WAIT_SH = fileURLToPath(new URL("./test-wait.sh", import.meta.url));
 
 export const repository = "example/orbit-fixture";
 export const registry = "fake-registry.example";
@@ -196,9 +199,16 @@ function forStackImage(name) {
   const image = stackImage();
   return map[image] !== undefined ? map[image] : map["*"];
 }
-// Blocks until a signal kills this process (120s at most), after telling the test where it is.
+// The suffix of a marker for the timeout shim (#2039 chunk 5): ".<call>" under a shim call, else none.
+const shimCall = env.ORBIT_TIMEOUT_SHIM_CALL ? "." + env.ORBIT_TIMEOUT_SHIM_CALL : "";
+// Blocks until a signal kills this process (120s at most), after telling the test where it is. A test on the
+// timeout shim (ORBIT_TIMEOUT_SHIM_DIR set) gets hung-<name>[.<call>] there too, and no 120s: the shim ends it.
 function hang(name) {
   if (env.FAKE_STATE_DIR) fs.writeFileSync(env.FAKE_STATE_DIR + "/hung-" + name, String(process.pid));
+  if (env.ORBIT_TIMEOUT_SHIM_DIR) {
+    fs.writeFileSync(env.ORBIT_TIMEOUT_SHIM_DIR + "/hung-" + name + shimCall, String(process.pid));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+  }
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);
 }
 
@@ -637,7 +647,10 @@ function compose() {
   }
   if (sub === "down") {
     if (env.FAKE_HANG_DOWN === "1") hang("down");
-    // FAKE_DOWN_DELAY (a slow but healthy down) burns no real time here: the timeout shim holds it against the installer's bound on a simulated clock (#1976).
+    // A slow but healthy down: answers after this many seconds; on the timeout shim (#2039) it takes them as
+    // simulated seconds instead, and answers at once.
+    if (env.FAKE_DOWN_DELAY && env.ORBIT_TIMEOUT_SHIM_DIR) fs.writeFileSync(env.ORBIT_TIMEOUT_SHIM_DIR + "/simulated-down" + shimCall, env.FAKE_DOWN_DELAY + "\\n");
+    else if (env.FAKE_DOWN_DELAY) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.FAKE_DOWN_DELAY) * 1000);
     if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/down-log", (fs.existsSync("docker-compose.yml") ? "compose-file-present" : "compose-file-missing") + "\\n");
     if (env.FAKE_COMPOSE_DOWN_FAIL === "1") exit(1);
     if (env.FAKE_STATE_DIR) fs.writeFileSync(env.FAKE_STATE_DIR + "/model-pull-running", "");
@@ -996,14 +1009,14 @@ exec /usr/bin/cp "$@"
 `,
     mv: `#!/bin/sh
 # #1988: FAKE_MV_HANG_RECORD_WRITE=<n> stops the run just before its n-th move onto an update record (counted in FAKE_STATE_DIR),
-# writing hung-record-write there, until a signal kills it.
+# writing hung-record-write there, until a signal kills it (its sleep, which lets the move go on, or the run).
 if [ -n "\${FAKE_MV_HANG_RECORD_WRITE:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ]; then
   last=""
   for a in "$@"; do last="$a"; done
   case "$last" in
     update-record | */update-record)
       n=$(cat "$FAKE_STATE_DIR/record-writes" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FAKE_STATE_DIR/record-writes"
-      if [ "$n" = "$FAKE_MV_HANG_RECORD_WRITE" ]; then echo "$$" > "$FAKE_STATE_DIR/hung-record-write"; sleep 120; fi ;;
+      if [ "$n" = "$FAKE_MV_HANG_RECORD_WRITE" ]; then echo "$$" > "$FAKE_STATE_DIR/hung-record-write"; sleep infinity; fi ;;
   esac
 fi
 # FAKE_MV_LOG (#1985): just before a move onto an update record, one JSON line: the temporary file and its mode and content, and what the record holds at that moment.
@@ -1056,7 +1069,7 @@ if [ -n "\${FAKE_MV_HANG_AFTER_SWITCH:-}" ]; then
     case "$a" in "$FAKE_MV_HANG_AFTER_SWITCH.orbit-rollback."* | */"$FAKE_MV_HANG_AFTER_SWITCH.orbit-rollback."*)
       /usr/bin/mv "$@" || exit 1
       echo "$$" > "\${FAKE_STATE_DIR:-/nonexistent}/hung-switch"
-      exec sleep 600 </dev/null >/dev/null 2>&1 ;;
+      exec sleep infinity </dev/null >/dev/null 2>&1 ;;
     esac
   done
 fi
@@ -1073,11 +1086,11 @@ fi
 exec /usr/bin/ln "$@"
 `,
     // #1988 ruling S: a head of an update record (last argument ending in update-record). FAKE_HEAD_HANG_RECORD=<n> holds
-    // the n-th such read (counted in FAKE_STATE_DIR) until FAKE_STATE_DIR/release-head exists, at most 8 s, having
+    // the n-th such read (counted in FAKE_STATE_DIR) until FAKE_STATE_DIR/release-head exists (test-wait.sh; the test's limit bounds it), having
     // written hung-head (its pid) there, so a test can change the record between a run's earlier reads and this one.
     // FAKE_HEAD_HOLD_LOCK=1: the run's first head of the deploy lock (.orbit-engine.lock) reads the lock, writes
-    // hung-lock-read (its pid) in FAKE_STATE_DIR and holds what it read until release-lock-read exists there (60 s
-    // at most), so a test can change the lock between the run's read of its owner line and what it does next.
+    // hung-lock-read (its pid) in FAKE_STATE_DIR and holds what it read until release-lock-read exists there (test-wait.sh;
+    // the test's limit bounds it), so a test can change the lock between the run's read of its owner line and what it does next.
     head: `#!/bin/sh
 last=""
 for a in "$@"; do last="$a"; done
@@ -1086,8 +1099,8 @@ if [ "\${FAKE_HEAD_HOLD_LOCK:-}" = 1 ] && [ -n "\${FAKE_STATE_DIR:-}" ] && [ ! -
     .orbit-engine.lock | */.orbit-engine.lock)
       /usr/bin/head "$@" > "$FAKE_STATE_DIR/lock-read"; status=$?
       echo "$$" > "$FAKE_STATE_DIR/hung-lock-read"
-      tries=0
-      while [ ! -e "$FAKE_STATE_DIR/release-lock-read" ] && [ "$tries" -lt 1200 ]; do sleep 0.05; tries=$((tries + 1)); done
+      . '${TEST_WAIT_SH}'
+      wait_for_path "$FAKE_STATE_DIR/release-lock-read"
       cat "$FAKE_STATE_DIR/lock-read"
       exit "$status" ;;
   esac
@@ -1098,8 +1111,8 @@ if [ -n "\${FAKE_HEAD_HANG_RECORD:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ]; then
       n=$(cat "$FAKE_STATE_DIR/record-heads" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FAKE_STATE_DIR/record-heads"
       if [ "$n" = "$FAKE_HEAD_HANG_RECORD" ]; then
         echo "$$" > "$FAKE_STATE_DIR/hung-head"
-        tries=0
-        while [ ! -e "$FAKE_STATE_DIR/release-head" ] && [ "$tries" -lt 160 ]; do sleep 0.05; tries=$((tries + 1)); done
+        . '${TEST_WAIT_SH}'
+        wait_for_path "$FAKE_STATE_DIR/release-head"
       fi ;;
   esac
 fi
@@ -1139,6 +1152,11 @@ printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n%s 999999999
     stat: `#!/bin/sh
 # #1988: FAKE_STAT_DEVICE=differ answers the device number (%d) of anything under rollback/original as 111 and of anything else as 222;
 # FAKE_STAT_DEVICE=unreadable makes a %d query fail; unset, the real tool answers.
+# FAKE_STAT_MARK=<name>: a stat of a path named <name> leaves FAKE_STATE_DIR/stat-seen (#2039: an event to wait on).
+if [ -n "\${FAKE_STAT_MARK:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ]; then
+  for marked in "$@"; do :; done
+  case "$marked" in "$FAKE_STAT_MARK" | */"$FAKE_STAT_MARK") : > "$FAKE_STATE_DIR/stat-seen" ;; esac
+fi
 if [ -n "\${FAKE_STAT_DEVICE:-}" ]; then
   device=0; last=""
   for a in "$@"; do case "$a" in *%d*) device=1 ;; esac; last="$a"; done
@@ -1164,45 +1182,22 @@ if [ -n "\${FAKE_STAT_BLOCKS:-}" ]; then blocks="$FAKE_STAT_BLOCKS"; fi
 if [ -n "\${FAKE_STAT_BSIZE:-}" ]; then bsize="$FAKE_STAT_BSIZE"; fi
 printf '%s\\n' "$format" | sed -e "s/%a/$blocks/g" -e "s/%f/$blocks/g" -e "s/%S/$bsize/g" -e "s/%s/$bsize/g" -e "s/%b/999999999/g"
 `,
-    timeout: `#!/bin/sh
-# FAKE_TIMEOUT_LOG: one line per bounded command.
-if [ -n "\${FAKE_TIMEOUT_LOG:-}" ]; then printf '%s\\n' "$*" >> "$FAKE_TIMEOUT_LOG"; fi
-# #1988: with FAKE_HEAD_HOLD_LOCK=1, a bounded head of the deploy lock runs unbounded, so the held read is not cut off
-# (timeout exits 124 once its bound has passed, whatever the command then does).
-if [ "\${FAKE_HEAD_HOLD_LOCK:-}" = 1 ]; then
-  last=""
-  for a in "$@"; do last="$a"; done
-  case "$last" in
-    .orbit-engine.lock | */.orbit-engine.lock)
-      unbounded() {
-        while [ $# -gt 0 ]; do case "$1" in -*) shift ;; *) break ;; esac; done
-        [ $# -gt 1 ] || return 0
-        shift
-        if [ "$1" = head ]; then exec "$@"; fi
-      }
-      unbounded "$@" ;;
-  esac
-fi
-# FAKE_DOWN_DELAY=<s>: a \`compose down\` that takes that many seconds, on a simulated clock (#1976). Real sleeping would race the
-# bound under runner load. The bound the installer set is compared with the delay: a delay inside it runs the command with no
-# clock (so a loaded runner cannot cut it short); a delay at or past it is the timeout, status 124, as the real tool would give.
-if [ -n "\${FAKE_DOWN_DELAY:-}" ]; then
-  case " $* " in *" docker compose "*" down "*|*" docker "*" compose "*" down "*)
-    bound=""
-    for a in "$@"; do case "$a" in -*) ;; *) bound="\${a%s}"; break ;; esac; done
-    if [ -n "$bound" ] && [ "$FAKE_DOWN_DELAY" -ge "$bound" ]; then exit 124; fi
-    while [ "$#" -gt 0 ]; do case "$1" in -*) shift ;; *) shift; break ;; esac; done
-    exec "$@" ;;
-  esac
-fi
-exec /usr/bin/timeout "$@"
-`,
   };
   for (const [name, source] of Object.entries(shims)) {
     writeFileSync(join(binDir, name), source);
     chmodSync(join(binDir, name), 0o755);
   }
+  // #2039 chunk 5: the shared timeout shim, no clock (scripts/test-support/timeout-shim.sh).
+  installTimeoutShim(binDir);
   return binDir;
+}
+
+/**
+ * #2039 chunk 5: the env entry that moves an installer run onto the clockless timeout shim, for a test that proves a
+ * limit fires: a hang() then tells the shim, which ends it. Without it the shim hands each call to the real timeout.
+ */
+export function timeoutShimEnv() {
+  return { ORBIT_TIMEOUT_SHIM_DIR: mkdtempSync(join(tmpdir(), "orbit-install-timeout-shim-")) };
 }
 
 export function makeTarget() {
@@ -1650,9 +1645,11 @@ export function runInstallSignalled(targetDir, envOverrides, { signal, marker, s
       if (sent || !existsSync(join(stateDir, marker))) return;
       sent = true;
       // settleMs: let output written before the marker reach us, then record what had been printed when the signal went out.
+      // eslint-disable-next-line no-restricted-syntax -- settleMs is a real settle: the signal goes out a real moment after the marker so output written before it is counted (a measurement of what was printed)
       setTimeout(() => {
         stdoutAtSignal = stdout;
         killGroup(signal);
+        // eslint-disable-next-line no-restricted-syntax -- #1987: the second signal goes a real moment after the first, so it lands while the run is already handling the first (the case under test), not with it
         if (then) setTimeout(() => killGroup(then.signal), then.afterMs);
       }, settleMs);
     };

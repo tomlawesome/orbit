@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTurn, until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1316 (DATA3): the instance handles at most ONE archive preview, import or
@@ -71,22 +72,17 @@ function silentAfterOneChunk() {
   return new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array([1, 2, 3])); } });
 }
 
-/** A body that drips one byte every 20 ms until it is cancelled. */
-function dripping(handle = {}) {
-  /** @type {ReturnType<typeof setInterval> | undefined} */
-  let timer;
-  handle.stop = () => clearInterval(timer);
+/** A body that sends one byte now and one more each time the test calls `drip()`, until it is cancelled. */
+function dripping() {
+  /** @type {ReadableStreamDefaultController<Uint8Array>} */
+  let controller;
+  let open = true;
   const body = new ReadableStream({
-    start(controller) {
-      controller.enqueue(new Uint8Array([1]));
-      timer = setInterval(() => {
-        try { controller.enqueue(new Uint8Array([1])); } catch { clearInterval(timer); }
-      }, 20);
-    },
-    cancel() { clearInterval(timer); },
+    start(c) { controller = c; c.enqueue(new Uint8Array([1])); },
+    cancel() { open = false; },
   });
-  cleanups.push(() => clearInterval(timer));
-  return body;
+  const drip = () => { if (open) controller.enqueue(new Uint8Array([1])); };
+  return { body, drip };
 }
 
 /** @param {Request} request */
@@ -218,7 +214,7 @@ describe("a second archive request while one is in progress", () => {
     expect(answer.status).toBe(429);
     expect(pulled).toBeLessThanOrEqual(1);
 
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await until("the refused upload is read to its end", () => closed);
     expect(pulled).toBe(chunks);
     expect(closed).toBe(true);
     expect(cancelled).toBe(false);
@@ -243,7 +239,9 @@ describe("a second archive request while one is in progress", () => {
       const answer = hold(IMPORT, streamed(body));
       expect(answer.status).toBe(429);
 
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await until("the refused upload is read until it errors", () => pulls >= 2);
+      // An unhandled rejection is reported a few turns after the error.
+      for (let turn = 0; turn < 10; turn += 1) await nextTurn();
       expect(pulls).toBeGreaterThanOrEqual(2);
       expect(unhandled).toEqual([]);
     } finally {
@@ -321,16 +319,21 @@ describe("an upload that stalls", () => {
 
   it("does not cut off an upload that keeps moving inside the stall time", async () => {
     // On a fake clock: the drip and the stall timer cannot be overdue together, however slow the runner is.
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
-    const outcome = hold(PREVIEW, streamed(dripping()), { stallMs: 500 });
-    const reader = outcome.request.body.getReader();
-    for (let chunks = 0; chunks < 5; chunks += 1) {
-      const pending = reader.read();
-      await vi.advanceTimersByTimeAsync(20);
-      const next = await pending;
-      expect(next.done).toBe(false);
+    vi.useFakeTimers();
+    try {
+      const sender = dripping();
+      const outcome = hold(PREVIEW, streamed(sender.body), { stallMs: 500 });
+      const reader = outcome.request.body.getReader();
+      for (let chunks = 0; chunks < 5; chunks += 1) {
+        await vi.advanceTimersByTimeAsync(20);
+        sender.drip();
+        const next = await reader.read();
+        expect(next.done).toBe(false);
+      }
+      await reader.cancel();
+    } finally {
+      vi.useRealTimers();
     }
-    await reader.cancel();
   });
 
   it("still delivers the 408 to the caller, never cancels the original source, and reads it on to its end", async () => {
@@ -371,7 +374,7 @@ describe("an upload that stalls", () => {
 
     // The sender carries on after the cut: everything it still sends is read away to the end.
     open();
-    for (let waited = 0; !ended && waited < 1000; waited += 10) await new Promise((resolve) => setTimeout(resolve, 10));
+    await until("the late chunks are read away to the end", () => ended);
     expect(lateChunksPulled).toBe(3);
     expect(ended).toBe(true);
     expect(cancelled).toBe(false);
@@ -395,15 +398,24 @@ describe("an upload that drips for a long time (#1390)", () => {
     return state;
   }
 
+  /** Moves the fake clock `ms` on, one drip (20 ms) at a time. */
+  async function dripFor(sender, ms) {
+    for (let elapsed = 0; elapsed < ms; elapsed += 20) {
+      await vi.advanceTimersByTimeAsync(20);
+      sender.drip();
+    }
+  }
+
   it("is never cut while it keeps moving, however long it takes, and the slot stays held until the caller releases it", async () => {
     fakeClock();
     // Stall 100 ms, drip every 20 ms, read for 15 stall times: a whole-body deadline would have fired.
-    const outcome = hold(PREVIEW, streamed(dripping()), { stallMs: 100 });
+    const sender = dripping();
+    const outcome = hold(PREVIEW, streamed(sender.body), { stallMs: 100 });
     expect(outcome).not.toBeInstanceOf(Response);
 
     const reader = outcome.request.body.getReader();
     const read = reading(reader);
-    await vi.advanceTimersByTimeAsync(1_500);
+    await dripFor(sender, 1_500);
     expect(read.failure).toBeUndefined();
     expect(read.chunks).toBeGreaterThanOrEqual(75);
     expect(slot.archiveSlotHeld()).toBe(true);
@@ -416,13 +428,13 @@ describe("an upload that drips for a long time (#1390)", () => {
 
   it("control: once the drip stops, the stall clock runs on the fake clock and cuts at exactly the stall time", async () => {
     fakeClock();
-    const handle = {};
-    const outcome = hold(PREVIEW, streamed(dripping(handle)), { stallMs: 100 });
+    const sender = dripping();
+    const outcome = hold(PREVIEW, streamed(sender.body), { stallMs: 100 });
     const read = reading(outcome.request.body.getReader());
-    await vi.advanceTimersByTimeAsync(1_500);
+    await dripFor(sender, 1_500);
     expect(read.failure).toBeUndefined();
 
-    handle.stop();
+    // The drip stops here.
     await vi.advanceTimersByTimeAsync(99);
     expect(read.failure).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);

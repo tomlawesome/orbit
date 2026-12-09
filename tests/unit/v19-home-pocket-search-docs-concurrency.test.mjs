@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { readSearchDocuments, SEARCH_DOC_CONCURRENCY } from "../../web/src/routes/home/pocket-search.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1151 W1-R9 (now shared per W1-Q8): loadSearchDocuments() used to map
@@ -41,14 +42,14 @@ describe("#1151 W1-R9/W1-Q8: readSearchDocuments caps concurrent reads", () => {
     const tracked = trackedReader();
     const resultPromise = readSearchDocuments(carrying, tracked.read, "hh1", () => false);
     // Let every worker start and block on its own request.
-    await new Promise((r) => setTimeout(r, 0));
+    await nextTurn();
     expect(tracked.peak()).toBeLessThanOrEqual(SEARCH_DOC_CONCURRENCY);
     expect(tracked.peak()).toBe(Math.min(SEARCH_DOC_CONCURRENCY, carrying.length));
     // Release them all; the pool should drain the rest of the 20 items the
     // same way, never exceeding the cap.
     while (tracked.releasers().length) {
       tracked.releasers().shift()?.();
-      await new Promise((r) => setTimeout(r, 0));
+      await nextTurn();
       expect(tracked.peak()).toBeLessThanOrEqual(SEARCH_DOC_CONCURRENCY);
     }
     const found = await resultPromise;

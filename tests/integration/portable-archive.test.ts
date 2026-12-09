@@ -13,6 +13,7 @@ import { createPortableArchive, importPortableArchive, openPortableArchiveDownlo
 import { openMetadataReader } from "@/server/metadata/fields";
 import { readUploadLimitSettings, setUploadLimit } from "@/server/upload-limit";
 import { applyWorkspaceCommand, readWorkspace } from "@/server/workspace-repository";
+import { until } from "../../scripts/test-wait.mjs";
 import { cleanupIntegrationEnvironment, createIntegrationFixture, type IntegrationFixture } from "./support/fixtures";
 import { archiveStream } from "./support/portable-archive-upload";
 import { seedStoredDocuments } from "./support/stored-documents";
@@ -370,6 +371,7 @@ describe("portable archive import whose closing write fails, and rollback of tou
     });
   }
 
+  // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
 
   it("fails the whole import with archive_import_failed (422) when the closing write fails, rolling the items back and closing the row as rolled_back", async () => {
@@ -831,8 +833,6 @@ describe("portable archive download is streamed from disk and still refuses a ta
     return open.sort();
   }
 
-  const closedWithin = { timeout: 2_000, interval: 25 };
-
   /**
    * Notes every FileHandle a read stream is made from, and the descriptors that then get an explicit close
    * (the handle's 'close' event). A handle the garbage collector closes emits no such event, so it never
@@ -898,7 +898,7 @@ describe("portable archive download is streamed from disk and still refuses a ta
       }
 
       expect(chunks).toBeGreaterThan(1);
-      await vi.waitFor(() => expect(handlesOpenTo(path)).resolves.toEqual([]), closedWithin);
+      await until("the stored file has no open handle", async () => (await handlesOpenTo(path)).length === 0);
       expect(closes.closedDescriptors).toContain(held[0]);
     } finally {
       closes.stop();
@@ -921,7 +921,7 @@ describe("portable archive download is streamed from disk and still refuses a ta
       expect(held).toHaveLength(1);
       await reader.cancel();
 
-      await vi.waitFor(() => expect(handlesOpenTo(path)).resolves.toEqual([]), closedWithin);
+      await until("the stored file has no open handle", async () => (await handlesOpenTo(path)).length === 0);
       expect(closes.closedDescriptors).toContain(held[0]);
     } finally {
       closes.stop();

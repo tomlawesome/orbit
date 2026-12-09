@@ -82,8 +82,9 @@ export default defineConfig({
    * launch hand-off, and on a shared machine the run-to-run noise is larger
    * than the effect being measured -- the same unchanged build differed by up
    * to 189 pixels, and a CSS-only phase nobody had touched moved as much as
-   * the phase under test. So it runs once per promotion instead, on the
-   * quietest lane this host has, from the `launch_timing` CI job.
+   * the phase under test. So no pipeline runs it: it runs by hand
+   * on a quiet host, through scripts/dev/run-benchmarks.sh (`pnpm --filter
+   * orbit-web launch-timing`).
    *
    * Selecting by project rather than by path keeps the split in one place:
    * `pnpm --filter orbit-web fidelity` and `pnpm --filter orbit-web

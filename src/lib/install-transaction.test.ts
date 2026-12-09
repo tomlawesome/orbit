@@ -46,6 +46,9 @@ function mode(path: string): number {
 const envManaged: ManagedPath = { path: ".env-orbit", type: "file" };
 const secretsManaged: ManagedPath = { path: ".orbit-secrets", type: "directory" };
 
+/** Older than the lock's staleness window, so the lock reads as abandoned. */
+const TWENTY_MINUTES_MS = 20 * 60 * 1000;
+
 describe("preflightManagedPaths (guarantee #46)", () => {
   it("passes when no managed path exists yet", () => {
     expect(() => preflightManagedPaths(targetDir, [envManaged, secretsManaged])).not.toThrow();
@@ -402,7 +405,7 @@ describe("cross-process deployment lock (O1-R7)", () => {
   it("a stale lock (older than the staleness window) is taken over rather than blocking forever", () => {
     const lockPath = join(targetDir, ".orbit-engine.lock");
     writeFileSync(lockPath, "");
-    const old = new Date(Date.now() - 20 * 60 * 1000);
+    const old = new Date(Date.now() - TWENTY_MINUTES_MS);
     utimesSync(lockPath, old, old);
     const tx = InstallTransaction.begin(targetDir, []);
     tx.commit();
@@ -413,7 +416,7 @@ describe("cross-process deployment lock (O1-R7)", () => {
     const lockPath = join(targetDir, ".orbit-engine.lock");
     const first = InstallTransaction.begin(targetDir, []);
     // The first run stalls long enough for its lock to go stale...
-    const old = new Date(Date.now() - 20 * 60 * 1000);
+    const old = new Date(Date.now() - TWENTY_MINUTES_MS);
     utimesSync(lockPath, old, old);
     // ...a second run takes it over...
     const second = InstallTransaction.begin(targetDir, []);

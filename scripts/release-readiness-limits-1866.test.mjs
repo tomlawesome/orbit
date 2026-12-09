@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 
 // A namespace import, so a missing `runWithLimit` fails one test, not the whole file.
 import * as readiness from "./release-readiness.mjs";
+import { nextTurn, until } from "./test-wait.mjs";
 
 const { fetchJson, handoffRepository, realLookups, GITHUB_REPOSITORY } = readiness;
 
@@ -74,18 +75,21 @@ describe("fetchJson against a real server", () => {
     const url = await serve((req, res) => {
       res.writeHead(200, { "content-type": "application/json" }); // chunked: no content-length
       res.write('{"a":"');
-      const timer = setInterval(() => {
-        written += 200;
-        res.write("x".repeat(200));
-      }, 10);
+      // A trickle with no timer: one chunk per turn until the client has cancelled.
+      void (async () => {
+        while (!closed) {
+          written += 200;
+          res.write("x".repeat(200));
+          await nextTurn();
+        }
+      })();
       res.on("close", () => {
         closed = true;
-        clearInterval(timer);
       });
     });
     const message = await messageOf(fetchJson(url, AUTH, "the thing", { timeoutMs: 5000, maxBytes: 1024 }));
     expect(message).toBe("the thing sent more than the 1024-byte cap");
-    await vi.waitFor(() => expect(closed).toBe(true), { timeout: 2000 });
+    await until("the connection to close", () => closed);
     expect(written).toBeLessThan(100 * 1024);
   }, TEST_TIMEOUT);
 
@@ -293,7 +297,8 @@ describe("evidenceAgeDays", () => {
     writeExec(join(dir, "scripts", "ci", "verify-validation-evidence.sh"), `#!/bin/bash\n${script}\n`);
     return realLookups({ repoDir: dir, target: "preview" }).evidenceAgeDays();
   };
-  const recordedTwoDaysAgo = () => new Date(Date.now() - 2 * 86_400_000).toISOString().replace(/\.\d+Z$/u, "Z");
+  const TWO_DAYS = 2 * 86_400_000;
+  const recordedTwoDaysAgo = () => new Date(Date.now() - TWO_DAYS).toISOString().replace(/\.\d+Z$/u, "Z");
 
   for (const code of [0, 13]) {
     it(`returns the age in days when the script exits ${code} with a recorded time`, async () => {

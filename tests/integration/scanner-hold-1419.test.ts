@@ -30,6 +30,7 @@ import { log } from "@/lib/logger";
 import { runDocumentMaintenanceCycle } from "@/server/document-worker";
 import { pingClamAv, scanFileWithClamAv } from "@/server/documents/scanner";
 import { accountAddressColumns, cleanupIntegrationEnvironment, createIntegrationFixture, withRequiredScanMode as withRequiredScanModeKeepingConfig } from "./support/fixtures";
+import { until } from "../../scripts/test-wait.mjs";
 import { callRouteForSession, loadRoute } from "./support/request-event";
 import { syntheticPdf as createSyntheticPdf } from "../support/synthetic-documents";
 
@@ -45,6 +46,22 @@ vi.mock("@/server/documents/scanner", async (importOriginal) => ({
   scanFileWithClamAv: vi.fn(),
   pingClamAv: vi.fn(),
 }));
+
+/* Every outage alert an upload starts (it never waits on the mail, #1421), so a test can wait for the alerts to settle instead of for a stretch of time. */
+const alerts = vi.hoisted(() => ({ started: [] as Array<Promise<void>> }));
+vi.mock("@/server/document-maintenance/scanner-health", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/server/document-maintenance/scanner-health")>();
+  return {
+    ...original,
+    alertScannerUnavailable: (occurredAt: Date) => {
+      const run = original.alertScannerUnavailable(occurredAt);
+      alerts.started.push(run);
+      return run;
+    },
+  };
+});
+/** Resolves once every alert started so far has finished (the alert never throws). */
+const alertsSettled = async () => { await Promise.all(alerts.started); };
 
 const { POST: uploadDocument, GET: listDocuments } = await loadRoute("households/[householdId]/items/[itemId]/documents");
 
@@ -104,12 +121,14 @@ const stateOf = async (documentId: string) => (await getDb().select({ lifecycle:
   .from(documents).where(eq(documents.id, documentId)))[0];
 const makeJobDue = (documentId: string) => getDb().update(documentJobs).set({ nextAttemptAt: new Date(Date.now() - 1_000) })
   .where(and(eq(documentJobs.documentId, documentId), eq(documentJobs.kind, "scan")));
+// eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
 const expireWindow = (documentId: string) => getDb().update(documentStagingObjects).set({ recoveryExpiresAt: new Date(Date.now() - 60 * 60_000) })
   .where(eq(documentStagingObjects.documentId, documentId));
 const stagesOf = async (documentId: string) => getDb().select({ status: documentStagingObjects.status })
   .from(documentStagingObjects).where(eq(documentStagingObjects.documentId, documentId));
 
 beforeEach(async () => {
+  alerts.started.length = 0;
   mocks.sendBoundedMail.mockReset();
   mocks.sendBoundedMail.mockResolvedValue({ sentAt: new Date(), sendError: null });
   vi.stubEnv("APP_URL", "https://orbit.harlow.example");
@@ -263,7 +282,8 @@ describe("the scanner health check and the administrator alert", () => {
     await withRequiredScanMode(async () => {
       expect((await upload(fixture, randomUUID())).status).toBe(202);
       // The upload never waits on the mail (#1421): poll for it after the answer.
-      await vi.waitFor(() => expect(scannerMails()).toHaveLength(1), { timeout: 5_000, interval: 50 });
+      await until("the administrator is mailed", () => scannerMails().length >= 1);
+      await alertsSettled();
 
       await healthCheck(async () => false, new Date());
       expect(scannerMails()).toHaveLength(1);
@@ -278,8 +298,8 @@ describe("the scanner health check and the administrator alert", () => {
     await withRequiredScanMode(async () => {
       expect((await upload(fixture, randomUUID())).status).toBe(202);
       expect((await upload(fixture, randomUUID())).status).toBe(202);
-      // Let any (wrongly) late mail land before counting.
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      // Every alert the uploads started has finished, so a (wrong) second mail would be in by now.
+      await alertsSettled();
       expect(scannerMails()).toHaveLength(1);
     });
   });
@@ -335,7 +355,7 @@ describe("what raises the scanner alert", () => {
     vi.mocked(pingClamAv).mockResolvedValue(true);
     await withRequiredScanMode(async () => {
       await upload(fixture, randomUUID());
-      await new Promise((resolve) => setTimeout(resolve, 700));
+      await alertsSettled();
       expect(scannerMails()).toHaveLength(0);
     });
   });
@@ -350,8 +370,8 @@ describe("what raises the scanner alert", () => {
         healthCheck(async () => false, new Date()),
       ]);
       expect(results.slice(0, 5).map((response) => (response as Response).status)).toEqual([202, 202, 202, 202, 202]);
-      await vi.waitFor(() => expect(scannerMails().length).toBeGreaterThanOrEqual(1), { timeout: 5_000, interval: 50 });
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await until("the administrator is mailed", () => scannerMails().length >= 1);
+      await alertsSettled();
       expect(scannerMails()).toHaveLength(1);
     });
   });
@@ -400,6 +420,7 @@ describe("staging purge while the scanner is down", () => {
     await withRequiredScanMode(async () => {
       expect((await upload(fixture, documentId)).status).toBe(202);
       await getDb().update(documentStagingObjects)
+        // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
         .set({ purgeFailureCode: "operator_discard_requested", recoveryExpiresAt: new Date(Date.now() - 60 * 60_000) })
         .where(eq(documentStagingObjects.documentId, documentId));
       await runDocumentMaintenanceCycle();

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { until } from "../../../scripts/test-wait.mjs";
 import { log } from "@/lib/logger";
 import { AT_CAP_EDGE, progressive40Mpx } from "../../../tests/support/image-fixtures";
 import { jpegFrameSize, NEEDS_POPPLER, popplerIt } from "../../../tests/support/poppler-sandbox";
@@ -82,17 +83,15 @@ async function expectChildGone(before: number | undefined): Promise<void> {
   const pid = lastPdfSandboxChildPidForTests();
   expect(pid).toEqual(expect.any(Number));
   expect(pid).not.toBe(before);
-  const deadline = Date.now() + 2_000;
-  for (;;) {
+  const failure = await until(`the job's child ${pid} to be gone`, () => {
     try {
       process.kill(pid as number, 0);
+      return undefined;
     } catch (error) {
-      expect((error as NodeJS.ErrnoException).code).toBe("ESRCH");
-      return;
+      return { error: error as NodeJS.ErrnoException };
     }
-    if (Date.now() > deadline) throw new Error(`the job's child ${pid} was still running 2 s after the job settled`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+  });
+  expect(failure.error.code).toBe("ESRCH");
 }
 let scratch: ScratchDirectory;
 
