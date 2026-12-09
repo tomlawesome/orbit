@@ -1861,6 +1861,24 @@ as a `preview` push (docs/releasing.md; CI `browser_gate`, #1186).
   last train and prove the whole app again, not the change. The owner's
   acceptance of the patch preview on a live install is the browser check.
 
+### Amendment to 48 (owner, 2026-12-09, #2066: a hotfix may go through `preview`)
+
+Decisions 70a and 71a (notes 83418 and 83436), with the ruling note 83438. This
+supersedes the earlier options A to C (note 83150).
+
+- A `hotfix/*` merge request into `preview` runs a short gate: `build_image`,
+  `gitleaks`, `private-details`, `smoke_local_only` and `hotfix_tag_free`.
+  `release_readiness` stays promotion-only, and `slow-gates-green` is not
+  relaxed for `dev` into `preview`. The owner merges by hand.
+- The `preview` push after that merge skips what the hotfix branch already
+  proved, but only when the merge's second parent has an identical tree, an
+  image from a `hotfix/*` branch, and evidence the unchanged verifier accepts.
+  Any doubt runs the full lane. No new evidence is signed and no `sha-<merge
+  commit>` tag is made.
+- Stable promotion walks identical-tree second parents, at most three hops.
+- The `preview` into `dev` back-merge runs the browser and acceptance suites
+  when it is not empty; a failure opens the nightly-browsers issue.
+
 ## 49. One card for every mail Orbit sends (owner, 2026-11-07)
 
 Mock-up round `design/v19/mail/round-4/` (direction L): the ratified

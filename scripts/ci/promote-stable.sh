@@ -170,24 +170,35 @@ main_head="$(git ls-remote "$remote" refs/heads/main | cut -f1)"
 # tested, never a rebuild. That is main's head when an image exists for it;
 # otherwise main's head must be a two-parent merge (the Merge button) whose
 # second parent has the image and whose tree is identical to that parent's.
-# An octopus merge or a single-parent main without an image is refused as
-# having no published image.
+# After a hotfix (#2066) the second parent can itself be a merge commit with no
+# image (the preview merge), whose own second parent is the hotfix tip: the walk
+# follows second parents, at most 3 hops, and every commit it passes must have
+# main's tree. An octopus merge, a single-parent commit or no image within the
+# bound is refused as having no published image.
 tested_commit="$main_head"
 head_resolved="$(resolve_digest "${image}:sha-${main_head}")"
 if [[ -z "$head_resolved" ]]; then
-  parents_line="$(git rev-list --parents -n 1 "$main_head")" ||
-    fail "cannot read the parents of main's head ${main_head}; is it in this checkout?"
-  read -r -a main_line <<< "$parents_line"
-  if [[ "${#main_line[@]}" -eq 3 ]]; then
-    second_parent="${main_line[2]}"
+  cursor="$main_head"
+  hops=()
+  for _ in 1 2 3; do
+    parents_line="$(git rev-list --parents -n 1 "$cursor")" ||
+      fail "cannot read the parents of $([[ "$cursor" == "$main_head" ]] && printf "main's head ")${cursor}; is it in this checkout?"
+    read -r -a cursor_line <<< "$parents_line"
+    [[ "${#cursor_line[@]}" -eq 3 ]] || break
+    second_parent="${cursor_line[2]}"
+    hops+=("$second_parent")
     parent_resolved="$(resolve_digest "${image}:sha-${second_parent}")"
     if [[ -n "$parent_resolved" ]]; then
-      git diff --quiet "${second_parent}^{tree}" "${main_head}^{tree}" ||
-        fail "main (${main_head}) is a merge commit but its tree differs from the tested commit ${second_parent}'s tree"
+      for hop in "${hops[@]}"; do
+        git diff --quiet "${hop}^{tree}" "${main_head}^{tree}" ||
+          fail "main (${main_head}) is a merge commit but its tree differs from the tree of ${hop}, on the way to the tested commit ${second_parent}"
+      done
       tested_commit="$second_parent"
-      printf 'promote-stable: tested commit %s (main %s is its merge commit with an identical tree)\n' "$tested_commit" "$main_head"
+      printf 'promote-stable: tested commit %s (main %s reaches it through %d merge commit(s), each with an identical tree)\n' "$tested_commit" "$main_head" "${#hops[@]}"
+      break
     fi
-  fi
+    cursor="$second_parent"
+  done
 fi
 
 # The accepted digest must still be exactly what :preview names, and what the

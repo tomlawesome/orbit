@@ -165,6 +165,18 @@ attestations to GHCR with the validation ones and its GHCR check sets
 Digests attested before 43a have no SBOM attestation, so GitHub refuses to
 publish them; re-validate them on GitLab.
 
+### Amendment (2026-12-09, #2066)
+
+A hotfix may pass through `preview` without a build of its own. When the
+`preview` push merges a `hotfix/*` tip whose tree is identical to HEAD's, the
+GitLab `preview` tag may be moved to that tip's image, under the unchanged
+verifier: it is asked about the tip (`ORBIT_COMMIT` is the tip, `ORBIT_REF` the
+image's source-branch label), so the evidence's digest, policy-version and
+seven-day checks all apply. No new evidence is minted and no `sha-<merge
+commit>` tag is made; the merge commit is never itself validated, and the
+tree-identity check is what lets the tip's evidence stand for it. The verifier
+gains no "accept mismatch" mode. Owner decisions 70a and 71a.
+
 ## Consequences
 
 - A validated digest can be re-published for seven days without
