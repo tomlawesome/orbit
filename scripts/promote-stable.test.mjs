@@ -228,6 +228,12 @@ const CURL_STUB = [
   "printf 'curl\\x1f' >> \"$log\"",
   "printf '%s\\x1f' \"${recorded[@]}\" >> \"$log\"",
   "printf '\\x1e' >> \"$log\"",
+  // #2066: the pipeline and job lookups that find a hotfix's record_image job.
+  'url="${recorded[${#recorded[@]}-1]}"',
+  'case "$url" in',
+  '  *"/pipelines?sha="*) printf \'%s\' "${STUB_PIPELINES:-[{\\"id\\":501,\\"status\\":\\"success\\"}]}"; exit 0 ;;',
+  '  *"/pipelines/"*"/jobs"*) printf \'%s\' "${STUB_JOBS:-[{\\"id\\":9001,\\"name\\":\\"record_image\\",\\"status\\":\\"success\\"}]}"; exit 0 ;;',
+  "esac",
   "printf '%s' '{\"name\":\"ok\"}'",
   "exit 0",
   "",
@@ -1205,6 +1211,61 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
     // The token travels only in the header file (the stub shows it as @<...>), never as an argument.
     expect(download.filter((part) => !part.startsWith("@<")).join(" ")).not.toContain(GITLAB_TOKEN);
     expect(calls().some((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create"))).toBe(false);
+  });
+
+  // #2066: a hotfix branch may be deleted after its merge, so its manifest is
+  // found through the record_image job of the tested commit's pipeline.
+  describe("the manifest of a hotfix/* source (#2066)", () => {
+    const hotfix = {
+      labelSourceBranch: "hotfix/1.3.1",
+      labelVersion: "v1.3.1",
+      embeddedVersion: "v1.3.1",
+      reportedVersion: "Orbit v1.3.1",
+      stableTags: "v1.3.0",
+    };
+    const urls = (calls) => calls().filter((call) => call[0] === "curl").map((call) => call.find((part) => part.startsWith("http")) ?? "");
+    const runHotfix = (extraEnv = {}) =>
+      run({ ...hotfix, env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined, ...extraEnv } });
+
+    it("looks up the tested commit's pipelines, then its jobs, then fetches that job's artifact, never the branch route", () => {
+      const { calls } = runHotfix();
+      const all = urls(calls);
+      expect(all.some((url) => url.includes(`/pipelines?sha=${GOOD_SHA}`)), JSON.stringify(all)).toBe(true);
+      expect(all.some((url) => /\/pipelines\/501\/jobs/u.test(url)), JSON.stringify(all)).toBe(true);
+      const fetched = all.find((url) => url.includes("/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json"));
+      expect(fetched, JSON.stringify(all)).toBeDefined();
+      expect(all.some((url) => url.includes("jobs/artifacts/")), JSON.stringify(all)).toBe(false);
+    });
+
+    it("sends the same token header, never as an argument, and follows no redirect", () => {
+      const { calls } = runHotfix();
+      const lookups = calls().filter((c) => c[0] === "curl" && c.some((part) => part.includes("/pipelines")));
+      expect(lookups.length, "the pipeline lookups happen").toBeGreaterThanOrEqual(2);
+      for (const call of lookups) {
+        expect(call.some((part) => part.startsWith("@<") && part.includes(GITLAB_TOKEN)), JSON.stringify(call)).toBe(true);
+        expect(call.filter((part) => !part.startsWith("@<")).join(" ")).not.toContain(GITLAB_TOKEN);
+        expect(call).not.toContain("--location");
+      }
+    });
+
+    it("fails closed, naming the tested commit, when the pipeline has no successful record_image job", () => {
+      const jobs = JSON.stringify([
+        { id: 9001, name: "record_image", status: "failed" },
+        { id: 9002, name: "fast", status: "success" },
+      ]);
+      const { result, calls } = runHotfix({ STUB_JOBS: jobs });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(GOOD_SHA);
+      expect(result.stderr).toMatch(/record_image/u);
+      expect(calls().some((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create"))).toBe(false);
+    });
+  });
+
+  it("a preview source keeps the branch-ref download and does no pipeline lookup (#2066)", () => {
+    const { calls } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined } });
+    const all = calls().filter((call) => call[0] === "curl").map((call) => call.find((part) => part.startsWith("http")) ?? "");
+    expect(all.some((url) => url.includes("jobs/artifacts/preview/raw/"))).toBe(true);
+    expect(all.some((url) => url.includes("/pipelines"))).toBe(false);
   });
 
   it("D-SEC1a: the manifest download sends the release token without following redirects (no --location / -L)", () => {

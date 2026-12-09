@@ -236,14 +236,18 @@ describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", (
     }
   });
 
-  it("the snippet exits 0 at once with HOTFIX_PROMOTED=true and lets the job go on otherwise", () => {
+  it("the snippet exits 0 at once only with HOTFIX_PROMOTED=true on a push pipeline, and lets the job go on otherwise", () => {
     const snippet = scriptEntries("fast")?.[0];
     expect(snippet, "fast's first script entry").toMatch(/HOTFIX_PROMOTED/u);
-    const runIt = (value) =>
+    const runIt = (value, source = "push") =>
       spawnSync("bash", ["-c", `${snippet}\necho REACHED-THE-JOB`], {
         cwd: REPO,
         encoding: "utf8",
-        env: { PATH: process.env.PATH, ...(value === undefined ? {} : { HOTFIX_PROMOTED: value }) },
+        env: {
+          PATH: process.env.PATH,
+          ...(value === undefined ? {} : { HOTFIX_PROMOTED: value }),
+          ...(source === undefined ? {} : { CI_PIPELINE_SOURCE: source }),
+        },
       });
     const promoted = runIt("true");
     expect(promoted.status, promoted.stderr).toBe(0);
@@ -251,6 +255,18 @@ describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", (
     for (const other of ["false", "", undefined]) {
       const result = runIt(other);
       expect(result.stdout, `HOTFIX_PROMOTED=${other}`).toContain("REACHED-THE-JOB");
+    }
+  });
+
+  it("a hand-set HOTFIX_PROMOTED=true does not skip a web, api, trigger, schedule or merge request pipeline", () => {
+    const snippet = scriptEntries("fast")?.[0];
+    for (const source of ["web", "api", "trigger", "schedule", "merge_request_event", undefined]) {
+      const result = spawnSync("bash", ["-c", `${snippet}\necho REACHED-THE-JOB`], {
+        cwd: REPO,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, HOTFIX_PROMOTED: "true", ...(source === undefined ? {} : { CI_PIPELINE_SOURCE: source }) },
+      });
+      expect(result.stdout, `CI_PIPELINE_SOURCE=${source}`).toContain("REACHED-THE-JOB");
     }
   });
 
