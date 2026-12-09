@@ -57,14 +57,20 @@ describe("reviewed intake and bound_at (#1871)", () => {
     const fixture = await createIntegrationFixture("b1871-reviewed-bind");
     try {
       const { attachmentId, input } = await receiptWithAttachment(fixture, "b1871 reviewed bind", 1871001, true);
+      // bound_at is the database's now() (the bind's transaction start), so it is bracketed by the database's own clock.
+      const dbClock = async () => String(((await getDb().execute(sql`select clock_timestamp()::text as at`)) as unknown as Array<{ at: string }>)[0]!.at);
+      const before = await dbClock();
       const outcome = await approveReviewedIntake(fixture.users.member.id, input);
+      const after = await dbClock();
       expect(outcome.attachedAttachmentIds).toContain(attachmentId);
       const [staged] = await getDb().select({ id: imapIngestionAttachments.assignedDocumentId }).from(imapIngestionAttachments).where(eq(imapIngestionAttachments.id, attachmentId));
       const [state] = await getDb().execute(sql`select bound_at, delete_after, item_id from documents where id = ${staged!.id}`) as Array<{ bound_at: string | null; delete_after: string | null; item_id: string | null }>;
       expect(state.item_id).not.toBeNull();
       expect(state.delete_after).toBeNull();
       expect(state.bound_at, "bound_at set by the bind").not.toBeNull();
-      expect(Math.abs(new Date(state.bound_at!).getTime() - Date.now())).toBeLessThan(60_000);
+      // The bind happened inside the approval, so its stamp lies between the moments read around it.
+      const [within] = await getDb().execute(sql`select (${state.bound_at}::timestamptz between ${before}::timestamptz and ${after}::timestamptz) as ok`) as unknown as Array<{ ok: boolean }>;
+      expect(within!.ok, `bound_at ${state.bound_at} lies between ${before} and ${after}`).toBe(true);
     } finally {
       await fixture.cleanup();
     }

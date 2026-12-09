@@ -36,6 +36,7 @@ const ping = (answer: boolean) => async () => answer;
 const mails = () => (mocks.sendBoundedMail.mock.calls as Array<[string]>).filter(([to]) => to === adminAddress);
 const ownRows = async () => (await getDb().select().from(auditLog).where(eq(auditLog.action, "admin_alert_sent")))
   .filter((row) => (row.changes as { userId?: string }).userId === adminId);
+// eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000);
 
 /** An outage mailed two hours ago, under the scanner's fault key, noticed by "another process". */

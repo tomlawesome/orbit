@@ -71,6 +71,7 @@ async function priorRow(action: string, hoursAgo: number, changes: Record<string
     entityId: randomUUID(),
     action,
     changes,
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     createdAt: new Date(Date.now() - hoursAgo * 3_600_000),
   });
 }

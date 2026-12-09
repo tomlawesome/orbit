@@ -5,6 +5,7 @@ import { fixtureApi } from "../support/fixture-api.mjs";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
 import { POCKET_QUERY } from "../../web/src/lib/pocket/media.js";
 import { WORKSPACE_FIXTURE, WORKSPACE_FIXTURE_TODAY } from "../../web/src/lib/data/fixtures/workspace.js";
+import { holds, nextTurn, until } from "../../scripts/test-wait.mjs";
 
 /*
  * Two home-page checks moved down from the stack (#1612, ADR-0039), mounted in
@@ -54,8 +55,8 @@ describe("the home page, mounted", () => {
     }));
     await loader.mount(PAGE, { data: { view: null, fixtures: true } }, { url: "http://localhost/home" });
     const { flushSync } = await runtime();
-    await vi.waitFor(() => expect(document.querySelector(pocket ? ".pocket .skies, .pocket .mdial" : ".dialwrap")).not.toBeNull());
-    await new Promise((done) => setTimeout(done, 0));
+    await until("document.querySelector(pocket ? \".pocket .skies, .pocket .mdial\" : \".dialwrap\") not to be null", holds(() => expect(document.querySelector(pocket ? ".pocket .skies, .pocket .mdial" : ".dialwrap")).not.toBeNull()));
+    await nextTurn();
     flushSync();
   }
 

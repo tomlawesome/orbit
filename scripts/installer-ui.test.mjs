@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { PTY_DEADLINE_MS, PTY_TEST_TIMEOUT_MS, failOnPtyDeadline, ptyWatchdog } from "./pty-deadline.mjs";
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
+import { nextTurn } from "./test-wait.mjs";
 
 // Tests here run installer-ui.sh under bash, most through a pty; a spawn
 // that takes tens of milliseconds quiet takes seconds on a starved core
@@ -181,12 +182,14 @@ function runPtyStorm(body, marker, signals) {
       if (pid) innerPid = Number(pid[1]);
       if (!stormed && innerPid && stdout.includes(marker)) {
         stormed = true;
-        const burst = setInterval(() => {
-          if (remaining <= 0) { clearInterval(burst); return; }
-          remaining -= 1;
-          try { process.kill(innerPid, "SIGTERM"); } catch { clearInterval(burst); return; }
-          child.stdin.write("\x1b[B");
-        }, 1);
+        void (async () => {
+          while (remaining > 0) {
+            remaining -= 1;
+            try { process.kill(innerPid, "SIGTERM"); } catch { return; }
+            child.stdin.write("\x1b[B");
+            await nextTurn();
+          }
+        })();
       }
     });
     child.on("error", reject);
@@ -291,13 +294,21 @@ function runPtyTimed(body, input, env = {}) {
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     const watchdog = ptyWatchdog({ label: "runPtyTimed", kill: () => child.kill("SIGKILL") });
-    child.stdout.on("data", (chunk) => { stdout += chunk; watchdog.touch(); });
+    // The input goes in, and stdin closes, once the prompt is on screen: the widget prints it
+    // only after switching to raw mode (#1874), the same event runPtyOpenStdin waits for.
+    let sent = false;
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      watchdog.touch();
+      if (!sent && stdout.includes("Value: ")) {
+        sent = true;
+        child.stdin.write(input);
+        child.stdin.end();
+      }
+    });
     child.stderr.on("data", (chunk) => { stderr += chunk; watchdog.touch(); });
     child.on("error", reject);
-    setTimeout(() => {
-      child.stdin.write(input);
-      child.stdin.end();
-    }, 200);
+    child.stdin.on("error", () => { /* child exited first; nothing to write to */ });
     child.on("close", (status, signal) => {
       watchdog.stop();
       if (watchdog.reason) {

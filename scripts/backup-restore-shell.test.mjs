@@ -5,7 +5,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
+import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard, processWatchdog } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
+import { installTimeoutShim, shimFired } from "./test-support/timeout-shim.mjs";
 
 // scripts/backup.sh, restore.sh, export-recovery-bundle.sh and
 // import-recovery-bundle.sh after #1211: thin shells that stop and start
@@ -96,7 +98,12 @@ if (verb === "exec") {
   // The mail-sending-status question (#1848 O-S1): FAKE_MAIL_STATUS_HANG blocks it, FAKE_MAIL_STATUS_EXIT
   // is its exit status, FAKE_MAIL_STATUS_ANSWER its output (default: a "set up" answer, so a test that
   // does not care about mail never sees the not-set-up line).
-  if (process.env.FAKE_MAIL_STATUS_HANG) { setInterval(() => {}, 1000); return; }
+  // On the timeout shim (#2039 ruling v2 4 B) the hang writes hung-mail-status for the shim's call, which ends it.
+  if (process.env.FAKE_MAIL_STATUS_HANG) {
+    if (process.env.ORBIT_TIMEOUT_SHIM_DIR) require("node:fs").writeFileSync(process.env.ORBIT_TIMEOUT_SHIM_DIR + "/hung-mail-status." + process.env.ORBIT_TIMEOUT_SHIM_CALL, "");
+    setInterval(() => {}, 1000);
+    return;
+  }
   process.stdout.write(process.env.FAKE_MAIL_STATUS_ANSWER ?? "mail-sending source=ui imported-from-environment=false\\n");
   process.exit(Number(process.env.FAKE_MAIL_STATUS_EXIT || 0));
 }
@@ -241,18 +248,14 @@ async function runSignalledMidEngine(deployment, script, args, { env = {} } = {}
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const ended = new Promise((resolve) => child.on("close", (status, signal) => resolve({ status, signal })));
   const killGroup = (signal) => { try { process.kill(-child.pid, signal); } catch { /* already gone */ } };
-  const deadline = Date.now() + PROCESS_DEADLINE_MS / 2;
   try {
-    while (!existsSync(ready)) {
-      if (Date.now() > deadline) throw new Error(`${script}: the fake engine never started; stderr: ${stderr}`);
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
+    await until(`${script}: the fake engine to start`, () => existsSync(ready), { unless: ended });
     killGroup("SIGTERM");
-    const outcome = await Promise.race([
-      ended,
-      new Promise((resolve) => setTimeout(() => resolve("timeout"), PROCESS_DEADLINE_MS / 2)),
-    ]);
-    if (outcome === "timeout") throw new Error(`${script}: still running ${PROCESS_DEADLINE_MS / 2}ms after SIGTERM`);
+    // Today's limit (PROCESS_DEADLINE_MS / 2) as both deadlines, so none is lowered.
+    const watchdog = processWatchdog({ label: script, kill: () => killGroup("SIGKILL"), idleMs: PROCESS_DEADLINE_MS / 2, ceilingMs: PROCESS_DEADLINE_MS / 2 });
+    const outcome = await ended;
+    watchdog.stop();
+    if (watchdog.reason) throw new Error(`${script}: still running ${PROCESS_DEADLINE_MS / 2}ms after SIGTERM`);
     const calls = existsSync(dockerLog) ? readFileSync(dockerLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
     return { ...outcome, stdout, stderr, calls };
   } finally {
@@ -1387,11 +1390,22 @@ describe("#1848 O-S1 restore.sh asks whether outgoing mail is set up", () => {
     expect(lines[0]).toMatch(/password/i);
   });
 
-  it("#1848 O-S1 a hanging exec is cut off by ORBIT_RESTORE_MAIL_STATUS_SECONDS: line printed, exit 0, within a few seconds", () => {
-    const started = Date.now();
-    const result = restore({ FAKE_MAIL_STATUS_HANG: "1", ORBIT_RESTORE_MAIL_STATUS_SECONDS: "1" });
-    expect(Date.now() - started).toBeLessThan(15000);
-    expect(result.status).toBe(0);
+  it("#1848 O-S1 a hanging exec is cut off by ORBIT_RESTORE_MAIL_STATUS_SECONDS: line printed, exit 0", () => {
+    // #2039: the timeout shim, not a clock, ends the hung exec; its record shows the bound restore.sh gave it.
+    const deployment = makeDeployment();
+    const shimDir = join(deployment.deployDir, "timeout-shim");
+    mkdirSync(shimDir);
+    installTimeoutShim(deployment.binDir, shimDir);
+    const bundle = join(deployment.deployDir, "b.tar");
+    writeFileSync(bundle, "bundle");
+    const result = run(deployment, "restore.sh", ["--yes", bundle], {
+      env: { ...UNATTENDED, ORBIT_RESTORE_HEALTH_SECONDS: "1", ORBIT_TIMEOUT_SHIM_DIR: shimDir, FAKE_MAIL_STATUS_HANG: "1", ORBIT_RESTORE_MAIL_STATUS_SECONDS: "1" },
+    });
+    const ended = shimFired(shimDir);
+    expect(ended, JSON.stringify(ended)).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ marker: "hung-mail-status", status: 124, duration: "1" });
+    expect(ended[0].command).toMatch(/^docker compose .* exec -T orbit-app node \/opt\/orbit\/cli\/orbit\.js mail-sending-status$/u);
+    expect(result.status, result.stderr).toBe(0);
     expect(mailLine(result.stderr)).toHaveLength(1);
   });
 

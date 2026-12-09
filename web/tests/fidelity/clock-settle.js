@@ -27,11 +27,24 @@ export async function settledOnClock(page, { stopWhen = null } = {}) {
   for (let i = 0; i < 440 && !done; i++) {
     await page.clock.fastForward(50);
     /* CSS animations and transitions run on the real document timeline, which
-       the faked clock does not move: a few real ms between steps lets them
-       finish without the film running far ahead of what the sampler sees */
-    await new Promise((r) => setTimeout(r, 20));
+       the faked clock does not move: letting the finite ones end between steps
+       keeps the film from running far ahead of what the sampler sees */
+    await finiteCssEnded(page);
     if (await open()) return "stopped";
   }
   await wait;
   return "settled";
 }
+
+/** Resolves once every finite CSS animation or transition now running has ended (their own end event).
+ *  @param {import("@playwright/test").Page} page */
+export const finiteCssEnded = (page) => page.evaluate(async () => {
+  /* one rendered frame first, so a transition the step just triggered exists; a 1 ms animation on
+     the document timeline ends on a real frame (the film's clock fires requestAnimationFrame only
+     when a step runs it, so it cannot be the frame here) */
+  await document.documentElement.animate([{}, {}], 1).finished;
+  await Promise.all(document.getAnimations()
+    .filter((a) => a.playState === "running" && Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
+    .map((a) => a.finished.catch(() => {})));
+});
+// Verified only in Chromium here; it still needs a WebKit run in CI.

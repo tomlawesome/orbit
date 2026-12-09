@@ -53,7 +53,7 @@ const slide = (/** @type {import("@playwright/test").Page} */ page, /** @type {s
     p.getBoundingClientRect();
     p.style.transform = "translateY(120px)";
     if (finish) await Promise.all(p.getAnimations().map((a) => a.finished));
-    else await new Promise((r) => setTimeout(r, 200));
+    else await Promise.all(p.getAnimations().map((a) => a.ready));
   }, { id, finish });
 
 /** @returns {Promise<string[]>} */

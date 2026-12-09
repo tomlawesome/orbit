@@ -117,6 +117,7 @@ test("a refused setup link after a step-up closes the band, or the next press st
   const stillOpen = async () => {
     for (let i = 0; i < 12; i += 1) {
       if (!(await band().isVisible())) return false;
+      // eslint-disable-next-line no-restricted-properties -- a quiet window: no event says a sheet will not close, so the band counts as open only if it stays visible past its close transition (#2039 escape)
       await page.waitForTimeout(250);
     }
     return true;

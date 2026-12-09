@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 import { getDb } from "@/db";
 import { auditLog, credentialSetupTokens, externalIdentities, localCredentials, signInApprovals, users } from "@/db/schema";
 import { ACCOUNT_LIFECYCLE_LOCK_KEY } from "@/lib/auth/authority-locks";
@@ -547,19 +548,14 @@ async function lockWaiters(): Promise<number> {
 
 /**
  * Whether `work` queued behind a lock (at least `minimum` waiters showed up)
- * or ran to the end without waiting for anything. Generous deadline: the host
- * is shared.
+ * or ran to the end without waiting for anything. The test's own limit bounds
+ * the wait.
  */
 async function queuedOrFinished(work: Promise<unknown>, minimum: number): Promise<"queued" | "finished"> {
   let finished = false;
   work.then(() => { finished = true; }, () => { finished = true; });
-  const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline) {
-    if (finished) return "finished";
-    if (await lockWaiters() >= minimum) return "queued";
-    await new Promise<void>((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error("neither queued behind a lock nor finished");
+  await until("the work queued behind a lock or finished", async () => finished || await lockWaiters() >= minimum);
+  return finished ? "finished" : "queued";
 }
 
 /** Opens a transaction, runs `first` in it, and keeps it open until `release()`. */

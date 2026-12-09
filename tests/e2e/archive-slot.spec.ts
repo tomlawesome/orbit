@@ -1,3 +1,4 @@
+import { until } from "./support/until";
 import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
 import { resetDatabaseBetweenSpecFiles } from "./support/database";
 import { exclusiveSpecFile } from "./support/exclusive-spec";
@@ -96,7 +97,7 @@ function holdPreviewOpen(origin: string, headers: Record<string, string>, househ
   let outcome: { status: number } | { error: string } | null = null;
   let taken = () => {};
   const firstChunkTaken = new Promise<void>((resolve) => { taken = resolve; });
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let timer: NodeJS.Timeout | undefined;
   const encoder = new TextEncoder();
   /* An archive upload as the card sends one (#1566), held in its file part:
      the account's checks have passed and the file is being taken in when the
@@ -104,6 +105,7 @@ function holdPreviewOpen(origin: string, headers: Record<string, string>, househ
   const body = new ReadableStream<Uint8Array>({
     start(stream) {
       stream.enqueue(encoder.encode(`${previewHead(householdId)}O`));
+      // eslint-disable-next-line no-restricted-syntax -- the held upload IS a slow sender: one byte per interval is the request under test, not a wait for something else
       timer = setInterval(() => {
         try { stream.enqueue(encoder.encode(" ")); } catch { clearInterval(timer); }
       }, 5_000);
@@ -205,8 +207,17 @@ test("while one archive upload is in progress a second from the same account is 
       data: { passphrase: PASSPHRASE, includeDocuments: true, currentPassword: workerFixturePassword(READER()) },
     });
     expect(written.ok(), `the archive was not written (HTTP ${written.status()}): ${await written.text()}`).toBe(true);
-    const { archive } = (await written.json()) as { archive: { downloadUrl: string } };
-    const downloaded = await page.request.get(archive.downloadUrl, { maxRetries: 2 });
+    /* #2074: the export is a background job since #1774 (202 with the job);
+       the archive's address is on the same route's read once it has finished. */
+    let failExport: (reason: string) => void = () => {};
+    const exportFailed = new Promise<string>((resolve) => { failExport = resolve; });
+    const latest = await until("the archive export to finish", async () => {
+      const state = await page.request.get(`/api/households/${source.id}/portable-archives`, { maxRetries: 2 });
+      const { export: job, latest } = (await state.json()) as { export: { status: string } | null; latest: { downloadUrl: string } | null };
+      if (job?.status === "failed") failExport(`the export job failed: ${JSON.stringify(job)}`);
+      return latest;
+    }, { unless: exportFailed });
+    const downloaded = await page.request.get(latest.downloadUrl, { maxRetries: 2 });
     expect(downloaded.ok()).toBe(true);
     const file = { name: "orbit-archive.json", mimeType: "application/json", buffer: await downloaded.body() };
 
@@ -356,6 +367,7 @@ async function largePostFromPage(page: Page, path: string, size: number, csrfOve
 
 /** How long the answer took: reported, never asserted -- speed is a figure to read, not a gate (agent-infra#30, #1447). */
 function logElapsed(testInfo: TestInfo, started: number) {
+  // eslint-disable-next-line no-restricted-syntax -- reported, never asserted (the docblock above)
   const elapsed = `${Date.now() - started} ms`;
   testInfo.annotations.push({ type: "elapsed", description: elapsed });
   console.log(`${testInfo.title}: answered in ${elapsed}`);

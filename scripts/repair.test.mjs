@@ -21,6 +21,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { writeEngineDockerShim } from "./engine-docker-shim.mjs";
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard, processWatchdog } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import { FIXTURE_IMAGE, FIXTURE_IMAGE_DIGEST, dockerShimScript } from "./repair-docker-shim.mjs";
 
 // Tests here run scripts/repair.sh under bash, some asynchronously; a spawn
@@ -239,38 +240,12 @@ function spawnRepair(targetDir, args, dockerOptions = {}, { env } = {}) {
   return { child, exited, stdoutSoFar: () => stdout, stderrSoFar: () => stderr };
 }
 
-// Resolves once `predicate(accumulatedStderr)` first becomes true, and rejects
-// at once if the child ends before it does — used to wait for a specific
-// prompt to appear on a spawnRepair() child's stderr before acting on it
-// (e.g. sending a signal), without a fixed sleep. It has no clock of its own
-// (#2039): how long the prompt takes depends on the runner, and a child that
-// is stuck instead of slow is ended by spawnRepair's watchdog (20 s idle,
-// 30 s ceiling), which rejects `exited`, and so this wait, with its message.
+// Resolves once `predicate(accumulatedStderr)` first becomes true, or rejects
+// if the child ends first — used to wait for a specific prompt to appear
+// on a spawnRepair() child's stderr before acting on it (e.g. sending a
+// signal), without a fixed sleep.
 function waitForStderr(spawned, predicate) {
-  return new Promise((resolve, reject) => {
-    if (predicate(spawned.stderrSoFar())) {
-      resolve();
-      return;
-    }
-    const handler = () => {
-      if (predicate(spawned.stderrSoFar())) {
-        spawned.child.stderr.off("data", handler);
-        resolve();
-      }
-    };
-    spawned.child.stderr.on("data", handler);
-    spawned.exited.then(
-      () => {
-        spawned.child.stderr.off("data", handler);
-        if (predicate(spawned.stderrSoFar())) resolve();
-        else reject(new Error(`repair.sh ended before the expected stderr appeared; stderr so far:\n${spawned.stderrSoFar().slice(0, 1500)}`));
-      },
-      (error) => {
-        spawned.child.stderr.off("data", handler);
-        reject(error);
-      },
-    );
-  });
+  return until("the awaited line on repair's stderr", () => predicate(spawned.stderrSoFar()), { unless: spawned.exited });
 }
 
 // Snapshots every path/mode/mtime under targetDir, for asserting "zero
@@ -3210,7 +3185,7 @@ describe("scripts/repair.sh --execute --safe-only", () => {
     const targetDir = makeFixture({ withConfigure: false });
     makeMatchingStaging(targetDir, { committed: true });
     const lockPath = join(targetDir, ".orbit-engine.lock");
-    const holder = spawn("flock", ["--exclusive", lockPath, "bash", "-c", "echo held; sleep 60"], { stdio: ["ignore", "pipe", "ignore"] });
+    const holder = spawn("flock", ["--exclusive", lockPath, "bash", "-c", "echo held; exec sleep infinity"], { stdio: ["ignore", "pipe", "ignore"], detached: true });
     try {
       await new Promise((resolve, reject) => {
         holder.stdout.once("data", resolve);
@@ -3221,7 +3196,7 @@ describe("scripts/repair.sh --execute --safe-only", () => {
       expect(hasStaging(targetDir)).toBe(true);
       expect(result.stderr).toContain(".orbit-install-staging.abc123");
     } finally {
-      holder.kill("SIGKILL");
+      try { process.kill(-holder.pid, "SIGKILL"); } catch { /* gone */ }
     }
   });
 
@@ -5247,14 +5222,18 @@ describe("scripts/repair.sh EXIT trap (issue #383 finding 4)", () => {
     // current shape, mktemp for the shape #655 fixed, so this test keeps
     // its teeth if that construction ever comes back.
     const shimDir = mkdtempSync(join(tmpdir(), "orbit-repair-window-"));
+    // #2039: each shim holds creation open until the test has sent its TERM and writes `release` (test-wait.sh's
+    // wait; it also ends if repair.sh, the shim's parent, goes), so the TERM always lands inside the window.
+    const release = join(shimDir, "release");
+    const holdOpen = `. '${join(scriptsDir, "test-wait.sh")}'; [[ "$*" != *orbit-repair-recovery* ]] || { : > '${release}-held'; wait_for_path '${release}' "$PPID"; }`;
     writeFileSync(
       join(shimDir, "mkdir"),
-      ['#!/usr/bin/env bash', '/bin/mkdir "$@"; rc=$?', "sleep 0.3", 'exit "$rc"'].join("\n"),
+      ['#!/usr/bin/env bash', '/bin/mkdir "$@"; rc=$?', holdOpen, 'exit "$rc"'].join("\n"),
       { mode: 0o755 },
     );
     writeFileSync(
       join(shimDir, "mktemp"),
-      ['#!/usr/bin/env bash', 'created="$(/usr/bin/mktemp "$@")" || exit', "printf '%s\\n' \"$created\"", "sleep 0.3"].join("\n"),
+      ['#!/usr/bin/env bash', 'created="$(/usr/bin/mktemp "$@")" || exit', "printf '%s\\n' \"$created\"", holdOpen].join("\n"),
       { mode: 0o755 },
     );
 
@@ -5273,19 +5252,16 @@ describe("scripts/repair.sh EXIT trap (issue #383 finding 4)", () => {
       // the shim holding creation open, is while repair.sh is still inside
       // it. Polling the filesystem rather than a log line keeps the trigger
       // the precondition itself.
-      const deadline = Date.now() + 10_000;
-      let appeared = false;
-      while (Date.now() < deadline) {
-        if (readdirSync(targetDir).some((name) => name.startsWith(".orbit-repair-recovery."))) {
-          appeared = true;
-          break;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
-      expect(appeared).toBe(true);
+      await until(
+        "the recovery directory to appear",
+        () => readdirSync(targetDir).some((name) => name.startsWith(".orbit-repair-recovery.")),
+        { unless: spawned.exited },
+      );
 
       spawned.child.kill("SIGTERM");
+      writeFileSync(release, "");
       const result = await spawned.exited;
+      expect(existsSync(`${release}-held`), "no shim held the recovery folder's creation open").toBe(true);
       expect(result.signal).toBe("SIGTERM");
 
       const afterKill = readdirSync(targetDir).filter((name) => name.startsWith(".orbit-repair-recovery."));

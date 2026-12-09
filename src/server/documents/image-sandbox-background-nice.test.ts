@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { nextTurn } from "../../../scripts/test-wait.mjs";
 import { syntheticJpeg } from "../../../tests/support/synthetic-documents";
 import { lastPdfSandboxChildPidForTests, renderImageInSandbox } from "./pdf-structure-sandbox";
 
@@ -17,7 +18,7 @@ async function niceValuesDuring(job: () => Promise<unknown>): Promise<number[]> 
   const before = lastPdfSandboxChildPidForTests();
   const ownCmdline = readFileSync("/proc/self/cmdline", "latin1");
   const seen = new Set<number>();
-  const sampler = setInterval(() => {
+  const sample = (): void => {
     const pid = lastPdfSandboxChildPidForTests();
     if (pid === undefined || pid === before) return;
     try {
@@ -27,11 +28,20 @@ async function niceValuesDuring(job: () => Promise<unknown>): Promise<number[]> 
     } catch {
       // gone between polls
     }
-  }, 2);
+  };
+  // Sampled once every event-loop turn while the job runs.
+  let sampling = true;
+  const sampler = (async () => {
+    while (sampling) {
+      sample();
+      await nextTurn();
+    }
+  })();
   try {
     await job();
   } finally {
-    clearInterval(sampler);
+    sampling = false;
+    await sampler;
   }
   return [...seen];
 }

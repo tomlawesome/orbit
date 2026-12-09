@@ -609,6 +609,7 @@ describe("runDocumentMaintenanceCycle — phase order", () => {
 
   it("skips reconciliation inside its fifteen-minute interval and runs it once the interval passes", async () => {
     (globalThis as Record<string, unknown>).__orbitDocumentWorkerLastReconciliationAt =
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       new Date(Date.now() - 14 * 60_000).toISOString();
     await runDocumentMaintenanceCycle();
     expect(mocks.steps).not.toContain("portableArchives.reconcile");
@@ -616,6 +617,7 @@ describe("runDocumentMaintenanceCycle — phase order", () => {
 
     mocks.steps.length = 0;
     (globalThis as Record<string, unknown>).__orbitDocumentWorkerLastReconciliationAt =
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       new Date(Date.now() - 16 * 60_000).toISOString();
     await runDocumentMaintenanceCycle();
     expect(mocks.steps).toContain("portableArchives.reconcile");
@@ -1501,6 +1503,7 @@ describe("reconcileDocumentStorage", () => {
   });
 
   it("deletes only unreferenced storage older than a day, in all three namespaces", async () => {
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     const old = new Date(Date.now() - 25 * 60 * 60 * 1_000);
     const fresh = new Date();
     world.reconcileRecords = [{

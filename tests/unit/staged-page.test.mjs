@@ -109,10 +109,8 @@ describe("loadStagedPage", () => {
     it("does not read a body with no end in full: it answers busy or undrawable from what is within the limit", async () => {
       const { pulled, response } = endless();
       fetched.mockResolvedValueOnce(response);
-      const result = await Promise.race([
-        loadStagedPage("href"),
-        new Promise((resolve) => setTimeout(() => resolve({ kind: "hung" }), 3_000)),
-      ]);
+      // A body read to its end never returns; the test's own limit fails it.
+      const result = await loadStagedPage("href");
       expect(["busy", "undrawable"]).toContain(/** @type {{ kind: string }} */ (result).kind);
       expect(pulled.bytes).toBeLessThanOrEqual(STAGED_PAGE_ERROR_BODY_MAX_BYTES + 8 * CHUNK);
     });
