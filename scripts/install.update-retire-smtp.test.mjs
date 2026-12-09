@@ -31,7 +31,7 @@ import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { copyInstalledFolder, makePreprovisionedDeployment, makeTarget, recognisedVolume, runInstall } from "./install-test-support.mjs";
+import { copyInstalledFolder, makePreprovisionedDeployment, makeTarget, recognisedVolume, runInstall, treeSnapshot } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS, hookTimeout: PROCESS_TEST_TIMEOUT_MS });
 
@@ -290,11 +290,18 @@ describe("install.sh --plain --update: retire the SMTP lines (#1817)", () => {
       const targetDir = installedFolder();
       // Settle the folder with one update, then compare the next against it.
       expect(update(targetDir, line("imported", true)).status).toBe(0);
-      const before = snapshot(targetDir);
+      // The first update's own backup is in the folder now.
+      const files = (tree) => Object.fromEntries(Object.entries(tree).filter(([path]) => !path.startsWith(".orbit-files/")));
+      const before = files(treeSnapshot(targetDir));
       const result = update(targetDir, line("imported", true));
       expect(result.status).toBe(0);
       expect(completionLines(result)).toEqual([]);
-      expect(snapshot(targetDir)).toBe(before);
+      // #1985: the one thing this update adds is its own backup, backups/orbit-*.tar; every other entry is unchanged byte for byte and mode for mode.
+      const after = files(treeSnapshot(targetDir));
+      for (const [path, state] of Object.entries(before)) expect(after[path], path).toBe(state);
+      const added = Object.keys(after).filter((path) => !(path in before));
+      expect(added).toHaveLength(1);
+      expect(added[0]).toMatch(/^backups\/orbit-\d{8}-\d{6}\.tar$/u);
       expect(result.stdout).not.toMatch(/SMTP|Outgoing mail/u);
     });
 

@@ -192,6 +192,7 @@ describe("install.sh: a service that is not running at the deadline rolls a fres
     const { targetDir, stateDir, environment, before } = recoveryFixture();
     const result = runInstall(targetDir, {
       ...environment,
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2",
       FAKE_PROBE_FAIL: service,
       FAKE_CONTAINERS: JSON.stringify({ [service]: facts }),
     });
@@ -219,6 +220,7 @@ describe("install.sh: a service still running at the deadline is left in place (
     const { targetDir, stateDir, environment } = recoveryFixture();
     const result = runInstall(targetDir, {
       ...environment,
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2",
       FAKE_PROBE_FAIL: service,
       FAKE_CONTAINERS: JSON.stringify({ [service]: { status: "running", health: "starting" } }),
     });
@@ -261,6 +263,8 @@ describe("install.sh: an optional service never fails the install (#1456 decisio
     const result = runInstall(targetDir, {
       ...environment,
       ...(profile ? { FAKE_OUTCOME_PATCH: JSON.stringify({ profile }) } : {}),
+      // 15 s, not 2: the required services must still come up inside this bound under load while the optional one never does (#2079).
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "15",
       FAKE_PROBE_FAIL: `orbit-${component}`,
       FAKE_CONTAINERS: JSON.stringify({ [`orbit-${component}`]: facts }),
     });

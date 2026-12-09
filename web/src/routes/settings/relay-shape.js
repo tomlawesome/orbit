@@ -19,7 +19,7 @@ export const READY_WORDS = "your address is ready · check the address you send 
 export const ARMED_WORDS = "your old address keeps collecting for 14 days, so mail already on its way still arrives";
 export const NOTHING_YET = "nothing yet · forward one to try";
 /* #1810 W-R1: the relay read failed. Said in place of the tab's parts, with its own `try again`. */
-export const RELAY_NOT_READ = "not shown — Orbit could not reach your relay";
+export const RELAY_NOT_READ = "Orbit couldn't read your relay — reload to try again";
 const UNCHECKED = "no checked sending address";
 
 /**
@@ -38,7 +38,7 @@ export function relayShape(relay) {
   const usable = mailbox && relay.status !== UNCHECKED;
   const paused = relay.ingest === "paused";
   /* `not listening` with no address is the server saying the mailbox is not
-     set up; `relay unavailable` is Orbit failing to read it, and gets no guide. */
+     set up; `relay not read` is Orbit failing to read it, and gets no guide. */
   const unset = !mailbox && /not listening/iu.test(relay.status);
   if (!mailbox) return { unavailable, mailbox, usable, unset, status: relay.status, tone: "quiet", dish: "off" };
   if (paused) return { unavailable, mailbox, usable, unset, status: "paused · not collecting", tone: "warm", dish: "still" };

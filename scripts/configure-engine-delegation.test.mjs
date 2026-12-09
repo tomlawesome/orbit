@@ -436,6 +436,32 @@ describe("exit codes", () => {
   });
 });
 
+// #1999 (note 73480): configure.sh passes --set-deployment-profile to the engine as before (the delegation row above
+// still holds), and the engine's command refuses a local-model profile: exit 1, one plain line, nothing written.
+describe("configure.sh --set-deployment-profile ai|full is refused (#1999)", () => {
+  const REFUSAL = "orbit: local-model profiles are not offered yet; choose standard or processing.";
+  const baseEnv = `ORBIT_CONFIG_SCHEMA_VERSION=1\nORBIT_IMAGE=${LOCAL_IMAGE}\nCOMPOSE_PROFILES=\nTIKA_URL=\nOLLAMA_MODEL=\n`;
+
+  it.each([
+    ["ai", "llama3:8b"],
+    ["full", "llama3.2:3b"],
+  ])("%s MODEL: exit 1, the exact line on stderr, .env-orbit untouched", (preset, model) => {
+    const targetDir = makeFixture({ envFile: baseEnv });
+    const before = readFileSync(join(targetDir, ".env-orbit"), "utf8");
+    const result = run(targetDir, ["--set-deployment-profile", preset, model]);
+    expect(result.status).toBe(1);
+    expect(result.stderr.split("\n")).toContain(REFUSAL);
+    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toBe(before);
+  });
+
+  it("processing still works through the same route", () => {
+    const targetDir = makeFixture({ envFile: baseEnv });
+    const result = run(targetDir, ["--set-deployment-profile", "processing"]);
+    expect(result.status).toBe(0);
+    expect(readFileSync(join(targetDir, ".env-orbit"), "utf8")).toContain("COMPOSE_PROFILES=processing\n");
+  });
+});
+
 // #1170: ClamAV is optional, on by default. `configure.sh --set-scanner on|off`
 // is the documented switch; DOCUMENT_SCAN_MODE is the source of truth and the
 // docker-compose.scanner-off.yml entry in COMPOSE_FILE follows it.

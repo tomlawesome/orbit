@@ -61,11 +61,11 @@ describe("pty deadline reporting", () => {
       .toThrow(/runUnderPty: the pty child was killed after its 250ms deadline without exiting/u);
   });
 
-  it("says the failure is a hang or a slow runner, not a wrong exit status", () => {
+  it("says the failure is a hang, not a wrong exit status", () => {
     const result = runUnderPty("sleep 30", { timeout: 250 });
 
     expect(() => failOnPtyDeadline(result, { label: "driver", deadlineMs: 250 }))
-      .toThrow(/hang or a slow runner, not a wrong exit status/u);
+      .toThrow(/This is a hang, not a wrong exit status/u);
   });
 
   it("carries the output captured before the kill, so the stall can be located", () => {

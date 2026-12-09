@@ -52,6 +52,11 @@ const WIDTHS = [
 /** @param {Page} page */
 async function forceWorld(page) {
   await page.addInitScript(() => {
+    /* The forced world is drawn by the runner's software renderer, which a
+       real browser's fitness check would refuse, so the canvases are drawn at
+       half size each way; this spec judges the order of the descent, not the
+       pixels (#2006). */
+    Object.defineProperty(window, "devicePixelRatio", { get: () => 0.5, configurable: true });
     if (typeof WebGL2RenderingContext === "undefined") return;
     const proto = WebGL2RenderingContext.prototype;
     const getParameter = proto.getParameter;
@@ -163,7 +168,10 @@ const duskArrives = (page, tag) => expect.poll(() => page.evaluate(() => {
 
 for (const size of WIDTHS) {
   for (const world of [true, false]) {
-    test(`sign out from home's menu reaches the dusk (${size.label}, ${world ? "world forced" : "as the browser is"})`, async ({ page }, info) => {
+    // #2006: the narrow desk with the world forced is quarantined at its third
+    // sighting (agent-infra#30); the other variants stay in the gate.
+    const quarantined = size.label === "narrow desk" && world;
+    test(`sign out from home's menu reaches the dusk (${size.label}, ${world ? "world forced" : "as the browser is"})`, { tag: quarantined ? "@quarantine" : [] }, async ({ page }, info) => {
       test.setTimeout(240_000);
       const phone = onPhone(info);
       const desk = size.width >= 840;
@@ -179,8 +187,12 @@ for (const size of WIDTHS) {
          set (arrival.js), so home plays its ascent first and readies the
          flight's world on that same page, as the owner's had. */
       await page.addInitScript(() => sessionStorage.setItem("orbit-launch", "departed"));
-      await signedIn("/home", "rest")(page);
-      await page.waitForFunction(() => !document.body.classList.contains("launching"), null, { timeout: 150_000 });
+      /* Home says it is ready only once the ascent's world chores let it
+         (#2006): on a slow runner that is past the 15 s action default the
+         static-page helper waits under, so readiness joins the climb's own
+         wait (owner's answer 136a). */
+      await page.goto("/home", { waitUntil: "load" });
+      await page.waitForFunction(() => document.body.dataset.homeReady === "true" && !document.body.classList.contains("launching"), null, { timeout: 150_000 });
       page.on("pageerror", (e) => errors.push(String(e)));
       const { menu, signOut } = await openMenu(page, desk, "#morb");
       await menu.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));

@@ -1,0 +1,11 @@
+Update Orbit
+
+  Folder      /srv/orbit
+  Installed   v1.2.0  (build sha256:9999999999999999999999999999999999999999999999999999999999999999)
+  Update to   v1.2.3  (build sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+  Backup to   /srv/orbit/backups
+
+Orbit stops for a few minutes while a backup is taken and checked, then starts
+on the new version. If the new version is not healthy within five minutes, the
+update puts the old version back, with your settings and data as they were.
+

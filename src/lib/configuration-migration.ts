@@ -154,6 +154,9 @@ const MANAGED_ORDER = [
   "COMPOSE_PROJECT_NAME",
 ] as const;
 
+/** The keys every migration writes itself (its ManagedValues), so a file that lacks one is not missing it once migrated (#1984). */
+export const MIGRATION_MANAGED_KEYS: readonly string[] = MANAGED_ORDER;
+
 // The scratch file of a migration in flight, removed on SIGINT/SIGTERM as
 // well as on every ordinary failure (#1151 O1-R4).
 let migrationScratch: { path: string; releaseLock: () => void } | undefined;

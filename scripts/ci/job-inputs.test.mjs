@@ -566,7 +566,7 @@ describe("sharded candidates (#1546)", () => {
 
   it("shards nothing else, and screens_chromium runs alone", () => {
     const sharded = Object.entries(raw.jobs).filter(([, job]) => job.shards !== undefined).map(([name]) => name).sort();
-    // #1933 (103a): `fast` is two Vitest shards.
+    // #1933 (103a): `fast` is five Vitest shards.
     expect(sharded).toEqual(["fast", "film_webkit", "integration", "rig_chromium", "rig_firefox", "rig_webkit"]);
     expect(raw.jobs.screens_chromium.shards).toBeUndefined();
   });

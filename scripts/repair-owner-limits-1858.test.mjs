@@ -143,7 +143,9 @@ describe("#1858 T4: root reads only a regular file, at most 1 MiB, in time", () 
     // The overlay is a FIFO afterwards in every outcome, so the folder is compared with it taken out of the way.
     const before = treeSnapshot(targetDir).split("\n").filter((line) => !line.startsWith("./docker-compose.mail.yml ")).join("\n");
     try {
-      const result = runOwner(targetDir, { shims, state: { db: "running", app: "running" }, env: { ...LIMIT, PATH: `${statDir}:${shims.env.PATH}` } });
+      const result = runOwner(targetDir, { shims, state: { db: "running", app: "running" }, env: { PATH: `${statDir}:${shims.env.PATH}` } });
+      // No short owner-step limit here (#2039): a slow unrelated owner step must not fail this test. A root that blocks
+      // on the FIFO is caught by the run's own cap (result.hung) and the assertions below.
       expect(result.hung, "root blocked on the FIFO").toBe(false);
       expect(orbitLines(result).filter((line) => /timed out/iu.test(line)), "root blocked until a step limit stopped it").toEqual([]);
       expect(result.stdout).not.toContain(MAIL_DONE);

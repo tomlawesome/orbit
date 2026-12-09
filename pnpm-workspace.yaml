@@ -37,3 +37,8 @@ overrides:
   # selecting it after a postcss bump. scripts/check-override-pins.mjs fails
   # the build if any override key here stops matching the lockfile.
   nanoid: 6.0.1
+  # Exact pin to the parser's own release (#1592): @actions/workflow-parser
+  # 0.3.62 asks for @actions/expressions ^0.3.62, so without this a fresh
+  # resolve could pick a newer expressions release than the parser was built
+  # and tested with. Raise both together.
+  '@actions/expressions': 0.3.62

@@ -7,6 +7,8 @@ import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 /*
  * #1584 (web-inbox-3): a failed message that was removed is never read back
  * as "not removed" when only the read of the inbox after it failed, and the
@@ -40,7 +42,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const web = createRequire(path.join(ROOT, "web/package.json"));
-const { compile } = web("svelte/compiler");
+const compile = await svelteCompile({ compiler: true });
 const url = (/** @type {string} */ file) => pathToFileURL(file).href;
 const nativeImport = (/** @type {string} */ specifier) => import(/* @vite-ignore */ specifier);
 
@@ -129,7 +131,7 @@ function load(file) {
   const out = path.join(dir, String(built.size) + "-" + path.basename(file).replace(/\.svelte$/u, "") + ".mjs");
   built.set(file, out);
   let code = readFileSync(file, "utf8");
-  if (file.endsWith(".svelte")) code = compile(code, { generate: "client", filename: file }).js.code;
+  if (file.endsWith(".svelte")) code = compile(code, { generate: "client", filename: file, dev: false }).js.code;
   const runtime = /** @type {Record<string, string>} */ (RUNTIME());
   code = code.replace(/((?:from|import)\s*\(?\s*)(["'])([^"'\n]+)\2/gu, (whole, lead, quote, spec) => {
     if (spec in runtime) return `${lead}${quote}${runtime[spec]}${quote}`;

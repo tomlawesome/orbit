@@ -617,7 +617,20 @@ variables:
   # asked for it, which is the point of a lane naming the job. `fast_docker` joined the `ci` lane's membership when
   # #950 split it out of `fast`, and `fast_checks` when #1831 did: both are the pipeline-definition change's own
   # coverage, same as before the split. `fast_coverage` (#1933) holds `fast`'s floor check, so it joins with it.
+  #
+  # One exception, and only for the two builds (#1231 amendment 2 E): where
+  # publish_rehearsal runs, its rules set ORBIT_BUILD_FOR_REHEARSAL=true on
+  # build_image and build_launcher_branch (`build_launcher` here, the name
+  # their template checks under), and they build whatever the lane says, so
+  # the rehearsal always has an image and the launcher archives. The variable
+  # is set on no other job, and this names the two builds, so every job that
+  # tests the image still stops in its lane as before.
   orbit_lane_admits() {
+    if [ "${ORBIT_BUILD_FOR_REHEARSAL:-}" = "true" ]; then
+      case "$1" in
+        build_image | build_launcher) echo "building for publish_rehearsal whatever the ${ORBIT_LANE:-full} lane says (#1231)"; return 0 ;;
+      esac
+    fi
     case "${ORBIT_LANE:-full}:$1" in
       nightly_idle:*) echo "skipped: dev has not moved since the last nightly browser run (#1412)"; return 1 ;;
       nightly_yield:*) echo "skipped: a pipeline on preview or main is running; the nightly yields to it (#1546)"; return 1 ;;
@@ -635,9 +648,11 @@ variables:
 # successfully, and every later script entry with it, because the runner
 # executes all of them in one shell. It defers to a narrow lane: a job the
 # lane named runs, and one it did not has already stopped at
-# `orbit_lane_admits`.
+# `orbit_lane_admits`. A build for publish_rehearsal (ORBIT_BUILD_FOR_REHEARSAL,
+# set by build_image's rehearsal rules alone, #1231 amendment 2 E) is never
+# out of reach: the rehearsal needs its image whatever the diff holds.
 .system_lane_gate: &system_lane_gate |
-  if [ "${ORBIT_LANE:-full}" = "full" ] && ! orbit_full_gate && [ "${ORBIT_SYSTEM:-true}" != "true" ]; then
+  if [ "${ORBIT_BUILD_FOR_REHEARSAL:-}" != "true" ] && [ "${ORBIT_LANE:-full}" = "full" ] && ! orbit_full_gate && [ "${ORBIT_SYSTEM:-true}" != "true" ]; then
     echo "skipped: no system-risk change, and this is neither a delivery push nor the promotion gate"
     exit 0
   fi
@@ -972,8 +987,18 @@ variables:
     name: docker:29.6.2-cli@sha256:be132a9f282288de4afaf63379dff75711fda0147c6b72a9df44e51841402144
     pull_policy: if-not-present
 
-# The daemon inside the job's own container, for the two jobs that stand up a
-# real deployment and then talk to it.
+# The daemon inside the job's own container, for the jobs that stand something
+# up on loopback and then talk to it: a real deployment (`acceptance`, `smoke`,
+# `launcher_install_compat` and the rest), or publish_rehearsal's disposable
+# registry (#1231 amendment 2 D).
+#
+# Most of them run on Debian or Ubuntu images; publish_rehearsal runs on the
+# Alpine docker:*-dind image. The first check below is what keeps apt-get out
+# of an Alpine job: such a job installs jq, curl and openssl itself (apk)
+# before this block, and the official image ships dockerd and the compose
+# plugin (to be confirmed by the job's first run). The cgroup lines are the
+# official dind entrypoint's own, which runs them with that image's busybox
+# xargs and sed.
 #
 # This is the one place the dind *service* pattern above cannot be used. The
 # acceptance stack publishes on 127.0.0.1 -- compose/docker-compose.acceptance.yml
@@ -1585,12 +1610,16 @@ classify:
 # reachable from either of its two files bind-mounts a checkout or tmpdir path
 # into a container, only passes a build context over the API.
 #
-# Two `parallel:` shards since #1933 (103a): the whole suite had grown to
+# `parallel:` shards since #1933 (103a): the whole suite had grown to
 # 1290-1440 s of a 30m limit on the runs note 70578 measured, so each shard
-# runs half the Vitest files and `fast_coverage` merges their coverage. A
+# runs its share of the Vitest files and `fast_coverage` merges their coverage. A
 # shard cannot be faster than its slowest file (carry-previous-release's
 # tests, 689-822 s, #1861), so this buys headroom under the same limit, not a
-# smaller one. The `node --test` guards run in shard 1 only.
+# smaller one. Five since the v0.3.11 landing: pipelines 6749 and 6844 hit
+# 30m in both of two shards, 6864 in one of three, and 6918 in one of four
+# (Vitest splits by file hash, not time), after about 5,500 s of new installer test files; the limit
+# stays (owner 45). Splitting by measured file time is the proper fix (#1861). The `node --test` guards
+# run in shard 1 only.
 fast:
   stage: fast
   extends: .node
@@ -1600,8 +1629,12 @@ fast:
   # 20m; 30m is about 1.5x that. Speeding up the slow repair and install tests
   # is #1861. This job runs test-backend.sh's `tests` phase.
   timeout: 30m
-  # Two shards (#1933 103a): `fast 1/2` and `fast 2/2`. See the note above.
-  parallel: 2
+  # Five shards (#1933 103a; more since the v0.3.11 landing outgrew two): `fast 1/5`..`fast 5/5`. See the note above.
+  parallel: 5
+  # One shard at a time within a pipeline: side by side they share one runner
+  # host's CPUs and the last ran out of time (6864, 6874; #1861). Per pipeline,
+  # so other pipelines' fast jobs do not queue behind these.
+  resource_group: fast-$CI_PIPELINE_ID
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
@@ -1621,6 +1654,8 @@ fast:
     # `vitest --changed` (#1414): with a commit the clone lacks, Vitest runs
     # nothing and exits 0.
     GIT_DEPTH: 0
+    # The cap on Vitest workers, kept below the lane's CPU count so the job does not take the whole runner (#1993); the number is in this one place.
+    ORBIT_TEST_WORKERS: "4"
   script:
     - *reach_helpers
     - orbit_lane_admits fast || exit 0
@@ -1635,6 +1670,12 @@ fast:
     # One update, one install, for all three.
     - command -v jq > /dev/null 2>&1 && command -v pdftoppm > /dev/null 2>&1 || { export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends jq poppler-utils fonts-liberation; }
     - pnpm install --frozen-lockfile
+    # The pinned cosign, for the real-cosign round trip in
+    # scripts/ci/sign-release-manifest.test.mjs, which fails rather than skips
+    # in CI (#1231 item 2): a COSIGN_VERSION bump then fails the MR, not the
+    # release. Cached in .orbit-cosign/, which .drop_to_node hands to `node`;
+    # passed on each orbit_as_node line because `su` is not relied on to carry it.
+    - export ORBIT_COSIGN="$(bash scripts/ci/ensure-cosign.sh)"
     # Everything from here runs unprivileged, because two of these tests assert
     # a permission refusal that root does not receive. See .drop_to_node.
     - *drop_to_node
@@ -1642,15 +1683,15 @@ fast:
     # The run mode (narrowed or whole suite) is `.fast_run_mode`'s, shared with
     # `fast_coverage` so both jobs decide alike. The base is also passed on the
     # command line because `su` is not relied on to carry the exported
-    # variable across. Each shard runs half the Vitest files (#1933 103a);
+    # variable across. Each shard runs a fifth of the Vitest files (#1933 103a);
     # on the whole-suite branch it writes its coverage into its Vitest blob
-    # and `fast_coverage` merges the two and runs the floor check.
+    # and `fast_coverage` merges the five and runs the floor check.
     - *fast_run_mode
     - |
       if [ -n "${ORBIT_TEST_CHANGED_BASE:-}" ]; then
-        orbit_as_node "ORBIT_TEST_CHANGED_BASE='$ORBIT_TEST_CHANGED_BASE' ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
+        orbit_as_node "ORBIT_COSIGN='$ORBIT_COSIGN' ORBIT_TEST_WORKERS='$ORBIT_TEST_WORKERS' ORBIT_TEST_CHANGED_BASE='$ORBIT_TEST_CHANGED_BASE' ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
       else
-        orbit_as_node "ORBIT_TEST_COVERAGE=true ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
+        orbit_as_node "ORBIT_COSIGN='$ORBIT_COSIGN' ORBIT_TEST_WORKERS='$ORBIT_TEST_WORKERS' ORBIT_TEST_COVERAGE=true ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
       fi
     # A narrowed run is never reuse evidence (#1414): the key does not carry
     # the run mode, so the dev push with the same tree would stand on it and
@@ -1663,7 +1704,7 @@ fast:
       fi
   # The shard's Vitest blob (blob-<index>-<count>.json, with its coverage map
   # on the whole-suite branch) for `fast_coverage`, and the evidence. No
-  # coverage/: a shard's own report is half the suite and would mislead.
+  # coverage/: a shard's own report is part of the suite and would mislead.
   # Eight days, one past the seven-day reuse window, so a shard that a later
   # pipeline stands on still has a blob to fetch (fast-coverage-blobs.sh).
   artifacts:
@@ -1721,7 +1762,7 @@ fast_coverage:
     # Vitest and the v8 coverage provider only; see browser_report.
     - pnpm install --frozen-lockfile --ignore-scripts
     - *drop_to_node
-    - bash scripts/ci/fast-coverage-blobs.sh 2
+    - bash scripts/ci/fast-coverage-blobs.sh 5
     # --reporter=dot replaces the test reporters for this run only: progress
     # lines for ~930 files that run nowhere would mean nothing. The coverage
     # reporters are the config's and write coverage/ as before.
@@ -1816,7 +1857,7 @@ fast_checks:
 # `fast` used to carry for both.
 #
 # No `--coverage`: the ratchet floors in vitest.config.ts are measured once,
-# in `fast_coverage`, on the merged coverage of `fast`'s two shards (#1933),
+# in `fast_coverage`, on the merged coverage of `fast`'s five shards (#1933),
 # and nothing here feeds that merge. Neither src/lib file's own coverage
 # contribution is currently double-counted or dropped in a way verified
 # against a live pipeline -- watch the first real run after this split for a
@@ -3212,6 +3253,53 @@ integration:
     expire_in: 7 days
     when: on_success
 
+# The publish path (#1231): every file the publish stage's scripts are, read
+# or check. A merge request into `dev` that changes one of them runs
+# publish_rehearsal, and build_image and build_launcher_branch with it (merge
+# requests into `preview` and `hotfix/*` run all three whatever they change).
+# One list, used by the rehearsal's rules below, so the jobs cannot disagree.
+# Here, above build_image, because YAML defines an anchor before its first use.
+.publish_path: &publish_path
+  - ".gitlab-ci.yml"
+  - "scripts/ci/**/*"
+  - "scripts/release-metadata-patterns.sh"
+  - "scripts/supply-chain-policy.mjs"
+  - ".github/supply-chain-policy.json"
+  - "launcher/pin.json"
+  - "cosign.pub"
+  - "scripts/install.sh"
+  - "scripts/get-orbit.sh"
+  - "Dockerfile"
+
+# Where publish_rehearsal runs (#1231 amendment 2 E): every merge request into
+# `preview` or `hotfix/*`, and any other merge request that changes the publish
+# path. Its skips (back-merge, batch intake, never a push or a schedule) are its
+# own; these are its three run rules.
+#
+# Where the rehearsal runs, the image is built: build_image and
+# build_launcher_branch take the same three rules, after their skips and before
+# any other rule that can run them, each setting ORBIT_BUILD_FOR_REHEARSAL so
+# their lane and reach guards (`orbit_lane_admits`, `*system_lane_gate`) let
+# the build through in any lane. Two written copies, because YAML cannot add a
+# key to an aliased list item and the variable belongs on the two builds only;
+# scripts/ci/publish-rehearsal-ci.test.mjs holds their `if` and `changes` equal.
+.rehearsal_rules: &rehearsal_rules
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME =~ /^hotfix\//
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    changes:
+      paths: *publish_path
+
+.rehearsal_build_rules: &rehearsal_build_rules
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+    variables: { ORBIT_BUILD_FOR_REHEARSAL: "true" }
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME =~ /^hotfix\//
+    variables: { ORBIT_BUILD_FOR_REHEARSAL: "true" }
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    changes:
+      paths: *publish_path
+    variables: { ORBIT_BUILD_FOR_REHEARSAL: "true" }
+
 # Builds the image once and hands it on as a tarball, so `smoke`,
 # `repair_journeys` and `record_image` all exercise and publish the same
 # bytes rather than three builds of the same source. The old workflow rebuilds
@@ -3226,11 +3314,17 @@ build_image:
   environment:
     name: ci-read-tokens
     action: prepare
+  # The rehearsal's three rules come before every rule that can run the job,
+  # so wherever publish_rehearsal runs this build carries
+  # ORBIT_BUILD_FOR_REHEARSAL and builds in any lane (#1231 amendment 2 E).
+  # They match merge requests only, so `*not_scheduled` after them changes
+  # nothing for them.
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
     - *not_on_main_push
+    - *rehearsal_build_rules
     - *nightly_browsers
     - *not_scheduled
     - when: on_success
@@ -4365,6 +4459,63 @@ upgrade_cell:
     expire_in: 7 days
     when: always
 
+# The rollback cell (#1987, note 74182 decision 10): latest-1 x plain, updated
+# to a fixture whose application never starts, so the update must roll back to
+# the earlier release with its data (scripts/ci/upgrade-cell-rollback.sh). Same
+# daemon, rules and skip as upgrade_cell. 8 minutes (owner, #1987); one local
+# run as CI runs it took 172 s.
+upgrade_cell_rollback:
+  stage: acceptance
+  extends: .privileged_runner
+  image: $ORBIT_ACCEPTANCE_IMAGE
+  timeout: 8m
+  allow_failure: false
+  needs:
+    - job: classify
+      artifacts: true
+    - job: build_image
+      artifacts: true
+  variables:
+    # As in upgrade_cell: /builds is a real volume, which the in-job daemon
+    # bind-mounts the installer target from.
+    RUNNER_TEMP: $CI_BUILDS_DIR/orbit-runner-temp
+    IMAGE_NAME: tomlawesome/orbit
+    ORBIT_RUN_ID: $CI_PIPELINE_ID
+    ORBIT_RUN_ATTEMPT: $CI_JOB_ID
+    SLOT: latest-1
+    SHAPE: rollback
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"
+      changes:
+        paths: *upgrade_cell_paths
+        compare_to: refs/heads/dev
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//
+    - when: never
+  script:
+    - *reach_helpers
+    - orbit_lane_admits upgrade_cell_rollback || exit 0
+    - |
+      if [ "${UPGRADE_CELLS:-}" = "skip" ]; then
+        echo "upgrade-cell SKIP version=${ORBIT_UPGRADE_SLOT_LATEST_1:--} shape=rollback reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
+        exit 0
+      fi
+    - *docker_in_job
+    - mkdir -p "$RUNNER_TEMP"
+    - bash scripts/ci/upgrade-cell-rollback.sh
+  after_script:
+    - *docker_in_job_teardown
+  artifacts:
+    paths:
+      - upgrade-cells/
+    reports:
+      junit: upgrade-cells/*.xml
+    expire_in: 7 days
+    when: always
+
 # The launcher half of the matrix (#1647f, #1666): the plain shape updated
 # through the launcher, with its own budget (owner, #1647 38a). Runs
 # scripts/ci/upgrade-cell-launcher.sh, which drives the launcher's
@@ -4685,14 +4836,18 @@ build_launcher:
 # into `preview`, whatever it changes, because upgrade_cell_launcher runs there
 # and needs this build (#1727 D-F2/D-F5). The rule sits here rather than in
 # the shared .launcher_branch_rules, so launcher_install_compat does not start
-# running on every promotion.
+# running on every promotion. That rule is now one of publish_rehearsal's
+# three (#1231 amendment 2 E, `.rehearsal_build_rules`): it needs these
+# archives on every merge request into `preview` and `hotfix/*`, and on any
+# other merge request that changes the publish path, and with
+# ORBIT_BUILD_FOR_REHEARSAL set the build runs in any lane.
 build_launcher_branch:
   extends: .build_launcher
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+    - *rehearsal_build_rules
     - *launcher_branch_rules
 
 launcher_install_compat:
@@ -5347,6 +5502,87 @@ publish_channel:
       set -eu
       echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
       bash scripts/ci/publish-channel.sh
+
+# The publish rehearsal (#1231, architecture ruling 2026-11-27 and its
+# amendments): the publish stage's own scripts -- publish-image,
+# gitlab-record-tested-image, attest-tested-image, write-release-manifest,
+# sign-release-manifest, publish-channel -- run end to end, unchanged, against
+# a disposable registry on loopback and a throwaway key made in the job, so a
+# preview push is never the first run of any of them (v0.3.0 failed twice in
+# scripts only that push ran, #1228, #1230). Everything is in
+# scripts/ci/publish-rehearsal.sh, driven by scripts/ci/publish-rehearsal.test.mjs.
+#
+# Merge requests only, and never a push, so it never sits in a pipeline that
+# publishes: into `preview` and `hotfix/*` always, and into anything else
+# (`dev`) when the publish path changed (`.rehearsal_rules`). Never on a merge
+# request into a batch, where no image is built (amendment A), and no manual
+# fallback (amendment B). build_image and build_launcher_branch take the same
+# three rules and build wherever this runs, whatever the lane (amendment 2 E),
+# so a merge request that changes only the pipeline is rehearsed too. The
+# driver still fails if it is handed no image.
+#
+# Its own Docker daemon, in its own container (amendment 2 D): `.privileged_runner`
+# and `*docker_in_job`, as `acceptance` does, not the dind service. A daemon
+# in a service container would publish the registry's 127.0.0.1 port in the
+# service's network namespace, out of reach of cosign, `docker buildx
+# imagetools` and curl, which run here. The image is the docker:29.6.2-dind
+# the service pins, by the same digest: it carries the daemon, the client and
+# buildx, and is Alpine, so `apk_add` installs the rest, and installs jq, curl
+# and openssl before `*docker_in_job` looks for them (it reaches for apt-get
+# otherwise, which this image lacks). Its entrypoint is cleared so the job
+# shell starts directly, not through the image's daemon wrapper. Not proven
+# until the job's first run: `*docker_in_job` had only run on Debian-based
+# images before this one.
+#
+# No signing key, no environment and no registry login, and the only
+# registry it writes to is thrown away with the job. The job's own
+# short-lived token and project variables that are neither protected nor
+# scoped to an environment still reach it, as they reach every job; nothing
+# here reads them. The registry image is the pipeline-wide ORBIT_INSTALLER_REGISTRY_IMAGE,
+# which the driver requires rather than holding a pin of its own.
+publish_rehearsal:
+  stage: publish
+  extends: .privileged_runner
+  image:
+    name: docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659
+    pull_policy: if-not-present
+    entrypoint: [""]
+  timeout: 15m
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - *not_on_main_push
+    - *not_scheduled
+    - *rehearsal_rules
+  needs:
+    - job: build_image
+      artifacts: true
+    - job: build_launcher_branch
+      artifacts: true
+    # Its SBOM goes into the attestation when it ran, as in sign_evidence.
+    # Where it skipped it hands over none, and the driver attests without one.
+    - job: supply_chain_image
+      artifacts: true
+      optional: true
+  variables:
+    # The manifest writer lists the stable tags (#1667), as in record_image.
+    GIT_DEPTH: 0
+  before_script:
+    - *apk_retry
+    # openssl for the manifest's second signature check; curl for the
+    # registry's readiness and the pinned cosign; nodejs and git for the
+    # writer's stable-tag lists and the evidence verifier; jq, curl and
+    # openssl are also what `*docker_in_job` checks for first.
+    - apk_add bash curl jq openssl nodejs git
+  script:
+    - *docker_in_job
+    - bash scripts/ci/publish-rehearsal.sh
+  after_script:
+    # The driver removes its registry container itself; this stops the
+    # daemon and removes its store from /builds (#823), last, as every job
+    # that starts an in-job daemon does.
+    - *docker_in_job_teardown
 
 # The release handoff (#1824): GitLab pushes what GitHub needs to publish this
 # commit, so GitHub's workflows never connect to GitLab (owner ruling

@@ -51,9 +51,9 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 function present(...ids) {
   mkdirSync(join(root, ".vitest", "blob"), { recursive: true });
-  for (const i of ids) writeFileSync(join(root, ".vitest", "blob", `blob-${i}-2.json`), `{"local":${i}}`);
+  for (const i of ids) writeFileSync(join(root, ".vitest", "blob", `blob-${i}-5.json`), `{"local":${i}}`);
 }
-function run(env = {}, args = ["2"]) {
+function run(env = {}, args = ["5"]) {
   const clean = { ...process.env };
   for (const k of Object.keys(clean)) if (/^ORBIT_REUSE/u.test(k)) delete clean[k];
   const r = spawnSync("bash", ["scripts/ci/fast-coverage-blobs.sh", ...args], {
@@ -77,49 +77,52 @@ const curlLog = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
 const blobs = () => (existsSync(join(root, ".vitest", "blob")) ? readdirSync(join(root, ".vitest", "blob")).sort() : []);
 
 describe("fast-coverage-blobs.sh (#1933)", () => {
-  it("succeeds without fetching when both shards left their blob here", () => {
-    present(1, 2);
+  it("succeeds without fetching when all five shards left their blob here", () => {
+    present(1, 2, 3, 4, 5);
     const r = run();
     expect(r.status, r.stderr).toBe(0);
     expect(curlLog()).toBe("");
-    expect(blobs()).toEqual(["blob-1-2.json", "blob-2-2.json"]);
+    expect(blobs()).toEqual(["blob-1-5.json", "blob-2-5.json", "blob-3-5.json", "blob-4-5.json", "blob-5-5.json"]);
   });
 
   it("fetches a reused shard's blob by job id with the job token, keeping the local one", () => {
-    present(1);
-    const r = run({ ORBIT_REUSE_FAST_2_2: "777" });
+    present(1, 3, 4, 5);
+    const r = run({ ORBIT_REUSE_FAST_2_5: "777" });
     expect(r.status, r.stderr).toBe(0);
     const calls = curlLog();
-    expect(calls).toContain(`${API}/projects/42/jobs/777/artifacts/.vitest/blob/blob-2-2.json`);
+    expect(calls).toContain(`${API}/projects/42/jobs/777/artifacts/.vitest/blob/blob-2-5.json`);
     expect(calls).toContain("JOB-TOKEN: job-token-not-real");
     expect(calls).not.toContain("jobs/1");
-    expect(blobs()).toEqual(["blob-1-2.json", "blob-2-2.json"]);
-    expect(readFileSync(join(root, ".vitest", "blob", "blob-1-2.json"), "utf8")).toBe('{"local":1}');
-    expect(readFileSync(join(root, ".vitest", "blob", "blob-2-2.json"), "utf8")).toContain("jobs/777/");
+    expect(blobs()).toEqual(["blob-1-5.json", "blob-2-5.json", "blob-3-5.json", "blob-4-5.json", "blob-5-5.json"]);
+    expect(readFileSync(join(root, ".vitest", "blob", "blob-1-5.json"), "utf8")).toBe('{"local":1}');
+    expect(readFileSync(join(root, ".vitest", "blob", "blob-2-5.json"), "utf8")).toContain("jobs/777/");
   });
 
-  it("fetches both blobs when both shards stood on earlier runs, each by its own job id", () => {
-    const r = run({ ORBIT_REUSE_FAST_1_2: "101", ORBIT_REUSE_FAST_2_2: "202" });
+  it("fetches all five blobs when every shard stood on an earlier run, each by its own job id", () => {
+    const r = run({ ORBIT_REUSE_FAST_1_5: "101", ORBIT_REUSE_FAST_2_5: "202", ORBIT_REUSE_FAST_3_5: "303", ORBIT_REUSE_FAST_4_5: "404", ORBIT_REUSE_FAST_5_5: "505" });
     expect(r.status, r.stderr).toBe(0);
-    expect(curlLog()).toContain("jobs/101/artifacts/.vitest/blob/blob-1-2.json");
-    expect(curlLog()).toContain("jobs/202/artifacts/.vitest/blob/blob-2-2.json");
-    expect(blobs()).toEqual(["blob-1-2.json", "blob-2-2.json"]);
+    expect(curlLog()).toContain("jobs/101/artifacts/.vitest/blob/blob-1-5.json");
+    expect(curlLog()).toContain("jobs/202/artifacts/.vitest/blob/blob-2-5.json");
+    expect(curlLog()).toContain("jobs/303/artifacts/.vitest/blob/blob-3-5.json");
+    expect(curlLog()).toContain("jobs/404/artifacts/.vitest/blob/blob-4-5.json");
+    expect(curlLog()).toContain("jobs/505/artifacts/.vitest/blob/blob-5-5.json");
+    expect(blobs()).toEqual(["blob-1-5.json", "blob-2-5.json", "blob-3-5.json", "blob-4-5.json", "blob-5-5.json"]);
   });
 
   it("reads the stood-on job id from .orbit-reuse/reuse.env as well as the environment", () => {
-    present(1);
+    present(1, 3, 4, 5);
     mkdirSync(join(root, ".orbit-reuse"));
-    writeFileSync(join(root, ".orbit-reuse", "reuse.env"), "ORBIT_REUSE_FAST_2_2=555\n");
+    writeFileSync(join(root, ".orbit-reuse", "reuse.env"), "ORBIT_REUSE_FAST_2_5=555\n");
     const r = run();
     expect(r.status, r.stderr).toBe(0);
-    expect(curlLog()).toContain("jobs/555/artifacts/.vitest/blob/blob-2-2.json");
+    expect(curlLog()).toContain("jobs/555/artifacts/.vitest/blob/blob-2-5.json");
   });
 
-  it("fails clearly when a shard left no blob and stood on no earlier run", () => {
-    present(1);
+  it("fails clearly when the fifth shard left no blob and stood on no earlier run", () => {
+    present(1, 2, 3, 4);
     const r = run();
     expect(r.status).toBe(1);
-    expect(r.stderr).toMatch(/2\/2/u);
+    expect(r.stderr).toMatch(/5\/5/u);
     expect(r.stderr).toMatch(/no blob/iu);
     expect(r.stderr).toContain("ORBIT_REUSE=off");
     expect(r.stderr).toContain("ci: rerun");
@@ -128,28 +131,28 @@ describe("fast-coverage-blobs.sh (#1933)", () => {
   it("fails when no blob exists at all", () => {
     const r = run();
     expect(r.status).toBe(1);
-    expect(r.stderr).toMatch(/1\/2/u);
+    expect(r.stderr).toMatch(/1\/5/u);
   });
 
   it("fails, naming the shard, when the stood-on job's artefact is gone", () => {
-    present(1);
-    const r = run({ ORBIT_REUSE_FAST_2_2: "777", STUB_GONE: "777" });
+    present(1, 3, 4, 5);
+    const r = run({ ORBIT_REUSE_FAST_2_5: "777", STUB_GONE: "777" });
     expect(r.stderr).not.toContain("No such file");
     expect(r.status).not.toBe(0);
-    expect(r.stderr).toMatch(/2\/2/u);
-    expect(blobs()).not.toContain("blob-2-2.json");
+    expect(r.stderr).toMatch(/2\/5/u);
+    expect(blobs()).not.toContain("blob-2-5.json");
   });
 
   it("never sends the reuse token", () => {
-    present(1);
-    const r = run({ ORBIT_REUSE_FAST_2_2: "777", ORBIT_REUSE_TOKEN: "reuse-token-not-real" });
+    present(1, 3, 4, 5);
+    const r = run({ ORBIT_REUSE_FAST_2_5: "777", ORBIT_REUSE_TOKEN: "reuse-token-not-real" });
     expect(r.status, r.stderr).toBe(0);
     expect(curlLog()).not.toContain("reuse-token-not-real");
     expect(r.stdout + r.stderr).not.toContain("reuse-token-not-real");
   });
 
   it("fails when the blob count differs from the shard count (a stray extra copy)", () => {
-    present(1, 2);
+    present(1, 2, 3, 4, 5);
     writeFileSync(join(root, ".vitest", "blob", "blob-1-3.json"), "{}");
     const r = run();
     expect(r.stderr).not.toContain("No such file");
@@ -157,10 +160,18 @@ describe("fast-coverage-blobs.sh (#1933)", () => {
     expect(r.stderr).toMatch(/blob/iu);
   });
 
+  it("a four-blob set is not enough when the count is 5 (it must not assume four)", () => {
+    mkdirSync(join(root, ".vitest", "blob"), { recursive: true });
+    for (const i of [1, 2, 3, 4]) writeFileSync(join(root, ".vitest", "blob", `blob-${i}-5.json`), "{}");
+    const r = run({}, ["5"]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/5\/5/u);
+  });
+
   it("takes the shard count from its argument", () => {
     mkdirSync(join(root, ".vitest", "blob"), { recursive: true });
-    for (const i of [1, 2, 3]) writeFileSync(join(root, ".vitest", "blob", `blob-${i}-3.json`), "{}");
-    const r = run({}, ["3"]);
+    for (const i of [1, 2, 3, 4]) writeFileSync(join(root, ".vitest", "blob", `blob-${i}-4.json`), "{}");
+    const r = run({}, ["4"]);
     expect(r.status, r.stderr).toBe(0);
   });
 });

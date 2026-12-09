@@ -316,6 +316,47 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
 .mission-page .card.rotation .since{margin-left:auto;font:0.65625rem var(--mono);color:var(--accent-text)}
 .mission-page .card.rotation .rotationwords{font:0.75rem/1.6 var(--mono);color:var(--ink-mid);max-width:74ch}
 
+/* THE RECOVERY-BUNDLE LINE (#1508, ruling note 72833 §2): the danger line's
+   shape (household.css, .dangercard) in the warm tokens, first in the grid.
+   At rest it is a line: the rule, the heading and the acts on the heading
+   line, with one sentence under it. */
+.mission-page .card.warncard{position:relative;overflow:hidden;
+                 border:1.5px solid var(--warm);padding:15px 22px 17px}
+/* the wash — one flat plane of the same amber, laid under the panel */
+.mission-page .warncard::after{content:"";position:absolute;inset:0;border-radius:inherit;
+                   background:var(--warm);opacity:.085;pointer-events:none}
+/* the light packs need more of it before the amber is felt rather than seen */
+[data-theme=clouds] .mission-page .warncard::after,
+[data-theme=dawn] .mission-page .warncard::after{opacity:.12}
+/* the rule — chart-pen ticks, hard edges only, along the top */
+.mission-page .warncard::before{content:"";position:absolute;left:0;right:0;top:0;height:6px;
+                    pointer-events:none;opacity:.9;
+                    background:repeating-linear-gradient(115deg,
+                      var(--warm) 0 2px, transparent 2px 6px)}
+.mission-page .warncard>*{position:relative;z-index:1}
+
+.mission-page .warnhead{display:flex;align-items:center;gap:11px;margin-bottom:11px}
+.mission-page .warncard h2{color:var(--warm-text);letter-spacing:.2em;font-weight:600}
+.mission-page .warnhead svg{flex:none;fill:none;stroke:var(--warm);stroke-width:1.5;
+                stroke-linecap:round;stroke-linejoin:round}
+.mission-page .warnhead .spacer{margin-left:auto}
+
+.mission-page .warncard p{font-size:0.8125rem;color:var(--ink-mid);max-width:none;line-height:1.62}
+
+/* the acts: amber on the outside at rest, a wash under the words once armed.
+   Both keep the 44px floor (ADR-0039 §6). */
+.mission-page .warnhead :is(a,button){display:inline-flex;align-items:center;min-height:44px;
+           font:600 0.6875rem var(--mono);letter-spacing:.15em;text-transform:uppercase;
+           color:var(--warm-text);background:none;border:1.5px solid var(--warm);
+           border-radius:9px;padding:0 16px;cursor:pointer;text-decoration:none;
+           transition:background .15s,color .15s,border-color .15s}
+.mission-page .warnhead :is(a,button):hover,.mission-page .warnhead button.armed{
+           background:color-mix(in srgb,var(--warm) 15%,transparent)}
+@media (prefers-reduced-motion:reduce){.mission-page .warnhead :is(a,button){transition:none}}
+@media (max-width:880px){
+  .mission-page .warnhead{flex-wrap:wrap}
+}
+
 /* SIGN-IN PROVIDERS (#1676, ADR-0041 §6), from design/v19/provider-removal/
  * round-3/t-the-one-line.html. The card is the page's own parts (.kv, .mailboxform,
  * .adminproblem); only their placing is here. */

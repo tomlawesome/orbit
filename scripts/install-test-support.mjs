@@ -6,7 +6,6 @@
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
-  appendFileSync,
   chmodSync,
   copyFileSync,
   existsSync,
@@ -108,6 +107,38 @@ for (const asset of deploymentAssets) {
   copyFileSync(join(repositoryRoot, deploymentAssetSource(asset)), join(assetsRoot, asset));
 }
 
+// #1985: what the update's records and files copy look like right now, read
+// from the folder the process runs in. Shared by the fake docker and the fake
+// backup.sh (plain JavaScript, no backticks or template syntax: it is pasted
+// into both). FAKE_RECORD_TRACE=1 makes the fake docker append this to
+// record-trace.jsonl on every call, so a test reads the states in order.
+const recordSnapshotSource = `
+function recordSnapshot() {
+  const root = "orbit-install-backups";
+  const found = {};
+  let stamps = [];
+  try { stamps = fs.readdirSync(root); } catch { return found; }
+  for (const stamp of stamps) {
+    const dir = root + "/" + stamp;
+    let names = [];
+    try { names = fs.readdirSync(dir).sort(); } catch { continue; }
+    const entry = { names, files: null, filesEnv: null };
+    for (const name of names) {
+      if (!name.startsWith("update-record")) continue;
+      try {
+        entry[name] = { content: fs.readFileSync(dir + "/" + name, "utf8"), mode: (fs.lstatSync(dir + "/" + name).mode & 0o777).toString(8) };
+      } catch {}
+    }
+    if (names.includes("files")) {
+      try { entry.files = fs.readdirSync(dir + "/files").sort(); } catch {}
+      try { entry.filesEnv = fs.readFileSync(dir + "/files/.env-orbit", "utf8"); } catch {}
+    }
+    found[stamp] = entry;
+  }
+  return found;
+}
+`;
+
 // The fake docker. Every call is appended to FAKE_CALL_LOG as
 // "docker <args>"; the engine run's own argv and environment go to
 // FAKE_ENGINE_LOG as JSON.
@@ -119,6 +150,11 @@ const argv = process.argv.slice(2);
 if (argv[0] === "--") argv.shift();
 const env = process.env;
 if (env.FAKE_CALL_LOG) fs.appendFileSync(env.FAKE_CALL_LOG, "docker " + argv.join(" ") + "\\n");
+${recordSnapshotSource}
+// #1985 (opt-in): the update record and files copy as they stood at this call.
+if (env.FAKE_RECORD_TRACE === "1" && env.FAKE_STATE_DIR) {
+  fs.appendFileSync(env.FAKE_STATE_DIR + "/record-trace.jsonl", JSON.stringify({ call: "docker " + argv.join(" "), records: recordSnapshot() }) + "\\n");
+}
 const out = (text) => process.stdout.write(text);
 const json = (name, fallback) => (env[name] ? JSON.parse(env[name]) : fallback);
 const flagValue = (flag) => {
@@ -127,6 +163,39 @@ const flagValue = (flag) => {
 };
 const volumes = (env.FAKE_VOLUMES ?? "").split("\\n").filter(Boolean);
 const exit = (code) => process.exit(code);
+// #1987: image identity and the build the stack's containers were made from.
+// FAKE_IMAGE_IDS maps a reference to the ID docker image inspect --format '{{.Id}}'
+// answers ("unreadable": the read fails); any other reference has "sha256:" + the
+// SHA-256 of its text. FAKE_IMAGE_GONE_AFTER_UP lists references (comma-separated)
+// that no docker image inspect finds once compose up has been called.
+const stateFile = (name) => (env.FAKE_STATE_DIR ?? "/nonexistent") + "/" + name;
+function imageIdOf(reference) {
+  const ids = json("FAKE_IMAGE_IDS", {});
+  if (ids[reference] !== undefined) return ids[reference];
+  return "sha256:" + require("node:crypto").createHash("sha256").update(reference).digest("hex");
+}
+// The image a compose call would create orbit-app from: ORBIT_IMAGE from the environment, else the env file's.
+function composeImage() {
+  if (env.ORBIT_IMAGE) return env.ORBIT_IMAGE;
+  try {
+    const match = /^ORBIT_IMAGE=(.+)$/m.exec(fs.readFileSync(flagValue("--env-file") ?? ".env-orbit", "utf8"));
+    if (match) return match[1];
+  } catch {}
+  return "";
+}
+// The image the containers were last created from (written by every compose up), else what a compose call would use now.
+function stackImage() {
+  try {
+    return fs.readFileSync(stateFile("stack-image"), "utf8");
+  } catch {}
+  return composeImage();
+}
+// A knob keyed by the stack's image: the entry for that reference, else "*", else undefined.
+function forStackImage(name) {
+  const map = json(name, {});
+  const image = stackImage();
+  return map[image] !== undefined ? map[image] : map["*"];
+}
 // Blocks until a signal kills this process (120s at most), after telling the test where it is.
 function hang(name) {
   if (env.FAKE_STATE_DIR) fs.writeFileSync(env.FAKE_STATE_DIR + "/hung-" + name, String(process.pid));
@@ -134,7 +203,7 @@ function hang(name) {
 }
 
 function runEngine() {
-  const engineEnv = { PATH: env.PATH, HOME: env.HOME, TERM: env.TERM, ORBIT_ENGINE_CONTEXT: "container", ORBIT_INSTALL_TEST_ASSETS_ROOT: env.FAKE_ASSETS_ROOT };
+  const engineEnv = { PATH: env.PATH, HOME: env.HOME, TERM: env.TERM, ORBIT_ENGINE_CONTEXT: "container", ORBIT_INSTALL_TEST_ASSETS_ROOT: env.FAKE_ASSETS_ROOT, ...(env.ORBIT_INSTALL_TEST_STOP_IN_COPY ? { ORBIT_INSTALL_TEST_STOP_IN_COPY: env.ORBIT_INSTALL_TEST_STOP_IN_COPY } : {}), ...(env.ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN ? { ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN: env.ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN } : {}) };
   const mounts = [];
   const valueFlags = new Set(["-e", "--env", "-v", "--volume", "--entrypoint", "--network", "--user", "--name"]);
   let index = 1;
@@ -156,7 +225,18 @@ function runEngine() {
     }
   }
   const image = argv[index];
-  const rest = argv.slice(index + 1);
+  let rest = argv.slice(index + 1);
+  // #1985: install.sh reads a bundled deployment asset out of the image (a folder that lacks scripts/backup.sh gets this release's copy).
+  // Served from FAKE_ASSETS_ROOT as plain bytes; not an engine run, so it is not in the engine log.
+  if (["cat", "/bin/cat", "/usr/bin/cat"].includes(entrypoint ?? "") && (rest[0] ?? "").startsWith("/opt/orbit/deploy/")) {
+    const file = env.FAKE_ASSETS_ROOT + rest[0].slice("/opt/orbit/deploy".length);
+    if (!fs.existsSync(file)) {
+      process.stderr.write("cat: " + rest[0] + ": No such file or directory\\n");
+      exit(1);
+    }
+    process.stdout.write(fs.readFileSync(file));
+    exit(0);
+  }
   const translate = (value) => {
     for (const [target, source] of mounts) {
       if (value === target) return source;
@@ -167,15 +247,48 @@ function runEngine() {
   for (const key of Object.keys(engineEnv)) engineEnv[key] = translate(engineEnv[key]);
   Object.assign(engineEnv, json("FAKE_ENGINE_EXTRA_ENV", {}));
   if (env.FAKE_ENGINE_LOG) fs.appendFileSync(env.FAKE_ENGINE_LOG, JSON.stringify({ argv, entrypoint, image, rest, env: engineEnv }) + "\\n");
+  // #1985 (opt-in) FAKE_ENGINE_MARKS=1: a line on stdout at the start of each engine run, so a test can order install.sh's own stdout lines against the runs.
+  const stageOf = (args) => (args.includes("--choose") ? "choose" : args.includes("--plan") ? "plan" : args.includes("--planned") ? "apply" : "full");
+  if (env.FAKE_ENGINE_MARKS === "1") process.stdout.write("fake-engine-run: " + stageOf(rest) + "\\n");
+  // #1985 decision 1: what the engine does with a first run given --action auto --plan: the menu or auto-detect chooses.
+  // An update ends the run as a plan (nothing written, so no write-run knob applies; the knobs apply to the --planned run
+  // after); an install carries on in the same run. FAKE_AUTO_PLAN_RESOLVES=update|install says which; unset, a canned
+  // outcome (FAKE_ENGINE_EXIT) decides: fresh=0 is an update, anything else is the run that writes, as before.
+  // FAKE_AUTO_PLAN_NO_PLAN=1 is a misbehaving engine: it goes on to a canned update outcome in that run, without plan=1.
+  const cannedUpdate = env.FAKE_ENGINE_EXIT !== undefined && /^fresh=0$/m.test(env.FAKE_ENGINE_OUTCOME ?? "");
+  const autoPlanResolves = env.FAKE_AUTO_PLAN_NO_PLAN === "1" ? undefined : (env.FAKE_AUTO_PLAN_RESOLVES ?? (cannedUpdate ? "update" : undefined));
+  if (autoPlanResolves && rest.includes("--plan") && rest[rest.indexOf("--action") + 1] === "auto") {
+    rest = rest.filter((arg) => !(autoPlanResolves === "install" && arg === "--plan")).map((arg, at, all) => (all[at - 1] === "--action" ? autoPlanResolves : arg));
+  }
   if (entrypoint !== "node" || rest[0] !== "/opt/orbit/cli/orbit.js") {
     process.stderr.write("fake docker: unexpected run\\n");
     exit(125);
   }
+  // #2001: the menu's first run is a choosing run (--choose, only with --action auto). FAKE_AUTO_PLAN_RESOLVES / a canned update
+  // say what it chose. An install carries on in the same run, as the full run it always was (the flag is dropped). An update
+  // ends the run at the choice: the outcome is FAKE_CHOOSE_OUTCOME, else a plain "update chosen"; FAKE_CHOOSE_EXIT is its exit
+  // status (0). Unresolved, the run goes to the real engine, which has the flag itself. The plan run after it is always the real engine.
+  if (rest.includes("--choose")) {
+    const chosen = env.FAKE_AUTO_PLAN_RESOLVES ?? (cannedUpdate || env.FAKE_CHOOSE_OUTCOME !== undefined ? "update" : undefined);
+    if (chosen === "install") {
+      rest = rest.filter((arg) => arg !== "--choose").map((arg, at, all) => (all[at - 1] === "--action" ? "install" : arg));
+    } else if (chosen === "update") {
+      const outcomeAt = rest.indexOf("--outcome");
+      if (outcomeAt >= 0) fs.writeFileSync(translate(rest[outcomeAt + 1]), env.FAKE_CHOOSE_OUTCOME ?? "status=ok\\nchoice=1\\naction=update\\nrecreate=0\\n", { mode: 0o600 });
+      exit(Number(env.FAKE_CHOOSE_EXIT ?? 0));
+    }
+  }
   const targetRoot = () => translate(rest[rest.indexOf("--dir") + 1]);
+  // #1984: an update runs the engine twice, a plan run (--plan) that writes nothing, then the apply run.
+  // The canned and hard-stop knobs below stand in for the run that writes, so the plan run is always the real engine.
+  // #1985 decision 1: a run still given --action auto --plan here was not resolved to an update above: it is the one run
+  // of an install the menu chose (or a canned engine that is not an update), the run that writes, so the knobs apply.
+  const planRun = rest.includes("--plan") && rest[rest.indexOf("--action") + 1] !== "auto";
+  const writing = planRun ? {} : env;
   // A file the person saved in the folder while the engine was still running (redesign r2): written once, just before the engine hangs or exits.
   let personWrote = false;
   const personWrites = () => {
-    if (personWrote || !env.FAKE_ENGINE_PERSON_WRITES) return;
+    if (personWrote || !writing.FAKE_ENGINE_PERSON_WRITES) return;
     personWrote = true;
     const { path, content, mode } = JSON.parse(env.FAKE_ENGINE_PERSON_WRITES);
     const written = path.startsWith("/") ? path : targetRoot() + "/" + path;
@@ -184,12 +297,18 @@ function runEngine() {
     if (mode !== undefined) fs.chmodSync(written, mode);
   };
   // An engine still running before it commits anything (O-R4).
-  if (env.FAKE_ENGINE_HANG_BEFORE === "1") {
+  if (writing.FAKE_ENGINE_HANG_BEFORE === "1") {
     personWrites();
     hang("engine");
   }
-  if (env.FAKE_ENGINE_EXIT !== undefined) {
+  if (writing.FAKE_ENGINE_EXIT !== undefined) {
     // A canned engine: leave the files asked for in the target, write the outcome asked for, if any, and exit.
+    // FAKE_ENGINE_DROP_ENV_KEY=APP_URL: the run that writes removes that key's lines from .env-orbit (the plan run, which writes nothing, never does).
+    if (writing.FAKE_ENGINE_DROP_ENV_KEY !== undefined) {
+      const environmentFile = targetRoot() + "/.env-orbit";
+      const kept = fs.readFileSync(environmentFile, "utf8").split("\\n").filter((line) => !line.startsWith(writing.FAKE_ENGINE_DROP_ENV_KEY + "="));
+      fs.writeFileSync(environmentFile, kept.join("\\n"));
+    }
     // Redesign r2: first, the journal of the names it may write, beside the outcome; unset, no journal (an engine that died first, or an older image).
     const journalAt = rest.indexOf("--outcome");
     if (env.FAKE_ENGINE_WRITTEN !== undefined && journalAt >= 0) {
@@ -222,6 +341,13 @@ function runEngine() {
       // Directory modes last, deepest first, so a read-only directory still received its files.
       for (const [path, mode] of directoryModes) fs.chmodSync(path, mode);
     }
+    // #1987 (decision J): FAKE_ENGINE_FILES_COPY, {"<name>": content}, writes the previous release's files copy
+    // (<ORBIT_INSTALL_UPDATE_FILES_DIR>/<name>) that a real engine makes before it commits.
+    if (env.FAKE_ENGINE_FILES_COPY && engineEnv.ORBIT_INSTALL_UPDATE_FILES_DIR) {
+      const copyRoot = targetRoot() + "/" + engineEnv.ORBIT_INSTALL_UPDATE_FILES_DIR;
+      fs.mkdirSync(copyRoot, { recursive: true });
+      for (const [name, content] of Object.entries(JSON.parse(env.FAKE_ENGINE_FILES_COPY))) fs.writeFileSync(copyRoot + "/" + name, content);
+    }
     const outcomeIndex = rest.indexOf("--outcome");
     if (env.FAKE_ENGINE_OUTCOME !== undefined && outcomeIndex >= 0) {
       fs.writeFileSync(translate(rest[outcomeIndex + 1]), env.FAKE_ENGINE_OUTCOME, { mode: 0o600 });
@@ -235,26 +361,33 @@ function runEngine() {
     }
     personWrites();
     // The canned engine committed (files and outcome written) and is still running (redesign r1).
-    if (env.FAKE_ENGINE_HANG_AFTER === "1") hang("engine");
+    if (writing.FAKE_ENGINE_HANG_AFTER === "1") hang("engine");
     exit(Number(env.FAKE_ENGINE_EXIT));
   }
   const result = spawnSync("node", ["--require", ${JSON.stringify(engineStdio)}, ${JSON.stringify(engineCli)}, ...rest.slice(1).map(translate)], { stdio: "inherit", env: engineEnv });
-  if (env.FAKE_OUTCOME_PATCH) {
+  // FAKE_PLAN_OUTCOME_PATCH: the same, for the plan run only (#1984: a plan that no longer matches the folder).
+  const outcomePatch = planRun ? env.FAKE_PLAN_OUTCOME_PATCH : writing.FAKE_OUTCOME_PATCH;
+  if (outcomePatch) {
     // Make the real engine's outcome name another profile / ask for the model download.
     const outcomeAt = rest.indexOf("--outcome");
     const file = translate(rest[outcomeAt + 1]);
-    const patch = JSON.parse(env.FAKE_OUTCOME_PATCH);
+    const patch = JSON.parse(outcomePatch);
+    const present = new Set();
     const lines = fs.readFileSync(file, "utf8").split("\\n").filter(Boolean).map((line) => {
       const key = line.slice(0, line.indexOf("="));
+      present.add(key);
       return key in patch ? key + "=" + patch[key] : line;
     });
+    // #1998: a key the engine did not write is appended, so a test can stand in for a plan run that asked Configure's questions
+    // (configure=1, with the chosen profile and scanner) while the real engine does the rest. Rewriting an existing key is unchanged.
+    for (const key of Object.keys(patch)) if (!present.has(key)) lines.push(key + "=" + patch[key]);
     fs.writeFileSync(file, lines.join("\\n") + "\\n", { mode: 0o600 });
   }
   personWrites();
   // The real engine committed (files and outcome written) and is still running (O-R4).
-  if (env.FAKE_ENGINE_HANG_AFTER === "1") hang("engine");
+  if (writing.FAKE_ENGINE_HANG_AFTER === "1") hang("engine");
   // The real engine committed; docker run still exits non-zero (#1456 follow-up).
-  if (env.FAKE_ENGINE_REAL_THEN_EXIT !== undefined) exit(Number(env.FAKE_ENGINE_REAL_THEN_EXIT));
+  if (writing.FAKE_ENGINE_REAL_THEN_EXIT !== undefined) exit(Number(env.FAKE_ENGINE_REAL_THEN_EXIT));
   if (result.signal === "SIGKILL") exit(137);
   exit(result.status === null ? 1 : result.status);
 }
@@ -285,6 +418,13 @@ function compose() {
   }
   const sub = argv.find((arg, i) => i > 0 && !arg.startsWith("-") && !["--project-name", "--env-file", "--profile"].includes(argv[i - 1]));
   const after = argv.slice(argv.indexOf(sub) + 1);
+  // #1987 (opt-in): every compose call with the ORBIT_IMAGE it was given, so a test can tell which build each call named.
+  // #1988 ruling T: and the staging-named entries in the folder at that call (the rollback's "do not start" guard).
+  if (env.FAKE_COMPOSE_TRACE === "1" && env.FAKE_STATE_DIR) {
+    let staging = [];
+    try { staging = fs.readdirSync(".").filter((name) => name.startsWith(".orbit-install-staging")).sort(); } catch {}
+    fs.appendFileSync(stateFile("compose-trace.jsonl"), JSON.stringify({ argv: argv.slice(1), sub, orbitImage: env.ORBIT_IMAGE ?? null, staging }) + "\\n");
+  }
   if (argv.includes("orbit-ollama-model-pull") && (sub === "run" || sub === "up")) {
     // The model download as a one-off service (#1474); real Compose prints its words on stderr.
     if (env.FAKE_STATE_DIR) {
@@ -308,24 +448,71 @@ function compose() {
     }
     exit(0);
   }
+  // #1986: the measuring one-off (compose run, orbit-app, update --measure). It records its argv in measure-oneoff.jsonl and
+  // exits FAKE_MEASURE_EXIT (default 0). Its stdout is FAKE_MEASURE_SCRIPT, a JSON list of steps run in order
+  // ({"out": text} prints, {"fill": {"text": t, "times": n}} prints t n times (a line too long for an environment variable), {"sleepMs": n} waits,
+  // {"hang": true} blocks until a signal kills it, after writing hung-measure to the state dir),
+  // else FAKE_MEASURE_STDOUT, else the database line and 1 MiB each of database and documents (a non-zero exit: the database line only).
+  // FAKE_MEASURE_STDERR is printed to stderr at the end.
+  if (sub === "run" && argv.includes("orbit-app") && argv.includes("--measure")) {
+    if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/measure-oneoff.jsonl", JSON.stringify({ argv: argv.slice(1), orbitImage: env.ORBIT_IMAGE, composeFile: env.COMPOSE_FILE }) + "\\n");
+    const measureExit = Number(env.FAKE_MEASURE_EXIT ?? 0);
+    const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    // Written synchronously, all of it: process.stdout queues what a full pipe will not take, and exit() would drop
+    // the queue (everything past the first 64 KB the installer's reader had not yet taken).
+    const put = (text) => {
+      const bytes = Buffer.from(text);
+      for (let at = 0; at < bytes.length; ) {
+        try {
+          at += fs.writeSync(1, bytes, at);
+        } catch (error) {
+          if (error.code !== "EAGAIN") throw error;
+          sleep(5);
+        }
+      }
+    };
+    if (env.FAKE_MEASURE_SCRIPT) {
+      for (const step of JSON.parse(env.FAKE_MEASURE_SCRIPT)) {
+        if (step.out !== undefined) put(step.out);
+        if (step.fill !== undefined) put(String(step.fill.text).repeat(step.fill.times));
+        if (step.sleepMs) sleep(step.sleepMs);
+        if (step.hang) hang("measure");
+      }
+    } else {
+      put(env.FAKE_MEASURE_STDOUT ?? (measureExit !== 0 ? "update-measure: database\\n" : "update-measure: database\\nupdate-measure: sizes database=1048576 documents=1048576\\n"));
+    }
+    if (env.FAKE_MEASURE_STDERR) process.stderr.write(env.FAKE_MEASURE_STDERR);
+    exit(measureExit);
+  }
   // #1779: the update readiness one-off (compose run, orbit-app, update --preflight).
   // It records its argv and the ORBIT_IMAGE it was given, prints FAKE_READINESS_STDOUT / FAKE_READINESS_STDERR and exits FAKE_READINESS_EXIT (default 0).
   if (sub === "run" && argv.includes("orbit-app")) {
     if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/readiness-oneoff.jsonl", JSON.stringify({ argv: argv.slice(1), orbitImage: env.ORBIT_IMAGE, composeFile: env.COMPOSE_FILE }) + "\\n");
-    if (env.FAKE_READINESS_STDOUT) out(env.FAKE_READINESS_STDOUT);
+    // #1986: unset, the one-off answers ready and nothing more (the preflight measures nothing; the sizes come from the measuring one-off);
+    // unset with a non-zero FAKE_READINESS_EXIT, it prints nothing, as a preflight that failed before its ready line.
+    const readinessFailed = Number(env.FAKE_READINESS_EXIT ?? 0) !== 0;
+    out(env.FAKE_READINESS_STDOUT ?? (readinessFailed ? "" : "update-preflight: ready\\n"));
     if (env.FAKE_READINESS_STDERR) process.stderr.write(env.FAKE_READINESS_STDERR);
     exit(Number(env.FAKE_READINESS_EXIT ?? 0));
   }
   // #1170: the scanner-off stop of a hidden orbit-clamav (compose rm -s -f).
   if (sub === "rm" && env.FAKE_COMPOSE_RM_FAIL === "1") exit(1);
+  // #1987: the rollback's own stop of the whole stack (after the update's start) marks the rollback for the knobs below.
+  if (sub === "stop" && env.FAKE_STATE_DIR && (fs.existsSync(stateFile("up-called")) || env.FAKE_COMPOSE_CONFIG_FAIL === "1") && !after.some((arg) => arg.startsWith("orbit-"))) fs.writeFileSync(stateFile("rollback-stop"), "");
+  // #1987 (decision D): once the rollback has begun, a stop that names services fails.
+  if (sub === "stop" && env.FAKE_COMPOSE_STOP_SERVICES_FAIL === "1" && fs.existsSync(stateFile("rollback-stop")) && after.some((arg) => arg.startsWith("orbit-"))) exit(1);
   // #1542: a dropped service that cannot be stopped.
   if (sub === "stop" && env.FAKE_COMPOSE_STOP_FAIL === "1") exit(1);
+  // #1987: only a stop of the whole stack (no service named) fails.
+  if (sub === "stop" && env.FAKE_COMPOSE_STOP_ALL_FAIL === "1" && !after.some((arg) => arg.startsWith("orbit-"))) exit(1);
   if (["rm", "stop", "kill"].includes(sub) && env.FAKE_STATE_DIR) {
     // Scoped to a service: only that service's container goes (the fake models just the model-pull one).
     const services = after.filter((arg) => !arg.startsWith("-"));
     if (services.includes("orbit-ollama-model-pull")) fs.writeFileSync(env.FAKE_STATE_DIR + "/model-pull-running", "");
     exit(0);
   }
+  // #1985: install.sh starts Orbit again itself after a failed backup (compose start orbit-app).
+  if (sub === "start") exit(env.FAKE_COMPOSE_START_FAIL === "1" ? 1 : 0);
   if (sub === "logs") {
     // Container logs carry secrets (the claim code, database passwords): the installer must never ask.
     out("SECRET-LOG-LINE\\n");
@@ -339,14 +526,47 @@ function compose() {
     }
     exit(0);
   }
-  if (sub === "config") exit(env.FAKE_COMPOSE_CONFIG_FAIL === "1" ? 1 : 0);
+  // #1987 (decisions D, E): config --services answers FAKE_COMPOSE_SERVICES (comma-separated; default the four below),
+  // plain config prints service blocks with image: lines (FAKE_CONFIG_IMAGES, comma-separated; default the ORBIT_IMAGE the call was given and one other).
+  // FAKE_COMPOSE_SERVICES_FAIL=1 and FAKE_CONFIG_IMAGES_FAIL=1 fail the listing once the rollback has begun.
+  if (sub === "config" && after.includes("--services")) {
+    if (env.FAKE_COMPOSE_SERVICES_FAIL === "1" && fs.existsSync(stateFile("rollback-stop"))) exit(1);
+    out((env.FAKE_COMPOSE_SERVICES ?? "orbit-db,orbit-app,orbit-clamav,orbit-mail").split(",").join("\\n") + "\\n");
+    exit(0);
+  }
+  // Plain config (no -q/--quiet): Compose v2.0/v2.1 have no config --images, so the images are the image: lines of the
+  // rendered file, one service block each. FAKE_CONFIG_IMAGES (comma-separated) names them. Quiet validation prints nothing.
+  if (sub === "config" && !after.includes("-q") && !after.includes("--quiet") && !after.some((arg) => arg.startsWith("--") && arg !== "--no-interpolate")) {
+    if (env.FAKE_CONFIG_IMAGES_FAIL === "1" && fs.existsSync(stateFile("rollback-stop"))) exit(1);
+    if (env.FAKE_COMPOSE_CONFIG_FAIL === "1" && !fs.existsSync(stateFile("rollback-stop"))) exit(1);
+    const images = (env.FAKE_CONFIG_IMAGES ?? composeImage() + ",docker.io/library/postgres:16-fake").split(",");
+    out("services:\\n" + images.map((image, index) => "  orbit-fake" + index + ":\\n    image: " + image + "\\n    restart: unless-stopped\\n").join(""));
+    exit(0);
+  }
+  if (sub === "config") exit(env.FAKE_COMPOSE_CONFIG_FAIL === "1" && !fs.existsSync(stateFile("rollback-stop")) ? 1 : 0);
   if (sub === "pull") {
     if ((env.FAKE_HANG_PULL ?? "") === after[0]) hang("pull");
     const failing = (env.FAKE_COMPOSE_PULL_FAIL ?? "") === after[0];
     if (failing && env.FAKE_COMPOSE_PULL_STDERR) process.stderr.write(env.FAKE_COMPOSE_PULL_STDERR);
     exit(failing ? 1 : 0);
   }
+  if (sub === "up" && after.includes("--no-start")) {
+    // #1987: the rollback's create-only up. None of the start knobs below apply to it; FAKE_COMPOSE_UP_NO_START_FAIL=1 fails it.
+    if (env.FAKE_STATE_DIR) fs.writeFileSync(stateFile("no-start-called"), "");
+    // #1988 ruling T: FAKE_HANG_NO_START_UP=1: the rollback's create-only up hangs (hung-no-start-up holds its pid), so a
+    // test can kill the run in its containers step.
+    if (env.FAKE_HANG_NO_START_UP === "1") hang("no-start-up");
+    if (env.FAKE_COMPOSE_UP_NO_START_FAIL === "1") exit(1);
+    if (env.FAKE_STATE_DIR) fs.writeFileSync(stateFile("stack-image"), composeImage());
+    exit(0);
+  }
   if (sub === "up") {
+    if (env.FAKE_STATE_DIR) fs.writeFileSync(stateFile("stack-image"), composeImage());
+    // #1987: FAKE_UP_HOOK, a bash command run once, in the folder, at the first start (to change the folder or its files copy mid-update).
+    if (env.FAKE_UP_HOOK && env.FAKE_STATE_DIR && !fs.existsSync(stateFile("up-hook-ran"))) {
+      fs.writeFileSync(stateFile("up-hook-ran"), "");
+      spawnSync("bash", ["-c", env.FAKE_UP_HOOK], { stdio: "ignore" });
+    }
     // #1817: what the stack's configuration says at the moment of each start, so a test can tell the order the SMTP lines were retired in.
     {
       const read = (name) => (fs.existsSync(name) ? fs.readFileSync(name, "utf8") : "");
@@ -417,8 +637,7 @@ function compose() {
   }
   if (sub === "down") {
     if (env.FAKE_HANG_DOWN === "1") hang("down");
-    // A slow but healthy down: answers after this many seconds.
-    if (env.FAKE_DOWN_DELAY) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.FAKE_DOWN_DELAY) * 1000);
+    // FAKE_DOWN_DELAY (a slow but healthy down) burns no real time here: the timeout shim holds it against the installer's bound on a simulated clock (#1976).
     if (env.FAKE_STATE_DIR) fs.appendFileSync(env.FAKE_STATE_DIR + "/down-log", (fs.existsSync("docker-compose.yml") ? "compose-file-present" : "compose-file-missing") + "\\n");
     if (env.FAKE_COMPOSE_DOWN_FAIL === "1") exit(1);
     if (env.FAKE_STATE_DIR) fs.writeFileSync(env.FAKE_STATE_DIR + "/model-pull-running", "");
@@ -443,14 +662,42 @@ function compose() {
     const probe = ["orbit-tika", "orbit-ollama", "orbit-clamav", "orbit-db", "orbit-app"].find((name) => text.includes(name));
     // FAKE_HANG_PROBE_AFTER_UP=1 hangs the probe only once up has been called, so a pre-engine readiness probe (#1779) is not caught.
     if (env.FAKE_HANG_PROBE && env.FAKE_HANG_PROBE === probe && (env.FAKE_HANG_PROBE_AFTER_UP !== "1" || fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/up-called"))) hang("probe");
+    // #1987: knobs keyed by the image the stack was created from (forStackImage), so the new build and the previous one can differ.
+    // FAKE_HANG_PROBE_FOR_IMAGE {ref: probe} hangs that probe; FAKE_PROBE_FAIL_FOR_IMAGE {ref: "probe,probe"} fails those.
+    if (probe && forStackImage("FAKE_HANG_PROBE_FOR_IMAGE") === probe) hang("probe");
+    if (probe && String(forStackImage("FAKE_PROBE_FAIL_FOR_IMAGE") ?? "").split(",").includes(probe)) exit(1);
     if (after.at(-1) === "true") exit(env.FAKE_APP_RUNNING === "1" ? 0 : 1);
-    if ((env.FAKE_PROBE_FAIL ?? "").split(",").includes(probe)) exit(1);
+    // FAKE_PROBE_FAIL_AFTER_UP: probes that fail only once up has been called, so the probes that run before the engine (the plan's database check, the readiness one-off of #1779 and #1986) still pass.
+    // Either a list of probes (#1985), or "1" to apply FAKE_PROBE_FAIL's list only once up has been called (#1986).
+    const upCalled = fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/up-called");
+    const failAfterUp = env.FAKE_PROBE_FAIL_AFTER_UP ?? "";
+    if ((env.FAKE_PROBE_FAIL ?? "").split(",").includes(probe) && (failAfterUp !== "1" || upCalled)) exit(1);
+    if (failAfterUp !== "1" && failAfterUp.split(",").includes(probe) && upCalled) exit(1);
     const transient = json("FAKE_PROBE_FAIL_TIMES", {})[probe];
     if (transient !== undefined && env.FAKE_STATE_DIR) {
       const counter = env.FAKE_STATE_DIR + "/probe-" + probe;
       const seen = fs.existsSync(counter) ? Number(fs.readFileSync(counter, "utf8")) : 0;
       fs.writeFileSync(counter, String(seen + 1));
       if (seen < transient) exit(1);
+    }
+    // #1987: the application's health probe runs for real, its fetch answered from FAKE_HEALTH_ANSWERS
+    // ({ref or "*": [{status, body}, ...]}, one per probe of that image, the last repeating; a missing body
+    // is a response that is not JSON). Unset, every answer is 200 {status: "ready", service: "orbit"}.
+    // Each probe is logged to health-log.jsonl with the image it reached.
+    if (probe === "orbit-app" && text.includes("/api/health") && after.includes("-e")) {
+      const script = after[after.indexOf("-e") + 1];
+      const image = stackImage();
+      const answers = forStackImage("FAKE_HEALTH_ANSWERS") ?? [{ status: 200, body: { status: "ready", service: "orbit" } }];
+      const counter = stateFile("health-count-" + require("node:crypto").createHash("sha256").update(image).digest("hex").slice(0, 16));
+      const seen = env.FAKE_STATE_DIR && fs.existsSync(counter) ? Number(fs.readFileSync(counter, "utf8")) : 0;
+      if (env.FAKE_STATE_DIR) fs.writeFileSync(counter, String(seen + 1));
+      const answer = answers[Math.min(seen, answers.length - 1)];
+      const body = answer.body === undefined ? "Promise.reject(new SyntaxError(\\"not JSON\\"))" : "Promise.resolve(" + JSON.stringify(answer.body) + ")";
+      const prelude = "globalThis.fetch = () => Promise.resolve({ status: " + JSON.stringify(answer.status) + ", json: () => " + body + " });";
+      const run = spawnSync(process.execPath, ["-e", prelude + ";" + script], { stdio: "ignore", timeout: 10000 });
+      const code = run.status ?? 1;
+      if (env.FAKE_STATE_DIR) fs.appendFileSync(stateFile("health-log.jsonl"), JSON.stringify({ image, index: seen, answer, exit: code, upCalled }) + "\\n");
+      exit(code);
     }
     exit(0);
   }
@@ -469,6 +716,22 @@ switch (argv[0]) {
   case "image": {
     const format = flagValue("--format") ?? "";
     if (env.FAKE_INSPECT_FAIL && format.includes(env.FAKE_INSPECT_FAIL)) exit(1);
+    if (argv[1] === "inspect") {
+      const reference = argv[argv.length - 1];
+      if (fs.existsSync(stateFile("up-called")) && (env.FAKE_IMAGE_GONE_AFTER_UP ?? "").split(",").includes(reference)) {
+        process.stderr.write("Error response from daemon: No such image: " + reference + "\\n");
+        exit(1);
+      }
+      if (/^\\{\\{\\s*\\.Id\\s*\\}\\}$/.test(format.trim())) {
+        const id = imageIdOf(reference);
+        if (id === "unreadable") {
+          process.stderr.write("Error response from daemon: permission denied\\n");
+          exit(1);
+        }
+        out(id + "\\n");
+        exit(0);
+      }
+    }
     if (format.includes("RepoDigests")) out((env.FAKE_REPO_DIGEST ?? argv[argv.length - 1]) + "\\n");
     else if (format.includes("org.opencontainers.image.revision")) out((env.FAKE_DOCKER_REVISION ?? "") + "\\n");
     else if (format.includes("org.opencontainers.image.version")) out((env.FAKE_DOCKER_VERSION ?? "") + "\\n");
@@ -482,12 +745,17 @@ switch (argv[0]) {
       out("ORBIT FAKE BANNER\\n");
       exit(0);
     }
+    // #1988: FAKE_HANG_ENGINE_RUN=plan|planned stops the installer at its plan run, or at its apply run, until a signal kills it.
+    if ((env.FAKE_HANG_ENGINE_RUN === "plan" && argv.includes("--plan")) || (env.FAKE_HANG_ENGINE_RUN === "planned" && argv.includes("--planned"))) hang("engine-run");
     runEngine();
     break;
   case "volume":
     if (argv[1] === "ls") {
       if (env.FAKE_HANG_VOLUME_LS_AFTER_UP === "1" && fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/up-called")) hang("volume-ls");
       if (env.FAKE_VOLUME_LS_FAIL === "1") exit(1);
+      // #1987 (decision A): the listing the rollback makes (after its own stop of the stack) fails, or finds the volume gone.
+      const inRollback = fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/rollback-stop");
+      if (inRollback && env.FAKE_VOLUME_LS_FAIL_IN_ROLLBACK === "1") exit(1);
       if (env.FAKE_VOLUME_LS_FAIL_AFTER_UP === "1" && fs.existsSync((env.FAKE_STATE_DIR ?? "/nonexistent") + "/up-called")) exit(1);
       const filter = (flagValue("--filter") ?? "").replace(/^name=/, "");
       const createdPath = (env.FAKE_STATE_DIR ?? "/nonexistent") + "/created-volume";
@@ -496,7 +764,7 @@ switch (argv[0]) {
       if (fs.existsSync(createdAllPath)) volumes.push(...fs.readFileSync(createdAllPath, "utf8").split("\\n").filter(Boolean));
       if (filter.startsWith("^")) {
         const exact = filter.slice(1, -1);
-        if (env.FAKE_VOLUME_GONE !== "1" && volumes.includes(exact)) out(exact + "\\n");
+        if (env.FAKE_VOLUME_GONE !== "1" && !(inRollback && env.FAKE_VOLUME_GONE_IN_ROLLBACK === "1") && volumes.includes(exact)) out(exact + "\\n");
       } else {
         for (const volume of volumes) if (volume.includes(filter)) out(volume + "\\n");
       }
@@ -536,6 +804,20 @@ switch (argv[0]) {
     exit(0);
     break;
   }
+  // #1985: a bundled asset read out of a container made from the image (docker create, then docker cp <id>:/opt/orbit/deploy/<file> <dest>).
+  case "create":
+    out("fake-bundle-container\\n");
+    exit(0);
+    break;
+  case "cp": {
+    const [source, destination] = argv.slice(1).filter((arg) => !arg.startsWith("-"));
+    const parts = (source ?? "").split(":/opt/orbit/deploy/");
+    const file = parts.length === 2 && parts[1] ? env.FAKE_ASSETS_ROOT + "/" + parts[1] : "";
+    if (!file || !fs.existsSync(file) || !destination) exit(1);
+    fs.copyFileSync(file, destination);
+    exit(0);
+    break;
+  }
   case "logs":
     out("SECRET-LOG-LINE\\n");
     exit(0);
@@ -554,12 +836,38 @@ switch (argv[0]) {
     break;
   }
   case "inspect": {
+    // #1987: FAKE_INSPECT_DELAY_MS: once the rollback's create-only up ran, the first container inspect writes
+    // hung-inspect, takes that long, then writes inspect-finished (a held step that is slow, not hung).
+    if (env.FAKE_INSPECT_DELAY_MS && env.FAKE_STATE_DIR && fs.existsSync(stateFile("no-start-called")) && !fs.existsSync(stateFile("hung-inspect"))) {
+      fs.writeFileSync(stateFile("hung-inspect"), String(process.pid));
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.FAKE_INSPECT_DELAY_MS));
+      fs.writeFileSync(stateFile("inspect-finished"), "");
+    }
     // Container facts per scenario (FAKE_CONTAINERS), answered for any --format template.
     const containers = json("FAKE_CONTAINERS", null);
     const target = argv[argv.length - 1];
     const service = ["orbit-clamav", "orbit-tika", "orbit-ollama", "orbit-db", "orbit-app"].find((name) => target.includes(name));
+    // #1987: the ID of the image a container was made from ({{.Image}}): FAKE_CONTAINER_IMAGE_IDS {ref or "*": id}
+    // for the stack's image, else that image's own ID (imageIdOf), so by default orbit-app runs the target.
+    const containerImageId = () => {
+      const override = forStackImage("FAKE_CONTAINER_IMAGE_IDS");
+      if (override !== undefined) return override;
+      return service === "orbit-app" ? imageIdOf(stackImage()) : imageIdOf("fake-" + service);
+    };
+    if (!containers && service && /^\\{\\{\\s*\\.Image\\s*\\}\\}$/.test((flagValue("--format") ?? flagValue("-f") ?? "").trim())) {
+      out(containerImageId() + "\\n");
+      exit(0);
+    }
+    // #1987: with no scenario the update gate's two reads on orbit-app answer a healthy container (empty counts as unreadable).
+    if (!containers && service === "orbit-app") {
+      const fmt = (flagValue("--format") ?? flagValue("-f") ?? "").trim();
+      if (/^\\{\\{\\s*\\.State\\.Status\\s*\\}\\}$/.test(fmt)) { out("running\\n"); exit(0); }
+      if (/^\\{\\{\\s*\\.RestartCount\\s*\\}\\}$/.test(fmt)) { out("0\\n"); exit(0); }
+    }
     if (containers && service) {
-      const container = containers[service] ?? { status: "running" };
+      // byImage: {ref: facts} replaces the service's facts while the stack runs that image (#1987).
+      const base = containers[service] ?? { status: "running" };
+      const container = { ...base, ...((base.byImage ?? {})[stackImage()] ?? {}) };
       if (container.status === "missing") {
         process.stderr.write("Error: No such object: " + target + "\\n");
         exit(1);
@@ -572,8 +880,21 @@ switch (argv[0]) {
         RestartCount: String(container.restarts ?? 0),
         "State.Health.Status": container.health ?? "none",
         "State.Error": container.error ?? "",
+        Image: containerImageId(),
       };
       const format = flagValue("--format") ?? flagValue("-f") ?? "";
+      // #1987: restartsUnreadable: a read of RestartCount fails, as Docker's would.
+      if (container.restartsUnreadable && format.includes("RestartCount")) {
+        process.stderr.write("Error: template: :1: cannot read RestartCount (fake)\\n");
+        exit(1);
+      }
+      // #1987: FAKE_RESTART_AFTER_PROBES {ref: n}: orbit-app's RestartCount reads 0 until n health probes of that image were answered, then 1.
+      const restartAfter = service === "orbit-app" ? forStackImage("FAKE_RESTART_AFTER_PROBES") : undefined;
+      if (restartAfter !== undefined) {
+        const counter = stateFile("health-count-" + require("node:crypto").createHash("sha256").update(stackImage()).digest("hex").slice(0, 16));
+        const answered = fs.existsSync(counter) ? Number(fs.readFileSync(counter, "utf8")) : 0;
+        values.RestartCount = String(answered >= restartAfter ? 1 : 0);
+      }
       if (container.restartsRising && format.includes("RestartCount") && env.FAKE_STATE_DIR) {
         // A crash loop: the count is higher at every read, by restartsStep (default 1).
         const counter = env.FAKE_STATE_DIR + "/restarts-" + service;
@@ -664,11 +985,216 @@ if [ "\${FAKE_CP_FAIL_RESTORE:-}" = 1 ]; then
     [ "$a" = "--" ] && after=1
   done
 fi
+# #1987: FAKE_FILE_CALLS=1 logs every copy to the call log; FAKE_CP_FAIL_ROLLBACK=1 fails a copy out of an update's files copy.
+if [ "\${FAKE_FILE_CALLS:-}" = 1 ] && [ -n "\${FAKE_CALL_LOG:-}" ]; then printf 'cp %s\\n' "$*" >> "$FAKE_CALL_LOG"; fi
+if [ "\${FAKE_CP_FAIL_ROLLBACK:-}" = 1 ]; then
+  for a in "$@"; do
+    case "$a" in *orbit-install-backups/*/files/* | *orbit-install-backups/*/files) exit 1 ;; esac
+  done
+fi
 exec /usr/bin/cp "$@"
+`,
+    mv: `#!/bin/sh
+# #1988: FAKE_MV_HANG_RECORD_WRITE=<n> stops the run just before its n-th move onto an update record (counted in FAKE_STATE_DIR),
+# writing hung-record-write there, until a signal kills it.
+if [ -n "\${FAKE_MV_HANG_RECORD_WRITE:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ]; then
+  last=""
+  for a in "$@"; do last="$a"; done
+  case "$last" in
+    update-record | */update-record)
+      n=$(cat "$FAKE_STATE_DIR/record-writes" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FAKE_STATE_DIR/record-writes"
+      if [ "$n" = "$FAKE_MV_HANG_RECORD_WRITE" ]; then echo "$$" > "$FAKE_STATE_DIR/hung-record-write"; sleep 120; fi ;;
+  esac
+fi
+# FAKE_MV_LOG (#1985): just before a move onto an update record, one JSON line: the temporary file and its mode and content, and what the record holds at that moment.
+if [ -n "\${FAKE_MV_LOG:-}" ]; then
+  last=""; prev=""
+  for a in "$@"; do prev="$last"; last="$a"; done
+  case "$last" in
+    update-record | */update-record)
+      node -e 'const fs=require("node:fs"),path=require("node:path");const [src,dest]=process.argv.slice(1);const read=(p)=>{try{return fs.readFileSync(p,"utf8")}catch{return null}};const mode=(p)=>{try{return (fs.lstatSync(p).mode&0o777).toString(8)}catch{return null}};fs.appendFileSync(process.env.FAKE_MV_LOG,JSON.stringify({src:path.resolve(src),dest:path.resolve(dest),srcContent:read(src),srcMode:mode(src),destBefore:read(dest),destBeforeMode:mode(dest)})+"\\n");' "$prev" "$last" ;;
+  esac
+fi
+# #1987: FAKE_MV_FAIL_RECORD_STEP=<step> fails the move that would write a record holding step=<step>.
+if [ -n "\${FAKE_MV_FAIL_RECORD_STEP:-}" ]; then
+  last=""; prev=""
+  for a in "$@"; do prev="$last"; last="$a"; done
+  case "$last" in
+    update-record | */update-record) if grep -qx "step=\${FAKE_MV_FAIL_RECORD_STEP}" "$prev" 2>/dev/null; then exit 1; fi ;;
+  esac
+fi
+# #1987 (decision C): FAKE_MV_FAIL_ADDED=1 fails a move into the backup's update-added folder (a path the update added, moved aside).
+if [ "\${FAKE_MV_FAIL_ADDED:-}" = 1 ]; then
+  for a in "$@"; do
+    case "$a" in */update-added | */update-added/* | update-added/*) exit 1 ;; esac
+  done
+fi
+# #1987: FAKE_MV_FAIL_SECRETS_SWITCH=1 fails the move of the staged .orbit-secrets copy into place.
+if [ "\${FAKE_MV_FAIL_SECRETS_SWITCH:-}" = 1 ]; then
+  for a in "$@"; do
+    case "$a" in .orbit-secrets.orbit-rollback.* | */.orbit-secrets.orbit-rollback.*) exit 1 ;; esac
+  done
+fi
+# #1987: FAKE_FILE_CALLS=1 logs every move to the call log. For a move of a staged rollback copy (a name holding
+# ".orbit-rollback."): FAKE_LOCK_LOG gets one JSON line with the lock file (FAKE_LOCK_PATH) as it stands;
+# FAKE_LOCK_SWAP=1 rewrites the lock as another run's before the first such move; FAKE_MV_FAIL_SWITCH_AT=<n> fails the n-th.
+if [ -n "\${FAKE_FILE_CALLS:-}\${FAKE_LOCK_LOG:-}\${FAKE_LOCK_SWAP:-}\${FAKE_MV_FAIL_SWITCH_AT:-}" ]; then
+  node -e 'const fs=require("node:fs");const e=process.env;const args=process.argv.slice(1);if(e.FAKE_FILE_CALLS==="1"&&e.FAKE_CALL_LOG)fs.appendFileSync(e.FAKE_CALL_LOG,"mv "+args.join(" ")+"\\n");if(!args.some((a)=>a.includes(".orbit-rollback.")))process.exit(0);const state=(n)=>(e.FAKE_STATE_DIR||"/nonexistent")+"/"+n;if(e.FAKE_LOCK_SWAP==="1"&&e.FAKE_LOCK_PATH&&!fs.existsSync(state("lock-swapped"))){fs.writeFileSync(state("lock-swapped"),"");fs.writeFileSync(e.FAKE_LOCK_PATH,"1:someone-else\\n");}if(e.FAKE_LOCK_LOG){let lock=null,mode=null;try{lock=fs.readFileSync(e.FAKE_LOCK_PATH,"utf8");mode=(fs.lstatSync(e.FAKE_LOCK_PATH).mode&0o777).toString(8)}catch{}fs.appendFileSync(e.FAKE_LOCK_LOG,JSON.stringify({args,lock,mode})+"\\n");}if(e.FAKE_MV_FAIL_SWITCH_AT){const f=state("switch-count");const n=(fs.existsSync(f)?Number(fs.readFileSync(f,"utf8")):0)+1;fs.writeFileSync(f,String(n));if(n===Number(e.FAKE_MV_FAIL_SWITCH_AT))process.exit(1);}' -- "$@" || exit 1
+fi
+# #1988 ruling T: FAKE_MV_FAIL_GUARD=1 fails a move onto or into the rollback's "do not start" guard folder (it cannot be made).
+if [ "\${FAKE_MV_FAIL_GUARD:-}" = 1 ]; then
+  for a in "$@"; do
+    case "$a" in .orbit-install-staging.rollback | */.orbit-install-staging.rollback | .orbit-install-staging.rollback/* | */.orbit-install-staging.rollback/*) exit 1 ;; esac
+  done
+fi
+# #1988 ruling S: FAKE_MV_HANG_AFTER_SWITCH=<name>: once a staged rollback copy has been moved onto <name> (the move done),
+# hung-switch (holding the hang's pid) is written to the state directory and the move hangs, so a test can kill the run between
+# that switch and the next step. The hang lets go of the run's output: a held step runs it in its own process group (timeout),
+# which a kill of the run's group does not reach, and the test reads the run's end from its output closing.
+if [ -n "\${FAKE_MV_HANG_AFTER_SWITCH:-}" ]; then
+  for a in "$@"; do
+    case "$a" in "$FAKE_MV_HANG_AFTER_SWITCH.orbit-rollback."* | */"$FAKE_MV_HANG_AFTER_SWITCH.orbit-rollback."*)
+      /usr/bin/mv "$@" || exit 1
+      echo "$$" > "\${FAKE_STATE_DIR:-/nonexistent}/hung-switch"
+      exec sleep 600 </dev/null >/dev/null 2>&1 ;;
+    esac
+  done
+fi
+exec /usr/bin/mv "$@"
+`,
+    // #1987: FAKE_LN_FAIL_LOCK=1: a hard link onto .orbit-engine.lock fails for a reason other than an existing
+    // lock (as on a folder that does not allow hard links), with no lock left behind.
+    ln: `#!/bin/sh
+if [ "\${FAKE_LN_FAIL_LOCK:-}" = 1 ]; then
+  for a in "$@"; do
+    case "$a" in .orbit-engine.lock | */.orbit-engine.lock) printf "ln: failed to create hard link '%s': Operation not permitted\\n" "$a" >&2; exit 1 ;; esac
+  done
+fi
+exec /usr/bin/ln "$@"
+`,
+    // #1988 ruling S: a head of an update record (last argument ending in update-record). FAKE_HEAD_HANG_RECORD=<n> holds
+    // the n-th such read (counted in FAKE_STATE_DIR) until FAKE_STATE_DIR/release-head exists, at most 8 s, having
+    // written hung-head (its pid) there, so a test can change the record between a run's earlier reads and this one.
+    // FAKE_HEAD_HOLD_LOCK=1: the run's first head of the deploy lock (.orbit-engine.lock) reads the lock, writes
+    // hung-lock-read (its pid) in FAKE_STATE_DIR and holds what it read until release-lock-read exists there (60 s
+    // at most), so a test can change the lock between the run's read of its owner line and what it does next.
+    head: `#!/bin/sh
+last=""
+for a in "$@"; do last="$a"; done
+if [ "\${FAKE_HEAD_HOLD_LOCK:-}" = 1 ] && [ -n "\${FAKE_STATE_DIR:-}" ] && [ ! -e "$FAKE_STATE_DIR/lock-read" ]; then
+  case "$last" in
+    .orbit-engine.lock | */.orbit-engine.lock)
+      /usr/bin/head "$@" > "$FAKE_STATE_DIR/lock-read"; status=$?
+      echo "$$" > "$FAKE_STATE_DIR/hung-lock-read"
+      tries=0
+      while [ ! -e "$FAKE_STATE_DIR/release-lock-read" ] && [ "$tries" -lt 1200 ]; do sleep 0.05; tries=$((tries + 1)); done
+      cat "$FAKE_STATE_DIR/lock-read"
+      exit "$status" ;;
+  esac
+fi
+if [ -n "\${FAKE_HEAD_HANG_RECORD:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ]; then
+  case "$last" in
+    update-record | */update-record)
+      n=$(cat "$FAKE_STATE_DIR/record-heads" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FAKE_STATE_DIR/record-heads"
+      if [ "$n" = "$FAKE_HEAD_HANG_RECORD" ]; then
+        echo "$$" > "$FAKE_STATE_DIR/hung-head"
+        tries=0
+        while [ ! -e "$FAKE_STATE_DIR/release-head" ] && [ "$tries" -lt 160 ]; do sleep 0.05; tries=$((tries + 1)); done
+      fi ;;
+  esac
+fi
+exec /usr/bin/head "$@"
+`,
+    // #1988 ruling T: FAKE_RM_GUARD_PARTIAL=1: removing the rollback's "do not start" guard folder fails part-way:
+    // its README.txt goes, the folder stays, and rm exits 1.
+    rm: `#!/bin/sh
+if [ "\${FAKE_RM_GUARD_PARTIAL:-}" = 1 ]; then
+  for a in "$@"; do
+    case "$a" in .orbit-install-staging.rollback | */.orbit-install-staging.rollback)
+      /usr/bin/rm -f -- "$a/README.txt"
+      printf "rm: cannot remove '%s': Directory not empty\\n" "$a" >&2
+      exit 1 ;;
+    esac
+  done
+fi
+exec /usr/bin/rm "$@"
+`,
+    // #1986: FAKE_FREE_BYTES makes the free space of any folder this installer asks about that many bytes (df and stat -f); unset, the real tools answer.
+    // FAKE_FREE_LOG gets the folder each was asked about; FAKE_STAT_FS_FAIL=1 makes stat -f fail (so df answers);
+    // FAKE_DF_DEVICE and FAKE_DF_MOUNT name df's device and mount point (spaces allowed).
+    // FAKE_DF_AVAIL_KIB sets df's Avail column as written; FAKE_STAT_BLOCKS and FAKE_STAT_BSIZE set stat -f's %a and %S as written.
+    df: `#!/bin/sh
+if [ -z "\${FAKE_FREE_BYTES:-}" ]; then exec /usr/bin/df "$@"; fi
+for last in "$@"; do :; done
+if [ -n "\${FAKE_FREE_LOG:-}" ]; then printf 'df %s\\n' "$last" >> "$FAKE_FREE_LOG"; fi
+unit=1024; output=""
+for a in "$@"; do
+  case "$a" in -B1|--block-size=1) unit=1 ;; -m) unit=1048576 ;; --output=*) output="$a" ;; esac
+done
+avail=$(( FAKE_FREE_BYTES / unit ))
+if [ -n "\${FAKE_DF_AVAIL_KIB:-}" ]; then avail="$FAKE_DF_AVAIL_KIB"; fi
+if [ -n "$output" ]; then printf 'Avail\\n%s\\n' "$avail"; exit 0; fi
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n%s 999999999 1 %s 1%% %s\\n' "\${FAKE_DF_DEVICE:-fake}" "$avail" "\${FAKE_DF_MOUNT:-/fake}"
+`,
+    stat: `#!/bin/sh
+# #1988: FAKE_STAT_DEVICE=differ answers the device number (%d) of anything under rollback/original as 111 and of anything else as 222;
+# FAKE_STAT_DEVICE=unreadable makes a %d query fail; unset, the real tool answers.
+if [ -n "\${FAKE_STAT_DEVICE:-}" ]; then
+  device=0; last=""
+  for a in "$@"; do case "$a" in *%d*) device=1 ;; esac; last="$a"; done
+  if [ "$device" = 1 ]; then
+    if [ "$FAKE_STAT_DEVICE" = unreadable ]; then exit 1; fi
+    case "$last" in */rollback/original | */rollback/original/* | rollback/original | rollback/original/*) echo 111 ;; *) echo 222 ;; esac
+    exit 0
+  fi
+fi
+if [ -z "\${FAKE_FREE_BYTES:-}" ]; then exec /usr/bin/stat "$@"; fi
+filesystem=0; format=""; previous=""
+for a in "$@"; do
+  case "$a" in -f|--file-system) filesystem=1 ;; --format=*) format="\${a#--format=}" ;; esac
+  if [ "$previous" = "-c" ]; then format="$a"; fi
+  previous="$a"
+done
+if [ "$filesystem" = 0 ]; then exec /usr/bin/stat "$@"; fi
+for last in "$@"; do :; done
+if [ -n "\${FAKE_FREE_LOG:-}" ]; then printf 'stat %s\\n' "$last" >> "$FAKE_FREE_LOG"; fi
+if [ "\${FAKE_STAT_FS_FAIL:-}" = 1 ]; then exit 1; fi
+blocks=$(( FAKE_FREE_BYTES / 4096 )); bsize=4096
+if [ -n "\${FAKE_STAT_BLOCKS:-}" ]; then blocks="$FAKE_STAT_BLOCKS"; fi
+if [ -n "\${FAKE_STAT_BSIZE:-}" ]; then bsize="$FAKE_STAT_BSIZE"; fi
+printf '%s\\n' "$format" | sed -e "s/%a/$blocks/g" -e "s/%f/$blocks/g" -e "s/%S/$bsize/g" -e "s/%s/$bsize/g" -e "s/%b/999999999/g"
 `,
     timeout: `#!/bin/sh
 # FAKE_TIMEOUT_LOG: one line per bounded command.
 if [ -n "\${FAKE_TIMEOUT_LOG:-}" ]; then printf '%s\\n' "$*" >> "$FAKE_TIMEOUT_LOG"; fi
+# #1988: with FAKE_HEAD_HOLD_LOCK=1, a bounded head of the deploy lock runs unbounded, so the held read is not cut off
+# (timeout exits 124 once its bound has passed, whatever the command then does).
+if [ "\${FAKE_HEAD_HOLD_LOCK:-}" = 1 ]; then
+  last=""
+  for a in "$@"; do last="$a"; done
+  case "$last" in
+    .orbit-engine.lock | */.orbit-engine.lock)
+      unbounded() {
+        while [ $# -gt 0 ]; do case "$1" in -*) shift ;; *) break ;; esac; done
+        [ $# -gt 1 ] || return 0
+        shift
+        if [ "$1" = head ]; then exec "$@"; fi
+      }
+      unbounded "$@" ;;
+  esac
+fi
+# FAKE_DOWN_DELAY=<s>: a \`compose down\` that takes that many seconds, on a simulated clock (#1976). Real sleeping would race the
+# bound under runner load. The bound the installer set is compared with the delay: a delay inside it runs the command with no
+# clock (so a loaded runner cannot cut it short); a delay at or past it is the timeout, status 124, as the real tool would give.
+if [ -n "\${FAKE_DOWN_DELAY:-}" ]; then
+  case " $* " in *" docker compose "*" down "*|*" docker "*" compose "*" down "*)
+    bound=""
+    for a in "$@"; do case "$a" in -*) ;; *) bound="\${a%s}"; break ;; esac; done
+    if [ -n "$bound" ] && [ "$FAKE_DOWN_DELAY" -ge "$bound" ]; then exit 124; fi
+    while [ "$#" -gt 0 ]; do case "$1" in -*) shift ;; *) shift; break ;; esac; done
+    exec "$@" ;;
+  esac
+fi
 exec /usr/bin/timeout "$@"
 `,
   };
@@ -730,11 +1256,12 @@ export function baseEnvironment(binDir, logDir) {
     ORBIT_REPOSITORY: repository,
     ORBIT_REGISTRY: registry,
     ORBIT_RELEASE_MANIFEST: releaseManifestPath,
-    ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2",
+    // No readiness time-out: install.sh's real 180 s applies; a test of the wait sets its own (#2079, owner 50a).
     ORBIT_INSTALLER_POLL_INTERVAL_SECONDS: "1",
     FAKE_DOCKER_REVISION: revision,
     FAKE_DOCKER_VERSION: "v1.2.0",
-    FAKE_ASSETS_ROOT: assetsRoot,
+    // #1985: every update takes its backup, so the bundled scripts/backup.sh is the fake below by default.
+    FAKE_ASSETS_ROOT: fakeBackupAssetsEnv("installed").FAKE_ASSETS_ROOT,
     FAKE_CALL_LOG: join(logDir, "calls.log"),
     FAKE_ENGINE_LOG: join(logDir, "engine.log"),
     FAKE_STATE_DIR: logDir,
@@ -757,8 +1284,14 @@ export function runInstall(targetDir, envOverrides = {}, args = []) {
   );
   return {
     ...result,
+    logDir,
     calls: readOptional(join(logDir, "calls.log")),
     engineRuns: readOptional(join(logDir, "engine.log"))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line)),
+    // #1986: the measuring one-offs (update --measure) the fake docker recorded.
+    measureOneOffs: readOptional(join(logDir, "measure-oneoff.jsonl"))
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line)),
@@ -812,6 +1345,7 @@ export function runInstallOnTerminal(targetDir, envOverrides = {}, interactions 
         signal,
         stdout,
         stderr,
+        logDir,
         calls: readOptional(join(logDir, "calls.log")),
         engineRuns: readOptional(join(logDir, "engine.log"))
           .split("\n")
@@ -841,6 +1375,142 @@ export function recognisedVolume(project, image = resolvedReference, dbId = "c".
 
 export function realPath(path) {
   return execFileSync("realpath", [path], { encoding: "utf8" }).trim();
+}
+
+// ---------------------------------------------------------------------------
+// #1985: the update's own backup. The deployment's scripts/backup.sh is, in
+// these suites, a fake that logs how it was run and makes a bundle file; it
+// reaches a folder as the image's bundled copy (the install writes it, and an
+// update's apply run writes it again). The default for every suite
+// (baseEnvironment, tag "installed"), since every update now runs it; a suite
+// that wants another tag passes fakeBackupAssetsEnv(tag) as FAKE_ASSETS_ROOT.
+// assetsRoot keeps this checkout's real script.
+//
+// Knobs (environment, read by the fake backup.sh):
+//   FAKE_BACKUP_EXIT          exit status of a backup run (default 0); 75 reads as another run holding the lock
+//   FAKE_BACKUP_STDERR        the one line a failed backup run prints on stderr
+//   FAKE_BACKUP_VERIFY_EXIT   exit status of `--verify <file>` (default 0)
+//   FAKE_BACKUP_VERIFY_STDERR the one line a failed check prints on stderr
+//   FAKE_BACKUP_PRINTS_OUTSIDE=1       the "Orbit backup created:" line names a bundle outside the backup folder
+//   FAKE_BACKUP_PRINTS_EXISTING=<name> the line names that file, already in the backup folder before the run
+//   FAKE_BACKUP_LOG           where each run is logged, as JSON lines (default: backup.log in the state directory)
+// Other opt-in knobs in the fakes above: FAKE_RECORD_TRACE=1 (the update record and
+// files copy at every docker call, record-trace.jsonl), FAKE_MV_LOG (every move onto
+// an update record), FAKE_ENGINE_MARKS=1 (a stdout line at the start of each engine
+// run), FAKE_AUTO_PLAN_RESOLVES=update|install (what the engine's menu answers on a
+// first run given --action auto --plan; unset, a canned fresh=0 outcome is an update, a plan run), FAKE_AUTO_PLAN_NO_PLAN=1
+// (an engine that answers --action auto --plan with an update outcome that is not a plan), FAKE_COMPOSE_START_FAIL=1.
+// #2001: the menu's first run is --choose (not --plan): FAKE_AUTO_PLAN_RESOLVES=update ends it at the choice, with FAKE_CHOOSE_OUTCOME as its
+// outcome (else a plain update choice) and FAKE_CHOOSE_EXIT as its exit status; the plan run after it is the real engine.
+// ---------------------------------------------------------------------------
+/** The fake scripts/backup.sh; `tag` names the release whose copy it is, and every run logs it. */
+export const fakeBackupScript = (tag) => String.raw`#!/usr/bin/env bash
+# The fake scripts/backup.sh of the install suites (#1985): see install-test-support.mjs.
+exec node - "$0" "$@" <<'JS'
+const fs = require("node:fs");
+const path = require("node:path");
+const env = process.env;
+const [script, ...args] = process.argv.slice(2);
+const release = ${JSON.stringify(tag)};
+${recordSnapshotSource}
+const log = env.FAKE_BACKUP_LOG || env.FAKE_STATE_DIR + "/backup.log";
+fs.appendFileSync(log, JSON.stringify({ argv: args, script, release, scriptMode: (fs.statSync(script).mode & 0o777).toString(8), backupDir: env.ORBIT_BACKUP_DIR ?? null, cwd: process.cwd(), records: recordSnapshot() }) + "\n");
+if (env.FAKE_CALL_LOG) fs.appendFileSync(env.FAKE_CALL_LOG, "backup.sh " + args.join(" ") + "\n");
+if (args[0] === "--verify") {
+  const code = Number(env.FAKE_BACKUP_VERIFY_EXIT || 0);
+  if (code !== 0) {
+    process.stderr.write((env.FAKE_BACKUP_VERIFY_STDERR || "backup.sh: the backup could not be verified: checksum mismatch in the fake bundle") + "\n");
+    process.exit(code);
+  }
+  if (!args[1] || !fs.existsSync(args[1])) {
+    process.stderr.write("backup.sh: no such backup: " + args[1] + "\n");
+    process.exit(1);
+  }
+  process.stdout.write("Orbit backup verified: " + args[1] + "\n");
+  process.exit(0);
+}
+// #1987: FAKE_BACKUP_DELAY_MS, a backup run that takes this long (hung-backup holds its pid; backup-finished is written when it ends).
+if (env.FAKE_BACKUP_DELAY_MS && env.FAKE_STATE_DIR) {
+  fs.writeFileSync(env.FAKE_STATE_DIR + "/hung-backup", String(process.pid));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.FAKE_BACKUP_DELAY_MS));
+  fs.writeFileSync(env.FAKE_STATE_DIR + "/backup-finished", "");
+}
+const code = Number(env.FAKE_BACKUP_EXIT || 0);
+if (code !== 0) {
+  const refusal = "backup.sh: another backup or restore is running (pid 4242); wait for it to finish, then run the backup again.";
+  process.stderr.write((env.FAKE_BACKUP_STDERR || (code === 75 ? refusal : "backup.sh: the backup failed: no space left on device")) + "\n");
+  process.exit(code);
+}
+const dir = path.resolve(env.ORBIT_BACKUP_DIR || "backups");
+fs.mkdirSync(dir, { recursive: true });
+const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+let file = dir + "/orbit-" + stamp + ".tar";
+// FAKE_BACKUP_PRINTS_OUTSIDE=1: the bundle is made, and named, outside the backup folder (a path install.sh may not trust).
+if (env.FAKE_BACKUP_PRINTS_OUTSIDE === "1") file = path.resolve(dir, "..") + "/orbit-outside-" + stamp + ".tar";
+// FAKE_BACKUP_PRINTS_EXISTING=<name>: no bundle is made; the line names a file already in the backup folder before the run.
+if (env.FAKE_BACKUP_PRINTS_EXISTING) file = dir + "/" + env.FAKE_BACKUP_PRINTS_EXISTING;
+else fs.writeFileSync(file, "fake Orbit backup bundle\n", { mode: 0o600 });
+process.stdout.write("Stopping Orbit for the copy (fake)\n");
+process.stdout.write("Orbit backup created: " + file + "\n");
+process.stdout.write("Starting Orbit again (fake)\n");
+JS
+`;
+
+// #1987 (note 74182, "What the shim needs"): the fake scripts/restore.sh an update's rollback runs from the
+// put-back files. Each run is logged to restore.log in the state directory (FAKE_RESTORE_LOG elsewhere) as
+// one JSON line: its arguments, the release tag, the folder it ran in, and ORBIT_NONINTERACTIVE_RESTORE,
+// ORBIT_BACKUP_DIR, ORBIT_RESTORE_HEALTH_SECONDS and ORBIT_IMAGE; "restore.sh <args>" goes to the call log.
+// Knobs: FAKE_RESTORE_EXIT (default 0); FAKE_RESTORE_LEAVES=marker|journal, what a failed run leaves
+// (.orbit-restore-pending in the folder, or <ORBIT_BACKUP_DIR>/.orbit-restore/restore.journal);
+// FAKE_RESTORE_JOURNAL, the text that journal holds (#2014; default "fake restore journal\n");
+// FAKE_RESTORE_STDERR, its last stderr line; FAKE_RESTORE_DELAY_MS, a run that takes this long
+// (hung-restore holds its pid, restore-finished is written when it ends).
+export const fakeRestoreScript = (tag) => String.raw`#!/usr/bin/env bash
+# The fake scripts/restore.sh of the install suites (#1987): see install-test-support.mjs.
+exec node - "$0" "$@" <<'JS'
+const fs = require("node:fs");
+const path = require("node:path");
+const env = process.env;
+const [script, ...args] = process.argv.slice(2);
+const release = ${JSON.stringify(tag)};
+const log = env.FAKE_RESTORE_LOG || env.FAKE_STATE_DIR + "/restore.log";
+const variables = Object.fromEntries(["ORBIT_NONINTERACTIVE_RESTORE", "ORBIT_BACKUP_DIR", "ORBIT_RESTORE_HEALTH_SECONDS", "ORBIT_IMAGE"].map((name) => [name, env[name] ?? null]));
+// #1988 ruling T: the staging-named entries in the folder as the restore starts (the rollback's "do not start" guard).
+let staging = [];
+try { staging = fs.readdirSync(".").filter((name) => name.startsWith(".orbit-install-staging")).sort(); } catch {}
+fs.appendFileSync(log, JSON.stringify({ argv: args, script, release, cwd: process.cwd(), ...variables, staging }) + "\n");
+if (env.FAKE_CALL_LOG) fs.appendFileSync(env.FAKE_CALL_LOG, "restore.sh " + args.join(" ") + "\n");
+if (env.FAKE_RESTORE_DELAY_MS && env.FAKE_STATE_DIR) {
+  fs.writeFileSync(env.FAKE_STATE_DIR + "/hung-restore", String(process.pid));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.FAKE_RESTORE_DELAY_MS));
+  fs.writeFileSync(env.FAKE_STATE_DIR + "/restore-finished", "");
+}
+const code = Number(env.FAKE_RESTORE_EXIT || 0);
+if (code !== 0) {
+  if (env.FAKE_RESTORE_LEAVES === "marker") fs.writeFileSync(".orbit-restore-pending", "fake restore in progress\n");
+  if (env.FAKE_RESTORE_LEAVES === "journal") {
+    const journal = path.resolve(env.ORBIT_BACKUP_DIR || "backups", ".orbit-restore");
+    fs.mkdirSync(journal, { recursive: true });
+    fs.writeFileSync(journal + "/restore.journal", env.FAKE_RESTORE_JOURNAL ?? "fake restore journal\n");
+  }
+  process.stderr.write("restore.sh: working (fake)\n" + (env.FAKE_RESTORE_STDERR || "restore.sh: the restore failed (fake)") + "\n");
+  process.exit(code);
+}
+process.stdout.write("Orbit restored from " + args[args.length - 1] + " (fake)\n");
+JS
+`;
+
+const backupAssetsRoots = new Map();
+/** A copy of the bundled assets whose scripts/backup.sh and scripts/restore.sh are the fakes above, tagged `tag`: pass it as FAKE_ASSETS_ROOT. */
+export function fakeBackupAssetsEnv(tag = "installed") {
+  if (!backupAssetsRoots.has(tag)) {
+    const root = mkdtempSync(join(tmpdir(), "orbit-install-assets-fakebackup-"));
+    execFileSync("cp", ["-a", `${assetsRoot}/.`, root]);
+    writeFileSync(join(root, "scripts", "backup.sh"), fakeBackupScript(tag));
+    writeFileSync(join(root, "scripts", "restore.sh"), fakeRestoreScript(tag));
+    backupAssetsRoots.set(tag, root);
+  }
+  return { FAKE_ASSETS_ROOT: backupAssetsRoots.get(tag) };
 }
 
 // ---------------------------------------------------------------------------
@@ -953,12 +1623,13 @@ export function pidAlive(pid) {
   }
 }
 
-export function runInstallSignalled(targetDir, envOverrides, { signal, marker, settleMs = 0 }) {
+// #1987: `args` (default --plain) and `then`, a second signal sent `then.afterMs` after the first.
+export function runInstallSignalled(targetDir, envOverrides, { signal, marker, settleMs = 0, args = ["--plain"], then = null }) {
   const binDir = makeFakeBin();
   const logDir = scratchDir("log");
   const stateDir = envOverrides.FAKE_STATE_DIR;
   return new Promise((resolve, reject) => {
-    const child = spawn("bash", [installScript, "--plain"], {
+    const child = spawn("bash", [installScript, ...args], {
       cwd: targetDir,
       env: { ...baseEnvironment(binDir, logDir), ...envOverrides },
       detached: true,
@@ -982,6 +1653,7 @@ export function runInstallSignalled(targetDir, envOverrides, { signal, marker, s
       setTimeout(() => {
         stdoutAtSignal = stdout;
         killGroup(signal);
+        if (then) setTimeout(() => killGroup(then.signal), then.afterMs);
       }, settleMs);
     };
     const watcher = watch(stateDir, send);
@@ -1021,6 +1693,7 @@ export function runInstallSignalled(targetDir, envOverrides, { signal, marker, s
         stdoutAtSignal,
         stdout,
         stderr,
+        logDir,
         calls: readOptional(join(logDir, "calls.log")),
         engineRuns: readOptional(join(logDir, "engine.log"))
           .split("\n")
@@ -1201,11 +1874,34 @@ export function containersLeft(stateDir) {
     .filter(Boolean);
 }
 
+/**
+ * What the engine's profile wizard saves for the local-model ("ai") deployment: the COMPOSE_PROFILES /
+ * TIKA_URL / OLLAMA_MODEL triple together, as .env-orbit.example lays them out. The keys are already there,
+ * empty, so each line is replaced in place (the configuration preflight refuses a repeated key); a model on
+ * its own is a triple no real plan accepts (src/lib/deployment-profile.ts).
+ */
+export function appendLocalModelProfile(targetDir, model = "llama3.2:1b") {
+  const environmentFile = join(targetDir, ".env-orbit");
+  const wanted = { COMPOSE_PROFILES: "ai", TIKA_URL: "", OLLAMA_MODEL: model };
+  const seen = new Set();
+  const lines = readFileSync(environmentFile, "utf8")
+    .split("\n")
+    .map((line) => {
+      const key = Object.keys(wanted).find((name) => line.startsWith(`${name}=`));
+      if (key === undefined || seen.has(key)) return line;
+      seen.add(key);
+      return `${key}=${wanted[key]}`;
+    });
+  const missing = Object.keys(wanted).filter((name) => !seen.has(name));
+  const body = lines.join("\n");
+  writeFileSync(environmentFile, `${body}${body.endsWith("\n") || missing.length === 0 ? "" : "\n"}${missing.map((name) => `${name}=${wanted[name]}\n`).join("")}`);
+}
+
 export function modelUpdateFixture() {
   // As the model-download tests above: install first, then ask for the download on an update.
   const fixture = recoveryFixture();
   expect(runInstall(fixture.targetDir, fixture.environment).status).toBe(0);
-  appendFileSync(join(fixture.targetDir, ".env-orbit"), "OLLAMA_MODEL=llama3.2:1b\n");
+  appendLocalModelProfile(fixture.targetDir);
   const own = recognisedVolume("orbit");
   const stateDir = scratchDir("state");
   return {

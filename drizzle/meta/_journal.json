@@ -176,6 +176,13 @@
       "when": 1795611198755,
       "tag": "0024_portable_archive_exports",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795799930020,
+      "tag": "0025_recovery_bundle_warning_dismissed_at",
+      "breakpoints": true
     }
   ]
 }

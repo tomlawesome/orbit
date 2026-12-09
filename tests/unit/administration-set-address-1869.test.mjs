@@ -117,6 +117,8 @@ describe("the address errand survives the provider round trip on the phone (#186
     /** @type {Record<string, any>} */
     const scope = {
       view: { users: [PERSON] },
+      /* The phone is the layout showing (#1981: only it resumes its own sheet). */
+      isPocket: () => true,
       provenIntent: "email_address_set",
       resumedResendPersonId: null,
       resumedAddress: { personId: PERSON.id, email: "new@example.invalid" },

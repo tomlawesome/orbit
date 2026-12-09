@@ -1,7 +1,7 @@
 // Shared harness for the #1804 / #1798 repair tests. Same idea as
 // repair-start-services.test.mjs: repair.sh runs from a copied fixture with a
-// fake `docker` ahead of the real one on PATH. The base shim is lifted from
-// repair.test.mjs (importing that file would register its tests), and a thin
+// fake `docker` ahead of the real one on PATH. The base shim comes from
+// repair-docker-shim.mjs, shared with repair.test.mjs, and a thin
 // stateful wrapper sits in front of it: one state file per service (absent =
 // no container; "running", "stopped" or "restarting"), which `compose up`
 // flips to running as a Compose reconcile would. Unlike the older wrapper it
@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach } from "vitest";
 
 import { writeEngineDockerShim } from "./engine-docker-shim.mjs";
+import { FIXTURE_IMAGE, FIXTURE_IMAGE_DIGEST, dockerShimScript } from "./repair-docker-shim.mjs";
 import { PROCESS_DEADLINE_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
 
 export const scriptsDir = dirname(fileURLToPath(import.meta.url));
@@ -25,17 +26,7 @@ const configureScriptSource = readFileSync(join(scriptsDir, "configure.sh"), "ut
 const installerUiSource = readFileSync(join(scriptsDir, "installer-ui.sh"), "utf8");
 const environmentExampleSource = readFileSync(join(repoDir, ".env-orbit.example"), "utf8");
 
-const baseHarnessSource = readFileSync(join(scriptsDir, "repair.test.mjs"), "utf8");
-const shimStart = baseHarnessSource.indexOf("function dockerShimScript(");
-const shimEnd = baseHarnessSource.indexOf("\nfunction makeFakeBin(");
-if (shimStart < 0 || shimEnd < shimStart) throw new Error("repair.test.mjs no longer defines dockerShimScript");
-export const FIXTURE_IMAGE_DIGEST = `sha256:${"d".repeat(64)}`;
-export const FIXTURE_IMAGE = `ghcr.io/tomlawesome/orbit@${FIXTURE_IMAGE_DIGEST}`;
-const dockerShimScript = new Function(
-  "recoveryCryptoScriptPath",
-  "FIXTURE_IMAGE",
-  `${baseHarnessSource.slice(shimStart, shimEnd)}\nreturn dockerShimScript;`,
-)(join(scriptsDir, "recovery-crypto.mjs"), FIXTURE_IMAGE);
+export { FIXTURE_IMAGE, FIXTURE_IMAGE_DIGEST } from "./repair-docker-shim.mjs";
 
 export const DB_ID = "1111aaaa2222";
 export const APP_ID = "3333bbbb4444";
@@ -121,10 +112,31 @@ export function prepareRepair(
   if (mailStatusExit !== undefined) writeFileSync(join(stateDir, "mail-status-exit"), String(mailStatusExit));
   // #1834: the answer once .orbit-secrets/smtp-password is deleted (the re-check after the retirement).
   if (mailStatusAfterSecretGone !== undefined) writeFileSync(join(stateDir, "mail-status-after-secret-gone"), `${mailStatusAfterSecretGone}\n`);
-  // Records every `timeout` invocation, then runs the next `timeout` on the PATH it was given (#1954: a privShims
-  // timeout shim when there is one, else the real one).
+  // Records every `timeout` invocation (the line is unchanged), then either runs the wrapped command with no clock
+  // or runs the next `timeout` on the PATH it was given (#1954: a privShims timeout shim when there is one, else the
+  // real one). #2039: a probe of THIS harness's fake docker (the `docker` that PATH resolves to is binDir/docker) runs
+  // clock-free, as the privShims timeout shim does for steps it is not testing: the fake never hangs, so a real 5 s
+  // clock there only ever fires on a starved runner and makes repair read docker as unavailable. A test's own
+  // `docker` placed ahead on PATH (fakeBin; one that hangs to prove a limit, 1935) is not ours and keeps the real clock,
+  // as does every non-docker command (owner steps, head).
   const nextTimeout = spawnSync("bash", ["-c", "command -v timeout"], { encoding: "utf8", env: { PATH: env?.PATH ?? process.env.PATH } }).stdout.trim() || "/usr/bin/timeout";
-  writeFileSync(join(binDir, "timeout"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> '${join(stateDir, "timeout.log")}'\nexec '${nextTimeout}' "$@"\n`);
+  const timeoutShim = String.raw`#!/usr/bin/env bash
+printf '%s\n' "$*" >> '__LOG__'
+args=("$@")
+i=0
+while [[ $i -lt $# ]]; do
+  case "\${args[$i]}" in -k|-s|--kill-after|--signal) i=$((i + 2));; -*) i=$((i + 1));; *) break;; esac
+done
+if [[ "\${args[$((i + 1))]:-}" == docker && "$(command -v docker)" == '__OWN_DOCKER__' ]]; then
+  exec "\${args[@]:$((i + 1))}"
+fi
+exec '__NEXT__' "$@"
+`
+    .replaceAll("\\${", "${")
+    .replaceAll("__LOG__", join(stateDir, "timeout.log"))
+    .replaceAll("__OWN_DOCKER__", join(binDir, "docker"))
+    .replaceAll("__NEXT__", nextTimeout);
+  writeFileSync(join(binDir, "timeout"), timeoutShim);
   chmodSync(join(binDir, "timeout"), 0o755);
   writeFileSync(
     join(binDir, "docker"),
@@ -146,9 +158,26 @@ export function prepareRepair(
   return { merged, decorate, stateDir };
 }
 
+// Circuit breaker (#2039): once a run in this file is killed by the hang guard,
+// later runs fail at once instead of each waiting out the guard. Module state is
+// per test file under Vitest.
+let hangGuardHit = false;
+
 export function runRepair(targetDir, args, options = {}) {
+  if (hangGuardHit) throw new Error("runRepair: an earlier run in this file hit the hang guard; not started");
   const { merged, decorate } = prepareRepair(targetDir, options);
-  const result = failOnProcessDeadline(
+  let result;
+  try {
+    result = runRepairGuarded(targetDir, args, options, merged);
+  } catch (error) {
+    if (/killed after its/u.test(String(error?.message))) hangGuardHit = true;
+    throw error;
+  }
+  return decorate(result);
+}
+
+function runRepairGuarded(targetDir, args, options, merged) {
+  return failOnProcessDeadline(
     // `interleave` sends stderr into stdout's pipe, so one capture keeps the order of the two (#1878 L-F6).
     spawnSync("bash", options.interleave
       ? ["-c", 'exec bash "$@" 2>&1', "repair", join(targetDir, "scripts", "repair.sh"), ...args]
@@ -161,7 +190,6 @@ export function runRepair(targetDir, args, options = {}) {
     }),
     { label: "runRepair" },
   );
-  return decorate(result);
 }
 
 // Runs repair.sh in machine-prompt mode, so the execution waits on a
@@ -178,6 +206,7 @@ export function runRepairBetweenPlanAndExecute(targetDir, args, options, between
     let stderr = "";
     let released = false;
     const killer = setTimeout(() => {
+      hangGuardHit = true;
       child.kill("SIGKILL");
       reject(new Error(`repair.sh did not finish within ${PROCESS_DEADLINE_MS}ms; stdout so far:\n${stdout}`));
     }, PROCESS_DEADLINE_MS);

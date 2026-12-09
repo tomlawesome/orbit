@@ -50,7 +50,7 @@ describe("W-R1: relayShape knows a relay that could not be read", () => {
 
   it("holds the one line both layouts say", async () => {
     const mod = await import("../../web/src/routes/settings/relay-shape.js");
-    expect(mod.RELAY_NOT_READ).toBe("not shown — Orbit could not reach your relay");
+    expect(mod.RELAY_NOT_READ).toBe("Orbit couldn't read your relay — reload to try again");
   });
 });
 

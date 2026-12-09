@@ -4,7 +4,6 @@
 
 import { execFileSync } from "node:child_process";
 import {
-  appendFileSync,
   chmodSync,
   copyFileSync,
   existsSync,
@@ -32,16 +31,18 @@ import {
   preflightSuccessLine,
   deploymentAssets,
   releaseManifestPath,
-  assetsRoot,
+  fakeBackupAssetsEnv,
   makeTarget,
   makePreprovisionedDeployment,
   targetEntries,
   stagingLeftovers,
   runInstall,
+  treeSnapshot,
   runInstallOnTerminal,
   eventLines,
   recognisedVolume,
   realPath,
+  appendLocalModelProfile,
 } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
@@ -484,10 +485,19 @@ describe("install.sh: the engine run", () => {
     expect(readFileSync(join(targetDir, ".orbit-secrets", "postgres-password"))).toEqual(passwordBefore);
 
     // The same update refuses when the recognised volume vanished after the engine ran.
+    const filesBefore = treeSnapshot(targetDir);
     const gone = runInstall(targetDir, { ...environment, FAKE_VOLUME_GONE: "1" }, ["--update"]);
     expect(gone.status).toBe(1);
     expect(gone.stderr).toContain("The existing Orbit database volume changed during installation; refusing to start Compose.");
     expect(gone.calls).not.toContain(" up -d");
+    // #1987 decision A: the update's failure is rolled back, and the rollback creates no volume: Orbit is stopped, one command is printed.
+    expect(gone.stderr).toMatch(/Orbit installer: the update to \S+ failed: The existing Orbit database volume changed during installation; refusing to start Compose\./u);
+    expect(gone.calls).toMatch(/^docker compose .* stop$/mu);
+    const files = (tree) => Object.fromEntries(Object.entries(tree).filter(([name]) => !/^(backups|orbit-install-backups)(\/|$)/u.test(name)));
+    expect(files(treeSnapshot(targetDir)), "the files are the previous ones").toEqual(files(filesBefore));
+    expect(gone.stdout).toMatch(/^update rollback result=incomplete files=restored containers=stopped data=unchanged backup=/mu);
+    expect(gone.stdout).toContain("recovery-command: bash scripts/repair.sh --check");
+    expect(gone.stdout).toMatch(/ action=repair /u);
   });
 });
 
@@ -626,7 +636,8 @@ describe("install.sh: Compose, after the commit", () => {
   function installed(extra = {}) {
     const targetDir = makeTarget();
     makePreprovisionedDeployment(targetDir);
-    return { targetDir, result: runInstall(targetDir, extra) };
+    // #2079: these reach the health time-out, so they set the small bound themselves.
+    return { targetDir, result: runInstall(targetDir, { ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2", ...extra }) };
   }
 
   it("reports an invalid Compose configuration as a plain failure, never a reconfigure, and starts nothing (#1227)", () => {
@@ -670,7 +681,8 @@ describe("install.sh: Compose, after the commit", () => {
   });
 
   it("bounds the optional scanner's wait", () => {
-    const { result } = installed({ FAKE_PROBE_FAIL: "orbit-clamav" });
+    // 15 s, not 2: the required services must still come up inside this bound under load while the optional one never does (#2079).
+    const { result } = installed({ ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "15", FAKE_PROBE_FAIL: "orbit-clamav" });
     expect(result.status).toBe(0);
     expect(result.stdout).toMatch(/^phase=optional component=clamav state=waiting reason=optional-status action=continue/m);
     expect(result.stdout).toContain("Scanner: still starting");
@@ -794,7 +806,7 @@ describe("install.sh: Compose, after the commit", () => {
     expect(runInstall(targetDir).status).toBe(0);
     // The model the engine's profile wizard saved, and a second run whose
     // engine reports the separately confirmed download.
-    appendFileSync(join(targetDir, ".env-orbit"), "OLLAMA_MODEL=llama3.2:1b\n");
+    appendLocalModelProfile(targetDir);
     const result = runInstall(targetDir, {
       FAKE_ENGINE_EXIT: "0",
       FAKE_ENGINE_OUTCOME: "status=ok\nfresh=0\nprofile=ai\nmodel-pull=1\ndatabase-volume=\n",
@@ -1106,8 +1118,12 @@ describe("install.sh: identity, volumes and readiness across the seam", () => {
     rmSync(join(targetDir, "scripts", "restore.sh"));
     const result = runInstall(targetDir, {}, ["--update"]);
     expect(result.status).toBe(0);
-    expect(readFileSync(join(targetDir, "scripts", "backup.sh"))).toEqual(readFileSync(join(assetsRoot, "scripts", "backup.sh")));
-    expect(readFileSync(join(targetDir, "scripts", "restore.sh"))).toEqual(readFileSync(join(assetsRoot, "scripts", "restore.sh")));
+    // #1985 decision 3: the update adds this release's backup.sh before its backup, says so, and takes the backup with it.
+    expect(result.stderr.split("\n")).toContain("Orbit installer: this folder had no scripts/backup.sh; this release's copy was added to take the update's backup.");
+    expect(result.calls.split("\n").some((line) => line.trimEnd() === "backup.sh")).toBe(true);
+    // The bundled backup.sh is the suites' fake (install-test-support.mjs, fakeBackupAssetsEnv).
+    expect(readFileSync(join(targetDir, "scripts", "backup.sh"))).toEqual(readFileSync(join(fakeBackupAssetsEnv().FAKE_ASSETS_ROOT, "scripts", "backup.sh")));
+    expect(readFileSync(join(targetDir, "scripts", "restore.sh"))).toEqual(readFileSync(join(fakeBackupAssetsEnv().FAKE_ASSETS_ROOT, "scripts", "restore.sh")));
   });
 
   it("waits through a transient database and application start before completing", () => {
@@ -1129,7 +1145,7 @@ describe("install.sh: identity, volumes and readiness across the seam", () => {
   it("withholds completion with a bounded health-timeout when the application runs but never reports ready", () => {
     const targetDir = makeTarget();
     makePreprovisionedDeployment(targetDir);
-    const result = runInstall(targetDir, { FAKE_PROBE_FAIL: "orbit-app", FAKE_CONTAINERS: JSON.stringify({ "orbit-app": { status: "running", health: "starting" } }) });
+    const result = runInstall(targetDir, { ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2", FAKE_PROBE_FAIL: "orbit-app", FAKE_CONTAINERS: JSON.stringify({ "orbit-app": { status: "running", health: "starting" } }) });
     expect(result.status).toBe(1);
     expect(result.stdout).toMatch(/^phase=application component=application state=failed reason=health-timeout action=repair/m);
     expect(result.stderr).toMatch(/Orbit did not report ready within \d+ s; it is left running/);
@@ -1145,6 +1161,8 @@ describe("install.sh: identity, volumes and readiness across the seam", () => {
     expect(runInstall(targetDir).status).toBe(0);
     const result = runInstall(targetDir, {
       FAKE_ENGINE_EXIT: "0",
+      // 15 s, not 2: the required services must still come up inside this bound under load while the optional one never does (#2079).
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "15",
       FAKE_ENGINE_OUTCOME: `status=ok\nfresh=0\nprofile=${profile}\nmodel-pull=0\ndatabase-volume=\n`,
       FAKE_PROBE_FAIL: service,
     });
@@ -1158,13 +1176,13 @@ describe("install.sh: identity, volumes and readiness across the seam", () => {
     const targetDir = makeTarget();
     makePreprovisionedDeployment(targetDir);
     expect(runInstall(targetDir).status).toBe(0);
-    const environment = readFileSync(join(targetDir, ".env-orbit"), "utf8").replace(/^APP_URL=.*\n/m, "");
-    writeFileSync(join(targetDir, ".env-orbit"), environment, { mode: 0o600 });
     const tree = join(mkdtempSync(join(tmpdir(), "orbit-install-launcher-")), "tree");
     mkdirSync(tree, { mode: 0o700 });
     const result = runInstall(targetDir, {
       FAKE_ENGINE_EXIT: "0",
       FAKE_ENGINE_OUTCOME: "status=ok\nfresh=0\nprofile=standard\nmodel-pull=0\ndatabase-volume=\n",
+      // The plan needs the public URL; the apply run (the engine's commit) is what loses it.
+      FAKE_ENGINE_DROP_ENV_KEY: "APP_URL",
       ORBIT_LAUNCHER_CONFIG_TREE: tree,
     });
     expect(result.status).toBe(1);
