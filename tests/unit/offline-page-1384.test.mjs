@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { holds, until as untilHolds } from "../../scripts/test-wait.mjs";
 
 /*
  * #1384 row 1 (ruling, note 72326): web/static/offline.html says only what the
@@ -70,7 +71,7 @@ const tryAgain = (win) => {
 };
 
 /** @param {() => boolean} done */
-const until = (done) => vi.waitFor(() => expect(done()).toBe(true));
+const until = (done) => untilHolds("the page to reload", done);
 
 describe("the offline page, when the browser says it is offline (#1384 assertion 1)", () => {
   it("says 'You're offline', never 'doesn't know why', and reloads without touching the worker registrations", async () => {
@@ -111,7 +112,8 @@ describe("the offline page, when the browser does not say offline (#1384 asserti
     tryAgain(loaded.win).click();
     await until(() => loaded.log.includes("reload"));
     expect(posted).toEqual([{ type: "orbit:direct" }]);
-    await new Promise((resolve) => setTimeout(resolve, 1400));
+    /* the page's own 1 s fallback timer has run (happy-dom waits for every timer the page set), so a second reload would have happened by now */
+    await loaded.win.happyDOM.waitUntilComplete();
     expect(reloads(loaded.log)).toBe(1);
     expect(getRegistrations).not.toHaveBeenCalled();
     expect(loaded.errors).toEqual([]);
@@ -125,8 +127,9 @@ describe("the offline page, when the browser does not say offline (#1384 asserti
     tryAgain(loaded.win).click();
     expect(posted).toEqual([{ type: "orbit:direct" }]);
     expect(reloads(loaded.log)).toBe(0);
-    await vi.waitFor(() => expect(reloads(loaded.log)).toBe(1), { timeout: 3000 });
-    await new Promise((resolve) => setTimeout(resolve, 1400));
+    await untilHolds("one reload after the wait", holds(() => expect(reloads(loaded.log)).toBe(1)));
+    /* the page's own 1 s fallback timer has run (happy-dom waits for every timer the page set), so a second reload would have happened by now */
+    await loaded.win.happyDOM.waitUntilComplete();
     expect(reloads(loaded.log)).toBe(1);
     expect(unregister).not.toHaveBeenCalled();
     expect(getRegistrations).not.toHaveBeenCalled();

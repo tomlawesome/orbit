@@ -1152,6 +1152,11 @@ printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n%s 999999999
     stat: `#!/bin/sh
 # #1988: FAKE_STAT_DEVICE=differ answers the device number (%d) of anything under rollback/original as 111 and of anything else as 222;
 # FAKE_STAT_DEVICE=unreadable makes a %d query fail; unset, the real tool answers.
+# FAKE_STAT_MARK=<name>: a stat of a path named <name> leaves FAKE_STATE_DIR/stat-seen (#2039: an event to wait on).
+if [ -n "\${FAKE_STAT_MARK:-}" ] && [ -n "\${FAKE_STATE_DIR:-}" ]; then
+  for marked in "$@"; do :; done
+  case "$marked" in "$FAKE_STAT_MARK" | */"$FAKE_STAT_MARK") : > "$FAKE_STATE_DIR/stat-seen" ;; esac
+fi
 if [ -n "\${FAKE_STAT_DEVICE:-}" ]; then
   device=0; last=""
   for a in "$@"; do case "$a" in *%d*) device=1 ;; esac; last="$a"; done

@@ -162,7 +162,7 @@ describe("the inbox on a phone, mounted", () => {
     provider.value = "Harbour Mutual plc";
     provider.dispatchEvent(new Event("input", { bubbles: true }));
     /* the condition: the stub has answered the dry run this edit asked */
-    await vi.waitFor(() => expect(dryRuns.answered).toBeGreaterThan(asked));
+    await until("the stub to answer this edit's dry run", holds(() => expect(dryRuns.answered).toBeGreaterThan(asked)));
     await settle();
     await until("go.getAttribute(\"aria-disabled\") not to be \"true\"", holds(() => expect(go.getAttribute("aria-disabled")).not.toBe("true")));
     click(go);
@@ -253,7 +253,7 @@ describe("the inbox on a phone, mounted", () => {
     const asked = dryRuns.answered;
     provider.value = "Harbour Mutual plc";
     provider.dispatchEvent(new Event("input", { bubbles: true }));
-    await vi.waitFor(() => expect(dryRuns.answered).toBeGreaterThan(asked));
+    await until("the stub to answer this edit's dry run", holds(() => expect(dryRuns.answered).toBeGreaterThan(asked)));
     await settle();
     const go = /** @type {HTMLElement} */ (sheet.querySelector(".rv-go"));
     await until("go.getAttribute(\"aria-disabled\") not to be \"true\"", holds(() => expect(go.getAttribute("aria-disabled")).not.toBe("true")));

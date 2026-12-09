@@ -1210,3 +1210,11 @@ timeout on this one case rather than a global raise.
 ## web/tests/rig/household-acts-1354.spec.js — rig-phone
 
 - 2026-12-08 · f9c759170 · local, `--repeat-each`, shared host busy with the e2e stack · 13 of 102 runs timed out in settle(); unchanged code. First sighting.
+
+## scripts/install.update-signals-1987.test.mjs "install.sh --update: held steps (#1987 decision 9) > a signal during the rollback, and a second one, do not cut it short: restore.sh runs to its end, exit 143"
+
+- 2026-12-09 · local, fix/2039-sweep on d5eb3412a plus the batch-a wait conversions (none in this test) · 21 installer and unit files in one `npx vitest run`, loaded shared host · `runInstallSignalled: the child produced no output for 20000ms and was killed` just after `phase=rollback ... state=running`, under a 3 s restore delay. The test alone passed. First sighting.
+
+## tests/unit/relay-wording-1991.test.mjs "#1991: the desk, add and remove > add, a rejected fetch: the ruled line shows in the alert that takes focus"
+
+- 2026-12-09 · local, fix/2039-sweep on d5eb3412a plus the batch-a wait conversions (settle now yields with nextTurn) · 21 installer and unit files in one `npx vitest run`, loaded shared host · `Test timed out in 5000ms`; the other 77 tests passed, and the test alone passed. First sighting.

@@ -42,7 +42,7 @@ afterEach(() => {
   while (holders.length > 0) holders.pop().kill("SIGKILL");
 });
 function liveProcess() {
-  const child = spawn("sleep", ["600"], { stdio: "ignore" });
+  const child = spawn("sleep", ["infinity"], { stdio: "ignore" });
   holders.push(child);
   const stat = readFileSync(`/proc/${child.pid}/stat`, "utf8");
   return { pid: child.pid, start: stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] };
