@@ -161,6 +161,8 @@ const GIT_STUB = [
   'log="$STUB_LOG"',
   'args="$*"',
   "printf 'git\\x1f%s\\x1e' \"$args\" >> \"$log\"",
+  // #2066: commits whose tree differs: any `diff --quiet` naming one of them (space separated) fails.
+  'if [ -n "${STUB_TREE_BAD:-}" ] && [[ "$args" == "diff --quiet "* ]]; then for bad in $STUB_TREE_BAD; do [[ "$args" == *"$bad^{tree}"* ]] && exit 1; done; fi',
   'case "$args" in',
   '  "ls-remote --exit-code --tags "*" refs/tags/"*)',
   '    exit "${STUB_TAG_EXISTS_EXIT:-2}"',
@@ -176,6 +178,11 @@ const GIT_STUB = [
   // "<main> <parent1> <parent2>" for a merge commit; unset or empty prints
   // just the commit, the way a root commit would.
   "    [ \"${STUB_REV_LIST_EXIT:-0}\" = 0 ] || exit \"$STUB_REV_LIST_EXIT\"",
+  // #2066: one "<commit> <parent1> <parent2>" line per commit, so a walk can ask about several.
+  '    if [ -n "${STUB_PARENTS_MAP:-}" ]; then',
+  '      line="$(awk -v c="$5" \'$1 == c { print; exit }\' <<< "$STUB_PARENTS_MAP")"',
+  '      if [ -n "$line" ]; then printf \'%s\\n\' "$line"; exit 0; fi',
+  "    fi",
   "    printf '%s\\n' \"${STUB_MAIN_PARENTS:-${STUB_MAIN_HEAD:?}}\"",
   "    ;;",
   // Only the script's own tree comparison against main's head: the policy
@@ -304,6 +311,10 @@ function run({
   treeDiffExit = 0,
   // #1640 review: exit code of `git rev-list --parents -n 1 <main head>`.
   revListExit = 0,
+  // #2066: "<commit> <parent1> <parent2>" lines for a walk of several merge
+  // commits, and the commits whose tree differs from main's.
+  parentsMap = null,
+  treeBad = [],
   versionTagDigest = null,
   latestTagDigest = null,
   tagExistsOnGitLab = false,
@@ -379,6 +390,8 @@ function run({
         STUB_MAIN_PARENTS: mainParents ?? undefined,
         STUB_TREE_DIFF_EXIT: String(treeDiffExit),
         STUB_REV_LIST_EXIT: String(revListExit),
+        STUB_PARENTS_MAP: parentsMap ? parentsMap.join("\n") : undefined,
+        STUB_TREE_BAD: treeBad.length > 0 ? treeBad.join(" ") : undefined,
         STUB_TAG_EXISTS_EXIT: tagExistsOnGitLab ? "0" : "2",
         STUB_TAGS: stableTags,
         STUB_LABEL_REVISION: labelRevision,
@@ -1259,5 +1272,107 @@ describe("scripts/ci/promote-stable.sh tells an unreachable registry from a miss
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// #2066: after a hotfix is merged into preview and preview into main, main's
+// second parent is the preview merge commit, which has no image; its own
+// second parent is the hotfix tip, which does. The walk follows identical-tree
+// second parents, at most 3 hops, instead of one.
+describe("main at a merge of a merge (#2066)", () => {
+  const sha = (letter) => letter.repeat(40);
+  const MAIN = sha("f");
+  const TIP = sha("e");
+  const pulled = (calls) => calls.some((call) => call[0] === "docker" && call[1].startsWith("pull "));
+  const created = (calls) =>
+    calls.some((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create"));
+  const tagged = (calls) => calls.some((call) => call[0] === "curl");
+  const verified = (calls) => calls.some((call) => call[0] === "verify");
+
+  // A chain main -> m1 -> ... -> TIP, `hops` second-parent steps long; each
+  // merge's first parent is a different commit that is never an image.
+  function chain(hops) {
+    const names = [MAIN, ...["a", "b", "c", "d"].slice(0, hops - 1).map((l) => sha(l)), TIP];
+    const parentsMap = names.slice(0, -1).map((commit, at) => `${commit} ${sha(String(at + 1))} ${names[at + 1]}`);
+    return { names, parentsMap };
+  }
+  const walk = (hops, extra = {}) => {
+    const { names, parentsMap } = chain(hops);
+    return {
+      names,
+      ...run({
+        mainHead: MAIN,
+        previewHead: MAIN,
+        parentsMap,
+        shaTagCommit: TIP,
+        labelRevision: TIP,
+        embeddedRevision: TIP,
+        previewDigestInput: null,
+        ...extra,
+      }),
+    };
+  };
+
+  it("two hops: main -> the preview merge (no image) -> the hotfix tip (image) resolves the hotfix tip", () => {
+    const { result, calls } = walk(2);
+    expect(result.status, result.stderr).toBe(0);
+    const recorded = calls();
+    const create = recorded.find((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create"));
+    expect(create).toBeDefined();
+    expect(create[1]).toContain(`${IMAGE}@${PREVIEW_DIGEST}`);
+    // The evidence gate is asked about the hotfix tip, and the GitLab tag points at it.
+    expect(recorded.find((call) => call[0] === "verify")[3]).toBe(TIP);
+    expect(recorded.find((call) => call[0] === "curl").find((part) => part.startsWith("ref="))).toBe(`ref=${TIP}`);
+    const lines = `${result.stdout}\n${result.stderr}`.split("\n");
+    expect(lines.some((line) => /tested commit/iu.test(line) && line.includes(TIP))).toBe(true);
+  });
+
+  it("two hops, with PREVIEW_DIGEST set: promotes it when :sha-<hotfix tip> and :preview resolve to it", () => {
+    const { result, calls } = walk(2, { previewDigestInput: PREVIEW_DIGEST });
+    expect(result.status, result.stderr).toBe(0);
+    expect(created(calls())).toBe(true);
+  });
+
+  it("compares each hop's tree: a merge commit whose tree differs is refused, naming the tree", () => {
+    const { names } = chain(2);
+    for (const bad of [names[1], TIP]) {
+      const { result, calls } = walk(2, { treeBad: [bad] });
+      expect(result.status, `bad tree at ${bad}`).not.toBe(0);
+      expect(result.stderr, `bad tree at ${bad}`).toMatch(/tree/iu);
+      const recorded = calls();
+      expect(pulled(recorded), bad).toBe(false);
+      expect(created(recorded), bad).toBe(false);
+      expect(tagged(recorded), bad).toBe(false);
+      expect(verified(recorded), bad).toBe(false);
+    }
+  });
+
+  it("three hops still resolve the hotfix tip", () => {
+    const { result, calls } = walk(3);
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls().find((call) => call[0] === "verify")[3]).toBe(TIP);
+  });
+
+  it("four hops are refused: the bound is 3, and the refusal names :sha-<main head>", () => {
+    const { result, calls } = walk(4);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(`${IMAGE}:sha-${MAIN}`);
+    const recorded = calls();
+    expect(pulled(recorded)).toBe(false);
+    expect(created(recorded)).toBe(false);
+    expect(tagged(recorded)).toBe(false);
+  });
+
+  it("refuses when the walk meets a commit with one parent before any image", () => {
+    const { result, calls } = run({
+      mainHead: MAIN,
+      previewHead: MAIN,
+      parentsMap: [`${MAIN} ${sha("1")} ${sha("a")}`, `${sha("a")} ${sha("2")}`],
+      shaTagCommit: TIP,
+      previewDigestInput: null,
+    });
+    expect(result.status).not.toBe(0);
+    expect(created(calls())).toBe(false);
+    expect(tagged(calls())).toBe(false);
   });
 });

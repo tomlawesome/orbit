@@ -1,7 +1,7 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -94,6 +94,7 @@ const DOCKER_STUB = [
   '    fmt="$4"',
   '    case "$fmt" in',
   "      *revision*) printf '%s' \"${STUB_LABEL_REVISION:-}\" ;;",
+  "      *source-branch*) printf '%s' \"${STUB_LABEL_SOURCE_BRANCH:-}\" ;;",
   "      *release-stage*) printf '%s' \"${STUB_LABEL_RELEASE_STAGE:-}\" ;;",
   "      *version*) printf '%s' \"${STUB_LABEL_VERSION:-}\" ;;",
   "    esac",
@@ -164,6 +165,13 @@ function run({
   reportedVersion = `Orbit ${VERSION}`,
   env = {},
   policy = farFuturePolicy(JSON.parse(readFileSync(REAL_POLICY, "utf8"))),
+  // #2066: a run against another copy of the script (inside a throwaway git
+  // repository), as another commit, with registry tags already present.
+  scriptPath = script,
+  cwd = undefined,
+  commit = COMMIT,
+  seedTags = {},
+  labelSourceBranch = "",
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "publish-channel-"));
   const digestsDir = join(dir, "digests");
@@ -178,6 +186,9 @@ function run({
     writeFileSync(join(dir, name), content);
     chmodSync(join(dir, name), 0o755);
   }
+  for (const [ref, digest] of Object.entries(seedTags)) {
+    writeFileSync(join(digestsDir, ref.replace(/[/:@*]/gu, "_")), digest);
+  }
   const evidenceFile = join(dir, "gitlab-tested-image.json");
   if (!noEvidenceFile) writeFileSync(evidenceFile, JSON.stringify(evidence));
   const policyFile = join(dir, "supply-chain-policy.json");
@@ -186,12 +197,13 @@ function run({
   writeFileSync(manifestFile, JSON.stringify({ image: { digest: DIGEST } }));
 
   const result = failOnProcessDeadline(
-    spawnSync("bash", [script], {
+    spawnSync("bash", [scriptPath], {
       encoding: "utf8",
+      cwd,
       env: {
         PATH: `${dir}:${process.env.PATH}`,
         CI_REGISTRY_IMAGE: IMAGE,
-        CI_COMMIT_SHA: COMMIT,
+        CI_COMMIT_SHA: commit,
         CI_COMMIT_BRANCH: branch,
         CI_COMMIT_REF_NAME: branch,
         ORBIT_EVIDENCE_FILE: evidenceFile,
@@ -202,6 +214,7 @@ function run({
         STUB_LOG: logFile,
         STUB_DIGESTS_DIR: digestsDir,
         STUB_LABEL_REVISION: labelRevision,
+        STUB_LABEL_SOURCE_BRANCH: labelSourceBranch,
         STUB_LABEL_VERSION: labelVersion,
         STUB_LABEL_RELEASE_STAGE: labelReleaseStage,
         STUB_EMBEDDED_VERSION: embeddedVersion,
@@ -448,5 +461,182 @@ describe("publish-channel.sh and the publish rehearsal (#1231)", () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toContain(`published ${DIGEST} as ${IMAGE}:preview`);
     expect(calls().some((call) => call[1]?.includes("imagetools create"))).toBe(true);
+  });
+});
+
+/*
+ * #2066: after a hotfix/* merge into `preview`, the push's HEAD is a merge
+ * commit GitLab built no image for. publish-channel.sh resolves the tested
+ * commit itself, the #1640 pattern of promote-stable.sh: when sha-<HEAD> does
+ * not exist, HEAD has two parents, and the second parent (P2) has an image and
+ * an identical tree, the tested commit is P2. The revision-label check and the
+ * unchanged verifier then run against P2, with ORBIT_REF taken from the
+ * image's source-branch label. In that case record_image was skipped, so there
+ * is no evidence file: the digest is the one sha-<P2> resolves to. Real git
+ * (a throwaway repository holding a copy of the scripts); docker and the
+ * verifiers stay stubs.
+ *
+ * Assumed, since the issue does not word them: the refusals name the HEAD
+ * image (`sha-<HEAD>`) the way promote-stable.sh does, and say "tree" for a
+ * tree mismatch and "revision" for a revision-label mismatch.
+ */
+describe("a preview push at a merge commit (#2066)", () => {
+  const GIT_ENV = {
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.test",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.test",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_SYSTEM: "/dev/null",
+  };
+  const git = (cwd, ...args) =>
+    execFileSync("/usr/bin/git", args, { cwd, env: { ...process.env, ...GIT_ENV }, encoding: "utf8" }).trim();
+  const scriptsDir = new URL("./", import.meta.url).pathname;
+
+  // shape: "identical" (P1 is the merge base, so the merge tree equals P2's),
+  // "different-tree" (preview moved on first), "single" (no merge at all).
+  function makeRepo(shape) {
+    const dir = mkdtempSync(join(tmpdir(), "publish-channel-repo-"));
+    git(dir, "init", "-q", "-b", "preview");
+    cpSync(scriptsDir, join(dir, "scripts"), {
+      recursive: true,
+      filter: (source) => !/\.test\.mjs$|node_modules|\/fixtures(\/|$)/u.test(source),
+    });
+    writeFileSync(join(dir, "app.txt"), "base\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "base");
+    if (shape === "single") {
+      writeFileSync(join(dir, "app.txt"), "one parent\n");
+      git(dir, "commit", "-q", "-am", "plain");
+      return { dir, head: git(dir, "rev-parse", "HEAD"), p2: null };
+    }
+    git(dir, "checkout", "-q", "-b", "hotfix/x");
+    writeFileSync(join(dir, "app.txt"), "fixed\n");
+    git(dir, "commit", "-q", "-am", "the fix");
+    const p2 = git(dir, "rev-parse", "HEAD");
+    git(dir, "checkout", "-q", "preview");
+    if (shape === "different-tree") {
+      writeFileSync(join(dir, "other.txt"), "preview only\n");
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "-m", "preview moved");
+    }
+    git(dir, "merge", "-q", "--no-ff", "-m", "Merge hotfix/x", "hotfix/x");
+    return { dir, head: git(dir, "rev-parse", "HEAD"), p2 };
+  }
+
+  const created = (calls) => calls.some((call) => call[1]?.includes("imagetools create"));
+
+  function runAt(shape, { p2Image = true, headImage = false, noEvidenceFile = true, ...options } = {}) {
+    const repo = makeRepo(shape);
+    const seedTags = {};
+    if (p2Image && repo.p2) seedTags[`${IMAGE}:sha-${repo.p2}`] = DIGEST;
+    if (headImage) seedTags[`${IMAGE}:sha-${repo.head}`] = DIGEST;
+    const tested = options.tested ?? repo.p2 ?? repo.head;
+    const outcome = run({
+      scriptPath: join(repo.dir, "scripts/ci/publish-channel.sh"),
+      cwd: repo.dir,
+      commit: repo.head,
+      noEvidenceFile,
+      seedTags,
+      labelRevision: tested,
+      embeddedRevision: tested,
+      labelSourceBranch: "hotfix/x",
+      env: { ...GIT_ENV, ...options.env },
+      ...options,
+    });
+    return { ...outcome, repo };
+  }
+
+  it("publishes the digest sha-<second parent> resolves to, verified for the second parent and the image's source-branch label", () => {
+    const { result, calls, repo } = runAt("identical");
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`published ${DIGEST} as ${IMAGE}:preview`);
+    const recorded = calls();
+    expect(recorded.find((call) => call[0] === "verify")).toEqual(["verify", IMAGE, DIGEST, repo.p2, "hotfix/x"]);
+    const create = recorded.find((call) => call[1]?.includes("imagetools create"));
+    expect(create[1]).toContain(`--tag ${IMAGE}:preview`);
+    expect(create[1]).toContain(`${IMAGE}@${DIGEST}`);
+    expect(create[1]).toContain("--prefer-index=false");
+    expect(recorded.some((call) => call[0] === "manifest-verify")).toBe(true);
+  });
+
+  it("refuses when the second parent's tree differs from HEAD's, naming the tree and the parent, before tagging", () => {
+    const { result, calls, repo } = runAt("different-tree");
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/tree/iu);
+    expect(result.stderr).toContain(repo.p2.slice(0, 7));
+    expect(created(calls())).toBe(false);
+    expect(calls().some((call) => call[0] === "verify")).toBe(false);
+  });
+
+  it("refuses when neither HEAD nor its second parent has an image, naming sha-<HEAD>", () => {
+    const { result, calls, repo } = runAt("identical", { p2Image: false });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(`sha-${repo.head}`);
+    expect(created(calls())).toBe(false);
+    expect(calls().some((call) => call[0] === "verify")).toBe(false);
+  });
+
+  it("refuses a one-parent HEAD with no image: only a merge commit's second parent can stand in", () => {
+    const { result, calls, repo } = runAt("single");
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(`sha-${repo.head}`);
+    expect(created(calls())).toBe(false);
+  });
+
+  it("refuses when the image's revision label is not the second parent", () => {
+    const { result, calls } = runAt("identical", { labelRevision: "b".repeat(40) });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/revision/iu);
+    expect(created(calls())).toBe(false);
+  });
+
+  it("passes a verifier refusal through untouched, and tags nothing", () => {
+    const { result, calls } = runAt("identical", { env: { STUB_VERIFY_FAIL: "evidence expired", STUB_VERIFY_EXIT: "13" } });
+    expect(result.status).toBe(13);
+    expect(result.stderr).toContain("verify-validation-evidence: refused evidence expired");
+    expect(created(calls())).toBe(false);
+  });
+
+  it("keeps the policy check: an expired exception refuses before anything is tagged", () => {
+    const policy = farFuturePolicy(JSON.parse(readFileSync(REAL_POLICY, "utf8")));
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp in the past, not a measurement of time passing
+    policy.exceptions[0].expiresOn = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const { result, calls } = runAt("identical", { policy });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("expired on");
+    expect(created(calls())).toBe(false);
+  });
+
+  it("a one-parent HEAD with the evidence file is published as before", () => {
+    const repo = makeRepo("single");
+    const { result, calls } = run({
+      scriptPath: join(repo.dir, "scripts/ci/publish-channel.sh"),
+      cwd: repo.dir,
+      commit: repo.head,
+      labelRevision: repo.head,
+      embeddedRevision: repo.head,
+      env: GIT_ENV,
+    });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(calls().find((call) => call[0] === "verify")).toEqual(["verify", IMAGE, DIGEST, repo.head, "preview"]);
+  });
+
+  it("a merge HEAD whose own sha tag exists, with the evidence file, is published for HEAD, not its parent", () => {
+    const repo = makeRepo("identical");
+    const { result, calls } = run({
+      scriptPath: join(repo.dir, "scripts/ci/publish-channel.sh"),
+      cwd: repo.dir,
+      commit: repo.head,
+      labelRevision: repo.head,
+      embeddedRevision: repo.head,
+      seedTags: { [`${IMAGE}:sha-${repo.head}`]: DIGEST, [`${IMAGE}:sha-${repo.p2}`]: OTHER_DIGEST },
+      env: GIT_ENV,
+    });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(calls().find((call) => call[0] === "verify")).toEqual(["verify", IMAGE, DIGEST, repo.head, "preview"]);
   });
 });
