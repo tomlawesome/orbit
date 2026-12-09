@@ -1751,7 +1751,9 @@ journey_start_loads_settings() {
   [[ "$(project_volumes)" == "$volumes_before" ]] ||
     fail 'start-loads-settings: a data volume was replaced by the second start'
   # The app started only after the database was healthy: its start time is not before the database's first passing health check.
-  first_healthy="$(docker inspect orbit-postgres --format '{{range .State.Health.Log}}{{if eq .ExitCode 0}}{{println .End}}{{end}}{{end}}' | head -n 1)"
+  # The whole list is read, then its first line taken: no `| head` (#809).
+  first_healthy="$(docker inspect orbit-postgres --format '{{range .State.Health.Log}}{{if eq .ExitCode 0}}{{println .End}}{{end}}{{end}}')"
+  first_healthy="${first_healthy%%$'\n'*}"
   app_started="$(docker inspect orbit --format '{{.State.StartedAt}}')"
   [[ -n "$first_healthy" ]] || fail 'start-loads-settings: the database has no passing health check on record'
   (( $(date -d "$app_started" +%s%N) >= $(date -d "$first_healthy" +%s%N) )) ||
