@@ -83,7 +83,7 @@ function expectRefusedNothingChanged(action, result, before, targetDir) {
   expect(result.stdout).not.toMatch(new RegExp(`execute action=${action} \\S+ result=done`, "u"));
   expect(result.status).toBe(4);
   expect(result.stderr).toContain(`Orbit repair: ${action} refused, nothing was changed:`);
-  expect(composeUpCalls(result).filter((line) => !line.includes("--no-recreate"))).toEqual([]);
+  expect(composeUpCalls(result).filter((line) => !line.includes("--no-deps"))).toEqual([]);
   expect(treeSnapshot(targetDir)).toBe(before);
 }
 

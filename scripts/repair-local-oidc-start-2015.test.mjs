@@ -30,12 +30,17 @@ const SECRET_FINDING = "finding class=secret-missing target=oidc-client-secret";
 
 // A deployment whose provider settings are kept but whose oidc-client-secret
 // file is absent, with `authLines` added to .env-orbit.
-function makeNoOidcSecretFixture(authLines = []) {
+function makeNoOidcSecretFixture(authLines = [], { emptyFile = false } = {}) {
   const targetDir = makeFixture();
   const envPath = join(targetDir, ".env-orbit");
   writeFileSync(envPath, readFileSync(envPath, "utf8") + authLines.map((line) => `${line}\n`).join(""));
   chmodSync(envPath, 0o600);
   rmSync(join(targetDir, ".orbit-secrets", "oidc-client-secret"));
+  if (emptyFile) {
+    // The placeholder itself: an empty file, mode 600 (#2015 ruling).
+    writeFileSync(join(targetDir, ".orbit-secrets", "oidc-client-secret"), "");
+    chmodSync(join(targetDir, ".orbit-secrets", "oidc-client-secret"), 0o600);
+  }
   return targetDir;
 }
 
@@ -47,13 +52,32 @@ function movedFolderWorld() {
   return { docker: { workingDirLabelsPath: labelsPath } };
 }
 
-describe("A. repair starts a stopped deployment with no oidc-client-secret (#2015)", () => {
+describe("A. repair starts a stopped deployment with an empty oidc-client-secret, and refuses with none (#2015)", () => {
+  // Ruling (note 79990): with no file the finding is secret-placeholder-missing,
+  // a start precondition, so the start is planned manual and never run.
   it.each([
     ["absent", []],
     ["empty", ["ORBIT_AUTH_OIDC="]],
     ["false", ["ORBIT_AUTH_OIDC=false"]],
-  ])("ORBIT_AUTH_OIDC %s: start-services is planned and runs", (_label, authLines) => {
+  ])("ORBIT_AUTH_OIDC %s, no file: start-services is planned manual and does not run", (_label, authLines) => {
     const targetDir = makeNoOidcSecretFixture(authLines);
+    const plan = runRepair(targetDir, ["--plan"], STOPPED);
+    expect(plan.stdout).not.toContain("plan action=start-services");
+    expect(plan.stdout).toContain("plan action=manual resolves=services-not-running");
+    expect(plan.stderr).toContain("resolve secret-placeholder-missing first, then re-run repair");
+
+    const result = runRepair(targetDir, ["--execute", "--safe-only"], STOPPED);
+    expect(result.stdout).not.toContain("execute action=start-services");
+    expect(composeUpCalls(result)).toEqual([]);
+    expect(result.stateOf("orbit-db")).toBe("stopped");
+  });
+
+  it.each([
+    ["absent", []],
+    ["empty", ["ORBIT_AUTH_OIDC="]],
+    ["false", ["ORBIT_AUTH_OIDC=false"]],
+  ])("ORBIT_AUTH_OIDC %s, empty file: start-services is planned and runs", (_label, authLines) => {
+    const targetDir = makeNoOidcSecretFixture(authLines, { emptyFile: true });
     const plan = runRepair(targetDir, ["--plan"], STOPPED);
     expect(plan.stdout).toContain("plan action=start-services resolves=services-not-running");
     expect(plan.stdout).not.toContain("plan action=manual");
@@ -86,8 +110,25 @@ describe("A. repair starts a stopped deployment with no oidc-client-secret (#201
   it.each([
     ["absent", []],
     ["false", ["ORBIT_AUTH_OIDC=false"]],
-  ])("ORBIT_AUTH_OIDC %s: recreate-services is not refused at execution for the absent secret", async (_label, authLines) => {
+  ])("ORBIT_AUTH_OIDC %s, no file: recreate-services is not planned (secret-placeholder-missing blocks it)", async (_label, authLines) => {
     const targetDir = makeNoOidcSecretFixture(authLines);
+    const world = movedFolderWorld();
+    const result = await runRepairBetweenPlanAndExecute(
+      targetDir,
+      ["--execute", "--safe-only"],
+      { ...RUNNING, docker: world.docker },
+      () => {},
+    );
+    expect(result.stdout).not.toContain("plan action=recreate-services");
+    expect(result.stdout).not.toContain("execute action=recreate-services");
+    expect(composeUpCalls(result)).toEqual([]);
+  });
+
+  it.each([
+    ["absent", []],
+    ["false", ["ORBIT_AUTH_OIDC=false"]],
+  ])("ORBIT_AUTH_OIDC %s, empty file: recreate-services is not refused at execution", async (_label, authLines) => {
+    const targetDir = makeNoOidcSecretFixture(authLines, { emptyFile: true });
     const world = movedFolderWorld();
     const result = await runRepairBetweenPlanAndExecute(
       targetDir,

@@ -263,6 +263,12 @@ case "$1" in
     # Copying IN (destination is container:path) is fine; copying OUT is refused.
     case "\${@: -1}" in *:*) exit 0 ;; esac
     echo "docker cp out is not available: the report must come out on stdout" >&2; exit 1 ;;
+  build)
+    # Keep the Dockerfile-specific ignore file: scan-knip.sh deletes its work dir on exit.
+    f=""; prev=""
+    for a in "$@"; do [[ "$prev" == -f ]] && f="$a"; prev="$a"; done
+    [[ -n "$f" ]] && cp "$f.dockerignore" "$FAKE_DOCKER_LOG.dockerignore" 2>/dev/null
+    exit 0 ;;
   create) echo fakecontainer ;;
   start)
     if [[ "$FAKE_DOCKER_FLOOD" == 1 ]]; then exec yes '{"files":[]}'; fi
@@ -294,7 +300,8 @@ esac`,
     ...extra,
   });
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
-  return { dir, log, reports, env, calls };
+  const ignoreFile = () => (existsSync(`${log}.dockerignore`) ? readFileSync(`${log}.dockerignore`, "utf8").split("\n").map((l) => l.trim()).filter(Boolean) : []);
+  return { dir, log, reports, env, calls, ignoreFile };
 }
 
 const flagValue = (argv, flag) => {
@@ -399,6 +406,30 @@ describe("scan-knip.sh", () => {
       expect(launch.some((a) => a === "-v" || a === "--volume" || a.startsWith("--volume=") || /^-v./.test(a))).toBe(false);
       expect(launch.some((a) => a === "--volumes-from" || a.startsWith("--volumes-from="))).toBe(false);
       expect(launch.some((a) => /type=(volume|bind)/.test(a))).toBe(false);
+    });
+    // #2068: svelte-kit sync writes node_modules/$app/tsconfig.json before knip runs.
+    it("gives svelte-kit sync a capped, uid/gid 1000 tmpfs at /work/web/node_modules/$app (#2068)", () => {
+      expect(launch).toBeDefined();
+      const tmpfs = [];
+      launch.forEach((a, i) => {
+        if (a === "--tmpfs") tmpfs.push(launch[i + 1]);
+        else if (a.startsWith("--tmpfs=")) tmpfs.push(a.slice(8));
+      });
+      const mount = tmpfs.find((t) => t.split(":")[0] === "/work/web/node_modules/$app");
+      expect(mount, `tmpfs mounts: ${tmpfs.join(" ")}`).toBeDefined();
+      expect(mount).toMatch(/(^|[:,])size=\d+[kKmMgG]?\b/);
+      expect(mount).toMatch(/(^|[:,])uid=1000\b/);
+      expect(mount).toMatch(/(^|[:,])gid=1000\b/);
+      expect(mount).toMatch(/(^|[:,])nosuid\b/);
+      expect(mount).toMatch(/(^|[:,])nodev\b/);
+      expect(launch).toContain("--read-only");
+    });
+    it("leaves web/node_modules/$app out of the scan image (#2068)", () => {
+      const ignored = world.ignoreFile();
+      expect(ignored.length, "no Dockerfile ignore file was captured").toBeGreaterThan(0);
+      expect(ignored).toContain("web/node_modules/$app");
+      expect(ignored).toContain("web/.svelte-kit");
+      expect(ignored).toContain("web/node_modules/.vite-temp");
     });
     it("keeps nothing knip prints in the daemon's log (--log-driver none)", () => {
       expect(launch).toBeDefined();
