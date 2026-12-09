@@ -75,7 +75,7 @@
       <EditRows {modes} sections={acts.sections} snoozedUntil={detail.snoozedUntil} status={detail.status} importance
                 costLocked={itemLocked(detail.metadataStatus)} />
     {:else}
-    <div class="kv"><span>due</span>
+    <div class="kv"><span>key date</span>
       <b class:over={asAny(detail).band === "overdue" || row.band === "overdue"}>{detailDue(detail)}</b></div>
     {#if detail.snoozedUntil}
       <div class="kv"><span>snoozed until</span><b>{longDate(detail.snoozedUntil)}</b></div>

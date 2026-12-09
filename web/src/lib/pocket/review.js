@@ -53,7 +53,7 @@ export function readingsOf(mail) {
   if (p.provider) out.push({ label: "provider", value: p.provider, sure: sure("provider"), field: "provider" });
   if (p.reference) out.push({ label: "reference", value: p.reference, sure: sure("reference"), field: "reference" });
   if (p.dueDate) out.push({
-    label: p.scheduleKind === "expiry" ? "ends" : "renews", value: dayMonthYear(p.dueDate), sure: sure("dueDate"), field: "dueDate",
+    label: "key date", value: dayMonthYear(p.dueDate), sure: sure("dueDate"), field: "dueDate",
   });
   if (p.costMinor) out.push({
     label: "cost", value: money(p.costMinor, p.currency ?? "GBP", true), sure: sure("costMinor"), field: "cost",

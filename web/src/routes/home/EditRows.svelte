@@ -62,10 +62,10 @@
 <div class="rows" class:pocket data-edit-rows {onkeydown}>
   {#snippet chevron()}<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2 6.5 5 3.5 8"/></svg>{/snippet}
   {#if draft}
-    <div class={kv} class:choosing={lit === "due"}><span>due</span>
+    <div class={kv} class:choosing={lit === "due"}><span>key date</span>
       <button type="button" class="pick" data-pick aria-haspopup="dialog" aria-expanded={lit === "due"}
-              aria-label="due: {draft.dueDate ? longDate(draft.dueDate) : 'unscheduled'}"
-              onclick={(event) => choose("due", "due", event)}>
+              aria-label="key date: {draft.dueDate ? longDate(draft.dueDate) : 'unscheduled'}"
+              onclick={(event) => choose("due", "key date", event)}>
         <span>{draft.dueDate ? longDate(draft.dueDate) : "unscheduled"}</span>{@render chevron()}</button></div>
     {#if snoozedUntil}<div class={kv}><span>snoozed until</span><b>{longDate(snoozedUntil)}</b></div>{/if}
     {#if status && status !== "active"}<div class={kv}><span>status</span><b>{status}</b></div>{/if}

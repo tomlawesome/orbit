@@ -205,7 +205,7 @@ describe("sectionChoices and chooserAskOf", () => {
     const draft = draftOf(item());
     const today = "2026-10-08";
     expect(chooserAskOf({ key: "due", label: "next due" }, draft, sections, today))
-      .toEqual({ key: "due", label: "next due", heading: "due date", today, value: "2026-11-01", choices: [] });
+      .toEqual({ key: "due", label: "next due", heading: "key date", today, value: "2026-11-01", choices: [] });
     expect(chooserAskOf({ key: "section", label: "section" }, draft, sections, today).value).toBe("vehicle");
     const months = chooserAskOf({ key: "months", label: "repeats" }, draft, sections, today);
     expect(months.value).toBe("12");
