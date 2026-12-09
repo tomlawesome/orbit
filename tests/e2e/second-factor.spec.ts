@@ -3,7 +3,7 @@ import { settleArrival } from "./support/arrival";
 import { claimInstanceAsAdministrator } from "./support/bootstrap";
 import { householdRegister, sessionHeaders } from "./support/households";
 import { ensureLocalPassword } from "./support/local-credentials";
-import { workerAccount, workerEmail, workerFixturePassword } from "./support/worker-identity";
+import { secondFactorAccount, secondFactorEmail, workerFixturePassword } from "./support/worker-identity";
 import { newestApprovalUid, waitForApprovalLink } from "./support/mail";
 import { resetDatabaseBetweenSpecFiles } from "./support/database";
 import { seedHouseholdInBrowser, signIn } from "./support/signed-in";
@@ -39,17 +39,18 @@ resetDatabaseBetweenSpecFiles();
  * stays here is the two journeys that walk the door, the waiting card, the
  * approval page and a real mailbox.
  *
- * ONE ACCOUNT, so a retried file cannot confuse itself:
+ * ONE ACCOUNT PER REPEAT, so a retried file cannot confuse itself:
  *
- *   Orbit Outsider   the password journeys; the only account given a password
- *                    here, and it keeps FIXTURE_PASSWORD's one value
+ *   Orbit W<k> Second-factor <r>   the password journeys for repeat r; the
+ *                    only account given a password here, and it keeps its
+ *                    fixture password's one value
  *
- * THREE SENDS OF THE OUTSIDER'S FIVE. ADR-0027 §8 allows five approval mails
+ * THREE SENDS OF EACH READER'S FIVE. ADR-0027 §8 allows five approval mails
  * per account per hour, and this file spends three of them (one, then two).
- * That is comfortable on a fresh stack and is the whole allowance on a stack
- * run twice within the hour: a second run against a kept stack (--reuse) gets
- * "check the mail we already sent" and no new mail, which is the limit
- * working rather than anything here failing.
+ * `--repeat-each` repeats each get their own reader (#2075), so repeats in one
+ * stack never add up; a second run against a kept stack (--reuse) within the
+ * hour still gets "check the mail we already sent" and no new mail, which is
+ * the limit working rather than anything here failing.
  *
  * Each test drives its own page, and the approving reader is always a SEPARATE
  * browser context -- the whole design is that the browser which approves is
@@ -59,14 +60,20 @@ resetDatabaseBetweenSpecFiles();
 
 const DESKTOP_PROJECT = "desktop-chromium";
 
-/* #1080: this worker's own identities, resolved lazily (worker env only) —
-   the approval-mail mailbox is the identity's own address, and ADR-0027 §8's
-   five-sends-per-account-per-hour budget is spent per worker identity. */
-const OUTSIDER = () => ({
-  name: workerAccount("outsider"),
-  email: workerEmail("outsider"),
-  password: workerFixturePassword(workerAccount("outsider")),
-});
+/* #1080, #2075: this worker's reader for THIS repeat, resolved lazily (worker
+   env and test info only) — the approval-mail mailbox is the identity's own
+   address, and ADR-0027 §8's five-sends-per-account-per-hour budget is spent
+   per identity, so each `--repeat-each` repeat gets a reader of its own
+   (SECOND_FACTOR_REPEATS, support/worker-identity.ts) and three sends never
+   become six. */
+const OUTSIDER = () => {
+  const repeat = test.info().repeatEachIndex;
+  return {
+    name: secondFactorAccount(repeat),
+    email: secondFactorEmail(repeat),
+    password: workerFixturePassword(secondFactorAccount(repeat)),
+  };
+};
 
 const households = householdRegister();
 /** Whether this run made a household, so a skipped project sweeps nothing. */
