@@ -154,7 +154,7 @@ describe("a suggestion row, at rest and opened (#1145)", () => {
       [...view.querySelectorAll(".kv")].find((one) => one.querySelector("span")?.textContent === label);
     expect(kv("provider")?.querySelector("b")?.textContent).toContain("Harbour Mutual");
     expect(kv("provider")?.querySelector("i.sure")?.textContent).toBe("sure");
-    expect(kv("renews")?.querySelector("b")?.textContent).toContain("03 Oct 2026");
+    expect(kv("key date")?.querySelector("b")?.textContent).toContain("03 Oct 2026");
     expect(kv("cost")?.querySelector("b")?.textContent).toContain("~£400.00");
     expect(kv("cost")?.querySelector("i.sure")?.textContent).toBe("unsure");
     expect(kv("burns up")?.querySelector("b")?.textContent).toBe("in 43d · 25 September 2026");
