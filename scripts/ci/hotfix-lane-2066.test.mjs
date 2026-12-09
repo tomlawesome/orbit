@@ -183,7 +183,7 @@ function scriptEntries(name, seen = new Set()) {
 }
 
 const GATE = "hotfix_promotion_gate";
-const NEVER_SKIPPED = ["gitleaks", "private-details", "publish_channel", GATE];
+const NEVER_SKIPPED = ["gitleaks", "private-details", "flake_check", "publish_channel", GATE];
 
 describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", () => {
   const push = OTHER_EVENTS.pushPreview;
@@ -254,8 +254,8 @@ describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", (
     }
   });
 
-  it("gitleaks, private-details and publish_channel do not have the snippet", () => {
-    for (const name of ["gitleaks", "private-details", "publish_channel"]) {
+  it("gitleaks, private-details, flake_check and publish_channel do not have the snippet", () => {
+    for (const name of ["gitleaks", "private-details", "flake_check", "publish_channel"]) {
       const entries = scriptEntries(name) ?? [];
       expect(entries.join("\n"), name).not.toMatch(/HOTFIX_PROMOTED/u);
     }
