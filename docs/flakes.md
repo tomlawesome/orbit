@@ -1120,3 +1120,7 @@ timeout on this one case rather than a global raise.
 ## scripts/repair.test.mjs "scripts/repair.sh EXIT trap (issue #383 finding 4) > removes the recovery directory even when killed during its creation, not only afterwards"
 
 - 2026-12-05 · dev dcc2aaead · pipeline 6487 (nightly browsers) / fast 2/2 (job 78081) · `Timed out waiting for stderr predicate` (:1015) after 5.4 s on a loaded runner, in the same run as the install.update-retire-smtp failure above. The same tree had passed in pipelines 6481 and 6484. Retried as job 78119, passed. First sighting.
+
+## src/lib/restore-engine.owner-2014.test.ts "#2014 review: ... --finish with an id file over 4096 bytes refuses with L3 and never reads it whole" (:623)
+
+- 2026-12-09 · !1575 0ff07a1db · pipeline 6951 / fast 1/5 (job 82594) · `Test timed out in 15000ms`, where the same test took 1.7 s for `--recover` in the same run and 0.7 s locally; the shard ran 924 s against 546 s for fast 1/5 in pipeline 6930, on a loaded runner. The change (CI rules and promote-stable.sh) touches neither the restore engine nor the test, and the test is synchronous with an 8 MiB sparse file and nothing that can wait. Passed locally on the same commit. First sighting.
