@@ -1631,10 +1631,12 @@ fast:
   timeout: 30m
   # Five shards (#1933 103a; more since the v0.3.11 landing outgrew two): `fast 1/5`..`fast 5/5`. See the note above.
   parallel: 5
-  # One shard at a time within a pipeline: side by side they share one runner
-  # host's CPUs and the last ran out of time (6864, 6874; #1861). Per pipeline,
-  # so other pipelines' fast jobs do not queue behind these.
-  resource_group: fast-$CI_PIPELINE_ID
+  # One shard at a time across every pipeline, deliberately: side by side they
+  # share one runner host's CPUs and ran out of time (6864, 6874; #1861), and a
+  # per-pipeline lock would bring that back whenever pipelines overlap. Queueing
+  # is slow but passes (#2093). No variable in the key: a persisted one such as
+  # CI_PIPELINE_ID never expands here, and any other would split the lock.
+  resource_group: fast
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
