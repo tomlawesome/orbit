@@ -1084,6 +1084,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-signals-1987.test.mjs:244 "TERM and INT both pending while a held command's output is captured (held_capture): the first signal's status, 143, is kept"
 
 - 2026-12-08 · !1569 9cb36947e · pipeline 6864 / fast 2/3 (job 81766) · `expected 'x=out signal=130' to be 'x=out signal=143'` on a loaded runner; the change (three fast shards, #2079's harness wait) touches none of it. Run alone three times locally at load 9-12, passed each time. First sighting.
+- 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 3/5 (job 83409) · `expected 'x=out signal=130' to be 'x=out signal=143'` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. Second sighting.
 
 ## scripts/install.update-gate-1987.test.mjs:70 (table row) "install.sh --update: one good answer (#1987 decision 1) > 200 that is not JSON is not a good answer: the update is rolled back at the bound with health-timeout"
 
@@ -1192,3 +1193,15 @@ timeout on this one case rather than a global raise.
 ## tests/unit/relay-wording-1991.test.mjs "#1991: the desk, add and remove > add, a rejected fetch: the ruled line shows in the alert that takes focus"
 
 - 2026-12-09 · local, fix/2039-sweep on d5eb3412a plus the batch-a wait conversions (settle now yields with nextTurn) · 21 installer and unit files in one `npx vitest run`, loaded shared host · `Test timed out in 5000ms`; the other 77 tests passed, and the test alone passed. First sighting.
+
+## src/lib/restore-engine.owner-2014.test.ts "#2014 review: ... --finish with an id file over 4096 bytes refuses with L3 and never reads it whole" (:623)
+
+- 2026-12-09 · !1575 0ff07a1db · pipeline 6951 / fast 1/5 (job 82594) · `Test timed out in 15000ms`, where the same test took 1.7 s for `--recover` in the same run and 0.7 s locally; the shard ran 924 s against 546 s for fast 1/5 in pipeline 6930, on a loaded runner. The change (CI rules and promote-stable.sh) touches neither the restore engine nor the test, and the test is synchronous with an 8 MiB sparse file and nothing that can wait. Passed locally on the same commit. First sighting.
+
+## scripts/install.update-signals-1987.test.mjs:204 "install.sh --update: the rollback's deploy lock (#1987 decision 3) > a younger lock is waited for, saying so once, and the rollback goes on when it goes"
+
+- 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 3/5 (job 83409) · `expected [] to have a length of 1 but got +0` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. First sighting.
+
+## scripts/install.update-measure-1986.test.mjs:557 "install.sh --update: the heartbeat moves while the run is still going (#1986) > the beat is timed by the clock, not by counting sleeps ..."
+
+- 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 1/5 (job 83407) · `expected 2 to be greater than or equal to 3` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. First sighting.

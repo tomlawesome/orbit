@@ -164,7 +164,13 @@ const GIT_STUB = [
   // #2066: commits whose tree differs: any `diff --quiet` naming one of them (space separated) fails.
   'if [ -n "${STUB_TREE_BAD:-}" ] && [[ "$args" == "diff --quiet "* ]]; then for bad in $STUB_TREE_BAD; do [[ "$args" == *"$bad^{tree}"* ]] && exit 1; done; fi',
   'case "$args" in',
-  '  "ls-remote --exit-code --tags "*" refs/tags/"*)',
+  '  "ls-remote "*"--tags "*"refs/tags/"*)',
+  // #2065: an existing tag lists what ls-remote would: one line for a
+  // lightweight tag, the tag object plus its peeled `^{}` commit for an
+  // annotated one (STUB_TAG_LS_REMOTE, tab-separated lines as printf text).
+  '    if [ "${STUB_TAG_EXISTS_EXIT:-2}" = 0 ] && [ -n "${STUB_TAG_LS_REMOTE:-}" ]; then',
+  "      printf '%b\\n' \"$STUB_TAG_LS_REMOTE\"",
+  "    fi",
   '    exit "${STUB_TAG_EXISTS_EXIT:-2}"',
   "    ;;",
   '  *"refs/heads/main")',
@@ -225,9 +231,38 @@ const CURL_STUB = [
   "  esac",
   "  shift",
   "done",
+  // #2065: a tag POST that GitLab rejects. Behaves like curl: --fail drops
+  // the body and reports only the status; otherwise the body goes to --output
+  // (or stdout) and %{http_code} in --write-out is filled in.
+  'status="${STUB_TAG_POST_STATUS:-}"',
+  'is_tag_post=""; fail_flag=""; out_file=""; write_out=""; prev=""',
+  'for a in "${recorded[@]}"; do',
+  '  case "$a" in',
+  '    */repository/tags) is_tag_post=1 ;;',
+  '    --fail|-f|-sSf|-fsS|-fS|-Sf) fail_flag=fail ;;',
+  '    --fail-with-body) fail_flag=body ;;',
+  "  esac",
+  '  case "$prev" in',
+  '    --output|-o) out_file="$a" ;;',
+  '    --write-out|-w) write_out="$a" ;;',
+  "  esac",
+  '  prev="$a"',
+  "done",
   "printf 'curl\\x1f' >> \"$log\"",
   "printf '%s\\x1f' \"${recorded[@]}\" >> \"$log\"",
   "printf '\\x1e' >> \"$log\"",
+  'if [ -n "$is_tag_post" ] && [ -n "$status" ] && [ "$status" -ge 400 ]; then',
+  '  body="${STUB_TAG_POST_BODY:-}"',
+  '  if [ "$fail_flag" != fail ]; then',
+  '    if [ -n "$out_file" ] && [ "$out_file" != - ]; then printf \'%s\' "$body" > "$out_file"; else printf \'%s\' "$body"; fi',
+  "  fi",
+  '  [ -z "$write_out" ] || printf \'%s\' "${write_out//%\\{http_code\\}/$status}"',
+  '  if [ -n "$fail_flag" ]; then',
+  "    echo \"curl: (22) The requested URL returned error: $status\" >&2",
+  "    exit 22",
+  "  fi",
+  "  exit 0",
+  "fi",
   // #2066: the pipeline and job lookups that find a hotfix's record_image job.
   'url="${recorded[${#recorded[@]}-1]}"',
   'case "$url" in',
@@ -324,6 +359,12 @@ function run({
   versionTagDigest = null,
   latestTagDigest = null,
   tagExistsOnGitLab = false,
+  // #2065: what `git ls-remote` prints for the existing tag (tab-separated
+  // lines, "\n" between them); null prints nothing.
+  tagLsRemote = null,
+  // #2065: HTTP status and body the tag POST gets back; null means success.
+  tagPostStatus = null,
+  tagPostBody = "",
   stableTags = STABLE_TAGS,
   labelRevision = GOOD_SHA,
   labelVersion = VERSION,
@@ -399,6 +440,9 @@ function run({
         STUB_PARENTS_MAP: parentsMap ? parentsMap.join("\n") : undefined,
         STUB_TREE_BAD: treeBad.length > 0 ? treeBad.join(" ") : undefined,
         STUB_TAG_EXISTS_EXIT: tagExistsOnGitLab ? "0" : "2",
+        STUB_TAG_LS_REMOTE: tagLsRemote ?? undefined,
+        STUB_TAG_POST_STATUS: tagPostStatus === null ? undefined : String(tagPostStatus),
+        STUB_TAG_POST_BODY: tagPostBody,
         STUB_TAGS: stableTags,
         STUB_LABEL_REVISION: labelRevision,
         STUB_LABEL_VERSION: labelVersion,
@@ -667,6 +711,97 @@ describe("scripts/ci/promote-stable.sh", () => {
     expect(
       recordedCalls.some((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create")),
     ).toBe(false);
+  });
+
+  // #2065: GitLab's own error text must reach the job log, and never the token.
+  it("prints GitLab's error message when the tag request is rejected, and never the token (#2065)", () => {
+    const message = "Tag creation rejected: private details";
+    const { result } = run({ tagPostStatus: 400, tagPostBody: JSON.stringify({ message }) });
+    expect(result.status).not.toBe(0);
+    const output = `${result.stdout}\n${result.stderr}`;
+    expect(output).toContain(message);
+    expect(output).not.toContain(GITLAB_TOKEN);
+  });
+
+  // #2065: a rerun after the tag was created (but the job died afterwards)
+  // finishes instead of refusing.
+  describe("when the GitLab tag already exists (#2065)", () => {
+    const OTHER_SHA = "b".repeat(40);
+    const lightweight = (commit) => `${commit}\trefs/tags/${VERSION}`;
+    const annotated = (commit) =>
+      `${"c".repeat(40)}\trefs/tags/${VERSION}\n${commit}\trefs/tags/${VERSION}^{}`;
+    const tagPosts = (calls) =>
+      calls().filter((call) => call[0] === "curl" && call.join(" ").includes("repository/tags"));
+    const ghcrWrites = (calls) =>
+      calls().filter((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create"));
+
+    for (const [kind, listing] of [
+      ["lightweight", lightweight(GOOD_SHA)],
+      ["annotated", annotated(GOOD_SHA)],
+    ]) {
+      it(`finishes with exit 0 and writes nothing when the ${kind} tag is at the tested commit and GHCR holds the digest`, () => {
+        const { result, calls } = run({
+          tagExistsOnGitLab: true,
+          tagLsRemote: listing,
+          versionTagDigest: PREVIEW_DIGEST,
+          latestTagDigest: PREVIEW_DIGEST,
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(`${result.stdout}\n${result.stderr}`).toMatch(/resum|already (done|tagged|exists at|released|promoted)/iu);
+        expect(tagPosts(calls)).toEqual([]);
+        expect(ghcrWrites(calls)).toEqual([]);
+      });
+    }
+
+    for (const [kind, listing] of [
+      ["lightweight", lightweight(OTHER_SHA)],
+      ["annotated", annotated(OTHER_SHA)],
+    ]) {
+      it(`still refuses when the ${kind} tag points at a different commit`, () => {
+        const { result, calls } = run({
+          tagExistsOnGitLab: true,
+          tagLsRemote: listing,
+          versionTagDigest: PREVIEW_DIGEST,
+          latestTagDigest: PREVIEW_DIGEST,
+        });
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toMatch(/refusing to overwrite/iu);
+        expect(tagPosts(calls)).toEqual([]);
+        expect(ghcrWrites(calls)).toEqual([]);
+      });
+    }
+
+    it("compares the peeled commit, not the annotated tag object", () => {
+      // The tag object's id equals the tested commit's id here, but the peeled
+      // commit is another one: the tag is at a different commit.
+      const { result, calls } = run({
+        tagExistsOnGitLab: true,
+        tagLsRemote: `${GOOD_SHA}\trefs/tags/${VERSION}\n${OTHER_SHA}\trefs/tags/${VERSION}^{}`,
+        versionTagDigest: PREVIEW_DIGEST,
+        latestTagDigest: PREVIEW_DIGEST,
+      });
+      expect(result.status).not.toBe(0);
+      expect(tagPosts(calls)).toEqual([]);
+    });
+
+    it("refuses when the tag is at the tested commit but GHCR's version tag holds another digest", () => {
+      const { result, calls } = run({
+        tagExistsOnGitLab: true,
+        tagLsRemote: annotated(GOOD_SHA),
+        versionTagDigest: OTHER_DIGEST,
+      });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toMatch(/refusing to overwrite/iu);
+      expect(tagPosts(calls)).toEqual([]);
+      expect(ghcrWrites(calls)).toEqual([]);
+    });
+
+    it("refuses when the tag is at the tested commit but GHCR has no version tag", () => {
+      const { result, calls } = run({ tagExistsOnGitLab: true, tagLsRemote: annotated(GOOD_SHA) });
+      expect(result.status).not.toBe(0);
+      expect(tagPosts(calls)).toEqual([]);
+      expect(ghcrWrites(calls)).toEqual([]);
+    });
   });
 
   it("on the happy path, tags vX.Y.Z and latest in GHCR and creates the GitLab tag", () => {
