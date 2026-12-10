@@ -354,7 +354,7 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
       # job's own header file. The signature is verified below (#2097).
       bash "${repo_root}/scripts/ci/fetch-tested-manifest.sh" "$tested_commit" "$manifest_dir" "${manifest_dir}/header" > /dev/null || {
         rm -rf "$manifest_dir"
-        fail "no successful record_image job found for the tested commit ${tested_commit}, so ${source_branch}'s signed release manifest cannot be fetched and the update-path cross-check (#1667) cannot run."
+        fail "the signed release manifest of the tested commit ${tested_commit}, or its .sig, could not be fetched (the reason is above), so ${source_branch}'s signed release manifest cannot be fetched and the update-path cross-check (#1667) cannot run."
       }
     else
       manifest_url="${CI_API_V4_URL%/}/projects/${CI_PROJECT_ID}/jobs/artifacts/${source_branch//\//%2F}/raw/.orbit-supply-chain/orbit-release-manifest.json?job=record_image"
@@ -397,7 +397,10 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
   ' -- "$ORBIT_RELEASE_MANIFEST")"
   [[ "$manifest_digest" == "$PREVIEW_DIGEST" ]] || {
     [[ -z "$manifest_dir" ]] || rm -rf "$manifest_dir"
-    fail "${source_branch}'s release manifest is for another build: its imageDigest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; run record_image again on the current ${source_branch}, or, if ${source_branch} has moved on since this build was tested, give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
+    if [[ -n "$manifest_dir" ]]; then
+      fail "${source_branch}'s release manifest is for another build: its imageDigest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; run record_image again on the current ${source_branch}, or, if ${source_branch} has moved on since this build was tested, give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
+    fi
+    fail "the given release manifest ${ORBIT_RELEASE_MANIFEST} is for another build: its imageDigest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; give the signed release manifest of the build being promoted"
   }
   update_path_ok=1
   run_node scripts/ci/upgrade-versions.mjs --check-update-from "$ORBIT_RELEASE_MANIFEST" || update_path_ok=0

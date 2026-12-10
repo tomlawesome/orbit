@@ -941,7 +941,8 @@ installer refuses an update from further back than `updateFrom` and names the
 release to update to first. Retracted tags are in neither list. `record_image`
 needs the tags fetched to write them. `promote_stable` downloads the signed
 manifest of the build it promotes (the newest `record_image` copy on the tested
-branch, which must name the promoted digest) and refuses when its `updateFrom`
+branch, or on a hotfix the tested commit's), checks its signature, requires its
+`imageDigest` to be the promoted digest, and refuses when its `updateFrom`
 is no longer the newest three stable tags, or when the manifest cannot be had.
 `ORBIT_PROMOTE_SKIP_UPDATE_PATH=1` skips the check for local runs and tests
 only; CI never sets it.
