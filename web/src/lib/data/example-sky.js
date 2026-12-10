@@ -40,7 +40,10 @@ const SECTIONS = [
  * @param {string} today
  */
 export function exampleHouseholdOf(today) {
-  const [y, m, d] = today.split("-").map(Number);
+  /* A view without a usable `today` must not take the whole settings page down with it: the example falls back to the
+     current UTC day, so the preview still draws. */
+  const day = typeof today === "string" && /^\d{4}-\d{2}-\d{2}$/u.test(today) ? today : new Date().toISOString().slice(0, 10);
+  const [y, m, d] = day.split("-").map(Number);
   return {
     id: "example", name: "Example home", sections: SECTIONS,
     items: EXAMPLE_SKY.map((one) => ({
