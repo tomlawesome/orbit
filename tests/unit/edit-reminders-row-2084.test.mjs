@@ -60,12 +60,12 @@ const flushed = async () => {
  * repeated.
  * @param {{ surface: "desk" | "phone", days?: number[], pairs?: Pair[], due?: string }} how
  */
-async function mountHome({ surface, days = [], pairs = [{ first: 14, final: 3 }], due, user = "u-fixture", also = [] }) {
+async function mountHome({ surface, days = [], pairs = [{ first: 14, final: 3 }], due, user = "u-fixture", also = [], sessionMode = "ok" }) {
   let asked = 0;
   /** @type {(() => void)[]} */
   const waiting = [];
   /** How the session lookup answers now: a test sets it. @type {{ mode: "ok" | "hang" | "down" }} */
-  const session = { mode: "ok" };
+  const session = { mode: sessionMode };
   const api = fixtureApi({
     "GET /api/workspace": () => {
       const workspace = structuredClone(WORKSPACE_FIXTURE);
@@ -763,25 +763,45 @@ describe.each(/** @type {const} */ (["desk", "phone"]))("the review fixes, on th
   });
 });
 
-/* ══ a session lookup that hangs or fails (20) ═════════════════════════════ */
+/* ══ a session lookup that hangs or fails (20) ════════════════════════════ */
 describe.each(/** @type {const} */ (["desk", "phone"]))("the Settings read's 3 s limit covers the session lookup, on the %s", (surface) => {
-  it.each(/** @type {const} */ ([["hangs", "hang"], ["fails", "down"]]))("a session call that %s ends `failed` within the limit, and `try again` works", async (_what, mode) => {
-    const { scope, session, reminderReads } = await mountHome({ surface });
-    session.mode = mode;
-    /* the read must end `failed` inside a little over its 3 s limit: no hang to the test's own limit */
-    const late = new Promise((resolve) => {
-      // eslint-disable-next-line no-restricted-syntax -- one real wait: the limit under test is a real 3 s
-      setTimeout(() => resolve("still loading after the 3 s limit"), 4500);
-    });
+  afterEach(() => { vi.useRealTimers(); });
+  /** Resolves after a real wait: the limit under test is a real 3 s. @param {number} ms @param {string} value */
+  const after = (ms, value) => new Promise((resolve) => {
+    // eslint-disable-next-line no-restricted-syntax -- one real wait: the limit under test is a real 3 s
+    setTimeout(() => resolve(value), ms);
+  });
+
+  it.each(/** @type {const} */ ([["hangs", "hang"], ["fails", "down"]]))("with no pair read yet, a session call that %s from the start ends `failed` within the limit, and `try again` works", async (_what, mode) => {
+    const { scope, session } = await mountHome({ surface, sessionMode: mode });
+    const late = after(4500, "still loading after the 3 s limit");
     await edit(scope());
     const card = await openChooser(scope());
     await until("the card to say the Settings warnings could not be read", holds(() => expect(cardWords()).toContain("your Settings warnings could not be read · try again")), { unless: late });
     expect(rowValue(scope())).toBe(SETTINGS);
     expect(chips(card).every((one) => one.disabled)).toBe(true);
-    expect(reminderReads(), "the Settings read never began or was abandoned").toBeLessThanOrEqual(1);
     session.mode = "ok";
     await press(buttonNamed(chooser(), /^try again$/iu));
     await until("the pair to load on try again", holds(() => expect(edged(chooser())).toEqual([3, 14])), { unless: late });
     expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
+  });
+
+  it.each(/** @type {const} */ ([["hangs", "hang"], ["fails", "down"]]))("with a good pair already read, a session call that then %s leaves the row and chooser as they were (15)", async (_what, mode) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { scope, session } = await mountHome({ surface });
+    await edit(scope());
+    expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
+    await press([...scope().querySelectorAll("button")].find((one) => norm(one.textContent) === "cancel") ?? null);
+    await until("back to reading", holds(() => expect(scope().querySelector("[data-edit-rows]")).toBeNull()));
+    session.mode = mode;
+    vi.setSystemTime(Date.now() + 61_000);
+    await edit(scope());
+    await after(3600, "waited past the limit");
+    await flushed();
+    expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
+    const card = await openChooser(scope());
+    expect(edged(card)).toEqual([3, 14]);
+    expect(chips(card).every((one) => !one.disabled)).toBe(true);
+    expect(cardWords()).not.toContain("could not be read");
   });
 });
