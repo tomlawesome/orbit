@@ -66,11 +66,9 @@
   /** @param {string | null} iso */
   const short = (iso) => (iso ? dayMonth(iso) : "");
 
-  /* #1005: a renewal comes round, a one-off ends -- and once its date is past
-     it has ended. The suggestion's own schedule kind is what says which. */
-  const dateWord = $derived(
-    suggestionMatch?.scheduleKind === "expiry" ? (row.days < 0 ? "ended" : "ends") : "renews",
-  );
+  /* #2087 (62a): every suggestion's date is its "key date", whatever its
+     schedule kind and whether or not it has passed. */
+  const dateWord = "key date";
   const suggestionMeta = $derived(
     [
       `Found in ${row.sourceDocument}`,
