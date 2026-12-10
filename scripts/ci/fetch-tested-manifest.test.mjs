@@ -98,7 +98,7 @@ describe("scripts/ci/fetch-tested-manifest.sh (#2066)", () => {
     const { calls } = run();
     expect(calls.length).toBeGreaterThanOrEqual(4);
     for (const call of calls) {
-      expect(call, JSON.stringify(call)).toContain("@<JOB-TOKEN: TEST-JOB-TOKEN-NOT-REAL\n>");
+      expect(call, JSON.stringify(call)).toContain("@<JOB-TOKEN: TEST-JOB-TOKEN-NOT-REAL>");
       expect(call).not.toContain("--location");
       expect(call).not.toContain("-L");
       expect(call.filter((part) => !part.startsWith("@<")).join(" ")).not.toContain("TEST-JOB-TOKEN-NOT-REAL");
