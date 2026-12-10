@@ -163,8 +163,9 @@ describe("launcher install compatibility gate", () => {
     // Since #1608 the release branches sit in their own list (build_launcher)
     // and dev and main in the other (build_launcher_branch); together they
     // still name every delivery branch with no `changes:` clause.
+    // #2066: the hotfix-preview skip sits right after *batch_intake_skip.
     expect(rules).toMatch(
-      /\.launcher_release_rules: &launcher_release_rules\n {2}- !reference \[\.dev-landing, job_rule\]\n {2}- !reference \[\.backmerge-skip, job_rule\]\n {2}- \*batch_intake_skip\n {2}- \*not_on_main_push\n {2}- \*not_scheduled\n {2}- if: \$CI_COMMIT_BRANCH == "preview" \|\| \$CI_COMMIT_BRANCH =~ \/\^hotfix\\\/\/\n/u,
+      /\.launcher_release_rules: &launcher_release_rules\n {2}- !reference \[\.dev-landing, job_rule\]\n {2}- !reference \[\.backmerge-skip, job_rule\]\n {2}- \*batch_intake_skip\n {2}- \*hotfix_preview_skip\n {2}- \*not_on_main_push\n {2}- \*not_scheduled\n {2}- if: \$CI_COMMIT_BRANCH == "preview" \|\| \$CI_COMMIT_BRANCH =~ \/\^hotfix\\\/\/\n/u,
     );
     expect(rules).toMatch(
       /- if: \$CI_COMMIT_BRANCH == "dev" \|\| \$CI_COMMIT_BRANCH == "main"\n {2}- if: \$CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"\n {2}- if: \$CI_PIPELINE_SOURCE == "merge_request_event"\n/u,
@@ -258,8 +259,9 @@ describe("launcher install compatibility gate", () => {
     // The branch list opens by refusing the release branches, so the two
     // builds never both run, and compat (release list, then branch list)
     // runs wherever one of them does.
+    // #2066: the hotfix-preview skip sits right after *batch_intake_skip.
     expect(launcherCompatRules()).toMatch(
-      /\.launcher_branch_rules: &launcher_branch_rules\n {2}- !reference \[\.dev-landing, job_rule\]\n {2}- !reference \[\.backmerge-skip, job_rule\]\n {2}- \*batch_intake_skip\n {2}- \*not_on_main_push\n {2}- \*not_scheduled\n {2}- if: \$CI_COMMIT_BRANCH == "preview" \|\| \$CI_COMMIT_BRANCH =~ \/\^hotfix\\\/\/\n {4}when: never\n/u,
+      /\.launcher_branch_rules: &launcher_branch_rules\n {2}- !reference \[\.dev-landing, job_rule\]\n {2}- !reference \[\.backmerge-skip, job_rule\]\n {2}- \*batch_intake_skip\n {2}- \*hotfix_preview_skip\n {2}- \*not_on_main_push\n {2}- \*not_scheduled\n {2}- if: \$CI_COMMIT_BRANCH == "preview" \|\| \$CI_COMMIT_BRANCH =~ \/\^hotfix\\\/\/\n {4}when: never\n/u,
     );
     // compat waits for whichever build ran; it fetches that build's archive
     // itself rather than through `needs:` (#1738 D-S2/D-S4).
