@@ -142,8 +142,10 @@ workflow:
     - if: $CI_COMMIT_BRANCH == "primary"
       when: never
     # The standard duplicate guard: once a branch has an open merge request,
-    # the merge-request pipeline is the one that matters.
-    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+    # the merge-request pipeline is the one that matters. Not on preview, main
+    # or hotfix/*: their push pipeline publishes, and the back-merge MR that is
+    # open after every release would otherwise stop it (#2064).
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS && $CI_COMMIT_BRANCH !~ /^(preview|main|hotfix\/.*)$/
       when: never
     # That guard cannot see a merge request opened seconds after the push, so
     # a working branch's first push ran a second full pipeline every time

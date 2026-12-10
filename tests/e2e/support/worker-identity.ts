@@ -81,6 +81,32 @@ export function workerEmail(role: WorkerRole): string {
   return `w${parallelIndex()}-${role}@example.test`;
 }
 
+/** #2075: how many second-factor readers tests/oidc/server.mjs carries per
+ * worker slot, one per repeat. ADR-0027 §8 allows five approval mails per
+ * reader per hour and second-factor.spec.ts sends three per run, so repeats
+ * cannot share a reader. Must match SECOND_FACTOR_REPEATS there. */
+export const SECOND_FACTOR_REPEATS = 5;
+
+function secondFactorRepeat(repeat: number): number {
+  if (!Number.isInteger(repeat) || repeat < 0 || repeat >= SECOND_FACTOR_REPEATS) {
+    throw new Error(
+      `#2075: repeat ${repeat} has no second-factor reader — tests/oidc/server.mjs carries ${SECOND_FACTOR_REPEATS} per worker (five approval mails per reader per hour, ADR-0027 §8); add readers there before repeating more`,
+    );
+  }
+  return repeat;
+}
+
+/** This worker's second-factor reader for one repeat, matching
+ * tests/oidc/server.mjs exactly. */
+export function secondFactorAccount(repeat: number): string {
+  return `Orbit W${parallelIndex()} Second-factor ${secondFactorRepeat(repeat)}`;
+}
+
+/** That reader's address: its own GreenMail mailbox. */
+export function secondFactorEmail(repeat: number): string {
+  return `w${parallelIndex()}-second-factor-${secondFactorRepeat(repeat)}@example.test`;
+}
+
 /**
  * THE ONE PASSWORD an account ever gets from a spec (the FIXTURE_PASSWORD
  * rule, support/local-credentials.ts): deterministic from the account name,

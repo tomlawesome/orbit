@@ -341,8 +341,17 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
     fail "the release manifest's updateFrom does not match the stable tags; run record_image again on the current ${source_branch}"
 fi
 
-if git ls-remote --exit-code --tags "$remote" "refs/tags/${version}" > /dev/null 2>&1; then
-  fail "tag ${version} already exists on GitLab; refusing to overwrite a shipped release"
+# A tag already at the tested commit is a rerun after the tag step went
+# through by hand (#2065): it may finish, once GHCR is shown to hold the tested
+# digest below. A tag anywhere else is a shipped release and is refused.
+tag_done=false
+if tag_refs="$(git ls-remote --exit-code --tags "$remote" "refs/tags/${version}" "refs/tags/${version}^{}" 2> /dev/null)"; then
+  # An annotated tag lists its tag object and, peeled (^{}), its commit.
+  tag_commit="$(awk -v p="refs/tags/${version}^{}" '$2 == p { print $1 }' <<< "$tag_refs")"
+  [[ -n "$tag_commit" ]] || tag_commit="$(awk -v p="refs/tags/${version}" '$2 == p { print $1 }' <<< "$tag_refs")"
+  [[ "$tag_commit" == "$tested_commit" ]] ||
+    fail "tag ${version} already exists on GitLab; refusing to overwrite a shipped release"
+  tag_done=true
 fi
 
 ORBIT_PROMOTION_PHASE=promote \
@@ -368,6 +377,8 @@ if docker buildx imagetools inspect "${image}:${version}" > /dev/null 2>&1; then
     fail "${image}:${version} already exists in GHCR; refusing to overwrite a shipped release"
   fi
 fi
+[[ "${tag_done}" == false || "${resuming}" == true ]] ||
+  fail "tag ${version} already exists on GitLab but ${image}:${version} does not hold the tested digest; refusing to overwrite a shipped release"
 
 # --- Promote exact preview digest to latest (ported from promote-container.yml) --
 
@@ -395,6 +406,11 @@ for tag in "${version}" latest; do
     fail "${image}:${tag} did not retain the tested digest (got ${promoted:-<nothing>})"
 done
 
+if [[ "${tag_done}" == true ]]; then
+  printf 'promote-stable: GitLab tag %s is already at %s and GHCR holds %s; resuming, nothing left to do\n' "$version" "$tested_commit" "$PREVIEW_DIGEST"
+  exit 0
+fi
+
 # Create the annotated GitLab tag naming the exact digest that was promoted,
 # so the release note records what actually shipped. The push mirror carries
 # the tag to GitHub; release-on-tag.yml there turns it into a GitHub release.
@@ -405,11 +421,18 @@ printf 'PRIVATE-TOKEN: %s\n' "$GITLAB_RELEASE_TOKEN" > "$header_file"
 # launcher, manifest and signature to attach (#1640).
 message="$(printf 'Orbit %s\n\nContainer digest: %s\nTested on: %s\n' "$version" "$PREVIEW_DIGEST" "$source_branch")"
 # No --location (#1679 D-SEC1a): a redirect would carry the token elsewhere.
-curl --silent --show-error --fail --max-time 60 \
+# --fail-with-body keeps GitLab's reason on a refusal (#2065); the body is
+# GitLab's JSON and never echoes the token, which stays in the header file.
+response_file="$(mktemp)"
+trap 'rm -f "$header_file" "$response_file"' EXIT
+tag_ok=1
+curl --silent --show-error --fail-with-body --max-time 60 \
   --header @"$header_file" \
   --data-urlencode "tag_name=${version}" \
   --data-urlencode "ref=${tested_commit}" \
   --data-urlencode "message=${message}" \
-  "${CI_API_V4_URL%/}/projects/${CI_PROJECT_ID}/repository/tags" > /dev/null
+  --output "$response_file" \
+  "${CI_API_V4_URL%/}/projects/${CI_PROJECT_ID}/repository/tags" || tag_ok=0
+((tag_ok)) || fail "GitLab refused tag ${version}: $(head -c 2000 "$response_file")"
 
 printf 'promote-stable: tagged %s and latest at %s; created GitLab tag %s\n' "$version" "$PREVIEW_DIGEST" "$version"
