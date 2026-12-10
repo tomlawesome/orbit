@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { readInboxScreen } from "$lib/data/workspace.js";
   import { heldForSenderCheck, heldWords } from "$lib/data/inbox.js";
+  import { filedSource } from "$lib/data/filed-from.js";
   import { ago, agoLong, dayMonth, dayMonthYear } from "$lib/format.js";
   import { daysWords } from "$lib/data/engine-limits.js";
   import { LOCKED, fieldState, receiptWords } from "$lib/data/metadata-status.js";
@@ -141,7 +142,7 @@
         {#each view.filed as entry (entry.itemId)}
           <a class="item" href={resolve(`/home?item=${encodeURIComponent(entry.itemId)}`)}>
             <span class="dot" style="background:var({BAND_VAR[entry.band]})" aria-hidden="true"></span>
-            <div class="flex"><b>{entry.title}</b><span>from {entry.sourceDocument} · added {filedDate(/** @type {string} */ (entry.filedAt))}</span></div>
+            <div class="flex"><b>{entry.title}</b><span>from {filedSource(entry)} · added {filedDate(/** @type {string} */ (entry.filedAt))}</span></div>
           </a>
         {/each}
         {#if view.filed.length}

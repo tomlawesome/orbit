@@ -63,7 +63,7 @@
   <EditRows modes={acts.modes} sections={acts.sections} pocket importance snoozedUntil={raw?.snoozedUntil ?? null}
             costLocked={itemLocked(raw?.metadataStatus)} />
 {:else}
-<div class="p-kv"><span>due</span>
+<div class="p-kv"><span>key date</span>
   <b class={T_CLASS[one.band] ?? ""}>{one.dueDate ? `${tlabel} · ${longDate(one.dueDate)}` : "unscheduled"}</b></div>
 {#if raw?.snoozedUntil}<div class="p-kv"><span>snoozed until</span><b>{longDate(raw.snoozedUntil)}</b></div>{/if}
 {#if one.section}<div class="p-kv"><span>section</span><b class="opt" data-opt={sectionOpt}>{one.section}</b></div>{/if}

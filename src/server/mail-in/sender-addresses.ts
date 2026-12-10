@@ -154,6 +154,7 @@ export const SENDER_CHECK_WORDS = {
   unreadable: "not sent — Orbit cannot read the address it holds for you. ask your administrator",
   noAppUrl: "not sent — Orbit does not know its own web address. ask your administrator",
   badAppUrl: "not sent — Orbit's web address is not a web (http or https) address. ask your administrator",
+  failed: "not sent — something went wrong on our side. press send check to try again",
   lapsed: "not sent — that address was not checked within 14 days and is being removed. add it again",
 } as const;
 
@@ -1253,9 +1254,16 @@ export async function recordForwardSigning(senderAddressId: string, outcome: "si
 
 /**
  * Adds a further sending address to the member's own list (#1650, ADR-0017
- * amendment): an unchecked row, source `manual`, and no check mail — the
- * member presses `send check` for that. Under the member's lock, waited for,
- * so two presses at once make one row.
+ * amendment): an unchecked row, source `manual`, whose check mail is sent at
+ * once (#2076) through the same path as `send check` (`requestSenderCheck`),
+ * under the same rules, after the member's lock is released (the send takes
+ * it too). The row is added under that lock, waited for, so two presses at
+ * once make one row. The add succeeds whatever the send does: the answer
+ * carries `checkSent` (true when the check went out, or was counted and
+ * withheld, #1810) or `checkSent: false` with `checkRefusal`, the code and
+ * words of the refusal `send check` would have given, and the row stays
+ * unchecked for `send check`. An add that changes nothing sends nothing and
+ * carries neither field.
  *
  * Refusals: 400 `sender_address_invalid` for anything that is not one plain
  * address; 409 `sender_address_limit` at five rows, the sign-in row counted
@@ -1266,18 +1274,17 @@ export async function recordForwardSigning(senderAddressId: string, outcome: "si
  * already on the member's own list, the sign-in address included, is
  * answered with the list and nothing changes (`added: false`). The one
  * exception (#1823 A-S3): an unchecked extra address past its 14 days is
- * replaced by a fresh unchecked row, a new check link is sent for it
- * unless that send is refused (the row then waits for `send check`), and
- * the answer is `added: true`.
+ * replaced by a fresh unchecked row, one check link is sent for it, and the
+ * answer is `added: true`.
  */
 export async function addSenderAddress(
   userId: string,
   rawAddress: unknown,
   dependencies: SenderAddressDependencies = {},
-): Promise<{ added: boolean; senders: SenderAddressView[] }> {
+): Promise<{ added: boolean; senders: SenderAddressView[]; checkSent?: boolean; checkRefusal?: { code: string; message: string } }> {
   const address = typeof rawAddress === "string" ? normalizeSenderAddress(rawAddress) : undefined;
   if (!address) throw new AppError("sender_address_invalid", SENDER_ADDRESS_WORDS.invalid, 400);
-  let replacedId: string | undefined;
+  let addedId: string | undefined;
   const result = await withSenderLock(userId, async (executor) => {
     const now = dependencies.now?.() ?? new Date();
     /* The sign-in row is seeded first, so it is the one counted and the one an
@@ -1317,17 +1324,28 @@ export async function addSenderAddress(
       createdAt: now,
       updatedAt: now,
     });
-    if (existing) replacedId = id;
+    addedId = id;
     return { added: true, senders: await listSenderAddresses(userId, dependencies, executor) };
   }, { wait: true });
-  if (replacedId !== undefined) {
-    /* The new link for a replaced row. The add itself has succeeded: a refused
-       send (the member's rate limit, a locked key) leaves a plain unchecked
-       row the member can press `send check` on. */
-    await requestSenderCheck(userId, dependencies, replacedId).catch((error: unknown) => {
-      if (!(error instanceof AppError)) throw error;
-    });
-    return { added: true, senders: await listSenderAddresses(userId, dependencies) };
+  if (addedId !== undefined) {
+    /* The check for the new row (#2076; for a replaced row, #1823 A-S3). The
+       add itself has succeeded: a refused or failed send (the member's rate
+       limit, collection paused, a locked key, no mailer) leaves a plain
+       unchecked row the member can press `send check` on, and the answer says
+       so. An unexpected fault answers the same way, with generic words. */
+    try {
+      await requestSenderCheck(userId, dependencies, addedId);
+    } catch (error) {
+      const refusal = error instanceof AppError
+        ? { code: error.code, message: error.message }
+        : { code: "sender_check_failed", message: SENDER_CHECK_WORDS.failed };
+      if (!(error instanceof AppError)) {
+        /* The row is saved: an unexpected fault is logged, never a 500 for the add. */
+        log.warn({ event: "mail-relay.sender", state: "degraded", reason: "other", action: "inspect_admin_diagnostics", impact: "sender_check_required" });
+      }
+      return { added: true, senders: await listSenderAddresses(userId, dependencies), checkSent: false, checkRefusal: refusal };
+    }
+    return { added: true, senders: await listSenderAddresses(userId, dependencies), checkSent: true };
   }
   return result;
 }

@@ -111,7 +111,7 @@ export const INBOX_FIXTURE = {
    * `itemId` points at real workspace-fixture items so a tap opens them.
    */
   filed: [
-    { itemId: "i-mot", title: "Car MOT — Volvo V60", sourceDocument: "mot-reminder.pdf", filedAt: "2025-08-30" },
-    { itemId: "i-svc", title: "Car full service", sourceDocument: "service-invoice-2026.pdf", filedAt: "2026-06-12" },
+    { itemId: "i-mot", title: "Car MOT — Volvo V60", documentName: "mot-reminder.pdf", documentCount: 1, filedAt: "2025-08-30" },
+    { itemId: "i-svc", title: "Car full service", documentName: "service-invoice-2026.pdf", documentCount: 1, filedAt: "2026-06-12" },
   ],
 };
