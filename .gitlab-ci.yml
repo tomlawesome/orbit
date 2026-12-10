@@ -425,7 +425,7 @@ variables:
   # mean the same thing.
   TRIVY_IMAGE: aquasec/trivy@sha256:2e6c00d711ab4ae41d8a30c2c1fd3bd3b62704c177bb120f95012e939edfb3df
   # The digest scripts/test-integration.mjs pins for its disposable database.
-  POSTGRES_IMAGE: postgres:18-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411
+  POSTGRES_IMAGE: postgres:18-alpine@sha256:21972f924ebcc8ab732377382b38f1c8e192ec060c4a6e52fe6f593ee9b52272
   # scripts/ci/start-installer-registry.sh's disposable loopback registry
   # (acceptance, repair_journeys via its own copy below, and
   # launcher_install_compat all start it). A plain Docker Hub name, which the
@@ -1633,10 +1633,12 @@ fast:
   timeout: 30m
   # Five shards (#1933 103a; more since the v0.3.11 landing outgrew two): `fast 1/5`..`fast 5/5`. See the note above.
   parallel: 5
-  # One shard at a time within a pipeline: side by side they share one runner
-  # host's CPUs and the last ran out of time (6864, 6874; #1861). Per pipeline,
-  # so other pipelines' fast jobs do not queue behind these.
-  resource_group: fast-$CI_PIPELINE_ID
+  # One shard at a time across every pipeline, deliberately: side by side they
+  # share one runner host's CPUs and ran out of time (6864, 6874; #1861), and a
+  # per-pipeline lock would bring that back whenever pipelines overlap. Queueing
+  # is slow but passes (#2093). No variable in the key: a persisted one such as
+  # CI_PIPELINE_ID never expands here, and any other would split the lock.
+  resource_group: fast
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
