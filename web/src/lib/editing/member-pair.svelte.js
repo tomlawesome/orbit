@@ -23,12 +23,13 @@ const STALE_MS = 60_000;
 
 /**
  * The signed-in member's id (null when the session names none); a lookup that
- * fails refuses. `refresh` asks the server again, as a lookup that hung or
- * failed left nothing worth reusing.
- * @param {boolean} [refresh]
+ * fails refuses. It asks the server itself rather than reuse the page's cached
+ * session (readSession with its own fetch neither reads nor writes that
+ * cache), so a stale or hung answer cached there decides nothing here, and a
+ * hang here leaves the page's own session alone.
  * @returns {Promise<string | null>}
  */
-const memberOf = (refresh = false) => readSession({ refresh }).then((session) => session?.user?.id ?? null);
+const memberOf = () => readSession({}, (...ask) => fetch(...ask)).then((session) => session?.user?.id ?? null);
 
 /** Waits for `work` for at most `ms`, refusing when it is late. @template T @param {Promise<T>} work @param {number} ms @returns {Promise<T>} */
 function within(work, ms) {
@@ -50,8 +51,6 @@ export class MemberPair {
   #at = 0;
   /** The member the days belong to. @type {string | null} */
   #member = null;
-  /** The last session lookup hung or failed: the next one asks the server afresh. */
-  #sessionLost = false;
 
   /**
    * Reads the pair if it has not been read lately, or is another member's.
@@ -67,28 +66,6 @@ export class MemberPair {
     });
   }
 
-  /**
-   * As an edit begins, asks the server who is signed in (inside the same
-   * limit) and checks the held pair is that member's: a different member
-   * reads afresh; a lookup that hangs or fails leaves the pair unvouched
-   * for, so it ends `failed` with a try again, never a stale `loading`.
-   */
-  async verify() {
-    const ask = this.#asked;
-    if (this.#inflight || this.state !== "ready") return;
-    const held = this.#member;
-    /** @type {string | null} */
-    let who;
-    try {
-      who = await within(memberOf(true), WITHIN_MS);
-    } catch {
-      if (ask === this.#asked && this.state === "ready") { this.#sessionLost = true; this.days = []; this.state = "failed"; }
-      return;
-    }
-    if (ask !== this.#asked) return;
-    if (held !== null && who !== null && who !== held) this.load();
-  }
-
   /** Asks again; the latest ask is the one whose answer counts. */
   async load() {
     const ask = ++this.#asked;
@@ -98,14 +75,7 @@ export class MemberPair {
     const started = Date.now();
     try {
       /* the one limit covers the whole read: who the member is, then Settings */
-      let who;
-      try {
-        who = await within(memberOf(this.#sessionLost), WITHIN_MS);
-        this.#sessionLost = false;
-      } catch (error) {
-        this.#sessionLost = true;
-        throw error;
-      }
+      const who = await within(memberOf(), WITHIN_MS);
       if (ask !== this.#asked) return;
       if (this.#member !== null && who !== null && who !== this.#member) {
         this.days = [];
