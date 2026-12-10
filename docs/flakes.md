@@ -1080,6 +1080,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-signals-1987.test.mjs:236 "install.sh --update: held steps, found in review (#1987 decision 9) > TERM then INT during a held docker inspect of the rollback: it runs to its end, and the run exits 143, the first signal's status"
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstallSignalled: the child was still producing output 30000ms after it started and was killed`. The file rerun alone on the same code passed. First sighting.
+- 2026-12-10 · !1577 c14c0080d · pipeline 7046 / fast 3/5 (job 83796, a retry) · `runInstallSignalled: the child produced no output for 20000ms and was killed` on a loaded runner; the change touches none of it. Retried as job 83813, passed. Second sighting.
 
 ## scripts/install.update-signals-1987.test.mjs:244 "TERM and INT both pending while a held command's output is captured (held_capture): the first signal's status, 143, is kept"
 
@@ -1205,3 +1206,11 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-measure-1986.test.mjs:557 "install.sh --update: the heartbeat moves while the run is still going (#1986) > the beat is timed by the clock, not by counting sleeps ..."
 
 - 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 1/5 (job 83407) · `expected 2 to be greater than or equal to 3` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. First sighting.
+
+## tests/dkim-dns/server.test.mjs:114 "answers NXDOMAIN for other._domainkey.example.test"
+
+- 2026-12-10 · !1577 c14c0080d · pipeline 7046 / fast 1/5 (job 83647) · `NXDOMAIN, not ETIMEOUT`: got ETIMEOUT on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. Retried as job 83797, passed. First sighting.
+
+## scripts/install.update-finish-rollback-1988.test.mjs "ruling S: the restore at step=data, a restore under way, and the way out (#1988) > the journey: a rollback killed during its restore, then the ..."
+
+- 2026-12-10 · !1577 c14c0080d · pipeline 7046 / fast 3/5 (job 83649) · `runInstallOnTerminal: the pty child produced no output for 20000ms and was killed` after the `yes` answer, on a loaded runner; the change touches none of it. Retried as job 83796 (failed on another flake), then 83813, passed. First sighting.

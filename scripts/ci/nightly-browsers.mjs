@@ -316,7 +316,23 @@ export function issueBody({ pipelineUrl, sha, failed }) {
   return lines.join("\n");
 }
 
-export async function report({ base, projectId, pipelineId, pipelineUrl, sha, token, fetchImpl = fetch, log = () => {} }) {
+export const BACKMERGE_TITLE = "Browser suites failed on the preview \u2192 dev back-merge";
+
+export function backmergeBody({ pipelineUrl, mergeRequest, failed }) {
+  const lines = [
+    `The browser suites failed on the preview \u2192 dev back-merge, merge request !${mergeRequest.iid} (${mergeRequest.url}), at head ${String(mergeRequest.sha).slice(0, 12)}.`,
+    `Pipeline: ${pipelineUrl}`,
+    "",
+    "Failed jobs:",
+  ];
+  for (const job of failed) {
+    lines.push(`- \`${job.name}\` (${job.failure_reason ?? "script failure"}): ${job.web_url}`);
+    for (const test of job.tests ?? []) lines.push(`  - ${test}`);
+  }
+  return lines.join("\n");
+}
+
+export async function report({ base, projectId, pipelineId, pipelineUrl, sha, token, mergeRequest = null, fetchImpl = fetch, log = () => {} }) {
   const options = { token, tokenName: "SIDECAR_ISSUE_TOKEN", fetchImpl };
   const api = project(base, projectId);
 
@@ -329,6 +345,10 @@ export async function report({ base, projectId, pipelineId, pipelineUrl, sha, to
       log(`  ${job.name}: its log could not be read (${error.message})`);
       job.tests = [];
     }
+  }
+  if (mergeRequest) {
+    const body = backmergeBody({ pipelineUrl, mergeRequest, failed });
+    return fileOrComment({ api, options, title: BACKMERGE_TITLE, labels: ISSUE_LABELS, body, log });
   }
   const body = issueBody({ pipelineUrl, sha, failed });
   return fileOrComment({ api, options, title: ISSUE_TITLE, labels: ISSUE_LABELS, body, log });
@@ -384,6 +404,16 @@ export async function main(argv, env = process.env, { fetchImpl = fetch, out = c
         pipelineUrl: env.CI_PIPELINE_URL,
         sha: env.CI_COMMIT_SHA,
         token,
+        mergeRequest:
+          env.CI_PIPELINE_SOURCE === "merge_request_event" &&
+          env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME === "preview" &&
+          env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME === "dev"
+            ? {
+                iid: env.CI_MERGE_REQUEST_IID,
+                url: `${env.CI_MERGE_REQUEST_PROJECT_URL}/-/merge_requests/${env.CI_MERGE_REQUEST_IID}`,
+                sha: env.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA,
+              }
+            : null,
         fetchImpl,
         log,
       });

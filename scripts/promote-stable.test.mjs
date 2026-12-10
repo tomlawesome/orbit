@@ -161,6 +161,8 @@ const GIT_STUB = [
   'log="$STUB_LOG"',
   'args="$*"',
   "printf 'git\\x1f%s\\x1e' \"$args\" >> \"$log\"",
+  // #2066: commits whose tree differs: any `diff --quiet` naming one of them (space separated) fails.
+  'if [ -n "${STUB_TREE_BAD:-}" ] && [[ "$args" == "diff --quiet "* ]]; then for bad in $STUB_TREE_BAD; do [[ "$args" == *"$bad^{tree}"* ]] && exit 1; done; fi',
   'case "$args" in',
   '  "ls-remote "*"--tags "*"refs/tags/"*)',
   // #2065: an existing tag lists what ls-remote would: one line for a
@@ -182,6 +184,11 @@ const GIT_STUB = [
   // "<main> <parent1> <parent2>" for a merge commit; unset or empty prints
   // just the commit, the way a root commit would.
   "    [ \"${STUB_REV_LIST_EXIT:-0}\" = 0 ] || exit \"$STUB_REV_LIST_EXIT\"",
+  // #2066: one "<commit> <parent1> <parent2>" line per commit, so a walk can ask about several.
+  '    if [ -n "${STUB_PARENTS_MAP:-}" ]; then',
+  '      line="$(awk -v c="$5" \'$1 == c { print; exit }\' <<< "$STUB_PARENTS_MAP")"',
+  '      if [ -n "$line" ]; then printf \'%s\\n\' "$line"; exit 0; fi',
+  "    fi",
   "    printf '%s\\n' \"${STUB_MAIN_PARENTS:-${STUB_MAIN_HEAD:?}}\"",
   "    ;;",
   // Only the script's own tree comparison against main's head: the policy
@@ -256,6 +263,12 @@ const CURL_STUB = [
   "  fi",
   "  exit 0",
   "fi",
+  // #2066: the pipeline and job lookups that find a hotfix's record_image job.
+  'url="${recorded[${#recorded[@]}-1]}"',
+  'case "$url" in',
+  `  *"/pipelines?sha="*) d='[{"id":501,"status":"success"}]'; printf '%s' "\${STUB_PIPELINES:-$d}"; exit 0 ;;`,
+  `  *"/pipelines/"*"/jobs"*) d='[{"id":9001,"name":"record_image","status":"success"}]'; printf '%s' "\${STUB_JOBS:-$d}"; exit 0 ;;`,
+  "esac",
   "printf '%s' '{\"name\":\"ok\"}'",
   "exit 0",
   "",
@@ -339,6 +352,10 @@ function run({
   treeDiffExit = 0,
   // #1640 review: exit code of `git rev-list --parents -n 1 <main head>`.
   revListExit = 0,
+  // #2066: "<commit> <parent1> <parent2>" lines for a walk of several merge
+  // commits, and the commits whose tree differs from main's.
+  parentsMap = null,
+  treeBad = [],
   versionTagDigest = null,
   latestTagDigest = null,
   tagExistsOnGitLab = false,
@@ -420,6 +437,8 @@ function run({
         STUB_MAIN_PARENTS: mainParents ?? undefined,
         STUB_TREE_DIFF_EXIT: String(treeDiffExit),
         STUB_REV_LIST_EXIT: String(revListExit),
+        STUB_PARENTS_MAP: parentsMap ? parentsMap.join("\n") : undefined,
+        STUB_TREE_BAD: treeBad.length > 0 ? treeBad.join(" ") : undefined,
         STUB_TAG_EXISTS_EXIT: tagExistsOnGitLab ? "0" : "2",
         STUB_TAG_LS_REMOTE: tagLsRemote ?? undefined,
         STUB_TAG_POST_STATUS: tagPostStatus === null ? undefined : String(tagPostStatus),
@@ -1329,6 +1348,61 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
     expect(calls().some((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create"))).toBe(false);
   });
 
+  // #2066: a hotfix branch may be deleted after its merge, so its manifest is
+  // found through the record_image job of the tested commit's pipeline.
+  describe("the manifest of a hotfix/* source (#2066)", () => {
+    const hotfix = {
+      labelSourceBranch: "hotfix/1.3.1",
+      labelVersion: "v1.3.1",
+      embeddedVersion: "v1.3.1",
+      reportedVersion: "Orbit v1.3.1",
+      stableTags: "v1.3.0",
+    };
+    const urls = (calls) => calls().filter((call) => call[0] === "curl").map((call) => call.find((part) => part.startsWith("http")) ?? "");
+    const runHotfix = (extraEnv = {}) =>
+      run({ ...hotfix, env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined, ...extraEnv } });
+
+    it("looks up the tested commit's pipelines, then its jobs, then fetches that job's artifact, never the branch route", () => {
+      const { calls } = runHotfix();
+      const all = urls(calls);
+      expect(all.some((url) => url.includes(`/pipelines?sha=${GOOD_SHA}`)), JSON.stringify(all)).toBe(true);
+      expect(all.some((url) => /\/pipelines\/501\/jobs/u.test(url)), JSON.stringify(all)).toBe(true);
+      const fetched = all.find((url) => url.includes("/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json"));
+      expect(fetched, JSON.stringify(all)).toBeDefined();
+      expect(all.some((url) => url.includes("jobs/artifacts/")), JSON.stringify(all)).toBe(false);
+    });
+
+    it("sends the same token header, never as an argument, and follows no redirect", () => {
+      const { calls } = runHotfix();
+      const lookups = calls().filter((c) => c[0] === "curl" && c.some((part) => part.includes("/pipelines")));
+      expect(lookups.length, "the pipeline lookups happen").toBeGreaterThanOrEqual(2);
+      for (const call of lookups) {
+        expect(call.some((part) => part.startsWith("@<") && part.includes(GITLAB_TOKEN)), JSON.stringify(call)).toBe(true);
+        expect(call.filter((part) => !part.startsWith("@<")).join(" ")).not.toContain(GITLAB_TOKEN);
+        expect(call).not.toContain("--location");
+      }
+    });
+
+    it("fails closed, naming the tested commit, when the pipeline has no successful record_image job", () => {
+      const jobs = JSON.stringify([
+        { id: 9001, name: "record_image", status: "failed" },
+        { id: 9002, name: "fast", status: "success" },
+      ]);
+      const { result, calls } = runHotfix({ STUB_JOBS: jobs });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(GOOD_SHA);
+      expect(result.stderr).toMatch(/record_image/u);
+      expect(calls().some((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create"))).toBe(false);
+    });
+  });
+
+  it("a preview source keeps the branch-ref download and does no pipeline lookup (#2066)", () => {
+    const { calls } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined } });
+    const all = calls().filter((call) => call[0] === "curl").map((call) => call.find((part) => part.startsWith("http")) ?? "");
+    expect(all.some((url) => url.includes("jobs/artifacts/preview/raw/"))).toBe(true);
+    expect(all.some((url) => url.includes("/pipelines"))).toBe(false);
+  });
+
   it("D-SEC1a: the manifest download sends the release token without following redirects (no --location / -L)", () => {
     const { calls } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined } });
     const download = calls().find((call) => call[0] === "curl" && call.some((part) => part.includes("jobs/artifacts/preview/raw/")));
@@ -1345,6 +1419,12 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
     for (const line of tokenCurls) {
       expect(line, "token-carrying curl must not follow redirects").not.toMatch(/(^|\s)(--location|-[A-Za-z]*L[A-Za-z]*)(\s|$)/u);
     }
+  });
+
+  it("#2066: the hotfix lookup goes through the shared scripts/ci/fetch-tested-manifest.sh, not an inline pipelines?sha= lookup", () => {
+    const source = readFileSync(script, "utf8");
+    expect(source).toContain("fetch-tested-manifest.sh");
+    expect(source).not.toContain("pipelines?sha=");
   });
 
   it("tells the reader who cannot re-run record_image that the tested build's manifest can be given through ORBIT_RELEASE_MANIFEST", () => {
@@ -1394,5 +1474,107 @@ describe("scripts/ci/promote-stable.sh tells an unreachable registry from a miss
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// #2066: after a hotfix is merged into preview and preview into main, main's
+// second parent is the preview merge commit, which has no image; its own
+// second parent is the hotfix tip, which does. The walk follows identical-tree
+// second parents, at most 3 hops, instead of one.
+describe("main at a merge of a merge (#2066)", () => {
+  const sha = (letter) => letter.repeat(40);
+  const MAIN = sha("f");
+  const TIP = sha("e");
+  const pulled = (calls) => calls.some((call) => call[0] === "docker" && call[1].startsWith("pull "));
+  const created = (calls) =>
+    calls.some((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create"));
+  const tagged = (calls) => calls.some((call) => call[0] === "curl");
+  const verified = (calls) => calls.some((call) => call[0] === "verify");
+
+  // A chain main -> m1 -> ... -> TIP, `hops` second-parent steps long; each
+  // merge's first parent is a different commit that is never an image.
+  function chain(hops) {
+    const names = [MAIN, ...["a", "b", "c", "d"].slice(0, hops - 1).map((l) => sha(l)), TIP];
+    const parentsMap = names.slice(0, -1).map((commit, at) => `${commit} ${sha(String(at + 1))} ${names[at + 1]}`);
+    return { names, parentsMap };
+  }
+  const walk = (hops, extra = {}) => {
+    const { names, parentsMap } = chain(hops);
+    return {
+      names,
+      ...run({
+        mainHead: MAIN,
+        previewHead: MAIN,
+        parentsMap,
+        shaTagCommit: TIP,
+        labelRevision: TIP,
+        embeddedRevision: TIP,
+        previewDigestInput: null,
+        ...extra,
+      }),
+    };
+  };
+
+  it("two hops: main -> the preview merge (no image) -> the hotfix tip (image) resolves the hotfix tip", () => {
+    const { result, calls } = walk(2);
+    expect(result.status, result.stderr).toBe(0);
+    const recorded = calls();
+    const create = recorded.find((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create"));
+    expect(create).toBeDefined();
+    expect(create[1]).toContain(`${IMAGE}@${PREVIEW_DIGEST}`);
+    // The evidence gate is asked about the hotfix tip, and the GitLab tag points at it.
+    expect(recorded.find((call) => call[0] === "verify")[3]).toBe(TIP);
+    expect(recorded.find((call) => call[0] === "curl").find((part) => part.startsWith("ref="))).toBe(`ref=${TIP}`);
+    const lines = `${result.stdout}\n${result.stderr}`.split("\n");
+    expect(lines.some((line) => /tested commit/iu.test(line) && line.includes(TIP))).toBe(true);
+  });
+
+  it("two hops, with PREVIEW_DIGEST set: promotes it when :sha-<hotfix tip> and :preview resolve to it", () => {
+    const { result, calls } = walk(2, { previewDigestInput: PREVIEW_DIGEST });
+    expect(result.status, result.stderr).toBe(0);
+    expect(created(calls())).toBe(true);
+  });
+
+  it("compares each hop's tree: a merge commit whose tree differs is refused, naming the tree", () => {
+    const { names } = chain(2);
+    for (const bad of [names[1], TIP]) {
+      const { result, calls } = walk(2, { treeBad: [bad] });
+      expect(result.status, `bad tree at ${bad}`).not.toBe(0);
+      expect(result.stderr, `bad tree at ${bad}`).toMatch(/tree/iu);
+      const recorded = calls();
+      expect(pulled(recorded), bad).toBe(false);
+      expect(created(recorded), bad).toBe(false);
+      expect(tagged(recorded), bad).toBe(false);
+      expect(verified(recorded), bad).toBe(false);
+    }
+  });
+
+  it("three hops still resolve the hotfix tip", () => {
+    const { result, calls } = walk(3);
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls().find((call) => call[0] === "verify")[3]).toBe(TIP);
+  });
+
+  it("four hops are refused: the bound is 3, and the refusal names :sha-<main head>", () => {
+    const { result, calls } = walk(4);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(`${IMAGE}:sha-${MAIN}`);
+    const recorded = calls();
+    expect(pulled(recorded)).toBe(false);
+    expect(created(recorded)).toBe(false);
+    expect(tagged(recorded)).toBe(false);
+  });
+
+  it("refuses when the walk meets a commit with one parent before any image", () => {
+    const { result, calls } = run({
+      mainHead: MAIN,
+      previewHead: MAIN,
+      parentsMap: [`${MAIN} ${sha("1")} ${sha("a")}`, `${sha("a")} ${sha("2")}`],
+      shaTagCommit: TIP,
+      previewDigestInput: null,
+    });
+    expect(result.status).not.toBe(0);
+    expect(created(calls())).toBe(false);
+    expect(tagged(calls())).toBe(false);
   });
 });

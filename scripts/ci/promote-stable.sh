@@ -170,24 +170,35 @@ main_head="$(git ls-remote "$remote" refs/heads/main | cut -f1)"
 # tested, never a rebuild. That is main's head when an image exists for it;
 # otherwise main's head must be a two-parent merge (the Merge button) whose
 # second parent has the image and whose tree is identical to that parent's.
-# An octopus merge or a single-parent main without an image is refused as
-# having no published image.
+# After a hotfix (#2066) the second parent can itself be a merge commit with no
+# image (the preview merge), whose own second parent is the hotfix tip: the walk
+# follows second parents, at most 3 hops, and every commit it passes must have
+# main's tree. An octopus merge, a single-parent commit or no image within the
+# bound is refused as having no published image.
 tested_commit="$main_head"
 head_resolved="$(resolve_digest "${image}:sha-${main_head}")"
 if [[ -z "$head_resolved" ]]; then
-  parents_line="$(git rev-list --parents -n 1 "$main_head")" ||
-    fail "cannot read the parents of main's head ${main_head}; is it in this checkout?"
-  read -r -a main_line <<< "$parents_line"
-  if [[ "${#main_line[@]}" -eq 3 ]]; then
-    second_parent="${main_line[2]}"
+  cursor="$main_head"
+  hops=()
+  for _ in 1 2 3; do
+    parents_line="$(git rev-list --parents -n 1 "$cursor")" ||
+      fail "cannot read the parents of $([[ "$cursor" == "$main_head" ]] && printf "main's head ")${cursor}; is it in this checkout?"
+    read -r -a cursor_line <<< "$parents_line"
+    [[ "${#cursor_line[@]}" -eq 3 ]] || break
+    second_parent="${cursor_line[2]}"
+    hops+=("$second_parent")
     parent_resolved="$(resolve_digest "${image}:sha-${second_parent}")"
     if [[ -n "$parent_resolved" ]]; then
-      git diff --quiet "${second_parent}^{tree}" "${main_head}^{tree}" ||
-        fail "main (${main_head}) is a merge commit but its tree differs from the tested commit ${second_parent}'s tree"
+      for hop in "${hops[@]}"; do
+        git diff --quiet "${hop}^{tree}" "${main_head}^{tree}" ||
+          fail "main (${main_head}) is a merge commit but its tree differs from the tree of ${hop}, on the way to the tested commit ${second_parent}"
+      done
       tested_commit="$second_parent"
-      printf 'promote-stable: tested commit %s (main %s is its merge commit with an identical tree)\n' "$tested_commit" "$main_head"
+      printf 'promote-stable: tested commit %s (main %s reaches it through %d merge commit(s), each with an identical tree)\n' "$tested_commit" "$main_head" "${#hops[@]}"
+      break
     fi
-  fi
+    cursor="$second_parent"
+  done
 fi
 
 # The accepted digest must still be exactly what :preview names, and what the
@@ -320,10 +331,27 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
     printf 'PRIVATE-TOKEN: %s\n' "$GITLAB_RELEASE_TOKEN" > "${manifest_dir}/header"
     # No --location (#1679 D-SEC1a): curl would send the PRIVATE-TOKEN
     # header on to whatever host a redirect named.
-    curl --silent --show-error --fail --max-time 60 \
-      --header @"${manifest_dir}/header" --output "$ORBIT_RELEASE_MANIFEST" \
-      "${CI_API_V4_URL%/}/projects/${CI_PROJECT_ID}/jobs/artifacts/${source_branch//\//%2F}/raw/.orbit-supply-chain/orbit-release-manifest.json?job=record_image" ||
-      ORBIT_RELEASE_MANIFEST=""
+    api_curl() {
+      curl --silent --show-error --fail --max-time 60 --header @"${manifest_dir}/header" "$@"
+    }
+    manifest_url=""
+    if [[ "$source_branch" == hotfix/* ]]; then
+      # A hotfix branch is deleted when it merges (remove_source_branch_after_merge),
+      # so the branch-ref URL would 404: find the tested commit's record_image
+      # job through its pipeline instead (#2066).
+      # The shared helper (scripts/ci/fetch-tested-manifest.sh) walks the
+      # commit's pipelines; it keeps this job's own header file. No signature
+      # check here: tracked in #2097.
+      bash "${repo_root}/scripts/ci/fetch-tested-manifest.sh" "$tested_commit" "$manifest_dir" "${manifest_dir}/header" > /dev/null || {
+        rm -rf "$manifest_dir"
+        fail "no successful record_image job found for the tested commit ${tested_commit}, so ${source_branch}'s signed release manifest cannot be fetched and the update-path cross-check (#1667) cannot run."
+      }
+    else
+      manifest_url="${CI_API_V4_URL%/}/projects/${CI_PROJECT_ID}/jobs/artifacts/${source_branch//\//%2F}/raw/.orbit-supply-chain/orbit-release-manifest.json?job=record_image"
+    fi
+    if [[ -n "$manifest_url" ]]; then
+      api_curl --output "$ORBIT_RELEASE_MANIFEST" "$manifest_url" || ORBIT_RELEASE_MANIFEST=""
+    fi
     rm -f "${manifest_dir}/header"
     [[ -n "$ORBIT_RELEASE_MANIFEST" ]] || {
       rm -rf "$manifest_dir"

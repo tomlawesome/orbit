@@ -258,6 +258,56 @@ Stable promotion needs `main`'s head to be the tested commit, or the merge
 commit of it with an identical tree. Never squash or rebase a promotion merge
 request: that makes a new commit nothing tested.
 
+### Hotfix into preview (#2066)
+
+A `hotfix/*` branch can also go through `preview` before `main` (owner
+decisions 70a and 71a). The hotfix branch's own pipeline is the full hotfix
+gate and it signs the evidence; the steps after it only avoid repeating that.
+
+1. **Merge request `hotfix/*` into `preview`.** It runs `build_image`,
+   `gitleaks`, `private-details`, `smoke_local_only` (the app boots and
+   answers) and `hotfix_tag_free`, which fails if the tag the hotfix would get
+   (`calculate-version.mjs --channel hotfix`) already exists. Nothing else
+   starts, and `release_readiness` is not one of them: it stays for the
+   promotions (`dev` into `preview`, `preview` into `main`), and its
+   `slow-gates-green` check is unchanged. You approve and merge by hand.
+2. **The `preview` push after the merge.** `hotfix_promotion_gate` runs first.
+   It says the push is a promoted hotfix only if all of these hold, read from
+   git and the registry (never the merge message or the merge request API):
+   HEAD is a merge with two parents; the second parent has HEAD's tree;
+   `sha-<second parent>` is in the GitLab registry, built from a `hotfix/*`
+   branch with that parent as its revision; and
+   `scripts/ci/verify-validation-evidence.sh`, unchanged, accepts its evidence
+   (so the policy-version and seven-day checks still apply, and the signing
+   runner proves the branch was a protected `hotfix/*`). Any other case, or
+   any error, runs the full lane. The gate never fails the pipeline.
+3. **If promoted,** every test, build and publish job ends at the top of its
+   script, before any reuse evidence is written, except `gitleaks`,
+   `private-details`, `flake_check` and `publish_channel`. `handoff_to_github` is not re-run.
+   Nothing new is signed, no `sha-<merge commit>` tag is made and no new release
+   manifest is written. `publish_channel` moves the GitLab `preview` tag to the
+   hotfix image: it finds the tested commit as promote-stable does (the second
+   parent, with an identical tree), and runs the same verifier for it. On this
+   second-parent path `publish_channel` fetches the tested commit's signed release
+   manifest and `.sig` by commit (with the job token), verifies them with
+   `verify-release-manifest.sh`, and requires the manifest's `imageDigest` to equal
+   the digest being tagged; a miss refuses before the tag is made. Stable
+   promotion then checks the manifest's digest and `updateFrom` (its signature
+   check is tracked in #2097). GHCR's
+   `preview` already moved on the hotfix push, so nothing is done there.
+4. **Merge `preview` into `main`.** `promote_stable` follows identical-tree
+   second parents up to three hops: `main`, then the preview merge commit (no
+   image), then the hotfix tip (the image). For a `hotfix/*` source,
+   `promote-stable` finds the signed release manifest by commit, not by
+   branch: it looks up the tested commit's pipeline and fetches the manifest
+   from its successful `record_image` job, because a hotfix branch is deleted
+   when it merges.
+5. **Back-merge `preview` into `dev`.** If it changes any file it runs `smoke`,
+   `smoke_webkit`, `smoke_webkit_mobile`, `acceptance`, `repair_journeys` and
+   `screens_chromium`, the suites the hotfix skipped. A failure files the same
+   issue, titled for the back-merge and naming its merge request and head commit (`nightly_report`, the existing token); it never touches the nightly issue. An
+   empty back-merge still runs only `backmerge-check`.
+
 ## Automatic preview version
 
 Each `preview` build carries one calculated version number.

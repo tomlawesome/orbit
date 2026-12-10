@@ -310,6 +310,17 @@ function checkGhcr(state, version) {
 }
 
 /**
+ * The "tag-free" check, shared with the hotfix merge request's `hotfix_tag_free`
+ * job (#2066): `{ ok, message }`, false when `lookups.tagExists(tag)` says the
+ * GitLab tag is already taken.
+ */
+export async function checkTagFree(tag, lookups) {
+  return (await lookups.tagExists(tag))
+    ? { ok: false, message: `the GitLab tag ${tag} already exists: this version has shipped. Fetch the tags (git fetch --tags) and recompute` }
+    : { ok: true, message: `the tag ${tag} is free` };
+}
+
+/**
  * Runs every check for `target` ("preview" or "main") and returns
  * `{ ok, target, version, results: [{ id, ok, message }] }`. Never throws for
  * a failing lookup: that check fails, naming the error, and the rest run.
@@ -344,12 +355,7 @@ export async function runReadiness({ target, repoDir, lookups }) {
       }
       return { ok: true, message: `the release is ${version}` };
     },
-    "tag-free": async () => {
-      const tag = needVersion();
-      return (await lookups.tagExists(tag))
-        ? { ok: false, message: `the GitLab tag ${tag} already exists: this version has shipped. Fetch the tags (git fetch --tags) and recompute` }
-        : { ok: true, message: `the tag ${tag} is free` };
-    },
+    "tag-free": async () => checkTagFree(needVersion(), lookups),
     changelog: async () => checkChangelog(repoDir, needVersion()),
     "in-app-notes": async () => checkInAppNotes(repoDir, needVersion()),
     "contains-target": async () =>
