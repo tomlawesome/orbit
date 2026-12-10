@@ -45,7 +45,7 @@
   /* #2084: a blank row says whose warnings apply; with days of its own, as it always read */
   const reminderDays = $derived(remindersOf(draft?.reminders ?? ""));
   const reminderWords = $derived(reminderDays.length ? remindersWords(reminderDays) : settingsWords(modes.pair?.known));
-  $effect(() => { if (modes.edit.id) modes.pair?.ensure(); });
+  $effect(() => { if (modes.edit.id) { modes.pair?.ensure(); modes.pair?.verify(); } });
 
   /** @param {"due" | "section" | "importance" | "months" | "reminders"} key @param {string} label @param {MouseEvent} event */
   const choose = (key, label, event) => modes.edit.choose(key, label, /** @type {HTMLElement} */ (event.currentTarget));
