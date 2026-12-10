@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { dialBodiesOf } from "../../web/src/lib/data/chart.js";
 import { skyLabelsOf } from "../../web/src/lib/data/sky-labels.js";
 import { pocketBodiesOf } from "../../web/src/routes/home/pocket-dial.js";
-import { EXAMPLE_SKY } from "../../web/src/lib/data/example-sky.js";
+import { EXAMPLE_SKY, exampleHouseholdOf as exampleHousehold } from "../../web/src/lib/data/example-sky.js";
 
 /*
  * #2078: Settings > Planets draws an example sky of seven planets, the same for
@@ -32,28 +32,6 @@ const TABLE = [
   ["i-smoke", "Smoke alarm batteries", "Devices", 195, 1200, 6, "low", []],
   ["i-svc", "Car full service", "Vehicles", 330, 30000, null, null, []],
 ];
-
-const SECTIONS = [
-  { id: "s-home", name: "Home", icon: "home", accent: "sage", visible: true },
-  { id: "s-vehicles", name: "Vehicles", icon: "vehicle", accent: "blue", visible: true },
-  { id: "s-devices", name: "Devices", icon: "device", accent: "sand", visible: true },
-];
-
-/** The example as the real sky takes it: a household whose items fall `days` from `today`. */
-function exampleHousehold(/** @type {string} */ today) {
-  const [y, m, d] = today.split("-").map(Number);
-  return {
-    id: "example", name: "Example home", sections: SECTIONS,
-    items: EXAMPLE_SKY.map((one) => {
-      const due = new Date(Date.UTC(y, m - 1, d + one.days)).toISOString().slice(0, 10);
-      return {
-        id: one.id, title: one.title, sectionId: SECTIONS.find((s) => s.name === one.section)?.id, status: "active", dueDate: due,
-        costMinor: one.costMinor, currency: one.currency, recurrenceMonths: one.recurrenceMonths ?? null,
-        importance: one.importance ?? null, reminderDays: one.reminderDays ?? [],
-      };
-    }),
-  };
-}
 
 const TODAY = "2026-08-13";
 const bodiesAt = (/** @type {object} */ options, today = TODAY) => dialBodiesOf(exampleHousehold(today), { today, ...options });
@@ -89,6 +67,37 @@ describe("the example list (#2078)", () => {
     expect(bodies.map((b) => b.id).sort()).toEqual(TABLE.map(([id]) => id).sort());
     /* the pocket dial's subset would drop some of them; the preview must not use it */
     expect(pocketBodiesOf(bodies).length).toBeLessThan(7);
+  });
+});
+
+describe("exampleHouseholdOf, the shipped helper (#2078)", () => {
+  const dueOf = (/** @type {string} */ today) => Object.fromEntries(exampleHousehold(today).items.map((i) => [i.id, i.dueDate]));
+
+  it("dates each item its days from the given today", () => {
+    expect(dueOf("2026-08-13")).toEqual({
+      "i-gutter": "2026-07-28", "i-mot": "2026-08-29", "i-boiler": "2026-09-17", "i-roof": "2026-11-21",
+      "i-chimney": "2027-01-10", "i-smoke": "2027-02-24", "i-svc": "2027-07-09",
+    });
+  });
+
+  it("rolls over a month and a year: today 2026-12-20, +16 is 2027-01-05, -16 is 2026-12-04", () => {
+    const due = dueOf("2026-12-20");
+    expect(due["i-mot"]).toBe("2027-01-05");
+    expect(due["i-gutter"]).toBe("2026-12-04");
+    expect(due["i-svc"]).toBe("2027-11-15");
+  });
+
+  it("puts each item in its section by id, all active", () => {
+    const { items, sections } = exampleHousehold(TODAY);
+    expect(Object.fromEntries(items.map((i) => [i.id, i.sectionId]))).toEqual({
+      "i-gutter": "s-home", "i-mot": "s-vehicles", "i-boiler": "s-home", "i-roof": "s-home", "i-chimney": "s-home", "i-smoke": "s-devices", "i-svc": "s-vehicles",
+    });
+    expect(sections.map((s) => s.id)).toEqual(["s-home", "s-vehicles", "s-devices"]);
+    expect(items.every((i) => i.status === "active")).toBe(true);
+  });
+
+  it("fed to dialBodiesOf gives the seven bodies", () => {
+    expect(bodiesAt({}, "2026-12-20").map((b) => [b.id, b.days]).sort()).toEqual(TABLE.map(([id, , , days]) => [id, days]).sort());
   });
 });
 

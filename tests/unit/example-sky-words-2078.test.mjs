@@ -14,11 +14,12 @@ const web = (/** @type {string} */ path) => resolve(import.meta.dirname, "../../
 const read = (/** @type {string} */ path) => readFileSync(web(path), "utf8");
 
 describe("the preview reads no household (#2078)", () => {
-  it("SkyPreview takes no household and draws the example list, whole, on both dialects", () => {
-    const source = read("src/lib/SkyPreview.svelte");
+  /* What it draws is proved by mounting it: sky-preview-example-2078.test.mjs. Here: the code, comments removed. */
+  it("SkyPreview declares no household prop and builds its bodies from exampleHouseholdOf", () => {
+    const source = read("src/lib/SkyPreview.svelte").replace(/\/\*[^]*?\*\//gu, "").replace(/^\s*\/\/.*$/gmu, "");
     expect(source).not.toMatch(/\bhousehold\b\s*[,}]/u);
     expect(source).not.toMatch(/let \{[^}]*\bhousehold\b/u);
-    expect(source).toContain("EXAMPLE_SKY");
+    expect(source).toMatch(/dialBodiesOf\(exampleHouseholdOf\(today\)/u);
     expect(source, "the pocket dial's filter does not apply to the preview").not.toContain("pocketBodiesOf");
   });
 
