@@ -60,8 +60,8 @@
   .pl-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:0 20px;align-items:start}
   .pl-grid .rows{min-width:0}
   .pl-grid .preview{margin:0}
-  .pl-grid .rows{grid-column:1;grid-row:1}
-  .pl-grid .pvcol{grid-column:2;grid-row:1;min-width:0}
+  .pl-grid .pvcol{grid-column:1;grid-row:1;min-width:0}
+  .pl-grid .rows{grid-column:2;grid-row:1}
   .pl-grid .preview .pv{transform:scale(.74);height:276px;width:390px;transform-origin:top center;margin:0 -45px}
   .pl-grid .pvnote{margin:8px 0 0}
   .phone-planets .pvnote{margin:-2px 0 10px}
