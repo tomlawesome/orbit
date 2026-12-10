@@ -23,7 +23,6 @@ vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
 const script = new URL("./fetch-tested-manifest.sh", import.meta.url).pathname;
 const COMMIT = "e".repeat(40);
-const MANIFEST = '{"imageDigest":"sha256:' + "1".repeat(64) + '"}';
 
 const CURL_STUB = [
   "#!/usr/bin/env bash",
