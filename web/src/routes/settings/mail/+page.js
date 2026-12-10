@@ -3,13 +3,10 @@ import { redirect } from "@sveltejs/kit";
 /**
  * The relay's old page (#1509): the relay lives in Settings now, as the
  * `your relay` tab of the Mail card, so this address only redirects there.
- * `?sender=` rides along, because the sender check's email (sent before the
- * move, or by an older server) still links here, and its landing is said by
- * the card (sender.js `landingOf`).
- *
- * @param {{ url: URL }} event
+ * A `?sender=` from a check email sent by an older server is dropped: the
+ * check's link has its own landing now (#2077, ./checked), and Settings says
+ * nothing about a check.
  */
-export function load({ url }) {
-  const sender = url.searchParams.get("sender");
-  redirect(308, sender ? `/settings?${new URLSearchParams({ sender })}#mail` : "/settings#mail");
+export function load() {
+  redirect(308, "/settings#mail");
 }

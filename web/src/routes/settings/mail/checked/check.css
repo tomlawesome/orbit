@@ -1,0 +1,28 @@
+/* THE CHECK'S LANDING (#2077), design/v19/check-landing/round-1, direction V.
+
+   Everything structural is the approve card's (approve.css, ringcard.css,
+   door-phone.css). These are the only rules the screen adds. */
+
+/* the way on is a link, so it takes the pill's own width and no underline */
+.ringcard .card.check a.act{width:max-content;text-decoration:none}
+.ringcard .card.check .approve-facts{margin-bottom:14px}
+.ringcard .card.check .note{margin:0;line-height:1.75}
+/* who is signed in, and the way out: the note's own voice, under the pill */
+.ringcard .card.check .check-who{margin:14px 0 0;font:0.65625rem var(--mono);letter-spacing:.05em;color:#8f9bb5;
+      display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0 10px}
+/* "not Ned? sign out" is one quiet line; only "sign out" is pressed, and it
+   wears the line's own voice */
+.ringcard .card.check .check-out button{font:inherit;color:inherit;letter-spacing:inherit;background:none;
+      border:0;padding:0;cursor:pointer;text-decoration:inherit;text-underline-offset:inherit;
+      text-decoration-thickness:inherit;text-decoration-color:inherit;min-height:inherit}
+.ringcard .card.check .check-out button:focus-visible{outline:2px solid #d8b45a;outline-offset:3px;border-radius:4px}
+.ringcard .card.check .check-out button:disabled{cursor:default}
+@media (max-width: 839.98px), (max-height: 479.98px){
+  .ringcard #formlayer .card.check .approve-facts{margin-bottom:12px}
+  .ringcard #formlayer .card.check .note{margin:0}
+  .ringcard #formlayer .card.check a.act{width:100%}
+  /* the name on its own line, the way out under it at the pocket's own hit size */
+  .ringcard #formlayer .card.check .check-who{margin-top:12px;flex-direction:column;gap:0;
+      font-size:var(--p-type-meta);letter-spacing:.03em}
+  .ringcard #formlayer .card.check .check-who .quietline{font-size:var(--p-type-meta);letter-spacing:.03em}
+}
