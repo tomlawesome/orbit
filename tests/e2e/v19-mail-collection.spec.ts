@@ -170,7 +170,7 @@ async function verifySenderAddress(page: Page) {
 
   const link = new URL(await waitForSenderCheckLink(SENDER_ADDRESS(), mark));
   const verified = await page.request.get(`${link.pathname}${link.search}`, { maxRetries: 2 });
-  if (!verified.ok() || !verified.url().includes("sender=verified")) {
+  if (!verified.ok() || !verified.url().includes("/settings/mail/checked?id=")) {
     throw new Error(`sender verification link did not confirm: ${verified.status()} ${verified.url()}`);
   }
 }
@@ -292,11 +292,11 @@ test("a spoofed PDF travels the real pipe: SMTP → IMAP → suggestion → item
   await establishInstanceAdmin(browser);
   await signInAsMember(page);
   // #958: seed the household BEFORE verifying the sender address. Success
-  // there follows a real one-use link, whose 303 lands on /settings --
+  // there follows a real one-use link, whose 303 lands on /settings/mail/checked (#2077) --
   // a plain page route, not /api/*, so hooks.server.js's first-run door (#840)
   // applies to it. A member with zero households fails hasOnwardHousehold and
   // is bounced to "/" instead, which is indistinguishable here from a failed
-  // verification: `sender=verified` never appears on the URL. Whether this
+  // verification: the checked landing (`/settings/mail/checked?id=`, #2077) never appears on the URL. Whether this
   // member already had a household depended on what else had run against the
   // shared instance first, which is exactly what made it flaky rather than
   // simply broken.

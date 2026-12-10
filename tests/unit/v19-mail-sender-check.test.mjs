@@ -511,40 +511,28 @@ describe.each(LAYOUTS)("#1410: %s presses the button", (_name, pocket, sentWords
   });
 });
 
-describe.each(LAYOUTS)("#1410: %s after the link in the check email", (_name, pocket) => {
-  it("?sender=verified announces the address is checked, shows it, and cleans the address bar", async () => {
+/* #2077: the check link lands on its own screen (web/src/routes/settings/mail/checked),
+   so Settings no longer reads ?sender=verified / ?sender=unverified: opened with one, it
+   draws as it would without, says nothing about a check and leaves the address bar alone. */
+describe.each(LAYOUTS)("#2077: %s no longer handles ?sender=", (_name, pocket) => {
+  it.each(["?sender=verified", "?sender=unverified"])("%s announces nothing, raises no alert and is not taken out of the address bar", async (search) => {
     server.relay = relayBody(CHECKED);
-    await mountScreen({ sender: CHECKED, pocket, search: "?sender=verified" });
-    expect(announced("address checked · your relay is listening", pocket)).toBe(true);
-    expect(rowSays("sender check")).toBe("checked");
-    expect(allText()).toContain("connected · listening");
-    expect(window.location.search, "?sender= is gone from the address bar").toBe("");
-    expect(window.location.pathname).toBe("/settings");
-  });
-
-  it("?sender=unverified puts a refusal in an alert that takes focus, shows the button, and cleans the address bar", async () => {
-    await mountScreen({ sender: UNCHECKED, pocket, search: "?sender=unverified" });
-    const words = "that link didn't work — it may have lapsed, been used already, or belong to another sign-in. send a new check email";
-    const alert = alertSaying(words);
-    expect(alert, `an alert says "${words}"`).not.toBeNull();
-    expect(alert?.getAttribute("tabindex")).toBe("-1");
-    expect(document.activeElement, "the alert has focus").toBe(alert);
-    expect(buttonSaying("send the check email"), "the way to a new email is on screen").not.toBeNull();
-    expect(window.location.search, "?sender= is gone from the address bar").toBe("");
-    expect(window.location.pathname).toBe("/settings");
-  });
-
-  it("ST-26: ?sender=verified while ingest is paused does not say the relay is listening", async () => {
-    await mountScreen({ sender: CHECKED, pocket, search: "?sender=verified", ingest: "paused" });
-    const said = statusLines().concat(wakeLines()).join(" | ");
-    expect(said).toMatch(/address checked/u);
-    expect(said).not.toMatch(/listening/u);
-  });
-
-  it("with no ?sender= nothing is announced and no alert is raised", async () => {
-    await mountScreen({ sender: UNCHECKED, pocket });
+    await mountScreen({ sender: CHECKED, pocket, search });
     expect(statusLines().concat(wakeLines())).not.toContain("address checked · your relay is listening");
+    expect(allText()).not.toContain("that link didn't work");
     expect(alerts()).toHaveLength(0);
+    expect(window.location.search, "?sender= is not the screen's to clean").toBe(search);
+  });
+
+  it("the words of the old landing are gone from the Settings sources", () => {
+    const sender = readFileSync(join(web, "src/routes/settings/mail/sender.js"), "utf8");
+    expect(sender).not.toMatch(/\b(landingOf|clearLanding)\b/u);
+    for (const file of ["+page.svelte", "pocket.svelte", "RelayPanel.svelte", "mail/sender.js"]) {
+      const source = readFileSync(join(web, "src/routes/settings", file), "utf8");
+      expect(source, file).not.toMatch(/\b(landingOf|clearLanding|LINK_FAILED|linkCheckedWords)\b/u);
+      expect(source, file).not.toContain("address checked · your relay is listening");
+      expect(source, file).not.toContain("that link didn't work");
+    }
   });
 });
 
