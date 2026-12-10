@@ -109,7 +109,7 @@ Nothing you typed is lost while the message shows.
 ## Open an item
 
 Press an item on the dial or in the list, and its drawer opens in place. It
-shows when the item is **due**, its **section**,
+shows its **key date**, its **section**,
 **orbital period** (how often it repeats), **cost**, **provider**,
 **reference** and **reminders**, then its **notes** and **documents**.
 
@@ -117,17 +117,17 @@ Along the bottom are the things you can do: **snooze**, **complete**,
 **attach a document** and **retire**. At the right end, the pencil edits
 the item and the chain-link button copies a link to it.
 
-![The drawer for Car insurance, showing due date, section, orbital period, cost, provider, reference, reminders, one document and the snooze, complete, attach a document and retire buttons](images/using-item-drawer.png)
+![The drawer for Car insurance, showing key date, section, orbital period, cost, provider, reference, reminders, one document and the snooze, complete, attach a document and retire buttons](images/using-item-drawer.png)
 
 ## Change an item
 
 1. Open the item and press the pencil (**edit**).
-2. Change what you need. Press **due**, **section** or
+2. Change what you need. Press **key date**, **section** or
    **orbital period** to choose from a list or calendar; type straight into
    **cost**, **provider**, **reference** and **notes**.
 3. Press **save**.
 
-In **reminders**, press the chips for the days before the due date you want
+In **reminders**, press the chips for the days before the key date you want
 to be reminded: 1, 3, 7, 14, 30, 60 or 90. Several can be on at once. To use
 another number, type it in the **other** field (a whole number of days, 1 to
 365) and press Enter or **add**. A typed or saved day that is not one of
@@ -141,18 +141,18 @@ asks **discard changes?**; press it again to throw the changes away.
 1. Open the item and press **complete**.
 2. Check **completed on** (it starts at today; press it to pick another
    day). You can also update the **cost** and **notes**.
-3. If the item repeats, Orbit shows **then** and the next due date.
+3. If the item repeats, Orbit shows **then** and the next key date.
 4. Press **record**.
 
-The next due date counts from the day you say it was done, not from the old
-due date. An item that does not repeat, or a document, has no next date
+The next key date counts from the day you say it was done, not from the old
+key date. An item that does not repeat, or a document, has no next date
 once completed; its row then says when it was done.
 
 ## Snooze it
 
 Press **snooze** in the item's drawer and choose a day from the
 **snooze until** calendar. The day must be after today. Reminders that would
-have arrived before that day are not sent. The due date itself does not
+have arrived before that day are not sent. The key date itself does not
 change.
 
 ## Retire or restore an item

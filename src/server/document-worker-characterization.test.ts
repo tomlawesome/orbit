@@ -574,6 +574,9 @@ describe("runDocumentMaintenanceCycle — phase order", () => {
       "execute:advisoryLock",
       "update:audit_log",
       "tx:commit",
+      // The ended outage's "scanner is back" mail reads the alert's key first
+      // to see whether the outage was mailed (#2080); none was here.
+      "select:metadata_keys",
       // 3. Retry the deletion of already-terminal staged bytes.
       "select:document_staging_objects",
       // 4/5. The other retention sweeps.

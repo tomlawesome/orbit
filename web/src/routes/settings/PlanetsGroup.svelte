@@ -29,7 +29,7 @@
           oninput={(event) => onpreview(Number(event.currentTarget.value))}
           onchange={(event) => onpick(Number(event.currentTarget.value))}><span class="ends">all</span><output for={id}>{readout}</output></div></div>
     <div class="kv stack"><span>planets sit by</span>
-      <div class="seg" role="group" aria-label="Planets sit by"><button aria-pressed={skyDriver === "due"} onclick={() => onpickdriver("due")}>due date</button><button aria-pressed={skyDriver === "warning"} onclick={() => onpickdriver("warning")}>my warning date</button></div></div>
+      <div class="seg" role="group" aria-label="Planets sit by"><button aria-pressed={skyDriver === "due"} onclick={() => onpickdriver("due")}>key date</button><button aria-pressed={skyDriver === "warning"} onclick={() => onpickdriver("warning")}>my warning date</button></div></div>
     {#if hint}<p class="hint">{hint}</p>{/if}
     <div class="kv stack"><span>planet size shows</span>
       <div class="seg" role="group" aria-label="Planet size shows"><button aria-pressed={planetSize === "cost"} onclick={() => onpicksize("cost")}>cost</button><button aria-pressed={planetSize === "importance"} onclick={() => onpicksize("importance")}>importance</button></div></div>

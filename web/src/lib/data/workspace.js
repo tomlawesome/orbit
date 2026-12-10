@@ -217,7 +217,8 @@
  * @typedef {object} FiledEntry
  * @property {string} itemId
  * @property {string} [title]
- * @property {string} [sourceDocument]
+ * @property {?string} [documentName] first filed document, null when none
+ * @property {number} [documentCount]
  * @property {string} [filedAt]
  */
 
@@ -2989,18 +2990,21 @@ export async function sendSenderCheck(id) {
 /**
  * Adds another address the signed-in member sends from (#1650). The body
  * carries the address and nothing else: the session names the member. The
- * add sends no check mail; the row arrives unchecked. Answers the member's
- * whole list, the sign-in row first. A refusal (not an address, five already,
- * an address that cannot be added) reaches the caller as a WorkspaceError
- * carrying the server's own words.
+ * add sends the new row's check mail at once (#2076). Answers the member's
+ * whole list, the sign-in row first, and whether the check went out: `checkSent`,
+ * or `checkRefusal` with the server's own words when it was refused or failed
+ * (the row is then added and unchecked); neither when nothing was added. A
+ * refusal of the add itself (not an address, five already, an address that
+ * cannot be added) reaches the caller as a WorkspaceError carrying the
+ * server's own words.
  *
  * @param {string} address
- * @returns {Promise<RelaySenderRow[]>}
+ * @returns {Promise<{ senders: RelaySenderRow[], checkSent?: boolean, checkRefusal?: { code: string, message: string } }>}
  */
 export async function addSender(address) {
-  /** @type {{ senders?: RelaySenderRow[] }} */
+  /** @type {{ senders?: RelaySenderRow[], checkSent?: boolean, checkRefusal?: { code: string, message: string } }} */
   const body = await jsonSpokenOnly(await csrfFetch("/api/settings/mail-relay/senders", { body: { address } }));
-  return body.senders ?? [];
+  return { ...body, senders: body.senders ?? [] };
 }
 
 /**
