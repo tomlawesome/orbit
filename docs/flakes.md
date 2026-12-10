@@ -1092,6 +1092,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-signals-1987.test.mjs:244 "TERM and INT both pending while a held command's output is captured (held_capture): the first signal's status, 143, is kept"
 
 - 2026-12-08 · !1569 9cb36947e · pipeline 6864 / fast 2/3 (job 81766) · `expected 'x=out signal=130' to be 'x=out signal=143'` on a loaded runner; the change (three fast shards, #2079's harness wait) touches none of it. Run alone three times locally at load 9-12, passed each time. First sighting.
+- 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 3/5 (job 83409) · `expected 'x=out signal=130' to be 'x=out signal=143'` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. Second sighting.
 
 ## scripts/install.update-gate-1987.test.mjs:70 (table row) "install.sh --update: one good answer (#1987 decision 1) > 200 that is not JSON is not a good answer: the update is rolled back at the bound with health-timeout"
 
@@ -1120,3 +1121,11 @@ timeout on this one case rather than a global raise.
 ## scripts/repair.test.mjs "scripts/repair.sh EXIT trap (issue #383 finding 4) > removes the recovery directory even when killed during its creation, not only afterwards"
 
 - 2026-12-05 · dev dcc2aaead · pipeline 6487 (nightly browsers) / fast 2/2 (job 78081) · `Timed out waiting for stderr predicate` (:1015) after 5.4 s on a loaded runner, in the same run as the install.update-retire-smtp failure above. The same tree had passed in pipelines 6481 and 6484. Retried as job 78119, passed. First sighting.
+
+## scripts/install.update-signals-1987.test.mjs:204 "install.sh --update: the rollback's deploy lock (#1987 decision 3) > a younger lock is waited for, saying so once, and the rollback goes on when it goes"
+
+- 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 3/5 (job 83409) · `expected [] to have a length of 1 but got +0` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. First sighting.
+
+## scripts/install.update-measure-1986.test.mjs:557 "install.sh --update: the heartbeat moves while the run is still going (#1986) > the beat is timed by the clock, not by counting sleeps ..."
+
+- 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 1/5 (job 83407) · `expected 2 to be greater than or equal to 3` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. First sighting.
