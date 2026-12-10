@@ -147,9 +147,9 @@ const dayOf = (/** @type {Element} */ el) => { const m = /^\s*(\d+)\s*d\b/iu.exe
 /** Every day chip in the card, in drawn order. @param {Element | null} root */
 const chips = (root) => /** @type {HTMLButtonElement[]} */ ([...root?.querySelectorAll("button") ?? []].filter((one) => dayOf(one) !== null));
 const chipFor = (/** @type {Element | null} */ root, /** @type {number} */ day) => chips(root).find((one) => dayOf(one) === day) ?? null;
-/** The days lit as the item's own: filled (aria-pressed) or a typed chip, never an edged Settings day. @param {Element | null} root */
+/** The days lit as the item's own: filled (aria-pressed) or a typed chip, never a Settings day (data-from, which is also aria-pressed). @param {Element | null} root */
 const own = (root) => chips(root)
-  .filter((one) => one.getAttribute("aria-pressed") === "true" || (one.hasAttribute("data-extra") && !one.hasAttribute("data-from")))
+  .filter((one) => !one.hasAttribute("data-from") && (one.getAttribute("aria-pressed") === "true" || one.hasAttribute("data-extra")))
   .map((one) => /** @type {number} */ (dayOf(one))).sort((a, b) => a - b);
 /** The days wearing the Settings edge. @param {Element | null} root */
 const edged = (root) => chips(root).filter((one) => one.hasAttribute("data-from")).map((one) => /** @type {number} */ (dayOf(one))).sort((a, b) => a - b);
@@ -295,22 +295,25 @@ describe.each(/** @type {const} */ (["desk", "phone"]))("the reminders row, on t
 
   /* ── the chooser on a blank item (4, 5, 6, 7) ───────────────────────── */
   describe("the chooser on a blank item", () => {
-    it("lights the pair 14 and 3 edged (data-from), not filled (4)", async () => {
+    it("lights the pair 14 and 3: aria-pressed plus data-from, not the item's own (4)", async () => {
       const { scope } = await mount();
       await edit(scope());
       const card = await openChooser(scope());
       expect(edged(card)).toEqual([3, 14]);
-      for (const day of [3, 14]) expect(chipFor(card, day)?.getAttribute("aria-pressed"), `${day}d is edged, not filled`).not.toBe("true");
+      for (const day of [3, 14]) expect(chipFor(card, day)?.getAttribute("aria-pressed"), `${day}d is on`).toBe("true");
       expect(own(card), "none is the item's own yet").toEqual([]);
     });
 
-    it("a pair day that is no preset (10) stands on the scale with the same edge (4)", async () => {
+    it("a pair day that is no preset (10) stands on the scale as a typed day: data-extra with its cross (4)", async () => {
       const { scope } = await mount({ pairs: [{ first: 10, final: 3 }] });
       await edit(scope());
       const card = await openChooser(scope());
       expect(chips(card).map((one) => dayOf(one))).toEqual([1, 3, 7, 10, 14, 30, 60, 90]);
-      expect(edged(card)).toEqual([3, 10]);
-      expect(chipFor(card, 10)?.getAttribute("aria-pressed")).not.toBe("true");
+      expect(edged(card)).toEqual([3]);
+      expect(chipFor(card, 3)?.getAttribute("aria-pressed")).toBe("true");
+      const ten = chipFor(card, 10);
+      expect(ten?.hasAttribute("data-extra"), "drawn as a typed day").toBe(true);
+      expect(ten?.textContent).toContain("×");
     });
 
     it("equal halves light one day edged (4)", async () => {
