@@ -1,13 +1,13 @@
 <script>
   import { resolve } from "$app/paths";
-  import { onMount, tick } from "svelte";
+  import { tick } from "svelte";
   import { dayMonth, plural } from "$lib/format.js";
   import { createArm } from "$lib/arm.js";
   import { ADMIN_PAUSED_WORDS, copyRelayAddress, relayAddressLabel } from "$lib/relay-address.js";
   import { ROTATE_ALREADY_CHANGED, ROTATE_LIMITED, ROTATE_NOT_CONFIRMED, ROTATE_UNCHANGED, ROTATE_UNKNOWN, WorkspaceError, addSender, readRelay, removeSender, rotateRelay, rotateRelayReconciled, sendSenderCheck } from "$lib/data/workspace.js";
   import { failureWords } from "$lib/pocket/words.js";
   import {
-    checkRow, linkCheckedWords, LINK_FAILED, alreadyCheckedWords, notDoneWords, SENDING, sentWords,
+    checkRow, alreadyCheckedWords, notDoneWords, SENDING, sentWords,
     withLearnt, ADD, ADD_PLACEHOLDER, AT_LIMIT, atLimit, afterAdd, extraRow, extrasOf, REMOVE, REMOVE_ARMED, SEND_CHECK,
     removeArmedWords, withCheckSent,
   } from "./mail/sender.js";
@@ -43,12 +43,9 @@
    *   failures: import('$lib/data/workspace.js').MailFailure[],
    *   waiting: number,
    *   admin: boolean,
-   *   live: boolean,
-   *   landing: "verified" | "unverified" | null,
-   *   onlanded?: () => void,
    * }}
    */
-  let { relay: loaded, shared, failures, waiting, admin, live, landing, onlanded = () => {} } = $props();
+  let { relay: loaded, shared, failures, waiting, admin } = $props();
 
   const relay = $derived(shared.rotated ?? loaded);
   const shape = $derived(relayShape(relay));
@@ -255,15 +252,6 @@
     rotateArm.disarm();
     act(relay.ingest === "paused" ? "resume" : "pause");
   };
-
-  /* The check email's link landed here (the page read ?sender= and cleared
-     it); the phone's layout says it in its own way. */
-  onMount(() => {
-    if (!live || !landing) return;
-    if (landing === "verified") said = linkCheckedWords(relay);
-    if (landing === "unverified") refuse(LINK_FAILED);
-    onlanded();
-  });
 </script>
 
 <div class="relay-card">

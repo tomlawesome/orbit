@@ -27,8 +27,10 @@ import { useFixtureScenes } from "../fidelity/pocket-states.js";
  *    aria-valuetext, and a preview: role="img" whose
  *    label ends "<N> names shown" (N a digit, 0 included);
  *  - the preview's planets are svg groups `[data-pl="<item id>"]` inside the
- *    role=img svg, and they are the planets home draws on that dialect (the
- *    preview behaves as the real dial: same drawn set, same naming rule);
+ *    role=img svg. Since #2078 they are the seven planets of the example sky
+ *    (web/src/lib/data/example-sky.js, ids as below), not the member's
+ *    household, on the desk and the phone alike, and named by the same rule
+ *    as home's: planets due within N days, overdue included, none at 0;
  *  - the range saves on `change` with PUT /api/preferences, body.labelDays;
  *  - the fixture server holds that save for a browser that asked for the
  *    `keep-saves` scene, and answers the session (and so home) with it.
@@ -38,6 +40,15 @@ test.use({ baseURL: APP });
 const NEAR = ["i-gutter", "i-mot", "i-boiler"];
 const FAR = ["i-chimney", "i-roof", "i-smoke", "i-svc"];
 const ALL = [...NEAR, ...FAR];
+
+/* The example sky of Settings' preview (#2078), by days from today. The ids are the
+   sample household's own; the days are the example's (so the boiler, chimney, smoke
+   alarm batteries and full service sit further out than Harlow Home's). */
+const EXAMPLE_DAYS = { "i-gutter": -16, "i-mot": 16, "i-boiler": 35, "i-roof": 100, "i-chimney": 150, "i-smoke": 195, "i-svc": 330 };
+const EXAMPLE_ALL = Object.keys(EXAMPLE_DAYS).sort();
+/** The example's planets named at the default 30 days, and at 90. */
+const EXAMPLE_NEAR = ["i-gutter", "i-mot"];
+const EXAMPLE_TO_90 = ["i-gutter", "i-mot", "i-boiler"];
 
 /* Days until due, today pinned (2026-08-13), and the pocket planet's own accessible name. */
 const DAYS = { "i-gutter": -16, "i-mot": 16, "i-boiler": 22, "i-chimney": 61, "i-roof": 100, "i-smoke": 122, "i-svc": 161 };
@@ -82,8 +93,9 @@ async function previewDrawn(page) {
  * included when N > 0), every drawn planet at 365, none at 0.
  * @param {string[]} drawn
  * @param {number} days
+ * @param {Record<string, number>} [table] days until due by planet id; home's by default, the example's for the preview
  */
-const dueWithin = (drawn, days) => (days <= 0 ? [] : drawn.filter((id) => days >= 365 || DAYS[/** @type {keyof typeof DAYS} */ (id)] <= days));
+const dueWithin = (drawn, days, table = DAYS) => (days <= 0 ? [] : drawn.filter((id) => days >= 365 || table[/** @type {keyof typeof table} */ (id)] <= days));
 
 /** @param {import("@playwright/test").Page} page */
 const names = (page) => page.locator("text[data-label]");
@@ -117,7 +129,7 @@ test("home names the drawn planets due within 30 days, overdue included, and not
   }
 });
 
-test("settings: the slider starts at 30, and the live preview shows the same three names", async ({ page }, testInfo) => {
+test("settings: the slider starts at 30, and the example sky shows the two names due by then", async ({ page }) => {
   await signedIn("/settings", "rest")(page);
   await expect(slider(page)).toBeVisible({ timeout: RIG_EXPECT_MS });
   await expect(slider(page)).toHaveAttribute("min", "0");
@@ -126,17 +138,33 @@ test("settings: the slider starts at 30, and the live preview shows the same thr
   await expect(slider(page)).toHaveAttribute("aria-valuetext", "within 30 days");
   await expect(readout(page)).toHaveText("within 30 days");
   await expect(page.getByText("names up close", { exact: true })).toBeVisible();
-  const drawn = await previewDrawn(page);
-  const expected = dueWithin(drawn, 30);
-  if (!onPhone(testInfo)) expect([...expected].sort()).toEqual([...NEAR].sort());
-  expect(expected.length).toBeGreaterThan(0);
-  await expect(preview(page)).toHaveAttribute("aria-label", new RegExp(`\\b${expected.length} names? shown$`));
+  /* the example draws all seven, on the desk and the phone: the pocket dial's subset does not apply */
+  expect(await previewDrawn(page)).toEqual(EXAMPLE_ALL);
+  const expected = dueWithin(EXAMPLE_ALL, 30, EXAMPLE_DAYS);
+  expect([...expected].sort()).toEqual([...EXAMPLE_NEAR].sort());
+  await expect(preview(page)).toHaveAttribute("aria-label", /\b2 names shown$/);
   await expectNamed(page, expected);
-  /* L draws the caption on the desk only. */
-  const caption = page.getByText("your sky, as these settings draw it");
-  if (onPhone(testInfo)) await expect(caption).toHaveCount(0);
-  else await expect(caption).toBeVisible();
 });
+
+test("settings: the preview is an example sky, on the desk and the phone: Example home under the sun, and its caption", async ({ page }) => {
+  await signedIn("/settings", "rest")(page);
+  await expect(preview(page)).toBeVisible({ timeout: RIG_EXPECT_MS });
+  await expect(preview(page).getByText("Example home", { exact: true })).toHaveCount(1);
+  await expect(preview(page).getByText("Harlow Home")).toHaveCount(0);
+  await expect(page.getByText("an example sky, not your items", { exact: true }).locator("visible=true")).toHaveCount(1);
+  await expect(page.getByText("your sky, as these settings draw it")).toHaveCount(0);
+});
+
+for (const scene of /** @type {const} */ (["empty-sky", "full-sky"])) {
+  test(`settings: the example sky is drawn the same for the ${scene} household`, async ({ page }) => {
+    await useFixtureScenes(page, scene);
+    await signedIn("/settings", "rest")(page);
+    await expect(slider(page)).toBeVisible({ timeout: RIG_EXPECT_MS });
+    expect(await previewDrawn(page)).toEqual(EXAMPLE_ALL);
+    await expectNamed(page, EXAMPLE_NEAR);
+    await expect(preview(page).getByText("Example home", { exact: true })).toHaveCount(1);
+  });
+}
 
 test("settings: all shows every name in the preview at once; a reload of home shows them too", async ({ page }, testInfo) => {
   await useFixtureScenes(page, "keep-saves");
@@ -154,9 +182,9 @@ test("settings: all shows every name in the preview at once; a reload of home sh
   await expect(readout(page)).toHaveText("every planet");
   await expect(slider(page)).toHaveAttribute("aria-valuetext", "every planet");
   const drawn = await previewDrawn(page);
-  if (!onPhone(testInfo)) expect(drawn).toEqual([...ALL].sort());
-  await expect(preview(page)).toHaveAttribute("aria-label", new RegExp(`\\b${drawn.length} names? shown$`));
-  await expectNamed(page, dueWithin(drawn, 365));
+  expect(drawn).toEqual(EXAMPLE_ALL);
+  await expect(preview(page)).toHaveAttribute("aria-label", /\b7 names shown$/);
+  await expectNamed(page, dueWithin(drawn, 365, EXAMPLE_DAYS));
 
   /* saved on release: one save, carrying the number */
   await expect.poll(() => saves.length, { timeout: RIG_EXPECT_MS }).toBe(1);
@@ -190,16 +218,16 @@ test("settings: none shows no names, in the preview and, once saved, on home", a
   await expectNamed(page, []);
 });
 
-test("settings: a number between reads as within N days, and the preview keeps the planets due by then", async ({ page }, testInfo) => {
+test("settings: a number between reads as within N days, and the preview keeps the example's planets due by then", async ({ page }) => {
   await signedIn("/settings", "rest")(page);
   await expect(slider(page)).toBeVisible({ timeout: RIG_EXPECT_MS });
   await slider(page).fill("90");
   await expect(slider(page)).toHaveAttribute("aria-valuetext", "within 90 days");
   await expect(readout(page)).toHaveText("within 90 days");
-  const expected = dueWithin(await previewDrawn(page), 90);
-  if (!onPhone(testInfo)) expect([...expected].sort()).toEqual([...NEAR, "i-chimney"].sort());
+  const expected = dueWithin(await previewDrawn(page), 90, EXAMPLE_DAYS);
+  expect([...expected].sort()).toEqual([...EXAMPLE_TO_90].sort());
   await expectNamed(page, expected);
-  await expect(preview(page)).toHaveAttribute("aria-label", new RegExp(`\\b${expected.length} names? shown$`));
+  await expect(preview(page)).toHaveAttribute("aria-label", /\b3 names shown$/);
 });
 
 test("settings: the preview is a picture, not a control", async ({ page }) => {
@@ -220,14 +248,24 @@ test("settings: one day reads \"within 1 day\", singular (desk)", async ({ page 
   await expectNamed(page, ["i-gutter"]);
 });
 
-test("settings: the preview draws the same planets as home, and names them by the same rule", async ({ page }, testInfo) => {
-  await signedIn("/home", "rest")(page);
-  const onHome = [...(await drawnOnHome(page, onPhone(testInfo)))].sort();
-  const homeNamed = (await names(page).evaluateAll((els) => els.map((el) => el.getAttribute("data-label") ?? ""))).sort();
-  expect(homeNamed).toEqual(dueWithin(onHome, 30).sort());
-
+test("settings: none names no planet in the example sky, and every planet names all seven", async ({ page }) => {
   await signedIn("/settings", "rest")(page);
   await expect(slider(page)).toBeVisible({ timeout: RIG_EXPECT_MS });
-  expect(await previewDrawn(page)).toEqual(onHome);
-  await expectNamed(page, homeNamed);
+  await slider(page).fill("0");
+  await expect(readout(page)).toHaveText("none");
+  expect(await previewDrawn(page)).toEqual(EXAMPLE_ALL);
+  await expectNamed(page, []);
+  await slider(page).fill("365");
+  await expectNamed(page, EXAMPLE_ALL);
+});
+
+test("settings: planets sit by my warning date adds the roof's own reminder to the caption", async ({ page }) => {
+  await signedIn("/settings", "rest")(page);
+  await expect(slider(page)).toBeVisible({ timeout: RIG_EXPECT_MS });
+  const extra = page.getByText("Roof replacement has its own reminder: 60 days");
+  await expect(extra).toHaveCount(0);
+  await page.getByRole("button", { name: "my warning date" }).locator("visible=true").click();
+  await expect(extra.locator("visible=true")).toHaveCount(1);
+  await page.getByRole("button", { name: "key date" }).locator("visible=true").click();
+  await expect(extra).toHaveCount(0);
 });

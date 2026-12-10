@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { getDb } from "@/db";
 import {
   auditLog,
+  imapIngestionMessages,
   imapRecipientAliases,
   mailInMailbox,
   mailInRelays,
@@ -14,10 +15,11 @@ import { endMaintenance, openMaintenanceWindow, readMaintenanceState } from "@/s
 import { requireInstanceMetadataWriter } from "@/server/metadata/fields";
 import { setMailboxSettings, type MailboxSettingsDependencies, type MailboxSettingsInput } from "@/server/mail-in/mailbox-settings";
 import { RELAY_LISTENING, RELAY_NOT_USABLE, readRelaySettings } from "@/server/mail-in/relay-settings";
-import { hasVerifiedSenderAddress, listSenderAddresses, seedSenderAddress, userForVerifiedSender } from "@/server/mail-in/sender-addresses";
+import { hasVerifiedSenderAddress, listSenderAddresses, seedSenderAddress, userForVerifiedSender, verifySenderAddress } from "@/server/mail-in/sender-addresses";
 import { cleanupIntegrationEnvironment, createIntegrationFixture, type IntegrationFixture, type IntegrationSession } from "./support/fixtures";
 import { callRoute, callRouteForSession, loadRoute } from "./support/request-event";
 import { clearSending, setUpSending } from "./support/mail-sending-1629";
+import { CHECKED_LANDING, NOT_VALID_LANDING, checkedLanding } from "./support/check-landing-2077";
 
 /*
  * ADR-0017 decision 3, amended by decision 7c: the member's registered address
@@ -262,11 +264,11 @@ describe("POST /api/settings/mail-relay/verification (decision 7c)", () => {
     const [older, newer] = mail.sent.map((message) => tokenIn(message.text));
 
     const stale = await openLink(session, older);
-    expect(stale.headers.get("location")).toContain("sender=unverified");
+    expect(stale.headers.get("location")).toBe(NOT_VALID_LANDING);
     expect(await hasVerifiedSenderAddress(fixture.users.member.id)).toBe(false);
 
     const fresh = await openLink(session, newer);
-    expect(fresh.headers.get("location")).toContain("sender=verified");
+    expect(fresh.headers.get("location")).toBe(checkedLanding((await rowsOf(fixture.users.member.id))[0].id));
     expect(await hasVerifiedSenderAddress(fixture.users.member.id)).toBe(true);
   });
 
@@ -278,21 +280,21 @@ describe("POST /api/settings/mail-relay/verification (decision 7c)", () => {
     const opened = await openMaintenanceWindow(fixture.users.admin.id, state.version, { body: "Planned upgrade underway.", expectedEndAt: null });
     try {
       const response = await openLink(session, token);
-      expect(response.headers.get("location") ?? "").not.toContain("sender=verified");
+      expect(response.headers.get("location")).toBe("/maintenance");
       expect(await hasVerifiedSenderAddress(fixture.users.member.id)).toBe(false);
     } finally {
       await endMaintenance(fixture.users.admin.id, opened.version);
     }
   });
 
-  it("lands the reader on Settings, where the relay now lives (#1509): /settings?sender=verified and ?sender=unverified", async () => {
+  it("lands the reader on the check's own screen (#2077): the checked row's id with the count, or the bare landing", async () => {
     const member = await fixture.session("member");
     const owner = await fixture.session("owner");
     expect((await send(member)).status).toBe(202);
     const token = tokenIn(mail.sent[0].text);
 
-    expect((await openLink(owner, token)).headers.get("location")).toBe("/settings?sender=unverified");
-    expect((await openLink(member, token)).headers.get("location")).toBe("/settings?sender=verified");
+    expect((await openLink(owner, token)).headers.get("location")).toBe(NOT_VALID_LANDING);
+    expect((await openLink(member, token)).headers.get("location")).toBe(checkedLanding((await rowsOf(fixture.users.member.id))[0].id, 0));
   });
 
   it("verifies through the emailed link, only for the member who is signed in, and then refuses a second send", async () => {
@@ -303,13 +305,13 @@ describe("POST /api/settings/mail-relay/verification (decision 7c)", () => {
 
     const wrongMember = await openLink(owner, token);
     expect(wrongMember.status).toBe(303);
-    expect(wrongMember.headers.get("location")).toContain("sender=unverified");
+    expect(wrongMember.headers.get("location")).toBe(NOT_VALID_LANDING);
     expect(await hasVerifiedSenderAddress(fixture.users.member.id)).toBe(false);
     expect(await userForVerifiedSender(fixture.users.member.email)).toBeUndefined();
 
     const rightMember = await openLink(member, token);
     expect(rightMember.status).toBe(303);
-    expect(rightMember.headers.get("location")).toContain("sender=verified");
+    expect(rightMember.headers.get("location")).toMatch(CHECKED_LANDING);
     expect(await hasVerifiedSenderAddress(fixture.users.member.id)).toBe(true);
 
     const again = await send(member);
@@ -465,7 +467,7 @@ describe("a registered address that moves to a claimed address and back (#1316)"
     expect((await send(session)).status).toBe(202);
     const opened = await openLink(session, tokenIn(mail.sent[0].text));
 
-    expect(opened.headers.get("location")).toContain("sender=verified");
+    expect(opened.headers.get("location")).toMatch(CHECKED_LANDING);
     expect(await userForVerifiedSender(original)).toBe(member.id);
   });
 
@@ -479,5 +481,215 @@ describe("a registered address that moves to a claimed address and back (#1316)"
     expect(rows[0].checkSentAt.length).toBeGreaterThan(0);
     expect(rows[0].addressIndex).toBeNull();
     expect(rows[0].verifiedAt).toBeNull();
+  });
+});
+
+/*
+ * #2077: the check link lands on its own screen.
+ *
+ * Names this file fixes for the build (the spec leaves them open):
+ *  - the landing is /settings/mail/checked; a checked link answers 303 to
+ *    /settings/mail/checked?id=<row id>&released=<n>, and every invalid link
+ *    answers 303 to /settings/mail/checked with no query at all;
+ *  - verifySenderAddress resolves to the row's view as before, plus
+ *    `released`: the number of held messages the check released;
+ *  - the landing's server load is web/src/routes/settings/mail/checked/
+ *    +page.server.js, `load({ url, locals })` with the member on
+ *    `locals.session.user`; it answers `{ state: "checked", address,
+ *    released, displayName }` or `{ state: "invalid", address: null,
+ *    released: 0, displayName }`. It reads the member's own rows only, and a
+ *    row that is not checked yet is not valid either.
+ */
+const landingLoad = async () => {
+  const specifier = new URL("../../web/src/routes/settings/mail/checked/+page.server.js", import.meta.url).href;
+  return (await import(/* @vite-ignore */ specifier)).load as (event: unknown) => Promise<Record<string, unknown>>;
+};
+
+async function holdMessages(userId: string, senderAddressId: string, count: number, firstUid = 1) {
+  for (let uid = firstUid; uid < firstUid + count; uid += 1) {
+    await getDb().insert(imapIngestionMessages).values({
+      mailbox: "INBOX",
+      mailboxUidValidity: "9001",
+      mailboxUid: uid,
+      recipientAliasSha256: uid.toString(16).padStart(64, "1"),
+      userId,
+      expiresAt: new Date(Date.now() + 30 * DAY_MS),
+      status: "held",
+      receiptStatus: "processing",
+      heldSenderAddressId: senderAddressId,
+    });
+  }
+}
+
+describe("the check link lands on its own screen (#2077)", () => {
+  afterEach(async () => {
+    await getDb().delete(imapIngestionMessages);
+  });
+
+  /** The member asks for a check; returns their session, row id and the link's token. */
+  async function askedCheck(role: "member" | "owner" = "member") {
+    const session = await fixture.session(role);
+    expect((await send(session)).status).toBe(202);
+    const token = tokenIn(mail.sent[mail.sent.length - 1].text);
+    const [row] = await rowsOf(fixture.users[role].id);
+    return { session, token, rowId: row.id };
+  }
+
+  it("verifySenderAddress returns the row and the number of held messages it released", async () => {
+    const { token, rowId } = await askedCheck();
+    await holdMessages(fixture.users.member.id, rowId, 2);
+
+    const result = await verifySenderAddress(fixture.users.member.id, token);
+
+    expect(result.id).toBe(rowId);
+    expect(result.verified).toBe(true);
+    expect(result.released).toBe(2);
+  });
+
+  it("returns 0 when nothing was waiting, and counts only this member's mail under this row", async () => {
+    const { token } = await askedCheck();
+    await seedSenderAddress(fixture.users.owner.id);
+    const [ownersRow] = await rowsOf(fixture.users.owner.id);
+    await holdMessages(fixture.users.owner.id, ownersRow.id, 3, 10);
+
+    const result = await verifySenderAddress(fixture.users.member.id, token);
+
+    expect(result.released).toBe(0);
+  });
+
+  it("a checked link answers 303 to the landing with the row id and 0 released when nothing waited", async () => {
+    const { session, token, rowId } = await askedCheck();
+
+    const response = await openLink(session, token);
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe(`/settings/mail/checked?id=${rowId}&released=0`);
+  });
+
+  it.each([1, 3])("a checked link carries the %i held message(s) it released", async (waiting) => {
+    const { session, token, rowId } = await askedCheck();
+    await holdMessages(fixture.users.member.id, rowId, waiting);
+
+    const response = await openLink(session, token);
+
+    expect(response.headers.get("location")).toBe(`/settings/mail/checked?id=${rowId}&released=${waiting}`);
+  });
+
+  it("every invalid link (unknown, expired, used, another member's) gives the same redirect, byte for byte, with no id and no count", async () => {
+    const { session, token, rowId } = await askedCheck();
+    const owner = await fixture.session("owner");
+    const answer = async (response: Response) => ({
+      status: response.status,
+      headers: [...response.headers.entries()].sort(),
+      body: await response.text(),
+    });
+
+    const unknown = await answer(await openLink(session, "not-a-real-token-at-all"));
+    const anotherMembers = await answer(await openLink(owner, token));
+    expect(await hasVerifiedSenderAddress(fixture.users.member.id)).toBe(false);
+
+    await getDb().update(mailInSenderAddresses).set({ verificationExpiresAt: new Date(Date.now() - 60_000) }).where(eq(mailInSenderAddresses.id, rowId));
+    const expired = await answer(await openLink(session, token));
+    await getDb().update(mailInSenderAddresses).set({ verificationExpiresAt: new Date(Date.now() + DAY_MS) }).where(eq(mailInSenderAddresses.id, rowId));
+
+    expect(await openLink(session, token).then((one) => one.headers.get("location"))).toMatch(CHECKED_LANDING);
+    const used = await answer(await openLink(session, token));
+
+    for (const one of [unknown, anotherMembers, expired, used]) expect(one).toEqual(unknown);
+    expect(unknown.status).toBe(303);
+    expect(unknown.headers).toContainEqual(["location", NOT_VALID_LANDING]);
+    expect(NOT_VALID_LANDING).not.toContain("?");
+    expect(await rowsOf(fixture.users.owner.id)).toEqual([]);
+  });
+
+  it("signed out it still sends the reader to sign in and back, and does not spend the link", async () => {
+    const { session, token, rowId } = await askedCheck();
+
+    const signedOut = await callRoute(await verifyRoute(), { url: `${VERIFY_URL}?token=${encodeURIComponent(token)}` });
+    expect(signedOut.status).toBe(303);
+    expect(signedOut.headers.get("location")).toBe(`/login?returnTo=${encodeURIComponent(`/api/settings/mail-relay/verify?token=${token}`)}`);
+    expect(await hasVerifiedSenderAddress(fixture.users.member.id)).toBe(false);
+
+    expect((await openLink(session, token)).headers.get("location")).toBe(checkedLanding(rowId, 0));
+  });
+
+  it("an invalid link does not send the reader to Settings, and never to ?sender=", async () => {
+    const { session } = await askedCheck();
+    const location = (await openLink(session, "nope")).headers.get("location") ?? "";
+    expect(location).not.toContain("sender=");
+    expect(location.startsWith("/settings?")).toBe(false);
+  });
+});
+
+describe("the landing reads the signed-in member's own rows only (#2077)", () => {
+  const eventFor = (userId: string, search: string, displayName = "Ned Harlow") => ({
+    url: new URL(`http://127.0.0.1:3000/settings/mail/checked${search}`),
+    locals: { session: { user: { id: userId, displayName } } },
+  });
+
+  async function checkedRow(role: "member" | "owner") {
+    const session = await fixture.session(role);
+    expect((await send(session)).status).toBe(202);
+    const token = tokenIn(mail.sent[mail.sent.length - 1].text);
+    const [row] = await rowsOf(fixture.users[role].id);
+    await openLink(session, token);
+    return row.id;
+  }
+
+  it("shows the checked address and the count for the member's own checked row", async () => {
+    const rowId = await checkedRow("member");
+
+    const data = await (await landingLoad())(eventFor(fixture.users.member.id, `?id=${rowId}&released=2`));
+
+    expect(data).toMatchObject({ state: "checked", address: fixture.users.member.email, released: 2 });
+  });
+
+  it("reads a count that is not a number as 0", async () => {
+    const rowId = await checkedRow("member");
+
+    const data = await (await landingLoad())(eventFor(fixture.users.member.id, `?id=${rowId}&released=lots`));
+
+    expect(data).toMatchObject({ state: "checked", released: 0 });
+  });
+
+  it("shows the not-valid screen for another member's row id, and never names that address or id", async () => {
+    const ownersRow = await checkedRow("owner");
+
+    const data = await (await landingLoad())(eventFor(fixture.users.member.id, `?id=${ownersRow}&released=1`));
+
+    expect(data).toMatchObject({ state: "invalid", address: null, released: 0 });
+    const said = JSON.stringify(data);
+    expect(said).not.toContain(fixture.users.owner.email);
+    expect(said).not.toContain(ownersRow);
+  });
+
+  it.each([
+    ["a missing id", "?released=1"],
+    ["an id that is no row", "?id=00000000-0000-4000-8000-000000000000&released=1"],
+    ["an id that is not an id at all", "?id=%27%3B--&released=1"],
+    ["no query", ""],
+  ])("shows the not-valid screen for %s", async (_name, search) => {
+    await checkedRow("member");
+
+    const data = await (await landingLoad())(eventFor(fixture.users.member.id, search));
+
+    expect(data).toMatchObject({ state: "invalid", address: null, released: 0 });
+  });
+
+  it("shows the not-valid screen for the member's own row while it is not checked yet", async () => {
+    const session = await fixture.session("member");
+    expect((await send(session)).status).toBe(202);
+    const [row] = await rowsOf(fixture.users.member.id);
+
+    const data = await (await landingLoad())(eventFor(fixture.users.member.id, `?id=${row.id}&released=0`));
+
+    expect(data).toMatchObject({ state: "invalid", address: null });
+    expect(JSON.stringify(data)).not.toContain(fixture.users.member.email);
+  });
+
+  it("says the signed-in member's name to the not-valid screen", async () => {
+    const data = await (await landingLoad())(eventFor(fixture.users.member.id, "", "Ned Harlow"));
+
+    expect(data.displayName).toBe("Ned Harlow");
   });
 });

@@ -119,6 +119,11 @@ body.returning #dawn .state-primary,body.returning #dawn .state-sub{
       opacity:0!important;transition:opacity .7s ease!important}
 /* `incomplete` keeps the pill, so its words stand under it */
 body[data-state="incomplete"] #dawn .state{margin-top:18px}
+/* opened by a sending-address check link, signed out (#2077): one line under
+   the gate's row, as `incomplete` stands its words; in mixed mode the "local
+   login" line follows it (it hangs off the row's own bottom edge) */
+body.forcheck #dawn .state{margin-top:18px}
+body.forcheck #dawn .state-primary{max-width:min(340px,78vw)}
 
 /* THE HELD DAWN: while the door cannot open, first light never fully
    breaks. Only opacities the lit sequence already animates are touched, so
