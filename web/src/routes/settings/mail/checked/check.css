@@ -25,4 +25,6 @@
   .ringcard #formlayer .card.check .check-who{margin-top:12px;flex-direction:column;gap:0;
       font-size:var(--p-type-meta);letter-spacing:.03em}
   .ringcard #formlayer .card.check .check-who .quietline{font-size:var(--p-type-meta);letter-spacing:.03em}
+  /* the pocket's quiet line is inline-flex (door-phone.css), which drops the space before the button: one mono space back */
+  .ringcard #formlayer .card.check .check-out{column-gap:1ch}
 }
