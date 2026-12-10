@@ -630,7 +630,7 @@
       <div class="textsize">
         <Tiles choices={[...TEXT_SIZE_CHOICES]} value={textSize} label="Text size" cols={4} onpick={pickTextSize} />
       </div>
-      <PlanetsGroup dialect="desk" household={view.household} today={view.today} {labelDays} {skyDriver} {planetSize} firstWarningDays={view.user?.firstWarningDays ?? null} onpreview={(days) => (labelDays = days)} onpick={pickLabelDays} onpickdriver={pickSkyDriver} onpicksize={pickPlanetSize} />
+      <PlanetsGroup dialect="desk" today={view.today} {labelDays} {skyDriver} {planetSize} firstWarningDays={view.user?.firstWarningDays ?? null} onpreview={(days) => (labelDays = days)} onpick={pickLabelDays} onpickdriver={pickSkyDriver} onpicksize={pickPlanetSize} />
       <button class="relaunch" onclick={watchTour}>↻ watch the tour</button>
     </div>
 
