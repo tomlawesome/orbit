@@ -2,7 +2,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { fixtureApi } from "../support/fixture-api.mjs";
-import { WORKSPACE_FIXTURE, WORKSPACE_FIXTURE_TODAY } from "../../web/src/lib/data/fixtures/workspace.js";
+import { SESSION_FIXTURE, WORKSPACE_FIXTURE, WORKSPACE_FIXTURE_TODAY } from "../../web/src/lib/data/fixtures/workspace.js";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
 import { holds, nextTurn, until } from "../../scripts/test-wait.mjs";
 
@@ -32,7 +32,7 @@ vi.mock("../../web/src/routes/home/home.behaviour.js", () => ({
 const PAGE = "routes/home/+page.svelte";
 const ITEM = "i-mot";
 const SETTINGS = "from Settings";
-/** @typedef {{ first: number | null, final: number | null } | "down"} Pair */
+/** @typedef {{ first: number | null, final: number | null } | "down" | "hold"} Pair  "hold" waits for `release()`, then answers 14 and 3 */
 
 const loader = createPageLoader("edit-reminders-2084", {
   stub: (file) => /\/lib\/(Chrome|pocket\/Sky|pocket\/NorthStar|flight\/Leave|flight\/Dawn|sun\/Sun|NorthStarMark)\.svelte$/.test(file),
@@ -60,23 +60,31 @@ const flushed = async () => {
  * repeated.
  * @param {{ surface: "desk" | "phone", days?: number[], pairs?: Pair[], due?: string }} how
  */
-async function mountHome({ surface, days = [], pairs = [{ first: 14, final: 3 }], due }) {
+async function mountHome({ surface, days = [], pairs = [{ first: 14, final: 3 }], due, user = "u-fixture", also = [] }) {
   let asked = 0;
+  /** @type {(() => void)[]} */
+  const waiting = [];
   const api = fixtureApi({
     "GET /api/workspace": () => {
       const workspace = structuredClone(WORKSPACE_FIXTURE);
       for (const household of workspace.households) {
         for (const item of household.items ?? []) {
           if (item.id === ITEM) { item.reminderDays = [...days]; if (due) item.dueDate = due; }
+          if (also.includes(item.id)) item.reminderDays = [];
         }
       }
       return { workspace, fixtureToday: WORKSPACE_FIXTURE_TODAY };
     },
+    "GET /api/auth/session": () => ({ ...structuredClone(SESSION_FIXTURE), user: { ...SESSION_FIXTURE.user, id: user } }),
     "GET /api/households/*/items/*/documents": () => ({ documents: [] }),
     "POST /api/workspace/commands": () => ({ ok: true }),
     "GET /api/settings/reminders": () => {
       const pair = pairs[Math.min(asked, pairs.length - 1)];
       asked += 1;
+      if (pair === "hold") {
+        return new Promise((done) => waiting.push(() => done({ reminders: {
+          emailEnabled: true, firstWarningDays: 14, finalWarningDays: 3, firstWarning: "", finalWarning: "", outboundMail: "configured" } })));
+      }
       if (pair === "down") return new Response(JSON.stringify({ error: { message: "down" } }), { status: 500 });
       return { reminders: {
         emailEnabled: true, firstWarningDays: pair.first, finalWarningDays: pair.final,
@@ -104,7 +112,8 @@ async function mountHome({ surface, days = [], pairs = [{ first: 14, final: 3 }]
   await until("the item's drawer to stand", holds(() => expect(scope()).not.toBeNull()));
   await until("its read view to stand", holds(() => expect(scope().querySelector('[aria-label="Edit this item"]')).not.toBeNull()));
   await flushed();
-  return { api, scope, reminderReads: () => api.calls.filter((c) => c.path === "/api/settings/reminders").length };
+  const release = async () => { for (const answer of waiting.splice(0)) answer(); await flushed(); };
+  return { api, scope, release, reminderReads: () => api.calls.filter((c) => c.path === "/api/settings/reminders").length };
 }
 
 /** The reminders row of a drawer, or null. @param {HTMLElement} scope */
@@ -609,6 +618,143 @@ describe.each(/** @type {const} */ (["desk", "phone"]))("the reminders row, on t
       expect(cardWords()).not.toContain("could not be read");
       expect(buttonNamed(card, /^try again$/iu)).toBeNull();
       expect(buttonNamed(card, /use Settings warnings/iu)).not.toBeNull();
+    });
+  });
+});
+
+/* ══ the review fixes (15-17) ══════════════════════════════════════════════ */
+describe.each(/** @type {const} */ (["desk", "phone"]))("the review fixes, on the %s", (surface) => {
+  /** @param {Parameters<typeof mountHome>[0] extends infer H ? Omit<H, "surface"> : never} [how] */
+  const mount = (how = {}) => mountHome({ surface, ...how });
+  const A_MINUTE = 61_000;
+  const focusedChip = () => chips(chooser()).find((one) => one === document.activeElement) ?? null;
+  const firstChip = () => chips(chooser()).find((one) => !one.disabled) ?? null;
+  const cancelEdit = async (/** @type {HTMLElement} */ scope) => {
+    await press([...scope.querySelectorAll("button")].find((one) => norm(one.textContent) === "cancel") ?? null);
+    await until("back to reading", holds(() => expect(scope.querySelector("[data-edit-rows]")).toBeNull()));
+  };
+  /** Reads the pair once, leaves editing, and lets the minute pass: the next edit reads again. */
+  async function aged(/** @type {Pair[]} */ pairs) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const mounted = await mount({ pairs });
+    await edit(mounted.scope());
+    expect(rowValue(mounted.scope())).toBe("from Settings · 14d · 3d");
+    await cancelEdit(mounted.scope());
+    vi.setSystemTime(Date.now() + A_MINUTE);
+    return mounted;
+  }
+  afterEach(() => { vi.useRealTimers(); });
+
+  describe("a re-read keeps a good pair (15)", () => {
+    it("while the re-read is on its way the row keeps its days and the chooser stays usable", async () => {
+      const { scope, reminderReads } = await aged([{ first: 14, final: 3 }, "hold"]);
+      const before = reminderReads();
+      await edit(scope());
+      await until("the re-read to be asked", holds(() => expect(reminderReads()).toBeGreaterThan(before)));
+      expect(rowValue(scope()), "no flicker to bare `from Settings`").toBe("from Settings · 14d · 3d");
+      const card = await openChooser(scope());
+      expect(edged(card)).toEqual([3, 14]);
+      expect(chips(card).every((one) => !one.disabled), "chips are not disabled").toBe(true);
+      expect(field(card)?.disabled).toBe(false);
+      expect(cardWords()).toContain("from your Settings · press to change");
+    });
+
+    it("a failed re-read keeps the good pair, with no `could not be read` and no `try again`", async () => {
+      const { scope, reminderReads } = await aged([{ first: 14, final: 3 }, "down"]);
+      const before = reminderReads();
+      await edit(scope());
+      await until("the re-read to be asked", holds(() => expect(reminderReads()).toBeGreaterThan(before)));
+      await flushed();
+      expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
+      const card = await openChooser(scope());
+      expect(edged(card)).toEqual([3, 14]);
+      expect(chips(card).every((one) => !one.disabled)).toBe(true);
+      expect(cardWords()).not.toContain("could not be read");
+      expect(buttonNamed(card, /^try again$/iu)).toBeNull();
+    });
+
+    it("a re-read that answers a changed pair shows the new days", async () => {
+      const { scope } = await aged([{ first: 14, final: 3 }, { first: 30, final: 7 }]);
+      await edit(scope());
+      await until("the new pair to show", holds(() => expect(rowValue(scope())).toBe("from Settings · 30d · 7d")));
+    });
+  });
+
+  describe("the pair belongs to the signed-in member (16)", () => {
+    it("one drawer, one read: the pair is asked of Settings once however many drawers the screen holds", async () => {
+      const { scope, reminderReads } = await mount();
+      await edit(scope());
+      await openChooser(scope());
+      expect(edged(chooser())).toEqual([3, 14]);
+      expect(reminderReads()).toBe(1);
+    });
+
+    it("opening a second item's drawer keeps the pair and asks again for nothing", async () => {
+      const { scope, reminderReads } = await mount({ also: ["i-boiler"] });
+      await edit(scope());
+      expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
+      const other = /** @type {HTMLElement} */ (surface === "phone"
+        ? document.querySelector('[data-row-key="i-boiler"]')
+        : null);
+      if (surface === "phone") {
+        /** @type {HTMLElement} */ (other.querySelector("[data-row-face]")).click();
+        await flushed();
+        await edit(other);
+        expect(rowValue(other), "the second drawer says the pair at once").toBe("from Settings · 14d · 3d");
+        await openChooser(other);
+        expect(edged(chooser())).toEqual([3, 14]);
+      }
+      expect(rowValue(scope()), "the first still has it").toBe("from Settings · 14d · 3d");
+      expect(reminderReads()).toBe(1);
+    });
+
+    it("a different member never sees the previous member's days", async () => {
+      const first = await mount({ user: "u-first", pairs: [{ first: 30, final: 7 }] });
+      await edit(first.scope());
+      expect(rowValue(first.scope())).toBe("from Settings · 30d · 7d");
+      loader.unmount();
+      const second = await mount({ user: "u-second", pairs: ["hold"] });
+      expect(remRow(second.scope())?.textContent ?? "", "while the second member's pair is on its way").not.toMatch(/30d|7d/u);
+      await edit(second.scope());
+      expect(rowValue(second.scope())).not.toMatch(/30d|7d/u);
+      const card = await openChooser(second.scope());
+      expect(own(card)).toEqual([]);
+      expect(edged(card), "nothing of the first member's is lit").toEqual([]);
+      await second.release();
+      await until("the second member's own pair", holds(() => expect(rowValue(second.scope())).toBe("from Settings · 14d · 3d")));
+    });
+  });
+
+  describe("focus (17)", () => {
+    it("after `use Settings warnings`, focus is on the first enabled chip", async () => {
+      const { scope } = await mount({ days: [21, 7] });
+      await edit(scope());
+      await openChooser(scope());
+      await press(buttonNamed(chooser(), /use Settings warnings/iu));
+      await until("focus on the first chip", holds(() => expect(document.activeElement).toBe(firstChip())));
+      expect(focusedChip(), "a chip holds focus").not.toBeNull();
+      expect(dayOf(/** @type {Element} */ (focusedChip()))).toBe(1);
+    });
+
+    it("a card opened while the pair loads takes focus on the first enabled chip once it is ready", async () => {
+      const { scope, release } = await mount({ pairs: ["hold"] });
+      await edit(scope());
+      await openChooser(scope());
+      expect(chips(chooser()).every((one) => one.disabled), "nothing to focus yet").toBe(true);
+      await release();
+      await until("the pair to be ready", holds(() => expect(edged(chooser())).toEqual([3, 14])));
+      await until("focus on the first chip", holds(() => expect(document.activeElement).toBe(firstChip())));
+      expect(dayOf(/** @type {Element} */ (document.activeElement))).toBe(1);
+    });
+
+    it("a card opened after a failed read takes focus on the first enabled chip once `try again` loads the pair", async () => {
+      const { scope } = await mount({ pairs: ["down", { first: 14, final: 3 }] });
+      await edit(scope());
+      const card = await openChooser(scope());
+      await press(buttonNamed(card, /^try again$/iu));
+      await until("the pair to be ready", holds(() => expect(edged(chooser())).toEqual([3, 14])));
+      await until("focus on the first chip", holds(() => expect(document.activeElement).toBe(firstChip())));
+      expect(dayOf(/** @type {Element} */ (document.activeElement))).toBe(1);
     });
   });
 });
