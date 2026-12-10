@@ -57,15 +57,16 @@ describe("fast is five shards (#1933)", () => {
   });
 });
 
-describe("fast shards run one after another, per pipeline", () => {
+describe("fast shards run one after another, across all pipelines (#2093)", () => {
   const group = () => block("fast").match(/^ {2}resource_group: *(\S+)\s*$/mu)?.[1];
 
   it("has a resource_group, so the five shards queue instead of sharing the runner's CPUs", () => {
     expect(group()).toBeDefined();
   });
 
-  it("keys the resource_group on $CI_PIPELINE_ID, so other pipelines' fast jobs are not blocked", () => {
-    expect(group()).toContain("$CI_PIPELINE_ID");
+  it("keys the resource_group on the literal `fast`, with no $ variable, so one lock is shared by every pipeline", () => {
+    expect(group()).toBe("fast");
+    expect(group()).not.toContain("$");
   });
 });
 
