@@ -1325,9 +1325,11 @@ describe("scripts/ci/promote-stable.sh with GHCR unreachable (#1604 D-S1)", () =
 describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
   function manifestWith(updateFrom, omitField = false) {
     const path = join(mkdtempSync(join(tmpdir(), "promote-stable-manifest-")), "orbit-release-manifest.json");
-    const manifest = { schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, releases: UPDATE_TAGS };
+    const manifest = { schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: PREVIEW_DIGEST, releases: UPDATE_TAGS };
     if (!omitField) manifest.updateFrom = updateFrom;
     writeFileSync(path, JSON.stringify(manifest));
+    // #2097: the signature sits beside the manifest; the verifier stub decides pass or fail.
+    writeFileSync(`${path}.sig`, "SIGNATURE");
     return path;
   }
   const newest = UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT);
@@ -1457,7 +1459,8 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
 
   it("tells the reader who cannot re-run record_image that the tested build's manifest can be given through ORBIT_RELEASE_MANIFEST", () => {
     // The downloaded manifest does not name the digest being promoted (preview has moved on).
-    const { result } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined } });
+    const body = JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: OTHER_DIGEST, releases: UPDATE_TAGS, updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT) });
+    const { result } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined, STUB_MANIFEST_BODY: body } });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("is for another build");
     expect(result.stderr).toContain("ORBIT_RELEASE_MANIFEST");
