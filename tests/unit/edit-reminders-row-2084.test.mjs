@@ -64,6 +64,8 @@ async function mountHome({ surface, days = [], pairs = [{ first: 14, final: 3 }]
   let asked = 0;
   /** @type {(() => void)[]} */
   const waiting = [];
+  /** How the session lookup answers now: a test sets it. @type {{ mode: "ok" | "hang" | "down" }} */
+  const session = { mode: "ok" };
   const api = fixtureApi({
     "GET /api/workspace": () => {
       const workspace = structuredClone(WORKSPACE_FIXTURE);
@@ -75,7 +77,9 @@ async function mountHome({ surface, days = [], pairs = [{ first: 14, final: 3 }]
       }
       return { workspace, fixtureToday: WORKSPACE_FIXTURE_TODAY };
     },
-    "GET /api/auth/session": () => ({ ...structuredClone(SESSION_FIXTURE), user: { ...SESSION_FIXTURE.user, id: user } }),
+    "GET /api/auth/session": () => session.mode === "hang" ? new Promise(() => {})
+      : session.mode === "down" ? new Response(JSON.stringify({ error: { message: "down" } }), { status: 500 })
+        : ({ ...structuredClone(SESSION_FIXTURE), user: { ...SESSION_FIXTURE.user, id: user } }),
     "GET /api/households/*/items/*/documents": () => ({ documents: [] }),
     "POST /api/workspace/commands": () => ({ ok: true }),
     "GET /api/settings/reminders": () => {
@@ -113,7 +117,7 @@ async function mountHome({ surface, days = [], pairs = [{ first: 14, final: 3 }]
   await until("its read view to stand", holds(() => expect(scope().querySelector('[aria-label="Edit this item"]')).not.toBeNull()));
   await flushed();
   const release = async () => { for (const answer of waiting.splice(0)) answer(); await flushed(); };
-  return { api, scope, release, reminderReads: () => api.calls.filter((c) => c.path === "/api/settings/reminders").length };
+  return { api, scope, release, session, reminderReads: () => api.calls.filter((c) => c.path === "/api/settings/reminders").length };
 }
 
 /** The reminders row of a drawer, or null. @param {HTMLElement} scope */
@@ -756,5 +760,28 @@ describe.each(/** @type {const} */ (["desk", "phone"]))("the review fixes, on th
       await until("focus on the first chip", holds(() => expect(document.activeElement).toBe(firstChip())));
       expect(dayOf(/** @type {Element} */ (document.activeElement))).toBe(1);
     });
+  });
+});
+
+/* ══ a session lookup that hangs or fails (20) ═════════════════════════════ */
+describe.each(/** @type {const} */ (["desk", "phone"]))("the Settings read's 3 s limit covers the session lookup, on the %s", (surface) => {
+  it.each(/** @type {const} */ ([["hangs", "hang"], ["fails", "down"]]))("a session call that %s ends `failed` within the limit, and `try again` works", async (_what, mode) => {
+    const { scope, session, reminderReads } = await mountHome({ surface });
+    session.mode = mode;
+    /* the read must end `failed` inside a little over its 3 s limit: no hang to the test's own limit */
+    const late = new Promise((resolve) => {
+      // eslint-disable-next-line no-restricted-syntax -- one real wait: the limit under test is a real 3 s
+      setTimeout(() => resolve("still loading after the 3 s limit"), 4500);
+    });
+    await edit(scope());
+    const card = await openChooser(scope());
+    await until("the card to say the Settings warnings could not be read", holds(() => expect(cardWords()).toContain("your Settings warnings could not be read · try again")), { unless: late });
+    expect(rowValue(scope())).toBe(SETTINGS);
+    expect(chips(card).every((one) => one.disabled)).toBe(true);
+    expect(reminderReads(), "the Settings read never began or was abandoned").toBeLessThanOrEqual(1);
+    session.mode = "ok";
+    await press(buttonNamed(chooser(), /^try again$/iu));
+    await until("the pair to load on try again", holds(() => expect(edged(chooser())).toEqual([3, 14])), { unless: late });
+    expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
   });
 });
