@@ -292,8 +292,9 @@ gate and it signs the evidence; the steps after it only avoid repeating that.
    manifest and `.sig` by commit (with the job token), verifies them with
    `verify-release-manifest.sh`, and requires the manifest's `imageDigest` to equal
    the digest being tagged; a miss refuses before the tag is made. Stable
-   promotion then checks the manifest's digest and `updateFrom` (its signature
-   check is tracked in #2097). GHCR's
+   promotion then verifies the manifest's signature the same way, requires its
+   `imageDigest` to equal the digest being promoted, and checks its `updateFrom`
+   (#2097). GHCR's
    `preview` already moved on the hotfix push, so nothing is done there.
 4. **Merge `preview` into `main`.** `promote_stable` follows identical-tree
    second parents up to three hops: `main`, then the preview merge commit (no
