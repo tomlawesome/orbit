@@ -18,6 +18,7 @@ import { hasVerifiedSenderAddress, listSenderAddresses, seedSenderAddress, userF
 import { cleanupIntegrationEnvironment, createIntegrationFixture, damageEnvelope, senderAddressColumns, type IntegrationFixture, type IntegrationSession } from "./support/fixtures";
 import { callRoute, callRouteForSession, loadRoute } from "./support/request-event";
 import { clearSending, setUpSending } from "./support/mail-sending-1629";
+import { NOT_VALID_LANDING } from "./support/check-landing-2077";
 
 /*
  * Issue #1403, the review of the decision 7c code. One failing case per
@@ -291,7 +292,7 @@ describe("finding 2: the registered address changes outside the settings screen"
     await providerReportsNewAddress(fixture.users.member.id, newAddress);
     const response = await openLink(session, token);
 
-    expect(response.headers.get("location")).toContain("sender=unverified");
+    expect(response.headers.get("location")).toBe(NOT_VALID_LANDING);
     expect(await hasVerifiedSenderAddress(fixture.users.member.id)).toBe(false);
     expect(await userForVerifiedSender(oldAddress)).toBeUndefined();
     expect(await userForVerifiedSender(newAddress)).toBeUndefined();

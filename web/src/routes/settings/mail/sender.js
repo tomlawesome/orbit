@@ -1,6 +1,5 @@
 import { senderDaysShown } from "$lib/data/inbox.js";
 import { WorkspaceError } from "$lib/data/workspace.js";
-import { relayShape } from "../relay-shape.js";
 import { clockOf, dayMonth, localZone, plural } from "$lib/format.js";
 
 /*
@@ -57,18 +56,6 @@ export const sentWords = (/** @type {string} */ address) =>
   `check email sent to ${address} · open the link while signed in, within 24 hours`;
 export const SENT_WAKE = "check email sent · open the link within 24 hours";
 export const ALREADY_CHECKED = "already checked — nothing to send";
-export const LINK_CHECKED = "address checked · your relay is listening";
-export const LINK_CHECKED_PAUSED = "address checked · your relay is paused, so nothing is collected yet";
-/** What the verified landing says, by the relay's state (ST-26): "listening" only when it is.
- *  @param {{ address: string, status: string, ingest: string, unavailable?: boolean }} relay
- *  @returns {string} */
-export function linkCheckedWords(relay) {
-  const shape = relayShape(relay);
-  if (shape.tone === "on") return LINK_CHECKED;
-  return relay.ingest === "paused" && shape.mailbox ? LINK_CHECKED_PAUSED : "address checked";
-}
-export const LINK_FAILED =
-  "that link didn't work — it may have lapsed, been used already, or belong to another sign-in. send a new check email";
 
 /** What a refused press says (#1991): the engine's own words, led by `what` ("not sent",
  *  "not added", "not removed", "not paused", "not resumed") unless they already say what did
@@ -96,21 +83,6 @@ export function notDoneWords(what, error) {
 export function alreadyCheckedWords(error) {
   if (!(error instanceof WorkspaceError) || error.code !== "sender_already_verified") return null;
   return error.message.trim() || ALREADY_CHECKED;
-}
-
-/** The `?sender=` the check email's link lands on (the verify route), or null for anything else.
- *  @param {URLSearchParams} query
- *  @returns {"verified" | "unverified" | null} */
-export function landingOf(query) {
-  const one = query.get("sender");
-  return one === "verified" || one === "unverified" ? one : null;
-}
-
-/** The landing is read once and taken out of the address bar, so a reload does not announce it again. */
-export function clearLanding() {
-  const url = new URL(window.location.href);
-  url.searchParams.delete("sender");
-  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
 /*

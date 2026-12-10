@@ -37,6 +37,7 @@ import { cleanupIntegrationEnvironment, createIntegrationFixture, damageEnvelope
 import { callRoute, callRouteForSession, loadRoute } from "./support/request-event";
 import { clearSending, setUpSending } from "./support/mail-sending-1629";
 import { fakeImapMailbox, fixtureHeaders, verifiedSenderFor } from "./support/mail-in";
+import { CHECKED_LANDING, NOT_VALID_LANDING } from "./support/check-landing-2077";
 import { fixtureDnsGate, fromOfHeaders, signedSource } from "./support/dkim-fixture";
 import { syntheticPdf } from "../support/synthetic-documents";
 
@@ -239,7 +240,7 @@ async function addAndVerify(session: IntegrationSession, userId: string, address
   expect((await sendCheck(session, { id })).status).toBe(202);
   expect(mail.sent).toHaveLength(before + 1);
   const opened = await openLink(session, tokenIn(mail.sent[before].text));
-  expect(opened.headers.get("location")).toContain("sender=verified");
+  expect(opened.headers.get("location")).toMatch(CHECKED_LANDING);
   return id;
 }
 
@@ -549,7 +550,7 @@ describe("the sign-in address's own check flow is unchanged (neighbouring case)"
 
     const opened = await openLink(session, tokenIn(mail.sent[0].text));
 
-    expect(opened.headers.get("location")).toContain("sender=verified");
+    expect(opened.headers.get("location")).toMatch(CHECKED_LANDING);
     expect(await userForVerifiedSender(member().email)).toBe(member().id);
     expect(await userForVerifiedSender(SECOND)).toBeUndefined();
     expect((await listSenderAddresses(member().id)).find((row) => row.address === SECOND)).toMatchObject({ verified: false });
@@ -723,7 +724,7 @@ describe("one verified holder per address; an unverified row holds nothing (the 
 
     const opened = await openLink(b, tokenIn(mail.sent[0].text));
 
-    expect(opened.headers.get("location")).toContain("sender=verified");
+    expect(opened.headers.get("location")).toMatch(CHECKED_LANDING);
     expect(await userForVerifiedSender(ownersAddress())).toBe(owner().id);
     expect((await listSenderAddresses(member().id)).map((row) => row.address)).toEqual([member().email]);
     expect((await rowsOf(member().id)).filter((row) => row.id !== undefined)).toHaveLength(1);
@@ -737,11 +738,11 @@ describe("one verified holder per address; an unverified row holds nothing (the 
     expect((await sendCheck(a, { id: await idOf(member().id, ownersAddress()) })).status).toBe(202);
     const aToken = tokenIn(mail.sent[0].text);
     expect((await sendCheck(b)).status).toBe(202);
-    expect((await openLink(b, tokenIn(mail.sent[1].text))).headers.get("location")).toContain("sender=verified");
+    expect((await openLink(b, tokenIn(mail.sent[1].text))).headers.get("location")).toMatch(CHECKED_LANDING);
 
     await expect(verifySenderAddress(member().id, aToken)).rejects.toMatchObject({ code: "sender_verification_invalid", status: 400 });
     const viaLink = await openLink(a, aToken);
-    expect(viaLink.headers.get("location")).toContain("sender=unverified");
+    expect(viaLink.headers.get("location")).toBe(NOT_VALID_LANDING);
 
     expect(await userForVerifiedSender(ownersAddress())).toBe(owner().id);
   });
@@ -1006,7 +1007,7 @@ describe("an unchecked extra row is removed 14 days after it was added", () => {
     expect((await listSenderAddresses(member().id)).map((row) => row.address)).toContain(SECOND);
     /* The clock move ends the earlier sign-in: open the link with a fresh session. */
     const later = await fixture.session("member");
-    expect((await openLink(later, token)).headers.get("location")).toContain("sender=verified");
+    expect((await openLink(later, token)).headers.get("location")).toMatch(CHECKED_LANDING);
     const view = (await listSenderAddresses(member().id)).find((row) => row.address === SECOND);
     expect(view?.verified).toBe(true);
   });
@@ -1150,7 +1151,7 @@ describe("mail from a listed but unchecked address", () => {
     const [checkMail] = checkMails();
     expect(checkMail, "the arrival sent a check mail").toBeDefined();
 
-    expect((await openLink(session, tokenIn(checkMail.text))).headers.get("location")).toContain("sender=verified");
+    expect((await openLink(session, tokenIn(checkMail.text))).headers.get("location")).toMatch(CHECKED_LANDING);
     await secondCycle();
 
     const [after] = await heldItems(member().id);
@@ -1207,7 +1208,7 @@ describe("mail from a listed but unchecked address", () => {
     expect(held).toHaveLength(1);
     expect(held[0].needsSenderCheck).toBe(true);
     const later = await fixture.session("member");
-    expect((await openLink(later, tokenIn(checkMails()[0].text))).headers.get("location")).toContain("sender=verified");
+    expect((await openLink(later, tokenIn(checkMails()[0].text))).headers.get("location")).toMatch(CHECKED_LANDING);
     const [after] = await heldItems(member().id);
     expect(after.needsSenderCheck).toBe(false);
     const [row] = await getDb().select({ held: imapIngestionMessages.heldSenderAddressId }).from(imapIngestionMessages).where(eq(imapIngestionMessages.id, after.id));
@@ -1314,7 +1315,7 @@ describe("mail from a listed but unchecked address", () => {
     expect(checkMails()).toHaveLength(1);
     expect((await rowsOf(member().id)).find((row) => row.id === id)?.checkSentAt).toHaveLength(1);
     expect(await heldItems(member().id)).toHaveLength(1);
-    expect((await openLink(session, firstLink)).headers.get("location")).toContain("sender=verified");
+    expect((await openLink(session, firstLink)).headers.get("location")).toMatch(CHECKED_LANDING);
   }, 20_000);
 
   it("when member B verifies the address, A's unverified row goes and so does the mail held under it", async () => {
@@ -1326,7 +1327,7 @@ describe("mail from a listed but unchecked address", () => {
     expect((await sendCheck(b, { id: await idOf(owner().id, SECOND) })).status).toBe(202);
     const link = tokenIn(mail.sent.filter((message) => message.to === SECOND).at(-1)!.text);
 
-    expect((await openLink(b, link)).headers.get("location")).toContain("sender=verified");
+    expect((await openLink(b, link)).headers.get("location")).toMatch(CHECKED_LANDING);
 
     expect((await listSenderAddresses(member().id)).map((row) => row.address)).toEqual([member().email]);
     expect(await heldItems(member().id)).toHaveLength(0);
@@ -1364,7 +1365,7 @@ describe("mail from a listed but unchecked address", () => {
     const token = tokenIn(checkMails()[0].text);
 
     await arriveWhileHolding(3101n, SECOND, async () => {
-      expect((await openLink(session, token)).headers.get("location")).toContain("sender=verified");
+      expect((await openLink(session, token)).headers.get("location")).toMatch(CHECKED_LANDING);
     });
 
     const [receipt] = await receiptsOf(member().id);
@@ -1512,7 +1513,7 @@ describe("mail from a listed but unchecked address", () => {
     const [held] = await receiptsOf(member().id);
     expect(held.status).toBe("held");
 
-    expect((await openLink(session, tokenIn(checkMails()[0].text))).headers.get("location")).toContain("sender=verified");
+    expect((await openLink(session, tokenIn(checkMails()[0].text))).headers.get("location")).toMatch(CHECKED_LANDING);
 
     const released = await rowOf(held.id);
     expect(released.status).toBe("processing");
@@ -1538,7 +1539,7 @@ describe("mail from a listed but unchecked address", () => {
     expect(held.heldSenderAddressId).not.toBeNull();
     await setRelayIngestPaused(member().id, true);
 
-    expect((await openLink(session, tokenIn(checkMails()[0].text))).headers.get("location")).toContain("sender=verified");
+    expect((await openLink(session, tokenIn(checkMails()[0].text))).headers.get("location")).toMatch(CHECKED_LANDING);
 
     const afterProof = await rowOf(held.id);
     expect(afterProof.status).toBe("held");
@@ -1714,7 +1715,7 @@ describe("mail from a listed but unchecked address", () => {
       await arrive(3213n, SECOND, { document: true });
       expect((await rowFor(member().id, SECOND))?.heldMail).toBe(1);
 
-      expect((await openLink(session, tokenIn(checkMails()[0].text))).headers.get("location")).toContain("sender=verified");
+      expect((await openLink(session, tokenIn(checkMails()[0].text))).headers.get("location")).toMatch(CHECKED_LANDING);
 
       expect((await rowFor(member().id, SECOND))?.heldMail).toBe(0);
     }, 40_000);
@@ -1933,7 +1934,7 @@ describe("two members verifying the same address at once (review 5)", () => {
       expect((outcome as PromiseFulfilledResult<Response>).value.status).toBeLessThan(500);
     }
     const places = outcomes.map((outcome) => (outcome as PromiseFulfilledResult<Response>).value.headers.get("location") ?? "");
-    expect(places.filter((place) => place.includes("sender=verified"))).toHaveLength(1);
+    expect(places.filter((place) => CHECKED_LANDING.test(place))).toHaveLength(1);
     expect([member().id, owner().id]).toContain(await userForVerifiedSender(SECOND));
   });
 

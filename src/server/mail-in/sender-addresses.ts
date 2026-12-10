@@ -262,12 +262,16 @@ async function detachHeldMail(executor: MetadataExecutor, senderAddressIds: read
  * releases it. The relay row is locked FOR SHARE so a pause or resume landing
  * now waits for this and then sees the mail unmarked.
  */
-async function releaseHeldMail(executor: MetadataExecutor, userId: string, senderAddressId: string, now: Date): Promise<void> {
+/** Frees the mail held under one checked row; answers how many messages it
+ *  released into processing (#2077: the landing says so). While ingest is
+ *  paused the mail is only unmarked, which releases nothing yet, so 0. */
+async function releaseHeldMail(executor: MetadataExecutor, userId: string, senderAddressId: string, now: Date): Promise<number> {
   const [relay] = await executor.select({ ingestPausedAt: mailInRelays.ingestPausedAt }).from(mailInRelays)
     .where(eq(mailInRelays.userId, userId)).limit(1).for("share");
   const owned = and(eq(imapIngestionMessages.heldSenderAddressId, senderAddressId), eq(imapIngestionMessages.userId, userId));
+  let released = 0;
   if (!relay?.ingestPausedAt) {
-    await executor.update(imapIngestionMessages).set({
+    released = (await executor.update(imapIngestionMessages).set({
       status: "processing",
       receiptStatus: "processing",
       failureCode: null,
@@ -276,9 +280,10 @@ async function releaseHeldMail(executor: MetadataExecutor, userId: string, sende
       attachmentProcessingLockedAt: null,
       attachmentProcessingLeaseToken: null,
       updatedAt: now,
-    }).where(and(owned, eq(imapIngestionMessages.status, "held")));
+    }).where(and(owned, eq(imapIngestionMessages.status, "held"))).returning({ id: imapIngestionMessages.id })).length;
   }
   await executor.update(imapIngestionMessages).set({ heldSenderAddressId: null, updatedAt: now }).where(owned);
+  return released;
 }
 
 /**
@@ -1056,7 +1061,7 @@ export async function verifySenderAddress(
   userId: string,
   token: string,
   dependencies: SenderAddressDependencies = {},
-): Promise<SenderAddressView> {
+): Promise<SenderAddressView & { released: number }> {
   const now = dependencies.now?.() ?? new Date();
   const refuse = () => new AppError("sender_verification_invalid", "That link is not usable", 400);
   if (!token || token.length > 512) throw refuse();
@@ -1093,6 +1098,7 @@ export async function verifySenderAddress(
      every other member's unverified row for the address, with any mail held
      under them, and frees the mail held under its own row, in one step. */
   let verified: typeof mailInSenderAddresses.$inferSelect | undefined;
+  let released = 0;
   try {
     verified = await getDb().transaction(async (transaction) => {
       /* Every row this verify changes or removes is locked first, in id order
@@ -1118,7 +1124,7 @@ export async function verifySenderAddress(
       const otherIds = locked.filter((other) => other.userId !== userId).map((other) => other.id);
       await detachHeldMail(transaction, otherIds, now);
       if (otherIds.length > 0) await transaction.delete(mailInSenderAddresses).where(inArray(mailInSenderAddresses.id, otherIds));
-      await releaseHeldMail(transaction, userId, row.id, now);
+      released = await releaseHeldMail(transaction, userId, row.id, now);
       return row;
     });
   } catch (error) {
@@ -1126,8 +1132,9 @@ export async function verifySenderAddress(
     throw error;
   }
   if (!verified) throw refuse();
-  /* Proving the address released or unmarked everything held under it. */
-  return viewOf(verified, now, reader, 0);
+  /* Proving the address released or unmarked everything held under it; the
+     count is what the check's landing says was waiting (#2077). */
+  return { ...viewOf(verified, now, reader, 0), released };
 }
 
 /* A unique violation (another member verified first), a deadlock or a

@@ -293,11 +293,11 @@ test("item drawer: rescheduling, snooze and the way back work by keyboard", asyn
   expect(pencil?.focusVisible, "item drawer: the pencil has no visible focus indicator").toBe(true);
   await page.keyboard.press("Enter");
   await expect(page.locator(`[id="${ITEM_ID}"]`).getByRole("textbox", { name: "title" })).toBeFocused();
-  await tabTo(page, { selector: '[aria-label^="due: "]' }, { screen: "item drawer, editing" });
+  await tabTo(page, { selector: '[aria-label^="key date: "]' }, { screen: "item drawer, editing" });
   const due = await currentFocus(page);
   expect(due?.focusVisible, "item drawer: the due date has no visible focus indicator").toBe(true);
   await page.keyboard.press("Enter");
-  await pickNextMonthByKeyboard(page, page.getByRole("dialog", { name: /due date/i }));
+  await pickNextMonthByKeyboard(page, page.getByRole("dialog", { name: /key date/i }));
   /* save waits on the engine's dry run of the rows (edit-session.svelte.js
      `refused`); until then the button is aria-disabled (still in the Tab order,
      #1327) and Enter on it does nothing */

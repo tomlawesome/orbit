@@ -325,14 +325,14 @@ test("item drawer (pocket): rescheduling, snooze and the way back work by keyboa
   expect(pencil?.focusVisible, "item drawer (pocket): the pencil has no visible focus indicator").toBe(true);
   await page.keyboard.press("Enter");
   await expect(row.getByRole("textbox", { name: "title" })).toBeFocused();
-  await tabTo(page, { selector: '[aria-label^="due: "]' }, { screen: "item drawer (pocket), editing" });
+  await tabTo(page, { selector: '[aria-label^="key date: "]' }, { screen: "item drawer (pocket), editing" });
   const due = await currentFocus(page);
   expect(due?.focusVisible, "item drawer (pocket): the due date has no visible focus indicator").toBe(true);
   await page.keyboard.press("Enter");
   /* A day on, not a month: a month on carries the item out of "Needs attention",
      and its row is then redrawn as "nothing needs you" and shut (pocket.svelte's
      two manifest branches), which is not what this test is about. */
-  await pickByKeyboard(page, page.getByRole("dialog", { name: /due date/i }), "ArrowRight");
+  await pickByKeyboard(page, page.getByRole("dialog", { name: /key date/i }), "ArrowRight");
   /* save waits on the engine's dry run of the rows (edit-session.svelte.js
      `refused`); until then the button is aria-disabled (still in the Tab order,
      #1327) and Enter on it does nothing */

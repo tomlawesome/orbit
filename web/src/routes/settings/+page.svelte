@@ -32,7 +32,6 @@
   /* After settings.css: the relay tab's rules sit under `.mailcard` and win over the card's own (#1509). */
   import "./relay.css";
   import RelayPanel from "./RelayPanel.svelte";
-  import { clearLanding, landingOf } from "./mail/sender.js";
   import { isPocket, POCKET_QUERY } from "$lib/pocket/media.js";
   import { tabArrows } from "$lib/tabs.js";
 
@@ -170,11 +169,9 @@
      loading placeholder — the panel says so plainly rather than sitting
      empty. */
   /* #1509: the card is Mail now, and its first tab is `your relay`, chosen
-     whenever the reader comes for the relay (#mail, or the sender check's
-     ?sender= landing); otherwise the card opens on reminders, as it did. */
+     whenever the reader comes for the relay (#mail); otherwise the card opens on reminders, as it did. */
   const browser = typeof window !== "undefined";
-  const landing = browser ? landingOf(new URLSearchParams(window.location.search)) : null;
-  const wantsRelay = () => browser && (window.location.hash === "#mail" || landing !== null);
+  const wantsRelay = () => browser && window.location.hash === "#mail";
   let tab = $state(/** @type {"relay" | "reminders" | "sent"} */ (wantsRelay() ? "relay" : "reminders"));
   /** @type {import('$lib/data/fixtures/settings.js').SentRow[] | null} */
   let sent = $state(null);
@@ -205,14 +202,10 @@
    * writes and announcements only while it is the layout showing.
    */
   const relayShared = $state({ rotated: null, sentExpires: null, checked: false, working: false });
-  /* #1810 W-F7: the landing is said once, on the panel's first live mount; the
-     panel mounts again on each visit to its tab, and that is not an arrival. */
-  let relayLanding = $state(landing);
   let pocket = $state(isPocket());
   const admin = $derived(Boolean(page.data?.isAdmin));
   const followHash = () => { if (window.location.hash === "#mail") tab = "relay"; };
   onMount(() => {
-    if (landing) clearLanding();
     const query = window.matchMedia?.(POCKET_QUERY);
     const follow = () => (pocket = Boolean(query?.matches));
     query?.addEventListener?.("change", follow);
@@ -487,7 +480,7 @@
      stays, because on a phone Chrome.svelte draws the kit's top chrome. -->
 <Pocket bind:view bind:methods bind:sessions {sessionsLoaded} {active} {textSize} {labelDays} {skyDriver} {planetSize} onpickskydriver={pickSkyDriver} onpickplanetsize={pickPlanetSize} onpreviewlabeldays={(days) => (labelDays = days)} onpicklabeldays={pickLabelDays} onpickpack={pickPack} onpicktextsize={pickTextSize} {initials} {providerOffered} {emailApproval} {screenProblem} onretry={loadScreen}
         {methodsProblem} {sessionsProblem} resumed={resumedMethod} fixtures={Boolean(data?.fixtures)} onsignedout={descendFrom}
-        relayShared={relayShared} {admin} live={pocket} {landing} />
+        relayShared={relayShared} {admin} />
 
 <div class="helm-page">
 <PageSky />
@@ -637,7 +630,7 @@
       <div class="textsize">
         <Tiles choices={[...TEXT_SIZE_CHOICES]} value={textSize} label="Text size" cols={4} onpick={pickTextSize} />
       </div>
-      <PlanetsGroup dialect="desk" household={view.household} today={view.today} {labelDays} {skyDriver} {planetSize} firstWarningDays={view.user?.firstWarningDays ?? null} onpreview={(days) => (labelDays = days)} onpick={pickLabelDays} onpickdriver={pickSkyDriver} onpicksize={pickPlanetSize} />
+      <PlanetsGroup dialect="desk" today={view.today} {labelDays} {skyDriver} {planetSize} firstWarningDays={view.user?.firstWarningDays ?? null} onpreview={(days) => (labelDays = days)} onpick={pickLabelDays} onpickdriver={pickSkyDriver} onpicksize={pickPlanetSize} />
       <button class="relaunch" onclick={watchTour}>↻ watch the tour</button>
     </div>
 
@@ -663,8 +656,7 @@
         <!-- Drawn only while chosen: its rows and buttons are not the other tabs'
              to carry. What the member did on it lives in relayShared, above it. -->
         {#if tab === "relay"}
-          <RelayPanel relay={view.relay} shared={relayShared} failures={view.failures} waiting={view.waiting} {admin} live={!pocket}
-                      landing={relayLanding} onlanded={() => (relayLanding = null)} />
+          <RelayPanel relay={view.relay} shared={relayShared} failures={view.failures} waiting={view.waiting} {admin} />
         {/if}
       </div>
 

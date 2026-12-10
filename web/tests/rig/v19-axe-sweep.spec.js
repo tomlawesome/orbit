@@ -226,8 +226,8 @@ test.describe("the signed-in v19 sweep", () => {
     await expect(preview).toHaveCount(0);
 
     await drawer.getByRole("button", { name: "Edit this item" }).click();
-    await drawer.getByRole("button", { name: /^due: / }).click();
-    await expect(page.getByRole("dialog", { name: /due date/i })).toBeVisible();
+    await drawer.getByRole("button", { name: /^key date: / }).click();
+    await expect(page.getByRole("dialog", { name: /key date/i })).toBeVisible();
     await axeCheck(page, "the drawer editing, the chooser up", []);
   });
 });
