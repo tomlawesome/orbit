@@ -21,7 +21,7 @@ export async function pickKeyDate(page, iso) {
 /** Opens the phone form's due-date calendar (a bottom sheet) and picks a day, turning months as needed. @param {import("@playwright/test").Page} page @param {string} iso */
 export async function pickPocketDate(page, iso) {
   await page.locator('[id$="-due"]').click();
-  await pickInOpenCard(page, /^Choose due date/i, iso);
+  await pickInOpenCard(page, /^Choose key date/i, iso);
 }
 
 /** Turns the open calendar toward `iso` (either way: it opens on the real month) and clicks the day. @param {import("@playwright/test").Page} page @param {RegExp} name @param {string} iso */

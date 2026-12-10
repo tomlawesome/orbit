@@ -409,9 +409,9 @@ test.describe("on the desk", () => {
 
     /* the due date opens the calendar beside the drawer; Escape takes it
        away and hands focus back to the value */
-    const due = drawer.getByRole("button", { name: /^due: / });
+    const due = drawer.getByRole("button", { name: /^key date: / });
     await due.click();
-    const calendar = page.getByRole("dialog", { name: /due date/i });
+    const calendar = page.getByRole("dialog", { name: /key date/i });
     await expect(calendar).toBeVisible({ timeout: RIG_EXPECT_MS });
     await page.keyboard.press("Escape");
     await expect(calendar).toHaveCount(0);
@@ -566,8 +566,8 @@ test.describe("on the phone", () => {
     /* the title is live in the row's head; its button is put away meanwhile */
     await expect(row.getByRole("textbox", { name: "title" })).toBeFocused();
     await expect(row.locator("[data-row-face]")).toBeHidden();
-    await row.getByRole("button", { name: /^due: / }).tap();
-    const calendar = page.getByRole("dialog", { name: /due date/i });
+    await row.getByRole("button", { name: /^key date: / }).tap();
+    const calendar = page.getByRole("dialog", { name: /key date/i });
     await expect(calendar).toBeVisible({ timeout: RIG_EXPECT_MS });
     const sheetBox = await calendar.boundingBox();
     expect(Math.abs((sheetBox?.y ?? 0) + (sheetBox?.height ?? 0) - height)).toBeLessThan(2);

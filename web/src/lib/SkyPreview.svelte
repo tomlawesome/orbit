@@ -4,30 +4,26 @@
    * draws it (design/v19/home-sun/round-6/src/core.js, the phone scene the
    * mock-up uses for both dialects), with the app's own geometry: the seated
    * pocket placements from chart.js (`dialBodiesOf`) and the label placer.
-   * Planets sit by the reader's driver (#1462) and wear their section's colour (#1466), as the real dial does; on the phone only the planets the pocket dial draws.
+   * Planets sit by the reader's driver (#1462) and wear their section's colour (#1466), as the real dial does; all seven of EXAMPLE_SKY on both dialects (#2078).
    * A picture, not a control: no hover, no callouts, nothing to focus.
    */
   import { dialBodiesOf } from "$lib/data/chart.js";
   import { planetFillOf } from "$lib/option-colour.js";
-  import { pocketBodiesOf } from "../routes/home/pocket-dial.js";
+  import { exampleHouseholdOf } from "$lib/data/example-sky.js";
   import { SKY_SCENES, skyLabelsOf } from "$lib/data/sky-labels.js";
   import { skyMeasure } from "$lib/sky-measure.js";
 
-  /** @type {{ household: any, today: string, labelDays: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", firstWarningDays?: ?number, dialect: "desk" | "pocket", uid?: string }} */
-  let { household, today, labelDays, skyDriver = "due", planetSize = "cost", firstWarningDays = null, dialect, uid = "pv" } = $props();
+  /** @type {{ today: string, labelDays: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", firstWarningDays?: ?number, dialect: "desk" | "pocket", uid?: string }} */
+  let { today, labelDays, skyDriver = "due", planetSize = "cost", firstWarningDays = null, dialect, uid = "pv" } = $props();
 
   const sc = SKY_SCENES.pocket, S = sc.S;
   const U = { RIM: 166, ZERO: 62, CLEAR: 24, SUN_R: 7 };
   const fx = (/** @type {number} */ n) => Math.round(n * 10) / 10;
   const c = (/** @type {number} */ u) => fx(u * S);
   const sky = skyMeasure(dialect);
-  const name = $derived(household?.name ?? "");
-  /* The planets the real dial of this dialect draws: the desk draws them all, the
-     pocket its own filter (pocketBodiesOf), so the picture and its names follow. */
-  const bodies = $derived.by(() => {
-    const all = dialBodiesOf(household ?? null, { today, skyDriver, planetSize, firstWarningDays });
-    return dialect === "pocket" ? pocketBodiesOf(all) : all;
-  });
+  const name = "Example home";
+  /* The fixed example (EXAMPLE_SKY, #2078), whole on the desk and the phone alike: the preview is a picture, so the pocket dial's filter does not apply. */
+  const bodies = $derived(dialBodiesOf(exampleHouseholdOf(today), { today, skyDriver, planetSize, firstWarningDays }));
   /* the mock-up's scene px: the dial's seat, centred on the scene's own middle */
   const planets = $derived(bodies.map((b) => ({
     ...b, x: fx(sc.CX + (b.pocketPlacement.x - 190) * S), y: fx(sc.CY + (b.pocketPlacement.y - 190) * S), r: fx(b.pocketSize * S),
@@ -44,7 +40,7 @@
 </script>
 
 <svg width={sc.W} height={sc.H} viewBox="0 0 {sc.W} {sc.H}" role="img"
-     aria-label="{name ? `${name} sky` : "Your sky"}: {planets.length} {planets.length === 1 ? "planet" : "planets"}, {names.labels.length} {names.labels.length === 1 ? "name" : "names"} shown">
+     aria-label="An example sky: {planets.length} {planets.length === 1 ? "planet" : "planets"}, {names.labels.length} {names.labels.length === 1 ? "name" : "names"} shown">
   <defs>
     <radialGradient id="{uid}-glow"><stop offset="0" stop-color="#dbe9ff" stop-opacity=".55"/><stop offset=".35" stop-color="#dbe9ff" stop-opacity=".16"/><stop offset="1" stop-color="#dbe9ff" stop-opacity="0"/></radialGradient>
   </defs>

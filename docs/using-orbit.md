@@ -109,7 +109,7 @@ Nothing you typed is lost while the message shows.
 ## Open an item
 
 Press an item on the dial or in the list, and its drawer opens in place. It
-shows its **key date**, its **section**,
+shows its **key date**, its **section**, its **importance**,
 **orbital period** (how often it repeats), **cost**, **provider**,
 **reference** and **reminders**, then its **notes** and **documents**.
 
@@ -117,7 +117,7 @@ Along the bottom are the things you can do: **snooze**, **complete**,
 **attach a document** and **retire**. At the right end, the pencil edits
 the item and the chain-link button copies a link to it.
 
-![The drawer for Car insurance, showing key date, section, orbital period, cost, provider, reference, reminders, one document and the snooze, complete, attach a document and retire buttons](images/using-item-drawer.png)
+![The drawer for Car insurance, showing key date, section, importance, orbital period, cost, provider, reference, reminders, one document and the snooze, complete, attach a document and retire buttons](images/using-item-drawer.png)
 
 ## Change an item
 

@@ -4,13 +4,13 @@
    * l-sky-settings-preview.html (design/v19/home-sun/round-6, direction L):
    * the "names up close" row (#1461), the "planets sit by" row with its hint
    * (#1462) and, beside them on the desk and above them on the phone, a live
-   * sky.   */
+   * sky, an example one, not the household's (#2078).   */
   import SkyPreview from "$lib/SkyPreview.svelte";
   import { skyMeasure } from "$lib/sky-measure.js";
   import { labelWords, warningHint } from "$lib/data/sky-words.js";
 
-  /** @type {{ dialect: "desk" | "pocket", household: any, today: string, labelDays: number, skyDriver: "due" | "warning", planetSize: "cost" | "importance", firstWarningDays: ?number, onpreview: (days: number) => void, onpick: (days: number) => void, onpickdriver: (driver: "due" | "warning") => void, onpicksize: (size: "cost" | "importance") => void }} */
-  let { dialect, household, today, labelDays, skyDriver, planetSize, firstWarningDays, onpreview, onpick, onpickdriver, onpicksize } = $props();
+  /** @type {{ dialect: "desk" | "pocket", today: string, labelDays: number, skyDriver: "due" | "warning", planetSize: "cost" | "importance", firstWarningDays: ?number, onpreview: (days: number) => void, onpick: (days: number) => void, onpickdriver: (driver: "due" | "warning") => void, onpicksize: (size: "cost" | "importance") => void }} */
+  let { dialect, today, labelDays, skyDriver, planetSize, firstWarningDays, onpreview, onpick, onpickdriver, onpicksize } = $props();
 
   /* Both dialects are in the document and CSS shows one: only the one on screen is drawn. */
   const sky = skyMeasure(dialect);
@@ -18,6 +18,7 @@
   const readout = $derived(labelWords(labelDays));
   const id = $derived(`label-days-${dialect}`);
   const hint = $derived(warningHint(firstWarningDays));
+  const roofNote = "Roof replacement has its own reminder: 60 days";
 </script>
 
 {#if $sky.shown}
@@ -34,10 +35,13 @@
     <div class="kv stack"><span>planet size shows</span>
       <div class="seg" role="group" aria-label="Planet size shows"><button aria-pressed={planetSize === "cost"} onclick={() => onpicksize("cost")}>cost</button><button aria-pressed={planetSize === "importance"} onclick={() => onpicksize("importance")}>importance</button></div></div>
   {/snippet}
+  {#snippet note()}
+    <p class="pvnote">an example sky, not your items{#if skyDriver === "warning"}<br>{roofNote}{/if}</p>
+  {/snippet}
   {#if dialect === "desk"}
-    <div class="pl-grid"><div class="rows">{@render row()}</div><div class="preview"><div class="pv"><SkyPreview {household} {today} {labelDays} {skyDriver} {planetSize} {firstWarningDays} {dialect} uid="pvd"/></div></div><p class="pvnote">your sky, as these settings draw it</p></div>
+    <div class="pl-grid"><div class="rows">{@render row()}</div><div class="pvcol"><div class="preview"><div class="pv"><SkyPreview {today} {labelDays} {skyDriver} {planetSize} {firstWarningDays} {dialect} uid="pvd"/></div></div>{@render note()}</div></div>
   {:else}
-    <div class="phone-planets"><div class="preview"><div class="pv"><SkyPreview {household} {today} {labelDays} {skyDriver} {planetSize} {firstWarningDays} {dialect} uid="pvp"/></div></div>{@render row()}</div>
+    <div class="phone-planets"><div class="preview"><div class="pv"><SkyPreview {today} {labelDays} {skyDriver} {planetSize} {firstWarningDays} {dialect} uid="pvp"/></div></div>{@render note()}{@render row()}</div>
   {/if}
 {/if}
 
@@ -55,9 +59,13 @@
   .pvnote{font:0.6875rem var(--mono);color:var(--ink-faint);text-align:center;margin:0 0 6px}
   .pl-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:0 20px;align-items:start}
   .pl-grid .rows{min-width:0}
-  .pl-grid .preview{margin:0;grid-row:1 / span 2}
+  .pl-grid .preview{margin:0}
+  .pl-grid .pvcol{grid-column:1;grid-row:1;min-width:0}
+  .pl-grid .rows{grid-column:2;grid-row:1}
   .pl-grid .preview .pv{transform:scale(.74);height:276px;width:390px;transform-origin:top center;margin:0 -45px}
-  .pl-grid .pvnote{grid-column:2}
+  .pl-grid .pvnote{margin:8px 0 0}
+  .phone-planets .pvnote{margin:-2px 0 10px}
+  .pvnote{line-height:1.5}
   .pl-grid .slide{max-width:none;flex-wrap:wrap}
   .pl-grid .slide input{max-width:none}
   .pl-grid .slide output{flex-basis:100%;text-align:left;margin-top:-4px}

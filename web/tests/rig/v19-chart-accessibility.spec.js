@@ -31,7 +31,7 @@ test("names the household link and every rendered body, and hides the decorative
   // nested mapping; toHaveAccessibleName takes the string whole.
   await expect(dial).toHaveAttribute("role", "group");
   await expect(dial).toHaveAccessibleName(
-    "Gravity well: items orbit by due date; distance from the household is time remaining, body size is typical cost per year; details in the manifest below",
+    "Gravity well: items orbit by key date; distance from the household is time remaining, body size is typical cost per year; details in the manifest below",
   );
   // What the snapshot is for: proving the subtree survives. Under the old
   // role="img" the group's children were pruned from the accessibility tree
