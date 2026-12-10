@@ -52,7 +52,7 @@ test.describe("the sign-in card says which card is ready", () => {
 async function openDueSheet(page) {
   await page.getByRole("textbox", { name: "name", exact: true }).fill("Readiness proving");
   await page.locator('[id$="-due"]').click();
-  const sheet = page.getByRole("dialog", { name: /^Choose due date/i });
+  const sheet = page.getByRole("dialog", { name: /^Choose key date/i });
   await expect(sheet).toBeVisible();
   return sheet;
 }

@@ -115,8 +115,8 @@ async function drawerMotion(page, phone) {
   if (open.length > 0) problems.push(`/home?item=: the drawer open, still animating -> ${open.join(", ")}`);
 
   await drawer.getByRole("button", { name: "Edit this item" }).click();
-  await drawer.getByRole("button", { name: /^due: / }).click();
-  await expect(page.getByRole("dialog", { name: /due date/i })).toBeVisible();
+  await drawer.getByRole("button", { name: /^key date: / }).click();
+  await expect(page.getByRole("dialog", { name: /key date/i })).toBeVisible();
   await finiteMotionSettled(page);
   const choosing = await runningMotion(page);
   if (choosing.length > 0) problems.push(`/home?item=: the chooser up, still animating -> ${choosing.join(", ")}`);

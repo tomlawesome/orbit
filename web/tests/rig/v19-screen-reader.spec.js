@@ -196,8 +196,8 @@ test.describe("#496 screen-reader walkthrough of the core journeys", () => {
 
     await drawer.getByRole("button", { name: "Edit this item" }).click();
     await expect(drawer.getByRole("group", { name: `Editing ${ITEM_TITLE}` })).toBeVisible({ timeout: RIG_EXPECT_MS });
-    await drawer.getByRole("button", { name: /^due: / }).click();
-    const chooser = page.getByRole("dialog", { name: /due date/i });
+    await drawer.getByRole("button", { name: /^key date: / }).click();
+    const chooser = page.getByRole("dialog", { name: /key date/i });
     await expect(chooser).toBeVisible({ timeout: RIG_EXPECT_MS });
     await walkScreen(page, testInfo, "home-item-drawer-editing");
     await expect(chooser.getByRole("grid")).toHaveAccessibleName(/\S/);
