@@ -1,5 +1,5 @@
 <script>
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { addDays } from "./calendar.js";
   import { dayMonth } from "$lib/format.js";
   import { REMINDER_MAX, REMINDER_PRESETS, REMINDER_REFUSAL, reminderDayOf } from "./reminder-days.js";
@@ -79,6 +79,18 @@
       : (day === null ? null : grid?.querySelector(`[data-day="${day}"]:not(:disabled)`)) ?? grid?.querySelector("button:not(:disabled)");
     target?.focus({ preventScroll: true });
   }
+  /* #2084: a card opened while the pair was loading or failed had no chip to
+     focus; once the pair is ready, focus moves to the first enabled chip */
+  let wasReady = untrack(() => ready);
+  $effect(() => {
+    const now = ready;
+    if (now && !wasReady) {
+      tick().then(() => {
+        /** @type {HTMLElement | null | undefined} */ (grid?.querySelector(".chip:not(:disabled)"))?.focus({ preventScroll: true });
+      });
+    }
+    wasReady = now;
+  });
   /* reaching the cap closes the field: what was typed and the line it earned go with it */
   $effect(() => {
     if (capped) { typed = ""; voice = "none"; nudged = null; }

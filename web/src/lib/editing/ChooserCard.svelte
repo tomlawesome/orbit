@@ -1,4 +1,5 @@
 <script>
+  import { tick } from "svelte";
   import Calendar from "./Calendar.svelte";
   import Tiles from "./Tiles.svelte";
   import RepeatBand from "./RepeatBand.svelte";
@@ -107,6 +108,13 @@
     return () => cancelAnimationFrame(frame);
   });
 
+  /** #2084: back to the member's Settings; the button goes, so focus moves to the first enabled chip. */
+  async function useSettings() {
+    onsettings?.();
+    await tick();
+    /** @type {HTMLElement | null | undefined} */ (body?.querySelector(".chip:not(:disabled)"))?.focus({ preventScroll: true });
+  }
+
   /** @param {KeyboardEvent} event */
   function escape(event) {
     if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -139,7 +147,7 @@
         <DayChips days={ask.days ?? []} due={ask.due ?? null} settings={ask.settings ?? null} {onpick} />
         {#if onsettings && ask.days?.length}
           <!-- #2084: the item's way back to its member's Settings warnings; the card stays -->
-          <button type="button" class="clear" onclick={onsettings}>use Settings warnings</button>
+          <button type="button" class="clear" onclick={useSettings}>use Settings warnings</button>
         {/if}
       {:else if kind === "importance"}
         <ImportanceTiles value={staged} colour={ask.colour} onpick={stage} oncommit={onpick} />

@@ -40,6 +40,7 @@
   import ImportanceOffer from "./ImportanceOffer.svelte";
   import SectionKey from "$lib/SectionKey.svelte";
   import { pressKeepsChooser } from "./drawer-modes.svelte.js";
+  import { scrollRowAboveSheet } from "$lib/editing/sheet-room.js";
   import { createReceiptActs } from "../inbox/acts.js";
   import { completeToday, createDrawerActs } from "./drawer-acts.svelte.js";
   import { rereadAfterLanded } from "$lib/data/landed.js";
@@ -695,6 +696,15 @@
     set();
     media.addEventListener("change", set);
     return () => media.removeEventListener("change", set);
+  });
+
+  /* #2084: under 1200px the chooser is the bottom sheet; the reminders row is brought up into the room it leaves */
+  $effect(() => {
+    const choosing = modes.edit.choosing;
+    if (choosing?.key !== "reminders" || wide) return;
+    const frame = requestAnimationFrame(() =>
+      scrollRowAboveSheet(choosing.from, document.querySelector(".chseat.sheet .chooser")));
+    return () => cancelAnimationFrame(frame);
   });
 
   /* Where focus goes back to when the rows stop editing: the pencil, or a

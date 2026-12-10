@@ -180,6 +180,8 @@
     min-width:44px;box-sizing:border-box;box-shadow:none;
     background:linear-gradient(var(--accent),var(--accent)) left 0 bottom calc(var(--pad) - 1px)/100% 1px no-repeat}
   .pocket .pick{justify-content:flex-end}
+  /* #2084 (round 1 mock-up, `.pick>span`): a value that wraps stays right-aligned */
+  .pocket .pick>span{text-align:right}
   /* round 7 S: the importance row's value is sized outright, not by padding */
   .pocket .pick.imp{min-height:var(--p-hit)}
   .pocket .ed:not(.notes){min-width:max(4ch, 44px)}
