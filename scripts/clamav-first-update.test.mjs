@@ -50,6 +50,7 @@ function sandbox({ freshclam, database = true }) {
       `echo "freshclam-start $*" >> ${log}`,
       `config=$(printf '%s\\n' "$@" | sed -n 's/^--config-file=//p')`,
       `if grep -q '^NotifyClamd' "$config"; then echo "notify-enabled" >> ${log}; fi`,
+      // shell-sleep-ok -- the stand-in download takes a real moment, so an entrypoint that started init beside it would log init-start first
       "sleep 0.3",
       freshclam === "fail" ? `echo "freshclam-failed" >> ${log}; exit 2` : `echo "freshclam-done" >> ${log}`,
     ].join("\n"),

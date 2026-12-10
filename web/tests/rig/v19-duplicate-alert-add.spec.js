@@ -79,6 +79,22 @@ async function stageAnswered(page, alreadyHeld) {
   return reads;
 }
 
+/**
+ * Closes the window a read that did not wait would leave in (#1964): two
+ * frames paint (the alert's effects and the ticks after it run), then the
+ * page itself sends a request and has it answered. The routes see requests in
+ * the order the page sent them, so a read begun before this one has been
+ * counted by the time its answer is back.
+ * @param {import("@playwright/test").Page} page
+ */
+async function pageRoundTrip(page) {
+  await page.route("**/__rig-round-trip", (route) => route.fulfill({ status: 204 }));
+  await page.evaluate(async () => {
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(undefined))));
+    await fetch("/__rig-round-trip", { cache: "no-store" });
+  });
+}
+
 /** Opens Add and picks the file; returns the card the alert lives in. @param {import("@playwright/test").Page} page */
 async function pickFile(page) {
   await page.goto(`${APP}/create`, { waitUntil: "load" });
@@ -129,7 +145,7 @@ test.describe("the card says the file is already held", () => {
     const reads = await stageAnswered(page, HELD_SERVICE);
     const card = await pickFile(page);
     await expect(card.getByRole("heading", { name: ALERT_HEAD })).toBeVisible();
-    await page.waitForTimeout(500);
+    await pageRoundTrip(page);
     expect(reads.count, "no read while the alert is up").toBe(0);
     await card.getByRole("button", { name: "keep it anyway" }).click();
     await expect.poll(() => reads.count).toBeGreaterThan(0);

@@ -63,6 +63,7 @@ describe("W-R2 (#1823): a stalled rotate or re-read is bounded by the timeout", 
     vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
       timeouts.push(ms);
       const controller = new AbortController();
+      // eslint-disable-next-line no-restricted-syntax -- fixture timer on the fake clock: the timeout's abort happens in test time
       setTimeout(() => controller.abort(new DOMException("timed out", "TimeoutError")), ms);
       return controller.signal;
     });

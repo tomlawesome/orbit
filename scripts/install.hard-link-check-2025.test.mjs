@@ -14,8 +14,8 @@
 // shared fake bin is untouched): FAKE_LN_REFUSE_DIR / FAKE_LN_REFUSE_DIR_2 name
 // folders in which making a link fails with the system's "Operation not
 // permitted"; FAKE_LN_KILL_PARENT=1 kills the installer's shell (SIGKILL) when it
-// makes a check link; FAKE_LN_SLEEP=<seconds> delays a check link so two checks
-// overlap; FAKE_LN_LOG logs each call; FAKE_LN_COPY=1 makes a check link a plain
+// makes a check link; FAKE_LN_MEET=<folder> holds each check link until two have
+// arrived there, so two checks overlap; FAKE_LN_LOG logs each call; FAKE_LN_COPY=1 makes a check link a plain
 // copy (`cp`, exit 0), so the link is made but is not the same file.
 //
 // Choices made here where the specification is silent:
@@ -36,9 +36,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
-import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
+import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard, processWatchdog } from "./process-budget.mjs";
 import {
   baseEnvironment,
   copyInstalledFolder,
@@ -61,6 +62,8 @@ vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 3, hookTimeout: PROCESS_TE
 
 // --- the fake ln --------------------------------------------------------------
 
+const TEST_WAIT_SH = fileURLToPath(new URL("./test-wait.sh", import.meta.url));
+
 const LN_SHIM = String.raw`#!/bin/sh
 last=""
 first=""
@@ -81,7 +84,11 @@ case "$last" in
   *.orbit-link-check.*)
     if [ -n "$FAKE_LN_COPY" ]; then cp -- "$first" "$last"; exit 0; fi
     if [ -n "$FAKE_LN_KILL_PARENT" ]; then kill -9 "$PPID"; exit 1; fi
-    if [ -n "$FAKE_LN_SLEEP" ]; then sleep "$FAKE_LN_SLEEP"; fi ;;
+    if [ -n "$FAKE_LN_MEET" ]; then
+      : > "$FAKE_LN_MEET/arrived.$$"
+      . "$FAKE_TEST_WAIT_SH"
+      wait_until "" sh -c 'set -- "$1"/arrived.*; [ "$#" -ge 2 ]' meet "$FAKE_LN_MEET"
+    fi ;;
 esac
 exec /usr/bin/ln "$@"
 `;
@@ -129,13 +136,16 @@ function runAsync(targetDir, extraEnv, args) {
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
-    const deadline = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`a concurrent run did not end within ${PROCESS_DEADLINE_MS * 3} ms\n${stdout}\n${stderr}`));
-    }, PROCESS_DEADLINE_MS * 3);
+    const watchdog = processWatchdog({
+      label: "a concurrent install run",
+      kill: () => child.kill("SIGKILL"),
+      idleMs: PROCESS_DEADLINE_MS * 3,
+      ceilingMs: PROCESS_DEADLINE_MS * 3,
+    });
     child.on("error", reject);
     child.on("close", (status, signal) => {
-      clearTimeout(deadline);
+      watchdog.stop();
+      if (watchdog.reason) return reject(watchdog.error({ stdout, stderr }));
       resolve(resultOf({ status, signal, stdout, stderr }, logDir));
     });
   });
@@ -476,7 +486,7 @@ describe("what an earlier check left behind (#2025)", () => {
 
   it("two checks at once in the same folder: neither run says the folder cannot make links or that the check could not be made, and nothing is left", async () => {
     const dir = installed();
-    const env = updateEnv({ FAKE_LN_SLEEP: "1" });
+    const env = updateEnv({ FAKE_LN_MEET: mkdtempSync(join(tmpdir(), "orbit-link-meet-")), FAKE_TEST_WAIT_SH: TEST_WAIT_SH });
     const [first, second] = await Promise.all([runAsync(dir, env, ["--plain", "--update"]), runAsync(dir, env, ["--plain", "--update"])]);
     for (const result of [first, second]) {
       expect(allLines(result).filter((line) => NO_CHECK_LINES.test(line)), `${result.stdout}\n${result.stderr}`).toEqual([]);

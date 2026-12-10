@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 import { svelteCompile } from "../support/svelte-compiled.mjs";
 
@@ -149,7 +150,7 @@ async function mountSettings(given) {
   unmountPage = () => unmount(component);
   for (let turn = 0; turn < 20; turn += 1) {
     flushSync();
-    await new Promise((done) => setTimeout(done, 0));
+    await nextTurn();
   }
   flushSync();
   return {

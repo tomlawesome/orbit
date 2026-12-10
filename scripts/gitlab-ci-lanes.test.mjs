@@ -965,7 +965,7 @@ describe("browser jobs by event (#1412)", () => {
     for (const name of everyJob) {
       expect(jobVerdict(name, events.promotionMergeRequest), name).toBe(jobVerdict(name, events.devMergeRequest));
     }
-    for (const name of [...BROWSER_JOBS, "launch_timing"]) {
+    for (const name of BROWSER_JOBS) {
       expect(jobVerdict(name, events.promotionMergeRequest), name).toBe("never");
     }
   });

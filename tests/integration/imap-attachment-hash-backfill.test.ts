@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 import { getDb } from "@/db";
 import { metadataDamageSightings, metadataKeys } from "@/db/schema";
 import { log } from "@/lib/logger";
@@ -61,7 +62,11 @@ async function backfill(limit?: number): Promise<number> {
 type Fixture = Awaited<ReturnType<typeof createIntegrationFixture>>;
 type Session = Awaited<ReturnType<Fixture["session"]>>;
 const pdf = (label: string) => syntheticPdf(`attachment hash backfill ${label}`);
-const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** Resolves once a query is blocked on a row lock, or when `running` has settled without one (it may finish first); a failure of `running` is left for the caller's own await. */
+const blockedOnLock = (running: Promise<unknown>) => until("a query is waiting on a row lock", async () => {
+  const rows = await getDb().execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+  return Number(rows[0]!.n) > 0;
+}, { unless: running }).then(() => undefined, () => undefined);
 const household = (fixture: Fixture, which: "first" | "second" = "first"): SealScope => ({ household: which === "first" ? fixture.household.id : fixture.secondHousehold.id });
 
 async function attachmentUpdatedAt(id: string): Promise<number> {
@@ -216,11 +221,7 @@ describe("the mail-in attachment hash backfill (#1778)", () => {
       });
       await lockTaken;
       const running = backfill();
-      for (let waited = 0; waited < 5_000; waited += 50) {
-        const rows = await getDb().execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
-        if (Number(rows[0]!.n) > 0) break;
-        await sleep(50);
-      }
+      await blockedOnLock(running);
       release();
       await holder;
       await running;
@@ -296,11 +297,7 @@ describe("the mail-in attachment hash backfill (#1778)", () => {
       });
       await lockTaken;
       const running = backfill();
-      for (let waited = 0; waited < 3_000; waited += 50) {
-        const rows = await getDb().execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
-        if (Number(rows[0]!.n) > 0) break;
-        await sleep(50);
-      }
+      await blockedOnLock(running);
       release();
       await holder;
       await running;
@@ -354,11 +351,7 @@ describe("backfill edge cases (#1778)", () => {
       });
       await lockTaken;
       const running = backfill();
-      for (let waited = 0; waited < 5_000; waited += 50) {
-        const rows = await getDb().execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
-        if (Number(rows[0]!.n) > 0) break;
-        await sleep(50);
-      }
+      await blockedOnLock(running);
       release();
       await holder;
       await running;

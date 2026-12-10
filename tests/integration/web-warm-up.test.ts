@@ -29,6 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const buildDirectory = join(repo, "web", "build");
@@ -55,10 +56,9 @@ async function freePort(): Promise<number> {
 async function stop(): Promise<void> {
   if (child && child.exitCode === null) {
     const exited = new Promise((resolve) => child?.once("exit", resolve));
-    child.kill("SIGTERM");
-    const timer = setTimeout(() => child?.kill("SIGKILL"), 10_000);
+    // Not SIGTERM: the app's graceful drain can outlast the hook, and no test here looks at how it ends.
+    child.kill("SIGKILL");
     await exited;
-    clearTimeout(timer);
   }
 }
 
@@ -97,14 +97,11 @@ describe("the built app's start-up warm-up (#1575)", () => {
     child.stdout?.on("data", (chunk) => (output += chunk));
     child.stderr?.on("data", (chunk) => (output += chunk));
 
-    const deadline = Date.now() + WARM_UP_DEADLINE_MS;
-    while (Date.now() < deadline && !COMPLETED.test(output)) {
-      if (child.exitCode !== null) {
-        throw new Error(`the app exited with ${child.exitCode} before it warmed up; output:\n${output}`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    const exited = new Promise<string>((resolve) => {
+      child?.once("exit", (code) => resolve(`the app exited with ${code} before it warmed up; output:\n${output}`));
+    });
+    await until("the warm-up completion line", () => COMPLETED.test(output), { unless: exited });
 
-    expect(output, `no warm-up completion line within ${WARM_UP_DEADLINE_MS} ms; output:\n${output}`).toMatch(COMPLETED);
+    expect(output, `no warm-up completion line; output:\n${output}`).toMatch(COMPLETED);
   }, WARM_UP_DEADLINE_MS + 10_000);
 });

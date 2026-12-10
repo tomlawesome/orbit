@@ -1,5 +1,6 @@
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 import { getDb } from "@/db";
 import {
   auditLog,
@@ -212,6 +213,13 @@ async function addAndVerify(session: IntegrationSession, userId: string, address
 
 const member = () => fixture.users.member;
 const owner = () => fixture.users.owner;
+
+/** Whether a query ends up blocked behind the session `pid` before `finished` settles (a failed look counts as not blocked). */
+const blockedBy = (pid: number, finished: Promise<unknown>) => until(`a query is blocked behind session ${pid}`, async () => {
+  /* Blocked on that session itself, not on any lock in the database. */
+  const waiting = await getDb().execute(sql`select count(*)::int as n from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`);
+  return Number((waiting as unknown as Array<{ n: number }>)[0].n) > 0;
+}, { unless: finished }).then(() => true, () => false);
 
 describe("add: POST /api/settings/mail-relay/senders", () => {
   it("refuses a request with no session, and one without the CSRF token", async () => {
@@ -870,6 +878,7 @@ describe("the settings payload carries the list", () => {
 /* ------------------------------------------------------------------------- */
 
 const DAY = 86_400_000;
+// eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
 const daysAgo = (days: number) => new Date(Date.now() - days * DAY);
 /** Moves the clock on, as passMinute does; backdate first, then advance. */
 function advanceClock(ms: number) {
@@ -1379,13 +1388,8 @@ describe("mail from a listed but unchecked address", () => {
     });
     await isLocked;
     const removing = removeRow(session, id);
-    /* Wait until the removal is blocked on the lock (bounded), then let the filer commit. */
-    for (let tries = 0; tries < 100; tries += 1) {
-      /* Blocked on the filer itself, not on any lock in the database. */
-      const waiting = await getDb().execute(sql`select count(*)::int as n from pg_stat_activity where ${filerPid} = any(pg_blocking_pids(pid))`);
-      if (Number((waiting as unknown as Array<{ n: number }>)[0].n) > 0) break;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    /* Wait until the removal is blocked on the filer, then let the filer commit. */
+    await blockedBy(filerPid, removing);
     commit();
     await filer;
 
@@ -1558,13 +1562,7 @@ describe("mail from a listed but unchecked address", () => {
       () => ({ ok: true as const }),
       (error: { code?: string; status?: number }) => ({ ok: false as const, code: error.code, status: error.status }),
     );
-    let blocked = false;
-    for (let tries = 0; tries < 100 && !blocked; tries += 1) {
-      /* Blocked on the releaser itself, not on any lock in the database. */
-      const waiting = await getDb().execute(sql`select count(*)::int as n from pg_stat_activity where ${releaserPid} = any(pg_blocking_pids(pid))`);
-      blocked = Number((waiting as unknown as Array<{ n: number }>)[0].n) > 0;
-      if (!blocked) await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    const blocked = await blockedBy(releaserPid, dismissing);
     commit();
     await releaser;
 
@@ -1608,12 +1606,7 @@ describe("mail from a listed but unchecked address", () => {
       () => ({ ok: true as const }),
       (error: { code?: string; status?: number }) => ({ ok: false as const, code: error.code, status: error.status }),
     );
-    let blocked = false;
-    for (let tries = 0; tries < 100 && !blocked; tries += 1) {
-      const waiting = await getDb().execute(sql`select count(*)::int as n from pg_stat_activity where ${verifierPid} = any(pg_blocking_pids(pid))`);
-      blocked = Number((waiting as unknown as Array<{ n: number }>)[0].n) > 0;
-      if (!blocked) await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    const blocked = await blockedBy(verifierPid, dismissing);
     commit();
     await verifier;
 
@@ -1959,7 +1952,8 @@ describe("1810 item 2: an address another member has verified answers like any o
 
     expect(response.status).toBe(202);
     const body = await response.json() as { expiresAt: string };
-    expect(Math.abs(Date.parse(body.expiresAt) - (Date.now() + SENDER_VERIFICATION_TTL_MS))).toBeLessThan(120_000);
+    const read = Date.now();
+    expect(Math.abs(Date.parse(body.expiresAt) - (read + SENDER_VERIFICATION_TTL_MS))).toBeLessThan(120_000);
     expect(mail.sent).toEqual([]);
     const [row] = await getDb().select().from(mailInSenderAddresses).where(eq(mailInSenderAddresses.id, id));
     expect(row.verificationTokenDigest).not.toBeNull();
@@ -2195,17 +2189,12 @@ describe("1810 R2: the check press answers 202 before the mail is sent", () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const sendMail = vi.fn(async () => { await gate; });
-    const timedOut = Symbol("blocked behind the mailer");
 
     try {
-      const answer = await Promise.race([
-        requestSenderCheck(member().id, { sendMail }, id),
-        new Promise<symbol>((resolve) => setTimeout(() => resolve(timedOut), 3_000)),
-      ]);
-
-      expect(answer, "the press waited for the mailer").not.toBe(timedOut);
-      const { expiresAt } = answer as { expiresAt: Date };
-      expect(Math.abs(expiresAt.getTime() - (Date.now() + SENDER_VERIFICATION_TTL_MS))).toBeLessThan(120_000);
+      // A press that waited for the mailer would never answer while the gate is shut: the test's own limit ends it.
+      const { expiresAt } = await requestSenderCheck(member().id, { sendMail }, id);
+      const read = Date.now();
+      expect(Math.abs(expiresAt.getTime() - (read + SENDER_VERIFICATION_TTL_MS))).toBeLessThan(120_000);
     } finally {
       release();
     }
@@ -2218,7 +2207,7 @@ describe("1810 R2: the check press answers 202 before the mail is sent", () => {
 
     await requestSenderCheck(member().id, { sendMail }, id);
 
-    await vi.waitFor(() => expect(sendMail).toHaveBeenCalledTimes(1));
+    await until("the mail is sent", () => sendMail.mock.calls.length === 1);
   });
 
   it("a mailer that rejects: the press still answers 202, the row keeps this press's token and expiry, one mail-relay.sender warning", async () => {
@@ -2230,8 +2219,9 @@ describe("1810 R2: the check press answers 202 before the mail is sent", () => {
 
       const answer = await requestSenderCheck(member().id, { sendMail }, id);
 
-      expect(answer.expiresAt.getTime()).toBeGreaterThan(Date.now());
-      await vi.waitFor(() => expect(senderWarns(warn)).toHaveLength(1));
+      const read = Date.now();
+      expect(answer.expiresAt.getTime()).toBeGreaterThan(read);
+      await until("the sender warning is logged", () => senderWarns(warn).length === 1);
       const row = await rowOfId(id);
       expect(row.verificationTokenDigest).not.toBeNull();
       expect(row.verificationExpiresAt?.getTime()).toBe(answer.expiresAt.getTime());
@@ -2449,7 +2439,8 @@ describe("#1823 A-S3: adding an address whose unchecked row has lapsed past 14 d
     const rows = (await rowsOf(member().id)).filter((row) => row.source === "manual");
     expect(rows, "one row for the address, not two").toHaveLength(1);
     expect(rows[0]!.id, "a fresh row, not the lapsed one").not.toBe(oldId);
-    expect(Date.now() - rows[0]!.createdAt.getTime(), "its 14 days start now").toBeLessThan(60_000);
+    const read = Date.now();
+    expect(read - rows[0]!.createdAt.getTime(), "its 14 days start now").toBeLessThan(60_000);
     expect(mail.sent, "a new check link is sent").toHaveLength(1);
     expect(mail.sent[0]!.to).toBe(SECOND);
     expect(tokenIn(mail.sent[0]!.text)).toBeTruthy();

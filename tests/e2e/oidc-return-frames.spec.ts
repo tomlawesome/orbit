@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { signIn, seedHousehold, READER, cleanup } from "./support/signed-in";
 import { resetDatabaseBetweenSpecFiles } from "./support/database";
+import { until } from "./support/until";
 
 resetDatabaseBetweenSpecFiles();
 
@@ -15,7 +16,7 @@ resetDatabaseBetweenSpecFiles();
 
 type Frame = {
   doc: string; // path of the document the browser asked for
-  at: number;
+  at: number; // the frame's place in the recording, counted from 1 (ordering, not time)
   path: string;
   body: string;
   raf: boolean; // recorded from a requestAnimationFrame callback: a frame the browser paints
@@ -25,13 +26,13 @@ type Frame = {
   dusk: boolean;
 };
 
-async function recordFrames(page: Page, forMs: number): Promise<Frame[]> {
+async function recordFrames(page: Page): Promise<Frame[]> {
   const frames: Frame[] = [];
   page.on("console", (m) => {
     if (m.text().startsWith("FRAME ")) frames.push(JSON.parse(m.text().slice(6)));
   });
-  await page.addInitScript((until) => {
-    const t0 = performance.now();
+  await page.addInitScript(() => {
+    let seq = 0;
     const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
     const doc = nav ? new URL(nav.name).pathname : location.pathname;
     const last = { raf: "", dom: "" };
@@ -45,7 +46,7 @@ async function recordFrames(page: Page, forMs: number): Promise<Frame[]> {
       const f = {
         doc,
         raf,
-        at: Math.round(performance.now() - t0),
+        at: (seq += 1),
         path: location.pathname,
         body: document.body?.className ?? "",
         painted,
@@ -63,11 +64,11 @@ async function recordFrames(page: Page, forMs: number): Promise<Frame[]> {
     document.addEventListener("readystatechange", () => look(false));
     const tick = () => {
       look(true);
-      if (performance.now() - t0 < until) requestAnimationFrame(tick);
+      requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
     new MutationObserver(() => look(false)).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style"] });
-  }, forMs);
+  });
   return frames;
 }
 
@@ -103,7 +104,7 @@ test("sign-in through the door: no dial before the flight, no bare door during i
   /* #1725: leave /home first, or its expired-session redirect races the goto */
   await page.goto("about:blank");
   await page.context().clearCookies();
-  const frames = await recordFrames(page, 9000);
+  const frames = await recordFrames(page);
   let bodyFailed = true;
   try {
     await page.goto("/");
@@ -137,12 +138,18 @@ test("sign-out through the provider: the returning /logout document is staged fr
   await signIn(page);
   const household = await seedHousehold(page, "Frames1700b");
   await page.goto("/home");
-  await page.waitForTimeout(2000);
-  const frames = await recordFrames(page, 6000);
+  const bodyOf = page.locator("body");
+  /* the app's own marker that /home has settled */
+  await expect(bodyOf).toHaveAttribute("data-home-ready", "true");
+  const frames = await recordFrames(page);
   let bodyFailed = true;
   try {
     await page.reload();
-    await page.waitForTimeout(1500);
+    await expect(bodyOf).toHaveAttribute("data-home-ready", "true");
+    /* #2039: the returning /logout's own session check (its onMount) proves it
+       has hydrated; listen before the sign-out so an early answer is not missed.
+       Ending on server-rendered markup alone let the next goto race hydration. */
+    const hydrated = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/auth/session" && new URL(r.request().frame().url()).pathname === "/logout");
     /* the menu this layout draws: the desk's account card, or the phone's
        hatch sheet (#morb), whose sign-out is the same createSignOut */
     if (test.info().project.name.startsWith("mobile")) {
@@ -153,7 +160,11 @@ test("sign-out through the provider: the returning /logout document is staged fr
       await page.locator("button.signout").first().click();
     }
     await page.waitForURL(/\/logout$/, { timeout: 60_000 });
-    await page.waitForTimeout(8000);
+    /* #2039: keep recording until the page's own marker, the dusk beats the
+       assertions below judge (showdusk and farewell on the document), not for
+       a fixed time. */
+    await until("a /logout frame carrying showdusk and farewell", () => frames.some((f) => f.doc === "/logout" && f.dusk && has(f, "showdusk") && has(f, "farewell")));
+    await hydrated;
 
     /* the document the provider sent back: asked for as /logout */
     const back = frames.filter((f) => f.doc === "/logout");
@@ -172,13 +183,15 @@ test("ordinary visit to /home paints the dial and never sets launch-owed", async
   test.setTimeout(120_000);
   await signIn(page);
   const household = await seedHousehold(page, "Frames1700c");
-  const frames = await recordFrames(page, 5000);
+  const frames = await recordFrames(page);
   try {
     await page.goto("/home");
     await expect
       .poll(() => frames.some((f) => f.doc === "/home" && f.raf && f.painted), { timeout: 30_000, message: "no painted dial in an animation frame on /home: rAF throttled?" })
       .toBe(true);
-    await page.waitForTimeout(4500);
+    /* No wait for "nothing happened": launch-owed is only ever added at parse
+       (app.html) and lifted at hydration, so the painted-dial frame above, in
+       which it must already be gone or be what hid the dial, closes the window. */
     const owed = frames.find((f) => has(f, "launch-owed"));
     expect(owed, `launch-owed was set: ${JSON.stringify(owed)}`).toBeUndefined();
   } finally {

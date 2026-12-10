@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
  * The administration form draft that survives a sign-in round trip.
@@ -129,11 +129,15 @@ describe("administration form draft in session storage", () => {
  */
 describe("administration form draft ages out (#1604 G11-FR1)", () => {
   const MINUTE = 60_000;
+  /** The frozen "now" the draft's age is counted from. */
+  const NOW = Date.UTC(2026, 0, 1);
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW); });
+  afterEach(() => { vi.useRealTimers(); });
   /** @param {number} ageMs */
   const heldFor = (ageMs) => {
     const sessionStorage = fakeStorage();
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
-      intent: "local_user_create", local: { ...TYPED }, systemName: "", resend: null, at: Date.now() - ageMs,
+      intent: "local_user_create", local: { ...TYPED }, systemName: "", resend: null, at: NOW - ageMs,
     }));
     const scope = desk({ startStepUp: async () => {}, sessionStorage });
     scope.localDraft = { ...BLANK };

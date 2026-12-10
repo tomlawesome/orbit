@@ -365,6 +365,7 @@ describe("moved yields to a promotion", () => {
 
   // A promotion pipeline stuck in running or pending for days must not hold the
   // nightly off for good: only one updated in the last 12 hours is live.
+  // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   const ago = (hours) => new Date(Date.now() - hours * 3600 * 1000).toISOString();
 
   it("ignores a running preview pipeline last updated two days ago, names it as stale, and runs the nightly lookup", async () => {

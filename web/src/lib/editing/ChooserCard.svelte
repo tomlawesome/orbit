@@ -5,6 +5,7 @@
   import PickList from "./PickList.svelte";
   import ImportanceTiles from "./ImportanceTiles.svelte";
   import DayChips from "./DayChips.svelte";
+  import { settleWhenStill } from "$lib/pocket/settled.js";
 
   /**
    * THE CHOOSER CARD (#1319; owner-decisions §34; design/v19/belt-purpose/
@@ -79,6 +80,16 @@
 
   /** @type {HTMLDivElement | undefined} */
   let body = $state();
+  /** @type {HTMLDivElement | undefined} */
+  let card = $state();
+
+  /* The card rises (the phone's sheet) or slides in beside as it mounts; it
+     wears data-settled once that motion has finished, at once under reduced
+     motion (settled.js, #1964). It leaves with the card. */
+  $effect(() => {
+    if (!card) return;
+    return settleWhenStill(card);
+  });
 
   /* focus moves in the frame the card is seen: a sheet the screen slides
      up is not focusable until then (the mockup's focusCurrent) */
@@ -103,7 +114,7 @@
 
 <svelte:window onkeydowncapture={escape} />
 
-<div class="chooser" class:sheet={layout === "sheet"} role="dialog" aria-modal={layout === "sheet" ? "true" : undefined}
+<div class="chooser" class:sheet={layout === "sheet"} bind:this={card} role="dialog" aria-modal={layout === "sheet" ? "true" : undefined}
      aria-label={`Choose ${ask.heading}`}>
   <div class="head">
     <h3>{ask.heading}</h3>

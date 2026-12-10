@@ -3,6 +3,7 @@
   import { dev } from "$app/env";
   import ArmButton from "./ArmButton.svelte";
   import { mountRow } from "./row.js";
+  import { settleWithRow } from "./settled.js";
   /* First, with no comment of its own: Svelte hoists $props.id() and would
      carry a leading doc comment into the compiled declaration (#1120). */
   const uid = $props.id();
@@ -130,6 +131,14 @@
   let row = $state();
   /** @type {ReturnType<typeof mountRow> | undefined} */
   let control;
+  /* The element that moves when the row opens; it wears data-settled once the
+      opening motion (its own and its content's) has finished (#1964). */
+  /** @type {HTMLElement | undefined} */
+  let unfold = $state();
+  $effect(() => {
+    if (!row || !unfold || !opens) return;
+    return settleWithRow(unfold, row);
+  });
   $effect(() => {
     if (!row || !opens) return;
     control = mountRow(row, { onchange: (open) => ontoggle?.(open) });
@@ -215,7 +224,7 @@
     {#if end}<span class="end">{@render end()}</span>{/if}
   </div>
   {#if opens}
-    <div class="unfold">
+    <div class="unfold" bind:this={unfold}>
       <!-- `hidden` until opened (row.js), so its pills are in the Tab order
            only while it shows. -->
       <div class="p-row-open" id="{uid}-panel" data-row-panel hidden>

@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { screenScope } from "../../web/src/lib/teardown.js";
+import { holds, nextTurn, until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1244: dragging a file over the desk's drop zone gave no sign it had
@@ -58,9 +59,12 @@ let wireDropFeedback;
 /** @type {{ clear: () => void, say: (text: string) => void }} */
 let feedback;
 
+let rafId = 0;
+const rafCancelled = new Set();
+
 beforeEach(async () => {
-  vi.stubGlobal("requestAnimationFrame", (/** @type {() => void} */ fn) => setTimeout(fn, 0));
-  vi.stubGlobal("cancelAnimationFrame", (/** @type {number} */ id) => clearTimeout(id));
+  vi.stubGlobal("requestAnimationFrame", (/** @type {() => void} */ fn) => { const id = ++rafId; void nextTurn().then(() => { if (!rafCancelled.has(id)) fn(); }); return id; });
+  vi.stubGlobal("cancelAnimationFrame", (/** @type {number} */ id) => { rafCancelled.add(id); });
   document.body.className = "";
   document.body.innerHTML = `
     <div id="outside">elsewhere</div>
@@ -142,20 +146,20 @@ describe("#1244: the drop zone answers a file in the air", () => {
   it("takes the dropped file and settles the zone; the announcement is the screen's, through say", async () => {
     const file = new File(["%PDF"], "renewal.pdf", { type: "application/pdf" });
     drag("dragenter", zone);
-    await vi.waitFor(() => expect(live.textContent).toBe("Release to add the document"));
+    await until("live.textContent to be \"Release to add the document\"", holds(() => expect(live.textContent).toBe("Release to add the document")));
     const dropped = drag("drop", child, { files: [file] });
     expect(dropped.defaultPrevented).toBe(true);
     expect(takeFile).toHaveBeenCalledWith(file);
     expect(body().contains("dragging") || body().contains("over")).toBe(false);
     expect(zone.classList.contains("landed")).toBe(true);
     feedback.say(addedWords(file.name));
-    await vi.waitFor(() => expect(live.textContent).toBe("renewal.pdf added."));
+    await until("live.textContent to be \"renewal.pdf added.\"", holds(() => expect(live.textContent).toBe("renewal.pdf added.")));
   });
 
   it("offers a swap when a document is already held", async () => {
     document.body.classList.add("doc");
     drag("dragenter", zone);
-    await vi.waitFor(() => expect(live.textContent).toBe("Release to swap the document"));
+    await until("live.textContent to be \"Release to swap the document\"", holds(() => expect(live.textContent).toBe("Release to swap the document")));
   });
 
   it("hands every class back on the way out", () => {

@@ -104,8 +104,8 @@ const signManifest = (body) => {
 // The commands the carry and the verifier use (and the usual coreutils beside them), linked into a bare PATH by start({ without }).
 const TOOL_NAMES = [
   "bash", "env", "jq", "openssl", "cosign", "base64", "sha256sum", "mktemp", "rm", "mkdir", "mv", "cp", "ln", "chmod", "cat", "tr", "awk", "sed", "grep",
-  "find", "sort", "basename", "dirname", "head", "tail", "wc", "tee", "cut", "dd", "od", "sleep", "date", "touch", "ls", "stat", "readlink", "realpath",
-  "expr", "xargs", "cmp", "diff", "id", "uname", "true", "false", "test", "[",
+  "find", "sort", "basename", "dirname", "head", "tail", "wc", "tee", "cut", "dd", "od", "date", "touch", "ls", "stat", "readlink", "realpath",
+  "expr", "xargs", "cmp", "diff", "id", "uname", "true", "false", "test", "[", "sleep",
 ];
 
 const COSIGN_STUB = [

@@ -33,6 +33,7 @@ import { openMetadataReader } from "@/server/metadata/fields";
 import { getNotificationWorkerConfig, runNotificationCycle, type PushNotification, type SmtpNotification } from "@/server/notification-worker";
 import { approveReviewedIntake, canonicalReviewedIntakeHash } from "@/server/reviewed-intake";
 import { cleanupIntegrationEnvironment, createIntegrationFixture, withRequiredScanMode, type IntegrationFixture } from "./support/fixtures";
+import { until } from "../../scripts/test-wait.mjs";
 import { syntheticPdf } from "../support/synthetic-documents";
 import { visibleText } from "../support/mail-card";
 import { sealedHash } from "./support/imap-attachment-seed";
@@ -306,7 +307,7 @@ describe("mail approval is all or nothing (#1398)", () => {
       } finally {
         faults.refuseUploadBeforeReading = false;
       }
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await until("the held file's streams are closed", () => faults.openedStreams.length > 0 && faults.openedStreams.every((stream) => stream.destroyed));
 
       expect(faults.openedStreams.length, "the approval opened the held file").toBeGreaterThan(0);
       expect(faults.openedStreams.filter((stream) => !stream.destroyed), "streams left open").toHaveLength(0);
@@ -728,8 +729,7 @@ describe("review findings on mail approval (#1398)", () => {
         return original.apply(this, args);
       });
       const first = attempt(fixture.users.member.id, input);
-      for (let tries = 0; tries < 200 && !staging; tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(staging, "the first request is staging").toBe(true);
+      await until("the first request is staging", () => staging);
 
       // `inProgressWaitMs` is the option the builder adds to keep this wait short; until then the default wait applies.
       const second = await (approveReviewedIntake as unknown as (userId: string, input: unknown, options?: { inProgressWaitMs?: number }) => Promise<unknown>)(
@@ -1482,6 +1482,7 @@ describe("a flagged attachment and the failure mail (#1398 rework)", () => {
 });
 
 describe("a reclaimed approval writes nothing more (#1832)", () => {
+  // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   const MINUTES_AGO = (minutes: number) => new Date(Date.now() - minutes * 60_000);
 
   /** A latch: `reached` resolves when the held call arrives, `open` lets it go. */

@@ -142,8 +142,10 @@ workflow:
     - if: $CI_COMMIT_BRANCH == "primary"
       when: never
     # The standard duplicate guard: once a branch has an open merge request,
-    # the merge-request pipeline is the one that matters.
-    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+    # the merge-request pipeline is the one that matters. Not on preview, main
+    # or hotfix/*: their push pipeline publishes, and the back-merge MR that is
+    # open after every release would otherwise stop it (#2064).
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS && $CI_COMMIT_BRANCH !~ /^(preview|main|hotfix\/.*)$/
       when: never
     # That guard cannot see a merge request opened seconds after the push, so
     # a working branch's first push ran a second full pipeline every time
@@ -6062,8 +6064,7 @@ install_bootstrap:
   # macro's own comment on why /builds outlives the job here), and both jobs
   # run on the same dedicated orbit-build runner. Two of these live at once
   # would race that daemon's data directory. The resource group only orders
-  # this pair against each other; it is not a promotion-measurement guard
-  # like launch_timing's.
+  # this pair against each other.
   resource_group: install_bootstrap_docker_data
   rules:
     - !reference [.dev-landing, job_rule]
@@ -6201,8 +6202,9 @@ install_bootstrap_latest:
 #                       evidence. Environment scope `ci-read-tokens` (owner,
 #                       2026-10-28), as are ORBIT_BASE_IMAGE_PULL_USER/_TOKEN:
 #                       only the jobs declaring that environment -- classify,
-#                       build_image, launch_timing, release_readiness (owner
-#                       50a, #1860) -- receive them; scripts/gitlab-ci-lanes.test.mjs keeps that list
+#                       build_image, release_readiness (owner 50a, #1860)
+#                       and signing_image_age -- receive them;
+#                       scripts/gitlab-ci-lanes.test.mjs keeps that list
 #                       and the readers equal.
 #                       Unset, every reuse verdict on a merge request
 #                       is "runs", the safe direction. The unset paths are covered by
@@ -6332,8 +6334,9 @@ door_import:
 # after it still does. That is the window #1023 asked for; #823 needed ten
 # nights to surface.
 #
-# `orbit-build` for the mount, not for privilege -- exactly as `classify` and
-# `launch_timing` take that runner for reasons other than the Docker socket.
+# `orbit-build` for the mount, not for privilege -- as `classify` does, which takes
+# that runner without using the Docker socket. (`release_readiness` is on it
+# because it extends `.dind_service`, so it does use the socket.)
 # The marker directory is bind-mounted into this project's own runner only, so
 # the shared group runner's `big` and `light` lanes cannot see it; a job that
 # landed there would report a missing marker and be right to. Nothing else of
@@ -6378,106 +6381,6 @@ tidy_freshness:
       bash scripts/ci/check-tidy-freshness.sh --red
       echo "tidy_freshness: real run — how long since the tidy last succeeded"
       bash scripts/ci/check-tidy-freshness.sh
-
-# --- the promotion gate's own measurement ------------------------------------
-
-# Launch frame timings, once per promotion (#1048, owner ruling 2026-09-18).
-#
-# This used to ride along inside the old `fidelity` job (now `screens_chromium`), because `web/package.json`'s
-# `fidelity` script was a bare `playwright test` and so collected everything
-# under web/tests/fidelity/, launch-timing.spec.js included. That put a
-# measurement on every front-end merge request, in a container sharing a host
-# with whatever else was running, and the noise swamped the signal: the same
-# unchanged build photographed twice differed by up to 189 pixels, and the
-# create phase -- CSS only, untouched by the change under test -- moved as
-# much as the phase that was actually fixed. A correct fix could read as a
-# regression and a bad one as a win. The spec now sits in its own Playwright
-# project and is run here instead.
-#
-# `rules:` rather than `orbit_full_gate`. That helper now says yes to the
-# dev -> preview promotion too (#1078), but it also says yes to a push to
-# `main` or `hotfix/*` and to the preview -> main merge request, none of
-# which is the frequency this job measures: once per dev -> preview
-# promotion, not every promotion. The one event below is only that: the push
-# to `preview` that lands it (the merge request into `preview` runs the quick
-# checks only, #1546). Everything else is `never`, including a branch
-# pipeline started by hand, so nothing can reach this job by accident. These
-# are all predefined variables, so the decision is taken before a runner slot
-# is claimed and the job needs no classifier dotenv and no
-# `orbit_lane_admits` call.
-#
-# No reuse gate (#898), deliberately. A promotion measures the candidate it is
-# promoting; standing on a run from an earlier pipeline would hand the next
-# promotion an older candidate's numbers as its baseline, which is the one
-# thing the comparison must not do. It runs at most twice per promotion, so
-# there is nothing worth saving. That is also why it has no entry in
-# scripts/ci/job-inputs.json: that file and the reuse gate are a matched pair,
-# and scripts/ci/job-inputs.test.mjs holds them to it -- an entry without the gate
-# fails as loudly as a gate without an entry.
-#
-# The quiet machine, as far as the runner lanes allow. `orbit-build` is the
-# project's own runner: no other project's jobs reach it, unlike the shared
-# group runner's `big` and `light` lanes, where #878 measured a 42-minute
-# queue behind another project's shards. The privilege it grants is unused
-# here, exactly as it is for `classify`. `maintenance` is the last stage and
-# this job takes no `needs:`, so it starts only once every other job in the
-# pipeline has finished -- including the publish lane on the promotion push --
-# and nothing of Orbit's is running beside it. `resource_group` stops two
-# promotions measuring at once. What none of that can buy is the rest of the
-# host: both runners live on the same machine, and new runner capacity is
-# ruled out for M11 (owner, 2026-09-09). So the residual noise is another
-# project's shared-runner work, which is why the comparison is candidate
-# against candidate and why no threshold is asserted yet.
-#
-# The artefact is the baseline. `launch-timing-report.mjs` reads this job's own
-# last successful report on `preview` and prints the two candidates side by
-# side, with the commit range between them so a regression is bisected rather
-# than guessed at. Kept a year rather than the usual fortnight: promotions are
-# further apart than that, and a baseline that expires between them leaves the
-# next promotion with nothing to compare against. It is a few kilobytes of
-# JSON.
-launch_timing:
-  stage: maintenance
-  extends: .privileged_runner
-  image:
-    name: $PLAYWRIGHT_IMAGE
-    pull_policy: if-not-present
-  timeout: 30m
-  # The two read-only tokens (ORBIT_REUSE_TOKEN, ORBIT_BASE_IMAGE_PULL_*) are
-  # scoped to this environment, so no job without it sees them (owner,
-  # 2026-10-28). `prepare` records no deployment.
-  environment:
-    name: ci-read-tokens
-    action: prepare
-  resource_group: launch_timing
-  rules:
-    - !reference [.dev-landing, job_rule]
-    - !reference [.backmerge-skip, job_rule]
-    - *batch_intake_skip
-    - *not_scheduled
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "preview"
-    - when: never
-  script:
-    - |
-      set -eu
-      # Same preparation as `rig_chromium`: the image ships its own Node and the
-      # matching browser build, so only pnpm is missing and corepack is not
-      # the route in this image. `svelte-kit sync` because web/tsconfig.json
-      # extends the gitignored .svelte-kit/tsconfig.json that Playwright reads
-      # while loading its config, before any webServer command has run.
-      npm install --global "$(node -p "require('./package.json').packageManager")"
-      pnpm install --frozen-lockfile
-      pnpm --filter orbit-web exec svelte-kit sync
-      pnpm --filter orbit-web launch-timing
-    - |
-      set -eu
-      node scripts/ci/launch-timing-report.mjs web/test-results/launch-timing
-  artifacts:
-    name: orbit-launch-timing
-    paths:
-      - web/test-results/launch-timing/
-    expire_in: 1 year
-    when: always
 
 # The nightly browser run's alarm (#1412). The last job of the nightly
 # pipeline, `when: on_failure`: it runs only if a job before it failed, and

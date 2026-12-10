@@ -92,6 +92,7 @@ async function createFirstAdministratorRequest(body: unknown, cookie?: string): 
 async function claimCookieAged(ageSeconds: number): Promise<string> {
   vi.useFakeTimers({ toFake: ["Date"] });
   try {
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     vi.setSystemTime(Date.now() - ageSeconds * 1000);
     const sealed = await sealProof({ claim: true }, CLAIM_PROOF_AUDIENCE, CLAIM_COOKIE_TTL_SECONDS, getAuthConfig());
     return `orbit-claim=${sealed}`;

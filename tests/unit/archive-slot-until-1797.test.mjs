@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { nextTurn, until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1797 spec section 7 test 7: `awaitArchiveSlot(request, { until })` leaves
@@ -13,15 +14,15 @@ beforeAll(async () => { slot = await import("../../web/src/lib/server/archive-sl
 const claims = [];
 afterEach(async () => {
   // A waiter the code under test failed to drop is handed the slot later: keep releasing until nothing holds it.
-  const deadline = Date.now() + 2_000;
-  do {
+  await until("the archive slot is free", () => {
     for (const claim of claims.splice(0)) claim?.release();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  } while (slot.archiveSlotHeld() && Date.now() < deadline);
+    return !slot.archiveSlotHeld();
+  });
 });
 
 const PENDING = Symbol("pending");
-const within = (promise, ms = 150) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(PENDING), ms))]);
+/* "Still pending" is a count of macrotask yields, not a duration: a handoff in this process needs no real time. */
+const within = (promise, turns = 20) => Promise.race([promise, (async () => { for (let turn = 0; turn < turns; turn += 1) await nextTurn(); return PENDING; })()]);
 const take = (promise) => promise.then((claim) => { claims.push(claim); return claim; });
 const request = () => new Request("http://orbit.invalid/x", { method: "POST" });
 
@@ -39,13 +40,13 @@ describe("#1797 test 7: awaitArchiveSlot takes an until signal", () => {
     expect(await within(leaver)).toBe(PENDING);
     controller.abort();
     expect(await within(leaver), "the aborted waiter resolves null").toBeNull();
-    expect(await within(second, 50), "the others still wait").toBe(PENDING);
+    expect(await within(second, 10), "the others still wait").toBe(PENDING);
 
     holder.release();
     const secondClaim = await within(second);
     expect(secondClaim, "the slot goes to the next waiter, not to the one that left").not.toBe(PENDING);
     expect(secondClaim).not.toBeNull();
-    expect(await within(third, 50), "third waits for second").toBe(PENDING);
+    expect(await within(third, 10), "third waits for second").toBe(PENDING);
     secondClaim.release();
     const thirdClaim = await within(third);
     expect(thirdClaim).not.toBeNull();

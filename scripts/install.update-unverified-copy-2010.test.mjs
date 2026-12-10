@@ -109,6 +109,7 @@ function lockGoneStale(dir) {
   const lock = join(dir, LOCK_NAME);
   expect(lstatSync(lock).isFile(), "the killed engine left its lock").toBe(true);
   expect(STALE_SECONDS).toBeGreaterThan(0);
+  // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   const when = new Date(Date.now() - (STALE_SECONDS + 60) * 1000);
   utimesSync(lock, when, when);
 }

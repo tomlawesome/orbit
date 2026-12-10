@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WorkspaceError, json } from "../../web/src/lib/data/workspace.js";
+import { holds, until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1151 W2-R3: `json()` is the one place every caller in workspace.js decodes
@@ -379,7 +380,7 @@ describe("a 401 after the reader signed out (#1520)", () => {
     const { signOut, readSessions } = await import("../../web/src/lib/data/workspace.js");
 
     const leaving = signOut();
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/auth/logout", expect.anything()));
+    await until("fetch to have been called with \"/api/auth/logout\", expect.anything()", holds(() => expect(fetch).toHaveBeenCalledWith("/api/auth/logout", expect.anything())));
     await expect(readSessions()).rejects.toMatchObject({ status: 401 });
     release(undefined);
     await expect(leaving).resolves.toBeNull();

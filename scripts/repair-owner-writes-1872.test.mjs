@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { runOwner } from "./repair-owner-fixtures.mjs";
-import { GID, UID, expectStalledStepsEnded, privShims } from "./repair-priv-shims.mjs";
+import { GID, UID, expectShimEnded, expectStalledStepsEnded, privShims } from "./repair-priv-shims.mjs";
 import { makeFixture, scratchDir, treeSnapshot } from "./repair-test-harness.mjs";
 
 // #1872 (spec V1-V8): run as root in a folder another user owns, the remaining repair actions that write there
@@ -439,6 +439,7 @@ describe("#1872 V7: each owner step is time- and size-bounded; a failure release
         expect(setprivNaming(shims, /./u).length, "no owner step was started").toBeGreaterThan(0);
         expectBounded(name, result, folder, shims, /timed out/iu);
         expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+        expectShimEnded(shims, STALL_SECONDS);
       } finally {
         shims.cleanup();
       }
@@ -511,6 +512,7 @@ describe("#1872 V9: restore-transaction's self-restore keeps the operator's file
         expect(result.hung).toBe(false);
         expect(orbitLines(result).some((line) => /timed out/u.test(line)), result.stderr.slice(0, 1500)).toBe(true);
         expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+        expectShimEnded(shims, STALL_SECONDS);
         survives(folder.targetDir);
         expect(setprivNaming(shims, /\brm\b.* (\.\/)?\.env-orbit$/u), "the self-restore removed an .env-orbit that was never changed").toEqual([]);
         expect(rootWrites(shims)).toEqual([]);
@@ -547,6 +549,7 @@ describe("#1872 V10: a folder made by an owner step that then timed out is not r
       const result = run("restore-transaction", shims, folder, { env: LIMIT });
       expect(result.hung).toBe(false);
       expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+      expectShimEnded(shims, STALL_SECONDS);
       expect(result.stdout).toContain("execute action=restore-transaction resolves=staging-evidence-present result=failed");
       expect(orbitLines(result).some((line) => /timed out/u.test(line)), result.stderr.slice(0, 1500)).toBe(true);
       expect(mkCalls(shims, /orbit-repair-recovery/u), "the folder was made again under a new name").toHaveLength(1);
@@ -564,6 +567,7 @@ describe("#1872 V10: a folder made by an owner step that then timed out is not r
       const result = run("credential checkpoint", shims, folder, { env: LIMIT });
       expect(result.hung).toBe(false);
       expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+      expectShimEnded(shims, STALL_SECONDS);
       expect(result.stdout).not.toContain(ACTIONS["credential checkpoint"].done);
       expect(orbitLines(result).some((line) => /timed out/u.test(line)), result.stderr.slice(0, 1500)).toBe(true);
       expect(mkCalls(shims, /orbit-repair-checkpoint/u), "the folder was made again under a new name").toHaveLength(1);

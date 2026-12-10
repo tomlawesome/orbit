@@ -365,7 +365,6 @@ describe("#1723 artifact keep times", () => {
     "4 hours": ["build_image"],
     "90 days": ["build_launcher"],
     never: ["record_image", "sign_evidence"],
-    "1 year": ["launch_timing"],
   };
   const cases = Object.entries(keep).flatMap(([value, jobs]) => jobs.map((job) => [job, value]));
 

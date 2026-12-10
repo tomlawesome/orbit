@@ -5,6 +5,7 @@ import { fixtureApi } from "../support/fixture-api.mjs";
 import { INBOX_FIXTURE } from "../../web/src/lib/data/fixtures/inbox.js";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
 import { subscribeWake } from "$lib/pocket/wake.js";
+import { holds, nextTurn, until } from "../../scripts/test-wait.mjs";
 
 /*
  * THE INBOX ON A PHONE (#1120, proposal §2.6), mounted in happy-dom over the
@@ -95,9 +96,9 @@ describe("the inbox on a phone, mounted", () => {
     await loader.mount(PAGE);
     const { flushSync } = await runtime();
     /** Lets promises and timers at zero run, then draws what they changed. */
-    const settle = async () => { await new Promise((done) => setTimeout(done, 0)); flushSync(); };
+    const settle = async () => { await nextTurn(); flushSync(); };
     /* the page reads the inbox in its own onMount: the card is the proof it landed in the pocket's component */
-    await vi.waitFor(() => expect(document.querySelector(".pk-inbox .p-row, .pk-inbox .p-card:not([aria-busy])")).not.toBeNull());
+    await until("document.querySelector(\".pk-inbox .p-row, .pk-inbox .p-card:not([aria-busy])\") not to be null", holds(() => expect(document.querySelector(".pk-inbox .p-row, .pk-inbox .p-card:not([aria-busy])")).not.toBeNull()));
     await settle();
     return { api, seen, wakes, settle, dryRuns };
   }
@@ -114,7 +115,7 @@ describe("the inbox on a phone, mounted", () => {
     expect(button("tap again to add Home insurance renewal to your orbit")).not.toBeNull();
     expect(seen.approvals).toHaveLength(0);
     click(button("tap again to add Home insurance renewal to your orbit"));
-    await vi.waitFor(() => expect(seen.approvals).toHaveLength(1));
+    await until("seen.approvals to have length 1", holds(() => expect(seen.approvals).toHaveLength(1)));
     expect(seen.approvals[0]).toMatchObject({
       sectionId: "s-home", action: "create_separate", attachmentIds: ["a-1"],
       source: { kind: "mailbox_draft", receiptId: "r-insurance", draftVersion: 3 },
@@ -137,7 +138,7 @@ describe("the inbox on a phone, mounted", () => {
     });
     click(button("review & amend →"));
     const sheet = () => /** @type {HTMLElement} */ (document.querySelector('[role="dialog"]'));
-    await vi.waitFor(() => expect(sheet()?.querySelector("input")).not.toBeNull());
+    await until("sheet()?.querySelector(\"input\") not to be null", holds(() => expect(sheet()?.querySelector("input")).not.toBeNull()));
     await settle();
     expect(sheet().textContent).toContain("Review & amend");
     const field = (/** @type {string} */ label) => /** @type {HTMLInputElement} */ (
@@ -150,10 +151,10 @@ describe("the inbox on a phone, mounted", () => {
     expect([...sheet().querySelectorAll("button")].find((el) => el.textContent?.trim() === "renewal")).toBeUndefined();
     /* The section has no default (#1058): nothing is sent until one is chosen. */
     const go = /** @type {HTMLElement} */ (sheet().querySelector(".rv-go"));
-    await vi.waitFor(() => {
+    await until("the go button is disabled and the sheet says a section must be chosen", holds(() => {
       expect(go.getAttribute("aria-disabled")).toBe("true");
       expect(sheet().textContent).toContain("not yet — choose a section");
-    });
+    }));
     click(chip("Services"));
     await settle();
     const provider = field("provider");
@@ -161,11 +162,11 @@ describe("the inbox on a phone, mounted", () => {
     provider.value = "Harbour Mutual plc";
     provider.dispatchEvent(new Event("input", { bubbles: true }));
     /* the condition: the stub has answered the dry run this edit asked */
-    await vi.waitFor(() => expect(dryRuns.answered).toBeGreaterThan(asked));
+    await until("the stub to answer this edit's dry run", holds(() => expect(dryRuns.answered).toBeGreaterThan(asked)));
     await settle();
-    await vi.waitFor(() => expect(go.getAttribute("aria-disabled")).not.toBe("true"));
+    await until("go.getAttribute(\"aria-disabled\") not to be \"true\"", holds(() => expect(go.getAttribute("aria-disabled")).not.toBe("true")));
     click(go);
-    await vi.waitFor(() => expect(seen.approvals).toHaveLength(1));
+    await until("seen.approvals to have length 1", holds(() => expect(seen.approvals).toHaveLength(1)));
     expect(seen.approvals[0].sectionId).toBe("s-services");
     /* The sheet sends the cost as typed and the item's kind, for the engine
        to read and map (ADR-0034, #1325). */
@@ -187,9 +188,9 @@ describe("the inbox on a phone, mounted", () => {
     click(button("Add Home insurance renewal to your orbit"));
     await settle();
     click(button("tap again to add Home insurance renewal to your orbit"));
-    await vi.waitFor(() => expect(seen.approvals).toHaveLength(1));
+    await until("seen.approvals to have length 1", holds(() => expect(seen.approvals).toHaveLength(1)));
     expect(seen.approvals[0]).toEqual({ ...PAIR.request, operationId: PAIR.operationId });
-    await vi.waitFor(() => expect(wakes).toContain("added to your orbit · Home insurance renewal"));
+    await until("wakes to contain \"added to your orbit · Home insurance renewal\"", holds(() => expect(wakes).toContain("added to your orbit · Home insurance renewal")));
     expect(wakes.join(" ")).not.toContain("earlier approval");
   });
 
@@ -224,25 +225,25 @@ describe("the inbox on a phone, mounted", () => {
   it("#1584 web-wr9-1: the sheet over a pending pair adds plainly, sends the pair verbatim and closes", async () => {
     const { seen, wakes, settle } = await mountInbox(reportPair(() => true));
     click(button("review & amend →"));
-    await vi.waitFor(() => expect(dialog()?.textContent).toContain("finishing your earlier approval"));
+    await until("dialog()?.textContent to contain \"finishing your earlier approval\"", holds(() => expect(dialog()?.textContent).toContain("finishing your earlier approval")));
     await settle();
     const sheet = /** @type {HTMLElement} */ (dialog());
     expect(sheet.textContent).toContain("Review & amend");
     /* no form: nothing here could be amended */
     expect([...sheet.querySelectorAll("label")].some((el) => el.textContent?.trim().startsWith("name"))).toBe(false);
     click([...sheet.querySelectorAll("button")].find((el) => el.textContent?.trim() === "add to orbit") ?? null);
-    await vi.waitFor(() => expect(seen.approvals).toHaveLength(1));
+    await until("seen.approvals to have length 1", holds(() => expect(seen.approvals).toHaveLength(1)));
     expect(seen.approvals[0]).toEqual(REPLAY_BODY);
-    await vi.waitFor(() => expect(wakes).toContain("added to your orbit · Home insurance renewal"));
+    await until("wakes to contain \"added to your orbit · Home insurance renewal\"", holds(() => expect(wakes).toContain("added to your orbit · Home insurance renewal")));
     expect(wakes.join(" ")).not.toContain("earlier approval");
-    await vi.waitFor(() => expect(dialog()).toBeNull());
+    await until("dialog() to be null", holds(() => expect(dialog()).toBeNull()));
   });
 
   it("#1584 web-wr9-3: an amendment the engine replayed says so, not 'added', and the sheet closes", async () => {
     /* the sheet's own check finds no pair; one has appeared by the time the approval reads the review */
     const { seen, wakes, settle, dryRuns } = await mountInbox(reportPair((call) => call > 1));
     click(button("review & amend →"));
-    await vi.waitFor(() => expect(dialog()?.querySelector("input")).not.toBeNull());
+    await until("dialog()?.querySelector(\"input\") not to be null", holds(() => expect(dialog()?.querySelector("input")).not.toBeNull()));
     await settle();
     const sheet = /** @type {HTMLElement} */ (dialog());
     click([...sheet.querySelectorAll("button")].find((el) => el.textContent?.includes("Services")) ?? null);
@@ -252,17 +253,17 @@ describe("the inbox on a phone, mounted", () => {
     const asked = dryRuns.answered;
     provider.value = "Harbour Mutual plc";
     provider.dispatchEvent(new Event("input", { bubbles: true }));
-    await vi.waitFor(() => expect(dryRuns.answered).toBeGreaterThan(asked));
+    await until("the stub to answer this edit's dry run", holds(() => expect(dryRuns.answered).toBeGreaterThan(asked)));
     await settle();
     const go = /** @type {HTMLElement} */ (sheet.querySelector(".rv-go"));
-    await vi.waitFor(() => expect(go.getAttribute("aria-disabled")).not.toBe("true"));
+    await until("go.getAttribute(\"aria-disabled\") not to be \"true\"", holds(() => expect(go.getAttribute("aria-disabled")).not.toBe("true")));
     click(go);
-    await vi.waitFor(() => expect(seen.approvals).toHaveLength(1));
+    await until("seen.approvals to have length 1", holds(() => expect(seen.approvals).toHaveLength(1)));
     /* the pair verbatim: its section is s-home, not the s-services chosen here */
     expect(seen.approvals[0]).toEqual(REPLAY_BODY);
-    await vi.waitFor(() => expect(wakes.some((words) => words.includes("earlier approval"))).toBe(true));
+    await until("wakes.some((words) => words.includes(\"earlier approval\")) to be true", holds(() => expect(wakes.some((words) => words.includes("earlier approval"))).toBe(true)));
     expect(wakes.some((words) => words.includes("added to your orbit"))).toBe(false);
-    await vi.waitFor(() => expect(dialog()).toBeNull());
+    await until("dialog() to be null", holds(() => expect(dialog()).toBeNull()));
   });
 
   it("a failed arrival the server lets go opens on a tap to remove; one it keeps has none", async () => {
@@ -297,7 +298,7 @@ describe("the inbox on a phone, mounted", () => {
     click(button("Remove the message from 09 Aug"));
     await settle();
     click(button("tap again to remove the message from 09 Aug"));
-    await vi.waitFor(() => expect(seen.discards).toEqual(["r-gone"]));
+    await until("seen.discards to equal [\"r-gone\"]", holds(() => expect(seen.discards).toEqual(["r-gone"])));
   });
 
   /*
@@ -353,7 +354,7 @@ describe("the inbox on a phone, mounted", () => {
     await settle();
     expect(seen.approvals, "one tap only arms").toHaveLength(0);
     click(resting("Add without it"));
-    await vi.waitFor(() => expect(seen.approvals).toHaveLength(1));
+    await until("seen.approvals to have length 1", holds(() => expect(seen.approvals).toHaveLength(1)));
     expect(seen.approvals[0]).toMatchObject({ source: { receiptId: "r-insurance" } });
     expect(seen.discards).toEqual([]);
   });
@@ -364,7 +365,7 @@ describe("the inbox on a phone, mounted", () => {
     await settle();
     expect(seen.discards, "one tap only arms").toEqual([]);
     click(resting("Discard everything"));
-    await vi.waitFor(() => expect(seen.discards).toEqual(["r-insurance"]));
+    await until("seen.discards to equal [\"r-insurance\"]", holds(() => expect(seen.discards).toEqual(["r-insurance"])));
     expect(seen.approvals).toHaveLength(0);
   });
 });
