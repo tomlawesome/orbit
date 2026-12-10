@@ -39,7 +39,7 @@ async function openDue(page) {
   await page.goto(`${APP}/create`, { waitUntil: "load" });
   await page.getByRole("textbox", { name: "name", exact: true }).fill("Date sheet proving");
   await page.locator('[id$="-due"]').click();
-  const sheet = page.getByRole("dialog", { name: /^Choose due date/i });
+  const sheet = page.getByRole("dialog", { name: /^Choose key date/i });
   await expect(sheet.getByRole("grid")).toBeVisible();
   await expect(sheet).toHaveAttribute("data-settled", ""); // the slide up has finished (#1964)
   return sheet;
@@ -84,7 +84,7 @@ test.describe("the phone due-date sheet is the desk calendar (#1468)", () => {
     const sheet = await openDue(page);
     const dueBack = await style(sheet, "backgroundColor");
     expect(dueBack, "the two sheets share one background").toBe(remindBack);
-    for (const [name, back] of [["due date", dueBack], ["Reminders", remindBack]]) {
+    for (const [name, back] of [["key date", dueBack], ["Reminders", remindBack]]) {
       expect(alpha(back), `${name} sheet is opaque`).toBe(1);
       expect(luminance(channels(back)), `${name} sheet is dark`).toBeLessThan(0.05);
     }
@@ -142,7 +142,7 @@ test.describe("the phone due-date sheet is the desk calendar (#1468)", () => {
     await sheet.locator(`[data-iso="${iso}"]`).click();
     await expect(sheet).toHaveCount(0);
     await page.locator('[id$="-due"]').click();
-    const again = page.getByRole("dialog", { name: /^Choose due date/i });
+    const again = page.getByRole("dialog", { name: /^Choose key date/i });
     await expect(again.locator(".day.chosen")).toHaveAttribute("data-iso", iso);
     const long = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "long", year: "numeric", timeZone: "UTC" }).format(ahead);
     /* a phone has no hover: park the mouse the last pick left, which now sits over another day */
