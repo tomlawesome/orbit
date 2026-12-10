@@ -1124,7 +1124,8 @@
          lands on the page behind as well. Escape and close · esc are the
          keyboard's, so it needs no key handler of its own. -->
     <div class="pk-chscrim" aria-hidden="true" onclick={() => modes.closeChooser(false)}></div>
-    <ChooserCard ask={chooserAsk} layout="sheet" onpick={acts.pickChoice} onclose={() => modes.closeChooser(true)} />
+    <ChooserCard ask={chooserAsk} layout="sheet" onpick={acts.pickChoice} onclose={() => modes.closeChooser(true)}
+                 onsettings={modes.edit.choosing?.key === "reminders" ? () => modes.edit.useSettings() : undefined} />
   </div>
 {/if}
 

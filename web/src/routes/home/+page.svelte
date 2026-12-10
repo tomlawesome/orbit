@@ -2002,6 +2002,7 @@
       {#if chooserAsk}
         <div class="chseat" class:sheet={!wide} data-chooser-card>
           <ChooserCard ask={chooserAsk} layout={wide ? "beside" : "sheet"} onpick={acts.pickChoice}
+                       onsettings={modes.edit.choosing?.key === "reminders" ? () => modes.edit.useSettings() : undefined}
                        onclose={() => modes.closeChooser(true)} />
         </div>
       {/if}

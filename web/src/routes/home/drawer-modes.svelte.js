@@ -35,6 +35,7 @@ import { dryRunner } from "$lib/data/dry-run.js";
 import { askCommand } from "$lib/data/workspace.js";
 import { EditSession } from "$lib/editing/edit-session.svelte.js";
 import { chooserAskOf, draftOf } from "$lib/editing/item-draft.js";
+import { memberPair } from "$lib/editing/member-pair.svelte.js";
 import { createDiscardGuard, rowsChanged } from "./discard-guard.js";
 
 /**
@@ -50,6 +51,8 @@ import { createDiscardGuard, rowsChanged } from "./discard-guard.js";
 export class DrawerModes {
   /** @type {EditSession} */
   edit;
+  /** The viewing member's Settings warnings, for a blank reminders row (#2084). */
+  pair = memberPair;
   /** @type {CompleteDraft | null} */
   completing = $state(null);
   /** @type {string | null} */
@@ -85,7 +88,8 @@ export class DrawerModes {
    */
   constructor({ save, onchoose = () => {} }) {
     this.#onchoose = onchoose;
-    this.edit = new EditSession({ save, onchoose });
+    this.pair.reset();
+    this.edit = new EditSession({ save, onchoose, settingsDays: () => this.pair.lit });
     /* The preview follows the completion: closed, it stops and clears; a new
        item asks now; a new date clears at once and asks after the pause. */
     $effect(() => {
@@ -131,7 +135,11 @@ export class DrawerModes {
    */
   askOf(sections, today) {
     const { choosing, draft } = this.edit;
-    if (choosing && draft) return chooserAskOf(choosing, draft, sections, today);
+    if (choosing && draft) {
+      const { pair } = this;
+      return chooserAskOf(choosing, draft, sections, today,
+        { state: pair.state === "idle" ? "loading" : pair.state, days: pair.days, retry: () => pair.load() });
+    }
     const foot = this.foot;
     if (!foot) return null;
     if (foot.key === "done") {

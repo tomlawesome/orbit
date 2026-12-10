@@ -18,6 +18,7 @@
   import { every, longDate, money, tminus } from "$lib/format.js";
   import { HELD_WORD } from "$lib/data/workspace.js";
   import { importanceWords } from "$lib/editing/importance.js";
+  import { remindersWords, settingsWords } from "$lib/editing/item-draft.js";
   import { DAMAGED, LOCKED, NOTES_WORDS, REFERENCE_WORDS, fieldState, itemLocked } from "$lib/data/metadata-status.js";
 
   /**
@@ -60,6 +61,8 @@
      the rows, or asking for a completion (drawer-modes.svelte.js). */
   const modes = $derived(acts.modes);
   const mode = $derived(modes.edit.id === row.id ? "edit" : modes.completing?.id === row.id ? "complete" : "read");
+  /* #2084: the read view's blank reminders row names the member's Settings, read once per open drawer */
+  $effect(() => { modes.pair?.ensure(); });
   const snoozing = $derived(modes.foot?.key === "snooze" && modes.id === row.id);
   /* round 8: the section and type words wear their own colour */
   const sectionOpt = $derived(sectionColourOf(acts.sections.find((one) => one.id === detail?.sectionId)));
@@ -107,10 +110,13 @@
     {:else if referenceState === LOCKED}
       <div class="kv"><span>reference</span><b class="locked">{REFERENCE_WORDS[LOCKED]}</b></div>
     {/if}
-    {#if detail.reminderDays?.length}
-      <div class="kv"><span>reminders</span>
-        <b>{detail.reminderDays.map((d) => `${d}d before`).join(" · ")}</b></div>
-    {/if}
+    <!-- #2084: always drawn; blank reads whose warnings apply, in the quiet ink -->
+    <div class="kv"><span>reminders</span>
+      {#if detail.reminderDays?.length}
+        <b>{remindersWords(detail.reminderDays)}</b>
+      {:else}
+        <b class="quiet">{settingsWords(modes.pair?.known)}</b>
+      {/if}</div>
     <!-- #1319 (owner, 2026-10-08): notes above documents. -->
     {#if detail.notes}
       <h2>notes</h2>
