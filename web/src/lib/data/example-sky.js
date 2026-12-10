@@ -40,17 +40,17 @@ const SECTIONS = [
  * @param {string} today
  */
 export function exampleHouseholdOf(today) {
-  /* A view without a usable `today` must not take the whole settings page down with it: the example falls back to the
-     current UTC day, so the preview still draws. */
-  const day = typeof today === "string" && /^\d{4}-\d{2}-\d{2}$/u.test(today) ? today : new Date().toISOString().slice(0, 10);
-  const [y, m, d] = day.split("-").map(Number);
+  /* A view without a usable `today` must not take the whole settings page down with it. Today is the engine's, never
+     the browser clock's (#1337), so with none the example has nothing to place and draws only its sun. */
+  const usable = typeof today === "string" && /^\d{4}-\d{2}-\d{2}$/u.test(today);
+  const [y, m, d] = usable ? today.split("-").map(Number) : [0, 0, 0];
   return {
     id: "example", name: "Example home", sections: SECTIONS,
-    items: EXAMPLE_SKY.map((one) => ({
+    items: usable ? EXAMPLE_SKY.map((one) => ({
       id: one.id, title: one.title, sectionId: SECTIONS.find((s) => s.name === one.section)?.id, status: "active",
       dueDate: new Date(Date.UTC(y, m - 1, d + one.days)).toISOString().slice(0, 10),
       costMinor: one.costMinor, currency: one.currency, recurrenceMonths: one.recurrenceMonths,
       importance: one.importance, reminderDays: one.reminderDays,
-    })),
+    })) : [],
   };
 }
