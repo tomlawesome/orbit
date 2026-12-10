@@ -288,9 +288,12 @@ gate and it signs the evidence; the steps after it only avoid repeating that.
    manifest is written. `publish_channel` moves the GitLab `preview` tag to the
    hotfix image: it finds the tested commit as promote-stable does (the second
    parent, with an identical tree), and runs the same verifier for it. On this
-   second-parent path `publish_channel` does not run `verify-release-manifest.sh`,
-   because no manifest is made for the merge commit; the hotfix tip's signed
-   manifest is checked again at stable promotion. GHCR's
+   second-parent path `publish_channel` fetches the tested commit's signed release
+   manifest and `.sig` by commit (with the job token), verifies them with
+   `verify-release-manifest.sh`, and requires the manifest's `imageDigest` to equal
+   the digest being tagged; a miss refuses before the tag is made. Stable
+   promotion then checks the manifest's digest and `updateFrom` (its signature
+   check is tracked in #2097). GHCR's
    `preview` already moved on the hotfix push, so nothing is done there.
 4. **Merge `preview` into `main`.** `promote_stable` follows identical-tree
    second parents up to three hops: `main`, then the preview merge commit (no

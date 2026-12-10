@@ -175,7 +175,10 @@ image's source-branch label), so the evidence's digest, policy-version and
 seven-day checks all apply. No new evidence is minted and no `sha-<merge
 commit>` tag is made; the merge commit is never itself validated, and the
 tree-identity check is what lets the tip's evidence stand for it. The verifier
-gains no "accept mismatch" mode. Owner decisions 70a and 71a.
+gains no "accept mismatch" mode. On the second-parent path, `publish_channel`
+also verifies the tested commit's signed release manifest (fetched by commit
+with the job token), and its `imageDigest` must equal the tagged digest. Owner
+decisions 70a and 71a.
 
 ## Consequences
 

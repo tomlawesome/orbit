@@ -20,7 +20,9 @@
 # has no evidence file, because the skipped record_image made none. The digest is
 # then the one `sha-<second parent>` names, for a merge commit whose tree equals
 # that parent's, and the verifier judges the parent against the image's own
-# source-branch label. The verifier is unchanged and nothing is signed here.
+# source-branch label. The verifier is unchanged and nothing is signed here; the tested
+# commit's own signed manifest is fetched by commit (CI_JOB_TOKEN) and verified,
+# and its imageDigest must equal the digest being tagged.
 #
 # The tag is created registry-side with `docker buildx imagetools create`: no
 # bytes move, so the digest cannot change between validation and publication.
@@ -222,14 +224,37 @@ node scripts/supply-chain-policy.mjs validate --policy "${ORBIT_SUPPLY_CHAIN_POL
 # one failing refuses publication the same way a failing cheap check above
 # does.
 manifest_file="${ORBIT_RELEASE_MANIFEST_FILE:-.orbit-supply-chain/orbit-release-manifest.json}"
-if [[ "$from_second_parent" == "true" && ! -f "$manifest_file" ]]; then
-  # No release manifest is made for the merge commit (#2066): the hotfix
-  # branch's own pipeline signed the one for this image, and nothing here may
-  # mint another. The attestation above is still verified.
-  printf 'publish-channel: no release manifest for the merge commit; the hotfix tip %s carries its own signed manifest\n' "${tested_commit:0:7}" >&2
-else
-  bash "${ORBIT_VERIFY_MANIFEST_SCRIPT:-${repo_root}/scripts/ci/verify-release-manifest.sh}" \
-    "$manifest_file"
+manifest_sig=""
+fetched_dir=""
+if [[ "$from_second_parent" == "true" ]]; then
+  # The merge commit has no manifest of its own (#2066); the tested commit's
+  # record_image signed one, which is fetched by commit (its branch is gone)
+  # with the job token alone, from a mode-600 header file, never on argv.
+  : "${CI_JOB_TOKEN:?CI_JOB_TOKEN is not set; this script must run inside a GitLab CI job}"
+  : "${CI_API_V4_URL:?CI_API_V4_URL is not set; this script must run inside a GitLab CI job}"
+  : "${CI_PROJECT_ID:?CI_PROJECT_ID is not set; this script must run inside a GitLab CI job}"
+  fetched_dir="$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/publish-channel-manifest.XXXXXX")" ||
+    fail "could not create a folder for the tested commit's manifest"
+  trap 'rm -rf -- "$fetched_dir"' EXIT
+  (umask 077 && printf 'JOB-TOKEN: %s\n' "$CI_JOB_TOKEN" > "${fetched_dir}/header") ||
+    fail "could not write the token header file"
+  bash "${repo_root}/scripts/ci/fetch-tested-manifest.sh" "$tested_commit" "$fetched_dir" "${fetched_dir}/header" "$digest" ||
+    fail "the signed release manifest of the tested commit ${tested_commit} could not be fetched, so it is not published"
+  manifest_file="${fetched_dir}/orbit-release-manifest.json"
+  manifest_sig="${manifest_file}.sig"
+fi
+bash "${ORBIT_VERIFY_MANIFEST_SCRIPT:-${repo_root}/scripts/ci/verify-release-manifest.sh}" \
+  "$manifest_file" ${manifest_sig:+"$manifest_sig"}
+if [[ "$from_second_parent" == "true" ]]; then
+  # The manifest must describe exactly the image being tagged.
+  manifest_digest="$(node -e '
+    try {
+      const doc = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+      process.stdout.write(typeof doc.imageDigest === "string" ? doc.imageDigest : "");
+    } catch {}
+  ' -- "$manifest_file")"
+  [[ "$manifest_digest" == "$digest" ]] ||
+    fail "the tested commit's signed release manifest has imageDigest '${manifest_digest:-<none>}', not the digest being tagged (${digest})"
 fi
 
 # --- Publication: the tag is the only thing this script creates ------------
