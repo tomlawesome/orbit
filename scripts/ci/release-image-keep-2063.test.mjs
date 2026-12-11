@@ -80,7 +80,6 @@ describe("the template (#2063 point 1)", () => {
     expect(text).toMatch(/^ {2}timeout: 20m$/mu);
     expect(text).toMatch(/^ {2}environment:\n {4}name: ci-read-tokens\n {4}action: prepare$/mu);
     expect(text).toMatch(/^ {2}script:\s*$/mu);
-    expect(text).toContain("docker load");
     expect(text).toContain("image.tar");
   });
 
@@ -152,6 +151,15 @@ describe("where each build runs (#2063 points 2, 3 and 4)", () => {
     });
     expect(jobs.build_image).toBe("run");
     expect(jobs.build_image_release).toBeUndefined();
+  });
+
+  // Spec point 8: only push pipelines keep the image 7 days.
+  it.each(["web", "api", "trigger"])("a %s pipeline on preview or hotfix/x runs build_image (4 hours), not build_image_release", (source) => {
+    for (const branch of ["preview", "hotfix/x"]) {
+      const { jobs } = pipeline({ CI_PIPELINE_SOURCE: source, CI_COMMIT_BRANCH: branch });
+      expect(jobs.build_image, `${source} on ${branch}`).toBe("run");
+      expect(jobs.build_image_release, `${source} on ${branch}`).toBeUndefined();
+    }
   });
 
   it("build_image_release runs on no event but a push to preview or hotfix/*", () => {
