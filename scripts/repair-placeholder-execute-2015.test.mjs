@@ -1,9 +1,9 @@
-import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { RUNNING, STOPPED, runOwner } from "./repair-owner-fixtures.mjs";
-import { UID, privShims } from "./repair-priv-shims.mjs";
+import { UID, privShims, realTool } from "./repair-priv-shims.mjs";
 import { composeUpCalls, makeFixture, runRepair, runRepairBetweenPlanAndExecute, scratchDir } from "./repair-test-harness.mjs";
 
 // Issue #2015, design ruling section 4 and tests E1-E7, with the owner's answer O1a (note 84196):
@@ -114,6 +114,63 @@ describe("repair.sh --execute: restore-secret-placeholder in the safe batch (#20
     expect(lines(result.stderr)).toContain(
       `Orbit repair: restore-secret-placeholder: ${secretsDir(targetDir)}/oidc-client-secret appeared while it was being put back (a file, a link or a folder), so nothing was written over it.`,
     );
+    expectNoServiceChange(result, restartLogPath);
+  });
+
+  it("E4b. a file appears after the absence check but before the owner's move: contents untouched, temporary file removed, appeared line, failed", async () => {
+    const targetDir = folderWithoutFile();
+    const restartLogPath = join(scratchDir(), "restart.log");
+    // A mv ahead on PATH that plants the file just before the real no-clobber move runs: the seam between step 4 and step 6.
+    const fakeBin = scratchDir("orbit-e4b-bin-");
+    writeFileSync(
+      join(fakeBin, "mv"),
+      `#!/usr/bin/env bash\nfor a in "$@"; do last="$a"; done\nif [[ "$*" == *-nT* && "$last" == */oidc-client-secret ]]; then printf 'provider-secret-do-not-touch\\n' > "$last"; chmod 600 "$last"; fi\nexec '${realTool("mv")}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    const result = await runRepairBetweenPlanAndExecute(
+      targetDir,
+      ["--execute", "--safe-only"],
+      { ...running(restartLogPath), env: { PATH: `${fakeBin}:${process.env.PATH}` } },
+      () => {},
+    );
+    const out = result.stderr + result.stdout;
+    expect(lines(result.stdout).filter((line) => /^execut(e|ion) /u.test(line)), out).toEqual([
+      FAILED_LINE,
+      "execution result=failed done=0 failed=1",
+    ]);
+    expect(result.status, out).toBe(4);
+    expect(readFileSync(secretPath(targetDir), "utf8"), out).toBe("provider-secret-do-not-touch\n");
+    expect(stagingLeft(targetDir)).toEqual([]);
+    expect(lines(result.stderr)).toContain(
+      `Orbit repair: restore-secret-placeholder: ${secretsDir(targetDir)}/oidc-client-secret appeared while it was being put back (a file, a link or a folder), so nothing was written over it.`,
+    );
+    expectNoServiceChange(result, restartLogPath);
+  });
+
+  it.each([
+    ["mode 755", (dir) => chmodSync(dir, 0o755)],
+    [
+      "a symlink",
+      (dir) => {
+        const real = `${dir}-real`;
+        renameSync(dir, real);
+        symlinkSync(real, dir);
+      },
+    ],
+  ])("step 2. the secrets folder becomes %s after the plan: refused, nothing changed, no file, failed", async (_label, change) => {
+    const targetDir = folderWithoutFile();
+    const restartLogPath = join(scratchDir(), "restart.log");
+    const result = await runRepairBetweenPlanAndExecute(targetDir, ["--execute", "--safe-only"], running(restartLogPath), () => change(secretsDir(targetDir)));
+    const out = result.stderr + result.stdout;
+    expect(lines(result.stdout).filter((line) => /^execut(e|ion) /u.test(line)), out).toEqual([
+      FAILED_LINE,
+      "execution result=failed done=0 failed=1",
+    ]);
+    expect(result.status, out).toBe(4);
+    expect(lines(result.stderr)).toContain(
+      `Orbit repair: restore-secret-placeholder refused, nothing was changed: ${secretsDir(targetDir)} is not a real owner-only folder.`,
+    );
+    expect(readdirSync(`${secretsDir(targetDir)}/`).filter((n) => n === "oidc-client-secret" || n.startsWith(".installing."))).toEqual([]);
     expectNoServiceChange(result, restartLogPath);
   });
 
