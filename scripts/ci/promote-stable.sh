@@ -27,6 +27,13 @@
 # evidence check and the GitLab tag all use that tested commit, and the tag
 # message records the branch it was tested on for release-on-tag.yml.
 #
+# A rerun (#2065): when the Git tag named by the image's version already exists
+# at the tested commit, the version-vs-calculator check is skipped (the
+# calculator would return the next version), every other check still runs, and
+# the script exits 0 with "resuming, nothing left to do" once GHCR's version and
+# latest tags hold the tested digest, writing nothing. The tag at any other
+# commit, or GHCR's version tag missing or elsewhere, is refused.
+#
 # Called by the manual `promote_stable` job in .gitlab-ci.yml; see that job
 # for when it may run and what it installs first. Kept as its own script
 # rather than inline YAML so it can be unit tested against stub
@@ -275,9 +282,26 @@ git fetch --tags "$remote" \
   "+refs/heads/preview:refs/remotes/${remote}/preview" \
   "+refs/heads/hotfix/*:refs/remotes/${remote}/hotfix/*"
 
-expected_version="$(run_node scripts/calculate-version.mjs --channel "${channel}")"
-[[ "${version}" == "${expected_version}" ]] ||
-  fail "Embedded version ${version} does not match calculated version ${expected_version}."
+# A tag named exactly the embedded version at the tested commit is a rerun
+# after the tag step went through (#2065, an idempotent retry): the calculator
+# below would now return the NEXT version, so the version check is skipped, and
+# the rest of the script finishes the job once GHCR is shown to hold the tested
+# digest. The tag at any other commit is a shipped release and is refused here,
+# before any registry login. This is the one tag check; `tag_done` carries it on.
+tag_done=false
+if tag_refs="$(git ls-remote --exit-code --tags "$remote" "refs/tags/${version}" "refs/tags/${version}^{}" 2> /dev/null)"; then
+  # An annotated tag lists its tag object and, peeled (^{}), its commit.
+  tag_commit="$(awk -v p="refs/tags/${version}^{}" '$2 == p { print $1 }' <<< "$tag_refs")"
+  [[ -n "$tag_commit" ]] || tag_commit="$(awk -v p="refs/tags/${version}" '$2 == p { print $1 }' <<< "$tag_refs")"
+  [[ "$tag_commit" == "$tested_commit" ]] ||
+    fail "tag ${version} already exists on GitLab at ${tag_commit:-<unknown>}, not the tested commit ${tested_commit}; refusing to overwrite a shipped release"
+  tag_done=true
+  printf 'promote-stable: tag %s already exists at the tested commit %s; version check skipped for the rerun\n' "$version" "$tested_commit"
+else
+  expected_version="$(run_node scripts/calculate-version.mjs --channel "${channel}")"
+  [[ "${version}" == "${expected_version}" ]] ||
+    fail "Embedded version ${version} does not match calculated version ${expected_version}."
+fi
 
 # A tag pushed without notes would fail the GitHub release step after the image
 # is already public, so refuse first, before the registry login (#1704).
@@ -407,19 +431,6 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
   [[ -z "$manifest_dir" ]] || rm -rf "$manifest_dir"
   ((update_path_ok)) ||
     fail "the release manifest's updateFrom does not match the stable tags; run record_image again on the current ${source_branch}"
-fi
-
-# A tag already at the tested commit is a rerun after the tag step went
-# through by hand (#2065): it may finish, once GHCR is shown to hold the tested
-# digest below. A tag anywhere else is a shipped release and is refused.
-tag_done=false
-if tag_refs="$(git ls-remote --exit-code --tags "$remote" "refs/tags/${version}" "refs/tags/${version}^{}" 2> /dev/null)"; then
-  # An annotated tag lists its tag object and, peeled (^{}), its commit.
-  tag_commit="$(awk -v p="refs/tags/${version}^{}" '$2 == p { print $1 }' <<< "$tag_refs")"
-  [[ -n "$tag_commit" ]] || tag_commit="$(awk -v p="refs/tags/${version}" '$2 == p { print $1 }' <<< "$tag_refs")"
-  [[ "$tag_commit" == "$tested_commit" ]] ||
-    fail "tag ${version} already exists on GitLab; refusing to overwrite a shipped release"
-  tag_done=true
 fi
 
 ORBIT_PROMOTION_PHASE=promote \
