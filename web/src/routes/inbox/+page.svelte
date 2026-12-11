@@ -155,7 +155,7 @@
            relay's state. -->
       <section class="group relay">
         <div class="relayhead">
-          <h2><button type="button" class="handle" aria-expanded={relayOpen} aria-controls="relay-drawer" onclick={toggleRelay}>Your relay<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button></h2>
+          <h2><button type="button" class="relayhandle" aria-expanded={relayOpen} aria-controls="relay-drawer" onclick={toggleRelay}>Your relay<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button></h2>
           {#if !relayOpen}
             <div class="closedline" class:back={relayBack}>
               <button class="copy" disabled={!addressUsable(view.relay.address)} onclick={() => view && copyRelayAddress(view.relay.address)}
@@ -167,7 +167,7 @@
             </div>
           {/if}
         </div>
-        <div class="drawer" class:open={relayOpen} id="relay-drawer"><div class="drawerin" inert={!relayOpen}>
+        <div class="relaydrawer" class:open={relayOpen} id="relay-drawer"><div class="drawerin" inert={!relayOpen}>
           <div class="relaybar">
             <div class="dish" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
             <div class="alias">
