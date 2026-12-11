@@ -95,15 +95,9 @@ source "$repo_dir/scripts/ci/door-tree-hash.sh"
 
 upstream_project="ai/orbit-site"
 upstream_ref="main"
-upstream_path="assets/door"
-copy_rel="web/src/lib/door"
-record_rel="web/src/lib/door.upstream.json"
-copy_dir="$repo_dir/$copy_rel"
-record_file="$repo_dir/$record_rel"
 
 upstream_url="${DOOR_IMPORT_UPSTREAM_URL:-https://gitlab.tomlawson.io/${upstream_project}.git}"
 target_branch="${DOOR_IMPORT_TARGET_BRANCH:-dev}"
-branch_prefix="chore/door-import-"
 
 if [[ $# -gt 0 ]]; then
   printf 'import-door: unknown argument %s\n' "$1" >&2
@@ -166,7 +160,7 @@ fi
 
 work_dir="$(new_scratch_dir)"
 fetch_home="$work_dir/home"
-mkdir -p "$fetch_home" "$work_dir/upstream" "$work_dir/new-door"
+mkdir -p "$fetch_home" "$work_dir/upstream"
 isolated_git() {
   GIT_TERMINAL_PROMPT=0 HOME="$fetch_home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git "$@"
 }
@@ -195,13 +189,24 @@ upstream_commit="$(isolated_git -C "$work_dir/upstream" rev-parse FETCH_HEAD)"
 short_sha="${upstream_commit:0:7}"
 log "${upstream_project} ${upstream_ref} is at ${upstream_commit}"
 
+# One source folder of orbit-site, imported on its own: its own copy, record,
+# branch prefix and merge request, so a door update and a words update never
+# share or clobber a branch (#2048). The upstream fetch above is shared. The
+# door is `required`; the 404's words are skipped, with a note, while
+# orbit-site does not publish them.
+#   import_source <label> <issue> <upstream path> <copy dir> <record file> <branch prefix> <required: yes|no>
+import_source() {
+label="$1" issue="$2" upstream_path="$3" copy_rel="$4" record_rel="$5" branch_prefix="$6" required="$7"
+copy_dir="$repo_dir/$copy_rel"
+record_file="$repo_dir/$record_rel"
+mkdir -p "$work_dir/new-$label"
 file_count=0
 while IFS= read -r -d '' entry; do
   meta="${entry%%$'\t'*}"
   path="${entry#*$'\t'}"
   read -r mode type object <<< "$meta"
   if [[ "$type" != "blob" || ( "$mode" != "100644" && "$mode" != "100755" ) ]]; then
-    fail "${upstream_path}/${path#"${upstream_path}/"} is a ${type} (mode ${mode}); the door folder may hold plain files only."
+    fail "${upstream_path}/${path#"${upstream_path}/"} is a ${type} (mode ${mode}); the ${label} folder may hold plain files only."
   fi
   [[ "$path" == "${upstream_path}/"* ]] || fail "upstream path '${path}' is outside ${upstream_path}/"
   rel="${path#"${upstream_path}/"}"
@@ -215,13 +220,17 @@ while IFS= read -r -d '' entry; do
       fail "refusing upstream path '${path}': a component of it is empty, '.', '..' or '.git'."
       ;;
   esac
-  mkdir -p "$work_dir/new-door/$(dirname "$rel")"
-  isolated_git -C "$work_dir/upstream" cat-file blob "$object" > "$work_dir/new-door/$rel"
+  mkdir -p "$work_dir/new-$label/$(dirname "$rel")"
+  isolated_git -C "$work_dir/upstream" cat-file blob "$object" > "$work_dir/new-$label/$rel"
   file_count=$((file_count + 1))
 done < <(isolated_git -C "$work_dir/upstream" ls-tree -r -z --full-tree "$upstream_commit" -- "${upstream_path}/")
+if [[ "$file_count" -eq 0 && "$required" == "no" ]]; then
+  log "${upstream_path}/ is not in ${upstream_project} ${upstream_ref} at ${upstream_commit}; nothing to import for the ${label}."
+  return 0
+fi
 [[ "$file_count" -gt 0 ]] || fail "${upstream_path}/ is empty or missing in ${upstream_project} ${upstream_ref} at ${upstream_commit}."
 
-new_tree="$(door_tree_hash "$work_dir/new-door")"
+new_tree="$(door_tree_hash "$work_dir/new-$label")"
 log "${file_count} files, tree ${new_tree}"
 
 # --- Has anything changed? ---------------------------------------------------
@@ -251,8 +260,8 @@ base_tree="none"
 [[ "$recorded_tree" =~ ^[0-9a-f]{12,}$ ]] && base_tree="${recorded_tree:0:12}"
 branch_name="${branch_prefix}${new_tree:0:12}-on-${base_tree}"
 if [[ "$recorded_tree" == "$new_tree" && "$current_tree" == "$new_tree" ]]; then
-  log "the door is unchanged upstream (tree ${new_tree}); no branch, no merge request."
-  exit 0
+  log "the ${label} is unchanged upstream (tree ${new_tree}); no branch, no merge request."
+  return 0
 fi
 
 # --- Has this door been proposed from this base already? --------------------
@@ -280,19 +289,19 @@ push_git() {
 existing_branch="$(push_git ls-remote --heads "$push_url" "refs/heads/${branch_name}")" ||
   fail "could not list the branches of ${CI_PROJECT_PATH}. Check DOOR_IMPORT_TOKEN's scope (write_repository) and role (Developer)."
 if [[ -n "$existing_branch" ]]; then
-  log "${branch_name} already exists on ${CI_PROJECT_PATH}: this door was proposed from this base already; opening nothing."
-  exit 0
+  log "${branch_name} already exists on ${CI_PROJECT_PATH}: this ${label} was proposed from this base already; opening nothing."
+  return 0
 fi
 older_proposals="$(push_git ls-remote --heads "$push_url" "refs/heads/${branch_prefix}${new_tree:0:12}-on-*")" ||
   fail "could not list the branches of ${CI_PROJECT_PATH}. Check DOOR_IMPORT_TOKEN's scope (write_repository) and role (Developer)."
 while read -r _ ref; do
   [[ -n "$ref" ]] || continue
-  log "${ref#refs/heads/} is an earlier proposal of this door from an older base; close it by hand (decision 12a)."
+  log "${ref#refs/heads/} is an earlier proposal of this ${label} from an older base; close it by hand (decision 12a)."
 done <<< "$older_proposals"
 
 # --- Commit, push, and open the merge request --------------------------------
 
-log "the door changed; proposing ${branch_name}"
+log "the ${label} changed; proposing ${branch_name}"
 
 git -C "$repo_dir" config user.email "door-import@ci.local"
 git -C "$repo_dir" config user.name "door-import"
@@ -300,7 +309,7 @@ git -C "$repo_dir" checkout -q -B "$branch_name"
 
 rm -rf "$copy_dir"
 mkdir -p "$(dirname "$copy_dir")"
-cp -R "$work_dir/new-door" "$copy_dir"
+cp -R "$work_dir/new-$label" "$copy_dir"
 node -e '
   const [file, project, ref, commit, path, tree] = process.argv.slice(1);
   require("node:fs").writeFileSync(file, JSON.stringify({ project, ref, commit, path, tree }, null, 2) + "\n");
@@ -321,16 +330,16 @@ if [[ -n "$left_out" ]]; then
 fi
 if git -C "$repo_dir" diff --cached --quiet; then
   log "nothing differs in git after the copy (a path is ignored?); no branch, no merge request."
-  exit 0
+  return 0
 fi
-git -C "$repo_dir" commit -q -m "Import the door from ${upstream_project} ${short_sha}
+git -C "$repo_dir" commit -q -m "Import the ${label} from ${upstream_project} ${short_sha}
 
 Copies ${upstream_path}/ from ${upstream_project} ${upstream_ref} at
 ${upstream_commit} byte for byte into ${copy_rel}/ and records it in
 ${record_rel}. The copy is never edited here; scripts/ci/check-door-unchanged.sh
 fails if it is.
 
-Opened automatically by the door_import schedule (#1371). Nothing here
+Opened automatically by the door_import schedule (#${issue}). Nothing here
 merges itself.
 
 Cut: risk -- a vendored copy of another project's code is a dependency change and belongs on its own."
@@ -351,7 +360,7 @@ git -C "$repo_dir" push -q "$push_repo" "refs/heads/${branch_name}:refs/heads/${
 push_output="$(push_git -C "$push_repo" push \
   -o merge_request.create \
   -o "merge_request.target=${target_branch}" \
-  -o "merge_request.title=Import the door from ${upstream_project} ${short_sha}" \
+  -o "merge_request.title=Import the ${label} from ${upstream_project} ${short_sha}" \
   -o "merge_request.label=dependencies" \
   -o merge_request.remove_source_branch \
   "$push_url" "refs/heads/${branch_name}:refs/heads/${branch_name}" 2>&1)" || {
@@ -361,13 +370,21 @@ push_output="$(push_git -C "$push_repo" push \
 printf '%s\n' "$push_output" >&2
 # A branch with no merge request is a half-done proposal, and the
 # branch-exists check above would treat it as proposed for ever. Delete the
-# branch this run just pushed so the next run proposes the door again.
+# branch this run just pushed so the next run proposes the ${label} again.
 if push_option_errors="$(printf '%s\n' "$push_output" | grep -F 'Error encountered with push options')"; then
   if push_git -C "$push_repo" push -q "$push_url" ":refs/heads/${branch_name}"; then
     cleanup_note="The branch was removed so the next run proposes it again."
   else
-    cleanup_note="The branch could not be removed: delete ${branch_name} by hand, or the next run will take the door as proposed already."
+    cleanup_note="The branch could not be removed: delete ${branch_name} by hand, or the next run will take the ${label} as proposed already."
   fi
   fail "GitLab accepted ${branch_name} but did not open the merge request: $(printf '%s' "$push_option_errors" | tr -s ' \n' ' '). ${cleanup_note} Check DOOR_IMPORT_TOKEN's role on ${CI_PROJECT_PATH} and the push options."
 fi
 log "pushed ${branch_name}; GitLab opens the merge request into ${target_branch} from the push options."
+}
+
+# The door first, then the 404's words, each from the same starting point: the
+# second branch is cut from where the checkout began, never from the first's.
+start_ref="$(git -C "$repo_dir" symbolic-ref -q --short HEAD || git -C "$repo_dir" rev-parse HEAD)"
+import_source door 1371 assets/door web/src/lib/door web/src/lib/door.upstream.json chore/door-import- yes
+git -C "$repo_dir" checkout -q "$start_ref"
+import_source "404 words" 2048 assets/notfound web/src/lib/notfound web/src/lib/notfound.upstream.json chore/notfound-import- no

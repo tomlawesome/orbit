@@ -7,6 +7,7 @@
   import { createSky, paintCopy, renewCopy } from "./gravity-well.js";
   import { rasteriseSvg } from "$lib/raster.js";
   import { onResizeSettled } from "$lib/resize.js";
+  import words from "$lib/notfound/words.json";
 
   /**
    * Not found — the gravity well (CON-14). The black hole *is* the 0, with the
@@ -28,6 +29,17 @@
    * ("this page fell into a gravity well" for a failed request). Raised on
    * #410.
    */
+  /**
+   * The 404's words, in every language the site offers (#2048): a byte-for-byte
+   * copy of ai/orbit-site's assets/notfound/words.json, never edited here. The
+   * row shows whatever the file holds, in its order, English first. The arrow
+   * is the app's: it follows the words, so it points left in a right-to-left
+   * language. The choice is plain state, so it is gone on the next visit.
+   */
+  const languages = Object.entries(words);
+  let chosen = $state("en");
+  const shown = $derived(words[chosen] ?? words.en);
+
   const isNotFound = $derived(page.status === 404);
   const isServerFault = $derived(page.status >= 500);
 
@@ -671,9 +683,24 @@
 <!-- The page's one heading. The desk well is told by its art and its two
      lines, so there it is read, not seen; on a phone it stands over them at
      28px (proposal §2.19; notfound.css). -->
-<h1 class="offchart">off the chart</h1>
-<div class="line-a">This page fell into a gravity well.</div>
-<div class="line-b"><a href={resolve("/")}>plot a course home &rarr;</a></div>
+<div class="stand">
+  <h1 class="offchart">off the chart</h1>
+  <!-- The line, the link and the language row are one block standing on the
+       bottom edge (#2048), so a longer language grows it upward. Choosing a
+       language only changes this component's state: nothing navigates and the
+       well above is never touched. The choice is not kept. -->
+  <div class="words">
+    <div class="said" lang={chosen} dir={shown.dir === "rtl" ? "rtl" : undefined}>
+      <div class="line-a">{shown.line}</div>
+      <div class="line-b"><a href={resolve("/")}>{shown.link} {shown.dir === "rtl" ? "←" : "→"}</a></div>
+    </div>
+    <ul class="others" aria-label="Languages">
+      {#each languages as [key, entry] (key)}
+        <li lang={key}><button type="button" aria-pressed={key === chosen ? "true" : "false"} onclick={() => (chosen = key)}>{entry.name}</button></li>
+      {/each}
+    </ul>
+  </div>
+</div>
 
 <Grain slope={0.09} />
 

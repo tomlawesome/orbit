@@ -110,13 +110,11 @@ body{background:#04070f}
       width:calc(1600 * var(--kw));height:calc(1000 * var(--kw))}
   .fall,.first{top:calc(50% - 50 * var(--kw) - var(--band) / 2)}
 
-  .offchart{position:fixed;left:var(--p-gutter);right:var(--p-gutter);width:auto;height:auto;margin:0;
-      overflow:visible;clip:auto;white-space:normal;z-index:3;text-align:center;
-      bottom:calc(env(safe-area-inset-bottom, 0px) + 142px);
+  .offchart{position:static;width:auto;height:auto;margin:0 0 14px;
+      overflow:visible;clip:auto;white-space:normal;text-align:center;
       font:600 var(--p-type-title)/var(--p-type-title-lh) var(--display);letter-spacing:.01em;color:var(--ink)}
-  .line-a{left:var(--p-gutter);right:var(--p-gutter);bottom:calc(env(safe-area-inset-bottom, 0px) + 104px);
-      font-size:.9375rem;letter-spacing:.04em;line-height:1.4}
-  .line-b{bottom:calc(env(safe-area-inset-bottom, 0px) + 36px);font-size:var(--p-type-meta);letter-spacing:.1em}
+  .line-a{font-size:.9375rem;letter-spacing:.04em;line-height:1.4}
+  .line-b{font-size:var(--p-type-meta);letter-spacing:.1em}
   .line-b a{display:inline-flex;align-items:center;justify-content:center;min-height:var(--p-hit);
       padding:0 22px;border:1px solid color-mix(in srgb,var(--accent) 55%,transparent);border-radius:99px;
       background:rgba(4,7,15,.55)}
@@ -164,4 +162,43 @@ body{background:#04070f}
       border-radius:99px;background:#d8b45a;color:#04060e;text-decoration:none;
       font:600 var(--p-type-button) var(--display);letter-spacing:.04em}
   .stage .said+p a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+}
+
+/* ══ THE LANGUAGE ROW (#2048) ═════════════════════════════════════════════
+   Ported from orbit-site's round-3 404. The line, the link and the row are
+   one block standing on the bottom edge, so a longer language grows upward
+   and nothing in it can collide. The line and the link keep the classes of
+   the 404 they replace (`.line-a`, `.line-b`) but sit in the block's flow. */
+.stand{display:contents;--ink-faint:#737e9e}
+.words{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom, 0px) + 5.2vh);z-index:3;
+       display:grid;justify-items:center;text-align:center;padding:0 var(--p-gutter, 24px)}
+.words .said{display:grid;justify-items:center}
+.words .line-a,.words .line-b{position:static;left:auto;right:auto;bottom:auto}
+.words .line-b{margin-top:22px}
+.words .line-b a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.words :lang(ar){letter-spacing:0;font-family:system-ui,'Segoe UI','Noto Sans Arabic',sans-serif}
+.words :lang(zh-Hans),.words :lang(ja){font-family:system-ui,'Noto Sans CJK SC','Noto Sans CJK JP','Microsoft YaHei','Yu Gothic',sans-serif}
+.words .line-a:lang(ar){font-size:17px;line-height:1.5}
+.words .line-a:lang(zh-Hans),.words .line-a:lang(ja){font-size:15px}
+.words .line-b:lang(ar){font-size:15px}
+.words .line-b:lang(zh-Hans),.words .line-b:lang(ja){font-size:13px}
+.others{list-style:none;margin:0;margin-top:26px;padding:0;padding-top:14px;border-top:1px solid rgba(135,145,179,.2);
+        display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;max-width:680px}
+.others li{display:block}
+.others button{font:400 12px/1.3 Inter,system-ui,sans-serif;letter-spacing:0;color:var(--ink-faint);
+               background:none;border:0;margin:0;padding:4px 0;cursor:pointer}
+.others button:hover{color:var(--accent)}
+.others button[aria-pressed="true"]{color:#e9edf8}
+.others button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.others button:lang(ar){font-size:14px;font-family:system-ui,'Segoe UI','Noto Sans Arabic',sans-serif}
+.others button:lang(zh-Hans),.others button:lang(ja){font-family:system-ui,'Noto Sans CJK SC','Noto Sans CJK JP',sans-serif}
+
+@media (max-width: 839.98px), (max-height: 479.98px){
+  /* the heading stands over the block, in the same column, so it can never overlap it */
+  .stand{display:grid;justify-items:center;position:fixed;z-index:3;left:var(--p-gutter);right:var(--p-gutter);
+         bottom:calc(env(safe-area-inset-bottom, 0px) + 22px)}
+  .words{position:static;padding:0}
+  .words .line-b{margin-top:18px}
+  .others{margin-top:22px;gap:2px 16px;max-width:340px}
+  .others button{padding:7px 0;min-height:var(--p-hit)}
 }
