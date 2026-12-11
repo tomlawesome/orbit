@@ -190,7 +190,8 @@ describe("a job names the image it loaded, not the commit it is running on (#104
   // The identity build_image publishes is what makes this possible: without
   // ORBIT_IMAGE_TAG in build.env there is nothing for a reused job to read.
   it("build_image publishes the loaded tag in its dotenv artefact", () => {
-    const block = jobBlocks(gitlabCi).get("build_image");
+    // #2063: both builds extend .build_image, which holds the artifacts.
+    const block = jobBlocks(gitlabCi).get(".build_image");
     expect(block).toMatch(/ORBIT_IMAGE_TAG:tag/u);
     expect(block).toMatch(/dotenv: build\.env/u);
   });
