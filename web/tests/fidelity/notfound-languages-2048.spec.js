@@ -1,0 +1,192 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "@playwright/test";
+import { settled } from "./settled.js";
+import { APP } from "./pocket-states.js";
+
+/*
+ * #2048, the parts only a browser can show: the switch leaves the well alone
+ * and does not reload (2.3), the words block's lang and dir (2.4), the phone's
+ * 44px hit (2.7), no collision at 1280x800, 1600x1000 and 390x844 in any
+ * language (2.8), and the keyboard (2.10). Written from the specification
+ * before the feature exists; the unit test tests/unit/notfound-languages-2048.test.mjs
+ * holds the rest.
+ *
+ * What it assumes of the page and nothing more: the row is a list named
+ * "Languages" of buttons, the link is the one anchor to "/", the heading is
+ * the page's h1, the well is `.world`, the black hole's horizon is the
+ * r=112 circle inside it.
+ */
+
+const here = dirname(fileURLToPath(import.meta.url));
+const WORDS = JSON.parse(readFileSync(join(here, "../../src/lib/notfound/words.json"), "utf8"));
+const KEYS = Object.keys(WORDS);
+
+const DESK = [
+  { name: "1280x800", viewport: { width: 1280, height: 800 } },
+  { name: "1600x1000", viewport: { width: 1600, height: 1000 } },
+];
+const PHONE = { name: "390x844", viewport: { width: 390, height: 844 } };
+
+async function open(page, viewport) {
+  await page.setViewportSize(viewport);
+  await page.goto(`${APP}/some-missing-path`, { waitUntil: "load" });
+  await page.waitForFunction(() => document.querySelectorAll("#lensarcs path").length > 0);
+  await settled(page);
+}
+
+const row = (page) => page.getByRole("list", { name: "Languages" });
+const buttonFor = (page, key) => row(page).locator(`[lang="${key}"]`).first().locator("xpath=self::button | .//button").first();
+const home = (page) => page.locator('a[href="/"]');
+
+/** Viewport-relative boxes of the three things that stand together, and the block they make. */
+async function boxes(page, key) {
+  const line = page.getByText(WORDS[key].line, { exact: true });
+  const a = [await line.boundingBox(), await home(page).boundingBox(), await row(page).boundingBox()];
+  expect(a.every(Boolean), `line, link and row are visible for ${key}`).toBe(true);
+  return { line: a[0], link: a[1], row: a[2] };
+}
+
+const intersects = (p, q) => p.x < q.x + q.width && q.x < p.x + p.width && p.y < q.y + q.height && q.y < p.y + p.height;
+const inside = (p, v) => p.x >= -0.5 && p.y >= -0.5 && p.x + p.width <= v.width + 0.5 && p.y + p.height <= v.height + 0.5;
+
+test("switching a language reloads nothing and leaves the well's nodes the same nodes (2.3)", async ({ page }) => {
+  await open(page, DESK[0].viewport);
+  const before = page.url();
+  await page.evaluate(() => {
+    window.__marker = "kept";
+    const nodes = [...document.querySelectorAll(".world, .world *, .infall, .infall *")];
+    nodes.forEach((n, i) => (n.__probe = i));
+    window.__probed = nodes.length;
+  });
+  const navigations = [];
+  page.on("framenavigated", (f) => navigations.push(f.url()));
+  const mutated = page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        let added = 0;
+        const seen = new MutationObserver((records) => {
+          for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1 && n.closest(".world, .infall")) added += 1;
+        });
+        seen.observe(document.body, { childList: true, subtree: true });
+        window.__stopWatching = () => {
+          seen.disconnect();
+          return added;
+        };
+        resolve(true);
+      }),
+  );
+  await mutated;
+
+  await buttonFor(page, "de").click();
+  await expect(home(page)).toHaveText(`${WORDS.de.link} →`);
+  await buttonFor(page, "ar").click();
+  await expect(home(page)).toHaveText(`${WORDS.ar.link} ←`);
+
+  expect(await page.evaluate(() => window.__marker), "no reload").toBe("kept");
+  expect(page.url(), "no navigation, no hash").toBe(before);
+  expect(navigations).toEqual([]);
+  const after = await page.evaluate(() => ({
+    same: [...document.querySelectorAll(".world, .world *, .infall, .infall *")].filter((n) => n.__probe !== undefined).length,
+    probed: window.__probed,
+    total: document.querySelectorAll(".world, .world *, .infall, .infall *").length,
+    added: window.__stopWatching(),
+  }));
+  expect(after.same, "every well and sky node survived").toBe(after.probed);
+  expect(after.total, "no node was added to the well or the sky").toBe(after.probed);
+  expect(after.added).toBe(0);
+});
+
+test("the words block carries lang and, for Arabic, dir=rtl; the document's own never change (2.4)", async ({ page }) => {
+  await open(page, DESK[0].viewport);
+  const doc = await page.evaluate(() => [document.documentElement.lang, document.documentElement.dir]);
+  await buttonFor(page, "ar").click();
+  const line = page.getByText(WORDS.ar.line, { exact: true });
+  await expect(line).toBeVisible();
+  const block = await line.evaluate((el) => {
+    const l = el.closest("[lang]");
+    const d = el.closest("[dir]");
+    return { lang: l?.getAttribute("lang"), dir: d?.getAttribute("dir") };
+  });
+  expect(block).toEqual({ lang: "ar", dir: "rtl" });
+  await expect(home(page)).toHaveText("ارسم مسار العودة إلى الصفحة الرئيسية ←");
+  expect(await page.evaluate(() => [document.documentElement.lang, document.documentElement.dir])).toEqual(doc);
+
+  await buttonFor(page, "de").click();
+  await expect(page.getByText(WORDS.de.line, { exact: true })).toBeVisible();
+  expect(await page.locator("[dir=rtl]").count()).toBe(0);
+});
+
+test("the chosen name is lit and the rest faint, and a reload opens in English (2.3, 2.6)", async ({ page }) => {
+  await open(page, DESK[0].viewport);
+  const colour = (key) => buttonFor(page, key).evaluate((el) => getComputedStyle(el).color);
+  await buttonFor(page, "fr").click();
+  await expect(buttonFor(page, "fr")).toHaveAttribute("aria-pressed", "true");
+  expect(await colour("fr")).toBe("rgb(233, 237, 248)");
+  expect(await colour("en")).toBe("rgb(115, 126, 158)");
+  await page.reload({ waitUntil: "load" });
+  await settled(page);
+  await expect(buttonFor(page, "en")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText(WORDS.en.line, { exact: true })).toBeVisible();
+});
+
+test("the row is reached by Tab after the link, and Enter and Space switch (2.10)", async ({ page }) => {
+  await open(page, DESK[0].viewport);
+  await home(page).focus();
+  await page.keyboard.press("Tab");
+  await expect(buttonFor(page, "en")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(buttonFor(page, "de")).toBeFocused();
+  const ring = await buttonFor(page, "de").evaluate((el) => getComputedStyle(el).outlineStyle);
+  expect(ring, "a visible focus ring from the keyboard").not.toBe("none");
+  await page.keyboard.press("Enter");
+  await expect(buttonFor(page, "de")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Space");
+  await expect(buttonFor(page, "fr")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("on the phone every row button is at least 44px tall (2.7)", async ({ page }) => {
+  await open(page, PHONE.viewport);
+  for (const key of KEYS) {
+    const box = await buttonFor(page, key).boundingBox();
+    expect(box, key).not.toBeNull();
+    expect(box.height, `${key} hit height`).toBeGreaterThanOrEqual(44);
+  }
+});
+
+for (const size of [...DESK, PHONE]) {
+  test(`nothing collides in any language at ${size.name} (2.8)`, async ({ page }) => {
+    await open(page, size.viewport);
+    const horizon = await page.locator('.world circle[r="112"]').first().boundingBox();
+    for (const key of KEYS) {
+      await buttonFor(page, key).click();
+      await expect(page.getByText(WORDS[key].line, { exact: true })).toBeVisible();
+      const { line, link, row: list } = await boxes(page, key);
+      for (const [name, b] of [["line", line], ["link", link], ["row", list]]) {
+        expect(inside(b, size.viewport), `${key}: the ${name} is inside the screen`).toBe(true);
+      }
+      expect(intersects(line, link), `${key}: line and link`).toBe(false);
+      expect(intersects(link, list), `${key}: link and row`).toBe(false);
+      expect(intersects(line, list), `${key}: line and row`).toBe(false);
+      const block = {
+        x: Math.min(line.x, link.x, list.x),
+        y: Math.min(line.y, link.y, list.y),
+        width: Math.max(line.x + line.width, link.x + link.width, list.x + list.width) - Math.min(line.x, link.x, list.x),
+        height: Math.max(line.y + line.height, link.y + link.height, list.y + list.height) - Math.min(line.y, link.y, list.y),
+      };
+      expect(intersects(block, horizon), `${key}: the block clears the black hole`).toBe(false);
+      /* the row buttons stay apart from each other */
+      const buttons = await row(page).getByRole("button").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()));
+      for (let i = 0; i < buttons.length; i += 1) {
+        for (let j = i + 1; j < buttons.length; j += 1) expect(intersects(buttons[i], buttons[j]), `${key}: buttons ${i} and ${j}`).toBe(false);
+      }
+      if (size === PHONE) {
+        const heading = await page.locator("h1").boundingBox();
+        expect(heading, "the heading is on screen on the phone").not.toBeNull();
+        expect(heading.y + heading.height, `${key}: the heading stays above the block`).toBeLessThanOrEqual(block.y + 0.5);
+      }
+    }
+  });
+}
