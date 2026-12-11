@@ -67,8 +67,9 @@ function writeTree(dir, files) {
 
 /* ---------------------------------------------------------------- upstream */
 
-/** Bytes a text round trip would damage: CRLF, a NUL, high bytes, no final newline. */
-const WORDS = Buffer.concat([Buffer.from('{"en":{"name":"English","line":"a\\r\\n"}}\r\n'), Buffer.from([0x00, 0xff, 0x0d])]);
+/** Valid words that a text round trip would damage: CRLF between tokens, multibyte text, an escaped \\r\\n, no final newline. */
+const WORDS = Buffer.from('{\r\n  "en": {"name": "English", "line": "a\\r\\n 简 العربية", "link": "go home"}\r\n}', "utf8");
+const WORDS_V2 = Buffer.from('{\r\n  "en": {"name": "English", "line": "b\\r\\n 日本", "link": "go home"}\r\n}', "utf8");
 const doorFiles = { "index.js": "export {};\n", "settings.js": "export const s = 1;\n" };
 const notfoundFiles = { "words.json": WORDS, "extra/readme.txt": "second file\n", "stale-soon.txt": "first commit only\n" };
 
@@ -89,7 +90,7 @@ function commitUpstream(dir, message, change) {
   git(dir, ["commit", "--quiet", "-m", message]);
 }
 const changeWords = (dir) => commitUpstream(dir, "words v2", (d) => {
-  writeFileSync(join(d, "assets/notfound/words.json"), Buffer.concat([WORDS, Buffer.from([0x01])]));
+  writeFileSync(join(d, "assets/notfound/words.json"), WORDS_V2);
   unlinkSync(join(d, "assets/notfound/stale-soon.txt"));
   writeFileSync(join(d, "assets/notfound/new.txt"), "new\n");
 });
