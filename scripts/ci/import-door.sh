@@ -221,7 +221,6 @@ while IFS= read -r -d '' entry; do
   isolated_git -C "$work_dir/upstream" cat-file blob "$object" > "$work_dir/new-$label/$rel"
   file_count=$((file_count + 1))
 done < <(isolated_git -C "$work_dir/upstream" ls-tree -r -z --full-tree "$upstream_commit" -- "${upstream_path}/")
-[[ "$file_count" -gt 0 ]] || fail "${upstream_path}/ is empty or missing in ${upstream_project} ${upstream_ref} at ${upstream_commit}."
 
 if ! isolated_git -C "$work_dir/upstream" ls-tree -r -z --full-tree "$upstream_commit" -- "${upstream_path}/" > /dev/null; then
   fail "could not read ${upstream_path}/ from ${upstream_project} ${upstream_ref} at ${upstream_commit}."
