@@ -269,6 +269,15 @@ const CURL_STUB = [
   `  *"/pipelines?sha="*) d='[{"id":501,"status":"success"}]'; printf '%s' "\${STUB_PIPELINES:-$d}"; exit 0 ;;`,
   `  *"/pipelines/"*"/jobs"*) d='[{"id":9001,"name":"record_image","status":"success"}]'; printf '%s' "\${STUB_JOBS:-$d}"; exit 0 ;;`,
   "esac",
+  // #2097: the release manifest and its .sig as artifacts, only when a test supplies a body.
+  'if [ -n "${STUB_MANIFEST_BODY:-}" ] && [ -n "$out_file" ]; then',
+  '  case "$url" in',
+  "    *orbit-release-manifest.json.sig*)",
+  '      if [ -n "${STUB_SIG_FAIL:-}" ]; then echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; fi',
+  "      printf '%s' \"${STUB_SIG_BODY:-SIGNATURE}\" > \"$out_file\"; exit 0 ;;",
+  "    *orbit-release-manifest.json*) printf '%s' \"$STUB_MANIFEST_BODY\" > \"$out_file\"; exit 0 ;;",
+  "  esac",
+  "fi",
   "printf '%s' '{\"name\":\"ok\"}'",
   "exit 0",
   "",
@@ -300,6 +309,22 @@ const VERIFY_STUB = [
   "",
 ].join("\n");
 
+// #2097: stands in for scripts/ci/verify-release-manifest.sh. Records its two
+// arguments and whether each file exists when it is called.
+const VERIFY_MANIFEST_STUB = [
+  "#!/usr/bin/env bash",
+  "set -uo pipefail",
+  'm=no; [ -s "${1:-}" ] && m=yes',
+  's=no; [ -f "${2:-}" ] && s=yes',
+  "printf 'verify-manifest\\x1f%s\\x1f%s\\x1f%s\\x1f%s\\x1e' \"${1:-}\" \"${2:-}\" \"$m\" \"$s\" >> \"$STUB_LOG\"",
+  'if [ -n "${STUB_VERIFY_MANIFEST_FAIL:-}" ]; then',
+  "  echo 'verify-release-manifest: signature does not verify' >&2",
+  "  exit 1",
+  "fi",
+  "exit 0",
+  "",
+].join("\n");
+
 function makeStubs() {
   const dir = mkdtempSync(join(tmpdir(), "promote-stable-stub-"));
   const digestsDir = join(dir, "digests");
@@ -312,6 +337,7 @@ function makeStubs() {
     ["git", GIT_STUB],
     ["curl", CURL_STUB],
     ["verify", VERIFY_STUB],
+    ["verify-manifest", VERIFY_MANIFEST_STUB],
   ]) {
     const stubPath = join(dir, name);
     writeFileSync(stubPath, content);
@@ -322,6 +348,7 @@ function makeStubs() {
     dir,
     digestsDir,
     verifyScript: join(dir, "verify"),
+    verifyManifestScript: join(dir, "verify-manifest"),
     seedDigest: (ref, digest) => writeFileSync(join(digestsDir, sanitize(ref)), digest),
     calls: () =>
       readFileSync(logFile, "utf8")
@@ -429,6 +456,7 @@ function run({
         CI_REGISTRY_PASSWORD: REGISTRY_PASSWORD,
         CI_REGISTRY_IMAGE: REGISTRY_IMAGE,
         PROMOTE_VERIFY_SCRIPT: stubs.verifyScript,
+        PROMOTE_VERIFY_MANIFEST_SCRIPT: stubs.verifyManifestScript,
         PROMOTE_NODE: nodeWrapper,
         STUB_LOG: stubs.logFile,
         STUB_DIGESTS_DIR: stubs.digestsDir,
@@ -1297,9 +1325,11 @@ describe("scripts/ci/promote-stable.sh with GHCR unreachable (#1604 D-S1)", () =
 describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
   function manifestWith(updateFrom, omitField = false) {
     const path = join(mkdtempSync(join(tmpdir(), "promote-stable-manifest-")), "orbit-release-manifest.json");
-    const manifest = { schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, releases: UPDATE_TAGS };
+    const manifest = { schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: PREVIEW_DIGEST, releases: UPDATE_TAGS };
     if (!omitField) manifest.updateFrom = updateFrom;
     writeFileSync(path, JSON.stringify(manifest));
+    // #2097: the signature sits beside the manifest; the verifier stub decides pass or fail.
+    writeFileSync(`${path}.sig`, "SIGNATURE");
     return path;
   }
   const newest = UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT);
@@ -1429,7 +1459,8 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
 
   it("tells the reader who cannot re-run record_image that the tested build's manifest can be given through ORBIT_RELEASE_MANIFEST", () => {
     // The downloaded manifest does not name the digest being promoted (preview has moved on).
-    const { result } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined } });
+    const body = JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: OTHER_DIGEST, releases: UPDATE_TAGS, updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT) });
+    const { result } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined, STUB_MANIFEST_BODY: body } });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("is for another build");
     expect(result.stderr).toContain("ORBIT_RELEASE_MANIFEST");
@@ -1576,5 +1607,142 @@ describe("main at a merge of a merge (#2066)", () => {
     expect(result.status).not.toBe(0);
     expect(created(calls())).toBe(false);
     expect(tagged(calls())).toBe(false);
+  });
+});
+
+// #2097: promote-stable.sh verifies the release manifest's signature, then
+// requires its imageDigest to equal PREVIEW_DIGEST exactly.
+describe("scripts/ci/promote-stable.sh verifies the release manifest's signature (#2097)", () => {
+  const manifestBody = (over = {}) =>
+    JSON.stringify({
+      schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1",
+      version: VERSION,
+      imageDigest: PREVIEW_DIGEST,
+      releases: UPDATE_TAGS,
+      updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT),
+      ...over,
+    });
+  // The right digest appears in the file, but not as imageDigest.
+  const decoyBody = () => manifestBody({ imageDigest: OTHER_DIGEST, notes: `built from ${PREVIEW_DIGEST}` });
+  const given = (body, { sig = true } = {}) => {
+    const path = join(mkdtempSync(join(tmpdir(), "promote-stable-given-")), "orbit-release-manifest.json");
+    writeFileSync(path, body);
+    if (sig) writeFileSync(`${path}.sig`, "SIGNATURE");
+    return path;
+  };
+  const hotfix = {
+    labelSourceBranch: "hotfix/1.3.1",
+    labelVersion: "v1.3.1",
+    embeddedVersion: "v1.3.1",
+    reportedVersion: "Orbit v1.3.1",
+  };
+  // Each path gets the manifest and the .sig its own way.
+  const paths = {
+    branch: (body, { sigFail = false } = {}) => ({
+      opts: {},
+      env: { STUB_MANIFEST_BODY: body, STUB_SIG_FAIL: sigFail ? "1" : undefined },
+    }),
+    hotfix: (body, { sigFail = false } = {}) => ({
+      opts: hotfix,
+      env: { STUB_MANIFEST_BODY: body, STUB_SIG_FAIL: sigFail ? "1" : undefined },
+    }),
+    given: (body, { sigFail = false } = {}) => {
+      const path = given(body, { sig: !sigFail });
+      return { opts: {}, env: { ORBIT_RELEASE_MANIFEST: path }, path };
+    },
+  };
+  const go = (name, body, flags = {}, extraEnv = {}) => {
+    const p = paths[name](body, flags);
+    const r = run({
+      ...p.opts,
+      stableTags: UPDATE_TAGS.join("\n"),
+      env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: name === "given" ? "1" : undefined, ...p.env, ...extraEnv },
+    });
+    return { ...r, path: p.path };
+  };
+  const promoted = (calls) =>
+    calls().some((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create")) ||
+    calls().some((call) => call[0] === "curl" && call.some((part) => part.endsWith("/repository/tags")));
+  const verifyCalls = (calls) => calls().filter((call) => call[0] === "verify-manifest");
+
+  describe.each(["branch", "hotfix", "given"])("the %s path", (name) => {
+    it("good signature and matching imageDigest: verifies manifest and <manifest>.sig, then promotes", () => {
+      const { result, calls, path } = go(name, manifestBody());
+      expect(result.status, result.stderr).toBe(0);
+      const v = verifyCalls(calls);
+      expect(v.length).toBe(1);
+      expect(v[0][1]).toMatch(/orbit-release-manifest\.json$/u);
+      expect(v[0][2]).toBe(`${v[0][1]}.sig`);
+      expect(v[0][3]).toBe("yes");
+      expect(v[0][4]).toBe("yes");
+      if (path) expect(v[0][1]).toBe(path);
+      expect(promoted(calls)).toBe(true);
+    });
+
+    it("verifier exits non-zero: refuses before any field is read or acted on", () => {
+      // updateFrom is wrong too, so a field read first would name updateFrom.
+      const { result, calls } = go(name, manifestBody({ updateFrom: [] }), {}, { STUB_VERIFY_MANIFEST_FAIL: "1" });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("signature");
+      expect(result.stderr).not.toContain("updateFrom");
+      expect(result.stderr).not.toContain("is for another build");
+      expect(verifyCalls(calls).length).toBe(1);
+      expect(promoted(calls)).toBe(false);
+      expect(calls().some((call) => call[0] === "docker" && call[1].startsWith("login ghcr.io"))).toBe(false);
+    });
+
+    it("missing .sig: refuses, naming the .sig, and promotes nothing", () => {
+      const { result, calls } = go(name, manifestBody(), { sigFail: true });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toMatch(/\.sig/u);
+      expect(promoted(calls)).toBe(false);
+    });
+
+    it("imageDigest differs from PREVIEW_DIGEST though PREVIEW_DIGEST is elsewhere in the file: refuses naming both", () => {
+      const { result, calls } = go(name, decoyBody());
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(PREVIEW_DIGEST);
+      expect(result.stderr).toContain(OTHER_DIGEST);
+      expect(promoted(calls)).toBe(false);
+    });
+
+    it("a manifest with no imageDigest field: refuses", () => {
+      const { result, calls } = go(name, manifestBody({ imageDigest: undefined, notes: PREVIEW_DIGEST }));
+      expect(result.status).not.toBe(0);
+      expect(promoted(calls)).toBe(false);
+    });
+  });
+
+  it("ORBIT_PROMOTE_SKIP_UPDATE_PATH=1 with no manifest still skips the block and never calls the verifier", () => {
+    const { result, calls } = run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(verifyCalls(calls).length).toBe(0);
+  });
+
+  it("branch path: the .sig is downloaded from the same artifact URL plus .sig, with the same header and options, no --location", () => {
+    const { calls } = go("branch", manifestBody());
+    const all = calls().filter((call) => call[0] === "curl");
+    const manifestCall = all.find((call) => call.some((part) => part.includes("jobs/artifacts/preview/raw/") && !part.includes(".sig")));
+    const sigCall = all.find((call) => call.some((part) => part.includes("orbit-release-manifest.json.sig")));
+    expect(manifestCall, JSON.stringify(all)).toBeDefined();
+    expect(sigCall, JSON.stringify(all)).toBeDefined();
+    const url = (call) => call.find((part) => part.startsWith("http"));
+    expect(url(sigCall)).toBe(url(manifestCall).replace("orbit-release-manifest.json", "orbit-release-manifest.json.sig"));
+    const shape = (call) => call.filter((part) => part.startsWith("-") || part.startsWith("@<"));
+    expect(shape(sigCall)).toEqual(shape(manifestCall));
+    expect(sigCall.some((part) => part.startsWith("@<") && part.includes(GITLAB_TOKEN))).toBe(true);
+    expect(sigCall).not.toContain("--location");
+    expect(sigCall).not.toContain("-L");
+    expect(sigCall.filter((part) => !part.startsWith("@<")).join(" ")).not.toContain(GITLAB_TOKEN);
+  });
+
+  it("the sources say the signature is verified: no #2097 caveat in the script or docs/releasing.md", () => {
+    const source = readFileSync(script, "utf8");
+    const docs = readFileSync(new URL("../docs/releasing.md", import.meta.url), "utf8");
+    expect(source).not.toContain("No signature check here");
+    expect(source).not.toContain("tracked in #2097");
+    expect(source).toContain("PROMOTE_VERIFY_MANIFEST_SCRIPT");
+    expect(source).toContain("verify-release-manifest.sh");
+    expect(docs).not.toContain("tracked in #2097");
   });
 });
