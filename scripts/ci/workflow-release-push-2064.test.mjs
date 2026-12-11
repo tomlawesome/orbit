@@ -188,12 +188,15 @@ describe("#2064 release pushes with an open merge request, simulated", () => {
     expect(withOpen.jobs).toEqual(without.jobs);
   });
 
-  it("push to an ordinary branch with an open merge request starts no pipeline", () => {
+  // Not a check of the open-MR guard: the working-branch push rule refuses
+  // this push with or without a merge request. Only that the outcome stays.
+  it("push to an ordinary branch with an open merge request still starts no pipeline", () => {
     expect(run(push("fix/x", true))).toEqual({ pipeline: false });
   });
 
-  // A push to a working branch is refused even with no merge request open; a
-  // pipeline started by hand is not, so only the open-MR guard can refuse it.
+  // The check of the open-MR guard itself: a pipeline started by hand on a
+  // working branch runs with no merge request open, so only the guard can
+  // refuse it once one is.
   it("a hand-started pipeline on an ordinary branch with an open merge request starts nothing", () => {
     const api = (open) => ({ ...push("fix/x", open), CI_PIPELINE_SOURCE: "api" });
     expect(run(api(false)).pipeline).toBe(true);
