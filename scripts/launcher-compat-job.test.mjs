@@ -340,7 +340,9 @@ describe("upgrade_cell_launcher job (#1666)", () => {
     const job = cellJob();
     expect(job).toMatch(/- job: build_launcher\n\s*artifacts: true\n/u);
     expect(job).toMatch(/- job: classify\n\s*artifacts: true\n/u);
-    expect(job).toMatch(/- job: build_image\n\s*artifacts: true\n/u);
+    expect(job).toMatch(/- job: build_image\n\s*artifacts: true\n\s*optional: true\n/u);
+    // #2063: a push to preview or hotfix/* has build_image_release instead.
+    expect(job).toMatch(/- job: build_image_release\n\s*artifacts: true\n\s*optional: true\n/u);
     expect(code(job)).toContain(".orbit-launcher-artifacts/orbit-launcher_linux_amd64.tar.gz");
     expect(code(job)).toMatch(/ORBIT_LAUNCHER_LIVE_BINARY[:=]\s*"?\$?\{?CI_PROJECT_DIR\}?\/\.orbit-launcher-bin\/orbit-launcher/u);
   });
