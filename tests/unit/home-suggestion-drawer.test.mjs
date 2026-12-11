@@ -138,7 +138,7 @@ describe("a suggestion row, at rest and opened (#1145)", () => {
     const { row, drawer } = await openHome();
     expect(row().textContent).toContain("Home insurance renewal");
     expect(row().querySelector(".planet.sug")).not.toBeNull();
-    expect(row().querySelector(".body span")?.textContent).toBe("Found in 1 forwarded document · renews 03 Oct · ~£400.00");
+    expect(row().querySelector(".body span")?.textContent).toBe("Found in 1 forwarded document · key date 03 Oct · ~£400.00");
     expect(row().querySelectorAll("button")).toHaveLength(0);
     expect(drawer()).toBeNull();
     expect(row().getAttribute("aria-expanded")).toBe("false");

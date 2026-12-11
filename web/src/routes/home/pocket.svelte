@@ -156,9 +156,6 @@ import { scrollRowAboveSheet } from "$lib/editing/sheet-room.js";
   // +page.svelte's own dial via bands.js, rather than a second, diverging
   // copy (bands.js's own tlabel is now the null-safe version this file's
   // old copy had, per #1151 W1-F3's unscheduled band).
-  // #1005: a renewal comes round, a one-off ends.
-  /** @type {(s: { scheduleKind?: ?string }) => string} */
-  const dateWord = (s) => (s.scheduleKind === "expiry" ? "ends" : "renews");
   /** @type {(b: DialBody) => string} */
   const bodyColour = (b) => `var(${BAND_VAR[b.overdue ? "overdue" : b.paint === "ended" ? "ended" : b.paint === "amber" ? "due-soon" : b.paint === "sky" ? "upcoming" : "ok"]})`;
   /** @type {(b: DialBody) => number} */
@@ -1040,7 +1037,7 @@ import { scrollRowAboveSheet } from "$lib/editing/sheet-room.js";
                heading={amending ? liveTitle : undefined}
                meta={burnsIn(s) !== null ? `burns up in ${burnsIn(s)}d` : ""}
                trail={s.costMinor !== null && s.costMinor !== undefined ? money(s.costMinor, s.currency, true) : ""}
-               trailSub={s.renewsOn ? `${dateWord(s)} ${dayMonth(s.renewsOn)}` : ""} trailTone="var(--accent-text)"
+               trailSub={s.renewsOn ? `key date ${dayMonth(s.renewsOn)}` : ""} trailTone="var(--accent-text)"
                acts={amending ? [] : suggestionActs(s)} ontoggle={onRowToggle(s.id)}>
             {#snippet mark()}<span class="pk-dot hollow"></span>{/snippet}
             {#snippet detail()}<SuggestionDrawer suggestion={s} problem={rowProblem[s.id] ?? null}
