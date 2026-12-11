@@ -2261,6 +2261,10 @@ acting:
   journal still is.
 - `recreate-services`' Compose call is bounded with `--kill-after`, as
   `start-services`' is.
+- `recreate-services` also refuses, with `start-services`' words, when the
+  app container was not made from the image `ORBIT_IMAGE` names or that
+  cannot be compared (#2102): `--force-recreate` would otherwise switch
+  Orbit to another version.
 - `start-services` also reads the containers' `working_dir` labels again and
   refuses when any names another folder (gone or existing) or cannot be read
   or trusted, and refuses when the database container and volume are both

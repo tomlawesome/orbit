@@ -6810,6 +6810,9 @@ do_recreate_services() {
     refusal="the Compose file $compose_file is missing"
   elif ! secrets_all_ok_now; then
     refusal="a secret is missing or has the wrong permissions"
+  elif ! start_image_proof_ok; then
+    # #2102: --force-recreate would otherwise put the app on another version.
+    refusal="the app container was not made from the image ORBIT_IMAGE in .env-orbit names, or repair could not compare the two; a start would switch Orbit to another version, so update instead"
   elif [[ "$(id -u)" == 0 ]] && ! check_folder_owner; then
     # #1857 S1: as root, the lock is made as the folder's owner.
     refusal="$owner_refusal"
