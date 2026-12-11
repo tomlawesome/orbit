@@ -248,18 +248,28 @@
           <div class="pki-relay-line">
             <button type="button" class="pki-relay-copy" disabled={!addressUsable(view.relay.address)} onclick={() => view && copyRelayAddress(view.relay.address)}
                     aria-label={relayAddressLabel(view.relay.address)}><span class="pki-relay-addr">{view.relay.address}</span><small aria-hidden="true">{addressUsable(view.relay.address) ? "copy" : ""}</small></button>
-            <p class="pki-live pki-state"><i aria-hidden="true"></i><span class="ok">{view.relay.status.replace(/^connected · /u, "")}</span>{#if view.lastCaught}{" "}<span class="nb">· last caught {ago(view.lastCaught, view.now)}</span>{/if}</p>
+            <p class="pki-live pki-state"><i aria-hidden="true"></i><span class="ok">{view.relay.status.replace(/^connected · /u, "")}</span>{#if view.lastCaught}&#32;·&#32;<span class="nb">last caught {ago(view.lastCaught, view.now)}</span>{/if}</p>
           </div>
         {/if}
         <div class="pki-relay-drawer" class:open={relayOpen} id="pki-relay-drawer"><div class="pki-relay-in" inert={!relayOpen}>
           <div class="p-card proposed pki-relaycard">
             {#if emptyQueue}<h2 class="pki-quiet-h" id="pki-quiet-h">relay listening · nothing waiting</h2>{/if}
             <p class="pki-alias">{view.relay.address}</p>
-            <p class="pki-live"><span class="ok">{view.relay.status}</span>{#if view.lastCaught}{" "}<span class="nb">· last caught {ago(view.lastCaught, view.now)}</span>{/if}</p>
+            <p class="pki-live"><span class="ok pki-line">{view.relay.status}</span>{#if view.lastCaught}<span class="pki-line">last caught {ago(view.lastCaught, view.now)}</span>{/if}</p>
             <a class="p-pill act-accent wide" href={`${resolve("/settings")}#mail`}>open the relay →</a>
           </div>
         </div></div>
       </section>
+
+      {#if emptyQueue}
+        <!-- #2086 (74a): nothing waits, so For your review says so in one dashed slot, as the desk does. -->
+        <section class="pki-lane" aria-labelledby="pki-review-h">
+          <h2 class="p-caps pki-lanehead" id="pki-review-h">
+            <span class="p-body sug" aria-hidden="true"></span>for your review
+          </h2>
+          <p class="pki-empty-slot">the dish is listening — nothing waiting · forward a document to your relay address and it lands here</p>
+        </section>
+      {/if}
 
       {#if view.review.length}
         <section class="pki-lane" aria-labelledby="pki-review-h">
@@ -440,6 +450,10 @@
   .pki-live{margin:8px 0 16px;text-align:center;font:var(--p-type-meta)/1.4 var(--mono);color:var(--ink-quiet)}
   .pki-live .ok{color:var(--ok-text);white-space:nowrap}
   .pki-live .nb{white-space:nowrap}
+  .pki-live .pki-line{display:block}
+  .pki-live .pki-line + .pki-line{color:var(--ink-quiet)}
+  .pki-empty-slot{margin:0;padding:12px;border:1px dashed var(--line-soft);border-radius:12px;
+    font:var(--p-type-meta)/1.5 var(--mono);color:var(--ink-quiet)}
   .pki-state{display:flex;flex-wrap:wrap;align-items:center;gap:0}
   .pki-state i{width:6px;height:6px;margin-right:7px;border-radius:50%;background:var(--ok)}
   .pki-hint{margin:8px 0 0 calc(var(--p-row-mark) + var(--p-row-gap))}
