@@ -255,6 +255,10 @@ describe("the pipeline and the declarations agree", () => {
   it("leaves build_image out, because it no longer gates itself", () => {
     expect(jobNames(config)).not.toContain("build_image");
     expect(GATE_LINE.test(blocks().get("build_image"))).toBe(false);
+    // #2063: its release twin on a preview or hotfix/* push gates nothing either.
+    expect(blocks().has("build_image_release"), "build_image_release is defined").toBe(true);
+    expect(jobNames(config)).not.toContain("build_image_release");
+    expect(GATE_LINE.test(blocks().get("build_image_release"))).toBe(false);
   });
 
   it("has every candidate record evidence as the last thing it does", () => {
