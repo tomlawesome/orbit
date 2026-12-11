@@ -561,6 +561,90 @@ describe("#2086 phone: the same drawer, the same start rule", () => {
   });
 });
 
+const WORDS = "the dish is listening — nothing waiting · forward a document to your relay address and it lands here";
+
+describe("#2086 phone: the nothing-waiting slot (74a, same as the desk)", () => {
+  const handle = () => /** @type {HTMLButtonElement} */ ([...phone().querySelectorAll("button[aria-expanded][aria-controls]")].find((one) => /your relay/iu.test(text(one))));
+  /** The smallest element whose whole text is the words. */
+  const slot = () => [...phone().querySelectorAll("*")].find((one) => text(one) === WORDS && ![...one.children].some((child) => text(child) === WORDS)) ?? null;
+  const heading = () => [...phone().querySelectorAll("h2")].find((one) => /^for your review/iu.test(text(one))) ?? null;
+  const after = (/** @type {Node | null} */ a, /** @type {Node | null} */ b) => !!a && !!b && !!(a.compareDocumentPosition(b) & 4);
+
+  it("the desk's words are the ones the test pins (source check)", () => {
+    expect(readFileSync(path.join(SRC, "routes/inbox/+page.svelte"), "utf8").replace(/\s+/gu, " ")).toContain(WORDS.replace(" · ", " · "));
+  });
+
+  for (const [state, open] of [["open", true], ["closed", false]]) {
+    it(`with nothing waiting, a For your review heading below the drawer holds one slot with the desk's words (drawer ${state})`, async () => {
+      await mountWith(screen({ filed: [FILED] }));
+      if (!open) await click(handle());
+      expect(handle().getAttribute("aria-expanded")).toBe(String(open));
+      expect(heading(), "a For your review heading").not.toBeNull();
+      expect(after(drawerOf(handle()), heading()), "below the relay drawer").toBe(true);
+      expect(slot(), "the slot's words").not.toBeNull();
+      expect(after(heading(), slot()), "under the heading").toBe(true);
+      expect([...phone().querySelectorAll("*")].filter((one) => text(one) === WORDS && ![...one.children].some((child) => text(child) === WORDS)).length).toBe(1);
+    });
+  }
+
+  it("the slot is dashed (the pocket's styles)", () => {
+    const source = readFileSync(path.join(SRC, "routes/inbox/pocket.svelte"), "utf8");
+    expect(source.slice(source.indexOf("<style"))).toMatch(/dashed/u);
+  });
+
+  for (const [name, make] of MAIL) {
+    it(`with ${name} waiting, no such slot appears`, async () => {
+      await mountWith(make());
+      expect(text(phone())).not.toContain("the dish is listening — nothing waiting");
+    });
+  }
+});
+
+describe("#2086 phone and desk: no line starts with a separator, and every dot has a space either side", () => {
+  const phoneHandle = () => /** @type {HTMLButtonElement} */ ([...phone().querySelectorAll("button[aria-expanded][aria-controls]")].find((one) => /your relay/iu.test(text(one))));
+  const leaves = (/** @type {Element | null} */ root) => [...(root?.querySelectorAll("*") ?? [])].filter((one) => !one.children.length && text(one) !== "");
+
+  it("the open phone card puts 'last caught' on its own line, with no separator before it and the status on another", async () => {
+    await mountWith(screen());
+    const card = drawerOf(phoneHandle());
+    const caught = [...(card?.querySelectorAll("*") ?? [])].filter((one) => /last caught/u.test(text(one)) && ![...one.children].some((child) => /last caught/u.test(text(child))));
+    expect(caught.length, "one element carries the last-caught words").toBe(1);
+    expect(text(caught[0])).toMatch(/^last caught \S/u);
+    const status = [...(card?.querySelectorAll("*") ?? [])].find((one) => text(one) === STATUS);
+    expect(status, "the status alone in its own element").toBeDefined();
+    expect(status === caught[0] || status?.contains(caught[0]) || caught[0].contains(/** @type {Node} */ (status)), "two separate lines, not one inside the other").toBe(false);
+    for (const leaf of leaves(card)) expect(text(leaf), `a line starting with a separator: ${text(leaf)}`).not.toMatch(/^·/u);
+  });
+
+  it("no line on the phone's relay section starts with a separator, drawer open or closed", async () => {
+    await mountWith(screen({ review: [REVIEW] }));
+    for (const open of [false, true]) {
+      if (open) await click(phoneHandle());
+      for (const leaf of leaves(phone().querySelector(".pki-relay") ?? phoneHandle().closest("section"))) {
+        expect(text(leaf), `a line starting with a separator: ${text(leaf)}`).not.toMatch(/^·/u);
+      }
+    }
+  });
+
+  it("the phone's closed line has a space on both sides of every dot", async () => {
+    await mountWith(screen({ review: [REVIEW] }));
+    const drawer = drawerOf(phoneHandle());
+    const copy = /** @type {Element} */ (phoneHandle().closest("section")?.cloneNode(true) ?? phone().cloneNode(true));
+    copy.querySelector(`[id="${drawer?.id}"]`)?.remove();
+    const line = text(copy);
+    expect(line, "the line says it is listening").toContain("listening");
+    expect(line).not.toMatch(/\S·|·\S/u);
+  });
+
+  it("the desk's closed line has a space on both sides of every dot", async () => {
+    await mountWith(screen({ review: [REVIEW] }));
+    const line = text(closedLine());
+    expect(line).toContain("listening");
+    expect(line).not.toMatch(/\S·|·\S/u);
+    expect(line).not.toMatch(/^·/u);
+  });
+});
+
 describe("#2086 records", () => {
   const decisions = readFileSync(path.join(ROOT, "design/owner-decisions.md"), "utf8");
   const entry = (/** @type {RegExp} */ start) => {
