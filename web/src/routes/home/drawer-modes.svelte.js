@@ -35,6 +35,7 @@ import { dryRunner } from "$lib/data/dry-run.js";
 import { askCommand } from "$lib/data/workspace.js";
 import { EditSession } from "$lib/editing/edit-session.svelte.js";
 import { chooserAskOf, draftOf } from "$lib/editing/item-draft.js";
+import { MemberPair } from "$lib/editing/member-pair.svelte.js";
 import { createDiscardGuard, rowsChanged } from "./discard-guard.js";
 
 /**
@@ -50,6 +51,8 @@ import { createDiscardGuard, rowsChanged } from "./discard-guard.js";
 export class DrawerModes {
   /** @type {EditSession} */
   edit;
+  /** The viewing member's Settings warnings, for a blank reminders row (#2084). */
+  pair;
   /** @type {CompleteDraft | null} */
   completing = $state(null);
   /** @type {string | null} */
@@ -80,12 +83,14 @@ export class DrawerModes {
    * @param {{
    *   save: (item: CommandItem, edits: Partial<CommandItem>) => Promise<unknown>,
    *   onchoose?: () => void,
+   *   pair?: import('$lib/editing/member-pair.svelte.js').MemberPair,
    * }} options  as EditSession's: `onchoose` hears any chooser opening, so
    *   the screen puts the preview away (one card beside at a time)
    */
-  constructor({ save, onchoose = () => {} }) {
+  constructor({ save, onchoose = () => {}, pair = new MemberPair() }) {
     this.#onchoose = onchoose;
-    this.edit = new EditSession({ save, onchoose });
+    this.pair = pair;
+    this.edit = new EditSession({ save, onchoose, settingsDays: () => this.pair.lit });
     /* The preview follows the completion: closed, it stops and clears; a new
        item asks now; a new date clears at once and asks after the pause. */
     $effect(() => {
@@ -131,7 +136,11 @@ export class DrawerModes {
    */
   askOf(sections, today) {
     const { choosing, draft } = this.edit;
-    if (choosing && draft) return chooserAskOf(choosing, draft, sections, today);
+    if (choosing && draft) {
+      const { pair } = this;
+      return chooserAskOf(choosing, draft, sections, today,
+        { state: pair.state === "idle" ? "loading" : pair.state, days: pair.days, retry: () => pair.load() });
+    }
     const foot = this.foot;
     if (!foot) return null;
     if (foot.key === "done") {

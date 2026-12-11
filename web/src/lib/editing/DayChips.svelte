@@ -1,5 +1,5 @@
 <script>
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { addDays } from "./calendar.js";
   import { dayMonth } from "$lib/format.js";
   import { REMINDER_MAX, REMINDER_PRESETS, REMINDER_REFUSAL, reminderDayOf } from "./reminder-days.js";
@@ -20,15 +20,30 @@
    * nudges and the line says so. One line under the grid carries, in turn,
    * the add, the refusal, "already chosen" and, at the cap of 8, why no more.
    *
+   * A BLANK ITEM (#2084, design/v19/reminders-row/round-1/x-settings-days-lit.html):
+   * when the edit drawer's item has no days of its own, `settings` carries the
+   * member's two Settings warnings and those days stand lit with an accent edge
+   * and no fill (`data-from`): on, but not yet this item's own. A press toggles
+   * from what is lit and the parent makes those days the item's own. A 0 in the
+   * pair has no chip and is named in words only. When the pair could not be
+   * read nothing is lit, chips and the field are disabled, and the line offers
+   * `try again`. The Add form passes no `settings` and is as it was.
+   *
    * @typedef {{
    *   days: number[],
    *   due: string | null,
    *   onpick: (value: string) => void,
+   *   settings?: { state: "loading" | "ready" | "failed", days: number[], retry: () => void } | null,
    * }} Props
    */
   /** @type {Props} */
-  let { days, due, onpick } = $props();
+  let { days: own, due, onpick, settings = null } = $props();
 
+  const blank = $derived(Boolean(settings) && own.length === 0);
+  const ready = $derived(!blank || settings?.state === "ready");
+  /* what is lit: the item's own days, or a blank item's Settings days (never a 0) */
+  const days = $derived(blank ? (ready ? (settings?.days ?? []).filter((day) => day >= 1) : []) : own);
+  const onTheDay = $derived(blank && ready && Boolean(settings?.days.includes(0)));
   const extra = $derived(days.filter((day) => !REMINDER_PRESETS.includes(day)));
   const scale = $derived([...new Set([...REMINDER_PRESETS, ...extra])].sort((a, b) => a - b));
   /* the cap (#1892): at REMINDER_MAX the off chips and the field are disabled;
@@ -50,7 +65,7 @@
     voice = text === "" ? "none" : reminderDayOf(text) === null ? "refused" : "add";
   }
   /* the chips that can take focus: a chip that is off at the cap is disabled */
-  const enabled = (/** @type {number} */ day) => !capped || days.includes(day);
+  const enabled = (/** @type {number} */ day) => ready && (!capped || days.includes(day));
   const firstEnabled = $derived(scale.find(enabled));
   /** @type {HTMLElement | undefined} */
   let grid = $state();
@@ -64,6 +79,18 @@
       : (day === null ? null : grid?.querySelector(`[data-day="${day}"]:not(:disabled)`)) ?? grid?.querySelector("button:not(:disabled)");
     target?.focus({ preventScroll: true });
   }
+  /* #2084: a card opened while the pair was loading or failed had no chip to
+     focus; once the pair is ready, focus moves to the first enabled chip */
+  let wasReady = untrack(() => ready);
+  $effect(() => {
+    const now = ready;
+    if (now && !wasReady) {
+      tick().then(() => {
+        /** @type {HTMLElement | null | undefined} */ (grid?.querySelector(".chip:not(:disabled)"))?.focus({ preventScroll: true });
+      });
+    }
+    wasReady = now;
+  });
   /* reaching the cap closes the field: what was typed and the line it earned go with it */
   $effect(() => {
     if (capped) { typed = ""; voice = "none"; nudged = null; }
@@ -74,6 +101,7 @@
     typed = "";
     said = day;
     input?.focus({ preventScroll: true }); // the add button may be about to leave
+    if (!ready) return;
     if (days.includes(day)) { voice = "already"; nudged = day; return; }
     voice = "none";
     nudged = null;
@@ -91,8 +119,9 @@
   }
   const chosen = $derived([...days].sort((a, b) => a - b));
   const words = $derived(
-    chosen.length === 0 ? "no reminders"
-      : `${chosen.length > 1 ? `${chosen.slice(0, -1).map((day) => `${day} d`).join(", ")} and ` : ""}${chosen[chosen.length - 1]} d before`);
+    !ready ? ""
+      : chosen.length === 0 ? (onTheDay ? "on the day" : "no reminders")
+      : `${chosen.length > 1 ? `${chosen.slice(0, -1).map((day) => `${day} d`).join(", ")} and ` : ""}${chosen[chosen.length - 1]} d before${onTheDay ? " · on the day" : ""}`);
   const lands = $derived(due && chosen.length
     ? chosen.map((day) => dayMonth(addDays(due, -day))).reverse().join(" · ")
     : "");
@@ -101,7 +130,7 @@
 <div class="grid" bind:this={grid} role="group" aria-label="Remind me this many days before">
   {#each scale as day (day)}
     {#if REMINDER_PRESETS.includes(day)}
-      <button type="button" class="chip" class:nudge={nudged === day} aria-pressed={days.includes(day)} disabled={!enabled(day)} data-day={day}
+      <button type="button" class="chip" class:nudge={nudged === day} aria-pressed={days.includes(day)} data-from={blank && days.includes(day) ? "" : undefined} disabled={!enabled(day)} data-day={day}
               tabindex={day === firstEnabled ? 0 : undefined} onclick={() => press(day)}>{day}d</button>
     {:else}
       <button type="button" class="chip" class:nudge={nudged === day} data-extra data-day={day} aria-label={`${day}d, remove`}
@@ -109,8 +138,8 @@
               onclick={() => press(day)}>{day}d<span class="x" aria-hidden="true">×</span></button>
     {/if}
   {/each}
-  <div class="own" class:off={capped} class:has={typed !== ""} class:bad={voice === "refused"}>
-    <input bind:this={input} type="text" inputmode="numeric" maxlength="3" disabled={capped} autocomplete="off" placeholder="other"
+  <div class="own" class:off={capped || !ready} class:has={typed !== ""} class:bad={voice === "refused"}>
+    <input bind:this={input} type="text" inputmode="numeric" maxlength="3" disabled={capped || !ready} autocomplete="off" placeholder="other"
            aria-label="Another number of days before" aria-invalid={voice === "refused" ? "true" : undefined}
            aria-describedby={voice === "refused" ? `${uid}-refusal` : undefined}
            value={typed} oninput={(event) => typing(event.currentTarget.value)}
@@ -129,6 +158,10 @@
     <span class="in" id="{uid}-refusal">{REMINDER_REFUSAL}</span>
   {:else if voice === "already"}
     <span class="in">{said} d is already chosen</span>
+  {:else if blank && settings?.state === "ready"}
+    <span class="in">from your Settings · press to change</span>
+  {:else if blank && settings?.state === "failed"}
+    <span class="in">your Settings warnings could not be read · <button type="button" class="add again" onclick={() => settings?.retry()}>try again</button></span>
   {/if}
 </div>
 <div class="foot">
@@ -146,6 +179,9 @@
   .chip:focus-visible{outline:none;border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
   .chip[aria-pressed=true],.chip[data-extra]{border-color:var(--accent);color:var(--ink);
         background:color-mix(in srgb,var(--accent) 16%,var(--panel))}
+  /* #2084 (X): a day that is on because Settings says so, not because this item
+     does: the accent edge without the fill, so it reads on, and not yet its own */
+  .chip[data-from]{background:var(--panel);color:var(--ink);border-color:color-mix(in srgb,var(--accent) 62%,var(--line))}
   /* a typed day is lit and carries its cross: turning it off is removing it */
   .chip .x{color:var(--ink-quiet);margin-left:4px}
   .chip.nudge{animation:nudge .4s ease both}

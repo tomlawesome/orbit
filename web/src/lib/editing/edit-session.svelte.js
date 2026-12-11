@@ -15,7 +15,7 @@ import { tick } from "svelte";
 import { upsertCommand } from "$lib/data/commands.js";
 import { dryRunner } from "$lib/data/dry-run.js";
 import { saveProblem } from "$lib/data/metadata-status.js";
-import { draftOf, editsOf } from "./item-draft.js";
+import { draftOf, editsOf, remindersOf, remindersWords } from "./item-draft.js";
 
 /**
  * The command a dry run asks about for these edits: the item's own upsert;
@@ -32,7 +32,7 @@ export function checkedCommandOf(item, edits, newId) {
 }
 
 /**
- * @typedef {"due" | "section" | "importance" | "months"} ChooserKey
+ * @typedef {"due" | "section" | "importance" | "months" | "reminders"} ChooserKey
  * @typedef {{ key: ChooserKey, label: string, from: HTMLElement }} Choosing
  * @typedef {import('$lib/data/commands.js').CommandItem} CommandItem
  */
@@ -58,6 +58,8 @@ export class EditSession {
   #save;
   /** @type {() => void} */
   #onchoose;
+  /** The member's Settings days (1 and up) a blank item's presses start from (#2084). @type {() => number[]} */
+  #settingsDays;
   /** The item the dry run last opened on. @type {string | null} */
   #askedFor = null;
   #newId = uuid();
@@ -67,13 +69,17 @@ export class EditSession {
    * @param {{
    *   save: (item: CommandItem, edits: Partial<CommandItem>) => Promise<unknown>,
    *   onchoose?: () => void,
+   *   settingsDays?: () => number[],
    * }} options  `save` sends the edits and reads the item again; it throws
    *   the server's refusal. `onchoose` hears a chooser opening, so the
    *   screen can put the preview away (one card beside at a time).
+   *   `settingsDays` says the member's Settings days, 1 and up, or none when
+   *   they are not known.
    */
-  constructor({ save, onchoose = () => {} }) {
+  constructor({ save, onchoose = () => {}, settingsDays = () => [] }) {
     this.#save = save;
     this.#onchoose = onchoose;
+    this.#settingsDays = settingsDays;
     /* Every change to the rows asks the engine again, ~300 ms after the last;
        opening asks at once. */
     $effect(() => {
@@ -151,7 +157,27 @@ export class EditSession {
     else if (draft && key === "section") draft.sectionId = value;
     else if (draft && key === "importance") draft.importance = /** @type {"low" | "normal" | "high"} */ (value);
     else if (draft && key === "months") draft.recurrence = Number(value);
+    else if (draft && key === "reminders") { this.#toggleDay(draft, Number(value)); return; }
     this.closeChooser(true);
+  }
+
+  /**
+   * A reminder day pressed (#2084): it toggles from what is lit, so a blank
+   * item starts from the member's Settings days, which become its own. The
+   * card stays standing.
+   * @param {import('./item-draft.js').Draft} draft @param {number} day
+   */
+  #toggleDay(draft, day) {
+    const own = remindersOf(draft.reminders);
+    const lit = own.length ? own : this.#settingsDays();
+    if (!own.length && !lit.length) return; // the pair is not known: nothing is lit to toggle from
+    const next = lit.includes(day) ? lit.filter((one) => one !== day) : [...lit, day];
+    draft.reminders = remindersWords([...new Set(next)].sort((a, b) => b - a));
+  }
+
+  /** The item goes back to the member's Settings warnings: no days of its own. */
+  useSettings() {
+    if (this.draft) this.draft.reminders = "";
   }
 
   /**
