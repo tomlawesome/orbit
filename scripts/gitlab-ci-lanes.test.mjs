@@ -198,6 +198,8 @@ describe("pipeline lanes", () => {
       "backup_drill",
       "base_image",
       "build_image",
+      // #2063: the same build on a push to preview or hotfix/*, kept 7 days.
+      "build_image_release",
       // ADR-0031 #3: builds the pinned launcher, but needs nothing from
       // build_image -- it is guarded because it shares *launcher_compat_rules
       // with launcher_install_compat (which does consume build_image), not
@@ -931,9 +933,11 @@ describe("browser jobs by event (#1412)", () => {
     for (const name of [...BROWSER_JOBS.filter((job) => job !== "smoke_local_only"), "acceptance", "repair_journeys"]) {
       expect(jobVerdict(name, hotfixPush), name).toBe("never");
     }
-    for (const name of ["classify", "fast", "integration", "build_image", "supply_chain_image", "smoke_local_only", "build_launcher", "launcher_install_compat", "record_image", "sign_evidence", "publish_channel"]) {
+    // #2063: a push builds the image in build_image_release, not build_image.
+    for (const name of ["classify", "fast", "integration", "build_image_release", "supply_chain_image", "smoke_local_only", "build_launcher", "launcher_install_compat", "record_image", "sign_evidence", "publish_channel"]) {
       expect(jobVerdict(name, hotfixPush), name).toBe("run");
     }
+    expect(jobVerdict("build_image", hotfixPush), "build_image").toBe("never");
   });
 
   it("runs the same short gate on the merge request into a hotfix branch (owner decision 48, #1636)", () => {
@@ -1193,7 +1197,8 @@ describe("the nightly verdict line classify prints (L-S1)", () => {
 // needs both pull credentials, so with them unset the build points buildx at
 // the GitLab registry with a job token that cannot read it.
 describe("build_image base image source (D-F9/D-F18)", () => {
-  const script = allBlocks.get("build_image");
+  // #2063: the script lives in the template both builds extend.
+  const script = allBlocks.get(".build_image");
 
   it("defaults base_image_from_ghcr to true before the credential check", () => {
     const credentialCheck = script.indexOf('if [ -n "${ORBIT_BASE_IMAGE_PULL_USER');
@@ -1256,15 +1261,17 @@ const TOKEN_MODES = { "nightly-browsers.mjs": ["moved"] };
   }
 
   const ENVIRONMENT = /^ {2}environment:\n {4}name: ci-read-tokens\n {4}action: prepare$/mu;
-  const readers = jobs.filter(([, block]) => readsToken(block)).map(([name]) => name);
+  // #2063: build_image and build_image_release take their script and environment from .build_image.
+  const readers = jobs.filter(([name, block]) => readsToken(withTemplate(name, block).block)).map(([name]) => name);
 
   it("finds the scripts and jobs that read the tokens", () => {
     expect(readingScripts).toEqual(expect.arrayContaining(["reuse-lookup.mjs", "nightly-browsers.mjs"]));
-    expect(readers).toEqual(expect.arrayContaining(["build_image"]));
+    expect(readers).toEqual(expect.arrayContaining(["build_image", "build_image_release"]));
     // Hidden blocks are spliced into jobs by anchor; one reading a token would
     // hand it to jobs this test cannot see.
     const hiddenReaders = [...allBlocks].filter(([name, block]) => name.startsWith(".") && readsToken(block));
-    expect(hiddenReaders.map(([name]) => name)).toEqual([]);
+    // The one template both builds extend (#2063); each extender is a reader above and checked below.
+    expect(hiddenReaders.map(([name]) => name)).toEqual([".build_image"]);
   });
 
   it("signing_image_age reads the pull pair through its script, so it is a reader (#1830)", () => {
@@ -1275,12 +1282,12 @@ const TOKEN_MODES = { "nightly-browsers.mjs": ["moved"] };
   });
 
   it("every job that reads a token declares environment ci-read-tokens with action: prepare", () => {
-    const missing = readers.filter((name) => !ENVIRONMENT.test(allBlocks.get(name)));
+    const missing = readers.filter((name) => !ENVIRONMENT.test(withTemplate(name, allBlocks.get(name)).block));
     expect(missing).toEqual([]);
   });
 
   it("no other job declares the ci-read-tokens environment", () => {
-    const declaring = jobs.filter(([, block]) => /ci-read-tokens/u.test(code(block))).map(([name]) => name);
+    const declaring = jobs.filter(([name, block]) => /ci-read-tokens/u.test(code(withTemplate(name, block).block))).map(([name]) => name);
     expect(declaring.sort()).toEqual([...readers].sort());
   });
 });
@@ -2484,12 +2491,15 @@ describe("upgrade matrix wiring (#1665)", () => {
     expect(withoutComments(blockOf("upgrade_cell"))).toMatch(/scripts\/ci\/upgrade-cell\.sh/u);
   });
 
-  it.each(CELL_JOBS)("%s needs classify (with its artefacts) and build_image", (name) => {
+  it.each(CELL_JOBS)("%s needs classify (with its artefacts) and build_image or build_image_release", (name) => {
     const needs = needsJobs(blockOf(name));
     expect(needs).toContain("classify");
     expect(needs).toContain("build_image");
+    // #2063: a push to preview or hotfix/* has build_image_release instead; both are optional.
+    expect(needs).toContain("build_image_release");
     expect(/- job: classify\n\s+artifacts: true\n/u.test(needsOf(blockOf(name)))).toBe(true);
-    expect(/- job: build_image\n\s+artifacts: true\n/u.test(needsOf(blockOf(name)))).toBe(true);
+    expect(/- job: build_image\n\s+artifacts: true\n\s+optional: true\n/u.test(needsOf(blockOf(name)))).toBe(true);
+    expect(/- job: build_image_release\n\s+artifacts: true\n\s+optional: true\n/u.test(needsOf(blockOf(name)))).toBe(true);
   });
 
   it("keeps upgrade-cells/ always, and the JUnit report, as upgrade_cell artefacts", () => {
