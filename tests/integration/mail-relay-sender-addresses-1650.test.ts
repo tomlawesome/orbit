@@ -1812,8 +1812,8 @@ describe("removing a row does not reset the member's send history (review 1)", (
 
     expect(again.status).toBe(429);
     expect((await errorOf(again)).code).toBe("sender_check_too_soon");
-    await until("the add's and the press's check mails are delivered", () => mail.sent.length >= 2);
-    await holds(() => expect(mail.sent).toHaveLength(2));
+    // holds() only builds a condition; until() is what runs it.
+    await until("exactly the add's and the press's check mails are delivered", holds(() => expect(mail.sent).toHaveLength(2)));
   });
 
   it("sends at most five check mails in a day across any add and remove loop", async () => {
@@ -1833,8 +1833,7 @@ describe("removing a row does not reset the member's send history (review 1)", (
     /* Round 1: add 1, press 2. Round 2: add 3, press 4. Round 3: add 5, press refused. Then nothing. */
     expect(added).toEqual([true, true, true, false, false, false, false]);
     expect(pressed).toEqual([202, 202, 429, 429, 429, 429, 429]);
-    await until("five check mails are delivered", () => mail.sent.length >= 5);
-    await holds(() => expect(mail.sent).toHaveLength(5));
+    await until("exactly five check mails are delivered", holds(() => expect(mail.sent).toHaveLength(5)));
   });
 
   it("keeps the history when the sweep removes the row too", async () => {
