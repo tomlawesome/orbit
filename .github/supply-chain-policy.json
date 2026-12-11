@@ -1862,8 +1862,9 @@
       "reviewBy": "2027-01-31"
     },
     {
-      "name": "Node.js build and runtime",
+      "name": "Node.js, used by tests only",
       "tag": "node:24-alpine",
+      "shipped": false,
       "reference": "node:24-alpine@sha256:799beaca4211c16c8f7f2694f74cb730473e3eb1828521ffbd3cc618d3db7b22",
       "indexDigest": "sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54",
       "platform": "linux/amd64",
