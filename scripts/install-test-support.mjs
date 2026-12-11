@@ -1653,8 +1653,17 @@ export function runInstallSignalled(targetDir, envOverrides, { signal, marker, s
         if (then) setTimeout(() => killGroup(then.signal), then.afterMs);
       }, settleMs);
     };
-    const watcher = watch(stateDir, send);
     const watchdog = processWatchdog({ label: "runInstallSignalled", kill: () => killGroup("SIGKILL") });
+    // #2100: the update's rollback prints nothing from `phase=rollback ... state=running` to its end -- file
+    // switches, restore.sh, the containers, the held inspects, the previous build's gate -- and that took 14 s
+    // quiet and over 20 s under load. Every one of those steps is a fake command, and each writes calls.log
+    // (logDir) or its state files (stateDir), so a write there is the child working: it re-arms the idle deadline
+    // as output does. A child stuck on one command writes nothing and is still killed on the idle deadline.
+    const watcher = watch(stateDir, () => {
+      watchdog.touch();
+      send();
+    });
+    const callWatcher = watch(logDir, () => watchdog.touch());
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
@@ -1668,6 +1677,7 @@ export function runInstallSignalled(targetDir, envOverrides, { signal, marker, s
     child.on("error", reject);
     child.on("close", (status, closedBy) => {
       watcher.close();
+      callWatcher.close();
       watchdog.stop();
       // Is the hung fake docker still alive now that the installer has finished? (before the cleanup kill below)
       let hungPid = 0;
