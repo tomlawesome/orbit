@@ -882,6 +882,10 @@ variables:
     artifacts: true
   - job: build_image
     artifacts: true
+    optional: true
+  - job: build_image_release
+    artifacts: true
+    optional: true
   - job: fast
     artifacts: false
     optional: true
@@ -915,6 +919,10 @@ variables:
     artifacts: true
   - job: build_image
     artifacts: true
+    optional: true
+  - job: build_image_release
+    artifacts: true
+    optional: true
   - job: fast
     artifacts: false
     optional: true
@@ -1403,7 +1411,8 @@ hotfix_promotion_gate:
   artifacts:
     reports:
       dotenv: hotfix-gate.env
-    expire_in: 1 day
+    # 7 days so a failed job on a hotfix push can be retried (#2063).
+    expire_in: 7 days
     when: always
 
 # --- classify ----------------------------------------------------------------
@@ -1690,7 +1699,8 @@ classify:
       - .orbit-upgrade/gate.env
     reports:
       dotenv: classify.env
-    expire_in: 3 days
+    # 7 days so a failed job on a preview or hotfix push can be retried (#2063).
+    expire_in: 7 days
 
 # --- fast --------------------------------------------------------------------
 
@@ -3522,7 +3532,7 @@ integration:
 # `repair_journeys` and `record_image` all exercise and publish the same
 # bytes rather than three builds of the same source. The old workflow rebuilds
 # instead, because its smoke and publish jobs share one steps anchor.
-build_image:
+.build_image:
   stage: acceptance
   extends: .dind
   timeout: 20m
@@ -3532,26 +3542,6 @@ build_image:
   environment:
     name: ci-read-tokens
     action: prepare
-  # The rehearsal's three rules come before every rule that can run the job,
-  # so wherever publish_rehearsal runs this build carries
-  # ORBIT_BUILD_FOR_REHEARSAL and builds in any lane (#1231 amendment 2 E).
-  # They match merge requests only, so `*not_scheduled` after them changes
-  # nothing for them.
-  rules:
-    - !reference [.dev-landing, job_rule]
-    - !reference [.backmerge-skip, job_rule]
-    - *batch_intake_skip
-    - *not_on_main_push
-    # The hotfix merge request into `preview` starts no `classify` and no `fast`
-    # (#2066), so this job waits for neither: with no classify record the lane
-    # is `full`. Before the rehearsal rules, which would take the merge request
-    # first; `publish_rehearsal` is not started there.
-    - if: $HOTFIX_PREVIEW_MR == "true" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^hotfix\// && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
-      needs: []
-    - *rehearsal_build_rules
-    - *nightly_browsers
-    - *not_scheduled
-    - when: on_success
   needs: *needs_gated
   variables:
     # Stable Git tags are the version calculator's durable baseline.
@@ -3784,6 +3774,7 @@ build_image:
       printf 'ORBIT_IMAGE_CONTENT_ID=%s\n' "$content_id" >> build.env
       cat build.env
       docker save "$ORBIT_CI_IMAGE" -o image.tar
+      echo "saved $ORBIT_CI_IMAGE as image.tar for the later jobs to docker load"
     # The reuse verdict for the six jobs that test this image (#1060 slice 3).
     #
     # ADR-0028 section 2 puts it here rather than in `classify`: "The lookup
@@ -3849,7 +3840,62 @@ build_image:
     # not outlive them: at ~100 MB a run, a day's worth filled the GitLab host's
     # disk on 2026-09-05 (#832). Four hours covers a pipeline that queues for a
     # while behind the two build slots; GitLab keeps each branch's latest
-    # successful pipeline's artifacts regardless of this.
+    # successful pipeline's artifacts regardless of this. build_image keeps it;
+    # build_image_release raises it to 7 days (#2063).
+    expire_in: 4 hours
+
+# Split in two for #2063, as build_launcher is for #1608: a job declares one
+# expire_in. `build_image` keeps the image 4 hours (#832) in every pipeline
+# but a push to `preview` or `hotfix/*`; `build_image_release` is the build on
+# those pushes and keeps it 7 days, so a failed job there can be retried for a
+# week without a new commit (docs/releasing.md). Their rules are complementary
+# after the shared skips, so no pipeline has both, and every job that takes the
+# image lists both, `optional`. Both run the one lane check, which asks for
+# `build_image`, so the lanes see one job.
+#
+# The release pushes' build: 7 days (#2063). build_image's skips; the merge
+# request and schedule rules are build_image's alone.
+build_image_release:
+  stage: acceptance # as the template: the lane tests read a job's own stage
+  extends: .build_image
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - *not_on_main_push
+    - *not_scheduled
+    - if: $CI_COMMIT_BRANCH == "preview" || $CI_COMMIT_BRANCH =~ /^hotfix\//
+  artifacts:
+    expire_in: 7 days
+
+# Every other pipeline's build: 4 hours, from .build_image (#832). A push to
+# `preview` or `hotfix/*` takes build_image_release instead (#2063).
+build_image:
+  stage: acceptance # as the template: the lane tests read a job's own stage
+  extends: .build_image
+  # The rehearsal's three rules come before every rule that can run the job,
+  # so wherever publish_rehearsal runs this build carries
+  # ORBIT_BUILD_FOR_REHEARSAL and builds in any lane (#1231 amendment 2 E).
+  # They match merge requests only, so `*not_scheduled` after them changes
+  # nothing for them.
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - *not_on_main_push
+    # The hotfix merge request into `preview` starts no `classify` and no `fast`
+    # (#2066), so this job waits for neither: with no classify record the lane
+    # is `full`. Before the rehearsal rules, which would take the merge request
+    # first; `publish_rehearsal` is not started there.
+    - if: $HOTFIX_PREVIEW_MR == "true" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^hotfix\// && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+      needs: []
+    - *rehearsal_build_rules
+    - *nightly_browsers
+    - *not_scheduled
+    - if: $CI_COMMIT_BRANCH == "preview" || $CI_COMMIT_BRANCH =~ /^hotfix\//
+      when: never
+    - when: on_success
+  artifacts:
     expire_in: 4 hours
 
 # The old workflow's "Scan exact local image" step: Trivy against the image that
@@ -4343,6 +4389,10 @@ smoke_local_only:
       needs:
         - job: build_image
           artifacts: true
+          optional: true
+        - job: build_image_release
+          artifacts: true
+          optional: true
     - *no_browsers_on_dev
     - *no_browsers_on_preview_mr
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -4657,6 +4707,10 @@ upgrade_cell:
       artifacts: true
     - job: build_image
       artifacts: true
+      optional: true
+    - job: build_image_release
+      artifacts: true
+      optional: true
   variables:
     # As in `acceptance`: /builds is a real volume, which the in-job daemon
     # bind-mounts the installer target from.
@@ -4716,6 +4770,10 @@ upgrade_cell_rollback:
       artifacts: true
     - job: build_image
       artifacts: true
+      optional: true
+    - job: build_image_release
+      artifacts: true
+      optional: true
   variables:
     # As in upgrade_cell: /builds is a real volume, which the in-job daemon
     # bind-mounts the installer target from.
@@ -4777,6 +4835,10 @@ upgrade_cell_launcher:
       artifacts: true
     - job: build_image
       artifacts: true
+      optional: true
+    - job: build_image_release
+      artifacts: true
+      optional: true
     # Exactly one of the two runs on any ref this job runs on (#1608).
     - job: build_launcher
       artifacts: true
@@ -5123,6 +5185,10 @@ launcher_install_compat:
       artifacts: true
     - job: build_image
       artifacts: true
+      optional: true
+    - job: build_image_release
+      artifacts: true
+      optional: true
     - job: fast
       artifacts: false
       optional: true
@@ -5501,7 +5567,7 @@ record_image:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "preview"
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//
   needs:
-    - job: build_image
+    - job: build_image_release
       artifacts: true
     # Owner decision 48 (#1636): a `hotfix/*` push skips the ten browser and
     # acceptance jobs marked `optional: true` below (`*not_on_hotfix`).

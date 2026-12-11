@@ -883,6 +883,12 @@ pushes, in the `acceptance` stage, after `classify` and `build_image`. `classify
 tags and adds the `ORBIT_UPGRADE_*` keys to its dotenv file. The launcher job
 runs the launcher update cell (#1666) as an unprivileged user. The decision is ADR-0040.
 
+A failed job in a `preview` or `hotfix/*` push pipeline can be retried for 7
+days without a new commit (#2063). On those two pushes the image is built by
+`build_image_release`, whose artifacts, and those of `classify` and
+`hotfix_promotion_gate`, are kept 7 days. Every other pipeline builds with
+`build_image` and keeps the image 4 hours, as before (#832).
+
 The matrix checks that an existing install can be updated to the candidate. It
 runs once per train: on the promotion merge request into `preview` and on
 `hotfix/*` pushes. It never runs on the `preview` push, a schedule, `main` or a
