@@ -1,9 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
 import { beforeAll, describe, expect, it } from "vitest";
+
+import { pipelineOf } from "../test-support/ci-simulate.mjs";
+import { readCi } from "../test-support/gitlab-ci.mjs";
 
 /*
  * #2064: a push to `preview`, `main` or `hotfix/*` always starts its push
@@ -15,7 +18,9 @@ import { beforeAll, describe, expect, it } from "vitest";
  * The helpers below (loadYaml, mergedYaml, tokenize, evaluate, workflowEnv,
  * jobsIn, push) are a copy of those in batch-intake-spec.test.mjs, which does
  * not export them. The evaluator already supports ==, != , =~ and !~.
- * Local only: it calls GitLab's lint API (ORBIT_SKIP_GITLAB_LINT=1 skips).
+ * The first describe is local only: it calls GitLab's lint API
+ * (ORBIT_SKIP_GITLAB_LINT=1 skips). The second runs in CI too, on the local
+ * simulator.
  */
 const SKIP = process.env.ORBIT_SKIP_GITLAB_LINT === "1" || process.env.CI === "true";
 const ROOT = new URL("../../", import.meta.url).pathname;
@@ -158,5 +163,40 @@ describe.skipIf(SKIP)("#2064 release pushes start a pipeline with a back-merge o
     const withOpen = jobsIn(ci, push("dev", true));
     expect(withOpen === null).toBe(without === null);
     expect(withOpen?.jobs ?? null).toEqual(without?.jobs ?? null);
+  });
+});
+
+/*
+ * The cases above need GitLab's lint API, so they never run in CI. These run
+ * everywhere: the same rules through the local simulator, with
+ * CI_OPEN_MERGE_REQUESTS set, which no shared simulated event sets.
+ */
+describe("#2064 release pushes with an open merge request, simulated", () => {
+  const text = readCi();
+  const templates = [
+    readFileSync(new URL("../test-support/fixtures/backmerge-skip-v1-ci-template.yml", import.meta.url), "utf8"),
+    readFileSync(new URL("../test-support/fixtures/dev-landing-v1-ci-template.yml", import.meta.url), "utf8"),
+  ];
+  const run = (env) => pipelineOf(env, text, templates);
+
+  it.each(["preview", "main", "hotfix/urgent-1"])("push to %s with an open merge request starts the same pipeline as without", (branch) => {
+    const without = run(push(branch, false));
+    const withOpen = run(push(branch, true));
+    expect(without.pipeline).toBe(true);
+    expect(Object.keys(without.jobs).length).toBeGreaterThan(0);
+    expect(withOpen.pipeline).toBe(true);
+    expect(withOpen.jobs).toEqual(without.jobs);
+  });
+
+  it("push to an ordinary branch with an open merge request starts no pipeline", () => {
+    expect(run(push("fix/x", true))).toEqual({ pipeline: false });
+  });
+
+  // A push to a working branch is refused even with no merge request open; a
+  // pipeline started by hand is not, so only the open-MR guard can refuse it.
+  it("a hand-started pipeline on an ordinary branch with an open merge request starts nothing", () => {
+    const api = (open) => ({ ...push("fix/x", open), CI_PIPELINE_SOURCE: "api" });
+    expect(run(api(false)).pipeline).toBe(true);
+    expect(run(api(true))).toEqual({ pipeline: false });
   });
 });
