@@ -19,7 +19,7 @@ import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { realPath } from "./install-test-support.mjs";
 import { updateDetached } from "./install-update-1988-fixture.mjs";
 import {
-  NOT_READY,
+  NEW_BUILD_STOPPED,
   OLD_IMAGE,
   REPAIR_LINE,
   RECOVER_LINE,
@@ -42,7 +42,7 @@ import {
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 3 });
 
-const APP_TIMEOUT = /^phase=application component=application state=failed reason=health-timeout /u;
+const APP_STARTUP = /^phase=application component=application state=failed reason=application-startup /u;
 
 /** A folder installed from an older release that had no scripts/restore.sh. */
 function withoutRestoreScript() {
@@ -77,10 +77,10 @@ describe("install.sh --update: the rollback keeps scripts/restore.sh until it ha
   it("A: a folder without scripts/restore.sh, the update fails after the new build started: the rollback completes, the restore ran with the update's backup, and the script is then in update-added/scripts/", () => {
     const targetDir = withoutRestoreScript();
     const before = folderState(targetDir);
-    const result = update(targetDir, NOT_READY);
+    const result = update(targetDir, NEW_BUILD_STOPPED);
     expect(result.status).toBe(1);
     expect(callLines(result).some((line) => /^docker compose .* up\b/u.test(line) && !line.includes("--no-start")), "the new build was started").toBe(true);
-    const backup = expectCompleteRollback(result, APP_TIMEOUT);
+    const backup = expectCompleteRollback(result, APP_STARTUP);
     const runs = restoreRuns(result);
     expect(runs, "the restore ran once").toHaveLength(1);
     expect(runs[0]).toMatchObject({ argv: ["--yes", backup], release: "new" });
@@ -94,8 +94,8 @@ describe("install.sh --update: the rollback keeps scripts/restore.sh until it ha
   it("B: the same folder, the restore fails: the rollback is incomplete, scripts/restore.sh is still in the folder, and the update run again finishes the rollback", () => {
     const targetDir = withoutRestoreScript();
     const before = folderState(targetDir);
-    const first = update(targetDir, { ...NOT_READY, FAKE_RESTORE_EXIT: "1" });
-    const backup = expectIncompleteRollback(first, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_TIMEOUT });
+    const first = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_RESTORE_EXIT: "1" });
+    const backup = expectIncompleteRollback(first, { fields: "files=restored containers=stopped data=unchanged", command: REPAIR_LINE, terminal: APP_STARTUP });
     expect(restoreRuns(first), "the restore was tried with the added script").toHaveLength(1);
     expect(restoreRuns(first)[0]).toMatchObject({ argv: ["--yes", backup], release: "new" });
     // The commands the rollback's own messages name (--recover, --finish) must exist.
@@ -112,7 +112,7 @@ describe("install.sh --update: the rollback keeps scripts/restore.sh until it ha
   it("C: the same folder, moving scripts/restore.sh aside after a good restore fails: the record is at health, the path is named, and the next run finishes without restoring again", () => {
     const targetDir = withoutRestoreScript();
     const before = folderState(targetDir);
-    const first = update(targetDir, { ...NOT_READY, FAKE_MV_FAIL_ADDED: "1" });
+    const first = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_MV_FAIL_ADDED: "1" });
     expect(first.status).toBe(1);
     const backup = backupPathOf(first.stdout);
     expect(restoreRuns(first), "the restore ran, and ran once").toHaveLength(1);
@@ -146,9 +146,9 @@ describe("install.sh --update: the rollback keeps scripts/restore.sh until it ha
   it("E: a folder that had scripts/restore.sh: the rollback uses the copy put back, and nothing of that name lands in update-added/", () => {
     const targetDir = installed();
     const before = folderState(targetDir);
-    const result = update(targetDir, NOT_READY);
+    const result = update(targetDir, NEW_BUILD_STOPPED);
     expect(result.status).toBe(1);
-    const backup = expectCompleteRollback(result, APP_TIMEOUT);
+    const backup = expectCompleteRollback(result, APP_STARTUP);
     const runs = restoreRuns(result);
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({ argv: ["--yes", backup], release: "installed" });
