@@ -108,7 +108,16 @@ describe("#2089 rig_webkit_phone job", () => {
       .filter((l) => l.includes("PWTEST_BLOB_DO_NOT_REMOVE=1"))
       .join("\n");
     expect(quarantine).not.toBe("");
-    expect(selected("rig_webkit_phone")).not.toContain("rig-webkit-desktop");
+    // The quarantine line's own package script, not the job's main command.
+    const projectsOf = (job) => {
+      const line = code(job)
+        .split("\n")
+        .find((l) => l.includes("PWTEST_BLOB_DO_NOT_REMOVE=1"));
+      const script = line?.match(/pnpm --filter orbit-web (\S+:quarantine)/u)?.[1];
+      return [...(pkg.scripts[script] ?? "").matchAll(/--project=(\S+)/gu)].map((m) => m[1]);
+    };
+    expect(projectsOf("rig_webkit_phone")).toEqual(["rig-webkit-phone"]);
+    expect(projectsOf("rig_webkit")).toEqual(["rig-webkit-desktop"]);
   });
 });
 
