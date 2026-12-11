@@ -11,6 +11,7 @@ import { landOnSettings, settingsAnswer, showOnly } from "./support/settings-rel
 import { RELAY_FIXTURE } from "../../web/src/lib/data/fixtures/relay.js";
 import { clockOf, dayMonth, localZone } from "../../web/src/lib/format.js";
 import { firstClause } from "../../web/src/lib/pocket/words.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1681, design note 52496 (telling a member their forwards are not signed).
@@ -184,7 +185,7 @@ const phoneQuery = {
 const settle = async () => {
   const { flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   for (let turn = 0; turn < 6; turn += 1) {
-    await new Promise((done) => setTimeout(done, 0));
+    await nextTurn();
     flushSync();
   }
 };

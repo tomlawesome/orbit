@@ -274,8 +274,8 @@ export async function restoreSystem(row, said, reread) {
 }
 
 /**
- * Disables a person, or lets them sign in again (§2.6). The phone's act
- * alone (the desk has none); the row's own arm is its guard, so no `busy`.
+ * Disables a person, or lets them sign in again (§2.6). Both layouts' act
+ * (the desk's since #1957); the row's own arm is its guard, so no `busy`.
  * @param {{ id: string, displayName: string }} person @param {boolean} off
  * @param {{ card: { problem: string | null }, reread: Reread, wake?: Wake }} on
  * @returns {Promise<void>}

@@ -47,6 +47,11 @@ const PLATFORM_KEYS = new Set([
   // alongside `orbit restore --yes` for unattended restore (guarantee #46).
   "ORBIT_RECOVERY_PROMPTS",
   "ORBIT_NONINTERACTIVE_RESTORE",
+  // #2014: ORBIT_RESTORE_CLAIM=yes, set for one `orbit restore` run (restore.sh
+  // and the backup scripts forward it), claims a restore journal that names no
+  // install. Same per-run scope as ORBIT_NONINTERACTIVE_RESTORE; documented in
+  // docs/upgrades-and-backups.md and ADR-0014, never written to .env-orbit.
+  "ORBIT_RESTORE_CLAIM",
   // The recovery-bundle scripts' test mode (answers as plain lines on
   // standard input), which the shells forward to the engine since #1211.
   "ORBIT_RECOVERY_TEST_MODE",

@@ -76,6 +76,7 @@
  * @property {"due" | "warning"} [skyDriver]  what sets a planet's distance from the sun (#1462); "due" when never set
  * @property {"cost" | "importance"} [planetSize]  what a planet's size shows (#1463); "cost" when never set
  * @property {boolean} [importanceOfferDismissed]  "not now" on the one-time importance pass (#1463); false when never set
+ * @property {?string} [recoveryBundleWarningDismissedAt]  when this administrator dismissed the "No recovery bundle exported" line (#1508), ISO; null when never
  * @property {?number} [firstWarningDays]  the reader's first-warning days (#1462); null with no preferences row
  */
 
@@ -216,7 +217,8 @@
  * @typedef {object} FiledEntry
  * @property {string} itemId
  * @property {string} [title]
- * @property {string} [sourceDocument]
+ * @property {?string} [documentName] first filed document, null when none
+ * @property {number} [documentCount]
  * @property {string} [filedAt]
  */
 
@@ -839,7 +841,7 @@ export async function keepEditsAfterLostAnswer(error, sent, unknown) {
     .flatMap((household) => household.items ?? [])
     .find((one) => one.id === command.item.id)?.version;
   const ours = unknown.filter((one) => one.makes === current);
-  if (ours.length === 0) {
+  if (current === undefined || ours.length === 0) {
     throw new WorkspaceError("This item changed on another device; refresh and try again", { status: 409, code: "version_conflict" });
   }
   if (ours.every((one) => one.json === sent)) return;
@@ -961,7 +963,7 @@ async function csrfFetch(path, { method = "POST", body, signal, headers = {} } =
  * latest local picks merged over the fresh session, so two quick picks cannot
  * send the first one's old value.
  *
- * @param {{ theme?: string, textSize?: string, labelDays?: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", importanceOfferDismissed?: boolean }} change
+ * @param {{ theme?: string, textSize?: string, labelDays?: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", importanceOfferDismissed?: boolean, recoveryBundleWarningDismissedAt?: string }} change
  */
 export function savePreferences(change) {
   Object.assign(picked, change);
@@ -971,7 +973,7 @@ export function savePreferences(change) {
 }
 
 /** Picks not yet saved, merged over the fresh session when a save runs. */
-const picked = /** @type {{ theme?: string, textSize?: string, labelDays?: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", importanceOfferDismissed?: boolean }} */ ({});
+const picked = /** @type {{ theme?: string, textSize?: string, labelDays?: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", importanceOfferDismissed?: boolean, recoveryBundleWarningDismissedAt?: string }} */ ({});
 /** Saves run one at a time, so a later body never carries an older pick. */
 let saveChain = /** @type {Promise<unknown>} */ (Promise.resolve());
 
@@ -979,6 +981,7 @@ async function sendPicked() {
   const session = await readSession({ refresh: true });
   const user = /** @type {any} */ (session.user ?? {});
   const sent = { ...picked };
+  const dismissedAt = sent.recoveryBundleWarningDismissedAt ?? user.recoveryBundleWarningDismissedAt;
   const body = {
     theme: themeOrDefault(sent.theme ?? user.themeId),
     textSize: textSizeOrDefault(sent.textSize ?? user.textSize),
@@ -986,9 +989,11 @@ async function sendPicked() {
     skyDriver: sent.skyDriver ?? user.skyDriver ?? "due",
     planetSize: sent.planetSize ?? user.planetSize ?? "cost",
     importanceOfferDismissed: sent.importanceOfferDismissed ?? user.importanceOfferDismissed ?? false,
+    /* #1508: the stored dismissal rides along unchanged; a user who never dismissed sends none. */
+    ...(dismissedAt ? { recoveryBundleWarningDismissedAt: dismissedAt } : {}),
   };
   const result = await json(await csrfFetch("/api/preferences", { method: "PUT", body }));
-  for (const key of /** @type {Array<"theme" | "textSize" | "labelDays" | "skyDriver" | "planetSize" | "importanceOfferDismissed">} */ (Object.keys(sent))) {
+  for (const key of /** @type {Array<"theme" | "textSize" | "labelDays" | "skyDriver" | "planetSize" | "importanceOfferDismissed" | "recoveryBundleWarningDismissedAt">} */ (Object.keys(sent))) {
     if (picked[key] === sent[key]) delete picked[key];
   }
   /* The next read must show what was just saved. */
@@ -2020,7 +2025,7 @@ export async function readAdminScreen() {
        screen. */
     settle(adminRead("/api/admin/recovery-bundle", tally).then((response) => json(response))
       .then(
-        (/** @type {{ recoveryBundle?: { exported: boolean, exportedAt: string | null } }} */ body) =>
+        (/** @type {{ recoveryBundle?: { exported: boolean, exportedAt: string | null, rotationCompletedAt?: string | null } }} */ body) =>
           body.recoveryBundle ?? null,
       ),
     ),
@@ -2985,18 +2990,21 @@ export async function sendSenderCheck(id) {
 /**
  * Adds another address the signed-in member sends from (#1650). The body
  * carries the address and nothing else: the session names the member. The
- * add sends no check mail; the row arrives unchecked. Answers the member's
- * whole list, the sign-in row first. A refusal (not an address, five already,
- * an address that cannot be added) reaches the caller as a WorkspaceError
- * carrying the server's own words.
+ * add sends the new row's check mail at once (#2076). Answers the member's
+ * whole list, the sign-in row first, and whether the check went out: `checkSent`,
+ * or `checkRefusal` with the server's own words when it was refused or failed
+ * (the row is then added and unchecked); neither when nothing was added. A
+ * refusal of the add itself (not an address, five already, an address that
+ * cannot be added) reaches the caller as a WorkspaceError carrying the
+ * server's own words.
  *
  * @param {string} address
- * @returns {Promise<RelaySenderRow[]>}
+ * @returns {Promise<{ senders: RelaySenderRow[], checkSent?: boolean, checkRefusal?: { code: string, message: string } }>}
  */
 export async function addSender(address) {
-  /** @type {{ senders?: RelaySenderRow[] }} */
+  /** @type {{ senders?: RelaySenderRow[], checkSent?: boolean, checkRefusal?: { code: string, message: string } }} */
   const body = await jsonSpokenOnly(await csrfFetch("/api/settings/mail-relay/senders", { body: { address } }));
-  return body.senders ?? [];
+  return { ...body, senders: body.senders ?? [] };
 }
 
 /**

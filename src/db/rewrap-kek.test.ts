@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTurn, until } from "../../scripts/test-wait.mjs";
 import { deriveDocumentKeyId, resetDocumentConfigForTests } from "@/server/documents/config";
 import { createWrappedMetadataKey, unwrapMetadataKey, type MetadataKeyContext } from "@/server/metadata/crypto";
 import type { RotationKeys, RotationProgress, SkippedOnOlderKey } from "@/server/documents/rewrap-worker";
@@ -205,13 +206,9 @@ async function runCommand(args: string[]): Promise<RunResult> {
   process.argv = ["node", "src/db/rewrap-kek.ts", ...args];
   vi.resetModules();
   await import("./rewrap-kek");
-  await vi.waitFor(() => {
-    if (exitCode === undefined && process.exitCode === undefined && !state.calls.includes("closeDatabase")) {
-      throw new Error("still running");
-    }
-  }, { timeout: 4_000, interval: 5 });
+  await until("the command to exit or close the database", () => exitCode !== undefined || process.exitCode !== undefined || state.calls.includes("closeDatabase"));
   // Let main()'s own catch (it runs after `finally`) set its exit code.
-  for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+  for (let turn = 0; turn < 5; turn += 1) await nextTurn();
   const code = exitCode ?? Number(process.exitCode ?? 0);
   process.exitCode = undefined;
   vi.mocked(process.stdout.write).mockRestore();

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { fileURLToPath } from "node:url";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed, vi } from "vitest";
 import { largeFixtureDirectory, removeFixtureDirectory, writeFixtureFile } from "../../../tests/support/large-pdf";
 import { jpegOf, ONE_PAGE_PDFINFO, writeStubTool } from "../../../tests/support/poppler-sandbox";
 import { setSandboxLimits, withLogRecords } from "../../../tests/support/sandbox-test-helpers";
@@ -35,6 +36,7 @@ beforeAll(() => {
 });
 afterAll(() => removeFixtureDirectory(directory));
 
+const testWaitSh = fileURLToPath(new URL("../../../scripts/test-wait.sh", import.meta.url));
 const gate = (name: string) => join(directory, `gate-${name}`);
 const ran = (name: string) => join(directory, `ran-${name}`);
 const open = (name: string) => writeFileSync(gate(name), "");
@@ -43,12 +45,12 @@ const open = (name: string) => writeFileSync(gate(name), "");
 function holdingRenderer(): string {
   const jpegPath = join(directory, "queue.jpg");
   writeFileSync(jpegPath, jpegOf(848, 1_200));
-  return writeStubTool(directory, "pdftoppm-hold", `: > "${directory}/ran-$2"\nwhile [ ! -e "${directory}/gate-$2" ]; do /bin/sleep 0.02; done\nexec /bin/cat "${jpegPath}"`);
+  return writeStubTool(directory, "pdftoppm-hold", `: > "${directory}/ran-$2"\n. "${testWaitSh}"\nwait_for_path "${directory}/gate-$2"\nexec /bin/cat "${jpegPath}"`);
 }
 
 /** A pdfinfo that marks itself started, waits for the "info" gate, then answers. */
 function holdingInfo(tag: string): string {
-  return writeStubTool(directory, `pdfinfo-hold-${tag}`, `: > "${directory}/ran-${tag}-$$"\nwhile [ ! -e "${directory}/gate-${tag}" ]; do /bin/sleep 0.02; done\n/usr/bin/printf '${ONE_PAGE_PDFINFO.replaceAll("\n", "\\n")}'`);
+  return writeStubTool(directory, `pdfinfo-hold-${tag}`, `: > "${directory}/ran-${tag}-$$"\n. "${testWaitSh}"\nwait_for_path "${directory}/gate-${tag}"\n/usr/bin/printf '${ONE_PAGE_PDFINFO.replaceAll("\n", "\\n")}'`);
 }
 
 const draw = (page: number, pool: SandboxPool = "view") => {
@@ -57,13 +59,17 @@ const draw = (page: number, pool: SandboxPool = "view") => {
   return run;
 };
 
-/** Lets real I/O run (the clock is faked) until `check` holds, or fails after 10 real seconds. */
+/** Lets real I/O run (the clock is faked) until `check` holds; the test's own limit ends a wait that never does, and names it. */
 async function until(check: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 10_000;
+  let waiting = true;
+  onTestFailed(() => {
+    if (waiting) console.error(`Still waiting for: ${what}`);
+  });
   while (!check()) {
-    if (Date.now() > deadline) throw new Error(`never happened: ${what}`);
+    // eslint-disable-next-line no-restricted-syntax -- a zero-delay yield to real I/O; nextTurn cannot serve, its setTimeout is faked in this file
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
+  waiting = false;
 }
 const started = (name: string) => until(() => existsSync(ran(name)), `job ${name} started`);
 
@@ -75,7 +81,10 @@ async function settled(promise: Promise<unknown>): Promise<boolean> {
   let done = false;
   void promise.then(() => { done = true; }, () => { done = true; });
   await vi.advanceTimersByTimeAsync(0);
-  for (let i = 0; i < 20; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+  for (let i = 0; i < 20; i += 1) {
+    // eslint-disable-next-line no-restricted-syntax -- a zero-delay yield to real I/O; nextTurn cannot serve, its setTimeout is faked in this file
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
   return done;
 }
 

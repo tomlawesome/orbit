@@ -295,7 +295,7 @@ describe("install.sh --update: where and how the free space is measured (#1986)"
     const result = update(targetDir, ["--plain", "--update"], {
       FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), ORBIT_BACKUP_DIR: "deep/nested/backups",
       // The application fails its health check once the services are up: the apply run fails.
-      FAKE_PROBE_FAIL: "orbit-app", FAKE_PROBE_FAIL_AFTER_UP: "1",
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2", FAKE_PROBE_FAIL: "orbit-app", FAKE_PROBE_FAIL_AFTER_UP: "1",
     });
     expect(result.status).not.toBe(0);
     expect(result.engineRuns.some((run) => !run.rest.includes("--plan")), "the apply run ran").toBe(true);
@@ -335,8 +335,9 @@ describe("install.sh --update: where and how the free space is measured (#1986)"
 
   it("emits the starting event before it measures, so a folder that cannot be measured still shows it first", () => {
     const { targetDir } = installed();
-    writeFileSync(join(targetDir, "not-a-folder"), "");
-    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), ORBIT_BACKUP_DIR: "not-a-folder" });
+    // A real folder passes the hard-link check (#2025); stat -f fails and df's figure is not a number, so it cannot be measured.
+    mkdirSync(join(targetDir, "a-folder"));
+    const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_STDOUT: STANDARD_SIZES, FAKE_FREE_BYTES: String(400 * MIB), FAKE_STAT_FS_FAIL: "1", FAKE_DF_AVAIL_KIB: "unreadable", ORBIT_BACKUP_DIR: "a-folder" });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("Could not measure the free space in ");
     const backupEvents = eventLines(result.stdout).filter((line) => line.startsWith("phase=backup "));

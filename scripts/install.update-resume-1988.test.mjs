@@ -36,7 +36,8 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rm
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
-import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { PROCESS_TEST_TIMEOUT_MS, processWatchdog } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import {
   baseEnvironment,
   installScript,
@@ -466,13 +467,48 @@ describe("install.sh --update: a `backed-up` record, read against the folder (#1
     expect(stderrOrbit(result)).toContain(DOES_NOT_MATCH);
   });
 
-  it("a lock left by a killed engine: the waiting line once, then the move, the removal and the resume", () => {
+  it("a lock left by a killed engine: the waiting line once, then the move, the removal and the resume", async () => {
     const folder = backedUp({ staging: { marker: true, original: true }, keepFiles: false });
     const lock = join(folder.dir, LOCK_NAME);
+    // A fresh lock: the installer sees a live one and says so. The test ages it past stale only once that line has
+    // appeared, so the order never depends on how long the run took to get there.
     writeFileSync(lock, "4242:00000000-0000-4000-8000-000000000000\n", { mode: 0o600 });
-    const when = new Date(Date.now() - (STALE_SECONDS - 3) * 1000);
-    utimesSync(lock, when, when);
-    const result = update(folder.dir);
+    const logDir = scratchDir("log-lock-1988");
+    const mvLog = join(scratchDir("mvlog-1988"), "mv.jsonl");
+    const child = spawn("bash", [installScript, "--plain", "--update"], {
+      cwd: folder.dir,
+      env: { ...baseEnvironment(makeFakeBin(), logDir), ...updateEnv({ FAKE_MV_LOG: mvLog }) },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let aged = false;
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      if (!aged && stderr.includes(WAITING_LINE)) {
+        aged = true;
+        // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
+        const past = new Date(Date.now() - (STALE_SECONDS + 5) * 1000);
+        utimesSync(lock, past, past);
+      }
+    });
+    const status = await new Promise((resolve, reject) => {
+      const watchdog = processWatchdog({
+        label: "an update waiting on a live lock",
+        kill: () => child.kill("SIGKILL"),
+        idleMs: PROCESS_TEST_TIMEOUT_MS * 2,
+        ceilingMs: PROCESS_TEST_TIMEOUT_MS * 2,
+      });
+      child.on("close", (code) => {
+        watchdog.stop();
+        if (watchdog.reason) return reject(watchdog.error({ stdout, stderr }));
+        resolve(code);
+      });
+    });
+    const result = { status, stdout, stderr, logDir, mvLog, calls: readOptional(join(logDir, "calls.log")) };
     expect(result.status, result.stderr).toBe(0);
     expect(stderrOrbit(result).filter((line) => line === WAITING_LINE)).toHaveLength(1);
     expect(stderrOrbit(result).filter((line) => line.includes(RESUME_LINE(TO)))).toHaveLength(1);
@@ -604,9 +640,9 @@ describe("install.sh --update: a running update is not a stopped one (#1988 ruli
       env: { ...baseEnvironment(makeFakeBin(), logDir), ...updateEnv({ FAKE_STATE_DIR: stateDir, FAKE_BACKUP_DELAY_MS: "20000" }) },
       stdio: "ignore",
     });
+    const closed = new Promise((resolve) => child.once("close", (code) => resolve(`the update ended first (${code})`)));
     try {
-      const deadline = Date.now() + 60_000;
-      while (!existsSync(join(stateDir, "hung-backup")) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+      await until("the update to reach its backup", () => existsSync(join(stateDir, "hung-backup")), { unless: closed });
       expect(existsSync(join(stateDir, "hung-backup")), "the update reached its backup").toBe(true);
       const records = updateRecords(dir);
       expect(records).toHaveLength(1);
@@ -646,8 +682,7 @@ describe("install.sh --update: a running update is not a stopped one (#1988 ruli
     first.stderr.on("data", (chunk) => (firstOut += chunk));
     const finished = new Promise((resolve) => first.on("close", resolve));
     try {
-      const deadline = Date.now() + 60_000;
-      while (!existsSync(join(stateDir, "hung-backup")) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+      await until("the first update to reach its backup", () => existsSync(join(stateDir, "hung-backup")), { unless: finished.then((code) => `the first update ended first (${code})`) });
       expect(existsSync(join(stateDir, "hung-backup")), "the first update reached its backup").toBe(true);
       const second = update(dir);
       expect(second.status).toBe(1);

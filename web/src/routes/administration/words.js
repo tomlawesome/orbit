@@ -529,3 +529,20 @@ export function removalWords(error) {
   if (code === "too_many_attempts") return "too many attempts at once; try again shortly";
   return wordsOf(error);
 }
+
+/**
+ * Whether the "No recovery bundle exported" line is drawn (#1508): no bundle
+ * is on record for the live key, and this administrator has not dismissed the
+ * warning since the last completed key rotation. A dismissal older than that
+ * rotation stops counting; with no rotation ever completed, any dismissal
+ * counts. Desk and phone both ask this, so they always agree.
+ * @param {{ recoveryBundle?: ?{ exported: boolean, rotationCompletedAt?: ?string }, user?: ?{ recoveryBundleWarningDismissedAt?: ?string } } | null | undefined} view
+ */
+export function bundleLineShown(view) {
+  const status = view?.recoveryBundle;
+  if (!status || status.exported) return false;
+  const dismissedAt = Date.parse(view?.user?.recoveryBundleWarningDismissedAt ?? "");
+  if (Number.isNaN(dismissedAt)) return true;
+  if (!status.rotationCompletedAt) return false;
+  return !(dismissedAt > Date.parse(status.rotationCompletedAt));
+}

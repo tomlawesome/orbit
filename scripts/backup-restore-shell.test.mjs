@@ -5,7 +5,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
+import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard, processWatchdog } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
+import { installTimeoutShim, shimFired } from "./test-support/timeout-shim.mjs";
 
 // scripts/backup.sh, restore.sh, export-recovery-bundle.sh and
 // import-recovery-bundle.sh after #1211: thin shells that stop and start
@@ -42,7 +44,8 @@ function scratchDir(prefix) {
 // FAKE_ENGINE_STDOUT, creates FAKE_ENGINE_JOURNAL (an unfinished restore)
 // when set, and exits FAKE_ENGINE_STATUS. A `--preflight` run does none of
 // that: it exits FAKE_PREFLIGHT_STATUS (default 0), as the engine's
-// preflight leaves no journal and prints nothing on success. An
+// preflight leaves no journal and prints nothing on success; it writes
+// FAKE_PREFLIGHT_STDERR, when set, to standard error first, as a refusal does. An
 // `--owner-check` run with no --preflight (restore.sh --recover and --finish
 // ask whose journal it is first, #2014) likewise only exits
 // FAKE_OWNER_CHECK_STATUS (default 0): the engine's owner check changes nothing. Every run
@@ -57,6 +60,8 @@ function scratchDir(prefix) {
 // TERM and HUP and keeps running that long after the first, then appends an
 // ["engine-exited"] line to FAKE_DOCKER_LOG and exits; it writes
 // FAKE_ENGINE_JOURNAL_AFTER_SIGNAL (a journal path) only at that point.
+// FAKE_ENGINE_STDERR, when set, is written to standard error by the full run
+// (not a --preflight run), as an engine refusal is (A-S2).
 // FAKE_FINISH_STATUS, when set, is the exit status of a \`restore --finish\` run
 // alone, which then does nothing else (#1316 R1-4).
 // \`docker wait <name>\` and \`docker stop <name>\` are accepted and recorded
@@ -93,7 +98,12 @@ if (verb === "exec") {
   // The mail-sending-status question (#1848 O-S1): FAKE_MAIL_STATUS_HANG blocks it, FAKE_MAIL_STATUS_EXIT
   // is its exit status, FAKE_MAIL_STATUS_ANSWER its output (default: a "set up" answer, so a test that
   // does not care about mail never sees the not-set-up line).
-  if (process.env.FAKE_MAIL_STATUS_HANG) { setInterval(() => {}, 1000); return; }
+  // On the timeout shim (#2039 ruling v2 4 B) the hang writes hung-mail-status for the shim's call, which ends it.
+  if (process.env.FAKE_MAIL_STATUS_HANG) {
+    if (process.env.ORBIT_TIMEOUT_SHIM_DIR) require("node:fs").writeFileSync(process.env.ORBIT_TIMEOUT_SHIM_DIR + "/hung-mail-status." + process.env.ORBIT_TIMEOUT_SHIM_CALL, "");
+    setInterval(() => {}, 1000);
+    return;
+  }
   process.stdout.write(process.env.FAKE_MAIL_STATUS_ANSWER ?? "mail-sending source=ui imported-from-environment=false\\n");
   process.exit(Number(process.env.FAKE_MAIL_STATUS_EXIT || 0));
 }
@@ -104,7 +114,10 @@ if (verb === "run") {
     const devNull = statSync("/dev/null");
     appendFileSync(process.env.FAKE_ENGINE_STDIN_KIND_LOG, (stdin.isCharacterDevice() && stdin.rdev === devNull.rdev ? "devnull" : "other") + "\\n");
   }
-  if (argv.includes("--preflight")) process.exit(Number(process.env.FAKE_PREFLIGHT_STATUS || 0));
+  if (argv.includes("--preflight")) {
+    if (process.env.FAKE_PREFLIGHT_STDERR) process.stderr.write(process.env.FAKE_PREFLIGHT_STDERR);
+    process.exit(Number(process.env.FAKE_PREFLIGHT_STATUS || 0));
+  }
   if (argv.includes("--owner-check")) process.exit(Number(process.env.FAKE_OWNER_CHECK_STATUS || 0));
   if (argv.includes("--finish") && process.env.FAKE_FINISH_STATUS) process.exit(Number(process.env.FAKE_FINISH_STATUS));
   if (process.env.FAKE_ENGINE_STDIN_LOG) {
@@ -121,6 +134,7 @@ if (verb === "run") {
     writeFileSync(process.env.FAKE_ENGINE_IMPORT_ROLLBACK, "b".repeat(64) + "\\n");
   }
   if (process.env.FAKE_ENGINE_STDOUT) process.stdout.write(process.env.FAKE_ENGINE_STDOUT);
+  if (process.env.FAKE_ENGINE_STDERR) process.stderr.write(process.env.FAKE_ENGINE_STDERR);
   if (process.env.FAKE_ENGINE_HANG_READY) {
     if (process.env.FAKE_ENGINE_EXIT_AFTER_SIGNAL_MS) {
       // A slow engine: it survives TERM and HUP (as \`trap '' TERM HUP\` would), keeps working
@@ -234,18 +248,14 @@ async function runSignalledMidEngine(deployment, script, args, { env = {} } = {}
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const ended = new Promise((resolve) => child.on("close", (status, signal) => resolve({ status, signal })));
   const killGroup = (signal) => { try { process.kill(-child.pid, signal); } catch { /* already gone */ } };
-  const deadline = Date.now() + PROCESS_DEADLINE_MS / 2;
   try {
-    while (!existsSync(ready)) {
-      if (Date.now() > deadline) throw new Error(`${script}: the fake engine never started; stderr: ${stderr}`);
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
+    await until(`${script}: the fake engine to start`, () => existsSync(ready), { unless: ended });
     killGroup("SIGTERM");
-    const outcome = await Promise.race([
-      ended,
-      new Promise((resolve) => setTimeout(() => resolve("timeout"), PROCESS_DEADLINE_MS / 2)),
-    ]);
-    if (outcome === "timeout") throw new Error(`${script}: still running ${PROCESS_DEADLINE_MS / 2}ms after SIGTERM`);
+    // Today's limit (PROCESS_DEADLINE_MS / 2) as both deadlines, so none is lowered.
+    const watchdog = processWatchdog({ label: script, kill: () => killGroup("SIGKILL"), idleMs: PROCESS_DEADLINE_MS / 2, ceilingMs: PROCESS_DEADLINE_MS / 2 });
+    const outcome = await ended;
+    watchdog.stop();
+    if (watchdog.reason) throw new Error(`${script}: still running ${PROCESS_DEADLINE_MS / 2}ms after SIGTERM`);
     const calls = existsSync(dockerLog) ? readFileSync(dockerLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
     return { ...outcome, stdout, stderr, calls };
   } finally {
@@ -1153,6 +1163,44 @@ describe("validate the bundle before stopping Orbit (E3a)", () => {
     expect(result.probes).toEqual([]);
   });
 
+  // #1965: the engine's refusal line (here, a backup from a newer Orbit)
+  // reaches the person as the engine wrote it, and nothing follows it: no
+  // stop, no full run, no checkpoint.
+  it.each(PREFLIGHT_CASES)("%s %j: shows the preflight's refusal line unchanged and stops there (#1965)", (script, flags) => {
+    const deployment = makeDeployment();
+    const bundle = join(deployment.deployDir, "b.tar");
+    writeFileSync(bundle, "bundle");
+    const line =
+      "orbit: preflight/migrations failed; this backup was made by a newer Orbit than this one. Update Orbit to the release that made the backup, or newer, then restore again. Nothing was changed.\n";
+    const result = run(deployment, script, [...flags, bundle], { env: { ...yesEnv(flags), FAKE_PREFLIGHT_STATUS: "1", FAKE_PREFLIGHT_STDERR: line } });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(line);
+    expect(verbs(result.calls)).toEqual(["run"]);
+  });
+
+  // A-S2 ruling ("verify, then use"): the --preflight run has no key and makes
+  // no database check, so a backup from a newer Orbit is refused by the full
+  // run, after the script stopped Orbit. That refusal leaves no journal, no
+  // import-rollback and no import-no-key file: the script starts Orbit again,
+  // exits with the engine's status, and the engine's line reaches the person.
+  it("import-recovery-bundle.sh: a full run refused for a newer backup, leaving nothing behind, starts Orbit again and shows the engine's line (A-S2)", () => {
+    const deployment = makeDeployment();
+    const bundle = join(deployment.deployDir, "b.tar");
+    writeFileSync(bundle, "bundle");
+    const line =
+      "orbit: preflight/migrations failed; this backup was made by a newer Orbit than this one. Update Orbit to the release that made the backup, or newer, then restore again. Nothing was changed.\n";
+    const result = run(deployment, "import-recovery-bundle.sh", [bundle], { env: { FAKE_ENGINE_STATUS: "1", FAKE_ENGINE_STDERR: line } });
+    expect(existsSync(deployment.journal)).toBe(false);
+    expect(existsSync(join(deployment.deployDir, ".orbit-secrets", "document-kek.import-rollback"))).toBe(false);
+    expect(existsSync(join(deployment.deployDir, ".orbit-secrets", "document-kek.import-no-key"))).toBe(false);
+    expect(result.status).toBe(1);
+    expect(verbs(result.calls)).toEqual(["run", "stop", "run", "start"]);
+    const [preflight, full] = engineRuns(result.calls);
+    expect(preflight.command).toContain("--preflight");
+    expect(full.command).not.toContain("--preflight");
+    expect(result.stderr).toContain(line);
+  });
+
   it.each(PREFLIGHT_CASES)("%s %j: a preflight that finds the lock held (exit 75) touches nothing", (script, flags) => {
     const deployment = makeDeployment();
     const bundle = join(deployment.deployDir, "b.tar");
@@ -1342,11 +1390,22 @@ describe("#1848 O-S1 restore.sh asks whether outgoing mail is set up", () => {
     expect(lines[0]).toMatch(/password/i);
   });
 
-  it("#1848 O-S1 a hanging exec is cut off by ORBIT_RESTORE_MAIL_STATUS_SECONDS: line printed, exit 0, within a few seconds", () => {
-    const started = Date.now();
-    const result = restore({ FAKE_MAIL_STATUS_HANG: "1", ORBIT_RESTORE_MAIL_STATUS_SECONDS: "1" });
-    expect(Date.now() - started).toBeLessThan(15000);
-    expect(result.status).toBe(0);
+  it("#1848 O-S1 a hanging exec is cut off by ORBIT_RESTORE_MAIL_STATUS_SECONDS: line printed, exit 0", () => {
+    // #2039: the timeout shim, not a clock, ends the hung exec; its record shows the bound restore.sh gave it.
+    const deployment = makeDeployment();
+    const shimDir = join(deployment.deployDir, "timeout-shim");
+    mkdirSync(shimDir);
+    installTimeoutShim(deployment.binDir, shimDir);
+    const bundle = join(deployment.deployDir, "b.tar");
+    writeFileSync(bundle, "bundle");
+    const result = run(deployment, "restore.sh", ["--yes", bundle], {
+      env: { ...UNATTENDED, ORBIT_RESTORE_HEALTH_SECONDS: "1", ORBIT_TIMEOUT_SHIM_DIR: shimDir, FAKE_MAIL_STATUS_HANG: "1", ORBIT_RESTORE_MAIL_STATUS_SECONDS: "1" },
+    });
+    const ended = shimFired(shimDir);
+    expect(ended, JSON.stringify(ended)).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ marker: "hung-mail-status", status: 124, duration: "1" });
+    expect(ended[0].command).toMatch(/^docker compose .* exec -T orbit-app node \/opt\/orbit\/cli\/orbit\.js mail-sending-status$/u);
+    expect(result.status, result.stderr).toBe(0);
     expect(mailLine(result.stderr)).toHaveLength(1);
   });
 

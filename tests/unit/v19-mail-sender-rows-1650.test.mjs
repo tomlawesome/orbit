@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { landOnSettings, settingsAnswer, showOnly } from "./support/settings-relay-mount.mjs";
 import { RELAY_FIXTURE } from "../../web/src/lib/data/fixtures/relay.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 import { svelteCompile } from "../support/svelte-compiled.mjs";
 
 /*
@@ -130,7 +131,8 @@ beforeAll(async () => {
   );
   compiledPage = compileSvelte(join(web, "src/routes/settings/+page.svelte"));
   compiledInbox = compileSvelte(join(web, "src/routes/inbox/+page.svelte"));
-});
+  // Compiling two whole pages can outlast the 10 s default on a loaded runner (#2058).
+}, 120_000);
 afterAll(() => { rmSync(compiledDir, { recursive: true, force: true }); });
 
 /* ---- the stubbed server ---------------------------------------------------- */
@@ -228,7 +230,7 @@ const phoneQuery = {
 const settle = async () => {
   const { flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   for (let turn = 0; turn < 6; turn += 1) {
-    await new Promise((done) => setTimeout(done, 0));
+    await nextTurn();
     flushSync();
   }
 };

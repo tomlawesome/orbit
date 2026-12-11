@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 import { fixtureApi } from "../support/fixture-api.mjs";
 import { createPageLoader, runtime, settle } from "../support/svelte-page.mjs";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1892 review follow-ups: focus lands on the first chip when the chooser
@@ -17,7 +18,7 @@ async function flush() {
   flushSync();
   await settle(4);
   flushSync();
-  await new Promise((done) => setTimeout(done, 50));
+  for (let turn = 0; turn < 10; turn += 1) await nextTurn();
   flushSync();
 }
 const root = () => document.querySelector('[role="dialog"]') ?? document.body;
@@ -42,7 +43,7 @@ describe("the reminders chooser's focus and announcements (#1892 review)", () =>
   async function openDesk() {
     vi.stubGlobal("fetch", fixtureApi().fetch);
     vi.stubGlobal("matchMedia", matchMedia);
-    vi.stubGlobal("requestAnimationFrame", (/** @type {() => void} */ fn) => setTimeout(fn, 0));
+    vi.stubGlobal("requestAnimationFrame", (/** @type {() => void} */ fn) => { void nextTurn().then(fn); return 0; });
     await loader.mount("routes/create/+page.svelte", { data: { fixtures: true } }, { url: "http://localhost/create" });
     await settle(10);
     document.getElementById("f-reminder")?.click();
@@ -178,7 +179,7 @@ describe("focus and the line at the cap (#1892)", () => {
   async function openDesk() {
     vi.stubGlobal("fetch", fixtureApi().fetch);
     vi.stubGlobal("matchMedia", matchMedia);
-    vi.stubGlobal("requestAnimationFrame", (/** @type {() => void} */ fn) => setTimeout(fn, 0));
+    vi.stubGlobal("requestAnimationFrame", (/** @type {() => void} */ fn) => { void nextTurn().then(fn); return 0; });
     await loader.mount("routes/create/+page.svelte", { data: { fixtures: true } }, { url: "http://localhost/create" });
     await settle(10);
     document.getElementById("f-reminder")?.click();

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createPageLoader, settle } from "../support/svelte-page.mjs";
+import { createPageLoader } from "../support/svelte-page.mjs";
 import { documentRowOf } from "../../web/src/lib/data/belt.js";
 import { DOCUMENTS_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
 
@@ -28,7 +28,13 @@ beforeEach(() => {
   URL.createObjectURL = () => "blob:page";
   URL.revokeObjectURL = () => {};
 });
+/* The busy retry waits out Retry-After on the product's own timer: a fake clock
+   drives it, and the page settles by advancing it by nothing. */
+const settle = (turns = 8) => vi.advanceTimersByTimeAsync(0).then(() => (turns > 1 ? settle(turns - 1) : undefined));
+
+beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => {
+  vi.useRealTimers();
   page.unmount();
   document.body.replaceChildren();
   vi.unstubAllGlobals();
@@ -70,7 +76,7 @@ describe("a stored document's page turn through PreviewCard and the Reader (#144
     expect(asked.filter((n) => n === 2), "page 2 was asked for").toHaveLength(1);
     expect(document.body.textContent, "busy alone is not could-not-draw").not.toContain(LOST);
 
-    await new Promise((r) => setTimeout(r, 1_300));
+    await vi.advanceTimersByTimeAsync(1_300);
     flushSync();
     await settle();
 
@@ -97,7 +103,7 @@ describe("a stored document's page turn through PreviewCard and the Reader (#144
     expect(document.body.textContent, "busy alone is not could-not-draw").not.toContain(UNDRAWN);
     expect(document.body.textContent).not.toContain(LOST);
 
-    await new Promise((r) => setTimeout(r, 1_300));
+    await vi.advanceTimersByTimeAsync(1_300);
     flushSync();
     await settle();
 
@@ -109,7 +115,7 @@ describe("a stored document's page turn through PreviewCard and the Reader (#144
 
   it("a first page that answers busy twice lands on the could-not-draw face, after one retry only", async () => {
     const { flushSync, asked } = await mountFirstPage(2);
-    await new Promise((r) => setTimeout(r, 1_300));
+    await vi.advanceTimersByTimeAsync(1_300);
     flushSync();
     await settle();
 

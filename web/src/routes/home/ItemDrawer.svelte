@@ -30,7 +30,7 @@
 
   /** @type {{
    *   one: { id: string, title: string, band: string, dueDate: string | null, days: number | null, section: string | null,
-   *          recurrenceMonths: number | null, costMinor: number | null, currency: string, costIsEstimate: boolean,
+   *          recurrenceMonths: number | null, costMinor: number | null, currency: string,
    *          state?: string | null, restorable?: boolean },
    *   raw?: import('$lib/data/workspace.js').WorkspaceItem,
    *   papers: Paper[],
@@ -63,14 +63,14 @@
   <EditRows modes={acts.modes} sections={acts.sections} pocket importance snoozedUntil={raw?.snoozedUntil ?? null}
             costLocked={itemLocked(raw?.metadataStatus)} />
 {:else}
-<div class="p-kv"><span>due</span>
+<div class="p-kv"><span>key date</span>
   <b class={T_CLASS[one.band] ?? ""}>{one.dueDate ? `${tlabel} · ${longDate(one.dueDate)}` : "unscheduled"}</b></div>
 {#if raw?.snoozedUntil}<div class="p-kv"><span>snoozed until</span><b>{longDate(raw.snoozedUntil)}</b></div>{/if}
 {#if one.section}<div class="p-kv"><span>section</span><b class="opt" data-opt={sectionOpt}>{one.section}</b></div>{/if}
 <div class="p-kv"><span>importance</span><b class:quiet={!raw?.importance}>{importanceWords(raw?.importance)}</b></div>
 {#if raw?.subtype && !LEGACY_TYPES.includes(raw.subtype)}<div class="p-kv"><span>type</span><b class="opt" data-opt={typeColourOf(raw.subtype)}>{raw.subtype}</b></div>{/if}
 {#if one.recurrenceMonths}<div class="p-kv"><span>orbital period</span><b>{every(one.recurrenceMonths)}</b></div>{/if}
-<div class="p-kv"><span>cost</span><b>{money(one.costMinor, one.currency, one.costIsEstimate)}</b></div>
+<div class="p-kv"><span>cost</span><b>{money(one.costMinor, one.currency)}</b></div>
 {#if raw?.provider}<div class="p-kv"><span>provider</span><b>{raw.provider}</b></div>{/if}
 {#if raw?.reference}
   <div class="p-kv"><span>reference</span><b>{raw.reference}</b></div>

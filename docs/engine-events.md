@@ -522,7 +522,7 @@ interrupted rollback" below).
   and the notes, `Orbit installer: the update to <to-version> failed: <what
   failed>.`, `Orbit installer: nothing was put back and nothing was
   restored. The new version's files are in place, and its containers were
-  started.` and `Orbit installer: run the update again to carry on from
+  started or were being started.` and `Orbit installer: run the update again to carry on from
   here. If it fails again, it asks before it restores the backup <path>,
   taken <taken>; with ORBIT_FINISH_ROLLBACK=yes set, it restores it without
   asking. Restoring it loses anything Orbit stored after that.` Nothing is
@@ -593,7 +593,7 @@ id differs from this folder's `.orbit-install-id` (at most 4096 bytes, no NUL
 byte, else it cannot be compared) or this folder has none, and there is nothing at this
 folder's `.orbit-restore-pending`. Anything short of that is a restore under
 way, as above. Such a journal gives no refusal above and no
-`recovery-command:` line. When the backup is to be restored and that journal
+`recovery-command:` line. (The engine's own test differs: see guarantee 74.) When the backup is to be restored and that journal
 is in this run's backup folder, where the restore would run, the run refuses
 in the same read-only way, `action=repair` and no `recovery-command:` line,
 with `<dir>` that folder, shell-quoted:
@@ -1687,7 +1687,7 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   key, no plan facts, nothing staged. An install chosen carries on in the
   same run. `-e ORBIT_INSTALL_DATABASE_DOWN=1` is set on this run only.
 - `--plan` (with `--action update` only) is the update's plan run ("Update
-  plan (v0)" above): it stages nothing, and its outcome is `status=ok
+  (v0)", "Plan" above): it stages nothing, and its outcome is `status=ok
   plan=1` with `action`, `configure=1` for a Configure plan only ("Configure
   (v0)" above), `profile`, `scanner`, `from-version`,
   `from-digest`, `from-profile` and `from-scanner` (the deployment's
@@ -1956,7 +1956,7 @@ The `plan action=` line's trailing three fields are #681's preview contract:
 the rollback point (`recovery-directory | backup-folder-except-secret |
 credential-checkpoint | prior-mode | not-required`), and `expect` names the
 expected result of the action succeeding (`files-restored |
-compose-file-restored | permissions-safe | secret-recreated |
+compose-file-restored | placeholder-restored | permissions-safe | secret-recreated |
 authentication-restored | services-healthy | smtp-lines-retired |
 configuration-valid | operator-action`). All three are closed enums; unknown-key tolerance means
 a pre-#681 consumer keeps working unchanged. `execution result=refused`
@@ -2008,8 +2008,29 @@ docker-unavailable                      stale-container
 document-volume-retained-without-key    unrelated-resource-present
 folder-elsewhere                        volume-retained-without-credentials
 folder-moved                            smtp-lines-retirable
-                                        update-unfinished
+secret-placeholder-missing              update-unfinished
 ```
+
+`secret-placeholder-missing` (#2015, `target=oidc-client-secret
+severity=warn`) replaces `secret-missing` when single sign-on is off in a
+trusted `.env-orbit` and `OIDC_CLIENT_SECRET_FILE` is not set: the absent
+file is the empty placeholder Docker needs, not a lost secret. It is planned
+as `restore-secret-placeholder` (`rollback=not-required
+expect=placeholder-restored`), with a stderr line saying the file is empty and
+no secret is made; until the owner decides which batch it belongs to,
+`--execute` reports it `skipped` and writes nothing. It blocks `start-services`
+and `recreate-services` like the other `secret-*` findings.
+
+`secret-missing target=vapid-private-key` (#2053, `severity=warn`): the
+push-notification key file is absent or empty. It is always planned `manual`,
+never `regenerate-secret`, because the key is half of a pair whose other half
+is worked out from it (`VAPID_PUBLIC_KEY` in `.env-orbit` only records it, #2055),
+and a new key ends every subscription. The stderr line says to put back a kept
+copy of the file, or, with no copy, to run `bash scripts/configure.sh`, which
+makes a new pair, then update. `--execute` reports it `skipped` and writes
+nothing. It blocks `start-services` and `recreate-services` like the other
+`secret-*` findings. A wrong type or mode is `secret-permissions`, fixed by
+`fix-permissions` like any other secret. The diagnosis now counts 21 checks.
 
 `services-not-running` (#1535): a required service's container (`orbit-db`,
 `orbit-app`) is absent or not running. It replaces `database-unreachable` when
@@ -2089,7 +2110,7 @@ start guards below: a regular file (not a link) repair can read, at most
 65536 bytes with no NUL byte, with exactly one well-formed `install_id=` line
 whose id differs from this folder's `.orbit-install-id` (at most 4096 bytes,
 no NUL byte, else it cannot be compared) or this folder has none, and nothing at the
-marker's path. Repair reads that one line only, never through a link;
+marker's path. Repair reads that one line only, never through a link (the engine's own test differs: see guarantee 74);
 everything else above still counts. It is `manual` (run `restore.sh --finish` and follow what it
 says, which includes when Orbit may be started, or roll back with
 `restore.sh --recover`; repair reads nothing else in the journal, so its start command
@@ -2133,6 +2154,7 @@ off — never the action's name.
 | --- | --- | --- |
 | `restore-transaction` | `reversible` | `required` |
 | `restore-compose-file` | `reversible` | `not-required` |
+| `restore-secret-placeholder` | `reversible` | `not-required` |
 | `fix-permissions` | `reversible` | `not-required` |
 | `regenerate-secret` | `reversible` | `not-required` |
 | `rotate-database-credential` | `credential-rotation` | `required` |
@@ -2182,7 +2204,18 @@ the safe batch ran or was declined (#1804).
 `start-services` (#1535, ADR-0014 amendment) resolves `services-not-running`
 in the safe batch, with `rollback=not-required expect=services-healthy`. It
 runs Compose's own reconcile with the deployment's project and files,
-`up -d --no-build --no-recreate` (never orphan removal), bounded at 300 s as
+scoped to the services not running (#2054):
+`up -d --no-build --no-deps <those services, in config order>` (never orphan
+removal, never `--force-recreate`). Compose makes a stopped container again
+when its settings changed, so a start loads the settings on disk into every
+container it starts and never into one that is running; a service left
+running is named on stderr (`Orbit repair: start-services left these running
+services as they are: <names>. If their settings changed since they were
+made, update to load them.`), and with nothing to start there is no Compose
+call. At execution it reads again `.env-orbit`, the Compose file and the
+secrets as `recreate-services` does, and refuses when the app container was
+not made from the image `ORBIT_IMAGE` names (or that cannot be compared) or
+when the services or their containers cannot be listed. Bounded at 300 s as
 `install.sh`'s Compose start is (#1518). It is planned only when the deployment
 is complete on disk and only Docker is missing: any `managed-file-*`,
 `compose-file-restorable`, `secret-*`, `secrets-directory-invalid`,

@@ -1989,3 +1989,115 @@ describe("runInstall: an update from a moved folder (#1576)", () => {
     }
   });
 });
+
+// #2004: the scanner question names the scanner's memory limit as a size, not
+// the setting's name. Written from the ruling (issue #2004, note 74837) alone.
+// Choices made here where the ruling gives no form:
+// - the wording is read off the whole question text the terminal shows, with the
+//   line found by its menu label, so the tests do not depend on any helper name;
+// - the default is tied to docker-compose.yml's `${CLAMAV_MEMORY_LIMIT:-...}` by
+//   behaviour (no file or an empty key gives exactly the compose default, as a
+//   size), since the ruling does not name the exported constant;
+// - docs/overview.md is not asserted here: no test in this project reads docs.
+describe("the scanner question's memory wording (#2004)", () => {
+  const SCANNER_TEXT = "uploaded and mailed documents are virus-scanned";
+  const wording = (size: string) => `(it may use up to ${size} of memory)`;
+  const UNREADABLE = "(its memory limit, CLAMAV_MEMORY_LIMIT, is not a size Orbit can read)";
+  const OFF = "DOCUMENT_SCAN_MODE=disabled";
+  const limitLines = (value: string | undefined) => (value === undefined ? [] : [`CLAMAV_MEMORY_LIMIT=${value}`]);
+
+  /** Everything the Configure screen shows up to the scanner question, for a recognised deployment. */
+  async function configureShows(extraEnv: string[]): Promise<string> {
+    const terminal = scriptedTerminal(["configure", "processing", "^C"]);
+    await run(recognised(extraEnv), { interactive: true, chooseOnly: true, facts: provenVolumeFacts("orbit", OLD_REFERENCE) }, { terminal });
+    return terminal.output();
+  }
+  /** The install wizard's output up to the scanner question, for a pre-provisioned folder. */
+  async function installShows(extraEnv: string[]): Promise<string> {
+    const target = preprovisioned(`${ENV_LOCAL}${extraEnv.map((line) => `${line}\n`).join("")}`);
+    const terminal = scriptedTerminal(["install", "standard", "^C"]);
+    await run(target, { interactive: true }, { terminal, answers: { guidedInit: () => ({ appUrl: "https://guided.example.invalid", authMode: "local" }), oidcSecret: () => { throw new Error("none"); } } });
+    return terminal.output();
+  }
+  const lineWith = (output: string, label: string) => output.split("\n").find((line) => line.includes(label)) ?? "";
+  const KEEP = "Keep ClamAV (recommended)";
+  const TURN_ON = "Turn ClamAV on (recommended)";
+
+  it("with no environment value: the Keep line says it may use up to 4 GB (the compose default), and keeps (default)", async () => {
+    const output = await configureShows([]);
+    expect(lineWith(output, KEEP)).toBe(`  1) ${KEEP}: ${SCANNER_TEXT} ${wording("4 GB")} (default)`);
+  });
+
+  it("with the scanner off: the Turn ClamAV on line says it may use up to 4 GB", async () => {
+    const output = await configureShows([OFF]);
+    expect(lineWith(output, TURN_ON)).toBe(`  2) ${TURN_ON}: ${SCANNER_TEXT} ${wording("4 GB")}`);
+  });
+
+  it.each([
+    ["1536m", "1.5 GB"],
+    ["512m", "512 MB"],
+    ["2.5g", "2.5 GB"],
+    ["8G", "8 GB"],
+    ["4294967296", "4 GB"],
+    ["4g", "4 GB"],
+  ])("CLAMAV_MEMORY_LIMIT=%s reads as %s on both lines", async (value, size) => {
+    const on = await configureShows(limitLines(value));
+    expect(lineWith(on, KEEP)).toContain(wording(size));
+    const off = await configureShows([...limitLines(value), OFF]);
+    expect(lineWith(off, TURN_ON)).toContain(wording(size));
+  });
+
+  it.each([["lots"], ["0"]])("CLAMAV_MEMORY_LIMIT=%s: the unreadable wording, naming the setting, no 'up to', and the question is still asked", async (value) => {
+    const output = await configureShows(limitLines(value));
+    const line = lineWith(output, KEEP);
+    expect(line).toBe(`  1) ${KEEP}: ${SCANNER_TEXT} ${UNREADABLE} (default)`);
+    expect(line).not.toContain("up to");
+    expect(output).toContain("Choose [keep/off] (default: keep): ");
+    const off = await configureShows([...limitLines(value), OFF]);
+    expect(lineWith(off, TURN_ON)).toBe(`  2) ${TURN_ON}: ${SCANNER_TEXT} ${UNREADABLE}`);
+  });
+
+  it("a key that is present but empty gives the default, 4 GB", async () => {
+    const output = await configureShows(["CLAMAV_MEMORY_LIMIT="]);
+    expect(lineWith(output, KEEP)).toContain(wording("4 GB"));
+  });
+
+  it("with a readable value the whole question shows neither the setting name nor 'about '", async () => {
+    for (const extra of [[], ["CLAMAV_MEMORY_LIMIT=1536m"], [OFF], ["CLAMAV_MEMORY_LIMIT=512m", OFF]]) {
+      const output = await configureShows(extra);
+      const question = output.slice(output.indexOf("Private document scanner (ClamAV)"));
+      expect(question).toContain("up to");
+      expect(question).not.toContain("CLAMAV_MEMORY_LIMIT");
+      expect(question).not.toContain("about ");
+    }
+  });
+
+  it("the default equals docker-compose.yml's mem_limit fallback for the scanner", async () => {
+    const compose = readFileSync(join(repoRoot, "docker-compose.yml"), "utf8");
+    const fallback = /mem_limit: \$\{CLAMAV_MEMORY_LIMIT:-([^}]+)\}/u.exec(compose)?.[1];
+    expect(fallback).toBeDefined();
+    const withDefault = lineWith(await configureShows([]), KEEP);
+    const withFallbackSet = lineWith(await configureShows([`CLAMAV_MEMORY_LIMIT=${fallback}`]), KEEP);
+    expect(withDefault).toBe(withFallbackSet);
+    expect(withDefault).toContain(wording("4 GB"));
+  });
+
+  it.each([
+    ["no value", []],
+    ["1536m", ["CLAMAV_MEMORY_LIMIT=1536m"]],
+    ["lots", ["CLAMAV_MEMORY_LIMIT=lots"]],
+  ])("install and Configure show the identical Keep line for the same deployment (%s)", async (_name, extra) => {
+    expect(lineWith(await installShows(extra), KEEP)).toBe(lineWith(await configureShows(extra), KEEP));
+  });
+
+  it("install shows the new wording: it may use up to 4 GB", async () => {
+    expect(lineWith(await installShows([]), KEEP)).toBe(`  1) ${KEEP}: ${SCANNER_TEXT} ${wording("4 GB")} (default)`);
+  });
+
+  it("install and Configure show the identical Turn ClamAV on line for a deployment with the scanner off", async () => {
+    const extra = ["CLAMAV_MEMORY_LIMIT=2.5g", OFF];
+    const configure = lineWith(await configureShows(extra), TURN_ON);
+    expect(configure).toContain(wording("2.5 GB"));
+    expect(lineWith(await installShows(extra), TURN_ON)).toBe(configure);
+  });
+});

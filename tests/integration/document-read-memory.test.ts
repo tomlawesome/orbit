@@ -180,6 +180,7 @@ describe("reading a stored document back holds one copy at most (#1571)", () => 
     }
     // Due, and ahead of any other job in the shared database, so the child claims exactly these two.
     for (const documentId of documentIds) {
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       await getDb().update(documentJobs).set({ nextAttemptAt: new Date(Date.now() - 365 * 86_400_000) })
         .where(and(eq(documentJobs.documentId, documentId), eq(documentJobs.kind, "scan")));
     }

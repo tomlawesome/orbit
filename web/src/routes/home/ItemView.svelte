@@ -75,7 +75,7 @@
       <EditRows {modes} sections={acts.sections} snoozedUntil={detail.snoozedUntil} status={detail.status} importance
                 costLocked={itemLocked(detail.metadataStatus)} />
     {:else}
-    <div class="kv"><span>due</span>
+    <div class="kv"><span>key date</span>
       <b class:over={asAny(detail).band === "overdue" || row.band === "overdue"}>{detailDue(detail)}</b></div>
     {#if detail.snoozedUntil}
       <div class="kv"><span>snoozed until</span><b>{longDate(detail.snoozedUntil)}</b></div>
@@ -95,7 +95,7 @@
       <div class="kv"><span>orbital period</span><b>{every(detail.recurrenceMonths)}</b></div>
     {/if}
     <div class="kv"><span>cost</span>
-      <b>{money(detail.costMinor, detail.currency ?? "GBP", /** @type {any} */ (detail).costIsEstimate)}</b></div>
+      <b>{money(detail.costMinor, detail.currency ?? "GBP")}</b></div>
     {#if detail.provider}
       <div class="kv"><span>provider</span><b>{detail.provider}</b></div>
     {/if}

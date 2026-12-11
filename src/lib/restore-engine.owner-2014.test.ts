@@ -57,6 +57,8 @@ const ID_A = "0123456789abcdef0123456789abcdef";
 const ID_B = "fedcba9876543210fedcba9876543210";
 const ID_PATTERN = /^[0-9a-f]{32}\n$/u;
 
+const TEST_IMAGE_MIGRATIONS: readonly string[] = ["test-migration"];
+
 const L1 = (theirs: string, ours: string): string =>
   `preflight/owner failed; the unfinished restore in this backup folder belongs to another Orbit install (${theirs}; this one is ${ours}), so nothing was changed. Finish it from that install's folder. Each install needs its own backup folder: set ORBIT_BACKUP_DIR to one that only this install uses.`;
 const L2 =
@@ -142,6 +144,13 @@ class FakeAdapter implements RestoreDockerAdapter {
   }
   createStageDatabase(name: string): void {
     this.openStageDatabases.add(name);
+  }
+  /** #1965: the stage database's migration journal reads as this image's own. */
+  queryAppliedMigrations(): string[] | null {
+    return [...TEST_IMAGE_MIGRATIONS];
+  }
+  restoreMigrationJournalToDatabase(): boolean {
+    return true;
   }
   dropStageDatabase(name: string): void {
     this.openStageDatabases.delete(name);
@@ -251,6 +260,7 @@ function bundle(documentKekHex = LIVE_KEK_A): string {
  */
 function unfinishedRestoreBy(who: Install, documentKekHex = who.liveKek): void {
   const result = runRestore({
+    imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
     backupTarPath: bundle(documentKekHex),
     documentKekHex,
     paths: who.paths,
@@ -338,7 +348,7 @@ describe("#2014 the install id file and the journal's install_id line", () => {
     chmodSync(a.deployDir, 0o555);
     const before = snapshot(a);
     const refusal = refusalOf(() =>
-      runRestore({ backupTarPath: bundle(), documentKekHex: a.liveKek, paths: a.paths, adapter: a.adapter, workDir: mkdtempSync(join(sandbox, "restore-work-")), confirm: () => true }),
+      runRestore({ imageMigrationHashes: TEST_IMAGE_MIGRATIONS, backupTarPath: bundle(), documentKekHex: a.liveKek, paths: a.paths, adapter: a.adapter, workDir: mkdtempSync(join(sandbox, "restore-work-")), confirm: () => true }),
     );
     chmodSync(a.deployDir, 0o700);
     expect(refusal).toMatchObject({ code: "install-id-unwritable", message: L4 });
@@ -364,6 +374,7 @@ describe("#2014 the install id file and the journal's install_id line", () => {
     });
     const a = install("a", null);
     const result = runImportRecoveryBundle({
+      imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
       recoveryBundlePath: finalPath,
       passphrase,
       liveDocumentKekFile: a.kekFile,
@@ -629,7 +640,7 @@ describe("#2014 review: an id file or a marker over 4096 bytes is not read whole
     truncateSync(a.idFile, 8 * 1024 * 1024);
     oversizeReads.paths.length = 0;
     const refusal = refusalOf(() =>
-      runRestore({ backupTarPath: bundle(), documentKekHex: a.liveKek, paths: a.paths, adapter: a.adapter, workDir: mkdtempSync(join(sandbox, "restore-work-")), confirm: () => true }),
+      runRestore({ imageMigrationHashes: TEST_IMAGE_MIGRATIONS, backupTarPath: bundle(), documentKekHex: a.liveKek, paths: a.paths, adapter: a.adapter, workDir: mkdtempSync(join(sandbox, "restore-work-")), confirm: () => true }),
     );
     const reads = [...oversizeReads.paths];
     expect(refusal).toMatchObject({ code: "install-id-unreadable", message: L3 });
@@ -710,6 +721,7 @@ describe("#2014 backup, export and a fresh restore with a journal present", () =
     // The bundle is made with the restoring install's own key, so a refusal is never the key's.
     const refusal = refusalOf(() =>
       runRestore({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         backupTarPath: bundle(who.liveKek),
         documentKekHex: who.liveKek,
         paths: who.paths,

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS, processWatchdog } from "./process-budget.mjs";
 
 /*
  * #1565: the start-up shim in front of adapter-node 6, scripts/web-server.mjs
@@ -109,24 +109,23 @@ function start({ origin, env = {} }) {
   let output = "";
   let listening;
   const ready = new Promise((resolve, reject) => {
-    const deadline = setTimeout(
-      () => reject(new Error(`the shim never reached the adapter's listen within ${PROCESS_DEADLINE_MS} ms; output:\n${output}`)),
-      PROCESS_DEADLINE_MS,
-    );
+    // Today's single limit (PROCESS_DEADLINE_MS) as both deadlines, so none is lowered.
+    const watchdog = processWatchdog({ label: "the shim before the adapter's listen", kill: () => child.kill("SIGKILL"), idleMs: PROCESS_DEADLINE_MS, ceilingMs: PROCESS_DEADLINE_MS });
     const onData = (chunk) => {
       output += chunk.toString("utf8");
       const match = /^FIXTURE_LISTENING (.+)$/mu.exec(output);
       if (match && !listening) {
         listening = JSON.parse(match[1]);
-        clearTimeout(deadline);
+        watchdog.stop();
         resolve(listening);
       }
     };
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
     child.once("exit", (code) => {
-      clearTimeout(deadline);
-      if (!listening) reject(new Error(`the shim exited (${code}) before the adapter listened; output:\n${output}`));
+      watchdog.stop();
+      if (!listening && watchdog.reason) reject(watchdog.error({ stdout: output }));
+      else if (!listening) reject(new Error(`the shim exited (${code}) before the adapter listened; output:\n${output}`));
     });
   });
   return {
@@ -286,9 +285,10 @@ describe("an adapter with no server export fails at start, loudly (#1565)", () =
       let output = "";
       child.stdout.on("data", (chunk) => (output += chunk));
       child.stderr.on("data", (chunk) => (output += chunk));
-      const deadline = setTimeout(() => child.kill("SIGKILL"), PROCESS_DEADLINE_MS);
+      // Today's single limit (PROCESS_DEADLINE_MS) as both deadlines, so none is lowered.
+      const watchdog = processWatchdog({ label: "the shim with a bad adapter", kill: () => child.kill("SIGKILL"), idleMs: PROCESS_DEADLINE_MS, ceilingMs: PROCESS_DEADLINE_MS });
       child.once("exit", (code, signal) => {
-        clearTimeout(deadline);
+        watchdog.stop();
         resolve({ code, signal, output });
       });
     });

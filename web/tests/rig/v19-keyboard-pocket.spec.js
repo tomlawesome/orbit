@@ -13,6 +13,9 @@ import {
 import { pickPocketDate } from "./chooser-support.js";
 import { APP, onPhone, rememberWrites, RIG_EXPECT_MS, settle, signedIn } from "./a11y-support.js";
 
+/** How long the save control may take to enable; value unchanged by #2039, its own reason not recorded. */
+const SAVE_ENABLES_MS = 10_000;
+
 /* The rig's waits (RIG_EXPECT_MS here; the 60 s test limit is the config's, #1964): the stack's explicit long waits are gone with its sign-in, but the host is shared. */
 const expect = baseExpect.configure({ timeout: RIG_EXPECT_MS });
 
@@ -322,19 +325,19 @@ test("item drawer (pocket): rescheduling, snooze and the way back work by keyboa
   expect(pencil?.focusVisible, "item drawer (pocket): the pencil has no visible focus indicator").toBe(true);
   await page.keyboard.press("Enter");
   await expect(row.getByRole("textbox", { name: "title" })).toBeFocused();
-  await tabTo(page, { selector: '[aria-label^="due: "]' }, { screen: "item drawer (pocket), editing" });
+  await tabTo(page, { selector: '[aria-label^="key date: "]' }, { screen: "item drawer (pocket), editing" });
   const due = await currentFocus(page);
   expect(due?.focusVisible, "item drawer (pocket): the due date has no visible focus indicator").toBe(true);
   await page.keyboard.press("Enter");
   /* A day on, not a month: a month on carries the item out of "Needs attention",
      and its row is then redrawn as "nothing needs you" and shut (pocket.svelte's
      two manifest branches), which is not what this test is about. */
-  await pickByKeyboard(page, page.getByRole("dialog", { name: /due date/i }), "ArrowRight");
+  await pickByKeyboard(page, page.getByRole("dialog", { name: /key date/i }), "ArrowRight");
   /* save waits on the engine's dry run of the rows (edit-session.svelte.js
      `refused`); until then the button is aria-disabled (still in the Tab order,
      #1327) and Enter on it does nothing */
   const save = row.getByRole("group", { name: `Editing ${title}` }).getByRole("button", { name: "save" });
-  await expect(save).toBeEnabled({ timeout: 10_000 }).catch(async () => {
+  await expect(save).toBeEnabled({ timeout: SAVE_ENABLES_MS }).catch(async () => {
     throw new Error(`item drawer (pocket): save stayed disabled; the row read: ${await row.innerText()}`);
   });
   await tabTo(page, { tag: "BUTTON", textIncludes: "save" }, { screen: "item drawer (pocket), editing" });

@@ -136,14 +136,21 @@ workflow:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME =~ /^batch-[ab]$/
       variables:
         BATCH_INTAKE: "true"
+    # A `hotfix/*` merge request into `preview` runs the short hotfix gate
+    # (#2066, owner 70a): see `.hotfix_preview_skip`. Before the generic rule below.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^hotfix\// && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+      variables:
+        HOTFIX_PREVIEW_MR: "true"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     # `primary` is the mirror branch. Its only job is an unrelated mirror, and
     # a full validation run of a mirrored commit proves nothing twice.
     - if: $CI_COMMIT_BRANCH == "primary"
       when: never
     # The standard duplicate guard: once a branch has an open merge request,
-    # the merge-request pipeline is the one that matters.
-    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+    # the merge-request pipeline is the one that matters. Not on preview, main
+    # or hotfix/*: their push pipeline publishes, and the back-merge MR that is
+    # open after every release would otherwise stop it (#2064).
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS && $CI_COMMIT_BRANCH !~ /^(preview|main|hotfix\/.*)$/
       when: never
     # That guard cannot see a merge request opened seconds after the push, so
     # a working branch's first push ran a second full pipeline every time
@@ -192,6 +199,18 @@ workflow:
 # starts a browser or a service, and `supply_chain_source`.
 .batch_intake_skip: &batch_intake_skip
   if: $BATCH_INTAKE == "true" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME =~ /^batch-[ab]$/
+  when: never
+
+# A `hotfix/*` merge request into `preview` runs `build_image`, `gitleaks`,
+# `private-details`, `smoke_local_only` and `hotfix_tag_free` only (#2066, owner
+# 70a): the hotfix branch's own pipeline already ran the full hotfix gate, and
+# the `preview` push after the merge reuses its image (`hotfix_promotion_gate`).
+# `release_readiness` stays promotion-only (dev and preview into main, and dev
+# into preview). workflow:rules sets HOTFIX_PREVIEW_MR on that MR alone; this
+# rule sits after `*batch_intake_skip` in every other job. The source and target
+# tests are repeated so a HOTFIX_PREVIEW_MR set by hand elsewhere strips nothing.
+.hotfix_preview_skip: &hotfix_preview_skip
+  if: $HOTFIX_PREVIEW_MR == "true" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^hotfix\// && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
   when: never
 
 # A push to `main` runs `promote_stable` and nothing else (#1546, owner ruling
@@ -251,6 +270,18 @@ workflow:
   if: ($CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev" && $CI_MERGE_REQUEST_LABELS !~ /(^|,)ci:[ ]acceptance(,|$)/) || ($CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "dev")
   when: never
 
+# The one merge request into `dev` that does start them (#2066, owner 70a): the
+# `preview` -> `dev` back-merge, which carries a hotfix (and the release's own
+# changes) onto `dev` untested there. A hotfix skips the browser suites on its way
+# into `preview`, so this is where they run; a failure opens the nightly-browsers
+# issue (`nightly_report`). An empty back-merge never gets here: the
+# back-merge rule above it in each job runs `backmerge-check` alone. Put after
+# `*not_on_hotfix` and before `*no_browsers_on_dev`, in the two lists that hold
+# `smoke`, `smoke_webkit`, `smoke_webkit_mobile` and `screens_chromium`
+# (`acceptance` and `repair_journeys` already run on every merge request).
+.backmerge_to_dev_browsers: &backmerge_to_dev_browsers
+  if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "preview" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"
+
 # Nor does the merge request into `preview` (#1546, owner ruling 2026-10-28,
 # question 7a): it runs the quick checks, the same jobs a merge request into
 # `dev` runs. The `preview` push is the one full run, browsers included, before
@@ -284,10 +315,12 @@ workflow:
   - !reference [.dev-landing, job_rule]
   - !reference [.backmerge-skip, job_rule]
   - *batch_intake_skip
+  - *hotfix_preview_skip
   - *not_on_main_push
   - *nightly_browsers
   - *not_scheduled
   - *not_on_hotfix
+  - *backmerge_to_dev_browsers
   - *no_browsers_on_dev
   - *no_browsers_on_preview_mr
   - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -308,6 +341,7 @@ workflow:
   - !reference [.dev-landing, job_rule]
   - !reference [.backmerge-skip, job_rule]
   - *batch_intake_skip
+  - *hotfix_preview_skip
   - *nightly_browsers
   # The merge-request run (#1615 item 1, ADR-0039 section 6, owner answer
   # 1a) stays OFF until `rig_chromium` measures under 10 minutes on three runs
@@ -322,10 +356,12 @@ workflow:
   - !reference [.dev-landing, job_rule]
   - !reference [.backmerge-skip, job_rule]
   - *batch_intake_skip
+  - *hotfix_preview_skip
   - *not_on_main_push
   - *nightly_browsers
   - *not_scheduled
   - *not_on_hotfix
+  - *backmerge_to_dev_browsers
   - *no_browsers_on_dev
   - *no_browsers_on_preview_mr
   - when: on_success
@@ -423,7 +459,7 @@ variables:
   # mean the same thing.
   TRIVY_IMAGE: aquasec/trivy@sha256:2e6c00d711ab4ae41d8a30c2c1fd3bd3b62704c177bb120f95012e939edfb3df
   # The digest scripts/test-integration.mjs pins for its disposable database.
-  POSTGRES_IMAGE: postgres:18-alpine@sha256:68e33adb18d9962952f00d5e3b8644305e10e375f98dd652bf6ee6a1836314ba
+  POSTGRES_IMAGE: postgres:18-alpine@sha256:21972f924ebcc8ab732377382b38f1c8e192ec060c4a6e52fe6f593ee9b52272
   # scripts/ci/start-installer-registry.sh's disposable loopback registry
   # (acceptance, repair_journeys via its own copy below, and
   # launcher_install_compat all start it). A plain Docker Hub name, which the
@@ -617,7 +653,20 @@ variables:
   # asked for it, which is the point of a lane naming the job. `fast_docker` joined the `ci` lane's membership when
   # #950 split it out of `fast`, and `fast_checks` when #1831 did: both are the pipeline-definition change's own
   # coverage, same as before the split. `fast_coverage` (#1933) holds `fast`'s floor check, so it joins with it.
+  #
+  # One exception, and only for the two builds (#1231 amendment 2 E): where
+  # publish_rehearsal runs, its rules set ORBIT_BUILD_FOR_REHEARSAL=true on
+  # build_image and build_launcher_branch (`build_launcher` here, the name
+  # their template checks under), and they build whatever the lane says, so
+  # the rehearsal always has an image and the launcher archives. The variable
+  # is set on no other job, and this names the two builds, so every job that
+  # tests the image still stops in its lane as before.
   orbit_lane_admits() {
+    if [ "${ORBIT_BUILD_FOR_REHEARSAL:-}" = "true" ]; then
+      case "$1" in
+        build_image | build_launcher) echo "building for publish_rehearsal whatever the ${ORBIT_LANE:-full} lane says (#1231)"; return 0 ;;
+      esac
+    fi
     case "${ORBIT_LANE:-full}:$1" in
       nightly_idle:*) echo "skipped: dev has not moved since the last nightly browser run (#1412)"; return 1 ;;
       nightly_yield:*) echo "skipped: a pipeline on preview or main is running; the nightly yields to it (#1546)"; return 1 ;;
@@ -635,9 +684,11 @@ variables:
 # successfully, and every later script entry with it, because the runner
 # executes all of them in one shell. It defers to a narrow lane: a job the
 # lane named runs, and one it did not has already stopped at
-# `orbit_lane_admits`.
+# `orbit_lane_admits`. A build for publish_rehearsal (ORBIT_BUILD_FOR_REHEARSAL,
+# set by build_image's rehearsal rules alone, #1231 amendment 2 E) is never
+# out of reach: the rehearsal needs its image whatever the diff holds.
 .system_lane_gate: &system_lane_gate |
-  if [ "${ORBIT_LANE:-full}" = "full" ] && ! orbit_full_gate && [ "${ORBIT_SYSTEM:-true}" != "true" ]; then
+  if [ "${ORBIT_BUILD_FOR_REHEARSAL:-}" != "true" ] && [ "${ORBIT_LANE:-full}" = "full" ] && ! orbit_full_gate && [ "${ORBIT_SYSTEM:-true}" != "true" ]; then
     echo "skipped: no system-risk change, and this is neither a delivery push nor the promotion gate"
     exit 0
   fi
@@ -666,6 +717,23 @@ variables:
 # meets, and a non-zero status here simply means the job does the work.
 .reuse_gate: &reuse_gate |
   if bash scripts/ci/reuse-gate.sh "$CI_JOB_NAME"; then
+    exit 0
+  fi
+
+# A promoted hotfix (#2066, owner 71a): on a `preview` push whose merge brought
+# in a hotfix tip that already passed its own gate, `hotfix_promotion_gate`
+# hands on HOTFIX_PROMOTED=true and every job that would repeat that work ends
+# here, successfully. The FIRST entry of a job's `script:`, so it is reached
+# before any work and before `*reuse_gate`, and a skipped job never gets to
+# `*reuse_evidence`: a skip writes no evidence, so nothing later stands on it.
+# Put first in every job a `preview` push starts except `gitleaks`,
+# `private-details`, `flake_check` and `publish_channel`. It skips only when
+# HOTFIX_PROMOTED=true AND CI_PIPELINE_SOURCE=push, so a pipeline variable set
+# by hand on a web, api, trigger, schedule or merge request pipeline cannot
+# skip the suites. HOTFIX_PROMOTED is unset elsewhere, so the job goes on.
+.hotfix_promoted_skip: &hotfix_promoted_skip |
+  if [ "${HOTFIX_PROMOTED:-}" = "true" ] && [ "${CI_PIPELINE_SOURCE:-}" = "push" ]; then
+    echo "skipped: a hotfix branch already ran this for the merged tree (#2066)"
     exit 0
   fi
 
@@ -735,6 +803,9 @@ variables:
   - job: fast_coverage
     artifacts: false
     optional: true
+  - job: hotfix_promotion_gate
+    artifacts: true
+    optional: true
 
 # The same wait, for the two jobs that already took `fast`'s artefacts, and
 # that still wait on the policy jobs (#945 did not touch this anchor).
@@ -767,6 +838,9 @@ variables:
   - job: supply_chain_source
     artifacts: false
     optional: true
+  - job: hotfix_promotion_gate
+    artifacts: true
+    optional: true
 
 # The rig jobs: the same set, and they wait for `integration` too (#1615).
 # Started together on the one `light` host, they slowed integration until its
@@ -798,6 +872,9 @@ variables:
   - job: integration
     artifacts: false
     optional: true
+  - job: hotfix_promotion_gate
+    artifacts: true
+    optional: true
 
 # And for the six jobs that test the image `build_image` handed on.
 .needs_gated_image: &needs_gated_image
@@ -816,6 +893,9 @@ variables:
     optional: true
   - job: fast_coverage
     artifacts: false
+    optional: true
+  - job: hotfix_promotion_gate
+    artifacts: true
     optional: true
 
 # The same, for the jobs that stand a stack up (the browser suites,
@@ -861,6 +941,9 @@ variables:
     optional: true
   - job: supply_chain_source
     artifacts: false
+    optional: true
+  - job: hotfix_promotion_gate
+    artifacts: true
     optional: true
 
 # The scripts/ci steps were extracted from a GitHub workflow, so they hand a
@@ -972,8 +1055,18 @@ variables:
     name: docker:29.6.2-cli@sha256:be132a9f282288de4afaf63379dff75711fda0147c6b72a9df44e51841402144
     pull_policy: if-not-present
 
-# The daemon inside the job's own container, for the two jobs that stand up a
-# real deployment and then talk to it.
+# The daemon inside the job's own container, for the jobs that stand something
+# up on loopback and then talk to it: a real deployment (`acceptance`, `smoke`,
+# `launcher_install_compat` and the rest), or publish_rehearsal's disposable
+# registry (#1231 amendment 2 D).
+#
+# Most of them run on Debian or Ubuntu images; publish_rehearsal runs on the
+# Alpine docker:*-dind image. The first check below is what keeps apt-get out
+# of an Alpine job: such a job installs jq, curl and openssl itself (apk)
+# before this block, and the official image ships dockerd and the compose
+# plugin (to be confirmed by the job's first run). The cgroup lines are the
+# official dind entrypoint's own, which runs them with that image's busybox
+# xargs and sed.
 #
 # This is the one place the dind *service* pattern above cannot be used. The
 # acceptance stack publishes on 127.0.0.1 -- compose/docker-compose.acceptance.yml
@@ -1222,6 +1315,7 @@ release_readiness:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *promotion_mr
     - when: never
   needs: []
@@ -1236,6 +1330,81 @@ release_readiness:
       git fetch --quiet --tags origin \
         "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
       node scripts/release-readiness.mjs --target "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" --remote origin
+
+# The hotfix merge request into `preview` checks that its release tag is still
+# free (#2066, owner 70a): the version is what `publish_channel` will give the
+# merged image, and a tag already taken means another hotfix shipped it first.
+# The lookup is `checkTagFree` from scripts/release-readiness.mjs, the same code
+# `release_readiness` runs for a promotion -- exported, not copied.
+hotfix_tag_free:
+  stage: test
+  tags: [light]
+  image:
+    name: $NODE_IMAGE
+    pull_policy: if-not-present
+  timeout: 5m
+  # The tag lookup runs release-readiness code, which reads the read-only
+  # tokens (owner 50a on #1860), so the job declares their environment.
+  environment:
+    name: ci-read-tokens
+    action: prepare
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - if: $HOTFIX_PREVIEW_MR == "true" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^hotfix\// && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+  needs: []
+  variables:
+    # The version calculator reads the Git tags, so the whole history.
+    GIT_DEPTH: 0
+  script:
+    - |
+      set -eu
+      git fetch --quiet --tags origin
+      tag="$(node scripts/calculate-version.mjs --channel hotfix)"
+      node --input-type=module -e '
+        import { checkTagFree, realLookups } from "./scripts/release-readiness.mjs";
+        const lookups = realLookups({ repoDir: process.cwd(), target: "preview", remote: "origin" });
+        const verdict = await checkTagFree(process.argv[1], lookups);
+        console.log(verdict.message);
+        process.exit(verdict.ok ? 0 : 1);
+      ' -- "$tag"
+
+# The first job on a `preview` push (#2066, owner 71a, rulings 1 and 2). It asks
+# scripts/ci/hotfix-promotion-gate.sh whether this push merged a `hotfix/*` tip
+# that already passed its own pipeline, unchanged in tree, and hands the answer
+# on as HOTFIX_PROMOTED in a dotenv. With "true" the jobs that would repeat that
+# work stop at their first script line (`*hotfix_promoted_skip`); with "false",
+# or no answer at all, the full lane runs. `allow_failure: true` because it only
+# ever narrows work: a gate that broke simply leaves the full lane. `needs: []`
+# so it starts at once, in the first stage; every job that skips names it in its
+# `needs:` as optional, so the dotenv reaches it. `.dind` for the registry
+# lookups, as `publish_channel` has them, with the same tools installed.
+hotfix_promotion_gate:
+  stage: test
+  extends: .dind
+  timeout: 10m
+  allow_failure: true
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "preview"
+  needs: []
+  variables:
+    # The merge's parents and their trees, however long the hotfix branch ran.
+    GIT_DEPTH: 0
+  script:
+    - *apk_retry
+    - apk_add bash git nodejs curl openssl
+    - |
+      set -eu
+      echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
+      bash scripts/ci/hotfix-promotion-gate.sh
+  artifacts:
+    reports:
+      dotenv: hotfix-gate.env
+    expire_in: 1 day
+    when: always
 
 # --- classify ----------------------------------------------------------------
 
@@ -1273,6 +1442,7 @@ classify:
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *nightly_browsers
     - *not_scheduled
@@ -1285,6 +1455,7 @@ classify:
     # classifier reads two lockfile snapshots out of Git.
     GIT_DEPTH: 0
   script:
+    - *hotfix_promoted_skip
     - |
       set -eu
       zero_sha=0000000000000000000000000000000000000000
@@ -1585,12 +1756,16 @@ classify:
 # reachable from either of its two files bind-mounts a checkout or tmpdir path
 # into a container, only passes a build context over the API.
 #
-# Two `parallel:` shards since #1933 (103a): the whole suite had grown to
+# `parallel:` shards since #1933 (103a): the whole suite had grown to
 # 1290-1440 s of a 30m limit on the runs note 70578 measured, so each shard
-# runs half the Vitest files and `fast_coverage` merges their coverage. A
+# runs its share of the Vitest files and `fast_coverage` merges their coverage. A
 # shard cannot be faster than its slowest file (carry-previous-release's
 # tests, 689-822 s, #1861), so this buys headroom under the same limit, not a
-# smaller one. The `node --test` guards run in shard 1 only.
+# smaller one. Five since the v0.3.11 landing: pipelines 6749 and 6844 hit
+# 30m in both of two shards, 6864 in one of three, and 6918 in one of four
+# (Vitest splits by file hash, not time), after about 5,500 s of new installer test files; the limit
+# stays (owner 45). Splitting by measured file time is the proper fix (#1861). The `node --test` guards
+# run in shard 1 only.
 fast:
   stage: fast
   extends: .node
@@ -1600,11 +1775,18 @@ fast:
   # 20m; 30m is about 1.5x that. Speeding up the slow repair and install tests
   # is #1861. This job runs test-backend.sh's `tests` phase.
   timeout: 30m
-  # Two shards (#1933 103a): `fast 1/2` and `fast 2/2`. See the note above.
-  parallel: 2
+  # Five shards (#1933 103a; more since the v0.3.11 landing outgrew two): `fast 1/5`..`fast 5/5`. See the note above.
+  parallel: 5
+  # One shard at a time across every pipeline, deliberately: side by side they
+  # share one runner host's CPUs and ran out of time (6864, 6874; #1861), and a
+  # per-pipeline lock would bring that back whenever pipelines overlap. Queueing
+  # is slow but passes (#2093). No variable in the key: a persisted one such as
+  # CI_PIPELINE_ID never expands here, and any other would split the lock.
+  resource_group: fast
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *nightly_browsers
     - *not_scheduled
@@ -1612,6 +1794,11 @@ fast:
   needs:
     - job: classify
       artifacts: true
+    # Flow style, so batch-intake-ci.test.mjs's regex, which reads only block
+    # style, does not see this optional need: the gate is absent from
+    # batch-intake pipelines, and an optional need on an absent job is no
+    # dependency there.
+    - { job: hotfix_promotion_gate, artifacts: true, optional: true }
   variables:
     # Beside the project directory rather than in the invoking user's home, so
     # the pnpm corepack activates as root below is the pnpm the `node` user
@@ -1621,7 +1808,10 @@ fast:
     # `vitest --changed` (#1414): with a commit the clone lacks, Vitest runs
     # nothing and exits 0.
     GIT_DEPTH: 0
+    # The cap on Vitest workers, kept below the lane's CPU count so the job does not take the whole runner (#1993); the number is in this one place.
+    ORBIT_TEST_WORKERS: "4"
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits fast || exit 0
     - *reuse_gate
@@ -1635,6 +1825,12 @@ fast:
     # One update, one install, for all three.
     - command -v jq > /dev/null 2>&1 && command -v pdftoppm > /dev/null 2>&1 || { export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends jq poppler-utils fonts-liberation; }
     - pnpm install --frozen-lockfile
+    # The pinned cosign, for the real-cosign round trip in
+    # scripts/ci/sign-release-manifest.test.mjs, which fails rather than skips
+    # in CI (#1231 item 2): a COSIGN_VERSION bump then fails the MR, not the
+    # release. Cached in .orbit-cosign/, which .drop_to_node hands to `node`;
+    # passed on each orbit_as_node line because `su` is not relied on to carry it.
+    - export ORBIT_COSIGN="$(bash scripts/ci/ensure-cosign.sh)"
     # Everything from here runs unprivileged, because two of these tests assert
     # a permission refusal that root does not receive. See .drop_to_node.
     - *drop_to_node
@@ -1642,15 +1838,15 @@ fast:
     # The run mode (narrowed or whole suite) is `.fast_run_mode`'s, shared with
     # `fast_coverage` so both jobs decide alike. The base is also passed on the
     # command line because `su` is not relied on to carry the exported
-    # variable across. Each shard runs half the Vitest files (#1933 103a);
+    # variable across. Each shard runs a fifth of the Vitest files (#1933 103a);
     # on the whole-suite branch it writes its coverage into its Vitest blob
-    # and `fast_coverage` merges the two and runs the floor check.
+    # and `fast_coverage` merges the five and runs the floor check.
     - *fast_run_mode
     - |
       if [ -n "${ORBIT_TEST_CHANGED_BASE:-}" ]; then
-        orbit_as_node "ORBIT_TEST_CHANGED_BASE='$ORBIT_TEST_CHANGED_BASE' ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
+        orbit_as_node "ORBIT_COSIGN='$ORBIT_COSIGN' ORBIT_TEST_WORKERS='$ORBIT_TEST_WORKERS' ORBIT_TEST_CHANGED_BASE='$ORBIT_TEST_CHANGED_BASE' ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
       else
-        orbit_as_node "ORBIT_TEST_COVERAGE=true ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
+        orbit_as_node "ORBIT_COSIGN='$ORBIT_COSIGN' ORBIT_TEST_WORKERS='$ORBIT_TEST_WORKERS' ORBIT_TEST_COVERAGE=true ORBIT_TEST_SHARD=$CI_NODE_INDEX/$CI_NODE_TOTAL ORBIT_TEST_PHASE=tests ORBIT_TEST_SKIP_DOCKER=true bash scripts/test-backend.sh"
       fi
     # A narrowed run is never reuse evidence (#1414): the key does not carry
     # the run mode, so the dev push with the same tree would stand on it and
@@ -1663,7 +1859,7 @@ fast:
       fi
   # The shard's Vitest blob (blob-<index>-<count>.json, with its coverage map
   # on the whole-suite branch) for `fast_coverage`, and the evidence. No
-  # coverage/: a shard's own report is half the suite and would mislead.
+  # coverage/: a shard's own report is part of the suite and would mislead.
   # Eight days, one past the seven-day reuse window, so a shard that a later
   # pipeline stands on still has a blob to fetch (fast-coverage-blobs.sh).
   artifacts:
@@ -1695,6 +1891,7 @@ fast_coverage:
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *nightly_browsers
     - *not_scheduled
@@ -1704,11 +1901,17 @@ fast_coverage:
       artifacts: true
     - job: fast
       artifacts: true
+    # Flow style, so batch-intake-ci.test.mjs's regex, which reads only block
+    # style, does not see this optional need: the gate is absent from
+    # batch-intake pipelines, and an optional need on an absent job is no
+    # dependency there.
+    - { job: hotfix_promotion_gate, artifacts: true, optional: true }
   variables:
     COREPACK_HOME: $CI_BUILDS_DIR/.corepack
     # The same clone depth as `fast`, or *fast_run_mode could decide differently.
     GIT_DEPTH: 0
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits fast_coverage || exit 0
     - *reuse_gate
@@ -1721,7 +1924,7 @@ fast_coverage:
     # Vitest and the v8 coverage provider only; see browser_report.
     - pnpm install --frozen-lockfile --ignore-scripts
     - *drop_to_node
-    - bash scripts/ci/fast-coverage-blobs.sh 2
+    - bash scripts/ci/fast-coverage-blobs.sh 5
     # --reporter=dot replaces the test reporters for this run only: progress
     # lines for ~930 files that run nowhere would mean nothing. The coverage
     # reporters are the config's and write coverage/ as before.
@@ -1751,6 +1954,7 @@ fast_checks:
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *nightly_browsers
     - *not_scheduled
@@ -1758,11 +1962,17 @@ fast_checks:
   needs:
     - job: classify
       artifacts: true
+    # Flow style, so batch-intake-ci.test.mjs's regex, which reads only block
+    # style, does not see this optional need: the gate is absent from
+    # batch-intake pipelines, and an optional need on an absent job is no
+    # dependency there.
+    - { job: hotfix_promotion_gate, artifacts: true, optional: true }
   variables:
     # See `fast`.
     COREPACK_HOME: $CI_BUILDS_DIR/.corepack
     GIT_DEPTH: 0
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits fast_checks || exit 0
     - *reuse_gate
@@ -1816,7 +2026,7 @@ fast_checks:
 # `fast` used to carry for both.
 #
 # No `--coverage`: the ratchet floors in vitest.config.ts are measured once,
-# in `fast_coverage`, on the merged coverage of `fast`'s two shards (#1933),
+# in `fast_coverage`, on the merged coverage of `fast`'s five shards (#1933),
 # and nothing here feeds that merge. Neither src/lib file's own coverage
 # contribution is currently double-counted or dropped in a way verified
 # against a live pipeline -- watch the first real run after this split for a
@@ -1833,15 +2043,20 @@ fast_docker:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
     - when: on_success
   needs:
     - job: classify
       artifacts: true
+    - job: hotfix_promotion_gate
+      artifacts: true
+      optional: true
   variables:
     COREPACK_HOME: $CI_BUILDS_DIR/.corepack
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits fast_docker || exit 0
     - *reuse_gate
@@ -1868,12 +2083,14 @@ fast_docker:
     expire_in: 7 days
     when: on_success
 
-# Blocks only on the way to publishing (#1755): merge requests into preview,
-# pushes to preview, merge requests into main and pushes to hotfix/*. On every
-# other pipeline it still runs and a failure is a warning (allow_failure), so a
-# new Alpine package release no longer stops dev work. Orbit pins its own base
-# image, so a stale base is a fixable condition rather than one to wait out;
-# Trivy still blocks real security holes everywhere.
+# Warns on a stale base (#2036): the check exits 3 when the tag has moved or
+# the pinned image's packages are behind, and `allow_failure: exit_codes: [3]`
+# keeps the pipeline passing on it, on every pipeline, publishing ones too.
+# The scan of the built image blocks HIGH and CRITICAL findings. Any other
+# failure (exit 2: the check could not run) fails the job on the way to
+# publishing (#1755): merge requests into preview, pushes to preview, merge
+# requests into main and pushes to hotfix/*; elsewhere the catch-all rule makes
+# it a warning, so a new Alpine package release no longer stops dev work.
 #
 # It waited on nothing and started immediately, because the check has nothing
 # to do with what changed. It now waits for `classify`, for the one thing that
@@ -1884,26 +2101,31 @@ base_image:
   stage: fast
   extends: .dind
   timeout: 10m
+  # Exit 3 is the warning (stale base); any other failure fails the job. A rule-level
+  # allow_failure replaces this, so the publishing rules carry none (#2036).
+  allow_failure:
+    exit_codes: [3]
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
-      allow_failure: false
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "preview"
-      allow_failure: false
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"
-      allow_failure: false
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//
-      allow_failure: false
     - when: on_success
       allow_failure: true
   needs:
     - job: classify
       artifacts: true
+    - job: hotfix_promotion_gate
+      artifacts: true
+      optional: true
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits base_image || exit 0
     # The check reads the first FROM with sed, resolves the tag with
@@ -1932,6 +2154,7 @@ signing_image_age:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
     - when: on_success
@@ -1940,6 +2163,7 @@ signing_image_age:
   allow_failure:
     exit_codes: 3
   script:
+    - *hotfix_promoted_skip
     - *apk_retry
     - apk_add bash python3
     - bash scripts/check-signing-image-age.sh
@@ -1974,12 +2198,16 @@ code_scanners:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
     - when: on_success
   needs:
     - job: classify
       artifacts: true
+    - job: hotfix_promotion_gate
+      artifacts: true
+      optional: true
   variables:
     ORBIT_TOOL_CACHE: $CI_PROJECT_DIR/.orbit-tools
   # The downloads, kept between pipelines. Every run re-checks each cached
@@ -1992,6 +2220,7 @@ code_scanners:
       - .orbit-tools/
     when: always
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits code_scanners || exit 0
     - |
@@ -2047,15 +2276,20 @@ knip_scan:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
     - when: on_success
   needs:
     - job: classify
       artifacts: true
+    - job: hotfix_promotion_gate
+      artifacts: true
+      optional: true
   variables:
     COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits knip_scan || exit 0
     - *docker_cli
@@ -2090,14 +2324,19 @@ supply_chain_source:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
     - when: on_success
   needs:
     - job: classify
       artifacts: true
+    - job: hotfix_promotion_gate
+      artifacts: true
+      optional: true
   cache: *trivy_db_cache
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits supply_chain_source || exit 0
     - *system_lane_gate
@@ -2185,14 +2424,19 @@ licence_policy:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
     - when: on_success
   needs:
     - job: classify
       artifacts: true
+    - job: hotfix_promotion_gate
+      artifacts: true
+      optional: true
   allow_failure: false
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits licence_policy || exit 0
     - |
@@ -2267,6 +2511,7 @@ sidecar_images:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
     - if: $CI_COMMIT_BRANCH == "dev" || $CI_COMMIT_BRANCH == "preview" || $CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH =~ /^hotfix\//
@@ -2322,8 +2567,12 @@ sidecar_images:
   needs:
     - job: classify
       artifacts: true
+    - job: hotfix_promotion_gate
+      artifacts: true
+      optional: true
   cache: *trivy_db_cache
   script:
+    - *hotfix_promoted_skip
     - *apk_retry
     # bash for `*trivy_db_warm` and scripts/trivy-db-retry.sh below: this image
     # is Alpine, and both are bash scripts.
@@ -2584,6 +2833,7 @@ flake_check:
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
     - when: on_success
@@ -2872,6 +3122,7 @@ screens_chromium:
   rules: *rig_rules
   needs: *needs_rig
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - *resource_peak
     - orbit_lane_admits screens_chromium || exit 0
@@ -2926,6 +3177,7 @@ browser_report:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *nightly_browsers
     - *not_scheduled
@@ -2949,7 +3201,11 @@ browser_report:
     - job: screens_chromium
       artifacts: true
       optional: true
+    - job: hotfix_promotion_gate
+      artifacts: true
+      optional: true
   script:
+    - *hotfix_promoted_skip
     - |
       if ! ls web/blob-report/*.zip > /dev/null 2>&1; then
         echo "browser_report: no blob reports arrived (every browser job stood on an earlier run, or none ran); nothing to merge"
@@ -3002,6 +3258,7 @@ pocket_measure:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *nightly_browsers
   needs: *needs_gated_with_fast_artifacts
   script:
@@ -3068,6 +3325,7 @@ pocket_measure_filing:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *nightly_browsers
   needs:
     - job: pocket_measure
@@ -3102,6 +3360,7 @@ backup_drill:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *nightly_browsers
   needs: *needs_gated
   script:
@@ -3139,6 +3398,7 @@ integration:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
     - when: on_success
@@ -3159,6 +3419,7 @@ integration:
     # The whole history, for `vitest --changed` (#1414; see fast).
     GIT_DEPTH: 0
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits integration || exit 0
     - *system_lane_gate
@@ -3210,6 +3471,53 @@ integration:
     expire_in: 7 days
     when: on_success
 
+# The publish path (#1231): every file the publish stage's scripts are, read
+# or check. A merge request into `dev` that changes one of them runs
+# publish_rehearsal, and build_image and build_launcher_branch with it (merge
+# requests into `preview` and `hotfix/*` run all three whatever they change).
+# One list, used by the rehearsal's rules below, so the jobs cannot disagree.
+# Here, above build_image, because YAML defines an anchor before its first use.
+.publish_path: &publish_path
+  - ".gitlab-ci.yml"
+  - "scripts/ci/**/*"
+  - "scripts/release-metadata-patterns.sh"
+  - "scripts/supply-chain-policy.mjs"
+  - ".github/supply-chain-policy.json"
+  - "launcher/pin.json"
+  - "cosign.pub"
+  - "scripts/install.sh"
+  - "scripts/get-orbit.sh"
+  - "Dockerfile"
+
+# Where publish_rehearsal runs (#1231 amendment 2 E): every merge request into
+# `preview` or `hotfix/*`, and any other merge request that changes the publish
+# path. Its skips (back-merge, batch intake, never a push or a schedule) are its
+# own; these are its three run rules.
+#
+# Where the rehearsal runs, the image is built: build_image and
+# build_launcher_branch take the same three rules, after their skips and before
+# any other rule that can run them, each setting ORBIT_BUILD_FOR_REHEARSAL so
+# their lane and reach guards (`orbit_lane_admits`, `*system_lane_gate`) let
+# the build through in any lane. Two written copies, because YAML cannot add a
+# key to an aliased list item and the variable belongs on the two builds only;
+# scripts/ci/publish-rehearsal-ci.test.mjs holds their `if` and `changes` equal.
+.rehearsal_rules: &rehearsal_rules
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME =~ /^hotfix\//
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    changes:
+      paths: *publish_path
+
+.rehearsal_build_rules: &rehearsal_build_rules
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+    variables: { ORBIT_BUILD_FOR_REHEARSAL: "true" }
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME =~ /^hotfix\//
+    variables: { ORBIT_BUILD_FOR_REHEARSAL: "true" }
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    changes:
+      paths: *publish_path
+    variables: { ORBIT_BUILD_FOR_REHEARSAL: "true" }
+
 # Builds the image once and hands it on as a tarball, so `smoke`,
 # `repair_journeys` and `record_image` all exercise and publish the same
 # bytes rather than three builds of the same source. The old workflow rebuilds
@@ -3224,11 +3532,23 @@ build_image:
   environment:
     name: ci-read-tokens
     action: prepare
+  # The rehearsal's three rules come before every rule that can run the job,
+  # so wherever publish_rehearsal runs this build carries
+  # ORBIT_BUILD_FOR_REHEARSAL and builds in any lane (#1231 amendment 2 E).
+  # They match merge requests only, so `*not_scheduled` after them changes
+  # nothing for them.
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
     - *not_on_main_push
+    # The hotfix merge request into `preview` starts no `classify` and no `fast`
+    # (#2066), so this job waits for neither: with no classify record the lane
+    # is `full`. Before the rehearsal rules, which would take the merge request
+    # first; `publish_rehearsal` is not started there.
+    - if: $HOTFIX_PREVIEW_MR == "true" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^hotfix\// && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+      needs: []
+    - *rehearsal_build_rules
     - *nightly_browsers
     - *not_scheduled
     - when: on_success
@@ -3248,6 +3568,7 @@ build_image:
     # runner stage itself is cheap (a label/env layer, no install or build).
     ORBIT_BUILD_CACHE_REF: $CI_REGISTRY_IMAGE/build-cache:main
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits build_image || exit 0
     - *system_lane_gate
@@ -3567,6 +3888,7 @@ supply_chain_image:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -3574,6 +3896,7 @@ supply_chain_image:
     - when: manual
       allow_failure: true
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits supply_chain_image || exit 0
     - *system_lane_gate
@@ -3658,6 +3981,7 @@ smoke:
   # nightly (#1412, `.nightly_browsers`).
   rules: *browser_suite_rules
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits smoke || exit 0
     - *system_lane_gate
@@ -3793,6 +4117,7 @@ smoke_webkit:
   # nightly (#1412, `.nightly_browsers`).
   rules: *browser_suite_rules
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits smoke_webkit || exit 0
     - *system_lane_gate
@@ -3893,6 +4218,7 @@ smoke_webkit_mobile:
   # nightly (#1412, `.nightly_browsers`).
   rules: *browser_suite_rules
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits smoke_webkit_mobile || exit 0
     - *system_lane_gate
@@ -4010,6 +4336,13 @@ smoke_local_only:
     - *not_on_main_push
     - *nightly_browsers
     - *not_scheduled
+    # The hotfix merge request into `preview` runs this quick start-up check
+    # (#2066, owner 70a): the app boots and answers. Only the image it waits
+    # for, as `classify` and `fast` do not run there.
+    - if: $HOTFIX_PREVIEW_MR == "true" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^hotfix\// && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+      needs:
+        - job: build_image
+          artifacts: true
     - *no_browsers_on_dev
     - *no_browsers_on_preview_mr
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -4017,6 +4350,7 @@ smoke_local_only:
     - when: manual
       allow_failure: true
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits smoke_local_only || exit 0
     - *system_lane_gate
@@ -4121,6 +4455,7 @@ acceptance:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
     - *not_on_hotfix
@@ -4129,6 +4464,7 @@ acceptance:
     - when: manual
       allow_failure: true
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits acceptance || exit 0
     - *system_lane_gate
@@ -4333,6 +4669,7 @@ upgrade_cell:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"
       changes:
         paths: *upgrade_cell_paths
@@ -4392,6 +4729,7 @@ upgrade_cell_rollback:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"
       changes:
         paths: *upgrade_cell_paths
@@ -4457,6 +4795,7 @@ upgrade_cell_launcher:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//
     - when: never
@@ -4578,6 +4917,7 @@ repair_journeys:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
     - *not_on_hotfix
@@ -4586,6 +4926,7 @@ repair_journeys:
     - when: manual
       allow_failure: true
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits repair_journeys || exit 0
     - *system_lane_gate
@@ -4649,6 +4990,7 @@ repair_journeys:
   - !reference [.dev-landing, job_rule]
   - !reference [.backmerge-skip, job_rule]
   - *batch_intake_skip
+  - *hotfix_preview_skip
   - *not_on_main_push
   - *not_scheduled
   - if: $CI_COMMIT_BRANCH == "preview" || $CI_COMMIT_BRANCH =~ /^hotfix\//
@@ -4657,6 +4999,7 @@ repair_journeys:
   - !reference [.dev-landing, job_rule]
   - !reference [.backmerge-skip, job_rule]
   - *batch_intake_skip
+  - *hotfix_preview_skip
   - *not_on_main_push
   - *not_scheduled
   - if: $CI_COMMIT_BRANCH == "preview" || $CI_COMMIT_BRANCH =~ /^hotfix\//
@@ -4716,6 +5059,7 @@ repair_journeys:
   needs: *needs_gated
   allow_failure: false
   script:
+    - *hotfix_promoted_skip
     - *reach_helpers
     - orbit_lane_admits build_launcher || exit 0
     - bash scripts/ci/build-launcher.sh "$CI_PROJECT_DIR/.orbit-launcher-artifacts"
@@ -4740,14 +5084,19 @@ build_launcher:
 # into `preview`, whatever it changes, because upgrade_cell_launcher runs there
 # and needs this build (#1727 D-F2/D-F5). The rule sits here rather than in
 # the shared .launcher_branch_rules, so launcher_install_compat does not start
-# running on every promotion.
+# running on every promotion. That rule is now one of publish_rehearsal's
+# three (#1231 amendment 2 E, `.rehearsal_build_rules`): it needs these
+# archives on every merge request into `preview` and `hotfix/*`, and on any
+# other merge request that changes the publish path, and with
+# ORBIT_BUILD_FOR_REHEARSAL set the build runs in any lane.
 build_launcher_branch:
   extends: .build_launcher
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+    - *hotfix_preview_skip
+    - *rehearsal_build_rules
     - *launcher_branch_rules
 
 launcher_install_compat:
@@ -4797,6 +5146,9 @@ launcher_install_compat:
     - job: build_launcher_branch
       artifacts: false
       optional: true
+    - job: hotfix_promotion_gate
+      artifacts: true
+      optional: true
   variables:
     GITHUB_OUTPUT: $CI_PROJECT_DIR/.orbit-step-outputs
     IMAGE_NAME: tomlawesome/orbit
@@ -4824,6 +5176,7 @@ launcher_install_compat:
   rules: *launcher_compat_rules
   allow_failure: false
   script:
+    - *hotfix_promoted_skip
     # #1076: the `rules:` above and `build_image`'s lane gate used to
     # disagree. `.gitlab-ci.yml` is in the `changes:` list, so a
     # pipeline-definition change starts this job; the same change puts the
@@ -5144,6 +5497,7 @@ record_image:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "preview"
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//
   needs:
@@ -5185,12 +5539,16 @@ record_image:
     # below hashes.
     - job: build_launcher
       artifacts: true
+    - job: hotfix_promotion_gate
+      artifacts: true
+      optional: true
   variables:
     GITHUB_OUTPUT: $CI_PROJECT_DIR/.orbit-step-outputs
     # The manifest writer lists the stable tags for updateFrom and releases
     # (#1667), as build_image needs them for calculate-version.mjs.
     GIT_DEPTH: 0
   script:
+    - *hotfix_promoted_skip
     - *apk_retry
     # openssl for carry-previous-release's manifest check (the verifier
     # publish_channel uses); curl also fetches that verifier's pinned cosign.
@@ -5317,6 +5675,7 @@ sign_evidence:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "preview"
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//
   needs:
@@ -5332,7 +5691,11 @@ sign_evidence:
     # verification; nothing hands the file over separately.
     - job: supply_chain_image
       artifacts: true
+    - job: hotfix_promotion_gate
+      artifacts: true
+      optional: true
   script:
+    - *hotfix_promoted_skip
     - |
       set -eu
       digest="$(node -e '
@@ -5379,10 +5742,15 @@ publish_channel:
   # Same reasoning as record_image: a cancelled publication leaves a
   # validated digest with no consumable name and nothing to show why.
   interruptible: false
+  variables:
+    # The merge commit's second parent and both trees, for a merged hotfix
+    # (#2066), however long the hotfix branch ran.
+    GIT_DEPTH: 0
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "preview"
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//
   needs:
@@ -5396,12 +5764,95 @@ publish_channel:
     - *apk_retry
     # node for the verifier's judgement and the policy validation; curl for
     # the pinned cosign download; openssl for the manifest's second signature
-    # check (ADR-0031 #4/#5, scripts/ci/verify-release-manifest.sh).
-    - apk_add bash curl nodejs openssl
+    # check (ADR-0031 #4/#5, scripts/ci/verify-release-manifest.sh); git for
+    # the merged hotfix's second parent (#2066).
+    - apk_add bash curl nodejs openssl git
     - |
       set -eu
       echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
       bash scripts/ci/publish-channel.sh
+
+# The publish rehearsal (#1231, architecture ruling 2026-11-27 and its
+# amendments): the publish stage's own scripts -- publish-image,
+# gitlab-record-tested-image, attest-tested-image, write-release-manifest,
+# sign-release-manifest, publish-channel -- run end to end, unchanged, against
+# a disposable registry on loopback and a throwaway key made in the job, so a
+# preview push is never the first run of any of them (v0.3.0 failed twice in
+# scripts only that push ran, #1228, #1230). Everything is in
+# scripts/ci/publish-rehearsal.sh, driven by scripts/ci/publish-rehearsal.test.mjs.
+#
+# Merge requests only, and never a push, so it never sits in a pipeline that
+# publishes: into `preview` and `hotfix/*` always, and into anything else
+# (`dev`) when the publish path changed (`.rehearsal_rules`). Never on a merge
+# request into a batch, where no image is built (amendment A), and no manual
+# fallback (amendment B). build_image and build_launcher_branch take the same
+# three rules and build wherever this runs, whatever the lane (amendment 2 E),
+# so a merge request that changes only the pipeline is rehearsed too. The
+# driver still fails if it is handed no image.
+#
+# Its own Docker daemon, in its own container (amendment 2 D): `.privileged_runner`
+# and `*docker_in_job`, as `acceptance` does, not the dind service. A daemon
+# in a service container would publish the registry's 127.0.0.1 port in the
+# service's network namespace, out of reach of cosign, `docker buildx
+# imagetools` and curl, which run here. The image is the docker:29.6.2-dind
+# the service pins, by the same digest: it carries the daemon, the client and
+# buildx, and is Alpine, so `apk_add` installs the rest, and installs jq, curl
+# and openssl before `*docker_in_job` looks for them (it reaches for apt-get
+# otherwise, which this image lacks). Its entrypoint is cleared so the job
+# shell starts directly, not through the image's daemon wrapper. Not proven
+# until the job's first run: `*docker_in_job` had only run on Debian-based
+# images before this one.
+#
+# No signing key, no environment and no registry login, and the only
+# registry it writes to is thrown away with the job. The job's own
+# short-lived token and project variables that are neither protected nor
+# scoped to an environment still reach it, as they reach every job; nothing
+# here reads them. The registry image is the pipeline-wide ORBIT_INSTALLER_REGISTRY_IMAGE,
+# which the driver requires rather than holding a pin of its own.
+publish_rehearsal:
+  stage: publish
+  extends: .privileged_runner
+  image:
+    name: docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659
+    pull_policy: if-not-present
+    entrypoint: [""]
+  timeout: 15m
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - *not_on_main_push
+    - *not_scheduled
+    - *hotfix_preview_skip
+    - *rehearsal_rules
+  needs:
+    - job: build_image
+      artifacts: true
+    - job: build_launcher_branch
+      artifacts: true
+    # Its SBOM goes into the attestation when it ran, as in sign_evidence.
+    # Where it skipped it hands over none, and the driver attests without one.
+    - job: supply_chain_image
+      artifacts: true
+      optional: true
+  variables:
+    # The manifest writer lists the stable tags (#1667), as in record_image.
+    GIT_DEPTH: 0
+  before_script:
+    - *apk_retry
+    # openssl for the manifest's second signature check; curl for the
+    # registry's readiness and the pinned cosign; nodejs and git for the
+    # writer's stable-tag lists and the evidence verifier; jq, curl and
+    # openssl are also what `*docker_in_job` checks for first.
+    - apk_add bash curl jq openssl nodejs git
+  script:
+    - *docker_in_job
+    - bash scripts/ci/publish-rehearsal.sh
+  after_script:
+    # The driver removes its registry container itself; this stops the
+    # daemon and removes its store from /builds (#823), last, as every job
+    # that starts an in-job daemon does.
+    - *docker_in_job_teardown
 
 # The release handoff (#1824): GitLab pushes what GitHub needs to publish this
 # commit, so GitHub's workflows never connect to GitLab (owner ruling
@@ -5467,6 +5918,7 @@ handoff_to_github:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "preview"
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//
   needs:
@@ -5482,10 +5934,14 @@ handoff_to_github:
     # The two launcher archives.
     - job: build_launcher
       artifacts: true
+    - job: hotfix_promotion_gate
+      artifacts: true
+      optional: true
   variables:
     ORBIT_HANDOFF_DIR: $CI_PROJECT_DIR/.orbit-handoff
     ORBIT_HANDOFF_IMAGE_DIR: $CI_PROJECT_DIR/.orbit-handoff-image
   script:
+    - *hotfix_promoted_skip
     - |
       set -eu
       if [ -z "${GITHUB_HANDOFF_TOKEN:-}" ]; then
@@ -5609,6 +6065,7 @@ promote_stable:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - *not_scheduled
     - if: $CI_COMMIT_BRANCH == "main"
       when: manual
@@ -5695,6 +6152,7 @@ renovate:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "schedule" && $RENOVATE == "true"
   variables:
     # The checkout exists only so RENOVATE_CONFIG_FILE below has a file to
@@ -5781,6 +6239,7 @@ sidecar_pin_freshness:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "schedule" && $SIDECAR_FRESHNESS == "true"
   script:
     - *docker_cli
@@ -5879,13 +6338,13 @@ install_bootstrap:
   # macro's own comment on why /builds outlives the job here), and both jobs
   # run on the same dedicated orbit-build runner. Two of these live at once
   # would race that daemon's data directory. The resource group only orders
-  # this pair against each other; it is not a promotion-measurement guard
-  # like launch_timing's.
+  # this pair against each other.
   resource_group: install_bootstrap_docker_data
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "schedule" && $INSTALL_BOOTSTRAP == "true"
   allow_failure: false
   script:
@@ -5936,6 +6395,7 @@ install_bootstrap_latest:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "schedule" && $INSTALL_BOOTSTRAP == "true"
   allow_failure: false
   script:
@@ -6018,8 +6478,9 @@ install_bootstrap_latest:
 #                       evidence. Environment scope `ci-read-tokens` (owner,
 #                       2026-10-28), as are ORBIT_BASE_IMAGE_PULL_USER/_TOKEN:
 #                       only the jobs declaring that environment -- classify,
-#                       build_image, launch_timing, release_readiness (owner
-#                       50a, #1860) -- receive them; scripts/gitlab-ci-lanes.test.mjs keeps that list
+#                       build_image, release_readiness (owner 50a, #1860)
+#                       and signing_image_age -- receive them;
+#                       scripts/gitlab-ci-lanes.test.mjs keeps that list
 #                       and the readers equal.
 #                       Unset, every reuse verdict on a merge request
 #                       is "runs", the safe direction. The unset paths are covered by
@@ -6041,6 +6502,7 @@ base_image_repin:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "schedule" && $BASE_IMAGE_REPIN == "true"
   script:
     - *docker_cli
@@ -6120,6 +6582,7 @@ door_import:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "schedule" && $DOOR_IMPORT == "true"
   script:
     - bash scripts/ci/import-door.sh
@@ -6149,8 +6612,9 @@ door_import:
 # after it still does. That is the window #1023 asked for; #823 needed ten
 # nights to surface.
 #
-# `orbit-build` for the mount, not for privilege -- exactly as `classify` and
-# `launch_timing` take that runner for reasons other than the Docker socket.
+# `orbit-build` for the mount, not for privilege -- as `classify` does, which takes
+# that runner without using the Docker socket. (`release_readiness` is on it
+# because it extends `.dind_service`, so it does use the socket.)
 # The marker directory is bind-mounted into this project's own runner only, so
 # the shared group runner's `big` and `light` lanes cannot see it; a job that
 # landed there would report a missing marker and be right to. Nothing else of
@@ -6183,6 +6647,7 @@ tidy_freshness:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "schedule" && $TIDY_FRESHNESS == "true"
   variables:
     # The window, here rather than only in the script's default, so changing
@@ -6195,106 +6660,6 @@ tidy_freshness:
       bash scripts/ci/check-tidy-freshness.sh --red
       echo "tidy_freshness: real run — how long since the tidy last succeeded"
       bash scripts/ci/check-tidy-freshness.sh
-
-# --- the promotion gate's own measurement ------------------------------------
-
-# Launch frame timings, once per promotion (#1048, owner ruling 2026-09-18).
-#
-# This used to ride along inside the old `fidelity` job (now `screens_chromium`), because `web/package.json`'s
-# `fidelity` script was a bare `playwright test` and so collected everything
-# under web/tests/fidelity/, launch-timing.spec.js included. That put a
-# measurement on every front-end merge request, in a container sharing a host
-# with whatever else was running, and the noise swamped the signal: the same
-# unchanged build photographed twice differed by up to 189 pixels, and the
-# create phase -- CSS only, untouched by the change under test -- moved as
-# much as the phase that was actually fixed. A correct fix could read as a
-# regression and a bad one as a win. The spec now sits in its own Playwright
-# project and is run here instead.
-#
-# `rules:` rather than `orbit_full_gate`. That helper now says yes to the
-# dev -> preview promotion too (#1078), but it also says yes to a push to
-# `main` or `hotfix/*` and to the preview -> main merge request, none of
-# which is the frequency this job measures: once per dev -> preview
-# promotion, not every promotion. The one event below is only that: the push
-# to `preview` that lands it (the merge request into `preview` runs the quick
-# checks only, #1546). Everything else is `never`, including a branch
-# pipeline started by hand, so nothing can reach this job by accident. These
-# are all predefined variables, so the decision is taken before a runner slot
-# is claimed and the job needs no classifier dotenv and no
-# `orbit_lane_admits` call.
-#
-# No reuse gate (#898), deliberately. A promotion measures the candidate it is
-# promoting; standing on a run from an earlier pipeline would hand the next
-# promotion an older candidate's numbers as its baseline, which is the one
-# thing the comparison must not do. It runs at most twice per promotion, so
-# there is nothing worth saving. That is also why it has no entry in
-# scripts/ci/job-inputs.json: that file and the reuse gate are a matched pair,
-# and scripts/ci/job-inputs.test.mjs holds them to it -- an entry without the gate
-# fails as loudly as a gate without an entry.
-#
-# The quiet machine, as far as the runner lanes allow. `orbit-build` is the
-# project's own runner: no other project's jobs reach it, unlike the shared
-# group runner's `big` and `light` lanes, where #878 measured a 42-minute
-# queue behind another project's shards. The privilege it grants is unused
-# here, exactly as it is for `classify`. `maintenance` is the last stage and
-# this job takes no `needs:`, so it starts only once every other job in the
-# pipeline has finished -- including the publish lane on the promotion push --
-# and nothing of Orbit's is running beside it. `resource_group` stops two
-# promotions measuring at once. What none of that can buy is the rest of the
-# host: both runners live on the same machine, and new runner capacity is
-# ruled out for M11 (owner, 2026-09-09). So the residual noise is another
-# project's shared-runner work, which is why the comparison is candidate
-# against candidate and why no threshold is asserted yet.
-#
-# The artefact is the baseline. `launch-timing-report.mjs` reads this job's own
-# last successful report on `preview` and prints the two candidates side by
-# side, with the commit range between them so a regression is bisected rather
-# than guessed at. Kept a year rather than the usual fortnight: promotions are
-# further apart than that, and a baseline that expires between them leaves the
-# next promotion with nothing to compare against. It is a few kilobytes of
-# JSON.
-launch_timing:
-  stage: maintenance
-  extends: .privileged_runner
-  image:
-    name: $PLAYWRIGHT_IMAGE
-    pull_policy: if-not-present
-  timeout: 30m
-  # The two read-only tokens (ORBIT_REUSE_TOKEN, ORBIT_BASE_IMAGE_PULL_*) are
-  # scoped to this environment, so no job without it sees them (owner,
-  # 2026-10-28). `prepare` records no deployment.
-  environment:
-    name: ci-read-tokens
-    action: prepare
-  resource_group: launch_timing
-  rules:
-    - !reference [.dev-landing, job_rule]
-    - !reference [.backmerge-skip, job_rule]
-    - *batch_intake_skip
-    - *not_scheduled
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "preview"
-    - when: never
-  script:
-    - |
-      set -eu
-      # Same preparation as `rig_chromium`: the image ships its own Node and the
-      # matching browser build, so only pnpm is missing and corepack is not
-      # the route in this image. `svelte-kit sync` because web/tsconfig.json
-      # extends the gitignored .svelte-kit/tsconfig.json that Playwright reads
-      # while loading its config, before any webServer command has run.
-      npm install --global "$(node -p "require('./package.json').packageManager")"
-      pnpm install --frozen-lockfile
-      pnpm --filter orbit-web exec svelte-kit sync
-      pnpm --filter orbit-web launch-timing
-    - |
-      set -eu
-      node scripts/ci/launch-timing-report.mjs web/test-results/launch-timing
-  artifacts:
-    name: orbit-launch-timing
-    paths:
-      - web/test-results/launch-timing/
-    expire_in: 1 year
-    when: always
 
 # The nightly browser run's alarm (#1412). The last job of the nightly
 # pipeline, `when: on_failure`: it runs only if a job before it failed, and
@@ -6337,7 +6702,14 @@ nightly_report:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
+    - *hotfix_preview_skip
     - if: $CI_PIPELINE_SOURCE == "schedule" && $ORBIT_NIGHTLY_BROWSERS == "true"
+      when: on_failure
+    # A failed suite on the `preview` -> `dev` back-merge files the same issue
+    # (#2066, owner 70a): the hotfix skipped these suites on its way in, so
+    # nothing else would show the failure. No new token or script; the report
+    # reads the failed jobs of whichever pipeline it runs in.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "preview" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"
       when: on_failure
   script:
     - node scripts/ci/nightly-browsers.mjs report

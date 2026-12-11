@@ -1704,7 +1704,7 @@
     <!-- backdrop constellations are generated from the galaxy map -->
     <div class="dialwrap">
       <svg width="640" height="640" class="dial" viewBox="0 0 380 380" role="group"
-         aria-label="Gravity well: items orbit by due date; distance from the household is time remaining, body size is typical cost per year; details in the manifest below">
+         aria-label="Gravity well: items orbit by key date; distance from the household is time remaining, body size is typical cost per year; details in the manifest below">
       <defs aria-hidden="true">
         <filter id="soft" x="-60%" y="-60%" width="220%" height="220%">
           <feGaussianBlur stdDeviation="4"/>

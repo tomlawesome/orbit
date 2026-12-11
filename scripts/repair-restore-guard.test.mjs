@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import {
   composeUpCalls,
   makeFixture,
@@ -285,13 +286,12 @@ describe("#1804 restore-unfinished: refused again at execution time", () => {
 // Holds `flock -x` on a lock file from a background process until released.
 async function holdLock(lockPath) {
   mkdirSync(join(lockPath, ".."), { recursive: true });
-  const holder = spawn("flock", ["-x", lockPath, "sleep", "60"], { stdio: "ignore" });
-  const deadline = Date.now() + 10_000;
-  while (spawnSync("flock", ["-n", lockPath, "true"]).status === 0) {
-    if (Date.now() > deadline) throw new Error("the background flock never took the lock");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  return () => holder.kill("SIGKILL");
+  const holder = spawn("flock", ["-x", lockPath, "sleep", "infinity"], { stdio: "ignore", detached: true });
+  await until("the background flock to take the lock", () => spawnSync("flock", ["-n", lockPath, "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
+  // flock forks its `sleep infinity`: kill the group, or the sleep outlives flock holding the lock.
+  return () => {
+    try { process.kill(-holder.pid, "SIGKILL"); } catch { /* gone */ }
+  };
 }
 
 describe("#1804 the backup/restore lock at execution time", () => {

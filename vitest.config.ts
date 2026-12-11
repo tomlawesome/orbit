@@ -44,7 +44,7 @@ const sharedAliases = {
   ),
 };
 
-// A CI `fast` shard (#1933 103a), e.g. "1/2": see reporters and thresholds below.
+// A CI `fast` shard (#1933 103a), e.g. "1/5": see reporters and thresholds below.
 const sharded = Boolean(process.env.ORBIT_TEST_SHARD);
 
 // Written as a typed constant rather than inline: `project` below is declared
@@ -120,6 +120,10 @@ const test: TestUserConfig = {
         exclude: [
           ...configDefaults.exclude,
           ".agents/worktrees/**",
+          // Speed benchmarks never run in CI (#2039, owner answer 46); the
+          // by-hand scripts/dev/run-benchmarks.sh names them through the
+          // `benchmarks` project below.
+          "tests/benchmarks/**",
           // Same reason as .agents/worktrees/** above: a parallel agent's
           // checkout nested under here must never be collected as if it were
           // part of this tree — its state is someone else's in-progress work,
@@ -231,6 +235,21 @@ const test: TestUserConfig = {
         hookTimeout: 15_000,
       },
     },
+    {
+      // Speed benchmarks (#2039): only `--project benchmarks`, run by hand on a
+      // quiet host through scripts/dev/run-benchmarks.sh. The root `project`
+      // filter keeps this out of every default run, and no CI job names it.
+      resolve: { alias: sharedAliases },
+      test: {
+        name: "benchmarks",
+        environment: "node",
+        exclude: [...configDefaults.exclude],
+        include: ["tests/benchmarks/**/*.test.ts"],
+        fileParallelism: false,
+        testTimeout: 15_000,
+        hookTimeout: 15_000,
+      },
+    },
   ],
   // Reporters and coverage are root-only options -- Vitest rejects either
   // inside a project -- so they apply to whichever projects run.
@@ -265,7 +284,7 @@ const test: TestUserConfig = {
       "web/src/lib/door/**",
       "web/src/**/*.d.ts",
     ],
-    // A shard's own report covers half the suite, so it writes only the
+    // A shard's own report covers part of the suite, so it writes only the
     // summary line; the merge run writes the three as an unsharded run does.
     reporter: sharded ? ["text-summary"] : ["text-summary", "json-summary", "html"],
     reportsDirectory: "coverage",
@@ -278,7 +297,7 @@ const test: TestUserConfig = {
     // nested src/server/documents/** beside src/server/** is fine.
     //
     // Off in a shard run only (#1933 103a): Vitest enforces thresholds on every
-    // run that writes coverage, and a shard sees about half the suite. The
+    // run that writes coverage, and a shard sees only part of the suite. The
     // floors are enforced, unchanged, on the merged map: `fast_coverage`'s
     // `--merge-reports` run reads this config with no shard set.
     thresholds: sharded

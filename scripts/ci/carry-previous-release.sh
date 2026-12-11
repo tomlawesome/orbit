@@ -94,8 +94,9 @@
 #   Key rotation. A retired signing key is kept, public half only, beside
 #   cosign.pub as cosign-retired/<YYYY-MM-DD>.pub (the directory next to the key
 #   in use). A pair is verified against cosign.pub first, then each retired key in
-#   name order; the first pass wins and the log names the file. None passing
-#   fails naming every file tried.
+#   name order, by asking the verifier with --retired-key <file name>; the first
+#   pass wins and the log names the file. None passing fails naming every file
+#   tried.
 #
 #   Expired artifacts. record_image and sign_evidence keep their artifacts
 #   (expire_in: never), but a predecessor built before that has expiry dates. A
@@ -140,9 +141,13 @@
 #                      file (curl -H @file), so it is never in argv or the
 #                      log.
 # Optional:
-#   COSIGN_PUBLIC_KEY          The key in use, default cosign.pub in the
-#                              repository root; cosign-retired/ is read from
-#                              its directory.
+#   ORBIT_PUBLISH_REHEARSAL, ORBIT_REHEARSAL_PUBLIC_KEY, CI_PIPELINE_SOURCE
+#                              Read by scripts/ci/lib-trusted-key.sh, the one
+#                              rule for which public key is trusted (#1231):
+#                              the committed cosign.pub, or in a publish
+#                              rehearsal the throwaway key it names; no
+#                              variable names a key. cosign-retired/ is read
+#                              from the trusted key's directory.
 #   ORBIT_CARRY_POLL_SECONDS   Seconds between polls of a busy sign_evidence
 #                              job, a whole number from 0 to 60, default 30
 #                              (tests set 0); anything else fails.
@@ -169,6 +174,8 @@ fi
 script_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/release-metadata-patterns.sh
 source "${script_dir}/../release-metadata-patterns.sh"
+# shellcheck source=scripts/ci/lib-trusted-key.sh
+source "${script_dir}/lib-trusted-key.sh"
 verifier="${script_dir}/verify-release-manifest.sh"
 # The committed break-glass file, always beside this script.
 gap_file="${script_dir}/carry-accepted-gap"
@@ -557,15 +564,27 @@ absent_artifact() {
   predecessor_failure "$msg"
 }
 
-# The key in use, and the retired public keys beside it (cosign-retired/*.pub),
-# kept so builds signed before a rotation still verify. Name order.
-trust_key="${COSIGN_PUBLIC_KEY:-$(CDPATH='' cd -- "${script_dir}/../.." && pwd -P)/cosign.pub}"
+# The key in use, as the shared rule decides it (scripts/ci/lib-trusted-key.sh),
+# and the retired public keys beside it (cosign-retired/*.pub), kept so builds
+# signed before a rotation still verify. Name order. trust_retired holds, for
+# each key, the --retired-key name the verifier is asked with ("" for the key in
+# use): the verifier finds the file itself, beside the key it trusts, so no key
+# path is ever handed to it.
+resolve_trusted_key "$(CDPATH='' cd -- "${script_dir}/../.." && pwd -P)" || fail "$trusted_key_refusal"
+trust_key="$trusted_key"
 trust_keys=("$trust_key")
 trust_labels=("$(basename -- "$trust_key")")
+trust_retired=("")
 if [ -d "$(dirname -- "$trust_key")/cosign-retired" ]; then
   while IFS= read -r retired; do
+    retired_name="$(basename -- "$retired")"
+    if ! retired_key_name_ok "$retired_name"; then
+      echo "carry-previous-release: skipping cosign-retired/${retired_name}: not a name the verifier takes (a bare file name ending .pub)" >&2
+      continue
+    fi
     trust_keys+=("$retired")
-    trust_labels+=("cosign-retired/$(basename -- "$retired")")
+    trust_labels+=("cosign-retired/${retired_name}")
+    trust_retired+=("$retired_name")
   done < <(find "$(dirname -- "$trust_key")/cosign-retired" -maxdepth 1 -type f -name '*.pub' | LC_ALL=C sort)
 fi
 
@@ -605,6 +624,7 @@ resolve_cosign() {
 # the failure text and the call returns 0 (#1607 note 48805, item 1).
 verify_pair() {
   local i tried="" cosign_rc what_failed
+  local -a key_option
   # An empty signature is wrong with the pair, found here before the verifier
   # runs: for a predecessor's pair its own failure, never a verdict, so no gap
   # line excuses it (#1607 note 48797); for the carried pair a verdict.
@@ -630,9 +650,11 @@ exit "$rc"
 WRAPPER
     chmod 700 "$stage/cosign-wrapper.sh"
     rm -f -- "$stage/cosign-status"
-    if env -u CI_JOB_TOKEN COSIGN_PUBLIC_KEY="${trust_keys[$i]}" ORBIT_COSIGN="$stage_abs/cosign-wrapper.sh" \
+    key_option=()
+    [ -z "${trust_retired[$i]}" ] || key_option=(--retired-key "${trust_retired[$i]}")
+    if env -u CI_JOB_TOKEN ORBIT_COSIGN="$stage_abs/cosign-wrapper.sh" \
       ORBIT_CARRY_REAL_COSIGN="$real_cosign" ORBIT_CARRY_COSIGN_STATUS="$stage_abs/cosign-status" \
-      bash "$verifier" "$stage_abs/$1/$manifest_name" "$stage_abs/$1/$sig_name" > "$stage/verify.out" 2>&1; then
+      bash "$verifier" "$stage_abs/$1/$manifest_name" "$stage_abs/$1/$sig_name" "${key_option[@]}" > "$stage/verify.out" 2>&1; then
       rm -f -- "$stage/cosign-wrapper.sh" "$stage/cosign-status"
       echo "carry-previous-release: the ${2} manifest verified against ${trust_labels[$i]}"
       carried_pair_verdict="ok"

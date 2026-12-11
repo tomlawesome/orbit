@@ -16,6 +16,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
@@ -59,6 +60,7 @@ async function signalled(targetDir, extraEnv, options) {
   const result = await runInstallSignalled(targetDir, updateEnv({ FAKE_STATE_DIR: stateDir, FAKE_MV_LOG: mvLog, ...extraEnv }), { args: ["--plain", "--update"], ...options });
   return { ...result, logDir: stateDir, mvLog, stateDir };
 }
+const TEST_WAIT_SH = fileURLToPath(new URL("./test-wait.sh", import.meta.url));
 const plantLock = (ageSeconds, then = "") =>
   `printf '4242:00000000-0000-4000-8000-000000000000\\n' > ${LOCK_NAME} && chmod 600 ${LOCK_NAME} && touch -d "@$(( $(date +%s) - ${ageSeconds} ))" ${LOCK_NAME}${then}`;
 
@@ -203,8 +205,9 @@ describe("install.sh --update: the rollback's deploy lock (#1987 decision 3)", (
 
   it("a younger lock is waited for, saying so once, and the rollback goes on when it goes", () => {
     const targetDir = installed();
-    // Planted at the `up`, removed 10 s later (the gate has failed at once, #2045, and the rollback is waiting for it).
-    const result = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_UP_HOOK: plantLock(STALE_SECONDS - 120, `\n( sleep 10; rm -f ${LOCK_NAME} ) >/dev/null 2>&1 &`) });
+    // Planted at the start (the gate fails at once on the stopped new build, #2045), removed once the rollback has found it and is waiting on it: the installer reads a lock's
+    // age (stat) only when it could not take it, and the fake stat marks that read.
+    const result = update(targetDir, { ...NEW_BUILD_STOPPED, FAKE_STAT_MARK: LOCK_NAME, FAKE_UP_HOOK: plantLock(STALE_SECONDS - 120, `\n( . '${TEST_WAIT_SH}'; wait_for_path "$FAKE_STATE_DIR/stat-seen"; rm -f ${LOCK_NAME} ) >/dev/null 2>&1 &`) });
     expect(result.status).toBe(1);
     expect(result.stderr.split("\n").filter((line) => line === WAITING_LINE)).toHaveLength(1);
     expectCompleteRollback(result, /^phase=application /u);
@@ -247,6 +250,7 @@ describe("install.sh --update: held steps, found in review (#1987 decision 9)", 
     const recordDir = scratchDir("held-capture-1987");
     const run = spawnSync("bash", ["-c", heldHarness([
       `update_record_dir=${JSON.stringify(recordDir)}`,
+      // shell-sleep-ok -- the held child outlives its own signals a moment, so both are pending while the installer still waits on it: the case under test, with no event inside the shell to wait on
       `held_capture_line 0 bash -c 'kill -TERM "$1"; kill -INT "$1"; sleep 0.3; echo out' held-child "$$" || printf "status=%s\\n" "$?"`,
       'printf "x=%s signal=%s\\n" "$held_out" "$held_signal_status"',
       "held_capture_done",
@@ -274,6 +278,7 @@ describe("install.sh --update: held steps, found in review (#1987 decision 9)", 
   it("a held child that exits while a held signal interrupts the wait: the step reads the child's own status (exit 0 is a success)", () => {
     // `kill` is wrapped so that any check made after the signal comes when the child has surely exited and been reaped.
     const harness = heldHarness([
+      // shell-sleep-ok -- this shell is the one that reaps the child, so it cannot wait on the reaping as an event; the pause puts every later liveness check after it (the case under test)
       'kill() { if [[ "${1:-}" == -0 ]]; then sleep 0.5; fi; builtin kill "$@"; }',
       "status=0",
       `held_or_plain bash -c 'kill -TERM "$1"; exit 0' held-child "$$" || status=$?`,

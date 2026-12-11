@@ -326,6 +326,356 @@ export function requiresExecutableValidation(changedPaths) {
   return classifyCiRisk(changedPaths) !== CI_RISK.FAST;
 }
 
+// --- what the browser gates cannot reach (#1953, ADR-0050) -------------------
+//
+// The release check's slow-gates-green may stand on an earlier green run of
+// the browser gates (screens_chromium, smoke) when every path that differs
+// from that run's tree is one of these. Affected-paths selection with an
+// allowlist that fails closed: a path in no class reaches. `pathRisk` is not
+// the criterion -- a fast-risk path can still ship in the image the browsers
+// open (supply-chain/licence-policy.yml feeds the About screen). Each class is
+// checked against the image build and the browser-run code by
+// scripts/browser-reach-honesty-1953.test.mjs, which also pins this list.
+export const BROWSER_UNREACHABLE_CLASSES = Object.freeze(
+  [
+    ["docs/**", /^docs\/.+$/u],
+    ["*.md (root only)", /^[^/]+\.md$/u],
+    [".agents/reviews/**/*.md", /^\.agents\/reviews\/(?:[^/]+\/)*[^/]+\.md$/u],
+    [".github/**", /^\.github\/.+$/u],
+    [".gitleaksignore", /^\.gitleaksignore$/u],
+    [".private-details-allow.toml", /^\.private-details-allow\.toml$/u],
+    [".gitignore", /^\.gitignore$/u],
+    [".gitattributes", /^\.gitattributes$/u],
+    ["LICENSE", /^LICENSE$/u],
+    ["renovate.json", /^renovate\.json$/u],
+    ["scripts/*.test.mjs", /^scripts\/[^/]+\.test\.mjs$/u],
+    ["src/**/*.test.*", /^src\/(?:[^/]+\/)*[^/]*\.test\.[^/]*$/u],
+  ].map(([name, pattern]) => Object.freeze({ name, pattern })),
+);
+
+/** The profiles the CI stacks start with (pinned against scripts/ci by a test). */
+export const CI_COMPOSE_PROFILES = Object.freeze(["processing"]);
+
+/** The compose files the CI stacks lay over docker-compose.yml. */
+export const CI_COMPOSE_FILES = Object.freeze([
+  "docker-compose.mail.yml",
+  "compose/docker-compose.acceptance.yml",
+  "compose/docker-compose.ci-cap.yml",
+  "compose/docker-compose.local-only.yml",
+]);
+
+const EMPTY_CHANGE_LIST = "(empty change list)";
+
+function oddPath(path) {
+  if (typeof path !== "string" || path.length === 0 || path.startsWith("/")) return true;
+  return path.split("/").some((segment) => segment === "" || segment === "." || segment === "..");
+}
+
+/**
+ * Splits a change list into the paths the browser gates cannot reach and the
+ * rest, each in the order given. `docker-compose.yml` is unreachable only with
+ * `compose`, a `composeServiceChange` verdict whose `reaches` is exactly false.
+ * Fails closed: no usable list, an odd path, or a path in no class reaches.
+ */
+export function browserUnreachable(paths, { compose } = {}) {
+  if (!Array.isArray(paths) || paths.length === 0) return { unreachable: [], reaching: [EMPTY_CHANGE_LIST] };
+  const unreachable = [];
+  const reaching = [];
+  for (const path of paths) {
+    if (oddPath(path)) {
+      reaching.push(String(path));
+    } else if (path === "docker-compose.yml") {
+      const quiet = compose !== null && typeof compose === "object" && compose.reaches === false && Array.isArray(compose.services);
+      (quiet ? unreachable : reaching).push(path);
+    } else if (BROWSER_UNREACHABLE_CLASSES.some(({ pattern }) => pattern.test(path))) {
+      unreachable.push(path);
+    } else {
+      reaching.push(path);
+    }
+  }
+  return { unreachable, reaching };
+}
+
+// --- docker-compose.yml, per service ---------------------------------------------
+//
+// No YAML library: a small line reader for the file's own shape (top-level keys
+// at column 0, services at two spaces), which gives up -- the whole file
+// reaches -- on anything it is not sure of. Anchors, aliases and tags are
+// judged where a value starts, so `&&` or `*` inside a command is just text.
+
+const COMPOSE_TOP_LEVEL_KEYS = new Set(["name", "services", "networks", "volumes", "configs", "secrets"]);
+const PLAIN_KEY = /^((?:[^\s#'"{}[\],&*!|>%@`-]|-(?=\S))[^#]*?)[ ]*:(?=[ ]|$)/u;
+const indentOf = (line) => line.length - line.trimStart().length;
+const isCommentOrBlank = (line) => line.trim() === "" || line.trimStart().startsWith("#");
+
+/** Why a value starting here is not plain YAML this reader trusts, or null. */
+function valueStartDoubt(rest) {
+  if (rest.startsWith("&")) return "an anchor";
+  if (rest.startsWith("*")) return "an alias";
+  if (rest.startsWith("!")) return "a tag";
+  if (/^[%@`]/u.test(rest)) return "a reserved indicator";
+  if (/^[?:](?:\s|$)/u.test(rest)) return "a complex key";
+  return null;
+}
+
+/** Checks a flow collection that starts the value; it must close on its line. */
+function flowDoubt(value) {
+  let depth = 0;
+  let quote = null;
+  const nextDoubt = (from) => {
+    const rest = value.slice(from).trimStart();
+    if (rest.startsWith("<<")) return "a merge key";
+    return valueStartDoubt(rest);
+  };
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index];
+    if (quote === '"') {
+      if (char === "\\") index += 1;
+      else if (char === '"') quote = null;
+      continue;
+    }
+    if (quote === "'") {
+      if (char === "'" && value[index + 1] === "'") index += 1;
+      else if (char === "'") quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") quote = char;
+    else if (char === "[" || char === "{" || char === ",") {
+      if (char !== ",") depth += 1;
+      const doubt = nextDoubt(index + 1);
+      if (doubt) return doubt;
+    } else if (char === ":" && /\s/u.test(value[index + 1] ?? " ")) {
+      const doubt = nextDoubt(index + 1);
+      if (doubt) return doubt;
+    } else if (char === "]" || char === "}") {
+      depth -= 1;
+      if (depth < 0) return "an unbalanced flow collection";
+      if (depth === 0) {
+        const tail = value.slice(index + 1);
+        return /^\s*(?:#.*)?$/u.test(tail) ? null : "text after a flow collection";
+      }
+    } else if (char === "#" && /\s/u.test(value[index - 1] ?? " ")) {
+      break;
+    }
+  }
+  return "a flow collection or quoted value that spans lines";
+}
+
+/** Checks a quoted value: it must close on its line, followed by nothing but a comment. */
+function quotedDoubt(value) {
+  const match = value.startsWith('"') ? /^"(?:[^"\\]|\\.)*"/u.exec(value) : /^'(?:[^']|'')*'/u.exec(value);
+  if (!match) return "a quoted value that spans lines";
+  return /^\s*(?:#.*)?$/u.test(value.slice(match[0].length)) ? null : "text after a quoted value";
+}
+
+/**
+ * Walks every structural line (block scalar content skipped) and returns the
+ * first reason to distrust the text, as "<what> (line N)", or null.
+ */
+function composeTextDoubt(lines) {
+  let blockIndent = null;
+  for (let number = 0; number < lines.length; number += 1) {
+    const line = lines[number];
+    if (blockIndent !== null) {
+      if (line.trim() === "" || indentOf(line) > blockIndent) continue;
+      blockIndent = null;
+    }
+    if (isCommentOrBlank(line)) continue;
+    const at = ` (line ${number + 1})`;
+    let rest = line.trimStart();
+    // The column a block text's lines must be indented past: the key's when
+    // the header follows a key (`- K: |`), else the innermost dash's (`- |`).
+    let column = indentOf(line);
+    for (;;) {
+      const doubt = valueStartDoubt(rest);
+      if (doubt) return `${doubt}${at}`;
+      if (rest === "-" || rest.startsWith("- ")) {
+        column = line.length - rest.length;
+        rest = rest.slice(1).trimStart();
+        continue;
+      }
+      break;
+    }
+    const key = PLAIN_KEY.exec(rest);
+    if (key) {
+      column = line.length - rest.length;
+      const name = key[1].trim();
+      if (name === "<<") return `a merge key${at}`;
+      if (name === "extends" || name === "include") return `an ${name}: key${at}`;
+      rest = rest.slice(key[0].length).trimStart();
+      const doubt = valueStartDoubt(rest);
+      if (doubt) return `${doubt}${at}`;
+    } else if (rest.startsWith("<<")) {
+      return `a merge key${at}`;
+    }
+    if (rest.startsWith("[") || rest.startsWith("{")) {
+      const doubt = flowDoubt(rest);
+      if (doubt) return `${doubt}${at}`;
+    } else if (rest.startsWith('"') || rest.startsWith("'")) {
+      const doubt = quotedDoubt(rest);
+      if (doubt) return `${doubt}${at}`;
+    } else if (/^[|>][0-9+-]*\s*(?:#.*)?$/u.test(rest)) {
+      blockIndent = column;
+    } else if (/^[|>]/u.test(rest)) {
+      return `a block scalar header this reader does not know${at}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Splits a compose text into its service blocks and the text outside them, or
+ * says why it cannot. Comment and blank lines after a service belong to it.
+ */
+function parseCompose(text) {
+  if (text.includes("\t")) return { doubt: "a tab character" };
+  if (text.includes("\r")) return { doubt: "a carriage return" };
+  const lines = text.split("\n");
+  const doubt = composeTextDoubt(lines);
+  if (doubt) return { doubt };
+  const outside = [];
+  const services = new Map();
+  const seen = new Set();
+  let section = null;
+  let service = null;
+  for (let number = 0; number < lines.length; number += 1) {
+    const line = lines[number];
+    const at = ` (line ${number + 1})`;
+    if (!isCommentOrBlank(line) && indentOf(line) === 0) {
+      const top = /^([A-Za-z_][\w.-]*):(?:[ ]+(.*))?$/u.exec(line);
+      if (!top) return { doubt: `a top-level line that is not a key${at}` };
+      if (!COMPOSE_TOP_LEVEL_KEYS.has(top[1])) return { doubt: `the top-level key ${top[1]}${at}` };
+      if (seen.has(top[1])) return { doubt: `the top-level key ${top[1]} twice${at}` };
+      seen.add(top[1]);
+      section = top[1];
+      service = null;
+      if (section === "services" && (top[2] ?? "").replace(/#.*$/u, "").trim() !== "") {
+        return { doubt: `a services: key with a value on its line${at}` };
+      }
+      outside.push(line);
+      continue;
+    }
+    if (section === null) {
+      if (!isCommentOrBlank(line)) return { doubt: `an indented line before any top-level key${at}` };
+      outside.push(line);
+      continue;
+    }
+    if (section !== "services") {
+      outside.push(line);
+      continue;
+    }
+    if (isCommentOrBlank(line)) {
+      (service ? service.lines : outside).push(line);
+      continue;
+    }
+    const indent = indentOf(line);
+    if (indent === 2) {
+      const key = /^ {2}([A-Za-z0-9][\w.-]*):[ ]*(?:#.*)?$/u.exec(line);
+      if (!key) return { doubt: `a line at the service level that is not a service name${at}` };
+      if (services.has(key[1])) return { doubt: `the service ${key[1]} twice${at}` };
+      service = { lines: [line] };
+      services.set(key[1], service);
+    } else if (indent >= 4 && service) {
+      service.lines.push(line);
+    } else {
+      return { doubt: `a line indented ${indent} in the services: block${at}` };
+    }
+  }
+  if (!seen.has("services")) return { doubt: "no services: block" };
+  return {
+    outside: outside.join("\n"),
+    services: new Map([...services].map(([name, block]) => [name, block.lines])),
+  };
+}
+
+/** A service's profiles: null when it has none, or { doubt }. */
+function serviceProfiles(lines) {
+  const at = lines.flatMap((line, index) => (/^ {4}profiles:/u.test(line) ? [index] : []));
+  if (at.length === 0) return { profiles: null };
+  if (at.length > 1) return { doubt: "profiles: twice" };
+  const entry = (raw) => {
+    const match = /^(["']?)([A-Za-z0-9_.-]+)\1$/u.exec(raw.trim());
+    return match ? match[2] : null;
+  };
+  const inline = lines[at[0]].slice("    profiles:".length).replace(/\s#.*$/u, "").trim();
+  let profiles = [];
+  if (inline !== "") {
+    const list = /^\[(.*)\]$/u.exec(inline);
+    if (!list) return { doubt: "a profiles: form other than a list" };
+    if (list[1].trim() !== "") profiles = list[1].split(",").map(entry);
+  } else {
+    for (const line of lines.slice(at[0] + 1)) {
+      if (isCommentOrBlank(line)) continue;
+      if (indentOf(line) <= 4) break;
+      const item = /^ {5,}- +(.*?)\s*(?:#.*)?$/u.exec(line);
+      if (!item) return { doubt: "a profiles: form other than a list" };
+      profiles.push(entry(item[1]));
+    }
+    if (profiles.length === 0) return { doubt: "a profiles: key with no list" };
+  }
+  if (profiles.some((profile) => profile === null)) return { doubt: "a profile name this reader does not know" };
+  return { profiles };
+}
+
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+const namesService = (text, name) => new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(name)}(?![A-Za-z0-9_-])`, "u").test(text);
+
+/**
+ * Which services of docker-compose.yml a change touches, and whether any of
+ * them can reach the CI stacks: `{ reaches: false, services }` (sorted) when
+ * every changed service is one no CI stack starts, else `{ reaches: true,
+ * reason }`. A changed service is quiet only when, in each version it exists
+ * in, it carries a profiles: list with no CI profile; no other service in
+ * either version names it; and no text in `otherComposeTexts` (the
+ * CI_COMPOSE_FILES at both trees) names it. Any text outside the service
+ * blocks that changed reaches; any doubt about the shape reaches, with a
+ * reason starting "whole file:".
+ */
+export function composeServiceChange(oldText, newText, { otherComposeTexts = [] } = {}) {
+  if (typeof oldText !== "string" || typeof newText !== "string") {
+    return { reaches: true, reason: "whole file: it exists at only one of the two trees" };
+  }
+  if (!Array.isArray(otherComposeTexts) || otherComposeTexts.some((text) => text != null && typeof text !== "string")) {
+    return { reaches: true, reason: "whole file: the CI compose files could not be read" };
+  }
+  if (oldText === newText) return { reaches: false, services: [] };
+  const before = parseCompose(oldText);
+  if (before.doubt) return { reaches: true, reason: `whole file: ${before.doubt} in the old version` };
+  const after = parseCompose(newText);
+  if (after.doubt) return { reaches: true, reason: `whole file: ${after.doubt}` };
+  if (before.outside !== after.outside) return { reaches: true, reason: "a change outside the service blocks" };
+
+  const blockText = (versions, name) => versions.services.get(name)?.join("\n");
+  const names = [...new Set([...before.services.keys(), ...after.services.keys()])];
+  const changed = names.filter((name) => blockText(before, name) !== blockText(after, name)).sort();
+  const overlays = otherComposeTexts.filter((text) => typeof text === "string");
+  const ciProfiles = new Set(CI_COMPOSE_PROFILES);
+  for (const name of changed) {
+    for (const version of [before, after]) {
+      const lines = version.services.get(name);
+      if (!lines) continue;
+      const found = serviceProfiles(lines);
+      if (found.doubt) return { reaches: true, reason: `whole file: ${found.doubt} in service ${name}` };
+      if (!found.profiles || found.profiles.length === 0) {
+        return { reaches: true, reason: `service ${name} has no profiles, so every stack starts it` };
+      }
+      const inCi = found.profiles.filter((profile) => ciProfiles.has(profile));
+      if (inCi.length > 0) return { reaches: true, reason: `service ${name} is started by CI (profile ${inCi.join(", ")})` };
+    }
+    for (const version of [before, after]) {
+      for (const [other, lines] of version.services) {
+        if (other === name) continue;
+        const code = lines.filter((line) => !isCommentOrBlank(line)).join("\n");
+        if (namesService(code, name)) return { reaches: true, reason: `service ${name} is named by service ${other}` };
+      }
+    }
+    if (overlays.some((text) => namesService(text, name))) {
+      return { reaches: true, reason: `service ${name} is named by a compose file CI uses` };
+    }
+  }
+  return { reaches: false, services: changed };
+}
+
 function changedFilesFromGit(base, head) {
   return execFileSync("git", ["diff", "--name-only", `${base}...${head}`], {
     cwd: repositoryRoot,

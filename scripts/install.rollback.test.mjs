@@ -314,7 +314,7 @@ describe("install.sh: a failed fresh install leaves its folder as it found it (#
   ])("when %s: rolls the folder and Docker back, then a retry in the same folder installs", (_step, failure) => {
     const { targetDir, stateDir, environment, preexistingVolumes, before } = recoveryFixture();
 
-    const failed = runInstall(targetDir, { ...environment, ...failure });
+    const failed = runInstall(targetDir, { ...environment, ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2", ...failure });
     expect(failed.status).toBe(1);
     // The folder is exactly what it was: its own files byte for byte, nothing the install wrote.
     expect(treeSnapshot(targetDir)).toEqual(before);
@@ -347,6 +347,7 @@ describe("install.sh: a database that died is not called an authentication failu
     const { targetDir, environment } = recoveryFixture();
     const result = runInstall(targetDir, {
       ...environment,
+      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "2",
       FAKE_PROBE_FAIL: "orbit-db",
       FAKE_CONTAINERS: JSON.stringify({ "orbit-db": { status: "exited", exitCode: 1 } }),
     });

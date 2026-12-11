@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { holds, until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1316 (DATA3): hooks.server.js's `handle` and the one-archive-at-a-time
@@ -166,7 +167,7 @@ function begin(event, resolve) {
 }
 
 /** Waits until a gated resolve has been entered, i.e. the slot has been claimed. */
-const entered = (resolve) => vi.waitFor(() => expect(resolve).toHaveBeenCalled());
+const entered = (resolve) => until("resolve to have been called", holds(() => expect(resolve).toHaveBeenCalled()));
 
 /** The slot is free: an archive request now runs its route and is not refused. */
 async function expectSlotFree(route = PREVIEW) {
@@ -214,7 +215,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
     it("is refused at once with a 429 by the route while another archive request is in progress, and the route's work never runs", async () => {
       const first = gatedClaimingResolver();
       const running = begin(eventFor(PREVIEW), first.resolve);
-      await vi.waitFor(() => expect(slot.archiveSlotHeld()).toBe(true));
+      await until("slot.archiveSlotHeld() to be true", holds(() => expect(slot.archiveSlotHeld()).toBe(true)));
 
       for (const route of SLOT_ROUTES) {
         const second = claimingResolver();
@@ -230,7 +231,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
     it("never buffers the refused caller's upload: it is answered, then read to its end and thrown away", async () => {
       const first = gatedClaimingResolver();
       begin(eventFor(IMPORT), first.resolve);
-      await vi.waitFor(() => expect(slot.archiveSlotHeld()).toBe(true));
+      await until("slot.archiveSlotHeld() to be true", holds(() => expect(slot.archiveSlotHeld()).toBe(true)));
 
       const chunks = 4;
       let pulled = 0;
@@ -252,7 +253,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
 
       await expectBusy(refused);
       expect(second.work.ran).toBe(false);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await until("the refused body is drained", () => closed);
       expect(pulled).toBe(chunks);
       expect(closed).toBe(true);
     });
@@ -290,11 +291,8 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
     const ARCHIVE_BYTES = 3 * MIB;
     const ORDINARY_BYTES = 512 * 1024;
     const bytesFor = (route) => (SLOT_ROUTES.includes(route) ? ARCHIVE_BYTES : ORDINARY_BYTES);
-    const drainedWithinASecond = (stats, total) =>
-      vi.waitFor(() => {
-        expect(stats.pulled).toBe(total);
-        expect(stats.closed).toBe(true);
-      }, { timeout: 1_000, interval: 10 });
+    const drained = (stats, total) =>
+      until("the upload is drained and closed", () => stats.pulled === total && stats.closed);
 
     it("an ordinary route answering 403 untouched: the browser's whole upload is still read away and thrown out", async () => {
       const { body, stats } = countingUpload(ORDINARY_BYTES);
@@ -304,7 +302,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
 
       expect(response.status).toBe(403);
       expect(resolve).toHaveBeenCalledTimes(1);
-      await drainedWithinASecond(stats, ORDINARY_BYTES);
+      await drained(stats, ORDINARY_BYTES);
     });
 
     it("an archive route answering 503 untouched: the upload is read away and the slot is free", async () => {
@@ -315,7 +313,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
 
       expect(response.status).toBe(503);
       expect(resolve).toHaveBeenCalledTimes(1);
-      await drainedWithinASecond(stats, ARCHIVE_BYTES);
+      await drained(stats, ARCHIVE_BYTES);
       expect(slot.archiveSlotHeld()).toBe(false);
       await expectSlotFree();
     });
@@ -341,7 +339,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
 
         expect(resolve).toHaveBeenCalledTimes(1);
         expect(outcome, "the throw reaches the caller (kit turns it into the response)").not.toBeNull();
-        await drainedWithinASecond(stats, total);
+        await drained(stats, total);
         expect(slot.archiveSlotHeld()).toBe(false);
       },
     );
@@ -383,7 +381,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
       const response = await handle({ event: eventFor("/api/admin/contact", { body }), resolve });
 
       expect(response.status).toBe(202);
-      await vi.waitFor(() => expect(finished).toBe(true), { timeout: 2_000, interval: 10 });
+      await until("the request finished", () => finished);
       expect(received).toBe(ORDINARY_BYTES);
       expect(stats.pulled).toBe(ORDINARY_BYTES);
     });
@@ -425,7 +423,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
     it("is refused at once with 429 archive_busy by the route while another archive request is in progress", async () => {
       const first = gatedClaimingResolver();
       const running = begin(eventFor(PREVIEW), first.resolve);
-      await vi.waitFor(() => expect(slot.archiveSlotHeld()).toBe(true));
+      await until("slot.archiveSlotHeld() to be true", holds(() => expect(slot.archiveSlotHeld()).toBe(true)));
 
       for (const route of [PREVIEW, IMPORT]) {
         const { body } = countingUpload(256 * 1024);

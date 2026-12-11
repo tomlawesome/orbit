@@ -120,13 +120,12 @@ const timeoutBinary = real("timeout") || "/usr/bin/timeout";
 /**
  * Runs `repair.sh --execute --safe-only` with "y" confirmed. `state` is prepareRepair's options (fake docker
  * state); `fakeBin` goes first on PATH; `shims.env` carries the simulated root. The run is capped at `capSeconds`
- * (the whole process group is killed after it); `ms` is how long it took.
+ * (the whole process group is killed after it).
  */
 export function runOwner(targetDir, { shims, state = {}, fakeBin = null, env = {}, imported = true, capSeconds = 25, args = ["--execute", "--safe-only"], input = "y\n" } = {}) {
   const options = { ...state, ...(imported ? { mailStatus: "mail-sending source=imported imported-from-environment=true" } : {}), env: { ...shims.env, ...env } };
   const { merged, decorate } = prepareRepair(targetDir, options);
   if (fakeBin) merged.PATH = `${fakeBin}:${merged.PATH}`;
-  const started = Date.now();
   const result = spawnSync(timeoutBinary, ["-k", "2", String(capSeconds), "bash", join(targetDir, "scripts", "repair.sh"), ...args], {
     cwd: targetDir,
     encoding: "utf8",
@@ -137,7 +136,7 @@ export function runOwner(targetDir, { shims, state = {}, fakeBin = null, env = {
     maxBuffer: 64 * 1024 * 1024,
   });
   const decorated = decorate({ status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" });
-  return { ...decorated, ms: Date.now() - started, hung: result.status === 124 || result.status === 137 || result.status === null };
+  return { ...decorated, hung: result.status === 124 || result.status === 137 || result.status === null };
 }
 
 export function mkdirp(path, mode = 0o700) {

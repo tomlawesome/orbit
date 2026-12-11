@@ -95,7 +95,7 @@ read_environment_value() {
       esac
       found=1
     fi
-  done < "$environment_file"
+  done < "${2:-$environment_file}"
   [[ "$found" == 1 ]] || return 1
   printf '%s' "$value"
 }

@@ -38,6 +38,7 @@ describe("leftovers in a stopped folder are offered with the other old undo copi
     return path;
   }
   const aged = (file, ageMs) => {
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     const when = new Date(Date.now() - ageMs);
     utimesSync(file, when, when);
   };

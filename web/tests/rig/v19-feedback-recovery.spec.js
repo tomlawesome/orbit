@@ -3,9 +3,18 @@ import { expect, test } from "@playwright/test";
 import { gotoCreate, tabTo } from "../../../tests/e2e/support/keyboard";
 import { focusHeld, liveRegionFor } from "../../../tests/e2e/support/signed-in";
 import { APP, onPhone } from "./a11y-support.js";
+import { installClock, playWhile } from "./clock-support.js";
 import { guardedRoute } from "./workspace-writes.js";
 import { INTERNAL_ERROR, SUGGESTION, rememberMailDecisions } from "./mail-support.js";
 import { pickImportance } from "./importance-support.js";
+
+/** This test stays on real time so a one-frame focus drop is caught, which outruns the rig's RIG_TEST_MS. */
+const REAL_TIME_FOCUS_TEST_MS = 120_000;
+
+/** How long focus may take to settle on an element while the page's clock runs; value unchanged by #2039, its own reason not recorded. */
+const FOCUS_HELD_MS = 60_000;
+/** A best-effort click or focus on the amend control; its failure is swallowed, so this only bounds how long it tries. */
+const AMEND_ACTION_MS = 3_000;
 
 /** @typedef {import("@playwright/test").Page} Page */
 /** @typedef {import("@playwright/test").Route} Route */
@@ -320,7 +329,11 @@ for (const journey of JOURNEYS) {
   test(`${journey.name} leaves focus where the reader was`, async ({ page }) => {
     /* each focusHeld read now waits for a paint, seconds apart on a loaded
        WebKit (#1705), so the poll and the test get room for several reads */
-    test.setTimeout(120_000);
+    /* Left on real time (#1964 step 3): this test proves a focus that drops
+       for a single frame is caught, and stepping the clock 120 ms at a time
+       could let such a drop fall between two looks. It keeps its own limit. */
+    // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: this test stays on real time so a one-frame focus drop is caught, which outruns the rig's RIG_TEST_MS
+    test.setTimeout(REAL_TIME_FOCUS_TEST_MS);
     await journey.fire(page);
     await expect(shownText(page, journey.words), `${journey.name}: the failure is shown`).toBeVisible();
     /* The end state, not a single read the instant the failure shows: focus may
@@ -328,7 +341,7 @@ for (const journey of JOURNEYS) {
        to hold one element for a run of painted frames, and a focus that only
        passed through an element on its way to the page (T-Q2) is not that. */
     await expect
-      .poll(() => focusHeld(page), { message: `${journey.name}: focus is held on an element, not dropped to the page`, timeout: 60_000 })
+      .poll(() => focusHeld(page), { message: `${journey.name}: focus is held on an element, not dropped to the page`, timeout: FOCUS_HELD_MS })
       .not.toMatch(/^(body|moving)$/);
   });
 }
@@ -351,7 +364,14 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
      *  that got through a missing guard shows here, as a second re-read.)
      *  @type {string[]} */
     const rereads = [];
+    /** Those re-reads the page has had answered in full: the event that closes
+     *  the window a wrongly started request would leave in (#1964). @type {string[]} */
+    const reread = [];
     let released = false;
+    page.on("requestfinished", (request) => {
+      const { pathname } = new URL(request.url());
+      if (released && request.method() === "GET" && pathname.endsWith("/api/imap-inbox")) reread.push(pathname);
+    });
     page.on("request", (request) => {
       const { pathname } = new URL(request.url());
       if (released && request.method() === "GET" && pathname.endsWith("/api/imap-inbox")) rereads.push(pathname);
@@ -366,20 +386,24 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
       await gate;
       await route.fallback();
     }));
-    return { sent, rereads, release: () => { released = true; release(); } };
+    return { sent, rereads, reread, release: () => { released = true; release(); } };
   }
 
   /* A request that a press wrongly starts leaves after the page's own reads
-     (assign, review: a few round trips on the fixture server); this is how
-     long "nothing was sent" is watched for. */
-  const NOTHING_FOLLOWS = 1_000;
+     (assign, review: a few round trips on the fixture server). "Nothing was
+     sent" is watched until the approval, let go, has landed and the page's
+     re-read of the inbox that follows it has been answered: more round trips
+     than that, and a positive event (#1964, pattern 5), not a span of time. */
 
   /** A forced press, which Playwright otherwise refuses on an aria-disabled
    *  button. If the press itself removes the control (a guard that is gone and
    *  a decision that landed), that is for the checks below to report, not a
    *  wait to time out on.
    * @param {import("@playwright/test").Locator} control */
-  const press = (control) => control.click({ force: true, timeout: 3_000 }).catch(() => undefined);
+  const press = (control) => control.click({ force: true, timeout: AMEND_ACTION_MS }).catch(() => undefined);
+
+  /** Two painted frames: whatever the last press opens synchronously is on the page by then. @param {Page} page */
+  const framesPainted = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(undefined)))));
 
   /** @param {import("@playwright/test").Locator} buttons @param {string} message */
   async function allHeld(buttons, message) {
@@ -392,7 +416,7 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
 
   test("desk /inbox: a press, an Enter, or another receipt's buttons send nothing while an approval is out", async ({ page }) => {
     test.skip(isPocket(), "the desk's inbox");
-    const { sent, release } = await holdApproval(page);
+    const { sent, reread, release } = await holdApproval(page);
     try {
       await page.goto("/inbox");
       const yes = page.locator(".receipt .actions button.yes");
@@ -419,20 +443,19 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
       await press(remove);
       await press(remove);
       await page.keyboard.press("Enter");
-            await page.waitForTimeout(NOTHING_FOLLOWS);
-      expect.soft(sent, "exactly one decision request was sent").toEqual(["approve"]);
       await expect(yes).toHaveAttribute("aria-disabled", "true");
     } finally {
       release();
     }
     /* the one approval lands once it is let go */
     await expect(page.locator(".receipt .actions button.yes")).toHaveCount(0);
-    expect(sent).toEqual(["approve"]);
+    await expect.poll(() => reread.length).toBeGreaterThan(0);
+    expect(sent, "exactly one decision request was sent").toEqual(["approve"]);
   });
 
   test("home drawer: approve, dismiss and review & amend do nothing while an approval is out", async ({ page }) => {
     test.skip(isPocket(), "the desk's drawer");
-    const { sent, rereads, release } = await holdApproval(page);
+    const { sent, rereads, reread, release } = await holdApproval(page);
     try {
       await page.goto(`/home?item=${SUGGESTION.id}`);
       const view = page.locator(`[id="${SUGGESTION.id}-view"]`);
@@ -454,24 +477,25 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
       await press(dismiss);
       await press(dismiss);
       await press(amend);
-      await amend.focus({ timeout: 3_000 }).catch(() => undefined);
+      await amend.focus({ timeout: AMEND_ACTION_MS }).catch(() => undefined);
       await page.keyboard.press("Enter");
-      await page.waitForTimeout(NOTHING_FOLLOWS);
-      expect.soft(sent, "exactly one decision request was sent").toEqual(["approve"]);
+      await framesPainted(page);
       await expect.soft(page.getByRole("group", { name: /^Amending/ }), "review & amend did not open").toHaveCount(0);
       await expect(view.locator(".actions button.yes")).toHaveAttribute("aria-disabled", "true");
     } finally {
       release();
     }
     await expect(page.locator(`[id="${SUGGESTION.id}-view"] .actions button.yes`)).toHaveCount(0);
-    expect(sent).toEqual(["approve"]);
-    await page.waitForTimeout(NOTHING_FOLLOWS);
+    /* a second press that got through shares the one approval and re-reads
+       beside the first: its request has left by the time the first is answered */
+    await expect.poll(() => reread.length).toBeGreaterThan(0);
+    expect(sent, "exactly one decision request was sent").toEqual(["approve"]);
     expect(rereads, "the approval that landed was followed by one re-read of the inbox").toHaveLength(1);
   });
 
   test("phone /inbox: the review card's buttons and review & amend do nothing while an approval is out", async ({ page }) => {
     test.skip(!isPocket(), "the phone's review card");
-    const { sent, release } = await holdApproval(page);
+    const { sent, reread, release } = await holdApproval(page);
     try {
       await page.goto("/inbox");
       const card = page.locator(".pki-card").filter({ visible: true }).first();
@@ -492,39 +516,58 @@ test.describe("a decision in flight ignores every press (#1182)", () => {
         await press(pill);
       }
       await press(amend);
-      await amend.focus({ timeout: 3_000 }).catch(() => undefined);
+      await amend.focus({ timeout: AMEND_ACTION_MS }).catch(() => undefined);
       await page.keyboard.press("Enter");
-      await page.waitForTimeout(NOTHING_FOLLOWS);
-      expect.soft(sent, "exactly one decision request was sent").toEqual(["approve"]);
+      await framesPainted(page);
       await expect.soft(page.getByRole("dialog"), "review & amend did not open").toHaveCount(0);
     } finally {
       release();
     }
     await expect(page.locator(".pki-card .rv-yes")).toHaveCount(0);
-    expect(sent).toEqual(["approve"]);
+    await expect.poll(() => reread.length).toBeGreaterThan(0);
+    expect(sent, "exactly one decision request was sent").toEqual(["approve"]);
   });
 });
 
 /* #1705: proof that focusHeld can fail. It must not return before a painted
    frame has run, or a focus lost inside a requestAnimationFrame callback is
    never seen on a WebKit that paints seconds apart. The page's
-   requestAnimationFrame is replaced by one that delivers its callbacks 3 s
-   late, so the helper's 30 samples at 50 ms (about 1.5 s) end before the first
-   frame. The tests assert where focus ended, not how long it took. */
+   requestAnimationFrame is replaced by one that delivers its callbacks LATE_MS
+   late, so the helper's 30 samples end before the first frame. The page runs
+   on Playwright's clock (#1964 step 3) and the test lets the page's time pass
+   in 120 ms steps (playWhile) until the helper's read settles, so the late frame costs
+   no real seconds. Each step lets one 50 ms sample through, so the 30 samples
+   take 3.6 s of the page's time: the frame is 6 s late (it was 3 s on the
+   real clock, where the samples took about 1.5 s) to come after them still.
+   What the proof shows is unchanged: the blur happens only in a frame that
+   arrives after the sampling window, so only a focusHeld that waits for that
+   frame reports "body". A frame inside the window would be seen by the samples
+   alone, and the proof would pass for a focusHeld that never waits.
+   The tests assert where focus ended, not how long it took. */
 test.describe("focusHeld waits for a painted frame (#1705)", () => {
+  const LATE_MS = 6_000;
+
+  /** focusHeld, read while the page's time passes the late frame and more.
+   * @param {Page} page */
+  async function focusHeldPastLateFrame(page) {
+    return playWhile(page, () => focusHeld(page));
+  }
+
   /** A signed-in page with focus on the name field and every
-   *  requestAnimationFrame callback delivered 3 s late.
+   *  requestAnimationFrame callback delivered LATE_MS late.
    * @param {Page} page */
   async function focusedWithLateFrames(page) {
+    await installClock(page);
     await gotoCreate(page);
     const nameField = page.getByRole("textbox", { name: "name", exact: true }).filter({ visible: true });
     await expect(nameField).toBeVisible();
     await nameField.focus();
     await expect(nameField).toBeFocused();
-    await page.evaluate(() => {
+    await page.evaluate((late) => {
       window.requestAnimationFrame = (callback) =>
-        /** @type {number} */ (/** @type {unknown} */ (setTimeout(() => callback(performance.now()), 3_000)));
-    });
+        // eslint-disable-next-line no-restricted-syntax -- runs in the page: the delayed frame callback is the late frame this test is about, not a wait in the test
+        /** @type {number} */ (/** @type {unknown} */ (setTimeout(() => callback(performance.now()), late)));
+    }, LATE_MS);
   }
 
   test("focus lost inside a delayed animation frame is seen: body", async ({ page }) => {
@@ -532,12 +575,12 @@ test.describe("focusHeld waits for a painted frame (#1705)", () => {
     await page.evaluate(() => {
       window.requestAnimationFrame(() => /** @type {HTMLElement | null} */ (document.activeElement)?.blur());
     });
-    expect(await focusHeld(page), "focus was dropped to the page in a later frame, which focusHeld did not wait for").toBe("body");
+    expect(await focusHeldPastLateFrame(page), "focus was dropped to the page in a later frame, which focusHeld did not wait for").toBe("body");
   });
 
   test("focus that stays is still reported as the element", async ({ page }) => {
     await focusedWithLateFrames(page);
-    const held = await focusHeld(page);
+    const held = await focusHeldPastLateFrame(page);
     expect(held).not.toMatch(/^(body|moving)$/);
     expect(held).toMatch(/^input/);
   });

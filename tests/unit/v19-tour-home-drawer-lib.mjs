@@ -31,14 +31,14 @@ export function drawHome({ docs = 2, body = true, row = true } = {}) {
   const rowEl = scene.querySelector("a.item");
   const view = () => scene.querySelector(".itemview");
   const readView = () => `
-    <div class="kv"><span>due</span><b>in 16 days</b></div>
+    <div class="kv"><span>key date</span><b>in 16 days</b></div>
     ${Array.from({ length: docs }, (_, k) => `<button type="button" class="doc" data-doc-row aria-label="Open Paper ${k}">Paper ${k}</button>`).join("")}
     <div class="ivfootrow"><div class="ivacts" role="group" aria-label="Actions for Volvo">
       <button aria-label="Snooze Volvo">snooze</button><button aria-label="Complete Volvo" data-write>complete</button>
       <button aria-label="Attach a document to Volvo">attach a document</button><button aria-label="Retire Volvo" data-write>retire</button>
     </div><button class="ivicon ivedit" aria-label="Edit this item"></button></div>`;
   const editView = () => `
-    <div class="rows" data-edit-rows><div class="kv"><span>due</span><button class="pick" data-pick aria-label="due: 24 October 2026">24 October</button></div></div>
+    <div class="rows" data-edit-rows><div class="kv"><span>key date</span><button class="pick" data-pick aria-label="key date: 24 October 2026">24 October</button></div></div>
     ${Array.from({ length: docs }, (_, k) => `<button type="button" class="doc" data-doc-row aria-label="Open Paper ${k}">Paper ${k}</button>`).join("")}
     <div class="ivfootrow"><div class="ivacts" role="group" aria-label="Editing Volvo">
       <button class="act-accent" data-write>save</button><button>cancel</button>

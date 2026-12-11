@@ -28,6 +28,7 @@ import {
   type BackupDockerAdapter,
   type BackupManifestFields,
   RecoveryBundleRefusal,
+  authenticateBackupManifest,
   type CreateBackupBundleResult,
   RECOVERY_BUNDLE_MEMBERS,
   SECURE_DIRECTORY_MODE,
@@ -38,6 +39,7 @@ import {
   decryptDocumentKek,
   encryptDocumentKek,
   extractTar,
+  extractTarMember,
   isValidDocumentKekHex,
   publishBundleAtomically,
   requireMatchingPassphrase,
@@ -48,6 +50,7 @@ import {
   validateBackupBundleLayout,
   validateRecoveryBundleLayout,
   validateRecoveryManifestFormatVersion,
+  verifyChecksumsFileMember,
   verifyRecoveryBundleChecksums,
   writeSecretFile,
 } from "./recovery-bundle";
@@ -72,6 +75,7 @@ import {
   type RecoverRestoreOptions,
   filesystemAvailableKib,
   listOrphanedCheckpoints,
+  preflightMigrationJournal,
   preflightValidateBundle,
   recoverRestore,
   refuseIfDocumentKekRotationOpen,
@@ -457,8 +461,10 @@ export function stageAndPreflightRestoreBundle(
   backupTarPath: string,
   documentKekHex: string,
   workDir: string,
-  adapter: Pick<RestoreDockerAdapter, "pgRestoreListOk" | "createStageDatabase" | "dropStageDatabase" | "listStageDatabases" | "restoreDumpToDatabase" | "queryReport">,
+  adapter: Pick<RestoreDockerAdapter, "pgRestoreListOk" | "createStageDatabase" | "dropStageDatabase" | "listStageDatabases" | "restoreDumpToDatabase" | "queryReport" | "queryAppliedMigrations">,
   stagingId: string,
+  /** #1965: this image's migration hashes, in order (PreflightValidateBundleOptions.imageMigrationHashes). */
+  imageMigrationHashes: readonly string[],
   /** Only under the lock: a preflight holds none. */
   dropLeftovers = false,
 ): StagedRestoreBundle {
@@ -474,7 +480,7 @@ export function stageAndPreflightRestoreBundle(
     refuse("staging-failed", "preflight/staging failed; the document tree could not be staged privately.");
   }
   if (dropLeftovers) dropLeftoverStageDatabases(adapter);
-  preflightValidateBundle({ adapter, databaseDumpPath: join(extractedDir, "database.dump"), stagedDocumentsRoot, stagingId });
+  preflightValidateBundle({ adapter, databaseDumpPath: join(extractedDir, "database.dump"), stagedDocumentsRoot, stagingId, imageMigrationHashes });
   return { extractedDir, stagedDocumentsRoot, manifestFields };
 }
 
@@ -500,6 +506,8 @@ export interface RunRestoreOptions {
   documentKekHex: string;
   paths: RestorePaths;
   adapter: RestoreDockerAdapter;
+  /** #1965: this image's migration hashes, in order, from migration-integrity.ts's reader; the staged backup's journal must be a prefix of them. */
+  imageMigrationHashes: readonly string[];
   /** Caller-owned scratch directory for this whole run (staging, capacity probing, and RestoreRun's own workDir all live under it); removed by the caller after this function returns or throws. */
   workDir: string;
   /**
@@ -579,7 +587,7 @@ function runRestoreLocked(options: RunRestoreOptions): RunRestoreResult {
   const stagingWorkDir = join(options.workDir, "staging");
   mkdirSync(stagingWorkDir, { recursive: true });
   const stagingId = `${Date.now()}_${process.pid}`;
-  const staged = stageAndPreflightRestoreBundle(options.backupTarPath, options.documentKekHex, stagingWorkDir, options.adapter, stagingId, !options.preflightOnly);
+  const staged = stageAndPreflightRestoreBundle(options.backupTarPath, options.documentKekHex, stagingWorkDir, options.adapter, stagingId, options.imageMigrationHashes, !options.preflightOnly);
 
   checkRestoreCapacity({
     stagedDocumentsKib: directoryUsageKib(staged.stagedDocumentsRoot),
@@ -840,10 +848,14 @@ export interface RunImportRecoveryBundleOptions {
   /** #2014: the deployment folder, whose install id the inner restore's journal records. */
   deploymentDirectory?: string;
   adapter: RestoreDockerAdapter;
+  /** #1965: passed to the inner restore's preflight (RunRestoreOptions.imageMigrationHashes). */
+  imageMigrationHashes: readonly string[];
   /** import-recovery-bundle.sh guarantee #19: "Type IMPORT RECOVERY to continue". A callback is asked only once the recovered key has decrypted. */
   importConfirmed: boolean | (() => boolean);
   /** Runs once confirmed, before anything is changed (the CLI's PostgreSQL client check). */
   beforeRestore?: () => void;
+  /** #1965, A-S2 (#2027): the CLI's PostgreSQL client check, before Orbit is stopped: the --preflight run's only database-side check, and in the full run made after beforeRestore, before the migration check reads the authenticated dump. */
+  checkPostgresClient?: () => void;
   /** restore.sh guarantee #46, re-prompted by the inner restore.sh invocation (import-recovery-bundle.sh's `run_engine`, in its shared block, passes no `--yes`; it forwards `ORBIT_NONINTERACTIVE_RESTORE` only when the caller exported it, and one flag alone is never enough, so the inner script always re-confirms interactively) — a genuinely separate gate from `importConfirmed`, not a duplicate of it; see runRestore's `confirm` for why this is a callback, not a precomputed boolean. */
   confirmRestore: () => boolean;
   hooks?: RestoreDurabilityHooks;
@@ -955,7 +967,16 @@ function importRecoveryBundleUnlocked(options: RunImportRecoveryBundleOptions): 
     try {
       const extractedDir = join(workDir, "extracted");
       preflightRecoveryBundle(options.recoveryBundlePath, extractedDir);
-      if (options.preflightOnly) return { outcome: "preflight-passed" as const };
+      const innerBundlePath = join(extractedDir, "orbit-backup.tar");
+      if (options.preflightOnly) {
+        // The shell's --preflight run, made while Orbit is still up and asking
+        // nothing. It has no key, so it does nothing with the inner backup
+        // (#1965, A-S2 (#2027): its dump is read only once authenticated); the
+        // client check reads nothing from the bundle and names a missing or
+        // mismatched pg_restore before Orbit is stopped.
+        options.checkPostgresClient?.();
+        return { outcome: "preflight-passed" as const };
+      }
 
       const passphrase = typeof options.passphrase === "function" ? options.passphrase() : options.passphrase;
       const envelope = readFileSync(join(extractedDir, "document-kek.enc"));
@@ -984,9 +1005,14 @@ function importRecoveryBundleUnlocked(options: RunImportRecoveryBundleOptions): 
         requireRegularNonSymlinkFile(options.liveDocumentKekFile, "The current document KEK must be a regular file.");
       }
       options.beforeRestore?.();
+      // #1965, A-S2 (#2027): the client check, then the inner backup is
+      // authenticated with the recovered key and only then is its dump's
+      // migration journal checked, before this run stops Orbit or swaps the key.
+      options.checkPostgresClient?.();
+      preflightRecoveryBackupMigrations(options, innerBundlePath, workDir, recoveredKekHex);
       // #2014: the id the inner restore's journal records, made before the key swap changes anything.
       if (paths.deploymentDirectory !== undefined) ensureInstallId(paths.deploymentDirectory);
-      return swapKeyAndRestore(options, paths, previousKekPath, recoveredKekHex, join(extractedDir, "orbit-backup.tar"), workDir);
+      return swapKeyAndRestore(options, paths, previousKekPath, recoveredKekHex, innerBundlePath, workDir);
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }
@@ -1102,6 +1128,37 @@ function preflightRecoveryBundle(recoveryBundlePath: string, extractedDir: strin
   asImportRefusal(() => verifyRecoveryBundleChecksums(extractedDir), {}, "preflight/checksum failed; a recovery bundle member is corrupt.");
 }
 
+/**
+ * #1965: the inner backup's migration journal alone, checked against this
+ * image in the full run before it stops Orbit or swaps the key. Verify, then
+ * use (A-S2 (#2027)): only the manifest, checksums, HMAC and database dump are
+ * unpacked; the manifest's format version, the key fingerprint and the HMAC
+ * are checked with the recovered key, and the dump against its entry in the
+ * now-authenticated checksum list, refused as the inner restore refuses them.
+ * Only then is the dump's journal restored, into a private stage database.
+ * The document archive is left to the inner restore, which verifies the whole
+ * backup and repeats the migration check on the whole database before its
+ * checkpoint.
+ */
+function preflightRecoveryBackupMigrations(options: RunImportRecoveryBundleOptions, innerBundlePath: string, workDir: string, recoveredKekHex: string): void {
+  validateBackupBundleLayout(innerBundlePath);
+  const innerDir = join(workDir, "inner-backup");
+  mkdirSync(innerDir, { recursive: true });
+  try {
+    extractTarMember(innerBundlePath, ["manifest", "checksums.sha256", "manifest.hmac", "database.dump"], innerDir);
+    authenticateBackupManifest(innerDir, recoveredKekHex);
+    verifyChecksumsFileMember(innerDir, join(innerDir, "checksums.sha256"), "database.dump");
+    preflightMigrationJournal({
+      adapter: options.adapter,
+      databaseDumpPath: join(innerDir, "database.dump"),
+      stagingId: `${Date.now()}_${process.pid}_journal`,
+      imageMigrationHashes: options.imageMigrationHashes,
+    });
+  } finally {
+    rmSync(innerDir, { recursive: true, force: true });
+  }
+}
+
 function swapKeyAndRestore(
   options: RunImportRecoveryBundleOptions,
   paths: RestorePaths,
@@ -1141,6 +1198,7 @@ function swapKeyAndRestore(
       documentKekHex: recoveredKekHex,
       paths,
       adapter: options.adapter,
+      imageMigrationHashes: options.imageMigrationHashes,
       workDir: restoreWorkDir,
       confirm: options.confirmRestore,
       ...(noPreviousKek ? { noPreviousDocumentKek: true, noKeyImportMarkerFile: markerFile } : { rollbackDocumentKekFile: previousKekPath }),

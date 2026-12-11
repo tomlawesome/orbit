@@ -36,6 +36,13 @@ const ping = (answer: boolean) => async () => answer;
 const mails = () => (mocks.sendBoundedMail.mock.calls as Array<[string]>).filter(([to]) => to === adminAddress);
 const ownRows = async () => (await getDb().select().from(auditLog).where(eq(auditLog.action, "admin_alert_sent")))
   .filter((row) => (row.changes as { userId?: string }).userId === adminId);
+/* #2080: an alert needs the scanner to have failed every check for 5 minutes,
+   and an alerted outage that ends sends one "back" mail. */
+const failFor5Minutes = async (start: Date) => {
+  await runScannerHealthCheck({ ping: ping(false) }, { now: start });
+  await runScannerHealthCheck({ ping: ping(false) }, { now: new Date(start.getTime() + 5 * 60_000) });
+};
+// eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000);
 
 /** An outage mailed two hours ago, under the scanner's fault key, noticed by "another process". */
@@ -74,6 +81,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  // A healthy ping clears the failed-check run this process remembers (#2080).
+  await runScannerHealthCheck({ ping: ping(true) }, { now: new Date() });
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   await getDb().delete(auditLog).where(eq(auditLog.action, "admin_alert_sent"));
@@ -90,16 +99,17 @@ describe("A-F1: a restart does not forget an open outage", () => {
 
     expect(await runScannerHealthCheck({ ping: ping(true) }, { now: new Date() })).toBe(true);
     const later = new Date();
-    await runScannerHealthCheck({ ping: ping(false) }, { now: later });
+    await failFor5Minutes(later);
 
-    expect(mails(), "the later outage is mailed").toHaveLength(2);
+    // The first alert, the one "back" mail for the outage the ping ended, and the later outage's alert.
+    expect(mails(), "the later outage is mailed").toHaveLength(3);
     expect(await newestSince()).toBe(later.toISOString());
   });
 });
 
 describe("A-R1: a failed end-of-outage write is retried by the next healthy ping", () => {
   it("the fault is ended once a later healthy ping can write, so the next outage is new", async () => {
-    await runScannerHealthCheck({ ping: ping(false) }, { now: hoursAgo(2) });
+    await failFor5Minutes(hoursAgo(2));
     for (const row of await ownRows()) {
       await getDb().update(auditLog).set({ createdAt: hoursAgo(2) }).where(eq(auditLog.id, row.id));
     }
@@ -113,16 +123,17 @@ describe("A-R1: a failed end-of-outage write is retried by the next healthy ping
 
     await runScannerHealthCheck({ ping: ping(true) }, { now: new Date() });
     const later = new Date();
-    await runScannerHealthCheck({ ping: ping(false) }, { now: later });
+    await failFor5Minutes(later);
 
-    expect(mails(), "the later outage is mailed").toHaveLength(2);
+    // The first alert, one "back" mail (sent by the retried end, not the failed one), and the later alert.
+    expect(mails(), "the later outage is mailed").toHaveLength(3);
     expect(await newestSince()).toBe(later.toISOString());
   });
 });
 
 describe("A-F1 review: an upload's alert landing while a healthy ping ends the outage", () => {
   it("(b) an alert started during the end write is not forgotten: the next healthy ping ends it", async () => {
-    await runScannerHealthCheck({ ping: ping(false) }, { now: hoursAgo(2) });
+    await failFor5Minutes(hoursAgo(2));
     for (const row of await ownRows()) {
       await getDb().update(auditLog).set({ createdAt: hoursAgo(2) }).where(eq(auditLog.id, row.id));
     }
@@ -147,7 +158,7 @@ describe("A-F1 review: an upload's alert landing while a healthy ping ends the o
   });
 
   it("(a) an alert started before the end write and settling after it keeps the flag set, so a later outage is mailed", async () => {
-    await runScannerHealthCheck({ ping: ping(false) }, { now: hoursAgo(2) });
+    await failFor5Minutes(hoursAgo(2));
     for (const row of await ownRows()) {
       await getDb().update(auditLog).set({ createdAt: hoursAgo(2) }).where(eq(auditLog.id, row.id));
     }
@@ -175,7 +186,8 @@ describe("A-F1 review: an upload's alert landing while a healthy ping ends the o
     release();
     await alerting;
     holding.mockRestore();
-    expect(mails(), "the upload's alert mailed a new outage after the end write").toHaveLength(2);
+    // The first alert, the "back" mail the ping's end write sent, and the upload's new outage.
+    expect(mails(), "the upload's alert mailed a new outage after the end write").toHaveLength(3);
 
     /* An hour on, the scanner answers, then fails again. */
     for (const row of await ownRows()) {
@@ -183,14 +195,15 @@ describe("A-F1 review: an upload's alert landing while a healthy ping ends the o
     }
     await runScannerHealthCheck({ ping: ping(true) }, { now: new Date() });
     const later = new Date();
-    await runScannerHealthCheck({ ping: ping(false) }, { now: later });
+    await failFor5Minutes(later);
 
-    expect(mails(), "the later outage is mailed").toHaveLength(3);
+    // Plus the "back" mail for the upload's outage, and the later outage's alert.
+    expect(mails(), "the later outage is mailed").toHaveLength(5);
     expect(await newestSince()).toBe(later.toISOString());
   });
 
   it("(c) with no alert running, a healthy ping clears the flag: the next one writes nothing", async () => {
-    await runScannerHealthCheck({ ping: ping(false) }, { now: hoursAgo(2) });
+    await failFor5Minutes(hoursAgo(2));
     await runScannerHealthCheck({ ping: ping(true) }, { now: new Date() });
 
     const db = getDb();

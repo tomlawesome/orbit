@@ -38,7 +38,8 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { describe, expect, it, vi } from "vitest";
 
-import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS, processWatchdog } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import {
   baseEnvironment,
   eventLines,
@@ -339,32 +340,38 @@ function interruptedWhileMeasuring(signal, args = ["--plain", "--update"], extra
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
     let sentAt = 0;
-    const poll = setInterval(() => {
-      if (!sentAt && existsSync(join(logDir, "hung-measure"))) {
-        sentAt = Date.now();
-        try {
-          child.kill(signal);
-        } catch {
-          // already gone
-        }
+    const closed = new Promise((done) => child.once("close", done));
+    until("the measure step to hang", () => existsSync(join(logDir, "hung-measure")), { unless: closed }).then(() => {
+      sentAt = Date.now();
+      try {
+        child.kill(signal);
+      } catch {
+        // already gone
       }
-    }, 10);
+    }, () => {
+      // the run ended before the measure step hung: `started` is false and the test says so
+    });
     const hungPid = () => Number(readOptional(join(logDir, "hung-measure"))) || 0;
-    const watchdog = setTimeout(() => {
-      const pid = hungPid();
-      if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
-      child.kill("SIGKILL");
-    }, PROCESS_DEADLINE_MS - 5000);
+    const watchdog = processWatchdog({
+      label: "an update interrupted while measuring",
+      kill: () => {
+        const pid = hungPid();
+        if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+        child.kill("SIGKILL");
+      },
+      idleMs: PROCESS_DEADLINE_MS - 5000,
+      ceilingMs: PROCESS_DEADLINE_MS - 5000,
+    });
     child.on("error", reject);
     child.on("close", (code) => {
-      clearInterval(poll);
-      clearTimeout(watchdog);
+      watchdog.stop();
       const pid = hungPid();
       const oneOffAlive = pid > 0 && pidAlive(pid);
       if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
       resolve({
         code,
         started: sentAt > 0,
+        // eslint-disable-next-line no-restricted-syntax -- the measurement under test: how soon the run ends after the signal (asserted under 8 s), not a wait
         elapsedMs: sentAt ? Date.now() - sentAt : -1,
         oneOffAlive,
         stdout,
@@ -477,6 +484,7 @@ function runStreaming(targetDir, extraEnv, sink) {
       carry += text;
       const parts = carry.split("\n");
       carry = parts.pop();
+      // eslint-disable-next-line no-restricted-syntax -- the measurement under test: when each line reached us, ms into the run (#1986), not a wait
       const at = performance.now() - started;
       for (const line of parts) seen.push({ line, at });
     };
@@ -489,13 +497,19 @@ function runStreaming(targetDir, extraEnv, sink) {
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", take);
     }
+    // eslint-disable-next-line no-restricted-syntax -- the instrument of the measurement: a file gives no event per line, so it is read every 20 ms to time each line's arrival (see the docblock)
     const poll = sink === "file" ? setInterval(readFile, 20) : undefined;
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk) => (stderr += chunk));
-    const watchdog = setTimeout(() => child.kill("SIGKILL"), PROCESS_DEADLINE_MS - 5000);
+    const watchdog = processWatchdog({
+      label: "a streamed update",
+      kill: () => child.kill("SIGKILL"),
+      idleMs: PROCESS_DEADLINE_MS - 5000,
+      ceilingMs: PROCESS_DEADLINE_MS - 5000,
+    });
     child.on("error", reject);
     child.on("close", (status) => {
-      clearTimeout(watchdog);
+      watchdog.stop();
       if (poll) clearInterval(poll);
       if (sink === "file") readFile();
       if (carry) take("\n");
@@ -554,6 +568,7 @@ describe("install.sh --update: the heartbeat moves while the run is still going 
     return `${dir}:${makeFakeBin()}:${process.env.PATH}`;
   }
 
+  // shell-sleep-ok -- the title names the installer's own `sleep 0.1`, the call this test slows; nothing here sleeps
   it("the beat is timed by the clock, not by counting sleeps: with every `sleep 0.1` six times slower, waiting events still come about once a second", async () => {
     const { targetDir } = installed();
     // A new progress line about every 0.5 s for about 5 s (the fake docker's own waits are not slowed), then the sizes line.

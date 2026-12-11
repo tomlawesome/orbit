@@ -1,11 +1,10 @@
 import { expect as baseExpect, test } from "@playwright/test";
 
 import { APP, openRow, stageAdministration } from "../fidelity/pocket-states.js";
-import { onPhone, RIG_EXPECT_MS, RIG_TEST_MS } from "./a11y-support.js";
+import { onPhone, RIG_EXPECT_MS } from "./a11y-support.js";
 import { guardedRoute } from "./workspace-writes.js";
 
 const expect = baseExpect.configure({ timeout: RIG_EXPECT_MS });
-test.describe.configure({ timeout: RIG_TEST_MS });
 /* The page's own document is rewritten below, so a service worker must not answer it from its cache. */
 test.use({ serviceWorkers: "block" });
 
@@ -118,6 +117,7 @@ test("a refused setup link after a step-up closes the band, or the next press st
   const stillOpen = async () => {
     for (let i = 0; i < 12; i += 1) {
       if (!(await band().isVisible())) return false;
+      // eslint-disable-next-line no-restricted-properties -- a quiet window: no event says a sheet will not close, so the band counts as open only if it stays visible past its close transition (#2039 escape)
       await page.waitForTimeout(250);
     }
     return true;

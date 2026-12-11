@@ -36,6 +36,10 @@ being drawn restores cleanly: Orbit draws any missing picture again.
   cannot check for a running backup and
   refuses to start services, saying so; check that no backup, restore or
   export is running, then start Orbit by hand.
+- `orbit-install-backups`, where an update keeps its copy of the previous
+  files, must be an ordinary folder inside the Orbit folder, not another disk
+  or mount (an update refuses it before taking its backup); to keep backups on
+  another disk, use `ORBIT_BACKUP_DIR`.
 - The scripts read the settings in `.env-orbit`. If yours are in another
   file, set `ORBIT_ENV_FILE` to it when you run the script, the same way for
   every backup and restore.
@@ -332,6 +336,12 @@ On a new machine, or any machine without the original document key, first put
 the key back from your recovery bundle: see
 [Restoring the document key-encryption key](administrator-operations.md#restoring-the-document-key-encryption-key).
 Then run the restore.
+
+A backup made by a newer Orbit than the one installed is refused before Orbit
+is stopped: update Orbit to the release that made the backup, or newer, then
+restore again. A backup whose database history does not match this Orbit's is
+refused the same way; restore it with the release that made it. Backups from an
+older Orbit restore normally, and Orbit brings them up to date as it starts.
 
 If a restore is interrupted part-way, or Orbit is not healthy afterwards,
 Orbit stays stopped and `bash scripts/restore.sh --recover` puts the previous

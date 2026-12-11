@@ -42,8 +42,9 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
-import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { baseEnvironment, installScript, makeFakeBin, readOptional, recognisedVolume, runInstallOnTerminal, scratchDir, terminalFailure } from "./install-test-support.mjs";
+import { PROCESS_TEST_TIMEOUT_MS, processWatchdog } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
+import { baseEnvironment, installScript, makeFakeBin, readOptional, recognisedVolume, runInstallOnTerminal, scratchDir, terminalFailure, timeoutShimEnv } from "./install-test-support.mjs";
 import {
   AGAIN_LINE,
   FROM,
@@ -409,10 +410,7 @@ function closedAtQuestion(folder) {
     const child = spawn("script", ["-qeE", "never", "-c", `bash ${installScript} --plain --update`, "/dev/null"], { cwd: folder.dir, env: environment });
     let stdout = "";
     let asked = false;
-    const deadline = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`the run did not reach the question:\n${stdout}`));
-    }, 60_000);
+    const watchdog = processWatchdog({ label: "an update that should reach the question", kill: () => child.kill("SIGKILL"), idleMs: 60_000, ceilingMs: 60_000 });
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
       stdout += chunk;
@@ -423,9 +421,10 @@ function closedAtQuestion(folder) {
     });
     child.on("error", reject);
     child.on("close", async () => {
-      clearTimeout(deadline);
+      watchdog.stop();
+      if (watchdog.reason) return reject(watchdog.error({ stdout }));
       // Wait for every process still working in the folder (the installer and its children) to end.
-      for (let tries = 0; tries < 300 && processesIn(folder.dir) > 0; tries += 1) await new Promise((done) => setTimeout(done, 100));
+      await until("every process still working in the folder to end", () => processesIn(folder.dir) === 0);
       resolve({ asked, stdout, logDir, calls: readOptional(join(logDir, "calls.log")) });
     });
   });
@@ -876,33 +875,22 @@ describe("ruling S: two finishing runs on one record (#1988)", () => {
       child.on("error", reject);
       child.on("close", (status) => resolve(status));
     });
-    const asked = new Promise((resolve, reject) => {
-      const deadline = setTimeout(() => {
-        child.kill("SIGKILL");
-        reject(new Error(`the first run did not reach the question:\n${stdout}`));
-      }, 60_000);
-      const check = () => {
-        if (!stdout.includes("[yes/N]: ")) return;
-        clearTimeout(deadline);
-        child.stdout.off("data", check);
-        resolve();
-      };
-      child.stdout.on("data", check);
-    });
+    const asked = until("the first run to reach the question", () => stdout.includes("[yes/N]: "), { unless: closed.then((status) => `it ended first (${status}):\n${stdout}`) });
     let ended = false;
     closed.then(() => (ended = true));
     return {
       asked,
       type: (input) => child.stdin.write(input),
-      /** Resolves once the run has ended or its output holds `text`, at most 60 s. */
+      /** Resolves once the run has ended or its output holds `text`. */
       async until(text) {
-        for (let tries = 0; tries < 1200 && !ended && !stdout.includes(text); tries += 1) await new Promise((done) => setTimeout(done, 50));
+        await until(`the run to end or its output to hold ${JSON.stringify(text)}`, () => ended || stdout.includes(text));
       },
       async end({ others = true } = {}) {
-        const deadline = setTimeout(() => child.kill("SIGKILL"), 120_000);
+        const watchdog = processWatchdog({ label: "the first run, to its end", kill: () => child.kill("SIGKILL"), idleMs: 120_000, ceilingMs: 120_000 });
         const status = await closed;
-        clearTimeout(deadline);
-        if (others) for (let tries = 0; tries < 300 && processesIn(folder.dir) > 0; tries += 1) await new Promise((done) => setTimeout(done, 100));
+        watchdog.stop();
+        if (watchdog.reason) throw watchdog.error({ stdout });
+        if (others) await until("every process still working in the folder to end", () => processesIn(folder.dir) === 0);
         child.stdin.end();
         return { status, stdout, stderr: stdout, logDir, calls: readOptional(join(logDir, "calls.log")) };
       },
@@ -929,24 +917,29 @@ describe("ruling S: two finishing runs on one record (#1988)", () => {
     child.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
     const stderrNow = () => stderr;
     const ended = new Promise((resolve, reject) => {
-      const deadline = setTimeout(() => {
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {
-          // gone
-        }
-      }, 180_000);
+      const watchdog = processWatchdog({
+        label: "a live finishing run",
+        kill: () => {
+          try {
+            process.kill(-child.pid, "SIGKILL");
+          } catch {
+            // gone
+          }
+        },
+        idleMs: 180_000,
+        ceilingMs: 180_000,
+      });
       child.on("error", reject);
       child.on("close", (status) => {
-        clearTimeout(deadline);
+        watchdog.stop();
+        if (watchdog.reason) return reject(watchdog.error({ stdout, stderr }));
         resolve({ status, stdout, stderr, logDir, calls: readOptional(join(logDir, "calls.log")) });
       });
     });
     const markerPath = join(extra.FAKE_STATE_DIR, marker);
-    const held = (async () => {
-      for (let tries = 0; tries < 1200 && !existsSync(markerPath); tries += 1) await new Promise((done) => setTimeout(done, 50));
-      if (!existsSync(markerPath)) throw new Error(`the live run never reached ${marker}:\n${stdout}\n${stderr}`);
-    })();
+    const held = until(`the live run to reach ${marker}`, () => existsSync(markerPath), {
+      unless: ended.then(() => `it ended first:\n${stdout}\n${stderr}`, (error) => String(error)),
+    });
     return {
       pid: child.pid,
       held,
@@ -1029,7 +1022,9 @@ describe("ruling S: two finishing runs on one record (#1988)", () => {
     const lock = join(folder.dir, ".orbit-engine.lock");
     writeFileSync(lock, `${deadOwner}:11111111-2222-4333-8444-555555555555\n`, { mode: 0o600 });
     const stateB = scratchDir("state-1988-lock-b");
-    const b = liveRun(folder, { ORBIT_FINISH_ROLLBACK: "yes", FAKE_STATE_DIR: stateB, FAKE_HEAD_HOLD_LOCK: "1" }, "hung-lock-read");
+    // On the clockless timeout shim (#2039): the installer bounds its head of the lock with `timeout`, and the held read
+    // must outlast that bound however long A takes to reach its hold.
+    const b = liveRun(folder, { ORBIT_FINISH_ROLLBACK: "yes", FAKE_STATE_DIR: stateB, FAKE_HEAD_HOLD_LOCK: "1", ...timeoutShimEnv() }, "hung-lock-read");
     await b.held;
     expect(readFileSync(join(stateB, "lock-read"), "utf8"), "B read the dead run's owner line").toBe(readFileSync(lock, "utf8"));
     const a = liveRun(folder, { ORBIT_FINISH_ROLLBACK: "yes", FAKE_STATE_DIR: scratchDir("state-1988-lock-a"), FAKE_MV_HANG_RECORD_WRITE: "1" }, "hung-record-write");
@@ -1038,11 +1033,10 @@ describe("ruling S: two finishing runs on one record (#1988)", () => {
     expect(lineOfA, "A holds a lock of its own").toMatch(new RegExp(`^${a.pid}:`, "u"));
     writeFileSync(join(stateB, "release-lock-read"), "");
     // B goes on: it waits for the lock, ends, or changes the lock.
-    for (let tries = 0; tries < 600; tries += 1) {
-      const now = existsSync(lock) ? readFileSync(lock, "utf8") : null;
-      if (now !== lineOfA || b.stderr().includes("waiting for another configuration change")) break;
-      if (await Promise.race([b.ended.then(() => true), new Promise((done) => setTimeout(() => done(false), 50))])) break;
-    }
+    let bEnded = false;
+    b.ended.then(() => (bEnded = true), () => (bEnded = true));
+    await until("B to go on: wait for the lock, end, or change the lock", () =>
+      bEnded || (existsSync(lock) ? readFileSync(lock, "utf8") : null) !== lineOfA || b.stderr().includes("waiting for another configuration change"));
     expect(existsSync(lock) ? readFileSync(lock, "utf8") : null, "A's lock, with A's line, after B goes on").toBe(lineOfA);
     const doneA = await a.release();
     const doneB = await b.ended;

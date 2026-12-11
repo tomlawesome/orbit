@@ -245,7 +245,7 @@ export function amendedOf(item, edits) {
 export function chooserAskOf(choosing, draft, sections, today) {
   const { key, label } = choosing;
   const base = { key, label, heading: label, today };
-  if (key === "due") return { ...base, heading: "due date", value: draft.dueDate || null, choices: [] };
+  if (key === "due") return { ...base, heading: "key date", value: draft.dueDate || null, choices: [] };
   if (key === "section") return { ...base, value: draft.sectionId, choices: sectionChoices(sections, draft.sectionId) };
   /* round 7 S: P's three tiles, in the item's section colour */
   if (key === "importance") return { ...base, value: draft.importance ?? null, choices: [], colour: sectionColourOf(sections.find((one) => one.id === draft.sectionId)) };

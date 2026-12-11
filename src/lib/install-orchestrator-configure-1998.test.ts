@@ -178,12 +178,12 @@ const INTRO = "Configure changes this Orbit's optional services and document sca
 const NOTHING_TO_CHANGE = "Nothing to change: this Orbit already has these choices. Nothing was changed.";
 const NOT_A_PLAN_RUN = "Configure runs through scripts/install.sh, which takes the backup first; run it at a terminal and choose Configure. Nothing was changed.";
 const SCANNER_ON_ENTRIES = [
-  "  1) Keep ClamAV (recommended): uploaded and mailed documents are virus-scanned (about CLAMAV_MEMORY_LIMIT of memory) (default)",
+  "  1) Keep ClamAV (recommended): uploaded and mailed documents are virus-scanned (it may use up to 4 GB of memory) (default)",
   "  2) Run without ClamAV: documents are not virus-scanned. Turn it back on later with scripts/configure.sh --set-scanner on",
 ];
 const SCANNER_OFF_ENTRIES = [
   "  1) Keep running without ClamAV (current): documents are not virus-scanned (default)",
-  "  2) Turn ClamAV on (recommended): uploaded and mailed documents are virus-scanned (about CLAMAV_MEMORY_LIMIT of memory)",
+  "  2) Turn ClamAV on (recommended): uploaded and mailed documents are virus-scanned (it may use up to 4 GB of memory)",
 ];
 
 /** The review the issue gives, with the rows that vary filled in. */

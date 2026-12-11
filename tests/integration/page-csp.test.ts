@@ -38,6 +38,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const shimSource = join(repo, "scripts", "web-server.mjs");
@@ -83,22 +84,19 @@ function get(path: string, headers: Record<string, string> = {}): Promise<Answer
 const page = (path: string) => get(path, { accept: "text/html" });
 
 async function waitUntilAnswering(): Promise<void> {
-  const deadline = Date.now() + STARTUP_DEADLINE_MS;
-  while (Date.now() < deadline) {
-    if (child?.exitCode !== null && child?.exitCode !== undefined) {
-      throw new Error(`the app exited with ${child.exitCode} before it answered; output:\n${output}`);
-    }
-    const answered = await new Promise<boolean>((resolve) => {
-      const request = http.get({ host: "127.0.0.1", port, path: "/api/health", agent: false }, (response) => {
-        response.resume();
-        resolve(true);
-      });
-      request.on("error", () => resolve(false));
+  const exited = new Promise<string>((resolve) => {
+    const gone = (code: number | null) => resolve(`the app exited with ${code} before it answered; output:\n${output}`);
+    // One that already left will not say so again.
+    if (child && (child.exitCode !== null || child.signalCode !== null)) gone(child.exitCode);
+    else child?.once("exit", gone);
+  });
+  await until("the app answers /api/health", () => new Promise<boolean>((resolve) => {
+    const request = http.get({ host: "127.0.0.1", port, path: "/api/health", agent: false }, (response) => {
+      response.resume();
+      resolve(true);
     });
-    if (answered) return;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new Error(`the app did not answer within ${STARTUP_DEADLINE_MS} ms; output:\n${output}`);
+    request.on("error", () => resolve(false));
+  }), { unless: exited });
 }
 
 beforeAll(async () => {
@@ -134,10 +132,9 @@ beforeAll(async () => {
 afterAll(async () => {
   if (child && child.exitCode === null) {
     const exited = new Promise((resolve) => child?.once("exit", resolve));
-    child.kill("SIGTERM");
-    const timer = setTimeout(() => child?.kill("SIGKILL"), 10_000);
+    // Not SIGTERM: the app's graceful drain can outlast the hook, and no test here looks at how it ends.
+    child.kill("SIGKILL");
     await exited;
-    clearTimeout(timer);
   }
   rmSync(shimCopy, { force: true });
   rmSync(documentsRoot, { recursive: true, force: true });

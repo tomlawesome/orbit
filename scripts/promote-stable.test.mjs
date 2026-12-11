@@ -161,8 +161,16 @@ const GIT_STUB = [
   'log="$STUB_LOG"',
   'args="$*"',
   "printf 'git\\x1f%s\\x1e' \"$args\" >> \"$log\"",
+  // #2066: commits whose tree differs: any `diff --quiet` naming one of them (space separated) fails.
+  'if [ -n "${STUB_TREE_BAD:-}" ] && [[ "$args" == "diff --quiet "* ]]; then for bad in $STUB_TREE_BAD; do [[ "$args" == *"$bad^{tree}"* ]] && exit 1; done; fi',
   'case "$args" in',
-  '  "ls-remote --exit-code --tags "*" refs/tags/"*)',
+  '  "ls-remote "*"--tags "*"refs/tags/"*)',
+  // #2065: an existing tag lists what ls-remote would: one line for a
+  // lightweight tag, the tag object plus its peeled `^{}` commit for an
+  // annotated one (STUB_TAG_LS_REMOTE, tab-separated lines as printf text).
+  '    if [ "${STUB_TAG_EXISTS_EXIT:-2}" = 0 ] && [ -n "${STUB_TAG_LS_REMOTE:-}" ]; then',
+  "      printf '%b\\n' \"$STUB_TAG_LS_REMOTE\"",
+  "    fi",
   '    exit "${STUB_TAG_EXISTS_EXIT:-2}"',
   "    ;;",
   '  *"refs/heads/main")',
@@ -176,6 +184,11 @@ const GIT_STUB = [
   // "<main> <parent1> <parent2>" for a merge commit; unset or empty prints
   // just the commit, the way a root commit would.
   "    [ \"${STUB_REV_LIST_EXIT:-0}\" = 0 ] || exit \"$STUB_REV_LIST_EXIT\"",
+  // #2066: one "<commit> <parent1> <parent2>" line per commit, so a walk can ask about several.
+  '    if [ -n "${STUB_PARENTS_MAP:-}" ]; then',
+  '      line="$(awk -v c="$5" \'$1 == c { print; exit }\' <<< "$STUB_PARENTS_MAP")"',
+  '      if [ -n "$line" ]; then printf \'%s\\n\' "$line"; exit 0; fi',
+  "    fi",
   "    printf '%s\\n' \"${STUB_MAIN_PARENTS:-${STUB_MAIN_HEAD:?}}\"",
   "    ;;",
   // Only the script's own tree comparison against main's head: the policy
@@ -218,9 +231,53 @@ const CURL_STUB = [
   "  esac",
   "  shift",
   "done",
+  // #2065: a tag POST that GitLab rejects. Behaves like curl: --fail drops
+  // the body and reports only the status; otherwise the body goes to --output
+  // (or stdout) and %{http_code} in --write-out is filled in.
+  'status="${STUB_TAG_POST_STATUS:-}"',
+  'is_tag_post=""; fail_flag=""; out_file=""; write_out=""; prev=""',
+  'for a in "${recorded[@]}"; do',
+  '  case "$a" in',
+  '    */repository/tags) is_tag_post=1 ;;',
+  '    --fail|-f|-sSf|-fsS|-fS|-Sf) fail_flag=fail ;;',
+  '    --fail-with-body) fail_flag=body ;;',
+  "  esac",
+  '  case "$prev" in',
+  '    --output|-o) out_file="$a" ;;',
+  '    --write-out|-w) write_out="$a" ;;',
+  "  esac",
+  '  prev="$a"',
+  "done",
   "printf 'curl\\x1f' >> \"$log\"",
   "printf '%s\\x1f' \"${recorded[@]}\" >> \"$log\"",
   "printf '\\x1e' >> \"$log\"",
+  'if [ -n "$is_tag_post" ] && [ -n "$status" ] && [ "$status" -ge 400 ]; then',
+  '  body="${STUB_TAG_POST_BODY:-}"',
+  '  if [ "$fail_flag" != fail ]; then',
+  '    if [ -n "$out_file" ] && [ "$out_file" != - ]; then printf \'%s\' "$body" > "$out_file"; else printf \'%s\' "$body"; fi',
+  "  fi",
+  '  [ -z "$write_out" ] || printf \'%s\' "${write_out//%\\{http_code\\}/$status}"',
+  '  if [ -n "$fail_flag" ]; then',
+  "    echo \"curl: (22) The requested URL returned error: $status\" >&2",
+  "    exit 22",
+  "  fi",
+  "  exit 0",
+  "fi",
+  // #2066: the pipeline and job lookups that find a hotfix's record_image job.
+  'url="${recorded[${#recorded[@]}-1]}"',
+  'case "$url" in',
+  `  *"/pipelines?sha="*) d='[{"id":501,"status":"success"}]'; printf '%s' "\${STUB_PIPELINES:-$d}"; exit 0 ;;`,
+  `  *"/pipelines/"*"/jobs"*) d='[{"id":9001,"name":"record_image","status":"success"}]'; printf '%s' "\${STUB_JOBS:-$d}"; exit 0 ;;`,
+  "esac",
+  // #2097: the release manifest and its .sig as artifacts, only when a test supplies a body.
+  'if [ -n "${STUB_MANIFEST_BODY:-}" ] && [ -n "$out_file" ]; then',
+  '  case "$url" in',
+  "    *orbit-release-manifest.json.sig*)",
+  '      if [ -n "${STUB_SIG_FAIL:-}" ]; then echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; fi',
+  "      printf '%s' \"${STUB_SIG_BODY:-SIGNATURE}\" > \"$out_file\"; exit 0 ;;",
+  "    *orbit-release-manifest.json*) printf '%s' \"$STUB_MANIFEST_BODY\" > \"$out_file\"; exit 0 ;;",
+  "  esac",
+  "fi",
   "printf '%s' '{\"name\":\"ok\"}'",
   "exit 0",
   "",
@@ -252,6 +309,22 @@ const VERIFY_STUB = [
   "",
 ].join("\n");
 
+// #2097: stands in for scripts/ci/verify-release-manifest.sh. Records its two
+// arguments and whether each file exists when it is called.
+const VERIFY_MANIFEST_STUB = [
+  "#!/usr/bin/env bash",
+  "set -uo pipefail",
+  'm=no; [ -s "${1:-}" ] && m=yes',
+  's=no; [ -f "${2:-}" ] && s=yes',
+  "printf 'verify-manifest\\x1f%s\\x1f%s\\x1f%s\\x1f%s\\x1e' \"${1:-}\" \"${2:-}\" \"$m\" \"$s\" >> \"$STUB_LOG\"",
+  'if [ -n "${STUB_VERIFY_MANIFEST_FAIL:-}" ]; then',
+  "  echo 'verify-release-manifest: signature does not verify' >&2",
+  "  exit 1",
+  "fi",
+  "exit 0",
+  "",
+].join("\n");
+
 function makeStubs() {
   const dir = mkdtempSync(join(tmpdir(), "promote-stable-stub-"));
   const digestsDir = join(dir, "digests");
@@ -264,6 +337,7 @@ function makeStubs() {
     ["git", GIT_STUB],
     ["curl", CURL_STUB],
     ["verify", VERIFY_STUB],
+    ["verify-manifest", VERIFY_MANIFEST_STUB],
   ]) {
     const stubPath = join(dir, name);
     writeFileSync(stubPath, content);
@@ -274,6 +348,7 @@ function makeStubs() {
     dir,
     digestsDir,
     verifyScript: join(dir, "verify"),
+    verifyManifestScript: join(dir, "verify-manifest"),
     seedDigest: (ref, digest) => writeFileSync(join(digestsDir, sanitize(ref)), digest),
     calls: () =>
       readFileSync(logFile, "utf8")
@@ -304,9 +379,19 @@ function run({
   treeDiffExit = 0,
   // #1640 review: exit code of `git rev-list --parents -n 1 <main head>`.
   revListExit = 0,
+  // #2066: "<commit> <parent1> <parent2>" lines for a walk of several merge
+  // commits, and the commits whose tree differs from main's.
+  parentsMap = null,
+  treeBad = [],
   versionTagDigest = null,
   latestTagDigest = null,
   tagExistsOnGitLab = false,
+  // #2065: what `git ls-remote` prints for the existing tag (tab-separated
+  // lines, "\n" between them); null prints nothing.
+  tagLsRemote = null,
+  // #2065: HTTP status and body the tag POST gets back; null means success.
+  tagPostStatus = null,
+  tagPostBody = "",
   stableTags = STABLE_TAGS,
   labelRevision = GOOD_SHA,
   labelVersion = VERSION,
@@ -371,6 +456,7 @@ function run({
         CI_REGISTRY_PASSWORD: REGISTRY_PASSWORD,
         CI_REGISTRY_IMAGE: REGISTRY_IMAGE,
         PROMOTE_VERIFY_SCRIPT: stubs.verifyScript,
+        PROMOTE_VERIFY_MANIFEST_SCRIPT: stubs.verifyManifestScript,
         PROMOTE_NODE: nodeWrapper,
         STUB_LOG: stubs.logFile,
         STUB_DIGESTS_DIR: stubs.digestsDir,
@@ -379,7 +465,12 @@ function run({
         STUB_MAIN_PARENTS: mainParents ?? undefined,
         STUB_TREE_DIFF_EXIT: String(treeDiffExit),
         STUB_REV_LIST_EXIT: String(revListExit),
+        STUB_PARENTS_MAP: parentsMap ? parentsMap.join("\n") : undefined,
+        STUB_TREE_BAD: treeBad.length > 0 ? treeBad.join(" ") : undefined,
         STUB_TAG_EXISTS_EXIT: tagExistsOnGitLab ? "0" : "2",
+        STUB_TAG_LS_REMOTE: tagLsRemote ?? undefined,
+        STUB_TAG_POST_STATUS: tagPostStatus === null ? undefined : String(tagPostStatus),
+        STUB_TAG_POST_BODY: tagPostBody,
         STUB_TAGS: stableTags,
         STUB_LABEL_REVISION: labelRevision,
         STUB_LABEL_VERSION: labelVersion,
@@ -648,6 +739,97 @@ describe("scripts/ci/promote-stable.sh", () => {
     expect(
       recordedCalls.some((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create")),
     ).toBe(false);
+  });
+
+  // #2065: GitLab's own error text must reach the job log, and never the token.
+  it("prints GitLab's error message when the tag request is rejected, and never the token (#2065)", () => {
+    const message = "Tag creation rejected: private details";
+    const { result } = run({ tagPostStatus: 400, tagPostBody: JSON.stringify({ message }) });
+    expect(result.status).not.toBe(0);
+    const output = `${result.stdout}\n${result.stderr}`;
+    expect(output).toContain(message);
+    expect(output).not.toContain(GITLAB_TOKEN);
+  });
+
+  // #2065: a rerun after the tag was created (but the job died afterwards)
+  // finishes instead of refusing.
+  describe("when the GitLab tag already exists (#2065)", () => {
+    const OTHER_SHA = "b".repeat(40);
+    const lightweight = (commit) => `${commit}\trefs/tags/${VERSION}`;
+    const annotated = (commit) =>
+      `${"c".repeat(40)}\trefs/tags/${VERSION}\n${commit}\trefs/tags/${VERSION}^{}`;
+    const tagPosts = (calls) =>
+      calls().filter((call) => call[0] === "curl" && call.join(" ").includes("repository/tags"));
+    const ghcrWrites = (calls) =>
+      calls().filter((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create"));
+
+    for (const [kind, listing] of [
+      ["lightweight", lightweight(GOOD_SHA)],
+      ["annotated", annotated(GOOD_SHA)],
+    ]) {
+      it(`finishes with exit 0 and writes nothing when the ${kind} tag is at the tested commit and GHCR holds the digest`, () => {
+        const { result, calls } = run({
+          tagExistsOnGitLab: true,
+          tagLsRemote: listing,
+          versionTagDigest: PREVIEW_DIGEST,
+          latestTagDigest: PREVIEW_DIGEST,
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(`${result.stdout}\n${result.stderr}`).toMatch(/resum|already (done|tagged|exists at|released|promoted)/iu);
+        expect(tagPosts(calls)).toEqual([]);
+        expect(ghcrWrites(calls)).toEqual([]);
+      });
+    }
+
+    for (const [kind, listing] of [
+      ["lightweight", lightweight(OTHER_SHA)],
+      ["annotated", annotated(OTHER_SHA)],
+    ]) {
+      it(`still refuses when the ${kind} tag points at a different commit`, () => {
+        const { result, calls } = run({
+          tagExistsOnGitLab: true,
+          tagLsRemote: listing,
+          versionTagDigest: PREVIEW_DIGEST,
+          latestTagDigest: PREVIEW_DIGEST,
+        });
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toMatch(/refusing to overwrite/iu);
+        expect(tagPosts(calls)).toEqual([]);
+        expect(ghcrWrites(calls)).toEqual([]);
+      });
+    }
+
+    it("compares the peeled commit, not the annotated tag object", () => {
+      // The tag object's id equals the tested commit's id here, but the peeled
+      // commit is another one: the tag is at a different commit.
+      const { result, calls } = run({
+        tagExistsOnGitLab: true,
+        tagLsRemote: `${GOOD_SHA}\trefs/tags/${VERSION}\n${OTHER_SHA}\trefs/tags/${VERSION}^{}`,
+        versionTagDigest: PREVIEW_DIGEST,
+        latestTagDigest: PREVIEW_DIGEST,
+      });
+      expect(result.status).not.toBe(0);
+      expect(tagPosts(calls)).toEqual([]);
+    });
+
+    it("refuses when the tag is at the tested commit but GHCR's version tag holds another digest", () => {
+      const { result, calls } = run({
+        tagExistsOnGitLab: true,
+        tagLsRemote: annotated(GOOD_SHA),
+        versionTagDigest: OTHER_DIGEST,
+      });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toMatch(/refusing to overwrite/iu);
+      expect(tagPosts(calls)).toEqual([]);
+      expect(ghcrWrites(calls)).toEqual([]);
+    });
+
+    it("refuses when the tag is at the tested commit but GHCR has no version tag", () => {
+      const { result, calls } = run({ tagExistsOnGitLab: true, tagLsRemote: annotated(GOOD_SHA) });
+      expect(result.status).not.toBe(0);
+      expect(tagPosts(calls)).toEqual([]);
+      expect(ghcrWrites(calls)).toEqual([]);
+    });
   });
 
   it("on the happy path, tags vX.Y.Z and latest in GHCR and creates the GitLab tag", () => {
@@ -1143,9 +1325,11 @@ describe("scripts/ci/promote-stable.sh with GHCR unreachable (#1604 D-S1)", () =
 describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
   function manifestWith(updateFrom, omitField = false) {
     const path = join(mkdtempSync(join(tmpdir(), "promote-stable-manifest-")), "orbit-release-manifest.json");
-    const manifest = { schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, releases: UPDATE_TAGS };
+    const manifest = { schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: PREVIEW_DIGEST, releases: UPDATE_TAGS };
     if (!omitField) manifest.updateFrom = updateFrom;
     writeFileSync(path, JSON.stringify(manifest));
+    // #2097: the signature sits beside the manifest; the verifier stub decides pass or fail.
+    writeFileSync(`${path}.sig`, "SIGNATURE");
     return path;
   }
   const newest = UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT);
@@ -1194,6 +1378,61 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
     expect(calls().some((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create"))).toBe(false);
   });
 
+  // #2066: a hotfix branch may be deleted after its merge, so its manifest is
+  // found through the record_image job of the tested commit's pipeline.
+  describe("the manifest of a hotfix/* source (#2066)", () => {
+    const hotfix = {
+      labelSourceBranch: "hotfix/1.3.1",
+      labelVersion: "v1.3.1",
+      embeddedVersion: "v1.3.1",
+      reportedVersion: "Orbit v1.3.1",
+      stableTags: "v1.3.0",
+    };
+    const urls = (calls) => calls().filter((call) => call[0] === "curl").map((call) => call.find((part) => part.startsWith("http")) ?? "");
+    const runHotfix = (extraEnv = {}) =>
+      run({ ...hotfix, env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined, ...extraEnv } });
+
+    it("looks up the tested commit's pipelines, then its jobs, then fetches that job's artifact, never the branch route", () => {
+      const { calls } = runHotfix();
+      const all = urls(calls);
+      expect(all.some((url) => url.includes(`/pipelines?sha=${GOOD_SHA}`)), JSON.stringify(all)).toBe(true);
+      expect(all.some((url) => /\/pipelines\/501\/jobs/u.test(url)), JSON.stringify(all)).toBe(true);
+      const fetched = all.find((url) => url.includes("/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json"));
+      expect(fetched, JSON.stringify(all)).toBeDefined();
+      expect(all.some((url) => url.includes("jobs/artifacts/")), JSON.stringify(all)).toBe(false);
+    });
+
+    it("sends the same token header, never as an argument, and follows no redirect", () => {
+      const { calls } = runHotfix();
+      const lookups = calls().filter((c) => c[0] === "curl" && c.some((part) => part.includes("/pipelines")));
+      expect(lookups.length, "the pipeline lookups happen").toBeGreaterThanOrEqual(2);
+      for (const call of lookups) {
+        expect(call.some((part) => part.startsWith("@<") && part.includes(GITLAB_TOKEN)), JSON.stringify(call)).toBe(true);
+        expect(call.filter((part) => !part.startsWith("@<")).join(" ")).not.toContain(GITLAB_TOKEN);
+        expect(call).not.toContain("--location");
+      }
+    });
+
+    it("fails closed, naming the tested commit, when the pipeline has no successful record_image job", () => {
+      const jobs = JSON.stringify([
+        { id: 9001, name: "record_image", status: "failed" },
+        { id: 9002, name: "fast", status: "success" },
+      ]);
+      const { result, calls } = runHotfix({ STUB_JOBS: jobs });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(GOOD_SHA);
+      expect(result.stderr).toMatch(/record_image/u);
+      expect(calls().some((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create"))).toBe(false);
+    });
+  });
+
+  it("a preview source keeps the branch-ref download and does no pipeline lookup (#2066)", () => {
+    const { calls } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined } });
+    const all = calls().filter((call) => call[0] === "curl").map((call) => call.find((part) => part.startsWith("http")) ?? "");
+    expect(all.some((url) => url.includes("jobs/artifacts/preview/raw/"))).toBe(true);
+    expect(all.some((url) => url.includes("/pipelines"))).toBe(false);
+  });
+
   it("D-SEC1a: the manifest download sends the release token without following redirects (no --location / -L)", () => {
     const { calls } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined } });
     const download = calls().find((call) => call[0] === "curl" && call.some((part) => part.includes("jobs/artifacts/preview/raw/")));
@@ -1212,9 +1451,16 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
     }
   });
 
+  it("#2066: the hotfix lookup goes through the shared scripts/ci/fetch-tested-manifest.sh, not an inline pipelines?sha= lookup", () => {
+    const source = readFileSync(script, "utf8");
+    expect(source).toContain("fetch-tested-manifest.sh");
+    expect(source).not.toContain("pipelines?sha=");
+  });
+
   it("tells the reader who cannot re-run record_image that the tested build's manifest can be given through ORBIT_RELEASE_MANIFEST", () => {
     // The downloaded manifest does not name the digest being promoted (preview has moved on).
-    const { result } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined } });
+    const body = JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: OTHER_DIGEST, releases: UPDATE_TAGS, updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT) });
+    const { result } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined, STUB_MANIFEST_BODY: body } });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("is for another build");
     expect(result.stderr).toContain("ORBIT_RELEASE_MANIFEST");
@@ -1259,5 +1505,244 @@ describe("scripts/ci/promote-stable.sh tells an unreachable registry from a miss
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// #2066: after a hotfix is merged into preview and preview into main, main's
+// second parent is the preview merge commit, which has no image; its own
+// second parent is the hotfix tip, which does. The walk follows identical-tree
+// second parents, at most 3 hops, instead of one.
+describe("main at a merge of a merge (#2066)", () => {
+  const sha = (letter) => letter.repeat(40);
+  const MAIN = sha("f");
+  const TIP = sha("e");
+  const pulled = (calls) => calls.some((call) => call[0] === "docker" && call[1].startsWith("pull "));
+  const created = (calls) =>
+    calls.some((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create"));
+  const tagged = (calls) => calls.some((call) => call[0] === "curl");
+  const verified = (calls) => calls.some((call) => call[0] === "verify");
+
+  // A chain main -> m1 -> ... -> TIP, `hops` second-parent steps long; each
+  // merge's first parent is a different commit that is never an image.
+  function chain(hops) {
+    const names = [MAIN, ...["a", "b", "c", "d"].slice(0, hops - 1).map((l) => sha(l)), TIP];
+    const parentsMap = names.slice(0, -1).map((commit, at) => `${commit} ${sha(String(at + 1))} ${names[at + 1]}`);
+    return { names, parentsMap };
+  }
+  const walk = (hops, extra = {}) => {
+    const { names, parentsMap } = chain(hops);
+    return {
+      names,
+      ...run({
+        mainHead: MAIN,
+        previewHead: MAIN,
+        parentsMap,
+        shaTagCommit: TIP,
+        labelRevision: TIP,
+        embeddedRevision: TIP,
+        previewDigestInput: null,
+        ...extra,
+      }),
+    };
+  };
+
+  it("two hops: main -> the preview merge (no image) -> the hotfix tip (image) resolves the hotfix tip", () => {
+    const { result, calls } = walk(2);
+    expect(result.status, result.stderr).toBe(0);
+    const recorded = calls();
+    const create = recorded.find((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create"));
+    expect(create).toBeDefined();
+    expect(create[1]).toContain(`${IMAGE}@${PREVIEW_DIGEST}`);
+    // The evidence gate is asked about the hotfix tip, and the GitLab tag points at it.
+    expect(recorded.find((call) => call[0] === "verify")[3]).toBe(TIP);
+    expect(recorded.find((call) => call[0] === "curl").find((part) => part.startsWith("ref="))).toBe(`ref=${TIP}`);
+    const lines = `${result.stdout}\n${result.stderr}`.split("\n");
+    expect(lines.some((line) => /tested commit/iu.test(line) && line.includes(TIP))).toBe(true);
+  });
+
+  it("two hops, with PREVIEW_DIGEST set: promotes it when :sha-<hotfix tip> and :preview resolve to it", () => {
+    const { result, calls } = walk(2, { previewDigestInput: PREVIEW_DIGEST });
+    expect(result.status, result.stderr).toBe(0);
+    expect(created(calls())).toBe(true);
+  });
+
+  it("compares each hop's tree: a merge commit whose tree differs is refused, naming the tree", () => {
+    const { names } = chain(2);
+    for (const bad of [names[1], TIP]) {
+      const { result, calls } = walk(2, { treeBad: [bad] });
+      expect(result.status, `bad tree at ${bad}`).not.toBe(0);
+      expect(result.stderr, `bad tree at ${bad}`).toMatch(/tree/iu);
+      const recorded = calls();
+      expect(pulled(recorded), bad).toBe(false);
+      expect(created(recorded), bad).toBe(false);
+      expect(tagged(recorded), bad).toBe(false);
+      expect(verified(recorded), bad).toBe(false);
+    }
+  });
+
+  it("three hops still resolve the hotfix tip", () => {
+    const { result, calls } = walk(3);
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls().find((call) => call[0] === "verify")[3]).toBe(TIP);
+  });
+
+  it("four hops are refused: the bound is 3, and the refusal names :sha-<main head>", () => {
+    const { result, calls } = walk(4);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(`${IMAGE}:sha-${MAIN}`);
+    const recorded = calls();
+    expect(pulled(recorded)).toBe(false);
+    expect(created(recorded)).toBe(false);
+    expect(tagged(recorded)).toBe(false);
+  });
+
+  it("refuses when the walk meets a commit with one parent before any image", () => {
+    const { result, calls } = run({
+      mainHead: MAIN,
+      previewHead: MAIN,
+      parentsMap: [`${MAIN} ${sha("1")} ${sha("a")}`, `${sha("a")} ${sha("2")}`],
+      shaTagCommit: TIP,
+      previewDigestInput: null,
+    });
+    expect(result.status).not.toBe(0);
+    expect(created(calls())).toBe(false);
+    expect(tagged(calls())).toBe(false);
+  });
+});
+
+// #2097: promote-stable.sh verifies the release manifest's signature, then
+// requires its imageDigest to equal PREVIEW_DIGEST exactly.
+describe("scripts/ci/promote-stable.sh verifies the release manifest's signature (#2097)", () => {
+  const manifestBody = (over = {}) =>
+    JSON.stringify({
+      schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1",
+      version: VERSION,
+      imageDigest: PREVIEW_DIGEST,
+      releases: UPDATE_TAGS,
+      updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT),
+      ...over,
+    });
+  // The right digest appears in the file, but not as imageDigest.
+  const decoyBody = () => manifestBody({ imageDigest: OTHER_DIGEST, notes: `built from ${PREVIEW_DIGEST}` });
+  const given = (body, { sig = true } = {}) => {
+    const path = join(mkdtempSync(join(tmpdir(), "promote-stable-given-")), "orbit-release-manifest.json");
+    writeFileSync(path, body);
+    if (sig) writeFileSync(`${path}.sig`, "SIGNATURE");
+    return path;
+  };
+  const hotfix = {
+    labelSourceBranch: "hotfix/1.3.1",
+    labelVersion: "v1.3.1",
+    embeddedVersion: "v1.3.1",
+    reportedVersion: "Orbit v1.3.1",
+  };
+  // Each path gets the manifest and the .sig its own way.
+  const paths = {
+    branch: (body, { sigFail = false } = {}) => ({
+      opts: {},
+      env: { STUB_MANIFEST_BODY: body, STUB_SIG_FAIL: sigFail ? "1" : undefined },
+    }),
+    hotfix: (body, { sigFail = false } = {}) => ({
+      opts: hotfix,
+      env: { STUB_MANIFEST_BODY: body, STUB_SIG_FAIL: sigFail ? "1" : undefined },
+    }),
+    given: (body, { sigFail = false } = {}) => {
+      const path = given(body, { sig: !sigFail });
+      return { opts: {}, env: { ORBIT_RELEASE_MANIFEST: path }, path };
+    },
+  };
+  const go = (name, body, flags = {}, extraEnv = {}) => {
+    const p = paths[name](body, flags);
+    const r = run({
+      ...p.opts,
+      stableTags: UPDATE_TAGS.join("\n"),
+      env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: name === "given" ? "1" : undefined, ...p.env, ...extraEnv },
+    });
+    return { ...r, path: p.path };
+  };
+  const promoted = (calls) =>
+    calls().some((call) => call[0] === "docker" && call[1].startsWith("buildx imagetools create")) ||
+    calls().some((call) => call[0] === "curl" && call.some((part) => part.endsWith("/repository/tags")));
+  const verifyCalls = (calls) => calls().filter((call) => call[0] === "verify-manifest");
+
+  describe.each(["branch", "hotfix", "given"])("the %s path", (name) => {
+    it("good signature and matching imageDigest: verifies manifest and <manifest>.sig, then promotes", () => {
+      const { result, calls, path } = go(name, manifestBody());
+      expect(result.status, result.stderr).toBe(0);
+      const v = verifyCalls(calls);
+      expect(v.length).toBe(1);
+      expect(v[0][1]).toMatch(/orbit-release-manifest\.json$/u);
+      expect(v[0][2]).toBe(`${v[0][1]}.sig`);
+      expect(v[0][3]).toBe("yes");
+      expect(v[0][4]).toBe("yes");
+      if (path) expect(v[0][1]).toBe(path);
+      expect(promoted(calls)).toBe(true);
+    });
+
+    it("verifier exits non-zero: refuses before any field is read or acted on", () => {
+      // updateFrom is wrong too, so a field read first would name updateFrom.
+      const { result, calls } = go(name, manifestBody({ updateFrom: [] }), {}, { STUB_VERIFY_MANIFEST_FAIL: "1" });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("signature");
+      expect(result.stderr).not.toContain("updateFrom");
+      expect(result.stderr).not.toContain("is for another build");
+      expect(verifyCalls(calls).length).toBe(1);
+      expect(promoted(calls)).toBe(false);
+      expect(calls().some((call) => call[0] === "docker" && call[1].startsWith("login ghcr.io"))).toBe(false);
+    });
+
+    it("missing .sig: refuses, naming the .sig, and promotes nothing", () => {
+      const { result, calls } = go(name, manifestBody(), { sigFail: true });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toMatch(/\.sig/u);
+      expect(promoted(calls)).toBe(false);
+    });
+
+    it("imageDigest differs from PREVIEW_DIGEST though PREVIEW_DIGEST is elsewhere in the file: refuses naming both", () => {
+      const { result, calls } = go(name, decoyBody());
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(PREVIEW_DIGEST);
+      expect(result.stderr).toContain(OTHER_DIGEST);
+      expect(promoted(calls)).toBe(false);
+    });
+
+    it("a manifest with no imageDigest field: refuses", () => {
+      const { result, calls } = go(name, manifestBody({ imageDigest: undefined, notes: PREVIEW_DIGEST }));
+      expect(result.status).not.toBe(0);
+      expect(promoted(calls)).toBe(false);
+    });
+  });
+
+  it("ORBIT_PROMOTE_SKIP_UPDATE_PATH=1 with no manifest still skips the block and never calls the verifier", () => {
+    const { result, calls } = run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(verifyCalls(calls).length).toBe(0);
+  });
+
+  it("branch path: the .sig is downloaded from the same artifact URL plus .sig, with the same header and options, no --location", () => {
+    const { calls } = go("branch", manifestBody());
+    const all = calls().filter((call) => call[0] === "curl");
+    const manifestCall = all.find((call) => call.some((part) => part.includes("jobs/artifacts/preview/raw/") && !part.includes(".sig")));
+    const sigCall = all.find((call) => call.some((part) => part.includes("orbit-release-manifest.json.sig")));
+    expect(manifestCall, JSON.stringify(all)).toBeDefined();
+    expect(sigCall, JSON.stringify(all)).toBeDefined();
+    const url = (call) => call.find((part) => part.startsWith("http"));
+    expect(url(sigCall)).toBe(url(manifestCall).replace("orbit-release-manifest.json", "orbit-release-manifest.json.sig"));
+    const shape = (call) => call.filter((part) => part.startsWith("-") || part.startsWith("@<"));
+    expect(shape(sigCall)).toEqual(shape(manifestCall));
+    expect(sigCall.some((part) => part.startsWith("@<") && part.includes(GITLAB_TOKEN))).toBe(true);
+    expect(sigCall).not.toContain("--location");
+    expect(sigCall).not.toContain("-L");
+    expect(sigCall.filter((part) => !part.startsWith("@<")).join(" ")).not.toContain(GITLAB_TOKEN);
+  });
+
+  it("the sources say the signature is verified: no #2097 caveat in the script or docs/releasing.md", () => {
+    const source = readFileSync(script, "utf8");
+    const docs = readFileSync(new URL("../docs/releasing.md", import.meta.url), "utf8");
+    expect(source).not.toContain("No signature check here");
+    expect(source).not.toContain("tracked in #2097");
+    expect(source).toContain("PROMOTE_VERIFY_MANIFEST_SCRIPT");
+    expect(source).toContain("verify-release-manifest.sh");
+    expect(docs).not.toContain("tracked in #2097");
   });
 });

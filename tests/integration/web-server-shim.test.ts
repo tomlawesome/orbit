@@ -29,6 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const shimSource = join(repo, "scripts", "web-server.mjs");
@@ -72,23 +73,25 @@ function post(path: string, headers: Record<string, string>): Promise<Answer> {
   });
 }
 
-async function waitUntilAnswering(): Promise<void> {
-  const deadline = Date.now() + STARTUP_DEADLINE_MS;
-  while (Date.now() < deadline) {
-    if (child?.exitCode !== null && child?.exitCode !== undefined) {
-      throw new Error(`the app exited with ${child.exitCode} before it answered; output:\n${output}`);
-    }
-    const answered = await new Promise<boolean>((resolve) => {
-      const request = http.get({ host: "127.0.0.1", port, path: "/api/health" }, (response) => {
-        response.resume();
-        resolve(true);
-      });
-      request.on("error", () => resolve(false));
+/** Resolves once `/api/health` answers on `targetPort`; ends with the reason if `app` exits first. */
+function answersHealth(targetPort: number, app: ChildProcess, collected: () => string): Promise<unknown> {
+  const exited = new Promise<string>((resolve) => {
+    const gone = (code: number | null) => resolve(`the app exited with ${code} before it answered; output:\n${collected()}`);
+    // One that already left will not say so again.
+    if (app.exitCode !== null || app.signalCode !== null) gone(app.exitCode);
+    else app.once("exit", gone);
+  });
+  return until("the app answers /api/health", () => new Promise<boolean>((resolve) => {
+    const request = http.get({ host: "127.0.0.1", port: targetPort, path: "/api/health" }, (response) => {
+      response.resume();
+      resolve(true);
     });
-    if (answered) return;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new Error(`the app did not answer within ${STARTUP_DEADLINE_MS} ms; output:\n${output}`);
+    request.on("error", () => resolve(false));
+  }), { unless: exited });
+}
+
+async function waitUntilAnswering(): Promise<void> {
+  await answersHealth(port, child!, () => output);
 }
 
 beforeAll(async () => {
@@ -125,10 +128,9 @@ beforeAll(async () => {
 afterAll(async () => {
   if (child && child.exitCode === null) {
     const exited = new Promise((resolve) => child?.once("exit", resolve));
-    child.kill("SIGTERM");
-    const timer = setTimeout(() => child?.kill("SIGKILL"), 10_000);
+    // Not SIGTERM: the app's graceful drain can outlast the hook, and no test here looks at how it ends.
+    child.kill("SIGKILL");
     await exited;
-    clearTimeout(timer);
   }
   rmSync(shimCopy, { force: true });
   rmSync(documentsRoot, { recursive: true, force: true });
@@ -225,20 +227,8 @@ async function startWithOrigin(originValue: string | undefined): Promise<Started
   const run: Started = { process: spawned, port: extraPort, output: () => collected };
   extraRuns.push(run);
 
-  const deadline = Date.now() + STARTUP_DEADLINE_MS;
-  while (Date.now() < deadline) {
-    if (spawned.exitCode !== null) throw new Error(`the app exited with ${spawned.exitCode} before it answered; output:\n${collected}`);
-    const answered = await new Promise<boolean>((resolve) => {
-      const request = http.get({ host: "127.0.0.1", port: extraPort, path: "/api/health" }, (response) => {
-        response.resume();
-        resolve(true);
-      });
-      request.on("error", () => resolve(false));
-    });
-    if (answered) return run;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new Error(`the app did not answer within ${STARTUP_DEADLINE_MS} ms; output:\n${collected}`);
+  await answersHealth(extraPort, spawned, () => collected);
+  return run;
 }
 
 function headersOf(targetPort: number, path: string): Promise<http.IncomingHttpHeaders> {

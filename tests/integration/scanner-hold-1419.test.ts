@@ -30,6 +30,7 @@ import { log } from "@/lib/logger";
 import { runDocumentMaintenanceCycle } from "@/server/document-worker";
 import { pingClamAv, scanFileWithClamAv } from "@/server/documents/scanner";
 import { accountAddressColumns, cleanupIntegrationEnvironment, createIntegrationFixture, withRequiredScanMode as withRequiredScanModeKeepingConfig } from "./support/fixtures";
+import { until } from "../../scripts/test-wait.mjs";
 import { callRouteForSession, loadRoute } from "./support/request-event";
 import { syntheticPdf as createSyntheticPdf } from "../support/synthetic-documents";
 
@@ -46,11 +47,36 @@ vi.mock("@/server/documents/scanner", async (importOriginal) => ({
   pingClamAv: vi.fn(),
 }));
 
+/* Every outage alert an upload starts (it never waits on the mail, #1421), so a test can wait for the alerts to settle instead of for a stretch of time. */
+const alerts = vi.hoisted(() => ({ started: [] as Array<Promise<void>> }));
+vi.mock("@/server/document-maintenance/scanner-health", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/server/document-maintenance/scanner-health")>();
+  return {
+    ...original,
+    alertScannerUnavailable: (occurredAt: Date) => {
+      const run = original.alertScannerUnavailable(occurredAt);
+      alerts.started.push(run);
+      return run;
+    },
+  };
+});
+/** Resolves once every alert started so far has finished (the alert never throws). */
+const alertsSettled = async () => { await Promise.all(alerts.started); };
+
 const { POST: uploadDocument, GET: listDocuments } = await loadRoute("households/[householdId]/items/[itemId]/documents");
 
 /* Loaded when a case runs, so a missing module fails that case with that reason. */
 const healthCheck = async (ping: () => Promise<boolean>, now: Date) =>
   (await import("@/server/document-maintenance/scanner-health")).runScannerHealthCheck({ ping }, { now });
+
+/* #2080: the alert fires only once the scanner has failed every check for 5
+   minutes, so a test that expects an alert fails a check at `start` and again
+   5 minutes later. */
+const GRACE_MS = 5 * 60_000;
+const failFor5Minutes = async (start: Date) => {
+  await healthCheck(async () => false, start);
+  await healthCheck(async () => false, new Date(start.getTime() + GRACE_MS));
+};
 
 const syntheticPdf = createSyntheticPdf("synthetic held document");
 const namespace = `scanner-hold-${randomUUID()}`;
@@ -95,12 +121,14 @@ const stateOf = async (documentId: string) => (await getDb().select({ lifecycle:
   .from(documents).where(eq(documents.id, documentId)))[0];
 const makeJobDue = (documentId: string) => getDb().update(documentJobs).set({ nextAttemptAt: new Date(Date.now() - 1_000) })
   .where(and(eq(documentJobs.documentId, documentId), eq(documentJobs.kind, "scan")));
+// eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
 const expireWindow = (documentId: string) => getDb().update(documentStagingObjects).set({ recoveryExpiresAt: new Date(Date.now() - 60 * 60_000) })
   .where(eq(documentStagingObjects.documentId, documentId));
 const stagesOf = async (documentId: string) => getDb().select({ status: documentStagingObjects.status })
   .from(documentStagingObjects).where(eq(documentStagingObjects.documentId, documentId));
 
 beforeEach(async () => {
+  alerts.started.length = 0;
   mocks.sendBoundedMail.mockReset();
   mocks.sendBoundedMail.mockResolvedValue({ sentAt: new Date(), sendError: null });
   vi.stubEnv("APP_URL", "https://orbit.harlow.example");
@@ -119,6 +147,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  // A healthy ping clears the failed-check run this process remembers (#2080).
+  await healthCheck(async () => true, new Date());
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.mocked(scanFileWithClamAv).mockReset();
@@ -206,8 +236,10 @@ describe("a held document is never given up on while the scanner is down", () =>
 describe("the scanner health check and the administrator alert", () => {
   const NOW = new Date();
 
-  it("raises one scanner_unavailable alert, mailed once to the administrator, when the check fails", async () => {
+  it("raises one scanner_unavailable alert, mailed once to the administrator, when the check has failed for 5 minutes", async () => {
     await healthCheck(async () => false, NOW);
+    expect(scannerMails(), "not on the first failed check (#2080)").toHaveLength(0);
+    await healthCheck(async () => false, new Date(NOW.getTime() + GRACE_MS));
 
     const mails = scannerMails();
     expect(mails).toHaveLength(1);
@@ -217,7 +249,9 @@ describe("the scanner health check and the administrator alert", () => {
   });
 
   it("counts a ping that throws as a failure", async () => {
-    await healthCheck(async () => { throw new Error("connect ECONNREFUSED"); }, NOW);
+    const throwing = async () => { throw new Error("connect ECONNREFUSED"); };
+    await healthCheck(throwing, NOW);
+    await healthCheck(throwing, new Date(NOW.getTime() + GRACE_MS));
     expect(scannerMails()).toHaveLength(1);
   });
 
@@ -243,10 +277,13 @@ describe("the scanner health check and the administrator alert", () => {
   it("raises the alert for an upload held because the scanner is down, and the health check then adds no second mail", async () => {
     const fixture = await createIntegrationFixture("scanner-hold-upload-alert");
     scannerDown();
+    // The health check has seen the scanner fail for 5 minutes (#2080): only then may an upload alert.
+    await healthCheck(async () => false, new Date(Date.now() - GRACE_MS));
     await withRequiredScanMode(async () => {
       expect((await upload(fixture, randomUUID())).status).toBe(202);
       // The upload never waits on the mail (#1421): poll for it after the answer.
-      await vi.waitFor(() => expect(scannerMails()).toHaveLength(1), { timeout: 5_000, interval: 50 });
+      await until("the administrator is mailed", () => scannerMails().length >= 1);
+      await alertsSettled();
 
       await healthCheck(async () => false, new Date());
       expect(scannerMails()).toHaveLength(1);
@@ -255,14 +292,14 @@ describe("the scanner health check and the administrator alert", () => {
 
   it("an upload after a failed health check adds no second mail, and a second held upload adds none either", async () => {
     const fixture = await createIntegrationFixture("scanner-hold-upload-dedupe");
-    await healthCheck(async () => false, new Date());
+    await failFor5Minutes(new Date(Date.now() - GRACE_MS));
     expect(scannerMails()).toHaveLength(1);
     scannerDown();
     await withRequiredScanMode(async () => {
       expect((await upload(fixture, randomUUID())).status).toBe(202);
       expect((await upload(fixture, randomUUID())).status).toBe(202);
-      // Let any (wrongly) late mail land before counting.
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      // Every alert the uploads started has finished, so a (wrong) second mail would be in by now.
+      await alertsSettled();
       expect(scannerMails()).toHaveLength(1);
     });
   });
@@ -318,7 +355,7 @@ describe("what raises the scanner alert", () => {
     vi.mocked(pingClamAv).mockResolvedValue(true);
     await withRequiredScanMode(async () => {
       await upload(fixture, randomUUID());
-      await new Promise((resolve) => setTimeout(resolve, 700));
+      await alertsSettled();
       expect(scannerMails()).toHaveLength(0);
     });
   });
@@ -326,14 +363,15 @@ describe("what raises the scanner alert", () => {
   it("mails each administrator once when five uploads are held at once and a health check runs alongside", async () => {
     const fixture = await createIntegrationFixture("scanner-hold-concurrent");
     scannerDown();
+    await healthCheck(async () => false, new Date(Date.now() - GRACE_MS));
     await withRequiredScanMode(async () => {
       const results = await Promise.all([
         ...Array.from({ length: 5 }, () => upload(fixture, randomUUID())),
         healthCheck(async () => false, new Date()),
       ]);
       expect(results.slice(0, 5).map((response) => (response as Response).status)).toEqual([202, 202, 202, 202, 202]);
-      await vi.waitFor(() => expect(scannerMails().length).toBeGreaterThanOrEqual(1), { timeout: 5_000, interval: 50 });
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await until("the administrator is mailed", () => scannerMails().length >= 1);
+      await alertsSettled();
       expect(scannerMails()).toHaveLength(1);
     });
   });
@@ -342,7 +380,7 @@ describe("what raises the scanner alert", () => {
 describe("the scanner mail wording", () => {
   it("a repeat mail after 25 hours still gives the time the scanner first stopped answering", async () => {
     const first = new Date("2026-11-01T09:40:00Z");
-    await healthCheck(async () => false, first);
+    await failFor5Minutes(first);
     for (const row of await getDb().select().from(auditLog).where(eq(auditLog.action, "admin_alert_sent"))) {
       if ((row.changes as { userId?: string }).userId === adminId) await getDb().update(auditLog).set({ createdAt: first }).where(eq(auditLog.id, row.id));
     }
@@ -357,7 +395,7 @@ describe("the scanner mail wording", () => {
 
   it("with no pending stages the mail says exactly the ratified sentence and no variant", async () => {
     await getDb().delete(documentStagingObjects).where(eq(documentStagingObjects.status, "pending"));
-    await healthCheck(async () => false, new Date());
+    await failFor5Minutes(new Date());
 
     const text = scannerMails()[0]![1].text;
     expect(text).toContain("New documents are being held, not refused, until it is back.");
@@ -382,6 +420,7 @@ describe("staging purge while the scanner is down", () => {
     await withRequiredScanMode(async () => {
       expect((await upload(fixture, documentId)).status).toBe(202);
       await getDb().update(documentStagingObjects)
+        // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
         .set({ purgeFailureCode: "operator_discard_requested", recoveryExpiresAt: new Date(Date.now() - 60 * 60_000) })
         .where(eq(documentStagingObjects.documentId, documentId));
       await runDocumentMaintenanceCycle();
@@ -415,21 +454,23 @@ describe("held retries during an outage (#1419)", () => {
 describe("a successful health check ends an outage (#1419)", () => {
   it("counts a later outage the same day as new: its start is 14:00, not 09:40", async () => {
     const first = new Date("2026-11-01T09:40:00Z");
-    await healthCheck(async () => false, first);
+    await failFor5Minutes(first);
     const ownRows = async () => (await getDb().select().from(auditLog).where(eq(auditLog.action, "admin_alert_sent")))
       .filter((row) => (row.changes as { userId?: string }).userId === adminId);
     for (const row of await ownRows()) await getDb().update(auditLog).set({ createdAt: first }).where(eq(auditLog.id, row.id));
     expect(scannerMails()).toHaveLength(1);
 
     await healthCheck(async () => true, new Date("2026-11-01T12:00:00Z"));
-    await healthCheck(async () => false, new Date("2026-11-01T14:00:00Z"));
+    expect(scannerMails(), "the alert and one back mail (#2080)").toHaveLength(2);
+    await failFor5Minutes(new Date("2026-11-01T14:00:00Z"));
 
     // The 24-hour repeat limit may hold the second mail back, so judge the stored
     // record: the newest alert row for this administrator must give 14:00 as the start.
     const rows = (await ownRows()).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     expect((rows[0]!.changes as { since?: string }).since).toBe("2026-11-01T14:00:00.000Z");
     // And any mail that did go out must not carry the first outage's start time.
-    for (const [, mail] of scannerMails().slice(1)) {
+    const alertSubject = scannerMails()[0]![1].subject;
+    for (const [, mail] of scannerMails().filter(([, candidate]) => candidate.subject === alertSubject).slice(1)) {
       expect(mail.text).toContain("1 Nov 2026 at 14:00 UTC");
       expect(mail.text).not.toContain("09:40");
     }
@@ -506,7 +547,7 @@ describe("the document read model's held flag, scanHeld (#1419)", () => {
 
 describe("the scanner mail tells the administrator members were told (#1419)", () => {
   it("says members have been told an administrator has been notified", async () => {
-    await healthCheck(async () => false, new Date());
+    await failFor5Minutes(new Date());
     expect(scannerMails()[0]![1].text).toContain("Members have been told an administrator has been notified");
   });
 });

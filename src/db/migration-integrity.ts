@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -32,22 +33,54 @@ export function canonicalMigrationChecksum(content: string | Buffer): string {
   return createHash("sha256").update(content.toString().replace(/\r\n/gu, "\n"), "utf8").digest("hex");
 }
 
+/** The image's migration tags, in journal order; throws MigrationIntegrityError on a malformed journal. */
+function expectedMigrationTags(journalText: string): string[] {
+  const journal = JSON.parse(journalText) as { entries?: Array<{ tag?: string }> };
+  if (!Array.isArray(journal.entries)) throw new MigrationIntegrityError("migration_integrity");
+  return journal.entries.map((entry) => {
+    if (typeof entry.tag !== "string" || !/^[0-9]{4}_[A-Za-z0-9_-]+$/u.test(entry.tag)) {
+      throw new MigrationIntegrityError("migration_integrity");
+    }
+    return entry.tag;
+  });
+}
+
 export async function readExpectedMigrationHashes(folder: string): Promise<Array<{ tag: string; hash: string }>> {
   try {
-    const journal = JSON.parse(await readFile(join(folder, "meta", "_journal.json"), "utf8")) as {
-      entries?: Array<{ tag?: string }>;
-    };
-    if (!Array.isArray(journal.entries)) throw new MigrationIntegrityError("migration_integrity");
-    return await Promise.all(journal.entries.map(async (entry) => {
-      if (typeof entry.tag !== "string" || !/^[0-9]{4}_[A-Za-z0-9_-]+$/u.test(entry.tag)) {
-        throw new MigrationIntegrityError("migration_integrity");
-      }
-      return { tag: entry.tag, hash: canonicalMigrationChecksum(await readFile(join(folder, `${entry.tag}.sql`), "utf8")) };
-    }));
+    const tags = expectedMigrationTags(await readFile(join(folder, "meta", "_journal.json"), "utf8"));
+    return await Promise.all(tags.map(async (tag) => ({ tag, hash: canonicalMigrationChecksum(await readFile(join(folder, `${tag}.sql`), "utf8")) })));
   } catch (error) {
     if (error instanceof MigrationIntegrityError) throw error;
     throw new MigrationIntegrityError("migration_integrity");
   }
+}
+
+/**
+ * The same list as readExpectedMigrationHashes, read synchronously, for the
+ * restore engine's synchronous preflight (#1965): one parser and one checksum,
+ * so restore and boot can never read a different image list.
+ */
+export function readExpectedMigrationHashesSync(folder: string): Array<{ tag: string; hash: string }> {
+  try {
+    const tags = expectedMigrationTags(readFileSync(join(folder, "meta", "_journal.json"), "utf8"));
+    return tags.map((tag) => ({ tag, hash: canonicalMigrationChecksum(readFileSync(join(folder, `${tag}.sql`), "utf8")) }));
+  } catch (error) {
+    if (error instanceof MigrationIntegrityError) throw error;
+    throw new MigrationIntegrityError("migration_integrity");
+  }
+}
+
+/** The applied journal, in order: the one query both boot and the restore preflight (#1965) read it with. */
+export const APPLIED_MIGRATIONS_QUERY = 'SELECT "hash" FROM "drizzle"."__drizzle_migrations" ORDER BY "id"';
+
+/**
+ * The index of the first applied migration that is not this image's at the
+ * same position, or -1 when the applied list is a prefix of (or equal to) the
+ * image's. An entry past the image's end counts as divergent. Boot and the
+ * restore preflight (#1965) both decide with this, so they cannot disagree.
+ */
+export function firstMigrationDivergence(applied: readonly string[], expected: readonly string[]): number {
+  return applied.findIndex((hash, index) => expected[index] !== hash);
 }
 
 async function hasExistingProductTables(client: SqlClient): Promise<boolean> {
@@ -58,7 +91,7 @@ async function hasExistingProductTables(client: SqlClient): Promise<boolean> {
 }
 
 export async function readAppliedMigrationHashes(client: SqlClient): Promise<string[]> {
-  const rows = await client.unsafe('SELECT "hash" FROM "drizzle"."__drizzle_migrations" ORDER BY "id"');
+  const rows = await client.unsafe(APPLIED_MIGRATIONS_QUERY);
   return rows.map((row) => String(row.hash));
 }
 
@@ -99,7 +132,7 @@ export async function verifyMigrationIntegrity(client: SqlClient, folder: string
       operationalDetail`database has product tables but no migration journal`,
     );
   }
-  const divergence = applied.findIndex((hash, index) => expected[index]?.hash !== hash);
+  const divergence = firstMigrationDivergence(applied, expected.map((entry) => entry.hash));
   if (divergence >= 0) {
     /* A tag, not a sentence: the detail helper accepts bounded tokens only,
        so the "we do not know which" case has to be one too. */

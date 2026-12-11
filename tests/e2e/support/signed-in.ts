@@ -251,8 +251,10 @@ export async function focusHeld(page: Page, frames = 30): Promise<string> {
       seen.add(describe());
       if (frame === 0) requestAnimationFrame(() => { painted = true; });
       // Next frame or 50 ms, whichever first: a loaded WebKit paints seconds apart (#1693).
+      // eslint-disable-next-line no-restricted-syntax -- in the page: the fallback is the point (#1693), a throttled WebKit raises no frame to wait on
       await new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()); setTimeout(resolve, 50); });
     }
+    // eslint-disable-next-line no-restricted-syntax -- same fallback as above (#1693)
     while (!painted) await new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()); setTimeout(resolve, 50); });
     seen.add(describe()); // one more sample, after that frame's callback
     if (seen.has("body")) return "body";
