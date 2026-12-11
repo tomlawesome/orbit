@@ -438,7 +438,7 @@
   .pki-alias{margin:0;padding:12px;border:1px dashed color-mix(in srgb, var(--accent) 45%, var(--line-soft));border-radius:12px;
     font:500 var(--p-type-meta)/1.4 var(--mono);color:var(--accent-text);overflow-wrap:anywhere;text-align:center}
   .pki-live{margin:8px 0 16px;text-align:center;font:var(--p-type-meta)/1.4 var(--mono);color:var(--ink-quiet)}
-  .pki-live .ok{color:var(--ok-text)}
+  .pki-live .ok{color:var(--ok-text);white-space:nowrap}
   .pki-live .nb{white-space:nowrap}
   .pki-state{display:flex;flex-wrap:wrap;align-items:center;gap:0}
   .pki-state i{width:6px;height:6px;margin-right:7px;border-radius:50%;background:var(--ok)}
