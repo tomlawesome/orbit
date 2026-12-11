@@ -1448,6 +1448,72 @@
     },
     {
       "kind": "stale-package",
+      "image": "node:24-alpine",
+      "package": "libapk",
+      "installedVersion": "3.0.11-r0",
+      "availableVersion": "3.0.12-r0",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt node:24-alpine with libapk 3.0.12-r0; on 2026-12-11 the pin is the newest build of the tag that meets the 3-day age. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "node:24-alpine",
+      "package": "apk-tools",
+      "installedVersion": "3.0.11-r0",
+      "availableVersion": "3.0.12-r0",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt node:24-alpine with apk-tools 3.0.12-r0; on 2026-12-11 the pin is the newest build of the tag that meets the 3-day age. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "postgres:18-alpine",
+      "package": "libapk",
+      "installedVersion": "3.0.11-r0",
+      "availableVersion": "3.0.12-r0",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt postgres:18-alpine with libapk 3.0.12-r0; on 2026-12-11 the pin is the newest build of the tag that meets the 3-day age. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "postgres:18-alpine",
+      "package": "apk-tools",
+      "installedVersion": "3.0.11-r0",
+      "availableVersion": "3.0.12-r0",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt postgres:18-alpine with apk-tools 3.0.12-r0; on 2026-12-11 the pin is the newest build of the tag that meets the 3-day age. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "clamav/clamav:1.5.5",
+      "package": "libapk",
+      "installedVersion": "3.0.9-r0",
+      "availableVersion": "3.0.12-r0",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt clamav/clamav:1.5.5 with libapk 3.0.12-r0; on 2026-12-11 the pin is the newest build of the tag that meets the 3-day age. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "clamav/clamav:1.5.5",
+      "package": "apk-tools",
+      "installedVersion": "3.0.9-r0",
+      "availableVersion": "3.0.12-r0",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2019,
+      "rationale": "Upstream has not yet rebuilt clamav/clamav:1.5.5 with apk-tools 3.0.12-r0; on 2026-12-11 the pin is the newest build of the tag that meets the 3-day age. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
       "image": "apache/tika:4.2.0-2-full",
       "package": "libc-gconv-modules-extra",
       "installedVersion": "2.43-2ubuntu2.4",
@@ -1764,6 +1830,105 @@
       "trackingIssue": 2094,
       "installedVersion": "2.39-0ubuntu8.12",
       "rationale": "CVE-2026-136270 is in Ubuntu's glibc 2.39-0ubuntu8.12 (libc-bin) in ollama/ollama:0.40.21 (fixed in 2.39-0ubuntu8.13). The pin is the newest release and build of ollama on 2026-12-09, so there is no image to re-pin to. Orbit runs Ollama only under the optional ai profile, with no internet access and no published port (ADR-0025). Owner decision 67a (2026-12-09, #2094): named exception to 2026-12-17, in line with the other upstream image exceptions; wait for the upstream fix."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-143951",
+      "package": "dbus",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "installedVersion": "1.16.2-2ubuntu4",
+      "rationale": "CVE-2026-143951 is in Ubuntu's D-Bus 1.16.2-2ubuntu4 (dbus) in apache/tika:4.2.0-2-full (fixed in 1.16.2-2ubuntu4.1). Tika runs as a single Java process and Orbit starts no D-Bus daemon in the container. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-143951",
+      "package": "dbus-bin",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "installedVersion": "1.16.2-2ubuntu4",
+      "rationale": "CVE-2026-143951 is in Ubuntu's D-Bus 1.16.2-2ubuntu4 (dbus-bin) in apache/tika:4.2.0-2-full (fixed in 1.16.2-2ubuntu4.1). Tika runs as a single Java process and Orbit starts no D-Bus daemon in the container. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-143951",
+      "package": "dbus-daemon",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "installedVersion": "1.16.2-2ubuntu4",
+      "rationale": "CVE-2026-143951 is in Ubuntu's D-Bus 1.16.2-2ubuntu4 (dbus-daemon) in apache/tika:4.2.0-2-full (fixed in 1.16.2-2ubuntu4.1). Tika runs as a single Java process and Orbit starts no D-Bus daemon in the container. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-143951",
+      "package": "dbus-session-bus-common",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "installedVersion": "1.16.2-2ubuntu4",
+      "rationale": "CVE-2026-143951 is in Ubuntu's D-Bus 1.16.2-2ubuntu4 (dbus-session-bus-common) in apache/tika:4.2.0-2-full (fixed in 1.16.2-2ubuntu4.1). Tika runs as a single Java process and Orbit starts no D-Bus daemon in the container. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-143951",
+      "package": "dbus-system-bus-common",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "installedVersion": "1.16.2-2ubuntu4",
+      "rationale": "CVE-2026-143951 is in Ubuntu's D-Bus 1.16.2-2ubuntu4 (dbus-system-bus-common) in apache/tika:4.2.0-2-full (fixed in 1.16.2-2ubuntu4.1). Tika runs as a single Java process and Orbit starts no D-Bus daemon in the container. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-143951",
+      "package": "libdbus-1-3",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "installedVersion": "1.16.2-2ubuntu4",
+      "rationale": "CVE-2026-143951 is in Ubuntu's D-Bus 1.16.2-2ubuntu4 (libdbus-1-3) in apache/tika:4.2.0-2-full (fixed in 1.16.2-2ubuntu4.1). Tika runs as a single Java process and Orbit starts no D-Bus daemon in the container. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-136270",
+      "package": "libc6",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "installedVersion": "2.43-2ubuntu2.4",
+      "rationale": "CVE-2026-136270 is in Ubuntu's glibc 2.43-2ubuntu2.4 (libc6) in apache/tika:4.2.0-2-full (fixed in 2.43-2ubuntu2.8); the same CVE in ollama is excepted under 67a. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-136270",
+      "package": "libc-bin",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "installedVersion": "2.43-2ubuntu2.4",
+      "rationale": "CVE-2026-136270 is in Ubuntu's glibc 2.43-2ubuntu2.4 (libc-bin) in apache/tika:4.2.0-2-full (fixed in 2.43-2ubuntu2.8); the same CVE in ollama is excepted under 67a. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "vulnerability",
+      "scope": "image",
+      "id": "CVE-2026-136270",
+      "package": "libc-gconv-modules-extra",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "installedVersion": "2.43-2ubuntu2.4",
+      "rationale": "CVE-2026-136270 is in Ubuntu's glibc 2.43-2ubuntu2.4 (libc-gconv-modules-extra) in apache/tika:4.2.0-2-full (fixed in 2.43-2ubuntu2.8); the same CVE in ollama is excepted under 67a. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced."
     },
     {
       "kind": "stale-package",
