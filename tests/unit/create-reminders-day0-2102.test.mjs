@@ -2,7 +2,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { blankEntry } from "../../web/src/routes/create/entry.js";
-import { createPageLoader, settle } from "../support/svelte-page.mjs";
+import { fixtureApi } from "../support/fixture-api.mjs";
+import { createPageLoader, runtime, settle } from "../support/svelte-page.mjs";
 
 /*
  * #2102 (reminder day 0 reads "on the day"), create form. Written from the
@@ -80,5 +81,98 @@ describe("create form reminders button: day 0 (#2102)", () => {
     expect(got.words).toEqual(["14d", "7d", "before", "on the day"]);
     expect(got.label).toBe("Reminders: 14 days, 7 days before, on the day. Change");
     expect(got.label).not.toMatch(/0 days/u);
+  });
+});
+
+/*
+ * #2102, desk create page (routes/create/+page.svelte). Written from the
+ * specification alone. The real page is mounted in happy-dom over the fixtures
+ * API, as add-chooser-card-1468.test.mjs mounts it. A member's Settings pair
+ * is what the reminders field starts from (create-reminders-follow-settings),
+ * so the pair is stubbed at GET /api/settings/reminders; further days are
+ * pressed or removed on the reminders chooser card's day chips. The words in
+ * the reminders field (#f-reminder, less its "change" control) are read.
+ *
+ * A day 0 reads "on the day", last, after "before"; never "0 d".
+ */
+describe("desk create page reminders field: day 0 (#2102)", () => {
+  const loader = createPageLoader("create-reminders-day0-2102-desk", {
+    stub: (file) => /\/(lib\/Chrome|lib\/PageSky|routes\/create\/pocket)\.svelte$/.test(file),
+    stubs: { "$lib/backdrops/constellations.js": "export const mountConstellations = () => () => {};" },
+  });
+  beforeAll(() => loader.setup("routes/create/+page.svelte"));
+  afterAll(() => loader.teardown());
+  afterEach(() => { loader.unmount(); vi.unstubAllGlobals(); });
+
+  /** Mounts the page for a member whose Settings pair is `pair`. */
+  async function mountDesk(/** @type {[number, number]} */ pair) {
+    vi.stubGlobal("fetch", fixtureApi({
+      "GET /api/settings/reminders": () => ({
+        reminders: {
+          emailEnabled: true, firstWarningDays: pair[0], finalWarningDays: pair[1],
+          firstWarning: "first", finalWarning: "final", outboundMail: "configured",
+        },
+      }),
+    }).fetch);
+    vi.stubGlobal("matchMedia", match);
+    await loader.mount("routes/create/+page.svelte", { data: { fixtures: true } }, { url: "http://localhost/create" });
+    await settle(10);
+  }
+
+  /** The reminders field's words, without its "change" control. */
+  const words = () => {
+    const field = /** @type {HTMLElement} */ (document.getElementById("f-reminder"));
+    expect(field, "the reminders field is drawn").not.toBeNull();
+    return [...field.childNodes].filter((node) => !(/** @type {Element} */ (node).classList?.contains("ch")))
+      .map((node) => node.textContent).join("").trim();
+  };
+
+  /** Opens the reminders chooser card and presses the chip for each day in turn. */
+  async function pressDays(/** @type {number[]} */ days) {
+    /** @param {Element | null} el */
+    const click = async (el) => {
+      expect(el, "a button to press is drawn").not.toBeNull();
+      /** @type {HTMLElement} */ (el).click();
+      (await runtime()).flushSync();
+      await settle(4);
+      (await runtime()).flushSync();
+    };
+    await click(document.getElementById("f-reminder"));
+    for (const day of days) {
+      await click(document.querySelector(`[role="dialog"] button[data-day="${day}"]`));
+    }
+  }
+
+  it("the pair 14 and 0 (Settings) reads '14 d before · on the day'", async () => {
+    await mountDesk([14, 0]);
+    expect(words()).toBe("14 d before · on the day");
+  });
+
+  it("the pair 0 and 14 (other order) reads '14 d before · on the day'", async () => {
+    await mountDesk([0, 14]);
+    expect(words()).toBe("14 d before · on the day");
+  });
+
+  it("[0] reads 'on the day'", async () => {
+    await mountDesk([14, 0]);
+    await pressDays([14]); // 14 off, leaving 0
+    expect(words()).toBe("on the day");
+  });
+
+  it("[7,14,0] reads '7 d · 14 d before · on the day'", async () => {
+    await mountDesk([14, 0]);
+    await pressDays([7]);
+    expect(words()).toBe("7 d · 14 d before · on the day");
+  });
+
+  it("[7,14] is unchanged: '7 d · 14 d before'", async () => {
+    await mountDesk([14, 7]);
+    expect(words()).toBe("7 d · 14 d before");
+  });
+
+  it("[] is unchanged: 'none'", async () => {
+    await mountDesk([14, 7]);
+    await pressDays([14, 7]);
+    expect(words()).toBe("none");
   });
 });
