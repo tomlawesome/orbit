@@ -518,9 +518,8 @@ set -Eeuo pipefail
 #     (an exclusive temporary file, then an atomic no-clobber rename), never
 #     replacing anything. It is never a secret (EXCEPTION 3 below). Nothing
 #     existed, so there is nothing to back up; the undo is deleting an empty
-#     file. Not yet executable: it is in neither batch until the owner
-#     decides whether it joins the stage-one safe set (#2015 O1), so
-#     --execute reports it skipped and writes nothing.
+#     file. In the stage-one safe batch (#2015, owner answer O1a, note
+#     84196); `--execute --dangerous` alone reports it skipped.
 #
 #   regenerate-secret           <- secret-missing, ONLY for a generated
 #                                   non-user secret whose regeneration
@@ -587,8 +586,10 @@ set -Eeuo pipefail
 #     The stage-one safe set is named explicitly by action class: the three
 #     the owner ratified on 2026-08-13 (fix-permissions, restore-transaction,
 #     restart-services) plus restore-compose-file (#1484, owner confirmed
-#     2026-10-31), start-services (#1535, owner decision 7a) and
-#     recreate-services (#1576, owner answer 43a); that enumerated list,
+#     2026-10-31), start-services (#1535, owner decision 7a),
+#     recreate-services (#1576, owner answer 43a), retire-smtp-lines
+#     (#1817, owner decision 1) and restore-secret-placeholder (#2015,
+#     owner answer O1a); that enumerated list,
 #     not this table's own
 #     mutation=reversible tag, is authoritative for what
 #     `--execute --safe-only` may act on. A newly minted secret is live
@@ -771,12 +772,15 @@ set -Eeuo pipefail
 # creates or starts this deployment's containers and never touches a running
 # one, and recreate-services (#1576, owner answer 43a), which recreates this
 # deployment's containers against this folder after it moved and never
-# removes a volume, and retire-smtp-lines (#1817, owner decision 1), which
-# retires the SMTP lines once Orbit holds outgoing mail in its own settings:
+# removes a volume, retire-smtp-lines (#1817, owner decision 1), which
+# retires the SMTP lines once Orbit holds outgoing mail in its own settings,
+# and restore-secret-placeholder (#2015, owner answer O1a), which only puts
+# back the EMPTY oidc-client-secret file single sign-on off needs and never
+# replaces anything that exists:
 #
-#   fix-permissions       restore-transaction       restart-services
-#   restore-compose-file  start-services            recreate-services
-#   retire-smtp-lines
+#   fix-permissions       restore-transaction         restart-services
+#   restore-compose-file  start-services              recreate-services
+#   retire-smtp-lines     restore-secret-placeholder
 #
 # Every other action class the plan can produce (`regenerate-secret`,
 # `rerun-configuration`, `manual`) is always reported and never executed —
@@ -793,11 +797,12 @@ set -Eeuo pipefail
 # --------------------------------------------------------------------------
 # `regenerate-secret` is classified mutation=reversible in the table above,
 # but it is deliberately NOT in stage one's safe set (see the NOTE inside
-# that table entry). The seven action classes actually executed here, and
+# that table entry). The eight action classes actually executed here, and
 # no others, are the three the owner named on 2026-08-13 plus
 # restore-compose-file (#1484, confirmed 2026-10-31), start-services
-# (#1535, decision 7a), recreate-services (#1576, owner answer 43a) and
-# retire-smtp-lines (#1817, owner decision 1);
+# (#1535, decision 7a), recreate-services (#1576, owner answer 43a),
+# retire-smtp-lines (#1817, owner decision 1) and
+# restore-secret-placeholder (#2015, owner answer O1a);
 # nothing is inferred from the plan's own backup=/mutation= columns.
 #
 # Action implementations
@@ -942,6 +947,19 @@ set -Eeuo pipefail
 #                         is `failed` (exit 4). No volume is removed, no
 #                         `down`, no folder moved. Consent is the existing
 #                         safe-batch confirmation, unchanged.
+#   restore-secret-placeholder
+#                         (#2015) Reads everything fresh and stops at the
+#                         first failure with nothing changed: the owner
+#                         check (refuse_unless_owner_writes), a real mode-700
+#                         secrets folder, placeholder_ok still true, nothing
+#                         at the name. The folder's owner then creates an
+#                         exclusive zero-byte mode-600 temporary file in the
+#                         secrets folder and renames it with `mv -nT` (never
+#                         `mv -f`). Success is the end state only: the
+#                         temporary name gone and the target a regular,
+#                         zero-byte, mode-600 file; otherwise the temporary
+#                         file is removed and a stderr line says the name
+#                         appeared. No backup, no restart.
 #
 #   Ordering note: plan lines (and so `execute` lines) are emitted in the
 #   fixed `class_order`, not action-class order. `staging-evidence-present`
@@ -1575,7 +1593,8 @@ usage() {
   printf 'Orbit repair: --execute requires --safe-only and/or --dangerous.\n' >&2
   printf 'Orbit repair: --safe-only executes the stage-one safe/reversible action set\n' >&2
   printf 'Orbit repair: (fix-permissions, restore-transaction, restart-services, restore-compose-file,\n' >&2
-  printf 'Orbit repair: start-services, recreate-services, retire-smtp-lines).\n' >&2
+  printf 'Orbit repair: start-services, recreate-services, retire-smtp-lines,\n' >&2
+  printf 'Orbit repair: restore-secret-placeholder).\n' >&2
   printf 'Orbit repair: --dangerous executes the stage-two rotate-database-credential and\n' >&2
   printf 'Orbit repair: regenerate-secret actions, which always require interactive or\n' >&2
   printf 'Orbit repair: machine-prompt approval — there is no flag that runs either unattended.\n' >&2
@@ -1810,11 +1829,12 @@ readonly backup_restore_lock_path="$backup_directory/.orbit-backup-restore.lock"
 
 # Stage-one safe set (issue #261, owner decision 2026-08-13; joined by
 # restore-compose-file under #1484, owner confirmed 2026-10-31, start-services
-# under #1535, owner decision 7a, and recreate-services under #1576, owner
-# answer 43a). See "Safe set
+# under #1535, owner decision 7a, recreate-services under #1576, owner
+# answer 43a, retire-smtp-lines under #1817, owner decision 1, and
+# restore-secret-placeholder under #2015, owner answer O1a). See "Safe set
 # is a fixed allowlist" above for why this is not derived from the plan's
 # own mutation= classification.
-readonly -a safe_action_classes=(fix-permissions restore-transaction restart-services restore-compose-file start-services recreate-services retire-smtp-lines)
+readonly -a safe_action_classes=(fix-permissions restore-transaction restart-services restore-compose-file start-services recreate-services retire-smtp-lines restore-secret-placeholder)
 
 # Stage-two dangerous set (issue #261, owner decision 2026-08-13; joined by
 # regenerate-secret in the #530 slice, ADR-0014 decision 5) — only ever
@@ -5108,6 +5128,47 @@ do_restore_compose_file() {
   as_folder_owner sync -- . 2>/dev/null || true
 }
 
+# --- restore-secret-placeholder (#2015) -------------------------------------
+# Puts back the EMPTY oidc-client-secret file single sign-on off needs (the
+# #2015 ruling, section 4; owner answer O1a, safe batch). Create-if-absent:
+# the folder's owner makes an exclusive zero-byte temporary file, mode 600, in
+# the secrets folder, then renames it with mv -nT, which never replaces
+# anything. Every precondition is read fresh, never taken from the diagnosis;
+# the first that fails stops it with nothing changed. Success is judged by the
+# end state only. No backup, no restart: the container skips an empty file.
+do_restore_secret_placeholder() {
+  local path="$secrets_directory/oidc-client-secret" tmp
+  refuse_unless_owner_writes restore-secret-placeholder "$secrets_directory" || return 1
+  if ! is_real_non_symlink_directory "$secrets_directory" || ! has_mode "$secrets_directory" 700; then
+    printf 'Orbit repair: restore-secret-placeholder refused, nothing was changed: %s is not a real owner-only folder.\n' "$PWD/$secrets_directory" >&2
+    return 1
+  fi
+  if ! placeholder_ok oidc-client-secret; then
+    printf 'Orbit repair: restore-secret-placeholder refused, nothing was changed: .env-orbit now turns single sign-on on or names a client secret file, so an empty file would be wrong.\n' >&2
+    return 1
+  fi
+  if [[ -e "$path" || -L "$path" ]]; then
+    print_placeholder_appeared
+    return 1
+  fi
+  smtp_owner_write . "$secrets_directory/.installing.XXXXXX" 600 "" true || return 1
+  tmp="$smtp_step_tmp"
+  # mv -nT leaves the temporary file in place when the name appeared in the
+  # meantime (newer coreutils also exit 1), so only the end state counts.
+  as_folder_owner mv -nT -- "$tmp" "$path" || true
+  if [[ -e "$tmp" || -L "$tmp" ]] || ! is_regular_non_symlink_file "$path" || [[ -s "$path" ]] || ! has_mode "$path" 600; then
+    as_folder_owner rm -f -- "$tmp" || true
+    smtp_step_tmp=""
+    print_placeholder_appeared
+    return 1
+  fi
+  smtp_step_tmp=""
+}
+
+print_placeholder_appeared() {
+  printf 'Orbit repair: restore-secret-placeholder: %s/oidc-client-secret appeared while it was being put back (a file, a link or a folder), so nothing was written over it.\n' "$PWD/$secrets_directory" >&2
+}
+
 # --- restore-transaction ----------------------------------------------------
 #
 # On any failure, every path already touched by this call is restored from
@@ -7990,6 +8051,7 @@ run_safe_batch() {
       start-services) do_start_services "$fclass" || status=$? ;;
       recreate-services) do_recreate_services || status=$? ;;
       retire-smtp-lines) do_retire_smtp_lines || status=$? ;;
+      restore-secret-placeholder) do_restore_secret_placeholder || status=$? ;;
     esac
 
     if [[ "$status" == 0 ]]; then
