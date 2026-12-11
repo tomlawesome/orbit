@@ -248,7 +248,7 @@
           <div class="pki-relay-line">
             <button type="button" class="pki-relay-copy" disabled={!addressUsable(view.relay.address)} onclick={() => view && copyRelayAddress(view.relay.address)}
                     aria-label={relayAddressLabel(view.relay.address)}><span class="pki-relay-addr">{view.relay.address}</span><small aria-hidden="true">{addressUsable(view.relay.address) ? "copy" : ""}</small></button>
-            <p class="pki-live pki-state"><i aria-hidden="true"></i><span class="ok">{view.relay.status.replace(/^connected · /u, "")}</span>{#if view.lastCaught}<span class="sep" aria-hidden="true">&nbsp;·&nbsp;</span><span class="nb">last caught {ago(view.lastCaught, view.now)}</span>{/if}</p>
+            <p class="pki-live pki-state"><i aria-hidden="true"></i><span class="ok">{view.relay.status.replace(/^connected · /u, "")}{#if view.lastCaught}<span class="sep" aria-hidden="true">&nbsp;·&nbsp;</span>{/if}</span>{#if view.lastCaught}<span class="nb">last caught {ago(view.lastCaught, view.now)}</span>{/if}</p>
           </div>
         {/if}
         <div class="pki-relay-drawer" class:open={relayOpen} id="pki-relay-drawer"><div class="pki-relay-in" inert={!relayOpen}>
@@ -448,6 +448,7 @@
   .pki-live{margin:8px 0 16px;text-align:center;font:var(--p-type-meta)/1.4 var(--mono);color:var(--ink-quiet)}
   .pki-live .ok{color:var(--ok-text);white-space:nowrap}
   .pki-live .nb{white-space:nowrap}
+  .pki-live .sep{color:var(--ink-quiet)}
   .pki-live .pki-line{display:block}
   .pki-live .pki-line + .pki-line{color:var(--ink-quiet)}
   .pki-empty-slot{margin:0;padding:12px;border:1px dashed var(--line-soft);border-radius:12px;
