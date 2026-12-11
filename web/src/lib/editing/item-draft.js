@@ -40,14 +40,20 @@ export function periodWords(months) {
   return PERIODS.find(([n]) => n === months)?.[1] ?? every(months);
 }
 
-/** Reminder days as the row reads them: `21d before · 7d before`. @param {number[]} days */
-export const remindersWords = (days) => days.map((d) => `${d}d before`).join(" · ");
+/**
+ * Reminder days as the row reads them: `21d before · 7d before`. A 0 is the
+ * member's "on the day" warning carried over from Settings: it reads so, last.
+ * @param {number[]} days
+ */
+export const remindersWords = (days) =>
+  [...days.filter((d) => d !== 0).map((d) => `${d}d before`), ...(days.includes(0) ? ["on the day"] : [])].join(" · ");
 
 /**
  * The member's own two warnings from Settings (workspace.js readReminders), as
  * days, furthest first: an unset slot takes its default on its own (first 14,
  * final 3, as the engine's effectiveReminderOffsets does), equal halves are
- * one day, and a 0 is "on the day" (kept here; the chooser has no chip for it).
+ * one day, and a 0 is "on the day" (kept here, and carried over whole when a
+ * blank item's days become its own).
  * @param {{ firstWarningDays: number | null, finalWarningDays: number | null } | null | undefined} reminders
  * @returns {number[]}
  */
@@ -67,11 +73,12 @@ export const settingsWords = (pair) =>
 
 /**
  * The reminder days a typed row holds: every number in it, furthest first,
- * once each.
+ * once each; "on the day" (remindersWords' 0) reads back as 0.
  * @param {string} text
  */
 export function remindersOf(text) {
   const days = (String(text).match(/\d+/g) ?? []).map(Number);
+  if (/on the day/iu.test(String(text))) days.push(0);
   return [...new Set(days)].sort((a, b) => b - a);
 }
 

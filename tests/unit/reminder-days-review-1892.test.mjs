@@ -243,7 +243,7 @@ describe("the chip that takes focus when the chooser opens (#1892 fix review)", 
   it("is a 0-day chip when the scale starts with one", async () => {
     await loader.mount("lib/editing/DayChips.svelte", { days: [0, 14], due: null, onpick() {} });
     await settle(4);
-    expect(tabStops()).toEqual(["0d"]);
+    expect(tabStops()).toEqual(["on the day"]); // an own 0 reads "on the day" (#2102)
   });
 
   it("is the first enabled chip when 1d is disabled at the cap", async () => {

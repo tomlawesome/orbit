@@ -415,7 +415,7 @@ describe.each(/** @type {const} */ (["desk", "phone"]))("the reminders row, on t
       expect(cardWords()).toMatch(/8 at most/u);
     });
 
-    it("a 0 in the pair has no chip, is named in words, and is dropped once the item has days of its own (7)", async () => {
+    it("a 0 in the pair has no chip, is named in words, and carries over once the item has days of its own (7)", async () => {
       const { scope } = await mount({ pairs: [{ first: 14, final: 0 }] });
       await edit(scope());
       const card = await openChooser(scope());
@@ -424,8 +424,8 @@ describe.each(/** @type {const} */ (["desk", "phone"]))("the reminders row, on t
       expect(cardWords()).toContain("on the day");
       await press(chipFor(chooser(), 30));
       expect(own(chooser())).toEqual([14, 30]);
-      expect(cardWords(), "the on-the-day warning is gone").not.toContain("on the day");
-      expect(rowValue(scope())).toBe("30d before · 14d before");
+      expect(cardWords(), "the on-the-day warning carries over (#2102)").toContain("on the day");
+      expect(rowValue(scope())).toBe("30d before · 14d before · on the day");
     });
   });
 
