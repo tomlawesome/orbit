@@ -526,7 +526,12 @@ describe("#2086 phone: the same drawer, the same start rule", () => {
   it("replaces the old relay card that showed only when nothing waited", async () => {
     await mountWith(screen());
     expect(phone().querySelector(".pki-quiet"), "the old empty-only card").toBeNull();
-    expect(text(phone())).not.toContain("relay listening · nothing waiting");
+    const card = drawerOf(pocketHandle());
+    expect(text(card), "the heading is back, inside the open drawer's card, when the queue is empty").toContain("relay listening · nothing waiting");
+    expect(text(phone()).split("relay listening · nothing waiting").length - 1, "drawn once, and only inside the drawer").toBe(1);
+    document.body.innerHTML = "";
+    await mountWith(screen({ review: [REVIEW] }));
+    expect(text(phone()), "absent when mail waits").not.toContain("relay listening · nothing waiting");
     const drawer = drawerOf(pocketHandle());
     const outside = [...phone().querySelectorAll("a")].filter((one) => /open the relay/iu.test(text(one)) && !drawer?.contains(one));
     expect(outside.length, "no relay card outside the drawer").toBe(0);
