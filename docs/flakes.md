@@ -1077,11 +1077,10 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
 
-## scripts/install.update-signals-1987.test.mjs:236 "install.sh --update: held steps, found in review (#1987 decision 9) > TERM then INT during a held docker inspect of the rollback: it runs to its end, and the run exits 143, the first signal's status" (#2100)
+## scripts/install.update-signals-1987.test.mjs:236 "install.sh --update: held steps, found in review (#1987 decision 9) > TERM then INT during a held docker inspect of the rollback: it runs to its end, and the run exits 143, the first signal's status"
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstallSignalled: the child was still producing output 30000ms after it started and was killed`. The file rerun alone on the same code passed. First sighting.
 - 2026-12-10 · !1577 c14c0080d · pipeline 7046 / fast 3/5 (job 83796, a retry) · `runInstallSignalled: the child produced no output for 20000ms and was killed` on a loaded runner; the change touches none of it. Retried as job 83813, passed. Second sighting.
-- 2026-12-11 · !1584 6850ae462 · pipeline 7132 / fast 3/5 (job 84579) · `runInstallSignalled: the child produced no output for 20000ms and was killed` on a loaded runner; the change (#2063, release image builds) touches none of it. Retried as job 84728, passed. Third sighting: #2100.
 
 ## scripts/install.update-signals-1987.test.mjs:244 "TERM and INT both pending while a held command's output is captured (held_capture): the first signal's status, 143, is kept"
 
