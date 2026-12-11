@@ -358,8 +358,11 @@ describe("what raises the scanner alert", () => {
     const fixture = await createIntegrationFixture("scanner-hold-timeout");
     vi.mocked(scanFileWithClamAv).mockResolvedValue({ status: "error", reason: "timeout" });
     vi.mocked(pingClamAv).mockResolvedValue(true);
+    // The health check has seen the scanner fail for 5 minutes, so an alert the upload wrongly raised would mail.
+    await healthCheck(async () => false, new Date(Date.now() - GRACE_MS));
     await withRequiredScanMode(async () => {
-      await upload(fixture, randomUUID());
+      expect((await upload(fixture, randomUUID())).status).toBe(202);
+      expect(alerts.started, "a timeout hold starts no alert").toHaveLength(0);
       await alertsSettled();
       expect(scannerMails()).toHaveLength(0);
     });
