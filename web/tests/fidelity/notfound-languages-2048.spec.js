@@ -20,6 +20,7 @@ import { APP } from "./pocket-states.js";
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
+/** @type {Record<string, {line: string, link: string}>} */
 const WORDS = JSON.parse(readFileSync(join(here, "../../src/lib/notfound/words.json"), "utf8"));
 const KEYS = Object.keys(WORDS);
 
@@ -29,6 +30,10 @@ const DESK = [
 ];
 const PHONE = { name: "390x844", viewport: { width: 390, height: 844 } };
 
+/**
+ * @param {import("@playwright/test").Page} page
+ * @param {{width: number, height: number}} viewport
+ */
 async function open(page, viewport) {
   await page.setViewportSize(viewport);
   await page.goto(`${APP}/some-missing-path`, { waitUntil: "load" });
@@ -36,19 +41,37 @@ async function open(page, viewport) {
   await settled(page);
 }
 
+/** @param {import("@playwright/test").Page} page */
 const row = (page) => page.getByRole("list", { name: "Languages" });
+/**
+ * @param {import("@playwright/test").Page} page
+ * @param {string} key
+ */
 const buttonFor = (page, key) => row(page).locator(`[lang="${key}"]`).first().locator("xpath=self::button | .//button").first();
+/** @param {import("@playwright/test").Page} page */
 const home = (page) => page.locator('a[href="/"]');
 
 /** Viewport-relative boxes of the three things that stand together, and the block they make. */
+/**
+ * @param {import("@playwright/test").Page} page
+ * @param {string} key
+ */
 async function boxes(page, key) {
   const line = page.getByText(WORDS[key].line, { exact: true });
-  const a = [await line.boundingBox(), await home(page).boundingBox(), await row(page).boundingBox()];
+  const a = /** @type {any[]} */ ([await line.boundingBox(), await home(page).boundingBox(), await row(page).boundingBox()]);
   expect(a.every(Boolean), `line, link and row are visible for ${key}`).toBe(true);
   return { line: a[0], link: a[1], row: a[2] };
 }
 
+/**
+ * @param {{x: number, y: number, width: number, height: number}} p
+ * @param {{x: number, y: number, width: number, height: number}} q
+ */
 const intersects = (p, q) => p.x < q.x + q.width && q.x < p.x + p.width && p.y < q.y + q.height && q.y < p.y + p.height;
+/**
+ * @param {{x: number, y: number, width: number, height: number}} p
+ * @param {{width: number, height: number}} v
+ */
 const inside = (p, v) => p.x >= -0.5 && p.y >= -0.5 && p.x + p.width <= v.width + 0.5 && p.y + p.height <= v.height + 0.5;
 
 test("switching a language reloads nothing and leaves the well's nodes the same nodes (2.3)", async ({ page }) => {
@@ -58,8 +81,9 @@ test("switching a language reloads nothing and leaves the well's nodes the same 
      only the nodes that persist are pinned, by identity: the well, its main svg, the lensed arcs,
      the sky host and its six canvases. */
   await page.evaluate(() => {
-    window.__marker = "kept";
-    window.__pinned = [
+    const w = /** @type {any} */ (window);
+    w.__marker = "kept";
+    w.__pinned = [
       document.querySelector(".world"),
       document.querySelector(".world > svg"),
       document.querySelector("#lensarcs"),
@@ -67,8 +91,9 @@ test("switching a language reloads nothing and leaves the well's nodes the same 
       ...document.querySelectorAll(".infall canvas.fall"),
     ];
   });
-  expect(await page.evaluate(() => window.__pinned.length), "the well, svg, arcs, sky host and six canvases").toBe(10);
-  expect(await page.evaluate(() => window.__pinned.every(Boolean))).toBe(true);
+  expect(await page.evaluate(() => /** @type {any} */ (window).__pinned.length), "the well, svg, arcs, sky host and six canvases").toBe(10);
+  expect(await page.evaluate(() => /** @type {any} */ (window).__pinned.every(Boolean))).toBe(true);
+  /** @type {string[]} */
   const navigations = [];
   page.on("framenavigated", (f) => navigations.push(f.url()));
 
@@ -77,10 +102,11 @@ test("switching a language reloads nothing and leaves the well's nodes the same 
   await buttonFor(page, "ar").click();
   await expect(home(page)).toHaveText(`${WORDS.ar.link} ←`);
 
-  expect(await page.evaluate(() => window.__marker), "no reload").toBe("kept");
+  expect(await page.evaluate(() => /** @type {any} */ (window).__marker), "no reload").toBe("kept");
   expect(page.url(), "no navigation, no hash").toBe(before);
   expect(navigations).toEqual([]);
   const same = await page.evaluate(() => {
+    const pinned = /** @type {any} */ (window).__pinned;
     const now = [
       document.querySelector(".world"),
       document.querySelector(".world > svg"),
@@ -88,7 +114,7 @@ test("switching a language reloads nothing and leaves the well's nodes the same 
       document.querySelector(".infall"),
       ...document.querySelectorAll(".infall canvas.fall"),
     ];
-    return now.length === window.__pinned.length && now.every((n, i) => n === window.__pinned[i] && n.isConnected);
+    return now.length === pinned.length && now.every((n, i) => n === pinned[i] && n && n.isConnected);
   });
   expect(same, "the same well and sky nodes, still in the page").toBe(true);
 });
@@ -115,7 +141,8 @@ test("the words block carries lang and, for Arabic, dir=rtl; the document's own 
 
 test("the chosen name is lit and the rest faint, and a reload opens in English (2.3, 2.6)", async ({ page }) => {
   await open(page, DESK[0].viewport);
-  const colour = (key) => buttonFor(page, key).evaluate((el) => getComputedStyle(el).color);
+  /** @param {string} key */
+  const colour = (key) => buttonFor(page, key).evaluate((/** @type {Element} */ el) => getComputedStyle(el).color);
   await buttonFor(page, "fr").click();
   await expect(buttonFor(page, "fr")).toHaveAttribute("aria-pressed", "true");
   expect(await colour("fr")).toBe("rgb(233, 237, 248)");
@@ -133,7 +160,7 @@ test("the row is reached by Tab after the link, and Enter and Space switch (2.10
   await expect(buttonFor(page, "en")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(buttonFor(page, "de")).toBeFocused();
-  const ring = await buttonFor(page, "de").evaluate((el) => getComputedStyle(el).outlineStyle);
+  const ring = await buttonFor(page, "de").evaluate((/** @type {Element} */ el) => getComputedStyle(el).outlineStyle);
   expect(ring, "a visible focus ring from the keyboard").not.toBe("none");
   await page.keyboard.press("Enter");
   await expect(buttonFor(page, "de")).toHaveAttribute("aria-pressed", "true");
@@ -147,14 +174,14 @@ test("on the phone every row button is at least 44px tall (2.7)", async ({ page 
   for (const key of KEYS) {
     const box = await buttonFor(page, key).boundingBox();
     expect(box, key).not.toBeNull();
-    expect(box.height, `${key} hit height`).toBeGreaterThanOrEqual(44);
+    expect(/** @type {{height: number}} */ (box).height, `${key} hit height`).toBeGreaterThanOrEqual(44);
   }
 });
 
 for (const size of [...DESK, PHONE]) {
   test(`nothing collides in any language at ${size.name} (2.8)`, async ({ page }) => {
     await open(page, size.viewport);
-    const horizon = await page.locator('.world circle[r="112"]').first().boundingBox();
+    const horizon = /** @type {any} */ (await page.locator('.world circle[r="112"]').first().boundingBox());
     for (const key of KEYS) {
       await buttonFor(page, key).click();
       await expect(page.getByText(WORDS[key].line, { exact: true })).toBeVisible();
@@ -173,12 +200,12 @@ for (const size of [...DESK, PHONE]) {
       };
       expect(intersects(block, horizon), `${key}: the block clears the black hole`).toBe(false);
       /* the row buttons stay apart from each other */
-      const buttons = await row(page).getByRole("button").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()));
+      const buttons = await row(page).getByRole("button").evaluateAll((/** @type {Element[]} */ els) => els.map((e) => e.getBoundingClientRect().toJSON()));
       for (let i = 0; i < buttons.length; i += 1) {
         for (let j = i + 1; j < buttons.length; j += 1) expect(intersects(buttons[i], buttons[j]), `${key}: buttons ${i} and ${j}`).toBe(false);
       }
       if (size === PHONE) {
-        const heading = await page.locator("h1").boundingBox();
+        const heading = /** @type {any} */ (await page.locator("h1").boundingBox());
         expect(heading, "the heading is on screen on the phone").not.toBeNull();
         expect(heading.y + heading.height, `${key}: the heading stays above the block`).toBeLessThanOrEqual(block.y + 0.5);
       }

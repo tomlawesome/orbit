@@ -36,9 +36,11 @@
    * is the app's: it follows the words, so it points left in a right-to-left
    * language. The choice is plain state, so it is gone on the next visit.
    */
-  const languages = Object.entries(words);
+  /** @type {Record<string, {name: string, line: string, link: string, dir?: string}>} */
+  const table = words;
+  const languages = Object.entries(table);
   let chosen = $state("en");
-  const shown = $derived(words[chosen] ?? words.en);
+  const shown = $derived(table[chosen] ?? table.en);
 
   const isNotFound = $derived(page.status === 404);
   const isServerFault = $derived(page.status >= 500);
