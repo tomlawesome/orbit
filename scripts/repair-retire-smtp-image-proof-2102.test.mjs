@@ -79,8 +79,11 @@ describe("#2102: retire-smtp-lines proves the app image before it rewrites or st
     expect(readFileSync(envPath(targetDir)).equals(envBefore)).toBe(true);
     expect(existsSync(join(targetDir, RECORD))).toBe(false);
     expect(readFileSync(secretPath(targetDir), "utf8")).toBe(FAKE_PASSWORD);
-    // The lock file is made by a run that takes it, so compare the rest of the tree.
-    const strip = (tree) => tree.split("\n").filter((line) => !line.includes("orbit-backup-restore.lock")).join("\n");
+    // The proof runs under the lock, and taking the lock makes the lock file and, where it
+    // is missing, the backups folder it lives in (as for every refusal under the lock), so
+    // compare the rest of the tree.
+    const strip = (tree) => tree.split("\n")
+      .filter((line) => !line.includes("orbit-backup-restore.lock") && !/^\.\/backups \d+ \d+ d$/.test(line)).join("\n");
     expect(strip(treeSnapshot(targetDir))).toBe(strip(treeBefore));
     // Released: a run with the matching image takes the lock and finishes.
     const again = runRepair(targetDir, EXECUTE, { ...IMPORTED, ...MACHINE });
