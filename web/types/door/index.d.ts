@@ -185,6 +185,13 @@ export const DOWN_DAWN: Profile;
 export const PROPS_UP: Prop[];
 export const UPDUR: number;
 export const DOWNDUR: number;
+/** how long the climb and the descent take on the clock, in ms */
+export const UPTIME: number;
+export const DOWNTIME: number;
+/** the clock (ms since the flight began) at which a flight shows flight time f; rev: the descent's */
+export const clockAt: (f: number, rev?: boolean) => number;
+/** the flight time a flight shows at clock c: clockAt's inverse */
+export const paced: (c: number, rev?: boolean) => number;
 export const homeProps: (homes: HomeInput[]) => Prop[];
 export const mirrored: (props: Prop[]) => Prop[];
 /** how far the docs flight rests from where it started, for a screen of this size */
