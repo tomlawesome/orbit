@@ -22,14 +22,14 @@
   import "./inbox.css";
 
   /**
-   * Inbox — the relay queue (#463), three lanes since §14 (#472). Built from
-   * design/v19/inbox.html: Filed (what the mail became) → For your review →
-   * Still reading / Failed to process, stacking to one column on a phone.
-   * Nothing enters the orbit from here without two deliberate taps (#434's
-   * protocol, shared with home's rows), and unreviewed arrivals burn up
-   * after 45 days. §15: the relay lives on the helm — its bar appears here
-   * only when the QUEUE is empty (review + reading + failed), where the
-   * address is the call to action; Filed may still hold items.
+   * Inbox — the relay queue (#463). One 760-wide column since #2086, built
+   * from design/v19/inbox-layout/round-3 (AA): the relay drawer, then what is
+   * waiting (For your review, Still reading, Failed to process, the burn-up
+   * line), then Filed. Nothing enters the orbit from here without two
+   * deliberate taps (#434's protocol, shared with home's rows), and
+   * unreviewed arrivals burn up after 45 days. The relay is always drawn, at
+   * the top; "mail waits" is the QUEUE (review + reading + failed), and Filed
+   * does not count.
    */
   /** @type {Awaited<ReturnType<typeof readInboxScreen>> | null} */
   let view = $state(null);
@@ -112,8 +112,22 @@
     return !current.review.length && !current.reading.length && !current.failed.length;
   });
 
+  /* #2086: the relay drawer starts open when nothing waits and closed when
+     mail waits, decided once by this visit's first read; a press toggles it
+     for the rest of the visit. Nothing is stored, and later reads do not move
+     it. */
+  let relayOpen = $state(false);
+  /* Set once the drawer has been closed by hand, so its line fades in then
+     and not on first paint. */
+  let relayBack = $state(false);
+  function toggleRelay() {
+    relayOpen = !relayOpen;
+    relayBack = !relayOpen;
+  }
+
   onMount(async () => {
     view = await readInboxScreen();
+    relayOpen = emptyQueue === true;
   });
 </script>
 
@@ -134,29 +148,44 @@
   </header>
 
   {#if view}
-    {#if view.filed.length || !emptyQueue}
-    <div class="lanes">
-    <div class="lane filed">
-      <div class="group">
-        <h2>Filed{view.filed.length ? ` · ${view.filed.length}` : ""}</h2>
-        {#each view.filed as entry (entry.itemId)}
-          <a class="item" href={resolve(`/home?item=${encodeURIComponent(entry.itemId)}`)}>
-            <span class="dot" style="background:var({BAND_VAR[entry.band]})" aria-hidden="true"></span>
-            <div class="flex"><b>{entry.title}</b><span>from {filedSource(entry)} · added {filedDate(/** @type {string} */ (entry.filedAt))}</span></div>
-          </a>
-        {/each}
-        {#if view.filed.length}
-          <div class="note">every item the relay has ever fed into your orbit —<br>tap one to open it; its documents ride with it</div>
-        {:else}
-          <!-- No filed route yet (#467): the lane states its own law instead. -->
-          <div class="note">nothing filed yet — approve an arrival<br>and it lands here, its documents riding with it</div>
-        {/if}
-      </div>
-    </div>
+    <div class="column">
+      <!-- #2086, design/v19/inbox-layout/round-3 (AA): the relay is the first
+           section in every state, a heading that opens a drawer holding the
+           relay card. Closed, the heading's line carries the address and the
+           relay's state. -->
+      <section class="group relay">
+        <div class="relayhead">
+          <h2><button type="button" class="handle" aria-expanded={relayOpen} aria-controls="relay-drawer" onclick={toggleRelay}>Your relay<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button></h2>
+          {#if !relayOpen}
+            <div class="closedline" class:back={relayBack}>
+              <button class="copy" disabled={!addressUsable(view.relay.address)} onclick={() => view && copyRelayAddress(view.relay.address)}
+                      aria-label={relayAddressLabel(view.relay.address)}>
+                <b>{view.relay.address}</b>
+                <small aria-hidden="true">{addressUsable(view.relay.address) ? "copy" : ""}</small>
+              </button>
+              <span class="state"><i aria-hidden="true"></i><span class="live">{view.relay.status.replace(/^connected · /u, "")}</span>{view.lastCaught ? ` · last caught ${ago(view.lastCaught, view.now)}` : ""}</span>
+            </div>
+          {/if}
+        </div>
+        <div class="drawer" class:open={relayOpen} id="relay-drawer"><div class="drawerin" inert={!relayOpen}>
+          <div class="relaybar">
+            <div class="dish" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+            <div class="alias">
+              <button class="copy" disabled={!addressUsable(view.relay.address)} onclick={() => view && copyRelayAddress(view.relay.address)}
+                      aria-label={relayAddressLabel(view.relay.address)}>
+                <b>{view.relay.address}</b>
+                <small aria-hidden="true">{addressUsable(view.relay.address) ? "click to copy" : ""}</small>
+              </button>
+              <span><span class="live">{view.relay.status}</span>{view.lastCaught ? ` · last caught ${ago(view.lastCaught, view.now)}` : ""}</span>
+            </div>
+            <a href={`${resolve("/settings")}#mail`}>your relay →</a>
+          </div>
+        </div></div>
+      </section>
 
-    <div class="lane">
+      <div class="waiting">
     {#if view.review.length}
-      <div class="group">
+      <div class="group g-review">
         <h2>For your review · {view.review.length}</h2>
         {#each view.review as receipt (receipt.id)}
           {@const flagged = papersOf(receipt).filter((paper) => paper.flagged).length}
@@ -241,12 +270,16 @@
           </div>
         {/each}
       </div>
+    {:else if emptyQueue}
+      <!-- #2086: nothing waits, so For your review says so in one dashed slot. -->
+      <div class="group g-review">
+        <h2>For your review</h2>
+        <div class="slot">the dish is listening — nothing waiting · forward a document to your relay address and it lands here</div>
+      </div>
     {/if}
-    </div><!-- /middle lane -->
 
-    <div class="lane">
     {#if view.reading.length}
-      <div class="group">
+      <div class="group g-reading">
         <h2>Still reading</h2>
         {#each view.reading as receipt (receipt.id)}
           <div class="reading">
@@ -261,7 +294,7 @@
     {/if}
 
     {#if view.failed.length}
-      <div class="group">
+      <div class="group g-failed">
         <h2>Failed to process</h2>
         {#each view.failed as failure (failure.id)}
           <div class="failed">
@@ -282,33 +315,27 @@
         {/each}
       </div>
     {/if}
-    </div><!-- /third lane -->
-    </div><!-- /lanes -->
-    {/if}
-
     {#if !emptyQueue}
       <div class="retention">unreviewed arrivals burn up after {daysWords(view.retention?.receiptDays)} · originals stay in your mailbox — Orbit only ever reads copies</div>
-    {:else}
-      <div class="quietnote">
-        <div class="dish" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
-        <p>the dish is listening — nothing waiting<br>forward a document to your relay address and it lands here</p>
-        <!-- §15: the relay wears its hat here only — with nothing in the
-             queue, the address is the call to action. Filed may still hold
-             items; what governs this is the QUEUE being empty. -->
-        <div class="relaybar">
-          <div class="dish" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
-          <div class="alias">
-            <button class="copy" disabled={!addressUsable(view.relay.address)} onclick={() => view && copyRelayAddress(view.relay.address)}
-                    aria-label={relayAddressLabel(view.relay.address)}>
-              <b>{view.relay.address}</b>
-              <small aria-hidden="true">{addressUsable(view.relay.address) ? "click to copy" : ""}</small>
-            </button>
-            <span><span class="live">{view.relay.status}</span>{view.lastCaught ? ` · last caught ${ago(view.lastCaught, view.now)}` : ""}</span>
-          </div>
-          <a href={`${resolve("/settings")}#mail`}>your relay →</a>
-        </div>
-      </div>
     {/if}
+      </div><!-- /waiting -->
+
+      <div class="group filed">
+        <h2>Filed{view.filed.length ? ` · ${view.filed.length}` : ""}</h2>
+        {#each view.filed as entry (entry.itemId)}
+          <a class="item" href={resolve(`/home?item=${encodeURIComponent(entry.itemId)}`)}>
+            <span class="dot" style="background:var({BAND_VAR[entry.band]})" aria-hidden="true"></span>
+            <div class="flex"><b>{entry.title}</b><span>from {filedSource(entry)} · added {filedDate(/** @type {string} */ (entry.filedAt))}</span></div>
+          </a>
+        {/each}
+        {#if view.filed.length}
+          <div class="note">every item the relay has ever fed into your orbit — tap one to open it; its documents ride with it</div>
+        {:else}
+          <!-- No filed route yet (#467): the section states its own law instead. -->
+          <div class="slot">nothing filed yet — approve an arrival and it lands here, its documents riding with it</div>
+        {/if}
+      </div>
+    </div><!-- /column -->
   {/if}
 </div>
 </div>

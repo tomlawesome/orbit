@@ -430,7 +430,7 @@ test("inbox: reachable via the account panel, and keyboard-navigable", async ({ 
   await expect(page).toHaveURL(/\/inbox$/);
   /* The inbox draws its queue or its empty-state relay bar only once the view
      has loaded; audit the loaded screen, not the shell. */
-  await expect(page.locator(".inbox-page .lanes, .inbox-page .quietnote").first()).toBeVisible();
+  await expect(page.locator(".inbox-page .column").first()).toBeVisible();
 
   await auditTabOrder(page, "inbox");
 });

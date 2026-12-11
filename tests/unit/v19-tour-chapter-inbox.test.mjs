@@ -10,18 +10,15 @@ import { box, namesIn, playOut, setReducedMotion, tokensOf, web } from "./v19-to
 
 /*
  * #866: chapter 7 is the door from home into the relay queue. Its selectors
- * span two real screens (home's own inbox orb, and the inbox route's three
- * lanes), so both are pinned here — the same check
+ * span two real screens (home's own inbox orb, and the inbox route's one
+ * column), so both are pinned here — the same check
  * v19-tour-chapter-arrive.test.mjs runs for chapter 1, extended the way
  * v19-tour-chapter-add.test.mjs extends it across `/home` and `/create`.
  *
- * The review and reading lanes share a plain `.lane` class with nothing else
- * to tell them apart (inbox/+page.svelte), so `SELECTORS.review` and
- * `SELECTORS.reading` reach for `:nth-of-type` — a real DOM position, not a
- * class the product has any other use for. `tokensOf` below only pins the
- * class tokens those selectors also depend on (`lanes`, `lane`); the
- * "played for real" section pins the position itself, against a fixture
- * shaped like the route's actual three-lane markup.
+ * Since #2086 the review and reading parts are sections of the one column
+ * with their own classes (`g-review`, `g-reading`), so `tokensOf` below pins
+ * those tokens against the route's markup, and the "played for real" section
+ * runs the chapter against a fixture shaped like the route's column.
  */
 
 /* The inbox orb lives on home's own screen. */
@@ -61,32 +58,34 @@ function drawHome() {
   box(document.querySelector(".inbox-orb"), { x: 1160, y: 18, w: 48, h: 48 });
 }
 
-/** Shaped exactly like inbox/+page.svelte's real markup: `.lanes` holding
- *  three sibling `.lane` divs (filed, review, reading/failed), a real
- *  `.receipt .actions button.yes` inside the review lane. `full` draws the
- *  waiting receipt; without it the lanes exist but hold nothing, same as a
- *  household with an empty queue but something already filed. */
+/** Shaped exactly like inbox/+page.svelte's real markup (#2086): one `.column`
+ *  holding the relay, the waiting sections (`.g-review`, `.g-reading`) and
+ *  `.group.filed`, a real `.receipt .actions button.yes` inside the review
+ *  section. `full` draws the waiting receipt; without it the sections exist
+ *  but hold nothing, same as a household with an empty queue but something
+ *  already filed. */
 function drawInbox({ full = true } = {}) {
   document.body.innerHTML = `
-    <div class="lanes">
-      <div class="lane filed"></div>
-      <div class="lane">
-        ${full ? '<div class="receipt"><div class="actions"><button class="yes">Add to orbit</button></div></div>' : ""}
+    <div class="column">
+      <section class="group relay"></section>
+      <div class="waiting">
+        <div class="group g-review">
+          ${full ? '<div class="receipt"><div class="actions"><button class="yes">Add to orbit</button></div></div>' : ""}
+        </div>
+        <div class="group g-reading"></div>
       </div>
-      <div class="lane"></div>
+      <div class="group filed"></div>
     </div>`;
-  box(document.querySelector(".lane.filed"), { x: 18, y: 166, w: 378, h: 194 });
-  box(document.querySelectorAll(".lane")[1], { x: 408, y: 164, w: 466, h: 292 });
-  box(document.querySelectorAll(".lane")[2], { x: 886, y: 164, w: 378, h: 152 });
+  box(document.querySelector(".group.g-review"), { x: 408, y: 164, w: 466, h: 292 });
+  box(document.querySelector(".group.g-reading"), { x: 408, y: 470, w: 466, h: 152 });
+  box(document.querySelector(".group.filed"), { x: 408, y: 640, w: 466, h: 194 });
   if (full) box(document.querySelector(".receipt .actions button.yes"), { x: 430, y: 381, w: 108, h: 48 });
 }
 
-/** A genuinely empty inbox: no `.lanes` at all (the route's own empty
- *  state, `.quietnote`) — checked directly against
- *  web/src/routes/inbox/+page.svelte, which renders no #1046-style tour
- *  hook on this branch. */
+/** A genuinely empty inbox: no waiting sections at all (a `.column` of just
+ *  the relay and Filed) — the route's own state with nothing arrived. */
 function drawEmptyInbox() {
-  document.body.innerHTML = `<div class="quietnote"></div>`;
+  document.body.innerHTML = `<div class="column"><section class="group relay"></section></div>`;
 }
 
 beforeEach(() => {
@@ -147,13 +146,13 @@ describe("the selectors chapter 7 names", () => {
     expect(INBOX_SOURCE).not.toContain("lanes-tourhook");
   });
 
-  it("keeps the three .lane divs in the mockup's own order: filed, then review, then reading/failed", () => {
-    const filed = INBOX_SOURCE.indexOf('class="lane filed"');
+  it("draws the three parts in the column (#2086): review, then reading, then Filed", () => {
     const review = INBOX_SOURCE.indexOf("<h2>For your review");
     const reading = INBOX_SOURCE.indexOf("<h2>Still reading");
-    expect(filed).toBeGreaterThan(-1);
-    expect(review).toBeGreaterThan(filed);
+    const filed = INBOX_SOURCE.indexOf('class="group filed"');
+    expect(review).toBeGreaterThan(-1);
     expect(reading).toBeGreaterThan(review);
+    expect(filed).toBeGreaterThan(reading);
   });
 });
 
@@ -348,7 +347,7 @@ describe("the chapter played for real", () => {
         route = to;
         if (to === "/inbox") {
           drawInbox({ full: true });
-          lanesBefore = document.querySelector(".lanes").outerHTML;
+          lanesBefore = document.querySelector(".column").outerHTML;
         } else {
           drawHome();
         }
@@ -358,6 +357,6 @@ describe("the chapter played for real", () => {
     clock.setPlaying(true);
     await playOut(clock, inbox.play(ctx));
     ctx.destroy();
-    expect(document.querySelector(".lanes").outerHTML).toBe(lanesBefore);
+    expect(document.querySelector(".column").outerHTML).toBe(lanesBefore);
   });
 });

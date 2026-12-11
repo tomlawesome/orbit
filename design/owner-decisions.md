@@ -421,6 +421,14 @@ as ordinary fix-both changes rather than blocking the build.
   Amended on seeing the v2 mockup: **Still reading lives in the right-hand
   lane, above Failed to process** (superseding the earlier
   below-the-review-items placement).
+  *Superseded on a desk, 2026-12-11 (on #2086, verdicts 68a and 73a): the
+  desk inbox is **one column, 760 wide and centred, at every desk width** —
+  the relay drawer, then For your review, Still reading and Failed to process
+  (a section with nothing in it is not drawn), then the burn-up line, then
+  Filed, set off by one hairline. Nothing waiting draws For your review as one
+  dashed slot; nothing filed draws Filed as one. The three lanes stand only
+  where the page was already one column. Built from
+  design/v19/inbox-layout/round-3 (AA).*
 - **The corridor spine fades out** (owner, mid-review): the manifest's
   time-spine is right, but its ends fade into the background rather than
   stopping hard; the red zone's edge-line fades in the same way.
@@ -508,6 +516,14 @@ The full open-questions list, walked in order and ruled:
   the full relay card; the inbox shows its relay bar ONLY when the queue is
   empty (the address is the call to action); administration's panel
   retitles to mail machinery and sits with operations.
+  *Superseded on the inbox, 2026-12-11 (on #2086, verdicts 69b, 73a and
+  74a): the inbox shows its relay **always**, as the first section, under a
+  "Your relay" heading that opens and closes a **drawer** holding the relay
+  card. The drawer starts open when nothing waits and closed when mail waits
+  (Filed does not count), decided by the visit's first read; a press holds for
+  that visit and nothing is remembered. Closed, the heading's line shows the
+  address with a copy control and the relay's state. The phone inbox gets the
+  same drawer.*
 - **The pack refresh is ordered**: atlas re-materialises as a printed
   thing (opaque paper panels, engraving hatch, ink planets, gold-leaf sun,
   paper grain); dawn gets a temperature story (cool-to-warm vertical

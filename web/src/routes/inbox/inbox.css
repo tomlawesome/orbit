@@ -7,15 +7,24 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
 .inbox-page{min-height:100vh}
 
 
-.inbox-page .page{position:relative;z-index:2;max-width:1400px;margin:0 auto;padding:96px 24px 120px}
+/* #2086: 760 of content at every desk width (808 less the 24px gutters). */
+.inbox-page .page{position:relative;z-index:2;max-width:808px;margin:0 auto;padding:96px 24px 120px}
 .inbox-page header.screen h1{font:600 1.625rem var(--display);letter-spacing:.01em}
 .inbox-page header.screen .sub{font:0.6875rem var(--mono);color:var(--ink-mid);margin-top:6px;letter-spacing:.04em}
 
-/* §14 (#472): three lanes on a desk — Filed → For your review → Still
-   reading / Failed to process — stacking to one column on a narrow viewport. */
-.inbox-page .lanes{display:grid;grid-template-columns:1fr 1.25fr 1fr;gap:26px;align-items:start;margin-top:26px}
-@media (max-width:1080px){.inbox-page .lanes{grid-template-columns:1fr}}
-.inbox-page .lanes .group{margin-top:0;margin-bottom:32px}
+/* #2086 (design/v19/inbox-layout/round-3, AA): one column, 760 wide and
+   centred at every desk width -- the relay drawer, what is waiting, then
+   Filed. Sections are 36px apart; Filed is the done pile, set off by 44px,
+   one hairline and 36px. */
+.inbox-page .column{max-width:760px;margin:34px auto 0}
+.inbox-page .column .group{margin-top:0;margin-bottom:36px}
+.inbox-page .column .group:last-child{margin-bottom:0}
+.inbox-page .column .retention{margin-top:-20px;text-align:left;padding-left:4px}
+.inbox-page .column > .filed{margin-top:44px;padding-top:36px;border-top:1px solid var(--line-soft)}
+.inbox-page .column .relaybar{max-width:none;margin:0}
+/* nothing waiting, or nothing filed: one dashed slot, the size of a filed row */
+.inbox-page .column .slot{border:1px dashed var(--line-soft);border-radius:12px;padding:17px 13px;
+  font:0.65625rem var(--mono);color:var(--ink-quiet)}
 .inbox-page .filed .item{display:flex;align-items:center;gap:12px;border:1px solid var(--line-soft);
      background:var(--panel);backdrop-filter:blur(8px);border-radius:12px;
      padding:11px 13px;margin-bottom:6px;cursor:pointer;
@@ -27,9 +36,8 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
 .inbox-page .filed .flex{flex:1;min-width:0}
 .inbox-page .filed .note{font:0.625rem var(--mono);color:var(--ink-quiet);margin-top:10px;line-height:1.9;padding-left:4px}
 
-/* the dish: the relay's live status, condensed from the relay screen.
-   §15 — the relay lives on the helm; the inbox shows this bar ONLY when the
-   queue is empty, where the address is the call to action (.quietnote). */
+/* the dish: the relay's live status, condensed from the relay screen. Since
+   #2086 it is the card inside the relay drawer, drawn in every state. */
 .inbox-page .relaybar{display:flex;align-items:center;gap:16px;
           background:var(--panel);backdrop-filter:blur(8px);
           border:1px solid var(--line-soft);border-radius:14px;padding:14px 18px}
@@ -123,13 +131,50 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
 
 .inbox-page .retention{margin-top:26px;text-align:center;font:0.65625rem var(--mono);
            color:var(--ink-quiet);letter-spacing:.06em;line-height:1.9}
-.inbox-page .quietnote{margin-top:60px;text-align:center}
-.inbox-page .quietnote .dish{margin:0 auto 14px}
-.inbox-page .quietnote p{font:0.75rem var(--mono);color:var(--ink-mid);line-height:2}
-.inbox-page .quietnote .relaybar{max-width:560px;margin:24px auto 0;text-align:left}
-.inbox-page .quietnote .relaybar .dish{margin:0}
 @media (prefers-reduced-motion: reduce){
   .inbox-page .dish span,.inbox-page .reading i{animation:none!important}
+}
+
+/* #2086: the relay drawer. The heading is the handle: a button with
+   aria-expanded, as the "name your own system" drawer has it (arrival.css),
+   opening the same way, by grid-template-rows 0fr -> 1fr over .3s with no
+   measured height. The chevron is maintenance's, turning when open. Closed,
+   the heading's line carries the address and the relay's state; open, the
+   card says both. */
+.inbox-page .relayhead{display:flex;align-items:center;gap:18px;min-height:28px}
+.inbox-page .relayhead h2{margin:0;padding:0;flex:none}
+.inbox-page .relay .handle{appearance:none;display:inline-flex;align-items:center;gap:8px;min-height:28px;
+  margin:0;padding:0 8px 0 4px;border:0;border-radius:8px;background:none;cursor:pointer;
+  font:inherit;line-height:1;letter-spacing:inherit;text-transform:inherit;color:var(--ink-quiet);transition:color .18s ease}
+.inbox-page .relay .handle:hover{color:var(--ink)}
+.inbox-page .relay .handle:focus-visible{outline:1.5px solid var(--accent);outline-offset:2px;color:var(--ink)}
+.inbox-page .relay .handle svg{flex:none;transition:transform .22s ease}
+.inbox-page .relay .handle[aria-expanded=true] svg{transform:rotate(180deg)}
+.inbox-page .relay .closedline{flex:1;min-width:0;display:flex;align-items:center;gap:18px}
+/* it fades in only when the drawer has just been closed by hand */
+.inbox-page .relay .closedline.back{animation:relayline .2s ease both}
+@keyframes relayline{from{opacity:0}to{opacity:1}}
+.inbox-page .relay .closedline .copy{appearance:none;display:inline-flex;align-items:center;gap:9px;min-width:0;
+  min-height:28px;margin:0;padding:0;border:0;background:none;cursor:pointer;text-align:left;line-height:1;color:inherit}
+.inbox-page .relay .closedline .copy:disabled{cursor:default}
+.inbox-page .relay .closedline .copy b{font:0.78125rem/1 var(--mono);color:var(--accent-text);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inbox-page .relay .closedline .copy small{flex:none;font:0.65625rem/1 var(--mono);color:var(--ink-quiet)}
+.inbox-page .relay .closedline .copy:hover:not(:disabled) b{text-decoration:underline}
+.inbox-page .relay .closedline .copy:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.inbox-page .relay .closedline .state{flex:none;margin-left:auto;display:inline-flex;align-items:center;
+  font:0.65625rem/1 var(--mono);color:var(--ink-mid);white-space:pre}
+.inbox-page .relay .closedline .state i{width:6px;height:6px;margin-right:7px;border-radius:50%;background:var(--ok)}
+.inbox-page .relay .closedline .state .live{color:var(--ok-text)}
+.inbox-page .relay .drawer{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}
+.inbox-page .relay .drawer.open{grid-template-rows:1fr}
+.inbox-page .relay .drawerin{min-height:0;overflow:hidden;visibility:hidden;transition:visibility 0s .3s}
+.inbox-page .relay .drawer.open .drawerin{visibility:visible;transition-delay:0s}
+.inbox-page .relay .drawerin .relaybar{margin-top:8px}
+@media (prefers-reduced-motion: reduce){
+  .inbox-page .relay .handle,.inbox-page .relay .handle svg,.inbox-page .relay .drawer,
+  .inbox-page .relay .drawerin{transition:none}
+  .inbox-page .relay .closedline{animation:none}
 }
 
 /* #1437: the duplicate line on a receipt, under the paper it is about
