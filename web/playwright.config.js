@@ -161,7 +161,10 @@ export default defineConfig({
        itself), so the WebKit projects keep it out for all of them rather
        than each spec remembering to (#1615, #1611). */
     { name: "rig-webkit-desktop", ...rig, use: { ...rig.use, browserName: "webkit", serviceWorkers: "block" } },
-    { name: "rig-webkit-phone", ...rig, use: { ...rig.use, ...devices["iPhone 15"], browserName: "webkit", serviceWorkers: "block" } },
+    /* One test at a time (#2089): on a starved CPU, several WebKit phone
+       workers at once draw a frame only every few seconds and the run's
+       tests time out; one at a time they pass. */
+    { name: "rig-webkit-phone", ...rig, workers: 1, use: { ...rig.use, ...devices["iPhone 15"], browserName: "webkit", serviceWorkers: "block" } },
   ],
   use: {
     /*
