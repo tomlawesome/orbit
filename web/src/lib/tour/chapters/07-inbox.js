@@ -38,16 +38,14 @@
  * `drawInboxReviewCard`, which needed a `.lane` to exist even on a household
  * with a truly empty inbox — gitlab.tomlawson.io/ai/orbit#1046 added exactly
  * that (`.lanes.lanes-tourhook`, three empty lanes) to serve it. That commit
- * (e78c7039) is not an ancestor of this branch: this one-take film's inbox
- * route renders NO `.lanes` at all when the queue is genuinely empty (filed
- * is empty and review/reading/failed are all empty) — it falls straight to
- * the `.quietnote` empty state instead. Checked directly against
- * web/src/routes/inbox/+page.svelte on this branch. So every lane control
- * below, and the "add" button inside the review lane, is marked `optional`
- * rather than reached for #1046's hook: a household with nothing waiting
- * plays the same beats, for the same length, with nothing lit for any of
- * them — chapter 1's own rule for a household alone in its sky, applied
- * here to a household alone in its inbox.
+ * (e78c7039) is not an ancestor of this branch, and since #2086 the inbox
+ * draws For your review and Filed in every state (a dashed slot when empty),
+ * but "Still reading" and the review card are drawn only when there is one.
+ * So every part's control below, and the "add" button inside the review
+ * part, is marked `optional` rather than reached for #1046's hook: a
+ * household with nothing waiting plays the same beats, for the same length,
+ * with nothing lit for the ones missing — chapter 1's own rule for a
+ * household alone in its sky, applied here to a household alone in its inbox.
  *
  * THE "ADD" BUTTON. The mockup presses a demo review card's own "Add to
  * orbit" button. The real one is `.receipt .actions button.yes`
@@ -153,26 +151,18 @@ export default {
        as the pocket's /create in chapter 2. Without this the first lane was
        named against an empty page: no ring, and its label at the screen's
        centre. */
-    if (pocket) await waitForReal(".pki-lane, .pki-quiet");
+    if (pocket) await waitForReal(".pki-lane");
 
-    /* The three lanes, read out by name. Desk order: filed, review, reading
-       (the mockup's own). Pocket order: review, reading, filed — the page's
-       own order (#1083 §6), one scroll down; the labels are pictures, not
-       script, so the transcript is unchanged either way. A household with
-       nothing waiting has no lanes at all, so every one of these is
+    /* The three parts, read out by name, in the page's own order on desk and
+       pocket alike (#2086): review, reading, filed. The labels are pictures,
+       not script. A part the page does not draw (no one still reading) is
        optional: the same beats play, nothing lights. */
     /** @type {{ id: string, label: string, sel: string, side: "left" | "right" | "top" | "bottom" }[]} */
-    const lanes = pocket
-      ? [
-          { id: "review", label: "For your review", sel: S.review, side: "bottom" },
-          { id: "reading", label: "Still reading", sel: S.reading, side: "top" },
-          { id: "filed", label: "Filed", sel: S.filed, side: "bottom" },
-        ]
-      : [
-          { id: "filed", label: "Filed", sel: S.filed, side: "bottom" },
-          { id: "review", label: "For your review", sel: S.review, side: "bottom" },
-          { id: "reading", label: "Still reading", sel: S.reading, side: "top" },
-        ];
+    const lanes = [
+      { id: "review", label: "For your review", sel: S.review, side: "bottom" },
+      { id: "reading", label: "Still reading", sel: S.reading, side: "top" },
+      { id: "filed", label: "Filed", sel: S.filed, side: "bottom" },
+    ];
     for (const lane of lanes) {
       const c = ctl({ sel: lane.sel, radius: pocket ? 16 : 14, optional: true });
       await goto(c, { willPress: false });

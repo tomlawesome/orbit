@@ -27,8 +27,8 @@
 
   /**
    * THE INBOX ON A PHONE (#1120, proposal §2.6). Server-rendered beside the
-   * desk's lanes and chosen by CSS (the switch at the foot), as create's and
-   * home's pockets are. The desk's three lanes stack in priority order: FOR
+   * desk's column and chosen by CSS (the switch at the foot), as create's and
+   * home's pockets are. Its sections stack in priority order: FOR
    * YOUR REVIEW, STILL READING, FAILED TO PROCESS, then FILED, under the relay
    * drawer that tops every state (#2086).
    *
@@ -247,16 +247,16 @@
         {#if !relayOpen}
           <div class="pki-relay-line">
             <button type="button" class="pki-relay-copy" disabled={!addressUsable(view.relay.address)} onclick={() => view && copyRelayAddress(view.relay.address)}
-                    aria-label={relayAddressLabel(view.relay.address)}>{view.relay.address}</button>
-            <p class="pki-live"><span class="ok">{view.relay.status.replace(/^connected · /u, "")}</span>{view.lastCaught ? ` · last caught ${ago(view.lastCaught, view.now)}` : ""}</p>
+                    aria-label={relayAddressLabel(view.relay.address)}><span class="pki-relay-addr">{view.relay.address}</span><small aria-hidden="true">{addressUsable(view.relay.address) ? "copy" : ""}</small></button>
+            <p class="pki-live pki-state"><i aria-hidden="true"></i><span class="ok">{view.relay.status.replace(/^connected · /u, "")}</span>{#if view.lastCaught} <span class="nb">· last caught {ago(view.lastCaught, view.now)}</span>{/if}</p>
           </div>
         {/if}
         <div class="pki-relay-drawer" class:open={relayOpen} id="pki-relay-drawer"><div class="pki-relay-in" inert={!relayOpen}>
           <div class="p-card proposed pki-relaycard">
-            <button type="button" class="pki-relay-copy pki-alias" disabled={!addressUsable(view.relay.address)} onclick={() => view && copyRelayAddress(view.relay.address)}
-                    aria-label={relayAddressLabel(view.relay.address)}>{view.relay.address}</button>
-            <p class="pki-live"><span class="ok">{view.relay.status}</span>{view.lastCaught ? ` · last caught ${ago(view.lastCaught, view.now)}` : ""}</p>
-            <a class="p-pill act-accent wide" href={`${resolve("/settings")}#mail`}>open the relay →</a>
+            {#if emptyQueue}<h2 class="pki-quiet-h" id="pki-quiet-h">relay listening · nothing waiting</h2>{/if}
+            <p class="pki-alias">{view.relay.address}</p>
+            <p class="pki-live"><span class="ok">{view.relay.status}</span>{#if view.lastCaught} <span class="nb">· last caught {ago(view.lastCaught, view.now)}</span>{/if}</p>
+            <a class="p-pill act-accent wide" href={`${resolve("/settings")}#mail`}>your relay →</a>
           </div>
         </div></div>
       </section>
@@ -311,7 +311,7 @@
             {/each}
           </div>
           {#if view.failed.some((one) => one.canDiscard)}
-            <p class="p-hint">tap a message to remove it</p>
+            <p class="p-hint pki-hint">tap a message to remove it</p>
           {/if}
         </section>
       {/if}
@@ -423,9 +423,10 @@
   .pki-relay-handle[aria-expanded=true] svg{transform:rotate(180deg)}
   .pki-relay-line{padding:0 2px}
   .pki-relay-line .pki-live{margin:0 0 4px;text-align:left}
-  .pki-relay-copy{appearance:none;display:flex;align-items:center;width:100%;min-height:44px;margin:0;padding:0;border:0;
-    background:none;cursor:pointer;text-align:left;color:var(--accent-text);
-    font:500 var(--p-type-meta)/1.4 var(--mono);overflow-wrap:anywhere}
+  .pki-relay-copy{appearance:none;display:flex;align-items:center;gap:9px;width:100%;min-height:44px;margin:0;padding:0;border:0;
+    background:none;cursor:pointer;text-align:left;color:var(--accent-text);font:500 var(--p-type-meta)/1.4 var(--mono)}
+  .pki-relay-addr{min-width:0;overflow-wrap:anywhere}
+  .pki-relay-copy small{flex:none;font:var(--p-type-meta)/1 var(--mono);color:var(--ink-quiet)}
   .pki-relay-copy:disabled{cursor:default}
   .pki-relay-copy:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .pki-relay-drawer{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}
@@ -433,10 +434,16 @@
   .pki-relay-in{min-height:0;overflow:hidden;visibility:hidden;transition:visibility 0s .3s}
   .pki-relay-drawer.open .pki-relay-in{visibility:visible;transition-delay:0s}
   .pki-relaycard{margin-top:4px}
-  .pki-alias{padding:0 12px;border:1px dashed color-mix(in srgb, var(--accent) 45%, var(--line-soft));border-radius:12px;
-    justify-content:center;text-align:center}
+  .pki-quiet-h{margin:0 0 12px;font:600 var(--p-type-sheet)/1.3 var(--display);color:var(--ink)}
+  .pki-alias{margin:0;padding:12px;border:1px dashed color-mix(in srgb, var(--accent) 45%, var(--line-soft));border-radius:12px;
+    font:500 var(--p-type-meta)/1.4 var(--mono);color:var(--accent-text);overflow-wrap:anywhere;text-align:center}
   .pki-live{margin:8px 0 16px;text-align:center;font:var(--p-type-meta)/1.4 var(--mono);color:var(--ink-quiet)}
   .pki-live .ok{color:var(--ok-text)}
+  .pki-live .nb{white-space:nowrap}
+  .pki-state{display:flex;flex-wrap:wrap;align-items:center;gap:0}
+  .pki-state i{width:6px;height:6px;margin-right:7px;border-radius:50%;background:var(--ok)}
+  .pki-state .ok{margin-right:.5ch}
+  .pki-hint{margin:8px 0 0 calc(var(--p-row-mark) + var(--p-row-gap))}
 
   .pki-foot{margin:28px 0 0;text-align:center;font:var(--p-type-meta)/1.7 var(--mono);color:var(--ink-quiet)}
 

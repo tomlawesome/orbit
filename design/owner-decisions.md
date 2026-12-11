@@ -421,13 +421,14 @@ as ordinary fix-both changes rather than blocking the build.
   Amended on seeing the v2 mockup: **Still reading lives in the right-hand
   lane, above Failed to process** (superseding the earlier
   below-the-review-items placement).
-  *Superseded on a desk, 2026-12-11 (on #2086, verdicts 68a and 73a): the
+  *Superseded on a desk, 2026-12-11 (on #2086, verdicts 68a, 69b, 73a and 74a): the
   desk inbox is **one column, 760 wide and centred, at every desk width** —
   the relay drawer, then For your review, Still reading and Failed to process
   (a section with nothing in it is not drawn), then the burn-up line, then
   Filed, set off by one hairline. Nothing waiting draws For your review as one
-  dashed slot; nothing filed draws Filed as one. The three lanes stand only
-  where the page was already one column. Built from
+  dashed slot; nothing filed draws Filed as one. The relay drawer (69b, 73a,
+  74a) sits first in every state, starting open when nothing waits and closed
+  when mail waits. There are no lanes on the desk. Built from
   design/v19/inbox-layout/round-3 (AA).*
 - **The corridor spine fades out** (owner, mid-review): the manifest's
   time-spine is right, but its ends fade into the background rather than

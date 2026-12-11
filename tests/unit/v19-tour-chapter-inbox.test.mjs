@@ -235,12 +235,12 @@ describe("the beats, in the mockup's order", () => {
     await inbox.play(ctx);
     const said = log.filter(([word]) => word === "callout").map(([, text, sel, side, mark]) => [text, sel, side, mark]);
     expect(said.slice(1, 4)).toEqual([
-      ["Filed", SELECTORS.DESK.filed, "bottom", "inbox-lane-filed"],
       ["For your review", SELECTORS.DESK.review, "bottom", "inbox-lane-review"],
       ["Still reading", SELECTORS.DESK.reading, "top", "inbox-lane-reading"],
+      ["Filed", SELECTORS.DESK.filed, "bottom", "inbox-lane-filed"],
     ]);
     const lanesMark = log.findIndex(([word, name]) => word === "mark" && name === "inbox-lanes");
-    const lastLaneCallout = log.findIndex(([word, text]) => word === "callout" && text === "Still reading");
+    const lastLaneCallout = log.findIndex(([word, text]) => word === "callout" && text === "Filed");
     expect(lanesMark).toBeGreaterThan(lastLaneCallout);
   });
 
@@ -248,7 +248,7 @@ describe("the beats, in the mockup's order", () => {
     const { log, ctx } = recorder();
     await inbox.play(ctx);
     const laneGotos = log.filter(([word, , willPress]) => word === "goto" && willPress === false);
-    expect(laneGotos.map(([, sel]) => sel)).toEqual([SELECTORS.DESK.filed, SELECTORS.DESK.review, SELECTORS.DESK.reading]);
+    expect(laneGotos.map(([, sel]) => sel)).toEqual([SELECTORS.DESK.review, SELECTORS.DESK.reading, SELECTORS.DESK.filed]);
   });
 
   it("marks the whole three lanes as optional controls, so a household with nothing waiting still plays the beat", async () => {
