@@ -51,8 +51,6 @@ let asker = null;
 /* a lost context where the canvas says nothing of it (OffscreenCanvas fires webglcontextlost from Firefox 125): looked
    at before every frame and every message, and told to the world as the event would have (voyage.js) */
 let lostSaid = false;
-/* the world's context lost and not restored: an ask settling meanwhile is answered not ok (as after `destroy`) */
-let dark = false;
 const backstop = () => {
   if (!glNow || lostSaid || !glNow.isContextLost()) return;
   lostSaid = true;
@@ -119,8 +117,8 @@ function bringUp() {
   const { warp, warpgl } = canvases;
   const ctx = warp.getContext("2d");
   if (!ctx || ctx.letterSpacing === undefined) return no("the 2D context has no letterSpacing");
-  warpgl.addEventListener("webglcontextlost", () => { dark = true; post({ type: "lost" }); });
-  warpgl.addEventListener("webglcontextrestored", () => { lostSaid = false; dark = false; });
+  warpgl.addEventListener("webglcontextlost", () => post({ type: "lost" }));
+  warpgl.addEventListener("webglcontextrestored", () => { lostSaid = false; });
   const mine = engine = createFlight(warp, { requestFrame: (fn) => page.frame((t) => { fn(t); drew(); }) });
   ready = true;
   post({ type: "up", ok: true, renderer: g.renderer });
@@ -142,7 +140,7 @@ function handle(m) {
   switch (m.type) {
     case "warm": {
       const { id } = m, how = { prove: m.prove !== false };
-      (m.kind === "warmDocs" ? e.warmDocs(how) : e.warm(how)).then(() => post({ type: "warmed", id, ok: !gone && !dark }), () => post({ type: "warmed", id, ok: false }));
+      (m.kind === "warmDocs" ? e.warmDocs(how) : e.warm(how)).then(() => post({ type: "warmed", id }), () => post({ type: "warmed", id }));
       break;
     }
     case "start": {
