@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 #
 # Fetches a tested commit's signed release manifest and its .sig (#2066): the
-# record_image job of a pipeline for that commit wrote them as artifacts. Used
+# record_image job of a pipeline for that commit wrote the manifest as an
+# artifact, and the sign_evidence job of the same pipeline wrote the .sig
+# (#2102); each is fetched from the job that publishes it. Used
 # by publish-channel.sh (second-parent path) and promote-stable.sh (hotfix
 # lookup), so the pipelines?sha= walk lives in one place. A hotfix branch is
 # deleted when it merges, so a branch-ref artifact URL would 404; the commit's
@@ -20,7 +22,8 @@
 # redirect is followed, so the token never goes to another host.
 #
 # With the optional fourth argument, a pipeline whose manifest names a
-# different imageDigest is skipped, and the next one is tried.
+# different imageDigest is skipped, and the next one is tried; if none
+# matches, the message names each skipped pipeline's imageDigest.
 #
 # Inputs (environment): CI_API_V4_URL, CI_PROJECT_ID.
 set -Eeuo pipefail
@@ -50,33 +53,46 @@ api_curl() {
 
 pipelines="$(api_curl "${project_api}/pipelines?sha=${commit}" 2> /dev/null)" || pipelines=""
 
-record_job_of() {
-  node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const j=JSON.parse(d).find(x=>x.name==="record_image"&&x.status==="success");if(j)process.stdout.write(String(j.id))}catch{}})' 2> /dev/null || true
+# Prints the id of the pipeline's successful job named $1, if any.
+job_of() {
+  node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const j=JSON.parse(d).find(x=>x.name===process.argv[1]&&x.status==="success");if(j)process.stdout.write(String(j.id))}catch{}})' -- "$1" 2> /dev/null || true
 }
 digest_of() {
   node -e 'try{const d=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(typeof d.imageDigest==="string"?d.imageDigest:"")}catch{}' -- "$1" 2> /dev/null || true
 }
 
 found_job=false
+skipped=()
 while IFS= read -r pipeline_id; do
   [[ "$pipeline_id" =~ ^[0-9]+$ ]] || continue
   jobs="$(api_curl "${project_api}/pipelines/${pipeline_id}/jobs?per_page=100" 2> /dev/null)" || continue
-  job_id="$(printf '%s' "$jobs" | record_job_of)"
+  job_id="$(printf '%s' "$jobs" | job_of record_image)"
   [[ "$job_id" =~ ^[0-9]+$ ]] || continue
   found_job=true
   rm -f -- "$manifest_out" "${manifest_out}.sig"
   api_curl --output "$manifest_out" "${project_api}/jobs/${job_id}/artifacts/${artifact_path}" 2> /dev/null ||
     fail "could not download the release manifest of record_image job ${job_id} for the tested commit ${commit}"
-  if [[ -n "$expected_digest" && "$(digest_of "$manifest_out")" != "$expected_digest" ]]; then
-    rm -f -- "$manifest_out"
-    continue
+  if [[ -n "$expected_digest" ]]; then
+    got_digest="$(digest_of "$manifest_out")"
+    if [[ "$got_digest" != "$expected_digest" ]]; then
+      skipped+=("pipeline ${pipeline_id}: ${got_digest:-<none>}")
+      rm -f -- "$manifest_out"
+      continue
+    fi
   fi
-  api_curl --output "${manifest_out}.sig" "${project_api}/jobs/${job_id}/artifacts/${artifact_path}.sig" 2> /dev/null ||
-    fail "could not download the .sig of the release manifest of record_image job ${job_id} for the tested commit ${commit}"
+  # The .sig comes from the same pipeline's sign_evidence job; record_image
+  # does not upload it.
+  sign_job_id="$(printf '%s' "$jobs" | job_of sign_evidence)"
+  [[ "$sign_job_id" =~ ^[0-9]+$ ]] || {
+    rm -f -- "$manifest_out"
+    fail "pipeline ${pipeline_id} of the tested commit ${commit} has a record_image manifest but no successful sign_evidence job, so the manifest's .sig cannot be fetched"
+  }
+  api_curl --output "${manifest_out}.sig" "${project_api}/jobs/${sign_job_id}/artifacts/${artifact_path}.sig" 2> /dev/null ||
+    fail "could not download the .sig of the release manifest from sign_evidence job ${sign_job_id} for the tested commit ${commit}"
   exit 0
 done < <(printf '%s' "$pipelines" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{for(const p of JSON.parse(d))console.log(p.id)}catch{}})' 2> /dev/null || true)
 
 if [[ "$found_job" == "true" ]]; then
-  fail "no pipeline of the tested commit ${commit} has a record_image manifest whose imageDigest is ${expected_digest}"
+  fail "no pipeline of the tested commit ${commit} has a record_image manifest whose imageDigest is ${expected_digest} (skipped: $(IFS=';'; printf '%s' "${skipped[*]}"))"
 fi
 fail "no successful record_image job found for the tested commit ${commit}, so its signed release manifest cannot be fetched"

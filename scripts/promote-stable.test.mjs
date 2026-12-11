@@ -1761,7 +1761,7 @@ describe("scripts/ci/promote-stable.sh verifies the release manifest's signature
     expect(verifyCalls(calls).length).toBe(0);
   });
 
-  it("branch path: the .sig is downloaded from the same artifact URL plus .sig, with the same header and options, no --location", () => {
+  it("branch path: the .sig is downloaded from the same artifact URL plus .sig, of sign_evidence, with the same header and options, no --location", () => {
     const { calls } = go("branch", manifestBody());
     const all = calls().filter((call) => call[0] === "curl");
     const manifestCall = all.find((call) => call.some((part) => part.includes("jobs/artifacts/preview/raw/") && !part.includes(".sig")));
@@ -1769,7 +1769,8 @@ describe("scripts/ci/promote-stable.sh verifies the release manifest's signature
     expect(manifestCall, JSON.stringify(all)).toBeDefined();
     expect(sigCall, JSON.stringify(all)).toBeDefined();
     const url = (call) => call.find((part) => part.startsWith("http"));
-    expect(url(sigCall)).toBe(url(manifestCall).replace("orbit-release-manifest.json", "orbit-release-manifest.json.sig"));
+    // Only sign_evidence uploads the .sig (#2102).
+    expect(url(sigCall)).toBe(url(manifestCall).replace("orbit-release-manifest.json?job=record_image", "orbit-release-manifest.json.sig?job=sign_evidence"));
     const shape = (call) => call.filter((part) => part.startsWith("-") || part.startsWith("@<"));
     expect(shape(sigCall)).toEqual(shape(manifestCall));
     expect(sigCall.some((part) => part.startsWith("@<") && part.includes(GITLAB_TOKEN))).toBe(true);
