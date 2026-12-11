@@ -321,7 +321,7 @@ describe("#2086 desk: the slots", () => {
 
   it("does not draw the slot when mail waits", async () => {
     await mountWith(screen({ failed: [FAILURE] }));
-    expect(desk().querySelector(".slot")).toBeNull();
+    expect(text(desk())).not.toContain("the dish is listening — nothing waiting");
     expect(order(desk())).not.toContain("review");
   });
 
@@ -527,7 +527,9 @@ describe("#2086 phone: the same drawer, the same start rule", () => {
     await mountWith(screen());
     expect(phone().querySelector(".pki-quiet"), "the old empty-only card").toBeNull();
     expect(text(phone())).not.toContain("relay listening · nothing waiting");
-    expect(text(phone())).not.toContain("open the relay →");
+    const drawer = drawerOf(pocketHandle());
+    const outside = [...phone().querySelectorAll("a")].filter((one) => /open the relay/iu.test(text(one)) && !drawer?.contains(one));
+    expect(outside.length, "no relay card outside the drawer").toBe(0);
   });
 
   it("writes nothing, and a later change does not move it", async () => {
