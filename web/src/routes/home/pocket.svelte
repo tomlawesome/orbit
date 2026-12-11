@@ -12,6 +12,7 @@
   import SectionKey from "$lib/SectionKey.svelte";
   import { planetFillOf, sectionColourOf } from "$lib/option-colour.js";
   import { pressKeepsChooser } from "./drawer-modes.svelte.js";
+import { scrollRowAboveSheet } from "$lib/editing/sheet-room.js";
   import { completeToday, createDrawerActs } from "./drawer-acts.svelte.js";
   import { rereadAfterLanded } from "$lib/data/landed.js";
   import { archiveCommand, statusCommand } from "$lib/data/commands.js";
@@ -627,6 +628,14 @@
       },
     };
   }
+  /* #2084: the reminders row is brought up into the room the sheet leaves */
+  $effect(() => {
+    const choosing = modes.edit.choosing;
+    if (choosing?.key !== "reminders") return;
+    const frame = requestAnimationFrame(() =>
+      scrollRowAboveSheet(choosing.from, document.querySelector(".pk-chseat .chooser")));
+    return () => cancelAnimationFrame(frame);
+  });
   /* A press off the chooser sheet puts it away: on its scrim (inside the
      seat, so this leaves it to the scrim's own click), or anywhere else
      still live, the wake's undo say. */
@@ -1121,7 +1130,8 @@
          lands on the page behind as well. Escape and close · esc are the
          keyboard's, so it needs no key handler of its own. -->
     <div class="pk-chscrim" aria-hidden="true" onclick={() => modes.closeChooser(false)}></div>
-    <ChooserCard ask={chooserAsk} layout="sheet" onpick={acts.pickChoice} onclose={() => modes.closeChooser(true)} />
+    <ChooserCard ask={chooserAsk} layout="sheet" onpick={acts.pickChoice} onclose={() => modes.closeChooser(true)}
+                 onsettings={modes.edit.choosing?.key === "reminders" ? () => modes.edit.useSettings() : undefined} />
   </div>
 {/if}
 

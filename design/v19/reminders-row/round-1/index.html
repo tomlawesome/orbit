@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit · the reminders row in edit · round 1</title>
+<style>
+  @font-face{font-family:"Inter";src:url(fonts/inter-latin-wght-normal.woff2) format("woff2");font-weight:100 900}
+  @font-face{font-family:"JetBrains Mono";src:url(fonts/jetbrains-mono-latin-wght-normal.woff2) format("woff2");font-weight:100 800}
+  body{margin:0;background:#05070d;color:#e7e9ee;font:15px/1.55 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  main{max-width:1180px;margin:0 auto;padding:36px 20px 80px}
+  h1{font-size:22px;font-weight:600;margin:0 0 6px}
+  .lede{color:#9fa6b2;max-width:70ch;margin:0 0 8px}
+  h2{font-size:17px;font-weight:600;margin:44px 0 4px;padding-top:22px;border-top:1px solid #1c2434}
+  h2 small{font:12px 'JetBrains Mono',monospace;color:#7d889b;letter-spacing:.08em;margin-left:8px}
+  .what{color:#9fa6b2;max-width:76ch;margin:0 0 18px}
+  .scene{display:grid;grid-template-columns:minmax(0,3.1fr) minmax(0,1fr);gap:16px;align-items:start;margin:0 0 30px}
+  .scene h3{grid-column:1/-1;font:13px 'JetBrains Mono',monospace;letter-spacing:.06em;color:#7dd3fc;margin:0;font-weight:400}
+  .scene h3 span{color:#7d889b}
+  .scene a{display:block;border:1px solid #1c2434;border-radius:10px;overflow:hidden;line-height:0}
+  .scene a:hover,.scene a:focus-visible{border-color:#7dd3fc;outline:none}
+  .scene img{width:100%;height:auto}
+  .scene figure{margin:0}
+  .scene figcaption{font:12px 'JetBrains Mono',monospace;color:#7d889b;margin-top:6px;line-height:1.4}
+  @media (max-width:700px){.scene{grid-template-columns:1fr}.scene .phone{max-width:260px}}
+</style>
+</head>
+<body>
+<main>
+<h1>The reminders row when editing an item · round 1</h1>
+<p class="lede">#2084. Today the row is a bare text box. Both directions make it a chosen value like the due date: it opens the Add form's day chooser, and a blank item says which warnings from Settings it will get. They differ in what the chooser shows for a blank item. Each picture opens the live page; the chips and the field work.</p>
+
+<h2>As shipped<small>as-shipped.html</small></h2>
+<p class="what">The reminders row today: a bare text box.</p>
+<section class="scene"><h3>blank <span>· What the owner saw: a line with nothing on it. Two reminders will still be sent.</span></h3>
+<figure><a href="as-shipped.html?scene=blank"><img loading="lazy" src="shots/as-shipped-blank-desk.png" alt="As shipped, blank, desktop"></a><figcaption>desktop</figcaption></figure>
+<figure class="phone"><a href="as-shipped.html?scene=blank"><img loading="lazy" src="shots/as-shipped-blank-phone.png" alt="As shipped, blank, phone"></a><figcaption>phone</figcaption></figure>
+</section>
+<section class="scene"><h3>custom days <span>· Free text: any numbers typed become days before.</span></h3>
+<figure><a href="as-shipped.html?scene=custom"><img loading="lazy" src="shots/as-shipped-custom-desk.png" alt="As shipped, custom days, desktop"></a><figcaption>desktop</figcaption></figure>
+<figure class="phone"><a href="as-shipped.html?scene=custom"><img loading="lazy" src="shots/as-shipped-custom-phone.png" alt="As shipped, custom days, phone"></a><figcaption>phone</figcaption></figure>
+</section>
+<h2>X · Settings days shown lit<small>x-settings-days-lit.html</small></h2>
+<p class="what">A blank item opens with your Settings days lit; a press makes them the item's own.</p>
+<section class="scene"><h3>reading, blank <span>· Not editing. A blank item now has a reminders row too, in the quiet ink.</span></h3>
+<figure><a href="x-settings-days-lit.html?scene=reading"><img loading="lazy" src="shots/x-settings-days-lit-reading-desk.png" alt="X · Settings days shown lit, reading, blank, desktop"></a><figcaption>desktop</figcaption></figure>
+<figure class="phone"><a href="x-settings-days-lit.html?scene=reading"><img loading="lazy" src="shots/x-settings-days-lit-reading-phone.png" alt="X · Settings days shown lit, reading, blank, phone"></a><figcaption>phone</figcaption></figure>
+</section>
+<section class="scene"><h3>editing, blank <span>· Editing. The row says where the days come from, and has the chevron of a chosen value.</span></h3>
+<figure><a href="x-settings-days-lit.html?scene=blank"><img loading="lazy" src="shots/x-settings-days-lit-blank-desk.png" alt="X · Settings days shown lit, editing, blank, desktop"></a><figcaption>desktop</figcaption></figure>
+<figure class="phone"><a href="x-settings-days-lit.html?scene=blank"><img loading="lazy" src="shots/x-settings-days-lit-blank-phone.png" alt="X · Settings days shown lit, editing, blank, phone"></a><figcaption>phone</figcaption></figure>
+</section>
+<section class="scene"><h3>blank, chooser open <span>· The Settings days are lit, edged without the fill: on, but not yet this item's own.</span></h3>
+<figure><a href="x-settings-days-lit.html?scene=blank-choosing"><img loading="lazy" src="shots/x-settings-days-lit-blank-choosing-desk.png" alt="X · Settings days shown lit, blank, chooser open, desktop"></a><figcaption>desktop</figcaption></figure>
+<figure class="phone"><a href="x-settings-days-lit.html?scene=blank-choosing"><img loading="lazy" src="shots/x-settings-days-lit-blank-choosing-phone.png" alt="X · Settings days shown lit, blank, chooser open, phone"></a><figcaption>phone</figcaption></figure>
+</section>
+<section class="scene"><h3>blank, then 30 pressed <span>· 30 is added to what was lit. The three are now this item's own; the way back is at the foot.</span></h3>
+<figure><a href="x-settings-days-lit.html?scene=first-press"><img loading="lazy" src="shots/x-settings-days-lit-first-press-desk.png" alt="X · Settings days shown lit, blank, then 30 pressed, desktop"></a><figcaption>desktop</figcaption></figure>
+<figure class="phone"><a href="x-settings-days-lit.html?scene=first-press"><img loading="lazy" src="shots/x-settings-days-lit-first-press-phone.png" alt="X · Settings days shown lit, blank, then 30 pressed, phone"></a><figcaption>phone</figcaption></figure>
+</section>
+<section class="scene"><h3>custom days <span>· An item with its own days reads as it does today.</span></h3>
+<figure><a href="x-settings-days-lit.html?scene=custom"><img loading="lazy" src="shots/x-settings-days-lit-custom-desk.png" alt="X · Settings days shown lit, custom days, desktop"></a><figcaption>desktop</figcaption></figure>
+<figure class="phone"><a href="x-settings-days-lit.html?scene=custom"><img loading="lazy" src="shots/x-settings-days-lit-custom-phone.png" alt="X · Settings days shown lit, custom days, phone"></a><figcaption>phone</figcaption></figure>
+</section>
+<section class="scene"><h3>custom days, chooser open <span>· The Add form's chooser as it is: 21 is a typed day, so it carries a cross.</span></h3>
+<figure><a href="x-settings-days-lit.html?scene=custom-choosing"><img loading="lazy" src="shots/x-settings-days-lit-custom-choosing-desk.png" alt="X · Settings days shown lit, custom days, chooser open, desktop"></a><figcaption>desktop</figcaption></figure>
+<figure class="phone"><a href="x-settings-days-lit.html?scene=custom-choosing"><img loading="lazy" src="shots/x-settings-days-lit-custom-choosing-phone.png" alt="X · Settings days shown lit, custom days, chooser open, phone"></a><figcaption>phone</figcaption></figure>
+</section>
+<h2>Y · nothing lit, a line says it<small>y-nothing-lit.html</small></h2>
+<p class="what">A blank item opens with nothing lit and a line saying your Settings warnings apply.</p>
+<section class="scene"><h3>reading, blank <span>· The same as X.</span></h3>
+<figure><a href="y-nothing-lit.html?scene=reading"><img loading="lazy" src="shots/y-nothing-lit-reading-desk.png" alt="Y · nothing lit, a line says it, reading, blank, desktop"></a><figcaption>desktop</figcaption></figure>
+<figure class="phone"><a href="y-nothing-lit.html?scene=reading"><img loading="lazy" src="shots/y-nothing-lit-reading-phone.png" alt="Y · nothing lit, a line says it, reading, blank, phone"></a><figcaption>phone</figcaption></figure>
+</section>
+<section class="scene"><h3>editing, blank <span>· The same as X.</span></h3>
+<figure><a href="y-nothing-lit.html?scene=blank"><img loading="lazy" src="shots/y-nothing-lit-blank-desk.png" alt="Y · nothing lit, a line says it, editing, blank, desktop"></a><figcaption>desktop</figcaption></figure>
+<figure class="phone"><a href="y-nothing-lit.html?scene=blank"><img loading="lazy" src="shots/y-nothing-lit-blank-phone.png" alt="Y · nothing lit, a line says it, editing, blank, phone"></a><figcaption>phone</figcaption></figure>
+</section>
+<section class="scene"><h3>blank, chooser open <span>· Nothing is lit; a line and the foot say the Settings warnings apply.</span></h3>
+<figure><a href="y-nothing-lit.html?scene=blank-choosing"><img loading="lazy" src="shots/y-nothing-lit-blank-choosing-desk.png" alt="Y · nothing lit, a line says it, blank, chooser open, desktop"></a><figcaption>desktop</figcaption></figure>
+<figure class="phone"><a href="y-nothing-lit.html?scene=blank-choosing"><img loading="lazy" src="shots/y-nothing-lit-blank-choosing-phone.png" alt="Y · nothing lit, a line says it, blank, chooser open, phone"></a><figcaption>phone</figcaption></figure>
+</section>
+<section class="scene"><h3>blank, then 30 pressed <span>· Only 30 is lit, and the line says it replaces the Settings warnings.</span></h3>
+<figure><a href="y-nothing-lit.html?scene=first-press"><img loading="lazy" src="shots/y-nothing-lit-first-press-desk.png" alt="Y · nothing lit, a line says it, blank, then 30 pressed, desktop"></a><figcaption>desktop</figcaption></figure>
+<figure class="phone"><a href="y-nothing-lit.html?scene=first-press"><img loading="lazy" src="shots/y-nothing-lit-first-press-phone.png" alt="Y · nothing lit, a line says it, blank, then 30 pressed, phone"></a><figcaption>phone</figcaption></figure>
+</section>
+<section class="scene"><h3>custom days <span>· The same as X.</span></h3>
+<figure><a href="y-nothing-lit.html?scene=custom"><img loading="lazy" src="shots/y-nothing-lit-custom-desk.png" alt="Y · nothing lit, a line says it, custom days, desktop"></a><figcaption>desktop</figcaption></figure>
+<figure class="phone"><a href="y-nothing-lit.html?scene=custom"><img loading="lazy" src="shots/y-nothing-lit-custom-phone.png" alt="Y · nothing lit, a line says it, custom days, phone"></a><figcaption>phone</figcaption></figure>
+</section>
+<section class="scene"><h3>custom days, chooser open <span>· As X, with the line saying these replace the Settings warnings.</span></h3>
+<figure><a href="y-nothing-lit.html?scene=custom-choosing"><img loading="lazy" src="shots/y-nothing-lit-custom-choosing-desk.png" alt="Y · nothing lit, a line says it, custom days, chooser open, desktop"></a><figcaption>desktop</figcaption></figure>
+<figure class="phone"><a href="y-nothing-lit.html?scene=custom-choosing"><img loading="lazy" src="shots/y-nothing-lit-custom-choosing-phone.png" alt="Y · nothing lit, a line says it, custom days, chooser open, phone"></a><figcaption>phone</figcaption></figure>
+</section>
+</main>
+</body>
+</html>

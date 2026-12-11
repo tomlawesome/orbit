@@ -20,7 +20,7 @@
    * the kit Row's `heading` on the phone).
    */
   import { longDate } from "$lib/format.js";
-  import { periodWords } from "$lib/editing/item-draft.js";
+  import { periodWords, remindersOf, remindersWords, settingsWords } from "$lib/editing/item-draft.js";
   import { sectionColourOf } from "$lib/option-colour.js";
   import { importanceWords } from "$lib/editing/importance.js";
   import { COST_LOCKED } from "$lib/data/metadata-status.js";
@@ -42,7 +42,12 @@
   const lit = $derived(modes.choosingKey);
   const section = $derived(sections.find((one) => one.id === draft?.sectionId) ?? null);
 
-  /** @param {"due" | "section" | "importance" | "months"} key @param {string} label @param {MouseEvent} event */
+  /* #2084: a blank row says whose warnings apply; with days of its own, as it always read */
+  const reminderDays = $derived(remindersOf(draft?.reminders ?? ""));
+  const reminderWords = $derived(reminderDays.length ? remindersWords(reminderDays) : settingsWords(modes.pair?.known));
+  $effect(() => { if (modes.edit.id) modes.pair?.ensure(); });
+
+  /** @param {"due" | "section" | "importance" | "months" | "reminders"} key @param {string} label @param {MouseEvent} event */
   const choose = (key, label, event) => modes.edit.choose(key, label, /** @type {HTMLElement} */ (event.currentTarget));
 
   /* One line each: Enter moves on to the next value rather than breaking
@@ -97,9 +102,11 @@
     <div class={kv}><span>reference</span>
       <b class="ed" contenteditable="plaintext-only" spellcheck="false" role="textbox" tabindex="0"
          aria-label="reference" data-ed="reference" bind:textContent={draft.reference}></b></div>
-    <div class={kv}><span>reminders</span>
-      <b class="ed" contenteditable="plaintext-only" spellcheck="false" role="textbox" tabindex="0"
-         aria-label="reminders" data-ed="reminders" bind:textContent={draft.reminders}></b></div>
+    <!-- #2084 (design/v19/reminders-row/round-1, X): a chosen value; blank, it names the member's Settings -->
+    <div class={kv} class:choosing={lit === "reminders"}><span>reminders</span>
+      <button type="button" class="pick" data-pick aria-haspopup="dialog" aria-expanded={lit === "reminders"}
+              aria-label="reminders: {reminderWords}" onclick={(event) => choose("reminders", "reminders", event)}>
+        <span class:unset={!reminderDays.length}>{reminderWords}</span>{@render chevron()}</button></div>
     {#if pocket}<h3 class="p-caps">Notes</h3>{:else}<h2>notes</h2>{/if}
     <div class="notes ed" class:ivnotes={!pocket} class:p-prose={pocket} contenteditable="plaintext-only" spellcheck="true"
        role="textbox" tabindex="0" aria-multiline="true" aria-label="notes" data-ed="notes"
@@ -158,6 +165,7 @@
   .opt{color:var(--opt-text, inherit)}
   /* round 7 S: an importance not yet chosen is a quiet value */
   .unset{color:var(--ink-quiet);font-weight:450}
+  .choosing .pick .unset{color:var(--accent-text)}
 
   /* THE POCKET'S 44px FLOOR (#1319; the token is --p-hit in
      web/src/lib/pocket/tokens.css, gated by pocket-measure.spec.js): every live value
@@ -172,6 +180,8 @@
     min-width:44px;box-sizing:border-box;box-shadow:none;
     background:linear-gradient(var(--accent),var(--accent)) left 0 bottom calc(var(--pad) - 1px)/100% 1px no-repeat}
   .pocket .pick{justify-content:flex-end}
+  /* #2084 (round 1 mock-up, `.pick>span`): a value that wraps stays right-aligned */
+  .pocket .pick>span{text-align:right}
   /* round 7 S: the importance row's value is sized outright, not by padding */
   .pocket .pick.imp{min-height:var(--p-hit)}
   .pocket .ed:not(.notes){min-width:max(4ch, 44px)}
