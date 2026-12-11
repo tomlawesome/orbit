@@ -1214,3 +1214,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-finish-rollback-1988.test.mjs "ruling S: the restore at step=data, a restore under way, and the way out (#1988) > the journey: a rollback killed during its restore, then the ..."
 
 - 2026-12-10 · !1577 c14c0080d · pipeline 7046 / fast 3/5 (job 83649) · `runInstallOnTerminal: the pty child produced no output for 20000ms and was killed` after the `yes` answer, on a loaded runner; the change touches none of it. Retried as job 83796 (failed on another flake), then 83813, passed. First sighting.
+
+## tests/unit/edit-reminders-row-2084.test.mjs:775 "the Settings read's 3 s limit covers the session lookup, on the phone > with no pair read yet, a session call that hangs from the start ends `failed` within the limit, and `try again` works"
+
+- 2026-12-10 · !1581 a9d4f54ac · pipeline 7097 / fast 1/5 (job 84338) · `gave up waiting for the card to say the Settings warnings could not be read: still loading after the 3 s limit` on a loaded runner (the shard took 749 s); the test allows 1.5 s past the 3 s limit for mount and render. The same test passed in pipeline 7111 (job 84443) on 56cbd309d, whose only change was a test listing elsewhere. First sighting.
