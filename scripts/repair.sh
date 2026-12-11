@@ -5137,7 +5137,7 @@ do_restore_compose_file() {
 # the first that fails stops it with nothing changed. Success is judged by the
 # end state only. No backup, no restart: the container skips an empty file.
 do_restore_secret_placeholder() {
-  local path="$secrets_directory/oidc-client-secret" tmp
+  local path="$secrets_directory/oidc-client-secret" tmp mv_problem
   refuse_unless_owner_writes restore-secret-placeholder "$secrets_directory" || return 1
   if ! is_real_non_symlink_directory "$secrets_directory" || ! has_mode "$secrets_directory" 700; then
     printf 'Orbit repair: restore-secret-placeholder refused, nothing was changed: %s is not a real owner-only folder.\n' "$PWD/$secrets_directory" >&2
@@ -5156,10 +5156,13 @@ do_restore_secret_placeholder() {
   # mv -nT leaves the temporary file in place when the name appeared in the
   # meantime (newer coreutils also exit 1), so only the end state counts.
   as_folder_owner mv -nT -- "$tmp" "$path" || true
+  mv_problem="$owner_step_problem"
   if [[ -e "$tmp" || -L "$tmp" ]] || ! is_regular_non_symlink_file "$path" || [[ -s "$path" ]] || ! has_mode "$path" 600; then
     as_folder_owner rm -f -- "$tmp" || true
     smtp_step_tmp=""
-    print_placeholder_appeared
+    # A move stopped by its time limit has already said so (#1858 T5); only
+    # a move that ran its course found something in the way.
+    [[ "$mv_problem" == "timed out" ]] || print_placeholder_appeared
     return 1
   fi
   smtp_step_tmp=""
