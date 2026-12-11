@@ -3775,7 +3775,6 @@ integration:
       printf 'ORBIT_IMAGE_CONTENT_ID=%s\n' "$content_id" >> build.env
       cat build.env
       docker save "$ORBIT_CI_IMAGE" -o image.tar
-      echo "saved $ORBIT_CI_IMAGE as image.tar for the later jobs to docker load"
     # The reuse verdict for the six jobs that test this image (#1060 slice 3).
     #
     # ADR-0028 section 2 puts it here rather than in `classify`: "The lookup
@@ -3865,7 +3864,7 @@ build_image_release:
     - *batch_intake_skip
     - *not_on_main_push
     - *not_scheduled
-    - if: $CI_COMMIT_BRANCH == "preview" || $CI_COMMIT_BRANCH =~ /^hotfix\//
+    - if: $CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "preview" || $CI_COMMIT_BRANCH =~ /^hotfix\//)
   artifacts:
     expire_in: 7 days
 
@@ -3893,7 +3892,7 @@ build_image:
     - *rehearsal_build_rules
     - *nightly_browsers
     - *not_scheduled
-    - if: $CI_COMMIT_BRANCH == "preview" || $CI_COMMIT_BRANCH =~ /^hotfix\//
+    - if: $CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "preview" || $CI_COMMIT_BRANCH =~ /^hotfix\//)
       when: never
     - when: on_success
   artifacts:

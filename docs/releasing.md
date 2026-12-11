@@ -879,7 +879,8 @@ When it fails, the message names the cause:
 The matrix jobs exist (#1665): `upgrade_cell` (one job per slot and shape, 15
 cells, three slots at a time) and `upgrade_cell_launcher`. They start only on
 the `dev` -> `preview` merge request (owner decision 59a) and on `hotfix/*`
-pushes, in the `acceptance` stage, after `classify` and `build_image`. `classify` fetches the
+pushes, in the `acceptance` stage, after `classify` and the build (`build_image`, or `build_image_release` on a
+push). `classify` fetches the
 tags and adds the `ORBIT_UPGRADE_*` keys to its dotenv file. The launcher job
 runs the launcher update cell (#1666) as an unprivileged user. The decision is ADR-0040.
 
