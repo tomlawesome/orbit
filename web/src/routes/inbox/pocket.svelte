@@ -256,7 +256,7 @@
             <button type="button" class="pki-relay-copy pki-alias" disabled={!addressUsable(view.relay.address)} onclick={() => view && copyRelayAddress(view.relay.address)}
                     aria-label={relayAddressLabel(view.relay.address)}>{view.relay.address}</button>
             <p class="pki-live"><span class="ok">{view.relay.status}</span>{view.lastCaught ? ` · last caught ${ago(view.lastCaught, view.now)}` : ""}</p>
-            <a class="p-pill act-accent wide" href={`${resolve("/settings")}#mail`}>your relay →</a>
+            <a class="p-pill act-accent wide" href={`${resolve("/settings")}#mail`}>open the relay →</a>
           </div>
         </div></div>
       </section>
