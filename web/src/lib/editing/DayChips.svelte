@@ -187,6 +187,8 @@
   .chip[data-from]{background:var(--panel);color:var(--ink);border-color:color-mix(in srgb,var(--accent) 62%,var(--line))}
   /* a typed day is lit and carries its cross: turning it off is removing it */
   .chip .x{color:var(--ink-quiet);margin-left:4px}
+/* an own "on the day" takes two columns of the scale, so it reads in full on one line at the row's height (#2102) */
+.chip[data-extra][data-day="0"]{grid-column:span 2;white-space:nowrap}
   .chip.nudge{animation:nudge .4s ease both}
   @keyframes nudge{30%{transform:translateX(-3px)}60%{transform:translateX(3px)}}
   /* the field: the kit's input in chip clothes, dashed as every "add your own" target is */
