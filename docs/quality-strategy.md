@@ -273,7 +273,7 @@ limit and per-job cap are set in its `config.toml` on that host, not here:
 | Tag | Jobs at once | Per job | Used for |
 |---|---|---|---|
 | `big` (gitlab-runners-01) | 2 | 8 CPUs, 18 GB | the default lane: `fast`, `sidecar_images`, `build_launcher` |
-| `light` | 4 | 6 CPUs, 6 GB | the quick policy jobs, the rig (`rig_chromium`, `rig_firefox`, `rig_webkit`, `film_webkit`, `screens_chromium`, `pocket_measure`; three workers each (the film runs one), `ORBIT_RIG_WORKERS`), `integration` |
+| `light` | 4 | 6 CPUs, 6 GB | the quick policy jobs, the rig (`rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `pocket_measure`; three workers each (the film and the WebKit phone rig run one), `ORBIT_RIG_WORKERS`), `integration` |
 | `orbit-build` (runner 8) | 2 | 8 CPUs, 16 GB | privileged; every job needing a Docker daemon (`.privileged_runner`, #811): the image build, the browser suites and the other stack jobs |
 | `docker` | 2 | 8 CPUs, 18 GB | the sibling projects' Docker jobs |
 | `orbit-signing` and the publish runners | 1 each | | `sign_evidence`, `publish_channel`, `promote_stable` |
@@ -342,12 +342,12 @@ Environment scope: `ci-read-tokens`.
 ### Browsers run at promotion and every night, not on merge requests (#1412)
 
 Owner ruling, 2026-10-22. A merge request into `dev`, and the push that lands
-it, start none of the nine browser jobs: `smoke`, `smoke_webkit`,
+it, start none of the ten browser jobs: `smoke`, `smoke_webkit`,
 `smoke_webkit_mobile`, `smoke_local_only`, `rig_chromium`, `rig_firefox`,
-`rig_webkit`, `film_webkit` and `screens_chromium` (#1615, #1692; `smoke_firefox`, `fidelity` and `fidelity_webkit`
+`rig_webkit`, `rig_webkit_phone`, `film_webkit` and `screens_chromium` (#1615, #1692, #2089; `smoke_firefox`, `fidelity` and `fidelity_webkit`
 before it). They still get the fast checks, integration, the image
-build and the non-browser journeys. `rig_chromium`, `rig_firefox`, `rig_webkit`
-and `film_webkit` run nightly and nowhere else, and nothing that publishes waits
+build and the non-browser journeys. `rig_chromium`, `rig_firefox`, `rig_webkit`,
+`rig_webkit_phone` and `film_webkit` run nightly and nowhere else, and nothing that publishes waits
 on them (owner answer 125, #1763). The other five run in full:
 
 - at promotion: the push to `preview` (and `hotfix/*`). The `dev -> preview`
@@ -408,7 +408,7 @@ Amended by ADR-0039 (owner answer 1a, 2026-11-01), as the target until
   desktop and phone plus a WebKit sliver of the sign-in journeys (entry,
   local sign-in, first-run door). Firefox and WebKit otherwise run the rig
   nightly (answer 2a; nightly only since owner answer 125, #1763).
-- The rig jobs (`rig_chromium`, `rig_firefox`, `rig_webkit`, `film_webkit`, `screens_chromium`; #1615, #1692) replace
+- The rig jobs (`rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`; #1615, #1692, #2089) replace
   the `fidelity` jobs and carry the journeys (`web/tests/rig/`, #1614) as
   well as the screens gate.
 
@@ -431,9 +431,9 @@ shares no state. The stack suite keeps two workers and the reset gate; #949's
 per-spec isolation is not built.
 
 Sharded browser jobs (#1546, design note 52876, owner decision 97a). The
-the nightly runs ten rig-lane jobs where there were four (the promotion runs
+the nightly runs seventeen rig-lane jobs where there were four (the promotion runs
 only `screens_chromium` of them since #1763):
-`rig_chromium` 3, `rig_firefox` 2, `rig_webkit` 4 and `film_webkit` 2 shards,
+`rig_chromium` 3, `rig_firefox` 2, `rig_webkit` 4, `rig_webkit_phone` 5 (#2089) and `film_webkit` 2 shards,
 plus `screens_chromium`. The shard rule: GitLab's `parallel:` gives each job
 `CI_NODE_INDEX` and `CI_NODE_TOTAL`, `web/playwright.config.js` turns them
 into Playwright's own `--shard` when the total is above one, and Playwright

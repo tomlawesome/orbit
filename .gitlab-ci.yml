@@ -224,11 +224,11 @@ workflow:
   when: never
 
 # The nightly browser run (#1412, owner ruling 2026-10-22). Browsers are slow
-# and a merge request into `dev` no longer starts any of them: the nine browser jobs
+# and a merge request into `dev` no longer starts any of them: the ten browser jobs
 # (`smoke`, `smoke_webkit`, `smoke_webkit_mobile`, `smoke_local_only`, and the
-# rig's `rig_chromium`, `rig_firefox`, `rig_webkit`, `film_webkit`, `screens_chromium`;
-# ADR-0039, #1615, #1692, #1546; the four rig jobs other than `screens_chromium` run as `parallel:` shards)
-# run here, every night on `dev`, and all but those four sharded rig jobs also at
+# rig's `rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`;
+# ADR-0039, #1615, #1692, #1546, #2089; the five rig jobs other than `screens_chromium` run as `parallel:` shards)
+# run here, every night on `dev`, and all but those five sharded rig jobs also at
 # promotion (the `preview` push; owner answer 125, #1763). The
 # nightly alone also runs `pocket_measure`, the full tap-floor measurement,
 # which never fails the pipeline (#1616).
@@ -237,7 +237,7 @@ workflow:
 # validation job. This is the one schedule that must run them, and only the
 # ones the browsers need: `classify`, `fast`, `fast_checks` (it builds the web
 # application the rig serves) and `build_image` (the image the smoke jobs test), then
-# the nine, `pocket_measure`, `backup_drill` (#1927) and `browser_report` (#1546), and `nightly_report` last. Nothing else lists
+# the ten, `pocket_measure`, `backup_drill` (#1927) and `browser_report` (#1546), and `nightly_report` last. Nothing else lists
 # it, so no other job starts.
 #
 # The owner creates the schedule (Settings > CI/CD > Schedules); nothing here
@@ -294,11 +294,11 @@ workflow:
 # `hotfix/*` and on the merge request into it alike: the fast, policy,
 # integration, image, image-scan and local-smoke jobs only, plus the launcher
 # build and install check and, on the push, the publish jobs. Put after
-# `*not_scheduled` in the ten jobs it stops: the nine browser jobs but
+# `*not_scheduled` in the eleven jobs it stops: the ten browser jobs but
 # `smoke_local_only`, and `acceptance` and `repair_journeys` (`smoke`,
 # `smoke_webkit`, `smoke_webkit_mobile`, `rig_chromium`, `rig_firefox`,
-# `rig_webkit`, `film_webkit`, `screens_chromium`, `acceptance`, `repair_journeys`); `record_image` needs
-# them as optional, the four nightly-only sharded rig jobs aside (#1763). One variable is set per event, so the two tests never
+# `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `acceptance`, `repair_journeys`); `record_image` needs
+# them as optional, the five nightly-only sharded rig jobs aside (#1763). One variable is set per event, so the two tests never
 # both match, and neither matches a schedule or a push elsewhere.
 .not_on_hotfix: &not_on_hotfix
   if: $CI_COMMIT_BRANCH =~ /^hotfix\// || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME =~ /^hotfix\//
@@ -334,7 +334,7 @@ workflow:
   - when: manual
 
 # The full browser suite (`rig_chromium`, `rig_firefox`, `rig_webkit`,
-# `film_webkit`) runs nightly and nowhere else (owner answer 125, #1763): it is
+# `rig_webkit_phone`, `film_webkit`) runs nightly and nowhere else (owner answer 125, #1763): it is
 # off the promotion's critical path, and nothing that publishes waits on it. No
 # later rule, so every other pipeline leaves these jobs out.
 .rig_nightly_rules: &rig_nightly_rules
@@ -412,7 +412,7 @@ variables:
   # a moving tag would silently change what the gate ran on.
   NODE_IMAGE: node:22-bookworm@sha256:de636e50060a9908cf40a20a50d027ed74a99b2e31d2635f3b13e9e4e5e97e74
   # The image the v19 baselines were proven against, byte for byte the pin the
-  # GitLab rig jobs (`rig_chromium`, `rig_firefox`, `rig_webkit`, `film_webkit`, `screens_chromium`) use. Any other browser build is a different
+  # GitLab rig jobs (`rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`) use. Any other browser build is a different
   # rasteriser, and then the comparison measures the runner, not the design.
   # Through the MCR cache (#1510). CI_IMAGE_CACHE_MCR is a runner-config
   # variable, so whether `image:` expands it is proven by the first pipeline.
@@ -2857,24 +2857,24 @@ flake_check:
 
 # The rig (ADR-0039 sections 1 and 4, #1615): Playwright against the web app
 # `fast_checks` built, answering its own API from fixtures (`ORBIT_FIXTURES=1`), on
-# the `light` runners with no Docker, no database and no sign-in provider. Four
-# jobs by browser engine, each in the shape the old `fidelity` job had (same
+# the `light` runners with no Docker, no database and no sign-in provider. Five
+# jobs by browser engine and device, each in the shape the old `fidelity` job had (same
 # image, gates, `needs`, reuse keying and artefacts): `rig_chromium` (desktop
-# and phone journeys), `rig_firefox` (desktop), and
-# `rig_webkit` (desktop and phone) and `film_webkit` (the phone film the old
+# and phone journeys), `rig_firefox` (desktop),
+# `rig_webkit` (desktop), `rig_webkit_phone` (phone, #2089) and `film_webkit` (the phone film the old
 # `fidelity_webkit` job ran, #1692). They replace `fidelity` and `fidelity_webkit`.
 # The Chromium pixel screens are their own job, `screens_chromium` (#1546).
 #
 # Sharded (#1546, design note 52876, owner decision 97a): each rig job is a
 # `parallel:` matrix, `rig_chromium` 3, `rig_firefox` 2, `rig_webkit` 4,
-# `film_webkit` 2, about eight minutes a shard. web/playwright.config.js turns
+# `rig_webkit_phone` 5, `film_webkit` 2, about eight minutes a shard. web/playwright.config.js turns
 # GitLab's CI_NODE_INDEX and CI_NODE_TOTAL into Playwright's own `--shard`, so
 # every `rig:*` script shards itself. The count here must equal `shards` in
 # scripts/ci/job-inputs.json: the shard (`rig_webkit 2/4`) is the unit of
 # reuse evidence. Each shard also writes a blob report that `browser_report`
 # merges.
 # Two slots cap the nightly at two rig jobs at once (#1921): `rig-slot-webkit`
-# (`rig_webkit`, `film_webkit`) and `rig-slot-chromium` (`rig_chromium`,
+# (`rig_webkit`, `rig_webkit_phone`, `film_webkit`) and `rig-slot-chromium` (`rig_chromium`,
 # `rig_firefox`, `screens_chromium`, `pocket_measure`), each a `resource_group`.
 # Shards of one job share its slot, so they run one after another. A
 # `resource_group` serialises the job across every pipeline on the project,
@@ -3010,9 +3010,10 @@ rig_firefox:
     expire_in: 7 days
     when: always
 
-# WebKit, desktop and phone, on the rig. The phone film (`pocket-webkit`, #1174,
+# WebKit desktop on the rig. The phone film (`pocket-webkit`, #1174,
 # #1175) is its own job, `film_webkit` (#1692): the two were about 22 minutes
-# each on a loaded runner, 48 together against the old 45-minute limit. Everything
+# each on a loaded runner, 48 together against the old 45-minute limit. The
+# phone rig is its own job too, `rig_webkit_phone` (#2089). Everything
 # else is `rig_chromium`'s shape; see its comments.
 rig_webkit:
   stage: acceptance
@@ -3045,10 +3046,11 @@ rig_webkit:
       pnpm install --frozen-lockfile
       pnpm --filter orbit-web exec svelte-kit sync
       node scripts/web-build-stamp.mjs check || echo "the rig will build its own copy"
-      pnpm --filter orbit-web rig:webkit
+      # The desktop project only; the phone project is `rig_webkit_phone` (#2089).
+      pnpm --filter orbit-web rig:webkit:desktop
       # Quarantined tests (agent-infra#30): run and reported, never failing the job.
       # PWTEST_BLOB_DO_NOT_REMOVE keeps the main run's blob in web/blob-report (#1546).
-      PWTEST_BLOB_DO_NOT_REMOVE=1 timeout -k 30s 8m pnpm --filter orbit-web rig:webkit:quarantine || { echo "rig_webkit: a quarantined test failed (non-blocking, capped at 8 minutes; see the issue named in the test)"; touch .quarantine-failed; }
+      PWTEST_BLOB_DO_NOT_REMOVE=1 timeout -k 30s 8m pnpm --filter orbit-web rig:webkit:desktop:quarantine || { echo "rig_webkit: a quarantined test failed (non-blocking, capped at 8 minutes; see the issue named in the test)"; touch .quarantine-failed; }
     - *reuse_evidence
     # #1447 (owner 13a): see `rig_chromium`.
     - if [ -f .quarantine-failed ]; then exit 3; fi
@@ -3109,6 +3111,57 @@ film_webkit:
       - 3
   artifacts:
     name: orbit-film-webkit
+    paths:
+      - web/test-results/
+      - web/blob-report/
+      - ci-evidence/
+    expire_in: 7 days
+    when: always
+
+# The WebKit phone rig (`rig-webkit-phone`), split out of `rig_webkit`
+# (#2089, owner verdict 8a). The project runs one test at a time (#2089), so
+# it sets no rig workers and spreads over five shards instead.
+# Everything else is `rig_webkit`'s shape, its slot included.
+rig_webkit_phone:
+  stage: acceptance
+  tags: [light]
+  resource_group: rig-slot-webkit
+  image:
+    name: $PLAYWRIGHT_IMAGE
+    pull_policy: if-not-present
+  # `rig_webkit`'s limit; five shards because one worker is slower (#2089).
+  timeout: 20m
+  parallel: 5
+  # Nightly only (owner answer 125, #1763).
+  rules: *rig_nightly_rules
+  needs: *needs_rig
+  script:
+    - *reach_helpers
+    - *resource_peak
+    - orbit_lane_admits rig_webkit_phone || exit 0
+    - *reuse_gate
+    - |
+      if [ "${ORBIT_WEB:-true}" != "true" ]; then
+        echo "skipped: no change to the v19 front end"
+        exit 0
+      fi
+      # Same preparation as `rig_chromium`.
+      npm install --global "$(node -p "require('./package.json').packageManager")"
+      pnpm install --frozen-lockfile
+      pnpm --filter orbit-web exec svelte-kit sync
+      node scripts/web-build-stamp.mjs check || echo "the rig will build its own copy"
+      pnpm --filter orbit-web rig:webkit:phone
+      # Quarantined tests (agent-infra#30): run and reported, never failing the job.
+      # PWTEST_BLOB_DO_NOT_REMOVE keeps the main run's blob in web/blob-report (#1546).
+      PWTEST_BLOB_DO_NOT_REMOVE=1 timeout -k 30s 8m pnpm --filter orbit-web rig:webkit:phone:quarantine || { echo "rig_webkit_phone: a quarantined test failed (non-blocking, capped at 8 minutes; see the issue named in the test)"; touch .quarantine-failed; }
+    - *reuse_evidence
+    # #1447 (owner 13a): see `rig_chromium`.
+    - if [ -f .quarantine-failed ]; then exit 3; fi
+  allow_failure:
+    exit_codes:
+      - 3
+  artifacts:
+    name: orbit-rig-webkit-phone
     paths:
       - web/test-results/
       - web/blob-report/
@@ -3204,6 +3257,9 @@ browser_report:
       artifacts: true
       optional: true
     - job: rig_webkit
+      artifacts: true
+      optional: true
+    - job: rig_webkit_phone
       artifacts: true
       optional: true
     - job: film_webkit
@@ -4128,7 +4184,7 @@ smoke:
 # beside `smoke` -- not inside it. Since #1614 and #1615 (ADR-0039 section 4)
 # both run only the sign-in sliver (tests/e2e/webkit-sliver-specs.txt, chosen
 # by scripts/test-frontend.sh from ORBIT_E2E_ENGINES=webkit); the rest of
-# WebKit runs on the rig (`rig_webkit`). Desktop and phone
+# WebKit runs on the rig (`rig_webkit`, `rig_webkit_phone`). Desktop and phone
 # together ran close to the same 30m limit that Firefox hit inside `smoke`
 # (#1183), so WebKit splits by device too (ORBIT_E2E_WEBKIT_DEVICES,
 # tests/e2e/playwright.config.ts) rather than sharing one job across both.

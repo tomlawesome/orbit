@@ -186,6 +186,9 @@ describe("web/package.json rig scripts", () => {
     ["rig", ["rig-desktop", "rig-phone"]],
     ["rig:firefox", ["rig-firefox"]],
     ["rig:webkit", ["rig-webkit-desktop", "rig-webkit-phone"]],
+    // #2089: one script per WebKit project, for the two CI jobs.
+    ["rig:webkit:desktop", ["rig-webkit-desktop"]],
+    ["rig:webkit:phone", ["rig-webkit-phone"]],
     ["rig:all", RIG],
   ];
   for (const [name, projects] of cases) {
