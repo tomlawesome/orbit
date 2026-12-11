@@ -100,7 +100,7 @@ const NAMED_NOT_READ = [
       "scripts/ci/job-inputs.test.mjs:171",
       "scripts/ci/job-inputs.test.mjs:192",
       "scripts/ci/job-inputs.test.mjs:209",
-      "scripts/ci/job-inputs.test.mjs:309",
+      "scripts/ci/job-inputs.test.mjs:313",
       "tests/integration/document-read-memory.test.ts:14",
     ],
     reason: "a sample path string in classifier and key tests (job-inputs.test.mjs:192 asserts fast does NOT cover it); a comment elsewhere",
