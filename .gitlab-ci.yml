@@ -1396,6 +1396,7 @@ hotfix_promotion_gate:
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "preview"
   needs: []
   variables:
