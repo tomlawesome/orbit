@@ -47,14 +47,17 @@ vi.mock("@/server/documents/scanner", async (importOriginal) => ({
   pingClamAv: vi.fn(),
 }));
 
-/* Every outage alert an upload starts (it never waits on the mail, #1421), so a test can wait for the alerts to settle instead of for a stretch of time. */
+/* Every outage alert an upload starts (it never waits on the mail, #1421), so a test can wait for the alerts to settle instead of for a stretch of time.
+   The upload reaches the alert through `alertScannerUnavailableFromUpload`, imported across the module
+   boundary, so that is the export wrapped here; `alertScannerUnavailable` is called inside its own module,
+   where a mock never sees it. The health check awaits its own alert, so it needs no tracking. */
 const alerts = vi.hoisted(() => ({ started: [] as Array<Promise<void>> }));
 vi.mock("@/server/document-maintenance/scanner-health", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/server/document-maintenance/scanner-health")>();
   return {
     ...original,
-    alertScannerUnavailable: (occurredAt: Date) => {
-      const run = original.alertScannerUnavailable(occurredAt);
+    alertScannerUnavailableFromUpload: (now: Date) => {
+      const run = original.alertScannerUnavailableFromUpload(now);
       alerts.started.push(run);
       return run;
     },
@@ -283,6 +286,7 @@ describe("the scanner health check and the administrator alert", () => {
       expect((await upload(fixture, randomUUID())).status).toBe(202);
       // The upload never waits on the mail (#1421): poll for it after the answer.
       await until("the administrator is mailed", () => scannerMails().length >= 1);
+      expect(alerts.started, "the wait sees the held upload's alert").toHaveLength(1);
       await alertsSettled();
 
       await healthCheck(async () => false, new Date());
@@ -299,6 +303,7 @@ describe("the scanner health check and the administrator alert", () => {
       expect((await upload(fixture, randomUUID())).status).toBe(202);
       expect((await upload(fixture, randomUUID())).status).toBe(202);
       // Every alert the uploads started has finished, so a (wrong) second mail would be in by now.
+      expect(alerts.started, "the wait sees each held upload's alert").toHaveLength(2);
       await alertsSettled();
       expect(scannerMails()).toHaveLength(1);
     });
@@ -371,6 +376,7 @@ describe("what raises the scanner alert", () => {
       ]);
       expect(results.slice(0, 5).map((response) => (response as Response).status)).toEqual([202, 202, 202, 202, 202]);
       await until("the administrator is mailed", () => scannerMails().length >= 1);
+      expect(alerts.started, "the wait sees each held upload's alert").toHaveLength(5);
       await alertsSettled();
       expect(scannerMails()).toHaveLength(1);
     });
