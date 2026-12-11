@@ -189,16 +189,13 @@ upstream_commit="$(isolated_git -C "$work_dir/upstream" rev-parse FETCH_HEAD)"
 short_sha="${upstream_commit:0:7}"
 log "${upstream_project} ${upstream_ref} is at ${upstream_commit}"
 
-# One source folder of orbit-site, imported on its own: its own copy, record,
-# branch prefix and merge request, so a door update and a words update never
-# share or clobber a branch (#2048). The upstream fetch above is shared. The
-# door is `required`; the 404's words are skipped, with a note, while
-# orbit-site does not publish them.
-#   import_source <label> <issue> <upstream path> <copy dir> <record file> <branch prefix> <required: yes|no>
-import_source() {
-label="$1" issue="$2" upstream_path="$3" copy_rel="$4" record_rel="$5" branch_prefix="$6" required="$7"
-copy_dir="$repo_dir/$copy_rel"
-record_file="$repo_dir/$record_rel"
+declare -A file_counts
+# Reads one upstream folder into $work_dir/new-<label> and checks it, before
+# anything is pushed. Both sources are required (#2048 R1): a missing, empty or
+# unreadable folder fails the job. The words file is also checked for shape (R2).
+#   read_source <label> <upstream path> <copy dir> <validate: yes|no>
+read_source() {
+label="$1" upstream_path="$2" validate="$4"
 mkdir -p "$work_dir/new-$label"
 file_count=0
 while IFS= read -r -d '' entry; do
@@ -224,12 +221,41 @@ while IFS= read -r -d '' entry; do
   isolated_git -C "$work_dir/upstream" cat-file blob "$object" > "$work_dir/new-$label/$rel"
   file_count=$((file_count + 1))
 done < <(isolated_git -C "$work_dir/upstream" ls-tree -r -z --full-tree "$upstream_commit" -- "${upstream_path}/")
-if [[ "$file_count" -eq 0 && "$required" == "no" ]]; then
-  log "${upstream_path}/ is not in ${upstream_project} ${upstream_ref} at ${upstream_commit}; nothing to import for the ${label}."
-  return 0
-fi
 [[ "$file_count" -gt 0 ]] || fail "${upstream_path}/ is empty or missing in ${upstream_project} ${upstream_ref} at ${upstream_commit}."
 
+if ! isolated_git -C "$work_dir/upstream" ls-tree -r -z --full-tree "$upstream_commit" -- "${upstream_path}/" > /dev/null; then
+  fail "could not read ${upstream_path}/ from ${upstream_project} ${upstream_ref} at ${upstream_commit}."
+fi
+[[ "$file_count" -gt 0 ]] || fail "${upstream_path}/ is empty or missing in ${upstream_project} ${upstream_ref} at ${upstream_commit}; the ${label} source is required, nothing was pushed."
+file_counts[$label]="$file_count"
+if [[ "$validate" == "yes" ]]; then
+  [[ -f "$work_dir/new-$label/words.json" ]] || fail "${upstream_path}/words.json is missing upstream; nothing was pushed."
+  node -e '
+    const fs = require("node:fs");
+    const bad = (m) => { process.stderr.write("import-door: words.json " + m + "; nothing was pushed.\n"); process.exit(1); };
+    let w;
+    try { w = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); } catch (e) { bad("is not valid JSON (" + e.message + ")"); }
+    if (w === null || typeof w !== "object" || Array.isArray(w)) bad("must be a JSON object keyed by language");
+    if (!Object.prototype.hasOwnProperty.call(w, "en")) bad("has no \"en\" entry");
+    for (const [k, v] of Object.entries(w)) {
+      if (v === null || typeof v !== "object" || Array.isArray(v)) bad("entry \"" + k + "\" is not an object");
+      for (const f of ["name", "line", "link"]) if (typeof v[f] !== "string") bad("entry \"" + k + "\": " + f + " must be a string");
+      if ("dir" in v && v.dir !== "rtl") bad("entry \"" + k + "\": dir, when present, must be \"rtl\"");
+    }
+  ' "$work_dir/new-$label/words.json" || exit 2
+fi
+}
+
+# One source folder of orbit-site, imported on its own: its own copy, record,
+# branch prefix and merge request, so a door update and a words update never
+# share or clobber a branch (#2048). The upstream fetch above is shared. Both
+# sources are read and checked first (read_source), so a bad one pushes nothing.
+#   import_source <label> <issue> <upstream path> <copy dir> <record file> <branch prefix>
+import_source() {
+label="$1" issue="$2" upstream_path="$3" copy_rel="$4" record_rel="$5" branch_prefix="$6"
+copy_dir="$repo_dir/$copy_rel"
+record_file="$repo_dir/$record_rel"
+file_count="${file_counts[$label]}"
 new_tree="$(door_tree_hash "$work_dir/new-$label")"
 log "${file_count} files, tree ${new_tree}"
 
@@ -384,7 +410,9 @@ log "pushed ${branch_name}; GitLab opens the merge request into ${target_branch}
 
 # The door first, then the 404's words, each from the same starting point: the
 # second branch is cut from where the checkout began, never from the first's.
+read_source door assets/door x no
+read_source "404 words" assets/notfound x yes
 start_ref="$(git -C "$repo_dir" symbolic-ref -q --short HEAD || git -C "$repo_dir" rev-parse HEAD)"
-import_source door 1371 assets/door web/src/lib/door web/src/lib/door.upstream.json chore/door-import- yes
+import_source door 1371 assets/door web/src/lib/door web/src/lib/door.upstream.json chore/door-import-
 git -C "$repo_dir" checkout -q "$start_ref"
-import_source "404 words" 2048 assets/notfound web/src/lib/notfound web/src/lib/notfound.upstream.json chore/notfound-import- no
+import_source "404 words" 2048 assets/notfound web/src/lib/notfound web/src/lib/notfound.upstream.json chore/notfound-import-

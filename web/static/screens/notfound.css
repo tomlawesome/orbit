@@ -113,6 +113,9 @@ body{background:#04070f}
   .offchart{position:static;width:auto;height:auto;margin:0 0 14px;
       overflow:visible;clip:auto;white-space:normal;text-align:center;
       font:600 var(--p-type-title)/var(--p-type-title-lh) var(--display);letter-spacing:.01em;color:var(--ink)}
+  /* a non-English language is shown (#2048 R4): the heading is read, not seen */
+  .offchart.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;
+      clip:rect(0 0 0 0);white-space:nowrap;border:0}
   .line-a{font-size:.9375rem;letter-spacing:.04em;line-height:1.4}
   .line-b{font-size:var(--p-type-meta);letter-spacing:.1em}
   .line-b a{display:inline-flex;align-items:center;justify-content:center;min-height:var(--p-hit);

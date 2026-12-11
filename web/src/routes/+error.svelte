@@ -684,13 +684,13 @@
      lines, so there it is read, not seen; on a phone it stands over them at
      28px (proposal §2.19; notfound.css). -->
 <div class="stand">
-  <h1 class="offchart">off the chart</h1>
+  <h1 class="offchart" class:sr-only={chosen !== "en"} lang="en">off the chart</h1>
   <!-- The line, the link and the language row are one block standing on the
        bottom edge (#2048), so a longer language grows it upward. Choosing a
        language only changes this component's state: nothing navigates and the
        well above is never touched. The choice is not kept. -->
   <div class="words">
-    <div class="said" lang={chosen} dir={shown.dir === "rtl" ? "rtl" : undefined}>
+    <div class="said" aria-live="polite" lang={chosen} dir={shown.dir === "rtl" ? "rtl" : undefined}>
       <div class="line-a">{shown.line}</div>
       <div class="line-b"><a href={resolve("/")}>{shown.link} {shown.dir === "rtl" ? "←" : "→"}</a></div>
     </div>
