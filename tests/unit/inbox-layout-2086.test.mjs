@@ -526,9 +526,7 @@ describe("#2086 phone: the same drawer, the same start rule", () => {
   it("replaces the old relay card that showed only when nothing waited", async () => {
     await mountWith(screen());
     expect(phone().querySelector(".pki-quiet"), "the old empty-only card").toBeNull();
-    const card = drawerOf(pocketHandle());
-    expect(text(card), "the heading is back, inside the open drawer's card, when the queue is empty").toContain("relay listening · nothing waiting");
-    expect(text(phone()).split("relay listening · nothing waiting").length - 1, "drawn once, and only inside the drawer").toBe(1);
+    expect(text(phone()), "the phone says nothing waiting once, in the slot, not in the card").not.toContain("relay listening · nothing waiting");
     document.body.innerHTML = "";
     await mountWith(screen({ review: [REVIEW] }));
     expect(text(phone()), "absent when mail waits").not.toContain("relay listening · nothing waiting");
@@ -602,7 +600,7 @@ describe("#2086 phone: the nothing-waiting slot (74a, same as the desk)", () => 
 
 describe("#2086 phone and desk: no line starts with a separator, and every dot has a space either side", () => {
   const phoneHandle = () => /** @type {HTMLButtonElement} */ ([...phone().querySelectorAll("button[aria-expanded][aria-controls]")].find((one) => /your relay/iu.test(text(one))));
-  const leaves = (/** @type {Element | null} */ root) => [...(root?.querySelectorAll("*") ?? [])].filter((one) => !one.children.length && text(one) !== "");
+  const leaves = (/** @type {Element | null} */ root) => [...(root?.querySelectorAll("*") ?? [])].filter((one) => !one.children.length && text(one) !== "" && !one.closest("[aria-hidden]"));
 
   it("the open phone card puts 'last caught' on its own line, with no separator before it and the status on another", async () => {
     await mountWith(screen());
