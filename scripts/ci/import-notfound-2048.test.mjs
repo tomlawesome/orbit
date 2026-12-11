@@ -362,6 +362,56 @@ describe("the import also takes assets/notfound/ (#2048 1.3)", () => {
   });
 });
 
+/* ------------------------------------------------------------------ R1, R2 */
+
+describe("the words source is required and checked before anything is proposed (#2048 R1, R2)", () => {
+  /** Runs the import against an upstream changed by `change`; it must fail loudly and push nothing. */
+  async function refused(change, message) {
+    const world = await deployWorld();
+    change(world.upstream);
+    const result = await runImport(world);
+    expect(result.status, ok(result)).not.toBe(0);
+    expect(result.stdout + result.stderr, "a clear message").toMatch(message);
+    expect(branchesOf(world.bare, NF_PREFIX), "no words branch").toEqual([]);
+    expect(branchesOf(world.bare, DOOR_PREFIX), "no door branch either: nothing is proposed").toEqual([]);
+    expect(pushesTo(world.bare)).toEqual([]);
+  }
+  const setWords = (text) => (dir) => commitUpstream(dir, "bad words", (d) => writeFileSync(join(d, "assets/notfound/words.json"), text));
+  const entry = { name: "English", line: "Lost.", link: "go home" };
+
+  it("R1 fails when assets/notfound/ is missing upstream, and does not skip it silently", async () => {
+    await refused((dir) => commitUpstream(dir, "no words", (d) => rmSync(join(d, "assets/notfound"), { recursive: true })), /notfound/iu);
+  });
+
+  it("R2 fails when the file is not valid JSON", async () => {
+    await refused(setWords("{ not json"), /words|json/iu);
+  });
+
+  it("R2 fails when there is no en entry", async () => {
+    await refused(setWords(JSON.stringify({ de: entry })), /\ben\b/u);
+  });
+
+  it.each(["name", "line", "link"])("R2 fails when an entry's %s is not a string", async (field) => {
+    await refused(setWords(JSON.stringify({ en: entry, de: { ...entry, [field]: 7 } })), new RegExp(`${field}|string`, "iu"));
+  });
+
+  it("R2 fails when line is not a string on the en entry", async () => {
+    await refused(setWords(JSON.stringify({ en: { ...entry, line: null } })), /line|string/iu);
+  });
+
+  it("R2 fails when dir is present and is not rtl", async () => {
+    await refused(setWords(JSON.stringify({ en: entry, ar: { ...entry, dir: "ltr" } })), /dir|rtl/iu);
+  });
+
+  it("R2 still accepts a valid file with dir rtl, and proposes it", async () => {
+    const world = await deployWorld();
+    setWords(JSON.stringify({ en: entry, ar: { ...entry, dir: "rtl" } }))(world.upstream);
+    const result = await runImport(world);
+    expect(result.status, ok(result)).toBe(0);
+    expect(branchesOf(world.bare, NF_PREFIX)).toHaveLength(1);
+  });
+});
+
 /* ------------------------------------------------------------------ 1.4 */
 
 describe("check-door-unchanged.sh also checks the words copy (#2048 1.4)", () => {

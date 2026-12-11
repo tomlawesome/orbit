@@ -54,30 +54,23 @@ const inside = (p, v) => p.x >= -0.5 && p.y >= -0.5 && p.x + p.width <= v.width 
 test("switching a language reloads nothing and leaves the well's nodes the same nodes (2.3)", async ({ page }) => {
   await open(page, DESK[0].viewport);
   const before = page.url();
+  /* The arrival removes its own still-sky and spare nodes a second or two after the art lands, so
+     only the nodes that persist are pinned, by identity: the well, its main svg, the lensed arcs,
+     the sky host and its six canvases. */
   await page.evaluate(() => {
     window.__marker = "kept";
-    const nodes = [...document.querySelectorAll(".world, .world *, .infall, .infall *")];
-    nodes.forEach((n, i) => (n.__probe = i));
-    window.__probed = nodes.length;
+    window.__pinned = [
+      document.querySelector(".world"),
+      document.querySelector(".world > svg"),
+      document.querySelector("#lensarcs"),
+      document.querySelector(".infall"),
+      ...document.querySelectorAll(".infall canvas.fall"),
+    ];
   });
+  expect(await page.evaluate(() => window.__pinned.length), "the well, svg, arcs, sky host and six canvases").toBe(10);
+  expect(await page.evaluate(() => window.__pinned.every(Boolean))).toBe(true);
   const navigations = [];
   page.on("framenavigated", (f) => navigations.push(f.url()));
-  const mutated = page.evaluate(
-    () =>
-      new Promise((resolve) => {
-        let added = 0;
-        const seen = new MutationObserver((records) => {
-          for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1 && n.closest(".world, .infall")) added += 1;
-        });
-        seen.observe(document.body, { childList: true, subtree: true });
-        window.__stopWatching = () => {
-          seen.disconnect();
-          return added;
-        };
-        resolve(true);
-      }),
-  );
-  await mutated;
 
   await buttonFor(page, "de").click();
   await expect(home(page)).toHaveText(`${WORDS.de.link} →`);
@@ -87,15 +80,17 @@ test("switching a language reloads nothing and leaves the well's nodes the same 
   expect(await page.evaluate(() => window.__marker), "no reload").toBe("kept");
   expect(page.url(), "no navigation, no hash").toBe(before);
   expect(navigations).toEqual([]);
-  const after = await page.evaluate(() => ({
-    same: [...document.querySelectorAll(".world, .world *, .infall, .infall *")].filter((n) => n.__probe !== undefined).length,
-    probed: window.__probed,
-    total: document.querySelectorAll(".world, .world *, .infall, .infall *").length,
-    added: window.__stopWatching(),
-  }));
-  expect(after.same, "every well and sky node survived").toBe(after.probed);
-  expect(after.total, "no node was added to the well or the sky").toBe(after.probed);
-  expect(after.added).toBe(0);
+  const same = await page.evaluate(() => {
+    const now = [
+      document.querySelector(".world"),
+      document.querySelector(".world > svg"),
+      document.querySelector("#lensarcs"),
+      document.querySelector(".infall"),
+      ...document.querySelectorAll(".infall canvas.fall"),
+    ];
+    return now.length === window.__pinned.length && now.every((n, i) => n === window.__pinned[i] && n.isConnected);
+  });
+  expect(same, "the same well and sky nodes, still in the page").toBe(true);
 });
 
 test("the words block carries lang and, for Arabic, dir=rtl; the document's own never change (2.4)", async ({ page }) => {
@@ -190,3 +185,23 @@ for (const size of [...DESK, PHONE]) {
     }
   });
 }
+
+test("on the phone the English-only heading is hidden once another language is chosen, and always lang=en (R4)", async ({ page }) => {
+  await open(page, PHONE.viewport);
+  const heading = page.locator("h1");
+  await expect(heading).toHaveAttribute("lang", "en");
+  const size = () => heading.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { w: r.width, h: r.height };
+  });
+  const shown = await size();
+  expect(shown.w, "visible in English").toBeGreaterThan(20);
+  await buttonFor(page, "ar").click();
+  await expect(page.getByText(WORDS.ar.line, { exact: true })).toBeVisible();
+  const hidden = await size();
+  expect(hidden.w <= 1 && hidden.h <= 1, "visually hidden, as on the desk").toBe(true);
+  await expect(heading).toHaveText("off the chart");
+  await expect(heading).toHaveAttribute("lang", "en");
+  await buttonFor(page, "en").click();
+  expect((await size()).w, "back in English it returns").toBeGreaterThan(20);
+});

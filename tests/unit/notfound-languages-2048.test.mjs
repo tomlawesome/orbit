@@ -366,6 +366,55 @@ describe("the choice is not remembered (2.6)", () => {
   });
 });
 
+describe("the swap is announced (R3)", () => {
+  it("the words block (line and link) is a polite live region, in every language", async () => {
+    const words = wordsOnDisk();
+    const m = await open();
+    for (const key of Object.keys(words)) {
+      await choose(m, key);
+      const line = elementWithText(m.target, words[key].line);
+      const live = line?.closest("[aria-live]");
+      expect(live, `a live region around the line (${key})`).not.toBeNull();
+      expect(live?.getAttribute("aria-live")).toBe("polite");
+      expect(live?.contains(home(m.target)), "the link is inside the same region").toBe(true);
+    }
+  });
+
+  it("the language row is not inside the live region", async () => {
+    const m = await open();
+    const live = elementWithText(m.target, wordsOnDisk().en.line)?.closest("[aria-live]");
+    expect(live).not.toBeNull();
+    expect(live?.contains(row(m.target))).toBe(false);
+  });
+});
+
+describe("the English-only heading (R4)", () => {
+  const state = (/** @type {Element} */ h) => JSON.stringify([...h.attributes].map((a) => [a.name, a.value]).filter(([n]) => n !== "lang").sort());
+
+  it("always carries lang=en and stays in the page, whatever language is shown", async () => {
+    const m = await open();
+    const h1 = /** @type {Element} */ (m.target.querySelector("h1"));
+    for (const key of Object.keys(wordsOnDisk())) {
+      await choose(m, key);
+      expect(m.target.querySelector("h1"), key).toBe(h1);
+      expect(h1.getAttribute("lang"), key).toBe("en");
+      expect(textOf(h1)).toBe("off the chart");
+    }
+  });
+
+  it("gains a visually-hidden state once a non-English language is chosen, and loses it back in English", async () => {
+    const m = await open();
+    const h1 = /** @type {Element} */ (m.target.querySelector("h1"));
+    const english = state(h1);
+    await choose(m, "de");
+    expect(state(h1), "a class or attribute marks it hidden").not.toBe(english);
+    await choose(m, "ar");
+    expect(state(h1)).not.toBe(english);
+    await choose(m, "en");
+    expect(state(h1)).toBe(english);
+  });
+});
+
 describe("only the 404 changes", () => {
   it("a stumble (status >= 500) has no language row", async () => {
     const { target } = await open(loader, 503);
