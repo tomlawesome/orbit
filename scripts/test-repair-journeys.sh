@@ -1708,7 +1708,7 @@ project_volumes() {
 }
 
 journey_start_loads_settings() {
-  local db_before app_before volumes_before output status=0 db_after level_now first_healthy app_started
+  local db_before app_before volumes_before output status=0 db_after level_now first_healthy app_started both_stopped_at events
 
   grep -q '^ORBIT_LOG_LEVEL=' "$target/.env-orbit" ||
     printf 'ORBIT_LOG_LEVEL=info\n' >>"$target/.env-orbit"
@@ -1739,6 +1739,7 @@ journey_start_loads_settings() {
   # Part 2: both stopped, the setting changed again.
   start_setting warn
   app_before="$(container_id orbit)"
+  both_stopped_at="$(date +%s)"
   compose stop orbit-app orbit-db >/dev/null 2>&1 || fail 'start-loads-settings: could not stop both services'
   mark_setup_done both-stopped-settings-changed
   status=0
@@ -1750,13 +1751,17 @@ journey_start_loads_settings() {
   [[ "$(container_id orbit)" != "$app_before" ]] || fail 'start-loads-settings: the app kept its old container after both were stopped'
   [[ "$(project_volumes)" == "$volumes_before" ]] ||
     fail 'start-loads-settings: a data volume was replaced by the second start'
-  # The app started only after the database was healthy: its start time is not before the database's first passing health check.
-  # The whole list is read, then its first line taken: no `| head` (#809).
-  first_healthy="$(docker inspect orbit-postgres --format '{{range .State.Health.Log}}{{if eq .ExitCode 0}}{{println .End}}{{end}}{{end}}')"
-  first_healthy="${first_healthy%%$'\n'*}"
+  # The app started only after the database was healthy: its start time is not before the database's first health pass since the restart.
+  # Read from Docker's event history, not State.Health.Log, which Docker trims to its last 5 entries.
+  # The whole list is read, then its first match taken: no `| head` (#809).
+  events="$(docker events --since "$both_stopped_at" --until "$(date +%s)" \
+    --filter container=orbit-postgres --filter event=health_status \
+    --format '{{.Action}} {{.TimeNano}}' 2>/dev/null || true)"
+  first_healthy="$(grep -m1 '^health_status: healthy ' <<<"$events" || true)"
+  first_healthy="${first_healthy##* }"
   app_started="$(docker inspect orbit --format '{{.State.StartedAt}}')"
-  [[ -n "$first_healthy" ]] || fail 'start-loads-settings: the database has no passing health check on record'
-  (( $(date -d "$app_started" +%s%N) >= $(date -d "$first_healthy" +%s%N) )) ||
+  [[ -n "$first_healthy" ]] || fail 'start-loads-settings: the database has no healthy event on record since the restart'
+  (( $(date -d "$app_started" +%s%N) >= first_healthy )) ||
     fail 'start-loads-settings: the app started before the database was healthy'
 
   # Hand the healthy deployment back on its original setting.
