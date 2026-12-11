@@ -67,13 +67,13 @@ describe("repair.sh --execute: restore-secret-placeholder in the safe batch (#20
     expectNoServiceChange(result, restartLogPath);
   });
 
-  it("E2. the same, answer n: execution declined, file still absent, nothing run", () => {
+  it("E2. the same, answer n: execution declined, file still absent, the action reported skipped", () => {
     const targetDir = folderWithoutFile();
     const restartLogPath = join(scratchDir(), "restart.log");
     const result = runOwner(targetDir, { shims: quietShims(targetDir), state: running(restartLogPath), input: "n\n" });
     const out = result.stderr + result.stdout;
     expect(result.stdout, out).toContain("execution result=declined done=0 failed=0");
-    expect(result.stdout, out).not.toContain("execute action=restore-secret-placeholder");
+    expect(result.stdout, out).toContain("execute action=restore-secret-placeholder resolves=secret-placeholder-missing result=skipped");
     expect(existsSync(secretPath(targetDir)), out).toBe(false);
     expect(stagingLeft(targetDir)).toEqual([]);
     expectNoServiceChange(result, restartLogPath);
