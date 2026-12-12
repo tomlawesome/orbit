@@ -1276,3 +1276,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/edit-reminders-row-2084.test.mjs:775 "the Settings read's 3 s limit covers the session lookup, on the desk > with no pair read yet, a session call that hangs from the start ends `failed` within the limit, and `try again` works"
 
 - 2026-12-12 · !1594 e138829fb · pipeline 7257 / fast 1/5 (job 86066) · `gave up waiting for the card to say the Settings warnings could not be read: still loading after the 3 s limit` on a loaded runner (host load about 150); the change touches none of it. The desk run of the test whose phone run has the heading above. First sighting of the desk run; fixing it is #2039.
+
+## sidecar_images job: the image cache refused the connection mid-scan
+
+- 2026-12-12 · !1591 batch-a 3863688298 · pipeline 7300 / sidecar_images (job 86536) · the image cache refused the connection part-way through the scan; the change touches none of it. Retried as job 86623, passed. First sighting.
