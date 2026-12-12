@@ -144,7 +144,7 @@ describe("runOwner breaker (#2039)", () => {
 
   it("a never-finishing repair.sh is killed by the shortened guard, then the next call throws and starts nothing", async () => {
     const { runOwner } = await load();
-    const { targetDir, shims, starts } = await folderWith("exec sleep 100000");
+    const { targetDir, shims, starts } = await folderWith("exec sleep infinity");
 
     const first = runOwner(targetDir, { shims, guardSeconds: 1 });
     expect(first.hung).toBe(true);
