@@ -339,72 +339,6 @@
     {
       "kind": "vulnerability",
       "scope": "image",
-      "id": "CVE-2026-102276",
-      "package": "brace-expansion",
-      "installedVersion": "5.0.9",
-      "owner": "Orbit maintainers",
-      "rationale": "Bundled with npm inside node:24-alpine; the 2026-10 rebuild moved it to a newer version that is still affected, and only a further rebuild replaces it. Owner granted, 2026-10-20. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
-      "trackingIssue": 794
-    },
-    {
-      "kind": "vulnerability",
-      "scope": "image",
-      "id": "CVE-2026-102278",
-      "package": "brace-expansion",
-      "installedVersion": "5.0.9",
-      "owner": "Orbit maintainers",
-      "rationale": "Bundled with npm inside node:24-alpine; the 2026-10 rebuild moved it to a newer version that is still affected, and only a further rebuild replaces it. Owner granted, 2026-10-20. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
-      "trackingIssue": 794
-    },
-    {
-      "kind": "vulnerability",
-      "scope": "image",
-      "id": "CVE-2026-19534",
-      "package": "undici",
-      "installedVersion": "6.28.0",
-      "owner": "Orbit maintainers",
-      "rationale": "Bundled with npm inside node:24-alpine; the 2026-10 rebuild moved it to a newer version that is still affected, and only a further rebuild replaces it. Owner granted, 2026-10-20. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
-      "trackingIssue": 794
-    },
-    {
-      "kind": "vulnerability",
-      "scope": "image",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-04",
-      "trackingIssue": 794,
-      "id": "CVE-2026-109869",
-      "package": "undici",
-      "installedVersion": "6.28.0",
-      "rationale": "Bundled with npm inside node:24-alpine; fixed in undici 6.29.1, but the pinned tag is still the current upstream build, so only an upstream rebuild replaces it. Owner granted, 2026-10-27. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18."
-    },
-    {
-      "kind": "vulnerability",
-      "scope": "image",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-17",
-      "trackingIssue": 1541,
-      "id": "CVE-2026-109383",
-      "package": "undici",
-      "installedVersion": "6.28.0",
-      "rationale": "Bundled with npm inside node:24-alpine, used only by tests/oidc/Dockerfile (the test sign-in provider CI stands up); not a shipped sidecar and no operator runs it. Fixed in undici 6.29.1, but no Node 24 release bundles it yet (checked 2026-10-28). Clears when scripts/sidecar-pins.mjs sync moves the pin to a rebuilt node:24-alpine (#1541). Granted so that the scan's blanket exit-3 tolerance could go (#1548), 2026-10-29. Renewed 2026-11-25 to 2026-12-11: the pinned image's tag head still carries the package (no upstream rebuild). Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
-    },
-    {
-      "kind": "vulnerability",
-      "scope": "image",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-17",
-      "trackingIssue": 1541,
-      "id": "CVE-2026-87018",
-      "package": "undici",
-      "installedVersion": "6.28.0",
-      "rationale": "Bundled with npm inside node:24-alpine, used only by tests/oidc/Dockerfile (the test sign-in provider CI stands up); not a shipped sidecar and no operator runs it. Fixed in undici 6.29.1, but no Node 24 release bundles it yet (checked 2026-10-28). Clears when scripts/sidecar-pins.mjs sync moves the pin to a rebuilt node:24-alpine (#1541). Granted so that the scan's blanket exit-3 tolerance could go (#1548), 2026-10-29. Renewed 2026-11-25 to 2026-12-11: the pinned image's tag head still carries the package (no upstream rebuild). Renewed 7 days on 2026-12-09 (owner 66a); not re-scanned at renewal, so the CI scan decides whether the finding still applies."
-    },
-    {
-      "kind": "vulnerability",
-      "scope": "image",
       "id": "CVE-2026-114938",
       "package": "openjdk-25-jre-headless",
       "owner": "Orbit maintainers",
@@ -739,30 +673,8 @@
       "owner": "Orbit maintainers",
       "expiresOn": "2026-12-17",
       "trackingIssue": 2040,
-      "installedVersion": "3.5.9-r0",
-      "rationale": "CVE-2026-124709 is an OpenSSL flaw: memory can leak while QUIC streams are handled, so a peer can make the process run out of memory. It is in Alpine's libcrypto3 3.5.9-r0 in node:24-alpine and clamav/clamav:1.5.5. None of them makes or serves QUIC connections: ClamAV uses OpenSSL for TLS and hashing only, node is not run with its experimental QUIC, and ClamAV's updater uses HTTP/3, the only QUIC path in libcurl, only when asked for it, which freshclam does not do. Fixed in Alpine 3.5.9-r2, published 2026-12-01; on that day each pinned digest is still the newest build of its tag. The orbit base image is not covered by intent: it is rebuilt and re-pinned with the fix. Owner 134a, 2026-12-01: 7 days. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies. Rechecked 2026-12-08: upstream not rebuilt; renewed 7 days (owner 47a)."
-    },
-    {
-      "kind": "vulnerability",
-      "scope": "image",
-      "id": "CVE-2026-124709",
-      "package": "libcrypto3",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-17",
-      "trackingIssue": 2040,
       "installedVersion": "3.5.9-r1",
       "rationale": "CVE-2026-124709 is an OpenSSL flaw: memory can leak while QUIC streams are handled, so a peer can make the process run out of memory. It is in Alpine's libcrypto3 3.5.9-r1 in node:24-alpine and clamav/clamav:1.5.5. None of them makes or serves QUIC connections: ClamAV uses OpenSSL for TLS and hashing only, node is not run with its experimental QUIC, and ClamAV's updater uses HTTP/3, the only QUIC path in libcurl, only when asked for it, which freshclam does not do. Fixed in Alpine 3.5.9-r2, published 2026-12-01; on that day each pinned digest is still the newest build of its tag. The orbit base image is not covered by intent: it is rebuilt and re-pinned with the fix. Owner 134a, 2026-12-01: 7 days. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies. Rechecked 2026-12-08: upstream not rebuilt; renewed 7 days (owner 47a)."
-    },
-    {
-      "kind": "vulnerability",
-      "scope": "image",
-      "id": "CVE-2026-124709",
-      "package": "libssl3",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-17",
-      "trackingIssue": 2040,
-      "installedVersion": "3.5.9-r0",
-      "rationale": "CVE-2026-124709 is an OpenSSL flaw: memory can leak while QUIC streams are handled, so a peer can make the process run out of memory. It is in Alpine's libssl3 3.5.9-r0 in node:24-alpine and clamav/clamav:1.5.5. None of them makes or serves QUIC connections: ClamAV uses OpenSSL for TLS and hashing only, node is not run with its experimental QUIC, and ClamAV's updater uses HTTP/3, the only QUIC path in libcurl, only when asked for it, which freshclam does not do. Fixed in Alpine 3.5.9-r2, published 2026-12-01; on that day each pinned digest is still the newest build of its tag. The orbit base image is not covered by intent: it is rebuilt and re-pinned with the fix. Owner 134a, 2026-12-01: 7 days. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies. Rechecked 2026-12-08: upstream not rebuilt; renewed 7 days (owner 47a)."
     },
     {
       "kind": "vulnerability",
@@ -838,30 +750,8 @@
       "owner": "Orbit maintainers",
       "expiresOn": "2026-12-17",
       "trackingIssue": 2051,
-      "installedVersion": "3.5.9-r0",
-      "rationale": "CVE-2026-107494 (HIGH) is in libcrypto3 3.5.9-r0 in node:24-alpine (test-only (tests/oidc and tests/dkim-dns; never shipped)). Fixed in 3.5.10-r0; on 2026-12-02 each pinned digest is still the newest build of its tag, so there is nothing to re-pin to. Reachability inside each image was not checked. Orbit's own image is not affected. Owner 4a, 2026-12-02 (#2051), on the terms of 134a: 7 days; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies. Rechecked 2026-12-08: upstream not rebuilt; renewed 7 days (owner 47a)."
-    },
-    {
-      "kind": "vulnerability",
-      "scope": "image",
-      "id": "CVE-2026-107494",
-      "package": "libcrypto3",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-17",
-      "trackingIssue": 2051,
       "installedVersion": "3.5.9-r1",
       "rationale": "CVE-2026-107494 (HIGH) is in libcrypto3 3.5.9-r1 in clamav/clamav:1.5.5 (the shipped malware scanner). Fixed in 3.5.10-r0; on 2026-12-02 each pinned digest is still the newest build of its tag, so there is nothing to re-pin to. Reachability inside each image was not checked. Orbit's own image is not affected. Owner 4a, 2026-12-02 (#2051), on the terms of 134a: 7 days; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies. Rechecked 2026-12-08: upstream not rebuilt; renewed 7 days (owner 47a)."
-    },
-    {
-      "kind": "vulnerability",
-      "scope": "image",
-      "id": "CVE-2026-107494",
-      "package": "libssl3",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-17",
-      "trackingIssue": 2051,
-      "installedVersion": "3.5.9-r0",
-      "rationale": "CVE-2026-107494 (HIGH) is in libssl3 3.5.9-r0 in node:24-alpine (test-only (tests/oidc and tests/dkim-dns; never shipped)). Fixed in 3.5.10-r0; on 2026-12-02 each pinned digest is still the newest build of its tag, so there is nothing to re-pin to. Reachability inside each image was not checked. Orbit's own image is not affected. Owner 4a, 2026-12-02 (#2051), on the terms of 134a: 7 days; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship; not re-scanned at renewal, so the CI scan decides whether the finding still applies. Rechecked 2026-12-08: upstream not rebuilt; renewed 7 days (owner 47a)."
     },
     {
       "kind": "vulnerability",
@@ -1679,6 +1569,28 @@
     },
     {
       "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libldap-common",
+      "installedVersion": "2.6.10+dfsg-1ubuntu5",
+      "availableVersion": "2.6.13+dfsg-0ubuntu0.26.04.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libldap-common 2.6.13+dfsg-0ubuntu0.26.04.1 (an OpenLDAP update from Ubuntu's resolute-updates); on 2026-12-12 the pin is the newest build of the tag. Owner answer 5a (2026-12-11, #2094: further package updates in the Tika and Ollama images are covered until 2026-12-17, each with its own named entry): named exception to 2026-12-17; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
+      "image": "apache/tika:4.2.0-2-full",
+      "package": "libldap2",
+      "installedVersion": "2.6.10+dfsg-1ubuntu5",
+      "availableVersion": "2.6.13+dfsg-0ubuntu0.26.04.1",
+      "owner": "Orbit maintainers",
+      "expiresOn": "2026-12-17",
+      "trackingIssue": 2094,
+      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libldap2 2.6.13+dfsg-0ubuntu0.26.04.1 (an OpenLDAP update from Ubuntu's resolute-updates); on 2026-12-12 the pin is the newest build of the tag. Owner answer 5a (2026-12-11, #2094: further package updates in the Tika and Ollama images are covered until 2026-12-17, each with its own named entry): named exception to 2026-12-17; remove once upstream rebuilds and the pin is synced."
+    },
+    {
+      "kind": "stale-package",
       "image": "ollama/ollama:0.40.21",
       "package": "libgfortran5",
       "installedVersion": "14.2.0-4ubuntu2~24.04.1",
@@ -2216,8 +2128,8 @@
     {
       "name": "Node.js build and runtime",
       "tag": "node:24-alpine",
-      "reference": "node:24-alpine@sha256:799beaca4211c16c8f7f2694f74cb730473e3eb1828521ffbd3cc618d3db7b22",
-      "indexDigest": "sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54",
+      "reference": "node:24-alpine@sha256:f20c179292581ef2924be1cd1ccbde34a37d485fe5fa4abeca0cb703c3b20b53",
+      "indexDigest": "sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4",
       "platform": "linux/amd64",
       "locations": [
         "tests/oidc/Dockerfile",
@@ -2228,7 +2140,7 @@
       "license": "MIT",
       "licenseSource": "https://github.com/nodejs/docker-node/blob/main/LICENSE",
       "updateOwner": "Orbit maintainers",
-      "resolvedOn": "2026-12-01",
+      "resolvedOn": "2026-12-12",
       "reviewBy": "2027-01-31"
     },
     {
