@@ -16,7 +16,7 @@ import { makeFixture, scratchDir } from "./repair-test-harness.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
-// #1933 (owner 77a): a stall case is judged by its events, not by how long repair took; restore()'s 40 s cap only
+// #1933 (owner 77a): a stall case is judged by its events, not by how long repair took; runOwner's house hang guard (#2039, 85a) only
 // catches a real hang. 5 s, not 2: the limit is every owner step's, and at 2 s a step that does not stall could
 // overrun on a loaded runner (#1928). The flood case stalls nothing and runs under the default limit.
 const STALL_SECONDS = 5;
@@ -82,7 +82,7 @@ describe("#1887 R1: the directory compare runs diff -r as the owner, under the o
       try {
         const result = restore(shims, folder, kind === "stop" ? { env: LIMIT } : {});
         expect(setprivNaming(shims, DIFF_AS_OWNER), "diff -r never went through setpriv").not.toEqual([]);
-        expect(result.hung, "repair was still running after the test's own cap").toBe(false);
+        expect(result.hung, "repair was still running at the hang guard").toBe(false);
         if (kind === "stop") expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
         if (kind === "stop") expectShimEnded(shims, STALL_SECONDS);
         expect(result.stderr, "a diff that did not finish was compared as the same").not.toMatch(SAME_LINE);

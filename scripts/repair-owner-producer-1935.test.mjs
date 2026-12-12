@@ -69,7 +69,7 @@ function rotate(shims, folder, options = {}) {
 }
 
 function expectRotated(result, shims, folder) {
-  expect(result.hung, `repair was still running after the test's own cap:\n${result.stderr.slice(0, 600)}`).toBe(false);
+  expect(result.hung, `repair was still running at the hang guard:\n${result.stderr.slice(0, 600)}`).toBe(false);
   expect(result.stderr, "the checkpoint was reported as failed").not.toMatch(CHECKPOINT_FAILED);
   expect(result.stdout, result.stderr.slice(0, 1500)).toContain(DONE);
   expect(shims.setprivCalls().filter((line) => RENAME.test(line)), "the rename never went through setpriv with mv -T").not.toEqual([]);
@@ -80,7 +80,7 @@ function expectRotated(result, shims, folder) {
 }
 
 function expectNoRotation(result, shims, folder) {
-  expect(result.hung, `repair was still running after the test's own cap:\n${result.stderr.slice(0, 600)}`).toBe(false);
+  expect(result.hung, `repair was still running at the hang guard:\n${result.stderr.slice(0, 600)}`).toBe(false);
   expect(result.stdout).not.toContain(DONE);
   expect(readFileSync(secretPath(folder.targetDir), "utf8"), "the live password changed").toBe(ORIGINAL);
   expect(orbitLines(result).filter((line) => CHECKPOINT_FAILED.test(line)), `no line says the checkpoint failed:\n${result.stderr.slice(0, 1500)}`).not.toEqual([]);

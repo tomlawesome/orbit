@@ -75,7 +75,7 @@ function catHang(kind) {
 
 /** The common outcome of a stopped owner step: not hung, named, nothing left behind. */
 function expectStopped(result, targetDir, action, reason, expectedTimedOut = 1) {
-  expect(result.hung, `repair was still running after the test's own cap:\n${result.stderr.slice(0, 600)}`).toBe(false);
+  expect(result.hung, `repair was still running at the hang guard:\n${result.stderr.slice(0, 600)}`).toBe(false);
   expect(result.stdout).not.toContain(action.done);
   expect(result.status).not.toBe(0);
   expect(orbitLines(result).some((line) => reason.test(line)), `no 'Orbit repair:' line gives the reason ${reason}:\n${result.stderr.slice(0, 1500)}`).toBe(true);

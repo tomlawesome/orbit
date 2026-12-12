@@ -43,7 +43,7 @@ const orbitLines = (result) => result.stderr.split("\n").filter((line) => line.s
 
 /** The common outcome of every limit: bounded, named, nothing left, lock free. */
 function expectBounded(result, targetDir, before, reason, shims) {
-  expect(result.hung, `repair was still running after the test's own cap:\n${result.stderr.slice(0, 600)}`).toBe(false);
+  expect(result.hung, `repair was still running at the hang guard:\n${result.stderr.slice(0, 600)}`).toBe(false);
   expect(result.stdout).not.toContain(MAIL_DONE);
   expect(result.status).not.toBe(0);
   const named = orbitLines(result).filter((line) => reason.test(line));

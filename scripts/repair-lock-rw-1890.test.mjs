@@ -234,7 +234,7 @@ trap __orbit_lock_swap DEBUG
         expect(existsSync(flag), "the swap did not happen, so the test proves nothing").toBe(true);
         expect(result.hung, "repair blocked opening the FIFO").toBe(false);
         // The spec's 5 s, timed on the open alone (swap to return, from the hook), so host load on repair's start-up
-        // and its other checks cannot fail it; `hung` (the 60 s cap on the whole run, a hang guard only, #1933 77a) stays the backstop.
+        // and its other checks cannot fail it; `hung` (the house hang guard on the whole run, #1933 77a, #2039 85a) stays the backstop.
         expect(openMs(flag, opened), "repair waited on the lock").toBeLessThan(5_000);
         expect(result.stdout).not.toContain(start.done);
         expect(result.status).not.toBe(0);

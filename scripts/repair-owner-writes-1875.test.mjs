@@ -16,7 +16,7 @@ import { makeFixture, scratchDir } from "./repair-test-harness.mjs";
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const PASSPHRASE = "correct-horse-battery-staple";
-// #1933 (owner 77a): stall cases are judged by events, not by how long repair took; rotate()'s 60 s cap only
+// #1933 (owner 77a): stall cases are judged by events, not by how long repair took; runOwner's house hang guard (#2039, 85a) only
 // catches a real hang. 5 s, not 2: the limit is every owner step's, and at 2 s a step before the stalled one could
 // overrun on a loaded runner (the rename was then never reached). Flood cases stall nothing: default limit.
 const STALL_SECONDS = 5;
@@ -57,7 +57,7 @@ function prepared(make) {
 }
 
 function expectBounded(result, folder, reason) {
-  expect(result.hung, `repair was still running after the test's own cap:\n${result.stderr.slice(0, 600)}`).toBe(false);
+  expect(result.hung, `repair was still running at the hang guard:\n${result.stderr.slice(0, 600)}`).toBe(false);
   const named = orbitLines(result).filter((line) => reason.test(line));
   expect(named, `no 'Orbit repair:' line gives the reason ${reason}:\n${result.stderr.slice(0, 1500)}`).not.toEqual([]);
   expect(named.every((line) => line.length < 5000), "a line over the 4096-byte cap").toBe(true);
