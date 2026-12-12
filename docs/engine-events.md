@@ -2017,8 +2017,10 @@ trusted `.env-orbit` and `OIDC_CLIENT_SECRET_FILE` is not set: the absent
 file is the empty placeholder Docker needs, not a lost secret. It is planned
 as `restore-secret-placeholder` (`rollback=not-required
 expect=placeholder-restored`), with a stderr line saying the file is empty and
-no secret is made; until the owner decides which batch it belongs to,
-`--execute` reports it `skipped` and writes nothing. It blocks `start-services`
+no secret is made. It runs in the safe batch (owner answer O1a): it creates
+the empty mode-600 file only if nothing is at the name, never replaces
+anything and restarts nothing; `--execute --dangerous` alone reports it
+`skipped`. It blocks `start-services`
 and `recreate-services` like the other `secret-*` findings.
 
 `secret-missing target=vapid-private-key` (#2053, `severity=warn`): the
