@@ -6605,6 +6605,12 @@ base_image_repin:
 # matches the record, so the copy is never edited here. The script refuses to
 # run on any branch but `dev`.
 #
+# The same run also imports the 404's words (#2048): assets/notfound/ into
+# web/src/lib/notfound/, recorded in web/src/lib/notfound.upstream.json and
+# proposed from its own branches, chore/notfound-import-<new tree>-on-<recorded
+# tree>, so a door update and a words update never share a branch. The check
+# covers that copy too. No new schedule.
+#
 # Schedule-gated like `base_image_repin`: create a schedule on `dev` (which must
 # stay protected) with the variable DOOR_IMPORT=true. Only Maintainers, or no
 # one, should be allowed to use pipeline variables (Settings > CI/CD > General
