@@ -7,9 +7,9 @@ export const notes: ReleaseNotes = {
     { lead: "Inbox", text: "On a desk the Inbox is one column, with your relay address in a drawer at the top, then what is waiting, then what is filed, and the phone has the same drawer." },
     { lead: "Reminders", text: "Editing an item offers the same reminder days as adding one, and shows the days from Settings when the item has none of its own." },
     { lead: "Key date", text: "An item's date is called its key date on every screen." },
-    { lead: "Mail from Orbit", text: "Mails show their words and button at once, and one forwarded email brings one review mail, not two." },
+    { lead: "Mail from Orbit", text: "Mails show their words and button as soon as you open them, and one forwarded email brings one review mail, not two." },
     { lead: "Sending address", text: "Adding a sending address sends its check mail at once, and the link in it opens a screen that says the check worked." },
-    { lead: "Error messages", text: "When something fails, Orbit says what it saw, and says so when it does not know the cause." },
+    { lead: "Error messages", text: "An error on screen says only what Orbit saw, and no longer blames your connection for a cause it cannot see." },
   ],
   forAdministrators: [
     { lead: "Update", text: "An update shows its plan first, takes and checks its own backup, and puts the old version back if the new one does not come up healthy." },
@@ -17,7 +17,7 @@ export const notes: ReleaseNotes = {
     { lead: "People", text: "You can give or remove administrator access, and disable or enable an account from the desk as well as the phone." },
     { lead: "Installer", text: "The installer menu has a Configure entry that changes the optional services and the scanner, with a backup taken first." },
     { lead: "Scanner alert", text: "The scanner alert waits five minutes before it mails you, and an all-clear follows when the scanner answers again." },
-    { lead: "Repair", text: "Repair reports a missing push key, picks up settings changed while Orbit was stopped, and no longer flags a sign-in secret that local accounts do not need." },
+    { lead: "Repair", text: "Repair reports a missing push key, picks up settings changed while Orbit was stopped, and no longer says a sign-in secret is missing when single sign-on is off." },
     { lead: "Restore", text: "A backup made by a newer Orbit is refused at the start, with the reason." },
   ],
 };
