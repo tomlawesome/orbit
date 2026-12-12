@@ -790,7 +790,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-26 · !1503 40dc2c23 · pipeline 5576 / fast (job 67409) · `ETIMEOUT` instead of `ENOTFOUND`: the test's resolver gives the local stand-in DNS server 500 ms and one try, and the answer came too late; the change (flake fixes, a parser bump) touches neither the server nor the test. Passed three times in a row locally on the same commit. First sighting.
 
-## tests/dkim-dns/server.test.mjs "answers the configured name with the whole record, split into strings of at most 255 bytes" (:91)
+## tests/dkim-dns/server.test.mjs "answers the configured name with the whole record, split into strings of at most 255 bytes" (:92)
 
 - 2026-12-09 · !1569 930271210 · pipeline 6918 / fast 1/4 (job 82295) · `queryTxt ETIMEOUT` on the first query: the same 500 ms, one-try resolver as the :112 heading above, on a runner where every job ran slower than in pipeline 6899 (fast_checks 452 s against 363 s); the only change since 6899, a merge of batch-a's postgres re-pin, touches neither the server nor the test, and shard 1/4 passed in 6899. First sighting.
 
@@ -1133,7 +1133,7 @@ timeout on this one case rather than a global raise.
 - 2026-12-06 · !1565 7f66fbd19 · pipeline 6578 / fast 1/2 (job 79173) · failed. First sighting. Cause removed by #2039 (fix/2039-sweep).
 - 2026-12-07 · !1568 49e57e356 · pipeline 6711 / fast (job 80565) · failed in the same job as install.backups slow compose down. Second sighting. Cause removed by #2039 (fix/2039-sweep).
 
-## src/cli/orbit.configure.test.ts "ai sets the profile and model"
+## src/cli/orbit.configure.test.ts:230 "processing sets the profile and Tika's address" (was "ai sets the profile and model", replaced under #1999; the sighting is the file's hook timing out)
 
 - 2026-12-06 · !1565 7f66fbd19 · pipeline 6578 / fast 1/2 (job 79173) · hook timed out at 10 s. First sighting.
 
@@ -1162,7 +1162,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-07 · !1568 49e57e356 · pipeline 6711 / fast (job 80526) · failed in the same job as repair-owner-producer control and poppler line 4. First sighting.
 
-## src/lib/backup-restore-cli.test.ts:1665 "swaps the live KEK across filesystems" (sync cross-filesystem KEK swap)
+## src/lib/backup-restore-cli.test.ts:2061 "swaps the live KEK across filesystems" (sync cross-filesystem KEK swap)
 
 - 2026-12-08 · local, chunk 8 proof run 1 · 31 src test files running at once · hit its 20 s test limit; passed runs 2-3 and alone. Unchanged test. First sighting.
 - 2026-12-08 · local, chunk 8 rebase run · load 5.3 · timed out at 20 s; passes alone, 97/97. Second sighting.
@@ -1183,11 +1183,11 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-09 · !1575 0ff07a1db · pipeline 6951 / fast 1/5 (job 82594) · `Test timed out in 15000ms`, where the same test took 1.7 s for `--recover` in the same run and 0.7 s locally; the shard ran 924 s against 546 s for fast 1/5 in pipeline 6930, on a loaded runner. The change (CI rules and promote-stable.sh) touches neither the restore engine nor the test, and the test is synchronous with an 8 MiB sparse file and nothing that can wait. Passed locally on the same commit. First sighting.
 
-## scripts/install.update-signals-1987.test.mjs:204 "install.sh --update: the rollback's deploy lock (#1987 decision 3) > a younger lock is waited for, saying so once, and the rollback goes on when it goes"
+## scripts/install.update-signals-1987.test.mjs:206 "install.sh --update: the rollback's deploy lock (#1987 decision 3) > a younger lock is waited for, saying so once, and the rollback goes on when it goes"
 
 - 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 3/5 (job 83409) · `expected [] to have a length of 1 but got +0` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. First sighting.
 
-## scripts/install.update-measure-1986.test.mjs:557 "install.sh --update: the heartbeat moves while the run is still going (#1986) > the beat is timed by the clock, not by counting sleeps ..."
+## scripts/install.update-measure-1986.test.mjs:572 "install.sh --update: the heartbeat moves while the run is still going (#1986) > the beat is timed by the clock, not by counting sleeps ..."
 
 - 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 1/5 (job 83407) · `expected 2 to be greater than or equal to 3` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. First sighting.
 
