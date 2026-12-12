@@ -90,7 +90,7 @@ export class DrawerModes {
   constructor({ save, onchoose = () => {}, pair = new MemberPair() }) {
     this.#onchoose = onchoose;
     this.pair = pair;
-    this.edit = new EditSession({ save, onchoose, settingsDays: () => this.pair.lit });
+    this.edit = new EditSession({ save, onchoose, settingsDays: () => this.pair.days });
     /* The preview follows the completion: closed, it stops and clears; a new
        item asks now; a new date clears at once and asks after the pause. */
     $effect(() => {

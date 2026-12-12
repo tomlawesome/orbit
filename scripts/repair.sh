@@ -670,7 +670,9 @@ set -Eeuo pipefail
 #     plans manual instead. Planned only when every start-services
 #     precondition holds (#1804); otherwise folder-moved is planned manual,
 #     naming the first blocker. At execution it checks the restore journal and
-#     the backup/restore lock again, as do_start_services does, and a failed
+#     the backup/restore lock again, as do_start_services does, refuses as
+#     it does when the app container's image is not the one ORBIT_IMAGE
+#     names (#2102: --force-recreate would switch versions), and a failed
 #     recreate prints one bounded `Docker said:` line on stderr.
 #
 #   retire-smtp-lines            <- smtp-lines-retirable (#1817)
@@ -700,9 +702,9 @@ set -Eeuo pipefail
 #     saying so. A crash between steps leaves the step record
 #     .orbit-smtp-retirement and the next run resumes; the secret stays
 #     until the stack has restarted without it. At execution it checks the
-#     restore journal and the backup/restore lock first, as do_start_services
-#     does, refuses with nothing changed if either says no, and holds the
-#     lock from the rewrite until the undo copy is dealt with (#1848 O-F1).
+#     restore journal, the lock and the app image (guarantee 58) first, as
+#     do_start_services does, refuses with nothing changed if any says no,
+#     and holds the lock until the undo copy is dealt with (#1848 O-F1).
 #
 #   rerun-configuration           <- configuration-incomplete,
 #                                    configuration-invalid
@@ -6604,6 +6606,13 @@ do_retire_smtp_lines() {
     release_backup_restore_lock
     return 0
   fi
+  # #2102: the up below must not switch versions; a resumed run meets it too.
+  if ! start_image_proof_ok; then
+    release_backup_restore_lock
+    printf 'Orbit repair: retire-smtp-lines refused, nothing was changed: %s.\n' \
+      "the app container was not made from the image ORBIT_IMAGE in .env-orbit names, or repair could not compare the two; a start would switch Orbit to another version, so update instead" >&2
+    return 1
+  fi
 
   retire_smtp_prepare || { release_backup_restore_lock; return 1; }
 
@@ -6810,6 +6819,9 @@ do_recreate_services() {
     refusal="the Compose file $compose_file is missing"
   elif ! secrets_all_ok_now; then
     refusal="a secret is missing or has the wrong permissions"
+  elif ! start_image_proof_ok; then
+    # #2102: --force-recreate would otherwise put the app on another version.
+    refusal="the app container was not made from the image ORBIT_IMAGE in .env-orbit names, or repair could not compare the two; a start would switch Orbit to another version, so update instead"
   elif [[ "$(id -u)" == 0 ]] && ! check_folder_owner; then
     # #1857 S1: as root, the lock is made as the folder's owner.
     refusal="$owner_refusal"
@@ -6887,7 +6899,7 @@ docker_output_excerpt() {
 # (check_application_container), and `docker image inspect` giving the id the
 # container's .Image holds (check_image_identity's comparison); anything else is
 # false. No app container: true, nothing to compare. A read at execution, never
-# a finding. Called before the lock is taken.
+# a finding. Start and recreate call it before the lock, retire-smtp under it.
 start_image_proof_ok() {
   local app_ids pinned_image pinned_image_id container_image_id
   local -r image_id_pattern='^sha256:[0-9a-f]{64}$'

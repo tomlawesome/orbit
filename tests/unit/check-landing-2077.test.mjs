@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 
+import { checkDoorLine } from "../../web/src/lib/flight/check-door.js";
 import { createPageLoader } from "../support/svelte-page.mjs";
 
 /*
@@ -138,7 +139,21 @@ describe("signed out: the door says what the link is for (#2077)", () => {
   });
 
   it("shows it only for a returnTo that is the check link", () => {
-    expect(source).toContain("/api/settings/mail-relay/verify");
-    expect(source).toMatch(/returnTo/u);
+    const line = "Sign in to finish the check.";
+    expect(checkDoorLine("/api/settings/mail-relay/verify?token=abc", true, "")).toBe(line);
+    expect(checkDoorLine("/api/settings/mail-relay/verify", true, "")).toBe(line);
+    // No returnTo: the door's default.
+    expect(checkDoorLine("/", true, "")).toBe("");
+    expect(checkDoorLine("/settings#mail", true, "")).toBe("");
+    // Look-alikes: a longer path, a parent path, the link only in the query.
+    expect(checkDoorLine("/api/settings/mail-relay/verify-other?token=abc", true, "")).toBe("");
+    expect(checkDoorLine("/api/settings/mail-relay/verifyx", true, "")).toBe("");
+    expect(checkDoorLine("/api/settings/mail-relay", true, "")).toBe("");
+    expect(checkDoorLine("/inbox?next=/api/settings/mail-relay/verify", true, "")).toBe("");
+  });
+
+  it("drops the line once a card is open or there is no gate", () => {
+    expect(checkDoorLine("/api/settings/mail-relay/verify?token=abc", true, "local")).toBe("");
+    expect(checkDoorLine("/api/settings/mail-relay/verify?token=abc", false, "")).toBe("");
   });
 });

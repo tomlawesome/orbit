@@ -267,15 +267,20 @@ const CURL_STUB = [
   'url="${recorded[${#recorded[@]}-1]}"',
   'case "$url" in',
   `  *"/pipelines?sha="*) d='[{"id":501,"status":"success"}]'; printf '%s' "\${STUB_PIPELINES:-$d}"; exit 0 ;;`,
-  `  *"/pipelines/"*"/jobs"*) d='[{"id":9001,"name":"record_image","status":"success"}]'; printf '%s' "\${STUB_JOBS:-$d}"; exit 0 ;;`,
+  // The .sig is an artifact of sign_evidence (job 9002), not of record_image (9001).
+  // STUB_JOBS_<pipeline id> overrides the listing of one pipeline.
+  `  *"/pipelines/"*"/jobs"*) d='[{"id":9001,"name":"record_image","status":"success"},{"id":9002,"name":"sign_evidence","status":"success"}]'; pid="\${url#*/pipelines/}"; pid="\${pid%%/*}"; v="STUB_JOBS_$pid"; printf '%s' "\${!v:-\${STUB_JOBS:-$d}}"; exit 0 ;;`,
   "esac",
   // #2097: the release manifest and its .sig as artifacts, only when a test supplies a body.
   'if [ -n "${STUB_MANIFEST_BODY:-}" ] && [ -n "$out_file" ]; then',
   '  case "$url" in',
   "    *orbit-release-manifest.json.sig*)",
   '      if [ -n "${STUB_SIG_FAIL:-}" ]; then echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; fi',
+  // Only sign_evidence uploads the .sig: any other job's .sig is a 404.
+  '      case "$url" in *"/jobs/9002/artifacts/"*|*"?job=sign_evidence"*) ;; *) echo "curl: (22) The requested URL returned error: 404" >&2; exit 22 ;; esac',
   "      printf '%s' \"${STUB_SIG_BODY:-SIGNATURE}\" > \"$out_file\"; exit 0 ;;",
-  "    *orbit-release-manifest.json*) printf '%s' \"$STUB_MANIFEST_BODY\" > \"$out_file\"; exit 0 ;;",
+  // STUB_MANIFEST_BODY_<job id> overrides the manifest of one record_image job.
+  "    *orbit-release-manifest.json*) jid=\"${url#*/jobs/}\"; jid=\"${jid%%/*}\"; mv=\"STUB_MANIFEST_BODY_$jid\"; printf '%s' \"${!mv:-$STUB_MANIFEST_BODY}\" > \"$out_file\"; exit 0 ;;",
   "  esac",
   "fi",
   "printf '%s' '{\"name\":\"ok\"}'",
@@ -1426,6 +1431,43 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
     });
   });
 
+  it("#2102: the branch-ref path takes the manifest from ?job=record_image and its .sig from ?job=sign_evidence", () => {
+    const body = JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: PREVIEW_DIGEST, releases: UPDATE_TAGS, updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT) });
+    const { result, calls } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined, STUB_MANIFEST_BODY: body } });
+    expect(result.status, result.stderr).toBe(0);
+    const all = calls().filter((call) => call[0] === "curl").map((call) => call.find((part) => part.startsWith("http")) ?? "");
+    expect(all.some((url) => url.endsWith("orbit-release-manifest.json?job=record_image")), JSON.stringify(all)).toBe(true);
+    expect(all.some((url) => url.endsWith("orbit-release-manifest.json.sig?job=sign_evidence")), JSON.stringify(all)).toBe(true);
+    expect(all.some((url) => url.endsWith("orbit-release-manifest.json.sig?job=record_image"))).toBe(false);
+  });
+
+  // #2102 D-F8: the hotfix lookup passes PREVIEW_DIGEST on, as publish-channel.sh does.
+  it("#2102: a hotfix skips a newer pipeline whose record_image manifest names another digest and promotes from the one that matches", () => {
+    const manifest = (imageDigest) => JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: "v1.3.1", imageDigest, releases: UPDATE_TAGS, updateFrom: ["v1.3.0"] });
+    const { result, calls } = run({
+      labelSourceBranch: "hotfix/1.3.1",
+      labelVersion: "v1.3.1",
+      embeddedVersion: "v1.3.1",
+      reportedVersion: "Orbit v1.3.1",
+      stableTags: "v1.3.0",
+      env: {
+        ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined,
+        STUB_PIPELINES: JSON.stringify([{ id: 502 }, { id: 501 }]),
+        STUB_JOBS_502: JSON.stringify([
+          { id: 9003, name: "record_image", status: "success" },
+          { id: 9004, name: "sign_evidence", status: "success" },
+        ]),
+        STUB_MANIFEST_BODY: manifest(PREVIEW_DIGEST),
+        STUB_MANIFEST_BODY_9003: manifest(OTHER_DIGEST),
+      },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const all = calls().filter((call) => call[0] === "curl").map((call) => call.find((part) => part.startsWith("http")) ?? "");
+    expect(all.some((url) => url.includes("/jobs/9001/artifacts/") && url.endsWith("orbit-release-manifest.json")), JSON.stringify(all)).toBe(true);
+    expect(all.some((url) => url.includes("/jobs/9002/artifacts/") && url.endsWith("orbit-release-manifest.json.sig")), JSON.stringify(all)).toBe(true);
+    expect(all.some((url) => url.includes("/jobs/9004/")), JSON.stringify(all)).toBe(false);
+  });
+
   it("a preview source keeps the branch-ref download and does no pipeline lookup (#2066)", () => {
     const { calls } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined } });
     const all = calls().filter((call) => call[0] === "curl").map((call) => call.find((part) => part.startsWith("http")) ?? "");
@@ -1719,7 +1761,7 @@ describe("scripts/ci/promote-stable.sh verifies the release manifest's signature
     expect(verifyCalls(calls).length).toBe(0);
   });
 
-  it("branch path: the .sig is downloaded from the same artifact URL plus .sig, with the same header and options, no --location", () => {
+  it("branch path: the .sig is downloaded from the same artifact URL plus .sig, of sign_evidence, with the same header and options, no --location", () => {
     const { calls } = go("branch", manifestBody());
     const all = calls().filter((call) => call[0] === "curl");
     const manifestCall = all.find((call) => call.some((part) => part.includes("jobs/artifacts/preview/raw/") && !part.includes(".sig")));
@@ -1727,7 +1769,8 @@ describe("scripts/ci/promote-stable.sh verifies the release manifest's signature
     expect(manifestCall, JSON.stringify(all)).toBeDefined();
     expect(sigCall, JSON.stringify(all)).toBeDefined();
     const url = (call) => call.find((part) => part.startsWith("http"));
-    expect(url(sigCall)).toBe(url(manifestCall).replace("orbit-release-manifest.json", "orbit-release-manifest.json.sig"));
+    // Only sign_evidence uploads the .sig (#2102).
+    expect(url(sigCall)).toBe(url(manifestCall).replace("orbit-release-manifest.json?job=record_image", "orbit-release-manifest.json.sig?job=sign_evidence"));
     const shape = (call) => call.filter((part) => part.startsWith("-") || part.startsWith("@<"));
     expect(shape(sigCall)).toEqual(shape(manifestCall));
     expect(sigCall.some((part) => part.startsWith("@<") && part.includes(GITLAB_TOKEN))).toBe(true);

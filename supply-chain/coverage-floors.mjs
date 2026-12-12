@@ -25,7 +25,10 @@ export const floors = {
   // (pipeline for !1409, job `fast` 57021, 2026-11-19; audit G)
   // functions raised to batch-b + !1456's 68.20, measured locally the way
   // `fast` runs (2026-11-21; the batch-b -> dev MR's HEADROOM check)
-  "scripts": { statements: 61, branches: 58, functions: 68, lines: 61 },
+  // all four raised to batch-a fd8f7450's 69.03, 67.45, 77.18 and 68.94
+  // (pipeline 7225, job `fast_coverage` 85762, 2026-12-12; the batch-a -> dev
+  // MR's HEADROOM check, audit G)
+  "scripts": { statements: 69, branches: 67, functions: 77, lines: 68 },
   // measured on `dev` 230e6396, pipeline 3049, job `fast` 39963, 2026-10-27
   // the CLI is exercised by the install acceptance stacks, not unit tests;
   // below the 70-85 band and known
@@ -40,7 +43,9 @@ export const floors = {
   // (measured 66.15 on fix/v033-eighth-batch 7023c8a3)
   // raised on fix/v037-three-flakes 4d2b91b3, local run the `fast` way,
   // 2026-11-04 (#1066: rewrap-kek.test.ts): measured 62.95/83.08/20.90/62.46
-  "src/db": { statements: 62, branches: 83, functions: 20, lines: 62 },
+  // functions raised to batch-a fd8f7450's 26.06 (pipeline 7225, job
+  // `fast_coverage` 85762, 2026-12-12; audit G)
+  "src/db": { statements: 62, branches: 83, functions: 26, lines: 62 },
   // measured on batch/v037-1 a5d0141f, run locally, 2026-11-04 (#1618): new
   // with the what's-new routes; types and constants only, so branches and
   // functions have no totals (the check skips a metric with none)

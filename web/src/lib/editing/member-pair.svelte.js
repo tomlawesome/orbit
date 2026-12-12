@@ -95,11 +95,6 @@ export class MemberPair {
     }
   }
 
-  /** The Settings days the chooser can light: 1 and up. */
-  get lit() {
-    return this.days.filter((day) => day >= 1);
-  }
-
   /** What a blank row says, with the pair when it is known. @returns {number[] | null} */
   get known() {
     return this.state === "ready" ? this.days : null;

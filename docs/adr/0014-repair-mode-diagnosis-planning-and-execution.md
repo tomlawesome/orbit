@@ -469,6 +469,16 @@ Repair names the services it left alone. Before starting, Repair also refuses
 when the app container was not made from the image `ORBIT_IMAGE` names, so a
 start never switches versions.
 
+*Amended 2026-12-11 (#2102):* `recreate-services` makes the same image check
+before it takes the lock, refusing with the same words, since its
+`--force-recreate` would otherwise put the app on another version and run its
+migrations with no update backup first. `retire-smtp-lines`, whose
+`up -d --no-build` starts every service, makes it too, under the lock, after
+its confirm-only return (which starts nothing) and before it rewrites
+anything, a resumed run included; a refusal releases the lock and records
+nothing. All three actions that start containers with Compose
+(`start-services`, `recreate-services`, `retire-smtp-lines`) now hold it.
+
 **2026-11-10 — repair does not start Orbit on an unfinished restore (issues
 #1804 and #1798).** A restore that stops partway leaves its journal and keeps
 Orbit stopped; starting Orbit then puts writes on data the rollback will throw

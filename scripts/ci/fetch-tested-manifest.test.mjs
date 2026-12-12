@@ -43,13 +43,14 @@ const CURL_STUB = [
   '  *"/pipelines?sha="*) printf \'%s\' "${STUB_PIPELINES:-[]}" ;;',
   '  *"/pipelines/7/jobs"*) printf \'%s\' "${STUB_JOBS_7:-[]}" ;;',
   '  *"/pipelines/8/jobs"*) printf \'%s\' "${STUB_JOBS_8:-[]}" ;;',
+  '  *"/artifacts/"*".sig") case "$url" in *"/jobs/9002/"*) [ -z "$out" ] || printf \'%s\' "SIG $url" > "$out" ;; *) echo "curl: (22) 404" >&2; exit 22 ;; esac ;;',
   '  *"/artifacts/"*) [ -z "$out" ] || printf \'%s\' "ARTIFACT $url" > "$out" ;;',
   "esac",
   "exit 0",
   "",
 ].join("\n");
 
-function run({ pipelines = [{ id: 7 }], jobs7 = [{ id: 9001, name: "record_image", status: "success" }], jobs8 = [], failUrl = "" } = {}) {
+function run({ pipelines = [{ id: 7 }], jobs7 = [{ id: 9001, name: "record_image", status: "success" }, { id: 9002, name: "sign_evidence", status: "success" }], jobs8 = [], failUrl = "" } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "fetch-manifest-"));
   const log = join(dir, "calls.log");
   writeFileSync(log, "");
@@ -82,15 +83,25 @@ function run({ pipelines = [{ id: 7 }], jobs7 = [{ id: 9001, name: "record_image
 }
 
 describe("scripts/ci/fetch-tested-manifest.sh (#2066)", () => {
-  it("finds the successful record_image job through the tested commit's pipeline and downloads the manifest and its .sig", () => {
+  it("finds the successful record_image and sign_evidence jobs through the tested commit's pipeline and downloads the manifest from the first and the .sig from the second", () => {
     const { result, urls, out } = run();
     expect(result.status, result.stderr).toBe(0);
     expect(urls.some((u) => u.includes(`/projects/49/pipelines?sha=${COMMIT}`)), JSON.stringify(urls)).toBe(true);
     expect(urls.some((u) => /\/pipelines\/7\/jobs/u.test(u))).toBe(true);
     expect(urls).toContain("https://gitlab.example.test/api/v4/projects/49/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json");
-    expect(urls).toContain("https://gitlab.example.test/api/v4/projects/49/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json.sig");
+    expect(urls).toContain("https://gitlab.example.test/api/v4/projects/49/jobs/9002/artifacts/.orbit-supply-chain/orbit-release-manifest.json.sig");
     expect(readFileSync(join(out, "orbit-release-manifest.json"), "utf8")).toContain("orbit-release-manifest.json");
     expect(existsSync(join(out, "orbit-release-manifest.json.sig"))).toBe(true);
+  });
+
+  it.each([
+    ["has no sign_evidence job", [{ id: 9001, name: "record_image", status: "success" }]],
+    ["has a sign_evidence job that did not succeed", [{ id: 9001, name: "record_image", status: "success" }, { id: 9002, name: "sign_evidence", status: "failed" }]],
+  ])("fails, naming sign_evidence and the commit, when the pipeline's record_image succeeded but it %s (#2102)", (_name, jobs7) => {
+    const { result } = run({ jobs7 });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("sign_evidence");
+    expect(result.stderr).toContain(COMMIT);
   });
 
   it("sends the caller's header file on every request and follows no redirect", () => {
