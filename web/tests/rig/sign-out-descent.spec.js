@@ -285,10 +285,8 @@ const pageOverDusk = (want) => {
  * /settings, with the motion on, the reader must see the descent start and
  * end, the dusk, the address /logout and "Sign back in", as from home.
  */
-// #2089: the phone-narrow variant is quarantined at its third sighting
-// (agent-infra#30); the other variants stay in the gate.
 for (const size of WIDTHS.filter((s) => s.label !== "narrow desk")) {
-  test(`sign out from another page's menu plays the descent (${size.label})`, { tag: size.label === "phone-narrow" ? "@quarantine" : [] }, async ({ page }, info) => {
+  test(`sign out from another page's menu plays the descent (${size.label})`, async ({ page }, info) => {
     /* The stack suite gave this 240 s. Its own waits here are the dusk (30 s),
        the page leaving (30 s) and /logout (30 s), after a state that settles in
        a few seconds; the default 30 s cannot hold them, 120 s holds them all

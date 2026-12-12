@@ -127,7 +127,22 @@ For a promotion into `preview` (`--target preview`):
   stale packages only warn (exit 3; the readiness check passes and prints the
   warning), because the scan of the built image blocks HIGH and CRITICAL
   findings. A check that could not run (exit 2) fails.
-- `sidecar-pins`: `node scripts/sidecar-pins.mjs check --packages` passes.
+- `sidecar-pins`: `node scripts/sidecar-pins.mjs check --packages
+  --warn-package-updates` finds every pin current, or finds only package
+  updates. Package updates that have no `stale-package` exception, inside
+  pinned tags that were checked and have not moved, only warn (exit 3; the
+  readiness check passes with a WARNING, #1996). The WARNING names each
+  update, is repeated below the check lines, and the summary line counts it.
+  The pinned images are unchanged, and the image scans still block HIGH and
+  CRITICAL findings in every image that ships; findings in a test-only image
+  (`"shipped": false` in `.github/supply-chain-policy.json`) only warn. The
+  scheduled `sidecar_pin_freshness` job runs without the flag, so it keeps
+  failing until each update has a `stale-package` exception in that file.
+  Anything else fails the check and shows the last lines of the script's
+  output: a moved tag, a tag behind on releases or a pin that differs between
+  its files (exit 1), or an image that could not be checked (exit 2).
+  For a moved or behind tag, move the pin first, then run
+  `node scripts/sidecar-pins.mjs sync`, and merge the re-pin before promoting.
 - `upgrade-matrix`: neither `ORBIT_UPGRADE_MATRIX` nor
   `ORBIT_UPGRADE_LAUNCHER` is `false` (the CI/CD variable or
   `scripts/ci/upgrade-versions.mjs`'s answer), and `updateFrom` is the newest
@@ -242,7 +257,7 @@ record names each one's evidence:
   short gate (owner decision 48, #1636): the fast, policy, integration, image,
   image-scan, local-smoke and launcher jobs and, on the push, the publish
   jobs; both skip `smoke`, `smoke_webkit`, `smoke_webkit_mobile`,
-  `rig_chromium`, `rig_firefox`, `rig_webkit`, `film_webkit`, `screens_chromium`, `acceptance` and
+  `rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `acceptance` and
   `repair_journeys`.
 - After every promotion, back-merge (`preview` into `dev`, `main` into
   `preview`), and an empty back-merge MR runs only `backmerge-check` (#1698).
@@ -1267,8 +1282,8 @@ protected (the jobs only ever run on a protected ref):
 Promotion to `preview` does not wait on the nightly browser run, and does not
 run the full browser set either (owner answer 125, #1763): the push to
 `preview` runs smoke, the kept journeys and `screens_chromium`, and that run is
-the promotion proof. `rig_chromium`, `rig_firefox`, `rig_webkit` and
-`film_webkit` run in the nightly browser pipeline only. The `dev -> preview`
+the promotion proof. `rig_chromium`, `rig_firefox`, `rig_webkit`,
+`rig_webkit_phone` and `film_webkit` run in the nightly browser pipeline only. The `dev -> preview`
 merge request runs the quick checks only. `ORBIT_REUSE_TOKEN`
 (read-only, unprotected, masked, environment scope `ci-read-tokens`, so only the
 jobs that read it receive it -- see "Who starts a pipeline, and where it runs"

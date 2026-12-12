@@ -13,6 +13,7 @@ test's own name, which does not move with the shard.
 - 2026-11-15 · local, chore/next-4 on 26da27ce plus the #1848 SEC-D-S4 change (github-await-handoff.sh only) · full `npx vitest run`, load average about 40 · 9 tests in 6 files timed out (check-svelte-server-parse child deadline, `Hook timed out`, `Test timed out`): scripts/check-svelte-server-parse, scripts/web-build-stamp, tests/unit/administration-{failed-card,mail-settings}-screens, tests/unit/v19-mail-sender-check, tests/unit/v19-tour-chapter-the-item. Re-run with 4 workers: 178/178. Second sighting.
 - 2026-11-30 · local, landing/v0.3.11-b on 3e05e29f3 · 15 installer and engine test files run one at a time, load average 25-30 · 1 test of 455 hit its child deadline (`runInstall: the child was killed after its 30000ms deadline`, during the rollback): scripts/install.update-rollback-1987 "data, never ran: restore.sh refuses before it changes anything". Alone it passed in 15 s.
 - 2026-11-30 · local, audit-fix/v0311e on 0a5dbde17 · 8 backup, restore and installer test files with `--maxWorkers=2`, load average 64-80 · 7 tests of 528 hit their own deadlines (`Test timed out` at 5 s, 20 s and 30 s; one unhandled `kill ESRCH`): 6 in src/lib/backup-restore-cli.test.ts, 1 in src/lib/recovery-bundle.backup.test.ts. Both files passed run alone straight after, at load 34-55.
+- 2026-12-12 · local, chore/batch-b-cut-2 on f66636328 (the joined batch-b cut) · `vitest run` of tests/unit and the policy tests with the default worker count (CI uses 4), beside three other local test runs, load average about 42 · 7 files of 491 hit the 10 s hook limit in their `beforeAll` (compiling a Svelte page), no test failed: tests/unit/inbox-{filed-from-2085,layout-2086,relay-address-copy,screens-landed-then-reread,terminal-outcomes-screen}, tests/unit/sign-out-provider-session, tests/unit/v19-mail-sender-check. The seven passed run alone straight after (146 tests, exit 0), at load 28.
 
 ## tests/integration/portable-archive-review-lease.test.ts "ruling 1: the heartbeat runs while one long document is being staged ... lease_renewed_at moves forward ..." (and the two ruling 9 tests after it, as a knock-on)
 
@@ -320,12 +321,6 @@ timeout on this one case rather than a global raise.
 - 2026-11-29 · dev 0305c6512 · pipeline 5919 / rig_chromium 1/3 (job 72205, retried as job 72283; the job hit its own time limit, job_execution_timeout at 904 s, after a 14.3-minute main run on a loaded host) · flaky, narrow desk and wide desk, both world forced: each failed its first attempt at the 150 s wait at :183 and passed on Playwright's retry. Another sighting for #2006.
 - 2026-12-05 · dev ba3a3aa4e · pipeline 6512 (nightly browsers) / rig_chromium 1/3 (job 78373) · rig-desktop: `page.waitForFunction: Timeout 150000ms exceeded` on both world-forced cases (narrow desk and wide desk), on both attempts. No app or web code changed since the green nightly 6437 (2c61b788). Host load about 17. Retried as job 78395. Second sighting.
 
-## web/tests/rig/sign-out-descent.spec.js:289 "sign out from another page's menu plays the descent (phone-narrow)" (was sign-out-descent.spec.ts:267) — desktop-chromium — #2089
-
-- 2026-10-25 · 9dba0fd1 (dev, !1092 merged; hand-started for browser evidence) · pipeline 2981 / smoke (job 39403) · "#1253: the dusk never arrived" (`#dusk` absent); passed on the in-job retry. First sighting since the #1447 rewrite (2c37d733).
-- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone, then job 70727; 70736 passed it; now `web/tests/rig/sign-out-descent.spec.js:212`) · failed both attempts in both job runs: `locator.click` on the "sign out" pill in the menu sheet (`.p-sheet-layer`) timed out after 15 s waiting for it to be stable. Second sighting.
-- 2026-12-05 · dev ba3a3aa4e · pipeline 6512 (nightly browsers) / rig_chromium 1/3 (job 78373) · rig-desktop: failed its first attempt, passed on the in-job retry, in the same job as the two world-forced failures under the heading above. No app or web code changed since the green nightly 6437 (2c61b788). Retried as job 78395. Second sighting.
-
 ## v19-create.spec.ts:1256 "the desk's create form: dropping another file while Adding… shows still attaches the file that was picked" — desktop-firefox
 
 - 2026-10-25 · 9dba0fd1 (dev, !1092 merged; hand-started for browser evidence) · pipeline 2981 / smoke_firefox (job 39404) · the held item write never seen within 20 s after Add was clicked (line 1317); passed on the in-job retry. First sighting.
@@ -430,10 +425,11 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-04 · aa7202d3 (#1612 lower-layer tests, none near documents) · local full `pnpm exec vitest run`, loaded host · timed out at the 5s default; passed alone afterwards. First sighting.
 
-## scripts/ci/upgrade-versions.test.mjs "prints the exact KEY=value lines, in order, for a readable diff that touches nothing relevant", 60s timeout (host)
+## scripts/ci/upgrade-versions.test.mjs "prints the exact KEY=value lines, in order, for a readable diff that touches nothing relevant", 60s timeout (host) (#1990 T-H1, agent-infra#170)
 
 - 2026-11-04 · aa7202d3 (#1612 lower-layer tests, none near CI scripts) · local full `pnpm exec vitest run`, loaded host · timed out at 60s (75 s); passed alone afterwards. First sighting.
 - 2026-11-11 · fix/1810-mediums (batch-a 0a7cf63b + #1810 mail-in sender fixes, nowhere near CI scripts) · local `scripts/test-backend.sh` fast gate, shared host · "Test timed out in 60000ms"; the file passed alone on the rerun (with its pair, 64/64). Second sighting.
+- 2026-12-12 · chore/batch-b-cut-2 on e46f53ece (the joined batch-b cut) · local `vitest run` of this file with `handoff-job.test.mjs`, load average 55 to 60 · "Test timed out in 60000ms" on this case (101 s) and on "runs the matrix when a trigger path changed since the newest stable tag" (68 s); no assertion failed. Each case that builds a repository took 17 to 51 s and the one that builds none took 0.1 s: every commit in the test's throwaway repository runs this host's commit hook. Third sighting: #1990 (T-H1).
 
 ## sidecar-pins-sync-guard test, 5s timeout (host)
 
@@ -725,6 +721,16 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-25 · 6bb43c996 (feat/1387-start-maintenance; repair.sh only gained one path in an array) · pipeline 5449 / fast 65681 · `result.hung` was true; the file passed 17/17 three times locally on the same commit and once on batch-a
 
+## scripts/repair-root-left-1897.test.mjs "a find that stalls gets TERM and is timed out" and scripts/repair-owner-reads-1887.test.mjs "a diff that stalls gets TERM and is timed out" (the helper's 40 s whole-run cap) (#2039)
+
+- 2026-12-12 · !1590 eff9ab6a4 · pipeline 7229 / fast 5/5 (job 85850) · both cases failed with `repair was still running after the test's own cap`, at 40,237 ms and 40,288 ms, on a loaded runner (the shard took 1472 s); the other repair cases in the 1887 file took 11 to 24 s. The change touches neither file. Cause on #2039: with a marker folder every `timeout` call paid the test shim's poll.
+- 2026-12-12 · local, fix/2039-shim-wait on f89a84e56 (the shim no longer polls for a command that ends on its own) · run 5 of the two files in a loop, load average about 42, beside three other local test runs · both cases at the cap again (40,577 ms and 40,467 ms). Runs 1 to 4 passed.
+
+## scripts/repair-owner-reads-1887.test.mjs "a diff that floods its output fails" and "an unchanged .env-orbit is retired" (the helper's whole-run cap, in cases that stall nothing) (#2039)
+
+- 2026-12-12 · local, fix/2039-shim-wait on f89a84e56 · run 5 of the two repair files in a loop, load average about 42, beside three other local test runs · "an unchanged .env-orbit is retired" ran past its 25 s cap (26,141 ms), in the run where both stall cases above failed.
+- 2026-12-12 · local, fix/2039-shim-wait on f89a84e56 · the two repair files with fast shard 5/5 running beside them (4 workers), load average 27 to 37 · "a diff that floods its output fails" reached its 40 s cap (40,352 ms); both stall cases passed in that run, at 32.0 s and 38.3 s.
+
 ## scripts/install.interrupts-journal.test.mjs "B26: the rollback never reads, runs, moves or deletes anything in an earlier run's folder; its own folder is a sibling"
 
 - 2026-11-26 · !1499 a294def9 · pipeline 5504 / fast (job 66354) · failed after 8.5 s on a loaded runner (no stamp/moved/docker-compose.yml, line 606), the only failure of 16,674; the change touches none of it. Passed 3 of 3 locally on the same commit. First sighting.
@@ -796,7 +802,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-26 · !1503 40dc2c23 · pipeline 5576 / fast (job 67409) · `ETIMEOUT` instead of `ENOTFOUND`: the test's resolver gives the local stand-in DNS server 500 ms and one try, and the answer came too late; the change (flake fixes, a parser bump) touches neither the server nor the test. Passed three times in a row locally on the same commit. First sighting.
 
-## tests/dkim-dns/server.test.mjs "answers the configured name with the whole record, split into strings of at most 255 bytes" (:91)
+## tests/dkim-dns/server.test.mjs "answers the configured name with the whole record, split into strings of at most 255 bytes" (:92)
 
 - 2026-12-09 · !1569 930271210 · pipeline 6918 / fast 1/4 (job 82295) · `queryTxt ETIMEOUT` on the first query: the same 500 ms, one-try resolver as the :112 heading above, on a runner where every job ran slower than in pipeline 6899 (fast_checks 452 s against 363 s); the only change since 6899, a merge of batch-a's postgres re-pin, touches neither the server nor the test, and shard 1/4 passed in 6899. First sighting.
 
@@ -1084,6 +1090,7 @@ timeout on this one case rather than a global raise.
 ## scripts/ci/handoff-job.test.mjs "handoff_to_github job (#1824) > is created on push pipelines for preview and hotfix/* and on no other event"
 
 - 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 1/2 (job 77456) · `Test timed out in 30000ms` in a 1050 s run on a loaded runner; the change touches none of it. First sighting.
+- 2026-12-12 · chore/batch-b-cut-2 on e46f53ece (the joined batch-b cut) · local `vitest run` of this file with `upgrade-versions.test.mjs`, load average 55 to 60 · `Test timed out in 30000ms` at 39 s; no assertion failed, and the other 14 cases passed. Second sighting.
 
 ## scripts/release-readiness-limits-1866.test.mjs "fetchJson against a real server > parses a body under the cap"
 
@@ -1139,7 +1146,7 @@ timeout on this one case rather than a global raise.
 - 2026-12-06 · !1565 7f66fbd19 · pipeline 6578 / fast 1/2 (job 79173) · failed. First sighting. Cause removed by #2039 (fix/2039-sweep).
 - 2026-12-07 · !1568 49e57e356 · pipeline 6711 / fast (job 80565) · failed in the same job as install.backups slow compose down. Second sighting. Cause removed by #2039 (fix/2039-sweep).
 
-## src/cli/orbit.configure.test.ts "ai sets the profile and model"
+## src/cli/orbit.configure.test.ts:230 "processing sets the profile and Tika's address" (was "ai sets the profile and model", replaced under #1999; the sighting is the file's hook timing out)
 
 - 2026-12-06 · !1565 7f66fbd19 · pipeline 6578 / fast 1/2 (job 79173) · hook timed out at 10 s. First sighting.
 
@@ -1168,7 +1175,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-07 · !1568 49e57e356 · pipeline 6711 / fast (job 80526) · failed in the same job as repair-owner-producer control and poppler line 4. First sighting.
 
-## src/lib/backup-restore-cli.test.ts:1665 "swaps the live KEK across filesystems" (sync cross-filesystem KEK swap)
+## src/lib/backup-restore-cli.test.ts:2061 "swaps the live KEK across filesystems" (sync cross-filesystem KEK swap)
 
 - 2026-12-08 · local, chunk 8 proof run 1 · 31 src test files running at once · hit its 20 s test limit; passed runs 2-3 and alone. Unchanged test. First sighting.
 - 2026-12-08 · local, chunk 8 rebase run · load 5.3 · timed out at 20 s; passes alone, 97/97. Second sighting.
@@ -1189,11 +1196,11 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-09 · !1575 0ff07a1db · pipeline 6951 / fast 1/5 (job 82594) · `Test timed out in 15000ms`, where the same test took 1.7 s for `--recover` in the same run and 0.7 s locally; the shard ran 924 s against 546 s for fast 1/5 in pipeline 6930, on a loaded runner. The change (CI rules and promote-stable.sh) touches neither the restore engine nor the test, and the test is synchronous with an 8 MiB sparse file and nothing that can wait. Passed locally on the same commit. First sighting.
 
-## scripts/install.update-signals-1987.test.mjs:204 "install.sh --update: the rollback's deploy lock (#1987 decision 3) > a younger lock is waited for, saying so once, and the rollback goes on when it goes"
+## scripts/install.update-signals-1987.test.mjs:206 "install.sh --update: the rollback's deploy lock (#1987 decision 3) > a younger lock is waited for, saying so once, and the rollback goes on when it goes"
 
 - 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 3/5 (job 83409) · `expected [] to have a length of 1 but got +0` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. First sighting.
 
-## scripts/install.update-measure-1986.test.mjs:557 "install.sh --update: the heartbeat moves while the run is still going (#1986) > the beat is timed by the clock, not by counting sleeps ..."
+## scripts/install.update-measure-1986.test.mjs:572 "install.sh --update: the heartbeat moves while the run is still going (#1986) > the beat is timed by the clock, not by counting sleeps ..."
 
 - 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 1/5 (job 83407) · `expected 2 to be greater than or equal to 3` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. First sighting.
 

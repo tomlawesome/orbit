@@ -230,6 +230,8 @@ describe("pipeline lanes", () => {
       "rig_chromium",
       "rig_firefox",
       "rig_webkit",
+      // #2089: the WebKit phone rig, split out of rig_webkit.
+      "rig_webkit_phone",
       // #1546: the Chromium pixel screens left rig_chromium and are guarded like it.
       "screens_chromium",
       "smoke",
@@ -531,7 +533,7 @@ describe("pipeline lanes", () => {
   });
 
   it("shows a failed quarantined test as a warning, after the gate and its evidence (#1447, owner 13a)", () => {
-    for (const name of ["rig_chromium", "rig_firefox", "rig_webkit", "film_webkit", "screens_chromium", "smoke", "smoke_webkit", "smoke_webkit_mobile"]) {
+    for (const name of ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "screens_chromium", "smoke", "smoke_webkit", "smoke_webkit_mobile"]) {
       const block = allBlocks.get(name);
       expect(block, `${name}: only exit 3 is allowed to fail`).toMatch(/\n  allow_failure:\n    exit_codes:\n      - 3\n/u);
       // Commented-out lines do not run (T-Q37): look for the quarantine run in the
@@ -777,14 +779,16 @@ const BROWSER_JOBS = [
   "rig_chromium",
   "rig_firefox",
   "rig_webkit",
+  // #2089: the WebKit phone rig, split out of rig_webkit.
+  "rig_webkit_phone",
   // #1692: the phone film, split out of rig_webkit.
   "film_webkit",
   // #1546: the Chromium pixel screens, split out of rig_chromium.
   "screens_chromium",
 ];
-// #1763: these four run only in the nightly browser pipeline; the other
+// #1763: these five (#2089) run only in the nightly browser pipeline; the other
 // browser jobs keep their promotion rules.
-const NIGHTLY_ONLY_JOBS = ["rig_chromium", "rig_firefox", "rig_webkit", "film_webkit"];
+const NIGHTLY_ONLY_JOBS = ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit"];
 const PROMOTION_BROWSER_JOBS = BROWSER_JOBS.filter((name) => !NIGHTLY_ONLY_JOBS.includes(name));
 // What the nightly needs besides the browsers: the build and the image.
 // fast_checks since #1831: it publishes the web/build the rig jobs serve.
@@ -1934,7 +1938,8 @@ describe("job timeouts (#1620)", () => {
 describe("rig jobs by runner (#1615, ADR-0039)", () => {
   // #1692: film_webkit is rig_webkit's phone film, split out to fit the timeout.
   // #1546: the Chromium pixel screens left rig_chromium and are their own job.
-  const RIG_JOBS = ["rig_chromium", "rig_firefox", "rig_webkit", "film_webkit", "screens_chromium"];
+  // #2089: rig_webkit_phone is rig_webkit's phone project, split out to five shards.
+  const RIG_JOBS = ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "screens_chromium"];
   const RETIRED = ["smoke_firefox", "fidelity", "fidelity_webkit"];
   const commandsOf = (name) =>
     allBlocks
@@ -2008,8 +2013,9 @@ describe("rig jobs by runner (#1615, ADR-0039)", () => {
       // Workers are set, not taken from the host's CPU count: os.cpus() in a
       // job container sees the whole host, not the per-job cap (ADR-0039 section 5).
       // film_webkit runs the film project, which keeps its own one worker (#1692);
-      // screens_chromium runs the pixel screens, one worker by design (#1148, #1546).
-      if (name === "film_webkit" || name === "screens_chromium") expect(block, `${name}: no rig workers`).not.toMatch(/ORBIT_RIG_WORKERS/u);
+      // screens_chromium runs the pixel screens, one worker by design (#1148, #1546);
+      // rig_webkit_phone's project runs one test at a time (#2089).
+      if (name === "film_webkit" || name === "screens_chromium" || name === "rig_webkit_phone") expect(block, `${name}: no rig workers`).not.toMatch(/ORBIT_RIG_WORKERS/u);
       else expect(block, `${name}: the configured workers`).toMatch(/^ {4}ORBIT_RIG_WORKERS: "\d+"$/mu);
       // Gated on the front end, before any Playwright run.
       const commands = commandsOf(name);
@@ -2063,7 +2069,9 @@ describe("rig jobs by runner (#1615, ADR-0039)", () => {
     expect(runs("rig_firefox")).toEqual(["rig:firefox", "rig:firefox:quarantine"]);
     // #1692: the pocket-webkit film (folded into rig_webkit by #1615) is its own job,
     // so each of the two fits its timeout.
-    expect(runs("rig_webkit")).toEqual(["rig:webkit", "rig:webkit:quarantine"]);
+    // #2089 changed this from rig:webkit: each WebKit project is its own job.
+    expect(runs("rig_webkit")).toEqual(["rig:webkit:desktop", "rig:webkit:desktop:quarantine"]);
+    expect(runs("rig_webkit_phone")).toEqual(["rig:webkit:phone", "rig:webkit:phone:quarantine"]);
     expect(runs("film_webkit")).toEqual(["fidelity:webkit", "fidelity:webkit:quarantine"]);
     const { scripts } = JSON.parse(readFileSync(new URL("../web/package.json", import.meta.url), "utf8"));
     expect(scripts["rig:chromium"]).toMatch(/--project=rig-desktop --project=rig-phone /u);
@@ -2248,21 +2256,24 @@ exit 0
     expect(timeout("rig_chromium")).toBe("15m");
     expect(timeout("rig_firefox")).toBe("15m");
     expect(timeout("rig_webkit")).toBe("20m");
+    expect(timeout("rig_webkit_phone")).toBe("20m");
     expect(timeout("film_webkit")).toBe("20m");
     expect(timeout("screens_chromium")).toBe("15m");
     for (const [name] of jobs) {
       expect(rulesText(name) ?? "", `${name}: rules still carry owner decision 61`).not.toMatch(/decision 61/u);
     }
     expect(rulesText("rig_webkit")).toBe(rulesText("film_webkit"));
+    expect(rulesText("rig_webkit_phone")).toBe(rulesText("rig_webkit"));
   });
 
   // #1546 changed this from eight (#1692): screens_chromium is the ninth browser job.
-  it("counts screens_chromium among nine browser jobs in the nightly's and the hotfix gate's comments (#1546)", () => {
+  // #2089 changed it from nine: rig_webkit_phone is the tenth.
+  it("counts ten browser jobs in the nightly's and the hotfix gate's comments (#1546, #2089)", () => {
     for (const hidden of [".nightly_browsers", ".not_on_hotfix"]) {
       const start = gitlabCi.indexOf(`${hidden}: &`);
       const text = gitlabCi.slice(gitlabCi.lastIndexOf("\n\n", start), start);
-      expect(text, hidden).toMatch(/nine browser jobs/u);
-      expect(text, hidden).not.toMatch(/(seven|eight) browser jobs/u);
+      expect(text, hidden).toMatch(/ten browser jobs/u);
+      expect(text, hidden).not.toMatch(/(seven|eight|nine) browser jobs/u);
     }
   });
 
@@ -2292,7 +2303,7 @@ exit 0
    * machinery expands to `name 1/N` ... `name N/N`, so the two must agree or
    * evidence would name jobs the pipeline never runs.
    */
-  const BROWSER_SHARDED = { rig_chromium: 3, rig_firefox: 2, rig_webkit: 4, film_webkit: 2 };
+  const BROWSER_SHARDED = { rig_chromium: 3, rig_firefox: 2, rig_webkit: 4, rig_webkit_phone: 5, film_webkit: 2 };
   // #1933 (103a): `fast` is Vitest shards; its blobs go to fast_coverage, not browser_report.
   const SHARDED = { ...BROWSER_SHARDED, fast: 5 };
   const inputsJson = () => JSON.parse(readFileSync(new URL("./ci/job-inputs.json", import.meta.url), "utf8"));
@@ -3611,6 +3622,7 @@ describe("integration builds a missing web artefact (#1853)", () => {
 describe("nightly browser slots and starved-run messages (#1921)", () => {
   const SLOT_OF = {
     rig_webkit: "rig-slot-webkit",
+    rig_webkit_phone: "rig-slot-webkit",
     film_webkit: "rig-slot-webkit",
     rig_chromium: "rig-slot-chromium",
     rig_firefox: "rig-slot-chromium",
@@ -3630,9 +3642,10 @@ describe("nightly browser slots and starved-run messages (#1921)", () => {
     expect([...names].sort()).toEqual(["rig-slot-chromium", "rig-slot-webkit"]);
   });
 
-  it("shares one slot between rig_webkit and film_webkit and the other between the other four", () => {
+  it("shares one slot between rig_webkit, rig_webkit_phone and film_webkit and the other between the other four", () => {
     expect(groupOf("rig_webkit")).toBeDefined();
     expect(groupOf("film_webkit")).toBe(groupOf("rig_webkit"));
+    expect(groupOf("rig_webkit_phone")).toBe(groupOf("rig_webkit"));
     const other = ["rig_chromium", "rig_firefox", "screens_chromium", "pocket_measure"].map(groupOf);
     expect(new Set(other).size).toBe(1);
     expect(other[0]).toBeDefined();

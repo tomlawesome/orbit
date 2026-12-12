@@ -122,6 +122,12 @@ rig or handing a check to the owner. It lists each script; the rules that matter
   that itself. Proof that a test is stable is `--repeat-each=3` on the projects
   that flaked, never more without the owner's go-ahead (owner, 2026-10-25:
   proof had come to cost more than the work; #1517).
+- Acceptance browsers: desktop Firefox and phone Safari. There is no desktop
+  Safari, so "Safari" means phone Safari, and visual or first-load work
+  includes Firefox (2026-09-04, #790).
+- Design rounds: hand the owner links on the design host's network address
+  (in the global `AGENTS.local.md`), never `localhost`: they view rounds from
+  another machine (2026-09-09).
 - `scripts/ci/prove-content-id.sh` runs by hand or as a manual job only; it
   builds the image three times.
 

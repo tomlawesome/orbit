@@ -25,9 +25,9 @@ import { afterEach, describe, expect, it } from "vitest";
  *   The spec path is config.projects[].testDir (absolute) joined with the
  *   spec's `file`, made relative to the working directory.
  *   <job> comes from the project alone: rig-desktop and rig-phone ->
- *   rig_chromium, rig-firefox -> rig_firefox, rig-webkit-* -> rig_webkit (the
- *   --project flags of web/package.json's rig:* scripts). The merged json
- *   carries no shard, so there is no "2/3" and nothing reads `parallel:`.
+ *   rig_chromium, rig-firefox -> rig_firefox, rig-webkit-desktop -> rig_webkit,
+ *   rig-webkit-phone -> rig_webkit_phone (#2089; the --project flags of
+ *   web/package.json's rig:* scripts). The merged json carries no shard, so there is no "2/3" and nothing reads `parallel:`.
  *   Stdout and out.txt hold the same text, a "Flaky (passed on retry)"
  *   section; a flaky test is never printed as passed.
  *   junit.xml, when given, is rewritten in place: each flaky test's <testcase>
@@ -134,9 +134,10 @@ function run(json, env = ENV, junit = undefined) {
   return { xml, status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", error: r.error, file };
 }
 
+// #2089 changed the job from rig_webkit: PROJECT (rig-webkit-phone) is its own job.
 const HEADING = `## ${REL} "door › ${FLAKY}" [${PROJECT}]`;
 const LINE =
-  "- 2026-11-21 · batch-b 01234567 · pipeline 4321 / rig_webkit · passed on retry; first try: Error: expect(locator).toBeVisible()";
+  "- 2026-11-21 · batch-b 01234567 · pipeline 4321 / rig_webkit_phone · passed on retry; first try: Error: expect(locator).toBeVisible()";
 
 describe("rig-flaky-report", () => {
   it("has a script to run", () => {
@@ -214,9 +215,9 @@ describe("rig-flaky-report", () => {
 
   it("names the job from the project, not CI_JOB_NAME", () => {
     const r = run(report());
-    expect(r.stdout).toContain("pipeline 4321 / rig_webkit ·");
+    expect(r.stdout).toContain("pipeline 4321 / rig_webkit_phone ·");
     expect(r.stdout).not.toContain("browser_report");
-    expect(r.stdout).not.toMatch(/rig_webkit \d/u);
+    expect(r.stdout).not.toMatch(/rig_webkit_phone \d/u);
   });
 
   it.each([
@@ -224,7 +225,8 @@ describe("rig-flaky-report", () => {
     ["rig-phone", "rig_chromium"],
     ["rig-firefox", "rig_firefox"],
     ["rig-webkit-desktop", "rig_webkit"],
-    ["rig-webkit-phone", "rig_webkit"],
+    // #2089 changed this from rig_webkit: the phone project is its own job.
+    ["rig-webkit-phone", "rig_webkit_phone"],
   ])("maps %s to the job %s", (project, job) => {
     const json = report();
     const t = json.suites[0].suites[0].specs[0].tests[0];

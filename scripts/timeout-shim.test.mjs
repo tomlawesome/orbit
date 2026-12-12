@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -234,5 +234,62 @@ describe("#2039 chunk 5: repair-owner-fixtures ends a hung child through the shi
     expect(result.hung, "runOwner's cap ended the run: the shim did not end the hung docker").toBe(false);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("finding class=docker-unavailable target=container severity=info");
+  });
+});
+
+describe("#2039: the shim blocks on its command; a watcher fires the limit", () => {
+  const realSleep = () => spawnSync("sh", ["-c", "command -v sleep"], { encoding: "utf8" }).stdout.trim();
+  const WAIT = join(here, "test-wait.sh");
+
+  it("a command that ends on its own does not wait on a poll", () => {
+    const { dir, fake, run } = rig();
+    const bin = join(dir, "bin");
+    const pids = join(dir, "sleep-pids");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "sleep"), `#!/bin/sh\necho $$ >> '${pids}'\nexec '${realSleep()}' infinity\n`);
+    chmodSync(join(bin, "sleep"), 0o755);
+    try {
+      const r = run(["30", fake("ends", "echo out; echo err >&2; exit 7")], { PATH: `${bin}:${process.env.PATH}` });
+      expect(r.status, "null means the guard killed a shim that was waiting on a poll").toBe(7);
+      expect(r.stdout).toBe("out\n");
+      expect(r.stderr).toBe("err\n");
+    } finally {
+      if (existsSync(pids)) {
+        for (const pid of readFileSync(pids, "utf8").split("\n").filter(Boolean)) {
+          try { process.kill(Number(pid), "SIGKILL"); } catch { /* already gone */ }
+        }
+      }
+    }
+  });
+
+  it("a marker that appears after the first poll still fires", () => {
+    const { dir, fake, run, alive } = rig();
+    const bin = join(dir, "bin");
+    const log = join(dir, "sleep-log");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "sleep"), `#!/bin/sh\necho "poll" >> '${log}'\nexec '${realSleep()}' "$@"\n`);
+    chmodSync(join(bin, "sleep"), 0o755);
+    // The fake waits with the real sleep (its own PATH), so only the shim's poll writes the log: the marker is
+    // written after the shim has polled once and found nothing.
+    const cmd = fake("late", `PATH=$REAL_PATH\n. '${WAIT}'\nwait_for_path '${log}'\n: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-late.$ORBIT_TIMEOUT_SHIM_CALL"\nexec sleep infinity`);
+    const r = run(["30", cmd], { PATH: `${bin}:${process.env.PATH}`, REAL_PATH: process.env.PATH });
+    expect(r.status).toBe(124);
+    expect(alive(), "the hung command is still running").toBe(false);
+    const lines = readFileSync(join(dir, "fired.log"), "utf8").split("\n").filter(Boolean);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^fired /u);
+    expect(lines[0]).toContain("hung-late");
+  });
+
+  it("a hung fake that ignores TERM under -k is still ended, in 124", () => {
+    const { fake, run, alive } = rig();
+    const body = [
+      `trap ': > "$ORBIT_TIMEOUT_SHIM_DIR/ignored-term-stubborn.$ORBIT_TIMEOUT_SHIM_CALL"' TERM`,
+      `: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-stubborn.$ORBIT_TIMEOUT_SHIM_CALL"`,
+      "while :; do sleep infinity & wait $!; done",
+    ].join("\n");
+    const r = run(["-k", "5", "30", fake("stubborn", body)]);
+    expect(r.status).toBe(124);
+    expect(alive(), "the TERM-ignoring command is still running").toBe(false);
   });
 });
