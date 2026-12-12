@@ -15,7 +15,7 @@ import { composeUpCalls, makeFixture, runRepair, scratchDir, treeSnapshot } from
 // to the lock. The cases that need a lock the user can read but not write use chmod 0444 on the test's own lock,
 // so none of them needs root. L4 (docs) is not tested here.
 
-vi.setConfig({ testTimeout: Math.max(PROCESS_TEST_TIMEOUT_MS, 60_000) });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const isRoot = process.getuid?.() === 0;
 const STOPPED = { db: "stopped", app: "stopped" };
@@ -230,7 +230,7 @@ trap __orbit_lock_swap DEBUG
       const { targetDir, state, env, flag, opened, path } = swapped("fifo", mode);
       const shims = privShims(targetDir, shimOptions);
       try {
-        const result = runOwner(targetDir, { shims, state, env, capSeconds: 60 });
+        const result = runOwner(targetDir, { shims, state, env });
         expect(existsSync(flag), "the swap did not happen, so the test proves nothing").toBe(true);
         expect(result.hung, "repair blocked opening the FIFO").toBe(false);
         // The spec's 5 s, timed on the open alone (swap to return, from the hook), so host load on repair's start-up
@@ -250,7 +250,7 @@ trap __orbit_lock_swap DEBUG
       const { targetDir, state, env, flag } = swapped("link", mode);
       const shims = privShims(targetDir, shimOptions);
       try {
-        const result = runOwner(targetDir, { shims, state, env, capSeconds: 60 });
+        const result = runOwner(targetDir, { shims, state, env });
         expect(existsSync(flag), "the swap did not happen, so the test proves nothing").toBe(true);
         expect(result.hung).toBe(false);
         expect(result.stdout, "repair followed a swapped link and took the lock").not.toContain(start.done);
@@ -266,7 +266,7 @@ trap __orbit_lock_swap DEBUG
     const { targetDir, state, env, flag, path } = swapped("fifo", 0o600);
     const shims = privShims(targetDir);
     try {
-      const result = runOwner(targetDir, { shims, state, env, capSeconds: 60 });
+      const result = runOwner(targetDir, { shims, state, env });
       expect(existsSync(flag)).toBe(true);
       expect(result.hung).toBe(false);
       expect(result.stdout).not.toContain(start.done);

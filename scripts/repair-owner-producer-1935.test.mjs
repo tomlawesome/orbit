@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { expectShimEnded, privShims } from "./repair-priv-shims.mjs";
@@ -13,7 +14,7 @@ import { shimFired } from "./test-support/timeout-shim.mjs";
 // Assertions are on events (setpriv lines, 'Orbit repair:' lines, exit status, leftovers), never on elapsed time
 // (owner decision 77a on #1933).
 
-vi.setConfig({ testTimeout: 120_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const PASSPHRASE = "correct-horse-battery-staple";
 const LIMIT = { ORBIT_REPAIR_OWNER_STEP_TIMEOUT: "2" };
@@ -64,7 +65,7 @@ function recordingEncryptDocker() {
 }
 
 function rotate(shims, folder, options = {}) {
-  return runOwner(folder.targetDir, { shims, state: folder.state, args: ["--execute", "--dangerous"], input: `rotate\n${PASSPHRASE}\n${PASSPHRASE}\n`, capSeconds: 90, ...options });
+  return runOwner(folder.targetDir, { shims, state: folder.state, args: ["--execute", "--dangerous"], input: `rotate\n${PASSPHRASE}\n${PASSPHRASE}\n`, ...options });
 }
 
 function expectRotated(result, shims, folder) {

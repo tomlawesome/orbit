@@ -166,7 +166,7 @@ function shaped(name) {
   oldCopy(targetDir, { lacking, shape });
   return targetDir;
 }
-const confirmed = (targetDir, extra = {}) => runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60, ...extra });
+const confirmed = (targetDir, extra = {}) => runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", ...extra });
 
 function expectP(targetDir, result, before, { prompted = false } = {}) {
   if (prompted) printedOnce(result.stderr, P_LINE);

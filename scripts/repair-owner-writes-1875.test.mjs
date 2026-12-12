@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { IMAGE_COMPOSE, composeFolder, runOwner } from "./repair-owner-fixtures.mjs";
 import { expectShimEnded, expectStalledStepsEnded, privShims, realTool } from "./repair-priv-shims.mjs";
@@ -12,7 +13,7 @@ import { makeFixture, scratchDir } from "./repair-test-harness.mjs";
 // bundle's check run as the owner, through the bounded no-follow read, or not at all. Written from the spec
 // alone, on the #1857 shims (simulated root; see repair-owner-writes-1872.test.mjs for how they work).
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const PASSPHRASE = "correct-horse-battery-staple";
 // #1933 (owner 77a): stall cases are judged by events, not by how long repair took; rotate()'s 60 s cap only
@@ -44,7 +45,7 @@ function mismatchFolder() {
 
 /** A rotation: checkpoint, rotate-credential, update-config, restarts, a clean re-check and the checkpoint's removal. */
 function rotate(shims, folder, options = {}) {
-  return runOwner(folder.targetDir, { shims, state: folder.state, args: ["--execute", "--dangerous"], input: `rotate\n${PASSPHRASE}\n${PASSPHRASE}\n`, capSeconds: 60, ...options });
+  return runOwner(folder.targetDir, { shims, state: folder.state, args: ["--execute", "--dangerous"], input: `rotate\n${PASSPHRASE}\n${PASSPHRASE}\n`, ...options });
 }
 
 /** A folder with the backups folder and its lock already there (so the lock steps are not what is under test). */
@@ -241,7 +242,7 @@ describe("#1875 W2: old credential checkpoints are removed as the owner, under t
 describe("#1875 W3: root compares the folder's files only through the bounded, no-follow read", () => {
   const SAME_LINE = /would change nothing/u;
 
-  const restore = (shims, folder, options = {}) => runOwner(folder.targetDir, { shims, state: folder.state, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 30, ...options });
+  const restore = (shims, folder, options = {}) => runOwner(folder.targetDir, { shims, state: folder.state, args: ["--execute", "--safe-only"], input: "y\n", ...options });
 
   /** A `stat` that, once repair has looked at the folder's docker-compose.yml, swaps it for a symlink or a FIFO. */
   function swapStat(targetDir, kind) {
@@ -334,7 +335,7 @@ describe("#1875 W3: root compares the folder's files only through the bounded, n
     return dir;
   }
 
-  const check = (shims, folder, fakeBin) => runOwner(folder.targetDir, { shims, state: folder.state, fakeBin, env: { PATH: `${folder.fakeBin}:${shims.env.PATH}` }, args: ["--check"], capSeconds: 30 });
+  const check = (shims, folder, fakeBin) => runOwner(folder.targetDir, { shims, state: folder.state, fakeBin, env: { PATH: `${folder.fakeBin}:${shims.env.PATH}` }, args: ["--check"] });
   const DRIFT = "finding class=compose-file-drift";
   const notRead = (result) => orbitLines(result).some((line) => /not a regular file|changed while it was being opened|was not read|too large/u.test(line));
 
@@ -451,7 +452,7 @@ describe("#1875: not root, nothing changes", () => {
 
   it("a restore whose originals match the live files is skipped as changing nothing, as before", () => {
     const folder = identicalFolder();
-    const result = runOwner(folder.targetDir, { shims: notRoot(folder.targetDir), state: folder.state, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 30 });
+    const result = runOwner(folder.targetDir, { shims: notRoot(folder.targetDir), state: folder.state, args: ["--execute", "--safe-only"], input: "y\n" });
     expect(result.stderr, result.stdout).toMatch(/would change nothing/u);
   });
 
@@ -464,7 +465,7 @@ describe("#1875: not root, nothing changes", () => {
     expect(forged.equals(original)).toBe(false);
     writeFileSync(live, forged);
     chmodSync(live, 0o644);
-    const result = runOwner(folder.targetDir, { shims: notRoot(folder.targetDir), state: folder.state, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 30 });
+    const result = runOwner(folder.targetDir, { shims: notRoot(folder.targetDir), state: folder.state, args: ["--execute", "--safe-only"], input: "y\n" });
     expect(result.stderr, "a different file with the same cksum was compared as the same").not.toMatch(/would change nothing/u);
   });
 
@@ -472,7 +473,7 @@ describe("#1875: not root, nothing changes", () => {
     const folder = composeFolder();
     writeFileSync(join(folder.targetDir, "docker-compose.yml"), IMAGE_COMPOSE, { mode: 0o644 });
     const shims = notRoot(folder.targetDir);
-    const result = runOwner(folder.targetDir, { shims, state: folder.state, fakeBin: folder.fakeBin, args: ["--check"], capSeconds: 30 });
+    const result = runOwner(folder.targetDir, { shims, state: folder.state, fakeBin: folder.fakeBin, args: ["--check"] });
     expect(result.stdout, result.stderr).not.toContain("finding class=compose-file-drift");
     expect(result.hung).toBe(false);
   });

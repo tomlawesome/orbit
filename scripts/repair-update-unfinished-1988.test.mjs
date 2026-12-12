@@ -371,7 +371,7 @@ describe("an unmarked staging folder under a dead `committed` record: restore-tr
     const recordBefore = readFileSync(record, "utf8");
     const envBefore = readFileSync(join(targetDir, ".env-orbit"), "utf8");
     const composeBefore = readFileSync(join(targetDir, "docker-compose.yml"), "utf8");
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n" });
     expect(result.stdout + result.stderr).toContain("execute action=restore-transaction");
     expect(readFileSync(join(targetDir, ".env-orbit"), "utf8").replace(/^ORBIT_IMAGE=.*$/mu, `ORBIT_IMAGE=${FIXTURE_IMAGE}`)).toBe(envBefore + ENV_COMMENT);
     expect(readFileSync(join(targetDir, "docker-compose.yml"), "utf8")).toBe(composeBefore + COMPOSE_COMMENT);

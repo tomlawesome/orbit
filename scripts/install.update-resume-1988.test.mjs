@@ -1083,7 +1083,7 @@ describe("an unmarked staging folder under a `committed` record: Repair is the n
     stagingHolding(folder, { marker: false, content: copy });
     expect(update(folder.dir).status).toBe(1);
     const recordBefore = recordText(folder);
-    const repaired = runOwner(folder.dir, { shims: privShims(folder.dir, { root: false }), state: { db: "running", app: "running" }, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60 });
+    const repaired = runOwner(folder.dir, { shims: privShims(folder.dir, { root: false }), state: { db: "running", app: "running" }, args: ["--execute", "--safe-only"], input: "y\n" });
     expect(repaired.stdout, repaired.stderr).toContain("execute action=restore-transaction");
     expect(stagingLeftovers(folder.dir)).toEqual([]);
     expect(readFileSync(join(folder.dir, ".env-orbit"), "utf8")).toBe(copy[".env-orbit"]);
