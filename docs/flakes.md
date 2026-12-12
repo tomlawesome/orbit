@@ -424,10 +424,11 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-04 · aa7202d3 (#1612 lower-layer tests, none near documents) · local full `pnpm exec vitest run`, loaded host · timed out at the 5s default; passed alone afterwards. First sighting.
 
-## scripts/ci/upgrade-versions.test.mjs "prints the exact KEY=value lines, in order, for a readable diff that touches nothing relevant", 60s timeout (host)
+## scripts/ci/upgrade-versions.test.mjs "prints the exact KEY=value lines, in order, for a readable diff that touches nothing relevant", 60s timeout (host) (#1990 T-H1, agent-infra#170)
 
 - 2026-11-04 · aa7202d3 (#1612 lower-layer tests, none near CI scripts) · local full `pnpm exec vitest run`, loaded host · timed out at 60s (75 s); passed alone afterwards. First sighting.
 - 2026-11-11 · fix/1810-mediums (batch-a 0a7cf63b + #1810 mail-in sender fixes, nowhere near CI scripts) · local `scripts/test-backend.sh` fast gate, shared host · "Test timed out in 60000ms"; the file passed alone on the rerun (with its pair, 64/64). Second sighting.
+- 2026-12-12 · chore/batch-b-cut-2 on e46f53ece (the joined batch-b cut) · local `vitest run` of this file with `handoff-job.test.mjs`, load average 55 to 60 · "Test timed out in 60000ms" on this case (101 s) and on "runs the matrix when a trigger path changed since the newest stable tag" (68 s); no assertion failed. Each case that builds a repository took 17 to 51 s and the one that builds none took 0.1 s: every commit in the test's throwaway repository runs this host's commit hook. Third sighting: #1990 (T-H1).
 
 ## sidecar-pins-sync-guard test, 5s timeout (host)
 
@@ -1078,6 +1079,7 @@ timeout on this one case rather than a global raise.
 ## scripts/ci/handoff-job.test.mjs "handoff_to_github job (#1824) > is created on push pipelines for preview and hotfix/* and on no other event"
 
 - 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 1/2 (job 77456) · `Test timed out in 30000ms` in a 1050 s run on a loaded runner; the change touches none of it. First sighting.
+- 2026-12-12 · chore/batch-b-cut-2 on e46f53ece (the joined batch-b cut) · local `vitest run` of this file with `upgrade-versions.test.mjs`, load average 55 to 60 · `Test timed out in 30000ms` at 39 s; no assertion failed, and the other 14 cases passed. Second sighting.
 
 ## scripts/release-readiness-limits-1866.test.mjs "fetchJson against a real server > parses a body under the cap"
 
