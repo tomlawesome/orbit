@@ -656,11 +656,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-21 · !1445 ee011d95c · pipeline 5061 / fast (job 60610) · the second update exited 1, not 0, in a 1463 s full run on a loaded runner. Passed in jobs 60143, 60215 and 60270, and locally at ee011d95c six times at once (#1944). The assertion now prints the update's stderr. First sighting.
 
-## scripts/repair.test.mjs "scripts/repair.sh --execute --dangerous: regenerate-secret (#530 slice) > a permissions change on the secrets directory during the approval window fails the step cleanly: reason=step-failed, exit 4, secret still absent and recoverable on retry"
-
-- 2026-11-21 · !1450 692921fe0 · pipeline 5077 / fast (job 60776) · `Timed out waiting for stderr predicate`, then spawnRepair killed the child after 20 s without output, at the `type 'regenerate'` prompt, in a 1523 s full run on a loaded runner. The change touches none of repair.sh. Passed in job 60770 (pipeline 5076, same batch-a base) and locally. First sighting.
-- 2026-11-29 · dev 0305c6512 · pipeline 5919 / fast 2/2 (job 72003, retried as job 72039) · at :1015, the same `Timed out waiting for stderr predicate`, then spawnRepair killed the child after 20000ms without output, with stderr ending at the `type 'regenerate' to proceed` prompt. Second sighting.
-
 ## scripts/repair-retire-privdrop-1848.test.mjs "#1848 FIX-S1 addendum 2, item 3: the group is U's own, not the folder's > with the folder in U's own group, the calls are the same shape (U's gid, --init-groups, no --clear-groups)"
 
 - 2026-11-21 · !1454 51b164933 · pipeline 5109 / fast (job 61066) · the repair diagnosed the retirable SMTP lines but executed nothing (`execution result=empty done=0`), so the expected `execute action=retire-smtp-lines ... result=done` line was missing, in a 1557 s full run on a loaded runner (8.4 s for the test). Passed 3 of 3 locally on unchanged code straight after. First sighting.
@@ -918,11 +913,6 @@ timeout on this one case rather than a global raise.
 ## scripts/release-readiness-limits-1866.test.mjs "every wait is bounded (R6) > times out when fetch ignores the signal and never settles"
 
 - 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 2/2 (job 68775) · `Test timed out in 5000ms`, in a 1268 s shard on a loaded runner. First sighting.
-
-## src/lib/backup-restore-cli.test.ts "runImportRecoveryBundle > O2-R1: a signal ends the import where it stands; recovery is the next run's job > a SIGTERM while the inner restore is staging ends the import by the signal and leaves the original key in .import-rollback"
-
-- 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 2/2 (job 68926, a second retry) · `Test timed out in 20000ms` at :2171 after 22.1 s, with the host load between 5 and 15; the same commit passed it in jobs 68775 and 68860. The third run of this shard to lose one different process-starting test to a timeout (see #1992). First sighting.
-- 2026-12-01 · !1533 chore/repin-1130-batch-a 1d5529235 (pins, policy JSON, two test Dockerfiles and the changelog; does not touch the test) · pipeline 6109 / fast 2/2 (job 73935, a 1189 s run) · `Test timed out in 20000ms` at :2171 after 20.1 s, followed by an unhandled `kill ESRCH` from the timer at :2138 that Vitest attributed to the next test; the trace prints no load figure. Retried as job 73967. Second sighting.
 
 ## web/tests/fidelity/pocket-home-drawers.spec.js:280 "the north star rests in the dial's corner, floats once the dial has scrolled off, and comes back"
 
