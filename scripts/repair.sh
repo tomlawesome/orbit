@@ -702,9 +702,9 @@ set -Eeuo pipefail
 #     saying so. A crash between steps leaves the step record
 #     .orbit-smtp-retirement and the next run resumes; the secret stays
 #     until the stack has restarted without it. At execution it checks the
-#     restore journal and the backup/restore lock first, as do_start_services
-#     does, refuses with nothing changed if either says no, and holds the
-#     lock from the rewrite until the undo copy is dealt with (#1848 O-F1).
+#     restore journal, the lock and the app image (guarantee 58) first, as
+#     do_start_services does, refuses with nothing changed if any says no,
+#     and holds the lock until the undo copy is dealt with (#1848 O-F1).
 #
 #   rerun-configuration           <- configuration-incomplete,
 #                                    configuration-invalid
@@ -6899,7 +6899,7 @@ docker_output_excerpt() {
 # (check_application_container), and `docker image inspect` giving the id the
 # container's .Image holds (check_image_identity's comparison); anything else is
 # false. No app container: true, nothing to compare. A read at execution, never
-# a finding. Called before the lock is taken.
+# a finding. Start and recreate call it before the lock, retire-smtp under it.
 start_image_proof_ok() {
   local app_ids pinned_image pinned_image_id container_image_id
   local -r image_id_pattern='^sha256:[0-9a-f]{64}$'
