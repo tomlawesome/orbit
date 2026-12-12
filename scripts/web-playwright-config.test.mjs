@@ -106,6 +106,8 @@ describe("web/playwright.config.js rig projects", () => {
     expect(byName.get("pocket-webkit").testMatch).toEqual([
       "**/tour-pocket-webkit.spec.js",
       "**/pocket-belong-drawer.spec.js",
+      "**/ring-faults.spec.js",
+      "**/clock-settle.spec.js",
     ]);
   });
 

@@ -67,15 +67,18 @@ const CASES = [
   ["a CRLF line with a plain value loses the CR", "COMPOSE_FILE=a.yml\r\n", "a.yml"],
 ];
 
-function extractFunction(script) {
-  const cut = spawnSync(
-    "sed",
-    ["-n", "/^read_environment_value() {$/,/^}$/p", join(scriptsDir, script)],
-    { encoding: "utf8" },
-  );
+// install.sh's read_environment_value is a wrapper over read_environment_value_into,
+// which holds the parser; cut that out too when a script defines it.
+function cutFunction(script, name) {
+  const cut = spawnSync("sed", ["-n", `/^${name}() {$/,/^}$/p`, join(scriptsDir, script)], { encoding: "utf8" });
   assert.equal(cut.status, 0, `sed failed on ${script}`);
-  assert.match(cut.stdout, /^read_environment_value\(\) \{/u, `${script} defines read_environment_value`);
   return cut.stdout;
+}
+
+function extractFunction(script) {
+  const definition = cutFunction(script, "read_environment_value");
+  assert.match(definition, /^read_environment_value\(\) \{/u, `${script} defines read_environment_value`);
+  return `${definition}${cutFunction(script, "read_environment_value_into")}`;
 }
 
 const workDir = mkdtempSync(join(tmpdir(), "orbit-read-env-"));

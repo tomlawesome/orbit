@@ -52,6 +52,7 @@ const networks = [
 // each container (by id) was created from, as `docker inspect` reports it.
 // A sixth column is the creation time as `docker image ls` prints CreatedAt.
 const createdAt = (hoursAgo) =>
+  // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   `${new Date(Date.now() - hoursAgo * 3600_000).toISOString().replace("T", " ").slice(0, 19)} +0000 UTC`;
 const images = [
   `orbit-local|aaa111|sha256:1|2 days ago|419MB|${createdAt(48)}`,

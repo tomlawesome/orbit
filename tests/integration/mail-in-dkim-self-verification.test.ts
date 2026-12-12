@@ -578,8 +578,10 @@ describe("an unsigned forward from a verified member (#1681, note 52496)", () =>
 
     /* The rolling window: the one notification, and the row window the
        address's mark holds, are now 25 hours old. */
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     await getDb().update(imapNotificationDeliveries).set({ createdAt: new Date(Date.now() - 25 * HOUR_MS) })
       .where(eq(imapNotificationDeliveries.userId, member));
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     await getDb().update(mailInSenderAddresses).set({ lastForwardUnsignedAt: new Date(Date.now() - 25 * HOUR_MS) })
       .where(eq(mailInSenderAddresses.userId, member));
     await collect(5044n, fixtureHeaders({ from: address }), Buffer.from(sampleMessage({ from: address })));

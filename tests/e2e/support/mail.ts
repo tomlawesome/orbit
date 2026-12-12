@@ -1,4 +1,5 @@
 import { ImapFlow, type MailboxObject, type MessageStructureObject } from "imapflow";
+import { until } from "./until";
 
 /**
  * #481: reading Orbit's OWN outbound mail back out of the disposable GreenMail
@@ -126,24 +127,27 @@ export async function pollForLink(
   address: string,
   query: MailQuery,
   linkPattern: RegExp,
-  options: { afterUid: number; timeoutMs?: number; failure: string },
+  options: { afterUid: number; failure: string },
 ): Promise<string> {
-  const deadline = Date.now() + (options.timeoutMs ?? 60_000);
-  let lastError: unknown;
+  let reported = "";
 
-  while (Date.now() < deadline) {
+  /* #2039: no limit of its own; the test's timeout ends the wait and the
+     annotation names it. An attempt that throws is retried, and its error is
+     logged once per distinct message so a standing fault stays visible. */
+  return until(options.failure, async () => {
     try {
       const body = await latestMatchingBody(address, query, options.afterUid);
       const match = body?.match(linkPattern);
       if (match) return match[0].replace(/[).,]+$/u, "");
     } catch (error) {
-      lastError = error;
+      const detail = error instanceof Error ? error.message : String(error);
+      if (detail !== reported) {
+        reported = detail;
+        console.log(`${options.failure}: attempt failed; last error: ${detail}`);
+      }
     }
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
-  }
-
-  const detail = lastError instanceof Error ? `; last error: ${lastError.message}` : "";
-  throw new Error(`${options.failure} within ${options.timeoutMs ?? 60_000}ms${detail}`);
+    return null;
+  });
 }
 
 /**
@@ -166,11 +170,9 @@ export async function waitForInvitationLink(
   address: string,
   subjectContains: string,
   afterUid: number,
-  timeoutMs = 60_000,
 ): Promise<string> {
   return pollForLink(address, { subject: subjectContains }, /https?:\/\/\S+\/invite\/\S+/u, {
     afterUid,
-    timeoutMs,
     failure: `#481: no mail to ${address} with subject containing "${subjectContains}" arrived`,
   });
 }
@@ -206,10 +208,9 @@ export async function newestApprovalUid(address: string): Promise<number> {
  * previous run's mail too, so the first sign-in needs one just as much as the
  * second.
  */
-export async function waitForApprovalLink(address: string, timeoutMs: number, afterUid: number): Promise<string> {
+export async function waitForApprovalLink(address: string, afterUid: number): Promise<string> {
   return pollForLink(address, { subject: APPROVAL_SUBJECT }, /https?:\/\/\S+\/approve\/\S+/u, {
     afterUid,
-    timeoutMs,
     failure: `#1033: no sign-in approval mail to ${address} arrived`,
   });
 }
@@ -245,11 +246,11 @@ export async function countSenderCheckMails(address: string, afterUid = 0): Prom
  * 7c) and returns its one `.../mail-relay/verify?token=...` link. Matched by
  * the link it carries, not by its subject or wording.
  */
-export async function waitForSenderCheckLink(address: string, afterUid: number, timeoutMs = 60_000): Promise<string> {
+export async function waitForSenderCheckLink(address: string, afterUid: number): Promise<string> {
   return pollForLink(
     address,
     { body: SENDER_CHECK_PATH },
     /https?:\/\/\S+\/api\/settings\/mail-relay\/verify\?token=[A-Za-z0-9_-]+/u,
-    { afterUid, timeoutMs, failure: `#1403: no sender-address check mail to ${address} arrived` },
+    { afterUid, failure: `#1403: no sender-address check mail to ${address} arrived` },
   );
 }

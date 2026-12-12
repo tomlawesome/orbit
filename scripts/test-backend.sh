@@ -72,8 +72,8 @@ fi
 #
 # It and the node --test guards after it run in the `tests` phase (#1831).
 #
-# ORBIT_TEST_SHARD (#1933 103a): CI's `fast` runs the Vitest suite as two
-# shards, "1/2" and "2/2". The guards are not split, so they run in shard 1
+# ORBIT_TEST_SHARD (#1933 103a): CI's `fast` runs the Vitest suite as five
+# shards, "1/5" to "5/5". The guards are not split, so they run in shard 1
 # only (or unsharded), and every check still runs in exactly one job (#1831).
 shard="${ORBIT_TEST_SHARD:-}"
 run_guards=false
@@ -212,6 +212,8 @@ if [[ "$use_pnpm" == true ]]; then
   if [[ "$run_checks" == true ]]; then
     pnpm typecheck
     pnpm lint
+    # Shell `sleep` inside test strings, which ESLint cannot see (#2039).
+    node scripts/ci/check-shell-sleep.mjs
     node scripts/check-rolldown-jsdoc-trap.mjs
     node scripts/check-svelte-server-parse.mjs
     # Only when there is not already a build of these exact sources (#1061). The
@@ -249,7 +251,7 @@ if [[ "$use_pnpm" == true ]]; then
         pnpm exec vitest run tests/unit
       fi
     elif [[ "${ORBIT_TEST_COVERAGE:-false}" == "true" && -n "$shard" ]]; then
-      # A shard measures half the suite (#1933): it writes its coverage into
+      # A shard measures part of the suite (#1933): it writes its coverage into
       # its Vitest blob, and `fast_coverage` merges the blobs and runs the
       # floor check on the whole.
       pnpm exec vitest run --coverage "${shard_args[@]}"
@@ -268,6 +270,7 @@ elif command -v node >/dev/null 2>&1 && [[ -d node_modules ]]; then
   if [[ "$run_checks" == true ]]; then
     node node_modules/typescript/bin/tsc --noEmit
     node node_modules/eslint/bin/eslint.js . --concurrency auto
+    node scripts/ci/check-shell-sleep.mjs
     node scripts/check-rolldown-jsdoc-trap.mjs
     node scripts/check-svelte-server-parse.mjs
     # Mirrors web/package.json's own `build`: the licence collector writes

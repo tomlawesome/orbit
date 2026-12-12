@@ -49,6 +49,8 @@ import {
 
 const DOCUMENT_ID = "11111111-1111-4111-8111-111111111111";
 const LIVE_KEK = "a".repeat(64);
+/** #1965: the image migration list the fakes here report and the preflights here pass. */
+const TEST_IMAGE_MIGRATIONS: readonly string[] = ["test-migration"];
 
 function reportsFor(storageKey: string, contentLength: number): CorrespondenceReports {
   return {
@@ -153,6 +155,12 @@ class FakeRestoreAdapter implements RestoreDockerAdapter {
   }
   resetScanRecoveryLeases(): boolean {
     return this.resetScanLeasesOk;
+  }
+  queryAppliedMigrations(): string[] {
+    return [...TEST_IMAGE_MIGRATIONS];
+  }
+  restoreMigrationJournalToDatabase(): boolean {
+    return true;
   }
   queryReport(name: string, query: string): string {
     const reports = this.stageContents.get(name);
@@ -632,7 +640,7 @@ describe("stage-database cleanup on a failing/refusing createStageDatabase (#383
     const expectedStage = `orbit_restore_stage_${stagingId}`;
     adapter.createStageDatabaseThrowsFor = expectedStage;
 
-    expect(() => preflightValidateBundle({ adapter, databaseDumpPath, stagedDocumentsRoot, stagingId })).toThrow("simulated CREATE DATABASE failure");
+    expect(() => preflightValidateBundle({ adapter, databaseDumpPath, stagedDocumentsRoot, stagingId, imageMigrationHashes: TEST_IMAGE_MIGRATIONS })).toThrow("simulated CREATE DATABASE failure");
     expect(adapter.dropCalls).toContain(expectedStage);
   });
 });
@@ -645,7 +653,7 @@ describe("preflightValidateBundle (restore.sh:334-353, guarantees #7-10)", () =>
     writeFileSync(databaseDumpPath, JSON.stringify(reportsFor(ORIGINAL_KEY, 10)));
 
     const adapter = new FakeRestoreAdapter(join(sandbox, "unused-live-documents"), ORIGINAL_KEY, 10);
-    expect(() => preflightValidateBundle({ adapter, databaseDumpPath, stagedDocumentsRoot, stagingId: "preflight-test" })).not.toThrow();
+    expect(() => preflightValidateBundle({ adapter, databaseDumpPath, stagedDocumentsRoot, stagingId: "preflight-test", imageMigrationHashes: TEST_IMAGE_MIGRATIONS })).not.toThrow();
   });
 
   it("refuses when the staged database and document tree do not correspond, without ever touching live state", () => {
@@ -658,7 +666,7 @@ describe("preflightValidateBundle (restore.sh:334-353, guarantees #7-10)", () =>
     const liveDocumentsRoot = join(sandbox, "live-documents");
     buildDocumentTree(liveDocumentsRoot, ORIGINAL_KEY, 10);
     const adapter = new FakeRestoreAdapter(liveDocumentsRoot, ORIGINAL_KEY, 10);
-    expect(() => preflightValidateBundle({ adapter, databaseDumpPath, stagedDocumentsRoot, stagingId: "preflight-test-2" })).toThrow(RestoreEngineRefusal);
+    expect(() => preflightValidateBundle({ adapter, databaseDumpPath, stagedDocumentsRoot, stagingId: "preflight-test-2", imageMigrationHashes: TEST_IMAGE_MIGRATIONS })).toThrow(RestoreEngineRefusal);
     // Live documents are completely untouched by a preflight-only check.
     expect(readFileSync(join(liveDocumentsRoot, "objects", ORIGINAL_KEY.slice(0, 2), ORIGINAL_KEY.slice(2, 4), `${ORIGINAL_KEY}.bin`))).toHaveLength(10);
   });

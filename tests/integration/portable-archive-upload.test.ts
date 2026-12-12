@@ -17,7 +17,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getDb } from "@/db";
 import { items } from "@/db/schema";
 import { createPortableArchive, readPortableArchive } from "@/server/portable-archive-repository";
@@ -34,6 +34,7 @@ import {
   trackedBody,
   type ArchiveUploadFields,
 } from "./support/portable-archive-upload";
+import { until } from "../../scripts/test-wait.mjs";
 import { errorOf, postForm, postUpload, proofCookie } from "./support/portable-archive-routes";
 import { createRequestEvent, loadRoute, type RouteHandler } from "./support/request-event";
 
@@ -93,14 +94,10 @@ async function spoolFiles(): Promise<string[]> {
   return (await readdir(join(process.env.DOCUMENTS_ROOT!, "portable-archives")).catch(() => [] as string[])).filter((name) => name.endsWith(".upload.tmp"));
 }
 
-/** Polls `read` until it gives `length` entries or `timeoutMs` passes; the last reading either way (never throws, so a body that calls it does not fail on its account). */
-async function settleOn(read: () => Promise<string[]>, length: number, timeoutMs = 5_000): Promise<string[]> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const seen = await read();
-    if (seen.length === length || Date.now() > deadline) return seen;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
+/** Polls `read` until it gives `length` entries, and returns that reading; the test's own limit ends a wait that never comes. */
+async function settleOn(read: () => Promise<string[]>, length: number): Promise<string[]> {
+  await until(`${length} upload spool file(s)`, async () => (await read()).length === length);
+  return read();
 }
 
 /**
@@ -115,10 +112,7 @@ async function postTracked(handler: RouteHandler, path: string, session: Awaited
 }
 
 async function expectReadToEnd(stats: { pulledBytes: number; done: boolean }, total: number) {
-  await vi.waitFor(() => {
-    expect(stats.pulledBytes, "the rest of the body was read away").toBe(total);
-    expect(stats.done).toBe(true);
-  }, { timeout: 5_000, interval: 10 });
+  await until("the rest of the body is read away", () => stats.pulledBytes === total && stats.done);
 }
 
 describe("the wire and its order (#1566)", () => {

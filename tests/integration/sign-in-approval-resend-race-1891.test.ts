@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 import { getDb } from "@/db";
 import { signInApprovals } from "@/db/schema";
 import { createLocalUserAndSendSetupLink } from "@/server/local-credentials/setup-mail";
@@ -36,8 +37,10 @@ const ROUNDS = 2;
 let fixture: IntegrationFixture;
 let delivered: Array<{ to: string; text: string }>;
 
+/* A real wait (#2039, kept): this delay holds the first caller inside the mailer while the others race it. A gate that waits for N callers to arrive cannot replace it: a correct build refuses or queues the others (a fix may hold its lock across the send), so they never all reach the mailer, and the same mailer serves tests with one caller and with many. */
 const slowMailer = {
   async sendEmail(notification: SmtpNotification) {
+    // eslint-disable-next-line no-restricted-syntax -- a slow mailer holds the first caller inside the send while the others race it: the real lapse is the fixture (#2039 kept)
     await new Promise((resolve) => setTimeout(resolve, MAIL_DELAY_MS));
     delivered.push({ to: notification.to, text: notification.text });
   },
@@ -68,6 +71,7 @@ async function pending(userId: string, secondsAgo = 600): Promise<{ id: string; 
     claimHash: createHash("sha256").update(claim, "utf8").digest("hex"),
     expiresAt: new Date(Date.now() + 3_600_000),
     sendCount: 1,
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     lastSentAt: new Date(Date.now() - secondsAgo * 1000),
   }).returning({ id: signInApprovals.id });
   return { id: row.id, claim };
@@ -244,7 +248,7 @@ describe("a resend whose send fails undoes itself and nothing more (#1891)", () 
     const failing = {
       async sendEmail(notification: SmtpNotification) {
         attempted = tokenIn(notification);
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await nextTurn();
         throw relayRefused();
       },
     };

@@ -9,6 +9,7 @@ const webPushMock = vi.hoisted(() => ({
 }));
 vi.mock("web-push", () => ({ default: webPushMock }));
 
+import { generateVapidKeyPair } from "@/lib/vapid-keys";
 import {
   categorizeProviderError,
   createDefaultNotificationProviders,
@@ -450,11 +451,14 @@ describe("notification worker scheduling", () => {
 
   it("bounds a push send to the same outbound timeout the email transport uses (#1151 SR2-R4, A4-R3)", async () => {
     webPushMock.sendNotification.mockClear();
+    // #2055: the public key is worked out from the private key, so the fixture
+    // is a real pair, not two unrelated strings.
+    const pair = generateVapidKeyPair();
     const providers = createDefaultNotificationProviders(getNotificationWorkerConfig({
       NODE_ENV: "test",
       VAPID_SUBJECT: "mailto:ops@example.test",
-      VAPID_PUBLIC_KEY: "public-key",
-      VAPID_PRIVATE_KEY: "private-key",
+      VAPID_PUBLIC_KEY: pair.publicKey,
+      VAPID_PRIVATE_KEY: pair.privateKey,
     } as NodeJS.ProcessEnv));
 
     await providers.sendPush({

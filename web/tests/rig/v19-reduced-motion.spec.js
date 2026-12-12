@@ -4,6 +4,16 @@ import { renderedFrames } from "../../../tests/e2e/support/frames";
 import { finiteMotionSettled } from "../fidelity/finite-motion.js";
 import { APP, door, onPhone, signedIn } from "./a11y-support.js";
 
+/** Six real navigations, each waiting for its finite motion to end, then drift, ping and drawer. */
+const DIAL_TEST_MS = 120_000;
+/** Home, then the drawer, each waiting for its finite motion to end. */
+const POCKET_TEST_MS = 90_000;
+/** The door's states, each the sky's rasterising plus the wait for its finite motion to end. */
+const DOOR_TEST_MS = 90_000;
+
+/** How long the drawer and its actions may take to appear; value unchanged by #2039, its own reason not recorded. */
+const REDUCED_MOTION_STEP_MS = 30_000;
+
 /** @typedef {import("@playwright/test").Page} Page */
 
 /*
@@ -78,7 +88,7 @@ async function settleSignedOut(page) {
     const surfaces = [...document.querySelectorAll(".world[data-rasterised], .grain[data-rasterised]")];
     return surfaces.some((surface) => surface.classList.contains("world"))
       && surfaces.every((surface) => /** @type {HTMLElement} */ (surface).dataset.rasterised === "ready");
-  }, undefined, { timeout: 30_000 });
+  }, undefined, { timeout: REDUCED_MOTION_STEP_MS });
   await finiteMotionSettled(page);
 }
 
@@ -99,14 +109,14 @@ async function drawerMotion(page, phone) {
   const drawer = phone
     ? page.locator(`.pocket .pk-below [data-row-key="${ITEM_ID}"]`)
     : page.locator(`[id="${ITEM_ID}-view"]`);
-  await expect(drawer.getByRole("group", { name: `Actions for ${ITEM_TITLE}` })).toBeVisible({ timeout: 30_000 });
+  await expect(drawer.getByRole("group", { name: `Actions for ${ITEM_TITLE}` })).toBeVisible({ timeout: REDUCED_MOTION_STEP_MS });
   await finiteMotionSettled(page);
   const open = await runningMotion(page);
   if (open.length > 0) problems.push(`/home?item=: the drawer open, still animating -> ${open.join(", ")}`);
 
   await drawer.getByRole("button", { name: "Edit this item" }).click();
-  await drawer.getByRole("button", { name: /^due: / }).click();
-  await expect(page.getByRole("dialog", { name: /due date/i })).toBeVisible();
+  await drawer.getByRole("button", { name: /^key date: / }).click();
+  await expect(page.getByRole("dialog", { name: /key date/i })).toBeVisible();
   await finiteMotionSettled(page);
   const choosing = await runningMotion(page);
   if (choosing.length > 0) problems.push(`/home?item=: the chooser up, still animating -> ${choosing.join(", ")}`);
@@ -120,7 +130,8 @@ test.describe("reduced motion", () => {
     test.skip(onPhone(testInfo), "the desk dial only; the pocket dialect has its own test below");
     /* Six real navigations, each waiting for its finite motion to end, then
        the drift, the ping and the drawer. */
-    test.setTimeout(120_000);
+    // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: six real navigations, each waiting for its finite motion to end, then drift, ping and drawer
+    test.setTimeout(DIAL_TEST_MS);
 
     /** @type {string[]} */
     const problems = [];
@@ -194,7 +205,8 @@ test.describe("reduced motion", () => {
   test("home's pocket dialect holds still (mobile)", async ({ page }, testInfo) => {
     test.skip(!onPhone(testInfo), "the phone only: the pocket dialect (CON-10) has its own reduced-motion rules");
     /* home, then the drawer (#1319), each waiting for its finite motion to end */
-    test.setTimeout(90_000);
+    // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: home, then the drawer, each waiting for its finite motion to end
+    test.setTimeout(POCKET_TEST_MS);
 
     await signedIn("/home", "rest")(page);
     await finiteMotionSettled(page);
@@ -215,7 +227,8 @@ test.describe("reduced motion", () => {
   test("signed-out screens hold still", async ({ page }) => {
     /* The door's states, each the sky's rasterising plus the wait for its
        finite motion to end. */
-    test.setTimeout(90_000);
+    // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: the door's states, each the sky's rasterising plus the wait for its finite motion to end
+    test.setTimeout(DOOR_TEST_MS);
 
     /** @type {string[]} */
     const problems = [];

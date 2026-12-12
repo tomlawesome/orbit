@@ -77,6 +77,8 @@ import { applyCommand, attachItemDocument, dueDateIn, readItemDocuments, readRem
 import { completeCommand, snoozeCommand, upsertCommand } from "$lib/data/commands.js";
 import { rereadAfterLanded } from "$lib/data/landed.js";
 import { amendedOf, proposedItemOf } from "$lib/editing/item-draft.js";
+import { MemberPair } from "$lib/editing/member-pair.svelte.js";
+import { getContext, setContext } from "svelte";
 import { dayMonth } from "$lib/format.js";
 import { reviewLockedOf } from "$lib/pocket/review.js";
 import { wake } from "$lib/pocket/wake.js";
@@ -103,6 +105,22 @@ export async function completeToday({ raw, primary, today }) {
 
 /** A paper removed or restored: its item's papers, not home's view. @type {Change} */
 const PAPERS = { view: false, papers: true };
+
+/** The key the screen's one MemberPair is handed down by (#2084): the desk page's drawers and the phone's beside them share it. */
+const PAIR = Symbol("member-pair");
+
+/** The screen's MemberPair: the one a parent component set, or a new one set for its children. */
+function sharedPair() {
+  try {
+    const held = getContext(PAIR);
+    if (held) return /** @type {MemberPair} */ (held);
+    const made = new MemberPair();
+    setContext(PAIR, made);
+    return made;
+  } catch {
+    return new MemberPair(); // not inside a component: its own
+  }
+}
 
 /**
  * @param {{
@@ -137,6 +155,7 @@ export function createDrawerActs({
   /* ---- #1319 stage 2: editing in the rows, and the chooser ---------------
      design/v19/belt-purpose/round-8/m-colour-per-option.html. */
   const modes = new DrawerModes({
+    pair: sharedPair(),
     save: async (item, edits) => {
       if (item.status === "suggested") { await addSuggestion(item, edits); return; }
       await applyCommand(upsertCommand(item, edits));

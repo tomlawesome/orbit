@@ -47,6 +47,11 @@ const PLATFORM_KEYS = new Set([
   // alongside `orbit restore --yes` for unattended restore (guarantee #46).
   "ORBIT_RECOVERY_PROMPTS",
   "ORBIT_NONINTERACTIVE_RESTORE",
+  // #2014: ORBIT_RESTORE_CLAIM=yes, set for one `orbit restore` run (restore.sh
+  // and the backup scripts forward it), claims a restore journal that names no
+  // install. Same per-run scope as ORBIT_NONINTERACTIVE_RESTORE; documented in
+  // docs/upgrades-and-backups.md and ADR-0014, never written to .env-orbit.
+  "ORBIT_RESTORE_CLAIM",
   // The recovery-bundle scripts' test mode (answers as plain lines on
   // standard input), which the shells forward to the engine since #1211.
   "ORBIT_RECOVERY_TEST_MODE",
@@ -91,6 +96,39 @@ const PLATFORM_KEYS = new Set([
   "ORBIT_INSTALL_SCANNER",
   // The operator's answer for an update from a moved folder (#1576): `recreate`. Never written to .env-orbit.
   "ORBIT_INSTALL_FOLDER_MOVED",
+  // The update's backup folder as a host path, which install.sh resolves and passes to the engine for its review and plan (#1984). Never written to .env-orbit.
+  "ORBIT_INSTALL_BACKUP_DIR",
+  // The backup's three room figures (#1986), which install.sh measures and passes to the plan and apply runs. Never written to .env-orbit.
+  "ORBIT_INSTALL_BACKUP_NEEDS",
+  "ORBIT_INSTALL_BACKUP_FREE",
+  "ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS",
+  // What the update's plan run saw, passed by install.sh to the apply run, which refuses when the folder no longer matches (#1984). Never written to .env-orbit.
+  "ORBIT_INSTALL_PLANNED_FROM_VERSION",
+  "ORBIT_INSTALL_PLANNED_FROM_DIGEST",
+  "ORBIT_INSTALL_PLANNED_TO_DIGEST",
+  "ORBIT_INSTALL_PLANNED_FOLDER",
+  // The deployment's profile and scanner when the update was planned (#1998): the apply run refuses when either differs now. Never written to .env-orbit.
+  "ORBIT_INSTALL_PLANNED_FROM_PROFILE",
+  "ORBIT_INSTALL_PLANNED_FROM_SCANNER",
+  // A resumed update's plan run (#1988): install.sh alone sets these, from its reading of the update record, for that
+  // run only (RESUME_STAGING for a plan-only run). Never written to .env-orbit.
+  "ORBIT_INSTALL_RESUME_FROM_VERSION",
+  "ORBIT_INSTALL_RESUME_FROM_DIGEST",
+  "ORBIT_INSTALL_RESUME_BACKUP",
+  "ORBIT_INSTALL_RESUME_BACKUP_TAKEN",
+  "ORBIT_INSTALL_RESUME_STAGING",
+  // A test stop point inside the engine's copy of the originals (#1988 ruling Q), as the other ORBIT_INSTALL_TEST_*
+  // keys: tests only; install.sh never passes it.
+  "ORBIT_INSTALL_TEST_STOP_IN_COPY",
+  // A test stop point between the rename of the copy of the originals and its completion sign (#2010), as above.
+  "ORBIT_INSTALL_TEST_STOP_BEFORE_SIGN",
+  // Where an update's apply run keeps the previous files, relative to the deployment folder (#1985). Set by install.sh alone; never written to .env-orbit.
+  "ORBIT_INSTALL_UPDATE_FILES_DIR",
+  // A Configure plan's answers, which install.sh sets for the apply run only (#1998): the profile (standard or processing) and the scanner (on or off). Read only with --planned; never written to .env-orbit.
+  "ORBIT_INSTALL_CONFIGURE_PROFILE",
+  "ORBIT_INSTALL_CONFIGURE_SCANNER",
+  // install.sh found the database not running before the plan run (#1998): Configure is refused for it before any question. Never written to .env-orbit.
+  "ORBIT_INSTALL_DATABASE_DOWN",
   // Release metadata baked into the image at build time (Dockerfile's
   // runner stage, from the ORBIT_VERSION/ORBIT_REVISION/ORBIT_CHANNEL
   // ARGs), read back by GET /api/admin/health (#1000,

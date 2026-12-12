@@ -51,8 +51,10 @@ describe("InstallTransaction hands what it creates to the host operator (#1212, 
         ".orbit-engine.lock",
         staging,
         `${staging}/rollback`,
-        `${staging}/rollback/original`,
-        `${staging}/rollback/original/.env-orbit`,
+        // #1988 Q: the copy is made under original.partial and renamed to original when whole; a
+        // rename keeps the owner, so the hand-over is made on the .partial names.
+        `${staging}/rollback/original.partial`,
+        `${staging}/rollback/original.partial/.env-orbit`,
         "scripts",
         `${staging}/scripts`,
         `${staging}/scripts/configure.sh`,
@@ -60,5 +62,14 @@ describe("InstallTransaction hands what it creates to the host operator (#1212, 
         `${staging}/committed`,
       ]),
     );
+  });
+
+  it("hands the completion sign rollback/original.whole to the operator (#2010)", () => {
+    writeFileSync(join(targetDir, ".env-orbit"), "APP_URL=https://orbit.example.invalid\n", { mode: 0o600 });
+    const transaction = InstallTransaction.begin(targetDir, [{ path: ".env-orbit", type: "file" }]);
+    const sign = join(transaction.rollbackDir, "original.whole");
+    transaction.rollback();
+    transaction.dispose();
+    expect(handedOver).toContain(sign);
   });
 });

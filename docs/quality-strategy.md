@@ -98,7 +98,7 @@ Coverage is collected for diagnostic visibility. The initial baseline does not
 fail on a global percentage.
 
 1. Publish text and machine-readable coverage from `fast_coverage`, which
-   merges the coverage of `fast`'s two shards (#1933).
+   merges the coverage of `fast`'s five shards (#1933).
 2. Use uncovered critical modules and branches to refine risk-ranked issues.
 3. Exclude generated declarations, tests, and intentionally declarative assets;
    do not exclude difficult production code merely to improve a number.
@@ -108,9 +108,9 @@ fail on a global percentage.
    above it, so a gain is locked in by raising the floor. Floors only go up and
    are set at the measured value rounded down; a change that needs a lower
    floor needs more tests. CI measures the floors once, in `fast_coverage`:
-   `fast` runs as two shards (`ORBIT_TEST_SHARD`, #1933), each writes its
+   `fast` runs as five shards (`ORBIT_TEST_SHARD`, #1933), each writes its
    coverage into a Vitest blob with the thresholds off (Vitest enforces them
-   per run, and a shard sees half the suite), and `fast_coverage` merges the
+   per run, and a shard sees only part of the suite), and `fast_coverage` merges the
    blobs with `vitest --merge-reports`, which enforces the thresholds on the
    merged map, then runs the floor check. The merge gives the same totals as
    one unsharded run. To get numbers that match CI, run the unsharded
@@ -331,9 +331,9 @@ door imports) run with a job token that cannot read `ai/orbit-base-image`
 All three stay unprotected and masked, and are scoped to the `ci-read-tokens`
 environment (owner decision 11a, v0.3.2 audit, 2026-10-28): GitLab gives an
 environment-scoped variable only to jobs that declare that environment, so
-only `classify`, `build_image` and `launch_timing` receive
-them. Every other merge-request job, including those running a dependency
-branch's install and tests, sees none of them. The three jobs declare it with
+only `classify`, `build_image`, `release_readiness` and
+`signing_image_age` receive them. Every other merge-request job, including those running a dependency
+branch's install and tests, sees none of them. The four jobs declare it with
 `action: prepare`, which records no deployment;
 `scripts/gitlab-ci-lanes.test.mjs` checks that exactly the jobs reading the
 tokens declare it. Scope them in Settings > CI/CD > Variables > Edit >
@@ -511,7 +511,10 @@ for the same thing.
 those scripts are the acceptance stage's own checks, so a change confined to
 the CI-definition lane's own merge request does not exercise them: that lane
 runs `fast`, `fast_checks`, `fast_docker`, `gitleaks`, `supply_chain_source`, `code_scanners` and `knip_scan` only, and
-skips the acceptance stage entirely. `scripts/ci/` matches no path in
+skips the acceptance stage entirely. One exception (#1231): where a merge
+request changes the publish path, `build_image` and `build_launcher_branch`
+build in this lane too, so that `publish_rehearsal` has an image to publish;
+the jobs that test the image still skip. `scripts/ci/` matches no path in
 `classifyCiRisk`'s `fastPatterns`, `systemPatterns` or `integrationPatterns`,
 so it falls through to the function's catch-all default, `CI_RISK.SYSTEM`
 (`scripts/classify-changed-paths.mjs`) — the same default `.gitleaksignore`
@@ -790,7 +793,12 @@ forge-native combined-state queue is available, only one release train is
 admitted to protected CI at a time while
 independent implementation and local validation continue concurrently.
 
-### Launch timing runs at the promotion gate, not on every merge (#1048)
+### Launch timing: by hand on a quiet host, no pipeline (#2039)
+
+Since #2039 (owner answer 46) no pipeline measures speed. The `launch_timing` job
+is gone; `scripts/dev/run-benchmarks.sh` runs the `launch-timing` project, the
+three speed tests under `tests/benchmarks/` and the report, by hand, on a quiet
+host. What follows is the history of why the measurement left every merge (#1048).
 
 Frame timings through the launch hand-off used to run on every front-end
 merge request, because `web/package.json`'s `fidelity` script was a bare
@@ -803,7 +811,7 @@ regression and a bad one as a win.
 
 The spec is now its own Playwright project. `fidelity` runs the `fidelity`
 project — appearance, every front-end merge request, unchanged otherwise — and
-the `launch_timing` job runs the `launch-timing` project at the `dev` →
+the `launch_timing` job ran the `launch-timing` project at the `dev` →
 `preview` promotion: the push to `preview` that lands it (the merge request
 into `preview` runs the quick checks only, #1546). That `rules:` condition is
 written out rather than reusing `orbit_full_gate`, whose first arm matches every push

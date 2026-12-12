@@ -357,15 +357,16 @@ describe("#1608 fast and smoke artifacts", () => {
 describe("#1723 artifact keep times", () => {
   const keep = {
     "7 days": [
+      // #2063: a retry of a preview or hotfix/* push pipeline needs these for 7 days.
+      "build_image_release", "hotfix_promotion_gate", "classify",
       "rig_chromium", "rig_firefox", "rig_webkit", "film_webkit", "screens_chromium", "integration", "acceptance",
       "repair_journeys", "pocket_measure", "upgrade_cell", "supply_chain_source", "sidecar_images", "gitleaks",
     ],
-    "3 days": ["classify", ".build_launcher", "build_launcher_branch"],
+    "3 days": [".build_launcher", "build_launcher_branch"],
     "14 days": ["supply_chain_image"],
     "4 hours": ["build_image"],
     "90 days": ["build_launcher"],
     never: ["record_image", "sign_evidence"],
-    "1 year": ["launch_timing"],
   };
   const cases = Object.entries(keep).flatMap(([value, jobs]) => jobs.map((job) => [job, value]));
 

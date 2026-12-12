@@ -7,7 +7,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { landOnSettings, settingsAnswer, showOnly } from "./support/settings-relay-mount.mjs";
 import { RELAY_FIXTURE } from "../../web/src/lib/data/fixtures/relay.js";
+import { svelteCompile } from "../support/svelte-compiled.mjs";
 import { clockOf, dayMonth, localZone } from "../../web/src/lib/format.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1410 (ADR-0017 decision 7c, design note 36064): the sender check on the
@@ -115,7 +117,7 @@ function compileSvelte(/** @type {string} */ file) {
 }
 
 beforeAll(async () => {
-  ({ compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href));
+  compile = await svelteCompile();
   /* Inside the checkout (tmp/ is git-ignored), so the module resolves Svelte,
      the $lib alias and the vitest transforms the way any web/ module does. */
   mkdirSync(resolve(import.meta.dirname, "../../tmp"), { recursive: true });
@@ -237,7 +239,7 @@ const switchLayout = async (/** @type {boolean} */ pocket) => {
 const settle = async () => {
   const { flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   for (let turn = 0; turn < 6; turn += 1) {
-    await new Promise((done) => setTimeout(done, 0));
+    await nextTurn();
     flushSync();
   }
 };
@@ -459,7 +461,9 @@ describe.each(LAYOUTS)("#1410: %s presses the button", (_name, pocket, sentWords
     expect(buttonSaying("send the check email")).toBeNull();
   });
 
-  const NOT_REACHED = "not sent — Orbit could not reach your relay. try again";
+  const NOT_ANSWERED = "not sent — Orbit didn't answer. try again";
+  const NOT_READ = "not sent — Orbit's answer couldn't be read. try again";
+  const answered = (/** @type {number} */ status) => `not sent — Orbit answered ${status} but didn't say why. try again`;
   const engineWords = (/** @type {string} */ code) => `not sent — the engine's words for ${code}`;
   it.each([
     ["409 sender_address_unavailable", () => refusal(409, "sender_address_unavailable"), engineWords("sender_address_unavailable")],
@@ -470,11 +474,12 @@ describe.each(LAYOUTS)("#1410: %s presses the button", (_name, pocket, sentWords
     ["503 metadata_locked", () => refusal(503, "metadata_locked"), engineWords("metadata_locked")],
     ["503 a mailer refusal or timeout code", () => refusal(503, "sender_check_mailer_timeout"), engineWords("sender_check_mailer_timeout")],
     ["500 with a code the screen does not know, and a message", () => refusal(500, "something_new"), engineWords("something_new")],
-    ["500 with a code and no usable message", () => json({ error: { code: "something_new" } }, 500), NOT_REACHED],
-    ["500 with an empty message", () => json({ error: { code: "something_new", message: "" } }, 500), NOT_REACHED],
-    ["503 encryption_key_unavailable from the gate, a bare string with no message", () => json({ error: "encryption_key_unavailable" }, 503), NOT_REACHED],
-    ["502 from a proxy, with no JSON", () => new Response("<html>bad gateway</html>", { status: 502 }), NOT_REACHED],
-    ["no answer at all", () => { throw new TypeError("Failed to fetch"); }, NOT_REACHED],
+    ["500 with a code and no usable message", () => json({ error: { code: "something_new" } }, 500), answered(500)],
+    ["500 with an empty message", () => json({ error: { code: "something_new", message: "" } }, 500), answered(500)],
+    ["503 encryption_key_unavailable from the gate, a bare string with no message", () => json({ error: "encryption_key_unavailable" }, 503), answered(503)],
+    ["502 from a proxy, with no JSON", () => new Response("<html>bad gateway</html>", { status: 502 }), answered(502)],
+    ["200 with an HTML body", () => new Response("<html>welcome</html>", { status: 200 }), NOT_READ],
+    ["no answer at all", () => { throw new TypeError("Failed to fetch"); }, NOT_ANSWERED],
   ])("%s: its words show in an alert that takes focus", async (_case, answer, words) => {
     await mountScreen({ sender: UNCHECKED, pocket });
     server.answer = answer;
@@ -506,40 +511,28 @@ describe.each(LAYOUTS)("#1410: %s presses the button", (_name, pocket, sentWords
   });
 });
 
-describe.each(LAYOUTS)("#1410: %s after the link in the check email", (_name, pocket) => {
-  it("?sender=verified announces the address is checked, shows it, and cleans the address bar", async () => {
+/* #2077: the check link lands on its own screen (web/src/routes/settings/mail/checked),
+   so Settings no longer reads ?sender=verified / ?sender=unverified: opened with one, it
+   draws as it would without, says nothing about a check and leaves the address bar alone. */
+describe.each(LAYOUTS)("#2077: %s no longer handles ?sender=", (_name, pocket) => {
+  it.each(["?sender=verified", "?sender=unverified"])("%s announces nothing, raises no alert and is not taken out of the address bar", async (search) => {
     server.relay = relayBody(CHECKED);
-    await mountScreen({ sender: CHECKED, pocket, search: "?sender=verified" });
-    expect(announced("address checked · your relay is listening", pocket)).toBe(true);
-    expect(rowSays("sender check")).toBe("checked");
-    expect(allText()).toContain("connected · listening");
-    expect(window.location.search, "?sender= is gone from the address bar").toBe("");
-    expect(window.location.pathname).toBe("/settings");
-  });
-
-  it("?sender=unverified puts a refusal in an alert that takes focus, shows the button, and cleans the address bar", async () => {
-    await mountScreen({ sender: UNCHECKED, pocket, search: "?sender=unverified" });
-    const words = "that link didn't work — it may have lapsed, been used already, or belong to another sign-in. send a new check email";
-    const alert = alertSaying(words);
-    expect(alert, `an alert says "${words}"`).not.toBeNull();
-    expect(alert?.getAttribute("tabindex")).toBe("-1");
-    expect(document.activeElement, "the alert has focus").toBe(alert);
-    expect(buttonSaying("send the check email"), "the way to a new email is on screen").not.toBeNull();
-    expect(window.location.search, "?sender= is gone from the address bar").toBe("");
-    expect(window.location.pathname).toBe("/settings");
-  });
-
-  it("ST-26: ?sender=verified while ingest is paused does not say the relay is listening", async () => {
-    await mountScreen({ sender: CHECKED, pocket, search: "?sender=verified", ingest: "paused" });
-    const said = statusLines().concat(wakeLines()).join(" | ");
-    expect(said).toMatch(/address checked/u);
-    expect(said).not.toMatch(/listening/u);
-  });
-
-  it("with no ?sender= nothing is announced and no alert is raised", async () => {
-    await mountScreen({ sender: UNCHECKED, pocket });
+    await mountScreen({ sender: CHECKED, pocket, search });
     expect(statusLines().concat(wakeLines())).not.toContain("address checked · your relay is listening");
+    expect(allText()).not.toContain("that link didn't work");
     expect(alerts()).toHaveLength(0);
+    expect(window.location.search, "?sender= is not the screen's to clean").toBe(search);
+  });
+
+  it("the words of the old landing are gone from the Settings sources", () => {
+    const sender = readFileSync(join(web, "src/routes/settings/mail/sender.js"), "utf8");
+    expect(sender).not.toMatch(/\b(landingOf|clearLanding)\b/u);
+    for (const file of ["+page.svelte", "pocket.svelte", "RelayPanel.svelte", "mail/sender.js"]) {
+      const source = readFileSync(join(web, "src/routes/settings", file), "utf8");
+      expect(source, file).not.toMatch(/\b(landingOf|clearLanding|LINK_FAILED|linkCheckedWords)\b/u);
+      expect(source, file).not.toContain("address checked · your relay is listening");
+      expect(source, file).not.toContain("that link didn't work");
+    }
   });
 });
 

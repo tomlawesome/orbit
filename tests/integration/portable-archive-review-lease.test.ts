@@ -58,6 +58,7 @@ const passphrase = "correct-horse-battery-staple";
 const { POST: importRoute } = await loadRoute("portable-archives/import");
 
 /** The real timer functions, before any test fakes them. */
+// eslint-disable-next-line no-restricted-syntax -- the fake clock covers these timers while the heartbeat's database work runs on real I/O: a real lapse lets it finish (#2039 escape)
 const real = { setImmediate: globalThis.setImmediate, setTimeout: globalThis.setTimeout, now: Date.now.bind(Date) };
 const realDelay = (ms: number) => new Promise<void>((resolve) => real.setTimeout(resolve, ms));
 
@@ -238,6 +239,7 @@ describe("ruling 9: phase 0 refuses a second open import in the household", () =
     const [row] = await getDb().insert(portableArchiveImports).values({
       householdId: fixture.household.id,
       actorUserId: fixture.users.owner.id,
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       startedAt: new Date(Date.now() - options.renewedMinutesAgo * 60_000),
       finishedAt: null,
       createdSectionIds: [],

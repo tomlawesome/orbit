@@ -82,8 +82,9 @@ export default defineConfig({
    * launch hand-off, and on a shared machine the run-to-run noise is larger
    * than the effect being measured -- the same unchanged build differed by up
    * to 189 pixels, and a CSS-only phase nobody had touched moved as much as
-   * the phase under test. So it runs once per promotion instead, on the
-   * quietest lane this host has, from the `launch_timing` CI job.
+   * the phase under test. So no pipeline runs it: it runs by hand
+   * on a quiet host, through scripts/dev/run-benchmarks.sh (`pnpm --filter
+   * orbit-web launch-timing`).
    *
    * Selecting by project rather than by path keeps the split in one place:
    * `pnpm --filter orbit-web fidelity` and `pnpm --filter orbit-web
@@ -92,7 +93,7 @@ export default defineConfig({
    */
   projects: [
     { name: "fidelity", workers: 1,
-      testIgnore: ["**/launch-timing.spec.js", "**/door-reveal-timing.spec.js", "**/pocket-measure.spec.js", "**/tour-pocket-webkit.spec.js"] },
+      testIgnore: ["**/launch-timing.spec.js", "**/door-reveal-timing.spec.js", "**/pocket-measure.spec.js", "**/tour-pocket-webkit.spec.js", "**/ring-faults.spec.js", "**/clock-settle.spec.js"] },
     { name: "launch-timing", workers: 1, testMatch: "**/launch-timing.spec.js" },
     /* the door's first light, timed (2026-10-06 ruling: button by 2s,
        sunrise by 3.5s): a measurement like launch-timing, so outside the
@@ -135,7 +136,7 @@ export default defineConfig({
        phone at a time, as `fidelity` itself; fullyParallel so a CI shard splits by test and not by file (#1546); the played film is ~1:42 under
        reduced motion, so the per-test limit is set by the spec. */
     { name: "pocket-webkit", workers: 1, fullyParallel: true,
-      testMatch: ["**/tour-pocket-webkit.spec.js", "**/pocket-belong-drawer.spec.js"],
+      testMatch: ["**/tour-pocket-webkit.spec.js", "**/pocket-belong-drawer.spec.js", "**/ring-faults.spec.js", "**/clock-settle.spec.js"],
       use: { browserName: "webkit", isMobile: true, hasTouch: true, deviceScaleFactor: 2,
         viewport: { width: 390, height: 844 } } },
     /* The rig (#1614, ADR-0039): the cheapest runner that proves a front-end

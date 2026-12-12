@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 
 // A namespace import, so a missing `runWithLimit` fails one test, not the whole file.
 import * as readiness from "./release-readiness.mjs";
+import { nextTurn, until } from "./test-wait.mjs";
 
 const { fetchJson, handoffRepository, realLookups, GITHUB_REPOSITORY } = readiness;
 
@@ -74,18 +75,21 @@ describe("fetchJson against a real server", () => {
     const url = await serve((req, res) => {
       res.writeHead(200, { "content-type": "application/json" }); // chunked: no content-length
       res.write('{"a":"');
-      const timer = setInterval(() => {
-        written += 200;
-        res.write("x".repeat(200));
-      }, 10);
+      // A trickle with no timer: one chunk per turn until the client has cancelled.
+      void (async () => {
+        while (!closed) {
+          written += 200;
+          res.write("x".repeat(200));
+          await nextTurn();
+        }
+      })();
       res.on("close", () => {
         closed = true;
-        clearInterval(timer);
       });
     });
     const message = await messageOf(fetchJson(url, AUTH, "the thing", { timeoutMs: 5000, maxBytes: 1024 }));
     expect(message).toBe("the thing sent more than the 1024-byte cap");
-    await vi.waitFor(() => expect(closed).toBe(true), { timeout: 2000 });
+    await until("the connection to close", () => closed);
     expect(written).toBeLessThan(100 * 1024);
   }, TEST_TIMEOUT);
 
@@ -293,7 +297,8 @@ describe("evidenceAgeDays", () => {
     writeExec(join(dir, "scripts", "ci", "verify-validation-evidence.sh"), `#!/bin/bash\n${script}\n`);
     return realLookups({ repoDir: dir, target: "preview" }).evidenceAgeDays();
   };
-  const recordedTwoDaysAgo = () => new Date(Date.now() - 2 * 86_400_000).toISOString().replace(/\.\d+Z$/u, "Z");
+  const TWO_DAYS = 2 * 86_400_000;
+  const recordedTwoDaysAgo = () => new Date(Date.now() - TWO_DAYS).toISOString().replace(/\.\d+Z$/u, "Z");
 
   for (const code of [0, 13]) {
     it(`returns the age in days when the script exits ${code} with a recorded time`, async () => {
@@ -487,6 +492,44 @@ describe("child environment keeps the documented overrides (R5 extras)", () => {
     const has = seen(dump);
     for (const [name, value] of Object.entries({ ...SCOPED.evidence, ...SCOPED.ssh })) expect(has(name, value), `${name} missing`).toBe(true);
     noTokens(dump);
+  });
+});
+
+/*
+ * Amendment to the #1231 ruling (2026-11-27), C: a readiness check can never run
+ * under a rehearsal key. release-readiness.mjs is unchanged: it forwards
+ * COSIGN_PUBLIC_KEY (the verifier now refuses it loudly) and forwards neither
+ * rehearsal variable, even when both are in its own environment.
+ */
+describe("the rehearsal variables never reach the evidence verifier (#1231)", () => {
+  const REHEARSAL = { ORBIT_PUBLISH_REHEARSAL: "true", ORBIT_REHEARSAL_PUBLIC_KEY: "fake-placeholder-value" };
+
+  it("forwards COSIGN_PUBLIC_KEY and neither ORBIT_PUBLISH_REHEARSAL nor ORBIT_REHEARSAL_PUBLIC_KEY to verify-validation-evidence.sh", async () => {
+    installFakeDocker();
+    const dir = newRepo();
+    const dump = join(root, `rehearsal-evidence-${counter++}.txt`);
+    writeFileSync(dump, "");
+    writeExec(join(dir, "scripts", "ci", "verify-validation-evidence.sh"), `#!/bin/bash\nenv >> "${dump}"\necho "recorded at 2026-11-10T00:00:00Z"\n`);
+    const before = Object.fromEntries(Object.keys({ ...REHEARSAL, COSIGN_PUBLIC_KEY: "" }).map((name) => [name, process.env[name]]));
+    Object.assign(process.env, REHEARSAL, { COSIGN_PUBLIC_KEY: "fake-placeholder-value" });
+    try {
+      await realLookups({ repoDir: dir, target: "preview" }).evidenceAgeDays();
+    } finally {
+      for (const [name, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+    const names = envNames(dump);
+    expect(names.has("COSIGN_PUBLIC_KEY")).toBe(true);
+    for (const name of Object.keys(REHEARSAL)) expect(names.has(name), `${name} reached the child`).toBe(false);
+  });
+
+  it("names neither rehearsal variable among the variables it forwards", () => {
+    const text = readFileSync(new URL("./release-readiness.mjs", import.meta.url), "utf8");
+    const forwarded = /const CHILD_ENV_NAMES = \[([^\]]*)\]/u.exec(text)?.[1] ?? "";
+    expect(forwarded).toContain('"COSIGN_PUBLIC_KEY"');
+    expect(forwarded).not.toContain("REHEARSAL");
   });
 });
 

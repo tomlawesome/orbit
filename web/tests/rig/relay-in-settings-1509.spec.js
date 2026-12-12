@@ -157,11 +157,11 @@ test.describe("the Mail card and its three tabs", () => {
     await expect(label(card, "email reminders")).toBeHidden();
   });
 
-  test("?sender= opens the same tab, with no hash", async ({ page }, testInfo) => {
+  test("?sender= no longer opens the tab or says anything (#2077)", async ({ page }, testInfo) => {
     await openSettings(page, "working", { at: "/settings?sender=verified" });
     const card = mailCard(page, testInfo);
-    await expect(card.getByRole("tab", { name: "your relay", exact: true })).toHaveAttribute("aria-selected", "true");
-    await expect(card.getByText("address checked · your relay is listening")).toBeVisible();
+    await expect(card.getByRole("tab", { name: "your relay", exact: true })).toHaveAttribute("aria-selected", "false");
+    await expect(card.getByText("address checked · your relay is listening")).toHaveCount(0);
   });
 
   test("the other two tabs still show what they showed", async ({ page }, testInfo) => {
@@ -427,21 +427,16 @@ test.describe("the old page, and every link to it", () => {
     await expect(mailCard(page, testInfo).getByRole("tab", { name: "your relay", exact: true })).toHaveAttribute("aria-selected", "true");
   });
 
-  test("/settings/mail?sender=verified keeps ?sender= through the redirect, so the landing announces itself", async ({ page }, testInfo) => {
-    await page.route("**/api/settings/mail-relay", (route) => route.fulfill({ json: { relay: SCENES.working } }));
-    await page.goto(`${APP}/settings/mail?sender=verified`, { waitUntil: "load" });
-    const landed = new URL(page.url());
-    expect(landed.pathname).toBe("/settings");
-    /* The card's own landing cleans ?sender= from the bar once it has said
-       its piece, so the redirect is read on the way, by the announcement. */
-    await expect(mailCard(page, testInfo).getByText("address checked · your relay is listening")).toBeVisible();
-    await expect(mailCard(page, testInfo).getByRole("tab", { name: "your relay", exact: true })).toHaveAttribute("aria-selected", "true");
-  });
-
-  test("/settings/mail?sender=unverified lands on the refusal, in an alert", async ({ page }, testInfo) => {
-    await page.route("**/api/settings/mail-relay", (route) => route.fulfill({ json: { relay: SCENES["new-member"] } }));
-    await page.goto(`${APP}/settings/mail?sender=unverified`, { waitUntil: "load" });
-    await expect(mailCard(page, testInfo).getByRole("alert")).toContainText("that link didn't work");
+  test.describe("/settings/mail?sender=... (#2077)", () => {
+    for (const word of ["verified", "unverified"]) {
+      test(`?sender=${word} is dropped by the redirect, and Settings says nothing`, async ({ page }, testInfo) => {
+        await page.route("**/api/settings/mail-relay", (route) => route.fulfill({ json: { relay: SCENES.working } }));
+        await page.goto(`${APP}/settings/mail?sender=${word}`, { waitUntil: "load" });
+        await expect(page).toHaveURL(/\/settings#mail$/u);
+        await expect(mailCard(page, testInfo).getByText("address checked · your relay is listening")).toHaveCount(0);
+        await expect(mailCard(page, testInfo).getByText("that link didn't work")).toHaveCount(0);
+      });
+    }
   });
 
   test("the inbox's links to the relay, desk and phone, go to /settings#mail", async ({ page }, testInfo) => {

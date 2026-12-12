@@ -21,9 +21,10 @@
 #   runner's disk;
 #   `svelte-kit sync` run inside the container, never in the job (it loads
 #   svelte.config.js and vite.config.js, which are app code), so knip can
-#   resolve $lib, $app and ./$types. It writes web/.svelte-kit, and Vite
-#   bundles its config into web/node_modules/.vite-temp: each is a capped tmpfs.
-#   web/.svelte-kit is left out of the image, so a local run matches CI.
+#   resolve $lib, $app and ./$types. It writes web/.svelte-kit, SvelteKit 3
+#   first writes a placeholder web/node_modules/$app/tsconfig.json (#2068), and
+#   Vite bundles its config into web/node_modules/.vite-temp: each is a capped
+#   tmpfs, left out of the image, so a local run matches CI.
 # The report leaves on stdout (knip's json reporter) through
 # `docker start --attach`, read with a size cap into
 # ${ORBIT_CODE_SCAN_DIR:-.orbit-code-scan}/knip.json; everything else the
@@ -76,6 +77,7 @@ tmp
 tools/knip/node_modules
 web/.svelte-kit
 web/node_modules/.vite-temp
+web/node_modules/$app
 EOF
 
 start="$(date +%s)"
@@ -98,6 +100,7 @@ cid="$(docker create \
   --tmpfs /home/node:rw,nosuid,nodev,size=64m,uid=1000,gid=1000 \
   --tmpfs /work/web/.svelte-kit:rw,nosuid,nodev,size=64m,uid=1000,gid=1000 \
   --tmpfs /work/web/node_modules/.vite-temp:rw,nosuid,nodev,size=16m,uid=1000,gid=1000 \
+  --tmpfs '/work/web/node_modules/$app:rw,nosuid,nodev,size=1m,uid=1000,gid=1000' \
   -e PATH=/usr/local/bin:/usr/bin:/bin \
   -e HOME=/home/node \
   -e NODE_OPTIONS=--max-old-space-size=4096 \

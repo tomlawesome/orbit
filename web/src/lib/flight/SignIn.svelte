@@ -10,7 +10,7 @@
   import { fetchFlightAhead } from "./fetch-ahead.js";
   import { isFirstVisit } from "./door-seen.js";
   import {
-    APPROVAL_BACKSTOP_MS, CLAIM, RENEW_HOLD_MS, DOOR, LOCAL, LOCKED, STARTING, STARTING_BACKSTOP_MS, STARTING_POLL_MS,
+    APPROVAL_BACKSTOP_MS, CLAIM, RENEW_HOLD_MS, DOOR, LOCAL, LOCKED, STARTING, STARTING_BACKSTOP_MS, STARTING_POLL_MS, UNREACHED,
     applyStartingBackstop, availabilityOf, cardMessageFor, claimFromHash, doorMessageFor,
     doorModeOf, nextDoorState, phaseOf, readinessOf,
   } from "./door-state.js";
@@ -127,8 +127,28 @@
    * always the door, and a card only ever arrives once the server has said so.
    */
   let card = $state("");
+  /** Set once mounted: with it the card wrapper names the card shown
+      (`data-card-ready`), so a spec waits on the card, not on time (#1964). */
+  let hydrated = $state(false);
   /** Whether the quiet "local login" line stands under the gate (mixed mode). */
   let localLine = $state(false);
+
+  /*
+   * OPENED BY A SENDING-ADDRESS CHECK LINK, SIGNED OUT (#2077; check-landing
+   * round 1, direction V). The verify route sends the reader here with the
+   * link as `returnTo`, and the open door says why it is in the way: one line
+   * in its status region, under the gate (in mixed mode "local login" follows
+   * it). Only for that `returnTo`; any other door is unchanged. Opening the
+   * link signed out spends nothing; after sign-in the check runs and lands.
+   */
+  const CHECK_LINK = "/api/settings/mail-relay/verify";
+  const forCheck = $derived(new URL(returnTo, "http://door.invalid").pathname === CHECK_LINK);
+  const doorLine = $derived(forCheck && gate && card === "" ? "Sign in to finish the check." : "");
+  $effect(() => {
+    document.body.classList.toggle("forcheck", Boolean(doorLine));
+    return () => document.body.classList.remove("forcheck");
+  });
+
   /** Whether an identity provider is configured, for the create card's one line. */
   let providerOffered = $state(false);
   let busy = $state(false);
@@ -525,12 +545,18 @@
     location.href = `/api/auth/login?returnTo=${encodeURIComponent("/")}`;
   }
 
-  /** Fetches JSON, answering `null` for anything that cannot be trusted — a
-   *  network failure, a non-2xx the caller still wants the body of, or a
-   *  response that is not JSON at all. Never throws. @param {string} url */
+  /** Fetches JSON, answering `UNREACHED` when the fetch itself is refused
+   *  (nothing answered, #1978) and `null` for an answer that cannot be
+   *  trusted — a response that is not JSON at all. Never throws.
+   *  @param {string} url */
   async function fetchJson(url) {
+    let response;
     try {
-      const response = await fetch(url, { cache: "no-store", credentials: "same-origin" });
+      response = await fetch(url, { cache: "no-store", credentials: "same-origin" });
+    } catch {
+      return UNREACHED;
+    }
+    try {
       return await response.json();
     } catch {
       return null;
@@ -545,7 +571,7 @@
    *  a degraded or unreadable answer becomes a fault worth failing on. */
   async function checkOnce() {
     const availabilityBody = await fetchJson("/api/auth/availability");
-    const phase = phaseOf(availabilityBody);
+    const phase = availabilityBody === UNREACHED ? UNREACHED : phaseOf(availabilityBody);
     const availability = availabilityOf(availabilityBody);
     const readiness = phase === "running" ? readinessOf(await fetchJson("/api/health")) : null;
     return {
@@ -559,6 +585,7 @@
   }
 
   onMount(() => {
+    hydrated = true;
     /* A marker left over from an abandoned sign-in must never fire later. */
     clearLaunch();
 
@@ -785,7 +812,7 @@
      a rule on <body>: a stylesheet that reached the document would follow the
      reader onto every other screen once its chunk had loaded. -->
 <div class="signin-stage" aria-hidden="true"></div>
-<Dawn bind:this={dawnView} shown={dawnShown} {statePrimary} {stateSub} {heading}>
+<Dawn bind:this={dawnView} shown={dawnShown} statePrimary={statePrimary || doorLine} {stateSub} {heading}>
   <!-- `Sign in`, the ratified word (08-14), and the word the sunset's own
        pill was reworded to match. The sheet's longer
        "Continue with your identity provider" belonged to the v18 chrome
@@ -821,7 +848,7 @@
      for the reason the arrival gives: it is the card's frame, and the card
      is the thing with the words in it. -->
 {#if card !== ""}
-  <div class="ringcard">
+  <div class="ringcard" data-card-ready={hydrated ? card : undefined}>
     <RingCard word={card === "claim"} />
     {#if card === "claim"}
       <Claim bind:claim={claimCode} {busy} {message} onsubmit={submitClaim} />

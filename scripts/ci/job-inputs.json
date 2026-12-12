@@ -54,8 +54,25 @@
     ],
     "source_only": [
       "docs/**",
+      "!docs/administrator-operations.md",
+      "!docs/adr-notes/1391-twelve-sections.md",
+      "!docs/adr/0014-repair-mode-diagnosis-planning-and-execution.md",
+      "!docs/adr/0020-validation-evidence-binds-digest-and-policy.md",
+      "!docs/adr/0022-bootstrap-claim-and-lost-administrator-recovery.md",
+      "!docs/adr/0028-ci-reuse-keyed-on-tested-artefact.md",
+      "!docs/authentication.md",
+      "!docs/document-threat-model.md",
+      "!docs/encryption-at-rest.md",
       "!docs/engine-events.md",
       "!docs/installer-guarantees.md",
+      "!docs/installing-preview.md",
+      "!docs/installing.md",
+      "!docs/launch-animation-timings.md",
+      "!docs/operating.md",
+      "!docs/quality-strategy.md",
+      "!docs/releasing.md",
+      "!docs/testing.md",
+      "!docs/upgrades-and-backups.md",
       "*.md",
       "tests/e2e/**",
       "!tests/e2e/local-only-specs.txt",
@@ -69,7 +86,7 @@
       "deny": [
         "@source_only"
       ],
-      "shards": 2
+      "shards": 5
     },
     "fast_coverage": {
       "deny": [

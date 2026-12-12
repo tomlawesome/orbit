@@ -14,6 +14,7 @@ import {
   archiveFileProblem, passphraseProblem,
 } from "../../web/src/routes/household/[id]/archive.js";
 import { sizeLabel } from "../../web/src/lib/format.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 const identity = { name: "Harlow Home", timezone: "Europe/London", currency: "GBP" };
 const sections = [
@@ -175,7 +176,7 @@ describe("the household page on a phone, mounted", () => {
     /** Lets promises and timers at zero run, then draws what they changed. */
     const settle = async () => {
       if (clock) await vi.advanceTimersByTimeAsync(0);
-      else await new Promise((done) => setTimeout(done, 0));
+      else await nextTurn();
       flushSync();
     };
     await settle();
@@ -278,8 +279,10 @@ describe("the household page on a phone, mounted", () => {
     services.click();
     await settle();
     /** @type {HTMLElement} */ ([...bar().querySelectorAll("button")].find((b) => b.textContent?.trim() === "save")).click();
-    await vi.waitFor(() => expect(bar().querySelector("[role=alert]")?.textContent)
-      .toBe("not saved — Orbit could not store the sections just now"));
+    /* The page's timers are fake here, so until() (a real setTimeout poll) cannot run: each turn of settle() advances the fake clock by nothing. */
+    const saidFailure = () => bar().querySelector("[role=alert]")?.textContent === "not saved — Orbit could not store the sections just now";
+    while (!saidFailure()) await settle();
+    expect(bar().querySelector("[role=alert]")?.textContent).toBe("not saved — Orbit could not store the sections just now");
     expect(api.calls.some((call) => call.path === "/api/workspace/commands" && !call.body?.dryRun), "the save was sent").toBe(true);
     /* the toast's 4 s hold is not the bar's: the clock was the page's from the mount, so
        nothing the page set going before or since can put the failure away by now */

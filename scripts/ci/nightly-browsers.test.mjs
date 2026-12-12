@@ -365,6 +365,7 @@ describe("moved yields to a promotion", () => {
 
   // A promotion pipeline stuck in running or pending for days must not hold the
   // nightly off for good: only one updated in the last 12 hours is live.
+  // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   const ago = (hours) => new Date(Date.now() - hours * 3600 * 1000).toISOString();
 
   it("ignores a running preview pipeline last updated two days ago, names it as stale, and runs the nightly lookup", async () => {
@@ -563,6 +564,66 @@ describe("report", () => {
 // depends on it. A failure whose log names no screen (install, server,
 // runner) is not a tap-floor miss: `tap-floor` says so (exit 4), the job fails
 // for real, and `report` files it with the night's ordinary failure.
+// #2066: the preview -> dev back-merge runs the browser suites in a merge
+// request pipeline; its failure is that merge request's, not the nightly's.
+describe("report on a preview -> dev back-merge (#2066)", () => {
+  const failedJobs = [
+    { id: 11, name: "smoke_webkit", failure_reason: "script_failure", web_url: "https://gitlab.example.test/job/11", allow_failure: false },
+  ];
+  const mergeRequest = (api, extra = {}) => ({
+    ...base(api),
+    SIDECAR_ISSUE_TOKEN: TOKEN,
+    CI_PIPELINE_SOURCE: "merge_request_event",
+    CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: "preview",
+    CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "dev",
+    CI_MERGE_REQUEST_IID: "321",
+    CI_MERGE_REQUEST_PROJECT_URL: "https://gitlab.example.test/ai/orbit",
+    CI_MERGE_REQUEST_SOURCE_BRANCH_SHA: SHA,
+    ...extra,
+  });
+
+  it("files an issue titled for the back-merge, not the nightly's", async () => {
+    const api = await start({ failedJobs });
+    const result = await run(["report"], mergeRequest(api));
+    expect(result.code, result.err).toBe(0);
+    expect(seen.created.title).toBe("Browser suites failed on the preview \u2192 dev back-merge");
+    expect(seen.created.title).not.toBe(ISSUE_TITLE);
+  });
+
+  it("names the merge request (iid and link) and its head commit, lists the failed jobs, and has no promotion sentence", async () => {
+    const api = await start({ failedJobs });
+    await run(["report"], mergeRequest(api));
+    const body = seen.created.description;
+    expect(body).toContain("321");
+    expect(body).toContain("https://gitlab.example.test/ai/orbit/-/merge_requests/321");
+    expect(body).toContain(SHA.slice(0, 12));
+    expect(body).toContain("`smoke_webkit`");
+    expect(body).not.toMatch(/promotion to `?preview`? stops/iu);
+    expect(body).not.toMatch(/nightly browser run on `dev`/iu);
+  });
+
+  it("never comments on the nightly issue, even when it is open", async () => {
+    const api = await start({ failedJobs, issues: [{ iid: 6, title: ISSUE_TITLE }] });
+    const result = await run(["report"], mergeRequest(api));
+    expect(result.code, result.err).toBe(0);
+    expect(seen.notedAll.filter((note) => note.iid === 6)).toEqual([]);
+    expect(seen.created?.title).not.toBe(ISSUE_TITLE);
+    expect(seen.created).not.toBeNull();
+  });
+
+  it("a nightly (schedule) report is unchanged by the merge request variables being absent", async () => {
+    const api = await start({ failedJobs });
+    await run(["report"], { ...base(api), SIDECAR_ISSUE_TOKEN: TOKEN, CI_PIPELINE_SOURCE: "schedule" });
+    expect(seen.created.title).toBe(ISSUE_TITLE);
+  });
+
+  it("only a merge request from preview into dev counts: other merge requests keep the nightly report", async () => {
+    const api = await start({ failedJobs });
+    await run(["report"], mergeRequest(api, { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "preview", CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: "dev" }));
+    expect(seen.created.title).toBe(ISSUE_TITLE);
+  });
+});
+
 describe("tap-floor (#1616)", () => {
   const screensLog = [
     "Running 508 tests using 4 workers",

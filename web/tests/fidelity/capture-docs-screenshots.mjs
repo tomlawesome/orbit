@@ -18,6 +18,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { until } from "../../../scripts/test-wait.mjs";
 import { settled } from "./settled.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -31,19 +32,6 @@ mkdirSync(outDir, { recursive: true });
 // colliding with, someone else's server.
 const PORT = process.env.DOCS_SHOT_PORT ?? "4198";
 const APP = `http://127.0.0.1:${PORT}`;
-
-async function waitForServer(url, timeoutMs = 120_000) {
-  const start = Date.now();
-  for (;;) {
-    try {
-      await fetch(url);
-      return;
-    } catch {
-      if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${url}`);
-      await new Promise((r) => setTimeout(r, 300));
-    }
-  }
-}
 
 // The same fake-but-complete configuration playwright.config.js hands the
 // fixture server: obviously-placeholder values, never anything resembling a
@@ -69,6 +57,16 @@ const server = spawn("node", ["build/index.js"], {
   },
   stdio: ["ignore", "ignore", "inherit"],
 });
+
+// Polls until the app answers; gives up only if the server process itself ends
+// (no limit of its own), naming that as the reason.
+function waitForServer(url) {
+  const ended = new Promise((resolveEnded) => {
+    server.once("exit", (code, signal) => resolveEnded(`the server exited (${signal ?? code})`));
+    server.once("error", (error) => resolveEnded(`the server failed to start (${error.message})`));
+  });
+  return until(`the server at ${url}`, () => fetch(url).then(() => true, () => false), { unless: ended });
+}
 
 async function withPage(browser, { reducedMotion = null } = {}, run) {
   const context = await browser.newContext({
@@ -181,11 +179,11 @@ try {
   // one — answering the one route that card reads.
   await withPage(browser, { reducedMotion: "reduce" }, async (page) => {
     await page.route(`${APP}/api/admin/recovery-bundle`, (route) =>
-      route.fulfill({ json: { recoveryBundle: { exported: false, exportedAt: null } } }));
+      route.fulfill({ json: { recoveryBundle: { exported: false, exportedAt: null, rotationCompletedAt: null } } }));
     await page.goto(`${APP}/administration`, { waitUntil: "load" });
     await page.waitForFunction(adminSettle);
     await finishLoad(page);
-    const card = page.locator(".card.wide.rotation", { has: page.locator("h2", { hasText: "No recovery bundle exported" }) });
+    const card = page.locator(".card.wide.warncard", { has: page.locator("h2", { hasText: "No recovery bundle exported" }) });
     await card.waitFor({ state: "visible" });
     await shoot(page, card, "admin-no-recovery-bundle.png");
   });

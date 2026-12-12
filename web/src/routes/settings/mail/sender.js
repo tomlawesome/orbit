@@ -1,6 +1,5 @@
 import { senderDaysShown } from "$lib/data/inbox.js";
 import { WorkspaceError } from "$lib/data/workspace.js";
-import { relayShape } from "../relay-shape.js";
 import { clockOf, dayMonth, localZone, plural } from "$lib/format.js";
 
 /*
@@ -57,34 +56,25 @@ export const sentWords = (/** @type {string} */ address) =>
   `check email sent to ${address} · open the link while signed in, within 24 hours`;
 export const SENT_WAKE = "check email sent · open the link within 24 hours";
 export const ALREADY_CHECKED = "already checked — nothing to send";
-export const LINK_CHECKED = "address checked · your relay is listening";
-export const LINK_CHECKED_PAUSED = "address checked · your relay is paused, so nothing is collected yet";
-/** What the verified landing says, by the relay's state (ST-26): "listening" only when it is.
- *  @param {{ address: string, status: string, ingest: string, unavailable?: boolean }} relay
- *  @returns {string} */
-export function linkCheckedWords(relay) {
-  const shape = relayShape(relay);
-  if (shape.tone === "on") return LINK_CHECKED;
-  return relay.ingest === "paused" && shape.mailbox ? LINK_CHECKED_PAUSED : "address checked";
-}
-export const LINK_FAILED =
-  "that link didn't work — it may have lapsed, been used already, or belong to another sign-in. send a new check email";
 
-const NOT_REACHED = "not sent — Orbit could not reach your relay. try again";
-
-/** What a refused press says: the engine's own words, exactly as they arrived (ADR-0034
- *  decision 4). Only when there is no answer, or none with usable words, is it the browser's.
+/** What a refused press says (#1991): the engine's own words, led by `what` ("not sent",
+ *  "not added", "not removed", "not paused", "not resumed") unless they already say what did
+ *  not happen; with none, only what Orbit saw: an answer it could not read, a status with no
+ *  reason, or no answer at all. Orbit never asked the relay, so none of these names it.
+ *  @param {string} what
  *  @param {unknown} error
- *  @param {string} [unreached]  the browser's words for this press, when the engine said none
  *  @returns {string} */
-export function refusalWords(error, unreached = NOT_REACHED) {
-  const spoken = error instanceof WorkspaceError ? error.message.trim() : "";
-  return spoken || unreached;
+export function notDoneWords(what, error) {
+  if (error instanceof WorkspaceError) {
+    const spoken = error.message.trim();
+    if (spoken) return /^not [a-z]+ —/iu.test(spoken) ? spoken : `${what} — ${spoken}`;
+    const status = error.status;
+    if (typeof status !== "number") return `${what} — Orbit didn't answer. try again`;
+    if (status < 400) return `${what} — Orbit's answer couldn't be read. try again`;
+    return `${what} — Orbit answered ${status} but didn't say why. try again`;
+  }
+  return `${what} — Orbit didn't answer. try again`;
 }
-
-/** The browser's words when an add or a remove (#1650) got no worded answer. */
-export const NOT_ADDED = "not added — Orbit could not reach your relay. try again";
-export const NOT_REMOVED = "not removed — Orbit could not reach your relay. try again";
 
 /** The engine's word that the address is checked already, as a status line (good news, not a
  *  refusal), or null for any other answer. Its own words; the constant only stands in when it sent none.
@@ -93,21 +83,6 @@ export const NOT_REMOVED = "not removed — Orbit could not reach your relay. tr
 export function alreadyCheckedWords(error) {
   if (!(error instanceof WorkspaceError) || error.code !== "sender_already_verified") return null;
   return error.message.trim() || ALREADY_CHECKED;
-}
-
-/** The `?sender=` the check email's link lands on (the verify route), or null for anything else.
- *  @param {URLSearchParams} query
- *  @returns {"verified" | "unverified" | null} */
-export function landingOf(query) {
-  const one = query.get("sender");
-  return one === "verified" || one === "unverified" ? one : null;
-}
-
-/** The landing is read once and taken out of the address bar, so a reload does not announce it again. */
-export function clearLanding() {
-  const url = new URL(window.location.href);
-  url.searchParams.delete("sender");
-  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
 /*
@@ -165,6 +140,17 @@ export function extraRow(row, now = Date.now()) {
   const days = row.daysLeft === null || row.daysLeft === undefined ? null : senderDaysShown(row.daysLeft);
   const left = days === null ? "" : ` · removed in ${days} ${days === 1 ? "day" : "days"}`;
   return { says: `${live ? "check sent" : "unchecked"}${left}`, tone: "warm", canCheck: true };
+}
+
+/** What the member is told after an add (#2076): the check went out (the row itself
+ *  reads "check sent"), or the refusal's own words, the way a refused "send check" shows them.
+ *  @param {{ checkSent?: boolean, checkRefusal?: { message?: string } }} answer
+ *  @param {string} address
+ *  @returns {{ said?: string, problem?: string }} */
+export function afterAdd(answer, address) {
+  if (answer.checkSent === true) return { said: sentWords(address) };
+  const words = answer.checkRefusal?.message?.trim();
+  return words ? { problem: words } : {};
 }
 
 /** The list once a check has gone to one row: that row's link is out until `expiresAt`.

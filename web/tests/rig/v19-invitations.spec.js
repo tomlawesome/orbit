@@ -2,6 +2,10 @@ import { expect, test } from "@playwright/test";
 
 import { bodyClassAdds, bodyClassSeen, witnessBodyClasses } from "../../../tests/e2e/support/arrival";
 import { door } from "./a11y-support.js";
+import { installClock, waitFor } from "./clock-support.js";
+
+/** The arrival film is FILM_MS of page time, played in real navigations beyond the rig's RIG_TEST_MS. */
+const INVITED_ARRIVAL_TEST_MS = 120_000;
 
 /*
  * #871, moved to the rig (ADR-0039, #1611) from tests/e2e/v19-invitations.spec.ts:
@@ -28,11 +32,18 @@ import { door } from "./a11y-support.js";
  */
 test.use({ reducedMotion: "no-preference" });
 
-/* The WebGL world hold before `showwarp` (#1962); it moves to the fake clock in #1964 step 3. */
+/* The WebGL world hold before `showwarp` (#1962), the climb to the belong beat
+   and the film's start run on the page's own clock: the test installs
+   Playwright's clock before load and lets that time pass in 120 ms steps
+   (#1964 step 3, clock-support.js). Bounds are the page's own (faked) ms. */
 const WARP_WAIT_MS = 20_000;
+const MOVE_MS = 40_000;
+const FILM_MS = 30_000;
 
 test("an invited reader's arrival never draws the chooser: the sky moves to the household instead (#871)", async ({ page }) => {
-  test.setTimeout(120_000);
+  // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: the arrival film is FILM_MS of page time, played in real navigations beyond the rig's RIG_TEST_MS
+  test.setTimeout(INVITED_ARRIVAL_TEST_MS);
+  await installClock(page);
   await witnessBodyClasses(page);
   await door("arrival", "invited-landing-local-only")(page);
   /* After the state: routes added later run first. `continue` goes to the
@@ -45,7 +56,8 @@ test("an invited reader's arrival never draws the chooser: the sky moves to the 
     : route.fallback());
 
   /* THE ONE CLIMB, on `/` (#1263). */
-  await expect.poll(() => bodyClassSeen(page, "showwarp"), { timeout: WARP_WAIT_MS }).toBe(true);
+  await waitFor(page, () => Boolean(/** @type {any} */ (window).__orbitBodyClasses?.has("showwarp")), undefined, { timeout: WARP_WAIT_MS });
+  expect(await bodyClassSeen(page, "showwarp")).toBe(true);
   await expect(page).toHaveURL(/\/$/);
 
   /* NO CHOOSER, AT ANY FRAME: not merely hidden -- absent from the DOM for the
@@ -74,7 +86,8 @@ test("an invited reader's arrival never draws the chooser: the sky moves to the 
      any arriving member already takes -- no second landing invented. The belong
      beat is 13.8s into the climb, and the climb may hold up to 8s for its world
      (Flight.svelte, #1253). */
-  await expect(page).toHaveURL(/\/home$/, { timeout: 40_000 });
+  await waitFor(page, () => location.pathname === "/home", undefined, { timeout: MOVE_MS });
+  await expect(page).toHaveURL(/\/home$/);
   await expect(page.locator(".nf .belong")).toHaveCount(0);
 
   /* AND THE TOUR STILL RUNS (#871 criterion 3). The invited landing skips the
@@ -85,7 +98,8 @@ test("an invited reader's arrival never draws the chooser: the sky moves to the 
      chapter 0 is where a fresh film always opens. The pocket dialect takes the
      same path as the desk (#1083). */
   const transport = page.locator("#orbit-tour-transport");
-  await expect(transport).toBeVisible({ timeout: 30_000 });
+  await waitFor(page, () => Boolean(document.querySelector("#orbit-tour-transport")?.getClientRects().length), undefined, { timeout: FILM_MS });
+  await expect(transport).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => /** @type {any} */ (window).__reading?.().chapter))
     .toBe(0);

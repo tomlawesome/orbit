@@ -64,7 +64,7 @@ read_environment_value() {
       esac
       found=1
     fi
-  done < "$environment_file"
+  done < "${2:-$environment_file}"
   [[ "$found" == 1 ]] || return 1
   printf '%s' "$value"
 }
@@ -192,7 +192,7 @@ engine_host_identity() {
 # run_engine <bundle|""> <orbit args...>: one compose one-off (#1211 E1/E5).
 # A backups directory outside the deployment gets its own mount;
 # the bundle being read is mounted read-only. The ORBIT_HOST_* paths let the
-# engine print host paths. The drill's switches are forwarded when set (the
+# engine print host paths. The drill's switches and ORBIT_RESTORE_CLAIM (#2014) are forwarded when set (the
 # engine ignores the ones its command does not use). Exit status passes through.
 # The one-off is named $engine_name so an EXIT trap can wait for it to end.
 run_engine() {
@@ -202,7 +202,7 @@ run_engine() {
   if [[ -t 0 && -t 1 ]]; then run_args+=(-t); else run_args+=(-T); fi
   run_args+=(-e "ORBIT_HOST_UID=$host_uid" -e "ORBIT_HOST_GID=$host_gid" -e "ORBIT_HOST_DEPLOY_DIR=$repo_dir")
   for name in ORBIT_NONINTERACTIVE_RESTORE ORBIT_RECOVERY_PROMPTS ORBIT_RECOVERY_TEST_MODE ORBIT_RESTORE_TEST_MODE ORBIT_RESTORE_TEST_SYNC_FAILURE_STAGE \
-    ORBIT_RESTORE_TEST_FAILURE_STAGE ORBIT_RESTORE_TEST_CHECKPOINT_FAILURE ORBIT_RESTORE_TEST_HARD_INTERRUPT_STAGE; do
+    ORBIT_RESTORE_TEST_FAILURE_STAGE ORBIT_RESTORE_TEST_CHECKPOINT_FAILURE ORBIT_RESTORE_TEST_HARD_INTERRUPT_STAGE ORBIT_RESTORE_CLAIM; do
     [[ -z "${!name:-}" ]] || run_args+=(-e "$name=${!name}")
   done
   run_args+=(-v "$repo_dir:/orbit-deploy:rw")
@@ -251,7 +251,8 @@ health_probe_url() {
   printf 'http://%s:%s/api/health' "$bind_address" "$port"
 }
 
-# 45s; ORBIT_RESTORE_HEALTH_SECONDS is for the shell's own tests.
+# The health wait: 45 s by default; ORBIT_RESTORE_HEALTH_SECONDS sets it (the
+# installer's update rollback passes its own application bound, #1987).
 wait_for_health() {
   local health_deadline=$((SECONDS + ${ORBIT_RESTORE_HEALTH_SECONDS:-45})) probe_url
   probe_url="$(health_probe_url)"
@@ -303,15 +304,15 @@ if [[ "$finish" == true ]]; then
   [[ "$#" == 1 ]] || fail 'usage failed; --finish takes no other argument.'
   require_deployment
   require_live_key
+  engine_host_identity
+  run_engine "" restore --owner-check --finish </dev/null || exit $? # #2014: whose restore it is, first
   if [[ -f "$journal_path" ]]; then
     grep -qx 'state=database-restored' "$journal_path" || fail 'finish failed; the restore journal does not record a completed restore; keep Orbit stopped and run bash scripts/restore.sh --recover.'
     # The checkpoint is the only way back, so it goes only once the restored data is serving.
     wait_for_health || fail 'finish failed; Orbit is not healthy on the restored data, so the restore journal and checkpoint are kept. Start Orbit with docker compose up -d from this folder, then run bash scripts/restore.sh --finish again, or run bash scripts/restore.sh --recover to roll back.'
   fi
-  engine_host_identity
   run_engine "" restore --finish </dev/null || exit $?
-  drop_marker
-  mail_sending_notice; exit 0
+  drop_marker; mail_sending_notice; exit 0
 fi
 if [[ "$recover" == true ]]; then
   [[ -z "$backup_file" && "${#yes_flag[@]}" == 0 ]] || fail 'usage failed; --recover does not accept a new backup bundle.'
@@ -330,7 +331,7 @@ require_deployment health
 if [[ "$recover" == true ]]; then refuse_dangling_key recovery; else refuse_dangling_key; fi
 [[ "$recover" == true ]] || require_live_key
 engine_host_identity
-[[ "$recover" == true ]] || run_engine "$backup_file" restore --preflight /orbit-input/bundle.tar </dev/null || exit $?
+if [[ "$recover" == true ]]; then run_engine "" restore --owner-check --recover; else run_engine "$backup_file" restore --owner-check --preflight /orbit-input/bundle.tar; fi </dev/null || exit $? # #2014: owner, before marker and stop
 keep_stopped_message='Orbit restore: recovery evidence was preserved; keep Orbit stopped and run bash scripts/restore.sh --recover.'
 # A signal, a timeout or a fail() after the stop must not leave Orbit down once the engine has
 # ended (the trap waits for it): the engine's own restart is a no-op in its container. A locked

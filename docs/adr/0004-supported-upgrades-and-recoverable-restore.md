@@ -7,6 +7,7 @@ evidence rather than as a current scheme. Orbit publishes previews, not release
 candidates. The floor itself is unchanged.
 **Amended:** 2026-10-14 — the floor was removed in #1403; see the note under
 "Migration contract".
+**Amended by:** [ADR-0049](0049-update-is-a-checkpointed-transaction.md) (the update takes the verified recovery point itself and checks free space before it changes anything, the room rule; see the note under "Consequences")
 
 ## Context
 
@@ -105,6 +106,10 @@ material, provider data or raw cryptographic errors.
 - Restore needs additional temporary database, document and checkpoint
   capacity. Operators must check free space and retain off-host backups plus
   separately protected recovery material.
+  [Superseded in part by ADR-0049: for an update, the update checks free
+  space itself and refuses before anything changes when its backup would not
+  fit (decision 4, the room rule). Off-host backups and the recovery material
+  are still the operator's to keep.]
 - Cross-resource restore is not described as atomic. Its stronger guarantee is
   that active state is not touched before full preflight, ordinary failure
   rolls back automatically, and hard interruption leaves a durable,

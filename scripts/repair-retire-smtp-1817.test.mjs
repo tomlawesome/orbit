@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import { composeUpCalls, makeFixture, repoDir, runRepair, runRepairBetweenPlanAndExecute, scratchDir, scriptsDir, stderrLines, treeSnapshot } from "./repair-test-harness.mjs";
 
 // #1817: repair.sh retires the SMTP lines once Orbit holds outgoing mail in its
@@ -191,7 +192,7 @@ describe("#1817 finding smtp-lines-retirable", () => {
         expect(envOf(targetDir)).toContain("SMTP_HOST=smtp.example.test");
         expect(existsSync(secretPath(targetDir))).toBe(true);
         // A stopped container is started by Repair's own start-services; nothing else may bring the stack up.
-        expect(composeUpCalls(executed).filter((entry) => !entry.includes("--no-recreate"))).toEqual([]);
+        expect(composeUpCalls(executed).filter((entry) => !entry.includes("--no-deps"))).toEqual([]);
       });
     }
   });
@@ -1130,19 +1131,11 @@ async function holdLock(lockPath) {
   mkdirSync(join(lockPath, ".."), { recursive: true });
   // Its own process group: flock's child `sleep` inherits the locked descriptor,
   // so release kills the whole group and waits until the lock is free again.
-  const holder = spawn("flock", ["-x", lockPath, "sleep", "60"], { stdio: "ignore", detached: true });
-  const deadline = Date.now() + 10_000;
-  while (spawnSync("flock", ["-n", lockPath, "true"]).status === 0) {
-    if (Date.now() > deadline) throw new Error("the background flock never took the lock");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  return () => {
+  const holder = spawn("flock", ["-x", lockPath, "sleep", "infinity"], { stdio: "ignore", detached: true });
+  await until("the background flock to take the lock", () => spawnSync("flock", ["-n", lockPath, "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
+  return async () => {
     process.kill(-holder.pid, "SIGKILL");
-    const freeBy = Date.now() + 10_000;
-    while (spawnSync("flock", ["-n", lockPath, "true"]).status !== 0) {
-      if (Date.now() > freeBy) throw new Error("the background flock never let the lock go");
-      spawnSync("sleep", ["0.05"]);
-    }
+    await until("the background flock to let the lock go", () => spawnSync("flock", ["-n", lockPath, "true"]).status === 0);
   };
 }
 
@@ -1242,7 +1235,7 @@ describe("#1848 retire-smtp-lines is refused while the backup/restore lock canno
       const result = runRepair(targetDir, ["--execute", "--safe-only"], { ...RETIRE_OPTIONS, ...MACHINE });
       expectRefused(result, targetDir, before, LOCK_REASON);
     } finally {
-      release();
+      await release();
     }
     expectCleanRunFinishes(targetDir);
   });
@@ -1256,7 +1249,7 @@ describe("#1848 retire-smtp-lines is refused while the backup/restore lock canno
       const result = runRepair(targetDir, ["--execute", "--safe-only"], { ...RETIRE_OPTIONS, input: "y\n", env: { ...MACHINE.env, ...envFor(custom) } });
       expectRefused(result, targetDir, before, LOCK_REASON);
     } finally {
-      release();
+      await release();
     }
     expectCleanRunFinishes(targetDir, envFor(custom));
   });
@@ -1348,7 +1341,7 @@ describe("#1848 a refused retirement does not stop the batch, and leaks no lock"
       expect(result.status).toBe(4);
       expect(lstatSync(join(targetDir, ".orbit-secrets", "session-secret")).mode & 0o777).toBe(0o600);
     } finally {
-      release();
+      await release();
     }
   });
 
@@ -1358,13 +1351,24 @@ describe("#1848 a refused retirement does not stop the batch, and leaks no lock"
   it("12: a start-services in the same batch after a refused retirement is not refused as held (no lock handle leaks)", async () => {
     const targetDir = withMail();
     freeLock(targetDir);
-    // A refusal on retire's own checks (after the guard): the .env-orbit mode changes after the plan.
-    const result = await runRepairBetweenPlanAndExecute(targetDir, ["--execute", "--safe-only"], BATCH, () => chmodSync(join(targetDir, ".env-orbit"), 0o644));
-    expect(result.stdout).toContain(FAILED_LINE);
-    expect(result.stdout).toContain("execute action=start-services resolves=services-not-running result=done");
-    expect(result.stderr).not.toContain("running right now");
-    expect(result.stderr).not.toContain("start-services refused");
-    expect(spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status).toBe(0);
+    // #2054: the start re-reads .env-orbit too, so the refusal must be the
+    // retirement's own. A plain file where orbit-install-backups goes, put
+    // there after the plan: retire takes the lock, then cannot make its
+    // backup and refuses. The start in the same run must then take the same
+    // lock and finish.
+    const installBackups = join(targetDir, "orbit-install-backups");
+    {
+      const result = await runRepairBetweenPlanAndExecute(targetDir, ["--execute", "--safe-only"], BATCH, () => {
+        rmSync(installBackups, { recursive: true, force: true });
+        writeFileSync(installBackups, "");
+      });
+      expect(result.stderr).toContain("retire-smtp-lines refused, nothing was changed: the backup of .env-orbit could not be made in orbit-install-backups");
+      expect(result.stdout).toContain(FAILED_LINE);
+      expect(result.stdout).toContain("execute action=start-services resolves=services-not-running result=done");
+      expect(result.stderr).not.toContain("running right now");
+      expect(result.stderr).not.toContain("start-services refused");
+      expect(spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status).toBe(0);
+    }
   });
 
   it("12: a start-services in the same batch after a completed retirement is not refused as held", () => {

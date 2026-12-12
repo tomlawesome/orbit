@@ -1,6 +1,8 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
+import { until } from "../../../scripts/test-wait.mjs";
 import { largeFixtureDirectory, removeFixtureDirectory, writeFixtureFile } from "../../../tests/support/large-pdf";
 import { popplerIt } from "../../../tests/support/poppler-sandbox";
 import { expectChildGone, setSandboxLimits as setLimits, withLogRecords } from "../../../tests/support/sandbox-test-helpers";
@@ -39,27 +41,36 @@ afterEach(() => {
   setLimits(undefined);
 });
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const openDescriptors = (): number => readdirSync("/proc/self/fd").length;
+
+/** The sockets and pipes this process holds open, by link target. */
+function openChannels(): Set<string> {
+  const links = readdirSync("/proc/self/fd").map((entry) => {
+    try { return readlinkSync(join("/proc/self/fd", entry)); } catch { return ""; }
+  });
+  return new Set(links.filter((link) => /^(?:socket|pipe):/u.test(link)));
+}
 
 describe("the structure check's file descriptor", () => {
   popplerIt("leaves the process with the same number of open descriptors before and after a check, and after a refused one", async () => {
     const bad = { path: small.path, sizeBytes: small.sizeBytes + 1 };
     // The child's pipes close after the child exits, which can be after the job's answer.
-    const settledCount = async (pidBefore: number | undefined): Promise<number> => {
+    const settledCount = async (pidBefore: number | undefined, channelsBefore: Set<string>): Promise<number> => {
       await expectChildGone(pidBefore);
-      await sleep(100);
+      await until("the child's pipes to close", () => [...openChannels()].every((link) => channelsBefore.has(link)));
       return openDescriptors();
     };
     // Warm up, so one-off descriptors (loaded modules, the log sink) are not counted.
     const first = lastPdfSandboxChildPidForTests();
+    const firstChannels = openChannels();
     await inspectPdfStructureInSandbox(small);
-    await settledCount(first);
+    await settledCount(first, firstChannels);
 
     const pidBefore = lastPdfSandboxChildPidForTests();
+    const channelsBefore = openChannels();
     const before = openDescriptors();
     await expect(inspectPdfStructureInSandbox(small)).resolves.toEqual({ reason: "supported_structure", pageCount: 1 });
-    expect(await settledCount(pidBefore)).toBe(before);
+    expect(await settledCount(pidBefore, channelsBefore)).toBe(before);
 
     // A refused size mismatch starts no child, and must not leave its descriptor either.
     await expect(inspectPdfStructureInSandbox(bad)).resolves.toEqual({ reason: "structure_check_unavailable" });

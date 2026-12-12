@@ -128,7 +128,7 @@
     view.today,
     { suggestions: view.suggestions, include: expanded },
   ));
-  const rows = $derived([...corridor.overdue, ...corridor.current, ...corridor.months.flatMap((/** @type {any} */ month) => month.rows)]);
+  const rows = $derived([...corridor.overdue, ...corridor.current, ...corridor.months.flatMap((/** @type {any} */ month) => month.rows), ...corridor.undated]);
 
   /** @param {MouseEvent} event @param {string} id */
   function onRowClick(event, id) {

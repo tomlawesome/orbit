@@ -1,0 +1,31 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+// #2014 follow-up (ruling on finding A-S1, tracked on #2022): the Restore
+// section of docs/upgrades-and-backups.md says a restore needs hard links and
+// gives no by-hand route (ruling changed, recorded on #2022). The file is
+// wrapped Markdown, so whitespace runs are compared as one space. Written from
+// the ruling alone, before the change.
+
+const root = join(import.meta.dirname, "..");
+const doc = () => readFileSync(join(root, "docs", "upgrades-and-backups.md"), "utf8").replace(/\s+/gu, " ");
+
+/** The text from the "## Restore" heading to the next "## " heading (or the end). */
+function restoreSection() {
+  const text = doc();
+  const start = text.indexOf("## Restore ");
+  expect(start, 'a "## Restore" section').toBeGreaterThanOrEqual(0);
+  const rest = text.slice(start + "## Restore".length);
+  const next = rest.indexOf(" ## ");
+  return next === -1 ? rest : rest.slice(0, next);
+}
+
+describe("docs/upgrades-and-backups.md: a restore needs hard links, no by-hand route (#2014, #2022)", () => {
+  it("the Restore section says hard links are needed and gives no openssl by-hand command", () => {
+    const section = restoreSection();
+    expect(section).toContain("hard links");
+    expect(section).not.toContain("openssl rand");
+  });
+});

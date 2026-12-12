@@ -12,8 +12,11 @@
 //  - lock file unusable (symlink, not a regular file, ...): skipped as above, the line
 //    names the lock file, which is never opened, followed or replaced;
 //  - no `flock` on PATH: retirement goes ahead without the lock, one line says so;
-//  - a fresh install, or a run with no retirement due, never touches the lock and
-//    never creates the backups folder.
+//  - a fresh install, or a run with no retirement due, never touches the lock; a
+//    fresh install never creates the backups folder.
+// Since #1986 every update makes the backups folder for its own backup once its
+// plan has passed, and refuses (backup-space) before the retirement when that
+// path is there but is not a folder; the cases below that touch either say so.
 // The lock is probed from outside with a second, independent `flock -n`, from
 // `mv` / `rm` shims placed ahead of the real ones on PATH.
 
@@ -35,6 +38,7 @@ import { delimiter, dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import {
   baseEnvironment,
   installScript,
@@ -44,6 +48,7 @@ import {
   readOptional,
   recognisedVolume,
   runInstall,
+  treeSnapshot,
 } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
@@ -132,7 +137,6 @@ const stableEnvOf = (targetDir) =>
 const secretPath = (targetDir) => join(targetDir, ".orbit-secrets", "smtp-password");
 const stdoutLines = (result) => result.stdout.split("\n");
 const upCalls = (result) => result.calls.split("\n").filter((entry) => /--env-file \.env-orbit up -d/u.test(entry));
-const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /** The process group of a holder is killed, so the `sleep` under `flock` goes too and the lock is released. */
 function killHolder(holder) {
@@ -143,30 +147,22 @@ function killHolder(holder) {
   }
 }
 
-/** Starts `flock -x lock sleep 120` in its own process group and waits until the lock is really held. */
-function startHolder(lock) {
+/** Starts `flock -x lock sleep infinity` in its own process group and waits until the lock is really held. */
+async function startHolder(lock) {
   mkdirSync(dirname(lock), { recursive: true });
-  const holder = spawn("flock", ["-x", lock, "sleep", "120"], { stdio: "ignore", detached: true });
+  const holder = spawn("flock", ["-x", lock, "sleep", "infinity"], { stdio: "ignore", detached: true });
   cleanups.push(() => killHolder(holder));
-  const deadline = Date.now() + 10_000;
-  while (spawnSync("flock", ["-n", lock, "true"]).status === 0) {
-    if (Date.now() > deadline) throw new Error("the background flock never took the lock");
-    sleepMs(25);
-  }
+  await until("the background flock to take the lock", () => spawnSync("flock", ["-n", lock, "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
   return holder;
 }
 
 /** Releases a holder and waits until the lock is free. */
-function stopHolder(holder, lock) {
+async function stopHolder(holder, lock) {
   killHolder(holder);
-  const deadline = Date.now() + 10_000;
-  while (spawnSync("flock", ["-n", lock, "true"]).status !== 0) {
-    if (Date.now() > deadline) throw new Error("the lock was never released");
-    sleepMs(25);
-  }
+  await until("the lock to be released", () => spawnSync("flock", ["-n", lock, "true"]).status === 0);
 }
 
-const holdLock = (targetDir) => startHolder(lockOf(targetDir));
+const holdLock = async (targetDir) => startHolder(lockOf(targetDir));
 
 const lockIsFree = (targetDir) => spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status === 0;
 
@@ -266,10 +262,10 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expect(lockIsFree(targetDir)).toBe(true);
   });
 
-  it("2: with the lock held by another process, the retirement is skipped, one stdout line says why, nothing changes, exit 0", () => {
+  it("2: with the lock held by another process, the retirement is skipped, one stdout line says why, nothing changes, exit 0", async () => {
     const targetDir = withSmtpLines(installedFolder());
     const snap = before(targetDir);
-    holdLock(targetDir);
+    await holdLock(targetDir);
     const result = update(targetDir);
     expect(result.status).toBe(0);
     expect(stdoutLines(result).filter((entry) => entry === HELD_LINE)).toHaveLength(1);
@@ -279,13 +275,13 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expect(upCalls(result)).toHaveLength(1);
   });
 
-  it("2: a held lock also stops a resumed retirement: the undo copy and the step record stay as they were", () => {
+  it("2: a held lock also stops a resumed retirement: the undo copy and the step record stay as they were", async () => {
     const targetDir = withSmtpLines(installedFolder());
     expect(update(targetDir, imported, { env: GATE_FAILS_AFTER }).status).toBe(0);
     const recordBefore = readFileSync(join(targetDir, RECORD), "utf8");
     const copies = readdirSync(join(targetDir, "orbit-install-backups")).sort();
     const envBefore = stableEnvOf(targetDir);
-    holdLock(targetDir);
+    await holdLock(targetDir);
     const result = update(targetDir);
     expect(result.status).toBe(0);
     expect(stdoutLines(result)).toContain(HELD_LINE);
@@ -294,11 +290,11 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expect(stableEnvOf(targetDir)).toBe(envBefore);
   });
 
-  it("2: once the holder is gone the next update retires the lines", () => {
+  it("2: once the holder is gone the next update retires the lines", async () => {
     const targetDir = withSmtpLines(installedFolder());
-    const holder = holdLock(targetDir);
+    const holder = await holdLock(targetDir);
     expect(update(targetDir).stdout).toContain(HELD_LINE);
-    stopHolder(holder, lockOf(targetDir));
+    await stopHolder(holder, lockOf(targetDir));
     const result = update(targetDir);
     expect(result.status).toBe(0);
     expect(stdoutLines(result)).toContain(COMPLETION_LINE);
@@ -346,21 +342,64 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expectUntouched(targetDir, snap);
   });
 
-  it("3: a backups folder that cannot hold the lock file (a regular file in its place): skipped, exit 0, nothing changed", () => {
+  // Since #1985 the update takes its own backup into the same backups folder before the retirement can
+  // run, and since #1986 it first checks that folder has room for it: a folder that cannot hold the lock
+  // file cannot hold the backup either, so the update is refused before the retirement is reached (the
+  // lock follows ORBIT_BACKUP_DIR, see the next test).
+  it("3: a regular file where the backups folder goes: the update refuses at the hard-link check (#2025), before its room check, its own backup and the retirement, nothing changed", () => {
     const targetDir = withSmtpLines(installedFolder());
     const snap = before(targetDir);
     writeFileSync(backupsDir(targetDir), "not a folder\n");
+    const tree = treeSnapshot(targetDir);
     const result = update(targetDir);
-    expect(result.status).toBe(0);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("phase=host component=host state=failed reason=hard-links action=retry");
+    expect(result.stdout).not.toContain("reason=backup-space");
     expect(result.stdout).not.toContain(COMPLETION_LINE);
+    expect(existsSync(lockOf(targetDir))).toBe(false);
     expect(readFileSync(backupsDir(targetDir), "utf8")).toBe("not a folder\n");
+    expect(upCalls(result)).toEqual([]);
+    expect(treeSnapshot(targetDir)).toEqual(tree);
+    expect(existsSync(join(targetDir, RECORD))).toBe(false);
     expectUntouched(targetDir, snap);
   });
 
-  it("the backups folder follows ORBIT_BACKUP_DIR, relative to the target: a lock held there stops the retirement", () => {
+  // #1986 note 73320's case: a backups folder that exists but is not writable. Its room can be measured,
+  // so the room check passes; since #1985 the update's own backup is the first write into it, and that
+  // fails, so the update stops at its backup, before the apply run and the retirement.
+  it("3: a backups folder that is not writable (mode 0500): the update refuses at the hard-link check (#2025), before its own backup (#1985), exit 1, no up, the folder and the lock path untouched", () => {
     const targetDir = withSmtpLines(installedFolder());
     const snap = before(targetDir);
-    startHolder(join(targetDir, "elsewhere", ".orbit-backup-restore.lock"));
+    mkdirSync(backupsDir(targetDir), { mode: 0o500 });
+    chmodSync(backupsDir(targetDir), 0o500);
+    const result = update(targetDir);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("phase=host component=host state=failed reason=hard-links action=retry");
+    expect(result.stdout).not.toContain("reason=backup-failure");
+    expect(result.stdout).not.toContain(COMPLETION_LINE);
+    expect(upCalls(result)).toEqual([]);
+    expect(lstatSync(backupsDir(targetDir)).mode & 0o777).toBe(0o500);
+    expect(readdirSync(backupsDir(targetDir))).toEqual([]);
+    expect(existsSync(lockOf(targetDir))).toBe(false);
+    expect(existsSync(join(targetDir, RECORD))).toBe(false);
+    expectUntouched(targetDir, snap);
+  });
+
+  it("3: with ORBIT_BACKUP_DIR at a good folder the update's backup and the lock both live there: a regular file at the default backups path is never touched, exit 0, the retirement completes", () => {
+    const targetDir = withSmtpLines(installedFolder());
+    writeFileSync(backupsDir(targetDir), "not a folder\n");
+    const result = update(targetDir, imported, { env: { ORBIT_BACKUP_DIR: "elsewhere" } });
+    expect(result.status).toBe(0);
+    expect(readFileSync(backupsDir(targetDir), "utf8")).toBe("not a folder\n");
+    expect(readdirSync(join(targetDir, "elsewhere")).some((name) => /^orbit-\d{8}-\d{6}\.tar$/u.test(name))).toBe(true);
+    expect(stdoutLines(result)).toContain(COMPLETION_LINE);
+    expect(existsSync(secretPath(targetDir))).toBe(false);
+  });
+
+  it("the backups folder follows ORBIT_BACKUP_DIR, relative to the target: a lock held there stops the retirement", async () => {
+    const targetDir = withSmtpLines(installedFolder());
+    const snap = before(targetDir);
+    await startHolder(join(targetDir, "elsewhere", ".orbit-backup-restore.lock"));
     const result = update(targetDir, imported, { env: { ORBIT_BACKUP_DIR: "elsewhere" } });
     expect(result.status).toBe(0);
     expect(stdoutLines(result)).toContain(HELD_LINE);
@@ -394,9 +433,9 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expect(stdoutLines(result).filter((entry) => /flock/iu.test(entry))).toHaveLength(1);
   });
 
-  it("4: with no flock on PATH a lock file held by another process does not stop the retirement", () => {
+  it("4: with no flock on PATH a lock file held by another process does not stop the retirement", async () => {
     const targetDir = withSmtpLines(installedFolder());
-    holdLock(targetDir);
+    await holdLock(targetDir);
     const noFlock = dirWithoutFlock();
     const result = update(targetDir, imported, { pathFor: (binDir) => `${binDir}:${noFlock}` });
     expect(result.status).toBe(0);
@@ -404,11 +443,13 @@ describe("install.sh --plain --update: the SMTP retirement takes the backup/rest
     expect(result.stdout).not.toContain(HELD_LINE);
   });
 
-  it("6: a deployment with no SMTP artefacts: no lock file and no backups folder appear", () => {
+  it("6: a deployment with no SMTP artefacts: no lock file appears, and the backups folder the update makes (#1986) holds only the update's own backup (#1985)", () => {
     const targetDir = installedFolder();
     const result = update(targetDir);
     expect(result.status).toBe(0);
-    expect(existsSync(backupsDir(targetDir))).toBe(false);
+    // #1985: an update takes a backup first, so the backups folder now exists; the retirement adds nothing to it (no lock file, nothing about mail).
+    expect(readdirSync(backupsDir(targetDir)).filter((name) => !/^orbit-\d{8}-\d{6}\.tar$/u.test(name))).toEqual([]);
+    expect(readdirSync(backupsDir(targetDir))).toHaveLength(1);
     expect(existsSync(lockOf(targetDir))).toBe(false);
   });
 

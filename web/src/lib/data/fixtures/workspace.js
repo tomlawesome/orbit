@@ -113,7 +113,6 @@ function distantItems(prefix, specs) {
     id: `${prefix}-${index}`, title, sectionId,
     status: "active", subtype: "service", scheduleKind: "service",
     costMinor, currency: "GBP",
-    costIsEstimate: true,
     dueDate, recurrenceMonths: 12, reminderDays: [14],
     version: 1, updatedAt: "2026-06-01T00:00:00.000Z",
     ...(extra ?? {}),
@@ -181,7 +180,7 @@ export const WORKSPACE_FIXTURE = {
       items: distantItems("i-narrow", [
         ["Hull blacking", "s-boat", "2026-12-11", 55000],
         ["Boat Safety Scheme examination", "s-cert", "2026-09-27", 18000,
-          { subtype: "inspection", scheduleKind: "service", costIsEstimate: false }],
+          { subtype: "inspection", scheduleKind: "service" }],
       ]),
       activities: [],
     },

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import { ACTIONS, runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims, realTool } from "./repair-priv-shims.mjs";
 import { composeUpCalls, makeFixture, runRepair, scratchDir, treeSnapshot } from "./repair-test-harness.mjs";
@@ -26,7 +27,7 @@ const LOCK = ["backups", ".orbit-backup-restore.lock"];
 const lockOf = (targetDir) => join(targetDir, ...LOCK);
 const NOT_ROOT = { root: false, setpriv: false };
 const orbitLines = (result) => result.stderr.split("\n").filter((line) => line.startsWith("Orbit repair:"));
-const NO_COMPOSE_UP = (result) => composeUpCalls(result).filter((line) => !line.includes("--no-recreate"));
+const NO_COMPOSE_UP = (result) => composeUpCalls(result).filter((line) => !line.includes("--no-deps"));
 
 // L2: the refusal words (the cause is the one #1873's unwritable refusal pins).
 const WORDS = [
@@ -308,13 +309,12 @@ describe.skipIf(isRoot)("#1890 L3: `held` and `untestable` keep their meaning", 
   const LOCK_REASON = "a backup, restore or export is running right now; wait for it to end, then re-run repair.";
 
   async function holdLock(path) {
-    const holder = spawn("flock", ["-x", path, "sleep", "60"], { stdio: "ignore" });
-    const deadline = Date.now() + 10_000;
-    while (spawnSync("flock", ["-n", path, "true"]).status === 0) {
-      if (Date.now() > deadline) throw new Error("the background flock never took the lock");
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    return () => holder.kill("SIGKILL");
+    const holder = spawn("flock", ["-x", path, "sleep", "infinity"], { stdio: "ignore", detached: true });
+    await until("the background flock to take the lock", () => spawnSync("flock", ["-n", path, "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
+    // flock forks its `sleep infinity`: kill the group, or the sleep outlives flock holding the lock.
+    return () => {
+      try { process.kill(-holder.pid, "SIGKILL"); } catch { /* gone */ }
+    };
   }
 
   it("a lock another process holds flock on is reported held (writable lock), not unwritable", async () => {

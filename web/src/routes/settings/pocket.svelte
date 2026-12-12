@@ -18,8 +18,8 @@
   } from "$lib/data/workspace.js";
   import { ADMIN_PAUSED_WORDS, copyRelayAddress, relayAddressLabel } from "$lib/relay-address.js";
   import {
-    alreadyCheckedWords, checkRow, linkCheckedWords, LINK_FAILED, refusalWords, SENDING, SENT_WAKE, sentWords, withLearnt,
-    ADD, ADD_PLACEHOLDER, AT_LIMIT, atLimit, extraRow, extrasOf, NOT_ADDED, NOT_REMOVED, REMOVE, SEND_CHECK, removeArmedWords, withCheckSent,
+    alreadyCheckedWords, checkRow, notDoneWords, SENDING, SENT_WAKE, sentWords, withLearnt,
+    ADD, ADD_PLACEHOLDER, AT_LIMIT, atLimit, afterAdd, extraRow, extrasOf, REMOVE, SEND_CHECK, removeArmedWords, withCheckSent,
   } from "./mail/sender.js";
   import {
     ARMED_WORDS, NO_MAILBOX_ADMIN, NO_MAILBOX_LINK, NO_MAILBOX_MEMBER, NOTHING_YET, READY_WORDS, RELAY_NOT_READ, relayShape,
@@ -90,8 +90,6 @@
    *   onsignedout?: (redirectTo: string | null) => unknown,
    *   relayShared: { rotated: any, sentExpires: string | null, checked: boolean, working: boolean },
    *   admin?: boolean,
-   *   live?: boolean,
-   *   landing?: "verified" | "unverified" | null,
    * }}
    */
   let {
@@ -126,8 +124,6 @@
     /* #1509: the relay tab's state, the desk page's, shared with its layout. */
     relayShared,
     admin = false,
-    live = false,
-    landing = null,
   } = $props();
 
   /** #1444: this session came through the provider, so signing out reaches it; a password session has nothing there to end. */
@@ -135,8 +131,8 @@
 
   /* ── reminders ────────────────────────────────────────────────────────── */
   /* #1509: the Mail card, `your relay` first, chosen when the reader came
-     for the relay (#mail, or the sender check's landing), as on the desk. */
-  const comesForRelay = () => typeof window !== "undefined" && (window.location.hash === "#mail" || landing !== null);
+     for the relay (#mail), as on the desk. */
+  const comesForRelay = () => typeof window !== "undefined" && window.location.hash === "#mail";
   let tab = $state(/** @type {"relay" | "reminders" | "sent"} */ (comesForRelay() ? "relay" : "reminders"));
   const reminderCard = $state(card());
   const emailOn = $derived(view?.reminders.emailEnabled ?? false);
@@ -209,9 +205,7 @@
    * (ArmButton) beside `pause ingest`, the sender check (#1410), the extra
    * sending addresses (#1650) and mail that could not be read (#434). Only
    * what applies is drawn (relay-shape.js). Good news is a wake; a refusal
-   * is the card's own error line, and takes focus. The writes and the
-   * landing are drawn only while `live` (this layout is the one showing),
-   * so the desk's copy of the same block is not on the page twice.
+   * is the card's own error line, and takes focus.
    */
   const relay = $derived(relayShared.rotated ?? view?.relay ?? null);
   const shape = $derived(relay ? relayShape(relay) : null);
@@ -271,7 +265,7 @@
         relaySaid = already;
         focusOn = "field";
       } else {
-        relayProblem = refusalWords(error);
+        relayProblem = notDoneWords("not sent", error);
         focusOn = "alert";
       }
     } finally {
@@ -292,10 +286,17 @@
     relayProblem = null;
     relaySaid = "";
     try {
-      keepSenders(await addSender(address));
+      const added = await addSender(address);
+      keepSenders(added.senders);
       typed = "";
+      const after = afterAdd(added, address);
+      if (after.said) {
+        wake(SENT_WAKE);
+        relaySaid = after.said;
+      }
+      if (after.problem) await refuse(after.problem);
     } catch (error) {
-      await refuse(refusalWords(error, NOT_ADDED));
+      await refuse(notDoneWords("not added", error));
     } finally {
       senderBusy = null;
     }
@@ -329,7 +330,7 @@
     try {
       keepSenders(await removeSender(extra.id));
     } catch (error) {
-      await refuse(refusalWords(error, NOT_REMOVED));
+      await refuse(notDoneWords("not removed", error));
     } finally {
       senderBusy = null;
     }
@@ -352,7 +353,7 @@
         wake(already);
         relaySaid = already;
       } else {
-        await refuse(refusalWords(error));
+        await refuse(notDoneWords("not sent", error));
       }
     } finally {
       senderBusy = null;
@@ -380,7 +381,7 @@
       /* #1848 W-R1: over the limits says so; any other refusal is the plain one. */
       await refuse(action === "rotate"
         ? error instanceof WorkspaceError && error.code === "relay_rotation_limited" ? ROTATE_LIMITED : ROTATE_UNCHANGED
-        : `not ${action === "pause" ? "paused" : "resumed"} — Orbit could not reach your relay`);
+        : notDoneWords(action === "pause" ? "not paused" : "not resumed", error));
     } finally {
       working = null;
     }
@@ -398,22 +399,6 @@
       wake(`not removed — ${wordsOf(error)}`, { failure: true });
     }
   }
-  /* The check email's link landed here (the page has read and cleared it):
-     said once, when the relay has been read and its card is drawn. */
-  let landed = false;
-  $effect(() => {
-    if (landed || !relay) return;
-    landed = true;
-    if (live && landing === "verified") { const words = linkCheckedWords(relay); wake(words); relaySaid = words; }
-    if (live && landing === "unverified") refuse(LINK_FAILED);
-  });
-  /* #1810 W-F7: the landing's words belong to the arrival. Leaving the tab
-     spends them, so coming back does not say them again. */
-  $effect(() => {
-    if (tab === "relay") return;
-    if (relaySaid.startsWith("address checked")) relaySaid = "";
-    if (relayProblem === LINK_FAILED) relayProblem = null;
-  });
   onMount(() => {
     const followHash = () => { if (window.location.hash === "#mail") tab = "relay"; };
     window.addEventListener("hashchange", followHash);
@@ -632,7 +617,7 @@
       <!-- #1180, owner 2026-10-21: one column on a phone, so "extra large" at its own size fits a 360px screen. -->
       <Tiles choices={[...TEXT_SIZE_CHOICES]} value={textSize} label="Text size" cols={width < 430 ? 1 : 4} onpick={onpicktextsize} />
       {#if view}
-        <PlanetsGroup dialect="pocket" household={view.household} today={view.today} {labelDays} {skyDriver} {planetSize} firstWarningDays={view.user?.firstWarningDays ?? null} onpreview={onpreviewlabeldays} onpick={onpicklabeldays} onpickdriver={onpickskydriver} onpicksize={onpickplanetsize} />
+        <PlanetsGroup dialect="pocket" today={view.today} {labelDays} {skyDriver} {planetSize} firstWarningDays={view.user?.firstWarningDays ?? null} onpreview={onpreviewlabeldays} onpick={onpicklabeldays} onpickdriver={onpickskydriver} onpicksize={onpickplanetsize} />
       {/if}
       <!-- Under the packs, where the desk card has it (#1189). -->
       <button class="st-watch" onclick={watchTour}>↻ watch the tour</button>

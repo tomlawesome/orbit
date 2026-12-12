@@ -4,6 +4,9 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
+
+import { svelteCompile } from "../support/svelte-compiled.mjs";
 
 /*
  * #1444 (moved from tests/e2e/settings-provider-sentence.spec.ts, #1612):
@@ -83,7 +86,7 @@ async function build(/** @type {string} */ file) {
     compiled.set(file, stub);
     return stub;
   }
-  const { compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href);
+  const compile = await svelteCompile();
   let js = compile(readFileSync(file, "utf8"), { filename: file, generate: "client", dev: false }).js.code
     .replaceAll("'svelte/internal/client'", quoted(join(svelteSrc, "internal/client/index.js")))
     .replaceAll("'svelte/internal/disclose-version'", quoted(join(svelteSrc, "internal/disclose-version.js")))
@@ -147,7 +150,7 @@ async function mountSettings(given) {
   unmountPage = () => unmount(component);
   for (let turn = 0; turn < 20; turn += 1) {
     flushSync();
-    await new Promise((done) => setTimeout(done, 0));
+    await nextTurn();
   }
   flushSync();
   return {

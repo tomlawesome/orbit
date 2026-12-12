@@ -30,6 +30,7 @@ import * as limitsModule from "@/server/portable-archive-limits";
 import { requireHouseholdAccess } from "@/server/workspace-access";
 import { cleanupIntegrationEnvironment, createIntegrationFixture, type IntegrationFixture } from "./support/fixtures";
 import { deferred, waitForAdvisoryLockWaiters } from "./support/concurrency";
+import { until } from "../../scripts/test-wait.mjs";
 import { archiveForm, encodeForm, trackedBody } from "./support/portable-archive-upload";
 import { errorOf, postForm, postUpload, proofCookie } from "./support/portable-archive-routes";
 import { callRouteForSession, loadRoute } from "./support/request-event";
@@ -170,6 +171,7 @@ async function openImportRow(fixture: Fixture, options: { startedMinutesAgo: num
   const [row] = await getDb().insert(portableArchiveImports).values({
     householdId: fixture.household.id,
     actorUserId: fixture.users.owner.id,
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     startedAt: new Date(Date.now() - options.startedMinutesAgo * 60_000),
     finishedAt: null,
     createdSectionIds: [],
@@ -356,7 +358,7 @@ describe("§4 line 16: a preview of the whole file gives the same answer and rea
     const whole = await postUpload(previewRoute, { path: "/api/portable-archives/preview", session: owner, body: tracked.body, contentType: upload.contentType });
     expect(whole.status).toBe(200);
     expect(await whole.json()).toEqual(await headAnswer.json());
-    for (let waited = 0; !tracked.stats.done && waited < 5_000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    await until("the rest of the body is read away", () => tracked.stats.done);
     expect(tracked.stats.done, "the rest of the body was read away").toBe(true);
     expect(tracked.stats.pulledBytes).toBe(upload.bytes.length);
   }, 300_000);

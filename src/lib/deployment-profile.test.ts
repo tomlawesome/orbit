@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { type DeploymentProfile, type LocalAiCapacity, chooseDeploymentProfile, droppedProfileServices, resolveNonInteractiveProfileSelection, updateIdentityLines } from "./deployment-profile";
+import { type DeploymentProfile, type LocalAiCapacity, chooseDeploymentProfile, droppedProfileServices, prepareLocalAiModel, resolveNonInteractiveProfileSelection, updateIdentityLines } from "./deployment-profile";
 import { InstallPromptStop, selectChoice } from "./install-terminal";
 import { scriptedTerminal } from "../../tests/support/scripted-terminal";
 
@@ -66,61 +66,58 @@ describe("chooseDeploymentProfile: install", () => {
     expect(terminal.output()).toContain("Profiles keep data inside the private Compose network.");
   });
 
-  it("states the fixed resource classes, the optional boundaries and local privacy before the choice", () => {
+  // #1999: the wizard no longer offers a local model. Its intro lines say nothing about local AI or Ollama.
+  it("states the fixed resource classes, the optional boundaries and the sign-in note before the choice, without a word on local AI or Ollama (#1999)", () => {
     const terminal = scriptedTerminal(["standard", "", "apply"]);
     chooseDeploymentProfile(terminal, context);
     const shown = terminal.output();
     for (const line of [
       "Profiles keep data inside the private Compose network. Resource classes are fixed relative labels: standard, medium, and high; they are not hardware guarantees.",
-      "Required Orbit core stays enabled; private scanning (ClamAV) is on by default and optional; document processing and local AI are optional services.",
       "Sign-in is chosen separately: local accounts always work, and an identity provider (OIDC) is optional (configure.sh --init).",
-      "Ollama is optional local infrastructure and is not yet consumed by Orbit product workflows.",
     ]) {
       expect(shown).toContain(line);
     }
+    expect(shown).toContain("Required Orbit core stays enabled; private scanning (ClamAV) is on by default and optional;");
+    expect(shown).not.toMatch(/ollama|local ai|local model|llama|\bmodel\b/iu);
     expect(shown.indexOf("Resource classes")).toBeLessThan(shown.indexOf("Choose a deployment profile"));
   });
 
-  it("offers the four custom combinations, including local AI alone", () => {
-    const terminal = scriptedTerminal(["custom", "ai", "llama3.2:3b", "", "", "apply"]);
-    expect(chooseDeploymentProfile(terminal, context)).toMatchObject({ selectedProfile: "ai", selectedModel: "llama3.2:3b" });
+  // #1999 (owner answer 128a): Standard, Document processing and Back, and nothing else.
+  it("offers exactly Standard, Document processing and Back (#1999)", () => {
+    const terminal = scriptedTerminal(["standard", "", "apply"]);
+    chooseDeploymentProfile(terminal, context);
+    const shown = terminal.output();
+    const question = shown.slice(shown.indexOf("Choose a deployment profile"), shown.indexOf("Choose [standard/processing/back] (default: standard): "));
+    expect(shown).toContain("Choose [standard/processing/back] (default: standard): ");
+    expect(question.match(/^ {2}\d+\) .*$/gmu)).toEqual([
+      "  1) Standard Orbit - required core and private scanning; standard relative resources (default)",
+      "  2) Document processing - optional local Tika; medium relative resources",
+      "  3) Back",
+    ]);
   });
 
-  it("saves the model choice without downloading it by default (guarantee #20)", () => {
-    const terminal = scriptedTerminal(["full", "llama3.2:3b", "", "", "apply"]);
-    expect(chooseDeploymentProfile(terminal, context)).toEqual({
-      selectedProfile: "full",
-      selectedModel: "llama3.2:3b",
-      profileChange: true,
-      modelPullRequested: false,
-      scanner: "on",
-    });
-    expect(terminal.output()).toContain("Save the model choice without downloading it now (default)");
-  });
-
-  it("requests the download only on its own explicit confirmation (guarantee #20)", () => {
-    const terminal = scriptedTerminal(["full", "llama3.2:3b", "pull", "", "apply"]);
-    expect(chooseDeploymentProfile(terminal, context)).toMatchObject({ modelPullRequested: true, selectedModel: "llama3.2:3b" });
+  it.each(["full", "custom", "ai"])("does not accept %j as a profile: it asks again, and no model is ever asked (#1999)", (removed) => {
+    const terminal = scriptedTerminal([removed, "standard", "", "apply"]);
+    expect(chooseDeploymentProfile(terminal, context)).toEqual({ selectedProfile: "standard", selectedModel: undefined, profileChange: true, modelPullRequested: false, scanner: "on" });
+    expect(terminal.output()).toContain("Enter one of standard/processing/back");
+    expect(terminal.remaining()).toBe(0);
   });
 
   it.each([
-    ["sufficient", "Host capacity check: the configured local-service CPU and memory envelope is available"],
-    ["below", "Host capacity check: this host is below the configured local-service CPU or memory envelope"],
-    ["unknown", "Host capacity check: CPU, memory or available storage could not be verified"],
-  ] as const)("reports the host capacity check (%s) before the download question", (capacity, line) => {
-    const terminal = scriptedTerminal(["full", "llama3.2:3b", "", "", "apply"]);
-    chooseDeploymentProfile(terminal, { ...context, capacity: () => capacity });
-    expect(terminal.output()).toContain(line);
-  });
-
-  it("refuses an invalid model identifier with exit 2, as install.sh did", () => {
-    expect(stopCode(() => chooseDeploymentProfile(scriptedTerminal(["full", "bad model!"]), context))).toBe(2);
+    ["standard", ["standard", "", "apply"]],
+    ["standard, ClamAV off", ["standard", "off", "apply"]],
+    ["processing", ["processing", "", "apply"]],
+    ["processing, ClamAV off", ["processing", "off", "apply"]],
+  ])("no path through the wizard (%s) asks for a model or a download, or mentions one (#1999)", (_name, answers) => {
+    const terminal = scriptedTerminal(answers);
+    const result = chooseDeploymentProfile(terminal, context);
+    expect(result).toMatchObject({ selectedModel: undefined, modelPullRequested: false });
+    expect(terminal.remaining()).toBe(0);
+    expect(terminal.output()).not.toMatch(/model|download|ollama|llama|local ai/iu);
   });
 
   it.each([
     ["Back on the profile menu", ["back"]],
-    ["Back on the custom menu", ["custom", "back"]],
-    ["Cancel on the download question", ["full", "llama3.2:3b", "cancel"]],
     ["Cancel on the review", ["standard", "", "cancel"]],
   ])("treats %s as the operator declining (exit 130)", (_label, answers) => {
     expect(stopCode(() => chooseDeploymentProfile(scriptedTerminal(answers), context))).toBe(130);
@@ -142,39 +139,17 @@ describe("chooseDeploymentProfile: install", () => {
   });
 });
 
-describe("chooseDeploymentProfile: update", () => {
-  const context = { installerAction: "update" as const, existingProfile: "processing" as const, capacity: sufficient, identityLines: ["Current: x", "Target: y"] };
-
-  it("preserves the current profile by default, with no profile change", () => {
-    const terminal = scriptedTerminal(["", "apply"]);
-    expect(chooseDeploymentProfile(terminal, context)).toEqual({
-      selectedProfile: "processing",
-      selectedModel: undefined,
-      profileChange: false,
-      modelPullRequested: false,
-    });
-    expect(terminal.output()).toContain("Current: x\nTarget: y");
-    expect(terminal.output()).toContain("Review: preserve the current processing profile and OIDC configuration.");
-  });
-
-  it("lets the operator change to another supported profile", () => {
-    const terminal = scriptedTerminal(["change", "standard", "", "apply"]);
-    expect(chooseDeploymentProfile(terminal, context)).toMatchObject({ selectedProfile: "standard", profileChange: true });
-  });
-
-  it.each([
-    ["Back", ["back"]],
-    ["Cancel on the preserve review", ["preserve", "cancel"]],
-  ])("treats %s as declining (exit 130)", (_label, answers) => {
-    expect(stopCode(() => chooseDeploymentProfile(scriptedTerminal(answers), context))).toBe(130);
-  });
-});
+// #1998: the update path of the profile wizard is gone. An update (the menu's, or a run with an action) never asks
+// about optional services; Configure does, in its own questions (install-orchestrator-configure-1998.test.ts).
+// Removed with it: "preserves the current profile by default", "lets the operator change to another supported
+// profile" and "treats Back / Cancel on the preserve review as declining".
 
 // #1170 review: the scanner step's default is the deployment's current
-// choice, so an update over a disabled install is never turned on by Enter.
+// choice, so a disabled install is never turned on by Enter. Since #1998 the install path
+// asks it here and Configure asks the same question for an update.
 describe("chooseDeploymentProfile: the scanner step over a disabled install (#1170)", () => {
   const context = {
-    installerAction: "update" as const,
+    installerAction: "install" as const,
     existingProfile: "standard" as const,
     existingScanner: "off" as const,
     capacity: sufficient,
@@ -182,25 +157,20 @@ describe("chooseDeploymentProfile: the scanner step over a disabled install (#11
   };
 
   it("keeps the scanner off on Enter, and says it is the current choice", () => {
-    const terminal = scriptedTerminal(["change", "standard", "", "apply"]);
+    const terminal = scriptedTerminal(["standard", "", "apply"]);
     expect(chooseDeploymentProfile(terminal, context)).toMatchObject({ selectedProfile: "standard", profileChange: true, scanner: "off" });
     expect(terminal.output()).toContain("Keep running without ClamAV (current)");
     expect(terminal.output()).toContain("without ClamAV");
   });
 
   it("turns it on only when on is chosen", () => {
-    const terminal = scriptedTerminal(["change", "standard", "on", "apply"]);
+    const terminal = scriptedTerminal(["standard", "on", "apply"]);
     expect(chooseDeploymentProfile(terminal, context)).toMatchObject({ scanner: "on" });
   });
 
   it("does not offer off again, since off is the current choice", () => {
-    const terminal = scriptedTerminal(["change", "standard", "off", "apply"]);
+    const terminal = scriptedTerminal(["standard", "off", "apply"]);
     expect(() => chooseDeploymentProfile(terminal, context)).toThrow();
-  });
-
-  it("an install over a handed-in disabled file keeps it off on Enter too", () => {
-    const terminal = scriptedTerminal(["standard", "", "apply"]);
-    expect(chooseDeploymentProfile(terminal, { ...context, installerAction: "install" as const })).toMatchObject({ scanner: "off" });
   });
 });
 
@@ -311,4 +281,49 @@ describe("droppedProfileServices: every optional service outside the selected pr
       expect(droppedProfileServices(previous, selected)).toEqual(expected[selected]);
     },
   );
+});
+
+// #1999 removed the wizard path to prepareLocalAiModel; it is still live for a
+// kept handed-in ai or full profile (install-orchestrator). Called directly.
+describe("prepareLocalAiModel (guarantee #20)", () => {
+  const run = (answers: Array<string | undefined>, profile: DeploymentProfile = "full", capacity: () => LocalAiCapacity = sufficient) => {
+    const terminal = scriptedTerminal(answers);
+    const lines: string[] = [];
+    const result = prepareLocalAiModel(profile, capacity, (line) => lines.push(line), terminal);
+    return { result, lines, terminal };
+  };
+
+  it("skips the download by default and requests none", () => {
+    const { result, terminal } = run([""]);
+    expect(result).toBe(false);
+    expect(terminal.output()).toContain("Save the model choice without downloading it now (default)");
+  });
+
+  it("requests the download only on its own explicit confirmation", () => {
+    expect(run(["pull"]).result).toBe(true);
+    expect(run(["skip"]).result).toBe(false);
+  });
+
+  it("treats Cancel on the download question as the operator declining (exit 130)", () => {
+    expect(stopCode(() => run(["cancel"]))).toBe(130);
+  });
+
+  it("asks nothing and requests no download without a terminal, or for a profile with no local AI", () => {
+    const lines: string[] = [];
+    expect(prepareLocalAiModel("ai", sufficient, (line) => lines.push(line), undefined)).toBe(false);
+    expect(lines).toHaveLength(1);
+    const standard = run([], "standard");
+    expect(standard.result).toBe(false);
+    expect(standard.lines).toEqual([]);
+  });
+
+  it.each([
+    ["sufficient", "Host capacity check: the configured local-service CPU and memory envelope is available"],
+    ["below", "Host capacity check: this host is below the configured local-service CPU or memory envelope"],
+    ["unknown", "Host capacity check: CPU, memory or available storage could not be verified"],
+  ] as const)("reports the host capacity check (%s)", (capacity, line) => {
+    const { lines } = run([""], "ai", () => capacity);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(line);
+  });
 });

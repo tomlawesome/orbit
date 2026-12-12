@@ -53,7 +53,8 @@ readonly journeys=(cancelled-repair signal-cleanup credential-drift idempotent-r
                    hostile-value-privacy-negatives retained-volume-new-target
                    interrupted-configuration-migration
                    unsafe-permissions missing-files failed-db-migration
-                   unhealthy-app successful-rollback locked-key)
+                   unhealthy-app successful-rollback locked-key
+                   start-loads-settings push-key-restart)
 
 # Acceptance criteria of #532 with no live evidence yet. Printed on every run
 # so the gap is visible in the log rather than implied by a green tick.
@@ -108,7 +109,7 @@ cleanup() {
   local status=$?
   if [[ "$keep_mode" == 1 || ( "$status" -ne 0 && -n "${ORBIT_REPAIR_JOURNEYS_KEEP_ON_FAIL:-}" ) ]]; then
     note "keeping work directory: $target"
-    return
+    return 0
   fi
   if [[ -f "$target/.env-orbit" && -f "$target/docker-compose.yml" ]]; then
     chmod 600 "$target/.env-orbit" 2>/dev/null || true
@@ -1687,6 +1688,136 @@ journey_locked_key() {
   assert_manifest "$before" 'locked-key: the journey changed the deployment files'
   [[ "$(household_name)" == 'repair-journeys-household' ]] || fail 'locked-key: the journey disturbed the fixture data'
   result_line locked-key pass
+}
+
+# #2054 (D13): a Repair start loads the settings on disk into the containers it
+# starts, and never into one that is running. Change one setting the validator
+# accepts (ORBIT_LOG_LEVEL, read by the app through env_file), stop the app, run
+# --execute --safe-only: the app is made again on the new value, the running
+# database is the same container, and both data volumes are the ones that were
+# there (same name, same creation time). Then the same with both stopped, and
+# the app must have started only after the database was healthy.
+start_setting() { sed -i "s/^ORBIT_LOG_LEVEL=.*/ORBIT_LOG_LEVEL=$1/" "$target/.env-orbit"; }
+container_id() { docker inspect "$1" --format '{{.Id}}' 2>/dev/null || true; }
+app_log_level() { docker inspect orbit --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^ORBIT_LOG_LEVEL=//p'; }
+project_volumes() {
+  local name
+  for name in $(docker volume ls -q --filter "label=com.docker.compose.project=$project" | LC_ALL=C sort); do
+    printf '%s %s\n' "$name" "$(docker volume inspect "$name" --format '{{.CreatedAt}}')"
+  done
+}
+
+journey_start_loads_settings() {
+  local db_before app_before volumes_before output status=0 db_after level_now first_healthy app_started
+
+  grep -q '^ORBIT_LOG_LEVEL=' "$target/.env-orbit" ||
+    printf 'ORBIT_LOG_LEVEL=info\n' >>"$target/.env-orbit"
+  db_before="$(container_id orbit-postgres)"
+  app_before="$(container_id orbit)"
+  volumes_before="$(project_volumes)"
+  [[ -n "$db_before" && -n "$app_before" && -n "$volumes_before" ]] ||
+    fail 'start-loads-settings: the deployment is missing a container or a volume before the journey'
+
+  # Part 1: app stopped, database running, one setting changed.
+  start_setting debug
+  compose stop orbit-app >/dev/null 2>&1 || fail 'start-loads-settings: could not stop the app'
+  mark_setup_done app-stopped-settings-changed
+  output="$(repair --execute --safe-only </dev/null 2>&1)" || status=$?
+  [[ "$status" == 0 ]] || { printf '%s\n' "$output" >&2; fail "start-loads-settings: --execute exited $status, expected 0"; }
+  grep -q 'execute action=start-services resolves=services-not-running result=done' <<<"$output" ||
+    { printf '%s\n' "$output" >&2; fail 'start-loads-settings: start-services did not report done'; }
+  wait_for_health
+  [[ "$(container_id orbit)" != "$app_before" ]] ||
+    fail 'start-loads-settings: the app kept its old container, so it still has the old settings'
+  [[ "$(app_log_level)" == debug ]] ||
+    fail 'start-loads-settings: the app does not have the new ORBIT_LOG_LEVEL in its environment'
+  [[ "$(container_id orbit-postgres)" == "$db_before" ]] ||
+    fail 'start-loads-settings: the running database container was replaced'
+  [[ "$(project_volumes)" == "$volumes_before" ]] ||
+    fail 'start-loads-settings: a data volume was replaced (name or creation time changed)'
+
+  # Part 2: both stopped, the setting changed again.
+  start_setting warn
+  app_before="$(container_id orbit)"
+  compose stop orbit-app orbit-db >/dev/null 2>&1 || fail 'start-loads-settings: could not stop both services'
+  mark_setup_done both-stopped-settings-changed
+  status=0
+  output="$(repair --execute --safe-only </dev/null 2>&1)" || status=$?
+  [[ "$status" == 0 ]] || { printf '%s\n' "$output" >&2; fail "start-loads-settings: second --execute exited $status, expected 0"; }
+  wait_for_health
+  level_now="$(app_log_level)"
+  [[ "$level_now" == warn ]] || fail "start-loads-settings: after starting both, the app has ORBIT_LOG_LEVEL=$level_now, expected warn"
+  [[ "$(container_id orbit)" != "$app_before" ]] || fail 'start-loads-settings: the app kept its old container after both were stopped'
+  [[ "$(project_volumes)" == "$volumes_before" ]] ||
+    fail 'start-loads-settings: a data volume was replaced by the second start'
+  # The app started only after the database was healthy: its start time is not before the database's first passing health check.
+  # The whole list is read, then its first line taken: no `| head` (#809).
+  first_healthy="$(docker inspect orbit-postgres --format '{{range .State.Health.Log}}{{if eq .ExitCode 0}}{{println .End}}{{end}}{{end}}')"
+  first_healthy="${first_healthy%%$'\n'*}"
+  app_started="$(docker inspect orbit --format '{{.State.StartedAt}}')"
+  [[ -n "$first_healthy" ]] || fail 'start-loads-settings: the database has no passing health check on record'
+  (( $(date -d "$app_started" +%s%N) >= $(date -d "$first_healthy" +%s%N) )) ||
+    fail 'start-loads-settings: the app started before the database was healthy'
+
+  # Hand the healthy deployment back on its original setting.
+  start_setting info
+  compose up -d --no-build >/dev/null 2>&1 || fail 'start-loads-settings: could not restore the original setting'
+  wait_for_health
+  assert_baseline_healthy
+  result_line start-loads-settings pass
+}
+
+# #2055 T18 -- WRITTEN, NOT YET RUN. Live runs wait until v0.3.10 ships, and it
+# needs the #2055 build to pass. Checked with `bash -n` only. Two things in it
+# are guesses to settle on the first live run: how the update is started
+# (update.sh with the install environment), and how the key the app hands out
+# is read (a one-line Node call inside the container, because /api/push/config
+# needs a sign-in; it reads the private key file the entrypoint copied in, so
+# it shows what the app works out from that file, not the HTTP answer itself).
+push_env_record() { sed -n 's/^VAPID_PUBLIC_KEY=//p' "$target/.env-orbit"; }
+container_push_record() { docker inspect orbit --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^VAPID_PUBLIC_KEY=//p'; }
+handed_out_push_key() {
+  docker exec orbit node -e 'const c=require("node:crypto");const k=require("node:fs").readFileSync("/run/orbit-secrets/orbit-vapid-private-key","utf8").trim();const e=c.createECDH("prime256v1");e.setPrivateKey(Buffer.from(k,"base64url"));process.stdout.write(e.getPublicKey().toString("base64url"))' 2>/dev/null
+}
+
+journey_push_key_restart() {
+  local app_before key_before record_before key_after status=0
+
+  app_before="$(container_id orbit)"
+  key_before="$(handed_out_push_key)"
+  record_before="$(container_push_record)"
+  [[ -n "$app_before" && -n "$key_before" && -n "$record_before" ]] ||
+    fail 'push-key-restart: could not read the app container, its push key or its record before the journey'
+
+  # A lost private key file, then configure.sh makes a new pair.
+  rm -f "$target/.orbit-secrets/vapid-private-key"
+  (cd "$target" && bash scripts/configure.sh </dev/null) >/dev/null 2>&1 ||
+    fail 'push-key-restart: configure.sh failed after the key file was removed'
+  [[ -s "$target/.orbit-secrets/vapid-private-key" ]] || fail 'push-key-restart: configure.sh did not make a new private key'
+
+  # A plain restart, no update: the container is the same one.
+  docker restart orbit >/dev/null 2>&1 || fail 'push-key-restart: could not restart the app'
+  wait_for_health
+  [[ "$(container_id orbit)" == "$app_before" ]] || fail 'push-key-restart: the restart made a new container, so it proves nothing'
+  [[ "$(container_push_record)" == "$record_before" ]] ||
+    fail 'push-key-restart: the container environment no longer holds the old VAPID_PUBLIC_KEY'
+  key_after="$(handed_out_push_key)"
+  [[ -n "$key_after" && "$key_after" != "$key_before" ]] || fail 'push-key-restart: the app still hands out the old public key'
+  [[ "$key_after" == "$(push_env_record)" ]] ||
+    fail 'push-key-restart: the key the app hands out is not the VAPID_PUBLIC_KEY line now in .env-orbit'
+
+  # Then the update: the handed-out key does not change.
+  (cd "$target" && env PATH="$workdir/shim:$PATH" \
+      COMPOSE_PROJECT_NAME="$project" \
+      ORBIT_REGISTRY="127.0.0.1:$registry_port" ORBIT_REPOSITORY="$repository" \
+      ORBIT_RELEASE_MANIFEST="$release_manifest" \
+      bash ./update.sh </dev/null) > "$workdir/push-key-update.log" 2>&1 || status=$?
+  [[ "$status" == 0 ]] || { tail -n 30 "$workdir/push-key-update.log" >&2; fail "push-key-restart: the update exited $status"; }
+  wait_for_health
+  [[ "$(handed_out_push_key)" == "$key_after" ]] || fail 'push-key-restart: the update changed the key the app hands out'
+
+  assert_baseline_healthy
+  result_line push-key-restart pass
 }
 
 # --- run ------------------------------------------------------------------

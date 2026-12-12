@@ -394,14 +394,10 @@ test.describe("on the desk", () => {
     let asked = () => {};
     const workspaceAsked = new Promise((resolve) => { asked = () => resolve(undefined); });
     /* The read is held until the test has clicked, not for a stretch of real
-       time; the 20 s timer is only a safety so a test that fails before
-       clicking cannot leave the page hanging. */
+       time; the finally below lets it go if the test fails before clicking. */
     /** @type {() => void} */
     let release = () => {};
-    const clicked = new Promise((resolve) => {
-      release = () => resolve(undefined);
-      setTimeout(resolve, 20_000);
-    });
+    const clicked = new Promise((resolve) => { release = () => resolve(undefined); });
     const read = "**/api/workspace";
     await page.route(read, async (route) => {
       asked();

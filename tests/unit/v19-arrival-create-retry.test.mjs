@@ -5,7 +5,10 @@ import { pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 import { createEmptyWorkspace, workspaceSchema } from "@/lib/workspace";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1316 (GAP-U1): the first-run create must survive a lost reply. The create
@@ -167,7 +170,7 @@ let compiledDir;
 let compiledArrival;
 
 beforeAll(async () => {
-  const { compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href);
+  const compile = await svelteCompile();
   const file = join(web, "src/lib/arrival/Arrival.svelte");
   const quoted = (/** @type {string} */ path) => JSON.stringify(path);
   const js = compile(readFileSync(file, "utf8"), { filename: file, generate: "client", dev: false }).js.code
@@ -222,7 +225,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const settle = async () => { await new Promise((done) => setTimeout(done, 80)); };
+const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await nextTurn(); };
 
 /** Mounts Arrival on an empty instance and returns the first administrator's two moves. */
 async function mountOnEmptyInstance() {

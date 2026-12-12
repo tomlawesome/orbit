@@ -92,3 +92,116 @@ describe("notificationclick", () => {
     },
   );
 });
+
+/*
+ * #1384 audit B W-F1 (ruling, note 74924): "try again" on the offline page
+ * no longer unregisters the worker. The page posts `{ type: "orbit:direct" }`;
+ * the worker sets a one-shot flag and leaves the NEXT navigation unanswered
+ * (no `respondWith`), so the browser shows its own error page. A flag older
+ * than 10 seconds is ignored, shell assets never use it up, other messages set
+ * nothing, and the message is answered on `event.ports[0]`.
+ */
+const ORIGIN = "https://orbit.example";
+const SHELL_ASSET = `${ORIGIN}/icon.svg`;
+
+async function loadBypassWorker() {
+  const listeners = {};
+  vi.stubGlobal("self", {
+    location: { origin: ORIGIN },
+    addEventListener: (type, handler) => { (listeners[type] ||= []).push(handler); },
+    clients: { matchAll: vi.fn(async () => []), openWindow: vi.fn() },
+    registration: { showNotification: vi.fn() },
+  });
+  const cache = { match: vi.fn(async (key) => new Response(`cached:${key}`)), addAll: vi.fn(async () => {}) };
+  vi.stubGlobal("caches", { open: vi.fn(async () => cache), keys: vi.fn(async () => []), delete: vi.fn() });
+  vi.stubGlobal("fetch", vi.fn(async (req) => new Response(`network:${req.url}`)));
+  vi.doMock("$app/manifest", () => ({ immutable: [], assets: [{ path: "/icon.svg" }], prerendered: [] }));
+  vi.doMock("$app/env", () => ({ version: "v-test" }));
+  await import("../../web/src/service-worker.js");
+
+  /** Posts a message to the worker; resolves to what was sent on the port. */
+  async function message(data, { port = true } = {}) {
+    const postMessage = vi.fn();
+    const event = { data, ports: port ? [{ postMessage }] : [], waitUntil: () => {} };
+    for (const handler of listeners.message || []) handler(event);
+    await Promise.resolve();
+    return postMessage;
+  }
+
+  /** Dispatches a GET and resolves to { answered, body }. */
+  async function get(url, mode = "navigate") {
+    let answer = null;
+    const event = { request: { url, method: "GET", mode }, respondWith: (p) => { answer = Promise.resolve(p); }, waitUntil: () => {} };
+    for (const handler of listeners.fetch || []) handler(event);
+    const response = answer ? await answer : null;
+    return { answered: answer !== null, body: response ? await response.text() : null };
+  }
+  return { message, get };
+}
+
+describe("one-shot bypass for the next navigation (W-F1)", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); vi.doUnmock("$app/manifest"); vi.doUnmock("$app/env"); });
+
+  it("a navigation with no earlier message is answered, as today", async () => {
+    const worker = await loadBypassWorker();
+    expect((await worker.get(`${ORIGIN}/home`)).answered).toBe(true);
+    expect((await worker.get(`${ORIGIN}/home`)).answered).toBe(true);
+  });
+
+  it("after orbit:direct the next navigation is left unanswered, and the one after is answered", async () => {
+    const worker = await loadBypassWorker();
+    await worker.message({ type: "orbit:direct" });
+    expect((await worker.get(`${ORIGIN}/home`)).answered).toBe(false);
+    const after = await worker.get(`${ORIGIN}/home`);
+    expect(after.answered).toBe(true);
+    expect(after.body).toBe(`network:${ORIGIN}/home`);
+  });
+
+  it("answers the message with 'ok' on its port", async () => {
+    const worker = await loadBypassWorker();
+    const port = await worker.message({ type: "orbit:direct" });
+    expect(port).toHaveBeenCalledTimes(1);
+    expect(port).toHaveBeenCalledWith("ok");
+  });
+
+  it("does not throw when the message has no port", async () => {
+    const worker = await loadBypassWorker();
+    await expect(worker.message({ type: "orbit:direct" }, { port: false })).resolves.toBeDefined();
+    expect((await worker.get(`${ORIGIN}/home`)).answered).toBe(false);
+  });
+
+  it("ignores a flag older than 10 seconds, and answers that navigation", async () => {
+    const worker = await loadBypassWorker();
+    await worker.message({ type: "orbit:direct" });
+    vi.advanceTimersByTime(10_500);
+    expect((await worker.get(`${ORIGIN}/home`)).answered).toBe(true);
+    expect((await worker.get(`${ORIGIN}/home`)).answered).toBe(true);
+  });
+
+  it("still bypasses a navigation just inside the 10 seconds", async () => {
+    const worker = await loadBypassWorker();
+    await worker.message({ type: "orbit:direct" });
+    vi.advanceTimersByTime(9_000);
+    expect((await worker.get(`${ORIGIN}/home`)).answered).toBe(false);
+  });
+
+  it("a shell asset request between the message and the navigation is served from the cache and does not use up the flag", async () => {
+    const worker = await loadBypassWorker();
+    await worker.message({ type: "orbit:direct" });
+    const asset = await worker.get(SHELL_ASSET, "no-cors");
+    expect(asset.answered).toBe(true);
+    expect(asset.body).toBe(`cached:${SHELL_ASSET}`);
+    expect((await worker.get(`${ORIGIN}/home`)).answered).toBe(false);
+    expect((await worker.get(`${ORIGIN}/home`)).answered).toBe(true);
+  });
+
+  it("another message type sets nothing and gets no answer", async () => {
+    const worker = await loadBypassWorker();
+    const port = await worker.message({ type: "orbit:something-else" });
+    await worker.message("orbit:direct");
+    await worker.message(undefined);
+    expect(port).not.toHaveBeenCalled();
+    expect((await worker.get(`${ORIGIN}/home`)).answered).toBe(true);
+  });
+});

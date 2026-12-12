@@ -3,7 +3,7 @@ import { settleArrival } from "./support/arrival";
 import { claimInstanceAsAdministrator } from "./support/bootstrap";
 import { householdRegister, sessionHeaders } from "./support/households";
 import { ensureLocalPassword } from "./support/local-credentials";
-import { workerAccount, workerEmail, workerFixturePassword } from "./support/worker-identity";
+import { secondFactorAccount, secondFactorEmail, workerFixturePassword } from "./support/worker-identity";
 import { newestApprovalUid, waitForApprovalLink } from "./support/mail";
 import { resetDatabaseBetweenSpecFiles } from "./support/database";
 import { seedHouseholdInBrowser, signIn } from "./support/signed-in";
@@ -39,17 +39,18 @@ resetDatabaseBetweenSpecFiles();
  * stays here is the two journeys that walk the door, the waiting card, the
  * approval page and a real mailbox.
  *
- * ONE ACCOUNT, so a retried file cannot confuse itself:
+ * ONE ACCOUNT PER REPEAT, so a retried file cannot confuse itself:
  *
- *   Orbit Outsider   the password journeys; the only account given a password
- *                    here, and it keeps FIXTURE_PASSWORD's one value
+ *   Orbit W<k> Second-factor <r>   the password journeys for repeat r; the
+ *                    only account given a password here, and it keeps its
+ *                    fixture password's one value
  *
- * THREE SENDS OF THE OUTSIDER'S FIVE. ADR-0027 §8 allows five approval mails
+ * THREE SENDS OF EACH READER'S FIVE. ADR-0027 §8 allows five approval mails
  * per account per hour, and this file spends three of them (one, then two).
- * That is comfortable on a fresh stack and is the whole allowance on a stack
- * run twice within the hour: a second run against a kept stack (--reuse) gets
- * "check the mail we already sent" and no new mail, which is the limit
- * working rather than anything here failing.
+ * `--repeat-each` repeats each get their own reader (#2075), so repeats in one
+ * stack never add up; a second run against a kept stack (--reuse) within the
+ * hour still gets "check the mail we already sent" and no new mail, which is
+ * the limit working rather than anything here failing.
  *
  * Each test drives its own page, and the approving reader is always a SEPARATE
  * browser context -- the whole design is that the browser which approves is
@@ -59,14 +60,20 @@ resetDatabaseBetweenSpecFiles();
 
 const DESKTOP_PROJECT = "desktop-chromium";
 
-/* #1080: this worker's own identities, resolved lazily (worker env only) —
-   the approval-mail mailbox is the identity's own address, and ADR-0027 §8's
-   five-sends-per-account-per-hour budget is spent per worker identity. */
-const OUTSIDER = () => ({
-  name: workerAccount("outsider"),
-  email: workerEmail("outsider"),
-  password: workerFixturePassword(workerAccount("outsider")),
-});
+/* #1080, #2075: this worker's reader for THIS repeat, resolved lazily (worker
+   env and test info only) — the approval-mail mailbox is the identity's own
+   address, and ADR-0027 §8's five-sends-per-account-per-hour budget is spent
+   per identity, so each `--repeat-each` repeat gets a reader of its own
+   (SECOND_FACTOR_REPEATS, support/worker-identity.ts) and three sends never
+   become six. */
+const OUTSIDER = () => {
+  const repeat = test.info().repeatEachIndex;
+  return {
+    name: secondFactorAccount(repeat),
+    email: secondFactorEmail(repeat),
+    password: workerFixturePassword(secondFactorAccount(repeat)),
+  };
+};
 
 const households = householdRegister();
 /** Whether this run made a household, so a skipped project sweeps nothing. */
@@ -199,9 +206,65 @@ async function decideOnAnotherDevice(browser: Browser, link: string, press: "#ap
   }
 }
 
+/**
+ * #2075: PUTS FIXTURE_PASSWORD'S ONE VALUE BACK from wherever a run stopped,
+ * through the product's own routes and without spending an approval mail.
+ *
+ * A provider sign-in is never asked for the factor, so it tells the two states
+ * apart: an unmarked account gets a session; one a "this wasn't me" marked
+ * gets the change-password hold instead (callback/+server.js, #1881), and the
+ * new-password route that hold opens saves an interim password and signs in.
+ * From a session, the signed-in change puts the fixture value back, as the
+ * refusal test's own last step does. `renewed` is the password the refusal
+ * test may have saved; null when it never got that far, which leaves an
+ * unmarked account holding the fixture value already.
+ */
+async function restoreFixturePassword(browser: Browser, renewed: string | null): Promise<void> {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  const page = await context.newPage();
+  try {
+    await signIn(page, { account: OUTSIDER().name, settle: false });
+    await page.waitForURL((url) => url.pathname !== "/authorize" && !url.pathname.startsWith("/api/auth/"));
+    let current = renewed;
+    if (!(await page.request.get("/api/auth/session", { maxRetries: 2 })).ok()) {
+      const interim = `${OUTSIDER().password}-restored-2075`;
+      const saved = await page.request.post("/api/auth/local/login/new-password", {
+        headers: { Origin: new URL(page.url()).origin },
+        data: { password: interim, passwordAgain: interim },
+      });
+      expect(saved.status(), "the marked password could not be renewed").toBe(200);
+      current = interim;
+    }
+    if (current === null) return;
+    const restored = await page.request.post("/api/auth/local/password", {
+      headers: await sessionHeaders(page),
+      data: { password: OUTSIDER().password, currentPassword: current },
+    });
+    expect(restored.status(), "the fixture password could not be put back").toBe(200);
+  } finally {
+    await context.close();
+  }
+}
+
+/* #2075: set by the refusal test while the outsider's password is not the
+   fixture value, so a failure anywhere in it cannot hand the next test a
+   refused or renewed password. */
+let outsiderAtRisk = false;
+let renewedPassword: string | null = null;
+test.afterEach(async ({ browser }) => {
+  if (!outsiderAtRisk) return;
+  const renewed = renewedPassword;
+  outsiderAtRisk = false;
+  renewedPassword = null;
+  await restoreFixturePassword(browser, renewed);
+});
+
 test("a password alone signs nobody in: the emailed approval is what opens the door", async ({ page, browser }) => {
   test.setTimeout(240_000);
 
+  /* #2075: whatever an earlier run left -- a refused mark included, which
+     would turn the sign-in below away to the new-password card. */
+  await restoreFixturePassword(browser, null);
   await claimInstanceAsAdministrator(browser);
   await signIn(page, { account: OUTSIDER().name });
   /* Before any gated screen is asked for -- see ensureHousehold. */
@@ -221,7 +284,7 @@ test("a password alone signs nobody in: the emailed approval is what opens the d
   await expect(page).toHaveURL(/\/login$/);
   expect((await page.request.get("/api/auth/session", { maxRetries: 2 })).status()).toBe(401);
 
-  const link = await waitForApprovalLink(OUTSIDER().email, 60_000, knocked);
+  const link = await waitForApprovalLink(OUTSIDER().email, knocked);
   await decideOnAnotherDevice(browser, link, "#approveyes");
 
   /* The waiting tab lets itself in, on its own, with no further typing. */
@@ -234,11 +297,13 @@ test("a password alone signs nobody in: the emailed approval is what opens the d
 
 test("\"this wasn't me\" turns the sign-in away, and the next sign-in must choose a new password", async ({ page, browser }) => {
   test.setTimeout(240_000);
+  outsiderAtRisk = true;
+  renewedPassword = null;
 
   const knocked = await typeThePassword(page);
   await expect(page.locator(".card.waiting")).toBeVisible({ timeout: 30_000 });
 
-  const refused = await waitForApprovalLink(OUTSIDER().email, 60_000, knocked);
+  const refused = await waitForApprovalLink(OUTSIDER().email, knocked);
   await decideOnAnotherDevice(browser, refused, "#approveno");
 
   /* The tab is told, and stays out. */
@@ -252,7 +317,7 @@ test("\"this wasn't me\" turns the sign-in away, and the next sign-in must choos
      was; saving one is the way in. */
   const knockedAgain = await typeThePassword(page);
   await expect(page.locator(".card.waiting")).toBeVisible({ timeout: 30_000 });
-  const approved = await waitForApprovalLink(OUTSIDER().email, 60_000, knockedAgain);
+  const approved = await waitForApprovalLink(OUTSIDER().email, knockedAgain);
   await decideOnAnotherDevice(browser, approved, "#approveyes");
 
   const renew = page.locator(".card.renew");
@@ -273,6 +338,7 @@ test("\"this wasn't me\" turns the sign-in away, and the next sign-in must choos
   const renewed = `${OUTSIDER().password}-renewed-1881`;
   await page.fill("#idpassword", renewed);
   await page.fill("#idagain", renewed);
+  renewedPassword = renewed;
   await page.locator("#idbtn").click();
   await settleArrival(page);
   await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 });
@@ -291,4 +357,5 @@ test("\"this wasn't me\" turns the sign-in away, and the next sign-in must choos
     data: { password: OUTSIDER().password, currentPassword: renewed },
   });
   expect(restored.status(), "the fixture password could not be put back").toBe(200);
+  outsiderAtRisk = false;
 });

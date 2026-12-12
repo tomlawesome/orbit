@@ -1,14 +1,14 @@
 <script>
   import { resolve } from "$app/paths";
-  import { onMount, tick } from "svelte";
+  import { tick } from "svelte";
   import { dayMonth, plural } from "$lib/format.js";
   import { createArm } from "$lib/arm.js";
   import { ADMIN_PAUSED_WORDS, copyRelayAddress, relayAddressLabel } from "$lib/relay-address.js";
   import { ROTATE_ALREADY_CHANGED, ROTATE_LIMITED, ROTATE_NOT_CONFIRMED, ROTATE_UNCHANGED, ROTATE_UNKNOWN, WorkspaceError, addSender, readRelay, removeSender, rotateRelay, rotateRelayReconciled, sendSenderCheck } from "$lib/data/workspace.js";
   import { failureWords } from "$lib/pocket/words.js";
   import {
-    checkRow, linkCheckedWords, LINK_FAILED, alreadyCheckedWords, refusalWords, SENDING, sentWords,
-    withLearnt, ADD, ADD_PLACEHOLDER, AT_LIMIT, atLimit, extraRow, extrasOf, NOT_ADDED, NOT_REMOVED, REMOVE, REMOVE_ARMED, SEND_CHECK,
+    checkRow, alreadyCheckedWords, notDoneWords, SENDING, sentWords,
+    withLearnt, ADD, ADD_PLACEHOLDER, AT_LIMIT, atLimit, afterAdd, extraRow, extrasOf, REMOVE, REMOVE_ARMED, SEND_CHECK,
     removeArmedWords, withCheckSent,
   } from "./mail/sender.js";
   import {
@@ -43,12 +43,9 @@
    *   failures: import('$lib/data/workspace.js').MailFailure[],
    *   waiting: number,
    *   admin: boolean,
-   *   live: boolean,
-   *   landing: "verified" | "unverified" | null,
-   *   onlanded?: () => void,
    * }}
    */
-  let { relay: loaded, shared, failures, waiting, admin, live, landing, onlanded = () => {} } = $props();
+  let { relay: loaded, shared, failures, waiting, admin } = $props();
 
   const relay = $derived(shared.rotated ?? loaded);
   const shape = $derived(relayShape(relay));
@@ -130,7 +127,7 @@
       /* #1151 W2-R6: the same words as the phone's own copy of this act. */
       await refuse(action === "rotate"
         ? rotateRefusalOf(error)
-        : `not ${action === "pause" ? "paused" : "resumed"} — Orbit could not reach your relay`);
+        : notDoneWords(action === "pause" ? "not paused" : "not resumed", error));
     } finally {
       shared.working = false;
     }
@@ -156,7 +153,7 @@
         said = already;
         focusOn = "said";
       } else {
-        problem = refusalWords(error);
+        problem = notDoneWords("not sent", error);
         focusOn = "alert";
       }
     } finally {
@@ -175,10 +172,14 @@
     problem = null;
     said = "";
     try {
-      keepSenders(await addSender(address));
+      const added = await addSender(address);
+      keepSenders(added.senders);
       typed = "";
+      const after = afterAdd(added, address);
+      if (after.said) said = after.said;
+      if (after.problem) await refuse(after.problem);
     } catch (error) {
-      await refuse(refusalWords(error, NOT_ADDED));
+      await refuse(notDoneWords("not added", error));
     } finally {
       senderBusy = null;
     }
@@ -209,7 +210,7 @@
     try {
       keepSenders(await removeSender(extra.id));
     } catch (error) {
-      await refuse(refusalWords(error, NOT_REMOVED));
+      await refuse(notDoneWords("not removed", error));
     } finally {
       senderBusy = null;
     }
@@ -230,7 +231,7 @@
         try { shared.rotated = await readRelay(); } catch { /* the row says what the read last said */ }
         said = already;
       } else {
-        await refuse(refusalWords(error));
+        await refuse(notDoneWords("not sent", error));
       }
     } finally {
       senderBusy = null;
@@ -251,15 +252,6 @@
     rotateArm.disarm();
     act(relay.ingest === "paused" ? "resume" : "pause");
   };
-
-  /* The check email's link landed here (the page read ?sender= and cleared
-     it); the phone's layout says it in its own way. */
-  onMount(() => {
-    if (!live || !landing) return;
-    if (landing === "verified") said = linkCheckedWords(relay);
-    if (landing === "unverified") refuse(LINK_FAILED);
-    onlanded();
-  });
 </script>
 
 <div class="relay-card">

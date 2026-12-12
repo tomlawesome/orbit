@@ -28,7 +28,7 @@ fail() {
 }
 
 usage() {
-  printf 'Usage: %s [--check|--check-rollback|--init|--set-oidc-secret|--set-deployment-profile PRESET [MODEL]|--set-scanner on|off|--preflight [--file F]|--migrate [--transaction] [--file F] ...]\n' "$0" >&2
+  printf 'Usage: %s [--check|--check-rollback|--init|--set-oidc-secret|--set-deployment-profile standard|processing|--set-scanner on|off|--preflight [--file F]|--migrate [--transaction] [--file F] ...]\n' "$0" >&2
 }
 
 is_valid_orbit_image() {

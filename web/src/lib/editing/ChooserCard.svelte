@@ -1,10 +1,12 @@
 <script>
+  import { tick } from "svelte";
   import Calendar from "./Calendar.svelte";
   import Tiles from "./Tiles.svelte";
   import RepeatBand from "./RepeatBand.svelte";
   import PickList from "./PickList.svelte";
   import ImportanceTiles from "./ImportanceTiles.svelte";
   import DayChips from "./DayChips.svelte";
+  import { settleWhenStill } from "$lib/pocket/settled.js";
 
   /**
    * THE CHOOSER CARD (#1319; owner-decisions §34; design/v19/belt-purpose/
@@ -31,7 +33,10 @@
    *   · "reminders": day chips 1 / 3 / 7 / 14 / 30 / 60 / 90 and a field for any
    *     number of days (#1892), several at once, each
    *     press a toggle that leaves the card standing (DayChips.svelte,
-   *     #1468; the `ask`'s `days` are the chosen ones, its `value` is null);
+   *     #1468; the `ask`'s `days` are the chosen ones, its `value` is null; the
+   *     edit drawer's blank item carries the member's `settings` pair too, and
+   *     `onsettings` is its `use Settings warnings`, shown once it has days
+   *     of its own, #2084);
    *   · "timezone", "currency": a filter over the household's pick-list
    *     (PickList.svelte, #1338; the `ask`'s value is the stored one).
    *
@@ -54,10 +59,11 @@
    *   onpick: (value: string) => void,
    *   onclose: () => void,
    *   onclear?: () => void,
+   *   onsettings?: () => void,
    * }} Props
    */
   /** @type {Props} */
-  let { ask, layout, onpick, onclose, onclear } = $props();
+  let { ask, layout, onpick, onclose, onclear, onsettings } = $props();
 
   const CALENDAR = ["due", "snooze", "done"];
   /** What the body is for; a new one repaints it and moves focus into it. */
@@ -79,6 +85,16 @@
 
   /** @type {HTMLDivElement | undefined} */
   let body = $state();
+  /** @type {HTMLDivElement | undefined} */
+  let card = $state();
+
+  /* The card rises (the phone's sheet) or slides in beside as it mounts; it
+     wears data-settled once that motion has finished, at once under reduced
+     motion (settled.js, #1964). It leaves with the card. */
+  $effect(() => {
+    if (!card) return;
+    return settleWhenStill(card);
+  });
 
   /* focus moves in the frame the card is seen: a sheet the screen slides
      up is not focusable until then (the mockup's focusCurrent) */
@@ -92,6 +108,13 @@
     return () => cancelAnimationFrame(frame);
   });
 
+  /** #2084: back to the member's Settings; the button goes, so focus moves to the first enabled chip. */
+  async function useSettings() {
+    onsettings?.();
+    await tick();
+    /** @type {HTMLElement | null | undefined} */ (body?.querySelector(".chip:not(:disabled)"))?.focus({ preventScroll: true });
+  }
+
   /** @param {KeyboardEvent} event */
   function escape(event) {
     if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -103,7 +126,7 @@
 
 <svelte:window onkeydowncapture={escape} />
 
-<div class="chooser" class:sheet={layout === "sheet"} role="dialog" aria-modal={layout === "sheet" ? "true" : undefined}
+<div class="chooser" class:sheet={layout === "sheet"} bind:this={card} role="dialog" aria-modal={layout === "sheet" ? "true" : undefined}
      aria-label={`Choose ${ask.heading}`}>
   <div class="head">
     <h3>{ask.heading}</h3>
@@ -121,7 +144,11 @@
       {:else if kind === "list" && (ask.key === "timezone" || ask.key === "currency")}
         <PickList kind={ask.key} value={ask.value ?? ""} {onpick} />
       {:else if kind === "days"}
-        <DayChips days={ask.days ?? []} due={ask.due ?? null} {onpick} />
+        <DayChips days={ask.days ?? []} due={ask.due ?? null} settings={ask.settings ?? null} {onpick} />
+        {#if onsettings && ask.days?.length}
+          <!-- #2084: the item's way back to its member's Settings warnings; the card stays -->
+          <button type="button" class="clear" onclick={useSettings}>use Settings warnings</button>
+        {/if}
       {:else if kind === "importance"}
         <ImportanceTiles value={staged} colour={ask.colour} onpick={stage} oncommit={onpick} />
         <p class="why">Shows as the planet's size when <b>planet size shows importance</b>. Under cost, the callout still says it.</p>

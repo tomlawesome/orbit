@@ -189,7 +189,7 @@
     return { destroy: restore };
   }
   const dueAsk = $derived({
-    key: /** @type {const} */ ("due"), label: "due date", heading: "due date",
+    key: /** @type {const} */ ("due"), label: "key date", heading: "key date",
     value: entry.dueDate || null, choices: [], today: todayIso(),
   });
 
@@ -375,7 +375,7 @@
     </div>
 
     <div class="pc-field" class:sugg={marked.includes("dueDate")}>
-        <label for="{uid}-due">due date <span class="pc-from">◆ from document</span></label>
+        <label for="{uid}-due">key date <span class="pc-from">◆ from document</span></label>
         <button type="button" id="{uid}-due" class="pc-val mono" bind:this={dueButton} {disabled} aria-haspopup="dialog"
                 aria-expanded={dueOpen} onclick={() => { remindOpen = false; dueOpen = !dueOpen; }}>{entry.dueDate ? dayMonthYear(entry.dueDate) : "choose a date"}<span class="pc-ch">change</span></button>
       </div>

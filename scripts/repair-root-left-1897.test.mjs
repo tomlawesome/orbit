@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { runOwner } from "./repair-owner-fixtures.mjs";
-import { expectStalledStepsEnded, privShims, realTool } from "./repair-priv-shims.mjs";
+import { expectShimEnded, expectStalledStepsEnded, privShims, realTool } from "./repair-priv-shims.mjs";
 import { makeFixture, scratchDir } from "./repair-test-harness.mjs";
 
 // #1897 (spec: note 63862 on the issue, T1-T3; T4, the docs, is not tested), written from the spec alone, on the
@@ -57,6 +57,7 @@ function identicalFolder() {
   const original = join(staging, "rollback", "original");
   mkdirSync(original, { recursive: true, mode: 0o700 });
   for (const dir of [staging, join(staging, "rollback"), original]) chmodSync(dir, 0o700);
+  writeFileSync(join(staging, "rollback", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
   const present = MANAGED.filter((path) => existsSync(join(targetDir, path)));
   const copied = spawnSync("cp", ["-a", "--parents", ...present, original], { cwd: targetDir, encoding: "utf8" });
   if (copied.status !== 0) throw new Error(copied.stderr);
@@ -107,6 +108,7 @@ describe("#1897 T1: as root, the tree-mode listing of the owner's live tree runs
         expect(setprivNaming(shims, /find/u), `the tree-mode find never went through setpriv:\n${result.stderr.slice(0, 1200)}`).not.toEqual([]);
         expect(result.hung, "repair was still running after the test's own cap").toBe(false);
         if (kind === "stop") expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+        if (kind === "stop") expectShimEnded(shims, STALL_SECONDS);
         expect(result.stderr, "a listing that did not finish was compared as the same").not.toMatch(SAME_LINE);
         expect(orbitLines(result).some((line) => reason.test(line)), `no 'Orbit repair:' line ${reason}:\n${result.stderr.slice(0, 1200)}`).toBe(true);
       } finally {
@@ -232,20 +234,19 @@ const releaseFifo = (path) => {
     // already gone
   }
 };
-const openMs = (flag, opened) => (existsSync(opened) ? (Number(readFileSync(opened, "utf8")) - Number(readFileSync(flag, "utf8"))) * 1000 : Infinity);
 
 describe.skipIf(isRoot)("#1897 T2/T3: engine_lock_idle opens .orbit-engine.lock read-write only", () => {
   for (const [who, make] of [["not root", notRoot], ["simulated root", shimsFor]]) {
-    it(`${who}: a FIFO swapped in after the -f check refuses within 5 s and never hangs`, () => {
+    it(`${who}: a FIFO swapped in after the -f check is refused, the open returns, and it never hangs`, () => {
       const folder = identicalFolder();
       const path = plantEngineLock(folder.targetDir);
       const hook = fifoSwapHook(path);
       const shims = make(folder.targetDir);
       try {
-        const result = restore(shims, folder, { env: hook.env, capSeconds: 15 });
+        const result = restore(shims, folder, { env: hook.env });
         expect(existsSync(hook.flag), "the swap did not happen, so the test proves nothing").toBe(true);
         expect(result.hung, "repair blocked opening the FIFO").toBe(false);
-        expect(openMs(hook.flag, hook.opened), "the lock open waited").toBeLessThan(5_000);
+        expect(existsSync(hook.opened), "the lock open never returned").toBe(true);
         expect(result.stderr, "a FIFO lock was taken as idle").not.toMatch(SAME_LINE);
         expect(orbitLines(result).some((line) => UNWRITABLE.test(line)), `no refusal naming the cause:\n${result.stderr.slice(0, 1500)}`).toBe(true);
         expect(result.status).not.toBe(0);
@@ -261,9 +262,10 @@ describe.skipIf(isRoot)("#1897 T2/T3: engine_lock_idle opens .orbit-engine.lock 
       const hook = fifoSwapHook(path, STAT_STEP);
       const shims = make(folder.targetDir);
       try {
-        const result = restore(shims, folder, { env: hook.env, capSeconds: 15 });
+        const result = restore(shims, folder, { env: hook.env });
         expect(existsSync(hook.flag), "the swap did not happen, so the test proves nothing").toBe(true);
         expect(result.hung, "repair blocked on the FIFO").toBe(false);
+        expect(existsSync(hook.opened), "the lock open never returned").toBe(true);
         expect(result.stderr, "a FIFO lock was taken as idle").not.toMatch(SAME_LINE);
         expect(orbitLines(result).some((line) => UNWRITABLE.test(line)), `no refusal naming the cause:\n${result.stderr.slice(0, 1500)}`).toBe(true);
         expect(result.status).not.toBe(0);

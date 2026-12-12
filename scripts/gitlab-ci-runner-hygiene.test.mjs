@@ -34,13 +34,16 @@ describe("in-job Docker daemons clean up after themselves (#823)", () => {
   it("covers the jobs known to start a daemon", () => {
     expect(jobs.map(([name]) => name).sort()).toEqual(
       [
-        "acceptance", "backup_drill", "install_bootstrap", "install_bootstrap_latest", "launcher_install_compat", "repair_journeys",
+        "acceptance", "backup_drill", "install_bootstrap", "install_bootstrap_latest", "launcher_install_compat", "publish_rehearsal", "repair_journeys",
         "smoke", "smoke_local_only", "smoke_webkit", "smoke_webkit_mobile", "supply_chain_image",
+        // #1231 amendment 2 D: the publish rehearsal runs its own daemon, so a registry on 127.0.0.1 is reachable by cosign and imagetools.
         // #1927: the nightly backup/restore drill builds and runs its own stack.
         // #1665: the upgrade cells start their own daemon like `acceptance`.
         "upgrade_cell",
         // #1666: the launcher cell runs the old install and the update on its own daemon.
         "upgrade_cell_launcher",
+        // #1987: the rollback cell runs the old install, the failed update and the rollback on its own daemon.
+        "upgrade_cell_rollback",
       ].sort(),
     );
   });
@@ -187,7 +190,8 @@ describe("a job names the image it loaded, not the commit it is running on (#104
   // The identity build_image publishes is what makes this possible: without
   // ORBIT_IMAGE_TAG in build.env there is nothing for a reused job to read.
   it("build_image publishes the loaded tag in its dotenv artefact", () => {
-    const block = jobBlocks(gitlabCi).get("build_image");
+    // #2063: both builds extend .build_image, which holds the artifacts.
+    const block = jobBlocks(gitlabCi).get(".build_image");
     expect(block).toMatch(/ORBIT_IMAGE_TAG:tag/u);
     expect(block).toMatch(/dotenv: build\.env/u);
   });

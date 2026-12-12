@@ -9,6 +9,7 @@ import { provisionIdentity } from "@/lib/auth/provision";
 import { setInstanceAdministrator, setInstanceUserDisabled } from "@/server/admin-repository";
 import { transferHouseholdOwnership } from "@/server/workspace-repository";
 import { expectApiError } from "./support/auth";
+import { until } from "../../scripts/test-wait.mjs";
 import { deferred } from "./support/concurrency";
 import {
   cleanupIntegrationEnvironment,
@@ -28,8 +29,10 @@ function householdParams(householdId: string) {
   return { householdId };
 }
 
-function waitFor(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+/** Advisory locks that sessions of this test database are queued behind. */
+async function advisoryLockWaiters(): Promise<number> {
+  const rows = await getDb().execute(sql`select count(*)::int as waiting from pg_locks where not granted and locktype = 'advisory' and database = (select oid from pg_database where datname = current_database())`);
+  return Number((rows[0] as { waiting: number }).waiting);
 }
 
 async function auditRows(entityId: string, action?: string) {
@@ -234,10 +237,10 @@ describe("account disable, session and ownership invariants", () => {
       await held.promise;
       const disable = setInstanceUserDisabled(fixture.users.outsider.id, fixture.users.admin.id, true);
       const demote = setInstanceAdministrator(fixture.users.admin.id, fixture.users.outsider.id, false);
-      const completedBeforeRelease = await Promise.race([
-        Promise.allSettled([disable, demote]).then(() => true),
-        waitFor(100).then(() => false),
-      ]);
+      let completedBeforeRelease = false;
+      const settled = Promise.allSettled([disable, demote]).then(() => { completedBeforeRelease = true; });
+      // Both writes queue on the held lock; if either gets through without queuing, `settled` ends the wait and the check below fails.
+      await until("both writes are queued behind the administrators lock", async () => await advisoryLockWaiters() >= 2, { unless: settled }).then(() => undefined, () => undefined);
       expect(completedBeforeRelease).toBe(false);
       release.resolve();
       const results = await Promise.allSettled([disable, demote]);

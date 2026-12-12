@@ -6,6 +6,12 @@ import { pathToFileURL } from "node:url";
 
 import { Window } from "happy-dom";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
+
+/** Poll until `check` stops throwing; the test's own limit ends the wait. */
+const untilHolds = (label, check) => until(label, () => { try { check(); return true; } catch { return false; } });
+
+import { svelteCompile } from "../support/svelte-compiled.mjs";
 
 /*
  * #1316 (owner decision 9a, 2026-10-12, ships in v0.3): signing out must end
@@ -46,7 +52,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const web = createRequire(path.join(ROOT, "web/package.json"));
-const { compile, compileModule } = web("svelte/compiler");
+const compile = await svelteCompile({ compiler: true, recipes: ["named"] });
+const { compileModule } = compile;
 const read = (/** @type {string} */ rel) => readFileSync(path.join(ROOT, rel), "utf8");
 const url = (/** @type {string} */ file) => pathToFileURL(file).href;
 
@@ -457,14 +464,11 @@ describe("#1316 9a: the no-flight fallback also ends the provider's session (Chr
     // The flight is imported lazily and fails; the fallback navigates after
     // that. Wait for the navigation itself, not a fixed beat: on a loaded
     // host the import takes longer than any short delay (#1409).
-    await vi.waitFor(
-      () => {
+    await untilHolds("the no-flight fallback made no navigation after sign out was pressed", () => {
         if (win.navigations.length === 0) {
-          throw new Error("the no-flight fallback made no navigation within 2 s of pressing sign out");
+          throw new Error("the no-flight fallback made no navigation after sign out was pressed");
         }
-      },
-      { timeout: 2000, interval: 10 },
-    );
+    });
     return win;
   }
 
@@ -492,12 +496,9 @@ describe("#1439: Chrome exports its descent as descendFrom", () => {
 
   /** @param {{ navigations: unknown[] }} win */
   async function firstNavigation(win) {
-    await vi.waitFor(
-      () => {
-        if (win.navigations.length === 0) throw new Error("descendFrom made no navigation within 2 s");
-      },
-      { timeout: 2000, interval: 10 },
-    );
+    await untilHolds("descendFrom made no navigation", () => {
+        if (win.navigations.length === 0) throw new Error("descendFrom made no navigation");
+    });
   }
 
   it("goes to the provider URL, not /logout, when the flight cannot be had", async () => {
@@ -530,21 +531,15 @@ describe("#1439: Chrome exports its descent as descendFrom", () => {
 
     await chrome.descendFrom(PROVIDER);
 
-    await vi.waitFor(
-      () => {
+    await untilHolds("the farewell beat never landed", () => {
         if (document.querySelector("#dusk")?.getAttribute("data-landmark") !== "true") {
           throw new Error("the farewell beat never landed");
         }
-      },
-      { timeout: 5000, interval: 10 },
-    );
+    });
     expect(win.addresses).toContain("/logout");
-    await vi.waitFor(
-      () => {
+    await untilHolds("the goodbye never went to the provider", () => {
         if (win.navigations.length === 0) throw new Error("the goodbye never went to the provider");
-      },
-      { timeout: 5000, interval: 10 },
-    );
+    });
     expect(win.navigations).toEqual([{ how: "replace", to: PROVIDER }]);
   });
 
@@ -555,17 +550,14 @@ describe("#1439: Chrome exports its descent as descendFrom", () => {
 
     await chrome.descendFrom(null);
 
-    await vi.waitFor(
-      () => {
+    await untilHolds("the Sign back in gate never appeared", () => {
         if (gateIn() === null) throw new Error("the Sign back in gate never appeared");
         /* The gate is drawn as the descent starts; the landmark lands on the
            flight's next beat, so wait for both rather than racing the timer. */
         if (document.querySelector("#dusk")?.getAttribute("data-landmark") !== "true") {
           throw new Error("the goodbye never reached its landmark");
         }
-      },
-      { timeout: 5000, interval: 10 },
-    );
+    });
     expect(gateIn()?.getAttribute("href")).toBe("/");
     expect(win.addresses).toContain("/logout");
     expect(win.navigations).toEqual([]);

@@ -198,6 +198,30 @@ mutation code. `regenerate-secret` additionally keeps its retention guards:
 a document volume is retained — regeneration is only planned where it cannot
 invalidate retained encrypted, session or database state.
 
+Note (#2053): the private push-notification key, `vapid-private-key`, is a
+fourth generated file that Repair checks like the other secrets
+(`secret-missing`, `secret-permissions`) and never regenerates. It is half of
+a pair whose public half is worked out from it (`VAPID_PUBLIC_KEY` in
+`.env-orbit` only records it, see the #2055 note below), and only the
+engine behind `configure.sh` makes a pair, so a missing key is always planned
+`manual`: put back a kept copy, or run `bash scripts/configure.sh`, then
+update. Repair still never makes a key: a new key ends every subscription,
+and the operator may hold a copy.
+
+Note (2026-12-03, #2055): the private push key is the only stored half of
+the pair. Orbit works the public key out from it every time it reads it (the
+notification worker and `/api/push/config` share one reader,
+`src/server/push-keys.ts`), so a restart between `configure.sh` and the
+update loads the whole new pair instead of a new private key with the old
+public key. `VAPID_PUBLIC_KEY` stays in `.env-orbit` as a record that
+`configure.sh` keeps equal to the private key, correcting it when it differs;
+nothing at run time trusts it (owner question O1, answered O1a). Pattern:
+single source of truth, derive the dependent value rather than store it.
+Staging both halves until the update was rejected: two files cannot be
+switched in one step, and a lost-key deployment could not start until then.
+The #2053 guidance, run `bash scripts/configure.sh` then update, is
+unchanged.
+
 ### 6. The credential checkpoint and the 28P01 recovery path
 
 The checkpoint for credential rotation is a credential checkpoint, not a data
@@ -436,6 +460,15 @@ image-identity, staging-evidence or retained-volume finding (8a) plans
 `--check` and `--plan` never start anything; the start runs only under
 `--execute`. Full contract in `docs/engine-events.md`, Repair stream.
 
+*Amended 2026-12-03 (#2054):* the command is now
+`up -d --no-build --no-deps <the services not running>`, without
+`--no-recreate`, so a start loads the settings on disk into every container it
+starts: Compose makes a stopped container again when its settings changed. A
+running service is never named, so a start still never touches a running one;
+Repair names the services it left alone. Before starting, Repair also refuses
+when the app container was not made from the image `ORBIT_IMAGE` names, so a
+start never switches versions.
+
 **2026-11-10 — repair does not start Orbit on an unfinished restore (issues
 #1804 and #1798).** A restore that stops partway leaves its journal and keeps
 Orbit stopped; starting Orbit then puts writes on data the rollback will throw
@@ -480,6 +513,23 @@ the journal from it. `start-services` and `recreate-services` hold the
 backup/restore lock across their Compose call (acquire, act, release) instead
 of only probing it. The manual guidance names the start command,
 `docker compose up -d`.
+
+*Addendum 2026-11-28 (#1988):* an update stopped part way leaves its
+write-ahead record, which the next `install.sh --update` resumes, rolls back or
+refuses on (rulings G-I). Repair must not act under it: a new finding,
+`update-unfinished` (`target=deployment`, `fail`), is raised for a record in
+`committed`, `started` or `rolling-back`, or in `backed-up` with its `files/`
+copy or a marked staging folder, and for a record whose process is still
+running. While it stands every planned action is `manual`; the guidance is the
+update's own refusal line for that state. `.stopped` records and records the
+next update simply sets aside raise nothing. Contract in
+`docs/engine-events.md`, Repair stream.
+Later the same day (#1988 notes 74774, 74775): a live record raises the
+finding in any state; a stale record and a `pid=` that is not a process
+number count as install.sh counts them; and under a dead `committed` or
+`started` record with one unmarked staging folder, `restore-transaction` is
+planned and may run, the one exception to "every action manual", because it
+is the step that lets the update be carried on.
 
 *Addendum 2026-11-12 (audit v0.3.9-b O-R1, #1820):* the lock probe tells
 "held" from "cannot be taken". `flock -n` exits 1 silently only when another
@@ -543,3 +593,27 @@ severity, so a re-check that never reached Docker can still read
 works. Such a run keeps the checkpoint, says Docker could not be checked,
 and gives the next step (make the docker CLI and daemon reachable, then run
 repair again); the first later run whose re-check is clean removes it.
+
+*Addendum 2026-11-29 (#2014, narrows the 2026-11-10 "repair never reads the
+journal"):* one backup folder belongs to one install; two installs sharing a
+folder is not supported (`docs/upgrades-and-backups.md` says so), and the code
+still guards, because `--recover` run from another install would write this
+install's checkpoint over it. The journal is a lease that records its owner.
+Each install has a name, `<deployment folder>/.orbit-install-id`: one line of
+32 lowercase hex characters from the system's random source, made only by the
+engine when a fresh restore or the recovery import is about to write its first
+journal, published whole or not at all, never over an existing file and never
+rewritten; it is in no backup or bundle, and the installer and repair never
+remove, move or list it. Every journal the engine writes carries
+`install_id=<id>` (`format_version` stays 1). Recover and finish refuse a
+journal that names another install, refuse one that names no install unless
+the marker shows it is this one's or the person claims it
+(`ORBIT_RESTORE_CLAIM=yes`), and refuse when the id file cannot be read.
+Repair may now read the journal's `install_id` line, only that line and never
+through a link: a journal shown to be another install's (a regular, readable
+file of at most 65536 bytes with no NUL byte, with exactly one well-formed `install_id=` line that differs from this
+folder's id, or this folder has none, and nothing at this folder's
+`.orbit-restore-pending`) does not raise `restore-unfinished`, does not hold
+the start guards, and is not a restore under way for `update-unfinished`.
+Anything short of that counts as before (fail closed). No new finding and no
+new repair line. Contract in `docs/engine-events.md`, Repair stream.
