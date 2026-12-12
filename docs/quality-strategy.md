@@ -331,9 +331,9 @@ door imports) run with a job token that cannot read `ai/orbit-base-image`
 All three stay unprotected and masked, and are scoped to the `ci-read-tokens`
 environment (owner decision 11a, v0.3.2 audit, 2026-10-28): GitLab gives an
 environment-scoped variable only to jobs that declare that environment, so
-only `classify`, `build_image`, `release_readiness` and
-`signing_image_age` receive them. Every other merge-request job, including those running a dependency
-branch's install and tests, sees none of them. The four jobs declare it with
+only `classify`, `build_image`, `build_image_release`,
+`release_readiness`, `hotfix_tag_free` and `signing_image_age` receive them. Every other merge-request job, including those running a dependency
+branch's install and tests, sees none of them. The six jobs declare it with
 `action: prepare`, which records no deployment;
 `scripts/gitlab-ci-lanes.test.mjs` checks that exactly the jobs reading the
 tokens declare it. Scope them in Settings > CI/CD > Variables > Edit >
