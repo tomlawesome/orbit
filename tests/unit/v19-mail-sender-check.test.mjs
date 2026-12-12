@@ -128,6 +128,12 @@ beforeAll(async () => {
     "export const page = { get url() { return new URL(window.location.href); }, params: {}, data: {}, status: 200, error: null };",
   );
   compiledPage = compileSvelte(join(web, "src/routes/settings/+page.svelte"));
+  /* Cold-load every module the tests import lazily here, with the compile, so the first
+     test does not pay for it (it hit Vitest's 5 s limit under load, #2039). Same
+     specifiers as the tests use. */
+  await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
+  await import(/* @vite-ignore */ compiledPage);
+  await import("../../web/src/lib/data/workspace.js");
 });
 afterAll(() => { rmSync(compiledDir, { recursive: true, force: true }); });
 

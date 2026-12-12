@@ -132,6 +132,14 @@ beforeAll(async () => {
   compiledPage = compileSvelte(join(web, "src/routes/settings/+page.svelte"));
   compiledInbox = compileSvelte(join(web, "src/routes/inbox/+page.svelte"));
   // Compiling two whole pages can outlast the 10 s default on a loaded runner (#2058).
+  /* Cold-load every module the tests import lazily here, with the compile, so the first
+     test does not pay for it (it hit Vitest's 5 s limit under load, #2039). Same
+     specifiers as the tests use. */
+  await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
+  await import(/* @vite-ignore */ compiledPage);
+  await import(/* @vite-ignore */ compiledInbox);
+  await import("../../web/src/lib/data/workspace.js");
+  await import("../../web/src/routes/settings/mail/sender.js");
 }, 120_000);
 afterAll(() => { rmSync(compiledDir, { recursive: true, force: true }); });
 
