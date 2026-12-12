@@ -93,8 +93,9 @@
 #                          of the preview being promoted; its signature
 #                          (<manifest>.sig, beside it) must verify, its
 #                          imageDigest must equal PREVIEW_DIGEST exactly and its
-#                          updateFrom must equal the newest stable tags, or
-#                          promotion stops (#2097). Unset, the script downloads
+#                          updateFrom must equal the newest stable tags (on
+#                          a rerun, those from before the release's own tag,
+#                          #2107), or promotion stops (#2097). Unset, the script downloads
 #                          preview's newest record_image copy and its .sig with
 #                          GITLAB_RELEASE_TOKEN; if that fails, promotion stops. ORBIT_PROMOTE_SKIP_UPDATE_PATH=1
 #                          skips the check (local runs and tests; CI never sets it).
@@ -356,7 +357,8 @@ ORBIT_REF="$source_branch" \
 
 # The signed manifest's updateFrom (#1667) must still be the newest stable
 # tags: a tag added or retracted since it was signed would make the installer
-# refuse or allow the wrong updates. The manifest's signature is verified
+# refuse or allow the wrong updates. On a rerun (the release's own tag is
+# there already) that tag is left out of the list (#2107). The manifest's signature is verified
 # first, then its imageDigest must equal PREVIEW_DIGEST (#2097). A gate fails
 # closed: no manifest or .sig, no promotion, unless the run explicitly opts out.
 if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFEST:-}" ]]; then

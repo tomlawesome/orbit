@@ -967,6 +967,8 @@ manifest of the build it promotes (the newest `record_image` copy on the tested
 branch, or on a hotfix the tested commit's), checks its signature, requires its
 `imageDigest` to be the promoted digest, and refuses when its `updateFrom`
 is no longer the newest three stable tags, or when the manifest cannot be had.
+A rerun after the release's own tag exists leaves that tag out of the list
+(#2107).
 `ORBIT_PROMOTE_SKIP_UPDATE_PATH=1` skips the check for local runs and tests
 only; CI never sets it.
 
