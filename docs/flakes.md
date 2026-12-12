@@ -1202,3 +1202,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/edit-reminders-row-2084.test.mjs:775 "the Settings read's 3 s limit covers the session lookup, on the phone > with no pair read yet, a session call that hangs from the start ends `failed` within the limit, and `try again` works"
 
 - 2026-12-10 · !1581 a9d4f54ac · pipeline 7097 / fast 1/5 (job 84338) · `gave up waiting for the card to say the Settings warnings could not be read: still loading after the 3 s limit` on a loaded runner (the shard took 749 s); the test allows 1.5 s past the 3 s limit for mount and render. The same test passed in pipeline 7111 (job 84443) on 56cbd309d, whose only change was a test listing elsewhere. First sighting.
+
+## tests/unit/edit-reminders-row-2084.test.mjs:775 "the Settings read's 3 s limit covers the session lookup, on the desk > with no pair read yet, a session call that hangs from the start ends `failed` within the limit, and `try again` works"
+
+- 2026-12-12 · !1594 e138829fb · pipeline 7257 / fast 1/5 (job 86066) · `gave up waiting for the card to say the Settings warnings could not be read: still loading after the 3 s limit` on a loaded runner (host load about 150); the change touches none of it. The desk run of the test whose phone run has the heading above. First sighting of the desk run; fixing it is #2039.
