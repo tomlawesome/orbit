@@ -1,6 +1,6 @@
 import type { ReleaseNotes } from "./index";
 
-// What v0.3.11 tells people (docs/releasing.md).
+// What v0.3.11 tells people (docs/releasing.md); wording approved by the owner, 2026-12-12 (83a).
 export const notes: ReleaseNotes = {
   version: "v0.3.11",
   forEveryone: [
@@ -10,6 +10,7 @@ export const notes: ReleaseNotes = {
     { lead: "Mail from Orbit", text: "Mails show their words and button as soon as you open them, and one forwarded email brings one review mail, not two." },
     { lead: "Sending address", text: "Adding a sending address sends its check mail at once, and the link in it opens a screen that says the check worked." },
     { lead: "Error messages", text: "An error on screen says only what Orbit saw, and no longer blames your connection for a cause it cannot see." },
+    { lead: "Household export", text: "An export is made in the background, so you can leave the page, and Orbit emails you when it is ready." },
   ],
   forAdministrators: [
     { lead: "Update", text: "An update shows its plan first, takes and checks its own backup, and puts the old version back if the new one does not come up healthy." },
