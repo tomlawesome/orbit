@@ -721,6 +721,16 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-25 · 6bb43c996 (feat/1387-start-maintenance; repair.sh only gained one path in an array) · pipeline 5449 / fast 65681 · `result.hung` was true; the file passed 17/17 three times locally on the same commit and once on batch-a
 
+## scripts/repair-root-left-1897.test.mjs "a find that stalls gets TERM and is timed out" and scripts/repair-owner-reads-1887.test.mjs "a diff that stalls gets TERM and is timed out" (the helper's 40 s whole-run cap) (#2039)
+
+- 2026-12-12 · !1590 eff9ab6a4 · pipeline 7229 / fast 5/5 (job 85850) · both cases failed with `repair was still running after the test's own cap`, at 40,237 ms and 40,288 ms, on a loaded runner (the shard took 1472 s); the other repair cases in the 1887 file took 11 to 24 s. The change touches neither file. Cause on #2039: with a marker folder every `timeout` call paid the test shim's poll.
+- 2026-12-12 · local, fix/2039-shim-wait on f89a84e56 (the shim no longer polls for a command that ends on its own) · run 5 of the two files in a loop, load average about 42, beside three other local test runs · both cases at the cap again (40,577 ms and 40,467 ms). Runs 1 to 4 passed.
+
+## scripts/repair-owner-reads-1887.test.mjs "a diff that floods its output fails" and "an unchanged .env-orbit is retired" (the helper's whole-run cap, in cases that stall nothing) (#2039)
+
+- 2026-12-12 · local, fix/2039-shim-wait on f89a84e56 · run 5 of the two repair files in a loop, load average about 42, beside three other local test runs · "an unchanged .env-orbit is retired" ran past its 25 s cap (26,141 ms), in the run where both stall cases above failed.
+- 2026-12-12 · local, fix/2039-shim-wait on f89a84e56 · the two repair files with fast shard 5/5 running beside them (4 workers), load average 27 to 37 · "a diff that floods its output fails" reached its 40 s cap (40,352 ms); both stall cases passed in that run, at 32.0 s and 38.3 s.
+
 ## scripts/install.interrupts-journal.test.mjs "B26: the rollback never reads, runs, moves or deletes anything in an earlier run's folder; its own folder is a sibling"
 
 - 2026-11-26 · !1499 a294def9 · pipeline 5504 / fast (job 66354) · failed after 8.5 s on a loaded runner (no stamp/moved/docker-compose.yml, line 606), the only failure of 16,674; the change touches none of it. Passed 3 of 3 locally on the same commit. First sighting.
