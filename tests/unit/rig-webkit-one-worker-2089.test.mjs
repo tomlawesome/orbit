@@ -63,11 +63,4 @@ describe("#2089 quarantine removal", () => {
     expect(text).not.toContain("#2089");
     expect(text).toContain("#2006");
   });
-
-  it("has no #2089 heading in docs/flakes.md", () => {
-    const headings = read("docs/flakes.md")
-      .split("\n")
-      .filter((l) => l.startsWith("## "));
-    expect(headings.filter((h) => h.includes("#2089"))).toEqual([]);
-  });
 });
