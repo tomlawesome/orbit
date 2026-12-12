@@ -13,6 +13,7 @@ and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The installer menu has a Configure entry that changes the optional services and the document scanner as an update, with a backup taken first (#1998).
 - The 404 page shows a row of nine languages, English first, so a visitor can pick their own (#2048).
 - Before an update changes anything, it shows the deployment folder, the current and new versions and the backup it will take (#1984).
+- The household export runs in the background: the archive card shows it queued, writing, ready or failed, a failed export can be tried again, and an email tells the member who started it when it is ready (#1774).
 
 ### Changed
 
@@ -25,7 +26,7 @@ and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The sidecar images are re-pinned: Ollama 0.40.21 (was 0.40.19) and rebuilt Node and Postgres images (#2019).
 - The "No recovery bundle exported" warning in Administration is one short line that an administrator can dismiss (#1508).
 - The scanner alert to administrators waits five minutes before it is sent, and an all-clear mail follows when the scanner answers again (#2080).
-- Error messages across Orbit say only what Orbit saw, and say so plainly when it does not know the cause (#1384).
+- Error messages on screen say only what Orbit saw, and no longer blame the connection or another cause Orbit could not see (#1384).
 - The mail relay screens say what Orbit saw instead of "Orbit could not reach your relay" for every failure (#1991).
 - Adding a sending address sends its check mail at once, and the check link opens its own screen that says the check worked (#2076, #2077).
 - Settings > Planets previews a fixed example sky instead of your household's items, with the sky on the left and the rows on the right on the desk (#2078).
@@ -34,7 +35,8 @@ and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The item's date is called "key date" on every screen, where review said "renews" and the item said "due" (#2087).
 - The desktop Inbox is one centred column: your relay address in a drawer at the top, then what is waiting, then Filed; the phone Inbox has the same relay drawer (#2086).
 - Repair refuses to recreate the services or to retire the `SMTP_*` lines when the app is not running the image the folder pins, as a start already did (#2102).
-- The sign-in page's door is updated to the site's latest version (#1497).
+- The sign-in page's door is updated from the site: it no longer waits out the 6 s opening before the climb, which held on Safari (#1492).
+- The installer checks that the install and backup folders support hard links before it changes anything (#2025).
 
 ### Fixed
 
@@ -42,7 +44,7 @@ and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the desk, after an administrator confirms who they are, the phone's sheet no longer opens over the desk (#1981).
 - A rollback started from the installer's exit route now sees the database ready (#2035).
 - Repair no longer restores from a partial copy left by an update from an older release, and refuses when the copy does not match the folder (#2010).
-- Repair --check no longer reports a missing sign-in client secret on an install that uses local accounts (#2015).
+- Repair --check no longer calls the sign-in client secret missing when single sign-on is off; an absent placeholder file is a warning Repair can put back (#2015).
 - Repair reports a missing push-notification key instead of calling the deployment healthy and then failing to start (#2053).
 - A start by Repair now picks up changes made to `.env-orbit` while Orbit was stopped (#2054).
 - A restart between `configure.sh` and the update no longer loads half of a new push-notification key pair (#2055).
@@ -52,7 +54,8 @@ and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - One forwarded email no longer sends two identical "review available" mails (#2081).
 - A mail app's preview line no longer shows the decorative caption (#2082).
 - A filed Inbox entry shows the name of its document after "from" (#2085).
-- A reminder set for the day itself is kept when you change an item's reminder days (#2102).
+- An on-the-day reminder is kept when an item that used the days from Settings takes days of its own, and the Create form calls a 0-day reminder "on the day" (#2102).
+- An update refuses a separately mounted or linked `orbit-install-backups` folder before it stops Orbit or takes a backup, and says why (#2007).
 - A sign-out that starts while the page is busy no longer skips past the goodbye (#1491).
 - The disabled "Add to orbit" button on held mail in the desktop Inbox now looks disabled (#2088).
 
