@@ -40,7 +40,6 @@ const repoRoot = new URL("../../", import.meta.url).pathname;
 const IMAGE = "ghcr.io/tomlawesome/orbit";
 const REGISTRY_IMAGE = "registry.example.test/group/orbit";
 const DIGEST = `sha256:${"1".repeat(64)}`;
-const OTHER_DIGEST = `sha256:${"2".repeat(64)}`;
 
 // Real files the script needs, copied into each scratch repository.
 const COPIED_FILES = [

@@ -1274,3 +1274,7 @@ timeout on this one case rather than a global raise.
 ## tests/support/temp-root.ts afterAll (removing the per-file temp root) "Hook timed out in 10000ms", seen on scripts/publish-channel.test.mjs
 
 - 2026-12-12 · !1597 batch-b cut 7e7775001 · pipeline 7309 / fast 1/5 (job 86644) · every test in the file passed, then the afterAll that deletes the file's temp root took over 10 s on a loaded runner (the shard took 959 s); the change touches neither file. Retried as job 86995. First sighting.
+
+## scripts/install.update-interrupts.test.mjs "install.sh: the bound on `compose up` (#1518) > ORBIT_INSTALLER_COMPOSE_UP_TIMEOUT_SECONDS=2: an update whose start never ends fails as a failed start, the start is stopped, and the update is rolled back"
+
+- 2026-12-12 · !1599 fix/2107-audit-h b756d8a99 · pipeline 7341 / fast 2/5 (job 87118) · `a rollback completed event: expected -1 to be greater than 24` (no rollback-completed event) on a loaded runner (the shard took 933 s); the change touches neither install.sh nor this test. The file passed on this host on the same tree (exit 0). First sighting.
