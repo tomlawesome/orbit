@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   UPGRADE_FROM_COUNT,
   stableReleases,
+  tagsBefore,
   upgradeMatrixNeeded,
   upgradeSlots,
 } from "./upgrade-versions.mjs";
@@ -65,6 +66,14 @@ describe("stableReleases", () => {
 
   it("returns nothing for no tags", () => {
     expect(stableReleases({ tags: [], retractedTags: [] })).toEqual([]);
+  });
+});
+
+describe("tagsBefore (#2107)", () => {
+  it("drops only the named tag, so the release's own tag is not a stable predecessor", () => {
+    const tags = ["v1.3.0", "v1.2.5", "v1.2.4"];
+    expect(stableReleases({ tags: tagsBefore(tags, "v1.3.0"), retractedTags: [] })).toEqual(["v1.2.5", "v1.2.4"]);
+    expect(tagsBefore(tags, "v9.9.9")).toEqual(tags);
   });
 });
 
