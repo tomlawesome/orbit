@@ -1270,3 +1270,7 @@ timeout on this one case rather than a global raise.
 ## sidecar_images job: the image cache refused the connection mid-scan
 
 - 2026-12-12 · !1591 batch-a 3863688298 · pipeline 7300 / sidecar_images (job 86536) · the image cache refused the connection part-way through the scan; the change touches none of it. Retried as job 86623, passed. First sighting.
+
+## tests/support/temp-root.ts afterAll (removing the per-file temp root) "Hook timed out in 10000ms", seen on scripts/publish-channel.test.mjs
+
+- 2026-12-12 · !1597 batch-b cut 7e7775001 · pipeline 7309 / fast 1/5 (job 86644) · every test in the file passed, then the afterAll that deletes the file's temp root took over 10 s on a loaded runner (the shard took 959 s); the change touches neither file. Retried as job 86995. First sighting.
