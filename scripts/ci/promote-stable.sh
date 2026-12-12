@@ -29,7 +29,9 @@
 #
 # A rerun (#2065): when the Git tag named by the image's version already exists
 # at the tested commit, the version-vs-calculator check is skipped (the
-# calculator would return the next version), every other check still runs, and
+# calculator would return the next version), every other check still runs --
+# the update-path check (#1667) against the stable tags from before the
+# release's own tag (#2107) -- and
 # the script exits 0 with "resuming, nothing left to do" once GHCR's version and
 # latest tags hold the tested digest, writing nothing. The tag at any other
 # commit, or GHCR's version tag missing or elsewhere, is refused.
@@ -286,7 +288,9 @@ git fetch --tags "$remote" \
 # after the tag step went through (#2065, an idempotent retry): the calculator
 # below would now return the NEXT version, so the version check is skipped, and
 # the rest of the script finishes the job once GHCR is shown to hold the tested
-# digest. The tag at any other commit is a shipped release and is refused here,
+# digest; the update-path check then leaves this tag out of the stable list, so
+# a manifest signed before the tag passes and one naming the release itself is
+# refused (#2107). The tag at any other commit is a shipped release and is refused here,
 # before any registry login. This is the one tag check; `tag_done` carries it on.
 tag_done=false
 if tag_refs="$(git ls-remote --exit-code --tags "$remote" "refs/tags/${version}" "refs/tags/${version}^{}" 2> /dev/null)"; then
@@ -427,10 +431,16 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
     fail "the given release manifest ${ORBIT_RELEASE_MANIFEST} is for another build: its imageDigest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; give the signed release manifest of the build being promoted"
   }
   update_path_ok=1
-  run_node scripts/ci/upgrade-versions.mjs --check-update-from "$ORBIT_RELEASE_MANIFEST" || update_path_ok=0
+  update_path_args=()
+  [[ "${tag_done}" != true ]] || update_path_args=(--before "$version")
+  run_node scripts/ci/upgrade-versions.mjs --check-update-from "$ORBIT_RELEASE_MANIFEST" "${update_path_args[@]}" || update_path_ok=0
   [[ -z "$manifest_dir" ]] || rm -rf "$manifest_dir"
-  ((update_path_ok)) ||
+  ((update_path_ok)) || {
+    if [[ "${tag_done}" == true ]]; then
+      fail "the release manifest's updateFrom does not match the stable tags from before ${version} (this is a rerun, so ${version} itself is left out); give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
+    fi
     fail "the release manifest's updateFrom does not match the stable tags; run record_image again on the current ${source_branch}"
+  }
 fi
 
 ORBIT_PROMOTION_PHASE=promote \
