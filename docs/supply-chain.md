@@ -70,6 +70,13 @@ private runtime configuration or environment values.
 ## Policy and exceptions
 
 High and critical dependency or image vulnerabilities block publication.
+The one exception is an image the policy marks `"shipped": false` (today
+only `node:24-alpine`, used by tests under `tests/`): its unexcepted high and
+critical findings are logged under a `WARNING` heading and recorded in the
+evidence's per-image `warned` list, and do not block (#1996). The policy
+validator refuses `"shipped": false` on an image with any location outside
+`tests/`, so an image that starts shipping blocks again. Expired or malformed
+exceptions and scans that could not run still fail.
 Every repository secret finding blocks, whatever severity the scanner gives
 it. Lower-severity vulnerabilities stay visible in the kept evidence.
 

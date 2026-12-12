@@ -64,7 +64,7 @@ include:
   # for the reason above. The template sets BACKMERGE_EMPTY in workflow:rules
   # (first below) and offers the job_rule that every job here starts with.
   - project: ai/agent-infra
-    ref: f950d7d9abc28838e6d1353da8c9663f9ecb27b7  # backmerge-skip/v1
+    ref: 01b40b582aafd54aac334fa009f1affc6e9c9a39  # backmerge-skip/v3
     file: scripts/backmerge-skip/ci-template.yml
   # The shared dev landing (agent-infra issue 113, owner 2026-11-05: "Five
   # minutes. Max."): a push to dev starts a pipeline of the fast checks only,
@@ -6604,6 +6604,12 @@ base_image_repin:
 # scripts/ci/check-door-unchanged.sh, which fails when the copy no longer
 # matches the record, so the copy is never edited here. The script refuses to
 # run on any branch but `dev`.
+#
+# The same run also imports the 404's words (#2048): assets/notfound/ into
+# web/src/lib/notfound/, recorded in web/src/lib/notfound.upstream.json and
+# proposed from its own branches, chore/notfound-import-<new tree>-on-<recorded
+# tree>, so a door update and a words update never share a branch. The check
+# covers that copy too. No new schedule.
 #
 # Schedule-gated like `base_image_repin`: create a schedule on `dev` (which must
 # stay protected) with the variable DOOR_IMPORT=true. Only Maintainers, or no

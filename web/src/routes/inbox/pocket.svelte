@@ -7,6 +7,7 @@
   import { heldForSenderCheck, heldWords } from "$lib/data/inbox.js";
   import { filedSource } from "$lib/data/filed-from.js";
   import { ago, agoLong, dayMonth } from "$lib/format.js";
+  import { addressUsable, copyRelayAddress, relayAddressLabel } from "$lib/relay-address.js";
   import { receiptWords } from "$lib/data/metadata-status.js";
   import FailedRow from "$lib/pocket/FailedRow.svelte";
   import ReviewCard from "$lib/pocket/ReviewCard.svelte";
@@ -26,9 +27,10 @@
 
   /**
    * THE INBOX ON A PHONE (#1120, proposal §2.6). Server-rendered beside the
-   * desk's lanes and chosen by CSS (the switch at the foot), as create's and
-   * home's pockets are. The desk's three lanes stack in priority order: FOR
-   * YOUR REVIEW, STILL READING, FAILED TO PROCESS, then FILED.
+   * desk's column and chosen by CSS (the switch at the foot), as create's and
+   * home's pockets are. Its sections stack in priority order: FOR
+   * YOUR REVIEW, STILL READING, FAILED TO PROCESS, then FILED, under the relay
+   * drawer that tops every state (#2086).
    *
    * A review is a card in the dashed pen of "not yet in orbit" with its
    * readings as rows and its two acts full width: `Add to orbit` and
@@ -82,6 +84,21 @@
   const emptyQueue = $derived(
     view ? !view.review.length && !view.reading.length && !view.failed.length : false,
   );
+
+  /* ---- the relay drawer (#2086) -----------------------------------------
+     At the top in every state. It starts open when nothing waits and closed
+     when mail waits, decided once by this visit's first read; a press toggles
+     it for the rest of the visit. Nothing is stored, and a later read does not
+     move it. */
+  let relayOpen = $state(false);
+  let relayDecided = false;
+  $effect.pre(() => {
+    if (view && !relayDecided) {
+      relayDecided = true;
+      relayOpen = emptyQueue;
+    }
+  });
+  const toggleRelay = () => { relayOpen = !relayOpen; };
 
   /* ---- acts ------------------------------------------------------------
      The decision itself is acts.js's, the desk's too: here, where the busy
@@ -223,13 +240,33 @@
         <div class="p-unlit"></div><div class="p-unlit"></div><div class="p-unlit"></div>
       </div>
     {:else}
+      <section class="pki-lane pki-relay" aria-labelledby="pki-relay-h">
+        <h2 class="p-caps pki-lanehead pki-relayhead" id="pki-relay-h">
+          <button type="button" class="pki-relay-handle" aria-expanded={relayOpen} aria-controls="pki-relay-drawer" onclick={toggleRelay}>your relay<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
+        </h2>
+        {#if !relayOpen}
+          <div class="pki-relay-line">
+            <button type="button" class="pki-relay-copy" disabled={!addressUsable(view.relay.address)} onclick={() => view && copyRelayAddress(view.relay.address)}
+                    aria-label={relayAddressLabel(view.relay.address)}><span class="pki-relay-addr">{view.relay.address}</span><small aria-hidden="true">{addressUsable(view.relay.address) ? "copy" : ""}</small></button>
+            <p class="pki-live pki-state"><i aria-hidden="true"></i><span class="ok">{view.relay.status.replace(/^connected · /u, "")}{#if view.lastCaught}<span class="sep" aria-hidden="true">&nbsp;·&nbsp;</span>{/if}</span>{#if view.lastCaught}<span class="nb">last caught {ago(view.lastCaught, view.now)}</span>{/if}</p>
+          </div>
+        {/if}
+        <div class="pki-relay-drawer" class:open={relayOpen} id="pki-relay-drawer"><div class="pki-relay-in" inert={!relayOpen}>
+          <div class="p-card proposed pki-relaycard">
+            <p class="pki-alias">{view.relay.address}</p>
+            <p class="pki-live"><span class="ok pki-line">{view.relay.status}</span>{#if view.lastCaught}<span class="pki-line">last caught {ago(view.lastCaught, view.now)}</span>{/if}</p>
+            <a class="p-pill act-accent wide" href={`${resolve("/settings")}#mail`}>open the relay →</a>
+          </div>
+        </div></div>
+      </section>
+
       {#if emptyQueue}
-        <!-- §2.6: the queue is empty, so the relay is the call to action. -->
-        <section class="p-card proposed pki-quiet" aria-labelledby="pki-quiet-h">
-          <h2 class="pki-quiet-h" id="pki-quiet-h">relay listening · nothing waiting</h2>
-          <p class="pki-alias">{view.relay.address}</p>
-          <p class="pki-live"><span class="ok">{view.relay.status}</span>{view.lastCaught ? ` · last caught ${ago(view.lastCaught, view.now)}` : ""}</p>
-          <a class="p-pill act-accent wide" href={`${resolve("/settings")}#mail`}>open the relay →</a>
+        <!-- #2086 (74a): nothing waits, so For your review says so in one dashed slot, as the desk does. -->
+        <section class="pki-lane" aria-labelledby="pki-review-h">
+          <h2 class="p-caps pki-lanehead" id="pki-review-h">
+            <span class="p-body sug" aria-hidden="true"></span>for your review
+          </h2>
+          <p class="pki-empty-slot">the dish is listening — nothing waiting · forward a document to your relay address and it lands here</p>
         </section>
       {/if}
 
@@ -283,7 +320,7 @@
             {/each}
           </div>
           {#if view.failed.some((one) => one.canDiscard)}
-            <p class="p-hint">tap a message to remove it</p>
+            <p class="p-hint pki-hint">tap a message to remove it</p>
           {/if}
         </section>
       {/if}
@@ -384,12 +421,41 @@
     left:calc(var(--p-gutter) + var(--p-row-mark) + var(--p-row-gap));border-top:1px solid var(--line-soft)}
   .pki-empty{margin:0}
 
-  .pki-quiet{margin-top:20px}
-  .pki-quiet-h{margin:0;font:600 var(--p-type-sheet)/1.3 var(--display);color:var(--ink)}
+  /* THE RELAY DRAWER (#2086): the heading is the handle, and it opens as the
+     desk's does, by grid-template-rows 0fr -> 1fr over .3s. Closed, its line
+     carries the address and the relay's state. Every control is 44px tall. */
+  .pki-relayhead{margin-bottom:0}
+  .pki-relay-handle{appearance:none;display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:0;padding:0 8px 0 0;
+    border:0;background:none;cursor:pointer;font:inherit;letter-spacing:inherit;text-transform:inherit;color:var(--ink-quiet)}
+  .pki-relay-handle:focus-visible{outline:1.5px solid var(--accent);outline-offset:2px;color:var(--ink)}
+  .pki-relay-handle svg{flex:none;transition:transform .22s ease}
+  .pki-relay-handle[aria-expanded=true] svg{transform:rotate(180deg)}
+  .pki-relay-line{padding:0 2px}
+  .pki-relay-line .pki-live{margin:0 0 4px;text-align:left}
+  .pki-relay-copy{appearance:none;display:flex;align-items:center;gap:9px;width:100%;min-height:44px;margin:0;padding:0;border:0;
+    background:none;cursor:pointer;text-align:left;color:var(--accent-text);font:500 var(--p-type-meta)/1.4 var(--mono)}
+  .pki-relay-addr{min-width:0;overflow-wrap:anywhere}
+  .pki-relay-copy small{flex:none;font:var(--p-type-meta)/1 var(--mono);color:var(--ink-quiet)}
+  .pki-relay-copy:disabled{cursor:default}
+  .pki-relay-copy:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .pki-relay-drawer{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}
+  .pki-relay-drawer.open{grid-template-rows:1fr}
+  .pki-relay-in{min-height:0;overflow:hidden;visibility:hidden;transition:visibility 0s .3s}
+  .pki-relay-drawer.open .pki-relay-in{visibility:visible;transition-delay:0s}
+  .pki-relaycard{margin-top:4px}
   .pki-alias{margin:0;padding:12px;border:1px dashed color-mix(in srgb, var(--accent) 45%, var(--line-soft));border-radius:12px;
     font:500 var(--p-type-meta)/1.4 var(--mono);color:var(--accent-text);overflow-wrap:anywhere;text-align:center}
   .pki-live{margin:8px 0 16px;text-align:center;font:var(--p-type-meta)/1.4 var(--mono);color:var(--ink-quiet)}
-  .pki-live .ok{color:var(--ok-text)}
+  .pki-live .ok{color:var(--ok-text);white-space:nowrap}
+  .pki-live .nb{white-space:nowrap}
+  .pki-live .sep{color:var(--ink-quiet)}
+  .pki-live .pki-line{display:block}
+  .pki-live .pki-line + .pki-line{color:var(--ink-quiet)}
+  .pki-empty-slot{margin:0;padding:12px;border:1px dashed var(--line-soft);border-radius:12px;
+    font:var(--p-type-meta)/1.5 var(--mono);color:var(--ink-quiet)}
+  .pki-state{display:flex;flex-wrap:wrap;align-items:center;gap:0}
+  .pki-state i{width:6px;height:6px;margin-right:7px;border-radius:50%;background:var(--ok)}
+  .pki-hint{margin:8px 0 0 calc(var(--p-row-mark) + var(--p-row-gap))}
 
   .pki-foot{margin:28px 0 0;text-align:center;font:var(--p-type-meta)/1.7 var(--mono);color:var(--ink-quiet)}
 
@@ -403,5 +469,6 @@
 
   @media (prefers-reduced-motion:reduce){
     .pki-dish span,.pki-slot{animation:none}
+    .pki-relay-handle svg,.pki-relay-drawer,.pki-relay-in{transition:none}
   }
 </style>

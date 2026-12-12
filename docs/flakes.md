@@ -1077,16 +1077,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
 
-## scripts/install.update-signals-1987.test.mjs:236 "install.sh --update: held steps, found in review (#1987 decision 9) > TERM then INT during a held docker inspect of the rollback: it runs to its end, and the run exits 143, the first signal's status"
-
-- 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstallSignalled: the child was still producing output 30000ms after it started and was killed`. The file rerun alone on the same code passed. First sighting.
-- 2026-12-10 · !1577 c14c0080d · pipeline 7046 / fast 3/5 (job 83796, a retry) · `runInstallSignalled: the child produced no output for 20000ms and was killed` on a loaded runner; the change touches none of it. Retried as job 83813, passed. Second sighting.
-
-## scripts/install.update-signals-1987.test.mjs:244 "TERM and INT both pending while a held command's output is captured (held_capture): the first signal's status, 143, is kept"
-
-- 2026-12-08 · !1569 9cb36947e · pipeline 6864 / fast 2/3 (job 81766) · `expected 'x=out signal=130' to be 'x=out signal=143'` on a loaded runner; the change (three fast shards, #2079's harness wait) touches none of it. Run alone three times locally at load 9-12, passed each time. First sighting.
-- 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 3/5 (job 83409) · `expected 'x=out signal=130' to be 'x=out signal=143'` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. Second sighting.
-
 ## scripts/install.update-gate-1987.test.mjs:70 (table row) "install.sh --update: one good answer (#1987 decision 1) > 200 that is not JSON is not a good answer: the update is rolled back at the bound with health-timeout"
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-164319-2985415.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
@@ -1218,3 +1208,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/edit-reminders-row-2084.test.mjs:775 "the Settings read's 3 s limit covers the session lookup, on the phone > with no pair read yet, a session call that hangs from the start ends `failed` within the limit, and `try again` works"
 
 - 2026-12-10 · !1581 a9d4f54ac · pipeline 7097 / fast 1/5 (job 84338) · `gave up waiting for the card to say the Settings warnings could not be read: still loading after the 3 s limit` on a loaded runner (the shard took 749 s); the test allows 1.5 s past the 3 s limit for mount and render. The same test passed in pipeline 7111 (job 84443) on 56cbd309d, whose only change was a test listing elsewhere. First sighting.
+
+## tests/unit/edit-reminders-row-2084.test.mjs:775 "the Settings read's 3 s limit covers the session lookup, on the desk > with no pair read yet, a session call that hangs from the start ends `failed` within the limit, and `try again` works"
+
+- 2026-12-12 · !1594 e138829fb · pipeline 7257 / fast 1/5 (job 86066) · `gave up waiting for the card to say the Settings warnings could not be read: still loading after the 3 s limit` on a loaded runner (host load about 150); the change touches none of it. The desk run of the test whose phone run has the heading above. First sighting of the desk run; fixing it is #2039.

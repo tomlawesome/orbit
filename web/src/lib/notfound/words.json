@@ -1,0 +1,48 @@
+{
+ "en": {
+  "name": "English",
+  "line": "This page fell into a gravity well.",
+  "link": "plot a course home"
+ },
+ "de": {
+  "name": "Deutsch",
+  "line": "Diese Seite ist in einen Gravitationsschacht gestürzt.",
+  "link": "Kurs nach Hause setzen"
+ },
+ "fr": {
+  "name": "Français",
+  "line": "Cette page est tombée dans un puits gravitationnel.",
+  "link": "mets le cap sur l'accueil"
+ },
+ "es": {
+  "name": "Español",
+  "line": "Esta página cayó en un pozo gravitatorio.",
+  "link": "traza un rumbo de vuelta a casa"
+ },
+ "pt": {
+  "name": "Português",
+  "line": "Esta página caiu em um poço gravitacional.",
+  "link": "traçar uma rota de volta para o início"
+ },
+ "id": {
+  "name": "Bahasa Indonesia",
+  "line": "Halaman ini jatuh ke dalam sumur gravitasi.",
+  "link": "tentukan rute pulang"
+ },
+ "zh-Hans": {
+  "name": "简体中文",
+  "line": "这个页面掉进了引力井。",
+  "link": "规划航线回家"
+ },
+ "ja": {
+  "name": "日本語",
+  "line": "このページは重力井戸に落ちてしまいました。",
+  "link": "ホームへの航路を設定する"
+ },
+ "ar": {
+  "name": "العربية",
+  "line": "سقطت هذه الصفحة في بئر جاذبية.",
+  "link": "ارسم مسار العودة إلى الصفحة الرئيسية",
+  "dir": "rtl"
+ }
+}

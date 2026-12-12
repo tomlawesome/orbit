@@ -89,13 +89,16 @@ export function evaluateSidecarImageEvidence({
         vulnerabilities.push(vulnerabilityFinding(vulnerability, target));
       }
     }
-    const review = summarizeFindings(vulnerabilities, "imageVulnerabilities", policy, "image");
+    const review = summarizeFindings(vulnerabilities, "imageVulnerabilities", policy, "image", {
+      shipped: entry.shipped !== false,
+    });
     return {
       name: entry.name,
       tag: entry.tag,
       reference: entry.reference,
       findings: review.findings,
       blocked: review.blocked,
+      warned: review.findings.filter((finding) => finding.policy === "warned"),
       excepted: review.excepted,
     };
   });
@@ -154,6 +157,19 @@ function runCli() {
     now,
   });
   writeEvidence(requiredString(options.output, "Sidecar image evidence path"), evidence);
+
+  // Findings in a test-only image (shipped: false) are shown but never gate (#1996).
+  const warnedLines = evidence.images.flatMap((image) =>
+    image.warned.map(
+      (finding) =>
+        `  ${image.tag}: ${finding.id} ${finding.package} installed ${finding.installedVersion}, fixed ${finding.fixedVersion || "none"} (${finding.severity})\n`,
+    ),
+  );
+  if (warnedLines.length > 0) {
+    process.stdout.write(
+      `WARNING: ${warnedLines.length} finding(s) in test-only images (not blocking the release):\n${warnedLines.join("")}`,
+    );
+  }
 
   const blockedImages = evidence.images.filter((image) => image.blocked > 0);
   if (blockedImages.length > 0) {

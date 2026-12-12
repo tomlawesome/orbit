@@ -1,0 +1,181 @@
+/* The round's own rules. Everything else in kit/ is a shipped stylesheet,
+   copied as it is by build.mjs. */
+
+@font-face{font-family:'Inter Variable';font-weight:100 900;font-display:block;src:url(inter-latin-wght-normal.woff2) format('woff2')}
+@font-face{font-family:'JetBrains Mono Variable';font-weight:100 800;font-display:block;src:url(jetbrains-mono-latin-wght-normal.woff2) format('woff2')}
+@font-face{font-family:'Space Grotesk';font-weight:500;font-display:block;src:url(space-grotesk-latin-500-normal.woff2) format('woff2')}
+@font-face{font-family:'Space Grotesk';font-weight:600;font-display:block;src:url(space-grotesk-latin-600-normal.woff2) format('woff2')}
+
+/* ── the desk's frame, from PageSky.svelte and Chrome.svelte ─────────────── */
+.sky{position:fixed;inset:0;pointer-events:none;opacity:var(--stars);z-index:0}
+.sky svg{position:absolute;inset:0;width:100%;height:100%}
+.sky .far{animation:driftf 400s linear infinite}
+.sky .near{animation:driftn 195s linear infinite}
+.vignette{position:fixed;inset:0;pointer-events:none;z-index:1;
+          background:radial-gradient(ellipse at 50% 34%, transparent 55%, rgba(0,0,0,.28) 100%)}
+.back{position:fixed;top:30px;left:26px;z-index:6;font:0.6875rem var(--mono);
+      letter-spacing:.14em;color:var(--ink-quiet);text-decoration:none;
+      text-shadow:0 0 2px var(--bg),0 0 5px var(--bg),0 0 11px var(--bg)}
+.orb{position:fixed;top:22px;right:26px;z-index:6;width:40px;height:40px;
+     border-radius:50%;border:1px solid var(--line);background:var(--panel);
+     backdrop-filter:blur(10px);display:grid;place-items:center;
+     font:0.75rem var(--mono);color:var(--ink-mid)}
+@media (prefers-reduced-motion:reduce){.sky .far,.sky .near{animation:none}}
+
+/* ── batch-a's rule for a disabled button (#2088), which this branch's
+   inbox.css does not carry yet. Copied as it is. */
+.inbox-page :is(.receipt .actions,.failed) button:is([aria-disabled="true"],:disabled){opacity:.5;cursor:default}
+
+/* ── AA: one column, the relay drawer on top ─────────────────────────────
+   760 wide at every desk width, centred; the heading sits on its left edge.
+   Sections are 36px apart. Filed is the done pile: it stands off from what
+   is waiting behind one hairline. */
+.inbox-page.dir-aa .page{max-width:808px}
+.inbox-page .column{margin-top:34px}
+.inbox-page .column .group{margin-top:0;margin-bottom:36px}
+.inbox-page .column .group:last-child{margin-bottom:0}
+.inbox-page .column .retention{margin-top:-20px;text-align:left;padding-left:4px}
+.inbox-page .column > .filed{margin-top:44px;padding-top:36px;border-top:1px solid var(--line-soft)}
+.inbox-page .column .relaybar{max-width:none;margin:0}
+/* nothing waiting, nothing filed: one dashed slot, the size of a filed row */
+.inbox-page .column .slot{border:1px dashed var(--line-soft);border-radius:12px;padding:17px 13px;
+  font:0.65625rem var(--mono);color:var(--ink-quiet)}
+
+/* ── the relay drawer ────────────────────────────────────────────────────
+   The heading is the handle: a button with aria-expanded, as the "name your
+   own system" drawer has it (arrival.css), and it opens the same way, by
+   grid-template-rows 0fr -> 1fr over .3s with no measured height. The
+   chevron is maintenance's, turning when open. Closed, the heading's line
+   carries the address and the relay's state; open, the card says both. */
+.inbox-page .relayhead{display:flex;align-items:center;gap:18px;min-height:28px}
+.inbox-page .relayhead h2{margin:0;padding:0;flex:none}
+.inbox-page .relay .handle{appearance:none;display:inline-flex;align-items:center;gap:8px;min-height:28px;
+  margin:0;padding:0 8px 0 4px;border:0;border-radius:8px;background:none;cursor:pointer;
+  font:inherit;line-height:1;letter-spacing:inherit;text-transform:inherit;color:var(--ink-quiet);transition:color .18s ease}
+.inbox-page .relay .handle:hover{color:var(--ink)}
+.inbox-page .relay .handle:focus-visible{outline:1.5px solid var(--accent);outline-offset:2px;color:var(--ink)}
+.inbox-page .relay .handle svg{flex:none;transition:transform .22s ease}
+.inbox-page .relay .handle[aria-expanded=true] svg{transform:rotate(180deg)}
+.inbox-page .relay .closedline{flex:1;min-width:0;display:flex;align-items:center;gap:18px}
+/* it fades in only when the drawer has just been closed by hand */
+.inbox-page .relay .closedline.back{animation:relayline .2s ease both}
+.inbox-page .relay .closedline[hidden]{display:none}
+@keyframes relayline{from{opacity:0}to{opacity:1}}
+.inbox-page .relay .closedline .copy{appearance:none;display:inline-flex;align-items:center;gap:9px;min-width:0;
+  min-height:28px;margin:0;padding:0;border:0;background:none;cursor:pointer;text-align:left;line-height:1}
+.inbox-page .relay .closedline .copy b{font:0.78125rem/1 var(--mono);color:var(--accent-text);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inbox-page .relay .closedline .copy small{flex:none;font:0.65625rem/1 var(--mono);color:var(--ink-quiet)}
+.inbox-page .relay .closedline .copy:hover b{text-decoration:underline}
+.inbox-page .relay .closedline .copy:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.inbox-page .relay .closedline .state{flex:none;margin-left:auto;display:inline-flex;align-items:center;
+  font:0.65625rem/1 var(--mono);color:var(--ink-mid);white-space:pre}
+.inbox-page .relay .closedline .state i{width:6px;height:6px;margin-right:7px;border-radius:50%;background:var(--ok)}
+.inbox-page .relay .closedline .state .live{color:var(--ok-text)}
+.inbox-page .relay .drawer{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}
+.inbox-page .relay .drawer.open{grid-template-rows:1fr}
+.inbox-page .relay .drawerin{min-height:0;overflow:hidden;visibility:hidden;transition:visibility 0s .3s}
+.inbox-page .relay .drawer.open .drawerin{visibility:visible;transition-delay:0s}
+.inbox-page .relay .drawerin .relaybar{margin-top:8px}
+@media (prefers-reduced-motion:reduce){
+  .inbox-page .relay .handle,.inbox-page .relay .handle svg,.inbox-page .relay .drawer,
+  .inbox-page .relay .drawerin{transition:none}
+  .inbox-page .relay .closedline{animation:none}
+}
+
+/* ── the phone: the shipped pocket inbox, not changed by this round ───────
+   Its components keep their rules in scoped Svelte styles, so those are
+   ported here by hand (Row, ReviewCard, TopChrome, Sky, routes/inbox/pocket). */
+.pk-inbox{display:none}
+@media (max-width:839.98px), (max-height:479.98px){
+  .pk-inbox{display:block;position:relative;min-height:100dvh}
+  .inbox-page > .page,.back,.orb,.sky,.vignette{display:none}
+}
+.p-sky{position:fixed;inset:-5%;z-index:0;pointer-events:none;opacity:var(--stars, 1)}
+.p-sky svg{position:absolute;inset:0;width:100%;height:100%}
+.p-vignette{position:fixed;inset:0;z-index:1;pointer-events:none;
+  background:radial-gradient(ellipse at 50% 34%, transparent 55%, rgba(0,0,0,.28) 100%)}
+.p-chrome{position:fixed;top:0;left:0;right:0;z-index:20;box-sizing:border-box;height:var(--p-chrome);
+  padding:0 calc(var(--p-gutter) - 8px);display:flex;align-items:center;justify-content:space-between}
+.p-chrome .pback{display:inline-flex;align-items:center;min-height:var(--p-hit);padding:0 8px;
+  font:var(--p-type-meta)/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;
+  color:var(--ink-mid);text-decoration:none;
+  text-shadow:0 0 2px var(--bg),0 0 5px var(--bg),0 0 11px var(--bg)}
+.porb{appearance:none;width:var(--p-hit);height:var(--p-hit);padding:0;border:0;background:none;
+  display:grid;place-items:center}
+.porb span{width:36px;height:36px;border-radius:50%;border:1px solid var(--line);
+  background:var(--panel);display:grid;place-items:center;
+  font:var(--p-type-meta) var(--mono);color:var(--ink-mid)}
+
+.pki-column{position:relative;z-index:2;box-sizing:border-box;max-width:var(--p-column);margin:0 auto;
+  padding:calc(var(--p-chrome) + 8px) var(--p-gutter) 40px}
+.pki-head{margin:0 0 8px;padding:0 2px}
+.pki-headline{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.pki-dish{position:relative;width:34px;height:34px;flex:none}
+.pki-dish i{position:absolute;inset:13px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2.5px var(--bg)}
+.pki-dish span{position:absolute;inset:0;border:1px solid var(--ok);border-radius:50%;opacity:0;
+  animation:pki-signal 3s ease-out infinite}
+.pki-dish span:nth-child(2){animation-delay:1s}
+.pki-dish span:nth-child(3){animation-delay:2s}
+@keyframes pki-signal{from{opacity:.7;transform:scale(.3)}to{opacity:0;transform:scale(1.4)}}
+.pki-lane{margin-top:var(--p-group-above)}
+.pki-lanehead{display:flex;align-items:center;gap:10px;margin:0 0 var(--p-group-below);padding:0 2px}
+.p-body.pki-failmark{color:var(--degraded)}
+.pki-rows{padding:4px 0;overflow:hidden;display:flex;flex-direction:column}
+.pki-slot{position:relative}
+.pki-slot + .pki-slot::before{content:"";position:absolute;z-index:2;top:0;right:0;pointer-events:none;
+  left:calc(var(--p-gutter) + var(--p-row-mark) + var(--p-row-gap));border-top:1px solid var(--line-soft)}
+.pki-empty{margin:0}
+.pki-quiet{margin-top:20px}
+.pki-quiet-h{margin:0 0 12px;font:600 var(--p-type-sheet)/1.3 var(--display);color:var(--ink)}
+.pki-alias{margin:0;padding:12px;border:1px dashed color-mix(in srgb, var(--accent) 45%, var(--line-soft));border-radius:12px;
+  font:500 var(--p-type-meta)/1.4 var(--mono);color:var(--accent-text);overflow-wrap:anywhere;text-align:center}
+.pki-live{margin:8px 0 16px;text-align:center;font:var(--p-type-meta)/1.4 var(--mono);color:var(--ink-quiet)}
+.pki-live .ok{color:var(--ok-text)}
+.pki-foot{margin:28px 0 0;text-align:center;font:var(--p-type-meta)/1.7 var(--mono);color:var(--ink-quiet)}
+
+.p-row{position:relative;overflow:clip;border-radius:12px}
+.p-row .face{position:relative;z-index:1;display:flex;align-items:stretch;min-height:var(--p-row-min);
+  box-sizing:border-box;border-radius:12px}
+.p-row .hit{flex:1;min-width:0;display:flex;align-items:center;gap:var(--p-row-gap);box-sizing:border-box;
+  min-height:var(--p-row-min);margin:0;padding:6px var(--p-gutter);border:0;border-radius:inherit;
+  background:none;color:var(--ink);font:inherit;text-align:left;text-decoration:none}
+.p-row .mark{flex:none;width:var(--p-row-mark);display:grid;place-items:center;color:var(--ink-mid)}
+.p-row .text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.p-row .title{font:500 var(--p-type-body)/1.3 var(--ui);color:var(--ink);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.p-row .meta{font:var(--p-type-meta)/1.4 var(--mono);color:var(--ink-quiet);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.rv-head{display:flex;align-items:flex-start;gap:var(--p-row-gap)}
+.rv-touch{position:relative;flex:none;width:var(--p-row-mark);height:24px;display:grid;place-items:center}
+.rv-words{flex:1;min-width:0}
+.rv-title{margin:0;font:600 var(--p-type-sheet)/1.3 var(--display);color:var(--ink);overflow-wrap:anywhere}
+.rv-when{margin:4px 0 0;font:var(--p-type-meta)/1.4 var(--mono);color:var(--ink-quiet)}
+.rv-reads{margin:12px 0 4px;padding:0}
+.rv-reads .p-kv{align-items:baseline}
+.rv-reads dt{flex:none}
+.rv-reads dd{margin:0;min-width:0;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:baseline;
+  gap:4px 8px;text-align:right}
+.rv-reads i{font:normal var(--p-type-caps)/1 var(--mono);letter-spacing:var(--p-type-caps-track);
+  text-transform:uppercase;color:var(--ok-text)}
+.rv-reads i.unsure{color:var(--warm-text)}
+.rv-paper{display:flex;align-items:baseline;gap:8px;margin:8px 0 0;padding:10px 12px;
+  border:1px solid var(--line-soft);border-radius:12px;font:var(--p-type-meta)/1.5 var(--mono);color:var(--ink-mid);
+  min-height:var(--p-hit);width:100%;text-align:left;appearance:none;background:none}
+.rv-pname{min-width:0;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rv-paper .clean{flex:none;white-space:nowrap;color:var(--ok-text)}
+.rv-paper .clean::before{content:"· ";color:var(--ink-quiet)}
+.rv-chev{flex:none;margin-left:auto;color:var(--accent-text)}
+.rv-unread{margin:10px 0 0;color:var(--ink-mid)}
+.rv-acts{display:flex;flex-direction:column;gap:var(--p-pill-gap);margin-top:16px}
+.rv-acts .p-pill:disabled{opacity:.55;box-shadow:none}
+.rv-acts .rv-no{--act:var(--overdue);--act-text:var(--overdue-text)}
+.rv-amend{display:flex;align-items:center;justify-content:center;width:100%;min-height:var(--p-hit);margin-top:4px;
+  appearance:none;border:0;background:none;padding:0;
+  font:var(--p-type-meta)/1.2 var(--mono);color:var(--accent-text);letter-spacing:.02em}
+.pk-inbox .p-card{animation:none}
+@media (prefers-reduced-motion:reduce){.pki-dish span{animation:none}}
+/* inbox.css resets every margin under .inbox-page; these put the kit's own back for the port. */
+.pk-inbox .p-card{margin-bottom:var(--p-card-gap)}
+.pk-inbox .p-hint{margin:8px 0 0 calc(var(--p-row-mark) + var(--p-row-gap))}

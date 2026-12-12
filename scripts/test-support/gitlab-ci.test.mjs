@@ -170,7 +170,7 @@ describe("rules with !reference", () => {
     // the real file's !references point into the included back-merge-skip
     // (#1698) and dev-landing (#1737) templates, so resolve against their
     // pinned copies
-    const templates = ["backmerge-skip-v1-ci-template.yml", "dev-landing-v1-ci-template.yml"]
+    const templates = ["backmerge-skip-v3-ci-template.yml", "dev-landing-v1-ci-template.yml"]
       .map((f) => readFileSync(new URL(`./fixtures/${f}`, import.meta.url), "utf8"));
     expect(jobNamesOf(real).length).toBeGreaterThan(30);
     for (const name of [...jobNamesOf(real), "workflow"]) {

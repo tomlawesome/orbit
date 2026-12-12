@@ -1862,8 +1862,9 @@
       "reviewBy": "2027-01-31"
     },
     {
-      "name": "Node.js build and runtime",
+      "name": "Node.js, used by tests only",
       "tag": "node:24-alpine",
+      "shipped": false,
       "reference": "node:24-alpine@sha256:799beaca4211c16c8f7f2694f74cb730473e3eb1828521ffbd3cc618d3db7b22",
       "indexDigest": "sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54",
       "platform": "linux/amd64",
@@ -1992,6 +1993,13 @@
         ".gitlab-ci.yml"
       ],
       "reason": "CI image for the `gitleaks` job (#1783), the shared private-details check (#1562) and backmerge-check, named through the GHCR image cache ($CI_IMAGE_CACHE_GHCR/gitleaks/gitleaks); ships nothing to operators. Renovate's gitleaks image regex (renovate.json) proposes moves for all three copies together; not watched by sidecar-pins."
+    },
+    {
+      "reference": "ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f",
+      "locations": [
+        "scripts/test-support/fixtures/backmerge-skip-v3-ci-template.yml"
+      ],
+      "reason": "A test fixture: a copy of ai/agent-infra's backmerge-skip/v3 CI template, which names this image, the one the `gitleaks` job runs on, for its own job. Tests read the file; nothing runs from it and nothing ships to operators. Its pin moves only when the include tag in .gitlab-ci.yml moves."
     },
     {
       "reference": "docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659",

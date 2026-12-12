@@ -562,7 +562,7 @@ describe.each(LAYOUTS)("#1650: %s inbox", (_name, pocket) => {
 describe.each(LAYOUTS)("#1650: %s inbox, lane and countdown", (_name, pocket) => {
   it("draws the held receipt in the lane addable mail sits in, not under `Failed to process`", async () => {
     await mountInbox([HELD], pocket);
-    const lane = addButtons()[0]?.closest(".lane");
+    const lane = addButtons()[0]?.closest(".group, .pki-lane");
     expect(lane, "the held receipt's add control sits in a lane").toBeTruthy();
     expect(text(lane)).not.toContain("Failed to process");
     if (!pocket) expect(text(lane?.querySelector("h2"))).toMatch(/^For your review/u);

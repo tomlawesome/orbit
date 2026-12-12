@@ -13,19 +13,19 @@ import { effectiveRules, includesOf, jobNamesOf, readCi, ruleEntries, stagesOf }
  * changes no file runs only `backmerge-check`; every other pipeline is as before.
  *
  * The template comes from another repo. These tests read a pinned copy of it
- * at scripts/test-support/fixtures/backmerge-skip-v1-ci-template.yml (the
+ * at scripts/test-support/fixtures/backmerge-skip-v3-ci-template.yml (the
  * commit below is the tag's, so the content cannot move); the last test
  * checks the copy's recorded blob id, and compares it with the agent-infra
  * checkout when that exists.
  */
-const COMMIT = "f950d7d9abc28838e6d1353da8c9663f9ecb27b7";
+const COMMIT = "01b40b582aafd54aac334fa009f1affc6e9c9a39";
 // The git blob id of TEMPLATE_FILE at each pinned commit (`git -C <agent-infra>
 // rev-parse <commit>:<file>`). The fixture must hash to the entry for the
 // include's ref, so a ref bump without a new entry and a refreshed fixture
 // fails everywhere, not only where agent-infra is checked out (FR-5, #1784).
-const TEMPLATE_BLOB_AT = { "f950d7d9abc28838e6d1353da8c9663f9ecb27b7": "663f4ce694b379102212a83ad9760b15509739b4" };
+const TEMPLATE_BLOB_AT = { "01b40b582aafd54aac334fa009f1affc6e9c9a39": "6aa5ce2db9a974871c2e80747efe8f04499819f9" };
 const TEMPLATE_FILE = "scripts/backmerge-skip/ci-template.yml";
-const template = readFileSync(new URL("../test-support/fixtures/backmerge-skip-v1-ci-template.yml", import.meta.url), "utf8");
+const template = readFileSync(new URL("../test-support/fixtures/backmerge-skip-v3-ci-template.yml", import.meta.url), "utf8");
 const ci = readCi();
 const FAST_CHECKS = ["gitleaks", "private-details"];
 const templates = [template, readFileSync(new URL("../test-support/fixtures/dev-landing-v1-ci-template.yml", import.meta.url), "utf8")];
@@ -40,7 +40,7 @@ describe("Orbit includes the back-merge skip template (#1698)", () => {
   it("names the template file at the tag's commit, with the tag on the same line", () => {
     const entry = includesOf(ci).find((include) => include.file === TEMPLATE_FILE);
     expect(entry, `no include of ${TEMPLATE_FILE}`).toBeDefined();
-    expect(entry).toMatchObject({ project: "ai/agent-infra", ref: COMMIT, comment: "backmerge-skip/v1" });
+    expect(entry).toMatchObject({ project: "ai/agent-infra", ref: COMMIT, comment: "backmerge-skip/v3" });
     expect(entry.ref, "a commit, not the tag").toMatch(/^[0-9a-f]{40}$/u);
   });
 

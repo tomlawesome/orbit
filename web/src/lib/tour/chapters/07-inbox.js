@@ -27,30 +27,25 @@
  * 2's own header states, so the lanes arrive already dimmed for goto to cut
  * holes in.
  *
- * THE THREE LANES. inbox/+page.svelte (built #472/§14) renders exactly three
- * sibling `<div class="lane">`s inside `.lanes`, always in this order: Filed
- * (the only one with its own class, `.lane.filed`), the review lane, and the
- * reading/failed lane — the latter two share the plain `.lane` class with
- * nothing else to tell them apart, because nothing in the product ever needs
- * to address them individually outside this chapter. `:nth-of-type` picks
- * them out by that fixed DOM order instead of inventing a class the product
- * has no other use for.
+ * THE THREE PARTS (#2086). inbox/+page.svelte used to draw three lanes in
+ * `.lanes`; it now draws one `.column` (relay drawer, what is waiting, then
+ * Filed). The chapter reads out the same three parts by the same words: Filed
+ * (`.group.filed`), For your review (`.g-review`) and Still reading
+ * (`.g-reading`), each a section of the column with its own class.
  *
  * WHAT #1046 IS AND WHY IT IS NOT USED HERE. An older, superseded build of
  * this tour (the ten-beat film, design rounds 1-2) drove `stage.js`'s
  * `drawInboxReviewCard`, which needed a `.lane` to exist even on a household
  * with a truly empty inbox — gitlab.tomlawson.io/ai/orbit#1046 added exactly
  * that (`.lanes.lanes-tourhook`, three empty lanes) to serve it. That commit
- * (e78c7039) is not an ancestor of this branch: this one-take film's inbox
- * route renders NO `.lanes` at all when the queue is genuinely empty (filed
- * is empty and review/reading/failed are all empty) — it falls straight to
- * the `.quietnote` empty state instead. Checked directly against
- * web/src/routes/inbox/+page.svelte on this branch. So every lane control
- * below, and the "add" button inside the review lane, is marked `optional`
- * rather than reached for #1046's hook: a household with nothing waiting
- * plays the same beats, for the same length, with nothing lit for any of
- * them — chapter 1's own rule for a household alone in its sky, applied
- * here to a household alone in its inbox.
+ * (e78c7039) is not an ancestor of this branch, and since #2086 the inbox
+ * draws For your review and Filed in every state (a dashed slot when empty),
+ * but "Still reading" and the review card are drawn only when there is one.
+ * So every part's control below, and the "add" button inside the review
+ * part, is marked `optional` rather than reached for #1046's hook: a
+ * household with nothing waiting plays the same beats, for the same length,
+ * with nothing lit for the ones missing — chapter 1's own rule for a
+ * household alone in its sky, applied here to a household alone in its inbox.
  *
  * THE "ADD" BUTTON. The mockup presses a demo review card's own "Add to
  * orbit" button. The real one is `.receipt .actions button.yes`
@@ -76,12 +71,13 @@ export const SELECTORS = Object.freeze({
     /** Home's own door to the inbox — always rendered, mail waiting or not. */
     orb: ".inbox-orb",
     /** What the relay has already turned into orbit items. */
-    filed: ".lanes .lane.filed",
-    /** Arrivals waiting on a member's own say-so — the middle of the three,
-     *  addressed by DOM position since nothing else names it. */
-    review: ".lanes .lane:nth-of-type(2)",
-    /** Still being read, or failed outright — the third of the three. */
-    reading: ".lanes .lane:nth-of-type(3)",
+    filed: ".column .group.filed",
+    /** Arrivals waiting on a member's own say-so (#2086: its own section of
+     *  the one column; with nothing waiting, the section holding the slot). */
+    review: ".column .g-review",
+    /** Still being read (#2086: its own section, drawn only when there is
+     *  one; failed messages are the section after it). */
+    reading: ".column .g-reading",
     /** The one real "add to orbit" control, inside whichever receipt is
      *  waiting for review; absent on a household with nothing pending. */
     add: ".receipt .actions button.yes",
@@ -155,26 +151,18 @@ export default {
        as the pocket's /create in chapter 2. Without this the first lane was
        named against an empty page: no ring, and its label at the screen's
        centre. */
-    if (pocket) await waitForReal(".pki-lane, .pki-quiet");
+    if (pocket) await waitForReal(".pki-lane");
 
-    /* The three lanes, read out by name. Desk order: filed, review, reading
-       (the mockup's own). Pocket order: review, reading, filed — the page's
-       own order (#1083 §6), one scroll down; the labels are pictures, not
-       script, so the transcript is unchanged either way. A household with
-       nothing waiting has no lanes at all, so every one of these is
+    /* The three parts, read out by name, in the page's own order on desk and
+       pocket alike (#2086): review, reading, filed. The labels are pictures,
+       not script. A part the page does not draw (no one still reading) is
        optional: the same beats play, nothing lights. */
     /** @type {{ id: string, label: string, sel: string, side: "left" | "right" | "top" | "bottom" }[]} */
-    const lanes = pocket
-      ? [
-          { id: "review", label: "For your review", sel: S.review, side: "bottom" },
-          { id: "reading", label: "Still reading", sel: S.reading, side: "top" },
-          { id: "filed", label: "Filed", sel: S.filed, side: "bottom" },
-        ]
-      : [
-          { id: "filed", label: "Filed", sel: S.filed, side: "bottom" },
-          { id: "review", label: "For your review", sel: S.review, side: "bottom" },
-          { id: "reading", label: "Still reading", sel: S.reading, side: "top" },
-        ];
+    const lanes = [
+      { id: "review", label: "For your review", sel: S.review, side: "bottom" },
+      { id: "reading", label: "Still reading", sel: S.reading, side: "top" },
+      { id: "filed", label: "Filed", sel: S.filed, side: "bottom" },
+    ];
     for (const lane of lanes) {
       const c = ctl({ sel: lane.sel, radius: pocket ? 16 : 14, optional: true });
       await goto(c, { willPress: false });

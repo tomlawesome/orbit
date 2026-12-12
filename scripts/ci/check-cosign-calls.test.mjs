@@ -785,7 +785,7 @@ describe("includes from other projects are never fetched or scanned (#1843, owne
       assert.equal(lines.length, 3, `expected 3 not-scanned lines, got:\n${result.stdout}${result.stderr}`);
       const expected = [
         ["c93bc8e78bf5807b8f2c2f5d7c13784f4a54746d", "scripts/private-details/ci-template.yml"],
-        ["f950d7d9abc28838e6d1353da8c9663f9ecb27b7", "scripts/backmerge-skip/ci-template.yml"],
+        ["01b40b582aafd54aac334fa009f1affc6e9c9a39", "scripts/backmerge-skip/ci-template.yml"],
         ["1dca70057bd93f68ded22c6b159f315c987c1663", "scripts/dev-landing/ci-template.yml"],
       ];
       for (const [ref, file] of expected) {

@@ -201,7 +201,7 @@ async function fromLine(filed) {
   flushSync();
   await FLUSH();
   flushSync();
-  const row = document.querySelector(".inbox-page .lane.filed a.item");
+  const row = document.querySelector(".inbox-page .column > .filed a.item");
   expect(row, "the filed entry is on screen").not.toBeNull();
   return (row?.querySelector(".flex span")?.textContent ?? "").replace(/\s+/g, " ").trim();
 }
