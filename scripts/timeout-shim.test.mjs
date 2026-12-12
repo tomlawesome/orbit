@@ -3,6 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -56,7 +57,7 @@ function rig() {
   return { dir, fake, run, alive };
 }
 
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 describe("#2039 chunk 5: the shim contract", () => {
   it("the shim script exists and is executable", () => {
@@ -225,7 +226,7 @@ describe("#2039 chunk 5: repair-owner-fixtures ends a hung child through the shi
     const stubs = mkdtempSync(join(tmpdir(), "orbit-owner-hung-bin-"));
     writeFileSync(join(stubs, "docker"), `#!/bin/sh\n: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-docker.$ORBIT_TIMEOUT_SHIM_CALL"\nexec sleep infinity\n`);
     chmodSync(join(stubs, "docker"), 0o755);
-    const result = runOwner(targetDir, { shims, fakeBin: stubs, state: { db: "running", app: "running" }, capSeconds: 8, env: { ORBIT_TIMEOUT_SHIM_DIR: markers, ORBIT_REPAIR_OWNER_STEP_TIMEOUT: "2" } });
+    const result = runOwner(targetDir, { shims, fakeBin: stubs, state: { db: "running", app: "running" }, env: { ORBIT_TIMEOUT_SHIM_DIR: markers, ORBIT_REPAIR_OWNER_STEP_TIMEOUT: "2" } });
     const fired = shimFired(markers);
     expect(fired.length, "the shim ended no call on a marker").toBeGreaterThan(0);
     expect(fired[0].command, "the first call the shim ended is not the docker availability probe").toMatch(/^docker ps -a$/u);

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { makeFixture, prepareRepair, scratchDir } from "./repair-test-harness.mjs";
 
 // Folders and a runner shared by the #1857 and #1858 tests: one deployment folder for each repair action that
@@ -117,26 +118,36 @@ export const ACTIONS = {
 
 const timeoutBinary = real("timeout") || "/usr/bin/timeout";
 
+// Hang guard (#2039, owner answer 85a): runOwner uses the house guard, not a per-call cap, because a short cap
+// fails working runs on a loaded host. A breaker stops one real hang from costing one guard per case.
+// `guardSeconds` is test-only: it shortens the outer guard so the helper's own test proves a hang in seconds.
+let hangGuardHit = false;
+
 /**
  * Runs `repair.sh --execute --safe-only` with "y" confirmed. `state` is prepareRepair's options (fake docker
- * state); `fakeBin` goes first on PATH; `shims.env` carries the simulated root. The run is capped at `capSeconds`
- * (the whole process group is killed after it).
+ * state); `fakeBin` goes first on PATH; `shims.env` carries the simulated root. The run is killed (whole process
+ * group) after the house hang guard, PROCESS_DEADLINE_MS.
  */
-export function runOwner(targetDir, { shims, state = {}, fakeBin = null, env = {}, imported = true, capSeconds = 25, args = ["--execute", "--safe-only"], input = "y\n" } = {}) {
+export function runOwner(targetDir, { shims, state = {}, fakeBin = null, env = {}, imported = true, capSeconds, guardSeconds, args = ["--execute", "--safe-only"], input = "y\n" } = {}) {
+  if (capSeconds !== undefined) throw new Error("runOwner: capSeconds was removed; the run uses the house hang guard (#2039)");
+  if (hangGuardHit) throw new Error("runOwner: an earlier run in this file hit the hang guard; not started");
+  const guard = guardSeconds ?? PROCESS_DEADLINE_MS / 1000;
   const options = { ...state, ...(imported ? { mailStatus: "mail-sending source=imported imported-from-environment=true" } : {}), env: { ...shims.env, ...env } };
   const { merged, decorate } = prepareRepair(targetDir, options);
   if (fakeBin) merged.PATH = `${fakeBin}:${merged.PATH}`;
-  const result = spawnSync(timeoutBinary, ["-k", "2", String(capSeconds), "bash", join(targetDir, "scripts", "repair.sh"), ...args], {
+  const result = spawnSync(timeoutBinary, ["-k", "2", String(guard), "bash", join(targetDir, "scripts", "repair.sh"), ...args], {
     cwd: targetDir,
     encoding: "utf8",
     input,
     env: merged,
-    timeout: (capSeconds + 15) * 1000,
+    timeout: guardSeconds === undefined ? PROCESS_TEST_TIMEOUT_MS : (guardSeconds + 15) * 1000,
     killSignal: "SIGKILL",
     maxBuffer: 64 * 1024 * 1024,
   });
+  const hung = result.status === 124 || result.status === 137 || result.status === null;
+  if (hung) hangGuardHit = true;
   const decorated = decorate({ status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" });
-  return { ...decorated, hung: result.status === 124 || result.status === 137 || result.status === null };
+  return { ...decorated, hung };
 }
 
 export function mkdirp(path, mode = 0o700) {

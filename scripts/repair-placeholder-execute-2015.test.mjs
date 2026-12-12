@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { RUNNING, STOPPED, runOwner } from "./repair-owner-fixtures.mjs";
 import { UID, privShims, realTool } from "./repair-priv-shims.mjs";
@@ -9,7 +10,7 @@ import { composeUpCalls, makeFixture, runRepair, runRepairBetweenPlanAndExecute,
 // Issue #2015, design ruling section 4 and tests E1-E7, with the owner's answer O1a (note 84196):
 // restore-secret-placeholder joins the stage-one safe batch. Written from the ruling, not from repair.sh.
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const OFF = ["ORBIT_AUTH_OIDC=false"];
 const DONE_LINE = "execute action=restore-secret-placeholder resolves=secret-placeholder-missing result=done";
