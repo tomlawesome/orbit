@@ -670,7 +670,9 @@ set -Eeuo pipefail
 #     plans manual instead. Planned only when every start-services
 #     precondition holds (#1804); otherwise folder-moved is planned manual,
 #     naming the first blocker. At execution it checks the restore journal and
-#     the backup/restore lock again, as do_start_services does, and a failed
+#     the backup/restore lock again, as do_start_services does, refuses as
+#     it does when the app container's image is not the one ORBIT_IMAGE
+#     names (#2102: --force-recreate would switch versions), and a failed
 #     recreate prints one bounded `Docker said:` line on stderr.
 #
 #   retire-smtp-lines            <- smtp-lines-retirable (#1817)
@@ -6603,6 +6605,13 @@ do_retire_smtp_lines() {
     smtp_confirm_or_keep
     release_backup_restore_lock
     return 0
+  fi
+  # #2102: the up below must not switch versions; a resumed run meets it too.
+  if ! start_image_proof_ok; then
+    release_backup_restore_lock
+    printf 'Orbit repair: retire-smtp-lines refused, nothing was changed: %s.\n' \
+      "the app container was not made from the image ORBIT_IMAGE in .env-orbit names, or repair could not compare the two; a start would switch Orbit to another version, so update instead" >&2
+    return 1
   fi
 
   retire_smtp_prepare || { release_backup_restore_lock; return 1; }
