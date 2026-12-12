@@ -1468,7 +1468,10 @@ describe("a flagged attachment and the failure mail (#1398 rework)", () => {
       expect(sent.text).not.toContain("You asked Orbit");
       expect(seen, "only the household line stays in the footer").toMatch(/run by a household/u);
       const preheader = /display:none[^>]*>([^<]*)</u.exec(html)?.[1] ?? "";
-      expect(decode(preheader), "the preheader is the body text").toBe(BODY);
+      /* The hidden preheader is the body text, then the zero-width filler
+         that keeps clients from pulling body text into the preview
+         (src/server/invitations/mail.ts, #2082). */
+      expect(decode(preheader), "the preheader is the body text").toBe(BODY + "&#847;&zwnj;&nbsp;".repeat(60));
       const button = /<a\s[^>]*href="([^"]+)"[^>]*>([^<]*)<\/a>/u.exec(html);
       expect(button && decode(button[2]!).trim(), "the button").toBe("Open your inbox");
       expect(button && decode(button[1]!), "the button links to the inbox").toMatch(/^http:\/\/127\.0\.0\.1:3000\/(?:inbox\b|\?open=inbox$)/u);
