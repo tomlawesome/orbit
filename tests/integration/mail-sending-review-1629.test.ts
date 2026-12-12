@@ -340,16 +340,27 @@ async function sendingPasswords() {
 }
 
 /** One message in review for the member, with its receipt and its review-ready mail waiting. */
+/* Each mail sits on a message in the state it is sent from: a receipt while
+   its message is still processing, a review-ready mail once its message is
+   pending review. A receipt for a message already pending review is closed
+   unsent, only the review mail going (#2081), so one message cannot carry
+   both to "sent". */
 async function seedImapNotifications(target: IntegrationFixture): Promise<string[]> {
-  const [message] = await getDb().insert(imapIngestionMessages).values({
-    mailbox: "private", mailboxUidValidity: "review-1629", mailboxUid: 1629,
-    recipientAliasSha256: "review-1629",
-    userId: target.users.member.id, householdId: target.household.id, status: "pending_review",
-    expiresAt: new Date(Date.now() + 86_400_000), receiptStatus: "pending",
-  }).returning({ id: imapIngestionMessages.id });
+  const message = async (status: "processing" | "pending_review", uid: number) => {
+    const [row] = await getDb().insert(imapIngestionMessages).values({
+      mailbox: "private", mailboxUidValidity: "review-1629", mailboxUid: uid,
+      recipientAliasSha256: `review-1629-${uid}`,
+      userId: target.users.member.id, householdId: target.household.id, status,
+      expiresAt: new Date(Date.now() + 86_400_000),
+      receiptStatus: status === "pending_review" ? "pending" : "processing",
+    }).returning({ id: imapIngestionMessages.id });
+    return row.id;
+  };
+  const processing = await message("processing", 1629);
+  const pendingReview = await message("pending_review", 1630);
   const rows = await getDb().insert(imapNotificationDeliveries).values([
-    { messageId: message.id, userId: target.users.member.id, kind: "receipt" as const },
-    { messageId: message.id, userId: target.users.member.id, kind: "review_ready" as const },
+    { messageId: processing, userId: target.users.member.id, kind: "receipt" as const },
+    { messageId: pendingReview, userId: target.users.member.id, kind: "review_ready" as const },
   ]).returning({ id: imapNotificationDeliveries.id });
   return rows.map((row) => row.id);
 }

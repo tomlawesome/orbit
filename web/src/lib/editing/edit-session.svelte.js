@@ -73,8 +73,8 @@ export class EditSession {
    * }} options  `save` sends the edits and reads the item again; it throws
    *   the server's refusal. `onchoose` hears a chooser opening, so the
    *   screen can put the preview away (one card beside at a time).
-   *   `settingsDays` says the member's Settings days, 1 and up, or none when
-   *   they are not known.
+   *   `settingsDays` says the member's Settings days, an "on the day" 0
+   *   included, or none when they are not known.
    */
   constructor({ save, onchoose = () => {}, settingsDays = () => [] }) {
     this.#save = save;
@@ -164,7 +164,8 @@ export class EditSession {
   /**
    * A reminder day pressed (#2084): it toggles from what is lit, so a blank
    * item starts from the member's Settings days, which become its own. The
-   * card stays standing.
+   * whole pair carries over, an "on the day" 0 too, so that warning is not
+   * lost by the first press. The card stays standing.
    * @param {import('./item-draft.js').Draft} draft @param {number} day
    */
   #toggleDay(draft, day) {

@@ -11,7 +11,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS, processWatchdog } from "./process-budget.mjs";
 import { baseEnvironment, installScript, makeFakeBin, readOptional, scratchDir, treeSnapshot } from "./install-test-support.mjs";
-import { NEW_IMAGE, NOT_READY, callLines, composeRest, envImage, isUpdateUp, recordWrites, restoreRuns, updateEnv } from "./install-update-1987-fixture.mjs";
+import { NEW_BUILD_STOPPED, NEW_IMAGE, callLines, composeRest, envImage, isUpdateUp, recordWrites, restoreRuns, updateEnv } from "./install-update-1987-fixture.mjs";
 import { buildInterruptedTemplate, readRecord, restoreCalls, stoppedFolder, writeRecord } from "./install-update-1988-fixture.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 3, hookTimeout: PROCESS_TEST_TIMEOUT_MS * 3 });
@@ -45,7 +45,7 @@ function runSignalThenYes(folder, signal) {
   const stateDir = scratchDir("state-2034b");
   const logDir = scratchDir("log-2034b");
   const mvLog = join(scratchDir("mvlog-2034b"), "mv.jsonl");
-  const environment = { ...baseEnvironment(makeFakeBin(), logDir), ...updateEnv({ TZ: "UTC", FAKE_STATE_DIR: stateDir, FAKE_MV_LOG: mvLog, ...NOT_READY }) };
+  const environment = { ...baseEnvironment(makeFakeBin(), logDir), ...updateEnv({ TZ: "UTC", FAKE_STATE_DIR: stateDir, FAKE_MV_LOG: mvLog, ...NEW_BUILD_STOPPED }) };
   return new Promise((resolve, reject) => {
     const child = spawn("script", ["-qeE", "never", "-c", `bash ${installScript} --plain --update`, "/dev/null"], { cwd: folder.dir, env: environment });
     let stdout = "";

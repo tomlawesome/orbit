@@ -2261,6 +2261,15 @@ acting:
   journal still is.
 - `recreate-services`' Compose call is bounded with `--kill-after`, as
   `start-services`' is.
+- `recreate-services` also refuses, with `start-services`' words, when the
+  app container was not made from the image `ORBIT_IMAGE` names or that
+  cannot be compared (#2102): `--force-recreate` would otherwise switch
+  Orbit to another version.
+- `retire-smtp-lines` refuses with the same words (#2102), under the lock,
+  after its confirm-only path and before it rewrites `.env-orbit`, a resumed
+  run included: its `up -d --no-build` would otherwise switch Orbit to
+  another version. The refusal releases the lock and records nothing; the
+  confirm-only path starts nothing and still completes.
 - `start-services` also reads the containers' `working_dir` labels again and
   refuses when any names another folder (gone or existing) or cannot be read
   or trusted, and refuses when the database container and volume are both

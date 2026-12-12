@@ -171,11 +171,12 @@ const CURL_STUB = [
   "done",
   "printf 'curl\\x1f' >> \"$STUB_LOG\"; printf '%s\\x1f' \"${rec[@]}\" >> \"$STUB_LOG\"; printf '\\x1e' >> \"$STUB_LOG\"",
   'if [ -n "${STUB_CURL_FAIL_URL:-}" ] && [[ "$url" == *"$STUB_CURL_FAIL_URL"* ]]; then echo "curl: (22) 404" >&2; exit 22; fi',
-  'pipelines_default=\'[{"id":7}]\'; jobs_default=\'[{"id":9001,"name":"record_image","status":"success"}]\'',
+  'pipelines_default=\'[{"id":7}]\'; jobs_default=\'[{"id":9001,"name":"record_image","status":"success"},{"id":9002,"name":"sign_evidence","status":"success"}]\'',
   'case "$url" in',
   '  *"/pipelines?sha="*) printf \'%s\' "${STUB_PIPELINES:-$pipelines_default}" ;;',
   '  *"/pipelines/"*"/jobs"*) printf \'%s\' "${STUB_JOBS:-$jobs_default}" ;;',
-  '  *".sig") [ -z "$out" ] || printf sig > "$out" ;;',
+  // Only sign_evidence (job 9002) uploads the .sig; record_image's is a 404.
+  '  *".sig") case "$url" in *"/jobs/9002/artifacts/"*) [ -z "$out" ] || printf sig > "$out" ;; *) echo "curl: (22) 404" >&2; exit 22 ;; esac ;;',
   `  *"/artifacts/"*) d='{"imageDigest":"'"$STUB_TESTED_DIGEST"'"}'; [ -z "$out" ] || printf '%s' "\${STUB_MANIFEST_BODY:-$d}" > "$out" ;;`,
   "esac",
   "exit 0",
@@ -685,7 +686,7 @@ describe("a preview push at a merge commit (#2066)", () => {
     const curls = (calls) => calls.filter((call) => call[0] === "curl");
     const urlOf = (call) => call.find((part) => part.startsWith("http")) ?? "";
 
-    it("fetches P2's manifest and .sig through its record_image job and verifies them with the unchanged verifier", () => {
+    it("fetches P2's manifest through its record_image job, its .sig through its sign_evidence job, and verifies them with the unchanged verifier", () => {
       const { result, calls, repo } = runAt("identical");
       expect(result.stderr).toBe("");
       expect(result.status).toBe(0);
@@ -693,7 +694,7 @@ describe("a preview push at a merge commit (#2066)", () => {
       const urls = curls(recorded).map(urlOf);
       expect(urls.some((u) => u.includes(`/pipelines?sha=${repo.p2}`)), JSON.stringify(urls)).toBe(true);
       expect(urls.some((u) => u.endsWith("/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json"))).toBe(true);
-      expect(urls.some((u) => u.endsWith("/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json.sig"))).toBe(true);
+      expect(urls.some((u) => u.endsWith("/jobs/9002/artifacts/.orbit-supply-chain/orbit-release-manifest.json.sig"))).toBe(true);
       const verify = recorded.find((call) => call[0] === "manifest-verify");
       expect(verify, "the manifest verifier runs").toBeDefined();
       expect(verify[1]).toContain("orbit-release-manifest.json");
@@ -742,6 +743,16 @@ describe("a preview push at a merge commit (#2066)", () => {
     ])("refuses, before tagging, when %s", (_name, env) => {
       const { result, calls } = runAt("identical", { env });
       expect(result.status).not.toBe(0);
+      expect(created(calls())).toBe(false);
+    });
+
+    it.each([
+      ["has no sign_evidence job", [{ id: 9001, name: "record_image", status: "success" }]],
+      ["has a sign_evidence job that failed", [{ id: 9001, name: "record_image", status: "success" }, { id: 9002, name: "sign_evidence", status: "failed" }]],
+    ])("refuses, naming sign_evidence, before tagging, when the pipeline %s (#2102)", (_name, jobs) => {
+      const { result, calls } = runAt("identical", { env: { STUB_JOBS: JSON.stringify(jobs) } });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("sign_evidence");
       expect(created(calls())).toBe(false);
     });
 

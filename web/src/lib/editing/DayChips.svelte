@@ -24,8 +24,10 @@
    * when the edit drawer's item has no days of its own, `settings` carries the
    * member's two Settings warnings and those days stand lit with an accent edge
    * and no fill (`data-from`): on, but not yet this item's own. A press toggles
-   * from what is lit and the parent makes those days the item's own. A 0 in the
-   * pair has no chip and is named in words only. When the pair could not be
+   * from what is lit and the parent makes those days the item's own, a 0 in the
+   * pair too. On a blank item a 0 has no chip and is named in words only; an
+   * item's own 0 stands on the scale like any non-preset day, as a cell reading
+   * "on the day", lit, with a cross that removes it. When the pair could not be
    * read nothing is lit, chips and the field are disabled, and the line offers
    * `try again`. The Add form passes no `settings` and is as it was.
    *
@@ -41,9 +43,9 @@
 
   const blank = $derived(Boolean(settings) && own.length === 0);
   const ready = $derived(!blank || settings?.state === "ready");
-  /* what is lit: the item's own days, or a blank item's Settings days (never a 0) */
+  /* what is lit: the item's own days (an own 0 included), or a blank item's Settings days (never a 0) */
   const days = $derived(blank ? (ready ? (settings?.days ?? []).filter((day) => day >= 1) : []) : own);
-  const onTheDay = $derived(blank && ready && Boolean(settings?.days.includes(0)));
+  const onTheDay = $derived(blank ? ready && Boolean(settings?.days.includes(0)) : own.includes(0));
   const extra = $derived(days.filter((day) => !REMINDER_PRESETS.includes(day)));
   const scale = $derived([...new Set([...REMINDER_PRESETS, ...extra])].sort((a, b) => a - b));
   /* the cap (#1892): at REMINDER_MAX the off chips and the field are disabled;
@@ -117,13 +119,13 @@
     // to a chip still enabled when the cap has closed the field, never the page
     if (!REMINDER_PRESETS.includes(day)) refocus(null);
   }
-  const chosen = $derived([...days].sort((a, b) => a - b));
+  const chosen = $derived(days.filter((day) => day !== 0).sort((a, b) => a - b));
   const words = $derived(
     !ready ? ""
       : chosen.length === 0 ? (onTheDay ? "on the day" : "no reminders")
       : `${chosen.length > 1 ? `${chosen.slice(0, -1).map((day) => `${day} d`).join(", ")} and ` : ""}${chosen[chosen.length - 1]} d before${onTheDay ? " · on the day" : ""}`);
-  const lands = $derived(due && chosen.length
-    ? chosen.map((day) => dayMonth(addDays(due, -day))).reverse().join(" · ")
+  const lands = $derived(due && days.length
+    ? [...days].sort((a, b) => a - b).map((day) => dayMonth(addDays(due, -day))).reverse().join(" · ")
     : "");
 </script>
 
@@ -133,9 +135,10 @@
       <button type="button" class="chip" class:nudge={nudged === day} aria-pressed={days.includes(day)} data-from={blank && days.includes(day) ? "" : undefined} disabled={!enabled(day)} data-day={day}
               tabindex={day === firstEnabled ? 0 : undefined} onclick={() => press(day)}>{day}d</button>
     {:else}
-      <button type="button" class="chip" class:nudge={nudged === day} data-extra data-day={day} aria-label={`${day}d, remove`}
+      <!-- an own 0 is the "on the day" warning: it reads so, and its cross removes it like any typed day -->
+      <button type="button" class="chip" class:nudge={nudged === day} data-extra data-day={day} aria-label={day === 0 ? "on the day, remove" : `${day}d, remove`}
               tabindex={day === firstEnabled ? 0 : undefined}
-              onclick={() => press(day)}>{day}d<span class="x" aria-hidden="true">×</span></button>
+              onclick={() => press(day)}>{day === 0 ? "on the day" : `${day}d`}<span class="x" aria-hidden="true">×</span></button>
     {/if}
   {/each}
   <div class="own" class:off={capped || !ready} class:has={typed !== ""} class:bad={voice === "refused"}>
@@ -184,6 +187,8 @@
   .chip[data-from]{background:var(--panel);color:var(--ink);border-color:color-mix(in srgb,var(--accent) 62%,var(--line))}
   /* a typed day is lit and carries its cross: turning it off is removing it */
   .chip .x{color:var(--ink-quiet);margin-left:4px}
+/* an own "on the day" takes two columns of the scale, so it reads in full on one line at the row's height (#2102) */
+.chip[data-extra][data-day="0"]{grid-column:span 2;white-space:nowrap}
   .chip.nudge{animation:nudge .4s ease both}
   @keyframes nudge{30%{transform:translateX(-3px)}60%{transform:translateX(3px)}}
   /* the field: the kit's input in chip clothes, dashed as every "add your own" target is */

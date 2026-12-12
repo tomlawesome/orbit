@@ -145,6 +145,7 @@ describe("install.sh --update: the image-ID check (#1987 decision 2)", () => {
 describe("install.sh --update: the bounds (#1987 decision 1)", () => {
   it("never ready within a 5 s bound: health-timeout, `Orbit did not report ready within 5 s`, rolled back", () => {
     const targetDir = installed();
+    // Kept NOT_READY: this test is the health-timeout path itself (#2045).
     const result = update(targetDir, NOT_READY);
     expect(result.status).toBe(1);
     const backup = expectCompleteRollback(result, APP_TIMEOUT);

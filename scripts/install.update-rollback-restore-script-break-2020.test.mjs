@@ -14,7 +14,6 @@ import { updateDetached } from "./install-update-1988-fixture.mjs";
 import {
   NEW_IMAGE,
   OLD_IMAGE,
-  answer,
   backupPathOf,
   installed,
   leftoverRecords,
@@ -27,15 +26,15 @@ import {
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 3 });
 
-const NOT_READY = { status: "starting", service: "orbit" };
+const STOPPED = { status: "exited", exitCode: 1 };
 
 describe("install.sh --update: the kept restore script and a rollback that fails after the late move (#1987, #2020)", () => {
   it("the previous build not ready after a good restore: record at health, script already aside, the next run does not restore again and finishes", () => {
     const targetDir = installed();
     rmSync(join(targetDir, "scripts", "restore.sh"));
     const first = update(targetDir, {
-      FAKE_HEALTH_ANSWERS: JSON.stringify({ [NEW_IMAGE]: [answer(503, NOT_READY)], [OLD_IMAGE]: [answer(503, NOT_READY)] }),
-      ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "5",
+      // Both builds' orbit-app exits: the update's gate and the rollback's both end at once, no readiness timeout (#2045).
+      FAKE_CONTAINERS: JSON.stringify({ "orbit-app": { status: "running", byImage: { [NEW_IMAGE]: STOPPED, [OLD_IMAGE]: STOPPED } } }),
     });
     expect(first.status).toBe(1);
     const backup = backupPathOf(first.stdout);

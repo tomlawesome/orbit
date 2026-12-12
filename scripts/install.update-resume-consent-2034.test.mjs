@@ -45,6 +45,7 @@ import { baseEnvironment, installScript, makeFakeBin, readOptional, runInstallOn
 import {
   FROM,
   NEW_IMAGE,
+  NEW_BUILD_STOPPED,
   NOT_READY,
   OLD_IMAGE,
   TO,
@@ -211,6 +212,7 @@ const fields = (line) => Object.fromEntries(line.split(" ").filter((part) => par
 
 /** `before`: the record states the cause is run from; `signalStatus`: the exit status of a stop. */
 const CAUSES = [
+  // Kept NOT_READY: this cause is the health timeout itself, its message asserted (#2045).
   { id: "not healthy in time", env: NOT_READY, what: "Orbit did not report ready within 5 s", before: ["started", "committed"] },
   { id: "a failed compose up", env: { FAKE_COMPOSE_UP_FAIL: "1" }, what: "Orbit services could not be created or started", before: ["started", "committed"] },
   { id: "a failed apply", env: { FAKE_ENGINE_EXIT: "1", FAKE_ENGINE_OUTCOME: FAILED_OUTCOME }, what: "The configuration could not be applied; nothing was changed", before: ["started"] },
@@ -539,6 +541,7 @@ describe("a rollback that restores nothing, and a fresh update, are as they were
   it("a fresh update that fails after its own `up`, on a terminal with no setting: rolled back as today from its own backup, no question, no new lines", async () => {
     const dir = installed();
     const before = folderState(dir);
+    // Kept NOT_READY: asserts the health-timeout message, `Orbit did not report ready within 5 s` (#2045).
     const result = await runInstallOnTerminal(dir, updateEnv(env({ FAKE_MV_LOG: join(scratchDir("mvlog-2034"), "mv.jsonl"), ...NOT_READY })), [], ["--plain", "--update"]);
     expect(result.status, output(result)).toBe(1);
     expect(output(result)).not.toContain(PROMPT);
@@ -553,7 +556,7 @@ describe("a rollback that restores nothing, and a fresh update, are as they were
   it("a fresh update that fails after its own `up`, no terminal, no setting: the same, unasked", () => {
     const dir = installed();
     const before = folderState(dir);
-    const result = updateDetached(dir, env(NOT_READY));
+    const result = updateDetached(dir, env(NEW_BUILD_STOPPED));
     expect(result.status).toBe(1);
     expect(restoreRuns(result)).toHaveLength(1);
     expectNotAsked(result);

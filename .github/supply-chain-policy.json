@@ -2199,8 +2199,8 @@
     {
       "name": "Orbit base image (Alpine plus Node from official signed source)",
       "tag": "ghcr.io/tomlawesome/orbit-base-image:latest",
-      "reference": "ghcr.io/tomlawesome/orbit-base-image:latest@sha256:5065e7a8d4a68570d784d1d5387faaac933a1c7536084d8deccf1b300236b667",
-      "indexDigest": "sha256:5065e7a8d4a68570d784d1d5387faaac933a1c7536084d8deccf1b300236b667",
+      "reference": "ghcr.io/tomlawesome/orbit-base-image:latest@sha256:dfc989405cba15e0974b751512255ee40257f9101625e1e7715bf6d27fbd7b0d",
+      "indexDigest": "sha256:dfc989405cba15e0974b751512255ee40257f9101625e1e7715bf6d27fbd7b0d",
       "platform": "linux/amd64",
       "locations": [
         "Dockerfile"
@@ -2210,7 +2210,7 @@
       "license": "MIT",
       "licenseSource": "https://github.com/nodejs/node/blob/main/LICENSE",
       "updateOwner": "Orbit maintainers",
-      "resolvedOn": "2026-12-01",
+      "resolvedOn": "2026-12-12",
       "reviewBy": "2027-01-31"
     },
     {
@@ -2325,7 +2325,7 @@
       "reason": "CI acceptance image built by the orbit-base-image pipeline; its digest comes from that pipeline, as the base image's does, not from a registry tag. Ships nothing to operators."
     },
     {
-      "reference": "registry.tomlawson.io/ai/orbit-base-image/signing@sha256:53e95636ca3d43654b432bbc962198f4bfe61d005a8c42d8e890db15835941ec",
+      "reference": "registry.tomlawson.io/ai/orbit-base-image/signing@sha256:2557441371c3bbce65007648e06b32c989c58475c53f2bc9fa1534a7f5fe99a4",
       "locations": [
         ".gitlab-ci.yml"
       ],

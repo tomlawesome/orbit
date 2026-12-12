@@ -39,7 +39,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 import { scratchDir as installScratch, treeSnapshot as fullSnapshot } from "./install-test-support.mjs";
-import { NOT_READY, installed } from "./install-update-1987-fixture.mjs";
+import { NEW_BUILD_STOPPED, installed } from "./install-update-1987-fixture.mjs";
 import { GUARD, GUARD_README, updateKilledAt } from "./install-update-1988-fixture.mjs";
 import { FIXTURE_IMAGE, makeFixture, repoDir, runRepair, stderrLines } from "./repair-test-harness.mjs";
 
@@ -62,7 +62,7 @@ const startingCalls = (result) => result.argv.filter((line) => /^compose\b/u.tes
 const leftBy = {};
 async function killedRollback(step, marker, env) {
   const dir = installed();
-  const run = await updateKilledAt(dir, { ...NOT_READY, FAKE_STATE_DIR: installScratch(`state-guard-${step}`), ...env }, marker);
+  const run = await updateKilledAt(dir, { ...NEW_BUILD_STOPPED, FAKE_STATE_DIR: installScratch(`state-guard-${step}`), ...env }, marker);
   expect(run.signalSent, `the rollback was killed at ${marker}`).toBe(true);
   const records = readdirSync(join(dir, "orbit-install-backups")).filter((name) => existsSync(join(dir, "orbit-install-backups", name, "update-record")));
   expect(records).toHaveLength(1);

@@ -18,7 +18,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { NOT_READY, callLines, lines, update } from "./install-update-1987-fixture.mjs";
+import { NEW_BUILD_STOPPED, callLines, lines, update } from "./install-update-1987-fixture.mjs";
 import { buildInterruptedTemplate, composeRest, orbitLines, readRecord, stoppedFolder, writeRecord } from "./install-update-1988-fixture.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 3, hookTimeout: PROCESS_TEST_TIMEOUT_MS * 3 });
@@ -74,7 +74,7 @@ describe("a known database-volume name is never erased by an empty report (#2020
 
   it("V3: the record names the volume, the apply run reports ok with an empty database-volume=, the health check fails: the rollback stops on the volume", () => {
     const { folder, volume } = shaped((name) => name);
-    const result = update(folder.dir, { ORBIT_FINISH_ROLLBACK: "yes", FAKE_OUTCOME_PATCH: JSON.stringify({ "database-volume": "" }), ...NOT_READY, FAKE_VOLUME_GONE: "1" });
+    const result = update(folder.dir, { ORBIT_FINISH_ROLLBACK: "yes", FAKE_OUTCOME_PATCH: JSON.stringify({ "database-volume": "" }), ...NEW_BUILD_STOPPED, FAKE_VOLUME_GONE: "1" });
     expectStoppedOn(result, folder, volume);
   });
 
