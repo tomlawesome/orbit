@@ -269,8 +269,10 @@ describe("#2039: the shim blocks on its command; a watcher fires the limit", () 
     mkdirSync(bin);
     writeFileSync(join(bin, "sleep"), `#!/bin/sh\necho "poll" >> '${log}'\nexec '${realSleep()}' "$@"\n`);
     chmodSync(join(bin, "sleep"), 0o755);
-    const cmd = fake("late", `. '${WAIT}'\nwait_for_path '${log}'\n: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-late.$ORBIT_TIMEOUT_SHIM_CALL"\nexec sleep infinity`);
-    const r = run(["30", cmd], { PATH: `${bin}:${process.env.PATH}` });
+    // The fake waits with the real sleep (its own PATH), so only the shim's poll writes the log: the marker is
+    // written after the shim has polled once and found nothing.
+    const cmd = fake("late", `PATH=$REAL_PATH\n. '${WAIT}'\nwait_for_path '${log}'\n: > "$ORBIT_TIMEOUT_SHIM_DIR/hung-late.$ORBIT_TIMEOUT_SHIM_CALL"\nexec sleep infinity`);
+    const r = run(["30", cmd], { PATH: `${bin}:${process.env.PATH}`, REAL_PATH: process.env.PATH });
     expect(r.status).toBe(124);
     expect(alive(), "the hung command is still running").toBe(false);
     const lines = readFileSync(join(dir, "fired.log"), "utf8").split("\n").filter(Boolean);
