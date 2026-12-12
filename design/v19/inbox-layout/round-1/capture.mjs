@@ -1,0 +1,48 @@
+// Screenshots every scene into shots/: each at two desk widths, and the
+// phone once per state (the phone is the same in every direction).
+// Run: BASE=http://localhost:<port>/v19/inbox-layout/round-1 NODE_PATH=<playwright's node_modules> node capture.mjs
+import { createRequire } from "node:module";
+import { readdirSync, mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const base = process.env.BASE;
+if (!base) throw new Error("set BASE to the round's http address");
+// ONLY=<scene name> retakes one scene
+const files = readdirSync(dir)
+  .filter((f) => /^(now|w|x)-.*\.html$/.test(f) && (!process.env.ONLY || f === process.env.ONLY + ".html"))
+  .sort();
+mkdirSync(path.join(dir, "shots"), { recursive: true });
+const sizes = [
+  { suffix: "1280", width: 1280, height: 800, scale: 1 },
+  { suffix: "1600", width: 1600, height: 1000, scale: 1 },
+  { suffix: "phone", width: 390, height: 844, scale: 2, mobile: true, only: /^now-/ },
+];
+const browser = await chromium.launch();
+let shots = 0;
+try {
+  for (const size of sizes) {
+    const ctx = await browser.newContext({
+      viewport: { width: size.width, height: size.height },
+      deviceScaleFactor: size.scale, isMobile: Boolean(size.mobile), hasTouch: Boolean(size.mobile),
+    });
+    const page = await ctx.newPage();
+    for (const f of files) {
+      if (size.only && !size.only.test(f)) continue;
+      await page.goto(`${base}/${f}`, { waitUntil: "networkidle" });
+      await page.evaluate(() => document.fonts.ready);
+      // mid-signal, so the dish shows its rings
+      await page.waitForTimeout(1400);
+      const name = size.mobile ? f.replace(/^now-/, "phone-").replace(".html", "") : `${f.replace(".html", "")}-${size.suffix}`;
+      await page.screenshot({ path: path.join(dir, "shots", `${name}.png`), fullPage: true });
+      shots++;
+    }
+    await ctx.close();
+  }
+} finally {
+  await browser.close();
+}
+console.log(`${shots} shots`);

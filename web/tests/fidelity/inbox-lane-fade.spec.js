@@ -34,7 +34,7 @@ test("inbox lane headings stay visible after a client-side navigation from home"
 
   /* The Filed lane always renders once the queue view has landed (it is not
      behind an {#if view.filed.length}), so it is the stable target. */
-  const filedGroup = page.locator(".lane.filed .group");
+  const filedGroup = page.locator(".column > .filed");
   await expect(filedGroup, "#1050: the Filed lane's wrapper must not inherit home's opacity:0 fade-in").toHaveCSS(
     "opacity",
     "1",
