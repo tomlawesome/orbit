@@ -31,7 +31,6 @@ vi.mock("../../web/src/routes/home/home.behaviour.js", () => ({
 
 const PAGE = "routes/home/+page.svelte";
 const ITEM = "i-mot";
-const SETTINGS = "from Settings";
 /** @typedef {{ first: number | null, final: number | null } | "down" | "hold"} Pair  "hold" waits for `release()`, then answers 14 and 3 */
 
 const loader = createPageLoader("edit-reminders-day0-2102", {
@@ -160,27 +159,8 @@ const dayOf = (/** @type {Element} */ el) => { const m = /^\s*(\d+)\s*d\b/iu.exe
 /** Every day chip in the card, in drawn order. @param {Element | null} root */
 const chips = (root) => /** @type {HTMLButtonElement[]} */ ([...root?.querySelectorAll("button") ?? []].filter((one) => dayOf(one) !== null));
 const chipFor = (/** @type {Element | null} */ root, /** @type {number} */ day) => chips(root).find((one) => dayOf(one) === day) ?? null;
-/** The days lit as the item's own: filled (aria-pressed) or a typed chip, never a Settings day (data-from, which is also aria-pressed). @param {Element | null} root */
-const own = (root) => chips(root)
-  .filter((one) => !one.hasAttribute("data-from") && (one.getAttribute("aria-pressed") === "true" || one.hasAttribute("data-extra")))
-  .map((one) => /** @type {number} */ (dayOf(one))).sort((a, b) => a - b);
-/** The days wearing the Settings edge. @param {Element | null} root */
-const edged = (root) => chips(root).filter((one) => one.hasAttribute("data-from")).map((one) => /** @type {number} */ (dayOf(one))).sort((a, b) => a - b);
-const field = (/** @type {Element | null} */ root) => /** @type {HTMLInputElement | null} */ (root?.querySelector('input[inputmode="numeric"]') ?? null);
-const cardWords = () => norm(chooser()?.textContent);
 const buttonNamed = (/** @type {Element | null} */ root, /** @type {RegExp} */ name) =>
   [...root?.querySelectorAll("button") ?? []].find((one) => name.test(norm(`${one.textContent} ${one.getAttribute("aria-label") ?? ""}`))) ?? null;
-
-async function typeDay(/** @type {string} */ text) {
-  const input = field(chooser());
-  expect(input, "the card has the field for another number of days").not.toBeNull();
-  const el = /** @type {HTMLInputElement} */ (input);
-  el.value = text;
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-  await flushed();
-  el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-  await flushed();
-}
 
 /** Every command a save sent (not the dry runs), and the reminder days in each. @param {{ calls: any[] }} api */
 function savedDays(api) {
