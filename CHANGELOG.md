@@ -4,6 +4,55 @@ What changed in each Orbit release, for the people who run and use it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.11] - UNRELEASED
+
+### Added
+
+- An administrator can give or remove administrator access from the People card in Administration (#1633).
+- The People card on the desk can disable and enable an account, as the phone already could (#1957).
+- The installer menu has a Configure entry that changes the optional services and the document scanner as an update, with a backup taken first (#1998).
+- The 404 page shows a row of nine languages, English first, so a visitor can pick their own (#2048).
+- Before an update changes anything, it shows the deployment folder, the current and new versions and the backup it will take (#1984).
+
+### Changed
+
+- An update takes and checks its own backup before it changes anything, keeps the previous files, and puts the old version back if the new one does not become healthy (#1573, #1985, #1987).
+- An update checks there is room for its backup before it asks to start, and says how much is needed (#1986, #2001).
+- An update that was stopped part way is carried on by the next run, which goes back to an older backup only after a clear yes, and Repair will not change a folder with an unfinished update (#1988, #2034).
+- The install wizard offers only Standard and Documents; installs already running keep running (#1999).
+- The folder a rolled-back update leaves behind is offered for removal with the old undo copies, instead of asking you to check it by hand (#2000).
+- Restoring a backup made by a newer Orbit is refused at the start, with the reason, instead of only when Orbit boots (#1965).
+- The sidecar images are re-pinned: Ollama 0.40.21 (was 0.40.19) and rebuilt Node and Postgres images (#2019).
+- The "No recovery bundle exported" warning in Administration is one short line that an administrator can dismiss (#1508).
+- The scanner alert to administrators waits five minutes before it is sent, and an all-clear mail follows when the scanner answers again (#2080).
+- Error messages across Orbit say only what Orbit saw, and say so plainly when it does not know the cause (#1384).
+- The mail relay screens say what Orbit saw instead of "Orbit could not reach your relay" for every failure (#1991).
+- Adding a sending address sends its check mail at once, and the check link opens its own screen that says the check worked (#2076, #2077).
+- Settings > Planets previews a fixed example sky instead of your household's items, with the sky on the left and the rows on the right on the desk (#2078).
+- HTML mails show their words and button from the first moment, with a shorter intro and less endless motion (#2083).
+- The reminders row when editing an item offers the same day choices as the Add form and shows the days from Settings when it has none of its own (#2084).
+- The item's date is called "key date" on every screen, where review said "renews" and the item said "due" (#2087).
+- The desktop Inbox page has a new layout (#2086).
+- The sign-in page's door is updated to the site's latest version (#1497).
+
+### Fixed
+
+- Sending a setup link again after a refusal now works for an administrator who has no password (#1959).
+- On the desk, after an administrator confirms who they are, the phone's sheet no longer opens over the desk (#1981).
+- A rollback started from the installer's exit route now sees the database ready (#2035).
+- Repair no longer restores from a partial copy left by an update from an older release, and refuses when the copy does not match the folder (#2010).
+- Repair --check no longer reports a missing sign-in client secret on an install that uses local accounts (#2015).
+- Repair reports a missing push-notification key instead of calling the deployment healthy and then failing to start (#2053).
+- A start by Repair now picks up changes made to `.env-orbit` while Orbit was stopped (#2054).
+- A restart between `configure.sh` and the update no longer loads half of a new push-notification key pair (#2055).
+- The installer's scanner question shows a size instead of the setting name `CLAMAV_MEMORY_LIMIT` (#2004).
+- The door says "Orbit couldn't be reached" when nothing answered, and keeps "It's not you, it's us" for when something did (#1978).
+- A retry after a lost answer on the Create form no longer reports saved while dropping the member's edits (#1977).
+- One forwarded email no longer sends two identical "review available" mails (#2081).
+- A mail app's preview line no longer shows the decorative caption (#2082).
+- A filed Inbox entry shows the name of its document after "from" (#2085).
+- The disabled "Add to orbit" button on held mail in the desktop Inbox now looks disabled (#2088).
+
 ## [0.3.10] - 2026-12-03
 
 ### Added
