@@ -32,7 +32,8 @@ and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - HTML mails show their words and button from the first moment, with a shorter intro and less endless motion (#2083).
 - The reminders row when editing an item offers the same day choices as the Add form and shows the days from Settings when it has none of its own (#2084).
 - The item's date is called "key date" on every screen, where review said "renews" and the item said "due" (#2087).
-- The desktop Inbox page has a new layout (#2086).
+- The desktop Inbox is one centred column: your relay address in a drawer at the top, then what is waiting, then Filed; the phone Inbox has the same relay drawer (#2086).
+- Repair refuses to recreate the services or to retire the `SMTP_*` lines when the app is not running the image the folder pins, as a start already did (#2102).
 - The sign-in page's door is updated to the site's latest version (#1497).
 
 ### Fixed
@@ -51,6 +52,8 @@ and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - One forwarded email no longer sends two identical "review available" mails (#2081).
 - A mail app's preview line no longer shows the decorative caption (#2082).
 - A filed Inbox entry shows the name of its document after "from" (#2085).
+- A reminder set for the day itself is kept when you change an item's reminder days (#2102).
+- A sign-out that starts while the page is busy no longer skips past the goodbye (#1491).
 - The disabled "Add to orbit" button on held mail in the desktop Inbox now looks disabled (#2088).
 
 ## [0.3.10] - 2026-12-03
