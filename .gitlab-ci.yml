@@ -4692,6 +4692,10 @@ acceptance:
 # health-checks loopback. All cells run at once, limited only by the runner
 # (#1751, replacing #1647 39a's one lane per slot): each has its own daemon in
 # its own job container, and /builds is the runner's per-slot volume.
+# A slot holding a blocked starting release (#2113, BLOCKED_STARTING_RELEASES
+# in scripts/ci/upgrade-versions.mjs; v0.3.8 in latest-3 today) runs two hops
+# in the same job: the direct update must be refused, then the cell updates
+# through the latest-1 release (ORBIT_UPGRADE_SLOT_LATEST_1) to the candidate.
 upgrade_cell:
   stage: acceptance
   extends: .privileged_runner

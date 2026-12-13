@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -142,6 +142,29 @@ describe("BLOCKED_STARTING_RELEASES (#2113)", () => {
     expect(Array.isArray(blocked)).toBe(true);
     expect(blocked.map((entry) => entry.tag)).toEqual(["v0.3.8"]);
     expect(blocked[0].reason).toContain("#1838");
+  });
+});
+
+describe("the installer's copy of UPGRADE_FROM_COUNT (#2113)", () => {
+  // install.sh picks a refusal's stop from the window each manifest spans,
+  // blocked releases included; it cannot read this module.
+  it("is install.sh's update_path_window", () => {
+    const installer = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "install.sh"), "utf8");
+    expect(/^update_path_window=(\d+)$/mu.exec(installer)?.[1]).toBe(String(UPGRADE_FROM_COUNT));
+  });
+});
+
+describe("isBlockedStartingRelease and updateFromList (#2113)", () => {
+  it("names a blocked release and nothing else", () => {
+    expect(upgradeVersions.isBlockedStartingRelease("v0.3.8")).toBe(true);
+    for (const tag of ["v0.3.7", "v0.3.9", "v0.3.10", "", "v0.3.8-rc1"]) expect(upgradeVersions.isBlockedStartingRelease(tag)).toBe(false);
+  });
+
+  it("is the newest UPGRADE_FROM_COUNT releases minus blocked ones, the list the manifest writes", () => {
+    const releases = ["v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7"];
+    expect(upgradeVersions.updateFromList(releases)).toEqual(["v0.3.10", "v0.3.9"]);
+    expect(upgradeVersions.updateFromList(["v0.3.12", "v0.3.11", "v0.3.10", "v0.3.9"])).toEqual(["v0.3.12", "v0.3.11", "v0.3.10"]);
+    expect(upgradeVersions.updateFromList([])).toEqual([]);
   });
 });
 
@@ -362,6 +385,24 @@ describe("upgrade-versions.mjs CLI", { timeout: 60_000 }, () => {
   it("fails safe to true when only retracted and suffixed tags exist", () => {
     const repo = makeRepo({ tags: ["v0.4.0-rc.1", "v1.0.0"], after: ["docs/notes.md"] });
     expect(run(repo).env.ORBIT_UPGRADE_MATRIX).toBe("true");
+  });
+
+  describe("--is-blocked (#2113, the upgrade cell)", () => {
+    const isBlocked = (tag) => spawnSync("node", [script, "--is-blocked", tag], { encoding: "utf8" });
+
+    it("exits 0 and prints the reason for a blocked starting release", () => {
+      const result = isBlocked("v0.3.8");
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain("#1838");
+    });
+
+    it("exits 1 and prints nothing for any other release", () => {
+      for (const tag of ["v0.3.9", "v0.3.10", ""]) {
+        const result = isBlocked(tag);
+        expect(result.status).toBe(1);
+        expect(result.stdout).toBe("");
+      }
+    });
   });
 
   describe("--check-update-from (#2113)", () => {

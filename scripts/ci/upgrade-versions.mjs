@@ -14,6 +14,30 @@ import {
 // answer 40a on #1647). #1667's installer refusal reads the same constant.
 export const UPGRADE_FROM_COUNT = 3;
 
+// Blocked starting releases (#2113): a release whose own update cannot work,
+// so an update from it goes through a newer release first. Each stays in the
+// manifest's `releases` and is left out of `updateFrom`, with no older release
+// in its place; the installer then refuses it and names the stop. Not a
+// retraction: retracted tags leave both lists (scripts/retracted-tags.json).
+export const BLOCKED_STARTING_RELEASES = Object.freeze([
+  Object.freeze({
+    tag: "v0.3.8",
+    reason: "#1838: its own backup refuses every started deployment (previews/ is missing from its allow-list), so the update's backup and any rollback onto it fail",
+  }),
+]);
+
+const BLOCKED_TAGS = new Set(BLOCKED_STARTING_RELEASES.map(({ tag }) => tag));
+
+/** Whether an update may not start from this release (#2113). */
+export function isBlockedStartingRelease(tag) {
+  return BLOCKED_TAGS.has(tag);
+}
+
+/** The manifest's updateFrom: the newest UPGRADE_FROM_COUNT releases minus blocked ones (#1667, #2113). */
+export function updateFromList(releases) {
+  return releases.slice(0, UPGRADE_FROM_COUNT).filter((tag) => !isBlockedStartingRelease(tag));
+}
+
 // Paths whose change can alter what an update does (#1661). Matched like
 // classify-changed-paths.mjs: anchored regexes over repo-relative paths.
 export const UPGRADE_MATRIX_PATTERNS = Object.freeze([
@@ -63,7 +87,7 @@ function changedSince(tag) {
 export function manifestListLines(releases) {
   const quote = (list) => `[${list.map((tag) => `"${tag}"`).join(", ")}]`;
   return [
-    `  "updateFrom": ${quote(releases.slice(0, UPGRADE_FROM_COUNT))},`,
+    `  "updateFrom": ${quote(updateFromList(releases))},`,
     `  "releases": ${quote(releases)},`,
   ];
 }
@@ -78,17 +102,19 @@ function printManifestLists() {
   process.stdout.write(`${manifestListLines(releases).join("\n")}\n`);
 }
 
-/** `--check-update-from <manifest>`: the signed `updateFrom` must be the newest releases now (promote_stable). */
+/** `--check-update-from <manifest>`: the signed `updateFrom` must be the newest releases now, minus blocked ones (promote_stable). */
 function checkUpdateFrom(manifestPath) {
   const repositoryRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
-  const expected = stableReleases({
-    tags: repositoryTags(process.cwd()),
-    retractedTags: retractedTagList(repositoryRoot),
-  }).slice(0, UPGRADE_FROM_COUNT);
+  const expected = updateFromList(
+    stableReleases({
+      tags: repositoryTags(process.cwd()),
+      retractedTags: retractedTagList(repositoryRoot),
+    }),
+  );
   const { updateFrom } = JSON.parse(readFileSync(manifestPath, "utf8"));
   if (!Array.isArray(updateFrom) || updateFrom.join() !== expected.join()) {
     process.stderr.write(
-      `the release manifest's updateFrom (${JSON.stringify(updateFrom ?? null)}) is not the newest stable releases now (${JSON.stringify(expected)}); the tag set moved after the manifest was signed\n`,
+      `the release manifest's updateFrom (${JSON.stringify(updateFrom ?? null)}) is not the newest stable releases now, less any blocked starting release (${JSON.stringify(expected)}); the tag set or the blocked list moved after the manifest was signed\n`,
     );
     process.exitCode = 1;
   }
@@ -98,6 +124,13 @@ function runCli() {
   const [flag, manifestPath] = process.argv.slice(2);
   if (flag === "--manifest-lists") return printManifestLists();
   if (flag === "--check-update-from") return checkUpdateFrom(manifestPath);
+  // `--is-blocked <tag>` (#2113, the upgrade cell): exit 0 and print the reason when blocked, else exit 1.
+  if (flag === "--is-blocked") {
+    const entry = BLOCKED_STARTING_RELEASES.find(({ tag }) => tag === manifestPath);
+    if (entry) process.stdout.write(`${entry.reason}\n`);
+    process.exitCode = entry ? 0 : 1;
+    return;
+  }
   const repositoryRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
   const retractedTags = retractedTagList(repositoryRoot);
   let tags = [];

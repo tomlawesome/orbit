@@ -6107,13 +6107,24 @@ manifest_digest="$(manifest_field "$release_manifest_path" digest)"
 [[ "$manifest_digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
   fail "The release manifest names no valid image digest."
 
-# Update path (#1667): an update may start only from the manifest's last
-# `updateFrom` releases, so every path the installer allows is one the
-# upgrade matrix tests. The lists are in the signed manifest, so this reads
-# no tags; it refuses before anything is pulled or changed.
+# Update path (#1667): an update may start only from a release the manifest's
+# `updateFrom` names, so every path the installer allows is one the upgrade
+# matrix tests. The lists are in the signed manifest, so this reads no tags; it
+# refuses before anything is pulled or changed. Membership decides, not a
+# position in `releases`: a blocked starting release (#2113) is kept in
+# `releases` but left out of `updateFrom`, so `updateFrom` need not be a
+# leading slice of `releases`.
+#
+# update_path_window is UPGRADE_FROM_COUNT (scripts/ci/upgrade-versions.mjs;
+# a test fails when they differ): how many of the newest releases each
+# manifest's window spans, blocked ones included. It only picks the stop a
+# refusal names, never what is allowed: a release among the newest
+# update_path_window that `updateFrom` leaves out is blocked, and the stop is
+# the newest `updateFrom` release whose own window held the installed one.
+update_path_window=3
 semver_pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 check_update_path() {
-  local target installed entry index=-1 i
+  local target installed entry index=-1 i stop='' from
   local -a window releases
   # Installed before means an applied stamp, as the engine's
   # environmentHasAppliedStamp reads it: configure.sh alone writes ORBIT_IMAGE
@@ -6153,8 +6164,30 @@ check_update_path() {
   if [[ "$target" =~ $semver_pattern && "$(printf '%s\n%s\n' "$installed" "$target" | sort -V | tail -n1)" == "$installed" ]]; then
     fail_with update-path abort "This install is on ${installed}, which is newer than ${target}; the installer does not downgrade."
   fi
-  ((index < ${#window[@]})) ||
-    fail_with update-path abort "This install is on ${installed}. Update to ${releases[index - ${#window[@]}]} first, then to ${target}."
+  for entry in "${window[@]}"; do [[ "$entry" != "$installed" ]] || return 0; done
+  # Refused. The stop: the newest updateFrom release at most update_path_window
+  # releases newer than the installed one, so the first hop is inside the
+  # stop's own window and the second is in updateFrom.
+  from=$((index > update_path_window ? index - update_path_window : 0))
+  for ((i = from; i < index; i++)); do
+    for entry in "${window[@]}"; do [[ "${releases[i]}" != "$entry" ]] || stop="${releases[i]}"; done
+    [[ -z "$stop" ]] || break
+  done
+  if ((index < update_path_window)); then
+    # Among the newest releases but left out of updateFrom: blocked (#2113).
+    [[ -n "$stop" ]] ||
+      fail_with update-path abort "This install is on ${installed}. It cannot update straight to ${target}, and the release manifest names no release to update to first."
+    fail_with update-path abort "This install is on ${installed}. It cannot update straight to ${target}: update to ${stop} first with ORBIT_VERSION=${stop} ./update.sh from this folder, then to ${target}."
+  fi
+  if [[ -z "$stop" ]]; then
+    # Too far back for any updateFrom release: the first hop is the release
+    # exactly the window ahead, or the next older one that is not blocked.
+    for ((i = from; i < index; i++)); do
+      ((i < update_path_window)) || { stop="${releases[i]}" && break; }
+    done
+    [[ -n "$stop" ]] || stop="${releases[from]}"
+  fi
+  fail_with update-path abort "This install is on ${installed}. Update to ${stop} first, then to ${target}."
 }
 
 # Update readiness (#1779, note 58520 B; guarantee 69). Pattern: expand ->

@@ -34,6 +34,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parseVersion } from "./calculate-version.mjs";
+import { isBlockedStartingRelease } from "./ci/upgrade-versions.mjs";
 import { EXIT_ONLY_PACKAGE_UPDATES, PACKAGE_UPDATE_MARKER } from "./sidecar-pins.mjs";
 import { FETCH_TIMEOUT_MS, MAX_JSON_BYTES, errorText, fetchJson } from "./bounded-fetch.mjs";
 import { CI_COMPOSE_FILES, browserUnreachable, composeServiceChange } from "./classify-changed-paths.mjs";
@@ -153,10 +154,13 @@ function checkUpgradeMatrix(state) {
     problems.push("ORBIT_UPGRADE_LAUNCHER is false, so upgrade_cell_launcher would SKIP: set it back to true");
   }
   const updateFrom = Array.isArray(state.updateFrom) ? state.updateFrom : [];
-  const newest = Array.isArray(state.newestStable) ? state.newestStable : [];
-  if (newest.length === 0 || updateFrom.join() !== newest.join()) {
+  // The newest stable tags less any blocked starting release (#2113), which
+  // updateFrom leaves out with no older release in its place.
+  const newestStable = Array.isArray(state.newestStable) ? state.newestStable : [];
+  const newest = newestStable.filter((tag) => !isBlockedStartingRelease(tag));
+  if (newestStable.length === 0 || updateFrom.join() !== newest.join()) {
     problems.push(
-      `updateFrom ${JSON.stringify(updateFrom)} is not the newest stable tags ${JSON.stringify(newest)}: fetch every tag (git fetch --tags) and check scripts/retracted-tags.json`,
+      `updateFrom ${JSON.stringify(updateFrom)} is not the newest stable tags less blocked starting releases ${JSON.stringify(newest)}: fetch every tag (git fetch --tags), and check scripts/retracted-tags.json and BLOCKED_STARTING_RELEASES in scripts/ci/upgrade-versions.mjs`,
     );
   }
   return problems.length === 0

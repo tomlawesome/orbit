@@ -925,8 +925,8 @@ fixed. Its last log line says what failed:
 upgrade-cell FAIL version=v0.3.4 shape=mail step=update assertion=preflight-accepted detail="..."
 ```
 
-Read the version, the shape, the step (`install`, `seed`, `shape`, `update` or
-`assert`) and the assertion. The same line is in the cell's
+Read the version, the shape, the step (`install`, `seed`, `shape`, `update`,
+`stop` (a blocked release's first hop, below) or `assert`) and the assertion. The same line is in the cell's
 `upgrade-cells/<slot>-<shape>.line` artefact and is the JUnit failure message.
 To reproduce, run `scripts/ci/upgrade-cell.sh` with the environment shown in
 the job (`SLOT`, `SHAPE` and the `ORBIT_UPGRADE_*` values from `classify.env`).
@@ -942,15 +942,48 @@ cannot be read, the matrix runs.
 ### The release list
 
 The release manifest carries two fields, `updateFrom` (the last three stable
-releases) and `releases` (all stable releases), newest first. They are written
-from the same `stableReleases()` list the matrix uses (#1667), and the
-installer refuses an update from further back than `updateFrom` and names the
-release to update to first. Retracted tags are in neither list. `record_image`
-needs the tags fetched to write them. `promote_stable` downloads the signed
-manifest of the build it promotes (the newest `record_image` copy on the tested
-branch, or on a hotfix the tested commit's), checks its signature, requires its
-`imageDigest` to be the promoted digest, and refuses when its `updateFrom`
-is no longer the newest three stable tags, or when the manifest cannot be had.
+releases, less any blocked starting release) and `releases` (all stable
+releases), newest first. They are written from the same `stableReleases()`
+list the matrix uses (#1667), and the installer allows an update only from a
+release `updateFrom` names; it refuses any other and names the release to
+update to first. Retracted tags are in neither list. `record_image` needs the
+tags fetched to write them. `promote_stable` downloads the signed manifest of
+the build it promotes (the newest `record_image` copy on the tested branch, or
+on a hotfix the tested commit's), checks its signature, requires its
+`imageDigest` to be the promoted digest, and refuses when its `updateFrom` is
+no longer the newest three stable tags less blocked ones, or when the manifest
+cannot be had. `release-readiness.mjs`'s upgrade-matrix check compares the
+same way.
+
+### Blocked starting releases (required upgrade stops)
+
+A release whose own update cannot work is a blocked starting release, listed
+with its reason in `BLOCKED_STARTING_RELEASES` in
+`scripts/ci/upgrade-versions.mjs` (#2113). Today that is v0.3.8: its own backup
+refuses every started deployment (#1838), and from v0.3.11 an update takes a
+backup first, so no update from it, and no rollback onto it, can work. A
+blocked release stays in `releases` and is left out of `updateFrom`, with no
+older release in its place: v0.3.11's `updateFrom` is v0.3.10 and v0.3.9. It
+is not a retraction and does not go in `scripts/retracted-tags.json`.
+
+The installer refuses an update from a blocked release before anything is
+pulled or changed, with a non-zero exit, and names the stop and its command:
+on v0.3.8, `ORBIT_VERSION=v0.3.10 ./update.sh` first, then the update to the
+new release. The stop for any refused release is the newest `updateFrom`
+release whose own window (three releases, blocked ones included) held it, so
+v0.3.7 also goes through v0.3.10 and v0.3.6 through v0.3.9; a blocked release
+is never named as a stop.
+
+While a blocked release is in the last three, its `latest-3` cells have two
+hops: the candidate's direct update must be refused with nothing changed, the
+old release still running and its data readable, and naming the stop's
+command; then the stop's own installer updates to the stop (the `latest-1`
+release, pinned with `ORBIT_CHANNEL=<tag>` as the old install is); then the
+candidate updates as in every other cell. Their failures report
+`step=update` (`direct-update-refused`, `refusal-names-stop`,
+`refusal-changed-nothing`, `refusal-left-app-running`) or `step=stop`
+(`stop-tree-fetched` is `step=install`; `stop-update-exited-0`,
+`stop-version-applied`). The `latest-1` and `latest-2` cells are unchanged.
 `ORBIT_PROMOTE_SKIP_UPDATE_PATH=1` skips the check for local runs and tests
 only; CI never sets it.
 
