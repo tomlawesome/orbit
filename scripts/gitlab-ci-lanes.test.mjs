@@ -2531,6 +2531,23 @@ describe("upgrade matrix wiring (#1665)", () => {
     expect(files.map((file) => file.replace(/\.sh$/u, "")).sort()).toEqual([...listed].sort());
   });
 
+  /*
+   * #2113 (Done-when 3): the rollback cell also runs for latest-3, in the same
+   * job as a second matrix value; the script skips it unless latest-3's
+   * release is blocked (upgrade-versions.mjs --is-blocked), as upgrade_cell
+   * decides its two hops. latest-1 stays the first value, with shape rollback.
+   */
+  it("runs upgrade_cell_rollback over SLOT latest-1 and latest-3, shape rollback, in one matrix entry (#2113)", () => {
+    const block = blockOf("upgrade_cell_rollback");
+    const text = withoutComments(block);
+    expect(text).toMatch(/^ {2}parallel:\n {4}matrix:\n/mu);
+    expect(text.match(/^\s+- SLOT:/gmu), "one matrix entry").toHaveLength(1);
+    expect(matrixValues(block, "SLOT")).toEqual(["latest-1", "latest-3"]);
+    expect(text).toMatch(/^\s+SHAPE: \[?rollback\]?$/mu);
+    expect(text, "SLOT comes from the matrix, not a fixed variable").not.toMatch(/^ {4}SLOT: latest-1$/mu);
+    expect(text).toMatch(/scripts\/ci\/upgrade-cell-rollback\.sh/u);
+  });
+
   it("runs the upgrade cells in parallel: upgrade_cell has no resource_group (#1751, replaces owner 39a)", () => {
     expect(blockOf("upgrade_cell")).not.toMatch(/^ {2}resource_group:/mu);
   });
@@ -2680,6 +2697,22 @@ describe("upgrade matrix wiring (#1665)", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(ranCell, "the job went on past the guard").toBe(false);
       expect(out).toContain(`upgrade-cell SKIP version=${cell.version} shape=rollback ${SKIP_REASON("9f8e7d6c")}`);
+    });
+
+    // #2113 (Done-when 3): the latest-3 rollback cell skips with its own slot's release.
+    it("upgrade_cell_rollback: UPGRADE_CELLS=skip on SLOT=latest-3 names latest-3's release, not latest-1's (#2113)", () => {
+      const cell = CELLS.upgrade_cell_rollback;
+      const { result, ranCell, out } = runGuard("upgrade_cell_rollback", cell.stop, {
+        UPGRADE_CELLS: "skip",
+        UPGRADE_CELLS_SINCE: "9f8e7d6c",
+        SLOT: "latest-3",
+        SHAPE: "rollback",
+        ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.10",
+        ORBIT_UPGRADE_SLOT_LATEST_3: "v0.3.8",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(ranCell, "the job went on past the guard").toBe(false);
+      expect(out).toContain(`upgrade-cell SKIP version=v0.3.8 shape=rollback ${SKIP_REASON("9f8e7d6c")}`);
     });
 
     it("upgrade_cell: a slot with no tag prints version=-", () => {

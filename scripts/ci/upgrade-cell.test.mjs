@@ -981,7 +981,9 @@ describe("upgrade-cell.sh: oidc stand-in provider (#1750)", () => {
  * Fakes: the candidate installer refuses while .env-orbit does not record
  * v0.3.10 (FAKE_DIRECT_ACCEPTED=1 lets it through, FAKE_REFUSAL_NO_COMMAND=1
  * drops the command, FAKE_REFUSAL_TOUCHES_ENV=1 writes .env-orbit while
- * refusing); the stop installer records ORBIT_CHANNEL as the applied version
+ * refusing; FAKE_REFUSAL_MAKES_BACKUPS / _MAKES_STAGING / _TAKES_BACKUP=1 leave
+ * an orbit-install-backups/ stamp, a .orbit-install-staging.* folder or a
+ * backups/orbit-*.tar while refusing); the stop installer records ORBIT_CHANNEL as the applied version
  * (FAKE_FAIL_STOP=1 fails, FAKE_STOP_VERSION overrides what it records).
  */
 const BLOCKED = "v0.3.8";
@@ -997,6 +999,9 @@ function blockedWorld() {
     `if [ "\${FAKE_DIRECT_ACCEPTED:-0}" != 1 ] && ! grep -qx "ORBIT_CONFIG_APPLIED_VERSION=${STOP}" "\${UPGRADE_CELL_TARGET:?}/.env-orbit" 2>/dev/null; then
   printf 'new-install %s | refused\\n' "$*" >> "$CALLS"
   [ "\${FAKE_REFUSAL_TOUCHES_ENV:-0}" != 1 ] || printf 'ORBIT_PORT=3001\\n' >> "$UPGRADE_CELL_TARGET/.env-orbit"
+  [ "\${FAKE_REFUSAL_MAKES_BACKUPS:-0}" != 1 ] || mkdir -p "$UPGRADE_CELL_TARGET/orbit-install-backups/20260102-000000/originals"
+  [ "\${FAKE_REFUSAL_MAKES_STAGING:-0}" != 1 ] || mkdir -p "$UPGRADE_CELL_TARGET/.orbit-install-staging.Xa1b2c"
+  [ "\${FAKE_REFUSAL_TAKES_BACKUP:-0}" != 1 ] || { mkdir -p "$UPGRADE_CELL_TARGET/backups"; printf 'bundle\\n' > "$UPGRADE_CELL_TARGET/backups/orbit-20260102-000000.tar"; }
   echo "phase=identity component=image state=failed reason=update-path action=abort"
   if [ "\${FAKE_REFUSAL_NO_COMMAND:-0}" = 1 ]; then
     echo "Orbit installer: This install is on ${BLOCKED}. Update to ${STOP} first, then to v0.3.11."
@@ -1208,5 +1213,91 @@ exit 1`,
     } finally {
       rmSync(generated, { force: true });
     }
+  });
+});
+
+/*
+ * #2113, the next part: the preview is checked after every hop (Done-when 2),
+ * and the direct refusal leaves no installer folders behind. The seed's
+ * readback is what checks the document and its preview; the cell runs it after
+ * the stop's hop too, as step=stop, the seed's own id winning and
+ * stop-readback-exited-0 otherwise (chosen here). A refusal that left an
+ * orbit-install-backups/ entry, a .orbit-install-staging* folder or a new
+ * backups/orbit-*.tar is refusal-changed-nothing, as a changed .env-orbit is.
+ */
+describe("upgrade-cell.sh: the preview after every hop, and a refusal that leaves nothing (#2113)", () => {
+  // A seed whose readback fails only while the folder is on the stop (after hop one, before hop two).
+  const seedFailingOnTheStop = (w, line) =>
+    exe(
+      join(w.root, "fakes", "seed.sh"),
+      `printf 'seed %s\\n' "$*" >> "$CALLS"
+if [ "$1" = readback ] && grep -qx "ORBIT_CONFIG_APPLIED_VERSION=${STOP}" "$2/.env-orbit" 2>/dev/null; then
+  ${line}
+  exit 1
+fi
+exit 0`,
+    );
+
+  it("reads the document and its preview back after the stop's hop, before the candidate's update", () => {
+    const w = blockedWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    const names = callLog(w).map((l) => l.split(" ").slice(0, 2).join(" "));
+    const stopAt = names.indexOf("stop-install --plain");
+    const candidateAt = names.findIndex((n, i) => i > stopAt && n === "new-install --plain");
+    expect(stopAt, names.join(" | ")).toBeGreaterThan(-1);
+    expect(candidateAt, names.join(" | ")).toBeGreaterThan(stopAt);
+    expect(names.slice(stopAt + 1, candidateAt), names.join(" | ")).toContain("seed readback");
+    // One readback after the refusal, one after the stop, one after the candidate.
+    expect(names.filter((n) => n === "seed readback")).toHaveLength(3);
+  });
+
+  it("a preview lost on the stop's hop: step=stop with the seed's id, preview-readable; the candidate never updates", () => {
+    const w = blockedWorld();
+    seedFailingOnTheStop(w, `echo "step=readback assertion=preview-readable detail=\\"the kept preview is gone\\""`);
+    const r = runCell(w);
+    blockedFail(r, w, "stop", "preview-readable");
+    expect(callLog(w).filter((l) => l.startsWith("new-install"))).toEqual(["new-install --plain --update | refused"]);
+  });
+
+  it("a readback after the stop's hop that fails with no id of its own: step=stop stop-readback-exited-0", () => {
+    const w = blockedWorld();
+    seedFailingOnTheStop(w, "echo 'readback broke'");
+    const r = runCell(w);
+    blockedFail(r, w, "stop", "stop-readback-exited-0");
+  });
+
+  it("a refusal that made orbit-install-backups/: refusal-changed-nothing, the stop never runs", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { FAKE_REFUSAL_MAKES_BACKUPS: "1" });
+    blockedFail(r, w, "update", "refusal-changed-nothing");
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+
+  it("a refusal that added a stamp to an orbit-install-backups/ the old install already had: refusal-changed-nothing", () => {
+    const w = blockedWorld();
+    const wrapped = join(w.root, "fakes", "old-install-with-folder.sh");
+    exe(
+      wrapped,
+      `mkdir -p "\${UPGRADE_CELL_TARGET:?}/orbit-install-backups/20250101-000000"
+exec "${join(w.root, "fakes", "old-install.sh")}" "$@"`,
+    );
+    const r = runCell(w, { UPGRADE_CELL_OLD_INSTALLER: wrapped, FAKE_REFUSAL_MAKES_BACKUPS: "1" });
+    blockedFail(r, w, "update", "refusal-changed-nothing");
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+
+  it("a refusal that left a .orbit-install-staging* folder: refusal-changed-nothing, the stop never runs", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { FAKE_REFUSAL_MAKES_STAGING: "1" });
+    blockedFail(r, w, "update", "refusal-changed-nothing");
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+
+  it("a refusal that took an update backup (a new backups/orbit-*.tar): refusal-changed-nothing", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { FAKE_OLD_BACKUP: "1", FAKE_REFUSAL_TAKES_BACKUP: "1" });
+    blockedFail(r, w, "update", "refusal-changed-nothing");
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
   });
 });
