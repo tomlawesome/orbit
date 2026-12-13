@@ -1081,6 +1081,10 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
 
+## scripts/install.update-signals-1987.test.mjs "install.sh --update: an interrupt after the commit runs the rollback, then exits with the signal's status (#1987 decision 9) > SIGTERM during compose up: the start runs to its end, then the rollback, exit 143"
+
+- 2026-12-13 · !1600 79b664f3d · pipeline 7394 / fast 3/5 (job 87885) · `runInstallSignalled: the child produced no output for 20000ms and was killed` after the application pull, in a 1125 s run (about 600 s usual) on a loaded runner; the change touches only scripts/test-repair-journeys.sh. Passed locally on the same commit. First sighting.
+
 ## scripts/install.update-signals-1987.test.mjs:236 "install.sh --update: held steps, found in review (#1987 decision 9) > TERM then INT during a held docker inspect of the rollback: it runs to its end, and the run exits 143, the first signal's status"
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstallSignalled: the child was still producing output 30000ms after it started and was killed`. The file rerun alone on the same code passed. First sighting.
