@@ -85,12 +85,19 @@ function changedSince(tag) {
   return output.split(/\r?\n/u).filter(Boolean);
 }
 
-/** The manifest's blockedFrom (#2113 note 86732): each blocked release still in `releases` mapped to its stop. */
+/**
+ * The manifest's blockedFrom (#2113 note 86732): each blocked release still in `releases` mapped to its stop.
+ * Throws when a stop has left `releases`: install.sh refuses every update from such a manifest, so it is never written.
+ */
 export function blockedFromMap(releases) {
   const present = new Set(releases);
-  return Object.fromEntries(
-    BLOCKED_STARTING_RELEASES.filter(({ tag }) => present.has(tag)).map(({ tag, stop }) => [tag, stop]),
-  );
+  const blocked = BLOCKED_STARTING_RELEASES.filter(({ tag }) => present.has(tag));
+  for (const { tag, stop } of blocked) {
+    if (!present.has(stop)) {
+      throw new Error(`blocked release ${tag} names stop ${stop}, which is not in releases; drop ${tag} or pick a listed stop`);
+    }
+  }
+  return Object.fromEntries(blocked.map(({ tag, stop }) => [tag, stop]));
 }
 
 /** The manifest's one-line lists (#1667) newest first, then blockedFrom on one line (#2113). */

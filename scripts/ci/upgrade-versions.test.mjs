@@ -210,9 +210,11 @@ describe("manifestListLines (#1667, #2113)", () => {
     expect(parse(manifestListLines(releases)).releases).toEqual(releases);
   });
 
+  // updateFromList alone: these releases lack v0.3.8's stop, so the writer
+  // (manifestListLines) refuses them outright (see the stop-has-left test).
   it("drops a blocked release from the middle of the window too", () => {
     const releases = ["v0.3.9", "v0.3.8", "v0.3.7", "v0.3.6"];
-    expect(parse(manifestListLines(releases)).updateFrom).toEqual(["v0.3.9", "v0.3.7"]);
+    expect(upgradeVersions.updateFromList(releases)).toEqual(["v0.3.9", "v0.3.7"]);
   });
 
   // #2113 note 86732: one line right after releases, mapping each blocked tag
