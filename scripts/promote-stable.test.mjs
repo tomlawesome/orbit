@@ -1358,6 +1358,23 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
     expect(result.status, result.stderr).toBe(0);
   });
 
+  // #2113: v0.3.8 is a blocked starting release, left out of updateFrom with
+  // no older release in its place. v1.3.0 stays newest so the calculated
+  // version is unchanged.
+  const BLOCKED_TAGS = ["v1.3.0", "v0.3.9", "v0.3.8", "v0.3.7"];
+  it("promotes when updateFrom leaves the blocked v0.3.8 out of the newest stable tags (#2113)", () => {
+    const { result, calls } = run({ stableTags: BLOCKED_TAGS.join("\n"), env: { ORBIT_RELEASE_MANIFEST: manifestWith(["v1.3.0", "v0.3.9"]) } });
+    expect(result.status, result.stderr).toBe(0);
+    expect(promoted(calls)).toBe(true);
+  });
+
+  it("refuses, before promoting anything, when updateFrom still lists the blocked v0.3.8 (#2113)", () => {
+    const { result, calls } = run({ stableTags: BLOCKED_TAGS.join("\n"), env: { ORBIT_RELEASE_MANIFEST: manifestWith(["v1.3.0", "v0.3.9", "v0.3.8"]) } });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("updateFrom");
+    expect(promoted(calls)).toBe(false);
+  });
+
   it.each([
     ["it names a tag the repository does not have (the tag set moved after signing)", () => ["v1.3.1", ...newest].slice(0, UPGRADE_FROM_COUNT)],
     ["it lists an older window", () => UPDATE_TAGS.slice(1, 1 + UPGRADE_FROM_COUNT)],

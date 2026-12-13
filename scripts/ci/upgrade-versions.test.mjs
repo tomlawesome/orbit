@@ -6,8 +6,10 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import * as upgradeVersions from "./upgrade-versions.mjs";
 import {
   UPGRADE_FROM_COUNT,
+  manifestListLines,
   stableReleases,
   upgradeMatrixNeeded,
   upgradeSlots,
@@ -125,6 +127,45 @@ describe("upgradeSlots", () => {
     const slots = upgradeSlots({ tags: many, retractedTags: [], count });
     expect(slots[`latest-${count}`]).toBe(many[many.length - count]);
     expect(slots[`latest-${count + 1}`]).toBeUndefined();
+  });
+});
+
+// #2113: v0.3.8's own backup refuses every started deployment (#1838), so
+// v0.3.8 is a blocked starting release: an update from it goes through
+// v0.3.10 first. Blocked releases are left out of updateFrom (no older release
+// takes the slot) and kept in releases. Assumed shape (the issue names no
+// identifier): an exported list BLOCKED_STARTING_RELEASES of { tag, reason }.
+describe("BLOCKED_STARTING_RELEASES (#2113)", () => {
+  it("names v0.3.8, with #1838 as the reason, and nothing else", () => {
+    // Read off the namespace so a missing export fails this case only.
+    const blocked = upgradeVersions.BLOCKED_STARTING_RELEASES;
+    expect(Array.isArray(blocked)).toBe(true);
+    expect(blocked.map((entry) => entry.tag)).toEqual(["v0.3.8"]);
+    expect(blocked[0].reason).toContain("#1838");
+  });
+});
+
+describe("manifestListLines (#1667, #2113)", () => {
+  const parse = (lines) => JSON.parse(`{${lines.join("\n").replace(/,$/u, "")}}`);
+
+  it("keeps the newest UPGRADE_FROM_COUNT releases in updateFrom when none is blocked", () => {
+    const releases = ["v0.3.7", "v0.3.6", "v0.3.5", "v0.3.4"];
+    expect(parse(manifestListLines(releases))).toEqual({ updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"], releases });
+  });
+
+  it("leaves a blocked release out of updateFrom with no older one in its place: v0.3.11's updateFrom is v0.3.10, v0.3.9", () => {
+    const releases = ["v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7", "v0.3.6"];
+    expect(parse(manifestListLines(releases)).updateFrom).toEqual(["v0.3.10", "v0.3.9"]);
+  });
+
+  it("keeps the blocked release in releases", () => {
+    const releases = ["v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7", "v0.3.6"];
+    expect(parse(manifestListLines(releases)).releases).toEqual(releases);
+  });
+
+  it("drops a blocked release from the middle of the window too", () => {
+    const releases = ["v0.3.9", "v0.3.8", "v0.3.7", "v0.3.6"];
+    expect(parse(manifestListLines(releases)).updateFrom).toEqual(["v0.3.9", "v0.3.7"]);
   });
 });
 
@@ -321,6 +362,36 @@ describe("upgrade-versions.mjs CLI", { timeout: 60_000 }, () => {
   it("fails safe to true when only retracted and suffixed tags exist", () => {
     const repo = makeRepo({ tags: ["v0.4.0-rc.1", "v1.0.0"], after: ["docs/notes.md"] });
     expect(run(repo).env.ORBIT_UPGRADE_MATRIX).toBe("true");
+  });
+
+  describe("--check-update-from (#2113)", () => {
+    function check(repo, updateFrom) {
+      const manifest = join(repo, "orbit-release-manifest.json");
+      writeFileSync(manifest, JSON.stringify({ updateFrom, releases: [] }));
+      return spawnSync("node", [script, "--check-update-from", manifest], { cwd: repo, encoding: "utf8" });
+    }
+    const blockedTags = ["v0.3.6", "v0.3.7", "v0.3.8", "v0.3.9", "v0.3.10"];
+
+    it("accepts an updateFrom that leaves the blocked v0.3.8 out", () => {
+      const result = check(makeRepo({ tags: blockedTags }), ["v0.3.10", "v0.3.9"]);
+      expect(result.status, result.stderr).toBe(0);
+    });
+
+    it("refuses an updateFrom that still lists the blocked v0.3.8", () => {
+      const result = check(makeRepo({ tags: blockedTags }), ["v0.3.10", "v0.3.9", "v0.3.8"]);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("updateFrom");
+    });
+
+    it("refuses an updateFrom that puts an older release in the blocked one's place", () => {
+      const result = check(makeRepo({ tags: blockedTags }), ["v0.3.10", "v0.3.9", "v0.3.7"]);
+      expect(result.status).not.toBe(0);
+    });
+
+    it("still accepts the newest three when none is blocked", () => {
+      const result = check(makeRepo({ tags: releaseTags }), ["v0.3.5", "v0.3.4", "v0.3.3"]);
+      expect(result.status, result.stderr).toBe(0);
+    });
   });
 
   it("fails safe to true when the diff cannot be read (not a git repository)", () => {

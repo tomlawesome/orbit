@@ -327,6 +327,23 @@ describe("check: upgrade-matrix", () => {
   it("passes when both flags are not false and updateFrom matches", async () => {
     expect(byId(await run("preview", { upgradeMatrix: matrix({ matrix: "true", launcher: "1" }) }), "upgrade-matrix").ok).toBe(true);
   });
+  // #2113: v0.3.8 is a blocked starting release, left out of updateFrom with no
+  // older release in its place. newestStable stays the newest three stable
+  // tags as git lists them; the check leaves the blocked one out itself.
+  it("passes when updateFrom leaves the blocked v0.3.8 out of the newest three (#2113)", async () => {
+    const upgradeMatrix = matrix({ updateFrom: ["v0.3.10", "v0.3.9"], newestStable: ["v0.3.10", "v0.3.9", "v0.3.8"] });
+    expect(byId(await run("preview", { upgradeMatrix }), "upgrade-matrix").ok).toBe(true);
+  });
+  it("fails when updateFrom still lists the blocked v0.3.8 (#2113)", async () => {
+    await expectFails("upgrade-matrix", "preview", {
+      upgradeMatrix: matrix({ updateFrom: ["v0.3.10", "v0.3.9", "v0.3.8"], newestStable: ["v0.3.10", "v0.3.9", "v0.3.8"] }),
+    });
+  });
+  it("fails when updateFrom puts an older release in the blocked one's place (#2113)", async () => {
+    await expectFails("upgrade-matrix", "preview", {
+      upgradeMatrix: matrix({ updateFrom: ["v0.3.10", "v0.3.9", "v0.3.7"], newestStable: ["v0.3.10", "v0.3.9", "v0.3.8"] }),
+    });
+  });
 });
 
 describe("no secret value in any message", () => {

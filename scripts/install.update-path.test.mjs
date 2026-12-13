@@ -270,6 +270,93 @@ describe("install.sh --update: write-test-manifest output (#1667)", () => {
   });
 });
 
+// A required upgrade stop (#2113): v0.3.8's own backup refuses every started
+// deployment (#1838), so v0.3.8 is a blocked starting release. The writer
+// leaves it out of updateFrom, with no older release in its place, and keeps it
+// in releases: v0.3.11's manifest has updateFrom [v0.3.10, v0.3.9]. The
+// installer judges by membership of updateFrom, not by a position in releases.
+// Written from the specification alone (issue #2113's Decided, Scope and Done
+// when sections), before the change.
+//
+// The stop for another too-old release (this file's choice; the issue says only
+// "a correct update-to-X-first message"): the newest updateFrom release at most
+// N releases newer than the installed one, where N counts every entry of
+// releases (blocked ones too) down to the oldest updateFrom entry. That is the
+// window the stop's own manifest allowed when it was cut, so the first hop is
+// allowed and the second hop is in updateFrom. It reproduces #1667's stops when
+// nothing is blocked.
+describe("install.sh --update: a blocked starting release (#2113)", () => {
+  const BLOCKED_TARGET = "v0.3.11";
+  const BLOCKED_RELEASES = ["v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7", "v0.3.6", "v0.3.5"];
+  const BLOCKED_UPDATE_FROM = ["v0.3.10", "v0.3.9"];
+  const blockedUpdate = (installed, manifestOptions = {}) =>
+    update(installed, { version: BLOCKED_TARGET, releases: BLOCKED_RELEASES, updateFrom: BLOCKED_UPDATE_FROM, ...manifestOptions });
+
+  function expectRefusedContaining(result, ...parts) {
+    expect(result.status).not.toBe(0);
+    expect(eventLines(result.stdout).filter((event) => event.startsWith(TERMINAL))).toHaveLength(1);
+    const lines = orbitLines(result.stderr);
+    expect(lines).toHaveLength(1);
+    for (const part of parts) expect(lines[0]).toContain(part);
+    expect(pulled(result)).toBe(false);
+    expect(result.calls).not.toMatch(/^docker (compose (?!version)|run |volume rm )/mu);
+  }
+
+  it("refuses v0.3.8 to v0.3.11 before any pull, naming v0.3.10 and the command ORBIT_VERSION=v0.3.10 ./update.sh", () => {
+    expectRefusedContaining(blockedUpdate("v0.3.8"), "v0.3.8", "v0.3.10", "ORBIT_VERSION=v0.3.10 ./update.sh");
+  });
+
+  it("allows v0.3.10 and v0.3.9, the releases updateFrom names", () => {
+    for (const installed of BLOCKED_UPDATE_FROM) expectNotRefused(blockedUpdate(installed));
+  });
+
+  it("names v0.3.10 as the stop for v0.3.7, which v0.3.10's own window allowed", () => {
+    // The position rule counts only updateFrom's two entries and names v0.3.9.
+    expectRefusedContaining(blockedUpdate("v0.3.7"), "This install is on v0.3.7. Update to v0.3.10 first, then to v0.3.11.");
+  });
+
+  it("names v0.3.9, never the blocked v0.3.8, as the stop for v0.3.6", () => {
+    // The position rule names releases[4 - 2], which is v0.3.8.
+    expectRefusedContaining(blockedUpdate("v0.3.6"), "This install is on v0.3.6. Update to v0.3.9 first, then to v0.3.11.");
+  });
+
+  it("never names the blocked release as a stop for any refused version", () => {
+    for (const installed of ["v0.3.7", "v0.3.6", "v0.3.5"]) {
+      const lines = orbitLines(blockedUpdate(installed).stderr);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).not.toContain("v0.3.8");
+    }
+  });
+
+  it("judges by membership when updateFrom is not a leading slice of releases: a blocked middle release", () => {
+    // Were v0.3.9 the blocked one, v0.3.11's updateFrom would be [v0.3.10, v0.3.8].
+    const options = { updateFrom: ["v0.3.10", "v0.3.8"] };
+    expectNotRefused(blockedUpdate("v0.3.8", options));
+    expectRefusedContaining(blockedUpdate("v0.3.9", options), "This install is on v0.3.9.", "v0.3.10");
+  });
+
+  it("keeps the downgrade refusal unchanged", () => {
+    // A listed release newer than the manifest's version.
+    expectRefused(
+      blockedUpdate("v0.3.10", { version: "v0.3.9" }),
+      "This install is on v0.3.10, which is newer than v0.3.9; the installer does not downgrade.",
+    );
+    // An unlisted newer release is still refused, naming it, before any pull.
+    const unlisted = blockedUpdate("v0.3.12");
+    expect(unlisted.status).not.toBe(0);
+    expect(orbitLines(unlisted.stderr)).toHaveLength(1);
+    expect(orbitLines(unlisted.stderr)[0]).toContain("v0.3.12");
+    expect(pulled(unlisted)).toBe(false);
+  });
+
+  it("keeps the refusal of a version not in releases unchanged", () => {
+    expectRefused(
+      blockedUpdate("v1.0.0"),
+      "This install is on v1.0.0, which is not a stable Orbit release this installer can update from.",
+    );
+  });
+});
+
 // Preview installs (#1678, owner decision 58a): with ORBIT_CHANNEL=preview and a
 // verified manifest whose channel is "preview", an update is allowed from any
 // earlier recorded version and never to an older one. Every other case keeps
