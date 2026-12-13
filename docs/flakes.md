@@ -766,11 +766,11 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-26 · !1497 a0971112 · pipeline 5496 / fast (job 66225) · `expected 1 to be +0` after 9.3 s in a 1656 s run on a loaded runner, one of four load failures in the job; the change (a base image re-pin) touches none of it. First sighting.
 
-## Fast job hits the 30-minute job limit on a loaded runner, no test failing (host)
+## Fast job hits the 30-minute job limit on a loaded runner, no test failing (host) (agent-infra#170)
 
 - 2026-11-26 · !1497 a0971112 · pipeline 5497 / fast (job 66247) · `job_execution_timeout` at 1807 s, no summary: 17,231 of 17,235 started tests done, none failed. Passed on retry (job 66391, 1333 s). First sighting.
 - 2026-12-06 · !1564 · fast 2/2 (job 78982) · hit the 30-minute job limit. Retried as job 79086. Evidence for the 24a condition on #2039 (limits reassessed if tests keep failing under them). Second sighting.
-- 2026-12-13 · !1600 79b664f3d and 786dd8e18 · pipeline 7405 / fast 3/5 (job 88083) · `execution took longer than 30m0s`, with shell-driven installer and repair tests timing out along the way (repair-held-1915, install.update-signals-1987, install.update-finish-rollback-1988); the other shards took 910-1333 s. Retried as job 88235. Third sighting: the heading needs an agent-infra issue (host flake), reported to the lead, because this project cannot file there.
+- 2026-12-13 · !1600 79b664f3d and 786dd8e18 · pipeline 7405 / fast 3/5 (job 88083) · `execution took longer than 30m0s`, with shell-driven installer and repair tests timing out along the way (repair-held-1915, install.update-signals-1987, install.update-finish-rollback-1988); the other shards took 910-1333 s. Retried as job 88235. Third sighting: the host cause is agent-infra#170 (admit only as many jobs as there are cores, with a CPU quota per job), now linked from the heading.
 - 2026-12-13 · !1600 786dd8e18 · pipeline 7405 / fast 4/5 (job 88084) · `job_execution_timeout` at 1824 s, with six installer-update tests failing along the way (install.update-prune-undo-copies, install.update-resume-consent-2034 and others). Retried as job 88381. Fourth sighting.
 
 ## upgrade_cell: [latest-1, mail] and [latest-1, secrets-file] hit the 8-minute job limit on a loaded runner, no step failing (host)
