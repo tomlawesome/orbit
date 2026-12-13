@@ -18,6 +18,10 @@ test's own name, which does not move with the shard.
 
 - 2026-12-13 · local, fix/2113-upgrade-stop on 334ac68d7 plus the blockedFromMap stop check · three test files with `--maxWorkers=1`, load average about 25 · `Test timed out in 60000ms` (111 s); the change does not touch the CLI path it runs. The file passed alone straight after at load 14. First sighting.
 
+## scripts/install.update-gate-1987.test.mjs "install.sh --update: healthy, then the optional phase (#1987 decision 1) > writes healthy, then removes the files copy and the record, before the optional services are waited for"
+
+- 2026-12-13 · !1601 9f8b87621 · pipeline 7401 / fast 5/5 (job 88063) · `Could not verify the existing Orbit database volume ownership; refusing to start Compose.` in a 1742 s run on a loaded runner; the change does not touch that check. The file passed locally on the same tree. First sighting.
+
 ## tests/integration/portable-archive-review-lease.test.ts "ruling 1: the heartbeat runs while one long document is being staged ... lease_renewed_at moves forward ..." (and the two ruling 9 tests after it, as a knock-on)
 
 - 2026-11-15 · !1325 dev 13eec37c · pipeline 4218 / integration 3/4 (job 51434) · timed out at 300 s on a loaded runner (job 888 s against ~500 s usual); the ruling 9 tests then failed with document_not_found. The same tree passed in pipeline 4211. First sighting.

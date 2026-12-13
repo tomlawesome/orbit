@@ -1364,16 +1364,16 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
   // #2113: v0.3.8 is a blocked starting release, left out of updateFrom with
   // no older release in its place. v1.3.0 stays newest so the calculated
   // version is unchanged.
-  const BLOCKED_TAGS = ["v1.3.0", "v0.3.9", "v0.3.8", "v0.3.7"];
+  const BLOCKED_TAGS = ["v1.3.0", "v0.3.10", "v0.3.8", "v0.3.7"];
   const BLOCKED_FROM = { "v0.3.8": "v0.3.10" };
   it("promotes when updateFrom leaves the blocked v0.3.8 out of the newest stable tags (#2113)", () => {
-    const { result, calls } = run({ stableTags: BLOCKED_TAGS.join("\n"), env: { ORBIT_RELEASE_MANIFEST: manifestWith(["v1.3.0", "v0.3.9"], false, BLOCKED_FROM) } });
+    const { result, calls } = run({ stableTags: BLOCKED_TAGS.join("\n"), env: { ORBIT_RELEASE_MANIFEST: manifestWith(["v1.3.0", "v0.3.10"], false, BLOCKED_FROM) } });
     expect(result.status, result.stderr).toBe(0);
     expect(promoted(calls)).toBe(true);
   });
 
   it("refuses, before promoting anything, when updateFrom still lists the blocked v0.3.8 (#2113)", () => {
-    const { result, calls } = run({ stableTags: BLOCKED_TAGS.join("\n"), env: { ORBIT_RELEASE_MANIFEST: manifestWith(["v1.3.0", "v0.3.9", "v0.3.8"], false, BLOCKED_FROM) } });
+    const { result, calls } = run({ stableTags: BLOCKED_TAGS.join("\n"), env: { ORBIT_RELEASE_MANIFEST: manifestWith(["v1.3.0", "v0.3.10", "v0.3.8"], false, BLOCKED_FROM) } });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("updateFrom");
     expect(promoted(calls)).toBe(false);
@@ -1382,9 +1382,9 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
   // #2113 note 86732: promotion also fails when the signed blockedFrom differs
   // from the list's stops for the blocked releases still in the tags.
   it.each([
-    ["blockedFrom is {} while v0.3.8 is a stable tag", BLOCKED_TAGS, ["v1.3.0", "v0.3.9"], {}],
-    ["blockedFrom names another stop for v0.3.8", BLOCKED_TAGS, ["v1.3.0", "v0.3.9"], { "v0.3.8": "v0.3.9" }],
-    ["blockedFrom is missing while v0.3.8 is a stable tag", BLOCKED_TAGS, ["v1.3.0", "v0.3.9"], null],
+    ["blockedFrom is {} while v0.3.8 is a stable tag", BLOCKED_TAGS, ["v1.3.0", "v0.3.10"], {}],
+    ["blockedFrom names another stop for v0.3.8", BLOCKED_TAGS, ["v1.3.0", "v0.3.10"], { "v0.3.8": "v0.3.9" }],
+    ["blockedFrom is missing while v0.3.8 is a stable tag", BLOCKED_TAGS, ["v1.3.0", "v0.3.10"], null],
     ["blockedFrom names a release the list does not block", UPDATE_TAGS, UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT), { "v1.2.6": "v1.2.8" }],
   ])("refuses, before promoting anything, when %s (#2113)", (_name, tags, updateFrom, blockedFrom) => {
     const { result, calls } = run({ stableTags: tags.join("\n"), env: { ORBIT_RELEASE_MANIFEST: manifestWith(updateFrom, false, blockedFrom) } });
