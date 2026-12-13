@@ -96,8 +96,8 @@ function goodLookups(overrides = {}) {
     upgradeMatrix: async () => ({
       matrix: "true",
       launcher: "true",
-      updateFrom: ["v0.3.8", "v0.3.7", "v0.3.6"],
-      newestStable: ["v0.3.8", "v0.3.7", "v0.3.6"],
+      updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"],
+      newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"],
     }),
     variableSet: async () => true,
     // #1953: one object, browser and fast gates settled separately.
@@ -309,8 +309,8 @@ describe("check: upgrade-matrix", () => {
   const matrix = (o) => async () => ({
     matrix: "true",
     launcher: "true",
-    updateFrom: ["v0.3.8", "v0.3.7", "v0.3.6"],
-    newestStable: ["v0.3.8", "v0.3.7", "v0.3.6"],
+    updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"],
+    newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"],
     ...o,
   });
   it("fails when ORBIT_UPGRADE_MATRIX is false", async () => {
@@ -321,7 +321,7 @@ describe("check: upgrade-matrix", () => {
   });
   it("fails when updateFrom is not the newest three stable tags", async () => {
     await expectFails("upgrade-matrix", "preview", {
-      upgradeMatrix: matrix({ updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"] }),
+      upgradeMatrix: matrix({ updateFrom: ["v0.3.6", "v0.3.5", "v0.3.4"] }),
     });
   });
   it("passes when both flags are not false and updateFrom matches", async () => {
