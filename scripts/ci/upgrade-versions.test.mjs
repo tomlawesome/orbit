@@ -245,6 +245,32 @@ describe("manifestListLines (#1667, #2113)", () => {
   });
 });
 
+// #2113 review finding: install.sh refuses every update from a manifest whose
+// blockedFrom names a stop missing from that manifest's releases, so the
+// writer must refuse to produce one.
+describe("a blocked release whose stop has left releases (#2113)", () => {
+  const stopless = ["v0.3.11", "v0.3.9", "v0.3.8", "v0.3.7"];
+
+  it("blockedFromMap throws, naming the blocked tag and the missing stop", () => {
+    expect(() => upgradeVersions.blockedFromMap(stopless)).toThrow(Error);
+    expect(() => upgradeVersions.blockedFromMap(stopless)).toThrow(/v0\.3\.8/u);
+    expect(() => upgradeVersions.blockedFromMap(stopless)).toThrow(/v0\.3\.10/u);
+  });
+
+  it("manifestListLines throws for the same releases", () => {
+    expect(() => manifestListLines(stopless)).toThrow(Error);
+  });
+
+  it("blockedFromMap maps the blocked tag to its stop when both are in releases", () => {
+    expect(upgradeVersions.blockedFromMap(["v0.3.11", "v0.3.10", "v0.3.9", "v0.3.8"])).toEqual({ "v0.3.8": "v0.3.10" });
+  });
+
+  it("blockedFromMap is {} when the blocked tag is absent, whatever else is missing", () => {
+    expect(upgradeVersions.blockedFromMap(["v0.3.11", "v0.3.10", "v0.3.9"])).toEqual({});
+    expect(upgradeVersions.blockedFromMap(["v0.3.11", "v0.3.9"])).toEqual({});
+  });
+});
+
 describe("upgradeMatrixNeeded", () => {
   const hits = [
     "scripts/install.sh",
