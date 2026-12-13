@@ -49,7 +49,20 @@ assert_smtp-lines-retired() {
 
 assert_overlay-retired() {
   local running
-  [[ ! -e $TARGET/docker-compose.mail.yml ]] || fail overlay-retired "docker-compose.mail.yml is still in the folder"
+  # One hop: the candidate's own update retires SMTP, so the file must be gone.
+  # Two hops (#2118): the stop already retired it, and the candidate lays the
+  # file again as a plain deployment asset and leaves it (install.sh's
+  # smtp_retirement_due), so there it may stay only if nothing uses it.
+  if [[ -e $TARGET/docker-compose.mail.yml ]]; then
+    [[ -n ${UPGRADE_CELL_STOP_VERSION:-} ]] || fail overlay-retired "docker-compose.mail.yml is still in the folder"
+    ! grep -qE '^COMPOSE_FILE=.*docker-compose\.mail\.yml' "$ENV_FILE" ||
+      fail overlay-retired "docker-compose.mail.yml is back after two hops and COMPOSE_FILE lists it"
+    local config_files
+    config_files=$(docker inspect orbit --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' 2>/dev/null) ||
+      fail overlay-retired "docker-compose.mail.yml is back after two hops and the app container's config_files label could not be read"
+    [[ $config_files != *docker-compose.mail.yml* ]] ||
+      fail overlay-retired "docker-compose.mail.yml is back after two hops and the app container's config_files label loads it"
+  fi
   [[ -d $TARGET/.orbit-secrets ]] || fail overlay-retired "the secrets folder is gone; only the SMTP password file should be"
   [[ ! -e $TARGET/.orbit-secrets/smtp-password && ! -L $TARGET/.orbit-secrets/smtp-password ]] ||
     fail overlay-retired ".orbit-secrets/smtp-password is still there"

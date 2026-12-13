@@ -671,7 +671,11 @@ describe.each(SHAPES)("%s shape: assert", (shape) => {
         const p = join(world.target, ".env-orbit");
         writeFileSync(p, readFileSync(p, "utf8").replace(/^COMPOSE_FILE=.*$/m, "COMPOSE_FILE=docker-compose.yml:docker-compose.mail.yml"));
         const r = run(world, "assert", TWO_HOPS);
-        failsNaming(r, /COMPOSE_FILE/);
+        // smtp-lines-retired runs first and already fails on this line; either
+        // assertion is right, as long as the cell fails naming COMPOSE_FILE.
+        expect(r.status).not.toBe(0);
+        expect(r.stdout).toMatch(/assertion=(smtp-lines-retired|overlay-retired) detail="[^"]*COMPOSE_FILE/);
+        expect(r.stdout).not.toMatch(/still in the folder/);
       });
 
       it("fails, naming SMTP_PASSWORD_FILE, when the app container's environment has it", () => {

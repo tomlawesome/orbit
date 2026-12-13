@@ -179,7 +179,9 @@ cell_stop_tree() {
 
 # cell_shape VERB: provision (step 3) and after_install (step 6); assert is cell_assert's.
 cell_shape() {
-  "$SHAPES_DIR/${SHAPE_SCRIPT:-$SHAPE}.sh" "$1" "$TARGET" "$OLD_TREE" >"$OUT" 2>&1 || fail_from_out shape shape-exited-0
+  # The stop tells a shape the update came in two hops (#2118); empty on one.
+  UPGRADE_CELL_STOP_VERSION="$STOP_VERSION" \
+    "$SHAPES_DIR/${SHAPE_SCRIPT:-$SHAPE}.sh" "$1" "$TARGET" "$OLD_TREE" >"$OUT" 2>&1 || fail_from_out shape shape-exited-0
   if [[ -f $TARGET/.env-orbit ]]; then
     local port
     port="$(sed -n 's/^ORBIT_PORT=//p' "$TARGET/.env-orbit" | tail -n 1 | tr -d "\"'\r")"
@@ -356,7 +358,8 @@ cell_assert() {
   env_image="$(sed -n 's/^ORBIT_IMAGE=//p' "$TARGET/.env-orbit" | tail -n 1)"
   [[ $running == "$want" ]] || fail assert image-is-candidate "the running container image is not the candidate's"
   [[ $env_image == "$want" ]] || fail assert image-is-candidate "ORBIT_IMAGE differs from the candidate"
-  "$SHAPES_DIR/${SHAPE_SCRIPT:-$SHAPE}.sh" assert "$TARGET" "$OLD_TREE" >"$OUT" 2>&1 || fail_from_out assert assert-exited-0
+  UPGRADE_CELL_STOP_VERSION="$STOP_VERSION" \
+    "$SHAPES_DIR/${SHAPE_SCRIPT:-$SHAPE}.sh" assert "$TARGET" "$OLD_TREE" >"$OUT" 2>&1 || fail_from_out assert assert-exited-0
   "$SEED" readback "$TARGET" "$BASE_URL" >"$OUT" 2>&1 || fail_from_out assert readback-exited-0
   # #1985: the update took exactly one backup of its own, and it verifies.
   local name
