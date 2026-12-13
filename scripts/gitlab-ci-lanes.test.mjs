@@ -241,10 +241,10 @@ describe("pipeline lanes", () => {
       // #1665: the upgrade matrix (the merge request into preview and hotfix pushes, 59a).
       "upgrade_cell",
       "upgrade_cell_launcher",
-      // #2113 (owner 89a): the latest-3 two-hop cell, a job of its own for its 12m timeout.
-      "upgrade_cell_two_hop",
       // #1987: the rollback cell, under the same gate as the other upgrade cells.
       "upgrade_cell_rollback",
+      // #2113 (owner 89a): the latest-3 two-hop cell, a job of its own for its 12m timeout.
+      "upgrade_cell_two_hop",
     ]);
   });
 
@@ -2541,8 +2541,10 @@ describe("upgrade matrix wiring (#1665)", () => {
     const one = blockOf("upgrade_cell");
     const two = blockOf("upgrade_cell_two_hop");
     expect(rulesOf("upgrade_cell_two_hop")).toEqual(rulesOf("upgrade_cell"));
-    expect(needsOf(two)).toBe(needsOf(one));
     const section = (block, key) => withoutComments(block).match(new RegExp(`\\n {2}${key}:\\n((?: {4}.*\\n?)+)`, "u"))?.[1];
+    // needsOf returns the whole block when needs is written inline, so compare the section itself.
+    expect(section(two, "needs"), "needs").toBeDefined();
+    expect(section(two, "needs")).toBe(section(one, "needs"));
     expect(section(two, "variables"), "variables").toBeDefined();
     expect(section(two, "variables")).toBe(section(one, "variables"));
     expect(scriptItems("upgrade_cell_two_hop").map((item) => item.replace("upgrade_cell_two_hop", "upgrade_cell"))).toEqual(scriptItems("upgrade_cell"));

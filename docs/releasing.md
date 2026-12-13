@@ -876,8 +876,10 @@ When it fails, the message names the cause:
 
 ## Upgrade matrix
 
-The matrix jobs exist (#1665): `upgrade_cell` (one job per slot and shape, 15
-cells, three slots at a time) and `upgrade_cell_launcher`. They start only on
+The matrix jobs exist (#1665): `upgrade_cell` (one job per slot and shape,
+latest-1 and latest-2, 8 minutes each), `upgrade_cell_two_hop` (latest-3, whose
+cells update twice through the stop, 12 minutes each: owner decision 89a,
+#2113) and `upgrade_cell_launcher`. 15 cells between the first two. They start only on
 the `dev` -> `preview` merge request (owner decision 59a) and on `hotfix/*`
 pushes, in the `acceptance` stage, after `classify` and the build (`build_image`, or `build_image_release` on a
 push). `classify` fetches the
