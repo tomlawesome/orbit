@@ -77,6 +77,12 @@ if [ "\${1:-}" = compose ]; then
   exit 0
 fi
 [ "\${FAKE_DOCKER_DOWN:-0}" = 1 ] && exit 1
+# docker inspect orbit ...: the Compose label com.docker.compose.project.config_files
+# (the format string is ignored; FAKE_CONFIG_FILES is the label's value, #2118).
+if [ "\${1:-}" = inspect ]; then
+  printf '%s\\n' "\${FAKE_CONFIG_FILES-/srv/orbit/docker-compose.yml}"
+  exit 0
+fi
 cat "\${FAKE_DOCKER_ENV:?}"
 exit 0
 `,
@@ -614,6 +620,72 @@ describe.each(SHAPES)("%s shape: assert", (shape) => {
       const world = updated(shape);
       copyFileSync(join(repoRoot, "docker-compose.mail.yml"), join(world.target, "docker-compose.mail.yml"));
       expectAssertion(run(world, "assert"), "overlay-retired");
+    });
+
+    // #2118: on a two-hop cell the stop's installer already retired SMTP, and the
+    // candidate's update lays docker-compose.mail.yml again as a deployment asset.
+    // The cell exports UPGRADE_CELL_STOP_VERSION to the assert step then.
+    describe("two hops: the overlay file may be present only when inert (#2118)", () => {
+      const TWO_HOPS = { UPGRADE_CELL_STOP_VERSION: "v0.3.10" };
+      const laidAgain = () => {
+        const world = updated(shape);
+        copyFileSync(join(repoRoot, "docker-compose.mail.yml"), join(world.target, "docker-compose.mail.yml"));
+        return world;
+      };
+      const failsNaming = (r, detail) => {
+        expectAssertion(r, "overlay-retired");
+        expect(r.stdout).toMatch(detail);
+        expect(r.stdout).not.toMatch(/still in the folder/);
+      };
+
+      it("one hop: the file present still fails with 'still in the folder'", () => {
+        const world = laidAgain();
+        const r = run(world, "assert", { UPGRADE_CELL_STOP_VERSION: "" });
+        expectAssertion(r, "overlay-retired");
+        expect(r.stdout).toMatch(/docker-compose\.mail\.yml is still in the folder/);
+      });
+
+      it("passes when the file is present but inert", () => {
+        const world = laidAgain();
+        const r = run(world, "assert", TWO_HOPS);
+        expect(r.status, r.stdout + r.stderr).toBe(0);
+      });
+
+      it("passes when the file is absent", () => {
+        const world = updated(shape);
+        const r = run(world, "assert", TWO_HOPS);
+        expect(r.status, r.stdout + r.stderr).toBe(0);
+      });
+
+      it("fails, naming the label, when the running app's config_files lists the mail overlay", () => {
+        const world = laidAgain();
+        const r = run(world, "assert", {
+          ...TWO_HOPS,
+          FAKE_CONFIG_FILES: "/srv/orbit/docker-compose.yml,/srv/orbit/docker-compose.mail.yml",
+        });
+        failsNaming(r, /config_files/);
+      });
+
+      it("fails, naming COMPOSE_FILE, when .env-orbit's COMPOSE_FILE lists the mail overlay", () => {
+        const world = laidAgain();
+        const p = join(world.target, ".env-orbit");
+        writeFileSync(p, readFileSync(p, "utf8").replace(/^COMPOSE_FILE=.*$/m, "COMPOSE_FILE=docker-compose.yml:docker-compose.mail.yml"));
+        const r = run(world, "assert", TWO_HOPS);
+        failsNaming(r, /COMPOSE_FILE/);
+      });
+
+      it("fails, naming SMTP_PASSWORD_FILE, when the app container's environment has it", () => {
+        const world = laidAgain();
+        appendFileSync(world.envFile, "SMTP_PASSWORD_FILE=/run/orbit-secrets/orbit-smtp-password\n");
+        const r = run(world, "assert", TWO_HOPS);
+        failsNaming(r, /SMTP_PASSWORD_FILE/);
+      });
+
+      it("still fails on a two-hop cell when the secrets folder's smtp-password is left behind", () => {
+        const world = laidAgain();
+        writeFileSync(join(world.target, ".orbit-secrets/smtp-password"), `${"a".repeat(64)}\n`, { mode: 0o600 });
+        expectAssertion(run(world, "assert", TWO_HOPS), "overlay-retired");
+      });
     });
 
     it("reports overlay-retired when the SMTP password file is still in the secrets folder", () => {

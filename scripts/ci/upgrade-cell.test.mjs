@@ -152,6 +152,7 @@ exit 0`,
     exe(
       join(shapes, `${shape}.sh`),
       `printf 'shape-%s %s\\n' "${shape}" "$*" >> "$CALLS"
+printf '%s stop=[%s]\\n' "$1" "\${UPGRADE_CELL_STOP_VERSION-unset}" >> "$CALLS.shape-env"
 echo "token ${SECRET}"
 if [ "$1" = "\${FAKE_FAIL_SHAPE_VERB:-none}" ]; then
   if [ "$1" = assert ]; then echo "assertion=\${FAKE_ASSERTION:-env-file-intact} detail=\\"fake drift\\""; fi
@@ -1071,6 +1072,14 @@ describe("upgrade-cell.sh: a blocked starting release, two hops (#2113)", () => 
     expectNoSecrets(r, w);
   });
 
+  it("hands the shape's assert step UPGRADE_CELL_STOP_VERSION equal to the stop (#2118)", () => {
+    const w = blockedWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    const lines = readFileSync(`${w.calls}.shape-env`, "utf8").split("\n").filter(Boolean);
+    expect(lines).toContain(`assert stop=[${STOP}]`);
+  });
+
   it("runs the stop's installer as --update, pinned with ORBIT_CHANNEL=<stop> and without the candidate's manifest", () => {
     const w = blockedWorld();
     runCell(w);
@@ -1355,5 +1364,18 @@ fi
     const r = runCell(w);
     expect(r.status, r.all).toBe(0);
     expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toHaveLength(1);
+  });
+});
+
+describe("upgrade-cell.sh: a one-hop cell gives the shape no stop (#2118)", () => {
+  it("hands the shape's assert step an empty UPGRADE_CELL_STOP_VERSION", () => {
+    const w = buildWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    const lines = readFileSync(`${w.calls}.shape-env`, "utf8").split("\n").filter(Boolean);
+    const asserts = lines.filter((l) => l.startsWith("assert "));
+    expect(asserts).toHaveLength(1);
+    // Empty or unset both mean one hop.
+    expect(asserts[0]).toMatch(/^assert stop=\[(unset)?\]$/);
   });
 });
