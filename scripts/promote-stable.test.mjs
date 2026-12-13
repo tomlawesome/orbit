@@ -1328,10 +1328,13 @@ describe("scripts/ci/promote-stable.sh with GHCR unreachable (#1604 D-S1)", () =
 });
 
 describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
-  function manifestWith(updateFrom, omitField = false) {
+  // #2113 note 86732: the signed manifest also carries blockedFrom, each
+  // blocked release still in releases mapped to its stop; null leaves it out.
+  function manifestWith(updateFrom, omitField = false, blockedFrom = {}) {
     const path = join(mkdtempSync(join(tmpdir(), "promote-stable-manifest-")), "orbit-release-manifest.json");
     const manifest = { schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: PREVIEW_DIGEST, releases: UPDATE_TAGS };
     if (!omitField) manifest.updateFrom = updateFrom;
+    if (blockedFrom !== null) manifest.blockedFrom = blockedFrom;
     writeFileSync(path, JSON.stringify(manifest));
     // #2097: the signature sits beside the manifest; the verifier stub decides pass or fail.
     writeFileSync(`${path}.sig`, "SIGNATURE");
@@ -1362,17 +1365,32 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
   // no older release in its place. v1.3.0 stays newest so the calculated
   // version is unchanged.
   const BLOCKED_TAGS = ["v1.3.0", "v0.3.9", "v0.3.8", "v0.3.7"];
+  const BLOCKED_FROM = { "v0.3.8": "v0.3.10" };
   it("promotes when updateFrom leaves the blocked v0.3.8 out of the newest stable tags (#2113)", () => {
-    const { result, calls } = run({ stableTags: BLOCKED_TAGS.join("\n"), env: { ORBIT_RELEASE_MANIFEST: manifestWith(["v1.3.0", "v0.3.9"]) } });
+    const { result, calls } = run({ stableTags: BLOCKED_TAGS.join("\n"), env: { ORBIT_RELEASE_MANIFEST: manifestWith(["v1.3.0", "v0.3.9"], false, BLOCKED_FROM) } });
     expect(result.status, result.stderr).toBe(0);
     expect(promoted(calls)).toBe(true);
   });
 
   it("refuses, before promoting anything, when updateFrom still lists the blocked v0.3.8 (#2113)", () => {
-    const { result, calls } = run({ stableTags: BLOCKED_TAGS.join("\n"), env: { ORBIT_RELEASE_MANIFEST: manifestWith(["v1.3.0", "v0.3.9", "v0.3.8"]) } });
+    const { result, calls } = run({ stableTags: BLOCKED_TAGS.join("\n"), env: { ORBIT_RELEASE_MANIFEST: manifestWith(["v1.3.0", "v0.3.9", "v0.3.8"], false, BLOCKED_FROM) } });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("updateFrom");
     expect(promoted(calls)).toBe(false);
+  });
+
+  // #2113 note 86732: promotion also fails when the signed blockedFrom differs
+  // from the list's stops for the blocked releases still in the tags.
+  it.each([
+    ["blockedFrom is {} while v0.3.8 is a stable tag", BLOCKED_TAGS, ["v1.3.0", "v0.3.9"], {}],
+    ["blockedFrom names another stop for v0.3.8", BLOCKED_TAGS, ["v1.3.0", "v0.3.9"], { "v0.3.8": "v0.3.9" }],
+    ["blockedFrom is missing while v0.3.8 is a stable tag", BLOCKED_TAGS, ["v1.3.0", "v0.3.9"], null],
+    ["blockedFrom names a release the list does not block", UPDATE_TAGS, UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT), { "v1.2.6": "v1.2.8" }],
+  ])("refuses, before promoting anything, when %s (#2113)", (_name, tags, updateFrom, blockedFrom) => {
+    const { result, calls } = run({ stableTags: tags.join("\n"), env: { ORBIT_RELEASE_MANIFEST: manifestWith(updateFrom, false, blockedFrom) } });
+    expect(result.status).not.toBe(0);
+    expect(promoted(calls)).toBe(false);
+    expect(calls().some((call) => call[0] === "docker" && call[1].startsWith("login ghcr.io"))).toBe(false);
   });
 
   it.each([
@@ -1449,7 +1467,7 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
   });
 
   it("#2102: the branch-ref path takes the manifest from ?job=record_image and its .sig from ?job=sign_evidence", () => {
-    const body = JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: PREVIEW_DIGEST, releases: UPDATE_TAGS, updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT) });
+    const body = JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: PREVIEW_DIGEST, releases: UPDATE_TAGS, updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT), blockedFrom: {} });
     const { result, calls } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined, STUB_MANIFEST_BODY: body } });
     expect(result.status, result.stderr).toBe(0);
     const all = calls().filter((call) => call[0] === "curl").map((call) => call.find((part) => part.startsWith("http")) ?? "");
@@ -1460,7 +1478,7 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
 
   // #2102 D-F8: the hotfix lookup passes PREVIEW_DIGEST on, as publish-channel.sh does.
   it("#2102: a hotfix skips a newer pipeline whose record_image manifest names another digest and promotes from the one that matches", () => {
-    const manifest = (imageDigest) => JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: "v1.3.1", imageDigest, releases: UPDATE_TAGS, updateFrom: ["v1.3.0"] });
+    const manifest = (imageDigest) => JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: "v1.3.1", imageDigest, releases: UPDATE_TAGS, updateFrom: ["v1.3.0"], blockedFrom: {} });
     const { result, calls } = run({
       labelSourceBranch: "hotfix/1.3.1",
       labelVersion: "v1.3.1",
@@ -1518,7 +1536,7 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
 
   it("tells the reader who cannot re-run record_image that the tested build's manifest can be given through ORBIT_RELEASE_MANIFEST", () => {
     // The downloaded manifest does not name the digest being promoted (preview has moved on).
-    const body = JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: OTHER_DIGEST, releases: UPDATE_TAGS, updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT) });
+    const body = JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: OTHER_DIGEST, releases: UPDATE_TAGS, updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT), blockedFrom: {} });
     const { result } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined, STUB_MANIFEST_BODY: body } });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("is for another build");
@@ -1679,6 +1697,7 @@ describe("scripts/ci/promote-stable.sh verifies the release manifest's signature
       imageDigest: PREVIEW_DIGEST,
       releases: UPDATE_TAGS,
       updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT),
+      blockedFrom: {},
       ...over,
     });
   // The right digest appears in the file, but not as imageDigest.

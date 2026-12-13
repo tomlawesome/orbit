@@ -13,6 +13,7 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
 import { failOnProcessDeadline, processGuard } from "../process-budget.mjs";
+import { manifestListLines } from "./upgrade-versions.mjs";
 import { digest as installDigest, eventLines, imageRepository, makePreprovisionedDeployment, makeTarget, runInstall } from "../install-test-support.mjs";
 
 const script = new URL("./write-test-manifest.sh", import.meta.url).pathname;
@@ -171,6 +172,34 @@ describe("write-test-manifest.sh", () => {
     const manifest = JSON.parse(readFileSync(output, "utf8"));
     expect(manifest.updateFrom).toEqual(["v0.0.0", "v0.3.10"]);
     expect(manifest.releases).toEqual(["v0.3.10", "v0.3.9", "v0.3.8", "v0.0.0"]);
+  });
+
+  // #2113 note 86732: manifestListLines' blockedFrom line, shared with the
+  // release writer, right after releases.
+  it("writes blockedFrom as {} on one line right after releases when no blocked release is listed (#2113)", () => {
+    const output = join(mkdtempSync(join(tmpdir(), "write-test-manifest-")), "m.json");
+    const result = run([output, "127.0.0.1:5000/tomlawesome/orbit", VALID_DIGEST]);
+    expect(result.status, result.stderr).toBe(0);
+    const text = readFileSync(output, "utf8");
+    expect(JSON.parse(text).blockedFrom).toEqual({});
+    const lines = text.split("\n");
+    expect(lines[lines.findIndex((line) => line.startsWith('  "releases":')) + 1]).toBe('  "blockedFrom": {},');
+  });
+
+  it("maps a blocked release in ORBIT_TEST_MANIFEST_RELEASES to its stop, the line manifestListLines writes (#2113)", () => {
+    const output = join(mkdtempSync(join(tmpdir(), "write-test-manifest-")), "m.json");
+    const result = run([output, "127.0.0.1:5000/tomlawesome/orbit", VALID_DIGEST], {
+      [EXTRA]: "v0.3.10",
+      ORBIT_TEST_MANIFEST_RELEASES: "v0.3.10 v0.3.9 v0.3.8",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const text = readFileSync(output, "utf8");
+    const manifest = JSON.parse(text);
+    expect(manifest.blockedFrom).toEqual({ "v0.3.8": "v0.3.10" });
+    const lines = text.split("\n");
+    const after = lines[lines.findIndex((line) => line.startsWith('  "releases":')) + 1];
+    expect(after).toBe('  "blockedFrom": {"v0.3.8": "v0.3.10"},');
+    expect(manifestListLines(manifest.releases)).toContain(after);
   });
 
   it("refuses an ORBIT_TEST_MANIFEST_RELEASES entry that is not a release version (#2113)", () => {

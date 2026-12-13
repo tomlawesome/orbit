@@ -143,6 +143,29 @@ describe("BLOCKED_STARTING_RELEASES (#2113)", () => {
     expect(blocked.map((entry) => entry.tag)).toEqual(["v0.3.8"]);
     expect(blocked[0].reason).toContain("#1838");
   });
+
+  // #2113 note 86732: the signed manifest carries each blocked release's stop,
+  // so the list names it rather than any reader working it out.
+  it("names v0.3.10 as v0.3.8's stop", () => {
+    const blocked = upgradeVersions.BLOCKED_STARTING_RELEASES;
+    expect(blocked.find((entry) => entry.tag === "v0.3.8")?.stop).toBe("v0.3.10");
+  });
+
+  it("gives every entry a stop that is not itself blocked and is 1-3 releases newer than its tag in the sorted stable list", () => {
+    // The stable releases up to the stop, as the repository has them.
+    const stable = stableReleases({
+      tags: ["v0.3.0", "v0.3.1", "v0.3.2", "v0.3.3", "v0.3.4", "v0.3.5", "v0.3.6", "v0.3.7", "v0.3.8", "v0.3.9", "v0.3.10"],
+      retractedTags: [],
+    });
+    for (const { tag, stop } of upgradeVersions.BLOCKED_STARTING_RELEASES) {
+      expect(stop, tag).toMatch(/^v\d+\.\d+\.\d+$/u);
+      expect(upgradeVersions.isBlockedStartingRelease(stop), `${tag}'s stop ${stop}`).toBe(false);
+      const distance = stable.indexOf(tag) - stable.indexOf(stop);
+      expect(stable.indexOf(stop), `${stop} is a stable release`).toBeGreaterThanOrEqual(0);
+      expect(distance, `${tag} -> ${stop}`).toBeGreaterThanOrEqual(1);
+      expect(distance, `${tag} -> ${stop}`).toBeLessThanOrEqual(UPGRADE_FROM_COUNT);
+    }
+  });
 });
 
 describe("the installer's copy of UPGRADE_FROM_COUNT (#2113)", () => {
@@ -173,7 +196,8 @@ describe("manifestListLines (#1667, #2113)", () => {
 
   it("keeps the newest UPGRADE_FROM_COUNT releases in updateFrom when none is blocked", () => {
     const releases = ["v0.3.7", "v0.3.6", "v0.3.5", "v0.3.4"];
-    expect(parse(manifestListLines(releases))).toEqual({ updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"], releases });
+    // #2113 note 86732: blockedFrom is {} when no blocked release is in releases.
+    expect(parse(manifestListLines(releases))).toEqual({ updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"], releases, blockedFrom: {} });
   });
 
   it("leaves a blocked release out of updateFrom with no older one in its place: v0.3.11's updateFrom is v0.3.10, v0.3.9", () => {
@@ -189,6 +213,35 @@ describe("manifestListLines (#1667, #2113)", () => {
   it("drops a blocked release from the middle of the window too", () => {
     const releases = ["v0.3.9", "v0.3.8", "v0.3.7", "v0.3.6"];
     expect(parse(manifestListLines(releases)).updateFrom).toEqual(["v0.3.9", "v0.3.7"]);
+  });
+
+  // #2113 note 86732: one line right after releases, mapping each blocked tag
+  // still in releases to its stop; {} when there is none.
+  it("writes blockedFrom on one line right after releases: v0.3.11's lists", () => {
+    expect(manifestListLines(["v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7"])).toEqual([
+      '  "updateFrom": ["v0.3.10", "v0.3.9"],',
+      '  "releases": ["v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7"],',
+      '  "blockedFrom": {"v0.3.8": "v0.3.10"},',
+    ]);
+  });
+
+  it("keeps the blocked release's stop once it has left the updateFrom window: v0.3.12's lists", () => {
+    const releases = ["v0.3.11", "v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7", "v0.3.6", "v0.3.5"];
+    expect(parse(manifestListLines(releases))).toEqual({
+      updateFrom: ["v0.3.11", "v0.3.10", "v0.3.9"],
+      releases,
+      blockedFrom: { "v0.3.8": "v0.3.10" },
+    });
+    expect(manifestListLines(releases)[2]).toBe('  "blockedFrom": {"v0.3.8": "v0.3.10"},');
+  });
+
+  it("writes blockedFrom as {} when no blocked release is in releases", () => {
+    expect(manifestListLines(["v0.3.7", "v0.3.6"])).toEqual([
+      '  "updateFrom": ["v0.3.7", "v0.3.6"],',
+      '  "releases": ["v0.3.7", "v0.3.6"],',
+      '  "blockedFrom": {},',
+    ]);
+    expect(manifestListLines([])[2]).toBe('  "blockedFrom": {},');
   });
 });
 
@@ -406,15 +459,17 @@ describe("upgrade-versions.mjs CLI", { timeout: 60_000 }, () => {
   });
 
   describe("--check-update-from (#2113)", () => {
-    function check(repo, updateFrom) {
+    // #2113 note 86732: the signed manifest also carries blockedFrom, which the
+    // check compares with the list; undefined leaves the field out.
+    function check(repo, updateFrom, blockedFrom = {}) {
       const manifest = join(repo, "orbit-release-manifest.json");
-      writeFileSync(manifest, JSON.stringify({ updateFrom, releases: [] }));
+      writeFileSync(manifest, JSON.stringify({ updateFrom, releases: [], ...(blockedFrom === undefined ? {} : { blockedFrom }) }));
       return spawnSync("node", [script, "--check-update-from", manifest], { cwd: repo, encoding: "utf8" });
     }
     const blockedTags = ["v0.3.6", "v0.3.7", "v0.3.8", "v0.3.9", "v0.3.10"];
 
     it("accepts an updateFrom that leaves the blocked v0.3.8 out", () => {
-      const result = check(makeRepo({ tags: blockedTags }), ["v0.3.10", "v0.3.9"]);
+      const result = check(makeRepo({ tags: blockedTags }), ["v0.3.10", "v0.3.9"], { "v0.3.8": "v0.3.10" });
       expect(result.status, result.stderr).toBe(0);
     });
 
@@ -432,6 +487,52 @@ describe("upgrade-versions.mjs CLI", { timeout: 60_000 }, () => {
     it("still accepts the newest three when none is blocked", () => {
       const result = check(makeRepo({ tags: releaseTags }), ["v0.3.5", "v0.3.4", "v0.3.3"]);
       expect(result.status, result.stderr).toBe(0);
+    });
+
+    describe("blockedFrom (#2113 note 86732)", () => {
+      const v0312Tags = ["v0.3.5", "v0.3.6", "v0.3.7", "v0.3.8", "v0.3.9", "v0.3.10", "v0.3.11"];
+      const v0312UpdateFrom = ["v0.3.11", "v0.3.10", "v0.3.9"];
+
+      it.each([
+        ["it is {} while v0.3.8 is in releases", {}],
+        ["it names another stop for v0.3.8", { "v0.3.8": "v0.3.9" }],
+        ["it names a release the list does not block as well", { "v0.3.8": "v0.3.10", "v0.3.7": "v0.3.9" }],
+        ["the field is missing", undefined],
+      ])("refuses v0.3.11's manifest when %s", (_name, blockedFrom) => {
+        const result = check(makeRepo({ tags: blockedTags }), ["v0.3.10", "v0.3.9"], blockedFrom);
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain("blockedFrom");
+      });
+
+      it("accepts v0.3.12's manifest, whose blockedFrom keeps v0.3.8 after it left the window", () => {
+        const result = check(makeRepo({ tags: v0312Tags }), v0312UpdateFrom, { "v0.3.8": "v0.3.10" });
+        expect(result.status, result.stderr).toBe(0);
+      });
+
+      it("refuses v0.3.12's manifest when its blockedFrom is {}", () => {
+        const result = check(makeRepo({ tags: v0312Tags }), v0312UpdateFrom, {});
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain("blockedFrom");
+      });
+
+      it("refuses a blockedFrom entry when no blocked release is in the tags", () => {
+        const result = check(makeRepo({ tags: releaseTags }), ["v0.3.5", "v0.3.4", "v0.3.3"], { "v0.3.3": "v0.3.5" });
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain("blockedFrom");
+      });
+    });
+  });
+
+  describe("--manifest-lists (#2113 note 86732)", () => {
+    it("prints the blockedFrom line right after releases", () => {
+      const repo = makeRepo({ tags: ["v0.3.6", "v0.3.7", "v0.3.8", "v0.3.9", "v0.3.10"] });
+      const result = spawnSync("node", [script, "--manifest-lists"], { cwd: repo, encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.trimEnd().split("\n")).toEqual([
+        '  "updateFrom": ["v0.3.10", "v0.3.9"],',
+        '  "releases": ["v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7", "v0.3.6"],',
+        '  "blockedFrom": {"v0.3.8": "v0.3.10"},',
+      ]);
     });
   });
 
