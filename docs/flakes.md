@@ -1091,6 +1091,14 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
 
+## scripts/install.update-resume-consent-2034.test.mjs "ORBIT_FINISH_ROLLBACK=yes on a resumed run, no terminal: the two lines, no question, the rollback as today (#2034, point 2.1) > SIGTERM, record `started` before the run"
+
+- 2026-12-13 · !1600 786dd8e18 · pipeline 7405 / fast 4/5 (job 88381, the retry of job 88084) · `runInstallSignalled: the child produced no output for 20000ms and was killed` in a 1604 s run on a loaded runner; the change touches only scripts/test-repair-journeys.sh. The file passed locally on the same commit. Retried as job 88446, passed. First sighting.
+
+## scripts/install.update-resume-consent-2034.test.mjs "a signal on a resumed run never asks (#2034, point 2.2) > SIGINT, no terminal, no setting: a no; with the setting: rolled back"
+
+- 2026-12-13 · !1600 786dd8e18 · pipeline 7405 / fast 4/5 (job 88381, the retry of job 88084) · `runInstallSignalled: the child produced no output for 20000ms and was killed` in a 1604 s run on a loaded runner; the change touches only scripts/test-repair-journeys.sh. The file passed locally on the same commit. Retried as job 88446, passed. First sighting.
+
 ## scripts/install.update-signals-1987.test.mjs "install.sh --update: an interrupt after the commit runs the rollback, then exits with the signal's status (#1987 decision 9) > SIGTERM during compose up: the start runs to its end, then the rollback, exit 143"
 
 - 2026-12-13 · !1600 79b664f3d · pipeline 7394 / fast 3/5 (job 87885) · `runInstallSignalled: the child produced no output for 20000ms and was killed` after the application pull, in a 1125 s run (about 600 s usual) on a loaded runner; the change touches only scripts/test-repair-journeys.sh. Passed locally on the same commit. First sighting.
