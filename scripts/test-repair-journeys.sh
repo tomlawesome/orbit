@@ -105,8 +105,13 @@ sweep_debris() {
     xargs -r docker network rm >/dev/null 2>&1 || true
 }
 
+# The background health sampler start-loads-settings runs, when one is live:
+# stopped here too, so a cancel during that journey cannot orphan it (#2114).
+health_sampler_pid=""
+
 cleanup() {
   local status=$?
+  [[ -z "$health_sampler_pid" ]] || kill "$health_sampler_pid" 2>/dev/null || true
   if [[ "$keep_mode" == 1 || ( "$status" -ne 0 && -n "${ORBIT_REPAIR_JOURNEYS_KEEP_ON_FAIL:-}" ) ]]; then
     note "keeping work directory: $target"
     return 0
@@ -1758,17 +1763,24 @@ journey_start_loads_settings() {
   # runs and keep every line; the first pass is read from the samples (#2114).
   local samples="$workdir/start-loads-settings-db-health" sampler
   : >"$samples"
+  sample_db_health() {
+    docker inspect orbit-postgres --format '{{range .State.Health.Log}}{{if eq .ExitCode 0}}{{println (.End.Format "2006-01-02T15:04:05.999999999Z07:00")}}{{end}}{{end}}' >>"$samples" 2>/dev/null || true
+  }
   (
     while :; do
-      docker inspect orbit-postgres --format '{{range .State.Health.Log}}{{if eq .ExitCode 0}}{{println (.End.Format "2006-01-02T15:04:05.999999999Z07:00")}}{{end}}{{end}}' >>"$samples" 2>/dev/null || true
+      sample_db_health
       sleep 1
     done
   ) &
   sampler=$!
+  health_sampler_pid="$sampler"
   status=0
   output="$(printf 'y\n' | repair --execute --safe-only 2>&1)" || status=$?
   kill "$sampler" 2>/dev/null || true
   wait "$sampler" 2>/dev/null || true
+  health_sampler_pid=""
+  # One last sample, so a pass in the last second before repair returned is kept.
+  sample_db_health
   [[ "$status" == 0 ]] || { printf '%s\n' "$output" >&2; fail "start-loads-settings: second --execute exited $status, expected 0"; }
   wait_for_health
   level_now="$(app_log_level)"
