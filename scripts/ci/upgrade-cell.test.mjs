@@ -1302,54 +1302,58 @@ exec "${join(w.root, "fakes", "old-install.sh")}" "$@"`,
   });
 });
 
-// #2118: step 7a waits for health before the readback; the fake seed gains wait-health.
-describe("upgrade-cell.sh: step 7a waits for health before readback (#2118)", () => {
-  function waitWorld() {
+// #2118: step 7a proves the refusal restarted nothing by comparing the orbit container's start time.
+describe("upgrade-cell.sh: step 7a checks the app's start time did not change (#2118)", () => {
+  const STARTED = "docker inspect orbit --format {{.State.StartedAt}}";
+
+  function startedWorld() {
     const w = blockedWorld();
-    exe(
-      join(w.root, "fakes", "seed.sh"),
-      `printf 'seed %s\\n' "$*" >> "$CALLS"
-echo "claim code ${CLAIM_CODE}"
-if [ "$1" = wait-health ] && [ -n "\${FAKE_FAIL_WAIT_HEALTH:-}" ]; then
-  echo "step=readback assertion=health-ready detail=\\"health answered 503\\""; exit 1
+    const dockerPath = join(w.root, "bin", "docker");
+    const src = readFileSync(dockerPath, "utf8");
+    // Answer the start-time ask: a stable value, or a new one from the second ask on.
+    const patched = src.replace(
+      "# The spec reads: docker inspect",
+      `if [ "\${1:-}" = inspect ] && [ "\${2:-}" = orbit ] && [ "\${4:-}" = "{{.State.StartedAt}}" ]; then
+  n=$(cat "$CALLS.started" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$CALLS.started"
+  if [ "\${FAKE_STARTED_AT_CHANGES:-0}" = 1 ] && [ "$n" -ge 2 ]; then echo "2026-12-13T10:00:09Z"; else echo "2026-12-13T10:00:00Z"; fi
+  exit 0
 fi
-if [ "$1" = readback ] && [ -n "\${FAKE_FAIL_READBACK:-}" ]; then
-  echo "assertion=$FAKE_FAIL_READBACK detail=\\"fake readback failure\\""; exit 1
-fi
-exit 0`,
+# The spec reads: docker inspect`,
     );
+    expect(patched).not.toBe(src);
+    writeFileSync(dockerPath, patched);
     return w;
   }
 
-  it("calls seed wait-health <target> <base-url> after the refused update and before the first readback", () => {
-    const w = waitWorld();
+  it("reads the start time before the refused update and again after it, then reads back once", () => {
+    const w = startedWorld();
     const r = runCell(w);
     expect(r.status, r.all).toBe(0);
     const log = callLog(w);
-    const wait = log.findIndex((l) => l.startsWith("seed wait-health "));
     const refused = log.findIndex((l) => l === "new-install --plain --update | refused");
-    const readback = log.findIndex((l) => l.startsWith("seed readback"));
-    expect(wait, log.join("\n")).toBeGreaterThan(-1);
-    expect(refused).toBeGreaterThan(-1);
-    expect(wait).toBeGreaterThan(refused);
-    expect(wait).toBeLessThan(readback);
-    expect(log.filter((l) => l.startsWith("seed wait-health "))).toHaveLength(1);
-    expect(log[wait].split(" ")).toHaveLength(4);
+    const asks = log.map((l, i) => (l === STARTED ? i : -1)).filter((i) => i >= 0);
+    expect(asks.length, log.join("\n")).toBeGreaterThanOrEqual(2);
+    expect(asks[0]).toBeLessThan(refused);
+    const after = asks.find((i) => i > refused);
+    expect(after, log.join("\n")).toBeDefined();
+    const readback = log.findIndex((l, i) => i > refused && l.startsWith("seed readback"));
+    expect(after).toBeLessThan(readback);
+    // The readback is the next seed call after the refusal: no wait before it.
+    const between = log.slice(refused + 1, readback).filter((l) => l.startsWith("seed"));
+    expect(between).toEqual([]);
   });
 
-  it("a wait-health failure reports step=update assertion=health-ready, and no readback follows", () => {
-    const w = waitWorld();
-    const r = runCell(w, { FAKE_FAIL_WAIT_HEALTH: "1" });
-    blockedFail(r, w, "update", "health-ready");
-    const log = callLog(w);
-    expect(log.filter((l) => l.startsWith("seed readback"))).toEqual([]); // the 7a readback never runs
-    expect(log.filter((l) => l.startsWith("stop-install"))).toEqual([]);
-  });
-
-  it("the refusal checks still run before wait-health: a refusal that changed .env-orbit fails first", () => {
-    const w = waitWorld();
-    const r = runCell(w, { FAKE_REFUSAL_TOUCHES_ENV: "1", FAKE_FAIL_WAIT_HEALTH: "1" });
+  it("a different start time after the refused update fails step=update assertion=refusal-changed-nothing, and the stop never runs", () => {
+    const w = startedWorld();
+    const r = runCell(w, { FAKE_STARTED_AT_CHANGES: "1" });
     blockedFail(r, w, "update", "refusal-changed-nothing");
-    expect(callLog(w).filter((l) => l.startsWith("seed wait-health"))).toEqual([]);
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+
+  it("the same start time passes on to the stop update", () => {
+    const w = startedWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toHaveLength(1);
   });
 });

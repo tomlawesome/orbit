@@ -67,6 +67,7 @@ function fakeDocker(root) {
 printf '%s\\n' "$*" >> "\${FAKE_DOCKER_LOG:?}"
 if [ "\${1:-}" = compose ]; then
   case " $* " in
+    *" up "*) exit "\${FAKE_DOCKER_UP_EXIT:-0}" ;;
     *" ps "*) [ "\${FAKE_DOCKER_DOWN:-0}" = 1 ] || printf 'orbit-app\\norbit-db\\n' ;;
     *" exec "*mail-sending-status*)
       [ "\${FAKE_DOCKER_DOWN:-0}" = 1 ] && exit 1
@@ -712,4 +713,32 @@ describe.each(SHAPES)("%s shape: assert", (shape) => {
       expect(r.status, r.stdout + r.stderr).toBe(0);
     });
   }
+});
+
+describe("mail shape: after_install waits for the recreated stack (#2118)", () => {
+  function mailWorld() {
+    const w = makeWorld("mail");
+    const p = run(w, "provision");
+    expect(p.status, p.stdout + p.stderr).toBe(0);
+    writeContainerEnv(w);
+    return w;
+  }
+
+  it("runs docker compose --env-file .env-orbit up -d --wait --wait-timeout 90", () => {
+    const w = mailWorld();
+    const a = run(w, "after_install");
+    expect(a.status, a.stdout + a.stderr).toBe(0);
+    const ups = readFileSync(w.log, "utf8").split("\n").filter((l) => / up /.test(` ${l} `));
+    expect(ups).toHaveLength(1);
+    expect(ups[0]).toContain("--env-file .env-orbit");
+    expect(ups[0]).toContain("up -d");
+    expect(ups[0]).toMatch(/(^| )--wait( |$)/);
+    expect(ups[0]).toContain("--wait-timeout 90");
+  });
+
+  it("a compose up that fails (the wait timed out) fails after_install with a non-zero exit", () => {
+    const w = mailWorld();
+    const a = run(w, "after_install", { FAKE_DOCKER_UP_EXIT: "1" });
+    expect(a.status, a.stdout + a.stderr).not.toBe(0);
+  });
 });
