@@ -656,6 +656,10 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-23 · !1463 18e9f0ca · pipeline 5266 / fast (job 63120) · failed after 31 s on a loaded runner, with five other long shell-driven tests in the same run; the change touches none of it. First sighting.
 
+## scripts/install.bootstrap.test.mjs "keeps ClamAV by default: pulled and awaited, no overlay, scanning required"
+
+- 2026-12-13 · !1600 e254254ff · pipeline 7389 / fast 2/5 (job 87841) · install.sh exited 1 (`expected 1 to be +0`) after 42 s in a 611 s run on a loaded runner; the change touches only scripts/test-repair-journeys.sh. The file passed locally on the same commit. First sighting.
+
 ## scripts/install.interrupts-journal.test.mjs "R6-10: an original cannot be put back and an engine entry cannot be removed: both lines, with the copy sentence"
 
 - 2026-11-23 · !1463 18e9f0ca · pipeline 5266 / fast (job 63120) · failed after 32 s on a loaded runner, with five other long shell-driven tests in the same run; the change touches none of it. First sighting.
