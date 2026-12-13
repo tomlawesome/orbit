@@ -286,13 +286,24 @@ cell_update() {
   grep -q 'preflight passed' "$OUT" || fail update preflight-accepted "the update did not print its preflight-passed line"
 }
 
+# What an update leaves in the folder besides .env-orbit (#2113): each
+# orbit-install-backups/ entry, each .orbit-install-staging* folder and each
+# backups/orbit-*.tar, one name per line.
+cell_installer_leftovers() {
+  local path
+  for path in "$TARGET"/orbit-install-backups "$TARGET"/orbit-install-backups/* "$TARGET"/.orbit-install-staging* "$TARGET"/backups/orbit-*.tar; do
+    [[ ! -e $path ]] || printf '%s\n' "${path#"$TARGET"/}"
+  done
+}
+
 # Step 7a (#2113), a blocked starting release only: the candidate's direct
 # update is refused before anything changes, names the stop and its command,
 # and leaves the old release running with its data readable.
 cell_direct_refused() {
   [[ -n $STOP_VERSION ]] || return 0
-  local env_before image_before
+  local env_before image_before leftovers_before
   env_before="$(cksum <"$TARGET/.env-orbit" 2>/dev/null || true)"
+  leftovers_before="$(cell_installer_leftovers)"
   image_before="$(docker inspect orbit --format '{{.Config.Image}}' 2>/dev/null || true)"
   if in_target env PATH="${SHIM_DIR:+$SHIM_DIR:}$PATH" ORBIT_REGISTRY="$REGISTRY_ADDR" ORBIT_REPOSITORY="${IMAGE_NAME:?}" ORBIT_CHANNEL=preview \
     ORBIT_RELEASE_MANIFEST="${ORBIT_RELEASE_MANIFEST:?}" bash "$NEW_INSTALLER" --plain --update; then
@@ -305,6 +316,8 @@ cell_direct_refused() {
     fail update refusal-changed-nothing ".env-orbit changed although the update was refused"
   [[ "$(docker inspect orbit --format '{{.Config.Image}}' 2>/dev/null || true)" == "$image_before" ]] ||
     fail update refusal-changed-nothing "the running container changed although the update was refused"
+  [[ "$(cell_installer_leftovers)" == "$leftovers_before" ]] ||
+    fail update refusal-changed-nothing "the refused update left an install backup, a staging folder or a backup file in the folder"
   # The id the seed prints wins, as in step 8.
   "$SEED" readback "$TARGET" "$BASE_URL" >"$OUT" 2>&1 || fail_from_out update refusal-left-app-running
 }
@@ -322,6 +335,9 @@ cell_stop_update() {
     applied="$(sed -n 's/^ORBIT_CONFIG_APPLIED_VERSION=//p' "$TARGET/.env-orbit" | tail -n 1 | tr -d "\"'\r")"
   [[ $applied == "$STOP_VERSION" ]] ||
     fail stop stop-version-applied "after the first hop .env-orbit records ${applied:-no version}, not $STOP_VERSION"
+  # The document and its page preview after this hop too (Done-when 2); the
+  # id the seed prints wins.
+  "$SEED" readback "$TARGET" "$BASE_URL" >"$OUT" 2>&1 || fail_from_out stop stop-readback-exited-0
 }
 
 # Step 8, in order, stopping at the first failure.

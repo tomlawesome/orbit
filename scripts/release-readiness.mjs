@@ -34,7 +34,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parseVersion } from "./calculate-version.mjs";
-import { isBlockedStartingRelease } from "./ci/upgrade-versions.mjs";
+import { blockedFromMap, isBlockedStartingRelease, sameBlockedFrom } from "./ci/upgrade-versions.mjs";
 import { EXIT_ONLY_PACKAGE_UPDATES, PACKAGE_UPDATE_MARKER } from "./sidecar-pins.mjs";
 import { FETCH_TIMEOUT_MS, MAX_JSON_BYTES, errorText, fetchJson } from "./bounded-fetch.mjs";
 import { CI_COMPOSE_FILES, browserUnreachable, composeServiceChange } from "./classify-changed-paths.mjs";
@@ -162,6 +162,18 @@ function checkUpgradeMatrix(state) {
     problems.push(
       `updateFrom ${JSON.stringify(updateFrom)} is not the newest stable tags less blocked starting releases ${JSON.stringify(newest)}: fetch every tag (git fetch --tags), and check scripts/retracted-tags.json and BLOCKED_STARTING_RELEASES in scripts/ci/upgrade-versions.mjs`,
     );
+  }
+  // blockedFrom (#2113 note 86732): each blocked release among the stable tags
+  // mapped to its stop. The live lookup always gives both fields (null when the
+  // line is missing, which fails); a lookup without them checks updateFrom only.
+  if ("blockedFrom" in state || "releases" in state) {
+    const releases = Array.isArray(state.releases) ? state.releases : newestStable;
+    const expected = blockedFromMap(releases);
+    if (!sameBlockedFrom(state.blockedFrom, expected)) {
+      problems.push(
+        `blockedFrom ${JSON.stringify(state.blockedFrom ?? null)} is not each blocked starting release among the stable tags mapped to its stop ${JSON.stringify(expected)}: fetch every tag (git fetch --tags), and check BLOCKED_STARTING_RELEASES in scripts/ci/upgrade-versions.mjs`,
+      );
+    }
   }
   return problems.length === 0
     ? { ok: true, message: `upgrade matrix will run, updating from ${updateFrom.join(", ")}` }
@@ -780,6 +792,8 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
       const lists = runWithLimit(process.execPath, [join(repoDir, "scripts", "ci", "upgrade-versions.mjs"), "--manifest-lists"], { cwd: repoDir, env: scriptEnv() });
       if (lists.status !== 0) throw new Error(scriptTail(lists) || "upgrade-versions.mjs --manifest-lists failed");
       const updateFrom = JSON.parse(/"updateFrom": (\[.*\]),/u.exec(lists.stdout)?.[1] ?? "[]");
+      // #2113 note 86732: a missing blockedFrom line is null, which the check fails.
+      const blockedFrom = JSON.parse(/"blockedFrom": (\{.*\}),/u.exec(lists.stdout)?.[1] ?? "null");
       const remoteTags = git(repoDir, ["ls-remote", "--tags", "--refs", remote, "refs/tags/v*"])
         .split("\n")
         .map((line) => line.split("\t")[1]?.replace(/^refs\/tags\//u, ""))
@@ -789,6 +803,8 @@ export function realLookups({ repoDir, target, remote: requestedRemote }) {
         launcher: flag("ORBIT_UPGRADE_LAUNCHER"),
         updateFrom,
         newestStable: stableTags(remoteTags).slice(0, 3),
+        releases: stableTags(remoteTags),
+        blockedFrom,
       };
     },
     slowGates: async () => slowGateEvidence({ repoDir, remote, sourceSha }),

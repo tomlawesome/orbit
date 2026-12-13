@@ -4769,6 +4769,12 @@ upgrade_cell_rollback:
   image: $ORBIT_ACCEPTANCE_IMAGE
   timeout: 8m
   allow_failure: false
+  # latest-3 rolls back onto a blocked starting release's stop (#2113,
+  # Done-when 3); the script SKIPs it when latest-3 is not blocked.
+  parallel:
+    matrix:
+      - SLOT: [latest-1, latest-3]
+        SHAPE: [rollback]
   needs:
     - job: classify
       artifacts: true
@@ -4785,8 +4791,6 @@ upgrade_cell_rollback:
     IMAGE_NAME: tomlawesome/orbit
     ORBIT_RUN_ID: $CI_PIPELINE_ID
     ORBIT_RUN_ATTEMPT: $CI_JOB_ID
-    SLOT: latest-1
-    SHAPE: rollback
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
@@ -4804,7 +4808,9 @@ upgrade_cell_rollback:
     - orbit_lane_admits upgrade_cell_rollback || exit 0
     - |
       if [ "${UPGRADE_CELLS:-}" = "skip" ]; then
-        echo "upgrade-cell SKIP version=${ORBIT_UPGRADE_SLOT_LATEST_1:--} shape=rollback reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
+        slot_key="ORBIT_UPGRADE_SLOT_$(printf '%s' "${SLOT:-latest-1}" | tr 'a-z-' 'A-Z_')"
+        eval "slot_tag=\${${slot_key}:-}"
+        echo "upgrade-cell SKIP version=${slot_tag:--} shape=rollback reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
         exit 0
       fi
     - *docker_in_job

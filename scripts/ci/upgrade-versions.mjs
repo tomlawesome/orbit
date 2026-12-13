@@ -15,13 +15,15 @@ import {
 export const UPGRADE_FROM_COUNT = 3;
 
 // Blocked starting releases (#2113): a release whose own update cannot work,
-// so an update from it goes through a newer release first. Each stays in the
+// so an update from it goes through `stop` first. Each stays in the
 // manifest's `releases` and is left out of `updateFrom`, with no older release
-// in its place; the installer then refuses it and names the stop. Not a
-// retraction: retracted tags leave both lists (scripts/retracted-tags.json).
+// in its place; the manifest's `blockedFrom` maps it to its stop (note 86732)
+// and the installer names that stop when it refuses. Not a retraction:
+// retracted tags leave both lists (scripts/retracted-tags.json).
 export const BLOCKED_STARTING_RELEASES = Object.freeze([
   Object.freeze({
     tag: "v0.3.8",
+    stop: "v0.3.10",
     reason: "#1838: its own backup refuses every started deployment (previews/ is missing from its allow-list), so the update's backup and any rollback onto it fail",
   }),
 ]);
@@ -83,13 +85,32 @@ function changedSince(tag) {
   return output.split(/\r?\n/u).filter(Boolean);
 }
 
-/** The manifest's two one-line arrays (#1667), newest first. */
+/** The manifest's blockedFrom (#2113 note 86732): each blocked release still in `releases` mapped to its stop. */
+export function blockedFromMap(releases) {
+  const present = new Set(releases);
+  return Object.fromEntries(
+    BLOCKED_STARTING_RELEASES.filter(({ tag }) => present.has(tag)).map(({ tag, stop }) => [tag, stop]),
+  );
+}
+
+/** The manifest's one-line lists (#1667) newest first, then blockedFrom on one line (#2113). */
 export function manifestListLines(releases) {
   const quote = (list) => `[${list.map((tag) => `"${tag}"`).join(", ")}]`;
+  const map = Object.entries(blockedFromMap(releases))
+    .map(([tag, stop]) => `"${tag}": "${stop}"`)
+    .join(", ");
   return [
     `  "updateFrom": ${quote(updateFromList(releases))},`,
     `  "releases": ${quote(releases)},`,
+    `  "blockedFrom": {${map}},`,
   ];
+}
+
+/** Whether a manifest's blockedFrom equals the expected map, key order aside. */
+export function sameBlockedFrom(actual, expected) {
+  if (actual === null || typeof actual !== "object" || Array.isArray(actual)) return false;
+  const keys = Object.keys(actual);
+  return keys.length === Object.keys(expected).length && keys.every((key) => actual[key] === expected[key]);
 }
 
 /** `--manifest-lists`: unlike the matrix, unreadable tags are an error here. */
@@ -105,16 +126,22 @@ function printManifestLists() {
 /** `--check-update-from <manifest>`: the signed `updateFrom` must be the newest releases now, minus blocked ones (promote_stable). */
 function checkUpdateFrom(manifestPath) {
   const repositoryRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
-  const expected = updateFromList(
-    stableReleases({
-      tags: repositoryTags(process.cwd()),
-      retractedTags: retractedTagList(repositoryRoot),
-    }),
-  );
-  const { updateFrom } = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const releases = stableReleases({
+    tags: repositoryTags(process.cwd()),
+    retractedTags: retractedTagList(repositoryRoot),
+  });
+  const expected = updateFromList(releases);
+  const expectedBlocked = blockedFromMap(releases);
+  const { updateFrom, blockedFrom } = JSON.parse(readFileSync(manifestPath, "utf8"));
   if (!Array.isArray(updateFrom) || updateFrom.join() !== expected.join()) {
     process.stderr.write(
       `the release manifest's updateFrom (${JSON.stringify(updateFrom ?? null)}) is not the newest stable releases now, less any blocked starting release (${JSON.stringify(expected)}); the tag set or the blocked list moved after the manifest was signed\n`,
+    );
+    process.exitCode = 1;
+  }
+  if (!sameBlockedFrom(blockedFrom, expectedBlocked)) {
+    process.stderr.write(
+      `the release manifest's blockedFrom (${JSON.stringify(blockedFrom ?? null)}) is not each blocked starting release in the tags mapped to its stop (${JSON.stringify(expectedBlocked)}); the tag set or the blocked list moved after the manifest was signed\n`,
     );
     process.exitCode = 1;
   }

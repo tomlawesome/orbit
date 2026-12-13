@@ -857,6 +857,11 @@ trap '' PIPE
 manifest_list() {
   tr -d '\n' < "$1" 2> /dev/null | sed -n "s/.*\"$2\": *\[\([^]]*\)\].*/\1/p" | tr -d '" ' | tr ',' ' '
 }
+# The brace twin (#2113 note 86732): a one-line JSON map, braces kept, so
+# `{}` and a value that is not a map read differently (empty output).
+manifest_map() {
+  tr -d '\n' < "$1" 2> /dev/null | sed -n "s/.*\"$2\": *\({[^}]*}\).*/\1/p"
+}
 
 # manifest_field <manifest-path> <literal-key>
 #
@@ -6115,17 +6120,25 @@ manifest_digest="$(manifest_field "$release_manifest_path" digest)"
 # `releases` but left out of `updateFrom`, so `updateFrom` need not be a
 # leading slice of `releases`.
 #
+# The stop a refusal names. The manifest's `blockedFrom` (#2113 note 86732)
+# maps each blocked release to its stop, and a blocked install is told exactly
+# that stop; a malformed map refuses every update. Any other refused release
+# goes through the newest `updateFrom` release at most update_path_window
+# releases ahead, else the newest one there that `blockedFrom` does not name
+# (a blocked one only when all are). A manifest without the field (older than
+# note 86732) keeps the position rule: a release among the newest
+# update_path_window that `updateFrom` leaves out is blocked.
+#
 # update_path_window is UPGRADE_FROM_COUNT (scripts/ci/upgrade-versions.mjs;
 # a test fails when they differ): how many of the newest releases each
 # manifest's window spans, blocked ones included. It only picks the stop a
-# refusal names, never what is allowed: a release among the newest
-# update_path_window that `updateFrom` leaves out is blocked, and the stop is
-# the newest `updateFrom` release whose own window held the installed one.
+# refusal names, never what is allowed.
 update_path_window=3
 semver_pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 check_update_path() {
-  local target installed entry index=-1 i stop='' from
-  local -a window releases
+  local target installed entry index=-1 i stop='' from map pair key value has_map=''
+  local -a window releases pairs
+  local -A blocked_from=() position=()
   # Installed before means an applied stamp, as the engine's
   # environmentHasAppliedStamp reads it: configure.sh alone writes ORBIT_IMAGE
   # but no stamp, and its first install is not an update.
@@ -6158,14 +6171,51 @@ check_update_path() {
     [[ "$entry" =~ $semver_pattern ]] ||
       fail_with update-path abort "The release manifest's update lists hold ${entry:-nothing} where a release version belongs."
   done
-  for i in "${!releases[@]}"; do [[ "${releases[i]}" == "$installed" ]] && index="$i"; done
-  ((index >= 0)) ||
+  for i in "${!releases[@]}"; do position[${releases[i]}]="$i"; done
+  # blockedFrom: each key a release in `releases` and not in `updateFrom`,
+  # each value a newer release there that is not itself a key. Anything else
+  # fails closed, so a bad map never names a wrong stop.
+  if grep -qF '"blockedFrom":' "$1"; then
+    has_map=1
+    map="$(manifest_map "$1" blockedFrom)"
+    [[ -n "$map" ]] ||
+      fail_with update-path abort "The release manifest's blockedFrom is not a map from a release to the release to update to first."
+    map="${map#\{}"
+    map="${map%\}}"
+    IFS=',' read -ra pairs <<< "$map"
+    for pair in ${pairs[@]+"${pairs[@]}"}; do
+      pair="${pair//[\"[:space:]]/}"
+      key="${pair%%:*}"
+      value="${pair#*:}"
+      if ! [[ "$pair" == *:* && "$key" =~ $semver_pattern && "$value" =~ $semver_pattern &&
+        -n "${position[$key]+x}" && -n "${position[$value]+x}" ]] ||
+        ((position[$value] >= position[$key])); then
+        fail_with update-path abort "The release manifest's blockedFrom holds ${pair:-nothing} where a listed release and a newer listed release to update to first belong."
+      fi
+      for entry in "${window[@]}"; do
+        [[ "$entry" != "$key" ]] ||
+          fail_with update-path abort "The release manifest's blockedFrom blocks ${key}, which its updateFrom allows."
+      done
+      blocked_from[$key]="$value"
+    done
+    for key in "${!blocked_from[@]}"; do
+      [[ -z "${blocked_from[${blocked_from[$key]}]+x}" ]] ||
+        fail_with update-path abort "The release manifest's blockedFrom sends ${key} to ${blocked_from[$key]}, which is blocked itself."
+    done
+  fi
+  [[ -n "${position[$installed]+x}" ]] ||
     fail_with update-path abort "This install is on ${installed}, which is not a stable Orbit release this installer can update from."
+  index="${position[$installed]}"
   if [[ "$target" =~ $semver_pattern && "$(printf '%s\n%s\n' "$installed" "$target" | sort -V | tail -n1)" == "$installed" ]]; then
     fail_with update-path abort "This install is on ${installed}, which is newer than ${target}; the installer does not downgrade."
   fi
   for entry in "${window[@]}"; do [[ "$entry" != "$installed" ]] || return 0; done
-  # Refused. The stop: the newest updateFrom release at most update_path_window
+  # Refused. A blocked release named in blockedFrom goes to its stop.
+  if [[ -n "${blocked_from[$installed]+x}" ]]; then
+    stop="${blocked_from[$installed]}"
+    fail_with update-path abort "This install is on ${installed}. It cannot update straight to ${target}: update to ${stop} first with ORBIT_VERSION=${stop} ./update.sh from this folder, then to ${target}."
+  fi
+  # Otherwise the newest updateFrom release at most update_path_window
   # releases newer than the installed one, so the first hop is inside the
   # stop's own window and the second is in updateFrom.
   from=$((index > update_path_window ? index - update_path_window : 0))
@@ -6173,17 +6223,23 @@ check_update_path() {
     for entry in "${window[@]}"; do [[ "${releases[i]}" != "$entry" ]] || stop="${releases[i]}"; done
     [[ -z "$stop" ]] || break
   done
-  if ((index < update_path_window)); then
-    # Among the newest releases but left out of updateFrom: blocked (#2113).
+  if [[ -z "$has_map" ]] && ((index < update_path_window)); then
+    # No blockedFrom: among the newest releases but left out of updateFrom is
+    # blocked (#2113), and the stop comes from positions.
     [[ -n "$stop" ]] ||
       fail_with update-path abort "This install is on ${installed}. It cannot update straight to ${target}, and the release manifest names no release to update to first."
     fail_with update-path abort "This install is on ${installed}. It cannot update straight to ${target}: update to ${stop} first with ORBIT_VERSION=${stop} ./update.sh from this folder, then to ${target}."
   fi
   if [[ -z "$stop" ]]; then
-    # Too far back for any updateFrom release: the first hop is the release
-    # exactly the window ahead, or the next older one that is not blocked.
+    # Too far back for any updateFrom release: the newest release in reach
+    # that is not blocked (blockedFrom names it or, without the field, it is
+    # among the newest update_path_window), else the newest in reach.
     for ((i = from; i < index; i++)); do
-      ((i < update_path_window)) || { stop="${releases[i]}" && break; }
+      if [[ -n "$has_map" ]]; then
+        [[ -n "${blocked_from[${releases[i]}]+x}" ]] || { stop="${releases[i]}" && break; }
+      else
+        ((i < update_path_window)) || { stop="${releases[i]}" && break; }
+      fi
     done
     [[ -n "$stop" ]] || stop="${releases[from]}"
   fi

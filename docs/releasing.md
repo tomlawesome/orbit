@@ -941,9 +941,10 @@ cannot be read, the matrix runs.
 
 ### The release list
 
-The release manifest carries two fields, `updateFrom` (the last three stable
+The release manifest carries three fields: `updateFrom` (the last three stable
 releases, less any blocked starting release) and `releases` (all stable
-releases), newest first. They are written from the same `stableReleases()`
+releases), newest first, then `blockedFrom` (each blocked starting release in
+`releases` mapped to its stop, `{}` when there is none). They are written from the same `stableReleases()`
 list the matrix uses (#1667), and the installer allows an update only from a
 release `updateFrom` names; it refuses any other and names the release to
 update to first. Retracted tags are in neither list. `record_image` needs the
@@ -951,14 +952,15 @@ tags fetched to write them. `promote_stable` downloads the signed manifest of
 the build it promotes (the newest `record_image` copy on the tested branch, or
 on a hotfix the tested commit's), checks its signature, requires its
 `imageDigest` to be the promoted digest, and refuses when its `updateFrom` is
-no longer the newest three stable tags less blocked ones, or when the manifest
-cannot be had. `release-readiness.mjs`'s upgrade-matrix check compares the
+no longer the newest three stable tags less blocked ones, when its
+`blockedFrom` is not the stops of the blocked releases among the tags, or when
+the manifest cannot be had. `release-readiness.mjs`'s upgrade-matrix check compares the
 same way.
 
 ### Blocked starting releases (required upgrade stops)
 
 A release whose own update cannot work is a blocked starting release, listed
-with its reason in `BLOCKED_STARTING_RELEASES` in
+with its reason and its stop in `BLOCKED_STARTING_RELEASES` in
 `scripts/ci/upgrade-versions.mjs` (#2113). Today that is v0.3.8: its own backup
 refuses every started deployment (#1838), and from v0.3.11 an update takes a
 backup first, so no update from it, and no rollback onto it, can work. A
@@ -966,24 +968,44 @@ blocked release stays in `releases` and is left out of `updateFrom`, with no
 older release in its place: v0.3.11's `updateFrom` is v0.3.10 and v0.3.9. It
 is not a retraction and does not go in `scripts/retracted-tags.json`.
 
-The installer refuses an update from a blocked release before anything is
-pulled or changed, with a non-zero exit, and names the stop and its command:
-on v0.3.8, `ORBIT_VERSION=v0.3.10 ./update.sh` first, then the update to the
-new release. The stop for any refused release is the newest `updateFrom`
-release whose own window (three releases, blocked ones included) held it, so
-v0.3.7 also goes through v0.3.10 and v0.3.6 through v0.3.9; a blocked release
-is never named as a stop.
+The signed manifest carries each blocked release's stop in `blockedFrom`
+(`"blockedFrom": {"v0.3.8": "v0.3.10"},` on one line after `releases`), and
+keeps it after the blocked release leaves the last three. The installer
+refuses an update from a blocked release before anything is pulled or
+changed, with a non-zero exit, and names the stop `blockedFrom` gives with
+its command: on v0.3.8, `ORBIT_VERSION=v0.3.10 ./update.sh` first, then the
+update to the new release. Any other refused release goes through the newest
+`updateFrom` release whose own window (three releases, blocked ones included)
+held it, so on v0.3.11's manifest v0.3.7 also goes through v0.3.10 and v0.3.6
+through v0.3.9; when none did, through the newest release in that window
+that `blockedFrom` does not name, so on v0.3.12's manifest v0.3.5 goes
+through v0.3.7 (a blocked one only when every release there is blocked; its
+own refusal then names its stop). A malformed `blockedFrom` refuses every
+update. A manifest without the field (from before it) keeps the earlier rule,
+which took the stop from positions.
 
 While a blocked release is in the last three, its `latest-3` cells have two
 hops: the candidate's direct update must be refused with nothing changed, the
-old release still running and its data readable, and naming the stop's
-command; then the stop's own installer updates to the stop (the `latest-1`
-release, pinned with `ORBIT_CHANNEL=<tag>` as the old install is); then the
-candidate updates as in every other cell. Their failures report
-`step=update` (`direct-update-refused`, `refusal-names-stop`,
-`refusal-changed-nothing`, `refusal-left-app-running`) or `step=stop`
-(`stop-tree-fetched` is `step=install`; `stop-update-exited-0`,
-`stop-version-applied`). The `latest-1` and `latest-2` cells are unchanged.
+old release still running and its data readable, no install backup, staging
+folder or backup file left behind, and naming the stop's command; then the
+stop's own installer updates to the stop (the `latest-1` release, pinned with
+`ORBIT_CHANNEL=<tag>` as the old install is), and the document and its page
+preview are read back; then the candidate updates as in every other cell.
+Their failures report `step=update` (`direct-update-refused`,
+`refusal-names-stop`, `refusal-changed-nothing`, `refusal-left-app-running`)
+or `step=stop` (`stop-release-named` and `stop-tree-fetched` are
+`step=install`; `stop-update-exited-0`, `stop-version-applied`, then the
+seed's own id such as `preview-readable`, else `stop-readback-exited-0`). The
+`latest-1` and `latest-2` cells are unchanged.
+
+The seed has the app draw the document's page preview and records its sha256
+(`step=seed assertion=preview-drawn` when it cannot); every readback checks
+the preview byte for byte (`preview-readable`). The rollback cell,
+`upgrade_cell_rollback`, runs for `SLOT` `latest-1` and `latest-3`; `latest-3`
+SKIPs, naming #2113, unless its release is blocked. Then it updates to the
+stop as above, and the candidate's failing update must roll back onto the
+stop: its image running, `.env-orbit` and `scripts/` byte for byte the stop's
+(`step=assert assertion=stop-files-restored`), and the data read back.
 `ORBIT_PROMOTE_SKIP_UPDATE_PATH=1` skips the check for local runs and tests
 only; CI never sets it.
 
