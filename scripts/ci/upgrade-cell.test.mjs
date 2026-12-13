@@ -1301,3 +1301,55 @@ exec "${join(w.root, "fakes", "old-install.sh")}" "$@"`,
     expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
   });
 });
+
+// #2118: step 7a waits for health before the readback; the fake seed gains wait-health.
+describe("upgrade-cell.sh: step 7a waits for health before readback (#2118)", () => {
+  function waitWorld() {
+    const w = blockedWorld();
+    exe(
+      join(w.root, "fakes", "seed.sh"),
+      `printf 'seed %s\\n' "$*" >> "$CALLS"
+echo "claim code ${CLAIM_CODE}"
+if [ "$1" = wait-health ] && [ -n "\${FAKE_FAIL_WAIT_HEALTH:-}" ]; then
+  echo "step=readback assertion=health-ready detail=\\"health answered 503\\""; exit 1
+fi
+if [ "$1" = readback ] && [ -n "\${FAKE_FAIL_READBACK:-}" ]; then
+  echo "assertion=$FAKE_FAIL_READBACK detail=\\"fake readback failure\\""; exit 1
+fi
+exit 0`,
+    );
+    return w;
+  }
+
+  it("calls seed wait-health <target> <base-url> after the refused update and before the first readback", () => {
+    const w = waitWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    const log = callLog(w);
+    const wait = log.findIndex((l) => l.startsWith("seed wait-health "));
+    const refused = log.findIndex((l) => l === "new-install --plain --update | refused");
+    const readback = log.findIndex((l) => l.startsWith("seed readback"));
+    expect(wait, log.join("\n")).toBeGreaterThan(-1);
+    expect(refused).toBeGreaterThan(-1);
+    expect(wait).toBeGreaterThan(refused);
+    expect(wait).toBeLessThan(readback);
+    expect(log.filter((l) => l.startsWith("seed wait-health "))).toHaveLength(1);
+    expect(log[wait].split(" ")).toHaveLength(4);
+  });
+
+  it("a wait-health failure reports step=update assertion=health-ready, and no readback follows", () => {
+    const w = waitWorld();
+    const r = runCell(w, { FAKE_FAIL_WAIT_HEALTH: "1" });
+    blockedFail(r, w, "update", "health-ready");
+    const log = callLog(w);
+    expect(log.filter((l) => l.startsWith("seed readback"))).toEqual([]); // the 7a readback never runs
+    expect(log.filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+
+  it("the refusal checks still run before wait-health: a refusal that changed .env-orbit fails first", () => {
+    const w = waitWorld();
+    const r = runCell(w, { FAKE_REFUSAL_TOUCHES_ENV: "1", FAKE_FAIL_WAIT_HEALTH: "1" });
+    blockedFail(r, w, "update", "refusal-changed-nothing");
+    expect(callLog(w).filter((l) => l.startsWith("seed wait-health"))).toEqual([]);
+  });
+});
