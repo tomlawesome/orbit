@@ -656,6 +656,10 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-23 · !1463 18e9f0ca · pipeline 5266 / fast (job 63120) · failed after 31 s on a loaded runner, with five other long shell-driven tests in the same run; the change touches none of it. First sighting.
 
+## scripts/install.bootstrap.test.mjs "keeps ClamAV by default: pulled and awaited, no overlay, scanning required"
+
+- 2026-12-13 · !1600 e254254ff · pipeline 7389 / fast 2/5 (job 87841) · install.sh exited 1 (`expected 1 to be +0`) after 42 s in a 611 s run on a loaded runner; the change touches only scripts/test-repair-journeys.sh. The file passed locally on the same commit. First sighting.
+
 ## scripts/install.interrupts-journal.test.mjs "R6-10: an original cannot be put back and an engine entry cannot be removed: both lines, with the copy sentence"
 
 - 2026-11-23 · !1463 18e9f0ca · pipeline 5266 / fast (job 63120) · failed after 32 s on a loaded runner, with five other long shell-driven tests in the same run; the change touches none of it. First sighting.
@@ -1076,6 +1080,10 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-resume-1988.test.mjs:998 "a marked staging folder under a `committed` or `started` record is removed and the update resumed (#1988, M a) > committed: staging removed, files/ left, the resume line, resumed to the end"
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
+
+## scripts/install.update-signals-1987.test.mjs "install.sh --update: an interrupt after the commit runs the rollback, then exits with the signal's status (#1987 decision 9) > SIGTERM during compose up: the start runs to its end, then the rollback, exit 143"
+
+- 2026-12-13 · !1600 79b664f3d · pipeline 7394 / fast 3/5 (job 87885) · `runInstallSignalled: the child produced no output for 20000ms and was killed` after the application pull, in a 1125 s run (about 600 s usual) on a loaded runner; the change touches only scripts/test-repair-journeys.sh. Passed locally on the same commit. First sighting.
 
 ## scripts/install.update-signals-1987.test.mjs:236 "install.sh --update: held steps, found in review (#1987 decision 9) > TERM then INT during a held docker inspect of the rollback: it runs to its end, and the run exits 143, the first signal's status"
 

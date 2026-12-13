@@ -105,8 +105,13 @@ sweep_debris() {
     xargs -r docker network rm >/dev/null 2>&1 || true
 }
 
+# The background health sampler start-loads-settings runs, when one is live:
+# stopped here too, so a cancel during that journey cannot orphan it (#2114).
+health_sampler_pid=""
+
 cleanup() {
   local status=$?
+  [[ -z "$health_sampler_pid" ]] || kill "$health_sampler_pid" 2>/dev/null || true
   if [[ "$keep_mode" == 1 || ( "$status" -ne 0 && -n "${ORBIT_REPAIR_JOURNEYS_KEEP_ON_FAIL:-}" ) ]]; then
     note "keeping work directory: $target"
     return 0
@@ -273,7 +278,8 @@ install_deployment() {
   pushed_digest="${pushed_digest#*@}"
   [[ "$pushed_digest" =~ $ORBIT_DIGEST_PATTERN ]] ||
     fail "could not read the digest the local registry gave $local_tag"
-  local release_manifest="$workdir/orbit-release-manifest.json"
+  # Global: push-key-restart's update reads it too (#2114).
+  release_manifest="$workdir/orbit-release-manifest.json"
   bash "$repo_root/scripts/ci/write-test-manifest.sh" \
     "$release_manifest" "127.0.0.1:$registry_port/$repository" "$pushed_digest" >/dev/null ||
     fail 'could not write the test release manifest'
@@ -695,7 +701,9 @@ journey_cancelled_repair() {
 # staging-evidence-present -> restore-transaction. It must satisfy every
 # precondition do_restore_transaction re-verifies (real non-symlink dirs,
 # rollback and rollback/original both mode 700) and must NOT carry the
-# `committed` marker, which repair.sh refuses on sight. The staged backup of
+# `committed` marker, which repair.sh refuses on sight. It carries the
+# rollback/original.whole sign, as a copy this release's engine made does
+# (#2010); repair never restores from an unsigned one. The staged backup of
 # .env-orbit is byte-identical to the live file, so if the restore does get
 # partway before the signal lands it is a no-op on content.
 #
@@ -768,6 +776,11 @@ journey_signal_cleanup() {
   mkdir -p -- "$staging/rollback/original"
   chmod 700 -- "$staging/rollback" "$staging/rollback/original"
   cp -a -- "$target/.env-orbit" "$staging/rollback/original/.env-orbit"
+  # The completion sign this release's engine writes once the copy is whole
+  # (#2010). Without it repair treats the copy as an older release's
+  # unverified one and, since it matches the live file, removes it without
+  # opening a recovery directory, leaving nothing to interrupt (#2114).
+  : > "$staging/rollback/original.whole"
 
   out="$workdir/signal-cleanup.out"
   infile="$workdir/signal-cleanup.in"
@@ -1510,6 +1523,9 @@ journey_successful_rollback() {
     cp -a -- "$target/$managed" "$staging/rollback/original/$managed"
   done
   expected="$(sha256sum "$staging/rollback/original/.env-orbit" | awk '{print $1}')"
+  # The completion sign, as signal-cleanup's fixture carries it: an unsigned
+  # copy is never restored from (#2010, #2114).
+  : > "$staging/rollback/original.whole"
 
   # The interrupted install's half-applied change: a live value that moved
   # after the backup was staged. ORBIT_PORT keeps the file valid — APP_URL
@@ -1708,7 +1724,7 @@ project_volumes() {
 }
 
 journey_start_loads_settings() {
-  local db_before app_before volumes_before output status=0 db_after level_now first_healthy app_started
+  local db_before app_before volumes_before output status=0 db_after level_now app_started
 
   grep -q '^ORBIT_LOG_LEVEL=' "$target/.env-orbit" ||
     printf 'ORBIT_LOG_LEVEL=info\n' >>"$target/.env-orbit"
@@ -1722,7 +1738,7 @@ journey_start_loads_settings() {
   start_setting debug
   compose stop orbit-app >/dev/null 2>&1 || fail 'start-loads-settings: could not stop the app'
   mark_setup_done app-stopped-settings-changed
-  output="$(repair --execute --safe-only </dev/null 2>&1)" || status=$?
+  output="$(printf 'y\n' | repair --execute --safe-only 2>&1)" || status=$?
   [[ "$status" == 0 ]] || { printf '%s\n' "$output" >&2; fail "start-loads-settings: --execute exited $status, expected 0"; }
   grep -q 'execute action=start-services resolves=services-not-running result=done' <<<"$output" ||
     { printf '%s\n' "$output" >&2; fail 'start-loads-settings: start-services did not report done'; }
@@ -1741,8 +1757,30 @@ journey_start_loads_settings() {
   app_before="$(container_id orbit)"
   compose stop orbit-app orbit-db >/dev/null 2>&1 || fail 'start-loads-settings: could not stop both services'
   mark_setup_done both-stopped-settings-changed
+  # Docker keeps only the last five health results (about 25 s at the 5 s
+  # interval), so the database's first passing check after this start can be
+  # gone by the time repair returns. Sample the log every second while repair
+  # runs and keep every line; the first pass is read from the samples (#2114).
+  local samples="$workdir/start-loads-settings-db-health" sampler
+  : >"$samples"
+  sample_db_health() {
+    docker inspect orbit-postgres --format '{{range .State.Health.Log}}{{if eq .ExitCode 0}}{{println (.End.Format "2006-01-02T15:04:05.999999999Z07:00")}}{{end}}{{end}}' >>"$samples" 2>/dev/null || true
+  }
+  (
+    while :; do
+      sample_db_health
+      sleep 1
+    done
+  ) &
+  sampler=$!
+  health_sampler_pid="$sampler"
   status=0
-  output="$(repair --execute --safe-only </dev/null 2>&1)" || status=$?
+  output="$(printf 'y\n' | repair --execute --safe-only 2>&1)" || status=$?
+  kill "$sampler" 2>/dev/null || true
+  wait "$sampler" 2>/dev/null || true
+  health_sampler_pid=""
+  # One last sample, so a pass in the last second before repair returned is kept.
+  sample_db_health
   [[ "$status" == 0 ]] || { printf '%s\n' "$output" >&2; fail "start-loads-settings: second --execute exited $status, expected 0"; }
   wait_for_health
   level_now="$(app_log_level)"
@@ -1750,13 +1788,22 @@ journey_start_loads_settings() {
   [[ "$(container_id orbit)" != "$app_before" ]] || fail 'start-loads-settings: the app kept its old container after both were stopped'
   [[ "$(project_volumes)" == "$volumes_before" ]] ||
     fail 'start-loads-settings: a data volume was replaced by the second start'
-  # The app started only after the database was healthy: its start time is not before the database's first passing health check.
-  # The whole list is read, then its first line taken: no `| head` (#809).
-  first_healthy="$(docker inspect orbit-postgres --format '{{range .State.Health.Log}}{{if eq .ExitCode 0}}{{println .End}}{{end}}{{end}}')"
-  first_healthy="${first_healthy%%$'\n'*}"
+  # The app started only after the database was healthy: its start time is
+  # not before the database's first passing health check since its own
+  # latest start. Results from before the stop are left out, or a stale pass
+  # would satisfy the check. Times are RFC 3339: Go's default
+  # (`... +0000 UTC`) is one GNU date cannot read (#2114).
+  local db_started_ns line line_ns first_ns=""
+  db_started_ns="$(date -d "$(docker inspect orbit-postgres --format '{{.State.StartedAt}}')" +%s%N)"
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    line_ns="$(date -d "$line" +%s%N)" || continue
+    ((line_ns >= db_started_ns)) || continue
+    [[ -n "$first_ns" ]] && ((line_ns >= first_ns)) || first_ns="$line_ns"
+  done <"$samples"
   app_started="$(docker inspect orbit --format '{{.State.StartedAt}}')"
-  [[ -n "$first_healthy" ]] || fail 'start-loads-settings: the database has no passing health check on record'
-  (( $(date -d "$app_started" +%s%N) >= $(date -d "$first_healthy" +%s%N) )) ||
+  [[ -n "$first_ns" ]] || fail 'start-loads-settings: the database has no passing health check on record since its start'
+  (( $(date -d "$app_started" +%s%N) >= first_ns )) ||
     fail 'start-loads-settings: the app started before the database was healthy'
 
   # Hand the healthy deployment back on its original setting.
@@ -1767,13 +1814,13 @@ journey_start_loads_settings() {
   result_line start-loads-settings pass
 }
 
-# #2055 T18 -- WRITTEN, NOT YET RUN. Live runs wait until v0.3.10 ships, and it
-# needs the #2055 build to pass. Checked with `bash -n` only. Two things in it
-# are guesses to settle on the first live run: how the update is started
-# (update.sh with the install environment), and how the key the app hands out
-# is read (a one-line Node call inside the container, because /api/push/config
+# #2055 T18. First run live for #2114, which settled its two guesses. The
+# update runs this tree's install.sh with the install's own environment, as
+# install_deployment does: update.sh would fetch the published get-orbit.sh
+# from GitHub instead of the code under test. The key the app hands out is
+# read by a one-line Node call inside the container, because /api/push/config
 # needs a sign-in; it reads the private key file the entrypoint copied in, so
-# it shows what the app works out from that file, not the HTTP answer itself).
+# it shows what the app works out from that file, not the HTTP answer itself.
 push_env_record() { sed -n 's/^VAPID_PUBLIC_KEY=//p' "$target/.env-orbit"; }
 container_push_record() { docker inspect orbit --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^VAPID_PUBLIC_KEY=//p'; }
 handed_out_push_key() {
@@ -1791,8 +1838,8 @@ journey_push_key_restart() {
 
   # A lost private key file, then configure.sh makes a new pair.
   rm -f "$target/.orbit-secrets/vapid-private-key"
-  (cd "$target" && bash scripts/configure.sh </dev/null) >/dev/null 2>&1 ||
-    fail 'push-key-restart: configure.sh failed after the key file was removed'
+  (cd "$target" && bash scripts/configure.sh </dev/null) > "$workdir/push-key-configure.log" 2>&1 ||
+    { tail -n 30 "$workdir/push-key-configure.log" >&2; fail 'push-key-restart: configure.sh failed after the key file was removed'; }
   [[ -s "$target/.orbit-secrets/vapid-private-key" ]] || fail 'push-key-restart: configure.sh did not make a new private key'
 
   # A plain restart, no update: the container is the same one.
@@ -1811,7 +1858,7 @@ journey_push_key_restart() {
       COMPOSE_PROJECT_NAME="$project" \
       ORBIT_REGISTRY="127.0.0.1:$registry_port" ORBIT_REPOSITORY="$repository" \
       ORBIT_RELEASE_MANIFEST="$release_manifest" \
-      bash ./update.sh </dev/null) > "$workdir/push-key-update.log" 2>&1 || status=$?
+      bash "$repo_root/scripts/install.sh" </dev/null) > "$workdir/push-key-update.log" 2>&1 || status=$?
   [[ "$status" == 0 ]] || { tail -n 30 "$workdir/push-key-update.log" >&2; fail "push-key-restart: the update exited $status"; }
   wait_for_health
   [[ "$(handed_out_push_key)" == "$key_after" ]] || fail 'push-key-restart: the update changed the key the app hands out'
