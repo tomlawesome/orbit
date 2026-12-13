@@ -695,7 +695,9 @@ journey_cancelled_repair() {
 # staging-evidence-present -> restore-transaction. It must satisfy every
 # precondition do_restore_transaction re-verifies (real non-symlink dirs,
 # rollback and rollback/original both mode 700) and must NOT carry the
-# `committed` marker, which repair.sh refuses on sight. The staged backup of
+# `committed` marker, which repair.sh refuses on sight. It carries the
+# rollback/original.whole sign, as a copy this release's engine made does
+# (#2010); repair never restores from an unsigned one. The staged backup of
 # .env-orbit is byte-identical to the live file, so if the restore does get
 # partway before the signal lands it is a no-op on content.
 #
@@ -768,6 +770,11 @@ journey_signal_cleanup() {
   mkdir -p -- "$staging/rollback/original"
   chmod 700 -- "$staging/rollback" "$staging/rollback/original"
   cp -a -- "$target/.env-orbit" "$staging/rollback/original/.env-orbit"
+  # The completion sign this release's engine writes once the copy is whole
+  # (#2010). Without it repair treats the copy as an older release's
+  # unverified one and, since it matches the live file, removes it without
+  # opening a recovery directory, leaving nothing to interrupt (#2114).
+  : > "$staging/rollback/original.whole"
 
   out="$workdir/signal-cleanup.out"
   infile="$workdir/signal-cleanup.in"
@@ -1510,6 +1517,9 @@ journey_successful_rollback() {
     cp -a -- "$target/$managed" "$staging/rollback/original/$managed"
   done
   expected="$(sha256sum "$staging/rollback/original/.env-orbit" | awk '{print $1}')"
+  # The completion sign, as signal-cleanup's fixture carries it: an unsigned
+  # copy is never restored from (#2010, #2114).
+  : > "$staging/rollback/original.whole"
 
   # The interrupted install's half-applied change: a live value that moved
   # after the backup was staged. ORBIT_PORT keeps the file valid — APP_URL
