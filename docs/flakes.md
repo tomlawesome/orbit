@@ -14,6 +14,14 @@ test's own name, which does not move with the shard.
 - 2026-11-30 · local, landing/v0.3.11-b on 3e05e29f3 · 15 installer and engine test files run one at a time, load average 25-30 · 1 test of 455 hit its child deadline (`runInstall: the child was killed after its 30000ms deadline`, during the rollback): scripts/install.update-rollback-1987 "data, never ran: restore.sh refuses before it changes anything". Alone it passed in 15 s.
 - 2026-11-30 · local, audit-fix/v0311e on 0a5dbde17 · 8 backup, restore and installer test files with `--maxWorkers=2`, load average 64-80 · 7 tests of 528 hit their own deadlines (`Test timed out` at 5 s, 20 s and 30 s; one unhandled `kill ESRCH`): 6 in src/lib/backup-restore-cli.test.ts, 1 in src/lib/recovery-bundle.backup.test.ts. Both files passed run alone straight after, at load 34-55.
 
+## scripts/ci/upgrade-versions.test.mjs "refuses v0.3.11's manifest when it is {} while v0.3.8 is in releases"
+
+- 2026-12-13 · local, fix/2113-upgrade-stop on 334ac68d7 plus the blockedFromMap stop check · three test files with `--maxWorkers=1`, load average about 25 · `Test timed out in 60000ms` (111 s); the change does not touch the CLI path it runs. The file passed alone straight after at load 14. First sighting.
+
+## scripts/install.update-gate-1987.test.mjs "install.sh --update: healthy, then the optional phase (#1987 decision 1) > writes healthy, then removes the files copy and the record, before the optional services are waited for"
+
+- 2026-12-13 · !1601 9f8b87621 · pipeline 7401 / fast 5/5 (job 88063) · `Could not verify the existing Orbit database volume ownership; refusing to start Compose.` in a 1742 s run on a loaded runner; the change does not touch that check. The file passed locally on the same tree. First sighting.
+
 ## tests/integration/portable-archive-review-lease.test.ts "ruling 1: the heartbeat runs while one long document is being staged ... lease_renewed_at moves forward ..." (and the two ruling 9 tests after it, as a knock-on)
 
 - 2026-11-15 · !1325 dev 13eec37c · pipeline 4218 / integration 3/4 (job 51434) · timed out at 300 s on a loaded runner (job 888 s against ~500 s usual); the ruling 9 tests then failed with document_not_found. The same tree passed in pipeline 4211. First sighting.
@@ -758,10 +766,12 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-26 · !1497 a0971112 · pipeline 5496 / fast (job 66225) · `expected 1 to be +0` after 9.3 s in a 1656 s run on a loaded runner, one of four load failures in the job; the change (a base image re-pin) touches none of it. First sighting.
 
-## Fast job hits the 30-minute job limit on a loaded runner, no test failing (host)
+## Fast job hits the 30-minute job limit on a loaded runner, no test failing (host) (agent-infra#170)
 
 - 2026-11-26 · !1497 a0971112 · pipeline 5497 / fast (job 66247) · `job_execution_timeout` at 1807 s, no summary: 17,231 of 17,235 started tests done, none failed. Passed on retry (job 66391, 1333 s). First sighting.
 - 2026-12-06 · !1564 · fast 2/2 (job 78982) · hit the 30-minute job limit. Retried as job 79086. Evidence for the 24a condition on #2039 (limits reassessed if tests keep failing under them). Second sighting.
+- 2026-12-13 · !1600 79b664f3d and 786dd8e18 · pipeline 7405 / fast 3/5 (job 88083) · `execution took longer than 30m0s`, with shell-driven installer and repair tests timing out along the way (repair-held-1915, install.update-signals-1987, install.update-finish-rollback-1988); the other shards took 910-1333 s. Retried as job 88235. Third sighting: the host cause is agent-infra#170 (admit only as many jobs as there are cores, with a CPU quota per job), now linked from the heading.
+- 2026-12-13 · !1600 786dd8e18 · pipeline 7405 / fast 4/5 (job 88084) · `job_execution_timeout` at 1824 s, with six installer-update tests failing along the way (install.update-prune-undo-copies, install.update-resume-consent-2034 and others). Retried as job 88381. Fourth sighting.
 
 ## upgrade_cell: [latest-1, mail] and [latest-1, secrets-file] hit the 8-minute job limit on a loaded runner, no step failing (host)
 
@@ -1080,6 +1090,14 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-resume-1988.test.mjs:998 "a marked staging folder under a `committed` or `started` record is removed and the update resumed (#1988, M a) > committed: staging removed, files/ left, the resume line, resumed to the end"
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
+
+## scripts/install.update-resume-consent-2034.test.mjs "ORBIT_FINISH_ROLLBACK=yes on a resumed run, no terminal: the two lines, no question, the rollback as today (#2034, point 2.1) > SIGTERM, record `started` before the run"
+
+- 2026-12-13 · !1600 786dd8e18 · pipeline 7405 / fast 4/5 (job 88381, the retry of job 88084) · `runInstallSignalled: the child produced no output for 20000ms and was killed` in a 1604 s run on a loaded runner; the change touches only scripts/test-repair-journeys.sh. The file passed locally on the same commit. Retried as job 88446, passed. First sighting.
+
+## scripts/install.update-resume-consent-2034.test.mjs "a signal on a resumed run never asks (#2034, point 2.2) > SIGINT, no terminal, no setting: a no; with the setting: rolled back"
+
+- 2026-12-13 · !1600 786dd8e18 · pipeline 7405 / fast 4/5 (job 88381, the retry of job 88084) · `runInstallSignalled: the child produced no output for 20000ms and was killed` in a 1604 s run on a loaded runner; the change touches only scripts/test-repair-journeys.sh. The file passed locally on the same commit. Retried as job 88446, passed. First sighting.
 
 ## scripts/install.update-signals-1987.test.mjs "install.sh --update: an interrupt after the commit runs the rollback, then exits with the signal's status (#1987 decision 9) > SIGTERM during compose up: the start runs to its end, then the rollback, exit 143"
 

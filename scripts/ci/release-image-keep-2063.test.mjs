@@ -195,7 +195,7 @@ describe("where each build runs (#2063 points 2, 3 and 4)", () => {
 
 describe("the jobs that take the image (#2063 points 5 and 6)", () => {
   const anchors = [".needs_gated_image", ".needs_gated_image_checked"];
-  const direct = ["upgrade_cell", "upgrade_cell_rollback", "upgrade_cell_launcher", "launcher_install_compat", "smoke_local_only"];
+  const direct = ["upgrade_cell", "upgrade_cell_two_hop", "upgrade_cell_rollback", "upgrade_cell_launcher", "launcher_install_compat", "smoke_local_only"];
 
   function expectBoth(items, label) {
     const builds = items.filter((item) => item.job === "build_image");

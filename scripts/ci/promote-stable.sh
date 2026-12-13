@@ -84,7 +84,7 @@
 #                          of the preview being promoted; its signature
 #                          (<manifest>.sig, beside it) must verify, its
 #                          imageDigest must equal PREVIEW_DIGEST exactly and its
-#                          updateFrom must equal the newest stable tags, or
+#                          updateFrom and blockedFrom must match the stable tags, or
 #                          promotion stops (#2097). Unset, the script downloads
 #                          preview's newest record_image copy, and its .sig
 #                          from sign_evidence, with GITLAB_RELEASE_TOKEN; if that fails, promotion stops. ORBIT_PROMOTE_SKIP_UPDATE_PATH=1
@@ -327,7 +327,8 @@ ORBIT_REF="$source_branch" \
   bash "${PROMOTE_VERIFY_SCRIPT:-${repo_root}/scripts/ci/verify-validation-evidence.sh}"
 
 # The signed manifest's updateFrom (#1667) must still be the newest stable
-# tags: a tag added or retracted since it was signed would make the installer
+# tags, and its blockedFrom the stops of the blocked ones among them (#2113
+# note 86732): a tag added or retracted since it was signed would make the installer
 # refuse or allow the wrong updates. The manifest's signature is verified
 # first, then its imageDigest must equal PREVIEW_DIGEST (#2097). A gate fails
 # closed: no manifest or .sig, no promotion, unless the run explicitly opts out.
@@ -410,7 +411,7 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
   run_node scripts/ci/upgrade-versions.mjs --check-update-from "$ORBIT_RELEASE_MANIFEST" || update_path_ok=0
   [[ -z "$manifest_dir" ]] || rm -rf "$manifest_dir"
   ((update_path_ok)) ||
-    fail "the release manifest's updateFrom does not match the stable tags; run record_image again on the current ${source_branch}"
+    fail "the release manifest's updateFrom or blockedFrom does not match the stable tags; run record_image again on the current ${source_branch}"
 fi
 
 # A tag already at the tested commit is a rerun after the tag step went

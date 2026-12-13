@@ -96,8 +96,12 @@ function goodLookups(overrides = {}) {
     upgradeMatrix: async () => ({
       matrix: "true",
       launcher: "true",
-      updateFrom: ["v0.3.8", "v0.3.7", "v0.3.6"],
-      newestStable: ["v0.3.8", "v0.3.7", "v0.3.6"],
+      updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"],
+      newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"],
+      // #2113 note 86732 (assumed shape): every stable tag, newest first, and
+      // the blockedFrom map --manifest-lists writes.
+      releases: ["v0.3.7", "v0.3.6", "v0.3.5", "v0.3.4"],
+      blockedFrom: {},
     }),
     variableSet: async () => true,
     // #1953: one object, browser and fast gates settled separately.
@@ -309,8 +313,10 @@ describe("check: upgrade-matrix", () => {
   const matrix = (o) => async () => ({
     matrix: "true",
     launcher: "true",
-    updateFrom: ["v0.3.8", "v0.3.7", "v0.3.6"],
-    newestStable: ["v0.3.8", "v0.3.7", "v0.3.6"],
+    updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"],
+    newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"],
+    releases: ["v0.3.7", "v0.3.6", "v0.3.5", "v0.3.4"],
+    blockedFrom: {},
     ...o,
   });
   it("fails when ORBIT_UPGRADE_MATRIX is false", async () => {
@@ -321,11 +327,55 @@ describe("check: upgrade-matrix", () => {
   });
   it("fails when updateFrom is not the newest three stable tags", async () => {
     await expectFails("upgrade-matrix", "preview", {
-      upgradeMatrix: matrix({ updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"] }),
+      upgradeMatrix: matrix({ updateFrom: ["v0.3.6", "v0.3.5", "v0.3.4"] }),
     });
   });
   it("passes when both flags are not false and updateFrom matches", async () => {
     expect(byId(await run("preview", { upgradeMatrix: matrix({ matrix: "true", launcher: "1" }) }), "upgrade-matrix").ok).toBe(true);
+  });
+  // #2113: v0.3.8 is a blocked starting release, left out of updateFrom with no
+  // older release in its place. newestStable stays the newest three stable
+  // tags as git lists them; the check leaves the blocked one out itself.
+  it("passes when updateFrom leaves the blocked v0.3.8 out of the newest three (#2113)", async () => {
+    const upgradeMatrix = matrix({
+      updateFrom: ["v0.3.10", "v0.3.9"],
+      newestStable: ["v0.3.10", "v0.3.9", "v0.3.8"],
+      releases: ["v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7"],
+      blockedFrom: { "v0.3.8": "v0.3.10" },
+    });
+    expect(byId(await run("preview", { upgradeMatrix }), "upgrade-matrix").ok).toBe(true);
+  });
+  it("fails when updateFrom still lists the blocked v0.3.8 (#2113)", async () => {
+    await expectFails("upgrade-matrix", "preview", {
+      upgradeMatrix: matrix({ updateFrom: ["v0.3.10", "v0.3.9", "v0.3.8"], newestStable: ["v0.3.10", "v0.3.9", "v0.3.8"] }),
+    });
+  });
+  it("fails when updateFrom puts an older release in the blocked one's place (#2113)", async () => {
+    await expectFails("upgrade-matrix", "preview", {
+      upgradeMatrix: matrix({ updateFrom: ["v0.3.10", "v0.3.9", "v0.3.7"], newestStable: ["v0.3.10", "v0.3.9", "v0.3.8"] }),
+    });
+  });
+
+  // #2113 note 86732: the manifest carries each blocked release's stop in
+  // blockedFrom; readiness fails when it differs from the list's stops for
+  // every blocked release still among the stable tags. Assumed shape: the
+  // lookup adds `releases` (every stable tag, newest first) and `blockedFrom`.
+  const v0312 = {
+    updateFrom: ["v0.3.11", "v0.3.10", "v0.3.9"],
+    newestStable: ["v0.3.11", "v0.3.10", "v0.3.9"],
+    releases: ["v0.3.11", "v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7"],
+  };
+  it("passes v0.3.12's lists, whose blockedFrom keeps v0.3.8 after it left the window (#2113)", async () => {
+    const upgradeMatrix = matrix({ ...v0312, blockedFrom: { "v0.3.8": "v0.3.10" } });
+    expect(byId(await run("preview", { upgradeMatrix }), "upgrade-matrix").ok).toBe(true);
+  });
+  it.each([
+    ["is {} while v0.3.8 is a stable tag", {}],
+    ["names another stop for v0.3.8", { "v0.3.8": "v0.3.9" }],
+    ["names a release the list does not block", { "v0.3.8": "v0.3.10", "v0.3.7": "v0.3.9" }],
+  ])("fails when blockedFrom %s (#2113)", async (_name, blockedFrom) => {
+    const report = await expectFails("upgrade-matrix", "preview", { upgradeMatrix: matrix({ ...v0312, blockedFrom }) });
+    expect(byId(report, "upgrade-matrix").message).toContain("blockedFrom");
   });
 });
 

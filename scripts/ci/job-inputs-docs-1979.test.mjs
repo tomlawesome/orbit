@@ -123,7 +123,7 @@ const NAMED_NOT_READ = [
   {
     path: "docs/flakes.md",
     mentions: [
-      "scripts/ci/write-test-manifest.test.mjs:191",
+      "scripts/ci/write-test-manifest.test.mjs:239",
       "scripts/ci/backmerge-skip-adoption.test.mjs:173",
       "scripts/ci/rig-flaky-report.test.mjs:12",
       "scripts/ci/rig-flaky-report.test.mjs:156",
@@ -134,7 +134,7 @@ const NAMED_NOT_READ = [
       "scripts/release-readiness-lookups.test.mjs:805",
       "scripts/release-readiness-lookups.test.mjs:806",
       "scripts/release-readiness-lookups.test.mjs:818",
-      "scripts/release-readiness.test.mjs:360",
+      "scripts/release-readiness.test.mjs:410",
     ],
     reason: "named in comments and test titles, and used as a sample path in test input strings; the report writes sighting text for it but nothing opens it",
   },

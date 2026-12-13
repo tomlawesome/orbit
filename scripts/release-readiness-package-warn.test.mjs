@@ -263,8 +263,8 @@ function readinessWith(dir, target) {
     upgradeMatrix: async () => ({
       matrix: "true",
       launcher: "true",
-      updateFrom: ["v0.3.8", "v0.3.7", "v0.3.6"],
-      newestStable: ["v0.3.8", "v0.3.7", "v0.3.6"],
+      updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"],
+      newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"],
     }),
     variableSet: async () => true,
     // The slow-gates lookup's shape since #1953 (ADR-0050): one pipeline on
