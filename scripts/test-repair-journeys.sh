@@ -273,7 +273,8 @@ install_deployment() {
   pushed_digest="${pushed_digest#*@}"
   [[ "$pushed_digest" =~ $ORBIT_DIGEST_PATTERN ]] ||
     fail "could not read the digest the local registry gave $local_tag"
-  local release_manifest="$workdir/orbit-release-manifest.json"
+  # Global: push-key-restart's update reads it too (#2114).
+  release_manifest="$workdir/orbit-release-manifest.json"
   bash "$repo_root/scripts/ci/write-test-manifest.sh" \
     "$release_manifest" "127.0.0.1:$registry_port/$repository" "$pushed_digest" >/dev/null ||
     fail 'could not write the test release manifest'
@@ -1732,7 +1733,7 @@ journey_start_loads_settings() {
   start_setting debug
   compose stop orbit-app >/dev/null 2>&1 || fail 'start-loads-settings: could not stop the app'
   mark_setup_done app-stopped-settings-changed
-  output="$(repair --execute --safe-only </dev/null 2>&1)" || status=$?
+  output="$(printf 'y\n' | repair --execute --safe-only 2>&1)" || status=$?
   [[ "$status" == 0 ]] || { printf '%s\n' "$output" >&2; fail "start-loads-settings: --execute exited $status, expected 0"; }
   grep -q 'execute action=start-services resolves=services-not-running result=done' <<<"$output" ||
     { printf '%s\n' "$output" >&2; fail 'start-loads-settings: start-services did not report done'; }
@@ -1752,7 +1753,7 @@ journey_start_loads_settings() {
   compose stop orbit-app orbit-db >/dev/null 2>&1 || fail 'start-loads-settings: could not stop both services'
   mark_setup_done both-stopped-settings-changed
   status=0
-  output="$(repair --execute --safe-only </dev/null 2>&1)" || status=$?
+  output="$(printf 'y\n' | repair --execute --safe-only 2>&1)" || status=$?
   [[ "$status" == 0 ]] || { printf '%s\n' "$output" >&2; fail "start-loads-settings: second --execute exited $status, expected 0"; }
   wait_for_health
   level_now="$(app_log_level)"
@@ -1762,7 +1763,9 @@ journey_start_loads_settings() {
     fail 'start-loads-settings: a data volume was replaced by the second start'
   # The app started only after the database was healthy: its start time is not before the database's first passing health check.
   # The whole list is read, then its first line taken: no `| head` (#809).
-  first_healthy="$(docker inspect orbit-postgres --format '{{range .State.Health.Log}}{{if eq .ExitCode 0}}{{println .End}}{{end}}{{end}}')"
+  # Each time is formatted as RFC 3339: Go's default (`... +0000 UTC`) is one
+  # GNU date cannot read (#2114).
+  first_healthy="$(docker inspect orbit-postgres --format '{{range .State.Health.Log}}{{if eq .ExitCode 0}}{{println (.End.Format "2006-01-02T15:04:05.999999999Z07:00")}}{{end}}{{end}}')"
   first_healthy="${first_healthy%%$'\n'*}"
   app_started="$(docker inspect orbit --format '{{.State.StartedAt}}')"
   [[ -n "$first_healthy" ]] || fail 'start-loads-settings: the database has no passing health check on record'
@@ -1777,13 +1780,13 @@ journey_start_loads_settings() {
   result_line start-loads-settings pass
 }
 
-# #2055 T18 -- WRITTEN, NOT YET RUN. Live runs wait until v0.3.10 ships, and it
-# needs the #2055 build to pass. Checked with `bash -n` only. Two things in it
-# are guesses to settle on the first live run: how the update is started
-# (update.sh with the install environment), and how the key the app hands out
-# is read (a one-line Node call inside the container, because /api/push/config
+# #2055 T18. First run live for #2114, which settled its two guesses. The
+# update runs this tree's install.sh with the install's own environment, as
+# install_deployment does: update.sh would fetch the published get-orbit.sh
+# from GitHub instead of the code under test. The key the app hands out is
+# read by a one-line Node call inside the container, because /api/push/config
 # needs a sign-in; it reads the private key file the entrypoint copied in, so
-# it shows what the app works out from that file, not the HTTP answer itself).
+# it shows what the app works out from that file, not the HTTP answer itself.
 push_env_record() { sed -n 's/^VAPID_PUBLIC_KEY=//p' "$target/.env-orbit"; }
 container_push_record() { docker inspect orbit --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^VAPID_PUBLIC_KEY=//p'; }
 handed_out_push_key() {
@@ -1801,8 +1804,8 @@ journey_push_key_restart() {
 
   # A lost private key file, then configure.sh makes a new pair.
   rm -f "$target/.orbit-secrets/vapid-private-key"
-  (cd "$target" && bash scripts/configure.sh </dev/null) >/dev/null 2>&1 ||
-    fail 'push-key-restart: configure.sh failed after the key file was removed'
+  (cd "$target" && bash scripts/configure.sh </dev/null) > "$workdir/push-key-configure.log" 2>&1 ||
+    { tail -n 30 "$workdir/push-key-configure.log" >&2; fail 'push-key-restart: configure.sh failed after the key file was removed'; }
   [[ -s "$target/.orbit-secrets/vapid-private-key" ]] || fail 'push-key-restart: configure.sh did not make a new private key'
 
   # A plain restart, no update: the container is the same one.
@@ -1821,7 +1824,7 @@ journey_push_key_restart() {
       COMPOSE_PROJECT_NAME="$project" \
       ORBIT_REGISTRY="127.0.0.1:$registry_port" ORBIT_REPOSITORY="$repository" \
       ORBIT_RELEASE_MANIFEST="$release_manifest" \
-      bash ./update.sh </dev/null) > "$workdir/push-key-update.log" 2>&1 || status=$?
+      bash "$repo_root/scripts/install.sh" </dev/null) > "$workdir/push-key-update.log" 2>&1 || status=$?
   [[ "$status" == 0 ]] || { tail -n 30 "$workdir/push-key-update.log" >&2; fail "push-key-restart: the update exited $status"; }
   wait_for_health
   [[ "$(handed_out_push_key)" == "$key_after" ]] || fail 'push-key-restart: the update changed the key the app hands out'
