@@ -1719,7 +1719,7 @@ project_volumes() {
 }
 
 journey_start_loads_settings() {
-  local db_before app_before volumes_before output status=0 db_after level_now first_healthy app_started
+  local db_before app_before volumes_before output status=0 db_after level_now app_started
 
   grep -q '^ORBIT_LOG_LEVEL=' "$target/.env-orbit" ||
     printf 'ORBIT_LOG_LEVEL=info\n' >>"$target/.env-orbit"
@@ -1752,8 +1752,23 @@ journey_start_loads_settings() {
   app_before="$(container_id orbit)"
   compose stop orbit-app orbit-db >/dev/null 2>&1 || fail 'start-loads-settings: could not stop both services'
   mark_setup_done both-stopped-settings-changed
+  # Docker keeps only the last five health results (about 25 s at the 5 s
+  # interval), so the database's first passing check after this start can be
+  # gone by the time repair returns. Sample the log every second while repair
+  # runs and keep every line; the first pass is read from the samples (#2114).
+  local samples="$workdir/start-loads-settings-db-health" sampler
+  : >"$samples"
+  (
+    while :; do
+      docker inspect orbit-postgres --format '{{range .State.Health.Log}}{{if eq .ExitCode 0}}{{println (.End.Format "2006-01-02T15:04:05.999999999Z07:00")}}{{end}}{{end}}' >>"$samples" 2>/dev/null || true
+      sleep 1
+    done
+  ) &
+  sampler=$!
   status=0
   output="$(printf 'y\n' | repair --execute --safe-only 2>&1)" || status=$?
+  kill "$sampler" 2>/dev/null || true
+  wait "$sampler" 2>/dev/null || true
   [[ "$status" == 0 ]] || { printf '%s\n' "$output" >&2; fail "start-loads-settings: second --execute exited $status, expected 0"; }
   wait_for_health
   level_now="$(app_log_level)"
@@ -1761,15 +1776,22 @@ journey_start_loads_settings() {
   [[ "$(container_id orbit)" != "$app_before" ]] || fail 'start-loads-settings: the app kept its old container after both were stopped'
   [[ "$(project_volumes)" == "$volumes_before" ]] ||
     fail 'start-loads-settings: a data volume was replaced by the second start'
-  # The app started only after the database was healthy: its start time is not before the database's first passing health check.
-  # The whole list is read, then its first line taken: no `| head` (#809).
-  # Each time is formatted as RFC 3339: Go's default (`... +0000 UTC`) is one
-  # GNU date cannot read (#2114).
-  first_healthy="$(docker inspect orbit-postgres --format '{{range .State.Health.Log}}{{if eq .ExitCode 0}}{{println (.End.Format "2006-01-02T15:04:05.999999999Z07:00")}}{{end}}{{end}}')"
-  first_healthy="${first_healthy%%$'\n'*}"
+  # The app started only after the database was healthy: its start time is
+  # not before the database's first passing health check since its own
+  # latest start. Results from before the stop are left out, or a stale pass
+  # would satisfy the check. Times are RFC 3339: Go's default
+  # (`... +0000 UTC`) is one GNU date cannot read (#2114).
+  local db_started_ns line line_ns first_ns=""
+  db_started_ns="$(date -d "$(docker inspect orbit-postgres --format '{{.State.StartedAt}}')" +%s%N)"
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    line_ns="$(date -d "$line" +%s%N)" || continue
+    ((line_ns >= db_started_ns)) || continue
+    [[ -n "$first_ns" ]] && ((line_ns >= first_ns)) || first_ns="$line_ns"
+  done <"$samples"
   app_started="$(docker inspect orbit --format '{{.State.StartedAt}}')"
-  [[ -n "$first_healthy" ]] || fail 'start-loads-settings: the database has no passing health check on record'
-  (( $(date -d "$app_started" +%s%N) >= $(date -d "$first_healthy" +%s%N) )) ||
+  [[ -n "$first_ns" ]] || fail 'start-loads-settings: the database has no passing health check on record since its start'
+  (( $(date -d "$app_started" +%s%N) >= first_ns )) ||
     fail 'start-loads-settings: the app started before the database was healthy'
 
   # Hand the healthy deployment back on its original setting.
