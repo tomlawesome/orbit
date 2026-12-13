@@ -39,6 +39,11 @@ export function stableReleases({ tags, retractedTags }) {
     .sort((left, right) => compareVersions(parseVersion(right), parseVersion(left)));
 }
 
+/** The tag list without `tag`: the stable tags as they were before that release's own tag (#2107). */
+export function tagsBefore(tags, tag) {
+  return tags.filter((candidate) => candidate !== tag);
+}
+
 /** `latest-1` .. `latest-count`; a slot with no release is "". */
 export function upgradeSlots({ tags, retractedTags, count }) {
   const releases = stableReleases({ tags, retractedTags });
@@ -78,26 +83,44 @@ function printManifestLists() {
   process.stdout.write(`${manifestListLines(releases).join("\n")}\n`);
 }
 
-/** `--check-update-from <manifest>`: the signed `updateFrom` must be the newest releases now (promote_stable). */
-function checkUpdateFrom(manifestPath) {
+/**
+ * `--check-update-from <manifest> [--before <tag>]`: the signed `updateFrom` must be the newest
+ * releases now (promote_stable). With `--before`, that one tag is left out of the tag list: a rerun
+ * (#2065) re-validates against the state before its own tag (#2107).
+ */
+function checkUpdateFrom(manifestPath, before) {
   const repositoryRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+  const tags = repositoryTags(process.cwd());
   const expected = stableReleases({
-    tags: repositoryTags(process.cwd()),
+    tags: before === undefined ? tags : tagsBefore(tags, before),
     retractedTags: retractedTagList(repositoryRoot),
   }).slice(0, UPGRADE_FROM_COUNT);
   const { updateFrom } = JSON.parse(readFileSync(manifestPath, "utf8"));
   if (!Array.isArray(updateFrom) || updateFrom.join() !== expected.join()) {
+    const when = before === undefined ? "now" : `before ${before}`;
+    const why = before === undefined ? "the tag set moved after the manifest was signed" : `the manifest does not describe the stable tags from before ${before}`;
     process.stderr.write(
-      `the release manifest's updateFrom (${JSON.stringify(updateFrom ?? null)}) is not the newest stable releases now (${JSON.stringify(expected)}); the tag set moved after the manifest was signed\n`,
+      `the release manifest's updateFrom (${JSON.stringify(updateFrom ?? null)}) is not the newest stable releases ${when} (${JSON.stringify(expected)}); ${why}\n`,
     );
     process.exitCode = 1;
   }
 }
 
 function runCli() {
-  const [flag, manifestPath] = process.argv.slice(2);
+  const [flag, manifestPath, ...rest] = process.argv.slice(2);
   if (flag === "--manifest-lists") return printManifestLists();
-  if (flag === "--check-update-from") return checkUpdateFrom(manifestPath);
+  if (flag === "--check-update-from") {
+    let before;
+    if (rest[0] === "--before") {
+      before = rest[1];
+      if (!before) {
+        process.stderr.write("--before needs a tag\n");
+        process.exitCode = 2;
+        return;
+      }
+    }
+    return checkUpdateFrom(manifestPath, before);
+  }
   const repositoryRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
   const retractedTags = retractedTagList(repositoryRoot);
   let tags = [];

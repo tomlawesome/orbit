@@ -309,7 +309,8 @@ gate and it signs the evidence; the steps after it only avoid repeating that.
    the digest being tagged; a miss refuses before the tag is made. Stable
    promotion then verifies the manifest's signature the same way, requires its
    `imageDigest` to equal the digest being promoted, and checks its `updateFrom`
-   (#2097). GHCR's
+   (#2097); on a rerun (the release's tag already exists) that check compares
+   against the stable tags from before the release's own tag (#2107). GHCR's
    `preview` already moved on the hotfix push, so nothing is done there.
 4. **Merge `preview` into `main`.** `promote_stable` follows identical-tree
    second parents up to three hops: `main`, then the preview merge commit (no
@@ -966,6 +967,8 @@ manifest of the build it promotes (the newest `record_image` copy on the tested
 branch, or on a hotfix the tested commit's), checks its signature, requires its
 `imageDigest` to be the promoted digest, and refuses when its `updateFrom`
 is no longer the newest three stable tags, or when the manifest cannot be had.
+A rerun after the release's own tag exists leaves that tag out of the list
+(#2107).
 `ORBIT_PROMOTE_SKIP_UPDATE_PATH=1` skips the check for local runs and tests
 only; CI never sets it.
 

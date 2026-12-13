@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims } from "./repair-priv-shims.mjs";
@@ -12,7 +13,7 @@ import { makeFixture } from "./repair-test-harness.mjs";
 // (ESC [ 2 J, clear screen) must reach root's terminal without its ESC byte. Written from the
 // finding alone; each case drives repair.sh as the other #1915 SEC-O3 tests do.
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const RUNNING = { db: "running", app: "running" };
 const ESC = "\x1b";
@@ -52,7 +53,7 @@ describe("#1943 SEC-O1: restore-transaction's refusals clean the staging folder 
   it("a staging folder marked committed: the 'is marked committed' line has no raw ESC", () => {
     const targetDir = makeFixture();
     stagingWithEnvBackup(targetDir, { committed: true });
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING } });
     expectCleaned(result, "is marked committed by a completed install", `.orbit-install-staging.${CLEANED} is marked committed`);
   });
 
@@ -60,7 +61,7 @@ describe("#1943 SEC-O1: restore-transaction's refusals clean the staging folder 
     const targetDir = makeFixture();
     stagingWithEnvBackup(targetDir, { committed: false });
     // Unattended: no terminal, and not the harness's ORBIT_REPAIR_PROMPTS=machine.
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, env: { ORBIT_REPAIR_PROMPTS: "" }, capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, env: { ORBIT_REPAIR_PROMPTS: "" } });
     expectCleaned(result, "would restore the live", `.orbit-install-staging.${CLEANED} would restore the live .env-orbit`);
   });
 });
@@ -69,7 +70,7 @@ describe("#1943 SEC-O1: settle_credential_checkpoints cleans the checkpoint fold
   it("a clean re-check removes the checkpoint: the 'was removed' line has no raw ESC", () => {
     const targetDir = makeFixture();
     checkpointFolder(targetDir);
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING } });
     expect(names(targetDir, ".orbit-repair-checkpoint."), "the checkpoint was not removed, so this line was not reached").toEqual([]);
     expectCleaned(result, "(the old database password) was removed", `.orbit-repair-checkpoint.${CLEANED}`);
   });
@@ -77,7 +78,7 @@ describe("#1943 SEC-O1: settle_credential_checkpoints cleans the checkpoint fold
   it("a clean re-check, a checkpoint not of repair's shape: the 'was kept: it is not the shape' line has no raw ESC", () => {
     const targetDir = makeFixture();
     checkpointFolder(targetDir, true);
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING } });
     expect(names(targetDir, ".orbit-repair-checkpoint.")).toHaveLength(1);
     expectCleaned(result, "it is not the shape repair created", `.orbit-repair-checkpoint.${CLEANED}`);
   });
@@ -85,7 +86,7 @@ describe("#1943 SEC-O1: settle_credential_checkpoints cleans the checkpoint fold
   it("Docker unavailable: the 'could not check Docker' kept line has no raw ESC", () => {
     const targetDir = makeFixture();
     checkpointFolder(targetDir);
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING, docker: { unavailable: true } }, capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING, docker: { unavailable: true } } });
     expect(names(targetDir, ".orbit-repair-checkpoint.")).toHaveLength(1);
     expectCleaned(result, "could not check Docker (docker-unavailable)", `.orbit-repair-checkpoint.${CLEANED}`);
   });
@@ -96,7 +97,7 @@ describe("#1943 SEC-O1: settle_credential_checkpoints cleans the checkpoint fold
     const envPath = join(targetDir, ".env-orbit");
     writeFileSync(envPath, readFileSync(envPath, "utf8").split("\n").filter((line) => !line.startsWith("ORBIT_CONFIG_APPLIED_")).join("\n"));
     chmodSync(envPath, 0o600);
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING } });
     expect(result.stdout, result.stderr.slice(0, 1500)).toContain("reason=deployment-version-unsupported");
     expectCleaned(result, "repair refused to act on this deployment", `.orbit-repair-checkpoint.${CLEANED}`);
   });
@@ -106,7 +107,7 @@ describe("#1943 SEC-O1: settle_credential_checkpoints cleans the checkpoint fold
     checkpointFolder(targetDir);
     // A committed staging folder makes restore-transaction fail, so the safe batch fails and the re-check is not clean.
     stagingWithEnvBackup(targetDir, { committed: true, name: ".orbit-install-staging.abc123" });
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING } });
     expect(names(targetDir, ".orbit-repair-checkpoint.")).toHaveLength(1);
     expectCleaned(result, "re-check is not clean", `.orbit-repair-checkpoint.${CLEANED}`);
   });

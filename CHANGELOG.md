@@ -30,7 +30,7 @@ and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The mail relay screens say what Orbit saw instead of "Orbit could not reach your relay" for every failure (#1991).
 - Adding a sending address sends its check mail at once, and the check link opens its own screen that says the check worked (#2076, #2077).
 - Settings > Planets previews a fixed example sky instead of your household's items, with the sky on the left and the rows on the right on the desk (#2078).
-- HTML mails show their words and button from the first moment, with a shorter intro and less endless motion (#2083).
+- HTML mails show their words and button from the first moment (#2083).
 - The reminders row when editing an item offers the same day choices as the Add form and shows the days from Settings when it has none of its own (#2084).
 - The item's date is called "key date" on every screen, where review said "renews" and the item said "due" (#2087).
 - The desktop Inbox is one centred column: your relay address in a drawer at the top, then what is waiting, then Filed; the phone Inbox has the same relay drawer (#2086).
