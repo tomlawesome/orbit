@@ -5588,7 +5588,15 @@ describe("scripts/repair.sh: folder-moved and recreate-services (#1576 step 3)",
       workingDirHookPath = join(scratch, "hook.sh");
       writeFileSync(workingDirHookPath, hook({ oldDir, targetDir, labelsPath }));
     }
-    const dockerOptions = { workingDirLabelsPath: labelsPath, workingDirHookPath, argvLogPath, composeUpLogPath };
+    // #2102: the pinned image is present and is the app container's, so
+    // recreate-services' image check passes.
+    const dockerOptions = {
+      imageInspect: { present: true },
+      workingDirLabelsPath: labelsPath,
+      workingDirHookPath,
+      argvLogPath,
+      composeUpLogPath,
+    };
     const run = (args, extraDocker = {}, runOptions = {}) =>
       runRepair(targetDir, args, { ...dockerOptions, ...extraDocker }, runOptions);
     const argv = () => (existsSync(argvLogPath) ? readFileSync(argvLogPath, "utf8") : "");

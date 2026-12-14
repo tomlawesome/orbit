@@ -1,7 +1,7 @@
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
-import { holds, until } from "../../scripts/test-wait.mjs";
+import { until } from "../../scripts/test-wait.mjs";
 import {
   auditLog,
   imapIngestionAttachments,
@@ -81,13 +81,25 @@ vi.mock("@/server/documents/scanner", async (importOriginal) => ({
  */
 const mail = vi.hoisted(() => ({
   sent: [] as Array<{ from: string; to: string; subject: string; text: string }>,
+  /* Sends handed to the transport and not yet answered. A check press answers
+     before its mail goes (deliverAfterAnswer), but it hands the mail to the
+     transport before it answers, so once its request is back a send it makes
+     is counted here until it finishes. Never reset: a send left over from an
+     earlier test still finishes. */
+  pending: 0,
 }));
 
 vi.mock("nodemailer", () => {
   const createTransport = () => ({
     async sendMail(message: { from: string; to: string; subject: string; text: string }) {
-      mail.sent.push({ from: message.from, to: message.to, subject: message.subject, text: message.text });
-      return { messageId: "fixture" };
+      mail.pending += 1;
+      try {
+        mail.sent.push({ from: message.from, to: message.to, subject: message.subject, text: message.text });
+        await Promise.resolve();
+        return { messageId: "fixture" };
+      } finally {
+        mail.pending -= 1;
+      }
     },
     async verify() { return true; },
     close() {},
@@ -1812,8 +1824,8 @@ describe("removing a row does not reset the member's send history (review 1)", (
 
     expect(again.status).toBe(429);
     expect((await errorOf(again)).code).toBe("sender_check_too_soon");
-    await until("the add's and the press's check mails are delivered", () => mail.sent.length >= 2);
-    await holds(() => expect(mail.sent).toHaveLength(2));
+    await until("the add's and the press's check mails are delivered, and no send is still running", () => mail.sent.length >= 2 && mail.pending === 0);
+    expect(mail.sent).toHaveLength(2);
   });
 
   it("sends at most five check mails in a day across any add and remove loop", async () => {
@@ -1833,8 +1845,8 @@ describe("removing a row does not reset the member's send history (review 1)", (
     /* Round 1: add 1, press 2. Round 2: add 3, press 4. Round 3: add 5, press refused. Then nothing. */
     expect(added).toEqual([true, true, true, false, false, false, false]);
     expect(pressed).toEqual([202, 202, 429, 429, 429, 429, 429]);
-    await until("five check mails are delivered", () => mail.sent.length >= 5);
-    await holds(() => expect(mail.sent).toHaveLength(5));
+    await until("five check mails are delivered, and no send is still running", () => mail.sent.length >= 5 && mail.pending === 0);
+    expect(mail.sent).toHaveLength(5);
   });
 
   it("keeps the history when the sweep removes the row too", async () => {

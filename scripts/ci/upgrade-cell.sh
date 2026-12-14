@@ -11,6 +11,14 @@
 #   upgrade-cell SKIP version=<v|-> shape=<s> reason="<why>"
 # Exit 0 for PASS and SKIP, 1 for FAIL.
 #
+# A blocked starting release (#2113, BLOCKED_STARTING_RELEASES in
+# upgrade-versions.mjs) cannot update straight to the candidate, so its cell has
+# two hops: after the seed it checks that the candidate's update is refused
+# before anything changes, with the app still running and naming the stop,
+# then updates to the stop (slot latest-1, the newest release) with the stop's
+# own installer, pinned with ORBIT_CHANNEL=<tag> as step 4 pins the old
+# release, then to the candidate. Every other cell is unchanged.
+#
 # Every step's output goes to a private temp file: the installer and seed
 # output can carry a claim code. Only sanitised lines leave it: the last one in
 # the verdict and, when a step fails, its last 5 on stderr (#1746).
@@ -23,7 +31,7 @@
 # set, is the registry step 4's old release is pulled from (#1746).
 # SHAPE_SCRIPT names the shape script when it differs from SHAPE (the verdict
 # label); #1666 sets it. Test hooks: UPGRADE_CELL_{OLD_INSTALLER,NEW_INSTALLER,SEED,SHAPES_DIR,
-# OLD_TREE,TARGET} and UPGRADE_CELL_SKIP_REGISTRY=1 (skips step 1).
+# OLD_TREE,TARGET,STOP_INSTALLER,STOP_TREE} and UPGRADE_CELL_SKIP_REGISTRY=1 (skips step 1).
 #
 # Run as a script it does everything. Sourced (#1666's launcher cell), it
 # defines cell_init and the step functions cell_skip_checks, cell_registry,
@@ -61,6 +69,10 @@ cell_init() {
   slot_var="ORBIT_UPGRADE_SLOT_$(printf '%s' "$SLOT" | tr 'a-z-' 'A-Z_')"
   VERSION="${!slot_var:-}"
   V_KIND='' V_LINE='' REGISTRY_NAME='' REGISTRY_ID='' BACKUPS_BEFORE=''
+  # A blocked starting release's stop and the manifest's releases (#2113); empty otherwise.
+  STOP_VERSION='' MANIFEST_RELEASES=''
+  STOP_TREE="${UPGRADE_CELL_STOP_TREE:-$WORK/stop}"
+  STOP_INSTALLER="${UPGRADE_CELL_STOP_INSTALLER:-$STOP_TREE/scripts/install.sh}"
   # The oidc cell's stand-in provider (#1750); empty for every other shape.
   OIDC_CONTAINER='' OIDC_IMAGE='' SHIM_DIR=''
   # Port from the provisioned .env-orbit when there is one; the example's default otherwise.
@@ -111,6 +123,21 @@ cell_skip_checks() {
   [[ -n $VERSION ]] || skip "slot $SLOT is empty"
 }
 
+# Step 0b (#2113): a blocked starting release goes through the newest release.
+# The candidate's manifest then lists the newest releases as the real one does:
+# all of them in releases, the stop (not the blocked one) in updateFrom.
+cell_stop_plan() {
+  node "$REPO_ROOT/scripts/ci/upgrade-versions.mjs" --is-blocked "$VERSION" >/dev/null 2>&1 || return 0
+  STOP_VERSION="${ORBIT_UPGRADE_SLOT_LATEST_1:-}"
+  [[ -n $STOP_VERSION && $STOP_VERSION != "$VERSION" ]] ||
+    fail install stop-release-named "$VERSION is a blocked starting release (#2113) and slot latest-1 names no newer release to update through"
+  local i=1 var
+  while var="ORBIT_UPGRADE_SLOT_LATEST_$i" && [[ -n ${!var:-} ]]; do
+    MANIFEST_RELEASES+="${MANIFEST_RELEASES:+ }${!var}"
+    i=$((i + 1))
+  done
+}
+
 # Step 1: the same scripts `acceptance` runs, then the candidate manifest they write.
 cell_registry() {
   [[ ${UPGRADE_CELL_SKIP_REGISTRY:-0} != 1 ]] || return 0
@@ -118,9 +145,11 @@ cell_registry() {
   : >"$outputs"
   { docker load --input image.tar &&
     # The candidate updates this cell's own old release, so the manifest must
-    # list it in updateFrom or install.sh refuses the path (#1665).
+    # list it in updateFrom or install.sh refuses the path (#1665); for a
+    # blocked one it lists the stop instead (#2113).
     TESTED_IMAGE_TAG="${ORBIT_IMAGE_TAG:?}" TESTED_IMAGE_ID="${ORBIT_IMAGE_ID:?}" GITHUB_OUTPUT="$outputs" \
-      ORBIT_TEST_MANIFEST_UPDATE_FROM="$VERSION" TESTED_IMAGE_VERSION="${ORBIT_IMAGE_VERSION:-}" \
+      ORBIT_TEST_MANIFEST_UPDATE_FROM="${STOP_VERSION:-$VERSION}" ORBIT_TEST_MANIFEST_RELEASES="$MANIFEST_RELEASES" \
+      TESTED_IMAGE_VERSION="${ORBIT_IMAGE_VERSION:-}" \
       bash "$REPO_ROOT/scripts/ci/start-installer-registry.sh"; } >"$OUT" 2>&1 ||
     { REGISTRY_NAME="$(sed -n 's/^registry_name=//p' "$outputs")" REGISTRY_ID="$(sed -n 's/^registry_id=//p' "$outputs")"
       fail install candidate-registry "$(grep -v '^[[:space:]]*$' "$OUT" | tail -n 1 || true)"; }
@@ -139,9 +168,20 @@ cell_old_tree() {
     fail install old-tree-fetched "$(grep -v '^[[:space:]]*$' "$OUT" | tail -n 1 || true)"
 }
 
+# Step 2b (#2113): the stop release's scripts, as step 2 fetches the old one's.
+cell_stop_tree() {
+  [[ -n $STOP_VERSION && -z ${UPGRADE_CELL_STOP_TREE:-} ]] || return 0
+  { git fetch --depth=1 origin tag "$STOP_VERSION" &&
+    mkdir -p "$STOP_TREE" &&
+    git archive "$STOP_VERSION" scripts .env-orbit.example | tar -xf - -C "$STOP_TREE"; } >"$OUT" 2>&1 ||
+    fail install stop-tree-fetched "$(grep -v '^[[:space:]]*$' "$OUT" | tail -n 1 || true)"
+}
+
 # cell_shape VERB: provision (step 3) and after_install (step 6); assert is cell_assert's.
 cell_shape() {
-  "$SHAPES_DIR/${SHAPE_SCRIPT:-$SHAPE}.sh" "$1" "$TARGET" "$OLD_TREE" >"$OUT" 2>&1 || fail_from_out shape shape-exited-0
+  # The stop tells a shape the update came in two hops (#2118); empty on one.
+  UPGRADE_CELL_STOP_VERSION="$STOP_VERSION" \
+    "$SHAPES_DIR/${SHAPE_SCRIPT:-$SHAPE}.sh" "$1" "$TARGET" "$OLD_TREE" >"$OUT" 2>&1 || fail_from_out shape shape-exited-0
   if [[ -f $TARGET/.env-orbit ]]; then
     local port
     port="$(sed -n 's/^ORBIT_PORT=//p' "$TARGET/.env-orbit" | tail -n 1 | tr -d "\"'\r")"
@@ -248,6 +288,65 @@ cell_update() {
   grep -q 'preflight passed' "$OUT" || fail update preflight-accepted "the update did not print its preflight-passed line"
 }
 
+# What an update leaves in the folder besides .env-orbit (#2113): each
+# orbit-install-backups/ entry, each .orbit-install-staging* folder and each
+# backups/orbit-*.tar, one name per line.
+cell_installer_leftovers() {
+  local path
+  for path in "$TARGET"/orbit-install-backups "$TARGET"/orbit-install-backups/* "$TARGET"/.orbit-install-staging* "$TARGET"/backups/orbit-*.tar; do
+    [[ ! -e $path ]] || printf '%s\n' "${path#"$TARGET"/}"
+  done
+}
+
+# Step 7a (#2113), a blocked starting release only: the candidate's direct
+# update is refused before anything changes, names the stop and its command,
+# and leaves the old release running with its data readable.
+cell_direct_refused() {
+  [[ -n $STOP_VERSION ]] || return 0
+  local env_before image_before started_before leftovers_before
+  env_before="$(cksum <"$TARGET/.env-orbit" 2>/dev/null || true)"
+  leftovers_before="$(cell_installer_leftovers)"
+  image_before="$(docker inspect orbit --format '{{.Config.Image}}' 2>/dev/null || true)"
+  # The start time proves the refusal restarted nothing; the readback below
+  # asks once, so it cannot tell a restart it outlived (#2118).
+  started_before="$(docker inspect orbit --format '{{.State.StartedAt}}' 2>/dev/null || true)"
+  if in_target env PATH="${SHIM_DIR:+$SHIM_DIR:}$PATH" ORBIT_REGISTRY="$REGISTRY_ADDR" ORBIT_REPOSITORY="${IMAGE_NAME:?}" ORBIT_CHANNEL=preview \
+    ORBIT_RELEASE_MANIFEST="${ORBIT_RELEASE_MANIFEST:?}" bash "$NEW_INSTALLER" --plain --update; then
+    fail update direct-update-refused "the candidate updated the blocked starting release $VERSION straight away instead of refusing"
+  fi
+  grep -q 'reason=update-path' "$OUT" || fail_from_out update direct-update-refused
+  grep -qF "ORBIT_VERSION=$STOP_VERSION ./update.sh" "$OUT" ||
+    fail update refusal-names-stop "the refusal does not name the stop $STOP_VERSION with its ORBIT_VERSION command"
+  [[ "$(cksum <"$TARGET/.env-orbit" 2>/dev/null || true)" == "$env_before" ]] ||
+    fail update refusal-changed-nothing ".env-orbit changed although the update was refused"
+  [[ "$(docker inspect orbit --format '{{.Config.Image}}' 2>/dev/null || true)" == "$image_before" ]] ||
+    fail update refusal-changed-nothing "the running container changed although the update was refused"
+  [[ -n $started_before && "$(docker inspect orbit --format '{{.State.StartedAt}}' 2>/dev/null || true)" == "$started_before" ]] ||
+    fail update refusal-changed-nothing "the app container restarted although the update was refused"
+  [[ "$(cell_installer_leftovers)" == "$leftovers_before" ]] ||
+    fail update refusal-changed-nothing "the refused update left an install backup, a staging folder or a backup file in the folder"
+  # The id the seed prints wins, as in step 8.
+  "$SEED" readback "$TARGET" "$BASE_URL" >"$OUT" 2>&1 || fail_from_out update refusal-left-app-running
+}
+
+# Step 7b (#2113): the first hop, to the stop, with the stop's own installer
+# and its own signed manifest for its channel, as step 4 installs the old one.
+cell_stop_update() {
+  [[ -n $STOP_VERSION ]] || return 0
+  local registry=(-u ORBIT_REGISTRY) applied
+  [[ -z ${CI_IMAGE_CACHE_GHCR:-} ]] || registry=(ORBIT_REGISTRY="$CI_IMAGE_CACHE_GHCR")
+  in_target env -u ORBIT_RELEASE_MANIFEST "${registry[@]}" PATH="${SHIM_DIR:+$SHIM_DIR:}$PATH" ORBIT_CHANNEL="$STOP_VERSION" \
+    bash "$STOP_INSTALLER" --plain --update || fail_from_out stop stop-update-exited-0
+  applied=''
+  [[ ! -f $TARGET/.env-orbit ]] ||
+    applied="$(sed -n 's/^ORBIT_CONFIG_APPLIED_VERSION=//p' "$TARGET/.env-orbit" | tail -n 1 | tr -d "\"'\r")"
+  [[ $applied == "$STOP_VERSION" ]] ||
+    fail stop stop-version-applied "after the first hop .env-orbit records ${applied:-no version}, not $STOP_VERSION"
+  # The document and its page preview after this hop too (Done-when 2); the
+  # id the seed prints wins.
+  "$SEED" readback "$TARGET" "$BASE_URL" >"$OUT" 2>&1 || fail_from_out stop stop-readback-exited-0
+}
+
 # Step 8, in order, stopping at the first failure.
 cell_assert() {
   local digest want running env_image
@@ -259,7 +358,8 @@ cell_assert() {
   env_image="$(sed -n 's/^ORBIT_IMAGE=//p' "$TARGET/.env-orbit" | tail -n 1)"
   [[ $running == "$want" ]] || fail assert image-is-candidate "the running container image is not the candidate's"
   [[ $env_image == "$want" ]] || fail assert image-is-candidate "ORBIT_IMAGE differs from the candidate"
-  "$SHAPES_DIR/${SHAPE_SCRIPT:-$SHAPE}.sh" assert "$TARGET" "$OLD_TREE" >"$OUT" 2>&1 || fail_from_out assert assert-exited-0
+  UPGRADE_CELL_STOP_VERSION="$STOP_VERSION" \
+    "$SHAPES_DIR/${SHAPE_SCRIPT:-$SHAPE}.sh" assert "$TARGET" "$OLD_TREE" >"$OUT" 2>&1 || fail_from_out assert assert-exited-0
   "$SEED" readback "$TARGET" "$BASE_URL" >"$OUT" 2>&1 || fail_from_out assert readback-exited-0
   # #1985: the update took exactly one backup of its own, and it verifies.
   local name
@@ -311,14 +411,18 @@ main() {
   cell_init
   trap cell_finish EXIT
   cell_skip_checks
+  cell_stop_plan
   mkdir -p "$TARGET"
   cell_registry
   cell_old_tree
+  cell_stop_tree
   cell_shape provision
   cell_oidc_start
   cell_old_install
   cell_seed
   cell_shape after_install
+  cell_direct_refused
+  cell_stop_update
   cell_backups_before
   cell_update
   cell_assert

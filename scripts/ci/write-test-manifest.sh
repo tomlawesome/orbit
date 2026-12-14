@@ -82,16 +82,47 @@ for extra in ${extras[@]+"${extras[@]}"}; do
     fail "ORBIT_TEST_MANIFEST_UPDATE_FROM holds ${extra}, which is not a release version (vX.Y.Z)"
   [[ " ${update_from[*]} " == *" ${extra} "* ]] || update_from+=("$extra")
 done
+# A blocked starting release (#2113) is in releases but not updateFrom. An
+# upgrade cell for one names the real newest releases, newest first, in
+# ORBIT_TEST_MANIFEST_RELEASES, so install.sh sees the shape the real manifest
+# has and names the stop; every updateFrom entry not in it follows. Unset,
+# releases is updateFrom.
+releases=()
+IFS=', ' read -ra listed <<< "${ORBIT_TEST_MANIFEST_RELEASES:-}"
+for entry in ${listed[@]+"${listed[@]}"} "${update_from[@]}"; do
+  [[ -n "$entry" ]] || continue
+  [[ "$entry" =~ $ORBIT_VERSION_PATTERN ]] ||
+    fail "ORBIT_TEST_MANIFEST_RELEASES holds ${entry}, which is not a release version (vX.Y.Z)"
+  [[ " ${releases[*]} " == *" ${entry} "* ]] || releases+=("$entry")
+done
 # Each entry matched the version pattern, so quoting is all JSON needs.
 update_from_json="$(printf '"%s", ' "${update_from[@]}")"
 update_from_json="[${update_from_json%, }]"
+releases_json="$(printf '"%s", ' "${releases[@]}")"
+releases_json="[${releases_json%, }]"
+# blockedFrom (#2113 note 86732): {} unless releases were named, then the line
+# the release writer (manifestListLines) gives those releases. Unset, releases
+# is updateFrom, which holds no blocked release.
+blocked_from_json="{}"
+if [[ ${#listed[@]} -gt 0 ]]; then
+  lists_module="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/upgrade-versions.mjs"
+  # The module path goes in the environment: as argv[1] it would run the CLI.
+  blocked_line="$(ORBIT_LISTS_MODULE="$lists_module" node --input-type=module -e '
+    const { manifestListLines } = await import(process.env.ORBIT_LISTS_MODULE);
+    process.stdout.write(manifestListLines(process.argv.slice(1))[2]);
+  ' "${releases[@]}")" || fail "could not work out blockedFrom from ${lists_module}"
+  [[ "$blocked_line" =~ ^\ \ \"blockedFrom\":\ (\{[^}]*\}),$ ]] ||
+    fail "upgrade-versions.mjs gave an unexpected blockedFrom line: ${blocked_line}"
+  blocked_from_json="${BASH_REMATCH[1]}"
+fi
 
 cat > "$output" <<JSON
 {
   "schema": "https://tomlawson.io/schemas/orbit-release-manifest/v1",
   "version": "${manifest_version}",
   "updateFrom": ${update_from_json},
-  "releases": ${update_from_json},
+  "releases": ${releases_json},
+  "blockedFrom": ${blocked_from_json},
   "channel": "ci-test",
   "commit": "${placeholder_commit}",
   "image": {

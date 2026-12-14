@@ -437,9 +437,9 @@ variables:
   # digest from that pipeline's published-signing-digest.txt artifact.
   # First publish: ai/orbit-base-image pipeline 2406, job publish_signing
   # 34555 (cosign v3.1.3, docker 29.9.0 CLI), 2026-10-10.
-  # Current: pipeline 2867, job publish_signing 38298 (cosign v3.1.4,
-  # docker 29.9.2 CLI), 2026-10-22.
-  ORBIT_SIGNING_IMAGE: registry.tomlawson.io/ai/orbit-base-image/signing@sha256:53e95636ca3d43654b432bbc962198f4bfe61d005a8c42d8e890db15835941ec
+  # Current: the build of 2026-12-07 (cosign v3.1.4, docker 29.9.2 CLI,
+  # both read from the image).
+  ORBIT_SIGNING_IMAGE: registry.tomlawson.io/ai/orbit-base-image/signing@sha256:2557441371c3bbce65007648e06b32c989c58475c53f2bc9fa1534a7f5fe99a4
   # Where `build_image` pulls Orbit's base image from (#1101): this GitLab's own
   # registry, ai/orbit-base-image, instead of GHCR, so a GHCR outage cannot fail
   # the build. Passed as the Dockerfile's BASE_IMAGE_REGISTRY build arg, whose
@@ -4748,6 +4748,10 @@ acceptance:
 # health-checks loopback. All cells run at once, limited only by the runner
 # (#1751, replacing #1647 39a's one lane per slot): each has its own daemon in
 # its own job container, and /builds is the runner's per-slot volume.
+# A slot holding a blocked starting release (#2113, BLOCKED_STARTING_RELEASES
+# in scripts/ci/upgrade-versions.mjs; v0.3.8 in latest-3 today) runs two hops
+# in the same job: the direct update must be refused, then the cell updates
+# through the latest-1 release (ORBIT_UPGRADE_SLOT_LATEST_1) to the candidate.
 upgrade_cell:
   stage: acceptance
   extends: .privileged_runner
@@ -4756,7 +4760,7 @@ upgrade_cell:
   allow_failure: false
   parallel:
     matrix:
-      - SLOT: [latest-1, latest-2, latest-3]
+      - SLOT: [latest-1, latest-2]
         SHAPE: [plain, mail, secrets-file, oidc, all-keys]
   needs:
     - job: classify
@@ -4810,6 +4814,73 @@ upgrade_cell:
     expire_in: 7 days
     when: always
 
+# The two-hop cell (#2113): latest-3 is a blocked starting release, so its
+# cells update twice (old -> stop -> candidate). Owner decision 89a
+# (2026-12-13): 12 minutes for this job only, because one local plain run
+# took 354 s of the 8-minute limit. Otherwise the same as upgrade_cell, which
+# keeps latest-1 and latest-2 at 8 minutes.
+upgrade_cell_two_hop:
+  stage: acceptance
+  extends: .privileged_runner
+  image: $ORBIT_ACCEPTANCE_IMAGE
+  timeout: 12m
+  allow_failure: false
+  parallel:
+    matrix:
+      - SLOT: [latest-3]
+        SHAPE: [plain, mail, secrets-file, oidc, all-keys]
+  needs:
+    - job: classify
+      artifacts: true
+    - job: build_image
+      artifacts: true
+      optional: true
+    - job: build_image_release
+      artifacts: true
+      optional: true
+  variables:
+    # As in `acceptance`: /builds is a real volume, which the in-job daemon
+    # bind-mounts the installer target from.
+    RUNNER_TEMP: $CI_BUILDS_DIR/orbit-runner-temp
+    # The GitHub repository, which is what an operator's installer names.
+    IMAGE_NAME: tomlawesome/orbit
+    ORBIT_RUN_ID: $CI_PIPELINE_ID
+    ORBIT_RUN_ATTEMPT: $CI_JOB_ID
+  rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.backmerge-skip, job_rule]
+    - *batch_intake_skip
+    - *hotfix_preview_skip
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"
+      changes:
+        paths: *upgrade_cell_paths
+        compare_to: refs/heads/dev
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//
+    - when: never
+  script:
+    - *reach_helpers
+    - orbit_lane_admits upgrade_cell_two_hop || exit 0
+    - |
+      if [ "${UPGRADE_CELLS:-}" = "skip" ]; then
+        slot_key="ORBIT_UPGRADE_SLOT_$(printf '%s' "${SLOT:-}" | tr 'a-z-' 'A-Z_')"
+        eval "slot_tag=\${${slot_key}:-}"
+        echo "upgrade-cell SKIP version=${slot_tag:--} shape=${SHAPE:-plain} reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
+        exit 0
+      fi
+    - *docker_in_job
+    - mkdir -p "$RUNNER_TEMP"
+    - bash scripts/ci/upgrade-cell.sh
+  after_script:
+    - *docker_in_job_teardown
+  artifacts:
+    paths:
+      - upgrade-cells/
+    reports:
+      junit: upgrade-cells/*.xml
+    expire_in: 7 days
+    when: always
+
 # The rollback cell (#1987, note 74182 decision 10): latest-1 x plain, updated
 # to a fixture whose application never starts, so the update must roll back to
 # the earlier release with its data (scripts/ci/upgrade-cell-rollback.sh). Same
@@ -4821,6 +4892,12 @@ upgrade_cell_rollback:
   image: $ORBIT_ACCEPTANCE_IMAGE
   timeout: 8m
   allow_failure: false
+  # latest-3 rolls back onto a blocked starting release's stop (#2113,
+  # Done-when 3); the script SKIPs it when latest-3 is not blocked.
+  parallel:
+    matrix:
+      - SLOT: [latest-1, latest-3]
+        SHAPE: [rollback]
   needs:
     - job: classify
       artifacts: true
@@ -4837,8 +4914,6 @@ upgrade_cell_rollback:
     IMAGE_NAME: tomlawesome/orbit
     ORBIT_RUN_ID: $CI_PIPELINE_ID
     ORBIT_RUN_ATTEMPT: $CI_JOB_ID
-    SLOT: latest-1
-    SHAPE: rollback
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
@@ -4856,7 +4931,9 @@ upgrade_cell_rollback:
     - orbit_lane_admits upgrade_cell_rollback || exit 0
     - |
       if [ "${UPGRADE_CELLS:-}" = "skip" ]; then
-        echo "upgrade-cell SKIP version=${ORBIT_UPGRADE_SLOT_LATEST_1:--} shape=rollback reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
+        slot_key="ORBIT_UPGRADE_SLOT_$(printf '%s' "${SLOT:-latest-1}" | tr 'a-z-' 'A-Z_')"
+        eval "slot_tag=\${${slot_key}:-}"
+        echo "upgrade-cell SKIP version=${slot_tag:--} shape=rollback reason=\"nothing update-relevant changed since ${UPGRADE_CELLS_SINCE:-?} (#1665)\""
         exit 0
       fi
     - *docker_in_job

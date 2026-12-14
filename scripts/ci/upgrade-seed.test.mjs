@@ -43,6 +43,9 @@ const script = join(dirname(fileURLToPath(import.meta.url)), "upgrade-seed.sh");
 const CLAIM_CODE = "FAKE-CLAIM-0000";
 const CLAIM_NORMALISED = "FAKECLAIM0000";
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+// #2113: the drawn page the fake's preview route serves, and a different drawing.
+const PREVIEW_JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("fake drawn page one"), Buffer.from([0xff, 0xd9])]);
+const PREVIEW_REDRAWN = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("another drawing"), Buffer.from([0xff, 0xd9])]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 function isAcceptedDocument(bytes) {
@@ -202,6 +205,30 @@ function startFake(options = {}) {
         if (download[1] !== state.documentId) return json(404, { error: "not_found" });
         response.statusCode = 200;
         return response.end(state.corruptDocument ? Buffer.from("different bytes") : state.document);
+      }
+      // #2113: the app's own page preview route, as v0.3.8 serves it: the page is
+      // drawn on the first read and kept under previews/; a kept page is served
+      // from there. 503 document_preview_busy carries Retry-After.
+      const preview = /^\/api\/documents\/([^/]+)\/preview$/u.exec(path);
+      if (request.method === "GET" && preview !== null) {
+        if (session === undefined) return json(401, { error: "unauthenticated" });
+        if (preview[1] !== state.documentId) return json(404, { error: "not_found" });
+        state.previewReads = (state.previewReads ?? 0) + 1;
+        if ((state.previewBusy ?? 0) > 0) {
+          state.previewBusy -= 1;
+          return json(503, { error: "document_preview_busy" }, { "Retry-After": "1" });
+        }
+        if (state.previewRefused) return json(422, { error: "document_preview_refused" });
+        if (state.previewMissing) return json(500, { error: "document_unavailable" });
+        if (state.previewNotImage) {
+          response.statusCode = 200;
+          response.setHeader("Content-Type", "text/html");
+          return response.end("<html>not a page</html>");
+        }
+        response.statusCode = 200;
+        response.setHeader("Content-Type", "image/jpeg");
+        response.setHeader("X-Orbit-Page-Count", "1");
+        return response.end(state.corruptPreview ? PREVIEW_REDRAWN : PREVIEW_JPEG);
       }
       return json(404, { error: "not_found" });
     });
@@ -502,6 +529,113 @@ describe("upgrade-seed.sh", () => {
       expect(result.status).toBe(1);
       expect(failureLine(result)).toMatch(/^step=readback assertion=(item|document)-readable /u);
       expect(fake.state.loginCount).toBe(loginsAfterSeed + 1);
+    });
+  });
+
+  /*
+   * #2113 (Done-when 2): the seeded document also has a drawn page preview,
+   * made by the app through its own preview route, and the readback checks it
+   * is still there, byte for byte, after every hop. Chosen here: the seed
+   * fails `preview-drawn`, the readback `preview-readable`; the seed records
+   * the preview's sha256 in its state, as it records the document's.
+   */
+  describe("page preview (#2113)", () => {
+    const previewDigest = createHash("sha256").update(PREVIEW_JPEG).digest("hex");
+    const savedState = () => {
+      const dir = join(target, ".upgrade-seed");
+      return readdirSync(dir).map((file) => readFileSync(join(dir, file), "utf8")).join("\n");
+    };
+    const isPreviewRead = (request) => /^GET \/api\/documents\/[^/]+\/preview$/u.test(request);
+
+    it("has the app draw the document's page preview after the upload, and records the preview's sha256", async () => {
+      await start();
+      const seeded = await seed();
+      expect(seeded.status, seeded.output).toBe(0);
+      const order = fake.state.requests;
+      const upload = order.findIndex((request) => /\/documents$/u.test(request));
+      const drawn = order.findIndex(isPreviewRead);
+      expect(drawn, order.join(" | ")).toBeGreaterThan(upload);
+      expect(upload).toBeGreaterThanOrEqual(0);
+      expect(savedState()).toContain(previewDigest);
+      expect(fake.state.refused).toEqual([]);
+      expectNoSecrets(seeded);
+    });
+
+    it("waits out a busy preview (503 with Retry-After) and then passes", async () => {
+      await start({ previewBusy: 1 });
+      const seeded = await seed();
+      expect(seeded.status, seeded.output).toBe(0);
+      expect(fake.state.previewReads).toBeGreaterThanOrEqual(2);
+      expect(savedState()).toContain(previewDigest);
+    }, 20_000);
+
+    it("reports preview-drawn when the app refuses to draw the page", async () => {
+      await start({ previewRefused: true });
+      const result = await seed();
+      expect(result.status).toBe(1);
+      expect(failureLine(result)).toMatch(/^step=seed assertion=preview-drawn detail="[^"]*"$/u);
+      expectNoSecrets(result);
+    });
+
+    it("reports preview-drawn when the preview route answers something that is not an image", async () => {
+      await start({ previewNotImage: true });
+      const result = await seed();
+      expect(result.status).toBe(1);
+      expect(failureLine(result)).toMatch(/^step=seed assertion=preview-drawn detail="[^"]*"$/u);
+    });
+
+    it("reads the preview back after the document, and passes while it is intact", async () => {
+      await start();
+      await seed();
+      fake.state.requests.length = 0;
+      const read = await readback();
+      expect(read.status, read.output).toBe(0);
+      const download = fake.state.requests.findIndex((request) => /^GET \/api\/documents\/[^/]+\/download$/u.test(request));
+      const previewAt = fake.state.requests.findIndex(isPreviewRead);
+      expect(previewAt, fake.state.requests.join(" | ")).toBeGreaterThan(download);
+      expect(download).toBeGreaterThanOrEqual(0);
+    });
+
+    it("reports preview-readable when the kept preview is gone after the update", async () => {
+      await start();
+      await seed();
+      fake.state.previewMissing = true;
+      const result = await readback();
+      expect(result.status).toBe(1);
+      expect(failureLine(result)).toMatch(/^step=readback assertion=preview-readable detail="[^"]*"$/u);
+      expectNoSecrets(result);
+    });
+
+    it("reports preview-readable when the preview's bytes differ from the seeded one", async () => {
+      await start();
+      await seed();
+      fake.state.corruptPreview = true;
+      const result = await readback();
+      expect(result.status).toBe(1);
+      expect(failureLine(result)).toMatch(/^step=readback assertion=preview-readable detail="[^"]*"$/u);
+    });
+
+    it("reports preview-readable when the preview is no longer an image", async () => {
+      await start();
+      await seed();
+      fake.state.previewNotImage = true;
+      const result = await readback();
+      expect(result.status).toBe(1);
+      expect(failureLine(result)).toMatch(/^step=readback assertion=preview-readable detail="[^"]*"$/u);
+    });
+
+    it("fails readback with preview-readable when the seed state has no preview recorded, never passing silently", async () => {
+      await start();
+      await seed();
+      // The preview's recorded digest blanked wherever the seed keeps it.
+      const dir = join(target, ".upgrade-seed");
+      for (const file of readdirSync(dir)) {
+        const text = readFileSync(join(dir, file), "utf8");
+        if (text.includes(previewDigest)) writeFileSync(join(dir, file), text.replaceAll(previewDigest, ""));
+      }
+      const result = await readback();
+      expect(result.status).toBe(1);
+      expect(failureLine(result)).toMatch(/^step=readback assertion=preview-readable detail="[^"]*"$/u);
     });
   });
 
