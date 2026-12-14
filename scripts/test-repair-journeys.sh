@@ -270,7 +270,7 @@ install_deployment() {
   # anything else can retag or remove it. `grep -m1`, not `| head -n1` (#809):
   # grep itself is the one process that stops once it has enough, rather than
   # a separate head risking a SIGPIPE against docker still writing.
-  local pushed_digest
+  # Global: push-key-restart writes its own manifest for the same digest (#2118).
   pushed_digest="$(
     docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$local_tag" |
       grep -m1 -F "127.0.0.1:$registry_port/$repository@"
@@ -1853,11 +1853,20 @@ journey_push_key_restart() {
   [[ "$key_after" == "$(push_env_record)" ]] ||
     fail 'push-key-restart: the key the app hands out is not the VAPID_PUBLIC_KEY line now in .env-orbit'
 
-  # Then the update: the handed-out key does not change.
+  # Then the update: the handed-out key does not change. The installer only
+  # updates from a listed release (#1667), and in CI the build under test
+  # records its untagged candidate version, so this update gets a manifest
+  # that lists the installed version (#2118).
+  local installed_version
+  installed_version="$(sed -n 's/^ORBIT_CONFIG_APPLIED_VERSION=//p' "$target/.env-orbit" | tail -n 1 | tr -d "\"'\r")"
+  [[ -n "$installed_version" ]] || fail 'push-key-restart: .env-orbit records no ORBIT_CONFIG_APPLIED_VERSION'
+  ORBIT_TEST_MANIFEST_UPDATE_FROM="$installed_version" bash "$repo_root/scripts/ci/write-test-manifest.sh" "$workdir/push-key-manifest.json" \
+    "127.0.0.1:$registry_port/$repository" "$pushed_digest" >/dev/null ||
+    fail 'push-key-restart: could not write the update manifest'
   (cd "$target" && env PATH="$workdir/shim:$PATH" \
       COMPOSE_PROJECT_NAME="$project" \
       ORBIT_REGISTRY="127.0.0.1:$registry_port" ORBIT_REPOSITORY="$repository" \
-      ORBIT_RELEASE_MANIFEST="$release_manifest" \
+      ORBIT_RELEASE_MANIFEST="$workdir/push-key-manifest.json" \
       bash "$repo_root/scripts/install.sh" </dev/null) > "$workdir/push-key-update.log" 2>&1 || status=$?
   [[ "$status" == 0 ]] || { tail -n 30 "$workdir/push-key-update.log" >&2; fail "push-key-restart: the update exited $status"; }
   wait_for_health

@@ -179,7 +179,9 @@ cell_stop_tree() {
 
 # cell_shape VERB: provision (step 3) and after_install (step 6); assert is cell_assert's.
 cell_shape() {
-  "$SHAPES_DIR/${SHAPE_SCRIPT:-$SHAPE}.sh" "$1" "$TARGET" "$OLD_TREE" >"$OUT" 2>&1 || fail_from_out shape shape-exited-0
+  # The stop tells a shape the update came in two hops (#2118); empty on one.
+  UPGRADE_CELL_STOP_VERSION="$STOP_VERSION" \
+    "$SHAPES_DIR/${SHAPE_SCRIPT:-$SHAPE}.sh" "$1" "$TARGET" "$OLD_TREE" >"$OUT" 2>&1 || fail_from_out shape shape-exited-0
   if [[ -f $TARGET/.env-orbit ]]; then
     local port
     port="$(sed -n 's/^ORBIT_PORT=//p' "$TARGET/.env-orbit" | tail -n 1 | tr -d "\"'\r")"
@@ -301,10 +303,13 @@ cell_installer_leftovers() {
 # and leaves the old release running with its data readable.
 cell_direct_refused() {
   [[ -n $STOP_VERSION ]] || return 0
-  local env_before image_before leftovers_before
+  local env_before image_before started_before leftovers_before
   env_before="$(cksum <"$TARGET/.env-orbit" 2>/dev/null || true)"
   leftovers_before="$(cell_installer_leftovers)"
   image_before="$(docker inspect orbit --format '{{.Config.Image}}' 2>/dev/null || true)"
+  # The start time proves the refusal restarted nothing; the readback below
+  # asks once, so it cannot tell a restart it outlived (#2118).
+  started_before="$(docker inspect orbit --format '{{.State.StartedAt}}' 2>/dev/null || true)"
   if in_target env PATH="${SHIM_DIR:+$SHIM_DIR:}$PATH" ORBIT_REGISTRY="$REGISTRY_ADDR" ORBIT_REPOSITORY="${IMAGE_NAME:?}" ORBIT_CHANNEL=preview \
     ORBIT_RELEASE_MANIFEST="${ORBIT_RELEASE_MANIFEST:?}" bash "$NEW_INSTALLER" --plain --update; then
     fail update direct-update-refused "the candidate updated the blocked starting release $VERSION straight away instead of refusing"
@@ -316,6 +321,8 @@ cell_direct_refused() {
     fail update refusal-changed-nothing ".env-orbit changed although the update was refused"
   [[ "$(docker inspect orbit --format '{{.Config.Image}}' 2>/dev/null || true)" == "$image_before" ]] ||
     fail update refusal-changed-nothing "the running container changed although the update was refused"
+  [[ -n $started_before && "$(docker inspect orbit --format '{{.State.StartedAt}}' 2>/dev/null || true)" == "$started_before" ]] ||
+    fail update refusal-changed-nothing "the app container restarted although the update was refused"
   [[ "$(cell_installer_leftovers)" == "$leftovers_before" ]] ||
     fail update refusal-changed-nothing "the refused update left an install backup, a staging folder or a backup file in the folder"
   # The id the seed prints wins, as in step 8.
@@ -351,7 +358,8 @@ cell_assert() {
   env_image="$(sed -n 's/^ORBIT_IMAGE=//p' "$TARGET/.env-orbit" | tail -n 1)"
   [[ $running == "$want" ]] || fail assert image-is-candidate "the running container image is not the candidate's"
   [[ $env_image == "$want" ]] || fail assert image-is-candidate "ORBIT_IMAGE differs from the candidate"
-  "$SHAPES_DIR/${SHAPE_SCRIPT:-$SHAPE}.sh" assert "$TARGET" "$OLD_TREE" >"$OUT" 2>&1 || fail_from_out assert assert-exited-0
+  UPGRADE_CELL_STOP_VERSION="$STOP_VERSION" \
+    "$SHAPES_DIR/${SHAPE_SCRIPT:-$SHAPE}.sh" assert "$TARGET" "$OLD_TREE" >"$OUT" 2>&1 || fail_from_out assert assert-exited-0
   "$SEED" readback "$TARGET" "$BASE_URL" >"$OUT" 2>&1 || fail_from_out assert readback-exited-0
   # #1985: the update took exactly one backup of its own, and it verifies.
   local name

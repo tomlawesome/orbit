@@ -152,6 +152,7 @@ exit 0`,
     exe(
       join(shapes, `${shape}.sh`),
       `printf 'shape-%s %s\\n' "${shape}" "$*" >> "$CALLS"
+printf '%s stop=[%s]\\n' "$1" "\${UPGRADE_CELL_STOP_VERSION-unset}" >> "$CALLS.shape-env"
 echo "token ${SECRET}"
 if [ "$1" = "\${FAKE_FAIL_SHAPE_VERB:-none}" ]; then
   if [ "$1" = assert ]; then echo "assertion=\${FAKE_ASSERTION:-env-file-intact} detail=\\"fake drift\\""; fi
@@ -1071,6 +1072,14 @@ describe("upgrade-cell.sh: a blocked starting release, two hops (#2113)", () => 
     expectNoSecrets(r, w);
   });
 
+  it("hands the shape's assert step UPGRADE_CELL_STOP_VERSION equal to the stop (#2118)", () => {
+    const w = blockedWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    const lines = readFileSync(`${w.calls}.shape-env`, "utf8").split("\n").filter(Boolean);
+    expect(lines).toContain(`assert stop=[${STOP}]`);
+  });
+
   it("runs the stop's installer as --update, pinned with ORBIT_CHANNEL=<stop> and without the candidate's manifest", () => {
     const w = blockedWorld();
     runCell(w);
@@ -1299,5 +1308,74 @@ exec "${join(w.root, "fakes", "old-install.sh")}" "$@"`,
     const r = runCell(w, { FAKE_OLD_BACKUP: "1", FAKE_REFUSAL_TAKES_BACKUP: "1" });
     blockedFail(r, w, "update", "refusal-changed-nothing");
     expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+});
+
+// #2118: step 7a proves the refusal restarted nothing by comparing the orbit container's start time.
+describe("upgrade-cell.sh: step 7a checks the app's start time did not change (#2118)", () => {
+  const STARTED = "docker inspect orbit --format {{.State.StartedAt}}";
+
+  function startedWorld() {
+    const w = blockedWorld();
+    const dockerPath = join(w.root, "bin", "docker");
+    const src = readFileSync(dockerPath, "utf8");
+    // Answer the start-time ask: a stable value, or a new one from the second ask on.
+    const patched = src.replace(
+      "# The spec reads: docker inspect",
+      `if [ "\${1:-}" = inspect ] && [ "\${2:-}" = orbit ] && [ "\${4:-}" = "{{.State.StartedAt}}" ]; then
+  n=$(cat "$CALLS.started" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$CALLS.started"
+  if [ "\${FAKE_STARTED_AT_CHANGES:-0}" = 1 ] && [ "$n" -ge 2 ]; then echo "2026-12-13T10:00:09Z"; else echo "2026-12-13T10:00:00Z"; fi
+  exit 0
+fi
+# The spec reads: docker inspect`,
+    );
+    expect(patched).not.toBe(src);
+    writeFileSync(dockerPath, patched);
+    return w;
+  }
+
+  it("reads the start time before the refused update and again after it, then reads back once", () => {
+    const w = startedWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    const log = callLog(w);
+    const refused = log.findIndex((l) => l === "new-install --plain --update | refused");
+    const asks = log.map((l, i) => (l === STARTED ? i : -1)).filter((i) => i >= 0);
+    expect(asks.length, log.join("\n")).toBeGreaterThanOrEqual(2);
+    expect(asks[0]).toBeLessThan(refused);
+    const after = asks.find((i) => i > refused);
+    expect(after, log.join("\n")).toBeDefined();
+    const readback = log.findIndex((l, i) => i > refused && l.startsWith("seed readback"));
+    expect(after).toBeLessThan(readback);
+    // The readback is the next seed call after the refusal: no wait before it.
+    const between = log.slice(refused + 1, readback).filter((l) => l.startsWith("seed"));
+    expect(between).toEqual([]);
+  });
+
+  it("a different start time after the refused update fails step=update assertion=refusal-changed-nothing, and the stop never runs", () => {
+    const w = startedWorld();
+    const r = runCell(w, { FAKE_STARTED_AT_CHANGES: "1" });
+    blockedFail(r, w, "update", "refusal-changed-nothing");
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+
+  it("the same start time passes on to the stop update", () => {
+    const w = startedWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toHaveLength(1);
+  });
+});
+
+describe("upgrade-cell.sh: a one-hop cell gives the shape no stop (#2118)", () => {
+  it("hands the shape's assert step an empty UPGRADE_CELL_STOP_VERSION", () => {
+    const w = buildWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    const lines = readFileSync(`${w.calls}.shape-env`, "utf8").split("\n").filter(Boolean);
+    const asserts = lines.filter((l) => l.startsWith("assert "));
+    expect(asserts).toHaveLength(1);
+    // Empty or unset both mean one hop.
+    expect(asserts[0]).toMatch(/^assert stop=\[(unset)?\]$/);
   });
 });
