@@ -13,6 +13,7 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
 import { failOnProcessDeadline, processGuard } from "../process-budget.mjs";
+import { manifestListLines } from "./upgrade-versions.mjs";
 import { digest as installDigest, eventLines, imageRepository, makePreprovisionedDeployment, makeTarget, runInstall } from "../install-test-support.mjs";
 
 const script = new URL("./write-test-manifest.sh", import.meta.url).pathname;
@@ -161,6 +162,53 @@ describe("write-test-manifest.sh", () => {
     expect(manifest.releases.slice(0, manifest.updateFrom.length)).toEqual(manifest.updateFrom);
   });
 
+  it("lists ORBIT_TEST_MANIFEST_RELEASES in releases, newest first, then any updateFrom entry not in it (#2113)", () => {
+    const output = join(mkdtempSync(join(tmpdir(), "write-test-manifest-")), "m.json");
+    const result = run([output, "127.0.0.1:5000/tomlawesome/orbit", VALID_DIGEST], {
+      [EXTRA]: "v0.3.10",
+      ORBIT_TEST_MANIFEST_RELEASES: "v0.3.10 v0.3.9 v0.3.8",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const manifest = JSON.parse(readFileSync(output, "utf8"));
+    expect(manifest.updateFrom).toEqual(["v0.0.0", "v0.3.10"]);
+    expect(manifest.releases).toEqual(["v0.3.10", "v0.3.9", "v0.3.8", "v0.0.0"]);
+  });
+
+  // #2113 note 86732: manifestListLines' blockedFrom line, shared with the
+  // release writer, right after releases.
+  it("writes blockedFrom as {} on one line right after releases when no blocked release is listed (#2113)", () => {
+    const output = join(mkdtempSync(join(tmpdir(), "write-test-manifest-")), "m.json");
+    const result = run([output, "127.0.0.1:5000/tomlawesome/orbit", VALID_DIGEST]);
+    expect(result.status, result.stderr).toBe(0);
+    const text = readFileSync(output, "utf8");
+    expect(JSON.parse(text).blockedFrom).toEqual({});
+    const lines = text.split("\n");
+    expect(lines[lines.findIndex((line) => line.startsWith('  "releases":')) + 1]).toBe('  "blockedFrom": {},');
+  });
+
+  it("maps a blocked release in ORBIT_TEST_MANIFEST_RELEASES to its stop, the line manifestListLines writes (#2113)", () => {
+    const output = join(mkdtempSync(join(tmpdir(), "write-test-manifest-")), "m.json");
+    const result = run([output, "127.0.0.1:5000/tomlawesome/orbit", VALID_DIGEST], {
+      [EXTRA]: "v0.3.10",
+      ORBIT_TEST_MANIFEST_RELEASES: "v0.3.10 v0.3.9 v0.3.8",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const text = readFileSync(output, "utf8");
+    const manifest = JSON.parse(text);
+    expect(manifest.blockedFrom).toEqual({ "v0.3.8": "v0.3.10" });
+    const lines = text.split("\n");
+    const after = lines[lines.findIndex((line) => line.startsWith('  "releases":')) + 1];
+    expect(after).toBe('  "blockedFrom": {"v0.3.8": "v0.3.10"},');
+    expect(manifestListLines(manifest.releases)).toContain(after);
+  });
+
+  it("refuses an ORBIT_TEST_MANIFEST_RELEASES entry that is not a release version (#2113)", () => {
+    const output = join(mkdtempSync(join(tmpdir(), "write-test-manifest-")), "m.json");
+    const result = run([output, "127.0.0.1:5000/tomlawesome/orbit", VALID_DIGEST], { ORBIT_TEST_MANIFEST_RELEASES: "v0.3.10 main" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("ORBIT_TEST_MANIFEST_RELEASES");
+  });
+
   it("refuses an extra update-from version that is not a release version (#1665)", () => {
     const output = join(mkdtempSync(join(tmpdir(), "write-test-manifest-")), "m.json");
     const result = run([output, "127.0.0.1:5000/tomlawesome/orbit", VALID_DIGEST], { [EXTRA]: "latest" });
@@ -189,6 +237,24 @@ describe("install.sh's update-path check against a write-test-manifest.sh manife
     expect(result.stderr).not.toContain("This install is on");
     expect(/^docker pull /mu.test(result.calls)).toBe(true);
   }, 30_000); // runs install.sh: a real subprocess, slow on a loaded host (docs/flakes.md)
+
+  // The blocked-release upgrade cell's manifest (#2113): the stop in
+  // updateFrom, the newest releases in releases.
+  const BLOCKED_CELL = { [EXTRA]: "v0.3.10", ORBIT_TEST_MANIFEST_RELEASES: "v0.3.10 v0.3.9 v0.3.8" };
+
+  it("refuses the blocked release in the cell's manifest before any pull, naming the stop and its command (#2113)", () => {
+    const result = update("v0.3.8", BLOCKED_CELL);
+    expect(result.status).not.toBe(0);
+    expect(eventLines(result.stdout).some((e) => e.includes("reason=update-path"))).toBe(true);
+    expect(result.stderr).toContain("ORBIT_VERSION=v0.3.10 ./update.sh");
+    expect(/^docker pull /mu.test(result.calls)).toBe(false);
+  }, 30_000);
+
+  it("accepts the stop in the cell's manifest, the second hop (#2113)", () => {
+    const result = update("v0.3.10", BLOCKED_CELL);
+    expect(result.stdout).not.toContain("reason=update-path");
+    expect(/^docker pull /mu.test(result.calls)).toBe(true);
+  }, 30_000);
 
   it("refuses an update from v0.3.5 when it is not passed", () => {
     const result = update("v0.3.5", {});

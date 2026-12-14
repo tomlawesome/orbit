@@ -152,6 +152,7 @@ exit 0`,
     exe(
       join(shapes, `${shape}.sh`),
       `printf 'shape-%s %s\\n' "${shape}" "$*" >> "$CALLS"
+printf '%s stop=[%s]\\n' "$1" "\${UPGRADE_CELL_STOP_VERSION-unset}" >> "$CALLS.shape-env"
 echo "token ${SECRET}"
 if [ "$1" = "\${FAKE_FAIL_SHAPE_VERB:-none}" ]; then
   if [ "$1" = assert ]; then echo "assertion=\${FAKE_ASSERTION:-env-file-intact} detail=\\"fake drift\\""; fi
@@ -243,7 +244,7 @@ function failureMessage(xml) {
   return m ? xmlAttrDecode(m[1]) : null;
 }
 
-function expectFail(r, w, { step, assertion, version = "v0.3.5", shape = "plain" }) {
+function expectFail(r, w, { step, assertion, version = "v0.3.5", shape = "plain", slot = "latest-1" }) {
   expect(r.status, r.all).toBe(1);
   expect(r.last).toMatch(
     new RegExp(`^upgrade-cell FAIL version=${version} shape=${shape} step=${step} assertion=${assertion} detail="[^"\\n]*"$`),
@@ -251,8 +252,8 @@ function expectFail(r, w, { step, assertion, version = "v0.3.5", shape = "plain"
   expect(verdictLines(r)).toHaveLength(1);
   const detail = /detail="([^"]*)"$/.exec(r.last)[1];
   expect(detail.length).toBeLessThanOrEqual(200);
-  expect(readFileSync(artefact(w, "line", "latest-1", shape), "utf8").trimEnd()).toBe(r.last);
-  const xml = junit(w, "latest-1", shape);
+  expect(readFileSync(artefact(w, "line", slot, shape), "utf8").trimEnd()).toBe(r.last);
+  const xml = junit(w, slot, shape);
   expect(xml).toContain(`name="${version}/${shape}"`);
   expect(failureMessage(xml)).toBe(r.last);
   expectNoSecrets(r, w);
@@ -262,7 +263,7 @@ function expectNoSecrets(r, w) {
   for (const s of [CLAIM_CODE, SECRET, w.env.ORBIT_FAKE_ENV_ONLY_SECRET]) {
     expect(r.all).not.toContain(s);
     for (const ext of ["line", "xml"]) {
-      const p = artefact(w, ext, "latest-1", w.env.SHAPE);
+      const p = artefact(w, ext, w.env.SLOT, w.env.SHAPE);
       if (existsSync(p)) expect(readFileSync(p, "utf8")).not.toContain(s);
     }
   }
@@ -966,5 +967,415 @@ describe("upgrade-cell.sh: oidc stand-in provider (#1750)", () => {
       expect(line).not.toContain("NODE_EXTRA_CA_CERTS");
       expect(line).not.toMatch(/:ro\b/);
     }
+  });
+});
+
+/*
+ * A blocked starting release (#2113): v0.3.8 is in BLOCKED_STARTING_RELEASES
+ * (scripts/ci/upgrade-versions.mjs, read for real here), so its latest-3 cell
+ * has two hops: after the seed the candidate's direct update must be refused
+ * before anything changes, naming the stop and its command, with the old
+ * release still running; then the stop's own installer (slot latest-1, pinned
+ * with ORBIT_CHANNEL=<tag> like the old install) updates to v0.3.10; then the
+ * candidate updates as in every other cell.
+ *
+ * Fakes: the candidate installer refuses while .env-orbit does not record
+ * v0.3.10 (FAKE_DIRECT_ACCEPTED=1 lets it through, FAKE_REFUSAL_NO_COMMAND=1
+ * drops the command, FAKE_REFUSAL_TOUCHES_ENV=1 writes .env-orbit while
+ * refusing; FAKE_REFUSAL_MAKES_BACKUPS / _MAKES_STAGING / _TAKES_BACKUP=1 leave
+ * an orbit-install-backups/ stamp, a .orbit-install-staging.* folder or a
+ * backups/orbit-*.tar while refusing); the stop installer records ORBIT_CHANNEL as the applied version
+ * (FAKE_FAIL_STOP=1 fails, FAKE_STOP_VERSION overrides what it records).
+ */
+const BLOCKED = "v0.3.8";
+const STOP = "v0.3.10";
+
+function blockedWorld() {
+  const w = buildWorld();
+  const fakes = join(w.root, "fakes");
+  const stopTree = join(w.root, "stop-tree");
+  mkdirSync(stopTree, { recursive: true });
+  exe(
+    join(fakes, "candidate.sh"),
+    `if [ "\${FAKE_DIRECT_ACCEPTED:-0}" != 1 ] && ! grep -qx "ORBIT_CONFIG_APPLIED_VERSION=${STOP}" "\${UPGRADE_CELL_TARGET:?}/.env-orbit" 2>/dev/null; then
+  printf 'new-install %s | refused\\n' "$*" >> "$CALLS"
+  [ "\${FAKE_REFUSAL_TOUCHES_ENV:-0}" != 1 ] || printf 'ORBIT_PORT=3001\\n' >> "$UPGRADE_CELL_TARGET/.env-orbit"
+  [ "\${FAKE_REFUSAL_MAKES_BACKUPS:-0}" != 1 ] || mkdir -p "$UPGRADE_CELL_TARGET/orbit-install-backups/20260102-000000/originals"
+  [ "\${FAKE_REFUSAL_MAKES_STAGING:-0}" != 1 ] || mkdir -p "$UPGRADE_CELL_TARGET/.orbit-install-staging.Xa1b2c"
+  [ "\${FAKE_REFUSAL_TAKES_BACKUP:-0}" != 1 ] || { mkdir -p "$UPGRADE_CELL_TARGET/backups"; printf 'bundle\\n' > "$UPGRADE_CELL_TARGET/backups/orbit-20260102-000000.tar"; }
+  echo "phase=identity component=image state=failed reason=update-path action=abort"
+  if [ "\${FAKE_REFUSAL_NO_COMMAND:-0}" = 1 ]; then
+    echo "Orbit installer: This install is on ${BLOCKED}. Update to ${STOP} first, then to v0.3.11."
+  else
+    echo "Orbit installer: This install is on ${BLOCKED}. It cannot update straight to v0.3.11: update to ${STOP} first with ORBIT_VERSION=${STOP} ./update.sh from this folder, then to v0.3.11."
+  fi
+  exit 1
+fi
+exec "${join(fakes, "new-install.sh")}" "$@"`,
+  );
+  exe(
+    join(fakes, "stop-install.sh"),
+    `printf 'stop-install %s | ORBIT_CHANNEL=%s ORBIT_RELEASE_MANIFEST=%s\\n' "$*" "\${ORBIT_CHANNEL:-}" "\${ORBIT_RELEASE_MANIFEST-unset}" >> "$CALLS"
+echo "claim code: ${CLAIM_CODE}"
+if [ "\${FAKE_FAIL_STOP:-0}" = 1 ]; then echo "stop update failed with ${SECRET} inside"; exit 5; fi
+printf 'ORBIT_CONFIG_APPLIED_VERSION=%s\\n' "\${FAKE_STOP_VERSION:-$ORBIT_CHANNEL}" > "\${UPGRADE_CELL_TARGET:?}/.env-orbit"
+exit 0`,
+  );
+  w.env = {
+    ...w.env,
+    SLOT: "latest-3",
+    ORBIT_UPGRADE_SINCE: STOP,
+    ORBIT_UPGRADE_SLOT_LATEST_1: STOP,
+    ORBIT_UPGRADE_SLOT_LATEST_2: "v0.3.9",
+    ORBIT_UPGRADE_SLOT_LATEST_3: BLOCKED,
+    UPGRADE_CELL_NEW_INSTALLER: join(fakes, "candidate.sh"),
+    UPGRADE_CELL_STOP_INSTALLER: join(fakes, "stop-install.sh"),
+    UPGRADE_CELL_STOP_TREE: stopTree,
+  };
+  return w;
+}
+
+const blockedFail = (r, w, step, assertion) => expectFail(r, w, { step, assertion, version: BLOCKED, slot: "latest-3" });
+
+describe("upgrade-cell.sh: a blocked starting release, two hops (#2113)", () => {
+  it("checks the direct update is refused, then updates to the stop, then to the candidate, and passes", () => {
+    const w = blockedWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    expect(r.last).toMatch(/^upgrade-cell PASS version=v0\.3\.8 shape=plain seconds=\d+$/);
+    expect(verdictLines(r)).toHaveLength(1);
+    const names = callLog(w).map((l) => l.split(" ").slice(0, 2).join(" "));
+    const order = [
+      "old-install --plain",
+      "seed seed",
+      "shape-plain after_install",
+      "new-install --plain",
+      "seed readback",
+      "stop-install --plain",
+      "new-install --plain",
+      "shape-plain assert",
+      "seed readback",
+      "backup.sh --verify",
+    ];
+    let from = 0;
+    for (const step of order) {
+      const at = names.findIndex((n, i) => i >= from && n === step);
+      expect(at, `${step} in ${names.join(" | ")}`).toBeGreaterThanOrEqual(from);
+      from = at + 1;
+    }
+    const log = callLog(w);
+    expect(log.filter((l) => l.startsWith("new-install"))).toHaveLength(2);
+    expect(log.find((l) => l.startsWith("new-install"))).toBe("new-install --plain --update | refused");
+    expect(log.filter((l) => l.startsWith("stop-install"))).toHaveLength(1);
+    expect(readFileSync(artefact(w, "line", "latest-3"), "utf8").trimEnd()).toBe(r.last);
+    expect(junit(w, "latest-3", "plain")).toContain('name="v0.3.8/plain"');
+    expectNoSecrets(r, w);
+  });
+
+  it("hands the shape's assert step UPGRADE_CELL_STOP_VERSION equal to the stop (#2118)", () => {
+    const w = blockedWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    const lines = readFileSync(`${w.calls}.shape-env`, "utf8").split("\n").filter(Boolean);
+    expect(lines).toContain(`assert stop=[${STOP}]`);
+  });
+
+  it("runs the stop's installer as --update, pinned with ORBIT_CHANNEL=<stop> and without the candidate's manifest", () => {
+    const w = blockedWorld();
+    runCell(w);
+    expect(callLog(w).find((l) => l.startsWith("stop-install"))).toBe(`stop-install --plain --update | ORBIT_CHANNEL=${STOP} ORBIT_RELEASE_MANIFEST=unset`);
+  });
+
+  it("gives the direct attempt the candidate's own update environment", () => {
+    const w = blockedWorld();
+    // The wrapper logs only "refused", so look through to the real fake: let it through once.
+    const r = runCell(w, { FAKE_DIRECT_ACCEPTED: "1" });
+    expect(r.status).toBe(1);
+    const direct = callLog(w).find((l) => l.startsWith("new-install"));
+    expect(direct).toContain("--plain --update");
+    expect(direct).toContain("ORBIT_CHANNEL=preview");
+    expect(direct).toContain("ORBIT_REGISTRY=127.0.0.1:5000");
+    expect(direct).toContain(`ORBIT_RELEASE_MANIFEST=${w.env.ORBIT_RELEASE_MANIFEST}`);
+  });
+
+  it("fetches and archives the stop release when no stop tree is supplied", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { UPGRADE_CELL_STOP_TREE: undefined, UPGRADE_CELL_STOP_INSTALLER: undefined });
+    // The fake git archive holds an install.sh that exits 0 and records nothing, so the cell then fails its version check.
+    blockedFail(r, w, "stop", "stop-version-applied");
+    const log = callLog(w);
+    expect(log).toContain(`git fetch --depth=1 origin tag ${STOP}`);
+    expect(log.find((l) => l.startsWith(`git archive ${STOP}`))).toMatch(/v0\.3\.10 scripts \.env-orbit\.example/);
+  });
+
+  it("a stop tree that cannot be fetched: step=install stop-tree-fetched, nothing installed", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { UPGRADE_CELL_STOP_TREE: undefined, FAKE_FAIL_GIT: "1" });
+    blockedFail(r, w, "install", "stop-tree-fetched");
+    expect(callLog(w).filter((l) => l.startsWith("old-install"))).toEqual([]);
+  });
+
+  it("a direct update that goes through: step=update direct-update-refused, the stop never runs", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { FAKE_DIRECT_ACCEPTED: "1" });
+    blockedFail(r, w, "update", "direct-update-refused");
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+
+  it("a direct update refused for another reason: step=update direct-update-refused", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { FAKE_DIRECT_ACCEPTED: "1", FAKE_FAIL_UPDATE: "1" });
+    blockedFail(r, w, "update", "direct-update-refused");
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+
+  it("a refusal that does not name the stop's command: refusal-names-stop", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { FAKE_REFUSAL_NO_COMMAND: "1" });
+    blockedFail(r, w, "update", "refusal-names-stop");
+    expect(r.last).toContain("v0.3.10");
+  });
+
+  it("a refusal that changed .env-orbit: refusal-changed-nothing", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { FAKE_REFUSAL_TOUCHES_ENV: "1" });
+    blockedFail(r, w, "update", "refusal-changed-nothing");
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+
+  it("the data not readable after the refusal: step=update with the seed's own id (refusal-left-app-running otherwise)", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { FAKE_FAIL_READBACK: "item-intact" });
+    blockedFail(r, w, "update", "item-intact");
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+
+  it("the stop's update failing: step=stop stop-update-exited-0, the candidate never updates", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { FAKE_FAIL_STOP: "1" });
+    blockedFail(r, w, "stop", "stop-update-exited-0");
+    expect(callLog(w).filter((l) => l.startsWith("new-install"))).toEqual(["new-install --plain --update | refused"]);
+  });
+
+  it("the stop leaving another version applied: step=stop stop-version-applied", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { FAKE_STOP_VERSION: "v0.3.9" });
+    blockedFail(r, w, "stop", "stop-version-applied");
+  });
+
+  it("a blocked release with no newer latest-1 to update through: step=install stop-release-named", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { ORBIT_UPGRADE_SLOT_LATEST_1: BLOCKED });
+    blockedFail(r, w, "install", "stop-release-named");
+    expect(callLog(w).filter((l) => !l.startsWith("docker"))).toEqual([]);
+  });
+
+  it("leaves latest-1 and latest-2 one-hop: no refusal check, no stop", () => {
+    for (const slot of ["latest-1", "latest-2"]) {
+      const w = blockedWorld();
+      const r = runCell(w, { SLOT: slot, UPGRADE_CELL_NEW_INSTALLER: join(w.root, "fakes", "new-install.sh") });
+      expect(r.status, r.all).toBe(0);
+      const log = callLog(w);
+      expect(log.filter((l) => l.startsWith("new-install"))).toHaveLength(1);
+      expect(log.filter((l) => l.startsWith("stop-install"))).toEqual([]);
+      expect(log.filter((l) => l.startsWith("seed readback"))).toHaveLength(1);
+    }
+  });
+
+  it("hands the candidate a manifest with the newest releases in releases and the stop, not the blocked one, in updateFrom", () => {
+    const w = blockedWorld();
+    exe(
+      join(w.root, "bin", "docker"),
+      `printf 'docker %s\\n' "$*" >> "$CALLS"
+case "$1" in
+  load|tag|push|rmi) exit 0 ;;
+  run) printf '%s\\n' "$(printf 'c%.0s' $(seq 1 64))"; exit 0 ;;
+  compose) exit 0 ;;
+  inspect) echo "127.0.0.1:5000/${REPOSITORY}@${DIGEST}"; exit 0 ;;
+  image) case "$*" in
+    *"{{.Id}}"*) echo "sha256:${"d".repeat(64)}" ;;
+    *) echo "127.0.0.1:5000/${REPOSITORY}@${DIGEST}" ;;
+  esac; exit 0 ;;
+esac
+exit 1`,
+    );
+    exe(join(w.root, "bin", "curl"), "exit 0");
+    exe(join(w.root, "bin", "sleep"), "exit 0");
+    const seen = join(w.root, "seen-manifest.json");
+    exe(join(w.root, "fakes", "candidate.sh"), `cp "$ORBIT_RELEASE_MANIFEST" "${seen}"; exit 1`);
+    const generated = fileURLToPath(new URL("../../.orbit-installer-registry-manifest.json", import.meta.url));
+    try {
+      const r = runCell(w, {
+        UPGRADE_CELL_SKIP_REGISTRY: "0",
+        ORBIT_RELEASE_MANIFEST: undefined,
+        ORBIT_IMAGE_TAG: "orbit:test",
+        ORBIT_IMAGE_ID: `sha256:${"d".repeat(64)}`,
+        ORBIT_RUN_ID: "1",
+        ORBIT_RUN_ATTEMPT: "1",
+      });
+      expect(existsSync(seen), r.all).toBe(true);
+      const m = JSON.parse(readFileSync(seen, "utf8"));
+      expect(m.updateFrom).toContain(STOP);
+      expect(m.updateFrom).toContain("v0.0.0");
+      expect(m.updateFrom).not.toContain(BLOCKED);
+      expect(m.releases.slice(0, 3)).toEqual([STOP, "v0.3.9", BLOCKED]);
+    } finally {
+      rmSync(generated, { force: true });
+    }
+  });
+});
+
+/*
+ * #2113, the next part: the preview is checked after every hop (Done-when 2),
+ * and the direct refusal leaves no installer folders behind. The seed's
+ * readback is what checks the document and its preview; the cell runs it after
+ * the stop's hop too, as step=stop, the seed's own id winning and
+ * stop-readback-exited-0 otherwise (chosen here). A refusal that left an
+ * orbit-install-backups/ entry, a .orbit-install-staging* folder or a new
+ * backups/orbit-*.tar is refusal-changed-nothing, as a changed .env-orbit is.
+ */
+describe("upgrade-cell.sh: the preview after every hop, and a refusal that leaves nothing (#2113)", () => {
+  // A seed whose readback fails only while the folder is on the stop (after hop one, before hop two).
+  const seedFailingOnTheStop = (w, line) =>
+    exe(
+      join(w.root, "fakes", "seed.sh"),
+      `printf 'seed %s\\n' "$*" >> "$CALLS"
+if [ "$1" = readback ] && grep -qx "ORBIT_CONFIG_APPLIED_VERSION=${STOP}" "$2/.env-orbit" 2>/dev/null; then
+  ${line}
+  exit 1
+fi
+exit 0`,
+    );
+
+  it("reads the document and its preview back after the stop's hop, before the candidate's update", () => {
+    const w = blockedWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    const names = callLog(w).map((l) => l.split(" ").slice(0, 2).join(" "));
+    const stopAt = names.indexOf("stop-install --plain");
+    const candidateAt = names.findIndex((n, i) => i > stopAt && n === "new-install --plain");
+    expect(stopAt, names.join(" | ")).toBeGreaterThan(-1);
+    expect(candidateAt, names.join(" | ")).toBeGreaterThan(stopAt);
+    expect(names.slice(stopAt + 1, candidateAt), names.join(" | ")).toContain("seed readback");
+    // One readback after the refusal, one after the stop, one after the candidate.
+    expect(names.filter((n) => n === "seed readback")).toHaveLength(3);
+  });
+
+  it("a preview lost on the stop's hop: step=stop with the seed's id, preview-readable; the candidate never updates", () => {
+    const w = blockedWorld();
+    seedFailingOnTheStop(w, `echo "step=readback assertion=preview-readable detail=\\"the kept preview is gone\\""`);
+    const r = runCell(w);
+    blockedFail(r, w, "stop", "preview-readable");
+    expect(callLog(w).filter((l) => l.startsWith("new-install"))).toEqual(["new-install --plain --update | refused"]);
+  });
+
+  it("a readback after the stop's hop that fails with no id of its own: step=stop stop-readback-exited-0", () => {
+    const w = blockedWorld();
+    seedFailingOnTheStop(w, "echo 'readback broke'");
+    const r = runCell(w);
+    blockedFail(r, w, "stop", "stop-readback-exited-0");
+  });
+
+  it("a refusal that made orbit-install-backups/: refusal-changed-nothing, the stop never runs", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { FAKE_REFUSAL_MAKES_BACKUPS: "1" });
+    blockedFail(r, w, "update", "refusal-changed-nothing");
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+
+  it("a refusal that added a stamp to an orbit-install-backups/ the old install already had: refusal-changed-nothing", () => {
+    const w = blockedWorld();
+    const wrapped = join(w.root, "fakes", "old-install-with-folder.sh");
+    exe(
+      wrapped,
+      `mkdir -p "\${UPGRADE_CELL_TARGET:?}/orbit-install-backups/20250101-000000"
+exec "${join(w.root, "fakes", "old-install.sh")}" "$@"`,
+    );
+    const r = runCell(w, { UPGRADE_CELL_OLD_INSTALLER: wrapped, FAKE_REFUSAL_MAKES_BACKUPS: "1" });
+    blockedFail(r, w, "update", "refusal-changed-nothing");
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+
+  it("a refusal that left a .orbit-install-staging* folder: refusal-changed-nothing, the stop never runs", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { FAKE_REFUSAL_MAKES_STAGING: "1" });
+    blockedFail(r, w, "update", "refusal-changed-nothing");
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+
+  it("a refusal that took an update backup (a new backups/orbit-*.tar): refusal-changed-nothing", () => {
+    const w = blockedWorld();
+    const r = runCell(w, { FAKE_OLD_BACKUP: "1", FAKE_REFUSAL_TAKES_BACKUP: "1" });
+    blockedFail(r, w, "update", "refusal-changed-nothing");
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+});
+
+// #2118: step 7a proves the refusal restarted nothing by comparing the orbit container's start time.
+describe("upgrade-cell.sh: step 7a checks the app's start time did not change (#2118)", () => {
+  const STARTED = "docker inspect orbit --format {{.State.StartedAt}}";
+
+  function startedWorld() {
+    const w = blockedWorld();
+    const dockerPath = join(w.root, "bin", "docker");
+    const src = readFileSync(dockerPath, "utf8");
+    // Answer the start-time ask: a stable value, or a new one from the second ask on.
+    const patched = src.replace(
+      "# The spec reads: docker inspect",
+      `if [ "\${1:-}" = inspect ] && [ "\${2:-}" = orbit ] && [ "\${4:-}" = "{{.State.StartedAt}}" ]; then
+  n=$(cat "$CALLS.started" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$CALLS.started"
+  if [ "\${FAKE_STARTED_AT_CHANGES:-0}" = 1 ] && [ "$n" -ge 2 ]; then echo "2026-12-13T10:00:09Z"; else echo "2026-12-13T10:00:00Z"; fi
+  exit 0
+fi
+# The spec reads: docker inspect`,
+    );
+    expect(patched).not.toBe(src);
+    writeFileSync(dockerPath, patched);
+    return w;
+  }
+
+  it("reads the start time before the refused update and again after it, then reads back once", () => {
+    const w = startedWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    const log = callLog(w);
+    const refused = log.findIndex((l) => l === "new-install --plain --update | refused");
+    const asks = log.map((l, i) => (l === STARTED ? i : -1)).filter((i) => i >= 0);
+    expect(asks.length, log.join("\n")).toBeGreaterThanOrEqual(2);
+    expect(asks[0]).toBeLessThan(refused);
+    const after = asks.find((i) => i > refused);
+    expect(after, log.join("\n")).toBeDefined();
+    const readback = log.findIndex((l, i) => i > refused && l.startsWith("seed readback"));
+    expect(after).toBeLessThan(readback);
+    // The readback is the next seed call after the refusal: no wait before it.
+    const between = log.slice(refused + 1, readback).filter((l) => l.startsWith("seed"));
+    expect(between).toEqual([]);
+  });
+
+  it("a different start time after the refused update fails step=update assertion=refusal-changed-nothing, and the stop never runs", () => {
+    const w = startedWorld();
+    const r = runCell(w, { FAKE_STARTED_AT_CHANGES: "1" });
+    blockedFail(r, w, "update", "refusal-changed-nothing");
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toEqual([]);
+  });
+
+  it("the same start time passes on to the stop update", () => {
+    const w = startedWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    expect(callLog(w).filter((l) => l.startsWith("stop-install"))).toHaveLength(1);
+  });
+});
+
+describe("upgrade-cell.sh: a one-hop cell gives the shape no stop (#2118)", () => {
+  it("hands the shape's assert step an empty UPGRADE_CELL_STOP_VERSION", () => {
+    const w = buildWorld();
+    const r = runCell(w);
+    expect(r.status, r.all).toBe(0);
+    const lines = readFileSync(`${w.calls}.shape-env`, "utf8").split("\n").filter(Boolean);
+    const asserts = lines.filter((l) => l.startsWith("assert "));
+    expect(asserts).toHaveLength(1);
+    // Empty or unset both mean one hop.
+    expect(asserts[0]).toMatch(/^assert stop=\[(unset)?\]$/);
   });
 });

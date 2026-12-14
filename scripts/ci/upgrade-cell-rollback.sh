@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# Upgrade matrix (#1987, note 74182 decision 10): the rollback cell, latest-1
-# x plain. Steps 0-6 are upgrade-cell.sh's (#1664), sourced as a library. The
+# Upgrade matrix (#1987, note 74182 decision 10): the rollback cell, SLOT
+# (latest-1 when unset) x plain. Steps 0-6 are upgrade-cell.sh's (#1664),
+# sourced as a library. The
 # candidate is replaced by a fixture built from it whose application exits on
 # start while its command-line engine still runs (the image's CMD only), and
 # that fixture is what the cell's own registry and manifest carry. The update
@@ -10,6 +11,14 @@
 # previous version healthy, the seeded row and document read back, .env-orbit
 # byte for byte the earlier one, and the update's backup kept. Verdict line as
 # upgrade-cell.sh, with shape=rollback.
+#
+# SLOT=latest-3 (#2113, Done-when 3) runs only when latest-3's release is a
+# blocked starting release, and SKIPs naming #2113 otherwise. Its old release
+# first updates to the stop with the stop's own installer, as upgrade-cell.sh
+# does (step=stop, with a readback after it); the candidate's failing update
+# then starts from the stop, and the rollback must leave the stop's files:
+# its image running, .env-orbit and scripts/ byte for byte the stop's
+# (stop-files-restored), and the seeded data read back.
 #
 # Environment: upgrade-cell.sh's. The fixture is built FROM ORBIT_IMAGE_TAG
 # once image.tar is loaded.
@@ -45,7 +54,8 @@ cell_rollback_registry() {
   fixture_id="$(docker image inspect --format '{{.Id}}' "$FIXTURE_TAG" 2>/dev/null || true)"
   [[ $fixture_id =~ $ORBIT_DIGEST_PATTERN ]] || fail install fixture-built "could not read the fixture image's ID"
   { TESTED_IMAGE_TAG="$FIXTURE_TAG" TESTED_IMAGE_ID="$fixture_id" GITHUB_OUTPUT="$outputs" \
-      ORBIT_TEST_MANIFEST_UPDATE_FROM="$VERSION" TESTED_IMAGE_VERSION="${ORBIT_IMAGE_VERSION:-}" \
+      ORBIT_TEST_MANIFEST_UPDATE_FROM="${STOP_VERSION:-$VERSION}" ORBIT_TEST_MANIFEST_RELEASES="$MANIFEST_RELEASES" \
+      TESTED_IMAGE_VERSION="${ORBIT_IMAGE_VERSION:-}" \
       bash "$REPO_ROOT/scripts/ci/start-installer-registry.sh"; } >"$OUT" 2>&1 ||
     { REGISTRY_NAME="$(sed -n 's/^registry_name=//p' "$outputs")" REGISTRY_ID="$(sed -n 's/^registry_id=//p' "$outputs")"
       fail install candidate-registry "$(grep -v '^[[:space:]]*$' "$OUT" | tail -n 1 || true)"; }
@@ -60,6 +70,9 @@ cell_rollback_before() {
   cp -p -- "$TARGET/.env-orbit" "$LOGDIR/env-orbit.before" || fail update env-saved "could not copy .env-orbit before the update"
   OLD_IMAGE="$(sed -n 's/^ORBIT_IMAGE=//p' "$TARGET/.env-orbit" | tail -n 1)"
   [[ -n $OLD_IMAGE ]] || fail update env-saved "no ORBIT_IMAGE in .env-orbit before the update"
+  # From the stop (#2113): its scripts/ too, for stop-files-restored.
+  [[ -z $STOP_VERSION ]] || cp -pR -- "$TARGET/scripts" "$LOGDIR/scripts.before" ||
+    fail update env-saved "could not copy scripts/ before the update"
 }
 
 # Step 7: as upgrade-cell.sh's, but the update must fail and roll back.
@@ -85,6 +98,8 @@ cell_rollback_assert() {
     fail assert previous-version-healthy "the previous version does not answer ready"
   cmp -s -- "$LOGDIR/env-orbit.before" "$TARGET/.env-orbit" ||
     fail assert env-byte-identical ".env-orbit differs from the one before the update"
+  [[ -z $STOP_VERSION ]] || diff -r -- "$LOGDIR/scripts.before" "$TARGET/scripts" >/dev/null 2>&1 ||
+    fail assert stop-files-restored "scripts/ differs from the stop $STOP_VERSION's after the rollback"
   "$SEED" readback "$TARGET" "$BASE_URL" >"$OUT" 2>&1 || fail_from_out assert readback-exited-0
   local name
   local -a taken=()
@@ -97,17 +112,26 @@ cell_rollback_assert() {
 }
 
 main_rollback() {
-  SLOT=latest-1 SHAPE=rollback SHAPE_SCRIPT=plain
+  SLOT="${SLOT:-latest-1}" SHAPE=rollback SHAPE_SCRIPT=plain
   cell_init
   trap cell_rollback_finish EXIT
   cell_skip_checks
+  # latest-1 rolls back in one hop. Another slot runs only for a blocked
+  # starting release, rolling back onto its stop (#2113).
+  if [[ $SLOT != latest-1 ]]; then
+    cell_stop_plan
+    [[ -n $STOP_VERSION ]] ||
+      skip "the $SLOT rollback cell runs only for a blocked starting release, and $VERSION is not one (#2113)"
+  fi
   mkdir -p "$TARGET"
   cell_rollback_registry
   cell_old_tree
+  cell_stop_tree
   cell_shape provision
   cell_old_install
   cell_seed
   cell_shape after_install
+  cell_stop_update
   cell_backups_before
   cell_rollback_before
   cell_rollback_update

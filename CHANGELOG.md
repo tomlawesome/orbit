@@ -37,6 +37,7 @@ and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Repair refuses to recreate the services or to retire the `SMTP_*` lines when the app is not running the image the folder pins, as a start already did (#2102).
 - The sign-in page's door is updated from the site: it no longer waits out the 6 s opening before the climb, which held on Safari (#1492).
 - The installer checks that the install and backup folders support hard links before it changes anything (#2025).
+- An install on v0.3.8 updates to v0.3.10 first, then to the new release: the installer refuses the direct update before changing anything and gives the command, `ORBIT_VERSION=v0.3.10 ./update.sh` (#2113).
 
 ### Fixed
 

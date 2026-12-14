@@ -40,6 +40,8 @@ describe("in-job Docker daemons clean up after themselves (#823)", () => {
         // #1927: the nightly backup/restore drill builds and runs its own stack.
         // #1665: the upgrade cells start their own daemon like `acceptance`.
         "upgrade_cell",
+        // #2113 (owner 89a): the latest-3 two-hop cell runs its own daemon, in a job with a 12m timeout.
+        "upgrade_cell_two_hop",
         // #1666: the launcher cell runs the old install and the update on its own daemon.
         "upgrade_cell_launcher",
         // #1987: the rollback cell runs the old install, the failed update and the rollback on its own daemon.

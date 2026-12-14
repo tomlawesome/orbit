@@ -9,6 +9,7 @@
   import { clearLaunch, markLaunch } from "./arrival.js";
   import { fetchFlightAhead } from "./fetch-ahead.js";
   import { isFirstVisit } from "./door-seen.js";
+  import { checkDoorLine } from "./check-door.js";
   import {
     APPROVAL_BACKSTOP_MS, CLAIM, RENEW_HOLD_MS, DOOR, LOCAL, LOCKED, STARTING, STARTING_BACKSTOP_MS, STARTING_POLL_MS, UNREACHED,
     applyStartingBackstop, availabilityOf, cardMessageFor, claimFromHash, doorMessageFor,
@@ -141,9 +142,7 @@
    * it). Only for that `returnTo`; any other door is unchanged. Opening the
    * link signed out spends nothing; after sign-in the check runs and lands.
    */
-  const CHECK_LINK = "/api/settings/mail-relay/verify";
-  const forCheck = $derived(new URL(returnTo, "http://door.invalid").pathname === CHECK_LINK);
-  const doorLine = $derived(forCheck && gate && card === "" ? "Sign in to finish the check." : "");
+  const doorLine = $derived(checkDoorLine(returnTo, gate, card));
   $effect(() => {
     document.body.classList.toggle("forcheck", Boolean(doorLine));
     return () => document.body.classList.remove("forcheck");

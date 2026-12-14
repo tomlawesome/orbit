@@ -360,7 +360,7 @@ describe("#1723 artifact keep times", () => {
       // #2063: a retry of a preview or hotfix/* push pipeline needs these for 7 days.
       "build_image_release", "hotfix_promotion_gate", "classify",
       "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "screens_chromium", "integration", "acceptance",
-      "repair_journeys", "pocket_measure", "upgrade_cell", "supply_chain_source", "sidecar_images", "gitleaks",
+      "repair_journeys", "pocket_measure", "upgrade_cell", "upgrade_cell_two_hop", "supply_chain_source", "sidecar_images", "gitleaks",
     ],
     "3 days": [".build_launcher", "build_launcher_branch"],
     "14 days": ["supply_chain_image"],

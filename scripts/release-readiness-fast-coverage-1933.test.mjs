@@ -31,7 +31,7 @@ const lookups = (jobs) => ({
   containsTarget: async () => true,
   baseImageCurrent: async () => true,
   sidecarPinsCurrent: async () => true,
-  upgradeMatrix: async () => ({ matrix: "true", launcher: "true", updateFrom: ["v0.3.8", "v0.3.7", "v0.3.6"], newestStable: ["v0.3.8", "v0.3.7", "v0.3.6"] }),
+  upgradeMatrix: async () => ({ matrix: "true", launcher: "true", updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"], newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"] }),
   variableSet: async () => true,
   slowGates: async () => jobs,
   releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: [...GUIDE] }),

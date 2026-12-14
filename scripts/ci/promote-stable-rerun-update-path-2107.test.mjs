@@ -236,6 +236,8 @@ function scenario({
       version,
       imageDigest: DIGEST,
       updateFrom: updateFromLists[updateFrom],
+      // #2113 note 86732: no blocked release among these tags, so blockedFrom is {}.
+      blockedFrom: {},
     }),
   );
   writeFileSync(`${manifestPath}.sig`, "SIGNATURE");
