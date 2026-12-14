@@ -15,6 +15,10 @@ test's own name, which does not move with the shard.
 - 2026-11-30 · local, audit-fix/v0311e on 0a5dbde17 · 8 backup, restore and installer test files with `--maxWorkers=2`, load average 64-80 · 7 tests of 528 hit their own deadlines (`Test timed out` at 5 s, 20 s and 30 s; one unhandled `kill ESRCH`): 6 in src/lib/backup-restore-cli.test.ts, 1 in src/lib/recovery-bundle.backup.test.ts. Both files passed run alone straight after, at load 34-55.
 - 2026-12-12 · local, chore/batch-b-cut-2 on f66636328 (the joined batch-b cut) · `vitest run` of tests/unit and the policy tests with the default worker count (CI uses 4), beside three other local test runs, load average about 42 · 7 files of 491 hit the 10 s hook limit in their `beforeAll` (compiling a Svelte page), no test failed: tests/unit/inbox-{filed-from-2085,layout-2086,relay-address-copy,screens-landed-then-reread,terminal-outcomes-screen}, tests/unit/sign-out-provider-session, tests/unit/v19-mail-sender-check. The seven passed run alone straight after (146 tests, exit 0), at load 28.
 
+## tests/integration/mail-limit-migration-1388.test.ts "carries an upload override of 10 MiB over as a 10 MiB mail override"
+
+- 2026-12-14 · !1591 8ce1ea888 · pipeline 7525 / integration (job 89674, retried as 89755) · `Test timed out in 15000ms` (16.6 s) on a loaded runner; the retry passed on the same commit. First sighting.
+
 ## scripts/ci/upgrade-versions.test.mjs "refuses v0.3.11's manifest when it is {} while v0.3.8 is in releases"
 
 - 2026-12-13 · local, fix/2113-upgrade-stop on 334ac68d7 plus the blockedFromMap stop check · three test files with `--maxWorkers=1`, load average about 25 · `Test timed out in 60000ms` (111 s); the change does not touch the CLI path it runs. The file passed alone straight after at load 14. First sighting.
