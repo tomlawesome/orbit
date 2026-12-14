@@ -810,6 +810,7 @@ describe("mail shape: after_install waits for the recreated stack (#2118)", () =
     expect(ups[0]).toContain("up -d");
     expect(ups[0]).toMatch(/(^| )--wait( |$)/);
     expect(ups[0]).toContain("--wait-timeout 90");
+    expect(ups[0]).toMatch(/ orbit-app$/);
   });
 
   it("a compose up that fails (the wait timed out) fails after_install with a non-zero exit", () => {

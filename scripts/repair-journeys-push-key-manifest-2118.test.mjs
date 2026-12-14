@@ -24,7 +24,7 @@ describe("push-key-restart journey manifest (#2118)", () => {
 
   it("writes its own manifest with ORBIT_TEST_MANIFEST_UPDATE_FROM set before the update", () => {
     expect(journey).toMatch(/ORBIT_TEST_MANIFEST_UPDATE_FROM=\S+\s+bash "\$repo_root\/scripts\/ci\/write-test-manifest\.sh" "\$workdir\/push-key-manifest\.json"/u);
-    expect(journey).toMatch(/\$repo_root:?\/?[^\n]*|127\.0\.0\.1:\$registry_port\/\$repository/u);
+    expect(journey).toContain('"127.0.0.1:$registry_port/$repository" "$pushed_digest"');
     expect(journey).toContain("$pushed_digest");
   });
 

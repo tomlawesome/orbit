@@ -30,8 +30,9 @@ shape_after_install() {
   set_key SMTP_PASSWORD_FILE .orbit-secrets/smtp-password
   set_key COMPOSE_FILE "$OVERLAY_COMPOSE_FILE"
   # The recreated app must be up before the next step asks it anything: the
-  # two-hop cell's refused update answers in under a second (#2118).
-  (cd "$TARGET" && docker compose --env-file .env-orbit up -d --wait --wait-timeout 90 >/dev/null)
+  # two-hop cell's refused update answers in under a second (#2118). Only the
+  # app: the overlay changes nothing else, and clamav's start period is 180s.
+  (cd "$TARGET" && docker compose --env-file .env-orbit up -d --wait --wait-timeout 90 orbit-app >/dev/null)
 }
 
 # The snapshot without the SMTP_* lines, and COMPOSE_FILE without the overlay.
