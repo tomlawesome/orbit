@@ -132,6 +132,14 @@ beforeAll(async () => {
   compiledPage = compileSvelte(join(web, "src/routes/settings/+page.svelte"));
   compiledInbox = compileSvelte(join(web, "src/routes/inbox/+page.svelte"));
   // Compiling two whole pages can outlast the 10 s default on a loaded runner (#2058).
+  /* Cold-load every module the tests import lazily here, with the compile, so the first
+     test does not pay for it (it hit Vitest's 5 s limit under load, #2039). Same
+     specifiers as the tests use. */
+  await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
+  await import(/* @vite-ignore */ compiledPage);
+  await import(/* @vite-ignore */ compiledInbox);
+  await import("../../web/src/lib/data/workspace.js");
+  await import("../../web/src/routes/settings/mail/sender.js");
 }, 120_000);
 afterAll(() => { rmSync(compiledDir, { recursive: true, force: true }); });
 
@@ -562,7 +570,7 @@ describe.each(LAYOUTS)("#1650: %s inbox", (_name, pocket) => {
 describe.each(LAYOUTS)("#1650: %s inbox, lane and countdown", (_name, pocket) => {
   it("draws the held receipt in the lane addable mail sits in, not under `Failed to process`", async () => {
     await mountInbox([HELD], pocket);
-    const lane = addButtons()[0]?.closest(".lane");
+    const lane = addButtons()[0]?.closest(".group, .pki-lane");
     expect(lane, "the held receipt's add control sits in a lane").toBeTruthy();
     expect(text(lane)).not.toContain("Failed to process");
     if (!pocket) expect(text(lane?.querySelector("h2"))).toMatch(/^For your review/u);

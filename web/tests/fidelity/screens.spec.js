@@ -735,7 +735,7 @@ const SCREENS = [
     path: "/inbox",
     /* owned (owner 27a, 2026-11-19): approved as built after "remove" left the unreadable fixture item (#1605); no longer compared with its mock-up (#1917). */
     stage: "owned",
-    mockup: "/design/v19/inbox.html",
+    mockup: "/design/v19/inbox-layout/round-3/aa-several.html",
     /* Settled once the queue has its review card — the data arrives client-side. */
     settle: () => Boolean(document.querySelector(".receipt .actions")),
     /* The mockup's empty-queue demo toolbar and self-description. */

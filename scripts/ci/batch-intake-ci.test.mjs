@@ -19,7 +19,7 @@ import { stripBatchIntake } from "../test-support/strip-batch-intake.mjs";
  */
 const ci = readCi();
 const templates = [
-  readFileSync(new URL("../test-support/fixtures/backmerge-skip-v1-ci-template.yml", import.meta.url), "utf8"),
+  readFileSync(new URL("../test-support/fixtures/backmerge-skip-v3-ci-template.yml", import.meta.url), "utf8"),
   readFileSync(new URL("../test-support/fixtures/dev-landing-v1-ci-template.yml", import.meta.url), "utf8"),
 ];
 const withoutRule = stripBatchIntake(ci);

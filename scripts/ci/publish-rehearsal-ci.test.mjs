@@ -40,7 +40,7 @@ import { effectiveRules, jobBlock, jobBlocks, ruleEntries, readCi } from "../tes
 const JOB = "publish_rehearsal";
 const ci = readCi();
 const landing = readFileSync(new URL("../test-support/fixtures/dev-landing-v1-ci-template.yml", import.meta.url), "utf8");
-const backmerge = readFileSync(new URL("../test-support/fixtures/backmerge-skip-v1-ci-template.yml", import.meta.url), "utf8");
+const backmerge = readFileSync(new URL("../test-support/fixtures/backmerge-skip-v3-ci-template.yml", import.meta.url), "utf8");
 const templates = [landing, backmerge];
 
 // Variables the workflow:rules would set for the event (DEV_LANDING on a push

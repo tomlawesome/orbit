@@ -166,7 +166,7 @@ function shaped(name) {
   oldCopy(targetDir, { lacking, shape });
   return targetDir;
 }
-const confirmed = (targetDir, extra = {}) => runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60, ...extra });
+const confirmed = (targetDir, extra = {}) => runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", ...extra });
 
 function expectP(targetDir, result, before, { prompted = false } = {}) {
   if (prompted) printedOnce(result.stderr, P_LINE);
@@ -389,6 +389,7 @@ describe("a held file whose mode cannot be read is not a match (#2010)", () => {
     mkdirSync(join(targetDir, STAGING, "rollback", "original"), { recursive: true });
     // One held file, byte for byte and mode for mode the same as the live one.
     writeFileSync(join(targetDir, "update.sh"), "#!/bin/sh\necho live\n", { mode: 0o644 });
+    chmodSync(join(targetDir, "update.sh"), 0o644); // the mode above is cut by the umask; set it exactly, as the copy's is
     mkdirSync(dirname(join(targetDir, STAGING, "rollback", "original", "update.sh")), { recursive: true });
     cpSync(join(targetDir, "update.sh"), join(targetDir, STAGING, "rollback", "original", "update.sh"));
     chmodSync(join(targetDir, STAGING, "rollback", "original", "update.sh"), 0o644);

@@ -1,6 +1,6 @@
 # ADR-0047: The household export is a leased background job; its key is wrapped under the instance KEK for the job's life
 
-**Status:** Proposed (#1774, design note 70448)
+**Status:** Accepted (#1774, design note 70448; built, and shipped in v0.3.11 by owner decision, 2026-12-12)
 **Date:** 2026-11-25
 **Amends:** [ADR-0045](0045-portable-archive-v2-streamed-segments.md) export
 section ("Export still runs inside the request"; the export no longer does)

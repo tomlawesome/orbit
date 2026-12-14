@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { ACTIONS, IMAGE_COMPOSE, runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims, realTool } from "./repair-priv-shims.mjs";
@@ -12,7 +13,7 @@ import { scratchDir } from "./repair-test-harness.mjs";
 //   L1 the restore's scratch-file lock is held for the whole restore, or its loss fails the restore loudly
 //   L3 root's sweep listing never stats through a scratch-shape link, and is bounded in count and reported
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const compose = ACTIONS["restore-compose-file"];
 const orbitLines = (result) => result.stderr.split("\n").filter((line) => line.startsWith("Orbit repair:"));
@@ -44,7 +45,7 @@ describe("#1902 L1: the compose-restore lock does not lapse silently", () => {
     slow("mv", true);
     const shims = privShims(targetDir);
     try {
-      const result = runOwner(targetDir, { shims, state, fakeBin, env: { ORBIT_REPAIR_OWNER_STEP_TIMEOUT: "10", PATH: `${shimDir}:${shims.env.PATH}` }, capSeconds: 60 });
+      const result = runOwner(targetDir, { shims, state, fakeBin, env: { ORBIT_REPAIR_OWNER_STEP_TIMEOUT: "10", PATH: `${shimDir}:${shims.env.PATH}` } });
       expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
       const seen = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
       const held = seen.length > 0 && seen.every((line) => line === "held");
@@ -81,7 +82,7 @@ describe("#1902 L1: a lock lost mid-restore fails the restore loudly", () => {
     const dir = killHolder("sync", "before");
     const shims = privShims(targetDir);
     try {
-      const result = runOwner(targetDir, { shims, state, fakeBin, env: { PATH: `${dir}:${shims.env.PATH}` }, capSeconds: 40 });
+      const result = runOwner(targetDir, { shims, state, fakeBin, env: { PATH: `${dir}:${shims.env.PATH}` } });
       expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
       expect(result.stdout).not.toContain(compose.done);
       expect(orbitLines(result).some((line) => /lock/iu.test(line) && /lost/iu.test(line)), `no lost-lock line:\n${result.stderr.slice(0, 1500)}`).toBe(true);
@@ -97,7 +98,7 @@ describe("#1902 L1: a lock lost mid-restore fails the restore loudly", () => {
     const dir = killHolder("mv", "after");
     const shims = privShims(targetDir);
     try {
-      const result = runOwner(targetDir, { shims, state, fakeBin, env: { PATH: `${dir}:${shims.env.PATH}` }, capSeconds: 40 });
+      const result = runOwner(targetDir, { shims, state, fakeBin, env: { PATH: `${dir}:${shims.env.PATH}` } });
       expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
       expect(result.stdout).not.toContain(compose.done);
       expect(orbitLines(result).some((line) => /lock/iu.test(line) && /already in place/iu.test(line)), `no 'already in place' line:\n${result.stderr.slice(0, 1500)}`).toBe(true);
@@ -127,7 +128,7 @@ describe("#1902 L3: root's sweep listing", () => {
     ].join("\n"));
     const shims = privShims(targetDir);
     try {
-      const result = runOwner(targetDir, { shims, state, fakeBin, env: { BASH_ENV: join(hook, "env.sh") }, capSeconds: 30 });
+      const result = runOwner(targetDir, { shims, state, fakeBin, env: { BASH_ENV: join(hook, "env.sh") } });
       expect(result.hung, `repair hung:\n${result.stderr.slice(0, 600)}`).toBe(false);
       expect(result.stdout, result.stderr).toContain(compose.done);
       const commands = existsSync(trace) ? readFileSync(trace, "utf8").split("\n").filter(Boolean) : [];
@@ -149,7 +150,7 @@ describe("#1902 L3: root's sweep listing", () => {
     for (let index = 0; index < FLOOD; index += 1) writeFileSync(join(targetDir, `.docker-compose.yml.repair.F${String(index).padStart(5, "0")}`), "x\n");
     const shims = privShims(targetDir);
     try {
-      const result = runOwner(targetDir, { shims, state, fakeBin, capSeconds: 170 });
+      const result = runOwner(targetDir, { shims, state, fakeBin });
       expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
       expect(result.stderr).not.toMatch(/argument list too long/iu);
       expect(result.stdout, result.stderr).toContain(compose.done);

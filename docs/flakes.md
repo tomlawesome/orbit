@@ -13,6 +13,11 @@ test's own name, which does not move with the shard.
 - 2026-11-15 · local, chore/next-4 on 26da27ce plus the #1848 SEC-D-S4 change (github-await-handoff.sh only) · full `npx vitest run`, load average about 40 · 9 tests in 6 files timed out (check-svelte-server-parse child deadline, `Hook timed out`, `Test timed out`): scripts/check-svelte-server-parse, scripts/web-build-stamp, tests/unit/administration-{failed-card,mail-settings}-screens, tests/unit/v19-mail-sender-check, tests/unit/v19-tour-chapter-the-item. Re-run with 4 workers: 178/178. Second sighting.
 - 2026-11-30 · local, landing/v0.3.11-b on 3e05e29f3 · 15 installer and engine test files run one at a time, load average 25-30 · 1 test of 455 hit its child deadline (`runInstall: the child was killed after its 30000ms deadline`, during the rollback): scripts/install.update-rollback-1987 "data, never ran: restore.sh refuses before it changes anything". Alone it passed in 15 s.
 - 2026-11-30 · local, audit-fix/v0311e on 0a5dbde17 · 8 backup, restore and installer test files with `--maxWorkers=2`, load average 64-80 · 7 tests of 528 hit their own deadlines (`Test timed out` at 5 s, 20 s and 30 s; one unhandled `kill ESRCH`): 6 in src/lib/backup-restore-cli.test.ts, 1 in src/lib/recovery-bundle.backup.test.ts. Both files passed run alone straight after, at load 34-55.
+- 2026-12-12 · local, chore/batch-b-cut-2 on f66636328 (the joined batch-b cut) · `vitest run` of tests/unit and the policy tests with the default worker count (CI uses 4), beside three other local test runs, load average about 42 · 7 files of 491 hit the 10 s hook limit in their `beforeAll` (compiling a Svelte page), no test failed: tests/unit/inbox-{filed-from-2085,layout-2086,relay-address-copy,screens-landed-then-reread,terminal-outcomes-screen}, tests/unit/sign-out-provider-session, tests/unit/v19-mail-sender-check. The seven passed run alone straight after (146 tests, exit 0), at load 28.
+
+## tests/integration/mail-limit-migration-1388.test.ts "carries an upload override of 10 MiB over as a 10 MiB mail override"
+
+- 2026-12-14 · !1591 8ce1ea888 · pipeline 7525 / integration (job 89674, retried as 89755) · `Test timed out in 15000ms` (16.6 s) on a loaded runner; the retry passed on the same commit. First sighting.
 
 ## scripts/ci/upgrade-versions.test.mjs "refuses v0.3.11's manifest when it is {} while v0.3.8 is in releases"
 
@@ -326,13 +331,8 @@ timeout on this one case rather than a global raise.
 - 2026-11-29 · dev 0305c6512 (the base-image re-pin) · pipeline 5919 / rig_chromium 1/3 (job 72006, rig-desktop, retried as job 72116; wide desk, world forced) · failed both attempts at the 150 s wait for `launching` to clear (:183), after 3.3 min and then 2.6 min; home was ready in 6.3 s and 2.6 s. Cause, from the artifacts: slow, not stuck. The climb had started (both snapshots show its "welcome back" title), and `launching` comes off only at the climb's `land` beat (web/src/lib/door/journey.js:206), on a clock that moves at most 64 ms per drawn frame while the world draws (:119). In the same job the narrow-desk climb passed at 149.5 s, on the busiest of five comparable runs (rig_webkit shared the runner). Another sighting for #2006, at a different step from 5817's.
 - 2026-11-29 · dev 0305c6512 · pipeline 5919 / rig_chromium 1/3 retry (job 72116; host load average 25-35 on 20 CPUs from other projects' local runs) · wide desk, world forced: failed both attempts with `page.waitForFunction: Timeout 150000ms exceeded` at :183, the same step as job 72006. Another sighting for #2006.
 - 2026-11-29 · dev 0305c6512 · pipeline 5919 / rig_chromium 1/3 (job 72205, retried as job 72283; the job hit its own time limit, job_execution_timeout at 904 s, after a 14.3-minute main run on a loaded host) · flaky, narrow desk and wide desk, both world forced: each failed its first attempt at the 150 s wait at :183 and passed on Playwright's retry. Another sighting for #2006.
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_chromium 1/3 (job 75163, rig-desktop; retried, green; now `web/tests/rig/sign-out-descent.spec.js:166`) · five of the six variants (narrow desk and wide desk, as the browser is and world forced; phone-narrow, world forced) failed both attempts, in 22 s to 3.9 min; phone-narrow, as the browser is, passed. The job then hit its 15-minute limit before the report; the tests ran 2-3x slower than in pipeline 5919. Another sighting for #2006.
 - 2026-12-05 · dev ba3a3aa4e · pipeline 6512 (nightly browsers) / rig_chromium 1/3 (job 78373) · rig-desktop: `page.waitForFunction: Timeout 150000ms exceeded` on both world-forced cases (narrow desk and wide desk), on both attempts. No app or web code changed since the green nightly 6437 (2c61b788). Host load about 17. Retried as job 78395. Second sighting.
-
-## web/tests/rig/sign-out-descent.spec.js:289 "sign out from another page's menu plays the descent (phone-narrow)" (was sign-out-descent.spec.ts:267) — desktop-chromium — #2089
-
-- 2026-10-25 · 9dba0fd1 (dev, !1092 merged; hand-started for browser evidence) · pipeline 2981 / smoke (job 39403) · "#1253: the dusk never arrived" (`#dusk` absent); passed on the in-job retry. First sighting since the #1447 rewrite (2c37d733).
-- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone, then job 70727; 70736 passed it; now `web/tests/rig/sign-out-descent.spec.js:212`) · failed both attempts in both job runs: `locator.click` on the "sign out" pill in the menu sheet (`.p-sheet-layer`) timed out after 15 s waiting for it to be stable. Second sighting.
-- 2026-12-05 · dev ba3a3aa4e · pipeline 6512 (nightly browsers) / rig_chromium 1/3 (job 78373) · rig-desktop: failed its first attempt, passed on the in-job retry, in the same job as the two world-forced failures under the heading above. No app or web code changed since the green nightly 6437 (2c61b788). Retried as job 78395. Second sighting.
 
 ## v19-create.spec.ts:1256 "the desk's create form: dropping another file while Adding… shows still attaches the file that was picked" — desktop-firefox
 
@@ -438,10 +438,11 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-04 · aa7202d3 (#1612 lower-layer tests, none near documents) · local full `pnpm exec vitest run`, loaded host · timed out at the 5s default; passed alone afterwards. First sighting.
 
-## scripts/ci/upgrade-versions.test.mjs "prints the exact KEY=value lines, in order, for a readable diff that touches nothing relevant", 60s timeout (host)
+## scripts/ci/upgrade-versions.test.mjs "prints the exact KEY=value lines, in order, for a readable diff that touches nothing relevant", 60s timeout (host) (#1990 T-H1, agent-infra#170)
 
 - 2026-11-04 · aa7202d3 (#1612 lower-layer tests, none near CI scripts) · local full `pnpm exec vitest run`, loaded host · timed out at 60s (75 s); passed alone afterwards. First sighting.
 - 2026-11-11 · fix/1810-mediums (batch-a 0a7cf63b + #1810 mail-in sender fixes, nowhere near CI scripts) · local `scripts/test-backend.sh` fast gate, shared host · "Test timed out in 60000ms"; the file passed alone on the rerun (with its pair, 64/64). Second sighting.
+- 2026-12-12 · chore/batch-b-cut-2 on e46f53ece (the joined batch-b cut) · local `vitest run` of this file with `handoff-job.test.mjs`, load average 55 to 60 · "Test timed out in 60000ms" on this case (101 s) and on "runs the matrix when a trigger path changed since the newest stable tag" (68 s); no assertion failed. Each case that builds a repository took 17 to 51 s and the one that builds none took 0.1 s: every commit in the test's throwaway repository runs this host's commit hook. Third sighting: #1990 (T-H1).
 
 ## sidecar-pins-sync-guard test, 5s timeout (host)
 
@@ -501,6 +502,7 @@ timeout on this one case rather than a global raise.
 - 2026-11-05 · dbc2e3ba (chore/batch-a-intake-1, !1174) · pipeline 3615 / `rig_webkit` job 46466 · `locator.click` at :130 on "name your own system": "waiting for element to be visible, enabled and stable" until the 30 s test timeout. host load; code unchanged since 3614. First sighting.
 - 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 3/4 (job 69746, rig-webkit-phone; now at :120) · flaky: failed its first attempt and passed on Playwright's in-job retry; the job failed on other tests (see the settings-sign-out heading below); host load about 10-35. Second sighting.
 - 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 1/4 (job 69744, rig-webkit-desktop, so another project of the same test; now at :120) · flaky: failed its first attempt and passed on Playwright's in-job retry, in a job whose :89 and :160 failed (see their headings); host load about 10-35. Third sighting: needs an issue.
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_webkit 3/4 (job 75170, rig-webkit-phone; now at :120) · flaky: `locator.click` on "name your own system" timed out at 15 s; passed on the in-job retry; the tests ran 2-3x slower than in pipeline 5919. Fourth sighting: #2047.
 
 ## `film_webkit` job: killed at its 35 min limit (host) (#1546)
 
@@ -522,6 +524,59 @@ timeout on this one case rather than a global raise.
 ## src/server/documents/validation.test.ts "structural document classification > answers an image's page count as 1 (#1436 D8)" (:80)
 
 - 2026-11-26 · !1487 fix/1933-fast-shards 1415c6f7 (CI shard layout, integration shards and a base-image re-pin; nowhere near the image sandbox) · pipeline 5531 / fast 1/2 (job 66646) · received `{ reason: "structure_check_unavailable" }` instead of `supported_structure` with `pageCount: 1`, in a 774 s shard on a loaded runner: the child decode did not answer in time, the same symptom as the image-sandbox tests made clock-independent in #2003. Retried as job 66729, which failed on a different test (below). First sighting.
+- 2026-12-01 · !1535 fix/2040-openssl-exception 00d107d3 (JSON and Dockerfile only; touches neither the test nor the code under it) · pipeline 6188 / fast 1/2 (job 74900, itself the retry of job 74848; retried as job 74946, passed) · expected {pageCount: 1, reason: "supported_structure"}, received reason "structure_check_unavailable", at :80. First sighting.
+
+## web/tests/rig/v19-feedback-recovery.spec.js:393 "a decision in flight ignores every press (#1182) › desk /inbox: a press, an Enter, or another receipt's buttons send nothing while an approval is out" — rig-desktop
+
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_chromium 1/3 (job 75163, retried, green) · flaky: failed its first attempt and passed on the in-job retry; no error text: the job hit its 15-minute limit before the report; the tests ran 2-3x slower than in pipeline 5919. First sighting.
+
+## web/tests/rig/v19-feedback-recovery.spec.js:433 "a decision in flight ignores every press (#1182) › home drawer: approve, dismiss and review & amend do nothing while an approval is out" — rig-desktop
+
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_chromium 1/3 (job 75163, retried, green) · flaky: failed its first attempt and passed on the in-job retry; no error text: the job hit its 15-minute limit before the report; the tests ran 2-3x slower than in pipeline 5919. First sighting.
+
+## web/tests/rig/v19-feedback-recovery.spec.js:538 "focusHeld waits for a painted frame (#1705) › focus that stays is still reported as the element" — rig-desktop
+
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_chromium 1/3 (job 75163, retried, green) · failed its first attempt (5.4 s); no error text and no retry reported: the job hit its 15-minute limit first; the tests ran 2-3x slower than in pipeline 5919. First sighting.
+
+## web/tests/rig/v19-whats-new.spec.js:132 "All release notes dismisses and goes to About's release notes" — rig-firefox
+
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_firefox 2/2 (job 75167, retried, green) · failed its first attempt (13.2 s); no error text and no retry reported: the job hit its 15-minute limit first; the tests ran 2-3x slower than in pipeline 5919. First sighting.
+
+## web/tests/rig/household-acts-1354.spec.js:250 "handing the system over › two taps hand it to the chosen member and say they own it now" — rig-webkit-desktop
+
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_webkit 1/4 (job 75168, retried, green) · flaky: `.handover .said` stayed empty for 15 s where "Emma Harlow owns Harlow Home now · you’re a member" was expected; passed on the in-job retry; the tests ran 2-3x slower than in pipeline 5919. First sighting.
+
+## web/tests/rig/household-acts-1354.spec.js:261 "handing the system over › the sheet closes at once on the phone but only once the server has said yes on the desk" — rig-webkit-desktop
+
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_webkit 1/4 (job 75168, retried, green) · flaky: an `expect(...).toBe(1)` received 0; passed on the in-job retry; the tests ran 2-3x slower than in pipeline 5919. First sighting.
+
+## web/tests/rig/household-acts-1354.spec.js:286 "the owner cannot leave › pressing leave sends nothing, says an owner can't, and lets go after a few seconds" — rig-webkit-desktop
+
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_webkit 1/4 (job 75168, retried, green) · flaky: `locator.click` on the "leave this system" button timed out at 15 s; passed on the in-job retry; the tests ran 2-3x slower than in pipeline 5919. First sighting.
+
+## web/tests/rig/household-acts-1354.spec.js:333 "asking for deletion › two taps send the typed name and say deletion is requested" — rig-webkit-desktop
+
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_webkit 1/4 (job 75168, retried, green) · flaky: the status line "requested · Harlow Home stops now, and is gone for good in …" was not attached within 15 s (53.3 s); passed on the in-job retry (13.2 s); the tests ran 2-3x slower than in pipeline 5919. First sighting.
+
+## web/tests/rig/household-acts-1354.spec.js:333 "asking for deletion › two taps send the typed name and say deletion is requested" — rig-webkit-phone
+
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_webkit 3/4 (job 75170, retried, green) · flaky: the status line "Harlow Home is asked to be deleted · gone for good in …" did not appear within 15 s (33.9 s); passed on the in-job retry (13.6 s); the tests ran 2-3x slower than in pipeline 5919. First sighting.
+
+## web/tests/rig/relay-in-settings-1509.spec.js:344 "leaving the tab and coming back › a rotate in flight stays held, and its answer shows once it lands" — rig-webkit-desktop
+
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_webkit 1/4 (job 75168, retried, green) · flaky: "the second press fired the write" — the request log was empty, without `PUT /api/settings/mail-relay`; passed on the in-job retry; the tests ran 2-3x slower than in pipeline 5919. The same test flaked under rig-webkit-phone (see that heading). First sighting under this heading.
+
+## web/tests/rig/renew-card-1881.spec.js:145 "a lapsed hold turns the card into its lapsed state, with the way back to sign in" — rig-webkit-desktop
+
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_webkit 1/4 (job 75168, retried, green) · flaky: `locator.click` on `#idbtn` timed out at 15 s in `reachTheRenewCard` (:53); passed on the in-job retry; the tests ran 2-3x slower than in pipeline 5919. First sighting.
+
+## web/tests/rig/local-sign-in.spec.js:89 "no sign-in card sits over the climb, or the drawer it lands on" — rig-webkit-phone
+
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_webkit 3/4 (job 75170, retried, green) · flaky: failed its first attempt on a 45 s predicate timeout (received false, expected true; 1.0 m) and passed on the in-job retry; the tests ran 2-3x slower than in pipeline 5919. The same test flaked under rig-webkit-desktop (see that heading). First sighting under this heading.
+
+## web/tests/fidelity/household-owner-badge.spec.js:23 "the owner's name and OWNER badge do not overlap at desktop 1280" — fidelity
+
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / screens_chromium (job 75174, retried, green) · failed at :62 in 2.3 s: "the owner's member row, name and badge were not found" (the measured rects were null), so not an overlap; the only failure in a 10.4-minute run of 141 passed; the tests ran 2-3x slower than in pipeline 5919. First sighting.
 
 ## scripts/web-deploy.test.mjs "scripts/web-deploy.sh serializes concurrent runs (#1151 D1-S3) > never lets a second run start its own deploy before the first one's cleanup finishes" (:199)
 
@@ -613,11 +668,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-21 · !1445 ee011d95c · pipeline 5061 / fast (job 60610) · the second update exited 1, not 0, in a 1463 s full run on a loaded runner. Passed in jobs 60143, 60215 and 60270, and locally at ee011d95c six times at once (#1944). The assertion now prints the update's stderr. First sighting.
 
-## scripts/repair.test.mjs "scripts/repair.sh --execute --dangerous: regenerate-secret (#530 slice) > a permissions change on the secrets directory during the approval window fails the step cleanly: reason=step-failed, exit 4, secret still absent and recoverable on retry"
-
-- 2026-11-21 · !1450 692921fe0 · pipeline 5077 / fast (job 60776) · `Timed out waiting for stderr predicate`, then spawnRepair killed the child after 20 s without output, at the `type 'regenerate'` prompt, in a 1523 s full run on a loaded runner. The change touches none of repair.sh. Passed in job 60770 (pipeline 5076, same batch-a base) and locally. First sighting.
-- 2026-11-29 · dev 0305c6512 · pipeline 5919 / fast 2/2 (job 72003, retried as job 72039) · at :1015, the same `Timed out waiting for stderr predicate`, then spawnRepair killed the child after 20000ms without output, with stderr ending at the `type 'regenerate' to proceed` prompt. Second sighting.
-
 ## scripts/repair-retire-privdrop-1848.test.mjs "#1848 FIX-S1 addendum 2, item 3: the group is U's own, not the folder's > with the folder in U's own group, the calls are the same shape (U's gid, --init-groups, no --clear-groups)"
 
 - 2026-11-21 · !1454 51b164933 · pipeline 5109 / fast (job 61066) · the repair diagnosed the retirable SMTP lines but executed nothing (`execution result=empty done=0`), so the expected `execute action=retire-smtp-lines ... result=done` line was missing, in a 1557 s full run on a loaded runner (8.4 s for the test). Passed 3 of 3 locally on unchanged code straight after. First sighting.
@@ -651,6 +701,7 @@ timeout on this one case rather than a global raise.
 ## scripts/repair-retire-smtp-1817.test.mjs "7: a retirement interrupted at step=backed-up is refused while a journal exists, record and secret stay, and a later clean run finishes"
 
 - 2026-11-22 · !1457 batch-b 3d2a694c · pipeline for !1457 / fast (job 62291) · failed after 53 s on a loaded runner; the change touches none of it. First sighting.
+- 2026-12-01 · !1535 fix/2040-openssl-exception 00d107d3 (JSON and Dockerfile only; touches neither the test nor the scripts) · pipeline 6188 / fast 2/2 (job 74849, retried as job 74901, passed) · "Test timed out in 45000ms." at :1293. Second sighting.
 
 ## scripts/repair-retire-privdrop-1848.test.mjs "owned by the folder's owner (the shim lies about nothing): not refused"
 
@@ -810,7 +861,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-26 · !1503 40dc2c23 · pipeline 5576 / fast (job 67409) · `ETIMEOUT` instead of `ENOTFOUND`: the test's resolver gives the local stand-in DNS server 500 ms and one try, and the answer came too late; the change (flake fixes, a parser bump) touches neither the server nor the test. Passed three times in a row locally on the same commit. First sighting.
 
-## tests/dkim-dns/server.test.mjs "answers the configured name with the whole record, split into strings of at most 255 bytes" (:91)
+## tests/dkim-dns/server.test.mjs "answers the configured name with the whole record, split into strings of at most 255 bytes" (:92)
 
 - 2026-12-09 · !1569 930271210 · pipeline 6918 / fast 1/4 (job 82295) · `queryTxt ETIMEOUT` on the first query: the same 500 ms, one-try resolver as the :112 heading above, on a runner where every job ran slower than in pipeline 6899 (fast_checks 452 s against 363 s); the only change since 6899, a merge of batch-a's postgres re-pin, touches neither the server nor the test, and shard 1/4 passed in 6899. First sighting.
 
@@ -857,6 +908,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.readiness.test.mjs "install.sh: printed recovery commands are safe to paste (#1456) > B24: with a space in the folder name, the single command a failed `down` prints parses, creates no stray file run from elsewhere"
 
 - 2026-11-27 · !1508 7dca4ebe0 (test-only) · pipeline for !1508 / fast 2/2 (job 68029, a retry) · the printed command lacked ` && docker volume rm -- `, in a 1202 s shard on a loaded runner; the change touches neither. First sighting.
+- 2026-12-01 · !1535 fix/2040-openssl-exception 00d107d3 (JSON and Dockerfile only; touches neither the test nor the scripts) · pipeline 6188 / fast 2/2 (job 74849, retried as job 74901, passed) · "expected 'cd /tmp/orbit-vitest-eHYvux/orbit-ins…' to contain ' && docker volume rm -- '" at :62. First sighting.
 
 ## scripts/installer-ui.test.mjs "installer semantic UI > survives a signal storm across live menu redraws without a parse error (#625)"
 
@@ -869,10 +921,6 @@ timeout on this one case rather than a global raise.
 ## scripts/release-readiness-limits-1866.test.mjs "every wait is bounded (R6) > times out when fetch ignores the signal and never settles"
 
 - 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 2/2 (job 68775) · `Test timed out in 5000ms`, in a 1268 s shard on a loaded runner. First sighting.
-
-## src/lib/backup-restore-cli.test.ts "runImportRecoveryBundle > O2-R1: a signal ends the import where it stands; recovery is the next run's job > a SIGTERM while the inner restore is staging ends the import by the signal and leaves the original key in .import-rollback"
-
-- 2026-11-27 · !1507 batch-a b087410e4 · pipeline 5664 / fast 2/2 (job 68926, a second retry) · `Test timed out in 20000ms` at :2171 after 22.1 s, with the host load between 5 and 15; the same commit passed it in jobs 68775 and 68860. The third run of this shard to lose one different process-starting test to a timeout (see #1992). First sighting.
 
 ## web/tests/fidelity/pocket-home-drawers.spec.js:280 "the north star rests in the dial's corner, floats once the dial has scrolled off, and comes back"
 
@@ -978,6 +1026,9 @@ timeout on this one case rather than a global raise.
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_chromium 1/3 (job 70555) · "execution took longer than 15m0s" (started 13:04, killed 13:19); 316 tests had reported, the last `v19-home-held-completion.spec.js:83`. Retried as jobs 70729 and 70735, which each failed on a separate, non-flaky test fault (#2006), not recorded here. Second sighting.
 - 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 2/4 (job 70983, retried as job 71163) · "execution took longer than 20m0s" (started 20:42, killed 21:01); ten tests had failed an attempt, five of them passed on retry before the cut (each under its own heading). `web/tests/rig/v19-screen-reader.spec.js:180` (the item drawer walk, #2013) was in flight at the limit (21:01:37) and failed at 21:01:44, after 47.2 s, with the shard running 3 to 4 times slower than in 5783; it is counted here, not under its own heading (#2013 note 75160). Third sighting (this pipeline's two jobs count as one); at the threshold, so it needs an agent-infra issue, not yet filed.
 - 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_firefox 1/2 (job 70980, retried as job 71165) · "execution took longer than 15m0s" (started 20:51, killed 21:06); three tests had failed a first attempt and passed on retry (each under its own heading). Same pipeline as the line above.
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_chromium 1/3 (job 75163, retried, green) · "execution took longer than 15m0s" (killed 02:38); the last test reported was `v19-feedback-recovery.spec.js:538`, a failed first attempt at 02:37:57; the tests ran 2-3x slower than in pipeline 5919. Fourth sighting (this pipeline's three jobs count as one); #2046.
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_firefox 2/2 (job 75167, retried, green) · "execution took longer than 15m0s" (killed 02:54); the last test reported was `v19-whats-new.spec.js:132`, a failed first attempt at 02:53:55. Same pipeline as the line above.
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_webkit 1/4 (job 75168, retried, green) · "execution took longer than 20m0s" (killed 02:42) after the shard's report: 208 passed, 6 flaky (each under its own heading, or the headings added below), none failed. Same pipeline as the lines above.
 
 ## tests/e2e/v19-mail-collection.spec.ts:371 "a message with no readable document lands in a bounded state on the relay" — desktop-chromium
 
@@ -1022,6 +1073,7 @@ timeout on this one case rather than a global raise.
 ## web/tests/rig/relay-lows-1810.spec.js:83 "W-R2: a rotate whose answer was lost but which applied › shows the new address and never says the address is unchanged" — rig-webkit-phone
 
 - 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / rig_webkit 3/4 (job 70984, rig-webkit-phone, retried as job 71164) · failed both attempts: "the address the server now holds is shown" — the new address never became visible in `#p-mail` within 15 s. First sighting.
+- 2026-12-02 · dev fa23c92c9 (v0.3.10) · nightly pipeline 6221 / rig_webkit 3/4 (job 75170, rig-webkit-phone) · failed both attempts: `#p-mail` never showed the new address within 15 s, as the first sighting; the tests ran 2-3x slower than in pipeline 5919. Retried, green. Second sighting.
 
 ## web/tests/rig/sign-out-descent.spec.js:166 "sign out from home's menu reaches the dusk (wide desk, as the browser is)" — rig-firefox
 
@@ -1058,6 +1110,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.rollback.test.mjs "install.sh: a failed fresh install leaves its folder as it found it (#1456) > never rolls back an update: a failed start keeps the committed deployment and its files, the record of the running build included" (:296)
 
 - 2026-11-29 · dev 0305c6512 · pipeline 5919 / fast 1/2 (job 72002, retried as job 72028) · timed out at 45000ms. First sighting. The test has since been overruled and replaced by #1987: `a failed compose up rolls the update back`, `scripts/install.update-rollback-1987.test.mjs:210`.
+- 2026-12-01 · !1535 fix/2040-openssl-exception 00d107d3 (JSON and Dockerfile only; touches neither the test nor the scripts) · pipeline 6188 / fast 1/2 (job 74848, retried as job 74900, whose fast 1/2 run failed on a different test and did not repeat this one) · "Test timed out in 45000ms." at :296. Second sighting.
 
 ## scripts/install-retire-lock-1855.test.mjs "install.sh --plain --update: the SMTP retirement takes the backup/restore lock (#1855) > 1: the lock is held while .env-orbit is rewritten, while the secret is deleted and while the step record is removed, and free again afterwards"
 
@@ -1078,6 +1131,10 @@ timeout on this one case rather than a global raise.
 ## web/tests/rig/v19-home-drawer-scrolled.spec.js:392 "with the quick-add drawer open, PageDown with focus on the page (not a control) closes it" — rig-desktop (Chromium)
 
 - 2026-11-29 · dev 0305c6512 · pipeline 5919 / rig_chromium 1/3 (job 72205, retried as job 72283; the job hit its own time limit, job_execution_timeout at 904 s, after a 14.3-minute main run on a loaded host) · flaky: failed its first attempt and passed on Playwright's retry. First sighting.
+
+## scripts/install.readiness.test.mjs "install.sh: printed recovery commands are safe to paste (#1456) > B24: with a backquote and semicolon in the folder name, the single command a failed `down` prints parses, creates no stray file run from elsewhere, and finds the Compose file in engine/"
+
+- 2026-12-01 · !1535 fix/2040-openssl-exception 00d107d3 (JSON and Dockerfile only; touches neither the test nor the scripts) · pipeline 6188 / fast 2/2 (job 74849, retried as job 74901, passed) · "expected 'cd /tmp/orbit-vitest-eHYvux/orbit-ins…' to contain ' && docker volume rm -- '" at :62. First sighting.
 
 ## scripts/install.update-rollback-1987.test.mjs:255 "install.sh --update: a complete rollback (#1987) > after the rollback's start, removes orbit-clamav when the put-back .env-orbit has DOCUMENT_SCAN_MODE=disabled"
 
@@ -1103,16 +1160,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-13 · !1600 79b664f3d · pipeline 7394 / fast 3/5 (job 87885) · `runInstallSignalled: the child produced no output for 20000ms and was killed` after the application pull, in a 1125 s run (about 600 s usual) on a loaded runner; the change touches only scripts/test-repair-journeys.sh. Passed locally on the same commit. First sighting.
 
-## scripts/install.update-signals-1987.test.mjs:236 "install.sh --update: held steps, found in review (#1987 decision 9) > TERM then INT during a held docker inspect of the rollback: it runs to its end, and the run exits 143, the first signal's status"
-
-- 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-162512-2567333.log · `runInstallSignalled: the child was still producing output 30000ms after it started and was killed`. The file rerun alone on the same code passed. First sighting.
-- 2026-12-10 · !1577 c14c0080d · pipeline 7046 / fast 3/5 (job 83796, a retry) · `runInstallSignalled: the child produced no output for 20000ms and was killed` on a loaded runner; the change touches none of it. Retried as job 83813, passed. Second sighting.
-
-## scripts/install.update-signals-1987.test.mjs:244 "TERM and INT both pending while a held command's output is captured (held_capture): the first signal's status, 143, is kept"
-
-- 2026-12-08 · !1569 9cb36947e · pipeline 6864 / fast 2/3 (job 81766) · `expected 'x=out signal=130' to be 'x=out signal=143'` on a loaded runner; the change (three fast shards, #2079's harness wait) touches none of it. Run alone three times locally at load 9-12, passed each time. First sighting.
-- 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 3/5 (job 83409) · `expected 'x=out signal=130' to be 'x=out signal=143'` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. Second sighting.
-
 ## scripts/install.update-gate-1987.test.mjs:70 (table row) "install.sh --update: one good answer (#1987 decision 1) > 200 that is not JSON is not a good answer: the update is rolled back at the bound with health-timeout"
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-164319-2985415.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
@@ -1120,6 +1167,7 @@ timeout on this one case rather than a global raise.
 ## scripts/ci/handoff-job.test.mjs "handoff_to_github job (#1824) > is created on push pipelines for preview and hotfix/* and on no other event"
 
 - 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 1/2 (job 77456) · `Test timed out in 30000ms` in a 1050 s run on a loaded runner; the change touches none of it. First sighting.
+- 2026-12-12 · chore/batch-b-cut-2 on e46f53ece (the joined batch-b cut) · local `vitest run` of this file with `upgrade-versions.test.mjs`, load average 55 to 60 · `Test timed out in 30000ms` at 39 s; no assertion failed, and the other 14 cases passed. Second sighting.
 
 ## scripts/release-readiness-limits-1866.test.mjs "fetchJson against a real server > parses a body under the cap"
 
@@ -1175,7 +1223,7 @@ timeout on this one case rather than a global raise.
 - 2026-12-06 · !1565 7f66fbd19 · pipeline 6578 / fast 1/2 (job 79173) · failed. First sighting. Cause removed by #2039 (fix/2039-sweep).
 - 2026-12-07 · !1568 49e57e356 · pipeline 6711 / fast (job 80565) · failed in the same job as install.backups slow compose down. Second sighting. Cause removed by #2039 (fix/2039-sweep).
 
-## src/cli/orbit.configure.test.ts "ai sets the profile and model"
+## src/cli/orbit.configure.test.ts:230 "processing sets the profile and Tika's address" (was "ai sets the profile and model", replaced under #1999; the sighting is the file's hook timing out)
 
 - 2026-12-06 · !1565 7f66fbd19 · pipeline 6578 / fast 1/2 (job 79173) · hook timed out at 10 s. First sighting.
 
@@ -1204,7 +1252,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-07 · !1568 49e57e356 · pipeline 6711 / fast (job 80526) · failed in the same job as repair-owner-producer control and poppler line 4. First sighting.
 
-## src/lib/backup-restore-cli.test.ts:1665 "swaps the live KEK across filesystems" (sync cross-filesystem KEK swap)
+## src/lib/backup-restore-cli.test.ts:2061 "swaps the live KEK across filesystems" (sync cross-filesystem KEK swap)
 
 - 2026-12-08 · local, chunk 8 proof run 1 · 31 src test files running at once · hit its 20 s test limit; passed runs 2-3 and alone. Unchanged test. First sighting.
 - 2026-12-08 · local, chunk 8 rebase run · load 5.3 · timed out at 20 s; passes alone, 97/97. Second sighting.
@@ -1225,11 +1273,11 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-09 · !1575 0ff07a1db · pipeline 6951 / fast 1/5 (job 82594) · `Test timed out in 15000ms`, where the same test took 1.7 s for `--recover` in the same run and 0.7 s locally; the shard ran 924 s against 546 s for fast 1/5 in pipeline 6930, on a loaded runner. The change (CI rules and promote-stable.sh) touches neither the restore engine nor the test, and the test is synchronous with an 8 MiB sparse file and nothing that can wait. Passed locally on the same commit. First sighting.
 
-## scripts/install.update-signals-1987.test.mjs:204 "install.sh --update: the rollback's deploy lock (#1987 decision 3) > a younger lock is waited for, saying so once, and the rollback goes on when it goes"
+## scripts/install.update-signals-1987.test.mjs:206 "install.sh --update: the rollback's deploy lock (#1987 decision 3) > a younger lock is waited for, saying so once, and the rollback goes on when it goes"
 
 - 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 3/5 (job 83409) · `expected [] to have a length of 1 but got +0` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. First sighting.
 
-## scripts/install.update-measure-1986.test.mjs:557 "install.sh --update: the heartbeat moves while the run is still going (#1986) > the beat is timed by the clock, not by counting sleeps ..."
+## scripts/install.update-measure-1986.test.mjs:572 "install.sh --update: the heartbeat moves while the run is still going (#1986) > the beat is timed by the clock, not by counting sleeps ..."
 
 - 2026-12-10 · !1577 000530c42 · pipeline 7017 / fast 1/5 (job 83407) · `expected 2 to be greater than or equal to 3` on a loaded runner; the change (scan exceptions and sidecar pins) touches none of it. First sighting.
 
@@ -1244,6 +1292,22 @@ timeout on this one case rather than a global raise.
 ## tests/unit/edit-reminders-row-2084.test.mjs:775 "the Settings read's 3 s limit covers the session lookup, on the phone > with no pair read yet, a session call that hangs from the start ends `failed` within the limit, and `try again` works"
 
 - 2026-12-10 · !1581 a9d4f54ac · pipeline 7097 / fast 1/5 (job 84338) · `gave up waiting for the card to say the Settings warnings could not be read: still loading after the 3 s limit` on a loaded runner (the shard took 749 s); the test allows 1.5 s past the 3 s limit for mount and render. The same test passed in pipeline 7111 (job 84443) on 56cbd309d, whose only change was a test listing elsewhere. First sighting.
+
+## tests/unit/edit-reminders-row-2084.test.mjs:775 "the Settings read's 3 s limit covers the session lookup, on the desk > with no pair read yet, a session call that hangs from the start ends `failed` within the limit, and `try again` works"
+
+- 2026-12-12 · !1594 e138829fb · pipeline 7257 / fast 1/5 (job 86066) · `gave up waiting for the card to say the Settings warnings could not be read: still loading after the 3 s limit` on a loaded runner (host load about 150); the change touches none of it. The desk run of the test whose phone run has the heading above. First sighting of the desk run; fixing it is #2039.
+
+## sidecar_images job: the image cache refused the connection mid-scan
+
+- 2026-12-12 · !1591 batch-a 3863688298 · pipeline 7300 / sidecar_images (job 86536) · the image cache refused the connection part-way through the scan; the change touches none of it. Retried as job 86623, passed. First sighting.
+
+## tests/support/temp-root.ts afterAll (removing the per-file temp root) "Hook timed out in 10000ms", seen on scripts/publish-channel.test.mjs
+
+- 2026-12-12 · !1597 batch-b cut 7e7775001 · pipeline 7309 / fast 1/5 (job 86644) · every test in the file passed, then the afterAll that deletes the file's temp root took over 10 s on a loaded runner (the shard took 959 s); the change touches neither file. Retried as job 86995. First sighting.
+
+## scripts/install.update-interrupts.test.mjs "install.sh: the bound on `compose up` (#1518) > ORBIT_INSTALLER_COMPOSE_UP_TIMEOUT_SECONDS=2: an update whose start never ends fails as a failed start, the start is stopped, and the update is rolled back"
+
+- 2026-12-12 · !1599 fix/2107-audit-h b756d8a99 · pipeline 7341 / fast 2/5 (job 87118) · `a rollback completed event: expected -1 to be greater than 24` (no rollback-completed event) on a loaded runner (the shard took 933 s); the change touches neither install.sh nor this test. The file passed on this host on the same tree (exit 0). First sighting.
 
 ## tests/integration/document-upload-stream.test.ts "one upload in a warmed process raises its peak memory by less than the document's base64 size (#1567) > holds under ceil(size / 3) * 4 bytes for a warm upload"
 

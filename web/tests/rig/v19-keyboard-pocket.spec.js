@@ -471,11 +471,11 @@ test("settings (pocket): the account panel is light-dismiss by keyboard", async 
 test("inbox (pocket): fully reachable by keyboard", async ({ page }) => {
   await installKeyboardAudit(page);
   await page.goto(`${APP}/inbox`);
-  /* The inbox draws its queue or its empty-state relay card only once the view
+  /* The inbox draws its relay drawer and queue only once the view
      has loaded -- audit the loaded screen, not the shell. On a phone that is the
-     pocket's own inbox (inbox/pocket.svelte, proposal §2.6): its lanes or its
-     quiet card, where the desk's `.lanes`/`.quietnote` are display:none. */
-  await expect(page.locator(".pk-inbox :is(.pki-lane, .pki-quiet)").first()).toBeVisible();
+     pocket's own inbox (inbox/pocket.svelte, proposal §2.6): its relay
+     drawer and lanes, where the desk's `.page` is display:none. */
+  await expect(page.locator(".pk-inbox .pki-lane").first()).toBeVisible();
   /* The pocket's cards rise in; audit them drawn, or a pill still at opacity 0 is
      left out of the visible snapshot and then met by Tab (docs/flakes.md, "inbox
      (pocket)"). */

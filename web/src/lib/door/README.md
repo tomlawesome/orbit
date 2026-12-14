@@ -136,7 +136,7 @@ it was given (the worker's fallback, below), so a host keeps no reference to it
 - `fly(profile, { title, subtitle, ready, on, at })`: the climb, `profile` a
   flight profile (`UP`, or one made from it: the site's `assets/js/journeys.js`);
   `ready`, a promise the clock holds for just before the canvas comes up, at
-  most `WORLD_FAILED` (30 s, `journey.js`): past that the world has failed, the
+  most `WORLD_FAILED` (30 s of visible time, `journey.js`; time the tab is hidden does not count, #170): past that the world has failed, the
   hold lets go, the flight goes on painted and the engine is told (`abandon()`:
   `flight world: off: not ready in 30 s`, the world remade by the next `warm()`). Hooks, each optional, in order: `release` (the surface
   flown from may go), `land` (the bare sky is readable), `settled` (the
@@ -203,7 +203,8 @@ it was given (the worker's fallback, below), so a host keeps no reference to it
 `at` (both): pin the journey at a moment, in milliseconds into the journey
 as it plays (its own time, after a profile's `rate` has quickened it and the
 chart descent has moved its beats). The beats at or before `at` are applied at
-once, in order, with their hooks, and the flight is drawn as it stands then;
+once, in order, with their hooks, and the flight is drawn as it stands then
+(at the flight time a live flight shows at that moment: the pace, below);
 nothing after them is scheduled, so a pinned journey stands still (for a
 screenshot or a test). Left out, the journey plays live. A pinned `fly()` does
 not wait for `ready`. A pinned journey never asks for the world either: it is
@@ -214,7 +215,7 @@ pending `later`; a host that pins and still wants the warm-up asks for it
 again.
 
 A `fly()` or `descend()` whose `ready` never settles holds the clock at most
-`WORLD_FAILED` (30 s), and that is a failure (above); a `descend()`, `reset()`
+`WORLD_FAILED` (30 s of visible time), and that is a failure (above); a `descend()`, `reset()`
 or later `fly()` lets a flight's hold go at once.
 
 The journey sets body classes the stylesheet answers: `arming`, `showdawn`,
@@ -347,11 +348,11 @@ machine that is software on purpose, the site's own live check); `level` never g
 is refused or absent (nothing will compile), `false` under the `mainthread` flag.
 `probe()`: only with the `door3d` flag and an accepted GPU, on the gate's context (its bindings and viewport put back, not lost); else
 nothing is made and it resolves `{ ok: false }` without a console line, and `level()` is 0.
-`drawnAside()` (not exported: the journey asks it at its first need, after the gate): whether the flight is drawn
+`drawnAside()` (exported, below: the journey asks it at its first need, after the gate): whether the flight is drawn
 in a worker, below.
 `FIT_MS` (30): the most a frame of the flight's world may take on the fitness test, run on the flight's first
 proving `warm()`: two frames warmed, then whole frames timed one at a time and judged on their median, stopped once
-most of 5 agree (`frameCost(gl, draw)` in `fitness.js`, imported directly by tests, is the same judgement taken back to
+most of 5 agree (`frameCost(gl, draw)` (not exported from `index.js`; `fitness.js` exports it, and tests import it from there) is the same judgement taken back to
 back). Each timed frame is taken only while the GPU is quiet (below), else thrown away. The console says the verdict:
 `flight world: on (frame N ms)`, or `off: frame N ms`; and before it one line of how the frames went: `flight world: N
 frames timed (…), K thrown away`, with `not quiet in time` where the wait ran out.
@@ -370,7 +371,7 @@ does nothing; `draw-worker.js` posts it), and the page tells each worker everyon
 the worker's own back. For a host's own worker: `busyPeer(name, post)` → `{ heard(message), gone() }` (the worker's
 `busy` messages heard under a name of its own, everyone else's posted to it as they change, until `gone()`), or by
 hand `busyHeard(name, { n, gen })` and `busyGone(name)`. The test waits for nothing under way anywhere and nothing
-ended for 100 ms; a frame during which anything began, ended or pulsed is thrown away. Bounded: after 8 s of the tab
+ended for 100 ms and no compile or upload ended for 1 s (`WORK_SETTLE`, #104: the browser withholds frames for about a second after a compile); a frame during which anything began, ended or pulsed is thrown away. Bounded: after 8 s of the tab
 shown with no quiet moment, or 10 frames thrown away, the rest are timed whatever runs; hidden, it waits, and the 8 s
 start again when the tab is shown. Under `fit: "skip"` nothing waits. A host that watches nothing has the door as
 before, its own work unseen.
@@ -451,6 +452,23 @@ decode again on the page's thread. A decode or wrap that fails is made the old w
 workers ask the page for it (`hello.decode`, `"page"` or `"here"`; the `decode` and `decoded` messages) and receive the
 bitmap transferred. Nothing a host does changes with this beyond the exports below.
 
+### What the flight's Earth draws (`voyage.js`)
+
+Besides the Earth the door's still shows (its limb, haze, land, cities and cloud), the flight's Earth, lean or rich,
+drawn on the page or in a worker, always has two things the still has not, and nothing in the address changes them:
+
+- **Clouds with depth.** Cloud tops stand up from the ground and are lit by the low sun, gold then pink towards the
+  day's edge, with a lit side and a shaded side. They throw shadows on the ground and, where the cover is thicker
+  behind them, on cloud. (The lean Earth's flat cover gets this from reading its own thickness twice towards the sun;
+  the rich Earth's slab reads itself twice towards the sun, for the ground and for the cloud under it.)
+- **The sunrise.** A thin star of rays and a level streak at the sun on the horizon, as strong and as red as the sun's
+  light is once through the air, and a brighter arc of haze along the Earth's edge either side of it. The star is sized
+  by the screen's narrow side, so on a tall phone its rays do not run the height of the screen.
+
+Both are weighted by one uniform, `uLook`: 0 in the live door (`door3d.js`), which draws what the still shows, and, in a
+flight from either door, faded in over the climb's first moments (`w.c` 0 to 0.06), so the first frame is the door's
+still and `tools/dawn.py` is unchanged.
+
 ### Also exported from `index.js`
 
 For a host's own worlds and skies, so their work takes its turn with the
@@ -466,7 +484,7 @@ that its first work is done (`statusGo()`, above: The flight in a worker), the c
 (`probe`, `level`, `liveDoor`, `lateDoor`), what the GPU is busy with (`watch`, `busyHeard`, `busyGone`, `busyPeer`,
 above), `seededRng`, `el`,
 `measureTile`, the engine (`createFlight`, `UP`, `PROPS_UP`, `UPDUR`,
-`homeProps(homes)`, `docsRest`) and `decodeAhead`, and the glows' graphs (`DAWN`, `DUSK`).
+`homeProps(homes)`, `docsRest`) and its pace (`UPTIME`, `DOWNTIME`, `clockAt`, `paced`: below) and `decodeAhead`, and the glows' graphs (`DAWN`, `DUSK`).
 For a host's own worker, which must answer for the page and run its queue
 unpaced as `draw-worker.js` does: `setPage(over)` (`page.js`: the page's
 answers replaced by the worker's), `pace("none")` (`chores.js`: the rests
@@ -511,6 +529,24 @@ functions `door.dawn(host)` and `door.dusk(host)` return, exported by name too
 (`dawn.js`); `createJourney` is likewise `door.journey`. They read the settings
 `createDoor` has given, so call `createDoor` first.
 
+### The pace (`engine.js`, ADR-0007)
+
+The flight's choreography (`UPDUR` 4800, `DOWNDUR` 4100, `REV`, `mirror`, the
+curves, every prop's `t0` and `dur`, `P.dur`, `P.skip`, the engine's pinned
+`at`) is written in flight time and does not change. It is seen on the clock
+through one map: `clockAt(f, rev = false)`, the clock (ms since the flight
+began, times the profile's `rate`) at which flight time `f` is shown, and its
+inverse `paced(c, rev = false)`. The climb lingers over the Earth and as the moon
+passes and is quicker through the dark: `UPTIME` (5300) on the clock for its
+4800 of flight time. With `rev` they are the descent's, in its own flight time:
+the climb's pace run backwards, `DOWNTIME = UPTIME * REV` (about 4527) long.
+Below 0 each is the identity; past the end each is shifted by the extra length.
+The beats (`timeline.js`) are on the clock: one at or after the warp is at
+`warp + clockAt(beat - warp)` (the landing about 5308, the farewell about 5777),
+and a flight played "a second shorter" is a second shorter than `UPTIME` or
+`DOWNTIME`. The worker draws with the same module, so nothing on the wire
+changed (additive interface change, 2026-11, #151).
+
 ## Files
 
 | File | What |
@@ -519,12 +555,12 @@ functions `door.dawn(host)` and `door.dusk(host)` return, exported by name too
 | `settings.js` | The settings store the modules read |
 | `dawn.js` | The dawn and the dusk mounted on their markup; first light |
 | `journey.js` | The journey's clock and `createJourney` |
-| `engine.js`, `timeline.js`, `voyage.js` | The flight's canvas engine, its beats, its WebGL world |
+| `engine.js`, `timeline.js`, `voyage.js` | The flight's canvas engine and its pace, its beats, its WebGL world |
 | `door3d.js` | The live door: the Earth drawn as it is, where the level allows |
 | `fitness.js` | The GPU gate (`gpu()`), the fitness budget and `frameCost`, the back-to-back judgement tests import (the flight world's own verdict is `voyage.js` `quietFitness`), the software renderers refused |
 | `busy.js` | What the GPU is busy with, for the fitness test's quiet frames (`watch`, the ledger, what workers tell the page) |
 | `capability.js` | The probe for the live door (`?door3d`), and the level it gives |
-| `chores.js`, `upload.js` | The background work a piece at a time; pictures put on the GPU in bands, a flight map's ready-made sizes smallest first (`uploadSized`, eased in by `easeLevels`) |
+| `chores.js`, `upload.js` | The background work a piece at a time; pictures put on the GPU in bands, a flight map's ready-made sizes smallest first (`uploadSized`: the flight's eased in by `easeLevels`, the live door's put in at once, `jump`; a size not exactly its level's is refused with a warning) |
 | `page.js` | The page as the flight's modules see it (size, frames, visibility, pictures, the console): every touch of the page by `engine.js`, `voyage.js`, `chores.js` and `fitness.js` goes through it (ADR-0004 6a.2); in the worker, `draw-worker.js` answers for it (`setPage`) |
 | `remote-flight.js` | The flight drawn in a worker, as the page sees it: the engine's surface, the messages, the fallback |
 | `draw-worker.js` | The worker's entry (the host's `drawWorker` runs it): the handshake, the engine on the handed-over canvases |

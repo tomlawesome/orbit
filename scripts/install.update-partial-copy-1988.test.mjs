@@ -122,7 +122,7 @@ describe("a stopped copy of the originals under a committed or started record (#
     lockGoneStale(folder.dir);
     const before = managedState(folder.dir);
     const recordBefore = recordText(folder);
-    const repaired = runOwner(folder.dir, { shims: privShims(folder.dir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60 });
+    const repaired = runOwner(folder.dir, { shims: privShims(folder.dir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n" });
     expect(repaired.stderr).toMatch(REPAIR_REMOVED);
     expect(managedState(folder.dir)).toEqual(before);
     expect(existsSync(join(folder.dir, ".env-orbit"))).toBe(true);
@@ -324,7 +324,7 @@ describe("an installed folder with no update record, stopped inside the copy (#1
     expect(existsSync(join(dir, "scripts", "repair.sh"))).toBe(true);
     lockGoneStale(dir);
     const before = managedState(dir);
-    const repaired = runOwner(dir, { shims: privShims(dir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 60 });
+    const repaired = runOwner(dir, { shims: privShims(dir, { root: false }), state: RUNNING, args: ["--execute", "--safe-only"], input: "y\n" });
     expect(repaired.stderr, repaired.stdout).toMatch(REPAIR_REMOVED);
     expect(stagingOf(dir)).toEqual([]);
     expect(preRestore(dir)).toEqual([]);

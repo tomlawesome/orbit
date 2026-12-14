@@ -17,7 +17,7 @@ vi.setConfig({ testTimeout: 120_000 });
 const ci = readCi();
 const blocks = jobBlocks(ci);
 const templates = [
-  readFileSync(new URL("../test-support/fixtures/backmerge-skip-v1-ci-template.yml", import.meta.url), "utf8"),
+  readFileSync(new URL("../test-support/fixtures/backmerge-skip-v3-ci-template.yml", import.meta.url), "utf8"),
   readFileSync(new URL("../test-support/fixtures/dev-landing-v1-ci-template.yml", import.meta.url), "utf8"),
 ];
 const REPO = new URL("../../", import.meta.url);

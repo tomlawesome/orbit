@@ -5,7 +5,7 @@
 #
 #   include:
 #     - project: ai/agent-infra
-#       ref: backmerge-skip/v1
+#       ref: backmerge-skip/v3
 #       file: scripts/backmerge-skip/ci-template.yml
 #
 # and then two !reference lines:
@@ -31,7 +31,7 @@
 # back-merge: the pipeline holds only backmerge-check, whose log ends with
 # "backmerge-skip: base and commit trees are identical". The job runs in stage
 # test, so the consumer's stages must include test. The ref is a tag; a
-# template at tag backmerge-skip/vN names vN above.
+# template at tag backmerge-skip/v3 names v3 above.
 .backmerge-skip:
   workflow_rules:
     - if: >-
@@ -56,16 +56,41 @@
 backmerge-check:
   stage: test  # not .pre: GitLab creates no pipeline whose only jobs are in .pre or .post
   image:
-    name: $CI_IMAGE_CACHE_GHCR/gitleaks/gitleaks:v8.30.1
+    name: $CI_IMAGE_CACHE_GHCR/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
     entrypoint: [""]
   rules:
     - if: $BACKMERGE_EMPTY == "true"
   script:
-    - git fetch --quiet --depth 1 origin "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
     - |
-      if git diff --quiet "$CI_MERGE_REQUEST_DIFF_BASE_SHA" "$CI_COMMIT_SHA"; then
-        echo "backmerge-skip: base and commit trees are identical"
+      base=$CI_MERGE_REQUEST_DIFF_BASE_SHA
+      t=$CI_MERGE_REQUEST_TARGET_BRANCH_NAME
+      if [ -n "$base" ]; then
+        git fetch --quiet --depth 1 origin "$base"
       else
+        # GitLab left the diff base empty: use the merge base with the target branch
+        if [ -z "$t" ] || ! git fetch --quiet --depth 100 origin "$t"; then
+          echo "backmerge-skip: diff base unavailable: CI_MERGE_REQUEST_DIFF_BASE_SHA is empty and the target branch (CI_MERGE_REQUEST_TARGET_BRANCH_NAME='$t') cannot be fetched" >&2
+          exit 1
+        fi
+        for n in 1000 10000 unshallow; do
+          base=$(git merge-base FETCH_HEAD "$CI_COMMIT_SHA" 2> /dev/null) && break
+          base=
+          # deepen the source side too (target first, so FETCH_HEAD stays the target)
+          if [ "$n" = unshallow ]; then git fetch --quiet --unshallow origin "$t" $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME; else git fetch --quiet --deepen "$n" origin "$t" $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME; fi || break
+        done
+        [ -n "$base" ] || base=$(git merge-base FETCH_HEAD "$CI_COMMIT_SHA" 2> /dev/null) || {
+          echo "backmerge-skip: diff base unavailable: CI_MERGE_REQUEST_DIFF_BASE_SHA is empty and no merge base of '$t' and CI_COMMIT_SHA was found" >&2
+          exit 1
+        }
+      fi
+      rc=0
+      git diff --quiet "$base" "$CI_COMMIT_SHA" || rc=$?
+      if [ "$rc" -eq 0 ]; then
+        echo "backmerge-skip: base and commit trees are identical"
+      elif [ "$rc" -eq 1 ]; then
         echo "backmerge-skip: the MR changes files although the rules saw an empty diff; remove the snippet's skip or report it" >&2
+        exit 1
+      else
+        echo "backmerge-skip: git diff failed (exit $rc) comparing '$base' with $CI_COMMIT_SHA" >&2
         exit 1
       fi

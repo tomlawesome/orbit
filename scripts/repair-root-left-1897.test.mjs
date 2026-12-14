@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { expectShimEnded, expectStalledStepsEnded, privShims, realTool } from "./repair-priv-shims.mjs";
@@ -16,7 +17,7 @@ import { makeFixture, scratchDir } from "./repair-test-harness.mjs";
 //       once, a lock that cannot be opened for writing (0444) refuses with the #1890 words.
 //   T3  not root: the listing is unchanged but for pipefail; a writable idle lock behaves as before.
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const isRoot = process.getuid?.() === 0;
 // #1928: the limit applies to every owner step, not only the find. At 2 s an earlier owner step (the checksum or
@@ -64,7 +65,7 @@ function identicalFolder() {
   return { targetDir, state: { ...RUNNING } };
 }
 
-const restore = (shims, folder, options = {}) => runOwner(folder.targetDir, { shims, state: folder.state, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 40, ...options });
+const restore = (shims, folder, options = {}) => runOwner(folder.targetDir, { shims, state: folder.state, args: ["--execute", "--safe-only"], input: "y\n", ...options });
 
 /**
  * A `diff` in front of the real one: for the .orbit-secrets compare (the last call before the tree-mode listing) it

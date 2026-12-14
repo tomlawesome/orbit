@@ -181,6 +181,8 @@ describe("repair stream v0 contract", () => {
       "recreate-services",
       // #1817 owner decision 1: retire-smtp-lines runs in the safe batch.
       "retire-smtp-lines",
+      // #2015 owner decision O1a (note 84196): the empty OIDC placeholder is put back in the safe batch.
+      "restore-secret-placeholder",
     ]);
     const result = spawnSync("bash", [fileURLToPath(new URL("./repair.sh", import.meta.url))], {
       cwd: tmpdir(),

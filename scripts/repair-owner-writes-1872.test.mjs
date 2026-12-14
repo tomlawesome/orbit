@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { GID, UID, expectShimEnded, expectStalledStepsEnded, privShims } from "./repair-priv-shims.mjs";
@@ -14,7 +15,7 @@ import { makeFixture, scratchDir, treeSnapshot } from "./repair-test-harness.mjs
 // ORBIT_TEST_PRIVDROP=1 and execs, and each file tool logs whether it was set (marker=1) and whether it names a
 // path in the folder (under=1).
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const PASSPHRASE = "correct-horse-battery-staple";
 // #1933 (owner 77a): a stall case is judged by its events (the stalled child got TERM and is gone, the timed-out
@@ -149,7 +150,7 @@ const finished = (action, result) => (action.args === DANGEROUS || action.args =
 
 function run(name, shims, { targetDir, state }, options = {}) {
   const action = ACTIONS[name];
-  return runOwner(targetDir, { shims, state, args: action.args, input: action.input, capSeconds: 60, ...options });
+  return runOwner(targetDir, { shims, state, args: action.args, input: action.input, ...options });
 }
 
 /** Everything under the folder except the backups folder and its lock (taken as the owner, by the existing lock steps). */
@@ -367,7 +368,7 @@ describe("#1872 V6: fix-permissions runs chmod as the owner and never by path as
     chmodSync(join(targetDir, ".orbit-secrets"), 0o755);
     chmodSync(join(targetDir, ".orbit-secrets", "postgres-password"), 0o644);
     const shims = shimsFor(targetDir);
-    const result = runOwner(targetDir, { shims, state: { ...RUNNING }, args: SAFE, capSeconds: 60 });
+    const result = runOwner(targetDir, { shims, state: { ...RUNNING }, args: SAFE });
     expect(result.stdout, result.stderr).toContain("execute action=fix-permissions resolves=secrets-directory-invalid result=done");
     expectNoRootWrites(shims);
     expect(setprivNaming(shims, /chmod 700 .*\.orbit-secrets/u), "the folder's chmod was not run as the owner").not.toEqual([]);
@@ -597,7 +598,7 @@ describe("#1872: not root, nothing changes (no owner check, no setpriv, the same
 
   it("fix-permissions: the file is mode 600 afterwards; regenerate-secret: the secret is 64 hex at mode 600", () => {
     const loose = looseEnvFolder();
-    runOwner(loose.targetDir, { shims: notRoot(loose.targetDir), state: { ...RUNNING }, args: SAFE, capSeconds: 60 });
+    runOwner(loose.targetDir, { shims: notRoot(loose.targetDir), state: { ...RUNNING }, args: SAFE });
     expect(modeOf(join(loose.targetDir, ".env-orbit"))).toBe("600");
     const missing = missingSecretFolder();
     run("regenerate-secret", notRoot(missing.targetDir), missing);

@@ -204,7 +204,7 @@ describe("the deny-lists", () => {
   });
 
   it("denies nothing at all for the jobs ADR-0028 gives no deny-list", () => {
-    for (const job of ["rig_chromium", "rig_firefox", "rig_webkit", "film_webkit", "integration"]) {
+    for (const job of ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "integration"]) {
       expect(denyGlobs(config, job)).toEqual([]);
       expect(covers(job, "docs/architecture.md"), `${job} takes the whole checkout`).toBe(true);
     }
@@ -280,7 +280,7 @@ describe("the pipeline and the declarations agree", () => {
       "smoke_webkit_mobile",
       "supply_chain_image",
     ]);
-    for (const job of ["fast", "fast_checks", "fast_docker", "rig_chromium", "rig_firefox", "rig_webkit", "film_webkit", "integration"]) {
+    for (const job of ["fast", "fast_checks", "fast_docker", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "integration"]) {
       expect(artefactOf(config, job)).toBe("");
     }
   });
@@ -298,6 +298,18 @@ describe("the pipeline and the declarations agree", () => {
     const { shards: _rig, ...rig } = raw.jobs.rig_webkit;
     expect(film).toEqual(rig);
     expect(film).toEqual({ deny: [], definitionCoversPipeline: true });
+  });
+
+  // #2089: the WebKit phone rig is split out of rig_webkit and keys the same way.
+  it("lists rig_webkit_phone as a source-keyed candidate with no deny-list, like rig_webkit (#2089)", () => {
+    expect(jobsOnArtefact(config, "")).toContain("rig_webkit_phone");
+    expect(jobNames(config)).toContain("rig_webkit_phone");
+    expect(denyGlobs(config, "rig_webkit_phone")).toEqual([]);
+    const raw = JSON.parse(readFileSync(new URL("./job-inputs.json", import.meta.url), "utf8"));
+    const { shards: _phone, ...phone } = raw.jobs.rig_webkit_phone;
+    const { shards: _rig, ...rig } = raw.jobs.rig_webkit;
+    expect(phone).toEqual(rig);
+    expect(phone).toEqual({ deny: [], definitionCoversPipeline: true });
   });
 });
 
@@ -560,10 +572,11 @@ describe("the retired private-names job is named nowhere it would mislead (D-F10
 describe("sharded candidates (#1546)", () => {
   const raw = JSON.parse(readFileSync(new URL("./job-inputs.json", import.meta.url), "utf8"));
 
-  it("declares the shard counts of the design: rig_chromium 3, rig_firefox 2, rig_webkit 4, film_webkit 2, integration 5", () => {
+  it("declares the shard counts of the design: rig_chromium 3, rig_firefox 2, rig_webkit 4, rig_webkit_phone 5, film_webkit 2, integration 5", () => {
     expect(raw.jobs.rig_chromium.shards).toBe(3);
     expect(raw.jobs.rig_firefox.shards).toBe(2);
     expect(raw.jobs.rig_webkit.shards).toBe(4);
+    expect(raw.jobs.rig_webkit_phone.shards).toBe(5);
     expect(raw.jobs.film_webkit.shards).toBe(2);
     expect(raw.jobs.integration.shards).toBe(5);
   });
@@ -571,7 +584,7 @@ describe("sharded candidates (#1546)", () => {
   it("shards nothing else, and screens_chromium runs alone", () => {
     const sharded = Object.entries(raw.jobs).filter(([, job]) => job.shards !== undefined).map(([name]) => name).sort();
     // #1933 (103a): `fast` is five Vitest shards.
-    expect(sharded).toEqual(["fast", "film_webkit", "integration", "rig_chromium", "rig_firefox", "rig_webkit"]);
+    expect(sharded).toEqual(["fast", "film_webkit", "integration", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone"]);
     expect(raw.jobs.screens_chromium.shards).toBeUndefined();
   });
 
@@ -587,6 +600,7 @@ describe("sharded candidates (#1546)", () => {
     expect(shardNames(config, "rig_webkit")).toEqual(["rig_webkit 1/4", "rig_webkit 2/4", "rig_webkit 3/4", "rig_webkit 4/4"]);
     expect(shardNames(config, "rig_chromium")).toEqual(["rig_chromium 1/3", "rig_chromium 2/3", "rig_chromium 3/3"]);
     expect(shardNames(config, "film_webkit")).toEqual(["film_webkit 1/2", "film_webkit 2/2"]);
+    expect(shardNames(config, "rig_webkit_phone")).toEqual([1, 2, 3, 4, 5].map((n) => `rig_webkit_phone ${n}/5`));
     expect(shardNames(config, "integration")).toEqual(["integration 1/5", "integration 2/5", "integration 3/5", "integration 4/5", "integration 5/5"]);
   });
 

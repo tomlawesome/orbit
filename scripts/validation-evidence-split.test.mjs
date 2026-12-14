@@ -126,12 +126,12 @@ describe("the validation/publication split (#661)", () => {
   });
 
   it("waits on screens_chromium and on none of the nightly-only browser jobs (#1151 RANGE-F3, #1615, #1763)", () => {
-    // #1763: the four rig and film jobs run only in the nightly browser
+    // #1763: the five rig and film jobs (#2089) run only in the nightly browser
     // pipeline, so record_image must not wait on them (a preview push has no
     // such job). screens_chromium keeps its rules and keeps gating it.
     const section = job("record_image");
     expect(section).toContain("job: screens_chromium");
-    for (const name of ["rig_chromium", "rig_firefox", "rig_webkit", "film_webkit"]) expect(section).not.toContain(`job: ${name}`);
+    for (const name of ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit"]) expect(section).not.toContain(`job: ${name}`);
     expect(section).not.toContain("job: fidelity");
     expect(section).not.toContain("job: smoke_firefox");
   });

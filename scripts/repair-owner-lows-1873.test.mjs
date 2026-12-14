@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { ACTIONS, IMAGE_COMPOSE, composeFolder, runOwner } from "./repair-owner-fixtures.mjs";
 import { expectShimEnded, expectStalledStepsEnded, privShims, realTool, stallBody } from "./repair-priv-shims.mjs";
@@ -19,15 +20,13 @@ import { composeUpCalls, scratchDir, timeoutShimEnv, treeSnapshot } from "./repa
 //   X5 the real limits are exercised against a SIGSTOPped and a TERM-proof owner child
 // Written from the spec alone.
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 // #1933 (owner 77a): a stall case is judged by its events (the stalled child got TERM and, if it ignores TERM,
-// KILL; the timed-out lines; the status; nothing left), not by how long repair took. STALL_CAP is the one cap per
-// case, there only to catch a real hang. 5 s, not 2: the limit is every owner step's, and at 2 s a step that does
+// KILL; the timed-out lines; the status; nothing left), not by how long repair took. The run itself is guarded by the house hang guard. 5 s, not 2: the limit is every owner step's, and at 2 s a step that does
 // not stall could overrun on a loaded runner (#1928). Cases that stall nothing run under the default limit.
 const STALL_SECONDS = 5;
 const LIMIT = { ORBIT_REPAIR_OWNER_STEP_TIMEOUT: String(STALL_SECONDS) };
-const STALL_CAP = 60;
 const LOCK = ["backups", ".orbit-backup-restore.lock"];
 const REAL_FAILED = (action) => action.done.replace("result=done", "result=failed");
 /** Owner steps that time out per action when the shim stalls every owner child. restore-compose-file is 2: the write and its owner-run rm cleanup both stall. */
@@ -76,7 +75,7 @@ function catHang(kind) {
 
 /** The common outcome of a stopped owner step: not hung, named, nothing left behind. */
 function expectStopped(result, targetDir, action, reason, expectedTimedOut = 1) {
-  expect(result.hung, `repair was still running after the test's own cap:\n${result.stderr.slice(0, 600)}`).toBe(false);
+  expect(result.hung, `repair was still running at the hang guard:\n${result.stderr.slice(0, 600)}`).toBe(false);
   expect(result.stdout).not.toContain(action.done);
   expect(result.status).not.toBe(0);
   expect(orbitLines(result).some((line) => reason.test(line)), `no 'Orbit repair:' line gives the reason ${reason}:\n${result.stderr.slice(0, 1500)}`).toBe(true);
@@ -97,7 +96,7 @@ describe("#1873 X1/X5: a stopped, TERM-proof or flooding owner step leaves no te
         try {
           // #2039 chunk 5: on the timeout shim; the stalled `cat` tells it (stallBody, unscoped).
           const shimEnv = timeoutShimEnv();
-          const result = runOwner(targetDir, { shims, state, fakeBin, env: { ...LIMIT, ...shimEnv, PATH: `${hang.dir}:${shims.env.PATH}` }, capSeconds: STALL_CAP });
+          const result = runOwner(targetDir, { shims, state, fakeBin, env: { ...LIMIT, ...shimEnv, PATH: `${hang.dir}:${shims.env.PATH}` } });
           expect(shims.setprivCalls().length, "no owner child was started").toBeGreaterThan(0);
           const fired = shimFired(shimEnv.ORBIT_TIMEOUT_SHIM_DIR);
           expect(fired.some((call) => /^hung-stall-\d+$/u.test(call.marker) && call.status === 124 && call.duration === String(STALL_SECONDS) && /^setsid .*setpriv /u.test(call.command)), `the shim did not end the owner step's call on the cat's marker: ${JSON.stringify(fired)}`).toBe(true);
@@ -122,7 +121,7 @@ describe("#1873 X1/X5: a stopped, TERM-proof or flooding owner step leaves no te
         const shims = privShims(targetDir, { variant: { kind, match: "*smtp-owner-write*" } });
         try {
           const stalls = kind !== "run-then-flood";
-          const result = runOwner(targetDir, { shims, state, fakeBin, ...(stalls ? { env: LIMIT } : {}), capSeconds: STALL_CAP });
+          const result = runOwner(targetDir, { shims, state, fakeBin, ...(stalls ? { env: LIMIT } : {}) });
           expect(shims.setprivCalls().length, "no owner child was started").toBeGreaterThan(0);
           expectStopped(result, targetDir, vehicle.action, reason);
           if (stalls) expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
@@ -236,7 +235,7 @@ describe("#1873 X2: a rename that timed out but landed is done", () => {
     const { targetDir, state, fakeBin } = compose.make();
     const shims = privShims(targetDir, { variant: { kind: "run-then-stop", match: "*mv*-nT*" } });
     try {
-      const result = runOwner(targetDir, { shims, state, fakeBin, env: LIMIT, capSeconds: STALL_CAP });
+      const result = runOwner(targetDir, { shims, state, fakeBin, env: LIMIT });
       expect(shims.setprivCalls().some((line) => /mv\s+-nT/u.test(line)), `the owner's mv was never run:\n${shims.setprivCalls().join("\n")}`).toBe(true);
       expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
       expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
@@ -254,7 +253,7 @@ describe("#1873 X2: a rename that timed out but landed is done", () => {
     const { targetDir, state, fakeBin } = compose.make();
     const shims = privShims(targetDir, { variant: { kind: "stop", match: "*mv*-nT*" } });
     try {
-      const result = runOwner(targetDir, { shims, state, fakeBin, env: LIMIT, capSeconds: STALL_CAP });
+      const result = runOwner(targetDir, { shims, state, fakeBin, env: LIMIT });
       expect(shims.setprivCalls().some((line) => /mv\s+-nT/u.test(line)), "the owner's mv was never run").toBe(true);
       expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
       expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
@@ -321,7 +320,7 @@ trap __orbit_lock_swap DEBUG
       const { targetDir, state, env, flag } = swapped("fifo");
       const shims = privShims(targetDir, shimOptions);
       try {
-        const result = runOwner(targetDir, { shims, state, env, capSeconds: 30 });
+        const result = runOwner(targetDir, { shims, state, env });
         expect(existsSync(flag), "the swap did not happen, so the test proves nothing").toBe(true);
         expect(result.hung, "repair blocked opening the FIFO").toBe(false);
         expect(orbitLines(result).filter((line) => /timed out/iu.test(line)), "root blocked until a step limit stopped it").toEqual([]);
@@ -338,7 +337,7 @@ trap __orbit_lock_swap DEBUG
       const { targetDir, state, env, flag } = swapped("link");
       const shims = privShims(targetDir, shimOptions);
       try {
-        const result = runOwner(targetDir, { shims, state, env, capSeconds: 30 });
+        const result = runOwner(targetDir, { shims, state, env });
         expect(existsSync(flag), "the swap did not happen, so the test proves nothing").toBe(true);
         expect(result.hung).toBe(false);
         expect(result.stdout, "repair followed a swapped link and took the lock").not.toContain(start.done);
@@ -360,7 +359,7 @@ trap __orbit_lock_swap DEBUG
       spawnSync("mkfifo", [lockPathOf(targetDir)]);
       const shims = privShims(targetDir, shimOptions);
       try {
-        const result = runOwner(targetDir, { shims, state, capSeconds: 30 });
+        const result = runOwner(targetDir, { shims, state });
         expect(result.hung, "repair blocked opening the FIFO").toBe(false);
         expect(orbitLines(result).filter((line) => /timed out/iu.test(line)), "root blocked until a step limit stopped it").toEqual([]);
         expect(result.stdout).not.toContain(start.done);
@@ -398,7 +397,7 @@ trap __orbit_lock_deny DEBUG
       );
       const shims = privShims(targetDir, shimOptions);
       try {
-        const result = runOwner(targetDir, { shims, state, env: { BASH_ENV: join(hook, "env.sh") }, capSeconds: 30 });
+        const result = runOwner(targetDir, { shims, state, env: { BASH_ENV: join(hook, "env.sh") } });
         expect(existsSync(flag), "the read-write open was never reached, so the test proves nothing").toBe(true);
         expect(result.hung).toBe(false);
         expect(result.stdout, "repair went on without the lock").not.toContain(start.done);
@@ -475,7 +474,7 @@ describe("#1873 X5: the #1858 stall test covers every owner action, not only ret
         const shims = privShims(targetDir, { variant: { kind } });
         const before = treeSnapshot(targetDir);
         try {
-          const result = runOwner(targetDir, { shims, state, fakeBin, env: LIMIT, capSeconds: STALL_CAP });
+          const result = runOwner(targetDir, { shims, state, fakeBin, env: LIMIT });
           expect(shims.setprivCalls().length, "no owner child was started").toBeGreaterThan(0);
           expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
           expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);

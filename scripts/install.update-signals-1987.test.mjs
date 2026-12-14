@@ -244,14 +244,18 @@ describe("install.sh --update: held steps, found in review (#1987 decision 9)", 
     expect(result.status, result.stderr).toBe(143);
   });
 
-  it("TERM and INT both pending while a held command's output is captured (held_capture): the first signal's status, 143, is kept", () => {
+  it("TERM then INT while a held command's output is captured (held_capture): the first signal's status, 143, is kept", () => {
     // As install.sh captures a held command's output: held_capture_line with the record's private folder there,
-    // so the installer waits on the command itself, not on a command substitution. Both signals are pending at once.
+    // so the installer waits on the command itself, not on a command substitution. Both signals arrive while it waits.
+    // INT is sent only once TERM's status is stored (held_signal is wrapped to mark that): two signals pending at once
+    // have no defined order, since the kernel delivers and bash runs traps by signal number, INT first (#2101).
     const recordDir = scratchDir("held-capture-1987");
+    const markDir = scratchDir("held-signal-1987");
     const run = spawnSync("bash", ["-c", heldHarness([
       `update_record_dir=${JSON.stringify(recordDir)}`,
-      // shell-sleep-ok -- the held child outlives its own signals a moment, so both are pending while the installer still waits on it: the case under test, with no event inside the shell to wait on
-      `held_capture_line 0 bash -c 'kill -TERM "$1"; kill -INT "$1"; sleep 0.3; echo out' held-child "$$" || printf "status=%s\\n" "$?"`,
+      `eval "installer_$(declare -f held_signal)"; held_signal() { installer_held_signal "$@"; : >${JSON.stringify(markDir)}/stored-"$1"; }`,
+      // shell-sleep-ok -- the held child outlives its own signals a moment, so INT arrives while the installer still waits on it: the case under test, with no event inside the shell to wait on
+      `held_capture_line 0 bash -c '. "$3"; kill -TERM "$1"; wait_for_path "$2"; kill -INT "$1"; sleep 0.3; echo out' held-child "$$" ${JSON.stringify(join(markDir, "stored-143"))} ${JSON.stringify(TEST_WAIT_SH)} || printf "status=%s\\n" "$?"`,
       'printf "x=%s signal=%s\\n" "$held_out" "$held_signal_status"',
       "held_capture_done",
     ])], { encoding: "utf8", timeout: 30000 });

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { UID, privShims, realTool } from "./repair-priv-shims.mjs";
@@ -11,7 +12,7 @@ import { makeFixture, scratchDir } from "./repair-test-harness.mjs";
 // removes the file (it could be an install's live lock). It keeps own_created_lock's chmod/chown, refuses as
 // unwritable, and appends a sentence telling the operator what to check. Race seam: the BASH_ENV DEBUG hook of #1899.
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const STAGING = ".orbit-install-staging.abc123";
 const MANAGED = ["docker-compose.yml", "docker-compose.mail.yml", ".env-orbit.example", "config/tika-config.json", "scripts/configure.sh", "scripts/installer-ui.sh", "scripts/backup.sh", "scripts/restore.sh", "scripts/repair.sh", "update.sh", ".env-orbit", ".orbit-secrets", ".orbit-files"];
@@ -55,7 +56,7 @@ trap __orbit_lock_race DEBUG
   return { env: { BASH_ENV: join(hook, "env.sh") }, flag };
 }
 
-const run = (targetDir, shims, env) => runOwner(targetDir, { shims, state: { db: "running", app: "running" }, args: ["--execute", "--safe-only"], capSeconds: 40, env });
+const run = (targetDir, shims, env) => runOwner(targetDir, { shims, state: { db: "running", app: "running" }, args: ["--execute", "--safe-only"], env });
 
 for (const [who, opts] of [["not root", { root: false, setpriv: false, getent: "fail" }], ["simulated root", {}]]) {
   describe(`#1915 O-S3 (re-ruled), ${who}`, () => {
