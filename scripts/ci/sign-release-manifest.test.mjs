@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -155,14 +156,21 @@ describe("sign-release-manifest.sh", () => {
    * refused --output-signature on the first preview run of v0.3.0 while this
    * file stayed green (#1230). So, where the pinned binary is already on the
    * host (ensure-cosign.sh's install path, or ORBIT_COSIGN), sign a fixture
-   * with a throwaway key and run the real verifier over it. Skipped, and
-   * named as skipped, where no cosign is present: the download is not this
-   * suite's to make.
+   * with a throwaway key and run the real verifier over it. Outside CI it is
+   * skipped, and named as skipped, where no cosign is present: the download
+   * is not this suite's to make. In CI it fails instead (#1231 item 2): a
+   * skip there proves nothing, and the `fast` job puts the pin on
+   * ORBIT_COSIGN via ensure-cosign.sh.
    */
   const realCosign = [process.env.ORBIT_COSIGN, join(homedir(), ".local", "bin", "cosign")].find(
     (candidate) => candidate && existsSync(candidate),
   );
-  (realCosign ? it : it.skip)("signs with the real pinned cosign and verify-release-manifest.sh accepts the .sig", () => {
+  (realCosign || process.env.CI ? it : it.skip)("signs with the real pinned cosign and verify-release-manifest.sh accepts the .sig", () => {
+    if (!realCosign) {
+      throw new Error(
+        "CI is set but no cosign was found (ORBIT_COSIGN or ~/.local/bin/cosign): the real-cosign round trip must run in CI. Set ORBIT_COSIGN from scripts/ci/ensure-cosign.sh.",
+      );
+    }
     const dir = mkdtempSync(join(tmpdir(), "sign-fixture-"));
     const manifestPath = manifestFixture(dir);
     const keygen = spawnSync(realCosign, ["generate-key-pair"], {
@@ -184,7 +192,14 @@ describe("sign-release-manifest.sh", () => {
     expect(signed.status, signed.stderr).toBe(0);
     const verified = spawnSync("bash", [join(repoRoot, "scripts", "ci", "verify-release-manifest.sh"), manifestPath], {
       cwd: repoRoot,
-      env: { ...process.env, ORBIT_COSIGN: realCosign, COSIGN_PUBLIC_KEY: join(dir, "cosign.pub") },
+      env: {
+        ...process.env,
+        ORBIT_COSIGN: realCosign,
+        // The process environment may carry any pipeline source (a push in CI); the rehearsal key counts only in a merge request's (#1231 amendment 2 F).
+        CI_PIPELINE_SOURCE: "merge_request_event",
+        ORBIT_PUBLISH_REHEARSAL: "true",
+        ORBIT_REHEARSAL_PUBLIC_KEY: join(dir, "cosign.pub"),
+      },
       encoding: "utf8",
     });
     expect(verified.status, verified.stderr).toBe(0);
@@ -286,5 +301,48 @@ describe("sign-release-manifest.sh", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(`cosign could not sign ${manifestPath}`);
     expect(existsSync(`${manifestPath}.sig`)).toBe(false);
+  });
+
+  /*
+   * #1231 item 2: a skip proves nothing in CI. With CI set, a missing cosign
+   * must fail the real round trip instead of skipping it, so a pinned-tool
+   * bump fails the MR. Outside CI it may still skip. Checked by running this
+   * very file in a child vitest with an empty HOME and no ORBIT_COSIGN.
+   */
+  (process.env.ORBIT_SIGN_TEST_NESTED ? describe.skip : describe)("real-cosign round trip when cosign is absent (#1231)", () => {
+    const child = (ci) => {
+      const home = mkdtempSync(join(tmpdir(), "no-cosign-home-"));
+      const env = { ...process.env, HOME: home, ORBIT_SIGN_TEST_NESTED: "1" };
+      delete env.ORBIT_COSIGN;
+      delete env.CI;
+      if (ci) env.CI = "true";
+      const report = join(home, "report.json");
+      const out = spawnSync(
+        "npx",
+        ["vitest", "run", "scripts/ci/sign-release-manifest.test.mjs", "-t", "real pinned cosign", "--reporter=json", `--outputFile.json=${report}`],
+        { cwd: repoRoot, env, encoding: "utf8", timeout: 120000 },
+      );
+      try {
+        out.stdout = readFileSync(report, "utf8");
+      } catch {
+        out.stdout = out.stdout ?? "";
+      }
+      rmSync(home, { recursive: true, force: true });
+      return out;
+    };
+
+    it("fails the round trip when CI is set", () => {
+      const out = child(true);
+      expect(out.status, out.stdout + out.stderr).not.toBe(0);
+      expect(out.stdout).toContain("real pinned cosign");
+      expect(out.stdout).toMatch(/cosign/i);
+    });
+
+    // Passes before the fix: today the round trip skips without cosign, which
+    // is exactly the behaviour to keep outside CI.
+    it("still skips the round trip outside CI", () => {
+      const out = child(false);
+      expect(out.status, out.stdout + out.stderr).toBe(0);
+    });
   });
 });

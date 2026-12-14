@@ -10,7 +10,7 @@
  * `ORBIT_MEASURE_KEPT_PREVIEWS=1`, and inside that through `popplerIt`
  * (skip outside CI without poppler; fail in CI without it):
  *
- *     ORBIT_MEASURE_KEPT_PREVIEWS=1 node scripts/test-integration.mjs
+ *     ORBIT_MEASURE_KEPT_PREVIEWS=1 node scripts/test-integration.mjs --project benchmarks
  *
  * The figures print as `[kept-previews-measure]` lines, and are also written
  * as JSON to `ORBIT_MEASURE_OUT` when that names a file, for the issue.
@@ -23,8 +23,8 @@
 import { writeFile } from "node:fs/promises";
 import { afterAll, afterEach, describe, expect, vi } from "vitest";
 import { scanFileWithClamAv } from "@/server/documents/scanner";
-import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
-import { callRouteForSession, loadRoute } from "./support/request-event";
+import { cleanupIntegrationEnvironment, createIntegrationFixture } from "../integration/support/fixtures";
+import { callRouteForSession, loadRoute } from "../integration/support/request-event";
 import { colourScanPdf, textPagesPdf } from "../support/pdf-measure/fixtures";
 import { NEEDS_POPPLER, popplerIt } from "../support/poppler-sandbox";
 

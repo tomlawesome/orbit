@@ -17,3 +17,8 @@ A new spec here needs a reason the rig or Vitest cannot carry it.
 Some `support/` helpers (keyboard, motion, arrival, settle, frames, card-layer,
 signed-in; the last is imported by `web/tests/rig/v19-feedback-recovery.spec.js`)
 are imported by the rig; check `web/tests/rig/` before deleting one.
+
+Waits use `until(label, condition, { unless })` and `holds()` from
+`support/until.ts`: no `waitForTimeout`, no sleeps, no limit of your own. To
+let one line through, put `// eslint-disable-next-line <rule> -- <reason>`
+above it. See "Waiting in tests" in `docs/testing.md`.

@@ -17,11 +17,14 @@ so the next step can name what to change instead of guessing. Nothing about
 the animation — its timing, easing, transforms or geometry — was touched to
 get these numbers.
 
-Where it runs, since #1048: the `launch_timing` CI job at the `dev` →
-`preview` promotion, not the per-merge-request `fidelity` gate, because the
-noise on a shared machine was larger than the effect. Each promotion's numbers
-are kept as that job's artefact and the next promotion is printed beside them.
-Locally it is `pnpm --filter orbit-web launch-timing`.
+Where it runs: no pipeline runs it (owner answer 46, #2039). Speed
+benchmarks are taken by hand, on a quiet host, with
+`scripts/dev/run-benchmarks.sh`. It runs the `launch-timing` Playwright
+project, the three speed tests under `tests/benchmarks/`, then
+`scripts/ci/launch-timing-report.mjs`. Before #2039 the `launch_timing` CI job
+took it at the `dev` → `preview` promotion (#1048); the noise on a shared
+machine was larger than the effect. The launch-timing part alone is
+`pnpm --filter orbit-web launch-timing`.
 
 ## What "the launch" is
 

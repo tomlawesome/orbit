@@ -1,12 +1,17 @@
 // scripts/install.sh, the bootstrap shell around the install engine (#1212):
-// an interrupt that lands on an Update after the engine's commit (#1518).
-// An update is never rolled back, so the run rolls forward: nothing is undone,
-// no step is cut part-way, and the run ends like a failure of the step it was in
-// -- one terminal `failed` event, `retry` while the containers have not been
-// started, `repair` from `compose up` on. Written from the specification alone,
-// before the change. Fixtures and helpers: install-test-support.mjs.
+// an interrupt that lands on an Update after the engine's commit. #1518 made
+// such an update roll forward; #1987 (note 74182, point 11) replaces that: an
+// interrupt after the commit and before the new build is healthy rolls the
+// update back to the verified checkpoint, then the run exits with the signal's
+// status -- one terminal `failed` event, `reason=failure` in the phase it
+// stopped in, `retry` after a complete rollback. The roll-forward assertions are
+// replaced; the O-S3 and O-S1 cases, the fresh install and the normal-ending
+// guards stay. Written from the specification alone, before the change.
+// Fixtures and helpers: install-test-support.mjs, and for the rollback cases
+// install-update-1987-fixture.mjs (an update from v1.1.0 by the real engine, so
+// there is a files copy and a record to roll back to).
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
@@ -26,6 +31,7 @@ import {
   volumesLeftBehind,
   wellFormedEvent,
 } from "./install-test-support.mjs";
+import { NEW_IMAGE, OLD_IMAGE, envImage, expectCompleteRollback, installed, restoreRuns, updateEnv } from "./install-update-1987-fixture.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
@@ -55,67 +61,59 @@ function failedEvents(stdout) {
   return eventLines(stdout).filter((line) => / state=failed /.test(line));
 }
 
-/** The run ended with exactly one terminal `failed` event, matching `pattern`, and no completion. */
-function expectOneTerminalFailure(result, pattern) {
-  const events = eventLines(result.stdout);
-  for (const line of events) expect(line).toMatch(wellFormedEvent);
-  expect(failedEvents(result.stdout)).toHaveLength(1);
-  expect(terminalFailure(result.stdout)).toMatch(pattern);
-  expect(events.at(-1)).toBe(terminalFailure(result.stdout));
-  expect(events.some((line) => /^phase=complete /.test(line))).toBe(false);
-  expect(events.some((line) => /^phase=rollback /.test(line))).toBe(false);
+/** An update from v1.1.0 by the real engine, run to a signal; the fakes write to stateDir, which the 1987 readers take as logDir. */
+async function rollbackUpdate(extraEnv, options) {
+  const targetDir = installed();
+  const stateDir = scratchDir("state");
+  const result = await runInstallSignalled(targetDir, updateEnv({ FAKE_STATE_DIR: stateDir, ...extraEnv }), { args: ["--plain", "--update"], ...options });
+  return { ...result, targetDir, stateDir, logDir: stateDir };
 }
 
-describe("install.sh: an interrupt after an update's commit ends like a failure of its step (#1518)", () => {
-  it.each(Object.entries(statusCodes))("on %s during the database wait: one terminal failed event, repair, exit %i", async (signal, code) => {
-    const { targetDir, environment } = updateFixture();
-    const result = await runInstallSignalled(
-      targetDir,
-      { ...environment, FAKE_HANG_PROBE: "orbit-db", FAKE_HANG_PROBE_AFTER_UP: "1", ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60" },
+/** One terminal `failed` event, matching `pattern`, after a complete rollback, and no completion (#1987). */
+function expectRolledBackTerminal(result, pattern, options) {
+  for (const line of eventLines(result.stdout)) expect(line).toMatch(wellFormedEvent);
+  expect(failedEvents(result.stdout)).toHaveLength(1);
+  expectCompleteRollback(result, pattern, options);
+  expect(eventLines(result.stdout).some((line) => /^phase=complete /.test(line))).toBe(false);
+}
+
+describe("install.sh: an interrupt after an update's commit rolls the update back (#1987, replacing #1518's roll-forward)", () => {
+  it.each(Object.entries(statusCodes))("on %s during the database wait: rolled back, one terminal failed event, retry, exit %i", async (signal, code) => {
+    const result = await rollbackUpdate(
+      { FAKE_HANG_PROBE_FOR_IMAGE: JSON.stringify({ [NEW_IMAGE]: "orbit-db" }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60" },
       { signal, marker: "hung-probe" },
     );
     expect(result.signalSent).toBe(true);
     expect(result.status).toBe(code);
-    expectOneTerminalFailure(result, /^phase=database component=database state=failed reason=failure action=repair /);
+    expectRolledBackTerminal(result, /^phase=database component=database state=failed reason=failure action=retry /);
     expect(result.calls).not.toContain("volume rm");
     expect(result.calls).not.toContain(" down ");
-    expect(existsSync(join(targetDir, "docker-compose.yml"))).toBe(true);
+    expect(existsSync(join(result.targetDir, "docker-compose.yml"))).toBe(true);
+    expect(envImage(result.targetDir)).toBe(OLD_IMAGE);
     expect(result.hungAlive).toBe(false);
   });
 
-  it("on SIGTERM during an image pull: stops on the signal (exit 143, no watchdog kill), retry, and the containers are never started", async () => {
-    const { targetDir, stateDir, environment } = updateFixture();
-    const result = await runInstallSignalled(
-      targetDir,
-      { ...environment, FAKE_HANG_PULL: "orbit-db", ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60" },
-      { signal: "SIGTERM", marker: "hung-pull" },
-    );
+  it("on SIGTERM during an image pull: stops on the signal (exit 143, no watchdog kill), rolled back with the data unchanged, retry, the containers never started", async () => {
+    const result = await rollbackUpdate({ FAKE_HANG_PULL: "orbit-db", ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60" }, { signal: "SIGTERM", marker: "hung-pull" });
     expect(result.signalSent).toBe(true);
     expect(result.status).toBe(143);
-    expectOneTerminalFailure(result, /^phase=preparation component=database state=failed reason=failure action=retry /);
-    expect(existsSync(join(stateDir, "up-called"))).toBe(false);
+    expectRolledBackTerminal(result, /^phase=preparation component=database state=failed reason=failure action=retry /, { data: "unchanged" });
+    expect(existsSync(join(result.stateDir, "up-called"))).toBe(false);
+    expect(restoreRuns(result)).toEqual([]);
     expect(result.hungAlive).toBe(false);
   });
 
   it.each([
-    ["the database", "orbit-db", /^phase=database component=database state=failed reason=failure action=repair /],
-    ["the application", "orbit-app", /^phase=application component=application state=failed reason=failure action=repair /],
-  ])("on SIGTERM during the wait for %s: stops on the signal (exit 143, no watchdog kill), one terminal failure", async (_name, probe, terminal) => {
-    const { targetDir, environment } = updateFixture();
-    const result = await runInstallSignalled(
-      targetDir,
-      {
-        ...environment,
-        FAKE_HANG_PROBE: probe,
-        FAKE_HANG_PROBE_AFTER_UP: "1",
-        ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60",
-        ORBIT_INSTALLER_POLL_INTERVAL_SECONDS: "2",
-      },
+    ["the database", "orbit-db", /^phase=database component=database state=failed reason=failure action=retry /],
+    ["the application", "orbit-app", /^phase=application component=application state=failed reason=failure action=retry /],
+  ])("on SIGTERM during the wait for %s: stops on the signal (exit 143, no watchdog kill), rolled back, one terminal failure", async (_name, probe, terminal) => {
+    const result = await rollbackUpdate(
+      { FAKE_HANG_PROBE_FOR_IMAGE: JSON.stringify({ [NEW_IMAGE]: probe }), ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60", ORBIT_INSTALLER_POLL_INTERVAL_SECONDS: "2" },
       { signal: "SIGTERM", marker: "hung-probe" },
     );
     expect(result.signalSent).toBe(true);
     expect(result.status).toBe(143);
-    expectOneTerminalFailure(result, terminal);
+    expectRolledBackTerminal(result, terminal);
     expect(result.hungAlive).toBe(false);
   });
 });
@@ -140,27 +138,23 @@ describe("install.sh: a stop that arrives with a real failure keeps the cause (a
 });
 
 describe("install.sh: `compose up` is never cut by an interrupt (#1518)", () => {
-  it("an update: the start runs to its end, then the run ends as a failed start (repair), with nothing rolled back and no waits", async () => {
-    const { targetDir, stateDir, environment } = updateFixture();
-    const before = treeSnapshot(targetDir);
-    const result = await runInstallSignalled(
-      targetDir,
-      { ...environment, FAKE_UP_DELAY: "3", ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60" },
-      { signal: "SIGTERM", marker: "hung-up" },
-    );
+  it("an update: the start runs to its end, then the update is rolled back (#1987): retry, exit 143, no waits, the previous files back", async () => {
+    const before = treeSnapshot(installed());
+    const result = await rollbackUpdate({ FAKE_UP_DELAY: "3", ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60" }, { signal: "SIGTERM", marker: "hung-up" });
     expect(result.signalSent).toBe(true);
-    expect(existsSync(join(stateDir, "up-finished"))).toBe(true);
+    expect(existsSync(join(result.stateDir, "up-finished"))).toBe(true);
     expect(result.status).toBe(143);
-    expectOneTerminalFailure(result, /^phase=preparation component=compose state=failed reason=failure action=repair /);
+    expectRolledBackTerminal(result, /^phase=preparation component=compose state=failed reason=failure action=retry /);
     expect(eventLines(result.stdout).some((line) => line.includes("reason=database-health"))).toBe(false);
     expect(result.calls).not.toContain("volume rm");
     expect(result.calls).not.toContain(" down ");
-    // The committed files are still there, unchanged by the stop.
-    const after = treeSnapshot(targetDir);
+    // The previous release's files are back.
+    const after = treeSnapshot(result.targetDir);
     for (const name of [".env-orbit", "docker-compose.yml"]) {
       expect(after[name]).toBeDefined();
       expect(after[name]).toBe(before[name]);
     }
+    expect(readFileSync(join(result.targetDir, ".env-orbit"), "utf8")).toContain(`ORBIT_IMAGE=${OLD_IMAGE}`);
     expect(result.hungAlive).toBe(false);
   });
 
@@ -185,17 +179,17 @@ describe("install.sh: `compose up` is never cut by an interrupt (#1518)", () => 
 });
 
 describe("install.sh: the bound on `compose up` (#1518)", () => {
-  it("ORBIT_INSTALLER_COMPOSE_UP_TIMEOUT_SECONDS=2: an update whose start never ends fails as a failed start, and the start is stopped", () => {
-    const { targetDir, stateDir, environment } = updateFixture();
+  it("ORBIT_INSTALLER_COMPOSE_UP_TIMEOUT_SECONDS=2: an update whose start never ends fails as a failed start, the start is stopped, and the update is rolled back (#1987)", () => {
+    const targetDir = installed();
+    const stateDir = scratchDir("state");
     let result;
     let alive = false;
     try {
-      result = runInstall(targetDir, {
-        ...environment,
-        FAKE_HANG_UP: "1",
-        ORBIT_INSTALLER_COMPOSE_UP_TIMEOUT_SECONDS: "2",
-        ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60",
-      });
+      result = runInstall(
+        targetDir,
+        updateEnv({ FAKE_STATE_DIR: stateDir, FAKE_HANG_UP: "1", ORBIT_INSTALLER_COMPOSE_UP_TIMEOUT_SECONDS: "2", ORBIT_INSTALLER_READINESS_TIMEOUT_SECONDS: "60" }),
+        ["--plain", "--update"],
+      );
     } finally {
       // Whatever happened, do not leave the hung fake start behind.
       const hungPid = Number(readOptional(join(stateDir, "hung-up")));
@@ -205,8 +199,8 @@ describe("install.sh: the bound on `compose up` (#1518)", () => {
     expect(result.status).not.toBe(0);
     // The 2 s bound fired: the readiness bound is 60 s, so nothing else ends this start.
     expect(`${result.stdout}\n${result.stderr}`).toContain("did not finish within 2 s");
-    expect(terminalFailure(result.stdout)).toMatch(/^phase=preparation component=compose state=failed reason=docker-host action=repair /);
     expect(failedEvents(result.stdout)).toHaveLength(1);
+    expectCompleteRollback({ ...result, logDir: stateDir }, /^phase=preparation component=compose state=failed reason=docker-host action=retry /);
     expect(alive).toBe(false);
   });
 });

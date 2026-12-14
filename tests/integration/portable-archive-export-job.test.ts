@@ -80,6 +80,7 @@ import {
 } from "@/server/portable-archive-repository";
 import * as repository from "@/server/portable-archive-repository";
 import { requeueInterruptedExports, runExportWorkerOnce } from "@/server/document-maintenance/export-jobs";
+import { until } from "../../scripts/test-wait.mjs";
 import { paddedPdfOfSize } from "../support/large-pdf";
 import { v2PayloadOf } from "../support/portable-archive-v2";
 import { ORIGIN } from "./support/auth";
@@ -111,6 +112,9 @@ const MIB = 1_048_576;
 const HOUR_MS = 3_600_000;
 const PASSPHRASE = "correct-horse-battery-staple";
 const SETTLE_MS = 120_000;
+
+/** How many callers are queued for the archive slot (its state is kept on globalThis, shared with the worker). */
+const slotWaiters = () => (globalThis as { __orbitArchiveSlot?: { waiting: unknown[] } }).__orbitArchiveSlot?.waiting.length ?? 0;
 
 beforeAll(() => {
   expect(typeof repository.writePortableArchiveForJob, "writePortableArchiveForJob is exported").toBe("function");
@@ -251,11 +255,10 @@ describe("test 1: the POST returns at once with a pending job and no plaintext k
     const archivesBefore = await archiveCount(fixture.household.id);
     const filesBefore = await archiveFiles();
 
-    const began = Date.now();
     const response = await start(owner, fixture, { includeDocuments: true });
-    expect(Date.now() - began, "the POST does not write the archive").toBeLessThan(2_000);
     expect(response.status).toBe(202);
     const body = (await response.json()) as { export: ExportState };
+    expect((await job(body.export.id)).status, "the POST does not write the archive: the job is still queued when it returns").toBe("pending");
     expect(body.export).toMatchObject({ status: "pending", failureCode: null, failureMessage: null });
     expect(Object.keys(body.export).sort()).toEqual(["bytesDone", "bytesTotal", "canRetry", "createdAt", "failureCode", "failureMessage", "id", "status"]);
 
@@ -378,7 +381,8 @@ describe("test 4: the archive slot", () => {
       const pass = runExportWorkerOnce();
       let settled = false;
       void pass.then(() => { settled = true; }, () => { settled = true; });
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      // The pass has the job and is queued for the slot the test holds: it cannot finish until the test lets go.
+      await until("the pass is queued for the archive slot", () => slotWaiters() > 0);
       expect(settled, "the pass is still waiting").toBe(false);
       expect((await job(id)).status).not.toBe("completed");
       held!.release();
@@ -397,15 +401,18 @@ describe("test 4: the archive slot", () => {
     const held = claimArchiveSlot();
     expect(held).not.toBeNull();
     try {
-      const began = Date.now();
+      const before = Date.now();
       await withEnv("ORBIT_ARCHIVE_SLOT_WAIT_MS", "150", () => runExportWorkerOnce());
+      const after = Date.now();
       const row = await job(id);
       expect(row.status).toBe("retry");
       expect(row.attempts, "a slot that never came is not an attempt").toBe(attemptsBefore);
-      const delayMs = new Date(row.next_attempt_at).getTime() - began;
-      expect(delayMs).toBeGreaterThan(50_000);
-      expect(delayMs).toBeLessThan(70_000);
-      expect(row.lease_expires_at === null || new Date(row.lease_expires_at).getTime() <= Date.now() + 1_000).toBe(true);
+      // The retry is set about a minute on from the moment of the failure, which lies between `before` and `after`.
+      const retryAt = new Date(row.next_attempt_at).getTime();
+      expect(retryAt).toBeGreaterThan(before + 50_000);
+      expect(retryAt).toBeLessThan(after + 70_000);
+      const read = Date.now();
+      expect(row.lease_expires_at === null || new Date(row.lease_expires_at).getTime() <= read + 1_000).toBe(true);
     } finally {
       held?.release();
     }
@@ -426,8 +433,9 @@ describe("test 5: progress", () => {
       afterDocument: async ({ index }) => {
         const row = await job(id);
         const reported = (await stateOf(owner, fixture)).export;
-        seen.push({ index, done: Number(row.bytes_done), total: Number(row.bytes_total), lease: new Date(row.lease_expires_at!).getTime(), reported });
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        // The lease in microseconds as the database keeps it: each renewal is its own statement, so two never tie (a millisecond reading could).
+        const [lease] = await getDb().execute(sql`select (extract(epoch from lease_expires_at) * 1000000)::bigint::text as micros from portable_archive_exports where id = ${id}`) as Array<{ micros: string }>;
+        seen.push({ index, done: Number(row.bytes_done), total: Number(row.bytes_total), lease: Number(lease!.micros), reported });
       },
     });
 
@@ -512,6 +520,7 @@ describe("test 7: a restart mid-write", () => {
     // The first run's temp file: an hour old by the clock, then gone after the tidy.
     for (const name of await archiveFiles()) {
       if (!name.endsWith(".tmp")) continue;
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       const old = new Date(Date.now() - 2 * HOUR_MS);
       await utimes(join(archiveDirectory(), name), old, old);
     }

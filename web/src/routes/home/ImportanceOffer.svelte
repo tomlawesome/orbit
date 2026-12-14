@@ -67,7 +67,7 @@
       section: section?.name ?? null,
       colour: sectionColourOf(section),
       when: days === null ? "no date" : tminusOf(days),
-      cost: item.costMinor == null ? null : money(item.costMinor, item.currency, Boolean(item.costIsEstimate)),
+      cost: item.costMinor == null ? null : money(item.costMinor, item.currency),
     };
   }
 

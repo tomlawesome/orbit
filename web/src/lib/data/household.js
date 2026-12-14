@@ -107,7 +107,12 @@ export function moveEntriesAway(rows, row, destinationId) {
   return `${row.name.trim() || "Section"} removed · ${plural(moving, "entry", "entries")} ${moving === 1 ? "moves" : "move"} to ${destination.name.trim()} when you save`;
 }
 
-/** The most sections the engine's schema will accept in one replace. */
+/**
+ * The most sections the engine's schema will accept in one replace. The web does
+ * not import the engine, so this is a copy of `MAX_SECTIONS_PER_HOUSEHOLD` in
+ * src/lib/domain.ts, pinned equal by tests/unit/section-limit.test.mjs. Why twelve,
+ * and what raising it would take: docs/adr-notes/1391-twelve-sections.md (#1391).
+ */
 export const MAX_SECTIONS = 12;
 
 /**

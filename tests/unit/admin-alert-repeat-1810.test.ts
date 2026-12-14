@@ -39,6 +39,11 @@ vi.mock("@/server/invitations/send", async (importOriginal) => ({
   sendBoundedMail: mocks.sendBoundedMail,
 }));
 
+/* Pay the cold import of admin-alert's whole module graph here, during collection
+   (which has no test time limit), so the first test is not the one that spends
+   seconds of its limit on it; `resetModules` below still gives each test a fresh
+   copy, now from a warm transform cache (#2039). */
+await import("@/server/admin-alert");
 
 const SCANNER_REPEAT = "Sent to every administrator. Orbit won’t repeat this within 24 hours while the scanner stays down, and never more than once an hour if it keeps dropping out.";
 const IMPORT_REPEAT = "Sent to every administrator. Orbit won’t repeat this for the same fault within 24 hours.";

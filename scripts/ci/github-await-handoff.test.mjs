@@ -35,6 +35,7 @@ const LAUNCHER = [
 ];
 
 const stamp = (date) => date.toISOString().replace(/\.\d+Z$/u, "Z");
+// eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
 const ago = (ms) => stamp(new Date(Date.now() - ms));
 const DAY = 24 * 3600 * 1000;
 

@@ -15,6 +15,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 import { getDb } from "@/db";
 import { auditLog, users } from "@/db/schema";
 import { log } from "@/lib/logger";
@@ -241,7 +242,7 @@ describe("the repeat limit", () => {
        giving an unsent claim back) ever executes. */
     mocks.sendBoundedMail.mockImplementation(() => new Promise(() => {}));
     void raiseAdminAlert(alert());
-    await vi.waitFor(() => expect(mocks.sendBoundedMail).toHaveBeenCalled());
+    await until("the alert is sent", () => mocks.sendBoundedMail.mock.calls.length > 0);
     await ageRecords(2);
 
     mocks.sendBoundedMail.mockReset();
@@ -254,7 +255,7 @@ describe("the repeat limit", () => {
   it("keeps the fault's start when an expired claim is taken over", async () => {
     mocks.sendBoundedMail.mockImplementation(() => new Promise(() => {}));
     void raiseAdminAlert(alert());
-    await vi.waitFor(() => expect(mocks.sendBoundedMail).toHaveBeenCalled());
+    await until("the alert is sent", () => mocks.sendBoundedMail.mock.calls.length > 0);
     await ageRecords(2);
 
     mocks.sendBoundedMail.mockReset();

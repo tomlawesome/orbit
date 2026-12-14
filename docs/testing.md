@@ -34,7 +34,7 @@ Three runners, and a check lives in the cheapest one that proves it
   running.
 - `pnpm test:coverage` produces V8 coverage for the fast suite, for
   information only. CI measures the coverage floors in `fast_coverage`, from
-  the merged coverage of `fast`'s two shards (#1933); a local run is unsharded
+  the merged coverage of `fast`'s five shards (#1933); a local run is unsharded
   and unchanged.
 
 The integration command needs Docker to be running. It never touches the
@@ -264,7 +264,10 @@ push each other past the 5 s test timeout. Without `CI` set, Vitest runs at
 most `min(8, max(1, floor(availableParallelism / 2)))` workers, half the CPUs
 and never more than 8 (#1864). `ORBIT_TEST_WORKERS=<1 to 64>` replaces that cap
 in any environment, and a bad value stops the run at config load; an explicit
-`--maxWorkers` wins over both. CI sets no cap. Before a full run,
+`--maxWorkers` wins over both. In CI, the `fast` job sets
+`ORBIT_TEST_WORKERS` in its variables in `.gitlab-ci.yml`, to a number below
+its lane's CPU count, so the job does not take every CPU on a shared runner;
+other CI jobs set no cap. Before a full run,
 `scripts/test-backend.sh` prints a load warning when the 1-minute load average
 is above the CPU count. A failure that is only a timeout, seen under that
 warning, is re-run once the host is quiet, not trusted.
@@ -351,6 +354,34 @@ and the [quality strategy](quality-strategy.md) defines test and CI
 evidence. GitHub milestones and issues own delivery status. Product directions
 outside the stable contract remain in the
 [feature register](feature-register.md).
+
+## Waiting in tests (#2039)
+
+Tests wait on what they wait for, never on time, and state no limit of their
+own: the test's timeout ends a hung wait.
+
+- Vitest and node scripts: `until(label, condition, { unless })` from
+  `scripts/test-wait.mjs` polls until the condition is truthy and names the
+  label if the test dies waiting; `holds(() => expect(...))` turns an
+  assertion into a condition; `nextTurn()` is one event-loop yield. Stack
+  specs use `tests/e2e/support/until.ts`, the rig uses Playwright's own
+  `expect(...)` and locator waits (`web/tests/rig/README.md`).
+- Not `setTimeout` or `setInterval`, `page.waitForTimeout`, `Atomics.wait`,
+  `sleep` in shell text, or `vi.waitFor`/`vi.waitUntil` (their own 1 s default is
+  a limit), and no clock read in a loop or an `expect`. `eslint.config.mjs` and
+  `scripts/ci/check-shell-sleep.mjs` refuse them, with no suppressions file.
+- `until()` cannot run under `vi.useFakeTimers()` (its poll uses the faked
+  `setTimeout`); see the header of `scripts/test-wait.mjs` for the file-local
+  real-`setImmediate` turn.
+
+To let one line through, where the timer or the limit is the thing under test,
+put the reason on the line above and nothing else:
+
+    // eslint-disable-next-line no-restricted-syntax -- <why this line must wait on real time>
+    // shell-sleep-ok -- <why> (for `sleep` in shell text; `#` inside shell)
+
+A disable with no reason after `--` is itself an error. A reviewer must be
+able to check the reason from the line.
 
 ## Local harnesses
 

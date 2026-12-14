@@ -466,6 +466,7 @@ describe("transactional household lifecycle", () => {
       changes: { reason: "administrator_requested", storageCleanup: "reconciliation_pending" },
     }]);
 
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1_000);
     await utimes(join(config.storageRoot, "objects", documentRecord.storageKey.slice(0, 2), documentRecord.storageKey.slice(2, 4), `${documentRecord.storageKey}.bin`), old, old);
     await utimes(join(config.storageRoot, "portable-archives", `${archiveRecord.storageKey}.archive`), old, old);
@@ -525,6 +526,7 @@ describe("transactional household lifecycle", () => {
       changes: { reason: "retention_expired", storageCleanup: "reconciliation_pending" },
     }]);
 
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1_000);
     await utimes(join(config.storageRoot, "objects", documentRecord.storageKey.slice(0, 2), documentRecord.storageKey.slice(2, 4), `${documentRecord.storageKey}.bin`), old, old);
     await utimes(join(config.storageRoot, "portable-archives", `${archiveRecord.storageKey}.archive`), old, old);

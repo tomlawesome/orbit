@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /**
  * The manual `pnpm db:migrate` entry point (#1151 A4-S1, A4-Q2), against
@@ -42,7 +43,7 @@ async function flush(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
   await Promise.resolve();
-  await new Promise((resolve) => setImmediate(resolve));
+  await nextTurn();
 }
 
 beforeEach(() => {

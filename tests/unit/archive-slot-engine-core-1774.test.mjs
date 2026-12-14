@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1774 test 14, the other half: the web module's slot and the engine's core
@@ -49,7 +50,7 @@ describe("one slot for the engine and the web module", () => {
     expect(claim).not.toBeNull();
     let engineSettled = false;
     void engineWaiter.then(() => { engineSettled = true; });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    for (let turn = 0; turn < 20; turn += 1) await nextTurn();
     expect(engineSettled, "the engine's waiter is behind the web request that came first").toBe(false);
     claim.release();
     const second = await engineWaiter;

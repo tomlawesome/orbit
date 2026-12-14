@@ -120,9 +120,12 @@
   /** What each pressed value shows. */
   const dateWords = $derived(dueDate ? dayMonthYear(dueDate) : "choose a date");
   const repeatWords = $derived(recurrence === 0 ? "one-off" : every(recurrence).replace("every year", "every 12 months"));
-  const reminderWords = $derived(reminders.length
-    ? `${[...reminders].sort((a, b) => a - b).map((day) => `${day} d`).join(" · ")} before`
-    : "none");
+  /* A 0 is "on the day" (#2102), never "0 d before": it reads last, after the days ahead. */
+  const reminderWords = $derived.by(() => {
+    const ahead = [...new Set(reminders)].filter((day) => day > 0).sort((a, b) => a - b);
+    const parts = [ahead.length ? `${ahead.map((day) => `${day} d`).join(" · ")} before` : "", reminders.includes(0) ? "on the day" : ""];
+    return parts.filter(Boolean).join(" · ") || "none";
+  });
 
 
   /** The mounted form's own dirty check (#1151 W1-S1), null until onMount —

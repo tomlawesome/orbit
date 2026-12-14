@@ -23,7 +23,8 @@ const TARGET = "v0.3.6";
 const INSTALLED = "v0.3.5";
 const RELEASES = ["v0.3.5", "v0.3.4", "v0.3.3", "v0.3.2"];
 const TERMINAL = "phase=identity component=image state=failed reason=update-readiness action=retry";
-const SKIP_LINE = "Orbit installer: the database did not answer its health check, so the update readiness check will run when Orbit starts.";
+// #1985 decision 2: an update whose database is not running is refused before its backup, where #1779 went on.
+const SKIP_LINE = "Orbit installer: Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again.";
 const COULD_NOT_CHECK = "Orbit installer: Orbit could not check whether the database is ready for this release; see the lines above.";
 const BLOCKED = "update-preflight: blocked documents.content_sha256 rows=12";
 const REMEDY = "Orbit is still moving documents under the household key; run the update again later.";
@@ -78,19 +79,27 @@ describe("install.sh --update: the update readiness check (#1779, guarantee 69)"
   });
 
   it("runs the one-off once on an update with the database answering, and goes on to the engine when it exits 0", () => {
+    // #1986 (measure-1986 note, section 1): the ready answer is the ready line alone; the sizes come from the measuring one-off.
     const result = update({}, { FAKE_READINESS_EXIT: "0", FAKE_READINESS_STDOUT: "update-preflight: ready\n" });
     expect(preflightCalls(result)).toHaveLength(1);
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns, "the engine ran").toHaveLength(1);
+    expect(result.engineRuns, "the engine ran").toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
-  it("with pg_isready failing, prints the skip line, runs no one-off, and reaches the engine", () => {
+  // #1985 decision 2 (and #1986, which defers to it): an update no longer goes on
+  // without its database; it is refused before its plan run, with no measuring
+  // one-off and no backup.
+  it("with pg_isready failing, refuses the update before the engine (#1985 decision 2), runs no one-off", () => {
     const result = update({}, { FAKE_PROBE_FAIL: "orbit-db" });
+    expect(result.status).toBe(1);
     expect(orbitLines(result.stderr)).toContain(SKIP_LINE);
     expect(result.stderr).not.toContain("the database is not running");
+    expect(result.stderr).not.toContain("the database did not answer its health check");
     expect(preflightCalls(result)).toEqual([]);
+    expect(result.measureOneOffs, "a database that is not running is not measured").toEqual([]);
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns).toHaveLength(1);
+    expect(result.stdout).toContain("state=failed reason=backup-failure action=retry");
+    expect(result.engineRuns).toHaveLength(0);
   });
 
   it("exit 1 ends the run before the engine with reason=update-readiness action=retry and the engine's own text", () => {

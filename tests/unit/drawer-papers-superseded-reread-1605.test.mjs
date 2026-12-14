@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1605 W-R7: a papers re-read that a newer one supersedes must not swallow
@@ -50,7 +51,7 @@ describe("a superseded papers re-read still reports the failure of mustRead (#16
     });
 
     const first = acts.rereadSearchDocuments(null, mustRead).then(() => "resolved", () => "rejected");
-    await new Promise((r) => setTimeout(r, 0));
+    await nextTurn();
     const second = acts.rereadSearchDocuments(null, null).then(() => "resolved", () => "rejected");
     release();
     const outcomes = await Promise.all([first, second]);
@@ -71,7 +72,7 @@ describe("whatever supersedes a papers re-read, the act that asked for mustRead 
     view, reread: async () => {}, say: () => {}, focus: () => {}, open: () => "open",
     itemOf: (id) => /** @type {any} */ ({ id }), amend: () => null,
   });
-  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const tick = () => nextTurn();
 
   it("a newer re-read whose `also` no longer lists mustRead (the item was retired) supersedes it", async () => {
     const items = [

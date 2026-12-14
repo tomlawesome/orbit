@@ -6,7 +6,7 @@
  * two full rotations — a measurement to re-take when the worker changes, not
  * a check for every pipeline:
  *
- *     ORBIT_MEASURE_KEK_ROTATION=1 node scripts/test-integration.mjs
+ *     ORBIT_MEASURE_KEK_ROTATION=1 node scripts/test-integration.mjs --project benchmarks
  *
  * It reports rows per second from its own timing output at two scales, one
  * thousand rows and four thousand, so "scales with row count, not stored
@@ -26,7 +26,7 @@ import {
   runKekRotationToCompletion,
   type RotationKeys,
 } from "@/server/documents/rewrap-worker";
-import { cleanupIntegrationEnvironment } from "./support/fixtures";
+import { cleanupIntegrationEnvironment } from "../integration/support/fixtures";
 
 afterAll(async () => {
   await cleanupIntegrationEnvironment();

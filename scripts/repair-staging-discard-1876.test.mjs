@@ -29,6 +29,7 @@ function stagingIn(targetDir) {
   const original = join(targetDir, STAGING, "rollback", "original");
   mkdirSync(original, { recursive: true, mode: 0o700 });
   for (const dir of [join(targetDir, STAGING), join(targetDir, STAGING, "rollback"), original]) chmodSync(dir, 0o700);
+  writeFileSync(join(targetDir, STAGING, "rollback", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
   return original;
 }
 

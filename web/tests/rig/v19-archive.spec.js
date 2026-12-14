@@ -3,7 +3,12 @@ import { expect, test } from "@playwright/test";
 
 import { APP } from "../fidelity/pocket-states.js";
 import { onPhone, signedIn, withDecorationHidden } from "./a11y-support.js";
+import { installClock, playFor, playWhile } from "./clock-support.js";
+import { afterSentRequests } from "./request-order-support.js";
 import { guardedRoute } from "./workspace-writes.js";
+
+/** The per-test limit of this describe, longer than the rig's 60 s for the archive journeys; value unchanged by #2039, its own reason not recorded. */
+const ARCHIVE_JOURNEY_TEST_MS = 90_000;
 
 /*
  * #1002: the desk archive card (DeskArchive.svelte, which reuses
@@ -165,12 +170,31 @@ async function openCard(page, phone) {
 }
 
 test.describe("the export as a background job (#1774)", () => {
-  test.describe.configure({ timeout: 90_000 });
+  test.describe.configure({ timeout: ARCHIVE_JOURNEY_TEST_MS });
 
   test("start: queued at once with no download, then the writing line with its numbers, then ready with one download and (pocket) the toast once", async ({ page }, testInfo) => {
     const phone = onPhone(testInfo);
+    /* The card polls every 2 s while a job is live: the page's own timer, so the
+       clock is the test's to move (#2039). */
+    await installClock(page);
     const server = await exportJobRoutes(page, { export: null, latest: null });
-    const c = await openCard(page, phone);
+    const c = await playWhile(page, () => openCard(page, phone));
+    /* The wakes the page raises, counted as they rise: the polite live region
+       goes from empty to words once per wake. wake() keeps one entry and
+       replaces it, so a count of the elements could not see a second wake
+       after the first was put away; this one does (wakes in the same turn
+       with the same words cannot be told apart in the page at all). */
+    await page.evaluate(() => {
+      const host = document.querySelector(".p-wake-host");
+      const w = /** @type {any} */ (window);
+      w.__wakesRaised = [];
+      let up = false;
+      if (host) new MutationObserver(() => {
+        const text = host.querySelector('[role="status"]')?.textContent?.trim() ?? "";
+        if (text && !up) w.__wakesRaised.push(text);
+        up = Boolean(text);
+      }).observe(host, { subtree: true, childList: true, characterData: true });
+    });
     await c.startButton.click();
     await c.card.getByLabel("a passphrase for the file").fill(PASSPHRASE);
     await c.card.getByLabel("the passphrase again").fill(PASSPHRASE);
@@ -179,30 +203,41 @@ test.describe("the export as a background job (#1774)", () => {
     await act.click(); // fire
 
     /* Queued within one poll, and nothing to download yet. */
-    await expect(c.panel).toContainText("queued", { timeout: EXPORT_SETTLE });
+    await playWhile(page, () => expect(c.panel).toContainText("queued", { timeout: EXPORT_SETTLE }));
     await expect(c.panel).toContainText("Orbit is finishing another archive first");
     await expect(c.download).toHaveCount(0);
     expect(server.starts).toHaveLength(1);
     expect(server.starts[0]).toMatchObject({ passphrase: PASSPHRASE });
 
     server.state = { export: job("processing", { bytesDone: GIB, bytesTotal: 4 * GIB }), latest: null };
-    await expect(c.panel).toContainText("writing the archive", { timeout: EXPORT_SETTLE });
+    await playWhile(page, () => expect(c.panel).toContainText("writing the archive", { timeout: EXPORT_SETTLE }));
     await expect(c.panel).toContainText(" of ");
     await expect(c.panel).toContainText("25%");
     await expect(c.download).toHaveCount(0);
 
     server.state = { export: job("completed", { bytesDone: 4 * GIB, bytesTotal: 4 * GIB }), latest: READY };
-    await expect(c.download).toHaveCount(1, { timeout: EXPORT_SETTLE });
+    await playWhile(page, () => expect(c.download).toHaveCount(1, { timeout: EXPORT_SETTLE }));
     await expect(c.download).toHaveAttribute("href", READY.downloadUrl);
     await expect(c.panel).toContainText("ready until");
     if (phone) {
       /* The wake: once, and only because the page saw the job complete. */
-      await expect(page.getByText(/the archive is written/)).toHaveCount(1);
+      /* The wake is one toast whose words are in two places by design: the
+         polite live region and the drawn line (Wake.svelte:26 and :30). Both
+         are up until the wake's own 4 s hold ends (wake.js:36), so on the
+         paused clock the toast is asserted by each of them, once. */
+      await expect(page.locator(".p-wake-host").getByRole("status").filter({ hasText: /the archive is written/ })).toHaveCount(1);
+      await expect(page.locator(".p-wake-host .msg").filter({ hasText: /the archive is written/ })).toHaveCount(1);
     }
     /* The poll stops once nothing is live: no further reads. */
     const reads = server.reads;
-    await page.waitForTimeout(5_000);
+    await playFor(page, 5_000);
+    await afterSentRequests(page);
     expect(server.reads - reads, "no polling once completed").toBeLessThanOrEqual(1);
+    if (phone) {
+      /* 5 s of the page's time has passed: the toast's 4 s hold is over and no second wake came. */
+      expect(await page.evaluate(() => /** @type {any} */ (window).__wakesRaised), "one wake for the export").toEqual([expect.stringMatching(/the archive is written/)]);
+      await expect(page.locator(".p-wake-host").getByRole("status")).toHaveText("");
+    }
   });
 
   test("a reload while the job is writing opens the card in writing, not at rest", async ({ page }, testInfo) => {

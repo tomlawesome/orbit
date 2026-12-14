@@ -130,7 +130,9 @@ async function approveToPartial(session: Session, payload: unknown): Promise<voi
 }
 
 /** An approval started this long ago is past the 10-minute bound; "fresh" is inside it. */
+// eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
 const abandonedAt = () => new Date(Date.now() - 11 * 60_000);
+// eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
 const freshAt = () => new Date(Date.now() - 2 * 60_000);
 
 /** The columns that hold ciphertext of a review, plus the ones the approval keeps beside them. */
@@ -375,6 +377,7 @@ describe("approve retry: validation runs before the claim (#1396)", () => {
 });
 
 describe("approve retry: the reclaim remembers the item (#1396)", () => {
+  // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   const abandoned = () => new Date(Date.now() - 11 * 60_000);
 
   it("an abandoned approving receipt that made its item becomes recoverable, keeps its key, reports the pair, and a tap finishes with one item", async () => {
@@ -1052,6 +1055,7 @@ describe("approve retry: an item with no stored request is a terminal state, dis
  * attachment transferred.
  */
 describe("approve retry: a replay after discard is refused (#1568)", () => {
+  // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   const abandoned = () => new Date(Date.now() - 11 * 60_000);
 
   async function attachmentStatuses(receiptId: string): Promise<string[]> {

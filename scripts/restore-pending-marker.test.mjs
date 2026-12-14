@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "./process-budget.mjs";
+import { installTimeoutShim, shimFired } from "./test-support/timeout-shim.mjs";
 
 // #1823 (note 57995) O-S1 and O-S2, restore.sh side. Written from the
 // specification alone. restore.sh writes `<deployment folder>/.orbit-restore-pending`
@@ -27,7 +28,9 @@ const scratch = (prefix) => {
 };
 
 // Fake docker. `stop` records whether the marker existed (and its content) at
-// that moment. The engine (`compose run`): --preflight does nothing; --recover
+// that moment. The engine (`compose run`): --preflight does nothing; a run with
+// --owner-check and no --preflight (#2014) exits FAKE_OWNER_CHECK_STATUS
+// (default 0) and does nothing else; --recover
 // and --finish remove FAKE_JOURNAL; a full restore writes FAKE_JOURNAL with
 // state=FAKE_JOURNAL_STATE when that is set. Exit FAKE_ENGINE_STATUS.
 const FAKE_DOCKER = `#!/usr/bin/env node
@@ -54,12 +57,19 @@ if (verb === "exec") {
   // is its exit status, FAKE_MAIL_STATUS_ANSWER its output (default: a "set up" answer, so a test that
   // does not care about mail never sees the not-set-up line).
   fs.appendFileSync(process.env.FAKE_LOG, "mail-exec=" + JSON.stringify(argv) + "\\n");
-  if (process.env.FAKE_MAIL_STATUS_HANG) { setInterval(() => {}, 1000); return; }
+  // On the timeout shim (#2039 ruling v2 4 B) the hang writes hung-mail-status for the shim's call, which ends it.
+  if (process.env.FAKE_MAIL_STATUS_HANG) {
+    if (process.env.ORBIT_TIMEOUT_SHIM_DIR) fs.writeFileSync(process.env.ORBIT_TIMEOUT_SHIM_DIR + "/hung-mail-status." + process.env.ORBIT_TIMEOUT_SHIM_CALL, "");
+    setInterval(() => {}, 1000);
+    return;
+  }
   process.stdout.write(process.env.FAKE_MAIL_STATUS_ANSWER ?? "mail-sending source=ui imported-from-environment=false\\n");
   process.exit(Number(process.env.FAKE_MAIL_STATUS_EXIT || 0));
 }
 if (verb === "run") {
   if (argv.includes("--preflight")) process.exit(0);
+  // #2014: restore.sh asks the owner question first; it changes nothing.
+  if (argv.includes("--owner-check")) process.exit(Number(process.env.FAKE_OWNER_CHECK_STATUS || 0));
   const journal = process.env.FAKE_JOURNAL;
   if (argv.includes("--recover") || argv.includes("--finish")) {
     fs.rmSync(journal, { force: true });
@@ -523,11 +533,17 @@ describe("#1848 O-S1 restore.sh --finish asks about outgoing mail", () => {
   });
 
   it("#1848 O-S1 --finish with a hanging exec is bounded by ORBIT_RESTORE_MAIL_STATUS_SECONDS", () => {
+    // #2039: the timeout shim, not a clock, ends the hung exec; its record shows the bound restore.sh gave it.
     const d = makeDeployment();
     pendingFinish(d);
-    const started = Date.now();
-    const result = run(d, ["--finish"], { FAKE_CURL_STATUS: "0", FAKE_MAIL_STATUS_HANG: "1", ORBIT_RESTORE_MAIL_STATUS_SECONDS: "1" });
-    expect(Date.now() - started).toBeLessThan(15000);
+    const shimDir = join(d.deployDir, "timeout-shim");
+    mkdirSync(shimDir);
+    installTimeoutShim(d.binDir, shimDir);
+    const result = run(d, ["--finish"], { FAKE_CURL_STATUS: "0", FAKE_MAIL_STATUS_HANG: "1", ORBIT_RESTORE_MAIL_STATUS_SECONDS: "1", ORBIT_TIMEOUT_SHIM_DIR: shimDir });
+    const ended = shimFired(shimDir);
+    expect(ended, JSON.stringify(ended)).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ marker: "hung-mail-status", status: 124, duration: "1" });
+    expect(ended[0].command).toMatch(/^docker compose .* exec -T orbit-app node \/opt\/orbit\/cli\/orbit\.js mail-sending-status$/u);
     expect(result.status).toBe(0);
     expect(mailLines(result.stderr)).toHaveLength(1);
   });

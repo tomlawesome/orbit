@@ -135,6 +135,10 @@ export const userPreferences = pgTable("user_preferences", {
   planetSize: text("planet_size").notNull().default("cost"),
   // "not now" on the one-time importance pass (#1463): dismissed for good, on every device.
   importanceOfferDismissed: boolean("importance_offer_dismissed").notNull().default(false),
+  // When this administrator dismissed the "No recovery bundle exported" line (#1508).
+  // Nullable with no default: null is never dismissed. A dismissal older than the
+  // last completed key rotation no longer counts.
+  recoveryBundleWarningDismissedAt: timestamp("recovery_bundle_warning_dismissed_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   check("user_preference_warning_days_bounded", sql`${table.firstWarningDays} BETWEEN 1 AND 365 AND ${table.finalWarningDays} BETWEEN 0 AND 365`),

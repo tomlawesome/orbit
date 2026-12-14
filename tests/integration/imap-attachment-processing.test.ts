@@ -101,6 +101,7 @@ describe("IMAP attachment processing PostgreSQL boundaries", () => {
       const winner = first[0] ?? second[0];
       expect(winner.attempts).toBe(1);
 
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       await getDb().update(imapIngestionMessages).set({ attachmentProcessingLockedAt: new Date(Date.now() - 11 * 60_000) }).where(eq(imapIngestionMessages.id, receipt.id));
       const [expiredLeaseClaim] = await claimForEvidence(receipt.id);
       expect(expiredLeaseClaim?.attempts).toBe(2);
@@ -108,6 +109,7 @@ describe("IMAP attachment processing PostgreSQL boundaries", () => {
         .where(and(eq(imapIngestionMessages.id, receipt.id), eq(imapIngestionMessages.attachmentProcessingLeaseToken, winner.token!))).returning({ id: imapIngestionMessages.id });
       expect(staleCompletion).toHaveLength(0);
 
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       await getDb().update(imapIngestionMessages).set({ status: "processing", attachmentProcessingAttempts: 5, attachmentProcessingLockedAt: new Date(Date.now() - 11 * 60_000), attachmentProcessingNextAttemptAt: null }).where(eq(imapIngestionMessages.id, receipt.id));
       expect(await claimForEvidence(receipt.id)).toHaveLength(0);
     } finally {
@@ -241,6 +243,7 @@ describe("IMAP attachment processing PostgreSQL boundaries", () => {
       const held = await holdAttachmentBytes({ bytes: Buffer.from("expired worker ciphertext"), displayName: "expired.pdf", mediaType: "application/pdf", recipientUserId: fixture.users.member.id, receiptId });
       const storage = new LocalDocumentStorage(getDocumentConfig().storageRoot, getDocumentConfig().quarantineRoot);
       await storage.deleteCiphertext(held.storageKey);
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       await getDb().insert(imapIngestionMessages).values({ id: receiptId, mailbox: "ledger-expired", mailboxUidValidity: "77", mailboxUid: 914, recipientAliasSha256: "expired", userId: fixture.users.member.id, status: "processing", expiresAt: new Date(Date.now() + 86_400_000), receiptStatus: "processing", attachmentProcessingLeaseToken: leaseToken, attachmentProcessingLockedAt: new Date(Date.now() - 11 * 60_000) });
       await getDb().insert(imapIngestionStagingObjects).values({ messageId: receiptId, leaseToken, storageKey: held.storageKey, status: "pending" });
       const { reconcileImapStagingObjects } = await import("@/server/mail-in/imap-ingestion");
@@ -262,6 +265,7 @@ describe("IMAP attachment processing PostgreSQL boundaries", () => {
       const held = await holdAttachmentBytes({ bytes: Buffer.from("paused worker ciphertext"), displayName: "paused.pdf", mediaType: "application/pdf", recipientUserId: fixture.users.member.id, receiptId });
       const storage = new LocalDocumentStorage(getDocumentConfig().storageRoot, getDocumentConfig().quarantineRoot);
       await storage.deleteCiphertext(held.storageKey);
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       await getDb().insert(imapIngestionMessages).values({ id: receiptId, mailbox: "ledger-late-failure", mailboxUidValidity: "77", mailboxUid: 916, recipientAliasSha256: "late-failure", userId: fixture.users.member.id, status: "processing", expiresAt: new Date(Date.now() + 86_400_000), receiptStatus: "processing", attachmentProcessingLeaseToken: leaseToken, attachmentProcessingLockedAt: new Date(Date.now() - 11 * 60_000) });
       await getDb().insert(imapIngestionStagingObjects).values({ messageId: receiptId, leaseToken, storageKey: held.storageKey, status: "pending" });
       const { reconcileImapStagingObjects } = await import("@/server/mail-in/imap-ingestion");
@@ -337,6 +341,7 @@ describe("IMAP attachment processing PostgreSQL boundaries", () => {
       const staleReceiptId = randomUUID();
       const staleLeaseToken = randomUUID();
       const staleHeld = await holdAttachmentBytes({ bytes: Buffer.from("stale staged"), displayName: "stale.pdf", mediaType: "application/pdf", recipientUserId: fixture.users.member.id, receiptId: staleReceiptId });
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       await getDb().insert(imapIngestionMessages).values({ id: staleReceiptId, mailbox: "reconcile-stale", mailboxUidValidity: "77", mailboxUid: 907, recipientAliasSha256: "stale", userId: fixture.users.member.id, status: "processing", expiresAt: new Date(Date.now() + 86_400_000), receiptStatus: "processing", attachmentProcessingLockedAt: new Date(Date.now() - 11 * 60_000), attachmentProcessingLeaseToken: staleLeaseToken });
       await getDb().insert(imapIngestionStagingObjects).values({ messageId: staleReceiptId, leaseToken: staleLeaseToken, storageKey: staleHeld.storageKey, status: "pending" });
 
@@ -392,6 +397,7 @@ describe("IMAP attachment processing PostgreSQL boundaries", () => {
 
       const staleReceiptId = randomUUID();
       const held = await holdAttachmentBytes({ bytes: Buffer.from("stale staged"), displayName: "stale.pdf", mediaType: "application/pdf", recipientUserId: fixture.users.member.id, receiptId: staleReceiptId });
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       await getDb().insert(imapIngestionMessages).values({ id: staleReceiptId, mailbox: "expiry", mailboxUidValidity: "77", mailboxUid: 903, recipientAliasSha256: "stale", userId: fixture.users.member.id, status: "processing", expiresAt: future, receiptStatus: "processing", attachmentProcessingLockedAt: new Date(Date.now() - 11 * 60_000), attachmentProcessingLeaseToken: randomUUID() });
       await getDb().insert(imapIngestionAttachments).values({ id: held.id, messageId: staleReceiptId, displayName: held.displayName, mediaType: held.mediaType, sizeBytes: held.sizeBytes, ...await sealedHash(staleReceiptId, held.id, held.contentSha256), storageKey: held.storageKey, ciphertextSize: held.ciphertextSize, ...held.envelope, status: "stored" });
       await purgeExpiredImapStaging(new Date());
@@ -445,6 +451,7 @@ describe("IMAP attachment processing PostgreSQL boundaries", () => {
       const receiptId = randomUUID();
       const leaseToken = randomUUID();
       const held = await holdAttachmentBytes({ bytes: Buffer.from("prior attempt ciphertext"), displayName: "prior.pdf", mediaType: "application/pdf", recipientUserId: fixture.users.member.id, receiptId });
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       await getDb().insert(imapIngestionMessages).values({ id: receiptId, mailbox: config.mailbox, mailboxUidValidity: "77", mailboxUid: 910, recipientAliasSha256: "terminal", userId: fixture.users.member.id, status: "processing", expiresAt: new Date(Date.now() + 86_400_000), receiptStatus: "processing", attachmentProcessingAttempts: 5, attachmentProcessingLockedAt: new Date(Date.now() - 11 * 60_000), attachmentProcessingLeaseToken: leaseToken, attachmentProcessingNextAttemptAt: new Date(0) });
       await getDb().insert(imapIngestionAttachments).values({ id: held.id, messageId: receiptId, displayName: held.displayName, mediaType: held.mediaType, sizeBytes: held.sizeBytes, ...await sealedHash(receiptId, held.id, held.contentSha256), storageKey: held.storageKey, ciphertextSize: held.ciphertextSize, ...held.envelope, status: "stored" });
       await getDb().insert(imapIngestionStagingObjects).values({ messageId: receiptId, leaseToken, storageKey: held.storageKey, status: "committed" });
@@ -507,6 +514,7 @@ describe("IMAP attachment processing PostgreSQL boundaries", () => {
       const config = getDocumentConfig();
       const storage = new LocalDocumentStorage(config.storageRoot, config.quarantineRoot);
       const objectFile = (storageKey: string) => join(config.storageRoot, "objects", storageKey.slice(0, 2), storageKey.slice(2, 4), `${storageKey}.bin`);
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       const twentyFiveHoursAgo = new Date(Date.now() - 25 * 60 * 60 * 1_000);
 
       const plaintext = Buffer.from("held attachment awaiting review for more than a day");

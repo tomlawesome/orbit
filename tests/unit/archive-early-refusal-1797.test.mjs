@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "../support/archive-low-disk-safe.ts";
 import { archiveForm, encodeForm, fileContentOffset, readStream } from "../integration/support/portable-archive-upload.ts";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1797 (an over-limit archive upload is refused early; spec: GitLab note
@@ -38,9 +39,6 @@ const HOUSEHOLD_A2 = "11111111-1111-4111-8111-222222222222";
 const HOUSEHOLD_B = "22222222-2222-4222-8222-222222222222";
 const HOUSEHOLD_C = "33333333-3333-4333-8333-333333333333";
 const HOUSEHOLD_D = "44444444-4444-4444-8444-444444444444";
-
-const realImmediate = globalThis.setImmediate;
-const realNow = () => performance.now();
 
 const mocks = vi.hoisted(() => ({
   readSession: vi.fn(),
@@ -245,28 +243,25 @@ afterEach(async () => {
   vi.useRealTimers();
   for (const blocker of blockers) blocker.open();
   for (const clean of cleanups) clean();
-  await Promise.race([Promise.allSettled(pending), new Promise((resolve) => setTimeout(resolve, 3_000))]);
+  await Promise.allSettled(pending);
   // Whatever a failed test left behind, the next starts with the slot free.
-  const deadline = realNow() + 3_000;
-  while (slot.archiveSlotHeld() && realNow() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  await until(() => !slot.archiveSlotHeld(), "the archive slot is free");
   delete process.env.ORBIT_ARCHIVE_SLOT_WAIT_MS;
 });
 
 // --- helpers ----------------------------------------------------------------
 
 /** One real turn of the event loop, so file-system work in flight can complete. */
-const turn = () => new Promise((resolve) => realImmediate(resolve));
+const turn = nextTurn;
 
 async function settle(turns = 20) {
   for (let index = 0; index < turns; index += 1) await turn();
 }
 
-/** Waits, in real time and without moving the fake clock, for `predicate`. */
-async function until(predicate, label, timeoutMs = 4_000) {
-  const deadline = realNow() + timeoutMs;
+/** Waits, in real time and without moving the fake clock, for `predicate`. It has no limit of its own: the test's limit ends it (#2039). */
+async function until(predicate, _label) {
   for (;;) {
     if (await predicate()) return;
-    if (realNow() > deadline) throw new Error(`timed out waiting for: ${label}`);
     await turn();
   }
 }
@@ -423,7 +418,7 @@ describe("#1797 test 3: an honest import is not refused early", () => {
     await wait();
     expect(held.response.settled, "not refused at P bytes").toBe(false);
     // The spool file comes from a threadpool open, which a fixed number of turns does not bound.
-    await until(() => spoolFiles().length === 1, "the .upload.tmp exists", 2_000).catch(() => {});
+    await until(() => spoolFiles().length === 1, "the .upload.tmp exists");
     expect(spoolFiles(), "still spooling").toHaveLength(1);
     held.finish();
     await until(() => held.response.settled, "the import's answer");
@@ -502,7 +497,7 @@ describe("#1797 test 8: the inspection gives up when the slot is held until the 
     expect(inspections, "the inspection never had the slot").toEqual([]);
 
     blocker.open();
-    await until(() => importing.settled, "the import answer", 10_000);
+    await until(() => importing.settled, "the import answer");
     expect(importing.value.status).toBe(413);
     expect((await errorOf(importing.value)).code).toBe("archive_over_quota");
     expect(importCalls(), "the import took the slot once").toHaveLength(1);

@@ -34,9 +34,6 @@ const HOUSEHOLD_B = "22222222-2222-4222-8222-222222222222";
 const HOUSEHOLD_C = "33333333-3333-4333-8333-333333333333";
 const HOUSEHOLD_D = "44444444-4444-4444-8444-444444444444";
 
-const realImmediate = globalThis.setImmediate;
-const realNow = () => performance.now();
-
 const mocks = vi.hoisted(() => ({
   readSession: vi.fn(),
   requireSession: vi.fn(),
@@ -208,10 +205,9 @@ afterEach(async () => {
   vi.useRealTimers();
   for (const blocker of blockers) blocker.open();
   for (const clean of cleanups) clean();
-  await Promise.race([Promise.allSettled(pending), new Promise((resolve) => setTimeout(resolve, 3_000))]);
+  await Promise.allSettled(pending);
   // Whatever a failed test left behind, the next starts with the slot free.
-  const deadline = realNow() + 3_000;
-  while (slot.archiveSlotHeld() && realNow() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  await until(() => !slot.archiveSlotHeld(), "the archive slot is free");
   delete process.env.ORBIT_ARCHIVE_SLOT_WAIT_MS;
 });
 
@@ -223,7 +219,8 @@ function fakeClock() {
 }
 
 /** One real turn of the event loop, so file-system work in flight can complete. */
-const turn = () => new Promise((resolve) => realImmediate(resolve));
+// eslint-disable-next-line no-restricted-syntax -- one event-loop turn waiting for no duration, taken with setImmediate because the fake clock covers setTimeout
+const turn = () => new Promise((resolve) => setImmediate(resolve));
 
 async function settle(turns = 20) {
   for (let index = 0; index < turns; index += 1) await turn();
@@ -237,12 +234,10 @@ async function advance(totalMs, stepMs = 1_000) {
   }
 }
 
-/** Waits, in real time and without moving the fake clock, for `predicate`. */
-async function until(predicate, label, timeoutMs = 4_000) {
-  const deadline = realNow() + timeoutMs;
+/** Waits, in real time and without moving the fake clock, for `predicate`. It has no limit of its own: the test's limit ends it (#2039). */
+async function until(predicate, _label) {
   for (;;) {
     if (await predicate()) return;
-    if (realNow() > deadline) throw new Error(`timed out waiting for: ${label}`);
     await turn();
   }
 }
@@ -391,6 +386,7 @@ describe("R1: a slow upload does not hold the archive slot", () => {
     const trickle = new ReadableStream({
       async pull(controller) {
         if (offset >= request.bytes.length) { controller.close(); return; }
+        // eslint-disable-next-line no-restricted-syntax -- fixture timer on the fake clock: the trickling body's pause
         if (offset > 0) await new Promise((resolve) => setTimeout(resolve, 20_000));
         const end = offset === 0 ? request.fileStart : Math.min(offset + KIB, request.bytes.length);
         controller.enqueue(new Uint8Array(request.bytes.subarray(offset, end)));
@@ -549,7 +545,7 @@ describe("L4: the slot is exclusive during processing, and spooled requests wait
     expect(exported.value.status, "the export only queues its job (design 2.1)").toBe(202);
 
     blocker.open();
-    await until(() => processing.settled && waiting.settled && later.settled, "all three answers", 10_000);
+    await until(() => processing.settled && waiting.settled && later.settled, "all three answers");
     expect(processing.value.status).toBe(200);
     expect(waiting.value.status).toBe(200);
     expect(later.value.status).toBe(200);
@@ -568,7 +564,7 @@ describe("L4: the slot is exclusive during processing, and spooled requests wait
     const waiting = track(whole(PREVIEW, "owner-2", HOUSEHOLD_B));
     await until(() => spoolFiles().length === 2 && mocks.spoolPortableArchiveUpload.mock.calls.length === 2, "owner-2's preview is spooled");
     // The wait's 10 minutes start when the spool finishes, not when its file appears: wait for that in real time before moving the clock.
-    await until(() => spoolsFinished === 2, "owner-2's spool resolved", 20_000);
+    await until(() => spoolsFinished === 2, "owner-2's spool resolved");
     await settle();
 
     await advance(9 * 60_000 + 50_000, 10_000);
@@ -596,7 +592,7 @@ describe("L4: the slot is exclusive during processing, and spooled requests wait
     const waiting = track(whole(PREVIEW, "owner-2", HOUSEHOLD_B));
     await until(() => spoolFiles().length === 1, "owner-2's preview is spooled");
     // The 1 s starts when the spool finishes, not when its file appears.
-    await until(() => spoolsFinished === 2, "owner-2's spool resolved", 20_000);
+    await until(() => spoolsFinished === 2, "owner-2's spool resolved");
     await settle();
     await advance(500, 100);
     expect(waiting.settled, "at 0.5 s it is still waiting").toBe(false);

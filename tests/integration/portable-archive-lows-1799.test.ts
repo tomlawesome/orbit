@@ -183,11 +183,9 @@ describe("L10: free space is shared by what is in flight", () => {
     const first = createPortableArchive(input);
     first.catch(() => undefined);
     await gate.reached;
-    // A second export that is not refused would wait on the held write, so it is given a few seconds to answer.
-    const second = createPortableArchive(otherInput).then(() => "written" as const, (error: unknown) => error);
-    const answer = await Promise.race([second, new Promise<string>((resolve) => setTimeout(() => resolve("not refused: waiting on the held write"), 5_000))]);
+    // A second export that is not refused would wait on the held write, and the test's own limit would end it there.
+    const answer = await createPortableArchive(otherInput).then(() => "written" as const, (error: unknown) => error);
     gate.open();
-    await second;
     expect(answer).toMatchObject({ code: "archive_storage_full", status: 507 });
     await first;
     await expect(createPortableArchive(otherInput), "the reservation was released when the first finished").resolves.toBeDefined();

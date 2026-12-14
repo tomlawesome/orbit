@@ -144,7 +144,7 @@ describe("phone Add: the due date is the chooser card's calendar (#1468)", () =>
   it("opens the chooser card's calendar when pressed", async () => {
     await mountForm();
     await press(due());
-    expect(stands(/^Choose due date/iu, '[role="grid"]'), "the calendar stands").toBe(true);
+    expect(stands(/^Choose key date/iu, '[role="grid"]'), "the calendar stands").toBe(true);
   });
 });
 
@@ -166,7 +166,7 @@ describe("phone Add: a picked due date can be cleared again (#1738 W-F23)", () =
     await settle(6);
     const due = () => document.querySelector('[id$="-due"]');
     await press(due());
-    const dialog = card(/^Choose due date/iu);
+    const dialog = card(/^Choose key date/iu);
     const clear = [...dialog?.querySelectorAll("button") ?? []]
       .find((button) => /clear|no (due )?date|remove/iu.test(`${button.textContent} ${button.getAttribute("aria-label") ?? ""}`));
     expect(clear, "the calendar card has a clear control").toBeDefined();

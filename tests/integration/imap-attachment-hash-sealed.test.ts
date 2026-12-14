@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 import { getDb } from "@/db";
 import { imapIngestionMessages, imapIngestionStagingObjects, metadataKeys } from "@/db/schema";
 import { commitStagedAttachment, imapRecipientAlias, runImapIngestionCycle, setImapClientFactoryForTests } from "@/server/mail-in/imap-ingestion";
@@ -14,6 +15,12 @@ import { signedSource } from "./support/dkim-fixture";
 import {
   attachmentColumns, attachmentsOfMessage, indexFor, openSeal, seedReceipt, sha256Of, stubPdfinfo,
 } from "./support/imap-attachment-hash";
+
+/** Resolves once a query is blocked on a row lock, or when `running` has settled without one (it may finish first); a failure of `running` is left for the caller's own await. */
+const blockedOnLock = (running: Promise<unknown>) => until("a query is waiting on a row lock", async () => {
+  const rows = await getDb().execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+  return Number(rows[0]!.n) > 0;
+}, { unless: running }).then(() => undefined, () => undefined);
 
 /* #1778, build note C (design note 58551): the writers. What a new mail-in
    row carries after this change:
@@ -227,11 +234,7 @@ describe("a receipt whose household changes under a commit is not sealed under t
       });
       await lockTaken;
       const committing = commitStagedAttachment(receiptId, leaseToken, held).then(() => "committed" as const, (error: unknown) => error);
-      for (let waited = 0; waited < 5_000; waited += 50) {
-        const rows = await getDb().execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
-        if (Number(rows[0]!.n) > 0) break;
-        await new Promise((done) => setTimeout(done, 50));
-      }
+      await blockedOnLock(committing);
       release();
       await holder;
       const outcome = await committing;

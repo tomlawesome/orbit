@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { mailFolder, runOwner } from "./repair-owner-fixtures.mjs";
-import { expectStalledStepsEnded, privShims, realTool } from "./repair-priv-shims.mjs";
+import { expectShimEnded, expectStalledStepsEnded, privShims, realTool } from "./repair-priv-shims.mjs";
 import { makeFixture, scratchDir } from "./repair-test-harness.mjs";
 
 // #1887 (spec R1-R4): run as root in a folder another user owns, the directory branch of
@@ -41,6 +41,7 @@ function identicalFolder() {
   const original = join(staging, "rollback", "original");
   mkdirSync(original, { recursive: true, mode: 0o700 });
   for (const dir of [staging, join(staging, "rollback"), original]) chmodSync(dir, 0o700);
+  writeFileSync(join(staging, "rollback", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
   const present = MANAGED.filter((path) => existsSync(join(targetDir, path)));
   const copied = spawnSync("cp", ["-a", "--parents", ...present, original], { cwd: targetDir, encoding: "utf8" });
   if (copied.status !== 0) throw new Error(copied.stderr);
@@ -82,6 +83,7 @@ describe("#1887 R1: the directory compare runs diff -r as the owner, under the o
         expect(setprivNaming(shims, DIFF_AS_OWNER), "diff -r never went through setpriv").not.toEqual([]);
         expect(result.hung, "repair was still running after the test's own cap").toBe(false);
         if (kind === "stop") expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+        if (kind === "stop") expectShimEnded(shims, STALL_SECONDS);
         expect(result.stderr, "a diff that did not finish was compared as the same").not.toMatch(SAME_LINE);
         expect(orbitLines(result).some((line) => reason.test(line)), `no 'Orbit repair:' line ${reason}:\n${result.stderr.slice(0, 1200)}`).toBe(true);
         expect(rootCalls(shims, "diff"), "root ran diff over the owner's tree").toEqual([]);

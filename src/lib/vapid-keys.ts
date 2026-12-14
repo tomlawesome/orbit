@@ -8,6 +8,7 @@ import {
   internal as configureEngineInternal,
   updateManagedKeys,
 } from "./configure-engine";
+import { deriveVapidPublicKey } from "./vapid-public-key";
 
 // VAPID push keys (#1210 build note D7, ADR-0032 as amended). configure.sh's
 // ensure_vapid_keys needed Docker only because bash had to borrow a Node
@@ -43,18 +44,6 @@ export function generateVapidKeyPair(): VapidKeyPair {
   };
 }
 
-/** The public key of a stored private key, or undefined when it is not a 32-byte P-256 scalar in base64url. */
-function derivePublicKey(privateKey: string): string | undefined {
-  if (!/^[A-Za-z0-9_-]{43}$/.test(privateKey)) return undefined;
-  try {
-    const ecdh = createECDH("prime256v1");
-    ecdh.setPrivateKey(Buffer.from(privateKey, "base64url"));
-    return ecdh.getPublicKey().toString("base64url");
-  } catch {
-    return undefined;
-  }
-}
-
 export interface EnsureVapidKeysResult {
   generated: boolean;
   message?: string;
@@ -62,12 +51,16 @@ export interface EnsureVapidKeysResult {
 
 /**
  * ensure_vapid_keys (configure.sh, guarantees #24-26): an existing non-empty
- * private key file is kept (mode restricted to 600); .env-orbit is touched
- * only when its VAPID_PUBLIC_KEY is empty, which is filled in from the kept
- * key (P-15), or, when that key cannot be decoded, a new pair is made as
- * below. Otherwise a new pair is generated, the private key written
- * atomically at mode 600, and only then are VAPID_PUBLIC_KEY and
- * VAPID_PRIVATE_KEY_FILE recorded in .env-orbit. A symlink or other
+ * private key file is kept (mode restricted to 600). It is the only stored
+ * half of the pair (#2055): Orbit works the public key out from it at run
+ * time, and VAPID_PUBLIC_KEY in .env-orbit is a record this keeps equal to
+ * it. A kept key that derives and whose record is empty (P-15) or names
+ * another key has its record written; a matching record is left alone. A kept
+ * key that does not derive is left alone while it has a record, and replaced
+ * by a new pair when it has none. Otherwise a new pair is generated, the
+ * private key written atomically at mode 600, and only then are
+ * VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY_FILE recorded in .env-orbit; a run
+ * stopped between the two is corrected by the next. A symlink or other
  * non-regular file at the key path is refused, like every other secret the
  * engine manages.
  */
@@ -88,17 +81,29 @@ export function ensureVapidKeys(deployDir: string, generate: () => VapidKeyPair 
       } catch {
         throw new ConfigureEngineRefusal(`Could not restrict permissions on ${VAPID_PRIVATE_KEY_RELATIVE_PATH}.`, "secret-file-invalid");
       }
-      // P-15: a kept private key whose public half is missing from .env-orbit is repaired, not skipped.
-      if (configureEngineInternal.environmentKeyIsNonEmpty(deployDir, "VAPID_PUBLIC_KEY")) return { generated: false };
-      const publicKey = derivePublicKey(readFileSync(keyPath, "utf8").trim());
+      const recordPresent = configureEngineInternal.environmentKeyIsNonEmpty(deployDir, "VAPID_PUBLIC_KEY");
+      const publicKey = deriveVapidPublicKey(readFileSync(keyPath, "utf8").trim());
       if (publicKey !== undefined) {
+        // #2055: the record follows the kept key. Matching: touch nothing.
+        if (recordPresent && configureEngineInternal.rawEnvironmentKeyValue(deployDir, "VAPID_PUBLIC_KEY") === publicKey) {
+          return { generated: false };
+        }
+        // P-15 (record missing) and #2055 (record of another pair, for example
+        // after a run stopped between the key file and .env-orbit): write it.
         updateManagedKeys(deployDir, [
           ["VAPID_PUBLIC_KEY", publicKey],
           ["VAPID_PRIVATE_KEY_FILE", VAPID_PRIVATE_KEY_RUNTIME_PATH],
         ]);
-        return { generated: false, message: "Restored VAPID_PUBLIC_KEY from the existing VAPID private key." };
+        return {
+          generated: false,
+          message: recordPresent
+            ? "Corrected VAPID_PUBLIC_KEY to match the existing VAPID private key."
+            : "Restored VAPID_PUBLIC_KEY from the existing VAPID private key.",
+        };
       }
-      // Not a P-256 scalar, and no public key to pair it with: push cannot work with it, so a new pair replaces it.
+      // Not a P-256 scalar. With a record, it is left as it is, as before.
+      if (recordPresent) return { generated: false };
+      // No public key to pair it with: push cannot work with it, so a new pair replaces it.
     }
   }
 

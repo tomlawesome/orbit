@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { holds, until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1316 A1-R1: a landed command is never read back as not done.
@@ -359,7 +360,7 @@ describe("disable and hard delete: a failed re-read after a landed command is sa
     expect(card.busy).toBeNull();
 
     wake.mock.calls[0][1].undo();
-    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    await until("calls to have length 2", holds(() => expect(calls).toHaveLength(2)));
     expect(calls[1]).toEqual(["p1", false]);
   });
 

@@ -46,6 +46,7 @@ import {
   stampAt,
   r5DownFailedKnobs,
   runPasted,
+  timeoutShimEnv,
 } from "./install-test-support.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
@@ -335,9 +336,11 @@ describe("install.sh: the rollback lists first, stops briefly and names the real
     expect(/^phase=[a-z-]+ .* state=failed .* elapsed=\d+s(?: .*)?$/mu.test(stdout), "a terminal failed event").toBe(true);
   }
 
+  // #2039 chunk 5: on the timeout shim, so a hung fake is ended on its marker and a slow one is simulated seconds:
+  // the 8 s limit fires (or not) with no real wait.
   function timedFailure(knobs) {
     const { targetDir, environment } = recoveryFixture();
-    return runInstall(targetDir, { ...environment, FAKE_COMPOSE_UP_FAIL: "1", ...knobs }, ["--plain"]);
+    return runInstall(targetDir, { ...environment, ...timeoutShimEnv(), FAKE_COMPOSE_UP_FAIL: "1", ...knobs }, ["--plain"]);
   }
 
   const occurrences = (text, needle) => text.split(needle).length - 1;

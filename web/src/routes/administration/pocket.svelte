@@ -1,5 +1,6 @@
 <script>
   import { onMount, tick } from "svelte";
+  import { isPocket } from "$lib/pocket/media.js";
   import ArmButton from "$lib/pocket/ArmButton.svelte";
   import Row from "$lib/pocket/Row.svelte";
   import Sheet from "$lib/pocket/Sheet.svelte";
@@ -15,7 +16,7 @@
   import {
     ALIAS_GRACE_DAYS, JOB_KINDS, JOB_STATES, SETUP_LINK_DAYS, blankMailDraft, providerAsk, daysLeft, probeWords, fetchNowRefusal, fetchNowWords,
     expired, failedHalvesOf, freshInvite, ingestShort, jobCountsOf, jobMetaOf, jobsOf, lapsesShort, mailDraftOf, exportsKeptTitle, gigabytes, megabytes, documentsOwed, storeSize,
-    openFor, plainly, sendWords, shortDay, stamp, systemDotsOf, tellsOf, testMetaOf, testVerdict, versionLine,
+    bundleLineShown, openFor, plainly, sendWords, shortDay, stamp, systemDotsOf, tellsOf, testMetaOf, testVerdict, versionLine,
     namesOf, notMailedWords, providerHost,
     SENDING_HOW_HREF, SENDING_NOT_SET, blankSendDraft, importSkippedWords, mailboxSubmissionHost, sendDraftOf, sendingOutcomeWords, sendingRowsOf,
   } from "./words.js";
@@ -58,8 +59,8 @@
   /** @typedef {NonNullable<AdminView["users"]>[number]} Person */
   /** @typedef {AdminView["households"][number]} System */
 
-  /** @type {{ view: AdminView | null, fixtures: boolean, actorHasPassword: boolean, provenIntent: string, resumedResendPersonId: string | null, resumedAddress?: { personId: string, email: string } | null, resumedAdminPersonId?: string | null, draft: Draft, challenge: Challenge, reread: () => Promise<void>, spent: () => void, screenProblem: string | null, screenRefused: boolean, onretry: () => void }} */
-  let { view, fixtures, actorHasPassword, provenIntent, resumedResendPersonId, resumedAddress = null, resumedAdminPersonId = null, draft = $bindable(), challenge, reread, spent, screenProblem, screenRefused, onretry } = $props();
+  /** @type {{ view: AdminView | null, dismissBundleLine: () => unknown, fixtures: boolean, actorHasPassword: boolean, provenIntent: string, resumedResendPersonId: string | null, resumedAddress?: { personId: string, email: string } | null, resumedAdminPersonId?: string | null, draft: Draft, challenge: Challenge, reread: () => Promise<void>, spent: () => void, screenProblem: string | null, screenRefused: boolean, onretry: () => void }} */
+  let { view, dismissBundleLine, fixtures, actorHasPassword, provenIntent, resumedResendPersonId, resumedAddress = null, resumedAdminPersonId = null, draft = $bindable(), challenge, reread, spent, screenProblem, screenRefused, onretry } = $props();
 
   /* A panel whose read failed says so with a "try again" (#1442), as
      settings does on the phone (#1195): the whole screen is re-read, and a
@@ -95,10 +96,16 @@
 
   /* ── alerts: the four notices the desk stands first in its grid ───────── */
   /** @typedef {{ id: "rotation" | "locked" | "damaged" | "bundle", title: string, say: string }} Alert */
+  const BUNDLE_GUIDE = "https://github.com/tomlawesome/orbit/blob/main/docs/administrator-operations.md#exporting-a-recovery-bundle";
   const alerts = $derived.by(() => {
     /** @type {Alert[]} */
     const list = [];
     if (!view) return list;
+    /* #1508: the recovery-bundle line stands first, ahead of the other three. */
+    if (bundleLineShown(view)) {
+      list.push({ id: "bundle", title: "No recovery bundle exported",
+        say: "Without one, a lost encryption key takes every document and every encrypted detail with it, for good." });
+    }
     const rotation = view.rotation;
     if (rotation?.inProgress) {
       list.push({ id: "rotation", title: "Key rotation in progress", say: rotation.secondKeyLoaded
@@ -113,14 +120,17 @@
       list.push({ id: "damaged", title: "Damaged encrypted details",
         say: `${plural(view.metadata?.damagedValues ?? 0, "value")} failed the integrity check and can’t be recovered.` });
     }
-    if (view.recoveryBundle && !view.recoveryBundle.exported) {
-      list.push({ id: "bundle", title: "No recovery bundle exported",
-        say: "If the encryption key is lost with no bundle to recover it, every document is gone for good." });
-    }
     return list;
   });
   /** @type {Alert | null} */
   let reading = $state(null);
+  /* The sheet's dismiss is armed: said aloud by a status line, as settings says its own (#1508). */
+  let bundleArmed = $state(false);
+  /* When the alert goes, focus goes to the first section after the alerts, by its heading.
+     The sheet gives focus back to its opener as it closes, so this waits for that. */
+  const focusAfterBundleLine = () => {
+    tick().then(() => setTimeout(() => document.getElementById("ad-people-head")?.focus(), 0));
+  };
   let readingOpen = $state(false);
 
   /* ── the tells: failures further down the page, said at the top (#1071) ─ */
@@ -211,6 +221,8 @@
   async function resend() {
     const person = resendFor;
     if (!person) return;
+    /* #1959: never a POST with neither a password nor a live proof. */
+    if (!actorHasPassword && provenIntent !== "setup_link_issue") { openResend(person); return; }
     await issueSetupLink(person.id, resendDays, resendPassword, {
       card: resendCard, actorHasPassword, wake,
       landed: (answer) => {
@@ -219,6 +231,9 @@
         spent();
         if (delivery?.userId === person.id) delivery = { ...answer, userId: person.id };
       },
+      /* With no password the step-up proof is spent: close, so the next try
+         starts a fresh step-up; the wake says the refusal (#1633's shape). */
+      refused: () => { if (!actorHasPassword) { resendOpen = false; spent(); } },
     });
   }
 
@@ -676,6 +691,10 @@
   function resumeProvenErrand() {
     if (!view || resumedProof) return;
     resumedProof = true;
+    /* The desk resumes its own errand in its own band; this layout's sheets
+       are portalled out of its hidden column, so one opened here would cover
+       the desk's band with its scrim. */
+    if (!isPocket()) return;
     if (provenIntent === "local_user_create") inviteOpen = true;
     if (provenIntent === "system_create") { systemName = ""; systemOpen = true; }
     if (provenIntent === "setup_link_issue" && resumedResendPersonId) {
@@ -776,7 +795,7 @@
       {#if alerts.length}
         <section class="ad-alerts" aria-label="Alerts" data-ad="alerts">
           {#each alerts as alert, i (alert.id)}
-            <article class="p-card ad-alert" style:--i={2 + i} aria-labelledby="ad-alert-{alert.id}">
+            <article class="p-card ad-alert" class:warm={alert.id === "bundle"} style:--i={2 + i} aria-labelledby="ad-alert-{alert.id}">
               <h2 class="ad-alert-head" id="ad-alert-{alert.id}">
                 <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true">
                   <path d="M9 2.2 16.4 15H1.6L9 2.2Z"/><path d="M9 6.6v4.1"/><path d="M9 12.8v.05"/>
@@ -792,7 +811,7 @@
       <section class="p-card ad-card ad-flush" class:proposed={!view.failed.users && people.length <= 1} style:--i="3"
                id="ad-people" tabindex="-1" aria-labelledby="ad-people-head" data-ad="people" data-row-group>
         <div class="ad-cardhead">
-          <h2 class="p-caps" id="ad-people-head">People{#if view.users}<span class="p-count">{people.length}</span>{/if}</h2>
+          <h2 class="p-caps" id="ad-people-head" tabindex="-1">People{#if view.users}<span class="p-count">{people.length}</span>{/if}</h2>
           <button class="p-pill act-accent" onclick={openInvite}>invite someone</button>
         </div>
         {#if delivery?.sendError}
@@ -1291,14 +1310,16 @@
         damaged document is repaired by removing it and attaching it again. Counted as they’re encountered, so the number can
         grow as items are opened.</p>
     {:else if reading?.id === "bundle"}
-      <p class="p-prose ad-sheet-say">If the encryption key is ever lost with no recovery bundle to recover it, every
-        document, all encrypted metadata, and — once account addresses are encrypted — every stored address are gone for
-        good. Run <code>bash scripts/backup.sh</code> then <code>bash scripts/export-recovery-bundle.sh &lt;backup.tar&gt;</code> to make one.</p>
-      <p class="p-prose ad-sheet-say">Keep its two parts apart: the bundle file on storage separate from this instance, and
-        its passphrase in a password manager or on paper — never both together, because that separation is what keeps
-        anyone who gets hold of the file alone from being able to use it. This reappears after every encryption-key
-        rotation, because a bundle wrapped under the previous key can no longer recover the current one. “Exporting a
-        recovery bundle” in the administrator guide has the steps.</p>
+      <p class="p-prose ad-sheet-say">{reading.say}</p>
+      <p class="p-prose ad-sheet-say">Making one takes two commands, run on the server:</p>
+      <p class="p-prose ad-sheet-say"><code>bash scripts/backup.sh</code></p>
+      <p class="p-prose ad-sheet-say"><code>bash scripts/export-recovery-bundle.sh &lt;backup.tar&gt;</code></p>
+      <p class="p-prose ad-sheet-say">Keep the bundle file and its passphrase apart.</p>
+      <p class="p-prose ad-sheet-say"><a class="ad-link" href={BUNDLE_GUIDE} target="_blank" rel="noopener noreferrer">Exporting a recovery bundle, in the administrator guide</a></p>
+      <ArmButton label="dismiss" armedLabel="dismiss until the next key rotation" danger={false} class="act-warm"
+                 onarm={(on) => (bundleArmed = on)}
+                 onfire={() => { readingOpen = false; dismissBundleLine(); focusAfterBundleLine(); }} />
+      <p class="p-sub" role="status">{#if bundleArmed}Press again to dismiss the recovery bundle warning until the next key rotation.{/if}</p>
     {/if}
   </Sheet>
 
@@ -1814,6 +1835,9 @@
     color:var(--warm-text)}
   .ad-alert-head svg{flex:none;fill:none;stroke:var(--warm-text);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
   .ad-alert-say{margin:0 0 12px;color:var(--ink-mid)}
+  /* #1508: the recovery-bundle alert, first in the list, in the warm tokens: its rule and its heading. */
+  .ad-alert.warm{border-color:color-mix(in srgb, var(--warm) 55%, var(--line-soft));box-shadow:inset 3px 0 0 var(--warm)}
+  .ad-alert.warm .ad-alert-head{color:var(--warm-text)}
 
   .ad-foot{display:flex;flex-direction:column;gap:var(--p-pill-gap);padding:12px var(--p-gutter) 8px}
   .ad-strip{margin:24px 0 0;text-align:center;font:var(--p-type-caps)/1.6 var(--mono);letter-spacing:.1em;

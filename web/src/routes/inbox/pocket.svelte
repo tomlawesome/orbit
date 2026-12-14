@@ -5,6 +5,7 @@
   import { goto } from "$app/navigation";
   import { dismissReceipt, readInboxScreen, wordsOf } from "$lib/data/workspace.js";
   import { heldForSenderCheck, heldWords } from "$lib/data/inbox.js";
+  import { filedSource } from "$lib/data/filed-from.js";
   import { ago, agoLong, dayMonth } from "$lib/format.js";
   import { receiptWords } from "$lib/data/metadata-status.js";
   import FailedRow from "$lib/pocket/FailedRow.svelte";
@@ -298,7 +299,7 @@
                 <!-- The date first and the file name last, so the guard
                      trims the name (round 3 §1, R5). -->
                 <Row title={entry.title ?? "a filed item"} href={resolve(`/home?item=${encodeURIComponent(entry.itemId)}`)}
-                     meta="added {dayMonth(/** @type {string} */ (entry.filedAt))}{entry.sourceDocument ? ` · ${entry.sourceDocument}` : ""}">
+                     meta="added {dayMonth(/** @type {string} */ (entry.filedAt))} · {filedSource(entry)}">
                   {#snippet mark()}<span class="p-body {T_CLASS[entry.band] ?? 'ended'}"></span>{/snippet}
                 </Row>
               </div>

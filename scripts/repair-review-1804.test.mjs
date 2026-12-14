@@ -4,6 +4,7 @@ import { delimiter, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import { composeUpCalls, makeFixture, runRepair, runRepairBetweenPlanAndExecute, scratchDir } from "./repair-test-harness.mjs";
 
 // The inline review findings of 8dbebcb0, as recorded on #1804 (points 1-5, 7,
@@ -187,17 +188,14 @@ describe("#1804 review 9: who holds the lock", () => {
   it("the refusal names backup, restore and export", async () => {
     const targetDir = makeFixture();
     mkdirSync(join(targetDir, "backups"));
-    const holder = spawn("flock", ["-x", lockOf(targetDir), "sleep", "60"], { stdio: "ignore" });
-    const deadline = Date.now() + 10_000;
-    while (spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status === 0 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
+    const holder = spawn("flock", ["-x", lockOf(targetDir), "sleep", "infinity"], { stdio: "ignore", detached: true });
+    await until("the background flock to take the lock", () => spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
     try {
       const result = runRepair(targetDir, ["--execute", "--safe-only"], STOPPED);
       expect(result.status).toBe(4);
       expect(result.stderr).toContain("a backup, restore or export is running right now; wait for it to end, then re-run repair.");
     } finally {
-      holder.kill("SIGKILL");
+      try { process.kill(-holder.pid, "SIGKILL"); } catch { /* gone */ }
     }
   });
 });
@@ -228,11 +226,8 @@ describe("#1804: flock not on PATH", () => {
   it("the lock check is skipped: a held lock does not stop the start", async () => {
     const targetDir = makeFixture();
     mkdirSync(join(targetDir, "backups"));
-    const holder = spawn("flock", ["-x", lockOf(targetDir), "sleep", "60"], { stdio: "ignore" });
-    const deadline = Date.now() + 10_000;
-    while (spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status === 0 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
+    const holder = spawn("flock", ["-x", lockOf(targetDir), "sleep", "infinity"], { stdio: "ignore", detached: true });
+    await until("the background flock to take the lock", () => spawnSync("flock", ["-n", lockOf(targetDir), "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
     try {
       const noFlock = pathWithoutFlock();
       expect(spawnSync("bash", ["-c", "command -v flock"], { env: { PATH: noFlock } }).status).not.toBe(0);
@@ -240,7 +235,7 @@ describe("#1804: flock not on PATH", () => {
       expect(result.stdout).toContain("execute action=start-services resolves=services-not-running result=done");
       expect(composeUpCalls(result)).toHaveLength(1);
     } finally {
-      holder.kill("SIGKILL");
+      try { process.kill(-holder.pid, "SIGKILL"); } catch { /* gone */ }
     }
   });
 

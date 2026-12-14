@@ -38,6 +38,8 @@ export interface AuthenticatedSession {
     skyDriver: SkyDriver;
     planetSize: PlanetSize;
     importanceOfferDismissed: boolean;
+    /** When this user dismissed the "No recovery bundle exported" line (#1508), as an ISO time; null when never. */
+    recoveryBundleWarningDismissedAt?: string | null;
     /** The first-warning days from the reader's own preferences row; null with no row (#1462). */
     firstWarningDays?: number | null;
   };
@@ -348,6 +350,7 @@ export async function readSession(cookies: CookieReader, config: AuthConfig): Pr
       skyDriver: userPreferences.skyDriver,
       planetSize: userPreferences.planetSize,
       importanceOfferDismissed: userPreferences.importanceOfferDismissed,
+      recoveryBundleWarningDismissedAt: userPreferences.recoveryBundleWarningDismissedAt,
       firstWarningDays: userPreferences.firstWarningDays,
     })
     .from(sessions)
@@ -395,6 +398,9 @@ export async function readSession(cookies: CookieReader, config: AuthConfig): Pr
       skyDriver: record.skyDriver === "warning" ? "warning" : "due",
       planetSize: record.planetSize === "importance" ? "importance" : "cost",
       importanceOfferDismissed: record.importanceOfferDismissed === true,
+      recoveryBundleWarningDismissedAt: record.recoveryBundleWarningDismissedAt
+        ? new Date(record.recoveryBundleWarningDismissedAt).toISOString()
+        : null,
       firstWarningDays: record.firstWarningDays ?? null,
     },
   };

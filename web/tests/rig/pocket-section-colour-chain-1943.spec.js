@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { APP, RIG_EXPECT_MS, onPhone, signedIn } from "./a11y-support.js";
+import { afterSentRequests } from "./request-order-support.js";
 import { useFixtureScenes } from "../fidelity/pocket-states.js";
 
 /*
@@ -33,16 +34,12 @@ test("household editor (phone): two quick colour picks save in order and the las
   let releaseFirst = () => {};
   const firstHeld = new Promise((resolve) => { releaseFirst = () => resolve(undefined); });
   let writes = 0;
-  /** @type {(value?: unknown) => void} */
-  let secondSeen = () => {};
-  const second = new Promise((resolve) => { secondSeen = resolve; });
   await page.route("**/api/workspace/commands", async (route) => {
     const request = route.request();
     if (!isWrite(request)) return route.fallback();
     writes += 1;
     sent.push(homeColourOf(request));
     if (writes === 1) await firstHeld;
-    else secondSeen();
     return route.fallback();
   });
 
@@ -54,7 +51,9 @@ test("household editor (phone): two quick colour picks save in order and the las
   await expect.poll(() => sent.length, { timeout: RIG_EXPECT_MS }).toBe(1);
   await page.keyboard.press("ArrowRight"); // picks devices while the first save is in flight
   // Unchained, the second save is sent at once and `second` settles; chained, it waits for the first.
-  await Promise.race([second, page.waitForTimeout(1_000)]);
+  await expect(radio("devices")).toHaveAttribute("aria-checked", "true", { timeout: RIG_EXPECT_MS });
+  await afterSentRequests(page); // a later request has passed the route: an unchained second save would be seen by now
+  expect(writes, "the second save waits for the first").toBe(1);
   releaseFirst();
   await expect.poll(() => sent.length, { timeout: RIG_EXPECT_MS }).toBe(2);
 

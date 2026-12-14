@@ -48,10 +48,11 @@ export const sendWords = (reason) =>
         ? "the mail server refused the message, so nothing was sent"
         : "the message could not be sent";
 
-/** What a refused action means here, from the bounded code. @param {unknown} error */
-export function setupWords(error) {
+/** What a refused action means here, from the bounded code. @param {unknown} error @param {boolean} [hasPassword] */
+export function setupWords(error, hasPassword = true) {
   const code = /** @type {{ code?: string, message?: string }} */ (error)?.code;
-  if (code === "recent_authentication_required") return "that isn't your current password — nothing was created";
+  /* #1959: with no password none was typed, so none can be wrong: the server's own words. */
+  if (code === "recent_authentication_required") return hasPassword ? "that isn't your current password — nothing was created" : wordsOf(error);
   if (code === "too_many_attempts") return "too many attempts at once; try again shortly";
   if (code === "provider_handover_unreadable") {
     return "not started — Orbit could not hand you to your identity provider";
@@ -527,4 +528,21 @@ export function removalWords(error) {
   if (code === "recent_authentication_required") return "that isn't your current password — nothing was removed";
   if (code === "too_many_attempts") return "too many attempts at once; try again shortly";
   return wordsOf(error);
+}
+
+/**
+ * Whether the "No recovery bundle exported" line is drawn (#1508): no bundle
+ * is on record for the live key, and this administrator has not dismissed the
+ * warning since the last completed key rotation. A dismissal older than that
+ * rotation stops counting; with no rotation ever completed, any dismissal
+ * counts. Desk and phone both ask this, so they always agree.
+ * @param {{ recoveryBundle?: ?{ exported: boolean, rotationCompletedAt?: ?string }, user?: ?{ recoveryBundleWarningDismissedAt?: ?string } } | null | undefined} view
+ */
+export function bundleLineShown(view) {
+  const status = view?.recoveryBundle;
+  if (!status || status.exported) return false;
+  const dismissedAt = Date.parse(view?.user?.recoveryBundleWarningDismissedAt ?? "");
+  if (Number.isNaN(dismissedAt)) return true;
+  if (!status.rotationCompletedAt) return false;
+  return !(dismissedAt > Date.parse(status.rotationCompletedAt));
 }

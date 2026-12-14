@@ -84,7 +84,8 @@ kept), or put the folder back at its old path first. Without a terminal, or
 with `--plain`, it refuses and names the old path; run it again with
 `ORBIT_INSTALL_FOLDER_MOVED=recreate` to make the containers again from this
 folder, or put the folder back and update from there. Orbit never moves the
-folder for you. To do it by hand instead, run this from the new folder:
+folder for you. The same steps move an install to another disk. To do it by
+hand instead, run this from the new folder:
 
 ```sh
 docker compose --env-file .env-orbit up -d --force-recreate
@@ -140,46 +141,55 @@ covers identity providers.
 
 ## Optional document services
 
-The standard set-up already checks every upload for malware. Two more
-services are optional, because they need a lot of memory and Orbit works
-without them:
+The standard set-up already checks every upload for malware. One more
+service is optional, because it needs a lot of memory and Orbit works
+without it:
 
 - **Apache Tika**, a document text reader. With it, Orbit reads the text
   of uploaded and forwarded documents so it can suggest an item's details.
   It does not read text out of scanned images: that feature (OCR) is
   switched off.
-- **Ollama**, a private AI model server. With a model chosen, Orbit also
-  asks the model to suggest a document's provider, reference, type, cost, how
-  often it recurs and its dates, and checks the answer against its own
-  rules. Either way, nothing is added until you review it.
 
-To turn both on, add these lines to `.env-orbit`:
-
-```sh
-TIKA_URL=http://orbit-tika:9998
-# Choose a local model only after checking its size, licence and memory needs.
-OLLAMA_MODEL=<a-local-model-name>
-COMPOSE_PROFILES=processing,ai
-```
-
-`processing` turns on Tika and `ai` turns on Ollama; leave
-`COMPOSE_PROFILES` empty to run neither. Then start Orbit as usual with
-`docker compose --env-file .env-orbit up -d`.
-
-To turn them off again, empty `COMPOSE_PROFILES`, then stop and remove the
-two containers. Downloaded models stay in their volume:
+To turn it on or off, run the installer in the deployment directory and
+choose **Configure** (it runs as an update, with a backup first), or run
+`scripts/configure.sh --set-deployment-profile processing` (or `standard`
+to turn it off) and then update. Configure stops and removes Tika when you
+turn it off; after `configure.sh --set-deployment-profile standard` and the
+update, stop and remove it yourself:
 
 ```sh
-docker compose --env-file .env-orbit --profile processing --profile ai \
-  rm --stop --force orbit-tika orbit-ollama
+docker compose --env-file .env-orbit --profile processing \
+  rm --stop --force orbit-tika
 ```
 
-Neither service can be reached from outside the machine, and neither can
-reach the internet or the database. Ollama is limited to 2 CPUs and 6 GiB
-of memory by default, and Tika to 1 GiB.
+Tika cannot be reached from outside the machine, cannot reach the internet
+or the database, and is limited to 1 GiB of memory by default.
 
-Because Ollama cannot reach the internet, it cannot download a model
-itself. Set `OLLAMA_MODEL` first, then run the one-off helper, which
+### A deployment that already runs a local model
+
+Local models are not offered yet: neither the installer nor
+`scripts/configure.sh` turns one on. A deployment set up earlier with
+**Ollama**, a private AI model server (`COMPOSE_PROFILES=ai` or
+`processing,ai`, with `OLLAMA_MODEL` set), keeps it through every update.
+With its model, Orbit also asks the model to suggest a document's provider,
+reference, type, cost, how often it recurs and its dates, and checks the
+answer against its own rules; nothing is added until you review it. The
+installer's **Configure** can keep it or move the deployment to Standard or
+Document processing, which stops and removes the model server. Moved with
+`scripts/configure.sh --set-deployment-profile` instead, the model server
+keeps running after the update until you remove it (and so does Tika, if
+the deployment ran it and you chose `standard`: add `--profile processing`
+and `orbit-tika`):
+
+```sh
+docker compose --env-file .env-orbit --profile ai \
+  rm --stop --force orbit-ollama
+```
+
+Ollama cannot be reached from outside the machine, cannot reach the internet
+or the database, and is limited to 2 CPUs and 6 GiB of memory by default.
+Because it cannot reach the internet, it cannot download a model itself. To
+download the model that `OLLAMA_MODEL` names, run the one-off helper, which
 downloads the model and exits:
 
 ```sh
@@ -188,7 +198,18 @@ docker compose --env-file .env-orbit --profile ai-model-pull \
 ```
 
 [Private model server and its model pull](administrator-operations.md#private-model-server-and-its-model-pull)
-has the detail, including machines with no internet access.
+has the detail, including machines with no internet access. Downloaded
+models stay in their volume when the model server is removed.
+
+## Update
+
+Run `./update.sh` in the deployment directory and choose **Update**. From a
+terminal it first shows the folder, the version installed, the version it
+will install and where the backup goes, and asks before it changes anything.
+It then takes a backup and checks it, installs the new version, checks that
+Orbit is healthy, and puts the old version back by itself if it is not.
+[Upgrades and backups](upgrades-and-backups.md#update) has the detail,
+including what to do if putting the old version back cannot finish.
 
 ## Before the first real use
 

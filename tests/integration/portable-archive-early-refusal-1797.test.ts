@@ -112,7 +112,9 @@ function gatedBody(bytes: Uint8Array, gateAt: number) {
   return { body, stats, open: release };
 }
 
+/* The early check ends silently when it does not refuse, so "it did not refuse" has no later event to wait for: a window is all there is (#2039 escape, listed on the issue). */
 const PENDING = Symbol("pending");
+// eslint-disable-next-line no-restricted-syntax -- the early check ends silently when it does not refuse, so a real window is all there is (#2039 escape)
 const within = <T>(promise: Promise<T>, ms: number) => Promise.race([promise, new Promise<typeof PENDING>((resolve) => setTimeout(() => resolve(PENDING), ms))]);
 
 /** Posts the import as a gated upload, and says where P is in the request body. */
@@ -143,8 +145,8 @@ describe("#1797 test 9: the early refusal and the final refusal are the same ref
     setQuota(25 * MIB);
 
     const gated = await gatedImport(early, file);
-    const answered = await within(gated.response, 60_000);
-    expect(answered, "the refusal was answered while the rest of the body was unsent").not.toBe(PENDING);
+    // The gate is still shut, so an answer now is the early one: the refusal was answered while the rest of the body was unsent (the test's own limit ends the wait if none comes).
+    const answered = await gated.response;
     const earlyResponse = answered as Response;
     const pulledAtAnswer = gated.stats.pulledBytes;
     const earlyError = await errorOf(earlyResponse);
@@ -194,8 +196,8 @@ describe("#1797 test 11: an early refusal leaves nothing behind", () => {
     setQuota(25 * MIB);
 
     const gated = await gatedImport(target, file);
-    const answered = await within(gated.response, 60_000);
-    expect(answered, "the refusal was answered while the rest of the body was unsent").not.toBe(PENDING);
+    // The gate is still shut, so an answer now is the early one: the refusal was answered while the rest of the body was unsent (the test's own limit ends the wait if none comes).
+    const answered = await gated.response;
     expect((answered as Response).status).toBe(413);
 
     expect(uploadTemporaryFiles(), "the partly stored upload is removed").toEqual([]);
@@ -210,6 +212,7 @@ async function openImportRow(target: IntegrationFixture, renewedMinutesAgo: numb
   const [row] = await getDb().insert(portableArchiveImports).values({
     householdId: target.household.id,
     actorUserId: target.users.owner.id,
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     startedAt: new Date(Date.now() - renewedMinutesAgo * 60_000),
     finishedAt: null,
     createdSectionIds: [],
@@ -288,8 +291,8 @@ describe("#1823 A-F9 / SEC-A-S1: only an unfinished import row turns the early r
     await getDb().update(portableArchiveImports).set({ finishedAt: new Date(Date.now() - 60_000), outcome }).where(eq(portableArchiveImports.id, finishedId));
 
     const gated = await gatedImport(target, file);
-    const answered = await within(gated.response, 60_000);
-    expect(answered, "the early refusal was answered while the rest of the body was unsent").not.toBe(PENDING);
+    // The gate is still shut, so an answer now is the early one: the early refusal was answered while the rest of the body was unsent (the test's own limit ends the wait if none comes).
+    const answered = await gated.response;
     const response = answered as Response;
     const error = await errorOf(response);
     gated.open();

@@ -12,8 +12,13 @@ import { describe, expect, it } from "vitest";
 const file = join(dirname(fileURLToPath(import.meta.url)), "release-metadata-patterns.sh");
 const SHELLS = ["sh", "bash"];
 
+/* A clean environment: the dump below reads every ORBIT_* variable, and CI
+   exports its own (some with values over several lines, which `set` prints
+   differently under sh and bash), so an inherited one must not count. */
 function run(shell, script) {
-  const result = spawnSync(shell, ["-c", script], { encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
+  const result = spawnSync(shell, ["-c", script], {
+    encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL", env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+  });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 

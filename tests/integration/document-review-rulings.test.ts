@@ -86,7 +86,7 @@ describe(`the review rulings ${NEEDS_POPPLER}`, () => {
   }, 60_000);
 
   popplerIt.each([
-    ["timeout", `/bin/sleep 5`, { wallMs: 400 }],
+    ["timeout", `exec /bin/sleep infinity`, { wallMs: 400 }],
     ["memory", `/bin/echo "std::bad_alloc" 1>&2\nexit 1`, {}],
     ["crash", `ulimit -c 0\nkill -SEGV $$`, {}],
   ] as const)("a busy-host stop of pdfinfo (%s) during the background job leaves the job to be retried, not completed with nothing drawn and no count", async (_stop, body, limits) => {
@@ -124,7 +124,7 @@ describe(`the review rulings ${NEEDS_POPPLER}`, () => {
     gate.hold = new Promise<void>((resolve) => { release = resolve; });
     gate.reached = reached;
     const slice = (await previewWorker()).runPreviewWorkerOnce();
-    await Promise.race([holding, new Promise((resolve) => setTimeout(resolve, 15_000))]);
+    await holding;
     expect((await previewJobs(documentId)).at(-1)!.status).toBe("processing");
 
     // The restore commits while the job is still processing.

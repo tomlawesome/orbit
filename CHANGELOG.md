@@ -4,6 +4,12 @@ What changed in each Orbit release, for the people who run and use it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- An install on v0.3.8 updates to v0.3.10 first, then to the new release: the installer refuses the direct update before changing anything and gives the command, `ORBIT_VERSION=v0.3.10 ./update.sh` (#2113).
+
 ## [0.3.10] - 2026-12-03
 
 ### Added

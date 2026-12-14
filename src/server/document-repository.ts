@@ -27,7 +27,7 @@ import {
 import { canAccessHouseholdDocuments, canManageDocumentDeletion } from "@/server/documents/authorization";
 import { scannerRecoveryDelayMs } from "@/server/documents/staging";
 import { classifyScan, documentScanCodes, type ScanClassification } from "@/server/documents/scan-outcome";
-import { alertScannerUnavailable } from "@/server/document-maintenance/scanner-health";
+import { alertScannerUnavailableFromUpload } from "@/server/document-maintenance/scanner-health";
 import { validUuid } from "@/lib/uuid";
 import { findHouseholdAccess } from "@/server/workspace-access";
 import { metadataLockedError, openMetadataReader, openMetadataWriter, type MetadataCipher } from "@/server/metadata/fields";
@@ -40,7 +40,7 @@ import { enqueuePreviewJob, enqueuePreviewJobIfIncomplete, notifyPreviewWorker }
  * waiting: the alert is not awaited, and any failure is logged, never thrown.
  */
 function alertScannerUnavailableInBackground(occurredAt: Date): void {
-  void alertScannerUnavailable(occurredAt).catch(() => {
+  void alertScannerUnavailableFromUpload(occurredAt).catch(() => {
     log.warn({
       event: "delivery.smtp",
       state: "degraded",

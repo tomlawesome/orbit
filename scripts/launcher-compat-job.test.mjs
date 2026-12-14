@@ -5,7 +5,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { jobBlock as readJob } from "./test-support/gitlab-ci.mjs";
+import { OTHER_EVENTS, BATCH_EVENTS, evaluate, verdictOf } from "./test-support/ci-simulate.mjs";
+import { effectiveRules, jobBlock as readJob } from "./test-support/gitlab-ci.mjs";
 
 // #819: GitHub stopped receiving pull requests after the mirror flip (#801),
 // so .github/workflows/launcher-install-compat.yml never ran again. The check
@@ -162,8 +163,9 @@ describe("launcher install compatibility gate", () => {
     // Since #1608 the release branches sit in their own list (build_launcher)
     // and dev and main in the other (build_launcher_branch); together they
     // still name every delivery branch with no `changes:` clause.
+    // #2066: the hotfix-preview skip sits right after *batch_intake_skip.
     expect(rules).toMatch(
-      /\.launcher_release_rules: &launcher_release_rules\n {2}- !reference \[\.dev-landing, job_rule\]\n {2}- !reference \[\.backmerge-skip, job_rule\]\n {2}- \*batch_intake_skip\n {2}- \*not_on_main_push\n {2}- \*not_scheduled\n {2}- if: \$CI_COMMIT_BRANCH == "preview" \|\| \$CI_COMMIT_BRANCH =~ \/\^hotfix\\\/\/\n/u,
+      /\.launcher_release_rules: &launcher_release_rules\n {2}- !reference \[\.dev-landing, job_rule\]\n {2}- !reference \[\.backmerge-skip, job_rule\]\n {2}- \*batch_intake_skip\n {2}- \*hotfix_preview_skip\n {2}- \*not_on_main_push\n {2}- \*not_scheduled\n {2}- if: \$CI_COMMIT_BRANCH == "preview" \|\| \$CI_COMMIT_BRANCH =~ \/\^hotfix\\\/\/\n/u,
     );
     expect(rules).toMatch(
       /- if: \$CI_COMMIT_BRANCH == "dev" \|\| \$CI_COMMIT_BRANCH == "main"\n {2}- if: \$CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"\n {2}- if: \$CI_PIPELINE_SOURCE == "merge_request_event"\n/u,
@@ -252,12 +254,14 @@ describe("launcher install compatibility gate", () => {
     expect(buildLauncherJob).toContain("rules: *launcher_release_rules");
     // #1727 D-F2: the branch build's rules are its own list now, ending in the
     // shared anchor (asserted in the describe block below).
-    expect(branchJob).toMatch(/\n {2}rules:\n(?: {4}- [^\n]*\n)*? {4}- \*launcher_branch_rules\n/u);
+    // An entry may run over several lines (a `changes:` list, a `variables:` mapping, #1231).
+    expect(branchJob).toMatch(/\n {2}rules:\n(?: {4}- [^\n]*\n(?: {5,}[^\n]*\n)*)*? {4}- \*launcher_branch_rules\n/u);
     // The branch list opens by refusing the release branches, so the two
     // builds never both run, and compat (release list, then branch list)
     // runs wherever one of them does.
+    // #2066: the hotfix-preview skip sits right after *batch_intake_skip.
     expect(launcherCompatRules()).toMatch(
-      /\.launcher_branch_rules: &launcher_branch_rules\n {2}- !reference \[\.dev-landing, job_rule\]\n {2}- !reference \[\.backmerge-skip, job_rule\]\n {2}- \*batch_intake_skip\n {2}- \*not_on_main_push\n {2}- \*not_scheduled\n {2}- if: \$CI_COMMIT_BRANCH == "preview" \|\| \$CI_COMMIT_BRANCH =~ \/\^hotfix\\\/\/\n {4}when: never\n/u,
+      /\.launcher_branch_rules: &launcher_branch_rules\n {2}- !reference \[\.dev-landing, job_rule\]\n {2}- !reference \[\.backmerge-skip, job_rule\]\n {2}- \*batch_intake_skip\n {2}- \*hotfix_preview_skip\n {2}- \*not_on_main_push\n {2}- \*not_scheduled\n {2}- if: \$CI_COMMIT_BRANCH == "preview" \|\| \$CI_COMMIT_BRANCH =~ \/\^hotfix\\\/\/\n {4}when: never\n/u,
     );
     // compat waits for whichever build ran; it fetches that build's archive
     // itself rather than through `needs:` (#1738 D-S2/D-S4).
@@ -336,7 +340,9 @@ describe("upgrade_cell_launcher job (#1666)", () => {
     const job = cellJob();
     expect(job).toMatch(/- job: build_launcher\n\s*artifacts: true\n/u);
     expect(job).toMatch(/- job: classify\n\s*artifacts: true\n/u);
-    expect(job).toMatch(/- job: build_image\n\s*artifacts: true\n/u);
+    expect(job).toMatch(/- job: build_image\n\s*artifacts: true\n\s*optional: true\n/u);
+    // #2063: a push to preview or hotfix/* has build_image_release instead.
+    expect(job).toMatch(/- job: build_image_release\n\s*artifacts: true\n\s*optional: true\n/u);
     expect(code(job)).toContain(".orbit-launcher-artifacts/orbit-launcher_linux_amd64.tar.gz");
     expect(code(job)).toMatch(/ORBIT_LAUNCHER_LIVE_BINARY[:=]\s*"?\$?\{?CI_PROJECT_DIR\}?\/\.orbit-launcher-bin\/orbit-launcher/u);
   });
@@ -548,15 +554,6 @@ describe("upgrade_cell_launcher job (#1666)", () => {
 // build is admitted where it is built, not by loosening the consumer.
 describe("launcher build runs wherever upgrade_cell_launcher runs (#1727 D-F2, D-F5)", () => {
   const previewMr = '- if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"';
-  const branchJob = () => jobBlock("build_launcher_branch", "\nlauncher_install_compat:");
-  // The entries of the job's own `rules:` list, each with its continuation lines.
-  const ruleEntries = (job) => {
-    const start = job.indexOf("\n  rules:\n");
-    expect(start, "inline rules: list on build_launcher_branch").toBeGreaterThan(-1);
-    const rest = job.slice(start + "\n  rules:\n".length);
-    const body = rest.split("\n").filter((l, i, all) => all.slice(0, i + 1).every((x) => /^ {4}/u.test(x) || x === ""));
-    return body.join("\n").split(/\n(?= {4}- )/u).map((e) => e.trim());
-  };
   const cellRules = () => {
     const job = jobBlock("upgrade_cell_launcher", "\n# Live evidence");
     const start = job.indexOf("\n  rules:\n");
@@ -564,28 +561,32 @@ describe("launcher build runs wherever upgrade_cell_launcher runs (#1727 D-F2, D
     return job.slice(start, end);
   };
 
+  // #1231 amendment 2 E: the rule for a merge request into preview is one of the
+  // rehearsal's three, written once and shared with build_image and
+  // publish_rehearsal, so it may sit in a shared list rather than in this job's own
+  // rules. What is checked is what GitLab would do, rule by rule, not where the text is.
+  const templates = ["dev-landing-v1-ci-template.yml", "backmerge-skip-v1-ci-template.yml"].map((name) =>
+    readFileSync(new URL(`./test-support/fixtures/${name}`, import.meta.url), "utf8"),
+  );
+  const branchRules = () => effectiveRules("build_launcher_branch", gitlabCi, templates);
+  const taken = (env) =>
+    branchRules().find((rule) => (rule.if === undefined || evaluate(rule.if, env)) && !(rule.changes && env.EMPTY_DIFF === "true"));
+
   it("build_launcher_branch admits a merge request into preview before the shared anchor, without manual or changes", () => {
-    const entries = ruleEntries(branchJob());
-    const mr = entries.findIndex((e) => e.startsWith(previewMr));
-    const anchor = entries.findIndex((e) => e === "- *launcher_branch_rules");
-    expect(mr, "preview merge-request rule in build_launcher_branch's own rules").toBeGreaterThan(-1);
-    expect(anchor, "*launcher_branch_rules entry").toBeGreaterThan(-1);
-    expect(mr).toBeLessThan(anchor);
-    expect(entries[mr]).not.toMatch(/when:\s*manual/u);
-    expect(entries[mr]).not.toMatch(/when:\s*never/u);
-    expect(entries[mr]).not.toMatch(/changes:/u);
+    // With the diff empty no `changes:` rule can match, so the rule that takes the event is the target rule itself.
+    const rule = taken({ ...OTHER_EVENTS.mrIntoPreview, EMPTY_DIFF: "true" });
+    expect(rule, "a rule takes a merge request into preview").toBeDefined();
+    expect(rule.if).toMatch(/"preview"/u);
+    expect(rule.when ?? "on_success").toBe("on_success");
+    expect(rule.changes).toBeFalsy();
+    expect(verdictOf(branchRules(), { ...OTHER_EVENTS.mrIntoPreview, EMPTY_DIFF: "true" })).toBe("run");
   });
 
   it("the backmerge and batch-intake skips come first, before the preview merge-request rule", () => {
-    const entries = ruleEntries(branchJob());
-    const mr = entries.findIndex((e) => e.startsWith(previewMr));
-    const backmerge = entries.indexOf("- !reference [.backmerge-skip, job_rule]");
-    const intake = entries.indexOf("- *batch_intake_skip");
-    expect(backmerge, "backmerge-skip").toBeGreaterThan(-1);
-    expect(intake, "batch_intake_skip").toBeGreaterThan(-1);
-    expect(mr).toBeGreaterThan(-1);
-    expect(backmerge).toBeLessThan(mr);
-    expect(intake).toBeLessThan(mr);
+    expect(verdictOf(branchRules(), { ...OTHER_EVENTS.mrIntoPreview, BACKMERGE_EMPTY: "true" })).toBe("never");
+    expect(verdictOf(branchRules(), { ...OTHER_EVENTS.backMergeMainIntoPreviewEmpty, BACKMERGE_EMPTY: "true" })).toBe("never");
+    expect(verdictOf(branchRules(), { ...BATCH_EVENTS.mrIntoBatchA, BATCH_INTAKE: "true" })).toBe("never");
+    expect(verdictOf(branchRules(), { ...BATCH_EVENTS.mrFromDevIntoBatchA, BATCH_INTAKE: "true" })).toBe("never");
   });
 
   it("the shared .launcher_branch_rules anchor gains no preview merge-request rule, and compat keeps its rules", () => {
@@ -607,11 +608,10 @@ describe("launcher build runs wherever upgrade_cell_launcher runs (#1727 D-F2, D
     expect(cell).toContain(previewMr);
     expect(cell).toContain(String.raw`- if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//`);
 
-    // Merge request into preview: build_launcher_branch's own rule.
-    const entries = ruleEntries(branchJob());
-    const mr = entries.find((e) => e.startsWith(previewMr));
+    // Merge request into preview: a build_launcher_branch rule that runs the job outright.
+    const mr = taken({ ...OTHER_EVENTS.mrIntoPreview, EMPTY_DIFF: "true" });
     expect(mr, "build_launcher_branch rule for the preview merge request").toBeDefined();
-    expect(mr).not.toMatch(/when:\s*manual/u);
+    expect(mr.when ?? "on_success").toBe("on_success");
 
     // Push to hotfix/*: build_launcher, through .launcher_release_rules.
     expect(jobBlock("build_launcher", "\nbuild_launcher_branch:")).toContain("rules: *launcher_release_rules");

@@ -348,14 +348,22 @@ describe("orbit configure against the captured bash runs", () => {
     expect(existsSync(envPath) ? readFileSync(envPath, "utf8") : null).toBe(bash.env);
   });
 
-  it.each([["profile invalid preset", ["--set-deployment-profile", "bogus"]], ["profile ai without model", ["--set-deployment-profile", "ai"]]] as const)(
-    "%s is a usage error (exit 2) that writes nothing",
-    (name, args) => {
-      const bash = golden<CapturedRun>(name);
-      const dir = makeEngineFixture();
-      const run = runCli(dir, [...args]);
-      expect(run.status).toBe(bash.result.status);
-      expect(existsSync(join(dir, ENVIRONMENT_FILE_NAME))).toBe(bash.env !== null);
-    },
-  );
+  it("profile invalid preset is a usage error (exit 2) that writes nothing", () => {
+    const bash = golden<CapturedRun>("profile invalid preset");
+    const dir = makeEngineFixture();
+    const run = runCli(dir, ["--set-deployment-profile", "bogus"]);
+    expect(run.status).toBe(bash.result.status);
+    expect(existsSync(join(dir, ENVIRONMENT_FILE_NAME))).toBe(bash.env !== null);
+  });
+
+  // #1999 supersedes the bash parity here: ai with no model, which bash called a usage error (exit 2), is now refused
+  // first as a local-model profile (exit 1, the one line), and still writes nothing.
+  it("profile ai without model is refused as a local-model profile (#1999, not the bash usage error) and writes nothing", () => {
+    const bash = golden<CapturedRun>("profile ai without model");
+    const dir = makeEngineFixture();
+    const run = runCli(dir, ["--set-deployment-profile", "ai"]);
+    expect(run.status).toBe(1);
+    expect(message(run.stderr)).toBe("local-model profiles are not offered yet; choose standard or processing.");
+    expect(existsSync(join(dir, ENVIRONMENT_FILE_NAME))).toBe(bash.env !== null);
+  });
 });

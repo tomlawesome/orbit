@@ -188,6 +188,7 @@ describe("local document storage", () => {
       vi.useRealTimers();
     }
     // Real time lets any timer-driven cleanup (file removal, handle close) finish before the verdict.
+    // eslint-disable-next-line no-restricted-syntax -- quiet window on real file I/O after the fake clock ends: no event says timer-driven cleanup is done (#2039 escape)
     await new Promise((resolve) => setTimeout(resolve, 500));
     const seen = outcome;
     const seenFailure = failure;
@@ -292,6 +293,7 @@ describe("sweeping abandoned temporary files (#1316 PR1-10)", () => {
   async function plant(path: string, ageMs: number): Promise<void> {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, "unfinished write");
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     const when = new Date(Date.now() - ageMs);
     await utimes(path, when, when);
   }

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { ACTIONS, runOwner } from "./repair-owner-fixtures.mjs";
-import { UID, privShims, realTool } from "./repair-priv-shims.mjs";
+import { UID, expectShimEnded, privShims, realTool } from "./repair-priv-shims.mjs";
 import { composeUpCalls, makeFixture, scratchDir } from "./repair-test-harness.mjs";
 
 // #1915 (held items, repair.sh): O-F8/O-F10 leftover discards cleared on an empty dangerous batch, O-S1 a recovery
@@ -84,6 +84,7 @@ exec '${realTool("rm")}' "$@"`;
     const original = join(targetDir, ".orbit-install-staging.abc123", "rollback", "original");
     mkdirSync(original, { recursive: true, mode: 0o700 });
     for (const dir of [join(targetDir, ".orbit-install-staging.abc123"), join(targetDir, ".orbit-install-staging.abc123", "rollback"), original]) chmodSync(dir, 0o700);
+    writeFileSync(join(original, "..", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
     writeFileSync(join(original, ".env-orbit"), "APP_URL=https://orbit.old-good-state.internal\nCOMPOSE_PROJECT_NAME=repairtest\n", { mode: 0o600 });
     writeFileSync(join(original, "docker-compose.yml"), "services:\n  orbit-app:\n    image: old-good\n");
     writeFileSync(join(targetDir, "docker-compose.mail.yml"), "services: {}\n");
@@ -106,6 +107,7 @@ describe("#1915 O-S2: discard_staging_root counts a timed-out rename that landed
     const original = join(targetDir, name, "rollback", "original");
     mkdirSync(original, { recursive: true, mode: 0o700 });
     for (const dir of [join(targetDir, name), join(targetDir, name, "rollback"), original]) chmodSync(dir, 0o700);
+    writeFileSync(join(original, "..", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
     writeFileSync(join(original, ".env-orbit"), "APP_URL=https://orbit.old-good-state.internal\nCOMPOSE_PROJECT_NAME=repairtest\n", { mode: 0o600 });
     writeFileSync(join(original, "docker-compose.yml"), "services:\n  orbit-app:\n    image: old-good\n");
     writeFileSync(join(targetDir, "docker-compose.mail.yml"), "services: {}\n");
@@ -118,6 +120,7 @@ describe("#1915 O-S2: discard_staging_root counts a timed-out rename that landed
     const shims = privShims(folder.targetDir, { variant: { kind: "run-then-stop", match: "*mv*-n*-T*orbit-install-staging*" } });
     try {
       const result = runOwner(folder.targetDir, { shims, state: folder.state, env: LIMIT, capSeconds: 40 });
+      expectShimEnded(shims, Number(LIMIT.ORBIT_REPAIR_OWNER_STEP_TIMEOUT));
       expect(shims.setprivCalls().some((line) => /mv\s+-n\s+-T/u.test(line)), "the owner's rename never ran").toBe(true);
       expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
       expect(result.stdout, `the landed rename was reported failed:\n${result.stderr.slice(0, 1500)}`).not.toContain(FAILED);
@@ -133,6 +136,7 @@ describe("#1915 O-S2: discard_staging_root counts a timed-out rename that landed
     const shims = privShims(folder.targetDir, { variant: { kind: "stop", match: "*mv*-n*-T*orbit-install-staging*" } });
     try {
       const result = runOwner(folder.targetDir, { shims, state: folder.state, env: LIMIT, capSeconds: 40 });
+      expectShimEnded(shims, Number(LIMIT.ORBIT_REPAIR_OWNER_STEP_TIMEOUT));
       expect(result.stdout).not.toContain(DONE);
       expect(names(folder.targetDir, ".orbit-install-staging.")).toEqual([STAGING]);
     } finally {
@@ -149,6 +153,7 @@ describe("#1915 O-R2: a config-rollback restore whose rename timed out but lande
     const shims = privShims(targetDir, { variant: { kind: "run-then-stop", match: "*mv*-fT*" } });
     try {
       const result = runOwner(targetDir, { shims, state, env: LIMIT, capSeconds: 40 });
+      expectShimEnded(shims, Number(LIMIT.ORBIT_REPAIR_OWNER_STEP_TIMEOUT));
       expect(shims.setprivCalls().some((line) => /mv\s+-fT/u.test(line)), "the owner's mv was never run").toBe(true);
       expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
       expect(result.stdout, `the landed restore was reported failed:\n${result.stderr.slice(0, 1500)}`).not.toContain(action.done.replace("result=done", "result=failed"));
@@ -165,6 +170,7 @@ describe("#1915 O-R2: a config-rollback restore whose rename timed out but lande
     const shims = privShims(targetDir, { variant: { kind: "stop", match: "*mv*-fT*" } });
     try {
       const result = runOwner(targetDir, { shims, state, env: LIMIT, capSeconds: 40 });
+      expectShimEnded(shims, Number(LIMIT.ORBIT_REPAIR_OWNER_STEP_TIMEOUT));
       expect(result.stdout).not.toContain(action.done);
     } finally {
       shims.cleanup();
@@ -180,6 +186,7 @@ describe("#1915 SEC-O3: discard_staging_root's messages clean the names", () => 
     const original = join(targetDir, staging, "rollback", "original");
     mkdirSync(original, { recursive: true, mode: 0o700 });
     for (const dir of [join(targetDir, staging), join(targetDir, staging, "rollback"), original]) chmodSync(dir, 0o700);
+    writeFileSync(join(original, "..", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
     writeFileSync(join(original, ".env-orbit"), "APP_URL=https://orbit.old-good-state.internal\nCOMPOSE_PROJECT_NAME=repairtest\n", { mode: 0o600 });
     writeFileSync(join(original, "docker-compose.yml"), "services:\n  orbit-app:\n    image: old-good\n");
     writeFileSync(join(targetDir, "docker-compose.mail.yml"), "services: {}\n");

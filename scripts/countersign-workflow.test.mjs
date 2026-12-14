@@ -287,11 +287,13 @@ describe("countersign workflow: evidence window from the tag date", () => {
     expect(run.value).toBe("7");
   });
 
-  it("refuses a lightweight tag (no tagger date) with an ::error:: naming the tag, and sets no window", () => {
+  it("accepts a lightweight tag (no tagger date): window stays 7, with a ::notice:: naming the tag and no ::error::", () => {
     const run = runWindow({ kind: "lightweight" });
-    expect(run.status).toBe(1);
-    expect(run.stdout + run.stderr).toMatch(/::error::[^\n]*v0\.3\.0/);
-    expect(run.value).toBeNull();
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.value).toBe("7");
+    const out = run.stdout + run.stderr;
+    expect(out).toMatch(/::notice::[^\n]*v0\.3\.0/);
+    expect(out).not.toContain("::error::");
   });
 
   it("refuses when the tag date cannot be read (no such tag), naming the tag, and sets no window", () => {
@@ -330,11 +332,25 @@ describe("countersign workflow: evidence window from the tag date", () => {
 // D-S6 43a addendum 1, item 2: the verifier's bytes are pinned again, so an
 // unreviewed edit to it fails a test. The hash is of the final verifier and is
 // filled in as the last step of the build; until then this fails by design.
-const VERIFIER_SHA256 = "4728d0819ba9595fdb33e1137c829ba95fddb6b20fb6af072ff9f52c6d10aabc";
+const VERIFIER_SHA256 = "ecf7787c9d25516f8ad1b9ef4bea7ba7a6cbb2002f0b1555e7e127962d25094b";
 
 describe("the shared verifier's byte pin (D-S6 43a addendum 1)", () => {
   it("pins scripts/ci/verify-validation-evidence.sh by sha256", () => {
     const bytes = readFileSync(new URL("./ci/verify-validation-evidence.sh", import.meta.url));
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(VERIFIER_SHA256);
+  });
+});
+
+// #1231 amendment 2, G: the rule for which public key a verifier trusts moved
+// out of the byte-pinned verifier into this sourced helper, so the helper's
+// bytes are pinned the same way: an unreviewed edit to it fails a test. The
+// build that last edits the helper re-pins both hashes, and that is the only
+// edit to this file it may make.
+const TRUST_HELPER_SHA256 = "6dabb1f1077a48a5db327cdfb601dd876c0b3620a5bcb40d690fbaf48b4709ff";
+
+describe("the trusted-key helper's byte pin (#1231 amendment 2 G)", () => {
+  it("pins scripts/ci/lib-trusted-key.sh by sha256", () => {
+    const bytes = readFileSync(new URL("./ci/lib-trusted-key.sh", import.meta.url));
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe(TRUST_HELPER_SHA256);
   });
 });

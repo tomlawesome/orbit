@@ -319,9 +319,9 @@ test("a pick on Home's row survives a reload and recolours the planets, the Add 
     await expect(chooser.getByRole("radio", { name: "Devices", exact: true })).toHaveAttribute("data-opt", "devices");
   });
 
-  await test.step("the Settings preview wears the same colour as home", async () => {
+  await test.step("the Settings preview is the example sky (#2078): it wears the example's own colours, not the household's pick", async () => {
     await signedIn("/settings", "rest")(page);
-    await expectWearing(page, previewPlanet(page, "i-gutter"), "vehicles");
+    await expectWearing(page, previewPlanet(page, "i-gutter"), "home");
     await expectWearing(page, previewPlanet(page, "i-mot"), "vehicles");
   });
 });

@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PROCESS_TEST_TIMEOUT_MS } from "../process-budget.mjs";
+import { PROCESS_TEST_TIMEOUT_MS, processWatchdog } from "../process-budget.mjs";
 
 // Each test runs the real script under bash; budget in scripts/process-budget.mjs.
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
@@ -45,21 +45,18 @@ function run(extraEnv, { baseUrl = true } = {}) {
     const child = spawn("bash", [script], { env, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
-    let killed = false;
+    // Today's single limit (SHORT_DEADLINE_MS) as both deadlines, so none is lowered.
+    const watchdog = processWatchdog({ label: "get-orbit-preview.sh", kill: () => child.kill("SIGKILL"), idleMs: SHORT_DEADLINE_MS, ceilingMs: SHORT_DEADLINE_MS });
     child.stdout.on("data", (c) => (stdout += c));
     child.stderr.on("data", (c) => (stderr += c));
-    const timer = setTimeout(() => {
-      killed = true;
-      child.kill("SIGKILL");
-    }, SHORT_DEADLINE_MS);
     child.on("error", (e) => {
-      clearTimeout(timer);
+      watchdog.stop();
       reject(e);
     });
     child.on("close", (status) => {
-      clearTimeout(timer);
-      if (killed) {
-        reject(new Error(`get-orbit-preview.sh did not exit within ${SHORT_DEADLINE_MS}ms\n${stdout}\n${stderr}`));
+      watchdog.stop();
+      if (watchdog.reason) {
+        reject(watchdog.error({ stdout, stderr }));
         return;
       }
       child.stdin.destroy();

@@ -5,6 +5,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 import { CREDITS, FONTS, SIDECARS } from "../../web/src/lib/about/credits.js";
 import { creditsView, librariesOf, licencePartsOf, sidecarVersionOf, slug, spdxUrl } from "../../web/src/lib/about/group.js";
 
@@ -115,7 +117,7 @@ describe("creditsView (#1256)", () => {
        compiled for the server here, written to a temporary folder, and
        rendered with the stand-in's entry. */
     const web = createRequire(path.resolve(import.meta.dirname, "../../web/package.json"));
-    const { compile } = web("svelte/compiler");
+    const compile = await svelteCompile({ recipes: ["named"] });
     const { render } = web("svelte/server");
     const groupUrl = pathToFileURL(path.resolve(import.meta.dirname, "../../web/src/lib/about/group.js")).href;
     const serverUrl = pathToFileURL(web.resolve("svelte/internal/server")).href;

@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
 
 import { APP, door, onPhone, signedIn } from "./a11y-support.js";
+import { installClock, playWhile, waitFor } from "./clock-support.js";
+
+/** Each test signs in on a clocked page and then reaches the renew card, longer than the rig's RIG_TEST_MS on a loaded runner. */
+const RENEW_TEST_MS = 90_000;
+
+/** How long the newcomer arrival may take to reach its URL on a busy runner; value unchanged by #2039, its own reason not recorded. */
+const ARRIVAL_URL_MS = 30_000;
 
 /** @typedef {import("@playwright/test").Page} Page */
 /** @typedef {import("@playwright/test").Locator} Locator */
@@ -19,6 +26,20 @@ import { APP, door, onPhone, signedIn } from "./a11y-support.js";
  */
 test.use({ baseURL: APP });
 
+/* #1964 step 3: the card is reached through the page's own timers (the
+   approval poll asks every 2 s, the cards turn over on theirs), so every test
+   installs Playwright's clock before load and lets that time pass in 120 ms
+   steps (clock-support.js) until the renew card is up. The bound is the
+   page's own (faked) milliseconds. */
+const CARD_MS = 30_000;
+
+/** Lets the page's time pass until the renew card is drawn, and checks it is seen.
+ *  @param {Page} page */
+async function untilRenewCard(page) {
+  await waitFor(page, () => Boolean(document.querySelector(".card.renew")?.getClientRects().length), undefined, { timeout: CARD_MS });
+  await expect(page.locator(".card.renew")).toBeVisible();
+}
+
 const REFUSED_AT = "2026-11-11T21:14:00.000Z";
 const RETURN_TO = "/?arrival=newcomer&drawer=1";
 const NEW_PASSWORD = "a-brand-new-password-1881";
@@ -29,6 +50,7 @@ const NEW_PASSWORD = "a-brand-new-password-1881";
  * @param {Page} page
  */
 async function reachTheRenewCard(page) {
+  await installClock(page);
   await door("login", "local-card")(page);
   await page.route("**/api/auth/local/login", (route) => route.fulfill({
     status: 200,
@@ -51,7 +73,7 @@ async function reachTheRenewCard(page) {
   await page.fill("#idemail", "ned@harlow.example");
   await page.fill("#idpassword", "the password somebody knew");
   await page.locator("#idbtn").click();
-  await expect(page.locator(".card.renew")).toBeVisible({ timeout: 30_000 });
+  await untilRenewCard(page);
 }
 
 /**
@@ -71,7 +93,8 @@ async function expectWithinWidth(page, locator, what) {
 }
 
 test("a marked password's approved sign-in lands on the renew card, which saves and goes on", async ({ page }, testInfo) => {
-  test.setTimeout(90_000);
+  // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: each test signs in on a clocked page and then reaches the renew card, longer than the rig's RIG_TEST_MS on a loaded runner
+  test.setTimeout(RENEW_TEST_MS);
   await reachTheRenewCard(page);
   const card = page.locator(".card.renew");
 
@@ -122,12 +145,13 @@ test("a marked password's approved sign-in lands on the renew card, which saves 
   await expect(page.locator("#idbtn")).toBeEnabled();
   await page.locator("#idbtn").click();
 
-  await expect(page).toHaveURL(/\/\?arrival=newcomer/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/\?arrival=newcomer/, { timeout: ARRIVAL_URL_MS });
   expect(posted).toEqual([{ password: NEW_PASSWORD, passwordAgain: NEW_PASSWORD }]);
 });
 
 test("the renew card answers the refused password in its own words and keeps its place", async ({ page }) => {
-  test.setTimeout(90_000);
+  // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: each test signs in on a clocked page and then reaches the renew card, longer than the rig's RIG_TEST_MS on a loaded runner
+  test.setTimeout(RENEW_TEST_MS);
   await reachTheRenewCard(page);
   await page.route("**/api/auth/local/login/new-password", (route) => route.fulfill({
     status: 400, contentType: "application/json", body: JSON.stringify({ error: { code: "password_unchanged" } }),
@@ -143,7 +167,8 @@ test("the renew card answers the refused password in its own words and keeps its
 });
 
 test("a lapsed hold turns the card into its lapsed state, with the way back to sign in", async ({ page }) => {
-  test.setTimeout(90_000);
+  // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: each test signs in on a clocked page and then reaches the renew card, longer than the rig's RIG_TEST_MS on a loaded runner
+  test.setTimeout(RENEW_TEST_MS);
   await reachTheRenewCard(page);
   await page.route("**/api/auth/local/login/new-password", (route) => route.fulfill({
     status: 400, contentType: "application/json", body: JSON.stringify({ error: { code: "password_change_lapsed" } }),
@@ -183,7 +208,9 @@ async function signedOutDoor(page) {
 const RACE = { state: "password_change_required", refusedAt: REFUSED_AT };
 
 test("a setup link whose save is answered with the hold goes to the renew step, not the front door", async ({ page }) => {
-  test.setTimeout(90_000);
+  // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: each test signs in on a clocked page and then reaches the renew card, longer than the rig's RIG_TEST_MS on a loaded runner
+  test.setTimeout(RENEW_TEST_MS);
+  await installClock(page);
   await signedOutDoor(page);
   await page.route("**/api/auth/local/setup", (route) => route.fulfill({ json: RACE }));
   await page.goto("/setup/a-setup-token-for-the-rig-1881");
@@ -191,15 +218,17 @@ test("a setup link whose save is answered with the hold goes to the renew step, 
   await page.fill("#idagain", NEW_PASSWORD);
   await page.locator("#idbtn").click();
 
-  await expect(page.locator(".card.renew")).toBeVisible({ timeout: 30_000 });
+  await untilRenewCard(page);
   await expect(page).toHaveURL(/\/login(\?|$)/);
   await expect(page.locator(".card.renew .note.why")).toContainText("11 November 2026 at 21:14 UTC");
 });
 
 test("a Settings change answered with the hold goes to the renew step, and does not stay signed in", async ({ page }, testInfo) => {
   test.skip(onPhone(testInfo), "the helm's inline change is the desk's; the pocket's sheet calls the same changeMethod");
-  test.setTimeout(90_000);
-  await signedIn("/settings", "any-dialect")(page);
+  // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: each test signs in on a clocked page and then reaches the renew card, longer than the rig's RIG_TEST_MS on a loaded runner
+  test.setTimeout(RENEW_TEST_MS);
+  await installClock(page);
+  await playWhile(page, () => signedIn("/settings", "any-dialect")(page));
   await page.route("**/api/auth/local/password", (route) => route.fulfill({ json: { changed: true, sessionsRevoked: 1, ...RACE } }));
 
   await page.locator(".kv", { hasText: "password" }).first().getByRole("button", { name: "change" }).click();
@@ -211,7 +240,7 @@ test("a Settings change answered with the hold goes to the renew step, and does 
   await signedOutDoor(page);
   await challenge.getByRole("button", { name: "save it" }).click();
 
-  await expect(page.locator(".card.renew")).toBeVisible({ timeout: 30_000 });
+  await untilRenewCard(page);
   await expect(page).toHaveURL(/\/login(\?|$)/);
   await expect(page.locator(".note.ok")).toHaveCount(0);
 });

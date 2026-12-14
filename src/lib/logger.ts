@@ -23,6 +23,10 @@ export const operationalStates = [
   "invalid",
   "blocked",
   "completed",
+  /* #2055: the VAPID_PUBLIC_KEY line in .env-orbit names another key than the
+     one Orbit works out from the private key. Normal between configure.sh and
+     the update; the line is only a record. */
+  "record_differs",
 ] as const;
 export type OperationalState = typeof operationalStates[number];
 
@@ -154,6 +158,8 @@ export const operationalReasons = [
   "auth_rejected",
   "starttls_unavailable",
   "other",
+  /* #2055: see the record_differs state. */
+  "vapid_public_key_record_differs",
 ] as const;
 export type OperationalReason = typeof operationalReasons[number];
 
@@ -309,6 +315,9 @@ export const operationalEvents = {
   /* Whether Orbit holds a usable encryption key (#1405): the startup verdict,
      sign-ins refused while it does not, and the operator alert. */
   "encryption.key": "encryption",
+  /* Push keys at start-up (#2055): the VAPID_PUBLIC_KEY record differs from the
+     key worked out from the private key. Carries no key material. */
+  "configuration.push": "configuration",
 } as const;
 export type OperationalEventName = keyof typeof operationalEvents;
 export type OperationalComponent = typeof operationalEvents[OperationalEventName];

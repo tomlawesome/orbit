@@ -54,6 +54,7 @@ function trickle(everyMs, count) {
   let timer;
   return new ReadableStream({
     start(controller) {
+      // eslint-disable-next-line no-restricted-syntax -- fixture timer on the fake clock: the trickling body's pace
       timer = setInterval(() => {
         if (sent >= count) { clearInterval(timer); controller.close(); return; }
         sent += 1;

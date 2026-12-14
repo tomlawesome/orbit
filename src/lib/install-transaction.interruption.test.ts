@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "../../scripts/process-budget.mjs";
+import { until } from "../../scripts/test-wait.mjs";
 
 // Process-level interruption characterization for issue #295 slice 1: a
 // SIGKILL cannot be trapped by Node any more than by Bash, so this proves
@@ -83,22 +84,13 @@ describe("SIGKILL interruption leaves install.sh-equivalent recovery evidence", 
       stdout += chunk.toString("utf8");
     });
 
-    await new Promise<void>((resolvePromise, reject) => {
-      const timer = setTimeout(() => reject(new Error(`installer rehearsal never reached the pause: ${stdout}`)), 10_000);
-      const check = () => {
-        if (stdout.includes("phase=paused")) {
-          clearTimeout(timer);
-          resolvePromise();
-        } else {
-          setTimeout(check, 25);
-        }
-      };
-      check();
-    });
-
     const exited = new Promise<void>((resolvePromise) => {
       child.once("close", () => resolvePromise());
     });
+    await until("the installer rehearsal to reach the pause", () => stdout.includes("phase=paused"), {
+      unless: exited.then(() => `it exited first: ${stdout}`),
+    });
+
     process.kill(-child.pid!, "SIGKILL");
     await exited;
 

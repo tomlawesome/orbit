@@ -350,6 +350,7 @@ describe("PostgreSQL authentication session contracts", () => {
     // newest SESSION_LIST_LIMIT - 1 of them (the current session takes the
     // other slot) should survive the cap.
     const extraCount = SESSION_LIST_LIMIT + 5;
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     const base = Date.now() - extraCount * 1000;
     const extraRows = Array.from({ length: extraCount }, (_, j) => ({
       userId: laptop.userId,

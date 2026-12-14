@@ -8,7 +8,8 @@
 #   scripts/ci/upgrade-seed.sh readback <target-dir> <base-url>
 #
 # State lives in <target-dir>/.upgrade-seed/ (files and dir mode 600/700):
-# cookie jar, CSRF header, seeded credentials, ids, document sha256.
+# cookie jar, CSRF header, seeded credentials, ids, document and page-preview
+# sha256 (#2113: the preview the app drew, checked after every hop).
 # On failure prints `step=<verb> assertion=<id> detail="..."` and exits 1.
 # Never prints the claim code, the password or a cookie: secrets only travel
 # on stdin or in 600-mode files, never in argv.
@@ -38,7 +39,8 @@ CSRF="$STATE/csrf-header"
 CREDS="$STATE/credentials.json"
 IDS="$STATE/ids.json"
 BODY="$(mktemp)"
-trap 'rm -f "$BODY"' EXIT
+HEADERS="$(mktemp)"
+trap 'rm -f "$BODY" "$HEADERS"' EXIT
 
 # Origin the server expects: the APP_URL origin (https, not the loopback URL we
 # connect to). Falls back to the base URL when there is no .env-orbit.
@@ -60,7 +62,7 @@ STATUS=""
 # call <method> <path> [stdin-body] -- sets STATUS, leaves the response in $BODY.
 # Cookies and the CSRF header come from files so none of it reaches argv.
 call() {
-  local args=(-sS -o "$BODY" -w '%{http_code}' -X "$1" -b "$JAR" -c "$JAR"
+  local args=(-sS -o "$BODY" -D "$HEADERS" -w '%{http_code}' -X "$1" -b "$JAR" -c "$JAR"
     -H "Origin: $ORIGIN" -H 'Content-Type: application/json')
   [ -s "$CSRF" ] && args+=(-H "@$CSRF")
   [ $# -ge 3 ] && args+=(--data-binary @-)
@@ -83,7 +85,7 @@ uuid() { cat /proc/sys/kernel/random/uuid; }
 png() { base64 -d <<<'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='; }
 
 seed() {
-  local logs code hid sid iid did email password sha
+  local logs code hid sid iid did email password sha psha
   rm -rf "$STATE"
   mkdir -p "$STATE"
   : >"$JAR"
@@ -132,9 +134,16 @@ seed() {
   # 202 means the scan is still running; the bytes are stored either way.
   case "$STATUS" in 201 | 202) ;; *) fail document-uploaded "upload answered $STATUS" ;; esac
 
-  jq -n --arg h "$hid" --arg i "$iid" --arg d "$did" --arg s "$sha" \
-    '{householdId: $h, itemId: $i, documentId: $d, sha256: $s}' >"$IDS"
-  echo "seeded item $iid with document $did (sha256 $sha)"
+  # #2113 (Done-when 2): the app draws the page preview through its own route
+  # and keeps it under previews/; the readback checks it after every hop.
+  preview "$did"
+  [ "$STATUS" = 200 ] || fail preview-drawn "preview answered $STATUS"
+  preview_is_image || fail preview-drawn "the preview route answered something that is not an image"
+  psha="$(sha256sum "$BODY" | cut -d' ' -f1)"
+
+  jq -n --arg h "$hid" --arg i "$iid" --arg d "$did" --arg s "$sha" --arg p "$psha" \
+    '{householdId: $h, itemId: $i, documentId: $d, sha256: $s, previewSha256: $p}' >"$IDS"
+  echo "seeded item $iid with document $did (sha256 $sha) and its page preview (sha256 $psha)"
 }
 
 # get <path> -- a GET that logs in once more on 401 (R4: the session may not
@@ -149,10 +158,33 @@ get() {
   fi
 }
 
+# header <name> -- the last value of a response header, from $HEADERS.
+header() { tr -d '\r' <"$HEADERS" | sed -n "s/^$1: *//Ip" | tail -n 1; }
+
+# preview <document-id> -- GET the page preview, waiting out 503 busy (it
+# carries Retry-After) a bounded number of times. Sets STATUS; body in $BODY.
+preview() {
+  local tries=0 wait
+  while :; do
+    get "/api/documents/$1/preview"
+    [ "$STATUS" = 503 ] && [ "$tries" -lt 30 ] || return 0
+    tries=$((tries + 1))
+    wait="$(header Retry-After)"
+    case "$wait" in '' | *[!0-9]*) wait=1 ;; esac
+    [ "$wait" -le 5 ] || wait=5
+    sleep "$wait"
+  done
+}
+
+preview_is_image() { # an image content type and a body
+  case "$(header Content-Type)" in image/*) [ -s "$BODY" ] ;; *) return 1 ;; esac
+}
+
 readback() {
-  local iid did want got
+  local iid did want got pwant
   [ -s "$IDS" ] || fail health-ready "no seed state under $STATE"
   iid="$(jq -r .itemId "$IDS")" did="$(jq -r .documentId "$IDS")" want="$(jq -r .sha256 "$IDS")"
+  pwant="$(jq -r '.previewSha256 // empty' "$IDS")"
 
   call GET /api/health
   if [ "$STATUS" != 200 ] || [ "$(jq -r '.status // empty' "$BODY" 2>/dev/null)" != ready ]; then
@@ -168,7 +200,15 @@ readback() {
   [ "$STATUS" = 200 ] || fail document-readable "download answered $STATUS"
   got="$(sha256sum "$BODY" | cut -d' ' -f1)"
   [ "$got" = "$want" ] || fail document-readable "sha256 differs from the seeded document"
-  echo "readback ok: item $iid and document $did intact"
+
+  # #2113: the kept page preview, byte for byte. No recorded digest fails.
+  [[ "$pwant" =~ ^[0-9a-f]{64}$ ]] || fail preview-readable "the seed state records no page preview"
+  preview "$did"
+  [ "$STATUS" = 200 ] || fail preview-readable "preview answered $STATUS"
+  preview_is_image || fail preview-readable "the preview is no longer an image"
+  got="$(sha256sum "$BODY" | cut -d' ' -f1)"
+  [ "$got" = "$pwant" ] || fail preview-readable "sha256 differs from the seeded page preview"
+  echo "readback ok: item $iid, document $did and its page preview intact"
 }
 
 "$STEP"

@@ -111,6 +111,7 @@ case "$src" in ${pattern})
   pid=$PPID
   while :; do up="$(ps -o ppid= -p "$pid" | tr -d ' ')"; [[ -n "$up" && "$up" != 1 && "$(ps -o args= -p "$up")" == *repair.sh* ]] || break; pid="$up"; done
   kill -${signal?.name ?? "TERM"} "$pid"
+  # shell-sleep-ok -- a real lapse: the signal reaches repair.sh before this shim exits
   sleep 1
   exit 1;;
 esac

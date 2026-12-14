@@ -30,6 +30,7 @@ describe("#1902 L1: the compose-restore lock does not lapse silently", () => {
       writeFileSync(join(shimDir, tool), [
         "#!/usr/bin/env bash",
         'if [[ "${ORBIT_TEST_PRIVDROP:-0}" == 1 && "$*" == *.repair.* ]]; then',
+        // shell-sleep-ok -- a real lapse the restore must outlast: the lock is probed after the owner step limit has passed (#1902)
         "  sleep 6",
         check ? `  f=""; for a in "$@"; do [[ "$a" == *.docker-compose.yml.repair.* ]] && f="$a"; done` : "",
         check ? `  if '${realTool("flock")}' -n "$f" true 2>/dev/null; then echo free >> '${log}'; else echo held >> '${log}'; fi` : "",
@@ -60,6 +61,7 @@ describe("#1902 L1: a lock lost mid-restore fails the restore loudly", () => {
   function killHolder(tool, when) {
     const dir = scratchDir("orbit-1902-kill-");
     // Only this run's holder: it is started as `bash -c <script> owner-lock <scratch file>`, so match on that file.
+    // shell-sleep-ok -- a real lapse: the killed lock holder is gone before the shim returns to the restore
     const kill = `pkill -KILL -f -- "owner-lock $f\$"; sleep 1`;
     writeFileSync(join(dir, tool), [
       "#!/usr/bin/env bash",

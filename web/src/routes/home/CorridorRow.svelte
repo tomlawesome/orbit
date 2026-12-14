@@ -66,11 +66,9 @@
   /** @param {string | null} iso */
   const short = (iso) => (iso ? dayMonth(iso) : "");
 
-  /* #1005: a renewal comes round, a one-off ends -- and once its date is past
-     it has ended. The suggestion's own schedule kind is what says which. */
-  const dateWord = $derived(
-    suggestionMatch?.scheduleKind === "expiry" ? (row.days < 0 ? "ended" : "ends") : "renews",
-  );
+  /* #2087 (62a): every suggestion's date is its "key date", whatever its
+     schedule kind and whether or not it has passed. */
+  const dateWord = "key date";
   const suggestionMeta = $derived(
     [
       `Found in ${row.sourceDocument}`,
@@ -105,7 +103,7 @@
 {#if row.suggestion}
   <!-- #1145 (owner, 2026-09-27): a suggestion opens as a drawer like the
        manifest items. The row at rest is what it was -- the hollow mark, the
-       title, `Found in … · renews … · ~£…` -- and it opens in place exactly
+       title, `Found in … · key date … · ~£…` -- and it opens in place exactly
        as a filed row does (#424's shallow address, Back, Escape, click-off),
        into SuggestionView: the relay's readings and how sure it was, the
        paper it came in, when it burns up, and the two decisions, which used

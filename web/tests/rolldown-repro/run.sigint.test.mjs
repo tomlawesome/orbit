@@ -33,8 +33,10 @@ const scratchRoute = path.join(webRoot, "src", "routes", "__rolldown_repro_782__
 
 async function waitUntil(predicate, { timeoutMs = 10_000, intervalMs = 50 } = {}) {
   const deadline = Date.now() + timeoutMs;
+  // eslint-disable-next-line no-restricted-syntax -- node:test gives this test no limit of its own, so this per-wait deadline is the only bound on a hang
   while (Date.now() < deadline) {
     if (predicate()) return true;
+    // eslint-disable-next-line no-restricted-syntax -- node:test gives this test no limit of its own, so this per-wait deadline is the only bound on a hang
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
   return predicate();
@@ -131,6 +133,7 @@ describe("run.mjs's Ctrl-C cleanup", () => {
       const sentAt = Date.now();
       child.kill("SIGINT");
       await new Promise((resolve) => child.once("exit", resolve));
+      // eslint-disable-next-line no-restricted-syntax -- measures how long run.mjs takes to exit after SIGINT
       const elapsedMs = Date.now() - sentAt;
 
       assert.ok(

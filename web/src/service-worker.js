@@ -2,9 +2,13 @@
  * Orbit's service worker (#763, #1329), built by SvelteKit and served at
  * /service-worker.js.
  *
- * It does four things: keep Orbit's own app shell so the installed app
+ * It does five things: keep Orbit's own app shell so the installed app
  * opens as Orbit, show Orbit's own offline page when there is no network,
- * show push notifications, and take a click on one to the right place.
+ * show push notifications, take a click on one to the right place, and, when
+ * the offline page asks (`orbit:direct`), leave the next navigation to the
+ * browser so it can show its own error (#1384, audit B W-F1). That bypass is
+ * one-shot and expires after 10 seconds; the worker and the push
+ * subscription stay registered.
  *
  * The app shell is what SvelteKit lists for it: `immutable` (the compiled JS
  * and CSS) and `assets` (everything in static/: icons, fonts, the manifest). That
@@ -17,8 +21,10 @@
  *
  * Offline page: `/offline.html` is a static page with no household data, kept
  * with the shell. A page navigation goes to the network and its response is
- * returned untouched and never stored; only if the network fetch rejects
- * (no connection) is the cached offline page shown in its place.
+ * returned untouched and never stored; only if the fetch rejects, for any
+ * reason the worker cannot see (no network, server down, a certificate the
+ * browser refuses, DNS), is the cached offline page shown in its place; the
+ * page itself decides what to say (#1384).
  *
  * Never intercepted, network up or down (the standard app-shell rules:
  * web.dev "Create an offline fallback page", Workbox's NavigationRoute
@@ -61,6 +67,26 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+/** How long an `orbit:direct` request stays good, in milliseconds. */
+const DIRECT_WINDOW_MS = 10000;
+
+/** When `orbit:direct` arrived, or 0 when no bypass is pending. */
+let directAt = 0;
+
+/** The offline page asks the worker to stand aside for the next navigation. */
+self.addEventListener("message", (event) => {
+  if (!event.data || event.data.type !== "orbit:direct") return;
+  directAt = Date.now();
+  event.ports?.[0]?.postMessage("ok");
+});
+
+/** Take the pending bypass, if any: true once, and only within the window. */
+function takeDirect() {
+  const fresh = directAt !== 0 && Date.now() - directAt < DIRECT_WINDOW_MS;
+  directAt = 0;
+  return fresh;
+}
+
 /**
  * A navigation: the network's answer untouched, or, only when the fetch
  * rejects, the precached offline page. Nothing is stored here.
@@ -92,6 +118,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (leftToTheBrowser(request, url)) return;
   if (request.mode === "navigate") {
+    if (takeDirect()) return;
     event.respondWith(navigate(request));
     return;
   }

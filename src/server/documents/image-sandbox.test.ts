@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { nextTurn, until } from "../../../scripts/test-wait.mjs";
+
 // Records the FileHandles the sandbox opens on a given path, as
 // pdf-structure-sandbox-file.test.ts does, so a test can look at the very
 // descriptor the server held. Everything else passes through.
@@ -56,6 +58,21 @@ const classifyDocumentStructure = async (...args: Parameters<typeof classifyVerd
  */
 
 const TEST_TIMEOUT_MS = 30_000;
+
+/**
+ * #2003: runs one sandbox job with only setTimeout/clearTimeout faked (the #1972 pattern), so the sandbox's start-up
+ * and wall clocks are armed but cannot fire on a slow runner. The real child, its pipes and the memory watchdog
+ * (setInterval) keep running on real time, and the job settles when the child has really answered and exited.
+ * The real clock is back before this returns.
+ */
+async function withStoppedSandboxClock<T>(run: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    return await run();
+  } finally {
+    vi.useRealTimers();
+  }
+}
 const SIZE_LIMIT = 50 * MB;
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -119,6 +136,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+
+/** Calls `sample` once every event-loop turn until the returned stop is called. */
+function sampleEveryTurn(sample: () => void): () => void {
+  let sampling = true;
+  void (async () => {
+    while (sampling) {
+      sample();
+      await nextTurn();
+    }
+  })();
+  return () => {
+    sampling = false;
+  };
+}
+
+/** The sockets and pipes this process holds open, by link target. */
+function openChannels(): Set<string> {
+  const links = readdirSync("/proc/self/fd").map((entry) => {
+    try { return readlinkSync(join("/proc/self/fd", entry)); } catch { return ""; }
+  });
+  return new Set(links.filter((link) => /^(?:socket|pipe):/u.test(link)));
+}
+
+/** Waits for the job's child to be gone and every socket or pipe opened since `channelsBefore` to be closed. */
+async function childAndPipesGone(pidBefore: number | undefined, channelsBefore: Set<string>): Promise<void> {
+  await expectChildGone(pidBefore);
+  await until("the child's pipes to close", () => [...openChannels()].every((link) => channelsBefore.has(link)));
+}
+
 describe("the fixtures are what the tests below say they are", () => {
   it("has a progressive JPEG at the pixel cap that is small on the wire", () => {
     expect(progressive.subarray(0, 3)).toEqual(JPEG_SIGNATURE);
@@ -165,7 +211,7 @@ describe("the open check decodes in the sandbox child (#1572)", () => {
       setSandboxLimits({ wallMs: 30_000 });
       const before = lastPdfSandboxChildPidForTests();
 
-      const captured = await withCapturedLogs(() => classifyDocumentStructure(build(), mediaType));
+      const captured = await withCapturedLogs(() => withStoppedSandboxClock(() => classifyDocumentStructure(build(), mediaType)));
 
       expect(captured.result).toBe("supported_structure");
       expect(lastPdfSandboxChildPidForTests(), "the decode ran in a child").not.toBe(before);
@@ -182,7 +228,7 @@ describe("the open check decodes in the sandbox child (#1572)", () => {
       const bytes = paddedImage(build(), SIZE_LIMIT);
       const before = lastPdfSandboxChildPidForTests();
 
-      await expect(classifyDocumentStructure(bytes, mediaType)).resolves.toBe("supported_structure");
+      await expect(withStoppedSandboxClock(() => classifyDocumentStructure(bytes, mediaType))).resolves.toBe("supported_structure");
 
       expect(lastPdfSandboxChildPidForTests(), "the decode ran in a child").not.toBe(before);
       expect(pdfStructureSandboxInFlightForTests()).toBe(0);
@@ -287,6 +333,7 @@ describe("the open check decodes in the sandbox child (#1572)", () => {
       try {
         setSandboxLimits({ wallMs: 1 });
         const before = lastPdfSandboxChildPidForTests();
+        const channelsBefore = openChannels();
 
         const captured = await withCapturedLogs(() => classifyDocumentStructure(progressive, "image/jpeg"));
 
@@ -294,9 +341,10 @@ describe("the open check decodes in the sandbox child (#1572)", () => {
         expect(lastPdfSandboxChildPidForTests(), "the decode ran in a child").not.toBe(before);
         expect(captured.logged).not.toMatch(/crash/i);
         expect(pdfStructureSandboxInFlightForTests()).toBe(0);
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        // The child's pipes closing is the last event the sandbox handles for this job.
+        await childAndPipesGone(before, channelsBefore);
+        await nextTurn();
         expect(unhandled).toEqual([]);
-        await expectChildGone(before);
       } finally {
         process.off("unhandledRejection", onUnhandled);
       }
@@ -307,16 +355,16 @@ describe("the open check decodes in the sandbox child (#1572)", () => {
     it("runs images through the slots: at most two at once across six, and at least one at a time", async () => {
       setSandboxLimits({ wallMs: 8_000 });
       let highest = 0;
-      const sampler = setInterval(() => {
+      const stopSampling = sampleEveryTurn(() => {
         highest = Math.max(highest, pdfStructureSandboxInFlightForTests());
-      }, 5);
+      });
       const jpeg = syntheticJpeg();
 
       let results: string[];
       try {
         results = await Promise.all(Array.from({ length: 6 }, () => classifyDocumentStructure(jpeg, "image/jpeg")));
       } finally {
-        clearInterval(sampler);
+        stopSampling();
       }
 
       expect(results).toEqual(Array(6).fill("supported_structure"));
@@ -328,9 +376,9 @@ describe("the open check decodes in the sandbox child (#1572)", () => {
     popplerIt("runs at most two jobs at once across six images and three PDFs, and answers all nine (the check pool, #1436 D5)", async () => {
       setSandboxLimits({ wallMs: 8_000 });
       let highest = 0;
-      const sampler = setInterval(() => {
+      const stopSampling = sampleEveryTurn(() => {
         highest = Math.max(highest, pdfStructureSandboxInFlightForTests());
-      }, 5);
+      });
       const jpeg = syntheticJpeg();
       const png = syntheticPng();
 
@@ -342,7 +390,7 @@ describe("the open check decodes in the sandbox child (#1572)", () => {
           ...Array.from({ length: 3 }, () => classifyDocumentStructure(syntheticPdf(), "application/pdf")),
         ]);
       } finally {
-        clearInterval(sampler);
+        stopSampling();
       }
 
       expect(results).toEqual(Array(9).fill("supported_structure"));
@@ -409,23 +457,24 @@ describe("the image check given a file (#1567 pattern, #1572)", () => {
     const small = fileOf("small.png");
     const count = (): number => readdirSync("/proc/self/fd").length;
     // The child's pipes close after the child exits, which can be after the job's answer.
-    const settledCount = async (pidBefore: number | undefined): Promise<number> => {
-      await expectChildGone(pidBefore);
-      await new Promise((resolve) => setTimeout(resolve, 100));
+    const settledCount = async (pidBefore: number | undefined, channelsBefore: Set<string>): Promise<number> => {
+      await childAndPipesGone(pidBefore, channelsBefore);
       return count();
     };
     const first = lastPdfSandboxChildPidForTests();
+    const firstChannels = openChannels();
     await inspectImageInSandbox(Buffer.alloc(0), "image/png", { width: 1, height: 1 }, small);
-    await settledCount(first);
+    await settledCount(first, firstChannels);
 
     opened.watch = small.path;
     const pidBefore = lastPdfSandboxChildPidForTests();
+    const channelsBefore = openChannels();
     const before = count();
     await expect(inspectImageInSandbox(Buffer.alloc(0), "image/png", { width: 1, height: 1 }, small)).resolves.toBe("supported_structure");
 
     expect(opened.handles, "the sandbox opened one FileHandle on the file").toHaveLength(1);
     expect(opened.handles[0]!.handle.fd, "the server closed its handle").toBe(-1);
-    expect(await settledCount(pidBefore)).toBe(before);
+    expect(await settledCount(pidBefore, channelsBefore)).toBe(before);
     const links = readdirSync("/proc/self/fd").map((entry) => {
       try { return readlinkSync(join("/proc/self/fd", entry)); } catch { return ""; }
     });

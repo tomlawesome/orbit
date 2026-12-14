@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   closeSync,
@@ -6,11 +7,13 @@ import {
   fdatasyncSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readFileSync,
+  readSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -19,7 +22,9 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { firstMigrationDivergence } from "../db/migration-integrity";
 import { applyHostOwnership } from "./host-ownership";
+import { displayHostPaths } from "./host-paths";
 import {
   type BackupDockerAdapter,
   SECURE_DIRECTORY_MODE,
@@ -85,6 +90,9 @@ export type RestoreEngineRefusalCode =
   | "active-correspondence-failed"
   | "health-check-failed"
   | "preflight-correspondence-failed"
+  | "backup-newer-than-orbit"
+  | "backup-migrations-mismatch"
+  | "backup-migrations-unreadable"
   | "query-report-failed"
   | "recovery-restore-failed"
   | "recovery-health-failed"
@@ -94,7 +102,11 @@ export type RestoreEngineRefusalCode =
   | "checkpoint-orphan-mismatch"
   | "correspondence-incomplete"
   | "postgres-client-mismatch"
-  | "database-connection-failed";
+  | "database-connection-failed"
+  | "journal-other-install"
+  | "journal-owner-unknown"
+  | "install-id-unreadable"
+  | "install-id-unwritable";
 
 /**
  * Thrown for every fail-closed refusal this module makes. Never carries
@@ -262,12 +274,20 @@ export interface RestorePaths {
   restoreRoot: string;
   journalPath: string;
   documentKekFile: string;
+  /**
+   * #2014: the deployment folder, which holds this install's id file and
+   * restore marker. Without it no owner is checked or recorded (the engine's
+   * own unit tests); the CLI always passes it.
+   */
+  deploymentDirectory?: string;
 }
 
 /** restore.sh:8-12's path derivation: `$backup_directory/.orbit-restore/restore.journal`. */
-export function deriveRestorePaths(backupDirectory: string, documentKekFile: string): RestorePaths {
+export function deriveRestorePaths(backupDirectory: string, documentKekFile: string, deploymentDirectory?: string): RestorePaths {
   const restoreRoot = join(backupDirectory, ".orbit-restore");
-  return { backupDirectory, restoreRoot, journalPath: join(restoreRoot, "restore.journal"), documentKekFile };
+  const paths: RestorePaths = { backupDirectory, restoreRoot, journalPath: join(restoreRoot, "restore.journal"), documentKekFile };
+  if (deploymentDirectory !== undefined) paths.deploymentDirectory = deploymentDirectory;
+  return paths;
 }
 
 /**
@@ -307,6 +327,8 @@ export interface RestoreCheckpointDigests {
 export interface RestoreJournalFields extends RestoreCheckpointDigests {
   restoreId: string;
   state: RestoreJournalState;
+  /** #2014: the install that wrote the journal; absent in an older release's journal, or when the writer had no readable id. */
+  installId?: string;
 }
 
 /**
@@ -358,6 +380,7 @@ export function writeRestoreJournal(
     `format_version=${RESTORE_JOURNAL_FORMAT_VERSION}\n` +
     `restore_id=${fields.restoreId}\n` +
     `state=${fields.state}\n` +
+    (fields.installId !== undefined && INSTALL_ID_PATTERN.test(fields.installId) ? `install_id=${fields.installId}\n` : "") +
     `database_sha256=${fields.databaseSha256}\n` +
     `documents_sha256=${fields.documentsSha256}\n` +
     `document_kek_sha256=${fields.documentKekSha256}\n`;
@@ -424,19 +447,16 @@ function readJournalField(content: string, key: string): string | undefined {
 }
 
 /**
- * load_recovery_journal (restore.sh:772-796): requires the journal to be a
- * regular, non-symlink, mode-600 file (single O_NOFOLLOW descriptor — no
- * stat-then-open race, unlike Bash's own separate `[[ -f ]]`+`stat` pair);
- * `restore_id`/`state` are strictly format/enum validated (#32); the three
- * checkpoint digests must already be valid 64-hex values (#33); and the
- * referenced checkpoint directory plus all three of its artifacts must exist
- * as regular, non-symlink files (#33) — every check runs before any of the
- * journal's claims are trusted.
+ * The journal's own fields, the first half of load_recovery_journal
+ * (restore.sh:772-796): requires the journal to be a regular, non-symlink,
+ * mode-600 file (single O_NOFOLLOW descriptor — no stat-then-open race,
+ * unlike Bash's own separate `[[ -f ]]`+`stat` pair); `restore_id`/`state`
+ * are strictly format/enum validated (#32); an `install_id` line (#2014) must
+ * be 32 lowercase hex and appear at most once; and the three checkpoint
+ * digests must already be valid 64-hex values (#33). Nothing in the
+ * checkpoint area is read, so the owner can be decided first.
  */
-export function loadRestoreJournal(
-  journalPath: string,
-  restoreRoot: string,
-): { fields: RestoreJournalFields; checkpointDirectory: string } {
+export function readRestoreJournalFields(journalPath: string): RestoreJournalFields {
   let descriptor: number;
   try {
     descriptor = openSync(journalPath, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -456,7 +476,14 @@ export function loadRestoreJournal(
 
   const restoreId = readJournalField(content, "restore_id") ?? "";
   const state = readJournalField(content, "state") ?? "";
-  if (!RESTORE_ID_PATTERN.test(restoreId) || !isRestoreJournalState(state)) {
+  const installIdLines = content.split("\n").filter((line) => line.startsWith("install_id="));
+  const installId = installIdLines[0]?.slice("install_id=".length);
+  if (
+    !RESTORE_ID_PATTERN.test(restoreId) ||
+    !isRestoreJournalState(state) ||
+    installIdLines.length > 1 ||
+    (installId !== undefined && !INSTALL_ID_PATTERN.test(installId))
+  ) {
     refuse("journal-invalid", "recovery/journal failed; the restore journal is invalid and must be reviewed by an operator.");
   }
 
@@ -470,7 +497,14 @@ export function loadRestoreJournal(
     );
   }
 
-  const checkpointDirectory = join(restoreRoot, `checkpoint-${restoreId}`);
+  const fields: RestoreJournalFields = { restoreId, state, databaseSha256, documentsSha256, documentKekSha256 };
+  if (installId !== undefined) fields.installId = installId;
+  return fields;
+}
+
+/** The second half of load_recovery_journal (#33): the referenced checkpoint directory and all three of its artifacts exist as regular, non-symlink files. */
+export function requireRestoreCheckpoint(fields: RestoreJournalFields, restoreRoot: string): string {
+  const checkpointDirectory = join(restoreRoot, `checkpoint-${fields.restoreId}`);
   if (!isRealNonSymlinkDirectory(checkpointDirectory)) {
     refuse("checkpoint-missing", "recovery/checkpoint failed; the durable rollback checkpoint is missing.");
   }
@@ -479,11 +513,240 @@ export function loadRestoreJournal(
       refuse("checkpoint-incomplete", "recovery/checkpoint failed; the durable rollback checkpoint is incomplete.");
     }
   }
+  return checkpointDirectory;
+}
 
-  return {
-    fields: { restoreId, state, databaseSha256, documentsSha256, documentKekSha256 },
-    checkpointDirectory,
-  };
+/**
+ * load_recovery_journal (restore.sh:772-796): readRestoreJournalFields, then
+ * requireRestoreCheckpoint — every check runs before any of the journal's
+ * claims are trusted.
+ */
+export function loadRestoreJournal(
+  journalPath: string,
+  restoreRoot: string,
+): { fields: RestoreJournalFields; checkpointDirectory: string } {
+  const fields = readRestoreJournalFields(journalPath);
+  return { fields, checkpointDirectory: requireRestoreCheckpoint(fields, restoreRoot) };
+}
+
+// ---------------------------------------------------------------------------
+// Whose restore is it (#2014, decision note sections 2 and 3). The journal is
+// a lease that records its owner: each install has a name in
+// `<deployment>/.orbit-install-id`, every journal the engine writes carries
+// it, and every reader compares it before acting. A lease with no recorded
+// owner (an older release's) is refused until a person claims it.
+// ---------------------------------------------------------------------------
+
+export const INSTALL_ID_FILE_NAME = ".orbit-install-id";
+const INSTALL_ID_PATTERN = /^[0-9a-f]{32}$/;
+/** restore.sh's write-ahead marker naming the journal (#1823), in the deployment folder. */
+const RESTORE_MARKER_FILE_NAME = ".orbit-restore-pending";
+
+export type InstallIdReading = { kind: "absent" } | { kind: "named"; id: string } | { kind: "unreadable" };
+
+const OWNER_UNREADABLE_LINE =
+  "preflight/owner failed; .orbit-install-id in this folder is not a readable install id, so Orbit cannot tell whether the unfinished restore is this install's. Nothing was changed. Check that file; do not delete it while a restore is unfinished.";
+const OWNER_UNKNOWN_LINE =
+  "preflight/owner failed; the unfinished restore in this backup folder was started by an older version of Orbit and does not say which install it belongs to, so nothing was changed. If this is the only install that uses this backup folder, run ORBIT_RESTORE_CLAIM=yes bash scripts/restore.sh --recover to roll that restore back, or ORBIT_RESTORE_CLAIM=yes bash scripts/restore.sh --finish if Orbit is running the restored data. If another install uses the folder too, run the command from the install that started the restore.";
+const OWNER_UNWRITABLE_LINE = "preflight/owner failed; could not write .orbit-install-id in this folder, so the restore was not started and nothing was changed.";
+/** The link call's codes for a file system that cannot make hard links, which a restore needs here and for its marker (#2022, #2025). */
+const NO_HARD_LINK_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
+const OWNER_NO_HARD_LINKS_LINE =
+  "preflight/owner failed; could not make .orbit-install-id in this folder, because this folder's file system cannot make hard links, which a restore needs. The restore was not started and nothing was changed.";
+
+function refuseOtherInstallsJournal(theirs: string, ours: InstallIdReading): never {
+  const named = ours.kind === "named" ? ours.id : "not named yet";
+  refuse(
+    "journal-other-install",
+    `preflight/owner failed; the unfinished restore in this backup folder belongs to another Orbit install (${theirs}; this one is ${named}), so nothing was changed. Finish it from that install's folder. Each install needs its own backup folder: set ORBIT_BACKUP_DIR to one that only this install uses.`,
+  );
+}
+
+/** The id file and the marker are one short line; anything longer is never read whole (#2014 review). */
+const SMALL_FILE_MAX_BYTES = 4096;
+
+/**
+ * Reads a regular, non-link file of at most 4096 bytes through one
+ * O_NOFOLLOW|O_NONBLOCK descriptor, reading no more than 4097 bytes;
+ * undefined for anything longer, anything else, or any error.
+ */
+function readRegularFileText(path: string): string | undefined {
+  let descriptor: number;
+  try {
+    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    if (!fstatSync(descriptor).isFile()) return undefined;
+    const buffer = Buffer.alloc(SMALL_FILE_MAX_BYTES + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const read = readSync(descriptor, buffer, length, buffer.length - length, null);
+      if (read === 0) break;
+      length += read;
+    }
+    return length > SMALL_FILE_MAX_BYTES ? undefined : buffer.toString("utf8", 0, length);
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+/** This install's id: absent only when nothing at all is at the path; anything there that is not exactly 32 lowercase hex and a newline in a regular file is unreadable. */
+export function readInstallId(deploymentDirectory: string): InstallIdReading {
+  const path = join(deploymentDirectory, INSTALL_ID_FILE_NAME);
+  try {
+    lstatSync(path);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "absent" } : { kind: "unreadable" };
+  }
+  const match = /^([0-9a-f]{32})\n$/.exec(readRegularFileText(path) ?? "");
+  return match ? { kind: "named", id: match[1] } : { kind: "unreadable" };
+}
+
+/**
+ * The id a fresh restore records: the existing one, or a new one published
+ * whole by temp file and link, never over an existing file, and never
+ * rewritten (#2014 L3, L4). Called only by a restore about to write its first
+ * journal, before anything is changed.
+ */
+export function ensureInstallId(deploymentDirectory: string): string {
+  const existing = readInstallId(deploymentDirectory);
+  if (existing.kind === "named") return existing.id;
+  if (existing.kind === "unreadable") refuse("install-id-unreadable", OWNER_UNREADABLE_LINE);
+  const path = join(deploymentDirectory, INSTALL_ID_FILE_NAME);
+  const temporaryPath = join(deploymentDirectory, `${INSTALL_ID_FILE_NAME}.${process.pid}.${randomBytes(4).toString("hex")}`);
+  // Only the link call's own failure can mean "no hard links here" (#2022).
+  let linksUnsupported = false;
+  try {
+    writeFileSync(temporaryPath, `${randomBytes(16).toString("hex")}\n`, { flag: "wx", mode: 0o644 });
+    applyHostOwnership(temporaryPath);
+    fsyncPath(temporaryPath);
+    try {
+      linkSync(temporaryPath, path);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      // Another run published one first: that one stands, read below.
+      if (code !== "EEXIST") {
+        linksUnsupported = NO_HARD_LINK_CODES.has(code ?? "");
+        throw error;
+      }
+    }
+  } catch {
+    rmSafely(temporaryPath);
+    refuse("install-id-unwritable", linksUnsupported ? OWNER_NO_HARD_LINKS_LINE : OWNER_UNWRITABLE_LINE);
+  }
+  rmSafely(temporaryPath);
+  try {
+    fsyncPath(deploymentDirectory);
+  } catch {
+    // The file is published; a directory sync that fails cannot unpublish it.
+  }
+  const published = readInstallId(deploymentDirectory);
+  if (published.kind === "named") return published.id;
+  if (published.kind === "unreadable") refuse("install-id-unreadable", OWNER_UNREADABLE_LINE);
+  refuse("install-id-unwritable", OWNER_UNWRITABLE_LINE);
+}
+
+/** Rule 3's marker: a regular, non-link `.orbit-restore-pending` here whose first line is the journal's path, as the engine or the host sees it. */
+function markerNamesJournal(deploymentDirectory: string, journalPath: string): boolean {
+  const content = readRegularFileText(join(deploymentDirectory, RESTORE_MARKER_FILE_NAME));
+  if (content === undefined) return false;
+  const named = content.split("\n")[0];
+  return named === journalPath || named === displayHostPaths(journalPath);
+}
+
+export type RestoreJournalOwner = "mine" | "other" | "unknown" | "undecidable";
+
+/** Decision note section 3, the one rule every reader uses. */
+export function restoreJournalOwner(deploymentDirectory: string, journalPath: string, journalInstallId: string | undefined): { owner: RestoreJournalOwner; ours: InstallIdReading } {
+  const ours = readInstallId(deploymentDirectory);
+  if (journalInstallId !== undefined) {
+    if (ours.kind === "unreadable") return { owner: "undecidable", ours };
+    return { owner: ours.kind === "named" && ours.id === journalInstallId ? "mine" : "other", ours };
+  }
+  return { owner: markerNamesJournal(deploymentDirectory, journalPath) ? "mine" : "unknown", ours };
+}
+
+/**
+ * `--recover` and `--finish`: refuses unless the journal is this install's
+ * (L1, L3), or names no install and is neither this folder's by its marker
+ * nor claimed with ORBIT_RESTORE_CLAIM exactly `yes` (L2). Returns the id
+ * every rewrite of the journal carries, when this install has one.
+ */
+export function refuseUnlessThisInstallsJournal(paths: RestorePaths, fields: RestoreJournalFields, restoreClaim: string | undefined): string | undefined {
+  if (paths.deploymentDirectory === undefined) return undefined;
+  const { owner, ours } = restoreJournalOwner(paths.deploymentDirectory, paths.journalPath, fields.installId);
+  if (owner === "other" && fields.installId !== undefined) refuseOtherInstallsJournal(fields.installId, ours);
+  if (owner === "undecidable") refuse("install-id-unreadable", OWNER_UNREADABLE_LINE);
+  if (owner === "unknown" && restoreClaim !== "yes") refuse("journal-owner-unknown", OWNER_UNKNOWN_LINE);
+  return ours.kind === "named" ? ours.id : undefined;
+}
+
+/**
+ * Backup, export and a fresh restore refuse while any journal is present;
+ * this says L1 in place of their own line when the journal is shown to be
+ * another install's (rule 2). Anything less certain is left to their line.
+ */
+export function refuseIfAnotherInstallsJournal(paths: RestorePaths): void {
+  if (paths.deploymentDirectory === undefined) return;
+  let fields: RestoreJournalFields;
+  try {
+    fields = readRestoreJournalFields(paths.journalPath);
+  } catch {
+    return;
+  }
+  if (fields.installId === undefined) return;
+  const { owner, ours } = restoreJournalOwner(paths.deploymentDirectory, paths.journalPath, fields.installId);
+  if (owner === "other") refuseOtherInstallsJournal(fields.installId, ours);
+}
+
+/**
+ * `orbit restore --owner-check [--recover|--finish]`: the question
+ * restore.sh asks before it writes its marker or stops Orbit. Changes
+ * nothing, except that for a fresh restore with no journal it makes the id
+ * file the restore will record (L4 when it cannot). A fresh restore never
+ * takes the claim, and with a journal it cannot read, or one that is this
+ * install's, it says nothing here: the restore's own journal refusal follows.
+ */
+export function answerRestoreOwnerCheck(paths: RestorePaths, mode: "restore" | "recover" | "finish", restoreClaim: string | undefined): void {
+  if (paths.deploymentDirectory === undefined) return;
+  const journalPresent = existsAsAnything(paths.journalPath);
+  if (mode === "restore") {
+    if (!journalPresent) {
+      ensureInstallId(paths.deploymentDirectory);
+      return;
+    }
+    let fields: RestoreJournalFields;
+    try {
+      fields = readRestoreJournalFields(paths.journalPath);
+    } catch {
+      return;
+    }
+    refuseUnlessThisInstallsJournal(paths, fields, undefined);
+    return;
+  }
+  if (!journalPresent) return;
+  let fields: RestoreJournalFields;
+  try {
+    fields = readRestoreJournalFields(paths.journalPath);
+  } catch (error) {
+    // A link (or a journal gone since): the run itself answers as today.
+    if (error instanceof RestoreEngineRefusal && error.code === "journal-missing") return;
+    throw error;
+  }
+  refuseUnlessThisInstallsJournal(paths, fields, restoreClaim);
+}
+
+function existsAsAnything(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -795,14 +1058,18 @@ export interface RestoreDockerAdapter extends Pick<BackupDockerAdapter, "dumpDat
   resetScanRecoveryLeases(): boolean;
   /** restore.sh:187-194 — a `psql --tuples-only --no-align --field-separator="|"` report against a named (private stage) database; throws on failure. */
   queryReport(databaseName: string, query: string): string;
+  /** #1965: a named (private stage) database's applied migration journal hashes, in order; null, or a throw, when the journal cannot be read. */
+  queryAppliedMigrations(databaseName: string): string[] | null;
+  /** #1965: restores only the dump's migration journal (the drizzle schema) into a private stage database; false when it cannot. */
+  restoreMigrationJournalToDatabase(databaseName: string, dumpPath: string): boolean;
   /** restore.sh:196-203 — the same report shape against the live database; throws on failure. */
   queryActiveReport(query: string): string;
   /** restore.sh:738-750 — polls the app's health endpoint for up to 45s. */
   waitForHealth(): boolean;
   /** restore.sh:368-373 (check_capacity, #11-12) — `pg_database_size(current_database())`; throws on failure or non-numeric output. */
   measureLiveDatabaseSizeBytes(): number;
-  /** restore.sh:375-379 (check_capacity, #11-12) — `du -sk /var/lib/orbit/documents` inside a one-off app container; throws on failure or non-numeric output. */
-  measureLiveDocumentTreeKib(): number;
+  /** restore.sh:375-379 (check_capacity, #11-12) — `du -sk /var/lib/orbit/documents` inside a one-off app container; throws on failure or non-numeric output. `onEntries` hears the running entry count (the update's measuring step, #1986). */
+  measureLiveDocumentTreeKib(onEntries?: (entries: number) => void): number;
   /** restore.sh:390-394 (check_capacity, #11-12) — `df -Pk /var/lib/orbit/documents`'s Avail column inside a one-off app container; throws on failure or non-numeric output. */
   measureDocumentVolumeAvailableKib(): number;
 }
@@ -942,14 +1209,26 @@ function applyCheckpointState(
  * size) under `root`, including `root` itself. Symlinks are not followed —
  * counted at their own (small) allocation, never descended into — matching
  * `du`'s default (non-`-L`) behavior.
+ *
+ * A folder or entry it cannot read is skipped, as restore has always done;
+ * with `failOnUnreadable` (the update's measuring step, #1986) it throws instead,
+ * so a short count never passes for the real size. An entry removed during
+ * the walk is skipped either way: it no longer needs room. `onEntries`, when
+ * given, is told after each entry how many it has counted so far (the
+ * update's measuring step prints progress from it, #1986).
  */
-export function directoryUsageKib(root: string): number {
+export function directoryUsageKib(root: string, options: { failOnUnreadable?: boolean; onEntries?: (entries: number) => void } = {}): number {
   let blocks = 0;
+  let counted = 0;
+  const skip = (error: unknown): void => {
+    if (options.failOnUnreadable && (error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") throw error;
+  };
   const walk = (directory: string): void => {
     let entries;
     try {
       entries = readdirSync(directory, { withFileTypes: true });
-    } catch {
+    } catch (error) {
+      skip(error);
       return;
     }
     for (const entry of entries) {
@@ -957,10 +1236,13 @@ export function directoryUsageKib(root: string): number {
       let stat;
       try {
         stat = lstatSync(entryPath);
-      } catch {
+      } catch (error) {
+        skip(error);
         continue;
       }
       blocks += stat.blocks ?? 0;
+      counted += 1;
+      options.onEntries?.(counted);
       if (stat.isDirectory()) walk(entryPath);
     }
   };
@@ -1058,12 +1340,45 @@ export function checkRestoreCapacity(facts: RestoreCapacityFacts): void {
 // ---------------------------------------------------------------------------
 
 export interface PreflightValidateBundleOptions {
-  adapter: Pick<RestoreDockerAdapter, "createStageDatabase" | "dropStageDatabase" | "restoreDumpToDatabase" | "queryReport">;
+  adapter: Pick<RestoreDockerAdapter, "createStageDatabase" | "dropStageDatabase" | "restoreDumpToDatabase" | "queryReport" | "queryAppliedMigrations">;
   databaseDumpPath: string;
   /** Already-extracted document tar (caller's responsibility, matching recovery-bundle.ts's extractedDir convention). */
   stagedDocumentsRoot: string;
   /** A caller-generated, non-attacker-controlled identifier (e.g. a timestamp+pid), used only to namespace the private database. */
   stagingId: string;
+  /** #1965: this image's migration hashes, in order, read by the caller with migration-integrity.ts's own reader (the list boot checks against). */
+  imageMigrationHashes: readonly string[];
+}
+
+const MIGRATIONS_UNREADABLE = "preflight/migrations failed; the backup's migration record couldn't be read. Nothing was changed.";
+
+/**
+ * #1965: a backup whose applied migrations this image cannot account for
+ * would restore, then fail at boot's integrity check with only a generic
+ * recovery line. Refuse it here instead, before Orbit is touched, using boot's
+ * own comparison. A prefix (an older backup) passes: boot applies the rest.
+ * The database's own error text never reaches the line.
+ */
+function refuseUnaccountedMigrations(adapter: Pick<RestoreDockerAdapter, "queryAppliedMigrations">, stage: string, imageHashes: readonly string[]): void {
+  let applied: string[] | null;
+  try {
+    applied = adapter.queryAppliedMigrations(stage);
+  } catch {
+    applied = null;
+  }
+  // An empty journal was read: it is a prefix of any image's list, so it passes.
+  if (applied === null) {
+    refuse("backup-migrations-unreadable", MIGRATIONS_UNREADABLE);
+  }
+  const divergence = firstMigrationDivergence(applied, imageHashes);
+  if (divergence < 0) return;
+  if (divergence < imageHashes.length) {
+    refuse("backup-migrations-mismatch", "preflight/migrations failed; this backup's database history doesn't match this Orbit's. Restore it with the Orbit release that made it. Nothing was changed.");
+  }
+  refuse(
+    "backup-newer-than-orbit",
+    "preflight/migrations failed; this backup was made by a newer Orbit than this one. Update Orbit to the release that made the backup, or newer, then restore again. Nothing was changed.",
+  );
 }
 
 export function preflightValidateBundle(options: PreflightValidateBundleOptions): void {
@@ -1077,10 +1392,41 @@ export function preflightValidateBundle(options: PreflightValidateBundleOptions)
     if (!options.adapter.restoreDumpToDatabase(stage, options.databaseDumpPath)) {
       refuse("checkpoint-verification-failed", "preflight/database-stage failed; the PostgreSQL archive could not be restored transactionally.");
     }
+    // Before correspondence: a newer schema could make those reports fail
+    // and be refused under the wrong name.
+    refuseUnaccountedMigrations(options.adapter, stage, options.imageMigrationHashes);
     const reports = fetchCorrespondenceReports(options.adapter, stage, "preflight");
     if (!checkCorrespondence(reports, options.stagedDocumentsRoot)) {
       refuse("preflight-correspondence-failed", "preflight/correspondence failed; the staged database and document tree do not correspond; use a complete backup and retry.");
     }
+  } finally {
+    options.adapter.dropStageDatabase(stage);
+  }
+}
+
+export interface PreflightMigrationJournalOptions {
+  adapter: Pick<RestoreDockerAdapter, "createStageDatabase" | "dropStageDatabase" | "restoreMigrationJournalToDatabase" | "queryAppliedMigrations">;
+  databaseDumpPath: string;
+  /** As PreflightValidateBundleOptions.stagingId. */
+  stagingId: string;
+  imageMigrationHashes: readonly string[];
+}
+
+/**
+ * #1965: the migration check alone, restoring only the dump's journal into a
+ * small private stage database. A recovery import's full run makes it on a
+ * dump it has already authenticated with the recovered key, before it stops
+ * Orbit or swaps the key (A-S2 (#2027)); preflightValidateBundle repeats it on
+ * the whole database inside the restore.
+ */
+export function preflightMigrationJournal(options: PreflightMigrationJournalOptions): void {
+  const stage = `orbit_restore_stage_${options.stagingId}`;
+  try {
+    options.adapter.createStageDatabase(stage);
+    if (!options.adapter.restoreMigrationJournalToDatabase(stage, options.databaseDumpPath)) {
+      refuse("backup-migrations-unreadable", MIGRATIONS_UNREADABLE);
+    }
+    refuseUnaccountedMigrations(options.adapter, stage, options.imageMigrationHashes);
   } finally {
     options.adapter.dropStageDatabase(stage);
   }
@@ -1101,6 +1447,8 @@ export interface RestoreRunOptions {
   noPreviousDocumentKek?: boolean;
   /** #1536 A-R1: the key-less import's intent marker (noKeyImportMarkerPath); createCheckpoint clears it right after the journal durably records the "no key" checkpoint. */
   noKeyImportMarkerFile?: string;
+  /** #2014: the id of the install this run belongs to; every journal it writes carries it. */
+  installId?: string;
   hooks?: RestoreDurabilityHooks;
 }
 
@@ -1177,6 +1525,8 @@ export class RestoreRun {
   private recoverMode = false;
   private stageDatabase: string | undefined;
   private checkpointDigests: RestoreCheckpointDigests | undefined;
+  /** #2014: recorded on every journal write; undefined only for a run with no readable install id. */
+  private installId: string | undefined;
 
   private constructor(
     private readonly adapter: RestoreDockerAdapter,
@@ -1216,7 +1566,7 @@ export class RestoreRun {
     applyHostOwnership(join(checkpointDirectory, CHECKPOINT_PREPARING_MARKER));
     const marker = "checkpoint-";
     const restoreId = checkpointDirectory.slice(checkpointDirectory.lastIndexOf(marker) + marker.length);
-    return new RestoreRun(
+    const run = new RestoreRun(
       options.adapter,
       options.paths,
       options.workDir,
@@ -1227,6 +1577,8 @@ export class RestoreRun {
       checkpointDirectory,
       restoreId,
     );
+    run.installId = options.installId;
+    return run;
   }
 
   /**
@@ -1251,6 +1603,7 @@ export class RestoreRun {
     const run = new RestoreRun(options.adapter, options.paths, options.workDir, undefined, false, undefined, options.hooks ?? {}, checkpointDirectory, restoreId);
     run.recoverMode = true;
     run.checkpointDigests = digests;
+    run.installId = options.installId;
     return run;
   }
 
@@ -1314,7 +1667,7 @@ export class RestoreRun {
 
     this.checkpointDigests = computeCheckpointDigests(this.checkpointDirectory);
     syncCheckpointArtifacts(this.checkpointDirectory, this.hooks);
-    writeRestoreJournal(this.paths, { restoreId: this.restoreId, state: "checkpointed", ...this.checkpointDigests }, this.hooks);
+    writeRestoreJournal(this.paths, this.journalFields("checkpointed", this.checkpointDigests), this.hooks);
     // The journal now durably references this checkpoint directory by its
     // restoreId — it is no longer an orphan (O2-R10).
     rmSafely(join(this.checkpointDirectory, CHECKPOINT_PREPARING_MARKER));
@@ -1340,7 +1693,17 @@ export class RestoreRun {
       return;
     }
     const source = this.rollbackDocumentKekFile ?? this.paths.documentKekFile;
-    const notOwnerOnly = `checkpoint/key failed; the document key file ${this.paths.documentKekFile} must be a regular file with mode 0600 (owner read/write only); fix it and run the import again.`;
+    // #1990 A-F1 (replaces #1943 A-S1): name the file actually rejected. During
+    // a recovery import that is the rollback copy, so say what it is: the
+    // previous document key left for this import, not the live key.
+    const notOwnerOnly =
+      this.rollbackDocumentKekFile === undefined
+        ? `checkpoint/key failed; the document key file ${this.paths.documentKekFile} must be a regular file with mode 0600 (owner read/write only); fix it and run the import again.`
+        : `checkpoint/key failed; ${this.rollbackDocumentKekFile}, the rollback copy of the document key left for this import (not the live key), must be a regular file with mode 0600 (owner read/write only); fix it and run the import again.`;
+    const unsafe =
+      this.rollbackDocumentKekFile === undefined
+        ? "checkpoint/key failed; the current document key could not be checkpointed safely."
+        : `checkpoint/key failed; ${this.rollbackDocumentKekFile}, the rollback copy of the document key left for this import (not the live key), could not be checkpointed safely.`;
     if (!isRegularNonSymlinkFile(source)) {
       refuse("checkpoint-key-invalid", notOwnerOnly);
     }
@@ -1348,14 +1711,14 @@ export class RestoreRun {
     try {
       raw = readOwnerOnlyRegularFileNoFollow(source);
     } catch {
-      refuse("checkpoint-key-invalid", "checkpoint/key failed; the current document key could not be checkpointed safely.");
+      refuse("checkpoint-key-invalid", unsafe);
     }
     if (raw === undefined) {
       refuse("checkpoint-key-invalid", notOwnerOnly);
     }
     const content = raw.toString("utf8").replace(/[\r\n]+$/, "");
     if (!isValidDocumentKekHex(content)) {
-      refuse("checkpoint-key-invalid", "checkpoint/key failed; the current document key could not be checkpointed safely.");
+      refuse("checkpoint-key-invalid", unsafe);
     }
     writeSecretFile(join(this.checkpointDirectory, "document-kek"), `${content}\n`, SECURE_FILE_MODE);
   }
@@ -1407,7 +1770,7 @@ export class RestoreRun {
     if (!this.adapter.replaceDocumentsFromArchive(newDocumentsArchivePath)) {
       refuse("cutover-documents-failed", "cutover/documents failed; the staged document tree could not replace active state.");
     }
-    writeRestoreJournal(this.paths, { restoreId: this.restoreId, state: "documents-replaced", ...this.checkpointDigests! }, this.hooks);
+    writeRestoreJournal(this.paths, this.journalFields("documents-replaced", this.checkpointDigests!), this.hooks);
   }
 
   /** cutover step 2 (restore.sh:924-926): the second live mutation, immediately journaled once it and the lease reset complete. */
@@ -1418,7 +1781,7 @@ export class RestoreRun {
     if (!this.adapter.resetScanRecoveryLeases()) {
       refuse("cutover-recovery-jobs-failed", "cutover/recovery-jobs failed; recoverable scanner jobs could not be safely requeued.");
     }
-    writeRestoreJournal(this.paths, { restoreId: this.restoreId, state: "database-restored", ...this.checkpointDigests! }, this.hooks);
+    writeRestoreJournal(this.paths, this.journalFields("database-restored", this.checkpointDigests!), this.hooks);
   }
 
   /** restore.sh:927-932: re-validates active correspondence, waits for health, and marks the restore complete; the journal/checkpoint stay for `restore --finish`. */
@@ -1552,10 +1915,16 @@ export class RestoreRun {
     return result;
   }
 
+  private journalFields(state: RestoreJournalState, digests: RestoreCheckpointDigests): RestoreJournalFields {
+    const fields: RestoreJournalFields = { restoreId: this.restoreId, state, ...digests };
+    if (this.installId !== undefined) fields.installId = this.installId;
+    return fields;
+  }
+
   private writeRollbackFailedJournalBestEffort(): void {
     if (!this.checkpointDigests) return;
     try {
-      writeRestoreJournal(this.paths, { restoreId: this.restoreId, state: "rollback-failed", ...this.checkpointDigests }, this.hooks);
+      writeRestoreJournal(this.paths, this.journalFields("rollback-failed", this.checkpointDigests), this.hooks);
     } catch {
       // Best-effort, matches restore.sh:840,845's own `write_journal rollback-failed >/dev/null 2>&1 || true`.
     }
@@ -1572,6 +1941,8 @@ export interface RecoverRestoreOptions {
   paths: RestorePaths;
   workDir: string;
   hooks?: RestoreDurabilityHooks;
+  /** #2014: ORBIT_RESTORE_CLAIM as given; only exactly `yes` claims a journal that names no install. */
+  restoreClaim?: string;
 }
 
 /**
@@ -1592,9 +1963,9 @@ export interface RecoverRestoreOptions {
  * recovery is safely retriable from any partial failure (#36).
  */
 export function recoverRestore(options: RecoverRestoreOptions): RestoreDisposeResult {
-  let loaded: { fields: RestoreJournalFields; checkpointDirectory: string };
+  let fields: RestoreJournalFields;
   try {
-    loaded = loadRestoreJournal(options.paths.journalPath, options.paths.restoreRoot);
+    fields = readRestoreJournalFields(options.paths.journalPath);
   } catch (error) {
     // O2-R10: "no journal" is also exactly the shape a checkpoint directory
     // orphaned before its first journal entry leaves behind — createCheckpoint
@@ -1614,11 +1985,13 @@ export function recoverRestore(options: RecoverRestoreOptions): RestoreDisposeRe
     }
     throw error;
   }
+  // #2014: whose restore it is, before anything is read from the checkpoint or changed.
+  const installId = refuseUnlessThisInstallsJournal(options.paths, fields, options.restoreClaim);
+  const checkpointDirectory = requireRestoreCheckpoint(fields, options.paths.restoreRoot);
   // Recovery writes the checkpoint's document-kek back over the live one,
   // so it must refuse during an open rotation for the same reason prepare()
   // does: otherwise the rewrap worker reads two unrelated keys.
   refuseIfDocumentKekRotationOpen(options.paths.documentKekFile);
-  const { fields, checkpointDirectory } = loaded;
   const digests: RestoreCheckpointDigests = {
     databaseSha256: fields.databaseSha256,
     documentsSha256: fields.documentsSha256,
@@ -1632,7 +2005,7 @@ export function recoverRestore(options: RecoverRestoreOptions): RestoreDisposeRe
   }
 
   const run = RestoreRun.resume(
-    { adapter: options.adapter, paths: options.paths, workDir: options.workDir, hooks: options.hooks },
+    { adapter: options.adapter, paths: options.paths, workDir: options.workDir, hooks: options.hooks, installId },
     checkpointDirectory,
     fields.restoreId,
     digests,

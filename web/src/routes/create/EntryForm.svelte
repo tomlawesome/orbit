@@ -133,7 +133,14 @@
     key: /** @type {const} */ ("reminders"), label: "reminders", heading: "reminders",
     value: null, choices: [], days: entry.reminderDays, due: entry.dueDate || null, today: todayIso(),
   });
-  const remindWords = $derived(entry.reminderDays.length ? entry.reminderDays.map((d) => `${d}d`) : ["none"]);
+  /* A 0 is "on the day" (#2102): it is never "0d before". The days of 1 and up
+     read first, then "before", then "on the day" last. */
+  const remindAhead = $derived(entry.reminderDays.filter((d) => d > 0));
+  const remindOnDay = $derived(entry.reminderDays.includes(0));
+  const remindWords = $derived(entry.reminderDays.length ? remindAhead.map((d) => `${d}d`) : ["none"]);
+  const remindLabel = $derived(
+    [remindAhead.length ? remindAhead.map((d) => `${d} days`).join(", ") + " before" : "", remindOnDay ? "on the day" : ""]
+      .filter(Boolean).join(", ") || "none");
 
   /* ---- the document picker (§2.5, item 3) ------------------------------ */
   /** @type {HTMLInputElement | undefined} */
@@ -189,7 +196,7 @@
     return { destroy: restore };
   }
   const dueAsk = $derived({
-    key: /** @type {const} */ ("due"), label: "due date", heading: "due date",
+    key: /** @type {const} */ ("due"), label: "key date", heading: "key date",
     value: entry.dueDate || null, choices: [], today: todayIso(),
   });
 
@@ -375,7 +382,7 @@
     </div>
 
     <div class="pc-field" class:sugg={marked.includes("dueDate")}>
-        <label for="{uid}-due">due date <span class="pc-from">◆ from document</span></label>
+        <label for="{uid}-due">key date <span class="pc-from">◆ from document</span></label>
         <button type="button" id="{uid}-due" class="pc-val mono" bind:this={dueButton} {disabled} aria-haspopup="dialog"
                 aria-expanded={dueOpen} onclick={() => { remindOpen = false; dueOpen = !dueOpen; }}>{entry.dueDate ? dayMonthYear(entry.dueDate) : "choose a date"}<span class="pc-ch">change</span></button>
       </div>
@@ -412,10 +419,11 @@
     <div class="pc-field" role="group" aria-labelledby="{uid}-remind">
       <div class="pc-label" id="{uid}-remind">reminders</div>
       <button type="button" class="pc-remind" aria-haspopup="dialog" aria-expanded={remindOpen} {disabled} bind:this={remindButton}
-              aria-label="Reminders: {entry.reminderDays.length ? entry.reminderDays.map((d) => `${d} days`).join(', ') + ' before' : 'none'}. Change"
+              aria-label="Reminders: {remindLabel}. Change"
               onclick={() => { if (remindOpen) closeRemind(true); else { dueOpen = false; remindOpen = true; } }}>
         {#each remindWords as word (word)}<span class="pc-tag">{word}</span>{/each}
-        <span class="pc-before">before</span>
+        {#if remindAhead.length || !remindOnDay}<span class="pc-before">before</span>{/if}
+        {#if remindOnDay}<span class="pc-tag">on the day</span>{/if}
         <span class="pc-change">change</span>
       </button>
       {#if nested && remindOpen}

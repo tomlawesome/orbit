@@ -4,7 +4,7 @@
  * than an assumption. The owner's decision of 2026-08-13 rests on that
  * premise; this is what checks it.
  *
- *     ORBIT_MEASURE_TIER2=1 node scripts/test-integration.mjs
+ *     ORBIT_MEASURE_TIER2=1 node scripts/test-integration.mjs --project benchmarks
  *
  * Gated, like `document-kek-rotation-measure.test.ts`, because it seeds
  * hundreds of rows per run: a measurement to re-take when the read path
@@ -21,7 +21,7 @@ import { getDb } from "@/db";
 import { items } from "@/db/schema";
 import { readWorkspace } from "@/server/workspace-repository";
 import { openMetadataReader, requireMetadataWriter } from "@/server/metadata/fields";
-import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
+import { cleanupIntegrationEnvironment, createIntegrationFixture } from "../integration/support/fixtures";
 
 afterAll(async () => {
   await cleanupIntegrationEnvironment();

@@ -23,7 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 
-// The parser 0.3.61 imports its schema JSON without the `with { type: "json" }`
+// The parser (0.3.61 and 0.3.62) imports its schema JSON without the `with { type: "json" }`
 // attribute, which Node rejects. Serve those files as JSON ourselves.
 registerHooks({
   load(url, context, nextLoad) {

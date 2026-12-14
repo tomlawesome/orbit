@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 /*
  * The phone's Text size tiles sit in the settings page's Pocket layout, which
  * mounts before the page learns the applied step from the document. A reader
@@ -62,7 +64,7 @@ async function build(/** @type {string} */ file) {
     compiled.set(file, stub);
     return stub;
   }
-  const { compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href);
+  const compile = await svelteCompile();
   let js = compile(readFileSync(file, "utf8"), { filename: file, generate: "client", dev: false }).js.code
     .replaceAll("'svelte/internal/client'", quoted(join(svelteSrc, "internal/client/index.js")))
     .replaceAll("'svelte/internal/disclose-version'", quoted(join(svelteSrc, "internal/disclose-version.js")))
