@@ -386,7 +386,7 @@ describe("#2120 point 7: the check command, scheduled job and readiness read coo
     const { tagPublishedAt } = fakeBuildTimes({ "0.33.3": ago(1 * HOUR) });
     const { status } = await runCli(["--packages", "--warn-package-updates"], {
       tagPublishedAt,
-      simulatePackages: async () => ({ manager: "none", output: "" }),
+      simulatePackages: async () => ({ manager: "apk", output: "OK: 12 MiB in 40 packages" }),
     });
 
     expect(status).toBe(0);
