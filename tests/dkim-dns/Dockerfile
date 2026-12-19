@@ -5,7 +5,7 @@
 # which is a plain Docker Hub name. CI leaves it empty too: the runner hosts
 # mirror Docker Hub through the image cache (ai/orbit#1510).
 ARG OIDC_BASE_IMAGE_PREFIX=
-FROM ${OIDC_BASE_IMAGE_PREFIX}node:24-alpine@sha256:f20c179292581ef2924be1cd1ccbde34a37d485fe5fa4abeca0cb703c3b20b53
+FROM ${OIDC_BASE_IMAGE_PREFIX}node:24-alpine@sha256:315dfd2667ee8871f17e3ff68ceb3712a85c42f50356853103d1d341e7b5fb70
 
 WORKDIR /app
 COPY server.mjs ./

@@ -1964,8 +1964,8 @@
       "name": "Node.js, used by tests only",
       "tag": "node:24-alpine",
       "shipped": false,
-      "reference": "node:24-alpine@sha256:f20c179292581ef2924be1cd1ccbde34a37d485fe5fa4abeca0cb703c3b20b53",
-      "indexDigest": "sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4",
+      "reference": "node:24-alpine@sha256:315dfd2667ee8871f17e3ff68ceb3712a85c42f50356853103d1d341e7b5fb70",
+      "indexDigest": "sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f",
       "platform": "linux/amd64",
       "locations": [
         "tests/oidc/Dockerfile",
@@ -1976,14 +1976,14 @@
       "license": "MIT",
       "licenseSource": "https://github.com/nodejs/docker-node/blob/main/LICENSE",
       "updateOwner": "Orbit maintainers",
-      "resolvedOn": "2026-12-12",
+      "resolvedOn": "2026-12-19",
       "reviewBy": "2027-01-31"
     },
     {
       "name": "PostgreSQL database",
       "tag": "postgres:18-alpine",
-      "reference": "postgres:18-alpine@sha256:21972f924ebcc8ab732377382b38f1c8e192ec060c4a6e52fe6f593ee9b52272",
-      "indexDigest": "sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58",
+      "reference": "postgres:18-alpine@sha256:e36f9d7e8a6e720033ec2c0e2592d0bcbdd805a9dc76f03345ff107388c4af79",
+      "indexDigest": "sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
       "platform": "linux/amd64",
       "locations": [
         "docker-compose.yml",
@@ -1995,7 +1995,7 @@
       "license": "MIT",
       "licenseSource": "https://github.com/docker-library/postgres/blob/master/LICENSE",
       "updateOwner": "Orbit maintainers",
-      "resolvedOn": "2026-12-11",
+      "resolvedOn": "2026-12-19",
       "reviewBy": "2027-01-31"
     },
     {
