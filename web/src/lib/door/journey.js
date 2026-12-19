@@ -5,10 +5,11 @@
  * named points. The flights themselves (the profiles) are the host's too: the climb and the descent are here (UP,
  * DOWN, DOWN_DAWN), and a host makes its own from them (the site: assets/js/journeys.js).
  */
-import { createFlight, wireProfile, UP, DOWN, UPDUR, DOWNDUR, REV, SWEEP, DEEP_SKIP, homeProps } from "./engine.js";
+import { createFlight, wireProfile, UP, DOWN, UPDUR, DOWNDUR, UPTIME, DOWNTIME, REV, SWEEP, DEEP_SKIP, homeProps, clockAt, flownAt } from "./engine.js";
 import { createRemoteFlight } from "./remote-flight.js";
 import { drawnAside } from "./fitness.js";
 import { flag } from "./settings.js";
+import { page } from "./page.js";
 import { drawnIn } from "./chores.js";
 import { ascentBeats, ascentBeatsReduced, descentBeats, descentBeatsReduced, runTimeline, D } from "./timeline.js";
 
@@ -56,10 +57,12 @@ export const DOWN_DAWN = { ...DOWN, palTo: undefined, duskMix: undefined };
    ending undone first, so a ring leaves as a ring and a sweep as a sweep */
 /** @param {Prop[]} props @returns {Prop[]} */
 export const mirrored = (props) => props.map((g) => ({ ...g, spin: -(g.spin || 0), dur: g.dur * REV * SWEEP, t0: Math.max(0, (UPDUR - (g.t0 + g.dur)) * REV) }));
-/* out of the docs' galaxy it starts past its still first part (engine.js: DEEP_SKIP) */
+/* out of the docs' galaxy it starts past its still first part (engine.js: DEEP_SKIP): the descent's flight time */
 const DEEP_SKIP_T = (DOWNDUR * DEEP_SKIP) / UPDUR;
+/* a descent from a quickened climb is played a second shorter too: of the descent's length on the clock (the pace) */
+const DOWN_QUICK = DOWNTIME / (DOWNTIME - 1000);
 /** @param {Profile} P */
-export const descentFrom = (P) => ({ ...DOWN_DAWN, rate: P.rate ? DOWNDUR / (DOWNDUR - 1000) : undefined, vpX: P.vpX, vpY: P.vpY, a0: P.a0, a1: P.a1, ending: P.ending, chart: P.chart, tint: P.tint, props: mirrored(P.props),
+export const descentFrom = (P) => ({ ...DOWN_DAWN, rate: P.rate ? DOWN_QUICK : undefined, vpX: P.vpX, vpY: P.vpY, a0: P.a0, a1: P.a1, ending: P.ending, chart: P.chart, tint: P.tint, props: mirrored(P.props),
   ...(P.ending === "chart" ? { skip: DEEP_SKIP_T, skipTu: DEEP_SKIP } : {}) });
 
 /* the profile descend() starts the engine with (pure, so a test in Node can read it). Without `homes` it is the descent
@@ -75,7 +78,8 @@ export function descentProfile({ onto = "dusk", from = null, homes = [] } = {}) 
 
 const CLASSES = ["arming", "showdawn", "showwarp", "launching", "bare", "instrument", "withdrawing", "dispersing", "showdusk", "farewell"];
 
-/* a flight played faster keeps every beat in step: those inside it scale with it, those after it come sooner by what it saved */
+/* a flight played faster keeps every beat in step: those inside it scale with it, those after it come sooner by what it saved
+   (beats are on the clock, so `dur` is the flight's length on the clock: UPTIME or DOWNTIME, the pace) */
 /** @param {Beat[]} beats @param {number} dur @param {number} rate @returns {Beat[]} */
 const quicken = (beats, dur, rate) => (rate === 1 ? beats : beats.map((b) => ({ ...b, at: b.at <= dur ? b.at / rate : b.at - (dur - dur / rate) })));
 
@@ -83,22 +87,29 @@ const quicken = (beats, dur, rate) => (rate === 1 ? beats : beats.map((b) => ({ 
    ready) is counted as no more than a frame or so while the climb's WebGL world is drawing (stalls: Orbit's #1262),
    so a stall pauses the journey where it is rather than skipping it ahead to the landing; otherwise real time, so a
    machine that simply draws slowly finishes the journey on time rather than stretching it. The flight and its beats
-   both keep this time. The descent always keeps real time */
+   both keep this time. The descent caps stalls like the climb (#163, decision 10a) */
 /* how long a hold waits for the flight's world before the world counts as failed (holdAt; ADR-0002 6.7): past the
    longest bounded wait inside a proof (PICTURE_WAIT and COMPILE_WAIT, chores.js, and the chores between), so it fires
    only when something has hung. Not a let-go into the painted flight for want of readiness (#116): when it fires, the
    world is given up (the engine's abandon) and the journey goes on painted */
 export const WORLD_FAILED = 30000;
 function journeyClock() {
-  let t = 0, last = performance.now(), raf = 0, /** @type {Hold | null} */ hold = null, cap = Infinity;
+  let t = 0, last = performance.now(), raf = 0, /** @type {Hold | null} */ hold = null, cap = Infinity, seen = performance.now(), unwatch = () => {};
   /** @type {Map<number, { at: number, fn: () => void }>} */
   const pending = new Map(); let ids = 0;
   /* a hold: the clock stops at a point in the journey until something it needs has come (the host gives it what the
      flight draws), so a journey can start the moment it is chosen and still never draw before it is ready. Past
      WORLD_FAILED of real time standing at it, counted from when the journey reaches it, not from when it was set
-     (Orbit's #1299), it lets go as a failure: its onFailed is called, then the journey goes on */
+     (Orbit's #1299), it lets go as a failure: its onFailed is called, then the journey goes on. Only time the tab is
+     seen counts (#170): a tab hidden at the hold has its frames stopped, and the time away is taken off the count when
+     it comes back (seen: the last look at the clock while visible), so a slow, healthy world is not given up for it */
+  /* a look at the clock at p, the tab hidden or not: the time since the last look while visible is time away, so off
+     the hold's count */
+  /** @param {number} p @param {boolean} hid */
+  const away = (p, hid) => { if (hid && hold && hold.since !== null) hold.since += p - seen; seen = p; };
   const now = () => {
     const p = performance.now(); t += Math.min(cap, Math.max(0, p - last)); last = p;
+    away(p, page.hidden());
     let failed = null;
     if (hold && !hold.done && t > hold.at) {
       if (hold.since === null) hold.since = p;
@@ -120,22 +131,23 @@ function journeyClock() {
     /** @param {() => void} fn @param {number} ms */
     schedule(fn, ms) { const id = ++ids; pending.set(id, { at: now() + ms, fn }); if (!raf) raf = requestAnimationFrame(poll); return id; },
     /** @param {number} ms @param {Promise<unknown>} until @param {() => void} onFailed */
-    holdAt(ms, until, onFailed) { const h = /** @type {Hold} */ ({ at: now() + ms, done: false, since: null, onFailed }); hold = h; const free = () => { h.done = true; }; until.then(free, free); return h; },
+    holdAt(ms, until, onFailed) { const h = /** @type {Hold} */ ({ at: now() + ms, done: false, since: null, onFailed }); hold = h;
+      unwatch(); unwatch = page.onVisible(() => { const p = performance.now(); if (h.since !== null) h.since += p - seen; seen = p; }); const free = () => { h.done = true; }; until.then(free, free); return h; },
     /** @param {number} id */
     cancel(id) { pending.delete(id); },
     /** the hold let go: a journey that starts after one still pending is not clamped at it */
-    release() { hold = null; },
+    release() { hold = null; unwatch(); },
     /** everything still pending dropped (the journey is going) */
-    dispose() { pending.clear(); if (raf) cancelAnimationFrame(raf); raf = 0; hold = null; },
+    dispose() { pending.clear(); if (raf) cancelAnimationFrame(raf); raf = 0; hold = null; unwatch(); },
   };
 }
 
 /* where in a pinned flight's own time the journey's `at` falls: the flight began at its warp beat (in the journey's own,
-   already transformed, time), runs at its profile's rate, and may start a little way into itself (P.skip); a live
-   flight is left to its clock (the empty options) */
+   already transformed, time), runs at its profile's rate, may start a little way into itself (P.skip), and is paced
+   (engine.js: flownAt), as the live flight is; a live flight is left to its clock (the empty options) */
 /** @param {Profile} P @param {number | undefined} at @param {number} warpAt */
 const pinnedFlight = (P, at, warpAt) => (typeof at === "number"
-  ? { at: Math.min(Math.max(0, (at - warpAt) * (P.rate || 1) + (P.skip || 0)), P.dur ?? Infinity) } : {});
+  ? { at: Math.min(Math.max(0, flownAt(P, at - warpAt)), P.dur ?? Infinity) } : {});
 /* a pin at or after the beat that takes the canvas off the screen: there is nothing of the flight to see, and stepping
    it frame by frame to draw it (slow where the GPU is software) would only hold up every beat after it */
 /** @param {Beat[]} beats @param {number | undefined} at @param {string} act */
@@ -216,7 +228,7 @@ export function createJourney({ canvas, name, dawnGlyph, duskGlyph, on = {} }) {
       case "disperse": body.classList.add("dispersing"); break;
       case "warp": {
         const P = descentProfile(descent);
-        body.classList.add("showwarp"); if (descent.gone) { need().clear(); clock.stalls(false); } else need().start(P, pinnedFlight(P, descent.at, beat.at)); break;
+        body.classList.add("showwarp"); if (descent.gone) { need().clear(); } else need().start(P, pinnedFlight(P, descent.at, beat.at)); break;
       }
       case "release": body.classList.remove("withdrawing"); (descent.on.released ?? on.released)?.(); break;
       case "nameOn": name.classList.add("on"); break;
@@ -243,13 +255,14 @@ export function createJourney({ canvas, name, dawnGlyph, duskGlyph, on = {} }) {
     /* (a flight drawn in a worker is posted by name: one whose curves are neither UP's nor DOWN's throws here, ADR-0004 6a.3) */
     if (remote) wireProfile(profile);
     dropLeisure();
-    cancelTimeline(); clock.release();
+    /* (a descent before this one capped stalls: a climb starts uncapped, as before #163, until its own warp sets it) */
+    cancelTimeline(); clock.stalls(false); clock.release();
     body.classList.remove(...CLASSES, "holding");
     const pinned = typeof at === "number";
     flight = { profile, on: hooks, at, gone: false };
     write(title, subtitle);
     body.classList.add("showdawn", "launching");
-    let beats = reduced ? ascentBeatsReduced() : quicken(ascentBeats(), UPDUR, profile.rate || 1);
+    let beats = reduced ? ascentBeatsReduced() : quicken(ascentBeats(), UPTIME, profile.rate || 1);
     /* not yet ready: the journey still starts at once, and the clock holds just before the flight's canvas comes up
        until what it draws is ready */
     if (ready && !reduced && !pinned) {
@@ -273,21 +286,21 @@ export function createJourney({ canvas, name, dawnGlyph, duskGlyph, on = {} }) {
     need();
     dropLeisure();
     cancelTimeline();
-    /* the climb's warp left the stall cap on, and may have left its hold: the descent keeps real time, or a slowly
-       drawn world stretches it out of reach, and never waits for a world the climb was waiting for */
-    clock.stalls(false); clock.release();
+    /* the climb's warp may have left its hold: the descent never waits for a world the climb was waiting for. It
+       caps stalls like the climb, from the start (#163, decision 10a), so a stall cannot skip the farewell */
+    clock.stalls(true); clock.release();
     body.classList.remove("showdawn", "showdusk", "farewell", "bare", "launching", "holding");
-    descent = { onto, from, homes, on: hooks, at, rate: from?.rate ? DOWNDUR / (DOWNDUR - 1000) : 1 };
+    descent = { onto, from, homes, on: hooks, at, rate: from?.rate ? DOWN_QUICK : 1 };
     write(title, subtitle);
     let beats = descentBeats();
     /* out of the docs' galaxy: under way at once. The page lets go as the flight comes up beneath it (the same sky,
        so the one becomes the other), and the flight starts past its still first part, the camera already drawing
-       back; everything after comes sooner by as much */
+       back; everything after comes sooner by as much (the warp's 400 ms, and the clock the skipped part takes) */
     if (from?.ending === "chart") {
-      const warp = 300, shift = D.warp - warp + DEEP_SKIP_T;
+      const warp = 300, shift = D.warp - warp + clockAt(DEEP_SKIP_T, true);
       beats = beats.map((b) => (b.act === "withdraw" ? b : b.act === "disperse" ? { ...b, at: 240 } : b.act === "warp" ? { ...b, at: warp } : { ...b, at: Math.max(warp + 60, b.at - shift) }));
     }
-    beats = reduced ? descentBeatsReduced() : quicken(beats, DOWNDUR, /** @type {number} */ (descent.rate));
+    beats = reduced ? descentBeatsReduced() : quicken(beats, DOWNTIME, /** @type {number} */ (descent.rate));
     descent.gone = gone(beats, at, "warpOut");
     /* not yet ready (ADR-0002 6.8, #116): held as the climb is, but at its first beat, before the landing withdraws, so
        the landing stays as it is while it waits (nothing has dispersed to leave a blank); not under reduced motion (no

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS, processWatchdog } from "./process-budget.mjs";
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
@@ -61,12 +61,11 @@ function runScript(args, scriptPath = script, { env: extraEnv = {}, curlExit = 0
     let stdout = "";
     child.stderr.on("data", (d) => (stderr += d));
     child.stdout.on("data", (d) => (stdout += d));
-    const deadline = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`killed on a deadline of ${PROCESS_DEADLINE_MS}ms\nstderr: ${stderr}`));
-    }, PROCESS_DEADLINE_MS);
+    // Today's single limit (PROCESS_DEADLINE_MS) as both deadlines, so none is lowered.
+    const watchdog = processWatchdog({ label: "test-frontend.sh", kill: () => child.kill("SIGKILL"), idleMs: PROCESS_DEADLINE_MS, ceilingMs: PROCESS_DEADLINE_MS });
     child.on("close", (status) => {
-      clearTimeout(deadline);
+      watchdog.stop();
+      if (watchdog.reason) return reject(watchdog.error({ stdout, stderr }));
       child.stdin.destroy();
       let recorded = null;
       try {

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1354 part 3: one controller for reading a picked or dropped document on
@@ -71,7 +72,7 @@ function fake() {
   });
   return { readPicked, call };
 }
-const tick = () => new Promise((r) => setTimeout(r, 0));
+const tick = () => nextTurn();
 
 async function build(handlers = {}) {
   const { createReadController } = await import("../../web/src/routes/create/read-controller.svelte.js");
@@ -167,14 +168,14 @@ describe("#1354: the shared create read controller", () => {
     for (const pageFirst of [true, false]) {
       const { controller, call, events } = await build();
       const run = controller.start(file(), { householdId: "h1", valueOf: () => "" });
-      const page = () => call.page({ kind: "undrawable", why: "the scanner couldn't be reached, Admin have been notified" });
+      const page = () => call.page({ kind: "undrawable", why: "The scanner couldn't be reached. The file is held until it's back." });
       const read = () => call.read({ kind: "read", extracted: true, suggestions: [], message: "" });
       if (pageFirst) { page(); await tick(); expect(events.map((e) => e[0])).toEqual(["undrawn"]); read(); }
       else { read(); await tick(); page(); }
       await run.done;
       expect(events.map((e) => e[0]).sort()).toEqual(["read", "settle", "undrawn"]);
       expect(events.at(-1)[0]).toBe("settle");
-      expect(events.find((e) => e[0] === "settle")[1]).toBe("the scanner couldn't be reached, Admin have been notified");
+      expect(events.find((e) => e[0] === "settle")[1]).toBe("The scanner couldn't be reached. The file is held until it's back.");
     }
   });
 

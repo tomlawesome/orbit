@@ -410,6 +410,7 @@ export function resetDatabaseBetweenSpecFiles(): void {
         resetDatabaseToSeed();
         /* #1183: and the mail Orbit would otherwise read a second time. */
         await emptyIntakeMailbox();
+        // eslint-disable-next-line no-restricted-syntax -- a duration reported, never waited on or asserted
         console.log(`#1077: database back to its seed in ${Date.now() - started}ms`);
       },
     });

@@ -42,7 +42,7 @@
 // suite runs from a developer's terminal.
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -253,11 +253,23 @@ describe("install.sh --plain --update: old undo copies, unattended (#1834 slice 
   });
 
   it("leaves the update's result and exit code as an update without old copies has them", () => {
-    const plain = update(installedFolder());
-    const withCopies = update(withOldCopies(installedFolder()));
+    const plainDir = installedFolder();
+    const copiesDir = withOldCopies(installedFolder());
+    const plain = update(plainDir);
+    const withCopies = update(copiesDir);
     expect(plain.status, plain.stderr + plain.stdout).toBe(0);
     expect(withCopies.status, withCopies.stderr + withCopies.stdout).toBe(plain.status);
-    expect(resultBlock(withCopies.stdout)).toBe(resultBlock(plain.stdout));
+    // #1985: each update's result names the backup it took first, so the two blocks differ in that path (a different
+    // folder and time). Each run names its own existing backup file; with that path set aside the blocks are the same.
+    const sentence = /^(The backup taken before this update is )(.+?)(\. Keep it until you are sure the new version is right; it is an ordinary Orbit backup\.)$/mu;
+    for (const [result, dir] of [[plain, plainDir], [withCopies, copiesDir]]) {
+      const named = sentence.exec(resultBlock(result.stdout));
+      expect(named, resultBlock(result.stdout)).not.toBeNull();
+      expect(named[2]).toMatch(/\/backups\/orbit-\d{8}-\d{6}\.tar$/u);
+      expect(existsSync(named[2]), named[2]).toBe(true);
+      expect(readdirSync(join(dir, "backups")).map((name) => join(dir, "backups", name))).toContain(named[2]);
+    }
+    expect(resultBlock(withCopies.stdout).replace(sentence, "$1<backup>$3")).toBe(resultBlock(plain.stdout).replace(sentence, "$1<backup>$3"));
     expectListed(withCopies.stderr);
   });
 });

@@ -45,6 +45,8 @@ function newSandbox(prefix: string): string {
 
 const DOCUMENT_ID = "11111111-1111-4111-8111-111111111111";
 const LIVE_KEK = "e".repeat(64);
+/** #1965: the image migration list every fake here reports and every restore here passes. */
+const TEST_IMAGE_MIGRATIONS: readonly string[] = ["test-migration"];
 
 function reportsFor(storageKey: string, contentLength: number): CorrespondenceReports {
   return {
@@ -159,6 +161,7 @@ describe("the import preflight accepts our orchestration's bundle", () => {
     let reachedPassphrase = false;
     expect(() =>
       runImportRecoveryBundle({
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         recoveryBundlePath,
         passphrase: () => {
           reachedPassphrase = true;

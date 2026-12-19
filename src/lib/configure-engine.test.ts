@@ -68,6 +68,9 @@ function statAndReadNoFollow(path: string): { mode: number; content: string } {
   }
 }
 
+/** Older than the lock's staleness window, so the lock reads as abandoned. */
+const TWENTY_MINUTES_MS = 20 * 60 * 1000;
+
 const EXAMPLE_CONTENT = `ORBIT_CONFIG_SCHEMA_VERSION=1
 
 APP_URL=https://orbit.example.com
@@ -338,7 +341,7 @@ describe("updateManagedKeys", () => {
   it("O1-R8: a stale lock (older than the staleness window) is taken over rather than blocking forever", () => {
     const lockPath = join(deployDir, ".orbit-engine.lock");
     writeFileSync(lockPath, "");
-    const old = new Date(Date.now() - 20 * 60 * 1000);
+    const old = new Date(Date.now() - TWENTY_MINUTES_MS);
     utimesSync(lockPath, old, old);
     updateManagedKeys(deployDir, [["APP_URL", "https://after-stale-lock"]]);
     expect(readEnv()).toContain("https://after-stale-lock");

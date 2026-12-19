@@ -185,7 +185,7 @@ test("scanner unavailable (#1593's 503): no page, the held line, the file still 
   await gotoCreate(page);
   await pick(page);
   const card = lane(page);
-  await expect(card).toContainText("The scanner couldn't be reached, Admin have been notified");
+  await expect(card).toContainText("The scanner couldn't be reached. The file is held until it's back.");
   await expect(card).not.toContainText("Orbit refused this file.");
   await expect(scanSaid(page)).toBeHidden();
   await expect(card).toContainText(DOCUMENT);

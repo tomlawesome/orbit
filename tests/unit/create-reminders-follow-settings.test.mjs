@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 /*
  * #1316 (release audit: the create forms' reminder defaults). Owner decision,
  * 2026-10-12, fix in v0.3 the minimal way: a new entry's reminder chips start
@@ -198,7 +200,7 @@ let compiledDir;
 let compiledPocket;
 
 beforeAll(async () => {
-  const { compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href);
+  const compile = await svelteCompile();
   const file = join(web, "src/routes/create/pocket.svelte");
   const quoted = (/** @type {string} */ path) => JSON.stringify(path);
   const js = compile(readFileSync(file, "utf8"), { filename: file, generate: "client", dev: false }).js.code

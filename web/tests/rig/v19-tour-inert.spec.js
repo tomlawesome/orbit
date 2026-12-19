@@ -3,6 +3,11 @@ import { expect, test } from "@playwright/test";
 import { renderedFrames } from "../../../tests/e2e/support/frames";
 import { APP, onPhone, signedIn } from "./a11y-support.js";
 
+/** How long the tour transport may take to show; value unchanged by #2039, its own reason not recorded. */
+const TOUR_TRANSPORT_MS = 30_000;
+/** How long each step after the tour is skipped (catch gone, menu open, About reached) may take; value unchanged by #2039, its own reason not recorded. */
+const TOUR_SKIPPED_STEP_MS = 10_000;
+
 /** @typedef {import("@playwright/test").Locator} Locator */
 /** @typedef {import("@playwright/test").Page} Page */
 
@@ -86,7 +91,7 @@ async function withTourPlaying(page, phone, body) {
   /* Positive checks first: the tour really is on and the opener really is
      there, so the absence asserted afterwards means something. */
   const transport = page.locator("#orbit-tour-transport");
-  await expect(transport).toBeVisible({ timeout: 30_000 });
+  await expect(transport).toBeVisible({ timeout: TOUR_TRANSPORT_MS });
   await expect(page.locator("#orbit-tour-veil")).toBeAttached({ timeout: SHORT });
   const orb = opener(page, phone);
   await expect(orb).toBeAttached();
@@ -147,14 +152,14 @@ test("after the tour is skipped the menu opens and About reaches /about", async 
     await expect.poll(() => recorded.length, { message: "skipping records the tour as taken" }).toBe(1);
     expect(recorded[0], "the record names a time it was taken").toMatchObject({ tourSeenAt: expect.any(String) });
     await expect(page.locator("#orbit-tour-veil")).toBeHidden({ timeout: SHORT });
-    await expect(page.locator("#orbit-tour-catch")).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.locator("#orbit-tour-catch")).toHaveCount(0, { timeout: TOUR_SKIPPED_STEP_MS });
 
     /* Nothing is inert any more, the menu opens, About is pressable. */
     expect(await orb.evaluate((el) => !!el.closest("[inert]")), "the opener is still inert after the tour").toBe(false);
-    await orb.click({ timeout: 10_000 });
-    await expect(menu).toHaveClass(/open/, { timeout: 10_000 });
+    await orb.click({ timeout: TOUR_SKIPPED_STEP_MS });
+    await expect(menu).toHaveClass(/open/, { timeout: TOUR_SKIPPED_STEP_MS });
     await expect(about).toBeVisible({ timeout: SHORT });
-    await about.click({ timeout: 10_000 });
-    await expect(page).toHaveURL(/\/about$/, { timeout: 10_000 });
+    await about.click({ timeout: TOUR_SKIPPED_STEP_MS });
+    await expect(page).toHaveURL(/\/about$/, { timeout: TOUR_SKIPPED_STEP_MS });
   });
 });

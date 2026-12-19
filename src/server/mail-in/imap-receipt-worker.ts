@@ -30,15 +30,28 @@ export interface ImapNotification {
 }
 
 /** Produces content-free mail with a non-mutating link into the authenticated inbox. */
-export function buildImapNotification(_kind: ImapNotificationKind, reviewUrl: string): ImapNotification {
+export function buildImapNotification(kind: ImapNotificationKind, reviewUrl: string): ImapNotification {
   const host = hostOf(reviewUrl);
+  const footer = ["This opens your own inbox and changes nothing.", householdLine(host)];
+  const link = `Sign in to Orbit to open it: ${reviewUrl}\n\nThis link only opens your authenticated inbox; it does not change any data.`;
+  if (kind === "receipt") {
+    return renderMail({
+      subject: "Orbit received your forwarded email",
+      preheader: "Orbit is processing the email you forwarded.",
+      headline: "We received your email",
+      body: ["Orbit received the email you forwarded and is processing it."],
+      button: { label: "open your inbox", href: reviewUrl },
+      footer,
+      text: `Orbit received the email you forwarded and is processing it.\n\n${link}`,
+    });
+  }
   return renderMail({
     subject: "Orbit review available",
     preheader: "Orbit has an update waiting in your private inbox.",
     headline: "Something’s waiting in your inbox",
     body: ["Orbit has an update waiting in your private inbox."],
     button: { label: "open your inbox", href: reviewUrl },
-    footer: ["This opens your own inbox and changes nothing.", householdLine(host)],
+    footer,
     text: `Orbit has an update waiting in your private inbox.\n\nSign in to Orbit to review it: ${reviewUrl}\n\nThis link only opens your authenticated inbox; it does not change any data.`,
   });
 }
@@ -347,6 +360,24 @@ export async function cancelDisabledImapNotificationForTests(id: string, leaseTo
   return cancelDisabledNotification(id, leaseToken, delivery?.disabledAt, now);
 }
 
+/** #2081: closes a claimed receipt unsent when its message is already pending review. */
+async function closeReceiptSupersededByReview(id: string, leaseToken: string, messageId: string, now: Date): Promise<boolean> {
+  const [message] = await getDb().select({ status: imapIngestionMessages.status }).from(imapIngestionMessages)
+    .where(eq(imapIngestionMessages.id, messageId));
+  if (message?.status !== "pending_review") return false;
+  const [closed] = await getDb().update(imapNotificationDeliveries).set({
+    status: "cancelled", lockedAt: null, leaseToken: null, failureCode: null, updatedAt: now,
+  }).where(and(
+    eq(imapNotificationDeliveries.id, id),
+    eq(imapNotificationDeliveries.status, "processing"),
+    eq(imapNotificationDeliveries.leaseToken, leaseToken),
+  )).returning({ id: imapNotificationDeliveries.id });
+  if (!closed) return false;
+  await getDb().update(imapIngestionMessages).set({ receiptStatus: "cancelled", updatedAt: now })
+    .where(eq(imapIngestionMessages.id, messageId));
+  return true;
+}
+
 /** Sends only leased, content-free receipt/review-ready operations. */
 export async function runImapReceiptCycle(): Promise<void> {
   const config = await outgoingMailConfig();
@@ -396,6 +427,10 @@ export async function runImapReceiptCycle(): Promise<void> {
           await holdNotification(delivery.id, leaseToken, delivery.attempts, now);
           continue;
         }
+        /* #2081: a receipt would go out when the review notice is due too.
+           Say it once: close the receipt row unsent and let the review
+           notice carry the news. */
+        if (delivery.kind === "receipt" && await closeReceiptSupersededByReview(delivery.id, leaseToken, delivery.messageId, now)) continue;
         const notification = buildImapNotification(delivery.kind, reviewUrl);
         await transporter.sendMail({ from: config.smtpFrom, to: recipient, ...notification });
         await markNotificationSent(delivery.id, leaseToken, now);

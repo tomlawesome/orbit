@@ -21,6 +21,7 @@
  */
 import postgres from "postgres";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 import { cleanupIntegrationEnvironment, createIntegrationFixture, lockTheInstance, type IntegrationFixture } from "./support/fixtures";
 import {
   MAILBOX_PASSWORD,
@@ -364,15 +365,12 @@ describe("sendBoundedMail reads the sending row, not SMTP_*", () => {
       );
       /* Wait until the choose call is really queued on a row lock (not a fixed
          sleep), so the test cannot pass on a call that never reached the lock. */
-      const deadline = Date.now() + 15_000;
-      for (;;) {
+      await until("the choose call is queued on the mailbox row lock", async () => {
         const [{ waiting }] = await other<{ waiting: number }[]>`
           select count(*)::int as waiting from pg_stat_activity
           where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()`;
-        if (waiting > 0) break;
-        if (settled || Date.now() > deadline) throw new Error("the choose call never waited on the mailbox row lock");
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
+        return waiting > 0;
+      }, { unless: choosing });
       expect(settled, "the choose call waits for the removal").toBe(false);
       await other`update mail_in_mailbox set password_secret_id = null, enabled = false`;
       await other`commit`;

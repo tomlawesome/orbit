@@ -34,9 +34,6 @@ const HOUSEHOLD_B = "22222222-2222-4222-8222-222222222222";
 const HOUSEHOLD_C = "33333333-3333-4333-8333-333333333333";
 const HOUSEHOLD_D = "44444444-4444-4444-8444-444444444444";
 
-const realImmediate = globalThis.setImmediate;
-const realNow = () => performance.now();
-
 const mocks = vi.hoisted(() => ({
   readSession: vi.fn(),
   requireSession: vi.fn(),
@@ -48,7 +45,7 @@ const mocks = vi.hoisted(() => ({
   getKeyState: vi.fn(),
   requireRecentAuthentication: vi.fn(),
   requirePortableArchiveAccess: vi.fn(),
-  createPortableArchive: vi.fn(),
+  enqueuePortableArchiveExport: vi.fn(),
   importPortableArchive: vi.fn(),
   previewPortableImport: vi.fn(),
   spoolPortableArchiveUpload: vi.fn(),
@@ -67,6 +64,7 @@ vi.mock("orbit/server/maintenance", () => ({
   readEffectiveMaintenance: mocks.readEffectiveMaintenance,
   assertOutsideMaintenance: mocks.assertOutsideMaintenance,
 }));
+vi.mock("orbit/server/document-maintenance/export-jobs", () => ({ notifyExportWorker: vi.fn() }));
 vi.mock("orbit/server/key-state", async (importOriginal) => ({ ...(await importOriginal()), getKeyState: mocks.getKeyState }));
 vi.mock("orbit/server/upload-limit", () => ({ readEffectiveUploadLimit: async () => 50 * MIB }));
 vi.mock("orbit/lib/auth/recent-auth", () => ({ requireRecentAuthentication: mocks.requireRecentAuthentication }));
@@ -80,7 +78,8 @@ vi.mock("orbit/server/portable-archive-repository", async (importOriginal) => {
   mocks.realSpool = real.spoolPortableArchiveUpload;
   return {
     requirePortableArchiveAccess: mocks.requirePortableArchiveAccess,
-    createPortableArchive: mocks.createPortableArchive,
+    enqueuePortableArchiveExport: mocks.enqueuePortableArchiveExport,
+    readPortableArchiveExportState: async () => ({ export: null, latest: null }),
     importPortableArchive: mocks.importPortableArchive,
     previewPortableImport: mocks.previewPortableImport,
     spoolPortableArchiveUpload: mocks.spoolPortableArchiveUpload,
@@ -183,7 +182,7 @@ beforeEach(() => {
   mocks.requirePortableArchiveAccess.mockImplementation(async (userId, householdId) => {
     if (!people[userId]?.owns.includes(householdId)) throw new AppError("household_not_found", "That household is not available", 404);
   });
-  mocks.createPortableArchive.mockResolvedValue({ id: "archive-1", expiresAt: "2026-11-10T00:00:00.000Z", includesDocuments: false });
+  mocks.enqueuePortableArchiveExport.mockResolvedValue({ id: "job-1", status: "pending" });
   mocks.importPortableArchive.mockImplementation(async (input) => {
     engineCalls.push({ userId: input.userId, bytes: await readStream(input.archive) });
     return { importedItems: 1, documentsExcluded: 0 };
@@ -206,10 +205,9 @@ afterEach(async () => {
   vi.useRealTimers();
   for (const blocker of blockers) blocker.open();
   for (const clean of cleanups) clean();
-  await Promise.race([Promise.allSettled(pending), new Promise((resolve) => setTimeout(resolve, 3_000))]);
+  await Promise.allSettled(pending);
   // Whatever a failed test left behind, the next starts with the slot free.
-  const deadline = realNow() + 3_000;
-  while (slot.archiveSlotHeld() && realNow() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  await until(() => !slot.archiveSlotHeld(), "the archive slot is free");
   delete process.env.ORBIT_ARCHIVE_SLOT_WAIT_MS;
 });
 
@@ -221,7 +219,8 @@ function fakeClock() {
 }
 
 /** One real turn of the event loop, so file-system work in flight can complete. */
-const turn = () => new Promise((resolve) => realImmediate(resolve));
+// eslint-disable-next-line no-restricted-syntax -- one event-loop turn waiting for no duration, taken with setImmediate because the fake clock covers setTimeout
+const turn = () => new Promise((resolve) => setImmediate(resolve));
 
 async function settle(turns = 20) {
   for (let index = 0; index < turns; index += 1) await turn();
@@ -235,12 +234,10 @@ async function advance(totalMs, stepMs = 1_000) {
   }
 }
 
-/** Waits, in real time and without moving the fake clock, for `predicate`. */
-async function until(predicate, label, timeoutMs = 4_000) {
-  const deadline = realNow() + timeoutMs;
+/** Waits, in real time and without moving the fake clock, for `predicate`. It has no limit of its own: the test's limit ends it (#2039). */
+async function until(predicate, _label) {
   for (;;) {
     if (await predicate()) return;
-    if (realNow() > deadline) throw new Error(`timed out waiting for: ${label}`);
     await turn();
   }
 }
@@ -389,6 +386,7 @@ describe("R1: a slow upload does not hold the archive slot", () => {
     const trickle = new ReadableStream({
       async pull(controller) {
         if (offset >= request.bytes.length) { controller.close(); return; }
+        // eslint-disable-next-line no-restricted-syntax -- fixture timer on the fake clock: the trickling body's pause
         if (offset > 0) await new Promise((resolve) => setTimeout(resolve, 20_000));
         const end = offset === 0 ? request.fileStart : Math.min(offset + KIB, request.bytes.length);
         controller.enqueue(new Uint8Array(request.bytes.subarray(offset, end)));
@@ -405,7 +403,7 @@ describe("R1: a slow upload does not hold the archive slot", () => {
 
     expect.soft(slot.archiveSlotHeld(), "nothing is processing: the slot is free while the file arrives").toBe(false);
     const exported = await whole(EXPORT, "owner-2", HOUSEHOLD_B);
-    expect.soft(exported.status, "another household's export is not refused as busy").toBe(200);
+    expect.soft(exported.status, "another household's export is not refused as busy").toBe(202);
     const previewed = await whole(PREVIEW, "owner-2", HOUSEHOLD_B);
     expect.soft(previewed.status, "another household's preview is not refused as busy").toBe(200);
 
@@ -524,7 +522,7 @@ describe("L3: one upload in flight per account", () => {
 // --- L4 -----------------------------------------------------------------------
 
 describe("L4: the slot is exclusive during processing, and spooled requests wait for it", () => {
-  it("a spooled preview waits (not 200, not 429) while another import processes, an export is still refused at once, and the waiters are served first come first served", async () => {
+  it("a spooled preview waits (not 200, not 429) while another import processes, an export is queued at once (it no longer takes the slot: the worker does), and the waiters are served first come first served", async () => {
     // Catches a spooled request refused at once (the person would have to upload it all again), two processing at once, or a queue served out of order.
     fakeClock();
     const blocker = blockImportOf("owner-1");
@@ -544,10 +542,10 @@ describe("L4: the slot is exclusive during processing, and spooled requests wait
 
     const exported = track(whole(EXPORT, "owner-3", HOUSEHOLD_C));
     await until(() => exported.settled, "the export is answered without the clock moving");
-    await expectBusy(exported.value);
+    expect(exported.value.status, "the export only queues its job (design 2.1)").toBe(202);
 
     blocker.open();
-    await until(() => processing.settled && waiting.settled && later.settled, "all three answers", 10_000);
+    await until(() => processing.settled && waiting.settled && later.settled, "all three answers");
     expect(processing.value.status).toBe(200);
     expect(waiting.value.status).toBe(200);
     expect(later.value.status).toBe(200);
@@ -566,7 +564,7 @@ describe("L4: the slot is exclusive during processing, and spooled requests wait
     const waiting = track(whole(PREVIEW, "owner-2", HOUSEHOLD_B));
     await until(() => spoolFiles().length === 2 && mocks.spoolPortableArchiveUpload.mock.calls.length === 2, "owner-2's preview is spooled");
     // The wait's 10 minutes start when the spool finishes, not when its file appears: wait for that in real time before moving the clock.
-    await until(() => spoolsFinished === 2, "owner-2's spool resolved", 20_000);
+    await until(() => spoolsFinished === 2, "owner-2's spool resolved");
     await settle();
 
     await advance(9 * 60_000 + 50_000, 10_000);
@@ -594,7 +592,7 @@ describe("L4: the slot is exclusive during processing, and spooled requests wait
     const waiting = track(whole(PREVIEW, "owner-2", HOUSEHOLD_B));
     await until(() => spoolFiles().length === 1, "owner-2's preview is spooled");
     // The 1 s starts when the spool finishes, not when its file appears.
-    await until(() => spoolsFinished === 2, "owner-2's spool resolved", 20_000);
+    await until(() => spoolsFinished === 2, "owner-2's spool resolved");
     await settle();
     await advance(500, 100);
     expect(waiting.settled, "at 0.5 s it is still waiting").toBe(false);
@@ -639,9 +637,9 @@ describe("L6: the spool preflight is asked for the declared length", () => {
 
 // --- L7 -----------------------------------------------------------------------
 
-describe("L7: the export route is unchanged", () => {
-  it("an export while the slot is held is 429 archive_busy at once, without waiting", async () => {
-    // Pins today's fail-fast export: only bodies already on disk wait.
+describe("L7: the export route no longer touches the slot", () => {
+  it("an export while the slot is held is queued at once (202), without waiting and without claiming the slot", async () => {
+    // Design 2.1: the route no longer claims the slot; the worker waits for it. Only bodies already on disk wait.
     fakeClock();
     const blocker = blockImportOf("owner-1");
     track(whole(IMPORT, "owner-1", HOUSEHOLD_A));
@@ -649,8 +647,8 @@ describe("L7: the export route is unchanged", () => {
     const exported = track(whole(EXPORT, "owner-3", HOUSEHOLD_C));
     vi.advanceTimersByTime(0);
     await until(() => exported.settled, "the export's answer, with the clock still");
-    await expectBusy(exported.value);
-    expect(mocks.createPortableArchive).not.toHaveBeenCalled();
+    expect(exported.value.status).toBe(202);
+    expect(mocks.enqueuePortableArchiveExport).toHaveBeenCalledTimes(1);
     blocker.open();
   });
 });

@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   databaseConnectionString: vi.fn(() => "postgres://configured"),
@@ -8,7 +11,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/db", () => mocks);
 
 import { getConfigurationProblems, resetConfigurationProblemsForTests } from "./configuration-problems";
+import { resetLoggerForTests } from "./logger";
 import { StartupConfigurationError, validateStartupConfiguration } from "./startup-config";
+import { generateVapidKeyPair } from "./vapid-keys";
 
 const baseEnvironment = (): NodeJS.ProcessEnv => ({
   NODE_ENV: "test",
@@ -157,6 +162,8 @@ describe("startup configuration", () => {
     })).not.toThrow();
   });
 
+  // #2055: a record naming a key does not make push complete when the private
+  // key file it pairs with cannot be read; the missing-file case stays a push issue.
   it("records an enabled push problem while leaving the application bootable", () => {
     expect(() => validateStartupConfiguration({
       ...baseEnvironment(),
@@ -256,6 +263,69 @@ describe("startup configuration", () => {
     it("reports nothing about the key when it is usable", () => {
       validateStartupConfiguration(baseEnvironment());
       expect(keyProblems()).toEqual([]);
+    });
+  });
+
+  // #2055 T10-T12: with VAPID_SUBJECT set, push is complete when the private
+  // key reads and derives. The VAPID_PUBLIC_KEY line is only a record.
+  describe("push keys (#2055)", () => {
+    const directories: string[] = [];
+    const privateKeyFile = (contents: string): string => {
+      const directory = mkdtempSync(join(tmpdir(), "orbit-startup-push-"));
+      directories.push(directory);
+      const path = join(directory, "vapid-private-key");
+      writeFileSync(path, contents, { mode: 0o600 });
+      return path;
+    };
+    const pushIssues = () => getConfigurationProblems().filter((problem) => problem.setting === "push");
+    const subject = { VAPID_SUBJECT: "mailto:admin@example.invalid" };
+
+    afterEach(() => {
+      directories.splice(0).forEach((directory) => rmSync(directory, { recursive: true, force: true }));
+      vi.restoreAllMocks();
+      delete process.env.ORBIT_LOG_FORMAT;
+      resetLoggerForTests();
+    });
+
+    it("T10: a valid private key with an empty record raises no push issue", () => {
+      const pair = generateVapidKeyPair();
+      expect(() => validateStartupConfiguration({
+        ...baseEnvironment(), ...subject, VAPID_PUBLIC_KEY: "", VAPID_PRIVATE_KEY_FILE: privateKeyFile(`${pair.privateKey}\n`),
+      })).not.toThrow();
+      expect(pushIssues()).toEqual([]);
+    });
+
+    it("T11: a private key that does not derive is one optional push issue, and start-up goes on", () => {
+      const environment = { ...baseEnvironment(), ...subject, VAPID_PRIVATE_KEY_FILE: privateKeyFile("private-key\n") };
+      expect(() => validateStartupConfiguration(environment)).not.toThrow();
+      expect(pushIssues()).toHaveLength(1);
+      expect(getConfigurationProblems()).toContainEqual(expect.objectContaining({ setting: "push", code: "configuration_optional" }));
+    });
+
+    it("T12: a record of another pair raises no issue and logs exactly one line, with no key text", () => {
+      process.env.ORBIT_LOG_FORMAT = "json";
+      resetLoggerForTests();
+      const lines: string[] = [];
+      for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+        vi.spyOn(console, method).mockImplementation((...args: unknown[]) => { lines.push(args.map(String).join(" ")); });
+      }
+      const a = generateVapidKeyPair();
+      const b = generateVapidKeyPair();
+      expect(() => validateStartupConfiguration({
+        ...baseEnvironment(), ...subject, VAPID_PUBLIC_KEY: a.publicKey, VAPID_PRIVATE_KEY_FILE: privateKeyFile(`${b.privateKey}\n`),
+      })).not.toThrow();
+      expect(pushIssues()).toEqual([]);
+      const parsed = lines.flatMap((line) => {
+        try {
+          return [{ line, record: JSON.parse(line) as Record<string, unknown> }];
+        } catch {
+          return [];
+        }
+      });
+      const ours = parsed.filter(({ record }) => record.event === "configuration.push");
+      expect(ours).toHaveLength(1);
+      expect(ours[0]?.record).toMatchObject({ state: "record_differs", reason: "vapid_public_key_record_differs", action: "none" });
+      for (const text of [a.publicKey, b.publicKey, b.privateKey]) expect(lines.join("\n")).not.toContain(text);
     });
   });
 });

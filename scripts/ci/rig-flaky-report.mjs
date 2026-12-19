@@ -38,7 +38,13 @@ const flaky = [];
 const testDirs = new Map((report.config?.projects ?? []).map((p) => [p.name, p.testDir]));
 // The --project flags of web/package.json's rig:* scripts.
 const jobOf = (project) =>
-  project === "rig-firefox" ? "rig_firefox" : project?.startsWith("rig-webkit") ? "rig_webkit" : "rig_chromium";
+  project === "rig-firefox"
+    ? "rig_firefox"
+    : project === "rig-webkit-phone"
+      ? "rig_webkit_phone"
+      : project?.startsWith("rig-webkit")
+        ? "rig_webkit"
+        : "rig_chromium";
 const xmlEscape = (v) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 let failed = 0;
 

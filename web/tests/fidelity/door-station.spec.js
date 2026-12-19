@@ -154,26 +154,37 @@ for (const motion of /** @type {const} */ (["no-preference", "reduce"])) {
     test(motion === "reduce" ? "the ring stands at the card's station at once" : "the ring travels from the door's station to the card's", async ({ page }) => {
       const door = DOOR_STATES.find((s) => s.slug === "login" && s.state === "mixed");
       if (!door) throw new Error("no door state login · mixed in pocket-states.js");
+      if (motion === "reduce") await page.clock.install();
       await door.reach(page);
       await page.locator("#localopen").waitFor();
       await page.evaluate(() => document.fonts.ready);
 
       if (motion === "reduce") {
-        /* sampled in the page, frame by frame, from the tap that opens the card */
-        const samples = await page.evaluate(async () => {
-          /** @type {{t:number,centre:number,width:number}[]} */
-          const out = [];
-          const start = performance.now();
-          /** @type {HTMLElement} */ (document.querySelector("#localopen")).click();
-          while (performance.now() - start < 800) {
-            await new Promise((resolve) => requestAnimationFrame(resolve));
+        /* 800 ms of the page's own time, driven by its faked clock (timers and
+           rAF both) and paused first, so only what is run below passes: a frame
+           (16 ms) at a time from the tap that opens the card, the ring measured
+           after each, then once every finite animation has ended */
+        await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 100));
+        /** @type {{t:number,centre:number,width:number}[]} */
+        const samples = [];
+        const sample = async (/** @type {number} */ t) => {
+          const box = await page.evaluate(() => {
             const ring = document.querySelector(".ringcard .bigring");
-            if (!ring) continue;
+            if (!ring) return null;
             const r = ring.getBoundingClientRect();
-            out.push({ t: performance.now() - start, centre: r.top + r.height / 2, width: r.width });
-          }
-          return out;
-        });
+            return { centre: r.top + r.height / 2, width: r.width };
+          });
+          if (box) samples.push({ t, ...box });
+        };
+        await page.evaluate(() => /** @type {HTMLElement} */ (document.querySelector("#localopen")).click());
+        for (let t = 16; t <= 800; t += 16) {
+          await page.clock.runFor(16);
+          await sample(t);
+        }
+        await page.evaluate(() => Promise.all(document.getAnimations()
+          .filter((a) => Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
+          .map((a) => a.finished.catch(() => {}))));
+        await sample(800);
         expect(samples.length, "the card's ring never appeared").toBeGreaterThan(2);
         const first = samples[0];
         const last = samples[samples.length - 1];

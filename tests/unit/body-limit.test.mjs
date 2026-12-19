@@ -30,6 +30,7 @@ import {
   discardBody,
   limitRequestBody,
 } from "../../web/src/lib/server/body-limit.js";
+import { until } from "../../scripts/test-wait.mjs";
 
 const PREVIEW = "/api/households/[householdId]/item-document-preview";
 const INSPECTION = "/api/households/[householdId]/item-document-inspection";
@@ -167,7 +168,7 @@ describe("holding a request to its limit", () => {
 
     expect(answer).toBeInstanceOf(Response);
     expect(answer.status).toBe(413);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await until("the refused body is drained", () => closed);
     expect(pulled).toBe(chunks);
     expect(closed).toBe(true);
     expect(cancelled).toBe(false);

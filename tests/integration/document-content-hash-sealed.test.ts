@@ -22,6 +22,7 @@ import {
   damageEnvelope,
   withRequiredScanMode as withRequiredScanModeKeepingConfig,
 } from "./support/fixtures";
+import { until } from "../../scripts/test-wait.mjs";
 import { archiveForm } from "./support/portable-archive-upload";
 import { postForm, proofCookie } from "./support/portable-archive-routes";
 import { callRouteForSession, loadRoute } from "./support/request-event";
@@ -83,7 +84,16 @@ type Session = Awaited<ReturnType<Fixture["session"]>>;
 const COLUMN = "documents.content_sha256" as const;
 const sha256 = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 const pdf = (label: string) => syntheticPdf(`sealed hash test ${label}`);
-const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** Resolves once a query is blocked on a row lock, or when `running` has settled without one (the backfill may finish first); a failure of `running` is left for the caller's own await. */
+async function blockedOnLock(running: Promise<unknown>): Promise<void> {
+  let finished = false;
+  running.then(() => { finished = true; }, () => { finished = true; });
+  await until("a query is waiting on a row lock", async () => {
+    if (finished) return true;
+    const rows = await getDb().execute(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+    return Number((rows[0] as { n: number }).n) > 0;
+  });
+}
 
 /* ---- requests ---- */
 
@@ -480,11 +490,7 @@ describe("the backfill reports and clears a plain value that is not a SHA-256 (#
     });
     await lockTaken;
     const running = backfillDocumentContentIndexes();
-    for (let waited = 0; waited < 3_000; waited += 50) {
-      const rows = await getDb().execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
-      if (Number(rows[0]!.n) > 0) break;
-      await sleep(50);
-    }
+    await blockedOnLock(running);
     release();
     await holder;
     await running;
@@ -692,11 +698,7 @@ describe("the maintenance backfill seals rows that still have a plain hash (#177
     });
     await lockTaken;
     const running = backfillDocumentContentIndexes();
-    for (let waited = 0; waited < 5_000; waited += 50) {
-      const rows = await getDb().execute(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
-      if (Number((rows[0] as { n: number }).n) > 0) break;
-      await sleep(50);
-    }
+    await blockedOnLock(running);
     release();
     await holder;
     await running;

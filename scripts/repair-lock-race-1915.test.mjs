@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { UID, privShims, realTool } from "./repair-priv-shims.mjs";
@@ -11,7 +12,7 @@ import { makeFixture, scratchDir } from "./repair-test-harness.mjs";
 // removes the file (it could be an install's live lock). It keeps own_created_lock's chmod/chown, refuses as
 // unwritable, and appends a sentence telling the operator what to check. Race seam: the BASH_ENV DEBUG hook of #1899.
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const STAGING = ".orbit-install-staging.abc123";
 const MANAGED = ["docker-compose.yml", "docker-compose.mail.yml", ".env-orbit.example", "config/tika-config.json", "scripts/configure.sh", "scripts/installer-ui.sh", "scripts/backup.sh", "scripts/restore.sh", "scripts/repair.sh", "update.sh", ".env-orbit", ".orbit-secrets", ".orbit-files"];
@@ -23,6 +24,7 @@ function engineFolder() {
   const original = join(targetDir, STAGING, "rollback", "original");
   mkdirSync(original, { recursive: true, mode: 0o700 });
   for (const dir of [join(targetDir, STAGING), join(targetDir, STAGING, "rollback"), original]) chmodSync(dir, 0o700);
+  writeFileSync(join(targetDir, STAGING, "rollback", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
   const present = MANAGED.filter((path) => existsSync(join(targetDir, path)));
   const copied = spawnSync("cp", ["-a", "--parents", ...present, original], { cwd: targetDir, encoding: "utf8" });
   if (copied.status !== 0) throw new Error(copied.stderr);
@@ -54,7 +56,7 @@ trap __orbit_lock_race DEBUG
   return { env: { BASH_ENV: join(hook, "env.sh") }, flag };
 }
 
-const run = (targetDir, shims, env) => runOwner(targetDir, { shims, state: { db: "running", app: "running" }, args: ["--execute", "--safe-only"], capSeconds: 40, env });
+const run = (targetDir, shims, env) => runOwner(targetDir, { shims, state: { db: "running", app: "running" }, args: ["--execute", "--safe-only"], env });
 
 for (const [who, opts] of [["not root", { root: false, setpriv: false, getent: "fail" }], ["simulated root", {}]]) {
   describe(`#1915 O-S3 (re-ruled), ${who}`, () => {

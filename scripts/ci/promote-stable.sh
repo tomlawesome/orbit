@@ -27,6 +27,15 @@
 # evidence check and the GitLab tag all use that tested commit, and the tag
 # message records the branch it was tested on for release-on-tag.yml.
 #
+# A rerun (#2065): when the Git tag named by the image's version already exists
+# at the tested commit, the version-vs-calculator check is skipped (the
+# calculator would return the next version), every other check still runs --
+# the update-path check (#1667) against the stable tags from before the
+# release's own tag (#2107) -- and
+# the script exits 0 with "resuming, nothing left to do" once GHCR's version and
+# latest tags hold the tested digest, writing nothing. The tag at any other
+# commit, or GHCR's version tag missing or elsewhere, is refused.
+#
 # Called by the manual `promote_stable` job in .gitlab-ci.yml; see that job
 # for when it may run and what it installs first. Kept as its own script
 # rather than inline YAML so it can be unit tested against stub
@@ -81,11 +90,14 @@
 #                          main/preview HEADs, existing tags and branch
 #                          history from.
 #   ORBIT_RELEASE_MANIFEST Optional (#1667). Path to the signed release manifest
-#                          of the preview being promoted; its updateFrom must
-#                          equal the newest stable tags, or promotion stops.
-#                          Unset, the script downloads preview's newest
-#                          record_image copy with GITLAB_RELEASE_TOKEN; if that
-#                          fails, promotion stops. ORBIT_PROMOTE_SKIP_UPDATE_PATH=1
+#                          of the preview being promoted; its signature
+#                          (<manifest>.sig, beside it) must verify, its
+#                          imageDigest must equal PREVIEW_DIGEST exactly and its
+#                          updateFrom and blockedFrom must match the stable tags (on
+#                          a rerun, those from before the release's own tag,
+#                          #2107), or promotion stops (#2097). Unset, the script downloads
+#                          preview's newest record_image copy, and its .sig
+#                          from sign_evidence, with GITLAB_RELEASE_TOKEN; if that fails, promotion stops. ORBIT_PROMOTE_SKIP_UPDATE_PATH=1
 #                          skips the check (local runs and tests; CI never sets it).
 #   PROMOTE_NODE           Optional; default node. The command this script
 #                          uses to run scripts/calculate-version.mjs and
@@ -97,6 +109,13 @@
 #                          shared verifier this runs against the digest
 #                          before promoting (#877), overridable only so a
 #                          test can point it at a stub; real use always takes
+#                          the default.
+#   PROMOTE_VERIFY_MANIFEST_SCRIPT
+#                          Optional; default
+#                          scripts/ci/verify-release-manifest.sh. The shared
+#                          verifier run on the release manifest and its .sig
+#                          before any field is read (#2097), overridable only so
+#                          a test can point it at a stub; real use always takes
 #                          the default.
 set -Eeuo pipefail
 
@@ -170,24 +189,35 @@ main_head="$(git ls-remote "$remote" refs/heads/main | cut -f1)"
 # tested, never a rebuild. That is main's head when an image exists for it;
 # otherwise main's head must be a two-parent merge (the Merge button) whose
 # second parent has the image and whose tree is identical to that parent's.
-# An octopus merge or a single-parent main without an image is refused as
-# having no published image.
+# After a hotfix (#2066) the second parent can itself be a merge commit with no
+# image (the preview merge), whose own second parent is the hotfix tip: the walk
+# follows second parents, at most 3 hops, and every commit it passes must have
+# main's tree. An octopus merge, a single-parent commit or no image within the
+# bound is refused as having no published image.
 tested_commit="$main_head"
 head_resolved="$(resolve_digest "${image}:sha-${main_head}")"
 if [[ -z "$head_resolved" ]]; then
-  parents_line="$(git rev-list --parents -n 1 "$main_head")" ||
-    fail "cannot read the parents of main's head ${main_head}; is it in this checkout?"
-  read -r -a main_line <<< "$parents_line"
-  if [[ "${#main_line[@]}" -eq 3 ]]; then
-    second_parent="${main_line[2]}"
+  cursor="$main_head"
+  hops=()
+  for _ in 1 2 3; do
+    parents_line="$(git rev-list --parents -n 1 "$cursor")" ||
+      fail "cannot read the parents of $([[ "$cursor" == "$main_head" ]] && printf "main's head ")${cursor}; is it in this checkout?"
+    read -r -a cursor_line <<< "$parents_line"
+    [[ "${#cursor_line[@]}" -eq 3 ]] || break
+    second_parent="${cursor_line[2]}"
+    hops+=("$second_parent")
     parent_resolved="$(resolve_digest "${image}:sha-${second_parent}")"
     if [[ -n "$parent_resolved" ]]; then
-      git diff --quiet "${second_parent}^{tree}" "${main_head}^{tree}" ||
-        fail "main (${main_head}) is a merge commit but its tree differs from the tested commit ${second_parent}'s tree"
+      for hop in "${hops[@]}"; do
+        git diff --quiet "${hop}^{tree}" "${main_head}^{tree}" ||
+          fail "main (${main_head}) is a merge commit but its tree differs from the tree of ${hop}, on the way to the tested commit ${second_parent}"
+      done
       tested_commit="$second_parent"
-      printf 'promote-stable: tested commit %s (main %s is its merge commit with an identical tree)\n' "$tested_commit" "$main_head"
+      printf 'promote-stable: tested commit %s (main %s reaches it through %d merge commit(s), each with an identical tree)\n' "$tested_commit" "$main_head" "${#hops[@]}"
+      break
     fi
-  fi
+    cursor="$second_parent"
+  done
 fi
 
 # The accepted digest must still be exactly what :preview names, and what the
@@ -255,9 +285,28 @@ git fetch --tags "$remote" \
   "+refs/heads/preview:refs/remotes/${remote}/preview" \
   "+refs/heads/hotfix/*:refs/remotes/${remote}/hotfix/*"
 
-expected_version="$(run_node scripts/calculate-version.mjs --channel "${channel}")"
-[[ "${version}" == "${expected_version}" ]] ||
-  fail "Embedded version ${version} does not match calculated version ${expected_version}."
+# A tag named exactly the embedded version at the tested commit is a rerun
+# after the tag step went through (#2065, an idempotent retry): the calculator
+# below would now return the NEXT version, so the version check is skipped, and
+# the rest of the script finishes the job once GHCR is shown to hold the tested
+# digest; the update-path check then leaves this tag out of the stable list, so
+# a manifest signed before the tag passes and one naming the release itself is
+# refused (#2107). The tag at any other commit is a shipped release and is refused here,
+# before any registry login. This is the one tag check; `tag_done` carries it on.
+tag_done=false
+if tag_refs="$(git ls-remote --exit-code --tags "$remote" "refs/tags/${version}" "refs/tags/${version}^{}" 2> /dev/null)"; then
+  # An annotated tag lists its tag object and, peeled (^{}), its commit.
+  tag_commit="$(awk -v p="refs/tags/${version}^{}" '$2 == p { print $1 }' <<< "$tag_refs")"
+  [[ -n "$tag_commit" ]] || tag_commit="$(awk -v p="refs/tags/${version}" '$2 == p { print $1 }' <<< "$tag_refs")"
+  [[ "$tag_commit" == "$tested_commit" ]] ||
+    fail "tag ${version} already exists on GitLab at ${tag_commit:-<unknown>}, not the tested commit ${tested_commit}; refusing to overwrite a shipped release"
+  tag_done=true
+  printf 'promote-stable: tag %s already exists at the tested commit %s; version check skipped for the rerun\n' "$version" "$tested_commit"
+else
+  expected_version="$(run_node scripts/calculate-version.mjs --channel "${channel}")"
+  [[ "${version}" == "${expected_version}" ]] ||
+    fail "Embedded version ${version} does not match calculated version ${expected_version}."
+fi
 
 # A tag pushed without notes would fail the GitHub release step after the image
 # is already public, so refuse first, before the registry login (#1704).
@@ -307,9 +356,12 @@ ORBIT_REF="$source_branch" \
   bash "${PROMOTE_VERIFY_SCRIPT:-${repo_root}/scripts/ci/verify-validation-evidence.sh}"
 
 # The signed manifest's updateFrom (#1667) must still be the newest stable
-# tags: a tag added or retracted since it was signed would make the installer
-# refuse or allow the wrong updates. A gate fails closed: no manifest, no
-# promotion, unless the run explicitly opts out.
+# tags, and its blockedFrom the stops of the blocked ones among them (#2113
+# note 86732): a tag added or retracted since it was signed would make the installer
+# refuse or allow the wrong updates. On a rerun (the release's own tag is
+# there already) that tag is left out of the list (#2107). The manifest's signature is verified
+# first, then its imageDigest must equal PREVIEW_DIGEST (#2097). A gate fails
+# closed: no manifest or .sig, no promotion, unless the run explicitly opts out.
 if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFEST:-}" ]]; then
   manifest_dir=""
   if [[ -z "${ORBIT_RELEASE_MANIFEST:-}" ]]; then
@@ -320,29 +372,82 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
     printf 'PRIVATE-TOKEN: %s\n' "$GITLAB_RELEASE_TOKEN" > "${manifest_dir}/header"
     # No --location (#1679 D-SEC1a): curl would send the PRIVATE-TOKEN
     # header on to whatever host a redirect named.
-    curl --silent --show-error --fail --max-time 60 \
-      --header @"${manifest_dir}/header" --output "$ORBIT_RELEASE_MANIFEST" \
-      "${CI_API_V4_URL%/}/projects/${CI_PROJECT_ID}/jobs/artifacts/${source_branch//\//%2F}/raw/.orbit-supply-chain/orbit-release-manifest.json?job=record_image" ||
-      ORBIT_RELEASE_MANIFEST=""
+    api_curl() {
+      curl --silent --show-error --fail --max-time 60 --header @"${manifest_dir}/header" "$@"
+    }
+    manifest_url=""
+    if [[ "$source_branch" == hotfix/* ]]; then
+      # A hotfix branch is deleted when it merges (remove_source_branch_after_merge),
+      # so the branch-ref URL would 404: find the tested commit's record_image
+      # job through its pipeline instead (#2066).
+      # The shared helper (scripts/ci/fetch-tested-manifest.sh) walks the
+      # commit's pipelines and writes the manifest (from record_image) and its
+      # .sig (from the same pipeline's sign_evidence); it keeps this job's own
+      # header file, and skips a pipeline whose manifest names another digest.
+      # The signature is verified below (#2097).
+      bash "${repo_root}/scripts/ci/fetch-tested-manifest.sh" "$tested_commit" "$manifest_dir" "${manifest_dir}/header" "$PREVIEW_DIGEST" > /dev/null || {
+        rm -rf "$manifest_dir"
+        fail "the signed release manifest of the tested commit ${tested_commit}, or its .sig, could not be fetched (the reason is above), so ${source_branch}'s signed release manifest cannot be fetched and the update-path cross-check (#1667) cannot run."
+      }
+    else
+      manifest_url="${CI_API_V4_URL%/}/projects/${CI_PROJECT_ID}/jobs/artifacts/${source_branch//\//%2F}/raw/.orbit-supply-chain/orbit-release-manifest.json?job=record_image"
+    fi
+    sig_ok=1
+    if [[ -n "$manifest_url" ]]; then
+      api_curl --output "$ORBIT_RELEASE_MANIFEST" "$manifest_url" || ORBIT_RELEASE_MANIFEST=""
+      # The .sig is the same artifact path plus .sig, but sign_evidence
+      # uploads it, not record_image (#2097, #2102).
+      if [[ -n "$ORBIT_RELEASE_MANIFEST" ]]; then
+        sig_url="${manifest_url/orbit-release-manifest.json\?/orbit-release-manifest.json.sig?}"
+        api_curl --output "${ORBIT_RELEASE_MANIFEST}.sig" "${sig_url%\?job=record_image}?job=sign_evidence" || sig_ok=0
+      fi
+    fi
     rm -f "${manifest_dir}/header"
     [[ -n "$ORBIT_RELEASE_MANIFEST" ]] || {
       rm -rf "$manifest_dir"
       fail "could not download ${source_branch}'s signed release manifest, so the update-path cross-check (#1667) cannot run."
     }
-    grep -qF "\"${PREVIEW_DIGEST}\"" "$ORBIT_RELEASE_MANIFEST" || {
+    ((sig_ok)) || {
       rm -rf "$manifest_dir"
-      fail "${source_branch}'s newest release manifest is for another build than ${PREVIEW_DIGEST}; run record_image again on the current ${source_branch}, or, if ${source_branch} has moved on since this build was tested, give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
+      fail "could not download the .sig of ${source_branch}'s signed release manifest, so its signature cannot be checked and the update-path cross-check (#1667) cannot run."
     }
+  else
+    [[ -f "${ORBIT_RELEASE_MANIFEST}.sig" ]] ||
+      fail "the given release manifest ${ORBIT_RELEASE_MANIFEST} has no signature beside it (${ORBIT_RELEASE_MANIFEST}.sig), so it cannot be checked and the update-path cross-check (#1667) cannot run."
   fi
+  # Verify the signature before any field is read (ADR-0031 §4, #2097): the
+  # same shared verifier publish-channel.sh runs.
+  bash "${PROMOTE_VERIFY_MANIFEST_SCRIPT:-${repo_root}/scripts/ci/verify-release-manifest.sh}" \
+    "$ORBIT_RELEASE_MANIFEST" "${ORBIT_RELEASE_MANIFEST}.sig" || {
+    [[ -z "$manifest_dir" ]] || rm -rf "$manifest_dir"
+    fail "the signature of the release manifest ${ORBIT_RELEASE_MANIFEST} does not verify, so it is not used and the update-path cross-check (#1667) cannot run."
+  }
+  # It must describe exactly the image being promoted: imageDigest, read as
+  # JSON, equals PREVIEW_DIGEST; the digest appearing elsewhere is not enough.
+  manifest_digest="$(run_node -e '
+    try {
+      const doc = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+      process.stdout.write(typeof doc.imageDigest === "string" ? doc.imageDigest : "");
+    } catch {}
+  ' -- "$ORBIT_RELEASE_MANIFEST")"
+  [[ "$manifest_digest" == "$PREVIEW_DIGEST" ]] || {
+    [[ -z "$manifest_dir" ]] || rm -rf "$manifest_dir"
+    if [[ -n "$manifest_dir" ]]; then
+      fail "${source_branch}'s release manifest is for another build: its imageDigest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; run record_image again on the current ${source_branch}, or, if ${source_branch} has moved on since this build was tested, give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
+    fi
+    fail "the given release manifest ${ORBIT_RELEASE_MANIFEST} is for another build: its imageDigest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; give the signed release manifest of the build being promoted"
+  }
   update_path_ok=1
-  run_node scripts/ci/upgrade-versions.mjs --check-update-from "$ORBIT_RELEASE_MANIFEST" || update_path_ok=0
+  update_path_args=()
+  [[ "${tag_done}" != true ]] || update_path_args=(--before "$version")
+  run_node scripts/ci/upgrade-versions.mjs --check-update-from "$ORBIT_RELEASE_MANIFEST" "${update_path_args[@]}" || update_path_ok=0
   [[ -z "$manifest_dir" ]] || rm -rf "$manifest_dir"
-  ((update_path_ok)) ||
-    fail "the release manifest's updateFrom does not match the stable tags; run record_image again on the current ${source_branch}"
-fi
-
-if git ls-remote --exit-code --tags "$remote" "refs/tags/${version}" > /dev/null 2>&1; then
-  fail "tag ${version} already exists on GitLab; refusing to overwrite a shipped release"
+  ((update_path_ok)) || {
+    if [[ "${tag_done}" == true ]]; then
+      fail "the release manifest's updateFrom does not match the stable tags from before ${version}, or its blockedFrom the stops of the blocked ones among them (this is a rerun, so ${version} itself is left out); give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
+    fi
+    fail "the release manifest's updateFrom or blockedFrom does not match the stable tags; run record_image again on the current ${source_branch}"
+  }
 fi
 
 ORBIT_PROMOTION_PHASE=promote \
@@ -368,6 +473,8 @@ if docker buildx imagetools inspect "${image}:${version}" > /dev/null 2>&1; then
     fail "${image}:${version} already exists in GHCR; refusing to overwrite a shipped release"
   fi
 fi
+[[ "${tag_done}" == false || "${resuming}" == true ]] ||
+  fail "tag ${version} already exists on GitLab but ${image}:${version} does not hold the tested digest; refusing to overwrite a shipped release"
 
 # --- Promote exact preview digest to latest (ported from promote-container.yml) --
 
@@ -395,6 +502,11 @@ for tag in "${version}" latest; do
     fail "${image}:${tag} did not retain the tested digest (got ${promoted:-<nothing>})"
 done
 
+if [[ "${tag_done}" == true ]]; then
+  printf 'promote-stable: GitLab tag %s is already at %s and GHCR holds %s; resuming, nothing left to do\n' "$version" "$tested_commit" "$PREVIEW_DIGEST"
+  exit 0
+fi
+
 # Create the annotated GitLab tag naming the exact digest that was promoted,
 # so the release note records what actually shipped. The push mirror carries
 # the tag to GitHub; release-on-tag.yml there turns it into a GitHub release.
@@ -405,11 +517,18 @@ printf 'PRIVATE-TOKEN: %s\n' "$GITLAB_RELEASE_TOKEN" > "$header_file"
 # launcher, manifest and signature to attach (#1640).
 message="$(printf 'Orbit %s\n\nContainer digest: %s\nTested on: %s\n' "$version" "$PREVIEW_DIGEST" "$source_branch")"
 # No --location (#1679 D-SEC1a): a redirect would carry the token elsewhere.
-curl --silent --show-error --fail --max-time 60 \
+# --fail-with-body keeps GitLab's reason on a refusal (#2065); the body is
+# GitLab's JSON and never echoes the token, which stays in the header file.
+response_file="$(mktemp)"
+trap 'rm -f "$header_file" "$response_file"' EXIT
+tag_ok=1
+curl --silent --show-error --fail-with-body --max-time 60 \
   --header @"$header_file" \
   --data-urlencode "tag_name=${version}" \
   --data-urlencode "ref=${tested_commit}" \
   --data-urlencode "message=${message}" \
-  "${CI_API_V4_URL%/}/projects/${CI_PROJECT_ID}/repository/tags" > /dev/null
+  --output "$response_file" \
+  "${CI_API_V4_URL%/}/projects/${CI_PROJECT_ID}/repository/tags" || tag_ok=0
+((tag_ok)) || fail "GitLab refused tag ${version}: $(head -c 2000 "$response_file")"
 
 printf 'promote-stable: tagged %s and latest at %s; created GitLab tag %s\n' "$version" "$PREVIEW_DIGEST" "$version"

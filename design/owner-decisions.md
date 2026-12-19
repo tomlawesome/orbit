@@ -421,6 +421,15 @@ as ordinary fix-both changes rather than blocking the build.
   Amended on seeing the v2 mockup: **Still reading lives in the right-hand
   lane, above Failed to process** (superseding the earlier
   below-the-review-items placement).
+  *Superseded on a desk, 2026-12-11 (on #2086, verdicts 68a, 69b, 73a and 74a): the
+  desk inbox is **one column, 760 wide and centred, at every desk width** —
+  the relay drawer, then For your review, Still reading and Failed to process
+  (a section with nothing in it is not drawn), then the burn-up line, then
+  Filed, set off by one hairline. Nothing waiting draws For your review as one
+  dashed slot; nothing filed draws Filed as one. The relay drawer (69b, 73a,
+  74a) sits first in every state, starting open when nothing waits and closed
+  when mail waits. There are no lanes on the desk. Built from
+  design/v19/inbox-layout/round-3 (AA).*
 - **The corridor spine fades out** (owner, mid-review): the manifest's
   time-spine is right, but its ends fade into the background rather than
   stopping hard; the red zone's edge-line fades in the same way.
@@ -508,6 +517,14 @@ The full open-questions list, walked in order and ruled:
   the full relay card; the inbox shows its relay bar ONLY when the queue is
   empty (the address is the call to action); administration's panel
   retitles to mail machinery and sits with operations.
+  *Superseded on the inbox, 2026-12-11 (on #2086, verdicts 69b, 73a and
+  74a): the inbox shows its relay **always**, as the first section, under a
+  "Your relay" heading that opens and closes a **drawer** holding the relay
+  card. The drawer starts open when nothing waits and closed when mail waits
+  (Filed does not count), decided by the visit's first read; a press holds for
+  that visit and nothing is remembered. Closed, the heading's line shows the
+  address with a copy control and the relay's state. The phone inbox gets the
+  same drawer.*
 - **The pack refresh is ordered**: atlas re-materialises as a printed
   thing (opaque paper panels, engraving hatch, ink planets, gold-leaf sun,
   paper grain); dawn gets a temperature story (cool-to-warm vertical
@@ -1860,6 +1877,25 @@ as a `preview` push (docs/releasing.md; CI `browser_gate`, #1186).
   passed; the browser and stack jobs took 28 to 38 minutes each on the
   last train and prove the whole app again, not the change. The owner's
   acceptance of the patch preview on a live install is the browser check.
+
+### Amendment to 48 (owner, 2026-12-09, #2066: a hotfix may go through `preview`)
+
+Decisions 70a and 71a (notes 83418 and 83436), with the ruling note 83438. This
+supersedes the earlier options A to C (note 83150).
+
+- A `hotfix/*` merge request into `preview` runs a short gate: `build_image`,
+  `gitleaks`, `private-details`, `smoke_local_only` and `hotfix_tag_free`.
+  `release_readiness` stays promotion-only, and `slow-gates-green` is not
+  relaxed for `dev` into `preview`. The owner merges by hand.
+- The `preview` push after that merge skips what the hotfix branch already
+  proved, but only when the merge's second parent has an identical tree, an
+  image from a `hotfix/*` branch, and evidence the unchanged verifier accepts.
+  `gitleaks`, `private-details` and `flake_check` are never skipped.
+  Any doubt runs the full lane. No new evidence is signed and no `sha-<merge
+  commit>` tag is made.
+- Stable promotion walks identical-tree second parents, at most three hops.
+- The `preview` into `dev` back-merge runs the browser and acceptance suites
+  when it is not empty; a failure opens its own issue for the back-merge, not the nightly's.
 
 ## 49. One card for every mail Orbit sends (owner, 2026-11-07)
 

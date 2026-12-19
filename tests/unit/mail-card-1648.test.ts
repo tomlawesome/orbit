@@ -474,7 +474,7 @@ describe("the subjects are as today (#1648 item 6)", () => {
   });
 });
 
-describe("the invitation is unchanged (#1648 item 5)", () => {
+describe("the invitation is unchanged (#1648 item 5; re-baselined for #2082 preheader hiding and #2083 no word delays)", () => {
   const mail = renderInvitationMail({
     inviterName: "Ned Harlow",
     householdName: "The Harlows",

@@ -22,7 +22,7 @@ const read = (/** @type {string} */ path) => readFileSync(web(path), "utf8");
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-describe("/settings/mail redirects to /settings#mail, keeping ?sender=", () => {
+describe("/settings/mail redirects to /settings#mail, and no longer carries ?sender= (#2077)", () => {
   /** The page's own load, over a relay read that works, so only the redirect is in question. */
   async function loadAt(/** @type {string} */ search) {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ relay: { address: "x@example.test" }, workspace: { households: [] }, receipts: [] }))));
@@ -43,16 +43,23 @@ describe("/settings/mail redirects to /settings#mail, keeping ?sender=", () => {
     expect(thrown?.location).toBe("/settings#mail");
   });
 
-  it.each(["verified", "unverified"])("keeps ?sender=%s, so the check email's landing still announces itself", async (word) => {
+  it.each(["verified", "unverified"])("drops ?sender=%s: Settings no longer announces a check's landing", async (word) => {
     const { thrown } = await loadAt(`?sender=${word}`);
-    expect(thrown?.location).toMatch(/^\/settings\?sender=[a-z]+#mail$/u);
-    expect(thrown?.location).toContain(`sender=${word}`);
+    expect(thrown?.location).toBe("/settings#mail");
   });
 });
 
-describe("the verify route lands on Settings", () => {
-  it("RELAY_PAGE is /settings", () => {
-    expect(read("src/routes/api/settings/mail-relay/verify/+server.js")).toMatch(/const RELAY_PAGE = "\/settings";/u);
+describe("the verify route lands on the check's own screen (#2077)", () => {
+  it("redirects to /settings/mail/checked and builds no ?sender= address", () => {
+    const route = read("src/routes/api/settings/mail-relay/verify/+server.js");
+    expect(route).toContain("/settings/mail/checked");
+    expect(route).not.toMatch(/sender=/u);
+    expect(route).not.toMatch(/const RELAY_PAGE = "\/settings";/u);
+  });
+
+  it("the landing is a page of its own", () => {
+    expect(existsSync(web("src/routes/settings/mail/checked/+page.svelte")), "checked/+page.svelte").toBe(true);
+    expect(existsSync(web("src/routes/settings/mail/checked/+page.server.js")), "checked/+page.server.js").toBe(true);
   });
 });
 

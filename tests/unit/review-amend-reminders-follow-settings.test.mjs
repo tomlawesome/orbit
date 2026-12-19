@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 /*
  * #1389 (the gap #1316 left), owner decision 7a on #1316: "Review & amend" on
  * a mail suggestion creates a new item too, so its form starts the reminders
@@ -79,7 +81,7 @@ let compiledDir;
 let compiledSheet;
 
 beforeAll(async () => {
-  const { compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href);
+  const compile = await svelteCompile();
   const file = join(web, "src/lib/pocket/ReviewSheet.svelte");
   const quoted = (/** @type {string} */ path) => JSON.stringify(path);
   const js = compile(readFileSync(file, "utf8"), { filename: file, generate: "client", dev: false }).js.code

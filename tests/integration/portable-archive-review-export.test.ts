@@ -31,6 +31,7 @@ import { cleanupIntegrationEnvironment, createIntegrationFixture, type Integrati
 import { archiveForm } from "./support/portable-archive-upload";
 import { errorOf, postForm, proofCookie } from "./support/portable-archive-routes";
 import { loadRoute } from "./support/request-event";
+import { until } from "../../scripts/test-wait.mjs";
 import { seedStoredDocuments } from "./support/stored-documents";
 import { syntheticPdf } from "../support/synthetic-documents";
 import { openV2, readV2Header, sealV2, v2Header, V2_SEGMENT_BYTES } from "../support/portable-archive-v2";
@@ -85,6 +86,7 @@ afterAll(async () => {
 
 type Fixture = IntegrationFixture;
 
+// eslint-disable-next-line no-restricted-syntax -- no event says the export's other reads are done or parked, so this window stays real (#2039 escape)
 const realDelay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const isZero = (bytes: Uint8Array) => bytes.every((byte) => byte === 0);
 
@@ -421,11 +423,15 @@ describe("ruling 8: the export reads one consistent snapshot", () => {
       await transaction.execute(sql`set local lock_timeout = '30s'`);
       await transaction.execute(sql.raw(`lock table ${lockedTable} in access exclusive mode`));
       exporting = exportFile(fixture).then((file) => ({ file }), (failed: unknown) => ({ failed }));
-      for (let attempt = 0; attempt < 100; attempt += 1) {
+      // Waits for the export to queue on the lock; if it finishes without ever waiting, there is nothing to wait for (its own outcome is judged below).
+      let exportEnded = false;
+      void exporting.then(() => { exportEnded = true; });
+      await until("the export waits on the table lock", async () => {
+        if (exportEnded) return true;
         const waiting = await transaction.execute(sql`select 1 from pg_locks l join pg_class c on c.oid = l.relation where not l.granted and c.relname = ${lockedTable}`);
-        if (waiting.length > 0) break;
-        await realDelay(100);
-      }
+        return waiting.length > 0;
+      });
+      /* Escape (#2039): no event says the export's other reads are done or parked, so this window stays real. */
       await realDelay(500); // the export's other reads finish and wait or complete
       await change(transaction);
     });

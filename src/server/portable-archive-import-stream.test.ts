@@ -9,6 +9,7 @@ import { PortableArchiveSealer, sealedArchive } from "../../tests/support/sealed
 import { V1_MAX_ARCHIVE_CIPHERTEXT_CHARACTERS } from "@/server/portable-archive-limits";
 import { MAX_PAYLOAD_OTHER_BYTES, MAX_PAYLOAD_VALUES, PayloadScratch } from "@/server/portable-archive-payload";
 import { KDF_TEST_TIMEOUT_MS } from "../../scripts/process-budget.mjs";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 import { archiveForm, archiveStream, chunkedStream, encodeForm } from "../../tests/integration/support/portable-archive-upload";
 
 /**
@@ -172,12 +173,19 @@ function observe() {
   const scan = () => walk(sandbox.base, (path, directory, mode) => {
     if (!before.has(path) && !seen.has(path)) seen.set(path, { path, directory, mode });
   });
-  const timer = setInterval(scan, 1);
+  // Sampled once every event-loop turn while the import runs, as well as on each watch event.
+  let sampling = true;
+  void (async () => {
+    while (sampling) {
+      scan();
+      await nextTurn();
+    }
+  })();
   let watcher: FSWatcher | undefined;
   try { watcher = watch(sandbox.base, { recursive: true }, scan); } catch { /* polling alone is enough */ }
   return {
     stop() {
-      clearInterval(timer);
+      sampling = false;
       watcher?.close();
       scan();
       const remaining: string[] = [];

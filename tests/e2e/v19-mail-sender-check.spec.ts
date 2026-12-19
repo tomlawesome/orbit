@@ -137,15 +137,19 @@ test("a member sends the check email from the settings mail screen, opens the li
   const link = new URL(await waitForSenderCheckLink(address, mark));
   expect(await countSenderCheckMails(address, mark), "one press is one email").toBe(1);
 
-  // Opening the link signed in lands on ?sender=verified (the redirect is the
-  // route's answer; the screen then removes the parameter from the address bar).
+  // Opening the link signed in lands on the check's own screen (#2077): the
+  // route's 303 carries the checked row's id and the count of released mail.
   const landed = page.waitForResponse((response) => response.url().includes("/api/settings/mail-relay/verify?"));
   await page.goto(`${link.pathname}${link.search}`);
-  expect((await landed).headers().location ?? "").toContain("/settings?sender=verified");
+  expect((await landed).headers().location ?? "").toMatch(/^\/settings\/mail\/checked\?id=[^&]+&released=\d+$/u);
 
-  await expect(page).toHaveURL(/\/settings$/u);
-  // The phone also draws the words for sight with aria-hidden; the announcement is the status role.
-  await expect(page.getByRole("status").filter({ hasText: "address checked · your relay is listening" })).toHaveCount(1);
+  await expect(page).toHaveURL(/\/settings\/mail\/checked\?id=/u);
+  await expect(page.getByRole("heading", { name: "Checked", exact: true })).toBeVisible();
+  await expect(page.getByText(address, { exact: true })).toBeVisible();
+  await expect(page.getByText("Mail you send from this address now goes into your Orbit.")).toBeVisible();
+  // The way on is the pill to Settings > Mail, where the row now reads checked.
+  await page.getByRole("link", { name: "Mail settings", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings(#mail)?$/u);
   await expect(senderRow).toHaveText(/sender check\s*checked$/u);
   await expect(
     // Both layouts carry a status row (desk .kv, phone .p-row); only the one for this viewport is shown.

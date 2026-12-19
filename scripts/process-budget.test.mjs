@@ -20,7 +20,7 @@ function run(command, options = {}) {
 
 describe("process budgets", () => {
   it("names the deadline for a child killed on it, instead of an exit-code assertion", () => {
-    const result = run("sleep 30", processGuard(250));
+    const result = run("sleep infinity", processGuard(250));
 
     expect(result.status).toBeNull();
     expect(() => failOnProcessDeadline(result, { label: "runCli", deadlineMs: 250 }))
@@ -28,7 +28,7 @@ describe("process budgets", () => {
   });
 
   it("carries the output captured before the kill", () => {
-    const result = run("echo reached-configure; sleep 30", processGuard(500));
+    const result = run("echo reached-configure; sleep infinity", processGuard(500));
 
     expect(() => failOnProcessDeadline(result, { label: "runCli", deadlineMs: 500 }))
       .toThrow(/reached-configure/u);
@@ -48,7 +48,7 @@ describe("process budgets", () => {
   });
 
   it("guards with SIGKILL, so a child ignoring SIGTERM still dies on the deadline", () => {
-    const result = run("trap '' TERM; sleep 30", processGuard(250));
+    const result = run("trap '' TERM; sleep infinity", processGuard(250));
 
     expect(result.signal).toBe("SIGKILL");
     expect(result.error?.code).toBe("ETIMEDOUT");
@@ -58,7 +58,7 @@ describe("process budgets", () => {
     expect(deadlineError({ label: "d", deadlineMs: 20_000, reason: "idle" }).message)
       .toMatch(/produced no output for 20000ms.*stuck/u);
     expect(deadlineError({ label: "d", deadlineMs: 60_000, reason: "ceiling" }).message)
-      .toMatch(/still producing output 60000ms after it started.*retry loop/u);
+      .toMatch(/did not finish within 60000ms of starting.*retry loop/u);
   });
 
   it("keeps the guard below the verdict, so the driver speaks first", () => {
@@ -66,5 +66,16 @@ describe("process budgets", () => {
     // Six times the slowest observed process-driving test (12.4s, #698).
     expect(PROCESS_DEADLINE_MS).toBeGreaterThanOrEqual(6 * 5_000);
     expect(KDF_TEST_TIMEOUT_MS).toBeGreaterThan(5_000);
+  });
+
+  it("sets the hang guard at 300 s and the test verdict 15 s above it (#2039)", () => {
+    expect(PROCESS_DEADLINE_MS).toBe(300_000);
+    expect(PROCESS_TEST_TIMEOUT_MS).toBe(PROCESS_DEADLINE_MS + 15_000);
+  });
+
+  it("calls a deadline kill a hang, not a slow runner (#2039)", () => {
+    const message = deadlineError({ label: "runCli", deadlineMs: 300_000 }).message;
+    expect(message).toContain("killed after its 300000ms deadline");
+    expect(message).not.toMatch(/slow runner/u);
   });
 });

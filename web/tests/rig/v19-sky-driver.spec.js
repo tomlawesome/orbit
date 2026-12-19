@@ -18,8 +18,8 @@ import { useFixtureScenes } from "../fidelity/pocket-states.js";
  *
  * Names this spec fixes for the build:
  *  - Settings > Planets holds a row labelled "planets sit by": a group
- *    (role=group, aria-label "Planets sit by") with two buttons, "due date" and
- *    "my warning date", each carrying aria-pressed; "due date" is pressed by
+ *    (role=group, aria-label "Planets sit by") with two buttons, "key date" and
+ *    "my warning date", each carrying aria-pressed; "key date" is pressed by
  *    default;
  *  - under it the hint "Your first warning is N days before, so each planet
  *    sits N days nearer the sun." (the fixture's first-warning days are 14);
@@ -41,7 +41,7 @@ const HINT = warningHint(14);
 /** @param {import("@playwright/test").Page} page */
 const group = (page) => page.getByRole("group", { name: "Planets sit by" });
 /** @param {import("@playwright/test").Page} page */
-const dueButton = (page) => group(page).getByRole("button", { name: "due date", exact: true });
+const dueButton = (page) => group(page).getByRole("button", { name: "key date", exact: true });
 /** @param {import("@playwright/test").Page} page */
 const warningButton = (page) => group(page).getByRole("button", { name: "my warning date", exact: true });
 /** @param {import("@playwright/test").Page} page */
@@ -170,7 +170,7 @@ test("settings: my warning date moves the planets nearer the sun, saves, and hom
   await expect(warningButton(page)).toHaveAttribute("aria-pressed", "true");
   await expect(dueButton(page)).toHaveAttribute("aria-pressed", "false");
 
-  /* press "due date": back where they were */
+  /* press "key date": back where they were */
   const savedBack = page.waitForResponse((response) => response.url().endsWith("/api/preferences") && response.request().method() === "PUT");
   await dueButton(page).click();
   await expect(dueButton(page)).toHaveAttribute("aria-pressed", "true");

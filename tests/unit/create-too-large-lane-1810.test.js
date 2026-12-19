@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1810 W-F3: a file refused as too large says its two lines on the create
@@ -40,7 +41,7 @@ const MARKUP = `
   <img id="sheet-page"><div id="rc-capline"></div><div id="rc-honest"></div><div id="rc-file"></div>
   <div id="rc-size"></div><div id="rc-refused"></div><div id="rc-scan"></div><button id="rc-drop" type="button"></button><div id="docnote"></div>
 `;
-const settle = () => new Promise((done) => setTimeout(done, 20));
+const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await nextTurn(); };
 
 /** @type {{ teardown: () => void } | null} */
 let mounted = null;

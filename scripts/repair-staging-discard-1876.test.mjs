@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims, realTool } from "./repair-priv-shims.mjs";
@@ -12,7 +13,7 @@ import { makeFixture, scratchDir, scriptsDir, treeSnapshot } from "./repair-test
 // delete that name; repair never reads a `.orbit-repair-discard.*`; the next --execute removes a leftover one, without
 // following symlinks. Written from the spec alone, on the #1872 shims (root is simulated by PATH shims).
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const STAGING = ".orbit-install-staging.abc123";
 const DISCARD = ".orbit-repair-discard.abc123";
@@ -29,6 +30,7 @@ function stagingIn(targetDir) {
   const original = join(targetDir, STAGING, "rollback", "original");
   mkdirSync(original, { recursive: true, mode: 0o700 });
   for (const dir of [join(targetDir, STAGING), join(targetDir, STAGING, "rollback"), original]) chmodSync(dir, 0o700);
+  writeFileSync(join(targetDir, STAGING, "rollback", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
   return original;
 }
 
@@ -86,7 +88,7 @@ exec '${realTool("rm")}' "$@"`;
 const MV_REFUSES = `for a in "$@"; do case "$a" in *.orbit-repair-discard.*) echo "mv: cannot move: Input/output error" >&2; exit 1;; esac; done
 exec '${realTool("mv")}' "$@"`;
 
-const runRestore = (folder, shims, args = ["--execute", "--safe-only"]) => runOwner(folder.targetDir, { shims, state: folder.state, args, input: "y\n", capSeconds: 60 });
+const runRestore = (folder, shims, args = ["--execute", "--safe-only"]) => runOwner(folder.targetDir, { shims, state: folder.state, args, input: "y\n" });
 const plainShims = (targetDir) => privShims(targetDir, { root: false });
 
 describe("#1876: no staging or discard folder remains after a clean removal", () => {
@@ -261,7 +263,7 @@ describe("#1876: a declined or refused --execute keeps a leftover .orbit-repair-
   for (const [what, input] of [["Enter", "\n"], ["end of input", ""]]) {
     it(`an operator who declines with ${what} leaves the discard folder in place`, () => {
       const folder = leftoverFolder(withSafeAction);
-      const result = runOwner(folder.targetDir, { shims: plainShims(folder.targetDir), state: folder.state, args: ["--execute", "--safe-only"], input, capSeconds: 60 });
+      const result = runOwner(folder.targetDir, { shims: plainShims(folder.targetDir), state: folder.state, args: ["--execute", "--safe-only"], input });
       expect(result.status, result.stderr).toBe(1);
       expect(discarded(folder.targetDir)).toEqual([DISCARD]);
       expect(result.stderr).not.toContain("which an earlier repair run left part removed");
@@ -274,7 +276,7 @@ describe("#1876: a declined or refused --execute keeps a leftover .orbit-repair-
     writeFileSync(join(targetDir, "scripts", "repair.sh"), readFileSync(join(scriptsDir, "repair.sh")));
     chmodSync(join(targetDir, "scripts", "repair.sh"), 0o755);
     halfDeletedDiscard(targetDir);
-    const result = runOwner(targetDir, { shims: plainShims(targetDir), args: ["--execute", "--safe-only"], capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: plainShims(targetDir), args: ["--execute", "--safe-only"] });
     expect(result.status, result.stderr).toBe(5);
     expect(discarded(targetDir)).toEqual([DISCARD]);
   });

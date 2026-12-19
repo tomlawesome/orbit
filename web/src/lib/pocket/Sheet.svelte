@@ -5,6 +5,7 @@
   import { sheetRelease } from "./gesture.js";
   import { portal } from "./portal.js";
   import { holdSheet, standOnKeyboard } from "./sheet.js";
+  import { settleWhenStill } from "./settled.js";
   /* First, with no comment of its own: Svelte hoists $props.id() and would
      carry a leading doc comment into the compiled declaration (#1120). */
   const uid = $props.id();
@@ -110,6 +111,13 @@
       dismissArm.disarm();
       onclose?.();
     };
+  });
+
+  /* The panel says when its rise has finished (data-settled, settled.js):
+     absent while rising, cleared on close. */
+  $effect(() => {
+    if (!open || !panel) return;
+    return settleWhenStill(panel);
   });
 
   /* THE WAY BACK CLOSES THE SHEET (§1.2). Opening pushes a shallow history

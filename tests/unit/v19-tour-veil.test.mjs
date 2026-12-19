@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HOLE_MS, hideVeil, showVeil, veilTargets } from "../../web/src/lib/tour/veil.js";
 import { setReducedMotion } from "./v19-tour-test-kit.mjs";
@@ -18,10 +18,8 @@ import { setReducedMotion } from "./v19-tour-test-kit.mjs";
 const OVERLAY_ID = "orbit-tour-veil";
 const overlay = () => document.getElementById(OVERLAY_ID);
 
-/** A frame is real wall time here (confirmed: happy-dom's requestAnimationFrame
- *  fires on real timers), so "wait a frame" is a short real sleep rather than
- *  a fake-timer advance. */
-const frame = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
+/** The veil's frames and fade run on the fake clock; "wait a frame" advances it. */
+const frame = (ms = 40) => vi.advanceTimersByTimeAsync(ms);
 
 function rect(el, box) {
   el.getBoundingClientRect = () => ({
@@ -49,6 +47,7 @@ function maskMarkup() {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers();
   document.body.innerHTML = "";
   setReducedMotion(false);
 });
@@ -60,6 +59,7 @@ afterEach(() => {
   // the worker is running by then (fast, pipelines 1529 and 1535).
   setReducedMotion(true);
   hideVeil();
+  vi.useRealTimers();
   setReducedMotion(false);
 });
 

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
+import { sourcedFiles } from "./test-support/sourced-files.mjs";
 
 /*
  * The shape of the #661 split, asserted over .gitlab-ci.yml and the scripts
@@ -29,6 +30,19 @@ const verifyScript = readFileSync(
   "utf8",
 );
 const ensureCosign = readFileSync(new URL("./ci/ensure-cosign.sh", import.meta.url), "utf8");
+// #1231: the rule for which public key is trusted lives in a helper the
+// verifier sources, so what the verifier holds is its own text plus that.
+const verifierWithHelpers = [verifyScript, ...sourcedFiles(new URL("./ci/verify-validation-evidence.sh", import.meta.url).pathname).map((file) => readFileSync(file, "utf8"))].join("\n");
+const publishChannelWithHelpers = [publishChannelScript, ...sourcedFiles(new URL("./ci/publish-channel.sh", import.meta.url).pathname).map((file) => readFileSync(file, "utf8"))].join("\n");
+const trustedKeyHelper = readFileSync(new URL("./ci/lib-trusted-key.sh", import.meta.url), "utf8");
+
+/** A shell script's text with its comment lines dropped. */
+function shellCode(text) {
+  return text
+    .split("\n")
+    .filter((line) => !/^\s*#/u.test(line))
+    .join("\n");
+}
 
 /**
  * One top-level job's configuration: from its unindented key to the next
@@ -112,12 +126,12 @@ describe("the validation/publication split (#661)", () => {
   });
 
   it("waits on screens_chromium and on none of the nightly-only browser jobs (#1151 RANGE-F3, #1615, #1763)", () => {
-    // #1763: the four rig and film jobs run only in the nightly browser
+    // #1763: the five rig and film jobs (#2089) run only in the nightly browser
     // pipeline, so record_image must not wait on them (a preview push has no
     // such job). screens_chromium keeps its rules and keeps gating it.
     const section = job("record_image");
     expect(section).toContain("job: screens_chromium");
-    for (const name of ["rig_chromium", "rig_firefox", "rig_webkit", "film_webkit"]) expect(section).not.toContain(`job: ${name}`);
+    for (const name of ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit"]) expect(section).not.toContain(`job: ${name}`);
     expect(section).not.toContain("job: fidelity");
     expect(section).not.toContain("job: smoke_firefox");
   });
@@ -166,12 +180,14 @@ describe("the validation/publication split (#661)", () => {
   });
 
   it("keeps the private key unreachable from the consuming scripts", () => {
-    // The verifier holds the public key; publication holds neither.
-    expect(publishChannelScript).not.toContain("COSIGN_PRIVATE");
-    expect(publishChannelScript).not.toContain("COSIGN_PASSWORD");
-    expect(verifyScript).not.toContain("COSIGN_PRIVATE");
-    expect(verifyScript).not.toContain("COSIGN_PASSWORD");
-    expect(verifyScript).toContain("COSIGN_PUBLIC_KEY");
+    // Neither script, nor any file it sources, names the signing key or its
+    // password; the verifier trusts the committed cosign.pub.
+    expect(publishChannelWithHelpers).not.toContain("COSIGN_PRIVATE");
+    expect(publishChannelWithHelpers).not.toContain("COSIGN_PASSWORD");
+    expect(verifierWithHelpers).not.toContain("COSIGN_PRIVATE");
+    expect(verifierWithHelpers).not.toContain("COSIGN_PASSWORD");
+    expect(shellCode(trustedKeyHelper)).toContain('    trusted_key="${root}/cosign.pub"\n');
+    expect(shellCode(verifyScript)).toContain('\npublic_key="$trusted_key"\n');
   });
 
   it("pins cosign by version and release-binary checksum in one place", () => {

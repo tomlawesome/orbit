@@ -4,6 +4,7 @@ import { getDb } from "@/db";
 import { portableArchiveImports } from "@/db/schema";
 import { householdOwnerLockKey } from "@/lib/auth/authority-locks";
 import { importPortableArchive, rollBackStaleUnfinishedPortableImports } from "@/server/portable-archive-repository";
+import { until } from "../../scripts/test-wait.mjs";
 import { cleanupIntegrationEnvironment, createIntegrationFixture, type IntegrationFixture } from "./support/fixtures";
 
 /**
@@ -21,12 +22,12 @@ import { cleanupIntegrationEnvironment, createIntegrationFixture, type Integrati
 afterAll(cleanupIntegrationEnvironment);
 
 type Fixture = IntegrationFixture;
-const realDelay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function expiredOpenRow(fixture: Fixture): Promise<string> {
   const [row] = await getDb().insert(portableArchiveImports).values({
     householdId: fixture.household.id,
     actorUserId: fixture.users.owner.id,
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     startedAt: new Date(Date.now() - 3 * 60 * 60_000),
     finishedAt: null,
     createdSectionIds: [],
@@ -42,13 +43,11 @@ async function renewWhileSweepWaits(fixture: Fixture, rowId: string, sweep: () =
   await getDb().transaction(async (transaction) => {
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${householdOwnerLockKey(fixture.household.id)}, 0))`);
     sweeping = sweep().catch(() => undefined);
-    // The sweep has chosen the row and is waiting for the lock.
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+    // The sweep picks its row first and takes the lock second, so a waiter on the lock has already chosen the row.
+    await until("the sweep waits for the household lock", async () => {
       const waiting = await transaction.execute(sql`select 1 from pg_locks where locktype = 'advisory' and not granted`);
-      if (waiting.length > 0) break;
-      await realDelay(100);
-    }
-    await realDelay(300);
+      return waiting.length > 0;
+    }, { unless: sweeping });
     await transaction.execute(sql`update portable_archive_imports set lease_renewed_at = now() where id = ${rowId}`);
   });
   await sweeping;

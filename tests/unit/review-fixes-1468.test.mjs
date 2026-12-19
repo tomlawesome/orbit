@@ -44,7 +44,7 @@ describe("1. the edit rows of an expiry offer no repeat", () => {
   it("an expiry has no orbital period row, on the desk or the phone", async () => {
     for (const pocket of [false, true]) {
       const rows = await rowsOf(item({ scheduleKind: "expiry" }), pocket);
-      expect(rows).toContain("due");
+      expect(rows).toContain("key date");
       expect(rows).not.toContain("orbital period");
       page.unmount();
     }

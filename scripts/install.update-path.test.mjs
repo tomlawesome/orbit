@@ -38,7 +38,10 @@ const TERMINAL = "phase=identity component=image state=failed reason=update-path
 const NO_VERSION_LINE =
   "This install's .env-orbit does not record an Orbit release version (ORBIT_CONFIG_APPLIED_VERSION), so the installer cannot tell which releases it may update from. Run \"bash scripts/repair.sh --check\" from this directory.";
 
-function manifestFile({ version = TARGET, channel = "preview", releases = RELEASES, updateFrom = releases.slice(0, UPGRADE_FROM_COUNT), omit = [] } = {}) {
+// blockedFrom (#2113 note 86732): undefined leaves the field out, as in a
+// manifest from before it; an object is written as the release writer writes
+// it, on one line right after releases; a string is written there as is.
+function manifestFile({ version = TARGET, channel = "preview", releases = RELEASES, updateFrom = releases.slice(0, UPGRADE_FROM_COUNT), blockedFrom, omit = [] } = {}) {
   const manifest = {
     schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1",
     version,
@@ -52,8 +55,19 @@ function manifestFile({ version = TARGET, channel = "preview", releases = RELEAS
     recordedAt: "2026-11-03T00:00:00Z",
   };
   for (const key of omit) delete manifest[key];
+  let text = JSON.stringify(manifest, null, 2);
+  if (blockedFrom !== undefined) {
+    const line =
+      typeof blockedFrom === "string"
+        ? blockedFrom
+        : `{${Object.entries(blockedFrom)
+            .map(([key, value]) => `"${key}": "${value}"`)
+            .join(", ")}}`;
+    text = text.replace(/("releases": \[[^\]]*\],\n)/u, `$1  "blockedFrom": ${line},\n`);
+    if (!text.includes('"blockedFrom":')) throw new Error("manifestFile: no releases line to put blockedFrom after");
+  }
   const path = join(mkdtempSync(join(tmpdir(), "orbit-update-path-manifest-")), "orbit-release-manifest.json");
-  writeFileSync(path, JSON.stringify(manifest, null, 2));
+  writeFileSync(path, text);
   return path;
 }
 
@@ -267,6 +281,196 @@ describe("install.sh --update: write-test-manifest output (#1667)", () => {
       ["--plain", "--update"],
     );
     expectNotRefused(result);
+  });
+});
+
+// A required upgrade stop (#2113): v0.3.8's own backup refuses every started
+// deployment (#1838), so v0.3.8 is a blocked starting release. The writer
+// leaves it out of updateFrom, with no older release in its place, and keeps it
+// in releases: v0.3.11's manifest has updateFrom [v0.3.10, v0.3.9]. The
+// installer judges by membership of updateFrom, not by a position in releases.
+// Written from the specification alone (issue #2113's Decided, Scope and Done
+// when sections), before the change.
+//
+// The stop for another too-old release (this file's choice; the issue says only
+// "a correct update-to-X-first message"): the newest updateFrom release at most
+// N releases newer than the installed one, where N counts every entry of
+// releases (blocked ones too) down to the oldest updateFrom entry. That is the
+// window the stop's own manifest allowed when it was cut, so the first hop is
+// allowed and the second hop is in updateFrom. It reproduces #1667's stops when
+// nothing is blocked.
+describe("install.sh --update: a blocked starting release (#2113)", () => {
+  const BLOCKED_TARGET = "v0.3.11";
+  const BLOCKED_RELEASES = ["v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7", "v0.3.6", "v0.3.5"];
+  const BLOCKED_UPDATE_FROM = ["v0.3.10", "v0.3.9"];
+  const blockedUpdate = (installed, manifestOptions = {}) =>
+    update(installed, { version: BLOCKED_TARGET, releases: BLOCKED_RELEASES, updateFrom: BLOCKED_UPDATE_FROM, ...manifestOptions });
+
+  function expectRefusedContaining(result, ...parts) {
+    expect(result.status).not.toBe(0);
+    expect(eventLines(result.stdout).filter((event) => event.startsWith(TERMINAL))).toHaveLength(1);
+    const lines = orbitLines(result.stderr);
+    expect(lines).toHaveLength(1);
+    for (const part of parts) expect(lines[0]).toContain(part);
+    expect(pulled(result)).toBe(false);
+    expect(result.calls).not.toMatch(/^docker (compose (?!version)|run |volume rm )/mu);
+  }
+
+  it("refuses v0.3.8 to v0.3.11 before any pull, naming v0.3.10 and the command ORBIT_VERSION=v0.3.10 ./update.sh", () => {
+    expectRefusedContaining(blockedUpdate("v0.3.8"), "v0.3.8", "v0.3.10", "ORBIT_VERSION=v0.3.10 ./update.sh");
+  });
+
+  it("allows v0.3.10 and v0.3.9, the releases updateFrom names", () => {
+    for (const installed of BLOCKED_UPDATE_FROM) expectNotRefused(blockedUpdate(installed));
+  });
+
+  it("names v0.3.10 as the stop for v0.3.7, which v0.3.10's own window allowed", () => {
+    // The position rule counts only updateFrom's two entries and names v0.3.9.
+    expectRefusedContaining(blockedUpdate("v0.3.7"), "This install is on v0.3.7. Update to v0.3.10 first, then to v0.3.11.");
+  });
+
+  it("names v0.3.9, never the blocked v0.3.8, as the stop for v0.3.6", () => {
+    // The position rule names releases[4 - 2], which is v0.3.8.
+    expectRefusedContaining(blockedUpdate("v0.3.6"), "This install is on v0.3.6. Update to v0.3.9 first, then to v0.3.11.");
+  });
+
+  it("never names the blocked release as a stop for any refused version", () => {
+    for (const installed of ["v0.3.7", "v0.3.6", "v0.3.5"]) {
+      const lines = orbitLines(blockedUpdate(installed).stderr);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).not.toContain("v0.3.8");
+    }
+  });
+
+  it("judges by membership when updateFrom is not a leading slice of releases: a blocked middle release", () => {
+    // Were v0.3.9 the blocked one, v0.3.11's updateFrom would be [v0.3.10, v0.3.8].
+    const options = { updateFrom: ["v0.3.10", "v0.3.8"] };
+    expectNotRefused(blockedUpdate("v0.3.8", options));
+    expectRefusedContaining(blockedUpdate("v0.3.9", options), "This install is on v0.3.9.", "v0.3.10");
+  });
+
+  it("keeps the downgrade refusal unchanged", () => {
+    // A listed release newer than the manifest's version.
+    expectRefused(
+      blockedUpdate("v0.3.10", { version: "v0.3.9" }),
+      "This install is on v0.3.10, which is newer than v0.3.9; the installer does not downgrade.",
+    );
+    // An unlisted newer release is still refused, naming it, before any pull.
+    const unlisted = blockedUpdate("v0.3.12");
+    expect(unlisted.status).not.toBe(0);
+    expect(orbitLines(unlisted.stderr)).toHaveLength(1);
+    expect(orbitLines(unlisted.stderr)[0]).toContain("v0.3.12");
+    expect(pulled(unlisted)).toBe(false);
+  });
+
+  it("keeps the refusal of a version not in releases unchanged", () => {
+    expectRefused(
+      blockedUpdate("v1.0.0"),
+      "This install is on v1.0.0, which is not a stable Orbit release this installer can update from.",
+    );
+  });
+});
+
+// The signed manifest carries each blocked release's stop (#2113 note 86732):
+// `"blockedFrom": {"v0.3.8": "v0.3.10"},` on one line after releases. With the
+// field present, the stop a refusal names comes from it for a blocked release,
+// and a blocked release is never named as another's stop unless every
+// candidate in that release's window is blocked; the field is never inferred
+// from positions. A malformed map is an update-path abort. A manifest without
+// the field keeps the behaviour above. Written from the specification alone
+// (note 86732 and the issue's Scope), before the change.
+describe("install.sh --update: the manifest's blockedFrom names the stop (#2113 note 86732)", () => {
+  // v0.3.12's lists: v0.3.8 has left the updateFrom window but stays blocked.
+  const V0312 = {
+    version: "v0.3.12",
+    releases: ["v0.3.11", "v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7", "v0.3.6", "v0.3.5", "v0.3.4", "v0.3.3"],
+    updateFrom: ["v0.3.11", "v0.3.10", "v0.3.9"],
+    blockedFrom: { "v0.3.8": "v0.3.10" },
+  };
+  // v0.3.11's lists, as the branch's earlier cases have them.
+  const V0311 = {
+    version: "v0.3.11",
+    releases: ["v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7", "v0.3.6", "v0.3.5"],
+    updateFrom: ["v0.3.10", "v0.3.9"],
+    blockedFrom: { "v0.3.8": "v0.3.10" },
+  };
+  const refusalLine = (result) => {
+    expect(result.status).not.toBe(0);
+    expect(eventLines(result.stdout).filter((event) => event.startsWith(TERMINAL))).toHaveLength(1);
+    const lines = orbitLines(result.stderr);
+    expect(lines).toHaveLength(1);
+    expect(pulled(result)).toBe(false);
+    expect(result.calls).not.toMatch(/^docker (compose (?!version)|run |volume rm )/mu);
+    return lines[0];
+  };
+  const stopNamed = (line) => /update to (v\d+\.\d+\.\d+) first/iu.exec(line)?.[1];
+
+  it("tells v0.3.8 on v0.3.12's manifest to update to v0.3.10 first, with ORBIT_VERSION=v0.3.10 ./update.sh", () => {
+    // The position rule names v0.3.11, whose own update refuses v0.3.8.
+    const line = refusalLine(update("v0.3.8", V0312));
+    expect(line).toContain("This install is on v0.3.8.");
+    expect(line).toMatch(/update to v0\.3\.10 first/iu);
+    expect(line).toContain("ORBIT_VERSION=v0.3.10 ./update.sh");
+    expect(line).not.toContain("v0.3.11");
+  });
+
+  it("tells v0.3.5 on v0.3.12's manifest to go through v0.3.7, never the blocked v0.3.8", () => {
+    // The position rule names releases[6 - 3], which is v0.3.8.
+    expect(refusalLine(update("v0.3.5", V0312))).toBe("Orbit installer: This install is on v0.3.5. Update to v0.3.7 first, then to v0.3.12.");
+  });
+
+  it("still allows v0.3.12's updateFrom releases", () => {
+    for (const installed of V0312.updateFrom) expectNotRefused(update(installed, V0312));
+  });
+
+  it("names a blocked release in the window when every candidate is blocked, and that release's own stop continues the chain", () => {
+    const allBlocked = { ...V0312, blockedFrom: { "v0.3.8": "v0.3.10", "v0.3.7": "v0.3.10", "v0.3.6": "v0.3.9" } };
+    const first = refusalLine(update("v0.3.5", allBlocked));
+    const stop = stopNamed(first);
+    expect(["v0.3.8", "v0.3.7", "v0.3.6"], first).toContain(stop);
+    // From that stop, the refusal names its blockedFrom stop and the command.
+    const next = refusalLine(update(stop, allBlocked));
+    const onward = allBlocked.blockedFrom[stop];
+    expect(next).toContain(`This install is on ${stop}.`);
+    expect(next).toMatch(new RegExp(`update to ${onward.replaceAll(".", "\\.")} first`, "iu"));
+    expect(next).toContain(`ORBIT_VERSION=${onward} ./update.sh`);
+  });
+
+  it("gives v0.3.11's manifest the same answers with the field as without it", () => {
+    for (const installed of ["v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7", "v0.3.6", "v0.3.5"]) {
+      const without = update(installed, { ...V0311, blockedFrom: undefined });
+      const withField = update(installed, V0311);
+      expect(withField.status, installed).toBe(without.status);
+      expect(orbitLines(withField.stderr), installed).toEqual(orbitLines(without.stderr));
+      expect(pulled(withField), installed).toBe(pulled(without));
+    }
+  });
+
+  it("takes the stop from the field, never from positions: v0.3.11's manifest naming v0.3.9 for v0.3.8", () => {
+    const line = refusalLine(update("v0.3.8", { ...V0311, blockedFrom: { "v0.3.8": "v0.3.9" } }));
+    expect(line).toMatch(/update to v0\.3\.9 first/iu);
+    expect(line).toContain("ORBIT_VERSION=v0.3.9 ./update.sh");
+    expect(line).not.toContain("v0.3.10");
+  });
+
+  it.each([
+    ["a key that is not vX.Y.Z", { latest: "v0.3.10" }],
+    ["a value that is not vX.Y.Z", { "v0.3.8": "main" }],
+    ["a key not in releases", { "v0.3.4": "v0.3.6" }],
+    ["a value not in releases", { "v0.3.8": "v0.3.13" }],
+    ["a value older than its key", { "v0.3.8": "v0.3.7" }],
+    ["a value equal to its key", { "v0.3.8": "v0.3.8" }],
+    ["a value that is itself a key", { "v0.3.7": "v0.3.8", "v0.3.8": "v0.3.10" }],
+    ["a key in updateFrom", { "v0.3.9": "v0.3.10" }],
+    ["a list, not a map", '["v0.3.8", "v0.3.10"]'],
+    ["a string, not a map", '"v0.3.10"'],
+  ])("fails closed with an update-path abort, before any pull, on a blockedFrom with %s", (_name, blockedFrom) => {
+    // v0.3.10 is in updateFrom, so only the malformed map can refuse it.
+    refusalLine(update("v0.3.10", { ...V0311, blockedFrom }));
+  });
+
+  it("accepts an empty blockedFrom for a release updateFrom names", () => {
+    expectNotRefused(update("v0.3.5", { blockedFrom: {} }));
   });
 });
 

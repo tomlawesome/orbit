@@ -859,11 +859,16 @@ describe("#1848 FIX-S1 addendum 4: the owner's identity, quiet successes, and cl
 
   it("a child that succeeds but writes to stderr: the run still succeeds and the text is not printed", () => {
     const targetDir = withMail();
-    const shims = privShims(targetDir, { toolFail: { tool: "rm", match: "*smtp-password*", emit: "echo 'QUIET-SUCCESS-TEXT-1848' >&2", pass: true } });
+    // The child has a cleared environment, so the flag path is written into the emit text. The flag proves the
+    // child under setpriv did write to stderr and exit 0 (#2039).
+    const flag = join(scratchDir("orbit-repair-privdrop-flag-"), "emitted");
+    const shims = privShims(targetDir, { toolFail: { tool: "rm", match: "*smtp-password*", emit: `echo 'QUIET-SUCCESS-TEXT-1848' >&2; : > '${flag}'`, pass: true } });
     const result = run(targetDir, shims);
+    expect(existsSync(flag), "the child never wrote to stderr").toBe(true);
     expect(result.stdout, result.stderr).toContain(DONE);
     expect(existsSync(secretPath(targetDir))).toBe(false);
-    expect(everything(result)).not.toContain("QUIET-SUCCESS-TEXT-1848");
+    expect(result.stdout).not.toContain("QUIET-SUCCESS-TEXT-1848");
+    expect(result.stderr).not.toContain("QUIET-SUCCESS-TEXT-1848");
   });
 
   it("a failing child whose stderr holds C1 controls, a bidi override and invalid UTF-8: none reach the output, the plain text does", () => {

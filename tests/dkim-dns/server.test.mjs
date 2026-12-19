@@ -61,7 +61,9 @@ async function waitUntilAnswering() {
       return;
     } catch (error) {
       if (error?.code === "ENOTFOUND" || error?.code === "ENODATA") return;
+      // eslint-disable-next-line no-restricted-syntax -- node:test gives this test no limit of its own, so this 10 s deadline is the only bound on a hang
       if (Date.now() > deadline) throw new Error(`server.mjs never answered on 127.0.0.1:${port} (${error?.code}):\n${output}`);
+      // eslint-disable-next-line no-restricted-syntax -- node:test gives this test no limit of its own, so this 10 s deadline is the only bound on a hang
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }

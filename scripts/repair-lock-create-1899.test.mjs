@@ -20,7 +20,7 @@ import { composeUpCalls, makeFixture, scratchDir } from "./repair-test-harness.m
 // `unwritable`, which refuses). Engine site: restore-transaction refuses, status not 0, staging kept. Backup site:
 // start-services refuses with exit 4, nothing run.
 
-vi.setConfig({ testTimeout: Math.max(PROCESS_TEST_TIMEOUT_MS, 90_000) });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const NOT_ROOT = { root: false, setpriv: false, getent: "fail" };
 const STAGING = ".orbit-install-staging.abc123";
@@ -99,6 +99,7 @@ function engineFolder() {
   const original = join(targetDir, STAGING, "rollback", "original");
   mkdirSync(original, { recursive: true, mode: 0o700 });
   for (const dir of [join(targetDir, STAGING), join(targetDir, STAGING, "rollback"), original]) chmodSync(dir, 0o700);
+  writeFileSync(join(targetDir, STAGING, "rollback", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
   const present = MANAGED.filter((path) => existsSync(join(targetDir, path)));
   const copied = spawnSync("cp", ["-a", "--parents", ...present, original], { cwd: targetDir, encoding: "utf8" });
   if (copied.status !== 0) throw new Error(copied.stderr);
@@ -115,7 +116,7 @@ describe("#1899: engine_lock_idle's open leaves only an owner's lock", () => {
       const hook = removeHook(path, "engine_lock_idle");
       const shims = make(targetDir);
       try {
-        const result = runOwner(targetDir, { shims, state: { db: "running", app: "running" }, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 40, env: hook.env });
+        const result = runOwner(targetDir, { shims, state: { db: "running", app: "running" }, args: ["--execute", "--safe-only"], input: "y\n", env: hook.env });
         expect(existsSync(hook.flag), "the removal did not happen, so the test proves nothing").toBe(true);
         expect(result.hung).toBe(false);
         expectLeftoverIsOwnersLock(path, shims, who === "simulated root", "engine");
@@ -123,7 +124,7 @@ describe("#1899: engine_lock_idle's open leaves only an owner's lock", () => {
         expect(orbitLines(result).some((line) => line.includes("refusing restore-transaction")), `no refusal line:\n${result.stderr.slice(0, 1500)}`).toBe(true);
         expect(result.status).not.toBe(0);
         expect(existsSync(join(targetDir, STAGING)), "the staging folder was removed").toBe(true);
-        const again = runOwner(targetDir, { shims, state: { db: "running", app: "running" }, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 40 });
+        const again = runOwner(targetDir, { shims, state: { db: "running", app: "running" }, args: ["--execute", "--safe-only"], input: "y\n" });
         expect(again.hung).toBe(false);
         expect(again.stderr, "the owner's next run was refused by the leftover lock").not.toMatch(UNWRITABLE);
       } finally {
@@ -141,7 +142,7 @@ describe("#1899: engine_lock_idle's guard leaves a swapped-in file alone", () =>
         const hook = removeHook(path, "engine_lock_idle", swap(path));
         const shims = make(targetDir);
         try {
-          const result = runOwner(targetDir, { shims, state: { db: "running", app: "running" }, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 40, env: hook.env });
+          const result = runOwner(targetDir, { shims, state: { db: "running", app: "running" }, args: ["--execute", "--safe-only"], input: "y\n", env: hook.env });
           expect(existsSync(hook.flag), "the swap did not happen, so the test proves nothing").toBe(true);
           expect(result.hung).toBe(false);
           expectSwappedFileUntouched(path, shims, who === "simulated root", "engine");
@@ -168,7 +169,7 @@ describe("#1899: probe_backup_restore_lock's open leaves only an owner's lock", 
       const hook = removeHook(path, "probe_backup_restore_lock");
       const shims = privShims(targetDir, shimOptions);
       try {
-        const result = runOwner(targetDir, { shims, state, env: hook.env, capSeconds: 20 });
+        const result = runOwner(targetDir, { shims, state, env: hook.env });
         expect(existsSync(hook.flag), "the removal did not happen, so the test proves nothing").toBe(true);
         expect(result.hung).toBe(false);
         expectLeftoverIsOwnersLock(path, shims, who === "simulated root", "backup/restore");
@@ -176,7 +177,7 @@ describe("#1899: probe_backup_restore_lock's open leaves only an owner's lock", 
         expect(result.status, result.stderr.slice(0, 1500)).toBe(4);
         expect(orbitLines(result).some((line) => line.includes("start-services refused, nothing was changed:") && line.includes(path)), `no refusal line:\n${result.stderr.slice(0, 1500)}`).toBe(true);
         expect(composeUpCalls(result)).toEqual([]);
-        const again = runOwner(targetDir, { shims, state, capSeconds: 20 });
+        const again = runOwner(targetDir, { shims, state });
         expect(again.hung).toBe(false);
         expect(again.stderr, "the owner's next run was refused by the leftover lock").not.toMatch(UNWRITABLE);
       } finally {
@@ -198,7 +199,7 @@ describe("#1899: probe_backup_restore_lock's guard leaves a swapped-in file alon
         const hook = removeHook(path, "probe_backup_restore_lock", swap(path));
         const shims = privShims(targetDir, shimOptions);
         try {
-          const result = runOwner(targetDir, { shims, state, env: hook.env, capSeconds: 20 });
+          const result = runOwner(targetDir, { shims, state, env: hook.env });
           expect(existsSync(hook.flag), "the swap did not happen, so the test proves nothing").toBe(true);
           expect(result.hung).toBe(false);
           expectSwappedFileUntouched(path, shims, who === "simulated root", "backup/restore");

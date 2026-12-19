@@ -13,6 +13,7 @@ vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
  */
 const SCRIPT = new URL("./github-prune-handoffs.sh", import.meta.url).pathname;
 const DAY = 24 * 3600 * 1000;
+// eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
 const daysAgo = (n) => new Date(Date.now() - n * DAY).toISOString();
 const sha = (c) => `handoff-${c.repeat(40)}`;
 const DECOY_REPOSITORY = "decoy-owner/orbit-itself";
@@ -90,7 +91,9 @@ describe("github-prune-handoffs.sh, age and the current commit", () => {
       body: JSON.stringify({ tag_name: sha("a"), draft: true }),
     });
     expect(response.status).toBe(201);
-    expect(Date.now() - Date.parse(fake.releases[0].created_at)).toBeGreaterThan(30 * DAY);
+    const THIRTY_DAYS = 30 * DAY;
+    const THIRTY_DAYS_AGO = Date.now() - THIRTY_DAYS;
+    expect(Date.parse(fake.releases[0].created_at)).toBeLessThan(THIRTY_DAYS_AGO);
     const result = await prune(withCommit);
     expect(result.status, result.stderr).toBe(0);
     expect(fake.deleted).toEqual([]);

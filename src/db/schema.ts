@@ -135,6 +135,10 @@ export const userPreferences = pgTable("user_preferences", {
   planetSize: text("planet_size").notNull().default("cost"),
   // "not now" on the one-time importance pass (#1463): dismissed for good, on every device.
   importanceOfferDismissed: boolean("importance_offer_dismissed").notNull().default(false),
+  // When this administrator dismissed the "No recovery bundle exported" line (#1508).
+  // Nullable with no default: null is never dismissed. A dismissal older than the
+  // last completed key rotation no longer counts.
+  recoveryBundleWarningDismissedAt: timestamp("recovery_bundle_warning_dismissed_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   check("user_preference_warning_days_bounded", sql`${table.firstWarningDays} BETWEEN 1 AND 365 AND ${table.finalWarningDays} BETWEEN 0 AND 365`),
@@ -1027,6 +1031,42 @@ export const portableArchives = pgTable("portable_archives", {
 }, (table) => [
   index("portable_archive_expiry_idx").on(table.expiresAt),
   index("portable_archive_household_created_idx").on(table.householdId, table.createdAt),
+]);
+
+/**
+ * The household export as a leased background job (#1774, ADR-0047): one row
+ * per export, in `document_jobs`' shape (ADR-0010), claimed by the document
+ * worker's export seam. The export key is derived in the request and kept
+ * here only wrapped under the instance KEK (AAD "portable-archive-export:" +
+ * id): nulled when the job completes, kept one hour after a failure for a
+ * one-tap retry. `portable_archive_exports_one_live` is "one export per
+ * household at a time", true across a restart.
+ */
+export const portableArchiveExports = pgTable("portable_archive_exports", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  householdId: uuid("household_id").notNull().references(() => households.id, { onDelete: "cascade" }),
+  requestedByUserId: uuid("requested_by_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  includeDocuments: boolean("include_documents").notNull().default(false),
+  status: documentJobStatus("status").notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+  lockedAt: timestamp("locked_at", { withTimezone: true }),
+  leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+  leaseToken: uuid("lease_token"),
+  lastError: text("last_error"),
+  failureCode: text("failure_code"),
+  failureMessage: text("failure_message"),
+  bytesTotal: bigint("bytes_total", { mode: "number" }),
+  bytesDone: bigint("bytes_done", { mode: "number" }).notNull().default(0),
+  salt: bytea("salt"),
+  keyWrapped: jsonb("key_wrapped").$type<{ wrappedDek: string; wrapIv: string; wrapAuthTag: string }>(),
+  keyId: text("key_id"),
+  archiveId: uuid("archive_id").references(() => portableArchives.id, { onDelete: "set null" }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  ...auditColumns,
+}, (table) => [
+  uniqueIndex("portable_archive_exports_one_live").on(table.householdId).where(sql`${table.status} in ('pending', 'processing', 'retry')`),
+  index("portable_archive_exports_claim_idx").on(table.status, table.nextAttemptAt),
 ]);
 
 /**

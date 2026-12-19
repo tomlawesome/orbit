@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { dropVeil } from "../../web/src/lib/tour/veil.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createClock } from "../../web/src/lib/tour/clock.js";
 import { createFilmPlayer } from "../../web/src/lib/tour/player.js";
@@ -11,6 +10,7 @@ import {
   holdFor,
 } from "../../web/src/lib/tour/vocabulary.js";
 import { box, playOut, setReducedMotion, settle } from "./v19-tour-test-kit.mjs";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #866: the film's chapters are written in the vocabulary, so what the
@@ -64,10 +64,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   setReducedMotion(false);
-  /* #1234: a veil left fading when a test ends fires its timer after the
-     file's window is gone. Tear it down now, timer and all. */
-  dropVeil();
 });
 
 describe("a control is a selector", () => {
@@ -894,6 +892,7 @@ describe("#1083: the pocket dialect", () => {
         <button id="morb"></button>
         <div class="p-sheet-layer open"><div class="p-sheet-panel"></div></div>`;
       const orb = document.getElementById("morb");
+      vi.useFakeTimers();
       const layer = document.querySelector(".p-sheet-layer");
       orb.addEventListener("click", () => layer.classList.add("open"));
       document.addEventListener("keydown", (event) => {
@@ -903,9 +902,8 @@ describe("#1083: the pocket dialect", () => {
       ctx.open(ctx.ctl({ sel: "#morb" }));
       expect(layer.classList.contains("open")).toBe(true);
       ctx.clear();
-      /* close() polls a frame at a time for the sheet to really go; give it
-         a few real macrotasks. */
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      /* close() polls a frame at a time for the sheet to really go; run those frames. */
+      await vi.advanceTimersByTimeAsync(50);
       expect(layer.classList.contains("open")).toBe(false);
       ctx.destroy();
     });
@@ -1072,8 +1070,13 @@ describe("#1083: the pocket dialect", () => {
 describe("#1174: the chrome follows the page", () => {
   /** Fires the window's scroll listener and lets the sync frame run. */
   async function scrolled() {
-    window.dispatchEvent(new window.Event("scroll"));
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    vi.useFakeTimers();
+    try {
+      window.dispatchEvent(new window.Event("scroll"));
+      await vi.advanceTimersByTimeAsync(40);
+    } finally {
+      vi.useRealTimers();
+    }
   }
 
   it("a lit control's ring moves with the control when the page scrolls under it", async () => {
@@ -1109,9 +1112,9 @@ describe("#1174: the chrome follows the page", () => {
     const { clock, ctx } = stage();
     const row = ctx.ctl({ sel: ".row" });
     const said = ctx.callout("Same law as the dial.", row, "bottom");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTurn();
     clock.advance(200);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTurn();
     const note = document.querySelector(".tourfilm-callout");
     const before = parseFloat(note.style.top);
     expect(before).toBeGreaterThanOrEqual(560);

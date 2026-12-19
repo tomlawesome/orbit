@@ -127,7 +127,7 @@ describe("PUT /api/preferences labelDays", () => {
     stubDatabase();
     const response = await put(whole({ theme: "dawn", textSize: "large", emailNotifications: false, labelDays: 7 }));
     expect((await response.json()).preference).toEqual({
-      theme: "dawn", textSize: "large", emailNotifications: false, pushNotifications: true, labelDays: 7, skyDriver: "due", planetSize: "cost", importanceOfferDismissed: false,
+      theme: "dawn", textSize: "large", emailNotifications: false, pushNotifications: true, labelDays: 7, skyDriver: "due", planetSize: "cost", importanceOfferDismissed: false, recoveryBundleWarningDismissedAt: null,
     });
   });
 });

@@ -284,9 +284,10 @@ recoverable state.
   is retried and uses up an attempt. Terminal purge failure leaves an inaccessible
   `purge_pending` backlog and never claims success.
 - While the scanner is unreachable, administrators get one
-  `scanner_unavailable` alert a day (#1419), from the five-minute health check
-  or a held upload. The alert carries no household, filename or document
-  content.
+  `scanner_unavailable` alert a day (#1419), once the scanner has failed every
+  five-minute health check for 5 minutes (#2080); a held upload alerts only
+  then. When an alerted outage ends, one "scanner is back" mail follows. The
+  alerts carry no household, filename or document content.
 - The scan precedes every parser (see "Parsing, OCR, and indirect prompt
   injection"). Scanner-unavailable behaviour is unchanged: the upload is held
   for recovery, and inspection, preview and mail-in are refused.

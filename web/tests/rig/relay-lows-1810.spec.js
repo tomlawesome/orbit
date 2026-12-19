@@ -2,14 +2,16 @@ import { expect, test } from "@playwright/test";
 
 import { APP, onPhone, settle } from "./a11y-support.js";
 
+/** How long the remove button may take to show on the card; value unchanged by #2039, its own reason not recorded. */
+const REMOVE_BUTTON_SHOWS_MS = 7000;
+
 /** @typedef {import("@playwright/test").Page} Page */
 
 /*
  * #1810 Lows, the two that need a browser (spec: note 57315).
  *
- * W-F7: the check email's landing ("address checked", or the refusal) is said
- * once, when the member arrives. Leaving the `your relay` tab and coming back
- * is not a new arrival, so it must not be said again.
+ * W-F7 (gone with #2077): the check email's landing was said once, on Settings;
+ * the landing now has its own screen, and Settings ignores ?sender=.
  *
  * W-R2: a rotate whose response is lost, but which the server applied, must
  * not tell the member "your address is unchanged". Whatever the mechanism, the
@@ -53,30 +55,20 @@ async function openSettings(page, at, { loseRotateResponse = false } = {}) {
 /** @param {Page} page @param {import("@playwright/test").TestInfo} testInfo */
 const mailCard = (page, testInfo) => page.locator(onPhone(testInfo) ? "#p-mail" : "#mail");
 
-/** @param {import("@playwright/test").Locator} card */
-async function awayAndBack(card) {
-  await card.getByRole("tab", { name: "reminders", exact: true }).click();
-  await card.getByRole("tab", { name: "your relay", exact: true }).click();
-}
-
-test.describe("W-F7: the check email's landing is said once", () => {
-  test("`address checked` is not said again after leaving the tab and coming back", async ({ page }, testInfo) => {
-    await openSettings(page, "/settings?sender=verified");
-    const card = mailCard(page, testInfo);
-    await expect(card.getByText("address checked · your relay is listening")).toBeVisible();
-    await awayAndBack(card);
-    await expect(card.getByRole("tab", { name: "your relay", exact: true })).toHaveAttribute("aria-selected", "true");
-    await expect(card.getByText("address checked · your relay is listening")).toHaveCount(0);
-  });
-
-  test("the refusal is not raised again after leaving the tab and coming back", async ({ page }, testInfo) => {
-    await openSettings(page, "/settings?sender=unverified");
-    const card = mailCard(page, testInfo);
-    await expect(card.getByRole("alert")).toContainText("that link didn't work");
-    await awayAndBack(card);
-    await expect(card.getByRole("tab", { name: "your relay", exact: true })).toHaveAttribute("aria-selected", "true");
-    await expect(card.getByText("that link didn't work")).toHaveCount(0);
-  });
+/* #2077: the check email's landing moved to its own screen (/settings/mail/checked),
+   so Settings no longer says anything for ?sender=; W-F7's once-only landing went with it. */
+test.describe("#2077: Settings does not handle ?sender=", () => {
+  for (const word of ["verified", "unverified"]) {
+    test(`/settings?sender=${word} says nothing about a check, and raises no alert`, async ({ page }, testInfo) => {
+      await openSettings(page, `/settings?sender=${word}`);
+      const card = mailCard(page, testInfo);
+      await expect(card.getByText("address checked · your relay is listening")).toHaveCount(0);
+      await expect(card.getByText("that link didn't work")).toHaveCount(0);
+      await expect(card.getByRole("alert")).toHaveCount(0);
+      /* and it does not open the relay tab for it: only #mail does */
+      await expect(card.getByRole("tab", { name: "your relay", exact: true })).toHaveAttribute("aria-selected", "false");
+    });
+  }
 });
 
 test.describe("W-R2: a rotate whose answer was lost but which applied", () => {
@@ -96,7 +88,7 @@ test.describe("W-R2: a rotate whose answer was lost but which applied", () => {
  * `try again`, which re-reads the relay only. Not "no address yet", not an
  * address pill, not the status row, not the Sending addresses half.
  */
-const NOT_READ = "not shown — Orbit could not reach your relay";
+const NOT_READ = "Orbit couldn't read your relay — reload to try again";
 const ADD_BOX = "another address you send from";
 
 /**
@@ -251,7 +243,7 @@ test.describe("W-S: remove is arm, then tap again", () => {
     const card = mailCard(page, testInfo);
     await removeButton(card, testInfo).click();
     await expect(armedRemove(card, testInfo)).toBeVisible();
-    await expect(removeButton(card, testInfo)).toBeVisible({ timeout: 7000 });
+    await expect(removeButton(card, testInfo)).toBeVisible({ timeout: REMOVE_BUTTON_SHOWS_MS });
     await expect(armedLine(card)).toHaveCount(0);
     expect(served.deletes).toEqual([]);
   });

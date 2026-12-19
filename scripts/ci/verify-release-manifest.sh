@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Verifies orbit-release-manifest.json's signature two ways (ADR-0031 #4),
-# both against the same committed key (cosign.pub): with cosign, and with
+# both against the same trusted key (cosign.pub): with cosign, and with
 # openssl. Both must pass or this refuses -- proving on every publish that
 # the openssl-compatible reading of a cosign key-based blob signature still
 # holds, rather than assuming it. If a cosign upgrade ever changes the
@@ -22,12 +22,25 @@
 #
 # Usage:
 #   scripts/ci/verify-release-manifest.sh <manifest-path> [signature-path]
+#   scripts/ci/verify-release-manifest.sh <manifest-path> <signature-path> --retired-key <file name>
 #
 # signature-path defaults to "<manifest-path>.sig".
 #
+# Which key is trusted is decided by scripts/ci/lib-trusted-key.sh, the one
+# rule every release verifier sources (#1231): the committed cosign.pub, or in
+# a publish rehearsal the throwaway key it names. No variable names a key.
+#
+# --retired-key <file name> verifies against that one retired key instead,
+# and only that one: cosign-retired/<file name> beside the trusted key. A
+# signature by the trusted key is then refused, so the caller learns which key
+# verified from which call passed. The name is a bare file name ending .pub;
+# a slash, "..", any other ending or a file that is not there is refused.
+# Only scripts/ci/carry-previous-release.sh passes it, for builds signed
+# before a key rotation (docs/releasing.md).
+#
 # Inputs (environment):
-#   COSIGN_PUBLIC_KEY   Optional; path to the committed public key, default
-#                        cosign.pub in the repository root.
+#   ORBIT_PUBLISH_REHEARSAL, ORBIT_REHEARSAL_PUBLIC_KEY, CI_PIPELINE_SOURCE
+#                        Read by scripts/ci/lib-trusted-key.sh; see there.
 #   ORBIT_COSIGN         Optional; the cosign command to run, overridable
 #                        only so tests can stub it. Real use resolves the
 #                        pinned binary via scripts/ci/ensure-cosign.sh.
@@ -37,13 +50,36 @@
 # 1.
 set -Eeuo pipefail
 
-repo_root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+repo_root="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "${repo_root}"
 
 fail() { printf 'verify-release-manifest: %s\n' "$1" >&2; exit 1; }
 
-manifest_path="${1:-}"
-signature_path="${2:-${manifest_path:+${manifest_path}.sig}}"
+# shellcheck source=scripts/ci/lib-trusted-key.sh
+source "${repo_root}/scripts/ci/lib-trusted-key.sh"
+
+positional=()
+retired_name=""
+retired_given=false
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    --retired-key)
+      [[ "$retired_given" == false ]] || fail 'the --retired-key option is given more than once'
+      [[ "$#" -ge 2 ]] || fail 'the --retired-key option needs a retired key file name'
+      retired_given=true
+      retired_name="$2"
+      shift 2
+      ;;
+    -*) fail "unknown option: $1" ;;
+    *)
+      positional+=("$1")
+      shift
+      ;;
+  esac
+done
+[[ "${#positional[@]}" -le 2 ]] || fail 'at most two paths are taken: the manifest and its signature'
+manifest_path="${positional[0]:-}"
+signature_path="${positional[1]:-${manifest_path:+${manifest_path}.sig}}"
 
 [[ -n "$manifest_path" ]] || fail 'a manifest path is required as the first argument'
 [[ -f "$manifest_path" ]] || fail "no manifest at ${manifest_path}"
@@ -51,9 +87,15 @@ signature_path="${2:-${manifest_path:+${manifest_path}.sig}}"
 [[ -f "$signature_path" ]] || fail "no signature at ${signature_path}"
 [[ -s "$signature_path" ]] || fail "the signature at ${signature_path} is empty"
 
-public_key="${COSIGN_PUBLIC_KEY:-${repo_root}/cosign.pub}"
-[[ -f "$public_key" ]] ||
-  fail "the validation public key is not at ${public_key}; the owner commits cosign.pub at the repository root (docs/releasing.md), and without it nothing can be verified"
+resolve_trusted_key "$repo_root" || fail "$trusted_key_refusal"
+public_key="$trusted_key"
+if [[ "$retired_given" == true ]]; then
+  retired_key_name_ok "$retired_name" ||
+    fail "--retired-key takes a bare file name ending .pub in cosign-retired/, not ${retired_name:-<empty>}; the retired key is refused"
+  public_key="$(dirname -- "$trusted_key")/cosign-retired/${retired_name}"
+  [[ -f "$public_key" ]] ||
+    fail "the retired key cosign-retired/${retired_name} is not a file beside the trusted key (looked at ${public_key})"
+fi
 
 # --- Check 1: cosign, the same key-based, no-transparency-log stance every
 # other verifier in this repository takes (scripts/ci/verify-validation-evidence.sh).

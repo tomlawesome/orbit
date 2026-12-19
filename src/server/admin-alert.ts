@@ -242,25 +242,101 @@ async function claimMail(userId: string, alert: AdminAlert, faultHash: string, n
 }
 
 /**
+ * The "back" mail (#2080): one all-clear to each administrator who was sent
+ * the alert for the outage that just ended. Standard pattern: a single
+ * recovery notice after a firing alert resolves.
+ */
+function renderBack(since: Date, endedAt: Date) {
+  const host = appHost();
+  const base = (process.env.APP_URL ?? "").replace(/\/+$/u, "");
+  const link = `${base}/admin`;
+  const lede = `The virus scanner is back. It stopped answering at ${when(since)} and answered again at ${when(endedAt)}. Documents held while it was down are being scanned now; nothing needs doing.`;
+  const facts = [
+    { label: "what", value: "virus scanner back" },
+    { label: "down since", value: when(since), keep: [when(since)] },
+    { label: "back at", value: when(endedAt), keep: [when(endedAt)] },
+  ];
+  const footer = "Sent once to every administrator who was told the scanner was down.";
+  return renderMail({
+    subject: "Orbit: the virus scanner is back",
+    preheader: "The virus scanner is answering again.",
+    headline: "The virus scanner is back",
+    body: [lede],
+    button: { label: "open Administration", href: link },
+    facts,
+    footer: [footer, householdLine(host)],
+    text: [
+      "The virus scanner is back",
+      "",
+      lede,
+      "",
+      ...facts.map((fact) => `${fact.label}: ${fact.value}`),
+      "",
+      `Open Administration: ${link}`,
+      "",
+      footer,
+      householdLine(host),
+      "",
+    ].join("\n"),
+  });
+}
+
+async function mailBack(sentTo: Map<string, Date>, endedAt: Date): Promise<void> {
+  const cipher = await openInstanceMetadataReader();
+  if (cipher.locked) return;
+  for (const [userId, since] of sentTo) {
+    try {
+      const [admin] = await getDb().select({ id: users.id, emailEnc: users.emailEnc }).from(users)
+        .where(and(eq(users.id, userId), eq(users.isInstanceAdmin, true), isNull(users.disabledAt)));
+      if (!admin) continue;
+      const address = cipher.text("users.email", admin.id, { encrypted: admin.emailEnc }).value;
+      if (!address) continue;
+      const outcome = await sendBoundedMail(address, { ...renderBack(since, endedAt), what: "an administrator alert" }, undefined, endedAt);
+      if (outcome.sendError !== null) logFailure(operationalDetail`administrator all-clear not sent (${outcome.sendError})`);
+    } catch {
+      logFailure(operationalDetail`administrator all-clear failed for one administrator`);
+    }
+  }
+}
+
+/**
  * Ends an open fault (#1419): its alert records are marked with when it
  * ended, so a later occurrence is a new fault. Writes no new row, and nothing
  * when no fault is open. Never throws: answers whether the end was recorded
  * (none open counts), so a caller can retry one that was not.
+ *
+ * With `mailBackToo` (#2080) each administrator whose alert was actually sent
+ * for the outage is then mailed one all-clear. The end is recorded first, so
+ * a retry after a failed write cannot mail twice; a failed all-clear is
+ * logged, not retried.
  */
-export async function endAdminAlertFault(kind: AdminAlertKind, faultKey: string, endedAt: Date): Promise<boolean> {
+export async function endAdminAlertFault(kind: AdminAlertKind, faultKey: string, endedAt: Date, mailBackToo = false): Promise<boolean> {
+  let ended: Array<{ changes: unknown }>;
   try {
     const faultHash = faultHashOf(faultKey);
-    await getDb().transaction(async (transaction) => {
+    ended = await getDb().transaction(async (transaction) => {
       await lockFault(transaction, kind, faultHash);
-      await transaction.update(auditLog)
+      return transaction.update(auditLog)
         .set({ changes: sql`${auditLog.changes} || ${JSON.stringify({ endedAt: endedAt.toISOString() })}::jsonb` })
-        .where(sameFault(kind, faultHash, true));
+        .where(sameFault(kind, faultHash, true))
+        .returning({ changes: auditLog.changes });
     });
-    return true;
   } catch {
     logFailure(operationalDetail`administrator alert recovery not recorded; the next alert continues the same fault`);
     return false;
   }
+  if (mailBackToo) {
+    const sentTo = new Map<string, Date>();
+    for (const row of ended) {
+      const changes = row.changes as { userId?: string; pending?: boolean; since?: string } | null;
+      if (!changes?.userId || changes.pending !== false) continue;
+      const since = new Date(changes.since ?? endedAt);
+      const known = sentTo.get(changes.userId);
+      if (!known || since < known) sentTo.set(changes.userId, since);
+    }
+    await mailBack(sentTo, endedAt).catch(() => logFailure(operationalDetail`administrator all-clear not mailed: it could not be prepared`));
+  }
+  return true;
 }
 
 /** Mails every enabled administrator with a readable address. Never throws. */

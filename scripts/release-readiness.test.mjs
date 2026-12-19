@@ -71,6 +71,21 @@ function repo({ changelog = GOOD_CHANGELOG, index = GOOD_INDEX, notesFile = true
   return dir;
 }
 
+// The slow-gates lookup's shape (#1953 build note): browser gates and fast
+// gates each settled by a pipeline, or null; `rejected` names the newest
+// candidate turned down for a path that reaches the browsers.
+const SOURCE_SHA = "a".repeat(40);
+const pipelineRef = (id, sha = SOURCE_SHA) => ({ id, url: `https://gitlab.example.test/ai/orbit/-/pipelines/${id}`, sha });
+const jobsOf = (names, status = "success") => names.map((job) => ({ job, status }));
+function exactGates({ id = 500, jobs = jobsOf(["screens_chromium", "smoke", "fast", "fast_coverage"]) } = {}) {
+  return {
+    browser: { pipeline: pipelineRef(id), match: "exact", unreachable: [], jobs },
+    fast: { pipeline: pipelineRef(id), jobs },
+    rejected: null,
+    unread: null,
+  };
+}
+
 function goodLookups(overrides = {}) {
   return {
     version: async () => "v0.3.9",
@@ -81,16 +96,16 @@ function goodLookups(overrides = {}) {
     upgradeMatrix: async () => ({
       matrix: "true",
       launcher: "true",
-      updateFrom: ["v0.3.8", "v0.3.7", "v0.3.6"],
-      newestStable: ["v0.3.8", "v0.3.7", "v0.3.6"],
+      updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"],
+      newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"],
+      // #2113 note 86732 (assumed shape): every stable tag, newest first, and
+      // the blockedFrom map --manifest-lists writes.
+      releases: ["v0.3.7", "v0.3.6", "v0.3.5", "v0.3.4"],
+      blockedFrom: {},
     }),
     variableSet: async () => true,
-    slowGates: async () => [
-      { job: "screens_chromium", status: "success" },
-      { job: "smoke", status: "success" },
-      { job: "fast", status: "success" },
-      { job: "fast_coverage", status: "success" },
-    ],
+    // #1953: one object, browser and fast gates settled separately.
+    slowGates: async () => exactGates(),
     releaseRecord: async () => ({ exists: true, signed: true, guideCommit: "abc123", steps: [...GUIDE_STEPS] }),
     guideCommit: async () => "abc123",
     guideSteps: async () => [...GUIDE_STEPS],
@@ -298,8 +313,10 @@ describe("check: upgrade-matrix", () => {
   const matrix = (o) => async () => ({
     matrix: "true",
     launcher: "true",
-    updateFrom: ["v0.3.8", "v0.3.7", "v0.3.6"],
-    newestStable: ["v0.3.8", "v0.3.7", "v0.3.6"],
+    updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"],
+    newestStable: ["v0.3.7", "v0.3.6", "v0.3.5"],
+    releases: ["v0.3.7", "v0.3.6", "v0.3.5", "v0.3.4"],
+    blockedFrom: {},
     ...o,
   });
   it("fails when ORBIT_UPGRADE_MATRIX is false", async () => {
@@ -310,11 +327,55 @@ describe("check: upgrade-matrix", () => {
   });
   it("fails when updateFrom is not the newest three stable tags", async () => {
     await expectFails("upgrade-matrix", "preview", {
-      upgradeMatrix: matrix({ updateFrom: ["v0.3.7", "v0.3.6", "v0.3.5"] }),
+      upgradeMatrix: matrix({ updateFrom: ["v0.3.6", "v0.3.5", "v0.3.4"] }),
     });
   });
   it("passes when both flags are not false and updateFrom matches", async () => {
     expect(byId(await run("preview", { upgradeMatrix: matrix({ matrix: "true", launcher: "1" }) }), "upgrade-matrix").ok).toBe(true);
+  });
+  // #2113: v0.3.8 is a blocked starting release, left out of updateFrom with no
+  // older release in its place. newestStable stays the newest three stable
+  // tags as git lists them; the check leaves the blocked one out itself.
+  it("passes when updateFrom leaves the blocked v0.3.8 out of the newest three (#2113)", async () => {
+    const upgradeMatrix = matrix({
+      updateFrom: ["v0.3.10", "v0.3.9"],
+      newestStable: ["v0.3.10", "v0.3.9", "v0.3.8"],
+      releases: ["v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7"],
+      blockedFrom: { "v0.3.8": "v0.3.10" },
+    });
+    expect(byId(await run("preview", { upgradeMatrix }), "upgrade-matrix").ok).toBe(true);
+  });
+  it("fails when updateFrom still lists the blocked v0.3.8 (#2113)", async () => {
+    await expectFails("upgrade-matrix", "preview", {
+      upgradeMatrix: matrix({ updateFrom: ["v0.3.10", "v0.3.9", "v0.3.8"], newestStable: ["v0.3.10", "v0.3.9", "v0.3.8"] }),
+    });
+  });
+  it("fails when updateFrom puts an older release in the blocked one's place (#2113)", async () => {
+    await expectFails("upgrade-matrix", "preview", {
+      upgradeMatrix: matrix({ updateFrom: ["v0.3.10", "v0.3.9", "v0.3.7"], newestStable: ["v0.3.10", "v0.3.9", "v0.3.8"] }),
+    });
+  });
+
+  // #2113 note 86732: the manifest carries each blocked release's stop in
+  // blockedFrom; readiness fails when it differs from the list's stops for
+  // every blocked release still among the stable tags. Assumed shape: the
+  // lookup adds `releases` (every stable tag, newest first) and `blockedFrom`.
+  const v0312 = {
+    updateFrom: ["v0.3.11", "v0.3.10", "v0.3.9"],
+    newestStable: ["v0.3.11", "v0.3.10", "v0.3.9"],
+    releases: ["v0.3.11", "v0.3.10", "v0.3.9", "v0.3.8", "v0.3.7"],
+  };
+  it("passes v0.3.12's lists, whose blockedFrom keeps v0.3.8 after it left the window (#2113)", async () => {
+    const upgradeMatrix = matrix({ ...v0312, blockedFrom: { "v0.3.8": "v0.3.10" } });
+    expect(byId(await run("preview", { upgradeMatrix }), "upgrade-matrix").ok).toBe(true);
+  });
+  it.each([
+    ["is {} while v0.3.8 is a stable tag", {}],
+    ["names another stop for v0.3.8", { "v0.3.8": "v0.3.9" }],
+    ["names a release the list does not block", { "v0.3.8": "v0.3.10", "v0.3.7": "v0.3.9" }],
+  ])("fails when blockedFrom %s (#2113)", async (_name, blockedFrom) => {
+    const report = await expectFails("upgrade-matrix", "preview", { upgradeMatrix: matrix({ ...v0312, blockedFrom }) });
+    expect(byId(report, "upgrade-matrix").message).toContain("blockedFrom");
   });
 });
 
@@ -339,39 +400,177 @@ describe("no secret value in any message", () => {
 });
 
 describe("check: slow-gates-green", () => {
-  it("fails when there is no dev pipeline with the same tree, saying which to run", async () => {
-    const report = await expectFails("slow-gates-green", "preview", { slowGates: async () => null });
-    expect(byId(report, "slow-gates-green").message).toMatch(/pipeline/iu);
+  // Today's sentences, which the build note keeps unchanged (#1953).
+  const SUCCESS = "screens_chromium, smoke, fast and fast_coverage are green on a dev pipeline with this tree";
+  const NONE =
+    "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, fast and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly) on this exact commit, then re-run this check";
+  const RELAXED_SHA = "3c9d0e1f2a3b4c5d6e7f80910111213141516171";
+  const BROWSER_JOBS = jobsOf(["screens_chromium", "smoke"]);
+  const FAST_JOBS = jobsOf(["fast 1/5", "fast 2/5", "fast 3/5", "fast 4/5", "fast 5/5", "fast_coverage"]);
+  const UNREACHABLE = ["docs/flakes.md", ".github/supply-chain-policy.json", "docker-compose.yml [orbit-ollama, orbit-ollama-model-pull]"];
+  const relaxedBrowser = ({ id = 410, jobs = BROWSER_JOBS, unreachable = UNREACHABLE } = {}) => ({
+    pipeline: pipelineRef(id, RELAXED_SHA),
+    match: "relaxed",
+    unreachable,
+    jobs,
   });
-  it("fails when a job failed", async () => {
-    await expectFails("slow-gates-green", "preview", {
-      slowGates: async () => [
-        { job: "screens_chromium", status: "failed" },
-        { job: "smoke", status: "success" },
-        { job: "fast", status: "success" },
-        { job: "fast_coverage", status: "success" },
-      ],
-    });
+  const exactFast = ({ id = 420, jobs = FAST_JOBS } = {}) => ({ pipeline: pipelineRef(id), jobs });
+  const check = async (gates) => byId(await run("preview", { slowGates: async () => gates }), "slow-gates-green");
+
+  it("passes with today's sentence when same-tree pipelines settle both kinds", async () => {
+    const result = await check(exactGates());
+    expect(result.ok).toBe(true);
+    expect(result.message).toBe(SUCCESS);
   });
-  it("fails when a slow job did not run or is skipped", async () => {
-    await expectFails("slow-gates-green", "preview", {
-      slowGates: async () => [
-        { job: "screens_chromium", status: "success" },
-        { job: "fast", status: "success" },
-        { job: "fast_coverage", status: "success" },
-      ],
+
+  it("passes with today's sentence when two same-tree pipelines settle one kind each, shards and rig jobs included", async () => {
+    const result = await check({
+      browser: { pipeline: pipelineRef(430), match: "exact", unreachable: [], jobs: [...BROWSER_JOBS, ...jobsOf(["rig_desktop"])] },
+      fast: exactFast({ id: 400 }),
+      rejected: null,
+    unread: null,
     });
+    expect(result.ok).toBe(true);
+    expect(result.message).toBe(SUCCESS);
   });
-  it("names the failed job in the message", async () => {
-    const report = await run("preview", {
-      slowGates: async () => [
-        { job: "screens_chromium", status: "success" },
-        { job: "smoke", status: "failed" },
-        { job: "fast", status: "success" },
-        { job: "fast_coverage", status: "success" },
-      ],
+
+  it("passes on an earlier browser run when the change cannot reach it, naming both pipelines and the paths", async () => {
+    const browser = relaxedBrowser();
+    const fast = exactFast();
+    const result = await check({ browser, fast, rejected: null, unread: null });
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain(String(browser.pipeline.id));
+    expect(result.message).toContain(browser.pipeline.url);
+    expect(result.message).toContain(RELAXED_SHA);
+    for (const entry of UNREACHABLE) expect(result.message).toContain(entry);
+    expect(result.message).toContain(String(fast.pipeline.id));
+    expect(result.message).toContain(fast.pipeline.url);
+  });
+
+  it("fails on a red relaxed browser pipeline, naming it and the job, and says to fix it on dev", async () => {
+    const browser = relaxedBrowser({ jobs: [{ job: "screens_chromium", status: "success" }, { job: "smoke", status: "failed" }] });
+    const result = await check({ browser, fast: exactFast(), rejected: null, unread: null });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain(String(browser.pipeline.id));
+    expect(result.message).toContain("smoke");
+    expect(result.message).toContain("Fix it on dev");
+  });
+
+  it("fails on a red same-tree pipeline for either kind, naming it and the job", async () => {
+    const redBrowser = exactGates({ jobs: jobsOf(["screens_chromium", "smoke", "fast", "fast_coverage"]).map((j) => (j.job === "screens_chromium" ? { ...j, status: "failed" } : j)) });
+    let result = await check(redBrowser);
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("500");
+    expect(result.message).toContain("screens_chromium");
+    expect(result.message).toContain("Fix it on dev");
+
+    const fast = exactFast({ jobs: [...jobsOf(["fast 1/5", "fast 2/5", "fast 3/5", "fast 4/5", "fast 5/5"]), { job: "fast_coverage", status: "canceled" }] });
+    result = await check({ browser: relaxedBrowser(), fast, rejected: null, unread: null });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain(String(fast.pipeline.id));
+    expect(result.message).toContain("fast_coverage");
+    expect(result.message).toContain("Fix it on dev");
+  });
+
+  it("fails when a rig_* job failed on the pipeline accepted for the browser gates", async () => {
+    const browser = relaxedBrowser({ jobs: [...BROWSER_JOBS, { job: "rig_desktop", status: "failed" }] });
+    const result = await check({ browser, fast: exactFast(), rejected: null, unread: null });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain(String(browser.pipeline.id));
+    expect(result.message).toContain("rig_desktop");
+    expect(result.message).toContain("Fix it on dev");
+  });
+
+  it("fails with today's sentence when neither kind is settled and nothing was rejected", async () => {
+    const result = await check({ browser: null, fast: null, rejected: null, unread: null });
+    expect(result.ok).toBe(false);
+    expect(result.message).toBe(NONE);
+  });
+
+  it("fails with today's sentence plus the newest rejected candidate and its first reaching path", async () => {
+    const rejected = { pipeline: pipelineRef(440, RELAXED_SHA), reaching: "web/src/lib/about/credits.js" };
+    let result = await check({ browser: null, fast: null, rejected, unread: null });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain(NONE);
+    expect(result.message).toContain(String(rejected.pipeline.id));
+    expect(result.message).toContain(rejected.pipeline.url);
+    expect(result.message).toContain("web/src/lib/about/credits.js");
+
+    const compose = { pipeline: pipelineRef(450, RELAXED_SHA), reaching: "docker-compose.yml (service orbit-app is started by CI)" };
+    result = await check({ browser: null, fast: null, rejected: compose, unread: null });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain(NONE);
+    expect(result.message).toContain("docker-compose.yml (service orbit-app is started by CI)");
+  });
+
+  it("fails when only the fast gates are unsettled, naming them as unproven", async () => {
+    const result = await check({ browser: relaxedBrowser(), fast: null, rejected: null, unread: null });
+    expect(result.ok).toBe(false);
+    expect(result.message).not.toBe(NONE);
+    expect(result.message).toContain("fast_coverage");
+    expect(result.message).toMatch(/\bfast\b(?!_)/u);
+    expect(result.message).toContain("unproven");
+  });
+
+  it("fails when only the browser gates are unsettled, naming them as unproven", async () => {
+    const result = await check({ browser: null, fast: exactFast(), rejected: null, unread: null });
+    expect(result.ok).toBe(false);
+    expect(result.message).not.toBe(NONE);
+    expect(result.message).toContain("screens_chromium");
+    expect(result.message).toContain("smoke");
+    expect(result.message).toContain("unproven");
+  });
+
+  it("fails as no pipeline found for anything but the new shape: the old job array, null, or a missing key", async () => {
+    const oldShape = jobsOf(["screens_chromium", "smoke", "fast", "fast_coverage"]);
+    const { rejected: _rejected, ...noRejectedKey } = exactGates();
+    const { fast: _fast, ...noFastKey } = exactGates();
+    const { unread: _unread, ...noUnreadKey } = exactGates();
+    for (const value of [oldShape, null, undefined, noRejectedKey, noFastKey, noUnreadKey]) {
+      const result = await check(value);
+      expect(result.ok, JSON.stringify(value)).toBe(false);
+      expect(result.message).toMatch(/^no dev pipeline/u);
+    }
+  });
+
+  // #1953 ruling (note 74840): a newer dev run whose commit is not in the checkout stops the browser search.
+  describe("an unread newer dev run (#1953)", () => {
+    const UNREAD = { pipeline: pipelineRef(1234, RELAXED_SHA) };
+    const unreadGates = (overrides = {}) => ({ browser: null, fast: exactFast(), rejected: null, unread: UNREAD, ...overrides });
+
+    it("fails, naming the pipeline and its commit, saying the commit is not in this checkout, advising fetch dev, ending with re-run", async () => {
+      const result = await check(unreadGates());
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("1234");
+      expect(result.message).toContain(UNREAD.pipeline.url);
+      expect(result.message).toContain(RELAXED_SHA);
+      expect(result.message).toContain("screens_chromium");
+      expect(result.message).toContain("smoke");
+      expect(result.message).toContain("unproven");
+      expect(result.message).toContain("not in this checkout");
+      expect(result.message).toContain("fetch dev");
+      expect(result.message).toContain("ADR-0050");
+      expect(result.message.endsWith(", then re-run this check")).toBe(true);
+      expect(result.message).not.toContain("no dev pipeline has this tree");
     });
-    expect(byId(report, "slow-gates-green").message).toContain("smoke");
+
+    it("appends the same clause to the no-pipeline-found message when neither kind is settled", async () => {
+      const result = await check(unreadGates({ fast: null }));
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain(NONE);
+      expect(result.message).toContain(RELAXED_SHA);
+      expect(result.message).toContain("not in this checkout");
+      expect(result.message).toContain("fetch dev");
+    });
+
+    it("says both when a rejected candidate and an unread one are set", async () => {
+      const rejected = { pipeline: pipelineRef(440, RELAXED_SHA), reaching: "web/src/lib/about/credits.js" };
+      const result = await check(unreadGates({ rejected }));
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("web/src/lib/about/credits.js");
+      expect(result.message).toContain("1234");
+      expect(result.message).toContain("fetch dev");
+    });
   });
 });
 

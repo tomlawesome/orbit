@@ -57,6 +57,7 @@ export const SKY_DRIVER_COOKIE = "orbit-fixture-sky-driver";
 /** #1463 */
 export const PLANET_SIZE_COOKIE = "orbit-fixture-planet-size";
 export const OFFER_DISMISSED_COOKIE = "orbit-fixture-importance-offer-dismissed";
+export const RECOVERY_BUNDLE_DISMISSED_COOKIE = "orbit-fixture-recovery-bundle-warning-dismissed-at";
 export const MOT_NOTES = "Book the early slot.";
 
 /* A cookie is one name=value of at most ~4 KB once encoded. */
@@ -203,6 +204,30 @@ export function importanceOfferDismissedOf(cookies) {
 export function keepImportanceOfferDismissed(cookies, dismissed) {
   if (!asked(cookies, "keep-saves")) return;
   cookies.set(OFFER_DISMISSED_COOKIE, String(dismissed), { path: "/", httpOnly: true, sameSite: "lax", secure: false });
+}
+
+/**
+ * When this browser dismissed the "No recovery bundle exported" line (#1508),
+ * ISO; null when it kept none, did not ask for `keep-saves`, or the held value
+ * is not a date.
+ * @param {Pick<Cookies, "get">} cookies
+ * @returns {string | null}
+ */
+export function recoveryBundleWarningDismissedAtOf(cookies) {
+  if (!asked(cookies, "keep-saves")) return null;
+  const held = cookies.get(RECOVERY_BUNDLE_DISMISSED_COOKIE);
+  return held && !Number.isNaN(Date.parse(held)) ? held : null;
+}
+
+/**
+ * Remembers the dismissal time for a browser that asked for `keep-saves`;
+ * nothing when the save carried none.
+ * @param {Cookies} cookies
+ * @param {string | undefined} iso  already checked by the preference schema
+ */
+export function keepRecoveryBundleWarningDismissedAt(cookies, iso) {
+  if (!asked(cookies, "keep-saves") || iso === undefined) return;
+  cookies.set(RECOVERY_BUNDLE_DISMISSED_COOKIE, iso, { path: "/", httpOnly: true, sameSite: "lax", secure: false });
 }
 
 /**

@@ -18,6 +18,13 @@
 //      request.
 //   1. The tag moved. Upstream republished; the tag we pinned from now
 //      resolves elsewhere. Remedy: re-pin both places, which `sync` does.
+//      A moved linux/amd64 manifest follows the same minimum release age as
+//      axis 3 (#2120): built less than MINIMUM_RELEASE_AGE_DAYS ago it is
+//      `cooling` (not behind; `requiredFrom` says when it is required),
+//      otherwise `moved`. It fails strict: an unreadable build time is
+//      `unreachable`; a missing, unparsable or future time counts as old
+//      enough. An index-only move is `moved` at once. `--red` switches the
+//      age rule off here too.
 //   2. The pinned image's own packages are stale. The digest is still current
 //      but its distribution has published fixes since it was built. There is
 //      nothing to re-pin to: either upstream rebuilds, or each pending upgrade
@@ -74,6 +81,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { fetchJson } from "./bounded-fetch.mjs";
 import { ORBIT_DIGEST_PATTERN, ORBIT_DIGEST_TOKEN_PATTERN } from "./release-metadata-patterns.mjs";
 import { validateSupplyChainPolicy } from "./supply-chain-policy.mjs";
 
@@ -387,15 +395,16 @@ function nextTagsPageUrl(linkHeader, registryHost) {
  * Works against Docker Hub and GHCR.
  */
 async function anonymousRegistryToken(repository, tokenUrl) {
-  const tokenResponse = await fetch(tokenUrl, {
-    signal: AbortSignal.timeout(REGISTRY_FETCH_TIMEOUT_MS),
+  const tokenBody = await fetchJson(tokenUrl, undefined, `${repository} anonymous token request`, {
+    timeoutMs: REGISTRY_FETCH_TIMEOUT_MS,
+    onResponse: (response) => {
+      if (!response.ok) {
+        throw new Error(
+          `could not get an anonymous token for ${repository}: HTTP ${response.status}`,
+        );
+      }
+    },
   });
-  if (!tokenResponse.ok) {
-    throw new Error(
-      `could not get an anonymous token for ${repository}: HTTP ${tokenResponse.status}`,
-    );
-  }
-  const tokenBody = await tokenResponse.json();
   const token = tokenBody.token ?? tokenBody.access_token;
   if (!token) {
     throw new Error(`registry did not return an anonymous token for ${repository}`);
@@ -411,16 +420,18 @@ export async function dockerListTags(repository) {
   let url = `${registryHost}/v2/${repoPath}/tags/list?n=100`;
   let pages = 0;
   while (url && pages < MAX_TAG_LIST_PAGES) {
-    const response = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(REGISTRY_FETCH_TIMEOUT_MS),
+    let link = null;
+    const body = await fetchJson(url, { Authorization: `Bearer ${token}` }, `${repository} tag list request`, {
+      timeoutMs: REGISTRY_FETCH_TIMEOUT_MS,
+      onResponse: (response) => {
+        if (!response.ok) {
+          throw new Error(`${repository} tag list request failed: HTTP ${response.status}`);
+        }
+        link = response.headers.get("link");
+      },
     });
-    if (!response.ok) {
-      throw new Error(`${repository} tag list request failed: HTTP ${response.status}`);
-    }
-    const body = await response.json();
     if (Array.isArray(body.tags)) tags.push(...body.tags);
-    url = nextTagsPageUrl(response.headers.get("link"), registryHost);
+    url = nextTagsPageUrl(link, registryHost);
     pages += 1;
   }
   return tags;
@@ -437,16 +448,20 @@ export async function dockerListTags(repository) {
 export async function dockerTagPublishedAt(repository, tag) {
   const { repoPath, registryHost, tokenUrl } = registryForRepository(repository);
   const token = await anonymousRegistryToken(repository, tokenUrl);
-  const getJson = async (path, what) => {
-    const response = await fetch(`${registryHost}/v2/${repoPath}/${path}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: MANIFEST_ACCEPT },
-      signal: AbortSignal.timeout(REGISTRY_FETCH_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      throw new Error(`${repository}:${tag} ${what} request failed: HTTP ${response.status}`);
-    }
-    return response.json();
-  };
+  const getJson = (path, what) =>
+    fetchJson(
+      `${registryHost}/v2/${repoPath}/${path}`,
+      { Authorization: `Bearer ${token}`, Accept: MANIFEST_ACCEPT },
+      `${repository}:${tag} ${what} request`,
+      {
+        timeoutMs: REGISTRY_FETCH_TIMEOUT_MS,
+        onResponse: (response) => {
+          if (!response.ok) {
+            throw new Error(`${repository}:${tag} ${what} request failed: HTTP ${response.status}`);
+          }
+        },
+      },
+    );
 
   let manifest = await getJson(`manifests/${encodeURIComponent(tag)}`, "manifest");
   if (Array.isArray(manifest?.manifests)) {
@@ -500,7 +515,7 @@ function checkDrift(entry, repoDir) {
 
 // --- Axis 1: has the tag moved on? -------------------------------------------
 
-async function checkTag(entry, resolveTag) {
+async function checkTag(entry, resolveTag, tagPublishedAt, now) {
   const pinnedDigest = digestOf(entry.reference);
   let resolution;
   try {
@@ -554,12 +569,47 @@ async function checkTag(entry, resolveTag) {
       summary: `the pinned digest is still the current linux/amd64 manifest of ${entry.tag}`,
     };
   }
+  if (!manifestMoved) {
+    return {
+      ...shared,
+      status: "moved",
+      summary: `${entry.tag} still resolves to the pinned manifest, but its index digest moved`,
+    };
+  }
+  // The minimum release age (#2120), as axis 3 applies it (#1997): a manifest
+  // built less than MINIMUM_RELEASE_AGE_DAYS ago is not required yet.
+  const { repository, tagName } = splitTagReference(entry.tag);
+  let builtAt;
+  try {
+    builtAt = await tagPublishedAt(repository, tagName);
+  } catch (error) {
+    return {
+      ...shared,
+      status: "unreachable",
+      summary: `could not read when the current ${entry.tag} manifest was built from its registry: ${
+        error instanceof Error ? error.message : "unknown failure"
+      }`,
+    };
+  }
+  const nowMs = now.getTime();
+  const builtMs =
+    typeof builtAt === "string" && ISO_DATE_TIME_PATTERN.test(builtAt)
+      ? Date.parse(builtAt)
+      : Number.NaN;
+  // A missing, unparsable or future time counts as old enough: fail strict.
+  if (Number.isFinite(builtMs) && builtMs <= nowMs && nowMs - builtMs < MINIMUM_RELEASE_AGE_MS) {
+    const requiredFrom = new Date(builtMs + MINIMUM_RELEASE_AGE_MS);
+    return {
+      ...shared,
+      status: "cooling",
+      requiredFrom: requiredFrom.toISOString(),
+      summary: `${entry.tag} now resolves to ${currentDigest}, built less than ${MINIMUM_RELEASE_AGE_DAYS} days ago; it is not required until ${minuteOf(requiredFrom)}`,
+    };
+  }
   return {
     ...shared,
     status: "moved",
-    summary: manifestMoved
-      ? `${entry.tag} now resolves to a different linux/amd64 manifest`
-      : `${entry.tag} still resolves to the pinned manifest, but its index digest moved`,
+    summary: `${entry.tag} now resolves to a different linux/amd64 manifest`,
   };
 }
 
@@ -883,7 +933,7 @@ export async function checkPins({
       drift: drift
         ? checkDrift(entry, repoDir)
         : { status: "skipped", files: [], summary: "not checked" },
-      tag: offline ? SKIPPED_TAG_AXIS : await checkTag(entry, resolveTag),
+      tag: offline ? SKIPPED_TAG_AXIS : await checkTag(entry, resolveTag, tagPublishedAt, now),
       release: offline
         ? SKIPPED_RELEASE_AXIS
         : await checkRelease(entry, listTags, tagPublishedAt, now),
@@ -916,6 +966,65 @@ export async function checkPins({
     // report is still worth acting on.
     exitCode: behind ? 1 : blind ? 2 : 0,
   };
+}
+
+/**
+ * Exit code under `--warn-package-updates` (#1996) when the only reason the
+ * check would exit 1 is a package update, with no named exception, inside a
+ * pinned tag that has not moved. Without the flag that case is still exit 1,
+ * so the scheduled freshness job keeps failing and filing its issue.
+ */
+export const EXIT_ONLY_PACKAGE_UPDATES = 3;
+
+/** Prefix of the one machine-readable stdout line that carries the findings behind exit 3. */
+export const PACKAGE_UPDATE_MARKER = "sidecar-pins-package-updates: ";
+
+/**
+ * The statuses each axis may hold beside an unexcepted package update for the
+ * run to count as "only package updates" (#1996). An allow-list: a status not
+ * listed here, including one added later or one that means "not checked"
+ * (`no-platform-entry`, `skipped`), is never read as a pass. The tag axis must
+ * be `current`: the tag was resolved and still matches its pin.
+ */
+const WARNABLE_AXIS_STATUSES = {
+  drift: new Set(["aligned"]),
+  tag: new Set(["current", "cooling"]),
+  release: new Set(["current", "cooling", "rolling", "not-versioned"]),
+  packages: new Set(["current", "excepted", "stale"]),
+};
+
+/**
+ * The unexcepted package updates in `result`, when nothing else is wrong:
+ * every axis holds a status from WARNABLE_AXIS_STATUSES (so a checked,
+ * unmoved tag, aligned files and no newer required release), nothing is
+ * blind, and every pending upgrade line parses into a package and two
+ * versions. Anything else returns null, so a caller can never read another
+ * failure as a warning.
+ */
+export function onlyPackageUpdates(result) {
+  if (!result.behind || result.blind) {
+    return null;
+  }
+  const updates = [];
+  for (const image of result.images) {
+    for (const [axisName, allowed] of Object.entries(WARNABLE_AXIS_STATUSES)) {
+      if (!allowed.has(image.axes[axisName]?.status)) {
+        return null;
+      }
+    }
+    const axis = image.axes.packages;
+    if (axis.status !== "stale") {
+      continue;
+    }
+    for (const line of axis.pending) {
+      const parsed = parseUpgradeLine(axis.manager, line);
+      if (!parsed) {
+        return null;
+      }
+      updates.push({ image: image.tag, ...parsed });
+    }
+  }
+  return updates.length > 0 ? updates : null;
 }
 
 const DRIFT_FILE_WORDING = {
@@ -969,6 +1078,12 @@ export function renderReport(result) {
       lines.push(
         "  - Remedy: adopt the new digest in the file, then run `node scripts/sidecar-pins.mjs sync` to re-pin both places.",
       );
+    }
+
+    if (image.axes.tag.status === "cooling") {
+      lines.push(`  - pinned manifest: \`${image.axes.tag.pinnedDigest}\``);
+      lines.push(`  - new manifest: \`${image.axes.tag.currentDigest}\``);
+      lines.push(`  - required from: \`${image.axes.tag.requiredFrom}\``);
     }
 
     if (image.axes.tag.status === "index-pin") {
@@ -1034,10 +1149,15 @@ export function renderReport(result) {
             ? "Every checked pin is in step with its upstream tag, the newest release upstream has published, and its own packages."
             : "Every checked pin matches the policy, is still the current manifest of its tag, and is not behind the newest release upstream has published. The packages inside each pin were not checked.",
   );
-  if (!result.behind && result.images.some((image) => image.axes.release.status === "cooling")) {
+  if (
+    !result.behind &&
+    result.images.some(
+      (image) => image.axes.release.status === "cooling" || image.axes.tag.status === "cooling",
+    )
+  ) {
     lines.push("");
     lines.push(
-      `A release published less than ${MINIMUM_RELEASE_AGE_DAYS} days ago is not required yet (#1997); see "cooling release" above for when it will be.`,
+      `A release or rebuild published less than ${MINIMUM_RELEASE_AGE_DAYS} days ago is not required yet (#1997, #2120); see "cooling" above for when it will be.`,
     );
   }
   lines.push("");
@@ -1164,7 +1284,7 @@ export async function syncPins({
 // --- CLI ---------------------------------------------------------------------
 
 const VALUE_FLAGS = new Set(["policy", "only", "report"]);
-const BOOLEAN_FLAGS = new Set(["packages", "offline", "red"]);
+const BOOLEAN_FLAGS = new Set(["packages", "offline", "red", "warn-package-updates"]);
 
 export function parseArguments(argv) {
   const [command, ...rest] = argv;
@@ -1199,7 +1319,7 @@ export function parseArguments(argv) {
 async function runTagRedCheck({ policy, repoDir, resolveTag, entry, today, write }) {
   const staleDigest = rotateDigest(digestOf(entry.reference));
   write(
-    `sidecar pins: self-test. Pretending ${entry.tag} is pinned to ${staleDigest}, which it is not, and asking the check whether the tag has moved. Nothing is written.\n`,
+    `sidecar pins: self-test. Pretending ${entry.tag} is pinned to ${staleDigest}, which it is not, and asking the check whether the tag has moved. The minimum release age rule is switched off for this self-test: a changed manifest counts as old enough. Nothing is written.\n`,
   );
   const result = await checkPins({
     policy: {
@@ -1430,6 +1550,14 @@ export async function runSidecarPins(argv, deps = {}) {
     writeFileSync(options.report, report, "utf8");
   }
 
+  const updatesOnly = options["warn-package-updates"] === true ? onlyPackageUpdates(result) : null;
+  if (updatesOnly) {
+    write(`${PACKAGE_UPDATE_MARKER}${JSON.stringify(updatesOnly)}\n`);
+    writeError(
+      `sidecar pins: WARNING: ${updatesOnly.length} package update(s) inside unmoved pinned tags have no named exception. Every tag still resolves to its pin. The scheduled freshness check (\`check --packages\` without --warn-package-updates) still exits 1 on them until each has a \`stale-package\` exception (#1996).\n`,
+    );
+    return EXIT_ONLY_PACKAGE_UPDATES;
+  }
   if (result.exitCode === 1) {
     writeError(
       "sidecar pins: at least one pin is behind. A moved tag, or a tag behind on releases, is re-pinned with `node scripts/sidecar-pins.mjs sync`; stale packages inside a current pin have no re-pin remedy and need upstream or a named expiring `stale-package` exception naming image, package, installedVersion and availableVersion (#740, #1950).\n",

@@ -40,6 +40,7 @@
   import ImportanceOffer from "./ImportanceOffer.svelte";
   import SectionKey from "$lib/SectionKey.svelte";
   import { pressKeepsChooser } from "./drawer-modes.svelte.js";
+  import { scrollRowAboveSheet } from "$lib/editing/sheet-room.js";
   import { createReceiptActs } from "../inbox/acts.js";
   import { completeToday, createDrawerActs } from "./drawer-acts.svelte.js";
   import { rereadAfterLanded } from "$lib/data/landed.js";
@@ -695,6 +696,15 @@
     set();
     media.addEventListener("change", set);
     return () => media.removeEventListener("change", set);
+  });
+
+  /* #2084: under 1200px the chooser is the bottom sheet; the reminders row is brought up into the room it leaves */
+  $effect(() => {
+    const choosing = modes.edit.choosing;
+    if (choosing?.key !== "reminders" || wide) return;
+    const frame = requestAnimationFrame(() =>
+      scrollRowAboveSheet(choosing.from, document.querySelector(".chseat.sheet .chooser")));
+    return () => cancelAnimationFrame(frame);
   });
 
   /* Where focus goes back to when the rows stop editing: the pencil, or a
@@ -1442,7 +1452,7 @@
 <svelte:window onkeydown={onWindowKeydown} onclick={onWindowClick} />
 
 {#if homeLoadProblem}
-  <p class="p-error" role="alert">Orbit could not reach your home: {homeLoadProblem}</p>
+  <p class="p-error" role="alert">home not shown — {homeLoadProblem}</p>
 {/if}
 
 <!-- #466/#1120: the pocket's two-tap decisions land on the same idempotent
@@ -1704,7 +1714,7 @@
     <!-- backdrop constellations are generated from the galaxy map -->
     <div class="dialwrap">
       <svg width="640" height="640" class="dial" viewBox="0 0 380 380" role="group"
-         aria-label="Gravity well: items orbit by due date; distance from the household is time remaining, body size is typical cost per year; details in the manifest below">
+         aria-label="Gravity well: items orbit by key date; distance from the household is time remaining, body size is typical cost per year; details in the manifest below">
       <defs aria-hidden="true">
         <filter id="soft" x="-60%" y="-60%" width="220%" height="220%">
           <feGaussianBlur stdDeviation="4"/>
@@ -2002,6 +2012,7 @@
       {#if chooserAsk}
         <div class="chseat" class:sheet={!wide} data-chooser-card>
           <ChooserCard ask={chooserAsk} layout={wide ? "beside" : "sheet"} onpick={acts.pickChoice}
+                       onsettings={modes.edit.choosing?.key === "reminders" ? () => modes.edit.useSettings() : undefined}
                        onclose={() => modes.closeChooser(true)} />
         </div>
       {/if}

@@ -1,0 +1,148 @@
+/* Inbox — the relay queue (#463), from design/v19/inbox.html. Tokens come
+ * from packs.css; everything here is scoped under .inbox-page. */
+
+html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:var(--ink);
+          font-family:var(--ui);line-height:1.55;transition:background .4s,color .4s}
+.inbox-page *{box-sizing:border-box;margin:0}
+.inbox-page{min-height:100vh}
+
+
+.inbox-page .page{position:relative;z-index:2;max-width:1400px;margin:0 auto;padding:96px 24px 120px}
+.inbox-page header.screen h1{font:600 1.625rem var(--display);letter-spacing:.01em}
+.inbox-page header.screen .sub{font:0.6875rem var(--mono);color:var(--ink-mid);margin-top:6px;letter-spacing:.04em}
+
+/* §14 (#472): three lanes on a desk — Filed → For your review → Still
+   reading / Failed to process — stacking to one column on a narrow viewport. */
+.inbox-page .lanes{display:grid;grid-template-columns:1fr 1.25fr 1fr;gap:26px;align-items:start;margin-top:26px}
+@media (max-width:1080px){.inbox-page .lanes{grid-template-columns:1fr}}
+.inbox-page .lanes .group{margin-top:0;margin-bottom:32px}
+.inbox-page .filed .item{display:flex;align-items:center;gap:12px;border:1px solid var(--line-soft);
+     background:var(--panel);backdrop-filter:blur(8px);border-radius:12px;
+     padding:11px 13px;margin-bottom:6px;cursor:pointer;
+     color:inherit;text-decoration:none}
+.inbox-page .filed .item:hover{border-color:var(--accent)}
+.inbox-page .filed .dot{width:8px;height:8px;border-radius:50%;flex:none}
+.inbox-page .filed .item b{display:block;font-size:0.8125rem;font-weight:520}
+.inbox-page .filed .item span{font:0.65625rem var(--mono);color:var(--ink-mid)}
+.inbox-page .filed .flex{flex:1;min-width:0}
+.inbox-page .filed .note{font:0.625rem var(--mono);color:var(--ink-quiet);margin-top:10px;line-height:1.9;padding-left:4px}
+
+/* the dish: the relay's live status, condensed from the relay screen.
+   §15 — the relay lives on the helm; the inbox shows this bar ONLY when the
+   queue is empty, where the address is the call to action (.quietnote). */
+.inbox-page .relaybar{display:flex;align-items:center;gap:16px;
+          background:var(--panel);backdrop-filter:blur(8px);
+          border:1px solid var(--line-soft);border-radius:14px;padding:14px 18px}
+.inbox-page .dish{position:relative;width:34px;height:34px;flex:none}
+.inbox-page .dish i{position:absolute;inset:14px;border-radius:50%;background:var(--ok)}
+.inbox-page .dish span{position:absolute;inset:0;border:1px solid var(--ok);border-radius:50%;
+           animation:inbox-signal 3s ease-out infinite;opacity:0}
+.inbox-page .dish span:nth-child(2){animation-delay:1s}.inbox-page .dish span:nth-child(3){animation-delay:2s}
+@keyframes inbox-signal{from{opacity:.7;scale:.3}to{opacity:0;scale:1.4}}
+.inbox-page .relaybar .alias{flex:1;min-width:0}
+.inbox-page .relaybar .alias b{display:block;font:0.78125rem var(--mono);color:var(--accent-text);
+                   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inbox-page .relaybar .alias .copy{appearance:none;display:block;width:100%;min-height:44px;padding:0;margin:0;border:0;
+                   background:none;text-align:left;cursor:pointer;color:inherit}
+.inbox-page .relaybar .alias .copy small{display:block;font:0.65625rem var(--mono);color:var(--ink-quiet)}
+.inbox-page .relaybar .alias .copy small:empty{display:none}
+.inbox-page .relaybar .alias .copy:hover:not(:disabled) b{text-decoration:underline}
+.inbox-page .relaybar .alias .copy:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.inbox-page .relaybar .alias .copy:disabled{cursor:default}
+.inbox-page .relaybar .alias span{font:0.65625rem var(--mono);color:var(--ink-mid)}
+.inbox-page .relaybar .alias .live{color:var(--ok-text)}
+.inbox-page .relaybar a{font:0.6875rem var(--mono);color:var(--ink-mid);text-decoration:none;
+            border:1px solid var(--line);border-radius:9px;padding:7px 13px;flex:none}
+.inbox-page .relaybar a:hover{border-color:var(--accent);color:var(--accent-text)}
+
+.inbox-page .group{margin-top:32px}
+.inbox-page .group h2{font:0.65625rem var(--mono);letter-spacing:.18em;text-transform:uppercase;
+          color:var(--ink-quiet);margin-bottom:10px;padding-left:4px}
+
+/* a receipt awaiting review: the dashed vocabulary of "not yet in orbit" */
+.inbox-page .receipt{border:1px dashed var(--line);border-radius:14px;background:var(--panel);
+         backdrop-filter:blur(8px);padding:16px 18px;margin-bottom:10px}
+.inbox-page .receipt .head{display:flex;align-items:baseline;gap:12px}
+.inbox-page .receipt .head .dot{width:8px;height:8px;border-radius:50%;flex:none;align-self:center;
+                    background:none;border:1.6px solid var(--accent)}
+.inbox-page .receipt .head b{flex:1;font-size:0.90625rem;font-weight:560}
+.inbox-page .receipt .head small{font:0.65625rem var(--mono);color:var(--ink-quiet)}
+.inbox-page .receipt .head small .exp{color:var(--warm-text)}
+.inbox-page .fields{display:grid;grid-template-columns:1fr 1fr;gap:4px 22px;margin:12px 0 4px}
+.inbox-page .fields .kv{display:flex;justify-content:space-between;gap:10px;
+            font:0.71875rem var(--mono);color:var(--ink-mid);
+            padding:6px 2px;border-bottom:1px solid var(--line-soft)}
+.inbox-page .fields .kv b{color:var(--ink);font-weight:500;text-align:right}
+.inbox-page .fields .kv b .conf{color:var(--ink-quiet);font-size:0.59375rem;letter-spacing:.06em;margin-left:6px}
+.inbox-page .attach{display:inline-flex;align-items:center;gap:8px;font:0.6875rem var(--mono);
+        color:var(--ink-mid);border:1px solid var(--line-soft);border-radius:9px;
+        padding:6px 11px;margin-top:10px}
+.inbox-page .attach .clean{color:var(--ok-text)}
+/* #1155: the chip is the way into the belt with that paper open, when it
+   has one to open (a named attachment). The count-only fallback stays a
+   plain, non-interactive span. */
+.inbox-page a.attach{text-decoration:none;color:inherit;cursor:pointer}
+.inbox-page a.attach:hover .name,.inbox-page a.attach:focus-visible .name{text-decoration:underline}
+.inbox-page a.attach:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.inbox-page .attach .view{color:var(--accent-text)}
+.inbox-page .receipt .actions{display:flex;gap:8px;margin-top:14px;align-items:center}
+.inbox-page .receipt .actions button{font-size:0.78125rem;border-radius:9px;padding:7px 15px;cursor:pointer;
+                         border:1px solid var(--line);background:none;color:var(--ink-mid);font-family:var(--ui)}
+.inbox-page .receipt .actions button.yes{border-color:var(--accent);color:var(--accent-text)}
+/* #1398: each decision is one line, like Dismiss, whatever its label. */
+.inbox-page .receipt .actions button{white-space:nowrap}
+.inbox-page :is(.receipt .actions,.failed) button[aria-disabled="true"]{opacity:.5;cursor:default}
+.inbox-page .receipt .actions a{font:0.6875rem var(--mono);color:var(--ink-mid);text-decoration:none;margin-left:auto}
+.inbox-page .receipt .actions a:hover{color:var(--accent-text)}
+.inbox-page .twotap{font:0.65625rem var(--mono);color:var(--ink-quiet)}
+.inbox-page .mail-problem{margin-top:10px;font:0.6875rem var(--mono);color:var(--warm-text)}
+/* a live region stays in the page, empty: no gap until it speaks */
+.inbox-page .mail-problem:empty{margin:0}
+
+/* still reading: the only honest thing to show is that we are reading */
+.inbox-page .reading{display:flex;align-items:center;gap:13px;border:1px dashed var(--line-soft);
+         border-radius:14px;background:var(--panel);padding:14px 18px;margin-bottom:10px}
+.inbox-page .reading i{width:8px;height:8px;border-radius:50%;background:var(--upcoming);flex:none;
+           animation:inbox-breathe 2.4s ease-in-out infinite}
+@keyframes inbox-breathe{0%,100%{opacity:1}50%{opacity:.4}}
+.inbox-page .reading .body{flex:1}
+.inbox-page .reading .body b{display:block;font-size:0.84375rem;font-weight:520;color:var(--ink-mid)}
+.inbox-page .reading .body span{font:0.65625rem var(--mono);color:var(--ink-quiet)}
+
+/* arrived, but could not be read: plain words, bounded states (#434) */
+.inbox-page .failed{display:flex;align-items:flex-start;gap:13px;border:1px solid var(--line-soft);
+        border-radius:14px;background:var(--panel);padding:14px 18px;margin-bottom:10px}
+.inbox-page .failed i{width:8px;height:8px;border-radius:50%;background:var(--degraded);flex:none;margin-top:6px}
+.inbox-page .failed .body{flex:1}
+.inbox-page .failed .body b{display:block;font-size:0.84375rem;font-weight:520}
+.inbox-page .failed .body span{font:0.6875rem var(--mono);color:var(--ink-mid);line-height:1.7}
+.inbox-page .failed button{font:0.6875rem var(--mono);border:0;background:none;color:var(--ink-quiet);
+               cursor:pointer;padding:4px 0;flex:none}
+.inbox-page .failed button:hover{color:var(--overdue-text)}
+
+.inbox-page .retention{margin-top:26px;text-align:center;font:0.65625rem var(--mono);
+           color:var(--ink-quiet);letter-spacing:.06em;line-height:1.9}
+.inbox-page .quietnote{margin-top:60px;text-align:center}
+.inbox-page .quietnote .dish{margin:0 auto 14px}
+.inbox-page .quietnote p{font:0.75rem var(--mono);color:var(--ink-mid);line-height:2}
+.inbox-page .quietnote .relaybar{max-width:560px;margin:24px auto 0;text-align:left}
+.inbox-page .quietnote .relaybar .dish{margin:0}
+@media (prefers-reduced-motion: reduce){
+  .inbox-page .dish span,.inbox-page .reading i{animation:none!important}
+}
+
+/* #1437: the duplicate line on a receipt, under the paper it is about
+   (design/v19/duplicate-alert/round-1, A). Warm, never the overdue red. */
+.inbox-page .receipt .dupline{display:grid;grid-template-columns:10px 1fr;gap:4px 10px;align-items:start;margin-top:12px;padding:10px 12px;
+  border:1px solid color-mix(in srgb, var(--warm) 35%, var(--line-soft));border-radius:9px}
+.inbox-page .receipt .dupline .bead{display:inline-block;width:10px;height:10px;border-radius:50%;margin-top:5px;background:var(--warm);
+  box-shadow:inset -2px 2px 0 rgba(255,255,255,.28)}
+.inbox-page .receipt .dupline p{margin:0;font:.78125rem/1.5 var(--ui);color:var(--ink-mid)}
+.inbox-page .receipt .dupline p b{color:var(--ink);font-weight:500}
+.inbox-page .receipt .dupline p.renew{color:var(--warm-text);grid-column:2}
+.inbox-page .receipt .dupline .row{grid-column:2;display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:2px}
+.inbox-page .receipt .dupline .row a{font:.6875rem var(--mono);color:var(--accent-text);text-decoration:none}
+.inbox-page .receipt .dupline .row span{font:.65625rem var(--mono);color:var(--ink-quiet)}
+/* #1398: a flagged file is the card's one red register (placement note 56231). */
+.inbox-page .receipt .dupline.flag .bead{background:var(--overdue)}
+.inbox-page .receipt .dupline.flag p+p{grid-column:2}

@@ -41,7 +41,7 @@ const TEMPLATE_FILE = "scripts/dev-landing/ci-template.yml";
 const FIXTURE = "../test-support/fixtures/dev-landing-v1-ci-template.yml";
 const ci = readCi();
 const landing = readFileSync(new URL(FIXTURE, import.meta.url), "utf8");
-const backmerge = readFileSync(new URL("../test-support/fixtures/backmerge-skip-v1-ci-template.yml", import.meta.url), "utf8");
+const backmerge = readFileSync(new URL("../test-support/fixtures/backmerge-skip-v3-ci-template.yml", import.meta.url), "utf8");
 const templates = [landing, backmerge];
 const before = JSON.parse(readFileSync(new URL("../test-support/fixtures/ci-pipelines-before-1737.json", import.meta.url), "utf8"));
 

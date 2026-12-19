@@ -26,7 +26,6 @@ import { uuid } from "../uuid.js";
  * @property {?string} [provider]
  * @property {?string} [reference]
  * @property {?number} [costMinor]
- * @property {?boolean} [costIsEstimate]
  * @property {?string} [currency]
  * @property {?string} [dueDate]
  * @property {?string} [scheduleKind]

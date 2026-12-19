@@ -135,6 +135,7 @@ function cleanUpAndExit(code) {
   // should finish it well inside 5s.
   currentChild.once("close", finish);
   currentChild.kill("SIGTERM");
+  // eslint-disable-next-line no-restricted-syntax -- hang guard on a build child that never closes, not a wait for it
   setTimeout(finish, 5000).unref();
 }
 process.on("SIGINT", () => cleanUpAndExit(130));

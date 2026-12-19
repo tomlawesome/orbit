@@ -22,7 +22,7 @@ import { DOCUMENTS_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js"
  *   - clean: unchanged
  *   - /create while held: the lane says HELD_LINE where it said "could not draw"
  */
-const HELD_LINE = "The scanner couldn't be reached, Admin have been notified";
+const HELD_LINE = "The scanner couldn't be reached. The file is held until it's back.";
 
 vi.mock("orbit/server/document-preview", () => ({ readDocumentPagePreview: vi.fn() }));
 vi.mock("orbit/server/maintenance", () => ({ assertOutsideMaintenance: vi.fn() }));

@@ -103,7 +103,7 @@ export const SELECTORS = Object.freeze({
      *  EditRows' wrapper is `display: contents` and has no box to ring. */
     fields: `${DESK_DRAWER} [data-edit-rows] > .kv`,
     /** The due value, live. */
-    due: `${DESK_DRAWER} [data-edit-rows] .pick[aria-label^="due:"]`,
+    due: `${DESK_DRAWER} [data-edit-rows] .pick[aria-label^="key date:"]`,
     /** Cancel, in the pills' place while editing (save is the accent one). */
     cancel: `${DESK_DRAWER} .ivacts[aria-label^="Editing "] button:not(.act-accent)`,
     /** The preview card, beside the drawer (the bottom sheet under 1200px). */
@@ -130,7 +130,7 @@ export const SELECTORS = Object.freeze({
     acts: `${POCKET_DRAWER} .ivacts[aria-label^="Actions for "]`,
     pencil: `${POCKET_DRAWER} .ivedit`,
     fields: `${POCKET_DRAWER} [data-edit-rows] > .p-kv`,
-    due: `${POCKET_DRAWER} [data-edit-rows] .pick[aria-label^="due:"]`,
+    due: `${POCKET_DRAWER} [data-edit-rows] .pick[aria-label^="key date:"]`,
     cancel: `${POCKET_DRAWER} .ivacts[aria-label^="Editing "] button:not(.act-accent)`,
     preview: "[data-preview-card]",
     chooser: "[data-chooser-card]",

@@ -15,7 +15,7 @@ const DIGEST = /@sha256:[0-9a-f]{64}$/u;
 // Jobs an `include: project:` template adds, which this file must override
 // with a digest-pinned image. The template file is not in this repo, so the
 // test cannot read it to discover them: keep this list by hand, one entry
-// per job a template defines with an image (backmerge-skip/v1: backmerge-check;
+// per job a template defines with an image (backmerge-skip/v3: backmerge-check;
 // private-details/v3's job is `private-details`, already defined here).
 const INCLUDED_JOBS = ["backmerge-check", "private-details"];
 

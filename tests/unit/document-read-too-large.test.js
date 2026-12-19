@@ -68,10 +68,10 @@ describe("#1284: other refusals keep their wording", () => {
     expect(await page).toEqual({ kind: "undrawable", why: "This household has reached its document storage limit" });
   });
 
-  it("still says Orbit could not be reached for a bare 502", async () => {
+  it("still says Orbit answered but didn't say why for a bare 502", async () => {
     stubFetch(() => new Response("bad gateway", { status: 502 }));
     const { readPickedDocument } = await import("../../web/src/lib/data/document-read.js");
     const { page } = readPickedDocument("h1", file());
-    expect(await page).toEqual({ kind: "undrawable", why: "Orbit could not be reached (502)" });
+    expect(await page).toEqual({ kind: "undrawable", why: "Orbit answered 502 but didn't say why" });
   });
 });

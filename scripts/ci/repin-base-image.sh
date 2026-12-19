@@ -298,12 +298,12 @@ classify_corroboration() {
   shift 2
   if [[ "$trusted" == "$live_index" ]]; then
     printf 'match\n'
-    return
+    return 0
   fi
   for child in "$@"; do
     if [[ -n "$child" && "$trusted" == "$child" ]]; then
       printf 'child-platform\n'
-      return
+      return 0
     fi
   done
   printf 'mismatch\n'

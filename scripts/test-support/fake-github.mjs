@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 
-import { PROCESS_DEADLINE_MS } from "../process-budget.mjs";
+import { PROCESS_DEADLINE_MS, processWatchdog } from "../process-budget.mjs";
 
 /*
  * A fake of the part of GitHub's REST API the release-handoff scripts use
@@ -44,6 +44,7 @@ export class FakeGithub {
     // created_at of a release made over the API: the tagged commit's date.
     // A draft's created_at is the tagged commit's date too, so by default a
     // release made over the API looks months old.
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     this.commitDate = new Date(Date.now() - 100 * 24 * 3600 * 1000).toISOString();
     // (record) => status code to answer with instead of handling, or undefined.
     this.failWhen = () => undefined;
@@ -277,12 +278,11 @@ export function runScript(script, env, { cwd } = {}) {
     let stderr = "";
     child.stdout.on("data", (c) => { stdout += c; });
     child.stderr.on("data", (c) => { stderr += c; });
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`${script} killed on a deadline; stdout=${stdout} stderr=${stderr}`));
-    }, PROCESS_DEADLINE_MS);
+    // Today's single limit (PROCESS_DEADLINE_MS) as both deadlines, so none is lowered.
+    const watchdog = processWatchdog({ label: script, kill: () => child.kill("SIGKILL"), idleMs: PROCESS_DEADLINE_MS, ceilingMs: PROCESS_DEADLINE_MS });
     child.on("close", (status) => {
-      clearTimeout(timer);
+      watchdog.stop();
+      if (watchdog.reason) return reject(watchdog.error({ stdout, stderr }));
       // A script that does not exist is not a refusal: fail every test, not just the good-path ones.
       if (status === 127 && stderr.includes("No such file or directory")) reject(new Error(`script missing: ${stderr}`));
       else resolve({ status, stdout, stderr });

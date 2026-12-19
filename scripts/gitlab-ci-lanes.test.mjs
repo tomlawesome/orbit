@@ -56,7 +56,8 @@ const jobs = [...allBlocks].filter(([name]) => !name.startsWith("."));
 // `private-details` (#1562).
 const laneMembers = {
   [CI_LANE.IGNORE_POLICY]: ["gitleaks", "licence_policy", "private-details", "supply_chain_source"],
-  [CI_LANE.CI]: ["code_scanners", "fast", "fast_checks", "fast_coverage", "fast_docker", "gitleaks", "private-details", "supply_chain_source"],
+  // #1596: knip_scan beside code_scanners; most of what it reads is scripts.
+  [CI_LANE.CI]: ["code_scanners", "fast", "fast_checks", "fast_coverage", "fast_docker", "gitleaks", "knip_scan", "private-details", "supply_chain_source"],
   // #1597: a proven empty diff runs the same four as the ignore/policy lane.
   // Spelled as a literal, not CI_LANE.NO_CHANGE, so the key means what it says
   // whether or not the classifier exports the constant yet.
@@ -197,6 +198,8 @@ describe("pipeline lanes", () => {
       "backup_drill",
       "base_image",
       "build_image",
+      // #2063: the same build on a push to preview or hotfix/*, kept 7 days.
+      "build_image_release",
       // ADR-0031 #3: builds the pinned launcher, but needs nothing from
       // build_image -- it is guarded because it shares *launcher_compat_rules
       // with launcher_install_compat (which does consume build_image), not
@@ -213,6 +216,8 @@ describe("pipeline lanes", () => {
       // #1692: the phone film, split out of rig_webkit.
       "film_webkit",
       "integration",
+      // #1596: report-only knip, guarded like code_scanners.
+      "knip_scan",
       // #1076: it consumes build_image's artifact, so it has to stop on a
       // lane that skipped the build rather than load the placeholder.
       "launcher_install_compat",
@@ -225,6 +230,8 @@ describe("pipeline lanes", () => {
       "rig_chromium",
       "rig_firefox",
       "rig_webkit",
+      // #2089: the WebKit phone rig, split out of rig_webkit.
+      "rig_webkit_phone",
       // #1546: the Chromium pixel screens left rig_chromium and are guarded like it.
       "screens_chromium",
       "smoke",
@@ -236,6 +243,10 @@ describe("pipeline lanes", () => {
       // #1665: the upgrade matrix (the merge request into preview and hotfix pushes, 59a).
       "upgrade_cell",
       "upgrade_cell_launcher",
+      // #1987: the rollback cell, under the same gate as the other upgrade cells.
+      "upgrade_cell_rollback",
+      // #2113 (owner 89a): the latest-3 two-hop cell, a job of its own for its 12m timeout.
+      "upgrade_cell_two_hop",
     ]);
   });
 
@@ -524,7 +535,7 @@ describe("pipeline lanes", () => {
   });
 
   it("shows a failed quarantined test as a warning, after the gate and its evidence (#1447, owner 13a)", () => {
-    for (const name of ["rig_chromium", "rig_firefox", "rig_webkit", "film_webkit", "screens_chromium", "smoke", "smoke_webkit", "smoke_webkit_mobile"]) {
+    for (const name of ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "screens_chromium", "smoke", "smoke_webkit", "smoke_webkit_mobile"]) {
       const block = allBlocks.get(name);
       expect(block, `${name}: only exit 3 is allowed to fail`).toMatch(/\n  allow_failure:\n    exit_codes:\n      - 3\n/u);
       // Commented-out lines do not run (T-Q37): look for the quarantine run in the
@@ -770,14 +781,16 @@ const BROWSER_JOBS = [
   "rig_chromium",
   "rig_firefox",
   "rig_webkit",
+  // #2089: the WebKit phone rig, split out of rig_webkit.
+  "rig_webkit_phone",
   // #1692: the phone film, split out of rig_webkit.
   "film_webkit",
   // #1546: the Chromium pixel screens, split out of rig_chromium.
   "screens_chromium",
 ];
-// #1763: these four run only in the nightly browser pipeline; the other
+// #1763: these five (#2089) run only in the nightly browser pipeline; the other
 // browser jobs keep their promotion rules.
-const NIGHTLY_ONLY_JOBS = ["rig_chromium", "rig_firefox", "rig_webkit", "film_webkit"];
+const NIGHTLY_ONLY_JOBS = ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit"];
 const PROMOTION_BROWSER_JOBS = BROWSER_JOBS.filter((name) => !NIGHTLY_ONLY_JOBS.includes(name));
 // What the nightly needs besides the browsers: the build and the image.
 // fast_checks since #1831: it publishes the web/build the rig jobs serve.
@@ -926,9 +939,11 @@ describe("browser jobs by event (#1412)", () => {
     for (const name of [...BROWSER_JOBS.filter((job) => job !== "smoke_local_only"), "acceptance", "repair_journeys"]) {
       expect(jobVerdict(name, hotfixPush), name).toBe("never");
     }
-    for (const name of ["classify", "fast", "integration", "build_image", "supply_chain_image", "smoke_local_only", "build_launcher", "launcher_install_compat", "record_image", "sign_evidence", "publish_channel"]) {
+    // #2063: a push builds the image in build_image_release, not build_image.
+    for (const name of ["classify", "fast", "integration", "build_image_release", "supply_chain_image", "smoke_local_only", "build_launcher", "launcher_install_compat", "record_image", "sign_evidence", "publish_channel"]) {
       expect(jobVerdict(name, hotfixPush), name).toBe("run");
     }
+    expect(jobVerdict("build_image", hotfixPush), "build_image").toBe("never");
   });
 
   it("runs the same short gate on the merge request into a hotfix branch (owner decision 48, #1636)", () => {
@@ -960,7 +975,7 @@ describe("browser jobs by event (#1412)", () => {
     for (const name of everyJob) {
       expect(jobVerdict(name, events.promotionMergeRequest), name).toBe(jobVerdict(name, events.devMergeRequest));
     }
-    for (const name of [...BROWSER_JOBS, "launch_timing"]) {
+    for (const name of BROWSER_JOBS) {
       expect(jobVerdict(name, events.promotionMergeRequest), name).toBe("never");
     }
   });
@@ -1188,7 +1203,8 @@ describe("the nightly verdict line classify prints (L-S1)", () => {
 // needs both pull credentials, so with them unset the build points buildx at
 // the GitLab registry with a job token that cannot read it.
 describe("build_image base image source (D-F9/D-F18)", () => {
-  const script = allBlocks.get("build_image");
+  // #2063: the script lives in the template both builds extend.
+  const script = allBlocks.get(".build_image");
 
   it("defaults base_image_from_ghcr to true before the credential check", () => {
     const credentialCheck = script.indexOf('if [ -n "${ORBIT_BASE_IMAGE_PULL_USER');
@@ -1251,15 +1267,17 @@ const TOKEN_MODES = { "nightly-browsers.mjs": ["moved"] };
   }
 
   const ENVIRONMENT = /^ {2}environment:\n {4}name: ci-read-tokens\n {4}action: prepare$/mu;
-  const readers = jobs.filter(([, block]) => readsToken(block)).map(([name]) => name);
+  // #2063: build_image and build_image_release take their script and environment from .build_image.
+  const readers = jobs.filter(([name, block]) => readsToken(withTemplate(name, block).block)).map(([name]) => name);
 
   it("finds the scripts and jobs that read the tokens", () => {
     expect(readingScripts).toEqual(expect.arrayContaining(["reuse-lookup.mjs", "nightly-browsers.mjs"]));
-    expect(readers).toEqual(expect.arrayContaining(["build_image"]));
+    expect(readers).toEqual(expect.arrayContaining(["build_image", "build_image_release"]));
     // Hidden blocks are spliced into jobs by anchor; one reading a token would
     // hand it to jobs this test cannot see.
     const hiddenReaders = [...allBlocks].filter(([name, block]) => name.startsWith(".") && readsToken(block));
-    expect(hiddenReaders.map(([name]) => name)).toEqual([]);
+    // The one template both builds extend (#2063); each extender is a reader above and checked below.
+    expect(hiddenReaders.map(([name]) => name)).toEqual([".build_image"]);
   });
 
   it("signing_image_age reads the pull pair through its script, so it is a reader (#1830)", () => {
@@ -1270,12 +1288,12 @@ const TOKEN_MODES = { "nightly-browsers.mjs": ["moved"] };
   });
 
   it("every job that reads a token declares environment ci-read-tokens with action: prepare", () => {
-    const missing = readers.filter((name) => !ENVIRONMENT.test(allBlocks.get(name)));
+    const missing = readers.filter((name) => !ENVIRONMENT.test(withTemplate(name, allBlocks.get(name)).block));
     expect(missing).toEqual([]);
   });
 
   it("no other job declares the ci-read-tokens environment", () => {
-    const declaring = jobs.filter(([, block]) => /ci-read-tokens/u.test(code(block))).map(([name]) => name);
+    const declaring = jobs.filter(([name, block]) => /ci-read-tokens/u.test(code(withTemplate(name, block).block))).map(([name]) => name);
     expect(declaring.sort()).toEqual([...readers].sort());
   });
 });
@@ -1922,7 +1940,8 @@ describe("job timeouts (#1620)", () => {
 describe("rig jobs by runner (#1615, ADR-0039)", () => {
   // #1692: film_webkit is rig_webkit's phone film, split out to fit the timeout.
   // #1546: the Chromium pixel screens left rig_chromium and are their own job.
-  const RIG_JOBS = ["rig_chromium", "rig_firefox", "rig_webkit", "film_webkit", "screens_chromium"];
+  // #2089: rig_webkit_phone is rig_webkit's phone project, split out to five shards.
+  const RIG_JOBS = ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "screens_chromium"];
   const RETIRED = ["smoke_firefox", "fidelity", "fidelity_webkit"];
   const commandsOf = (name) =>
     allBlocks
@@ -1996,8 +2015,9 @@ describe("rig jobs by runner (#1615, ADR-0039)", () => {
       // Workers are set, not taken from the host's CPU count: os.cpus() in a
       // job container sees the whole host, not the per-job cap (ADR-0039 section 5).
       // film_webkit runs the film project, which keeps its own one worker (#1692);
-      // screens_chromium runs the pixel screens, one worker by design (#1148, #1546).
-      if (name === "film_webkit" || name === "screens_chromium") expect(block, `${name}: no rig workers`).not.toMatch(/ORBIT_RIG_WORKERS/u);
+      // screens_chromium runs the pixel screens, one worker by design (#1148, #1546);
+      // rig_webkit_phone's project runs one test at a time (#2089).
+      if (name === "film_webkit" || name === "screens_chromium" || name === "rig_webkit_phone") expect(block, `${name}: no rig workers`).not.toMatch(/ORBIT_RIG_WORKERS/u);
       else expect(block, `${name}: the configured workers`).toMatch(/^ {4}ORBIT_RIG_WORKERS: "\d+"$/mu);
       // Gated on the front end, before any Playwright run.
       const commands = commandsOf(name);
@@ -2051,7 +2071,9 @@ describe("rig jobs by runner (#1615, ADR-0039)", () => {
     expect(runs("rig_firefox")).toEqual(["rig:firefox", "rig:firefox:quarantine"]);
     // #1692: the pocket-webkit film (folded into rig_webkit by #1615) is its own job,
     // so each of the two fits its timeout.
-    expect(runs("rig_webkit")).toEqual(["rig:webkit", "rig:webkit:quarantine"]);
+    // #2089 changed this from rig:webkit: each WebKit project is its own job.
+    expect(runs("rig_webkit")).toEqual(["rig:webkit:desktop", "rig:webkit:desktop:quarantine"]);
+    expect(runs("rig_webkit_phone")).toEqual(["rig:webkit:phone", "rig:webkit:phone:quarantine"]);
     expect(runs("film_webkit")).toEqual(["fidelity:webkit", "fidelity:webkit:quarantine"]);
     const { scripts } = JSON.parse(readFileSync(new URL("../web/package.json", import.meta.url), "utf8"));
     expect(scripts["rig:chromium"]).toMatch(/--project=rig-desktop --project=rig-phone /u);
@@ -2236,21 +2258,24 @@ exit 0
     expect(timeout("rig_chromium")).toBe("15m");
     expect(timeout("rig_firefox")).toBe("15m");
     expect(timeout("rig_webkit")).toBe("20m");
+    expect(timeout("rig_webkit_phone")).toBe("20m");
     expect(timeout("film_webkit")).toBe("20m");
     expect(timeout("screens_chromium")).toBe("15m");
     for (const [name] of jobs) {
       expect(rulesText(name) ?? "", `${name}: rules still carry owner decision 61`).not.toMatch(/decision 61/u);
     }
     expect(rulesText("rig_webkit")).toBe(rulesText("film_webkit"));
+    expect(rulesText("rig_webkit_phone")).toBe(rulesText("rig_webkit"));
   });
 
   // #1546 changed this from eight (#1692): screens_chromium is the ninth browser job.
-  it("counts screens_chromium among nine browser jobs in the nightly's and the hotfix gate's comments (#1546)", () => {
+  // #2089 changed it from nine: rig_webkit_phone is the tenth.
+  it("counts ten browser jobs in the nightly's and the hotfix gate's comments (#1546, #2089)", () => {
     for (const hidden of [".nightly_browsers", ".not_on_hotfix"]) {
       const start = gitlabCi.indexOf(`${hidden}: &`);
       const text = gitlabCi.slice(gitlabCi.lastIndexOf("\n\n", start), start);
-      expect(text, hidden).toMatch(/nine browser jobs/u);
-      expect(text, hidden).not.toMatch(/(seven|eight) browser jobs/u);
+      expect(text, hidden).toMatch(/ten browser jobs/u);
+      expect(text, hidden).not.toMatch(/(seven|eight|nine) browser jobs/u);
     }
   });
 
@@ -2280,9 +2305,9 @@ exit 0
    * machinery expands to `name 1/N` ... `name N/N`, so the two must agree or
    * evidence would name jobs the pipeline never runs.
    */
-  const BROWSER_SHARDED = { rig_chromium: 3, rig_firefox: 2, rig_webkit: 4, film_webkit: 2 };
+  const BROWSER_SHARDED = { rig_chromium: 3, rig_firefox: 2, rig_webkit: 4, rig_webkit_phone: 5, film_webkit: 2 };
   // #1933 (103a): `fast` is Vitest shards; its blobs go to fast_coverage, not browser_report.
-  const SHARDED = { ...BROWSER_SHARDED, fast: 2 };
+  const SHARDED = { ...BROWSER_SHARDED, fast: 5 };
   const inputsJson = () => JSON.parse(readFileSync(new URL("./ci/job-inputs.json", import.meta.url), "utf8"));
   const parallelOf = (name) => allBlocks.get(name).match(/^ {2}parallel: (\S+)\s*(?:#.*)?$/mu)?.[1];
 
@@ -2398,7 +2423,14 @@ exit 0
  * the merge request into `preview` and on pushes to `hotfix/*`, nowhere else.
  */
 describe("upgrade matrix wiring (#1665)", () => {
-  const UPGRADE_JOBS = ["upgrade_cell", "upgrade_cell_launcher"];
+  // #2113 (owner 89a): upgrade_cell_two_hop is upgrade_cell's latest-3 slot as a job of its own (12m timeout).
+  const UPGRADE_JOBS = ["upgrade_cell", "upgrade_cell_two_hop", "upgrade_cell_launcher"];
+  const MATRIX_JOBS = ["upgrade_cell", "upgrade_cell_two_hop"];
+  const TIMEOUTS = { upgrade_cell: "8m", upgrade_cell_two_hop: "12m", upgrade_cell_rollback: "8m" };
+  // The rollback cell (#2020, L-F1) runs on upgrade_cell's rules, so the rule tests cover it too; the
+  // lane-gate and matrix tests above and below keep to UPGRADE_JOBS.
+  const CELL_JOBS = [...UPGRADE_JOBS, "upgrade_cell_rollback"];
+  const DEV_MR_JOBS = ["upgrade_cell", "upgrade_cell_two_hop", "upgrade_cell_rollback"];
   const SHAPES = ["plain", "mail", "secrets-file", "oidc", "all-keys"];
 
   const blockOf = (name) => {
@@ -2441,50 +2473,57 @@ describe("upgrade matrix wiring (#1665)", () => {
   // #1752 (owner 126a): and the merge request into dev. The `changes:` filter is GitLab's, not evaluated here.
   const RUNS_ON = ["promotionMergeRequest", "hotfixPush", "devMergeRequest", "labelledDevMergeRequest"];
 
-  it.each(UPGRADE_JOBS)("%s exists, in the acceptance stage", (name) => {
+  it.each(CELL_JOBS)("%s exists, in the acceptance stage", (name) => {
     expect(blockOf(name)).toMatch(/^ {2}stage: acceptance$/mu);
   });
 
-  it("gives upgrade_cell the settings #1665 lists", () => {
-    const block = blockOf("upgrade_cell");
+  it.each(MATRIX_JOBS)("gives %s the settings #1665 lists, with its own timeout (#2113, owner 89a)", (name) => {
+    const block = blockOf(name);
     expect(block).toMatch(/^ {2}extends: \.privileged_runner$|^ {2}extends:\n {4}- \.privileged_runner$/mu);
     expect(block).toMatch(/^ {2}image: \$ORBIT_ACCEPTANCE_IMAGE$|^ {2}image:\n {4}name: \$ORBIT_ACCEPTANCE_IMAGE$/mu);
     expect(block).not.toMatch(/^ {2}resource_group:/mu);
-    expect(block).toMatch(/^ {2}timeout: 8m$/mu);
+    expect(block).toMatch(new RegExp(`^ {2}timeout: ${TIMEOUTS[name]}$`, "mu"));
     // interruptible: true comes from `default:`; job-inputs.test.mjs keeps that the only place it is written.
     expect(block).not.toMatch(/^ {2}interruptible:/mu);
     expect(block).toMatch(/^ {2}allow_failure: false$/mu);
+  });
+
+  it.each(["upgrade_cell_rollback"])("keeps %s at its 8m timeout (#2113, owner 89a)", (name) => {
+    expect(blockOf(name)).toMatch(/^ {2}timeout: 8m$/mu);
   });
 
   it("gives upgrade_cell_launcher its own 25m timeout (#1666 note 52634)", () => {
     expect(blockOf("upgrade_cell_launcher")).toMatch(/^ {2}timeout: 25m$/mu);
   });
 
-  it("starts the in-job Docker daemon and tears it down, as every *docker_in_job job does (#823)", () => {
-    blockOf("upgrade_cell");
-    const items = scriptItems("upgrade_cell");
+  it.each(MATRIX_JOBS)("%s starts the in-job Docker daemon and tears it down, as every *docker_in_job job does (#823)", (name) => {
+    blockOf(name);
+    const items = scriptItems(name);
     expect(items).toContain("*reach_helpers");
     expect(items).toContain("*docker_in_job");
     expect(items.indexOf("*reach_helpers")).toBeLessThan(items.indexOf("*docker_in_job"));
-    const after = blockOf("upgrade_cell").match(/\n {2}after_script:\n((?: {4}.*\n?)+)/u);
+    const after = blockOf(name).match(/\n {2}after_script:\n((?: {4}.*\n?)+)/u);
     expect(after, "after_script is missing").not.toBeNull();
     expect([...after[1].matchAll(/^ {4}- (.*)$/gmu)].map((match) => match[1].trim()).at(-1)).toBe("*docker_in_job_teardown");
   });
 
-  it("runs scripts/ci/upgrade-cell.sh", () => {
-    expect(withoutComments(blockOf("upgrade_cell"))).toMatch(/scripts\/ci\/upgrade-cell\.sh/u);
+  it.each(MATRIX_JOBS)("%s runs scripts/ci/upgrade-cell.sh", (name) => {
+    expect(withoutComments(blockOf(name))).toMatch(/scripts\/ci\/upgrade-cell\.sh/u);
   });
 
-  it.each(UPGRADE_JOBS)("%s needs classify (with its artefacts) and build_image", (name) => {
+  it.each(CELL_JOBS)("%s needs classify (with its artefacts) and build_image or build_image_release", (name) => {
     const needs = needsJobs(blockOf(name));
     expect(needs).toContain("classify");
     expect(needs).toContain("build_image");
+    // #2063: a push to preview or hotfix/* has build_image_release instead; both are optional.
+    expect(needs).toContain("build_image_release");
     expect(/- job: classify\n\s+artifacts: true\n/u.test(needsOf(blockOf(name)))).toBe(true);
-    expect(/- job: build_image\n\s+artifacts: true\n/u.test(needsOf(blockOf(name)))).toBe(true);
+    expect(/- job: build_image\n\s+artifacts: true\n\s+optional: true\n/u.test(needsOf(blockOf(name)))).toBe(true);
+    expect(/- job: build_image_release\n\s+artifacts: true\n\s+optional: true\n/u.test(needsOf(blockOf(name)))).toBe(true);
   });
 
-  it("keeps upgrade-cells/ always, and the JUnit report, as upgrade_cell artefacts", () => {
-    const section = blockOf("upgrade_cell").match(/\n {2}artifacts:\n((?: {4}.*\n|[ \t]*\n)+)/u);
+  it.each(MATRIX_JOBS)("keeps upgrade-cells/ always, and the JUnit report, as %s artefacts", (name) => {
+    const section = blockOf(name).match(/\n {2}artifacts:\n((?: {4}.*\n|[ \t]*\n)+)/u);
     expect(section, "artifacts: is missing").not.toBeNull();
     const text = withoutComments(section[1]);
     expect(text).toMatch(/^ {4}when: always$/mu);
@@ -2492,37 +2531,73 @@ describe("upgrade matrix wiring (#1665)", () => {
     expect(text).toMatch(/^ {4}reports:\n {6}junit: \S*upgrade-cells\//mu);
   });
 
-  it("runs upgrade_cell over SLOT x SHAPE in one matrix entry", () => {
-    const text = withoutComments(blockOf("upgrade_cell"));
+  it.each(MATRIX_JOBS)("runs %s over SLOT x SHAPE in one matrix entry", (name) => {
+    const text = withoutComments(blockOf(name));
     expect(text).toMatch(/^ {2}parallel:\n {4}matrix:\n/mu);
     expect(text.match(/^\s+- SLOT:/gmu), "one matrix entry").toHaveLength(1);
   });
 
   // The one place in CI that repeats UPGRADE_FROM_COUNT.
-  it("lists latest-1 .. latest-UPGRADE_FROM_COUNT as the matrix SLOT, no more and no fewer", () => {
+  // #2113 (owner 89a): latest-3 updates in two hops and needs 12m; GitLab sets timeout per job, so it is a job of its own.
+  it("splits the matrix SLOT: upgrade_cell [latest-1, latest-2], upgrade_cell_two_hop [latest-3], each of latest-1 .. latest-UPGRADE_FROM_COUNT in exactly one", () => {
     const expected = Array.from({ length: UPGRADE_FROM_COUNT }, (_, index) => `latest-${index + 1}`);
-    expect(matrixValues(blockOf("upgrade_cell"), "SLOT")).toEqual(expected);
+    const first = matrixValues(blockOf("upgrade_cell"), "SLOT");
+    const second = matrixValues(blockOf("upgrade_cell_two_hop"), "SLOT");
+    expect(first).toEqual(["latest-1", "latest-2"]);
+    expect(second).toEqual(["latest-3"]);
+    expect([...first, ...second].sort()).toEqual(expected);
+  });
+
+  it("gives upgrade_cell_two_hop the rules, needs, variables and script of upgrade_cell, but the lane name (#2113)", () => {
+    const one = blockOf("upgrade_cell");
+    const two = blockOf("upgrade_cell_two_hop");
+    expect(rulesOf("upgrade_cell_two_hop")).toEqual(rulesOf("upgrade_cell"));
+    const section = (block, key) => withoutComments(block).match(new RegExp(`\\n {2}${key}:\\n((?: {4}.*\\n?)+)`, "u"))?.[1];
+    // needsOf returns the whole block when needs is written inline, so compare the section itself.
+    expect(section(two, "needs"), "needs").toBeDefined();
+    expect(section(two, "needs")).toBe(section(one, "needs"));
+    expect(section(two, "variables"), "variables").toBeDefined();
+    expect(section(two, "variables")).toBe(section(one, "variables"));
+    expect(scriptItems("upgrade_cell_two_hop").map((item) => item.replace("upgrade_cell_two_hop", "upgrade_cell"))).toEqual(scriptItems("upgrade_cell"));
   });
 
   it("lists the five shapes as the matrix SHAPE, each with a shape file", () => {
     const listed = matrixValues(blockOf("upgrade_cell"), "SHAPE");
     expect([...listed].sort()).toEqual([...SHAPES].sort());
+    expect(matrixValues(blockOf("upgrade_cell_two_hop"), "SHAPE")).toEqual(listed);
     const directory = new URL("./ci/upgrade-shapes/", import.meta.url);
     const files = readdirSync(directory).filter((file) => file.endsWith(".sh") && file !== "lib.sh");
     expect(files.map((file) => file.replace(/\.sh$/u, "")).sort()).toEqual([...listed].sort());
   });
 
-  it("runs the upgrade cells in parallel: upgrade_cell has no resource_group (#1751, replaces owner 39a)", () => {
-    expect(blockOf("upgrade_cell")).not.toMatch(/^ {2}resource_group:/mu);
+  /*
+   * #2113 (Done-when 3): the rollback cell also runs for latest-3, in the same
+   * job as a second matrix value; the script skips it unless latest-3's
+   * release is blocked (upgrade-versions.mjs --is-blocked), as upgrade_cell
+   * decides its two hops. latest-1 stays the first value, with shape rollback.
+   */
+  it("runs upgrade_cell_rollback over SLOT latest-1 and latest-3, shape rollback, in one matrix entry (#2113)", () => {
+    const block = blockOf("upgrade_cell_rollback");
+    const text = withoutComments(block);
+    expect(text).toMatch(/^ {2}parallel:\n {4}matrix:\n/mu);
+    expect(text.match(/^\s+- SLOT:/gmu), "one matrix entry").toHaveLength(1);
+    expect(matrixValues(block, "SLOT")).toEqual(["latest-1", "latest-3"]);
+    expect(text).toMatch(/^\s+SHAPE: \[?rollback\]?$/mu);
+    expect(text, "SLOT comes from the matrix, not a fixed variable").not.toMatch(/^ {4}SLOT: latest-1$/mu);
+    expect(text).toMatch(/scripts\/ci\/upgrade-cell-rollback\.sh/u);
+  });
+
+  it.each(MATRIX_JOBS)("runs the upgrade cells in parallel: %s has no resource_group (#1751, replaces owner 39a)", (name) => {
+    expect(blockOf(name)).not.toMatch(/^ {2}resource_group:/mu);
   });
 
   it("leaves upgrade_cell_launcher without a resource_group, as before (#1751)", () => {
     expect(blockOf("upgrade_cell_launcher")).not.toMatch(/^ {2}resource_group:/mu);
   });
 
-  it.each(UPGRADE_JOBS)("starts %s on the merge request into preview and on a hotfix push, and on no other event, except upgrade_cell on dev merge requests (59a, 126a, #1752)", (name) => {
+  it.each(CELL_JOBS)("starts %s on the merge request into preview and on a hotfix push, and on no other event, except upgrade_cell, upgrade_cell_two_hop and upgrade_cell_rollback on dev merge requests (59a, 126a, #1752)", (name) => {
     blockOf(name);
-    const runsOn = name === "upgrade_cell" ? RUNS_ON : RUNS_ON.filter((event) => !/^(labelled)?devMergeRequest$/iu.test(event));
+    const runsOn = DEV_MR_JOBS.includes(name) ? RUNS_ON : RUNS_ON.filter((event) => !/^(labelled)?devMergeRequest$/iu.test(event));
     for (const [event, environment] of Object.entries(allEvents)) {
       expect(jobVerdict(name, environment), `${name} on ${event}`).toBe(runsOn.includes(event) ? "run" : "never");
     }
@@ -2551,14 +2626,14 @@ describe("upgrade matrix wiring (#1665)", () => {
   });
 
   // The seven pipeline kinds the spec names, spelled out so a new event in allEvents cannot hide a gap.
-  it.each(UPGRADE_JOBS)("%s: the verdict on each of the seven pipeline kinds (59a, 126a)", (name) => {
+  it.each(CELL_JOBS)("%s: the verdict on each of the seven pipeline kinds (59a, 126a)", (name) => {
     const expected = {
       "a merge request into preview": [allEvents.promotionMergeRequest, "run"],
       "a push to hotfix/*": [allEvents.hotfixPush, "run"],
       "a push to preview": [allEvents.previewPush, "never"],
       "a push to main": [allEvents.mainPush, "never"],
       "a schedule": [allEvents.nightly, "never"],
-      "a merge request into dev": [allEvents.devMergeRequest, name === "upgrade_cell" ? "run" : "never"],
+      "a merge request into dev": [allEvents.devMergeRequest, DEV_MR_JOBS.includes(name) ? "run" : "never"],
       "a merge request into hotfix/*": [allEvents.hotfixMergeRequest, "never"],
     };
     for (const [kind, [environment, verdict]] of Object.entries(expected)) {
@@ -2614,15 +2689,17 @@ describe("upgrade matrix wiring (#1665)", () => {
     // upgrade_cell: the guard must precede the daemon. upgrade_cell_launcher has no daemon: it must precede the cell body.
     const CELLS = {
       upgrade_cell: { stop: (items) => items.indexOf("*docker_in_job"), shape: "oidc", slot: "latest-2", version: "v0.3.5" },
+      upgrade_cell_two_hop: { stop: (items) => items.indexOf("*docker_in_job"), shape: "oidc", slot: "latest-3", version: "v0.3.8" },
       upgrade_cell_launcher: {
         stop: (items) => items.indexOf("*docker_in_job"),
         shape: "launcher",
         slot: undefined,
         version: "-",
       },
+      upgrade_cell_rollback: { stop: (items) => items.indexOf("*docker_in_job"), shape: "rollback", slot: "latest-1", version: "v0.3.4" },
     };
 
-    it.each(UPGRADE_JOBS)("%s: the guard follows orbit_lane_admits and precedes the Docker daemon", (name) => {
+    it.each(CELL_JOBS)("%s: the guard follows orbit_lane_admits and precedes the Docker daemon", (name) => {
       const items = scriptItems(name);
       const admits = admitsIndex(items, name);
       const guard = guardIndex(items);
@@ -2640,12 +2717,42 @@ describe("upgrade matrix wiring (#1665)", () => {
         UPGRADE_CELLS: "skip",
         UPGRADE_CELLS_SINCE: "9f8e7d6c",
         SHAPE: name === "upgrade_cell_launcher" ? "" : cell.shape,
-        ...(cell.slot ? { SLOT: cell.slot, ORBIT_UPGRADE_SLOT_LATEST_2: "v0.3.5" } : {}),
+        ...(cell.slot ? { SLOT: cell.slot, [`ORBIT_UPGRADE_SLOT_${cell.slot.toUpperCase().replace("-", "_")}`]: cell.version } : {}),
       };
       const { result, ranCell, out } = runGuard(name, cell.stop, environment);
       expect(result.status, result.stderr).toBe(0);
       expect(ranCell, "the job went on past the guard").toBe(false);
       expect(out).toContain(`upgrade-cell SKIP version=${cell.version} shape=${cell.shape} ${SKIP_REASON("9f8e7d6c")}`);
+    });
+
+    it("upgrade_cell_rollback: UPGRADE_CELLS=skip prints the SKIP line with shape=rollback and ends the job green (#2020)", () => {
+      const cell = CELLS.upgrade_cell_rollback;
+      const { result, ranCell, out } = runGuard("upgrade_cell_rollback", cell.stop, {
+        UPGRADE_CELLS: "skip",
+        UPGRADE_CELLS_SINCE: "9f8e7d6c",
+        SLOT: cell.slot,
+        SHAPE: cell.shape,
+        ORBIT_UPGRADE_SLOT_LATEST_1: cell.version,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(ranCell, "the job went on past the guard").toBe(false);
+      expect(out).toContain(`upgrade-cell SKIP version=${cell.version} shape=rollback ${SKIP_REASON("9f8e7d6c")}`);
+    });
+
+    // #2113 (Done-when 3): the latest-3 rollback cell skips with its own slot's release.
+    it("upgrade_cell_rollback: UPGRADE_CELLS=skip on SLOT=latest-3 names latest-3's release, not latest-1's (#2113)", () => {
+      const cell = CELLS.upgrade_cell_rollback;
+      const { result, ranCell, out } = runGuard("upgrade_cell_rollback", cell.stop, {
+        UPGRADE_CELLS: "skip",
+        UPGRADE_CELLS_SINCE: "9f8e7d6c",
+        SLOT: "latest-3",
+        SHAPE: "rollback",
+        ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.10",
+        ORBIT_UPGRADE_SLOT_LATEST_3: "v0.3.8",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(ranCell, "the job went on past the guard").toBe(false);
+      expect(out).toContain(`upgrade-cell SKIP version=v0.3.8 shape=rollback ${SKIP_REASON("9f8e7d6c")}`);
     });
 
     it("upgrade_cell: a slot with no tag prints version=-", () => {
@@ -2672,7 +2779,7 @@ describe("upgrade matrix wiring (#1665)", () => {
     });
 
     const NOT_SKIP = { "unset": undefined, "empty": "", run: "run", SKIP: "SKIP", Skip: "Skip", "skip with a space": "skip ", skipped: "skipped", "true": "true", "0": "0" };
-    it.each(UPGRADE_JOBS)("%s: any value but exactly 'skip' runs the cell", (name) => {
+    it.each(CELL_JOBS)("%s: any value but exactly 'skip' runs the cell", (name) => {
       for (const [label, value] of Object.entries(NOT_SKIP)) {
         const environment = { UPGRADE_CELLS_SINCE: "abc123", SLOT: "latest-1", SHAPE: "plain", ORBIT_UPGRADE_SLOT_LATEST_1: "v0.3.6" };
         if (value !== undefined) environment.UPGRADE_CELLS = value;
@@ -2876,7 +2983,9 @@ describe("upgrade matrix wiring (#1665)", () => {
  * (INSTALLER_SCRIPTS is private), so the gate's list is tested through it.
  */
 describe("upgrade cells on merge requests into dev (#1752)", () => {
-  const UPGRADE_JOBS = ["upgrade_cell", "upgrade_cell_launcher"];
+  const UPGRADE_JOBS = ["upgrade_cell", "upgrade_cell_two_hop", "upgrade_cell_launcher", "upgrade_cell_rollback"];
+  // The jobs that start on a dev merge request, through the shared anchor (#1987, #2020, #2113).
+  const DEV_MR_JOBS = ["upgrade_cell", "upgrade_cell_two_hop", "upgrade_cell_rollback"];
   const ANCHOR = "upgrade_cell_paths";
 
   const blockOfJob = (name) => {
@@ -2927,7 +3036,7 @@ describe("upgrade cells on merge requests into dev (#1752)", () => {
   // A concrete path a glob matches.
   const sampleOf = (glob) => glob.replace(/\*\*\//gu, "deep/").replace(/\*\*/gu, "deep/x").replace(/\*/gu, "x").replace(/\?/gu, "x");
 
-  it.each(["upgrade_cell"])("%s: a rule for merge requests into dev with changes: paths from the shared anchor, compared to dev", (name) => {
+  it.each(DEV_MR_JOBS)("%s: a rule for merge requests into dev with changes: paths from the shared anchor, compared to dev", (name) => {
     const rule = devRule(name);
     expect(rule).toMatch(/^ {4}- if: .*\$CI_PIPELINE_SOURCE == "merge_request_event"/mu);
     expect(rule).toMatch(/\$CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"/u);
@@ -2937,7 +3046,7 @@ describe("upgrade cells on merge requests into dev (#1752)", () => {
     expect(rule).not.toMatch(/when: never/u);
   });
 
-  it.each(["upgrade_cell"])("%s: the dev rule comes after .batch_intake_skip, so batch intake still runs no cells", (name) => {
+  it.each(DEV_MR_JOBS)("%s: the dev rule comes after .batch_intake_skip, so batch intake still runs no cells", (name) => {
     const entries = ruleEntries(name);
     const skip = entries.findIndex((entry) => /^ {4}- \*batch_intake_skip\s*$/u.test(entry));
     expect(skip, `${name} keeps *batch_intake_skip`).toBeGreaterThan(-1);
@@ -2970,11 +3079,14 @@ describe("upgrade cells on merge requests into dev (#1752)", () => {
     expect(ruleEntries("upgrade_cell_launcher").some((entry) => /== "dev"/u.test(entry))).toBe(false);
   });
 
-  it("defines the path list once, as an anchor, and upgrade_cell alone uses it by alias, not by copy", () => {
+  // #1987 (owner, answer 4a): the rollback cell runs on upgrade_cell's gate, so it is the second user.
+  it("defines the path list once, as an anchor, and only upgrade_cell, upgrade_cell_two_hop and upgrade_cell_rollback use it, by alias, not by copy", () => {
     anchorGlobs();
     expect(gitlabCi.match(new RegExp(`&${ANCHOR}\\b`, "gu"))).toHaveLength(1);
-    expect(gitlabCi.match(new RegExp(`\\*${ANCHOR}\\b`, "gu"))).toHaveLength(1);
-    expect(blockOfJob("upgrade_cell")).toMatch(new RegExp(`paths: \\*${ANCHOR}\\b`, "u"));
+    expect(gitlabCi.match(new RegExp(`\\*${ANCHOR}\\b`, "gu"))).toHaveLength(3);
+    for (const name of ["upgrade_cell", "upgrade_cell_two_hop", "upgrade_cell_rollback"]) {
+      expect(blockOfJob(name), name).toMatch(new RegExp(`paths: \\*${ANCHOR}\\b`, "u"));
+    }
   });
 
   it("lists the cell's own files and the launcher pin, and not unrelated paths", () => {
@@ -3572,6 +3684,7 @@ describe("integration builds a missing web artefact (#1853)", () => {
 describe("nightly browser slots and starved-run messages (#1921)", () => {
   const SLOT_OF = {
     rig_webkit: "rig-slot-webkit",
+    rig_webkit_phone: "rig-slot-webkit",
     film_webkit: "rig-slot-webkit",
     rig_chromium: "rig-slot-chromium",
     rig_firefox: "rig-slot-chromium",
@@ -3591,9 +3704,10 @@ describe("nightly browser slots and starved-run messages (#1921)", () => {
     expect([...names].sort()).toEqual(["rig-slot-chromium", "rig-slot-webkit"]);
   });
 
-  it("shares one slot between rig_webkit and film_webkit and the other between the other four", () => {
+  it("shares one slot between rig_webkit, rig_webkit_phone and film_webkit and the other between the other four", () => {
     expect(groupOf("rig_webkit")).toBeDefined();
     expect(groupOf("film_webkit")).toBe(groupOf("rig_webkit"));
+    expect(groupOf("rig_webkit_phone")).toBe(groupOf("rig_webkit"));
     const other = ["rig_chromium", "rig_firefox", "screens_chromium", "pocket_measure"].map(groupOf);
     expect(new Set(other).size).toBe(1);
     expect(other[0]).toBeDefined();
