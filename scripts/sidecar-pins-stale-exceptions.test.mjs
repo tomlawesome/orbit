@@ -361,6 +361,7 @@ describe("sidecar pins: stale-package exceptions on the packages axis (#1950)", 
         indexDigest: `sha256:${"8".repeat(64)}`,
         platformDigest: `sha256:${"9".repeat(64)}`,
       }),
+      tagPublishedAt: async () => "2000-01-01T00:00:00Z",
       simulatePackages: async () => APK(LIBXML2),
       today: TODAY,
     });
