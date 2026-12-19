@@ -1324,3 +1324,19 @@ timeout on this one case rather than a global raise.
 ## tests/integration/document-upload-stream.test.ts "one upload in a warmed process raises its peak memory by less than the document's base64 size (#1567) > holds under ceil(size / 3) * 4 bytes for a warm upload"
 
 - 2026-12-12 · !1591 batch-a 3863688298 · pipeline 7300 / integration 2/5 · the upload was refused (`document.inspection state=blocked reason=processing_interrupted`, after 5018 ms: "The file couldn't be uploaded") on a loaded runner. The same file passed at 3863688298 run alone on this host (scripts/test-integration.mjs, exit 0). First sighting.
+
+## scripts/install.update-resume-consent-2034.test.mjs "a resumed run on a terminal asks once, after the two lines (#2034, point 2.3)": "ORBIT_FINISH_ROLLBACK=yes with a terminal" and "ORBIT_CONFIGURE_PROMPTS=machine with a terminal"
+
+- 2026-12-15 · !1608 0bd3ddc79 · pipeline 7561 / fast 4/5 (job 90265, retried as 90416) · both killed by the 20 s silence watchdog (`runInstallOnTerminal: the pty child produced no output for 20000ms`) during the rollback, on a loaded runner; the file took 1248 s. First sighting.
+
+## src/lib/restore-engine.interruption.test.ts "SIGKILL after database-restored: journal/checkpoint survive, and --recover always restores the original state > leaves a durable journal (state=database-restored) and self-verified checkpoint, then recovers"
+
+- 2026-12-15 · !1608 0bd3ddc79 · pipeline 7561 / fast 4/5 (job 90265, retried as 90416) · `runRehearsal: the child produced no output for 20000ms` after `outcome=recovered`, on a loaded runner. First sighting.
+
+## Browser rig jobs hit the 15-minute job limit on a loaded runner (host)
+
+- 2026-12-15 · dev f6342912d · nightly pipeline 7567 / rig_chromium 1/3 (job 90478, retried as 90611) and rig_firefox 2/2 (job 90482, retried as 90612) · `execution took longer than 15m0s`, tests failing only as the job ran out of time; both passed on retry. First sighting.
+
+## web/tests/rig/v19-axe-sweep.spec.js:209 "the signed-in v19 sweep › /home with an item's drawer open, its preview up, then its chooser up, has no automated WCAG A/AA violations" — rig-webkit-desktop
+
+- 2026-12-15 · dev f6342912d · nightly pipeline 7567 / rig_webkit 2/4 (job 90484, retried as 90613) · failed both attempts, on a loaded runner; passed on the job retry. First sighting in WebKit; the same test has flaked in rig-firefox and rig-desktop (Chromium), above.
