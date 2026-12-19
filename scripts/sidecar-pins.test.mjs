@@ -355,6 +355,8 @@ describe("sidecar pins: axis 1, has the tag moved", () => {
       resolveTag: resolverFor({
         "postgres:18-alpine": { indexDigest: MOVED_INDEX, platformDigest: MOVED_DIGEST },
       }),
+      // A rebuild old enough to count as moved, without asking the registry (#2121).
+      tagPublishedAt: async () => "2000-01-01T00:00:00Z",
       today: TODAY,
     });
 
@@ -940,6 +942,7 @@ describe("sidecar pins: the check command", () => {
         resolveTag: resolverFor({
           "postgres:18-alpine": { indexDigest: MOVED_INDEX, platformDigest: MOVED_DIGEST },
         }),
+        tagPublishedAt: async () => "2000-01-01T00:00:00Z",
         write: (line) => output.push(line),
         writeError: (line) => output.push(line),
       },
