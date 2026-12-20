@@ -38,6 +38,15 @@
   },
   "customManagers": [
     {
+      "description": "The CI chunk jobs (#2128) pin their node, docker dind and postgres images by tag and digest in scripts/ci/chunks-jobs.template.yml, which scripts/ci/chunks-jobs.mjs copies into the generated ci/chunks-jobs.yml. Both files are read here so a bump moves the source and the copy in one proposal; `node scripts/ci/chunks-jobs.mjs --check` fails if they disagree. ci/test-image/Dockerfile's FROM is read by the dockerfile manager.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^scripts/ci/chunks-jobs\\.template\\.yml$/", "/^ci/chunks-jobs\\.yml$/"],
+      "matchStrings": [
+        "name: (?<depName>[a-z][^\\s:@]*):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
       "description": "The pipeline pins its job images in the top-level variables block -- NODE_IMAGE, PLAYWRIGHT_IMAGE, POSTGRES_IMAGE -- and the jobs reference them as $NODE_IMAGE. The gitlabci manager reads image: and services: keys, so it sees the references and never the pins. This reads the pins. TRIVY_IMAGE is out of reach on purpose: it is pinned by digest with no tag, so there is no version to compare against, and .github/supply-chain-policy.json's scanner entry carries its review date instead. These pins are plain Docker Hub names (node:22-bookworm), which the runners' image cache mirrors without a prefix (#1510), so one matchString reads them; its first character may not be $, so a pin that starts with a cache variable is left to the PLAYWRIGHT_IMAGE manager below (RE2, which Renovate uses, has no lookahead, #1218).",
       "customType": "regex",
       "managerFilePatterns": ["/^\\.gitlab-ci\\.yml$/"],

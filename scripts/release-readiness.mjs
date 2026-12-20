@@ -70,7 +70,13 @@ export const MAIN_CHECKS = Object.freeze([
  * reach; the fast gates need a dev pipeline with exactly the source tree.
  */
 export const BROWSER_GATES = Object.freeze(["screens_chromium", "smoke"]);
-export const FAST_GATES = Object.freeze(["fast", "fast_coverage"]);
+// The node chunk jobs that replaced `fast` (#2128): every `.chunk_node` job in
+// ci/chunks-jobs.yml. An empty list would pass the gate on nothing, so it throws.
+const NODE_CHUNKS = [
+  ...readFileSync(join(SCRIPTS_DIR, "..", "ci", "chunks-jobs.yml"), "utf8").matchAll(/^"([^"]+)":\n {2}extends: \.chunk_node$/gmu),
+].map((m) => m[1]);
+if (NODE_CHUNKS.length === 0) throw new Error("release-readiness: ci/chunks-jobs.yml names no .chunk_node job");
+export const FAST_GATES = Object.freeze([...NODE_CHUNKS, "fast_coverage"]);
 export const SLOW_GATES = Object.freeze([...BROWSER_GATES, ...FAST_GATES]);
 // Time limits (#1860 review): a hung registry, API or script fails its check.
 export const SCRIPT_TIMEOUT_MS = 10 * 60 * 1000;

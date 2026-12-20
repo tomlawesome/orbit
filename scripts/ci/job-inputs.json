@@ -24,12 +24,16 @@
     "`pipelineOwned` names the paths that axis owns. A job marked",
     "`definitionCoversPipeline` reaches them only through its own definition, so",
     "they leave its checkout axis and a change to one job's YAML reruns that job",
-    "and nothing else. `fast`, `fast_coverage`, `fast_checks` and `fast_docker` are not marked:",
+    "and nothing else. `fast_coverage` and `fast_checks` are not marked:",
     "their suites read the whole pipeline file and every ci script, so for them",
     "those paths stay in the checkout axis and any CI edit still reruns them.",
     "`artefact` names the thing under test whose identity the key also carries.",
     "`image` means the image content ID build_image computes; a job with no",
-    "`artefact` is keyed on the source alone."
+    "`artefact` is keyed on the source alone.",
+    "The chunk jobs (ci/chunks-jobs.yml, #2128) that replaced `fast`, `fast_docker`",
+    "and `integration` have no entry: this machinery keys top-level jobs of",
+    ".gitlab-ci.yml only, and a chunk's inputs are its `inputs.paths` in",
+    "ci/chunks-manifest.yml, which step 3 of the chunks pilot compares instead."
   ],
   "definition": [
     "scripts/ci/job-inputs.json",
@@ -82,12 +86,6 @@
     ]
   },
   "jobs": {
-    "fast": {
-      "deny": [
-        "@source_only"
-      ],
-      "shards": 5
-    },
     "fast_coverage": {
       "deny": [
         "@source_only",
@@ -98,17 +96,6 @@
       "deny": [
         "@source_only"
       ]
-    },
-    "fast_docker": {
-      "deny": [
-        "@source_only",
-        "web/**"
-      ]
-    },
-    "integration": {
-      "deny": [],
-      "definitionCoversPipeline": true,
-      "shards": 5
     },
     "rig_chromium": {
       "deny": [],
