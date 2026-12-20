@@ -2329,7 +2329,9 @@
       "locations": [
         "docker-compose.yml",
         "scripts/test-integration.mjs",
-        ".gitlab-ci.yml"
+        ".gitlab-ci.yml",
+        "ci/chunks-jobs.yml",
+        "scripts/ci/chunks-jobs.template.yml"
       ],
       "source": "https://github.com/docker-library/postgres",
       "registry": "https://hub.docker.com/_/postgres",
@@ -2395,7 +2397,10 @@
     {
       "reference": "node:22-bookworm@sha256:de636e50060a9908cf40a20a50d027ed74a99b2e31d2635f3b13e9e4e5e97e74",
       "locations": [
-        ".gitlab-ci.yml"
+        ".gitlab-ci.yml",
+        "ci/chunks-jobs.yml",
+        "ci/test-image/Dockerfile",
+        "scripts/ci/chunks-jobs.template.yml"
       ],
       "reason": "CI job image (NODE_IMAGE); ships nothing to operators. A `_IMAGE:` pin in .gitlab-ci.yml, which Renovate's CI-variables regex (renovate.json) proposes updates for; not watched by sidecar-pins."
     },
@@ -2444,7 +2449,9 @@
     {
       "reference": "docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659",
       "locations": [
-        ".gitlab-ci.yml"
+        ".gitlab-ci.yml",
+        "ci/chunks-jobs.yml",
+        "scripts/ci/chunks-jobs.template.yml"
       ],
       "reason": "CI Docker-in-Docker service for the image-building jobs; ships nothing to operators. Pinned under an `image:`/`services:` key in .gitlab-ci.yml, which Renovate's gitlabci manager proposes updates for; not watched by sidecar-pins."
     },
