@@ -723,7 +723,7 @@ const SCREENS = [
     path: "/settings",
     /* owned (owner, 2026-11-05): the built screen at d316a3df was approved,
        with round 6 L's Planets group, which design/v19/settings.html does
-       not draw (#1461). Compared with its own baseline from here on. */
+       not draw (#1461). Compared with its own baseline from here on. Moved on purpose: the example sky with the sun "Example home", the longer warning text, sky left and rows right (owner 52a, #2078), and "key date" for "due date" (61a, #2087). Re-baselined (#2125). */
     stage: "owned",
     mockup: "/design/v19/settings.html",
     /* Settled once the helm has its pack cards — the data arrives client-side. */
@@ -1375,7 +1375,7 @@ async function captureAppOnce(page, screen) {
 
 // Out of date since these screens changed on purpose (2026-12-09..11); quarantined
 // for v0.3.11 (owner 95a, #2125): they run and report but do not block.
-const QUARANTINED = new Set(["notfound mockup", "notfound baseline", "settings baseline", "administration baseline"]);
+const QUARANTINED = new Set(["notfound mockup", "notfound baseline", "administration baseline"]);
 /** @param {string} name @param {"mockup" | "baseline"} kind */
 const quarantine = (name, kind) => (QUARANTINED.has(`${name} ${kind}`) ? { tag: "@quarantine" } : {});
 
