@@ -82,6 +82,7 @@ type PreviewWorker = { runPreviewWorkerOnce(): Promise<unknown> };
 const PREVIEW_JOBS_MODULE = "@/server/document-maintenance/preview-jobs";
 
 async function previewWorker(): Promise<PreviewWorker> {
+  // chunk-inputs: src/server/document-maintenance/preview-jobs.ts
   return await import(/* @vite-ignore */ PREVIEW_JOBS_MODULE) as PreviewWorker;
 }
 

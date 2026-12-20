@@ -55,6 +55,7 @@ afterEach(() => {
    name instead of stopping the whole file. */
 const BACKFILL_MODULE = "@/server/document-maintenance/imap-attachment-hash-backfill";
 async function backfill(limit?: number): Promise<number> {
+  // chunk-inputs: src/server/document-maintenance/imap-attachment-hash-backfill.ts
   const module = await import(/* @vite-ignore */ BACKFILL_MODULE) as { backfillImapAttachmentHashes: (limit?: number) => Promise<number> };
   return module.backfillImapAttachmentHashes(limit);
 }

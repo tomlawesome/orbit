@@ -45,6 +45,7 @@ async function main() {
   });
   const root = resolve(values.root);
   const summary = JSON.parse(readFileSync(resolve(values.summary), "utf8"));
+  // chunk-inputs: supply-chain/coverage-floors.mjs
   const { floors, headroom } = await import(pathToFileURL(resolve(values.floors)).href);
   if (!floors || typeof floors !== "object" || typeof headroom !== "number") {
     throw new Error("floors module must export `floors` and numeric `headroom`");

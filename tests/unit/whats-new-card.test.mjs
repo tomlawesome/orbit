@@ -318,6 +318,7 @@ describe("the card waits while the first-run film is showing (#1618)", () => {
 describe("the All release notes destination is one constant (#1618, #1713)", () => {
   it("exports RELEASE_NOTES_HREF as About's release-notes section, and the link uses it", async () => {
     const compiled = await page.build(join(web, "src", CARD));
+    // chunk-inputs: web/src/lib/whats-new/WhatsNew.svelte
     const module = await import(/* @vite-ignore */ compiled);
     /* Decided in #1618 note 52485: the About page's release-notes section (#1713). */
     expect(module.RELEASE_NOTES_HREF).toBe("/about#release-notes");

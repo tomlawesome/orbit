@@ -29,6 +29,7 @@ type RetentionModule = {
   ARCHIVE_KEEP_PER_HOUSEHOLD_DEFAULT: number;
 };
 const RETENTION_MODULE = "@/server/archive-retention";
+// chunk-inputs: src/server/archive-retention.ts
 const retention = async () => (await import(/* @vite-ignore */ RETENTION_MODULE)) as RetentionModule;
 
 type Triple = { retentionHours: number; keepPerHousehold: number; maxTotalBytes: number };

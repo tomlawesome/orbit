@@ -369,6 +369,7 @@ describe("coverage-floor-check.mjs", () => {
 
 describe("supply-chain/coverage-floors.mjs", () => {
   it("loads, has headroom 5, and every entry has exactly four integer metrics in 0..100", async () => {
+    // chunk-inputs: supply-chain/coverage-floors.mjs
     const mod = await import(pathToFileURL(realFloorsPath).href);
     assert.equal(mod.headroom, 5);
     assert.ok(mod.floors && typeof mod.floors === "object");

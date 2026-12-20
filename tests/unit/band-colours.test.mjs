@@ -38,6 +38,7 @@ const EXPECTED = {
 describe("#1341: BAND_VAR in lib/data/bands.js", () => {
   it("exports exactly the six bands with the agreed tokens", async () => {
     expect(existsSync(BANDS)).toBe(true);
+    // chunk-inputs: web/src/lib/data/bands.js
     const mod = await import(BANDS);
     expect(mod.BAND_VAR).toEqual(EXPECTED);
     expect(Object.keys(mod.BAND_VAR).sort()).toEqual(Object.keys(EXPECTED).sort());

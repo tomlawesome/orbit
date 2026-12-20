@@ -174,5 +174,6 @@ export async function loadRoute(family: string): Promise<Record<string, RouteHan
     `../../../web/src/routes/api/${family}/+server.js`,
     import.meta.url,
   ).href;
+  // chunk-inputs: web/src/routes/api/**/+server.js
   return (await import(/* @vite-ignore */ specifier)) as Record<string, RouteHandler>;
 }

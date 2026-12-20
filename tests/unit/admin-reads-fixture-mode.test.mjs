@@ -42,6 +42,10 @@ const ROUTES = {
 const event = (path) => ({ cookies: {}, request: new Request(`http://localhost${path}`) });
 
 async function answer(route, path) {
+  // chunk-inputs: web/src/routes/api/admin/health/+server.js
+  // chunk-inputs: web/src/routes/api/admin/documents/health/+server.js
+  // chunk-inputs: web/src/routes/api/admin/documents/rotation/+server.js
+  // chunk-inputs: web/src/routes/api/admin/recovery-bundle/+server.js
   const { GET } = await import(/* @vite-ignore */ ROUTES[route]);
   const response = await GET(event(path));
   return { response, body: await response.json() };

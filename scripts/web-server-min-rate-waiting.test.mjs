@@ -51,6 +51,7 @@ async function loadShim() {
   copyFileSync(SHIM, join(dir, "server.mjs"));
   process.env.ORIGIN = "https://orbit.example.test";
   vi.spyOn(console, "warn").mockImplementation(() => {});
+  // chunk-inputs: scripts/web-server.mjs
   await import(pathToFileURL(join(dir, "server.mjs")).href);
   const { server } = await import(pathToFileURL(join(dir, "index.js")).href);
   return server;

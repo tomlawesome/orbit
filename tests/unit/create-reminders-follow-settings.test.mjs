@@ -228,6 +228,7 @@ afterEach(() => { unmountPocket?.(); unmountPocket = null; entryForm.props = nul
 
 /** Mounts the pocket's form. `chosen` is the chips the member then sets, if they change them. */
 async function pocketSave({ chosen = /** @type {number[] | null} */ (null) } = {}) {
+  // chunk-inputs: web/src/routes/create/pocket.svelte pnpm-lock.yaml
   const { mount, unmount, flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   const { default: Pocket } = await import(/* @vite-ignore */ compiledPocket);
   const component = mount(Pocket, { target: document.body });
