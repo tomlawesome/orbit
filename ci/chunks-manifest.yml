@@ -38,6 +38,9 @@ no_tests:
   - "demo-tls/.gitignore"
   - "drizzle.config.ts"
   - "supply-chain/coverage-floors.d.mts"
+  # The chunk image's Dockerfile: it reaches a chunk through the image digest
+  # (the `image` tool), not as a file any test reads.
+  - "ci/test-image/"
 tool_commands:
   bash: "bash --version | head -n 1"
   cosign: "sed -n 's/^readonly COSIGN_VERSION=\"\\(.*\\)\"$/\\1/p' scripts/ci/ensure-cosign.sh"
