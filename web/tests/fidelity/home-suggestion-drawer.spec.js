@@ -107,7 +107,7 @@ test("review & amend: focus lands on the title, the due calendar opens beside an
   const title = page.locator('[id="r-insurance"] [data-ed="title"]');
   await expect(title).toBeFocused();
   /* The due date's calendar stands beside the drawer, as a filed item's does. */
-  await drawer.getByRole("button", { name: /^due: / }).click();
+  await drawer.getByRole("button", { name: /^key date: / }).click();
   await expect(page.locator("[data-chooser-card]")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-chooser-card]")).toHaveCount(0);
