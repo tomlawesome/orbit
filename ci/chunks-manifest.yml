@@ -216,6 +216,7 @@ chunks:
         - "Dockerfile"
         - "LICENSE"
         - "README.md"
+        - "ci/chunks-jobs.yml"
         - "compose/docker-compose.acceptance.yml"
         - "compose/docker-compose.ci-cap.yml"
         - "compose/docker-compose.demo.yml"
