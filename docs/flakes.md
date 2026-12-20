@@ -1328,3 +1328,7 @@ timeout on this one case rather than a global raise.
 ## web/tests/rig/v19-axe-sweep.spec.js:209 "the signed-in v19 sweep › /home with an item's drawer open, its preview up, then its chooser up, has no automated WCAG A/AA violations" — rig-webkit-desktop
 
 - 2026-12-15 · dev f6342912d · nightly pipeline 7567 / rig_webkit 2/4 (job 90484, retried as 90613) · failed both attempts, on a loaded runner; passed on the job retry. First sighting in WebKit; the same test has flaked in rig-firefox and rig-desktop (Chromium), above.
+
+## tests/unit/wallclock-guard-2039.test.mjs:58 "refuses page.waitForTimeout"
+
+- 2026-12-20 · fix/2119-settings-limit-clock 80b59d917 · local whole `tests/unit` run, `--maxWorkers=2`, on a busy host · timed out (once at 9.9 s); passed alone on unchanged code. First sighting.
