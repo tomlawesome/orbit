@@ -479,7 +479,6 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
   });
 
   const gates = (overrides = {}) => GATES.map((name) => ({ name, ...(overrides[name] ?? {}) }));
-  const real = (jobs = gates()) => ({ jobs });
   const idleNight = (id) => ({ id, jobs: [{ name: "classify" }, ...gates(Object.fromEntries(GATES.map((name) => [name, { log: `${OK_LOG}${LANE_SKIP}\n` }])))] });
   const failedRun = (id) => ({ id, jobs: gates({ screens_chromium: { status: "failed" } }) });
   const passingRun = (id) => ({ id, jobs: gates() });

@@ -483,7 +483,7 @@ describe("slowGates (GitLab API stubbed)", () => {
       write(dir, "docs/y.md", "# y\n");
       const c1 = commit(dir, "docs");
       write(dir, "docs/x.md", "# x\n");
-      const source = commit(dir, "more docs");
+      commit(dir, "more docs");
       // GREEN jobs get ids pipeline*100 + index: screens_chromium 0, smoke 1.
       const skipped = "skipped: dev has not moved since the last nightly browser run (#1412)\n";
       const requested = stubGitlab({
