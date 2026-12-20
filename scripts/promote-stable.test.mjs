@@ -1259,11 +1259,14 @@ describe(".gitlab-ci.yml promote_stable job", () => {
   function holds(rule, variables) {
     const condition = rule.match(/^if: (.*)$/mu)?.[1];
     if (condition === undefined) return true;
-    // Only the two shapes this job may use: `$CI_COMMIT_BRANCH == "main"` and
-    // a bare variable test. Anything else fails loudly, not silently true.
-    const equals = condition.match(/^\$(\w+) == "([^"]*)"$/u);
-    if (equals) return variables[equals[1]] === equals[2];
-    throw new Error(`promote_stable has a rule this test cannot evaluate: ${condition}`);
+    // Only one shape this job may use: `$VAR == "value"` tests joined by
+    // `&&` (#2042 adds the push-source test). Anything else fails loudly,
+    // not silently true.
+    return condition.split(" && ").every((part) => {
+      const equals = part.match(/^\$(\w+) == "([^"]*)"$/u);
+      if (!equals) throw new Error(`promote_stable has a rule this test cannot evaluate: ${condition}`);
+      return variables[equals[1]] === equals[2];
+    });
   }
 
   /** The `when:` GitLab would give the job in this pipeline, or "never". */
@@ -1280,8 +1283,11 @@ describe(".gitlab-ci.yml promote_stable job", () => {
     // The one rule that can start it is the `main` rule, and it is manual.
     expect(rules.filter((rule) => !isAlias(rule))).toHaveLength(1);
     expect(whenFor({ CI_COMMIT_BRANCH: "main", CI_PIPELINE_SOURCE: "push" })).toBe("manual");
-    // A hand-started pipeline on main is the same rule, not a second route.
-    expect(whenFor({ CI_COMMIT_BRANCH: "main", CI_PIPELINE_SOURCE: "web", PREVIEW_DIGEST: "x" })).toBe("manual");
+    // #2042: a hand-started pipeline on main cannot reach it either; values
+    // the operator may give (PREVIEW_DIGEST) go on the manual job instead.
+    for (const source of ["web", "api", "pipeline", "trigger"]) {
+      expect(whenFor({ CI_COMMIT_BRANCH: "main", CI_PIPELINE_SOURCE: source, PREVIEW_DIGEST: "x" })).toBe("never");
+    }
     expect(job).not.toContain("$VERSION");
   });
 
@@ -1332,7 +1338,7 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
   // blocked release still in releases mapped to its stop; null leaves it out.
   function manifestWith(updateFrom, omitField = false, blockedFrom = {}) {
     const path = join(mkdtempSync(join(tmpdir(), "promote-stable-manifest-")), "orbit-release-manifest.json");
-    const manifest = { schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: PREVIEW_DIGEST, releases: UPDATE_TAGS };
+    const manifest = { schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, image: { digest: PREVIEW_DIGEST }, releases: UPDATE_TAGS };
     if (!omitField) manifest.updateFrom = updateFrom;
     if (blockedFrom !== null) manifest.blockedFrom = blockedFrom;
     writeFileSync(path, JSON.stringify(manifest));
@@ -1467,7 +1473,7 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
   });
 
   it("#2102: the branch-ref path takes the manifest from ?job=record_image and its .sig from ?job=sign_evidence", () => {
-    const body = JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: PREVIEW_DIGEST, releases: UPDATE_TAGS, updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT), blockedFrom: {} });
+    const body = JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, image: { digest: PREVIEW_DIGEST }, releases: UPDATE_TAGS, updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT), blockedFrom: {} });
     const { result, calls } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined, STUB_MANIFEST_BODY: body } });
     expect(result.status, result.stderr).toBe(0);
     const all = calls().filter((call) => call[0] === "curl").map((call) => call.find((part) => part.startsWith("http")) ?? "");
@@ -1478,7 +1484,7 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
 
   // #2102 D-F8: the hotfix lookup passes PREVIEW_DIGEST on, as publish-channel.sh does.
   it("#2102: a hotfix skips a newer pipeline whose record_image manifest names another digest and promotes from the one that matches", () => {
-    const manifest = (imageDigest) => JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: "v1.3.1", imageDigest, releases: UPDATE_TAGS, updateFrom: ["v1.3.0"], blockedFrom: {} });
+    const manifest = (digest) => JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: "v1.3.1", image: { digest }, releases: UPDATE_TAGS, updateFrom: ["v1.3.0"], blockedFrom: {} });
     const { result, calls } = run({
       labelSourceBranch: "hotfix/1.3.1",
       labelVersion: "v1.3.1",
@@ -1536,7 +1542,7 @@ describe("scripts/ci/promote-stable.sh update-path cross-check (#1667)", () => {
 
   it("tells the reader who cannot re-run record_image that the tested build's manifest can be given through ORBIT_RELEASE_MANIFEST", () => {
     // The downloaded manifest does not name the digest being promoted (preview has moved on).
-    const body = JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, imageDigest: OTHER_DIGEST, releases: UPDATE_TAGS, updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT), blockedFrom: {} });
+    const body = JSON.stringify({ schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1", version: VERSION, image: { digest: OTHER_DIGEST }, releases: UPDATE_TAGS, updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT), blockedFrom: {} });
     const { result } = run({ stableTags: UPDATE_TAGS.join("\n"), env: { ORBIT_PROMOTE_SKIP_UPDATE_PATH: undefined, STUB_MANIFEST_BODY: body } });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("is for another build");
@@ -1688,20 +1694,20 @@ describe("main at a merge of a merge (#2066)", () => {
 });
 
 // #2097: promote-stable.sh verifies the release manifest's signature, then
-// requires its imageDigest to equal PREVIEW_DIGEST exactly.
+// requires its image.digest to equal PREVIEW_DIGEST exactly (#2126).
 describe("scripts/ci/promote-stable.sh verifies the release manifest's signature (#2097)", () => {
   const manifestBody = (over = {}) =>
     JSON.stringify({
       schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1",
       version: VERSION,
-      imageDigest: PREVIEW_DIGEST,
+      image: { digest: PREVIEW_DIGEST },
       releases: UPDATE_TAGS,
       updateFrom: UPDATE_TAGS.slice(0, UPGRADE_FROM_COUNT),
       blockedFrom: {},
       ...over,
     });
-  // The right digest appears in the file, but not as imageDigest.
-  const decoyBody = () => manifestBody({ imageDigest: OTHER_DIGEST, notes: `built from ${PREVIEW_DIGEST}` });
+  // The right digest appears in the file, but not as image.digest.
+  const decoyBody = () => manifestBody({ image: { digest: OTHER_DIGEST }, notes: `built from ${PREVIEW_DIGEST}` });
   const given = (body, { sig = true } = {}) => {
     const path = join(mkdtempSync(join(tmpdir(), "promote-stable-given-")), "orbit-release-manifest.json");
     writeFileSync(path, body);
@@ -1744,7 +1750,7 @@ describe("scripts/ci/promote-stable.sh verifies the release manifest's signature
   const verifyCalls = (calls) => calls().filter((call) => call[0] === "verify-manifest");
 
   describe.each(["branch", "hotfix", "given"])("the %s path", (name) => {
-    it("good signature and matching imageDigest: verifies manifest and <manifest>.sig, then promotes", () => {
+    it("good signature and matching image.digest: verifies manifest and <manifest>.sig, then promotes", () => {
       const { result, calls, path } = go(name, manifestBody());
       expect(result.status, result.stderr).toBe(0);
       const v = verifyCalls(calls);
@@ -1776,7 +1782,7 @@ describe("scripts/ci/promote-stable.sh verifies the release manifest's signature
       expect(promoted(calls)).toBe(false);
     });
 
-    it("imageDigest differs from PREVIEW_DIGEST though PREVIEW_DIGEST is elsewhere in the file: refuses naming both", () => {
+    it("image.digest differs from PREVIEW_DIGEST though PREVIEW_DIGEST is elsewhere in the file: refuses naming both", () => {
       const { result, calls } = go(name, decoyBody());
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain(PREVIEW_DIGEST);
@@ -1784,8 +1790,8 @@ describe("scripts/ci/promote-stable.sh verifies the release manifest's signature
       expect(promoted(calls)).toBe(false);
     });
 
-    it("a manifest with no imageDigest field: refuses", () => {
-      const { result, calls } = go(name, manifestBody({ imageDigest: undefined, notes: PREVIEW_DIGEST }));
+    it("a manifest with no image.digest field: refuses", () => {
+      const { result, calls } = go(name, manifestBody({ image: undefined, notes: PREVIEW_DIGEST }));
       expect(result.status).not.toBe(0);
       expect(promoted(calls)).toBe(false);
     });
