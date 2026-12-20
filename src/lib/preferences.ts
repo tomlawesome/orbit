@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { sectionAccents, sectionIcons } from "./domain";
+import { MAX_SECTIONS_PER_HOUSEHOLD, sectionAccents, sectionIcons } from "./domain";
 
 export const textSizes = ["standard", "comfortable", "large", "extra-large"] as const;
 export type TextSize = (typeof textSizes)[number];
@@ -105,6 +105,8 @@ export const themePreferenceSchema = z.object({
   planetSize: z.enum(planetSizes).default("cost"),
   /** #1463: "not now" on the one-time importance pass; for good, on every device. */
   importanceOfferDismissed: z.boolean().default(false),
+  /** #1508: when an administrator dismissed the "No recovery bundle exported" line, as an ISO time. */
+  recoveryBundleWarningDismissedAt: z.iso.datetime().optional(),
 });
 
 export type ThemePreference = z.infer<typeof themePreferenceSchema>;
@@ -124,6 +126,7 @@ export const themePreferenceUpdateSchema = z.object({
   skyDriver: z.enum(skyDrivers).optional(),
   planetSize: z.enum(planetSizes).optional(),
   importanceOfferDismissed: z.boolean().optional(),
+  recoveryBundleWarningDismissedAt: z.iso.datetime().optional(),
 });
 
 /**
@@ -257,7 +260,7 @@ export const sectionPreferenceSchema = z.array(z.object({
   icon: z.enum(sectionIcons),
   accent: z.enum(sectionAccents),
   visible: z.boolean(),
-})).max(12).superRefine((sections, context) => {
+})).max(MAX_SECTIONS_PER_HOUSEHOLD).superRefine((sections, context) => {
   if (new Set(sections.map((section) => section.id)).size !== sections.length) {
     context.addIssue({ code: "custom", message: "Section identifiers must be unique" });
   }

@@ -4,6 +4,7 @@ import {
   constants,
   copyFileSync,
   fchmodSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -49,6 +50,29 @@ export const SECURE_FILE_MODE = 0o600;
 /** mktemp -d "./.orbit-install-staging.XXXXXX" prefix (install.sh:1398). */
 export const STAGING_DIRECTORY_PREFIX = ".orbit-install-staging.";
 
+/**
+ * #1988 ruling Q: the copy of the originals is made under this name inside
+ * `rollback/` and renamed `original` only once whole, so `rollback/original`,
+ * where it exists, is whole. Nothing reads a folder under this name.
+ */
+export const PARTIAL_ORIGINAL_DIRECTORY = "original.partial";
+
+/**
+ * #2010: the completion sign, an empty file written in `rollback/` after the
+ * rename of `original.partial` to `original` and before the first managed
+ * path is written. A `rollback/original` with no sign beside it was made by
+ * an older release (or stopped before the sign) and may be incomplete, so it
+ * is never restored from.
+ */
+export const ORIGINAL_WHOLE_SIGN = "original.whole";
+
+export interface BeginOptions {
+  /** Test hook (#1988 ruling Q): runs after each managed path is copied, with the count copied so far. */
+  afterPathCopied?: (copied: number) => void;
+  /** Test hook (#2010): runs after the rename to rollback/original and the flush of rollback/, before the sign is written. */
+  beforeSign?: () => void;
+}
+
 export type ManagedPathType = "file" | "directory";
 
 export interface ManagedPath {
@@ -61,6 +85,7 @@ export type InstallTransactionRefusalCode =
   | "unsafe-final-type"
   | "unsafe-backup-source"
   | "staging-directory-unavailable"
+  | "unsafe-keep-destination"
   | "locked";
 
 /**
@@ -202,6 +227,27 @@ function copyPreservingMode(sourceAbsolute: string, destinationAbsolute: string)
   );
 }
 
+/** fsync one file or folder (opened read-only; a folder's entries are flushed by its own fsync). */
+function flushPath(absolutePath: string): void {
+  const descriptor = openSync(absolutePath, constants.O_RDONLY);
+  try {
+    fsyncSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+/** fsync every file and folder under `root`, `root` itself last. Links are never followed (the copy holds none). */
+function flushTree(root: string): void {
+  for (const entry of readdirSync(root)) {
+    const absolute = join(root, entry);
+    const stat = lstatSync(absolute);
+    if (stat.isDirectory()) flushTree(absolute);
+    else if (stat.isFile()) flushPath(absolute);
+  }
+  flushPath(root);
+}
+
 /** mkdir -p below `root`, handing each directory it creates to the host operator. */
 function makeParentDirectories(root: string, directory: string): void {
   if (directory === root || existsAsAnyType(directory)) return;
@@ -260,12 +306,12 @@ export class InstallTransaction {
    * before marking the transaction active (#49) — mirrors
    * install.sh:1395-1439 in order, with the lock as the new first step.
    */
-  static begin(targetDir: string, managedPaths: readonly ManagedPath[]): InstallTransaction {
+  static begin(targetDir: string, managedPaths: readonly ManagedPath[], options: BeginOptions = {}): InstallTransaction {
     const releaseLock = acquireDeployLock(targetDir, "orbit install/update");
+    let stagingDir: string | undefined;
     try {
       preflightManagedPaths(targetDir, managedPaths);
 
-      let stagingDir: string;
       try {
         stagingDir = mkdtempSync(join(targetDir, STAGING_DIRECTORY_PREFIX));
       } catch (error) {
@@ -279,36 +325,75 @@ export class InstallTransaction {
 
       const transaction = new InstallTransaction(targetDir, stagingDir, managedPaths);
       transaction.releaseLock = releaseLock;
-      transaction.prepareRollbackArea();
+      transaction.prepareRollbackArea(options.afterPathCopied, options.beforeSign);
       transaction.active = true;
       return transaction;
     } catch (error) {
+      // #1988 ruling Q: nothing was written to a managed path yet, so a
+      // failure inside the start (a refused copy source, any error) removes
+      // the staging folder it made before the lock is released; left
+      // behind, it would read as an interrupted copy.
+      if (stagingDir !== undefined) {
+        try {
+          rmSync(stagingDir, { recursive: true, force: true });
+        } catch {
+          /* the refusal below still names the cause */
+        }
+      }
       releaseLock();
       throw error;
     }
   }
 
-  // prepare_rollback_area (install.sh:1372-1393).
-  private prepareRollbackArea(): void {
+  // prepare_rollback_area (install.sh:1372-1393). #1988 ruling Q: the copy
+  // is made in rollback/original.partial; after the last managed path every
+  // file and folder copied is flushed, the folder is renamed
+  // rollback/original by one rename, and rollback/ is flushed. Only then is
+  // the transaction active and the first file written, so a path missing
+  // from rollback/original was missing before. #2010: then the sign
+  // rollback/original.whole is created (empty, mode 600, owned as the folder
+  // beside it), flushed, and rollback/ flushed again, so a copy is trusted
+  // only with its sign.
+  private prepareRollbackArea(afterPathCopied?: (copied: number) => void, beforeSign?: () => void): void {
+    const partialDir = join(this.rollbackDir, PARTIAL_ORIGINAL_DIRECTORY);
     mkdirSync(this.rollbackDir);
     applyHostOwnership(this.rollbackDir);
     chmodSync(this.rollbackDir, SECURE_DIRECTORY_MODE);
-    mkdirSync(this.originalDir);
-    applyHostOwnership(this.originalDir);
-    chmodSync(this.originalDir, SECURE_DIRECTORY_MODE);
+    mkdirSync(partialDir);
+    applyHostOwnership(partialDir);
+    chmodSync(partialDir, SECURE_DIRECTORY_MODE);
 
+    let copied = 0;
     for (const managed of this.managedPaths) {
       const absolute = join(this.targetDir, managed.path);
       const present = existsAsAnyType(absolute);
       this.managedWasPresent.set(managed.path, present);
       if (!present) continue;
 
-      const backupPath = join(this.originalDir, managed.path);
+      const backupPath = join(partialDir, managed.path);
       const backupParent = dirname(backupPath);
-      makeParentDirectories(this.originalDir, backupParent);
+      makeParentDirectories(partialDir, backupParent);
       chmodSync(backupParent, SECURE_DIRECTORY_MODE);
       copyPreservingMode(absolute, backupPath);
+      copied += 1;
+      afterPathCopied?.(copied);
     }
+
+    flushTree(partialDir);
+    renameSync(partialDir, this.originalDir);
+    flushPath(this.rollbackDir);
+
+    beforeSign?.();
+    const sign = join(this.rollbackDir, ORIGINAL_WHOLE_SIGN);
+    const descriptor = openSync(sign, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, SECURE_FILE_MODE);
+    try {
+      fchmodSync(descriptor, SECURE_FILE_MODE);
+    } finally {
+      closeSync(descriptor);
+    }
+    applyHostOwnership(sign);
+    flushPath(sign);
+    flushPath(this.rollbackDir);
   }
 
   private requireActive(): void {
@@ -406,12 +491,72 @@ export class InstallTransaction {
    * transaction, and repair.sh's restore-transaction would silently revert
    * a successful install. repair.sh refuses when this marker is present.
    */
-  commit(): void {
+  commit(options: { keepOriginalsAt?: string; afterMarkerWritten?: () => void } = {}): void {
     this.requireActive();
+    const keepAt = options.keepOriginalsAt;
+    const keptAbsolute = keepAt === undefined ? undefined : this.checkKeepDestination(keepAt);
+    // #1985 decision 4: on an update the previous managed files are kept,
+    // by one rename within the folder, as part of the commit. The commit
+    // point comes first: the marker is written, then the copy is moved. So
+    // every kill point leaves either an uncommitted transaction with its
+    // rollback copy still in staging, or a committed one (marker written;
+    // the copy in staging or already at its destination). A refusal before
+    // the marker, or a failed rename (the marker removed again), throws with
+    // nothing marked committed, so dispose() rolls back once, from the copy
+    // still in place, and nothing has changed.
     const marker = join(this.stagingDir, "committed");
-    writeFileSync(marker, "");
-    applyHostOwnership(marker);
+    try {
+      writeFileSync(marker, "");
+      applyHostOwnership(marker);
+    } catch (error) {
+      rmSync(marker, { force: true });
+      throw error;
+    }
+    // #1988 (note 73076): the test stop point inside the commit, after the
+    // commit point and before the copy is moved.
+    options.afterMarkerWritten?.();
+    if (keptAbsolute !== undefined) {
+      try {
+        renameSync(this.originalDir, keptAbsolute);
+      } catch (error) {
+        rmSync(marker, { force: true });
+        // EXDEV: the destination is on another filesystem or mount, one that
+        // appeared after install.sh's host check refused such a folder (#2007).
+        // Any other cause keeps the plain wording.
+        const crossDevice = (error as NodeJS.ErrnoException | null)?.code === "EXDEV";
+        const cause = crossDevice ? " because it is on a different disk or mount from the folder" : "";
+        throw new InstallTransactionRefusal(
+          `The previous files could not be kept at ${keepAt}${cause}; nothing was changed.`,
+          "unsafe-keep-destination",
+          keepAt,
+        );
+      }
+    }
     this.committed = true;
+  }
+
+  /**
+   * The destination for the kept files: relative to the folder, no `..`,
+   * not existing, and every directory from the folder down to its parent a
+   * real directory (no symlink can carry the copy out of the folder). The
+   * parent is never created here.
+   */
+  private checkKeepDestination(keepAt: string): string {
+    const refuse = (why: string): never => {
+      throw new InstallTransactionRefusal(`The previous files cannot be kept at ${keepAt}: ${why}; nothing was changed.`, "unsafe-keep-destination", keepAt);
+    };
+    if (keepAt === "" || keepAt.startsWith("/") || /[\u0000-\u001f\u007f\\]/u.test(keepAt)) refuse("it must be a path inside the folder");
+    const parts = keepAt.split("/");
+    if (parts.some((part) => part === "" || part === "." || part === "..")) refuse("it must be a plain path inside the folder");
+    let current = this.targetDir;
+    for (const part of parts.slice(0, -1)) {
+      current = join(current, part);
+      if (!isRealNonSymlinkDirectory(current)) refuse("its parent is not a real directory inside the folder");
+    }
+    const absolute = join(this.targetDir, keepAt);
+    if (existsAsAnyType(absolute)) refuse("it already exists");
+    if (!isRealNonSymlinkDirectory(this.originalDir)) refuse("the rollback copy is missing");
+    return absolute;
   }
 
   /**

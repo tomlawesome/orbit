@@ -644,3 +644,114 @@ describe("orbit install: the journal of what it may write (redesign r2, r5)", ()
     expect([target, cwd, home, tmp].flatMap(filesNamedWritten)).toEqual([]);
   });
 });
+
+// #1985 (note 72862, decisions 1 and 4): the flags of the two runs an update is
+// made of. A `--planned` run is told where to keep the previous files by
+// ORBIT_INSTALL_UPDATE_FILES_DIR (relative to the deployment folder); without it
+// the run is a usage error that changes nothing and runs no transaction.
+// The menu or auto-detect may choose the update only after the first run has started: that first run is `--action auto --choose`
+// (#2001; it was `--action auto --plan` in #1985 decision 1, which is now a usage error, below).
+describe("orbit install: --planned and the first run of an auto action (#1985, #2001)", () => {
+  const plannedFacts = {
+    ORBIT_INSTALL_PLANNED_FROM_VERSION: "v1.2.0",
+    ORBIT_INSTALL_PLANNED_FROM_DIGEST: `sha256:${"9".repeat(64)}`,
+    ORBIT_INSTALL_PLANNED_TO_DIGEST: DIGEST,
+    ORBIT_INSTALL_PLANNED_FOLDER: "/srv/orbit",
+    // #1998: the deployment's profile and scanner when planned, the apply run's other two facts.
+    ORBIT_INSTALL_PLANNED_FROM_PROFILE: "standard",
+    ORBIT_INSTALL_PLANNED_FROM_SCANNER: "on",
+  };
+  const filesDir = "orbit-install-backups/20260101T000000Z/files";
+
+  it("a --planned run without ORBIT_INSTALL_UPDATE_FILES_DIR is a usage error that changes nothing", () => {
+    const target = preprovisioned();
+    const before = readdirSync(target).sort();
+    const outcome = outcomeFile();
+    const result = runCli(["install", "--action", "update", "--planned", "--dir", target, "--outcome", outcome], plannedFacts);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("orbit: usage:");
+    expect(result.stdout).toBe("");
+    expect(result.dockerCalls).toBe("");
+    expect(existsSync(outcome)).toBe(false);
+    expect(readdirSync(target).sort()).toEqual(before);
+    expect(readdirSync(target).filter((name) => name.startsWith(".orbit-install-staging"))).toEqual([]);
+  });
+
+  it("the same, for an empty value", () => {
+    const target = preprovisioned();
+    const result = runCli(["install", "--action", "update", "--planned", "--dir", target], { ...plannedFacts, ORBIT_INSTALL_UPDATE_FILES_DIR: "" });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("orbit: usage:");
+    expect(result.stdout).toBe("");
+  });
+
+  it("with the variable given, a --planned run is not a usage error (neighbour: it goes on to its own checks)", () => {
+    const target = preprovisioned();
+    const result = runCli(["install", "--action", "update", "--planned", "--dir", target], { ...plannedFacts, ORBIT_INSTALL_UPDATE_FILES_DIR: filesDir });
+    expect(result.status).not.toBe(2);
+    expect(result.stderr).not.toContain("orbit: usage:");
+  });
+
+  it("a --plan run needs no files folder (neighbour: only the apply run keeps the previous files)", () => {
+    const result = runCli(["update", "--plan", "--dir", newSandbox("orbit-cli-install-empty-")]);
+    expect(result.stderr).not.toContain("orbit: usage:");
+  });
+
+  it("--action auto --choose is accepted; when the run goes on to install it is the install it is today", () => {
+    const target = preprovisioned();
+    const outcome = outcomeFile();
+    const result = runCli(["install", "--action", "auto", "--choose", "--dir", target, "--outcome", outcome], { ORBIT_INSTALLER_ELAPSED: "7" });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.dockerCalls).toBe("");
+    expect(readFileSync(outcome, "utf8")).toBe("status=ok\nfresh=1\nprofile=standard\nscanner=on\nmodel-pull=0\ndatabase-volume=\nrecreate=0\n");
+    expect(readFileSync(join(target, ".env-orbit"), "utf8")).toContain(`ORBIT_IMAGE=${REFERENCE}\n`);
+  });
+
+  it("--plan with --planned, and --plan with an explicit --action install, are still usage errors (neighbours)", () => {
+    const target = preprovisioned();
+    expect(runCli(["install", "--action", "update", "--plan", "--planned", "--dir", target], { ...plannedFacts, ORBIT_INSTALL_UPDATE_FILES_DIR: filesDir }).status).toBe(2);
+    expect(runCli(["install", "--action", "install", "--plan", "--dir", target]).status).toBe(2);
+  });
+});
+
+// #2001: `--choose` is the menu's choosing run: accepted only with `--action auto`; with `--plan`, `--planned` or a
+// named action it is a usage error, and `--plan` with `--action auto` is a usage error now (a plan is always an update's).
+describe("orbit install: --choose and --plan with --action auto (#2001)", () => {
+  const plannedFacts = {
+    ORBIT_INSTALL_PLANNED_FROM_VERSION: "v1.2.0",
+    ORBIT_INSTALL_PLANNED_FROM_DIGEST: `sha256:${"9".repeat(64)}`,
+    ORBIT_INSTALL_PLANNED_TO_DIGEST: DIGEST,
+    ORBIT_INSTALL_PLANNED_FOLDER: "/srv/orbit",
+    ORBIT_INSTALL_PLANNED_FROM_PROFILE: "standard",
+    ORBIT_INSTALL_PLANNED_FROM_SCANNER: "on",
+    ORBIT_INSTALL_UPDATE_FILES_DIR: "orbit-install-backups/20260101T000000Z/files",
+  };
+
+  it.each([
+    ["--plan with --action auto", ["install", "--action", "auto", "--plan"]],
+    ["--choose with --plan", ["install", "--action", "auto", "--choose", "--plan"]],
+    ["--choose with --planned", ["install", "--action", "auto", "--choose", "--planned"]],
+    ["--choose with --action update", ["install", "--action", "update", "--choose"]],
+    ["--choose with --action install", ["install", "--action", "install", "--choose"]],
+    ["--choose with the default action (install)", ["install", "--choose"]],
+  ])("%s is a usage error that changes nothing", (_name, args) => {
+    const target = preprovisioned();
+    const before = readdirSync(target).sort();
+    const outcome = outcomeFile();
+    const result = runCli([...args, "--dir", target, "--outcome", outcome], plannedFacts);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("orbit: usage:");
+    expect(result.stdout).toBe("");
+    expect(result.dockerCalls).toBe("");
+    expect(existsSync(outcome)).toBe(false);
+    expect(readdirSync(target).sort()).toEqual(before);
+  });
+
+  it("--choose with --action auto is not a usage error (the choosing run's own flag)", () => {
+    const target = preprovisioned();
+    const result = runCli(["install", "--action", "auto", "--choose", "--dir", target, "--outcome", outcomeFile()], { ORBIT_INSTALLER_ELAPSED: "7" });
+    expect(result.status).not.toBe(2);
+    expect(result.stderr).not.toContain("orbit: usage:");
+  });
+});

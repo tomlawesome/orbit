@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inbox layout on a desk · round 3 (relay drawer on top)</title>
+<style>
+  body{margin:0;background:#05070d;color:#e7e9ee;font:15px/1.55 system-ui,-apple-system,'Segoe UI',sans-serif}
+  main{max-width:1500px;margin:0 auto;padding:40px 24px 80px}
+  h1{font-size:1.5rem;margin:0 0 10px}
+  h2{font-size:1.1rem;margin:52px 0 4px}
+  p{color:#9fa6b2;margin:0 0 12px;max-width:74ch}
+  p.lead{color:#e7e9ee;font-size:1.05rem}
+  .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:28px 22px;margin-top:18px;align-items:start}
+  .phones{grid-template-columns:repeat(4,1fr);max-width:1100px}
+  @media (max-width:900px){.grid{grid-template-columns:1fr}}
+  figure{margin:0}
+  figcaption{margin-bottom:8px;min-height:4.6em}
+  .phones figcaption{min-height:0}
+  figcaption b{display:block;color:#e7e9ee;font-weight:600}
+  figcaption span{font-size:.9rem;color:#9fa6b2}
+  figure a.shot{display:block;border:1px solid #1c2434;border-radius:8px;overflow:hidden}
+  figure a.shot:hover{border-color:#7dd3fc}
+  img{display:block;width:100%;height:auto}
+  .more{font-size:.8rem;margin-top:6px;color:#9fa6b2}
+  a{color:#7dd3fc}
+</style>
+</head>
+<body>
+<main>
+<h1>Inbox layout on a desk · round 3</h1>
+<p class="lead">What changed since round 2: the relay is now always the first thing on the page, as a “Your relay” heading you click to open or close, instead of a card between the mail and Filed.</p>
+<p>Issue #2086. One direction, six pictures. Closed, the heading still shows your relay address, and clicking the address copies it. The relay starts closed when mail is waiting and open when nothing is. Each picture is the 1600-wide shot; under it are the 1280 shot and the live page, where the heading can be clicked. The data is invented.</p>
+<div class="grid">
+<figure><figcaption><b>1. Mail waiting</b><span>Mail is waiting, so the relay starts closed: one line at the top with the address, then the mail, then Filed.</span></figcaption><a class="shot" href="shots/aa-several-1600.png"><img src="shots/aa-several-1600.png" alt="Mail waiting, 1600 wide" loading="lazy"></a><div class="more"><a href="shots/aa-several-1280.png">1280 wide</a> · <a href="aa-several.html">open the live page</a></div></figure>
+<figure><figcaption><b>2. Mail waiting, relay opened</b><span>The same page after clicking “Your relay”: the card drops open and the mail moves down.</span></figcaption><a class="shot" href="shots/aa-several-open-1600.png"><img src="shots/aa-several-open-1600.png" alt="Mail waiting, relay opened, 1600 wide" loading="lazy"></a><div class="more"><a href="shots/aa-several-open-1280.png">1280 wide</a> · <a href="aa-several-open.html">open the live page</a></div></figure>
+<figure><figcaption><b>3. Nothing at all</b><span>Nothing waiting and nothing filed, so the relay starts open: the address is the thing to act on.</span></figcaption><a class="shot" href="shots/aa-nothing-1600.png"><img src="shots/aa-nothing-1600.png" alt="Nothing at all, 1600 wide" loading="lazy"></a><div class="more"><a href="shots/aa-nothing-1280.png">1280 wide</a> · <a href="aa-nothing.html">open the live page</a></div></figure>
+<figure><figcaption><b>4. Nothing at all, relay closed</b><span>The same page after clicking “Your relay” to close it. The address still shows on the line.</span></figcaption><a class="shot" href="shots/aa-nothing-closed-1600.png"><img src="shots/aa-nothing-closed-1600.png" alt="Nothing at all, relay closed, 1600 wide" loading="lazy"></a><div class="more"><a href="shots/aa-nothing-closed-1280.png">1280 wide</a> · <a href="aa-nothing-closed.html">open the live page</a></div></figure>
+<figure><figcaption><b>5. Nothing waiting, one filed</b><span>Nothing waiting and one item filed. The relay starts open, as it does whenever nothing is waiting.</span></figcaption><a class="shot" href="shots/aa-one-filed-1600.png"><img src="shots/aa-one-filed-1600.png" alt="Nothing waiting, one filed, 1600 wide" loading="lazy"></a><div class="more"><a href="shots/aa-one-filed-1280.png">1280 wide</a> · <a href="aa-one-filed.html">open the live page</a></div></figure>
+<figure><figcaption><b>6. Held mail</b><span>Two arrivals held until the sending address is checked. Mail is waiting, so the relay starts closed.</span></figcaption><a class="shot" href="shots/aa-held-1600.png"><img src="shots/aa-held-1600.png" alt="Held mail, 1600 wide" loading="lazy"></a><div class="more"><a href="shots/aa-held-1280.png">1280 wide</a> · <a href="aa-held.html">open the live page</a></div></figure>
+</div>
+
+<h2>On a phone</h2>
+<p>Not changed by this round. The phone draws its own inbox, shown here so the family is whole: its relay card shows only when nothing is waiting.</p>
+<div class="grid phones">
+<figure><figcaption><b>Mail waiting</b></figcaption><a class="shot" href="shots/phone-several.png"><img src="shots/phone-several.png" alt="Mail waiting, phone" loading="lazy"></a></figure>
+<figure><figcaption><b>Nothing at all</b></figcaption><a class="shot" href="shots/phone-nothing.png"><img src="shots/phone-nothing.png" alt="Nothing at all, phone" loading="lazy"></a></figure>
+<figure><figcaption><b>Nothing waiting, one filed</b></figcaption><a class="shot" href="shots/phone-one-filed.png"><img src="shots/phone-one-filed.png" alt="Nothing waiting, one filed, phone" loading="lazy"></a></figure>
+<figure><figcaption><b>Held mail</b></figcaption><a class="shot" href="shots/phone-held.png"><img src="shots/phone-held.png" alt="Held mail, phone" loading="lazy"></a></figure>
+</div>
+</main>
+</body>
+</html>

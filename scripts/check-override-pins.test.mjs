@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { findStaleSelectors, readLockedPackages, readOverrideKeys } from "./check-override-pins.mjs";
@@ -92,5 +93,26 @@ describe("override pins against the lockfile", () => {
   it("fails a scoped pin whose package is absent from the lockfile", () => {
     const stale = check("  '@nope/missing@1.0.0': 1.0.0");
     expect(stale.map((s) => s.id)).toContain("@nope/missing@1.0.0");
+  });
+});
+
+describe("the expressions pin follows the workflow-parser version", () => {
+  it("pins @actions/expressions to the @actions/workflow-parser version", () => {
+    const pkg = JSON.parse(
+      readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+    );
+    const parserVersion = pkg.devDependencies["@actions/workflow-parser"];
+    const workspace = readFileSync(
+      new URL("../pnpm-workspace.yaml", import.meta.url),
+      "utf8",
+    );
+    const match = /^\s*['"]?@actions\/expressions['"]?:\s*['"]?([^\s'"#]+)/mu.exec(
+      workspace,
+    );
+    const expressionsPin = match ? match[1] : undefined;
+    expect(
+      expressionsPin,
+      `pnpm-workspace.yaml pins @actions/expressions to ${expressionsPin} but package.json pins @actions/workflow-parser to ${parserVersion}: raise both together`,
+    ).toBe(parserVersion);
   });
 });

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "../support/archive-low-disk-safe.ts";
 import { archiveForm, encodeForm } from "../integration/support/portable-archive-upload.ts";
+import { holds, until } from "../../scripts/test-wait.mjs";
 
 /*
  * #1390 review round, ruling 4: the slot is taken only after the role check.
@@ -45,7 +46,7 @@ const mocks = vi.hoisted(() => ({
   getKeyState: vi.fn(),
   requireRecentAuthentication: vi.fn(),
   requirePortableArchiveAccess: vi.fn(),
-  createPortableArchive: vi.fn(),
+  enqueuePortableArchiveExport: vi.fn(),
   importPortableArchive: vi.fn(),
   previewPortableImport: vi.fn(),
   realSpool: /** @type {undefined | ((file: ReadableStream<Uint8Array>, declaredBytes: number) => Promise<unknown>)} */ (undefined),
@@ -62,6 +63,7 @@ vi.mock("orbit/server/maintenance", () => ({
   readEffectiveMaintenance: mocks.readEffectiveMaintenance,
   assertOutsideMaintenance: mocks.assertOutsideMaintenance,
 }));
+vi.mock("orbit/server/document-maintenance/export-jobs", () => ({ notifyExportWorker: vi.fn() }));
 vi.mock("orbit/server/key-state", async (importOriginal) => ({ ...(await importOriginal()), getKeyState: mocks.getKeyState }));
 vi.mock("orbit/server/upload-limit", () => ({ readEffectiveUploadLimit: async () => 50 * MIB }));
 vi.mock("orbit/lib/auth/recent-auth", () => ({ requireRecentAuthentication: mocks.requireRecentAuthentication }));
@@ -70,7 +72,8 @@ vi.mock("orbit/server/portable-archive-repository", async (importOriginal) => {
   mocks.realSpool = real.spoolPortableArchiveUpload;
   return {
     requirePortableArchiveAccess: mocks.requirePortableArchiveAccess,
-    createPortableArchive: mocks.createPortableArchive,
+    enqueuePortableArchiveExport: mocks.enqueuePortableArchiveExport,
+    readPortableArchiveExportState: async () => ({ export: null, latest: null }),
     importPortableArchive: mocks.importPortableArchive,
     previewPortableImport: mocks.previewPortableImport,
     spoolPortableArchiveUpload: (...args) => mocks.spool(...args),
@@ -84,6 +87,7 @@ mocks.spool = vi.fn((...args) => {
 
 const PREVIEW = "/api/portable-archives/preview";
 const IMPORT = "/api/portable-archives/import";
+/** What a whole, allowed request answers: the export now only queues its job (design 2.6), so 202. */ const okStatus = (route) => (route === EXPORT ? 202 : 200);
 const EXPORT = "/api/households/[householdId]/portable-archives";
 
 /** Who is signed in, by the session cookie's value. */
@@ -158,7 +162,7 @@ beforeEach(() => {
   mocks.requirePortableArchiveAccess.mockImplementation(async (userId) => {
     if (userId !== "owner-1") throw new AppError("household_not_found", "That household is not available", 404);
   });
-  mocks.createPortableArchive.mockResolvedValue({ id: "archive-1", expiresAt: "2026-09-27T00:00:00.000Z", includesDocuments: false });
+  mocks.enqueuePortableArchiveExport.mockResolvedValue({ id: "job-1", status: "pending" });
   mocks.importPortableArchive.mockImplementation(async (input) => { await new Response(input.archive).arrayBuffer(); return { importedItems: 1, documentsExcluded: 0 }; });
   mocks.previewPortableImport.mockImplementation(async (_user, _household, archive) => { await new Response(archive).arrayBuffer(); return { householdName: "Home", items: 1 }; });
 });
@@ -208,12 +212,17 @@ async function completeRequest(route) {
  */
 function stalledAfter(prefix) {
   let controller;
+  /** @type {() => void} */
+  let reading = () => {};
   const body = new ReadableStream({
     start(c) {
       controller = c;
       if (prefix.length > 0) c.enqueue(prefix);
     },
-  });
+    pull() { reading(); },
+  }, { highWaterMark: 0 });
+  /* Settles once the request under test has asked for the first byte. */
+  body.reached = new Promise((resolve) => { reading = resolve; });
   cleanups.push(() => { try { controller.close(); } catch { /* already closed */ } });
   return body;
 }
@@ -222,14 +231,16 @@ describe("ruling 4: a signed-in person with no right to the household cannot tak
   it.each([PREVIEW, IMPORT, EXPORT])("%s: an outsider who opens a request and sends nothing does not make the owner's request busy", async (route) => {
     // Catches the slot taken in hooks.server.js on a session alone: the outsider's silent request holds it and the owner gets a 429.
     const { contentType } = await completeRequest(route);
-    const outsider = run(route, "outsider", stalledAfter(new Uint8Array(0)), contentType).catch(() => null);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const silent = stalledAfter(new Uint8Array(0));
+    const outsider = run(route, "outsider", silent, contentType).catch(() => null);
+    // The request has reached its body read (or been answered): the point where a slot would be taken.
+    await Promise.race([silent.reached, outsider]);
 
     const request = await completeRequest(route);
     const owner = await run(route, "owner", request.body, request.contentType);
 
     expect(owner.status, "the owner is allowed and nobody allowed is using the slot").not.toBe(429);
-    expect(owner.status).toBe(200);
+    expect(owner.status).toBe(okStatus(route));
     cleanups.forEach((clean) => clean());
     await outsider;
   });
@@ -241,8 +252,8 @@ describe("ruling 4: a signed-in person with no right to the household cannot tak
     const marker = bytes.indexOf('name="archive"');
     const fieldsEnd = bytes.indexOf("\r\n\r\n", marker) + 4;
     const outsider = run(route, "outsider", stalledAfter(new Uint8Array(bytes.subarray(0, fieldsEnd + 4))), full.contentType);
-    const answered = await Promise.race([outsider, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 2_000))]);
-    expect(answered, "the outsider is answered before the file arrives").not.toBe("still waiting");
+    // The file never arrives, so an answer at all is an answer before it.
+    const answered = await outsider;
     expect(answered.status).toBe(404);
 
     expect(slot.archiveSlotHeld(), "a refused outsider leaves the slot free").toBe(false);
@@ -258,7 +269,7 @@ describe("ruling 4: a signed-in person with no right to the household cannot tak
     const marker = bytes.indexOf('name="archive"');
     const fieldsEnd = bytes.indexOf("\r\n\r\n", marker) + 4;
     const running = run(route, "owner", stalledAfter(new Uint8Array(bytes.subarray(0, fieldsEnd + 4))), first.contentType).catch(() => null);
-    await vi.waitFor(() => expect(slot.uploadLaneHeld("owner-1")).toBe(true));
+    await until("slot.uploadLaneHeld(\"owner-1\") to be true", holds(() => expect(slot.uploadLaneHeld("owner-1")).toBe(true)));
 
     const second = await completeRequest(route);
     const refused = await run(route, "owner", second.body, second.contentType);
@@ -295,11 +306,11 @@ async function expectFreeFor(route) {
   expect(slot.archiveSlotHeld(), "nothing holds the slot").toBe(false);
   const request = await completeRequest(route);
   const next = await run(route, "owner", request.body, request.contentType);
-  expect(next.status, "the next request is not refused as busy").toBe(200);
+  expect(next.status, "the next request is not refused as busy").toBe(okStatus(route));
 }
 
 /** Each route's engine, by route. */
-const engine = () => ({ [PREVIEW]: mocks.previewPortableImport, [IMPORT]: mocks.importPortableArchive, [EXPORT]: mocks.createPortableArchive });
+const engine = () => ({ [PREVIEW]: mocks.previewPortableImport, [IMPORT]: mocks.importPortableArchive, [EXPORT]: mocks.enqueuePortableArchiveExport });
 
 describe("the route frees the slot however its request ends", () => {
   it.each([PREVIEW, IMPORT, EXPORT])("%s: when its work fails with an error it answers (422)", async (route) => {
@@ -339,7 +350,7 @@ describe("a caller who is not signed in", () => {
     mocks.importPortableArchive.mockImplementationOnce(async (input) => { await new Response(input.archive).arrayBuffer(); await processing; return { importedItems: 1, documentsExcluded: 0 }; });
     const first = await completeRequest(IMPORT);
     const holder = run(IMPORT, "owner", first.body, first.contentType).catch(() => null);
-    await vi.waitFor(() => expect(slot.archiveSlotHeld()).toBe(true));
+    await until("slot.archiveSlotHeld() to be true", holds(() => expect(slot.archiveSlotHeld()).toBe(true)));
 
     const request = await completeRequest(route);
     const response = await run(route, "nobody", request.body, request.contentType);
@@ -351,13 +362,14 @@ describe("a caller who is not signed in", () => {
   it.each([PREVIEW, IMPORT, EXPORT])("%s: never claims the slot: while its request is open, the owner's is not refused", async (route) => {
     // Catches the slot claimed before the sign-in check: a signed-out request that sends nothing would hold it.
     const { contentType } = await completeRequest(route);
-    const signedOut = run(route, "nobody", stalledAfter(new Uint8Array(0)), contentType).catch(() => null);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const silent = stalledAfter(new Uint8Array(0));
+    const signedOut = run(route, "nobody", silent, contentType).catch(() => null);
+    await Promise.race([silent.reached, signedOut]);
     expect(slot.archiveSlotHeld()).toBe(false);
 
     const request = await completeRequest(route);
     const owner = await run(route, "owner", request.body, request.contentType);
-    expect(owner.status).toBe(200);
+    expect(owner.status).toBe(okStatus(route));
     cleanups.forEach((clean) => clean());
     await signedOut;
   });

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { ACTIONS, IMAGE_COMPOSE, runOwner } from "./repair-owner-fixtures.mjs";
 import { GID, UID, privShims } from "./repair-priv-shims.mjs";
@@ -13,7 +14,7 @@ import { composeUpCalls, scratchDir, treeSnapshot } from "./repair-test-harness.
 // Root is simulated with the PATH shims of the #1848 test (repair-priv-shims.mjs): `id -u` says 0, setpriv checks
 // its arguments, sets ORBIT_TEST_PRIVDROP=1 and execs, and the file tools log whether it was set.
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const REFUSALS = {
   "the owner can't be read": { shims: { ownerUnreadable: true }, words: /the deployment folder's owner could not be read/u },

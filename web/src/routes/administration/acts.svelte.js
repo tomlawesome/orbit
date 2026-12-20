@@ -15,11 +15,11 @@
 
 import {
   addMember, commandArchiveStorage, commandContact, commandMailLimit, commandMailbox, commandSending, commandUploadLimit, createLocalUser, createSystem,
-  hardDeleteHousehold, postAdminJson, readAdminJson, restoreHousehold, retryDocumentJob, sendSetupLink, setUserAddress, setUserDisabled,
+  hardDeleteHousehold, postAdminJson, readAdminJson, restoreHousehold, retryDocumentJob, sendSetupLink, setUserAddress, setUserAdministrator, setUserDisabled,
   testMail, wordsOf,
 } from "$lib/data/workspace.js";
 import { DONE_UNREAD, rereadAfterLanded } from "$lib/data/landed.js";
-import { JOB_KINDS, addressWords, lapsesShort, megabytes, removalWords, sendWords, setupWords } from "./words.js";
+import { JOB_KINDS, addressWords, adminAccessWords, lapsesShort, megabytes, removalWords, sendWords, setupWords } from "./words.js";
 
 /** @typedef {{ busy: boolean, problem: string | null }} Card */
 /** @typedef {(message: string, options?: { failure?: boolean, undo?: () => void }) => unknown} Wake */
@@ -105,9 +105,12 @@ export async function inviteLocalUser(draft, password, { card, actorHasPassword,
  * send. Issuing one kills the earlier link (ADR-0023 §3). `lock` is another
  * card held busy alongside, as the desk holds its add-a-user form.
  * @param {string} userId @param {number} days @param {string} password
- * @param {{ card: Card, lock?: Card, actorHasPassword: boolean, landed: (delivery: Delivery) => void, wake?: Wake }} on
+ * `refused` hears any refusal: with no password the step-up proof was spent
+ * by the request whatever the answer, so the layout must not send another on
+ * it (#1959, the #1633 shape).
+ * @param {{ card: Card, lock?: Card, actorHasPassword: boolean, landed: (delivery: Delivery) => void, refused?: () => void, wake?: Wake }} on
  */
-export async function issueSetupLink(userId, days, password, { card, lock, actorHasPassword, landed, wake = quiet }) {
+export async function issueSetupLink(userId, days, password, { card, lock, actorHasPassword, landed, refused = quiet, wake = quiet }) {
   if (card.busy || lock?.busy) return;
   card.busy = true;
   if (lock) lock.busy = true;
@@ -121,7 +124,10 @@ export async function issueSetupLink(userId, days, password, { card, lock, actor
     if (answer.sendError) wake(sendWords(answer.sendError), { failure: true });
     else wake(`setup link sent · lapses ${lapsesShort(answer.expiresAt)}`);
   } catch (error) {
-    card.problem = setupWords(error);
+    card.problem = setupWords(error, actorHasPassword);
+    /* With no password the band closes on a refusal, so the wake is where it is said. */
+    if (!actorHasPassword) wake(card.problem, { failure: true });
+    refused();
   } finally {
     card.busy = false;
     if (lock) lock.busy = false;
@@ -268,8 +274,8 @@ export async function restoreSystem(row, said, reread) {
 }
 
 /**
- * Disables a person, or lets them sign in again (§2.6). The phone's act
- * alone (the desk has none); the row's own arm is its guard, so no `busy`.
+ * Disables a person, or lets them sign in again (§2.6). Both layouts' act
+ * (the desk's since #1957); the row's own arm is its guard, so no `busy`.
  * @param {{ id: string, displayName: string }} person @param {boolean} off
  * @param {{ card: { problem: string | null }, reread: Reread, wake?: Wake }} on
  * @returns {Promise<void>}
@@ -289,6 +295,39 @@ export async function setDisabled(person, off, on) {
   /* On the card alone, whose line is on show: a second wake would take the
      undo away. */
   await rereadAfterLanded(reread, unreadOn(card));
+}
+
+/**
+ * Gives a person administrator access, or removes it (#1633), behind the
+ * actor's re-challenge (ADR-0023 §5, intent `administrator_set`). No undo:
+ * the proof is spent, and undoing would need another challenge. A refusal
+ * is the server's own words, said on the card and, on the phone, as a
+ * failure wake; `landed` closes the band only once the server took it.
+ * `refused` hears any refusal: a step-up proof is spent by the request
+ * whatever the answer, so the layout must not send another on it (#1633).
+ * @param {{ id: string, displayName: string }} person @param {boolean} on @param {string} password
+ * @param {{ card: Card, actorHasPassword: boolean, landed: () => void, refused?: () => void, reread: Reread, wake?: Wake }} options
+ */
+export async function setAdministrator(person, on, password, { card, actorHasPassword, landed, refused = quiet, reread, wake = quiet }) {
+  if (card.busy) return;
+  card.busy = true;
+  card.problem = null;
+  try {
+    await setUserAdministrator(person.id, on, actorHasPassword ? password : undefined);
+  } catch (error) {
+    card.problem = adminAccessWords(error);
+    wake(card.problem, { failure: true });
+    card.busy = false;
+    refused();
+    return;
+  }
+  try {
+    landed();
+    wake(on ? `${person.displayName} is now an administrator` : `${person.displayName} is no longer an administrator`);
+    await rereadAfterLanded(reread, unreadOn(card, wake));
+  } finally {
+    card.busy = false;
+  }
 }
 
 /**

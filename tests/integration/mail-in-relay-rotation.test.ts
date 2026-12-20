@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 import { getDb } from "@/db";
 import { auditLog, imapIngestionMessages, imapRecipientAliases, mailInMailbox, mailInRelays, mailInSecrets, mailInSenderAddresses } from "@/db/schema";
 import { getImapIngestionConfig } from "@/server/mail-in/mailbox-config";
@@ -436,7 +437,11 @@ describe("conditional rotate (#1848 W-R1)", () => {
 
     const first = rotateRelay(member, "rotate", config, at(0), 1).then(() => "rotated", (error: { code?: string }) => error.code);
     const second = rotateRelay(member, "rotate", config, at(MINUTE), 1).then(() => "rotated", (error: { code?: string }) => error.code);
-    await new Promise((resolve) => setTimeout(resolve, 750));
+    // Both presses are queued on the held row lock (if one ends without queuing, its outcome is judged below).
+    await until("both presses are waiting on the relay row lock", async () => {
+      const rows = await db.execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+      return Number(rows[0]!.n) >= 2;
+    }, { unless: Promise.all([first, second]) }).then(() => undefined, () => undefined);
     release();
     await blocker;
     const outcomes = (await Promise.all([first, second])).sort();

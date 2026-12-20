@@ -130,8 +130,9 @@ recorded_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 output_dir="${repo_root}/.orbit-supply-chain"
 output="${output_dir}/orbit-release-manifest.json"
 
-# updateFrom and releases (#1667): the stable-release list the installer's
-# update-path rule reads, from the one reader the upgrade matrix uses. Tags
+# updateFrom, releases (#1667) and blockedFrom (#2113 note 86732): the
+# stable-release lists the installer's update-path rule reads, from the one
+# reader the upgrade matrix uses. Tags
 # must be fetched; unreadable tags fail here rather than write empty lists.
 release_lists="$(node "${repo_root}/scripts/ci/upgrade-versions.mjs" --manifest-lists)" ||
   fail 'could not list the stable releases from the git tags (are tags fetched?)'

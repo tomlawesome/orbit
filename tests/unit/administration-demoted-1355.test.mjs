@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { fixtureApi } from "../support/fixture-api.mjs";
 import { WORKSPACE_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1355 (2 of the five Lows, spec: the 2026-11-01 note; origin #1426 follow-up,
@@ -75,7 +76,7 @@ describe("a demoted administrator on /administration (#1355)", () => {
     }));
     await loader.mount(PAGE, { data: { fixtures: false } }, { url: "http://localhost/administration" });
     const { flushSync } = await runtime();
-    for (let turn = 0; turn < 10; turn += 1) { await new Promise((done) => setTimeout(done, 0)); flushSync(); }
+    for (let turn = 0; turn < 10; turn += 1) { await nextTurn(); flushSync(); }
     return { api };
   }
   const retries = () => [...document.querySelectorAll("button")]

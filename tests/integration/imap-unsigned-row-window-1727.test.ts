@@ -1,5 +1,5 @@
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db";
 import { imapIngestionMessages } from "@/db/schema";
 import { IMAP_ATTACHMENT_LIMITS } from "@/server/mail-in/core/imap-attachment-validation";
@@ -30,6 +30,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => { fixtureDnsLookups.length = 0; });
+afterEach(() => { vi.useRealTimers(); });
 
 const HOUR_MS = 3_600_000;
 const config = () => testImapConfig({
@@ -113,11 +114,16 @@ describe("one sender_unsigned row per sending address per day (#1727 A-R2)", () 
       await cycle(7003, address, [{ uid: 1, source: unsignedSource(address, "inside window") }], deleted);
       expect(await rowsFor(7003)).toEqual([expect.objectContaining(quiet(userId))]);
 
+      // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
       await setMark(userId, new Date(Date.now() - 25 * HOUR_MS));
+      const before = Date.now();
       await cycle(7004, address, [{ uid: 1, source: unsignedSource(address, "next day") }], deleted);
 
       expect(await rowsFor(7004)).toEqual([expect.objectContaining(filed(userId))]);
-      expect(Date.now() - (await mark(userId))!.getTime()).toBeLessThan(HOUR_MS);
+      // The new mark was stamped by that cycle, so it lies between the reads on either side of it.
+      const stamped = (await mark(userId))!.getTime();
+      expect(stamped).toBeGreaterThanOrEqual(before);
+      expect(stamped).toBeLessThanOrEqual(Date.now());
     } finally { await fixture.cleanup(); }
   }, 30_000);
 
@@ -146,7 +152,9 @@ describe("one sender_unsigned row per sending address per day (#1727 A-R2)", () 
       const first = await mark(userId);
       expect(first).not.toBeNull();
 
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // A later clock, so a mark that moved would differ from the first (the fake Date ends with the test).
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.now() + 1_000);
       await cycle(7009, address, [2, 3].map((uid) => ({ uid, source: unsignedSource(address, `b${uid}`) })), deleted);
 
       expect((await rowsFor(7009)).map((row) => row.status)).toEqual(["discarded", "discarded"]);

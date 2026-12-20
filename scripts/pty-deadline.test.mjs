@@ -52,7 +52,7 @@ function driveWithWatchdog(command, { idleMs, ceilingMs, onChunk = () => {}, kic
 
 describe("pty deadline reporting", () => {
   it("names the deadline instead of leaving a killed child to fail an exit-code assertion", () => {
-    const result = runUnderPty("sleep 30", { timeout: 250 });
+    const result = runUnderPty("sleep infinity", { timeout: 250 });
 
     // The raw shape a test would otherwise assert against: `expect(null).toBe(130)`.
     expect(result.status).toBeNull();
@@ -61,15 +61,15 @@ describe("pty deadline reporting", () => {
       .toThrow(/runUnderPty: the pty child was killed after its 250ms deadline without exiting/u);
   });
 
-  it("says the failure is a hang or a slow runner, not a wrong exit status", () => {
-    const result = runUnderPty("sleep 30", { timeout: 250 });
+  it("says the failure is a hang, not a wrong exit status", () => {
+    const result = runUnderPty("sleep infinity", { timeout: 250 });
 
     expect(() => failOnPtyDeadline(result, { label: "driver", deadlineMs: 250 }))
-      .toThrow(/hang or a slow runner, not a wrong exit status/u);
+      .toThrow(/This is a hang, not a wrong exit status/u);
   });
 
   it("carries the output captured before the kill, so the stall can be located", () => {
-    const result = runUnderPty("printf 'reached-the-profile-menu\\n'; sleep 30", { timeout: 500 });
+    const result = runUnderPty("printf 'reached-the-profile-menu\\n'; sleep infinity", { timeout: 500 });
 
     expect(() => failOnPtyDeadline(result, { label: "driver", deadlineMs: 500 }))
       .toThrow(/reached-the-profile-menu/u);
@@ -109,13 +109,13 @@ describe("pty deadline reporting", () => {
   });
 
   it("calls a child that has gone silent stuck, before the ceiling", async () => {
-    await expect(driveWithWatchdog("echo prompt; sleep 30", { idleMs: 200, ceilingMs: 5_000 }))
+    await expect(driveWithWatchdog("echo prompt; sleep infinity", { idleMs: 200, ceilingMs: 5_000 }))
       .rejects.toThrow(/produced no output for 200ms and was killed\. It is stuck/u);
   });
 
   it("calls a child that is still printing at the ceiling a retry loop or a slow machine", async () => {
-    await expect(driveWithWatchdog("while true; do echo tick; sleep 0.05; done", { idleMs: 2_000, ceilingMs: 400 }))
-      .rejects.toThrow(/still producing output 400ms after it started.*retry loop, or a machine slower/u);
+    await expect(driveWithWatchdog("while read -r _; do echo tick; done", { idleMs: 2_000, ceilingMs: 400, kickoff: true, onChunk: (child) => child.stdin.write("go\n") }))
+      .rejects.toThrow(/did not finish within 400ms of starting.*retry loop that keeps printing, or a machine slower/u);
   });
 
   it("re-arms the idle deadline on every chunk, so a slow but live child is not killed", async () => {

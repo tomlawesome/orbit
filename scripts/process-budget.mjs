@@ -37,14 +37,15 @@
 /*
  * How long a spawned child may run before it is killed and reported.
  *
- * 30s. The slowest single real-process spawn observed is ~4.3s (a tsx-loaded
- * CLI on one fifth of a core), and the busiest tests spawn that CLI three
- * times; bash-driven scripts spawn oftener but each costs tens of
- * milliseconds. Six times the worst observed test, and still five times
- * shorter than the pty deadline, so a hang is named well inside the
- * ten-minute job.
+ * 300s. This is a hang bound, not a speed budget: it never decides whether a
+ * working test passes, it only stops a hung child and names it. Owner answer
+ * 30a (2026-12-07, #2039), Bazel's "moderate" test size. A quiet repair.sh run
+ * takes about 3.8s and healthy runs on a loaded shared runner have reached
+ * about 30s, so 300s is ten times the loaded figure and 80 times the quiet one.
+ * A real hang costs one guard (5 minutes) per file, because the repair harness
+ * trips a breaker after the first kill.
  */
-export const PROCESS_DEADLINE_MS = 30_000;
+export const PROCESS_DEADLINE_MS = 300_000;
 
 /*
  * The Vitest verdict for a file whose tests drive real processes. Above
@@ -64,6 +65,9 @@ export const PROCESS_TEST_TIMEOUT_MS = PROCESS_DEADLINE_MS + 15_000;
  * scripts these drivers run is the 0.2s key read in installer-ui.sh, and
  * every wait loop prints an event per poll; 20s is a hundred times that and
  * still short enough that a stall is named well before the ceiling.
+ * install.sh's update rollback is the exception: it prints nothing until it
+ * ends, so runInstallSignalled also counts its fake commands' writes as
+ * activity (#2100).
  */
 export const PROCESS_IDLE_DEADLINE_MS = 20_000;
 
@@ -93,11 +97,11 @@ function describeKill(reason, deadlineMs) {
       return `produced no output for ${deadlineMs}ms and was killed. It is stuck -- waiting for `
         + "input it never received, or hung -- not slow: a slow child keeps printing.";
     case "ceiling":
-      return `was still producing output ${deadlineMs}ms after it started and was killed. `
-        + "That is a retry loop, or a machine slower than any this budget was set from.";
+      return `did not finish within ${deadlineMs}ms of starting and was killed. `
+        + "That is a retry loop that keeps printing, or a machine slower than any this budget was set from.";
     default:
       return `was killed after its ${deadlineMs}ms deadline without exiting, so there is no `
-        + "exit code to assert. This is a hang or a slow runner, not a wrong exit status.";
+        + "exit code to assert. This is a hang, not a wrong exit status.";
   }
 }
 

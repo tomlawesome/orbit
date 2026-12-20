@@ -193,12 +193,14 @@ describe("sign-in approvals", () => {
   it("P-29: a sign-in approval that expired long ago is deleted when the next one is opened; a recent one is not", async () => {
     const userId = await account("p29");
     const db = getDb();
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     const longAgo = new Date(Date.now() - 400 * 86_400_000);
     const justNow = new Date(Date.now() - 60_000);
     const row = (expiresAt: Date, over: Record<string, unknown> = {}) => ({
       userId, tokenHash: randomUUID(), claimHash: randomUUID(), expiresAt, ...over,
     });
     /* The 90-day retention boundary: 89 days stays, 91 days goes. */
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     const days = (n: number) => new Date(Date.now() - n * 86_400_000);
     const [oldPending, oldConsumed, recent, at89, at91] = await db.insert(signInApprovals).values([
       row(longAgo),

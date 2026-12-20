@@ -2,9 +2,10 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { runOwner } from "./repair-owner-fixtures.mjs";
-import { GID, UID, expectStalledStepsEnded, privShims } from "./repair-priv-shims.mjs";
+import { GID, UID, expectShimEnded, expectStalledStepsEnded, privShims } from "./repair-priv-shims.mjs";
 import { makeFixture, scratchDir, treeSnapshot } from "./repair-test-harness.mjs";
 
 // #1872 (spec V1-V8): run as root in a folder another user owns, the remaining repair actions that write there
@@ -14,7 +15,7 @@ import { makeFixture, scratchDir, treeSnapshot } from "./repair-test-harness.mjs
 // ORBIT_TEST_PRIVDROP=1 and execs, and each file tool logs whether it was set (marker=1) and whether it names a
 // path in the folder (under=1).
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const PASSPHRASE = "correct-horse-battery-staple";
 // #1933 (owner 77a): a stall case is judged by its events (the stalled child got TERM and is gone, the timed-out
@@ -60,6 +61,7 @@ function restoreFolder() {
   const original = join(targetDir, STAGING, "rollback", "original");
   mkdirSync(original, { recursive: true, mode: 0o700 });
   for (const dir of [join(targetDir, STAGING), join(targetDir, STAGING, "rollback"), original]) chmodSync(dir, 0o700);
+  writeFileSync(join(targetDir, STAGING, "rollback", "original.whole"), "", { mode: 0o600 }); // #2010: a whole copy carries its completion sign.
   writeFileSync(join(original, ".env-orbit"), "APP_URL=https://orbit.old-good-state.internal\nCOMPOSE_PROJECT_NAME=repairtest\n", { mode: 0o600 });
   writeFileSync(join(original, "docker-compose.yml"), "services:\n  orbit-app:\n    image: old-good\n");
   // Live but never backed up: removed by the restore.
@@ -148,7 +150,7 @@ const finished = (action, result) => (action.args === DANGEROUS || action.args =
 
 function run(name, shims, { targetDir, state }, options = {}) {
   const action = ACTIONS[name];
-  return runOwner(targetDir, { shims, state, args: action.args, input: action.input, capSeconds: 60, ...options });
+  return runOwner(targetDir, { shims, state, args: action.args, input: action.input, ...options });
 }
 
 /** Everything under the folder except the backups folder and its lock (taken as the owner, by the existing lock steps). */
@@ -366,7 +368,7 @@ describe("#1872 V6: fix-permissions runs chmod as the owner and never by path as
     chmodSync(join(targetDir, ".orbit-secrets"), 0o755);
     chmodSync(join(targetDir, ".orbit-secrets", "postgres-password"), 0o644);
     const shims = shimsFor(targetDir);
-    const result = runOwner(targetDir, { shims, state: { ...RUNNING }, args: SAFE, capSeconds: 60 });
+    const result = runOwner(targetDir, { shims, state: { ...RUNNING }, args: SAFE });
     expect(result.stdout, result.stderr).toContain("execute action=fix-permissions resolves=secrets-directory-invalid result=done");
     expectNoRootWrites(shims);
     expect(setprivNaming(shims, /chmod 700 .*\.orbit-secrets/u), "the folder's chmod was not run as the owner").not.toEqual([]);
@@ -438,6 +440,7 @@ describe("#1872 V7: each owner step is time- and size-bounded; a failure release
         expect(setprivNaming(shims, /./u).length, "no owner step was started").toBeGreaterThan(0);
         expectBounded(name, result, folder, shims, /timed out/iu);
         expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+        expectShimEnded(shims, STALL_SECONDS);
       } finally {
         shims.cleanup();
       }
@@ -510,6 +513,7 @@ describe("#1872 V9: restore-transaction's self-restore keeps the operator's file
         expect(result.hung).toBe(false);
         expect(orbitLines(result).some((line) => /timed out/u.test(line)), result.stderr.slice(0, 1500)).toBe(true);
         expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+        expectShimEnded(shims, STALL_SECONDS);
         survives(folder.targetDir);
         expect(setprivNaming(shims, /\brm\b.* (\.\/)?\.env-orbit$/u), "the self-restore removed an .env-orbit that was never changed").toEqual([]);
         expect(rootWrites(shims)).toEqual([]);
@@ -546,6 +550,7 @@ describe("#1872 V10: a folder made by an owner step that then timed out is not r
       const result = run("restore-transaction", shims, folder, { env: LIMIT });
       expect(result.hung).toBe(false);
       expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+      expectShimEnded(shims, STALL_SECONDS);
       expect(result.stdout).toContain("execute action=restore-transaction resolves=staging-evidence-present result=failed");
       expect(orbitLines(result).some((line) => /timed out/u.test(line)), result.stderr.slice(0, 1500)).toBe(true);
       expect(mkCalls(shims, /orbit-repair-recovery/u), "the folder was made again under a new name").toHaveLength(1);
@@ -563,6 +568,7 @@ describe("#1872 V10: a folder made by an owner step that then timed out is not r
       const result = run("credential checkpoint", shims, folder, { env: LIMIT });
       expect(result.hung).toBe(false);
       expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+      expectShimEnded(shims, STALL_SECONDS);
       expect(result.stdout).not.toContain(ACTIONS["credential checkpoint"].done);
       expect(orbitLines(result).some((line) => /timed out/u.test(line)), result.stderr.slice(0, 1500)).toBe(true);
       expect(mkCalls(shims, /orbit-repair-checkpoint/u), "the folder was made again under a new name").toHaveLength(1);
@@ -592,7 +598,7 @@ describe("#1872: not root, nothing changes (no owner check, no setpriv, the same
 
   it("fix-permissions: the file is mode 600 afterwards; regenerate-secret: the secret is 64 hex at mode 600", () => {
     const loose = looseEnvFolder();
-    runOwner(loose.targetDir, { shims: notRoot(loose.targetDir), state: { ...RUNNING }, args: SAFE, capSeconds: 60 });
+    runOwner(loose.targetDir, { shims: notRoot(loose.targetDir), state: { ...RUNNING }, args: SAFE });
     expect(modeOf(join(loose.targetDir, ".env-orbit"))).toBe("600");
     const missing = missingSecretFolder();
     run("regenerate-secret", notRoot(missing.targetDir), missing);

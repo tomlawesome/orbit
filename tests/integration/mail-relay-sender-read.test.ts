@@ -374,6 +374,7 @@ describe("M-S10: an unreadable stored sender address", () => {
     await turnMailInOn();
     const userId = fixture.users.member.id;
     const corruptId = await corruptRow(userId);
+    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
     const sent = [23, 19, 15, 11, 5].map((hours) => new Date(Date.now() - hours * HOUR_MS));
     await getDb().update(mailInSenderAddresses).set({ checkSentAt: sent })
       .where(eq(mailInSenderAddresses.id, corruptId));

@@ -1,11 +1,12 @@
 import { ZodError, z } from "zod";
 import { getAuthConfig } from "@/lib/env";
 import { databaseConnectionString } from "@/db";
-import { readRuntimeSecret } from "@/lib/runtime-secret";
 import { documentKeyProblem, getDocumentConfig } from "@/server/documents/config";
 import { getNotificationWorkerSettings } from "@/server/notification-worker";
+import { resolvePushKeys } from "@/server/push-keys";
 import { setConfigurationProblems } from "@/lib/configuration-problems";
 import {
+  log,
   logFormats,
   logLevels,
   operationalDetail,
@@ -192,9 +193,16 @@ export function validateStartupConfiguration(environment: NodeJS.ProcessEnv = pr
   }
   if (hasAny(environment, ["VAPID_SUBJECT"])) {
     try {
-      const privateKey = readRuntimeSecret(environment, "VAPID_PRIVATE_KEY");
-      if (!environment.VAPID_SUBJECT || !environment.VAPID_PUBLIC_KEY || !privateKey) {
+      /* #2055: push is complete when the private key reads and derives; the
+         public key is worked out from it, and VAPID_PUBLIC_KEY is only a
+         record. A record of another pair is the normal state between
+         configure.sh and the update, so it is one log line, not an issue. */
+      const keys = resolvePushKeys(environment);
+      if (!environment.VAPID_SUBJECT || !keys.privateKey || !keys.publicKey) {
         throw new Error("push configuration incomplete");
+      }
+      if (keys.recordDiffers) {
+        log.info({ event: "configuration.push", state: "record_differs", reason: "vapid_public_key_record_differs", action: "none" });
       }
     } catch (error) {
       issues.push({ field: "push", code: "configuration_optional", detail: detailFromCaughtError(error) });

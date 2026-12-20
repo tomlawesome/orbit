@@ -3,6 +3,7 @@ import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { expect, it } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 import { lastPdfSandboxChildPidForTests } from "@/server/documents/pdf-structure-sandbox";
 
 /**
@@ -116,6 +117,7 @@ export async function peakChildMemory<T>(run: () => Promise<T>): Promise<{ resul
     const bytes = childMemoryBytes(pid);
     if (bytes !== undefined) peak = Math.max(peak, bytes);
   };
+  // eslint-disable-next-line no-restricted-syntax -- a measurement: samples the child's memory while the job runs
   const sampler = setInterval(sample, 2);
   try {
     const result = await run();
@@ -141,20 +143,18 @@ export function processesNaming(needles: string[]): string[] {
   return found;
 }
 
-/** Waits up to `withinMs` for `pid` to be gone (ESRCH); fails the test otherwise. */
-export async function expectPidGoneWithin(pid: number | undefined, withinMs: number): Promise<void> {
+/** Waits for `pid` to be gone (ESRCH); the test's own limit ends the wait. */
+export async function expectPidGone(pid: number | undefined): Promise<void> {
   expect(pid).toEqual(expect.any(Number));
-  const deadline = Date.now() + withinMs;
-  for (;;) {
+  await until(`child ${pid} is gone`, () => {
     try {
       process.kill(pid as number, 0);
     } catch (error) {
       expect((error as NodeJS.ErrnoException).code).toBe("ESRCH");
-      return;
+      return true;
     }
-    if (Date.now() > deadline) throw new Error(`child ${pid} still running ${withinMs} ms after the job settled`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
+    return false;
+  });
 }
 
 /**

@@ -164,6 +164,7 @@ describe("a household with an import in progress is closed to everyone but the i
   type Fixture = Awaited<ReturnType<typeof createIntegrationFixture>>;
   type WorkspaceHousehold = Awaited<ReturnType<typeof readWorkspace>>["households"][number] & { importInProgress?: boolean };
 
+  // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
 
   /** Writes the start record an import writes: this household, the importer, not finished. */

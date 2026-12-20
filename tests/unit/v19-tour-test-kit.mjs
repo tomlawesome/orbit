@@ -2,6 +2,7 @@
 // Each chapter keeps its own drawHome: what the film points at differs.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /** A path under web/. */
 export const web = (path) => resolve(import.meta.dirname, "../../web", path);
@@ -28,7 +29,7 @@ export function tokensOf(selector) {
   return [...selector.matchAll(/[.#]([\w-]+)/gu)].map((match) => match[1]);
 }
 
-export const settle = () => new Promise((resolve_) => setTimeout(resolve_, 0));
+export const settle = nextTurn;
 
 export function setReducedMotion(matches) {
   window.matchMedia = () => ({

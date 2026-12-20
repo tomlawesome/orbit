@@ -32,6 +32,8 @@ process.env.DOCUMENT_KEK = process.env.DOCUMENT_KEK ?? "00".repeat(32);
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const cli = fileURLToPath(new URL("./orbit.ts", import.meta.url));
 const tsx = join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs");
+/** Past the CLI's five-minute recovery-link TTL (RECOVERY_TOKEN_TTL_MS). */
+const SIX_MINUTES_MS = 6 * 60 * 1000;
 
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
@@ -224,7 +226,7 @@ describe.skipIf(!hasDatabase)("orbit auth recovery-link (real database)", () => 
     // refuses a link that has aged past it.
     await getDb()
       .update(credentialSetupTokens)
-      .set({ expiresAt: new Date(Date.now() - 6 * 60 * 1000) })
+      .set({ expiresAt: new Date(Date.now() - SIX_MINUTES_MS) })
       .where(eq(credentialSetupTokens.userId, primary.id));
 
     await expect(consumeSetupToken(token, await hashPassword("a-password-arriving-too-late"))).rejects.toMatchObject({ code: "setup_token_invalid" });

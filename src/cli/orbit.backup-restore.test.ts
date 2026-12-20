@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "../../scripts/process-budget.mjs";
+import { until } from "../../scripts/test-wait.mjs";
 import { readGolden } from "../lib/__fixtures__/golden";
 import { buildRecoveryManifest } from "../lib/recovery-bundle";
 
@@ -219,19 +220,21 @@ describe("orbit backup --verify refuses as backup.sh --verify did (golden)", () 
 });
 
 describe("the backup/restore lock's own exit status (#1211 E3)", () => {
-  function holdLock(lockPath: string): ChildProcess {
-    const holder = spawn("flock", [lockPath, "-c", "sleep 30"], { detached: true, stdio: "ignore" });
-    const deadline = Date.now() + 10_000;
-    while (spawnSync("flock", ["-n", lockPath, "true"]).status === 0) {
-      if (Date.now() > deadline) throw new Error("the lock was never taken");
+  async function holdLock(lockPath: string): Promise<ChildProcess> {
+    const holder = spawn("flock", [lockPath, "-c", "exec sleep infinity"], { detached: true, stdio: "ignore" });
+    try {
+      await until("the holder to take the lock", () => spawnSync("flock", ["-n", lockPath, "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
+    } catch (error) {
+      if (holder.pid !== undefined) process.kill(-holder.pid, "SIGKILL");
+      throw error;
     }
     return holder;
   }
 
-  it("restore --recover exits 75 while another backup or restore holds the lock, so the shell leaves orbit-app alone", () => {
+  it("restore --recover exits 75 while another backup or restore holds the lock, so the shell leaves orbit-app alone", async () => {
     const { root, directoryArgs } = deployment();
     mkdirSync(join(root, "backups"), { mode: 0o700 });
-    const holder = holdLock(join(root, "backups", ".orbit-backup-restore.lock"));
+    const holder = await holdLock(join(root, "backups", ".orbit-backup-restore.lock"));
     try {
       const result = runCli(["restore", "--recover", ...directoryArgs]);
       expect(result.status).toBe(75);

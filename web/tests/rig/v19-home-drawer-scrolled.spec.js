@@ -2,7 +2,17 @@ import { expect, test } from "@playwright/test";
 
 import { renderedFrames } from "../../../tests/e2e/support/frames";
 import { settled } from "../../../tests/e2e/support/keyboard";
-import { APP, onPhone, signedIn } from "./a11y-support.js";
+import { APP, RIG_EXPECT_MS, onPhone, signedIn } from "./a11y-support.js";
+
+/** About 25-35 painted frames by design, and a loaded WebKit paints seconds apart. */
+const SMOOTH_SCROLL_TEST_MS = 300_000;
+
+/** One wheel attempt inside toPass: the row must be in view within it, else wheel again. */
+const WHEEL_ATTEMPT_MS = 500;
+/** The whole wheel-until-manifest-in-view loop (toPass). */
+const WHEEL_TO_MANIFEST_MS = 10_000;
+/** The per-test limit of this describe, longer than the rig's 60 s for its scrolled-drawer journeys; value unchanged by #2039, its own reason not recorded. */
+const DRAWER_SCROLLED_TEST_MS = 120_000;
 
 /** @typedef {import("@playwright/test").Page} Page */
 
@@ -41,7 +51,7 @@ test.use({ baseURL: APP });
    renderer, and far fewer on a loaded runner, so 60 frames outlasted the test
    there (#1615, #1611, #1693). A test needs several passes, so the timeout
    stays raised. */
-test.describe.configure({ timeout: 120_000 });
+test.describe.configure({ timeout: DRAWER_SCROLLED_TEST_MS });
 
 test.beforeEach(({}, testInfo) => {
   test.skip(onPhone(testInfo), "the north star's drawer is the desk's; the pocket's north star is a link to Add");
@@ -60,34 +70,35 @@ async function wheelToManifest(page) {
   const manifest = page.locator("#manifest-top");
   await expect(async () => {
     await page.mouse.wheel(0, 600);
-    await expect(manifest).toBeInViewport({ timeout: 500 });
-  }).toPass({ timeout: 10_000 });
+    await expect(manifest).toBeInViewport({ timeout: WHEEL_ATTEMPT_MS });
+  }).toPass({ timeout: WHEEL_TO_MANIFEST_MS });
 }
 
 /** The window's scroll position once it has stopped moving (20 frames the page
- *  drew in a row at the same place, or at least 3 of them over 1 s, whichever
- *  comes first), so a smooth scroll in flight is not mistaken for where the
- *  page is resting. The time bound is for a loaded runner, where a WebKit frame
- *  takes seconds and 20 of them outlast the test (#1693).
+ *  drew in a row at the same place with no `scroll` or `scrollend` between),
+ *  so a smooth scroll in flight is not mistaken for where the page is resting.
  * @param {Page} page */
 async function restingScrollY(page) {
   const rest = await page.evaluate(
     () =>
       new Promise((resolve) => {
+        /* End events, not a clock (#2039): every `scroll` or `scrollend` the
+           browser fires, and every move seen at a frame, starts the count of
+           still frames again, so the page is resting only after 20 drawn
+           frames with no scroll event and no move since the last one. */
         let last = window.scrollY;
         let still = 0;
-        let stillSince = performance.now();
         let drawn = 0;
+        const again = () => { still = 0; };
+        document.addEventListener("scroll", again);
+        document.addEventListener("scrollend", again);
         const look = () => {
           const now = window.scrollY;
           if (Math.abs(now - last) < 1) still += 1;
-          else {
-            still = 0;
-            stillSince = performance.now();
-          }
+          else still = 0;
           last = now;
           drawn += 1;
-          if (still >= 20 || (still >= 3 && performance.now() - stillSince >= 1000)) resolve(now);
+          if (still >= 20) resolve(now);
           else if (drawn > 3_000) resolve(-1);
           else requestAnimationFrame(look);
         };
@@ -133,34 +144,34 @@ async function waitAndMeasure(page) {
     () =>
       new Promise((done) => {
         const drawer = /** @type {HTMLElement} */ (document.querySelector("#createdrawer"));
+        const finite = () =>
+          drawer.getAnimations({ subtree: true }).filter((a) => a.effect?.getComputedTiming().iterations !== Infinity);
         let frames = 0;
         let still = 0;
         let lastY = window.scrollY;
-        /* when the drawer was first seen finished: a smooth scroll set off
-           then can take a few frames to move the page under load, so the
-           wait also gives it half a second (a wait, not a measured time) */
-        let finishedAt = 0;
-        const drawerUnfinished = () =>
-          drawer
-            .getAnimations({ subtree: true })
-            .some((a) => a.effect?.getComputedTiming().iterations !== Infinity && a.playState !== "finished");
+        /* The drawer's own animations end by their `finished` promises. A
+           smooth scroll set off as they end has no event before it starts
+           (this is the one window with no end event: it asks that something
+           does NOT start), so once they are done the page must also be seen
+           still for 30 drawn frames, a count of frames, not of time. */
+        const AFTER = 30;
+        let ended = false;
         const count = () => {
           frames += 1;
-          // A frame counts as still only once the drawer's own animations have finished.
-          if (drawerUnfinished()) { still = 0; finishedAt = 0; }
-          else {
-            if (!finishedAt) finishedAt = performance.now();
-            still = window.scrollY === lastY ? still + 1 : 0;
-          }
+          still = window.scrollY === lastY ? still + 1 : 0;
           lastY = window.scrollY;
-          requestAnimationFrame(count);
+          if (ended && frames >= 10 && still >= AFTER && finite().every((a) => a.playState === "finished")) done(undefined);
+          else requestAnimationFrame(count);
+        };
+        const untilFinished = async () => {
+          for (let pending = finite(); pending.some((a) => a.playState !== "finished"); pending = finite()) {
+            await Promise.all(pending.map((a) => a.finished.catch(() => {})));
+          }
+          ended = true;
+          still = 0;
         };
         requestAnimationFrame(count);
-        const look = () => {
-          if (frames >= 10 && still >= 3 && finishedAt && performance.now() - finishedAt >= 500 && !drawerUnfinished()) done(undefined);
-          else setTimeout(look, 50);
-        };
-        look();
+        untilFinished();
       }),
   );
   const farthest = await page.evaluate(() => {
@@ -231,7 +242,8 @@ async function pressNorthStarOnce(page, restedAt, how = "click") {
 test("a smooth scroll set off as the drawer's transition ends is seen as the page moving", async ({ page }) => {
   /* about 25-35 painted frames from the press to the end of the wait, by
      design (the drawer is held for 20); a loaded WebKit paints seconds apart */
-  test.setTimeout(300_000);
+  // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: about 25-35 painted frames by design, and a loaded WebKit paints seconds apart
+  test.setTimeout(SMOOTH_SCROLL_TEST_MS);
   await homeScrolledToManifest(page);
   const restedAt = await restingScrollY(page);
   await page.evaluate(() => {
@@ -301,8 +313,8 @@ async function homeWithRowOpenedThenScrolledOn(page) {
   await page.mouse.move((viewport?.width ?? 1280) / 2, (viewport?.height ?? 800) / 2);
   await expect(async () => {
     await page.mouse.wheel(0, 300);
-    await expect(row).toBeInViewport({ timeout: 500 });
-  }).toPass({ timeout: 15_000 });
+    await expect(row).toBeInViewport({ timeout: WHEEL_ATTEMPT_MS });
+  }).toPass({ timeout: RIG_EXPECT_MS });
   await restingScrollY(page);
   /* #1717: the farthest the page can scroll once the row is closed again. The
      open row's drawer makes the page 273px taller at 1600x1000, so a page
@@ -328,7 +340,7 @@ async function homeWithRowOpenedThenScrolledOn(page) {
      the two and the press then sees the page "move" on. */
   await expect.poll(
     () => page.evaluate(() => window.scrollY),
-    { timeout: 15_000, message: "the page did not take both wheels" },
+    { timeout: RIG_EXPECT_MS, message: "the page did not take both wheels" },
   ).toBeGreaterThanOrEqual(target - TOLERANCE);
   const restedAt = await restingScrollY(page);
   expect(restedAt - openedAt, "the page did not scroll on past where the row was opened (too short?)").toBeGreaterThan(200);

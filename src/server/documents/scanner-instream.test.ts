@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { scanFileWithClamAv } from "./scanner";
+import { nextTurn } from "../../../scripts/test-wait.mjs";
 
 /** The sender's INSTREAM behaviour against a slow receiver (#1571). */
 
@@ -58,6 +59,7 @@ async function startFakeClamd(options: { pauseEvery?: number; destroyAfter?: num
           if (options.pauseEvery && state.chunks % options.pauseEvery === 0) {
             // The sender's writes queue inside libuv while the receiver is not reading.
             socket.pause();
+            // eslint-disable-next-line no-restricted-syntax -- fixture: the fake receiver stalls for a real moment so the sender's writes queue behind backpressure; nothing waits on it
             setTimeout(() => socket.resume(), 20);
           }
         }
@@ -117,7 +119,8 @@ describe("INSTREAM sender (#1571)", () => {
       const fake = await start({ destroyAfter: 4 });
       await expect(scan(fake.port)).resolves.toEqual({ status: "error", reason: "unavailable" });
       expect(fake.state.terminated).toBe(false);
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // Turns of the event loop, not a duration: a rejection from the destroyed socket is raised within them.
+      for (let turn = 0; turn < 10; turn += 1) await nextTurn();
       expect(rejections).toEqual([]);
     } finally {
       process.off("unhandledRejection", onRejection);

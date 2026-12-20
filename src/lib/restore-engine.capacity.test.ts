@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -131,6 +131,37 @@ describe("directoryUsageKib (du -sk equivalent, restore.sh:359-362,375-379)", ()
     writeFileSync(join(root, "nested", "file2.bin"), Buffer.alloc(64 * 1024, 9));
     const after = directoryUsageKib(root);
     expect(after).toBeGreaterThan(before);
+  });
+  // #1986: running as root reads any folder, so these need a non-root user.
+  it.skipIf(process.getuid?.() === 0)("skips a folder it cannot read by default, as restore always has", () => {
+    const root = join(sandbox, "content");
+    mkdirSync(join(root, "locked"), { recursive: true });
+    writeFileSync(join(root, "locked", "file.bin"), Buffer.alloc(64 * 1024, 7));
+    chmodSync(join(root, "locked"), 0o000);
+    try {
+      expect(directoryUsageKib(root)).toBeGreaterThanOrEqual(0);
+    } finally {
+      chmodSync(join(root, "locked"), 0o755);
+    }
+  });
+
+  it.skipIf(process.getuid?.() === 0)("with failOnUnreadable, throws on a folder it cannot read rather than counting short (#1986)", () => {
+    const root = join(sandbox, "content");
+    mkdirSync(join(root, "locked"), { recursive: true });
+    writeFileSync(join(root, "locked", "file.bin"), Buffer.alloc(64 * 1024, 7));
+    chmodSync(join(root, "locked"), 0o000);
+    try {
+      expect(() => directoryUsageKib(root, { failOnUnreadable: true })).toThrow();
+    } finally {
+      chmodSync(join(root, "locked"), 0o755);
+    }
+  });
+
+  it("with failOnUnreadable, counts a readable tree as before", () => {
+    const root = join(sandbox, "content");
+    mkdirSync(join(root, "nested"), { recursive: true });
+    writeFileSync(join(root, "nested", "file.bin"), Buffer.alloc(64 * 1024, 7));
+    expect(directoryUsageKib(root, { failOnUnreadable: true })).toBe(directoryUsageKib(root));
   });
 });
 

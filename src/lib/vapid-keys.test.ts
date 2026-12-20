@@ -61,17 +61,19 @@ describe("ensureVapidKeys", () => {
     expect(readdirSync(join(deployDir, ".orbit-secrets")).filter((name) => name.startsWith("."))).toEqual([]);
   });
 
-  it("keeps an existing non-empty key and never touches .env-orbit", () => {
+  // #2055: true only while the record matches the key. A kept key with a
+  // record of another pair is corrected (T13 below).
+  it("keeps an existing non-empty key and never touches .env-orbit when the record matches it", () => {
+    const pair = generateVapidKeyPair();
     mkdirSync(join(deployDir, ".orbit-secrets"), { mode: 0o700 });
-    writeFileSync(keyPath(), "existing\n", { mode: 0o644 });
-    // A recorded public key: with it empty, P-15 repairs .env-orbit.
-    writeFileSync(envPath(), "APP_URL=https://orbit.vapid.invalid\nVAPID_PUBLIC_KEY=pub-existing\nVAPID_PRIVATE_KEY_FILE=\n", { mode: 0o600 });
+    writeFileSync(keyPath(), `${pair.privateKey}\n`, { mode: 0o644 });
+    writeFileSync(envPath(), `APP_URL=https://orbit.vapid.invalid\nVAPID_PUBLIC_KEY=${pair.publicKey}\nVAPID_PRIVATE_KEY_FILE=\n`, { mode: 0o600 });
     const before = readFileSync(envPath(), "utf8");
     const result = ensureVapidKeys(deployDir, () => {
       throw new Error("must not generate");
     });
     expect(result).toEqual({ generated: false });
-    expect(readFileSync(keyPath(), "utf8")).toBe("existing\n");
+    expect(readFileSync(keyPath(), "utf8")).toBe(`${pair.privateKey}\n`);
     expect(statSync(keyPath()).mode & 0o777).toBe(0o600);
     expect(readFileSync(envPath(), "utf8")).toBe(before);
   });
@@ -102,5 +104,73 @@ describe("ensureVapidKeys", () => {
     symlinkSync(elsewhere, keyPath());
     expect(() => ensureVapidKeys(deployDir)).toThrow(ConfigureEngineRefusal);
     expect(statSync(elsewhere).mode & 0o777).toBe(0o644);
+  });
+
+  // #2055 T13-T16: the record follows the kept private key, never the other way round.
+  describe("a kept key and its record (#2055)", () => {
+    const keepKey = (privateKey: string, record: string): void => {
+      mkdirSync(join(deployDir, ".orbit-secrets"), { mode: 0o700 });
+      writeFileSync(keyPath(), `${privateKey}\n`, { mode: 0o600 });
+      writeFileSync(envPath(), `APP_URL=https://orbit.vapid.invalid\nVAPID_PUBLIC_KEY=${record}\nVAPID_PRIVATE_KEY_FILE=\n`, { mode: 0o600 });
+    };
+    const mustNotGenerate = (): never => {
+      throw new Error("must not generate");
+    };
+
+    it("T13: corrects a record of another pair, leaving the key file alone", () => {
+      const a = generateVapidKeyPair();
+      const b = generateVapidKeyPair();
+      keepKey(b.privateKey, a.publicKey);
+      const result = ensureVapidKeys(deployDir, mustNotGenerate);
+      expect(result).toEqual({ generated: false, message: "Corrected VAPID_PUBLIC_KEY to match the existing VAPID private key." });
+      expect(readFileSync(envPath(), "utf8")).toContain(`VAPID_PUBLIC_KEY=${b.publicKey}\n`);
+      expect(readFileSync(envPath(), "utf8")).not.toContain(a.publicKey);
+      expect(readFileSync(keyPath(), "utf8")).toBe(`${b.privateKey}\n`);
+      expect(statSync(keyPath()).mode & 0o777).toBe(0o600);
+    });
+
+    it("T14: a matching record leaves .env-orbit's bytes alone and says nothing", () => {
+      const pair = generateVapidKeyPair();
+      keepKey(pair.privateKey, pair.publicKey);
+      const before = readFileSync(envPath());
+      const result = ensureVapidKeys(deployDir, mustNotGenerate);
+      expect(result).toEqual({ generated: false });
+      expect(result.message).toBeUndefined();
+      expect(readFileSync(envPath()).equals(before)).toBe(true);
+    });
+
+    // Skipped as root: a read-only folder does not stop root writing in it.
+    it.skipIf(process.getuid?.() === 0)("T15: a run stopped after the key file is written heals on the next run, with no new pair", () => {
+      const a = generateVapidKeyPair();
+      const b = generateVapidKeyPair();
+      // The old pair's key file is lost; its record is still in .env-orbit.
+      writeFileSync(envPath(), `APP_URL=https://orbit.vapid.invalid\nVAPID_PUBLIC_KEY=${a.publicKey}\nVAPID_PRIVATE_KEY_FILE=\n`, { mode: 0o600 });
+      try {
+        // generate() runs after the secrets folder exists and before the key
+        // is written; making the deploy folder read-only there lets the key
+        // file land (it is in .orbit-secrets) and stops the .env-orbit update.
+        expect(() => ensureVapidKeys(deployDir, () => {
+          chmodSync(deployDir, 0o500);
+          return b;
+        })).toThrow();
+      } finally {
+        chmodSync(deployDir, 0o700);
+      }
+      expect(readFileSync(keyPath(), "utf8")).toBe(`${b.privateKey}\n`);
+      expect(readFileSync(envPath(), "utf8")).toContain(`VAPID_PUBLIC_KEY=${a.publicKey}\n`);
+
+      ensureVapidKeys(deployDir, mustNotGenerate);
+      expect(readFileSync(keyPath(), "utf8")).toBe(`${b.privateKey}\n`);
+      expect(readFileSync(envPath(), "utf8")).toContain(`VAPID_PUBLIC_KEY=${b.publicKey}\n`);
+    });
+
+    it("T16: a kept key that does not derive, with a record, writes nothing", () => {
+      keepKey("not-a-valid-key", generateVapidKeyPair().publicKey);
+      const envBefore = readFileSync(envPath());
+      const result = ensureVapidKeys(deployDir, mustNotGenerate);
+      expect(result).toEqual({ generated: false });
+      expect(readFileSync(envPath()).equals(envBefore)).toBe(true);
+      expect(readFileSync(keyPath(), "utf8")).toBe("not-a-valid-key\n");
+    });
   });
 });

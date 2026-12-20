@@ -1,0 +1,52 @@
+<!doctype html><meta charset="utf-8"><title>Reminders row: 58a or 58b</title>
+<style>
+body{background:#05080d;color:#e6edf3;font:17px/1.5 system-ui,sans-serif;margin:0;padding:32px 24px 80px}
+main{max-width:860px;margin:auto}
+h1{font-size:26px;margin:0 0 6px} h2{font-size:20px;margin:48px 0 4px;color:#7cc4ff}
+p{margin:4px 0 14px;color:#b8c4cf}
+.crop{overflow:hidden;border:1px solid #2a3a4a;border-radius:8px;position:relative;margin:0 auto}
+.crop img{position:absolute;max-width:none}
+.row{width:min(760px,100%);height:34px}.row img{right:-534px;top:-408px}
+.chooser{width:358px;height:230px}.chooser img{left:-942px;top:-98px}
+.chooser.t1{height:298px}.chooser.t2{height:280px}
+.pair{display:flex;gap:24px;flex-wrap:wrap;justify-content:center}
+.pair>div{flex:1 1 360px;max-width:400px}
+.tag{display:inline-block;font-weight:700;font-size:18px;padding:2px 10px;border-radius:6px;margin-bottom:8px}
+.a{background:#123a26;color:#8fe3b0}.b{background:#3a2a12;color:#f0c78a}
+.say{margin-top:10px;color:#e6edf3}
+.bad{color:#f0a08a}
+</style>
+<main>
+<h1>Question 58: the Reminders row when you edit an item</h1>
+<p>An item edited on the desk. Only the Reminders row and its pop-up are shown.</p>
+
+<h2>1 · Today</h2>
+<p>The row is an empty text box. Nothing says you still get reminders from Settings.</p>
+<div class="crop row"><img src="shots/as-shipped-blank-desk.png" alt=""></div>
+
+<h2>2 · Both options: the row says what you get</h2>
+<p>It reads "from Settings · 14d · 3d": the two reminders set in Settings.</p>
+<div class="crop row"><img src="shots/x-settings-days-lit-blank-desk.png" alt=""></div>
+
+<h2>3 · You tap the row</h2>
+<p>The same day picker as the Add form opens. This is where the two options differ.</p>
+<div class="pair">
+ <div><span class="tag a">58a</span>
+  <div class="crop chooser"><img src="shots/x-settings-days-lit-blank-choosing-desk.png" alt=""></div>
+  <p class="say">14d and 3d show outlined: these are your Settings days.</p></div>
+ <div><span class="tag b">58b</span>
+  <div class="crop chooser"><img src="shots/y-nothing-lit-blank-choosing-desk.png" alt=""></div>
+  <p class="say">Nothing is lit. A small line says Settings warnings apply.</p></div>
+</div>
+
+<h2>4 · You tap 30d</h2>
+<div class="pair">
+ <div><span class="tag a">58a</span>
+  <div class="crop chooser t1"><img src="shots/x-settings-days-lit-first-press-desk.png" alt=""></div>
+  <p class="say">You get <b>30, 14 and 3</b> days before. 30 is added to what was lit.</p></div>
+ <div><span class="tag b">58b</span>
+  <div class="crop chooser t2"><img src="shots/y-nothing-lit-first-press-desk.png" alt=""></div>
+  <p class="say">You get <b>30 days before only</b>. <span class="bad">The 14 and 3 are dropped</span>, unless you read the line.</p></div>
+</div>
+<p style="margin-top:40px">Recommended: <b>58a</b>. What's lit is always what you'll get.</p>
+</main>

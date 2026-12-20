@@ -90,10 +90,12 @@ describe("§6.2: the shim cuts a body arriving under 30 KiB per 30 s window", ()
     response.headersSent = true;
     response.writableEnded = true;
     response.emit("finish");
-    const drip = setInterval(() => { socket.bytesRead += 1; }, 29_000);
-
-    await vi.advanceTimersByTimeAsync(60_000);
-    clearInterval(drip);
+    // One byte every 29 s, stepped by hand on the fake clock.
+    await vi.advanceTimersByTimeAsync(29_000);
+    socket.bytesRead += 1;
+    await vi.advanceTimersByTimeAsync(29_000);
+    socket.bytesRead += 1;
+    await vi.advanceTimersByTimeAsync(2_000);
     expect(socket.destroy, "cut within two windows").toHaveBeenCalled();
   });
 
@@ -103,10 +105,12 @@ describe("§6.2: the shim cuts a body arriving under 30 KiB per 30 s window", ()
     const server = await loadShim();
     const { socket, request, response } = connection();
     deliver(server, request, response);
-    const trickle = setInterval(() => { socket.bytesRead += 29 * KIB; }, WINDOW_MS - 1);
-
-    await vi.advanceTimersByTimeAsync(2 * WINDOW_MS + 1_000);
-    clearInterval(trickle);
+    // 29 KiB every WINDOW_MS - 1 ms, stepped by hand on the fake clock.
+    await vi.advanceTimersByTimeAsync(WINDOW_MS - 1);
+    socket.bytesRead += 29 * KIB;
+    await vi.advanceTimersByTimeAsync(WINDOW_MS - 1);
+    socket.bytesRead += 29 * KIB;
+    await vi.advanceTimersByTimeAsync(1_002);
     expect(socket.destroy).toHaveBeenCalled();
   });
 
@@ -116,10 +120,11 @@ describe("§6.2: the shim cuts a body arriving under 30 KiB per 30 s window", ()
     const server = await loadShim();
     const { socket, request, response, finish } = connection();
     deliver(server, request, response);
-    const upload = setInterval(() => { socket.bytesRead += 1024 * KIB; }, 1_000);
-
-    await vi.advanceTimersByTimeAsync(400_000);
-    clearInterval(upload);
+    // 1 MiB every second, stepped by hand on the fake clock.
+    for (let second = 0; second < 400; second += 1) {
+      await vi.advanceTimersByTimeAsync(1_000);
+      socket.bytesRead += 1024 * KIB;
+    }
     finish();
     expect(socket.destroy).not.toHaveBeenCalled();
   });

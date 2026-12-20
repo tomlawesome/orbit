@@ -4,6 +4,7 @@ import { AppError } from "@/lib/app-error";
 import { COST_MINOR_MAX } from "@/lib/domain";
 import { sealedArchiveFile } from "../../tests/support/sealed-archive";
 import { KDF_TEST_TIMEOUT_MS } from "../../scripts/process-budget.mjs";
+import { until } from "../../scripts/test-wait.mjs";
 import { archiveStream } from "../../tests/integration/support/portable-archive-upload";
 
 /**
@@ -178,11 +179,19 @@ vi.mock("@/server/document-repository", () => ({
 const {
   previewPortableImport,
   importPortableArchive,
-  createPortableArchive,
+  writePortableArchiveForJob,
+  enqueuePortableArchiveExport,
   rollBackPortableImport,
   rollBackUnfinishedPortableImports,
   rollBackStaleUnfinishedPortableImports,
 } = await import("./portable-archive-repository");
+
+/** #1774: the refusals below live in the job's write step; the queueing before it (key wrap, one-live index) is the integration tests' ground. */
+const writeExport = (input: { userId: string; householdId: string; passphrase: string; includeDocuments: boolean }) =>
+  writePortableArchiveForJob({
+    id: "job-1", householdId: input.householdId, requestedByUserId: input.userId, includeDocuments: input.includeDocuments,
+    attempts: 1, leaseToken: "lease-1", salt: null, keyWrapped: null, keyId: null,
+  }, Buffer.alloc(32, 1));
 
 const userId = "39a5fac9-38cb-4178-b68a-a8d8db97ed3b";
 const householdId = "66a1f3d8-b79d-47a5-92fe-a4824270aa9a";
@@ -254,7 +263,7 @@ describe("portable archive export refusal (#1151 A2-F2)", () => {
 
     let caught: unknown;
     try {
-      await createPortableArchive({ userId, householdId, passphrase, includeDocuments: false });
+      await writeExport({ userId, householdId, passphrase, includeDocuments: false });
     } catch (error) {
       caught = error;
     }
@@ -271,7 +280,7 @@ describe("portable archive export refusal (#1151 A2-F2)", () => {
     queue(mocks.selectQueues, "reminder_rules", []);
     queue(mocks.selectQueues, "documents", []);
 
-    await expect(createPortableArchive({ userId, householdId, passphrase, includeDocuments: false }))
+    await expect(writeExport({ userId, householdId, passphrase, includeDocuments: false }))
       .rejects.toMatchObject({ code: "archive_metadata_locked", status: 503 });
   });
 
@@ -286,7 +295,7 @@ describe("portable archive export refusal (#1151 A2-F2)", () => {
     const { MetadataKeyLockedError } = await import("@/server/metadata/keys");
     mocks.loadMetadataKey.mockRejectedValueOnce(new MetadataKeyLockedError());
 
-    await expect(createPortableArchive({ userId, householdId, passphrase, includeDocuments: false }))
+    await expect(writeExport({ userId, householdId, passphrase, includeDocuments: false }))
       .rejects.toMatchObject({ code: "archive_metadata_locked", status: 503 });
   });
 });
@@ -334,7 +343,7 @@ describe("portable archive import error (#1151 A2-F2)", () => {
 describe("portable archive export holds the passphrase floor (#1333)", () => {
   it("refuses a passphrase of twelve UTF-16 units but six characters, in words, before reading the household", async () => {
     seedHouseholdAccess();
-    await expect(createPortableArchive({ userId, householdId, passphrase: "\u{1F44D}".repeat(6), includeDocuments: false }))
+    await expect(enqueuePortableArchiveExport({ userId, householdId, passphrase: "\u{1F44D}".repeat(6), includeDocuments: false }))
       .rejects.toMatchObject({ code: "archive_passphrase_too_short", status: 422 });
   });
 });
@@ -428,6 +437,36 @@ describe("portable archive import keeps the household within the reader's 12 liv
     queue(mocks.selectQueues, "items", []);
     await importPortableArchive({ userId, householdId, archive: archiveWithSections(1), passphrase, conflictItemIds: [] });
     expect(mocks.insertCalls.filter((call) => call.table === "sections")).toHaveLength(1);
+  });
+
+  // #1391: the limit stays at 12 and is one constant; these pin the line itself.
+  it("takes a household to exactly 12 live sections", async () => {
+    seedHouseholdAccess();
+    queue(mocks.selectQueues, "sections", liveRows(8));
+    queue(mocks.selectQueues, "items", []);
+    await importPortableArchive({ userId, householdId, archive: archiveWithSections(4), passphrase, conflictItemIds: [] });
+    expect(mocks.insertCalls.filter((call) => call.table === "sections")).toHaveLength(4);
+  });
+
+  it("refuses the one section that would make 13, with the limit in its words (#1391)", async () => {
+    seedHouseholdAccess();
+    queue(mocks.selectQueues, "sections", liveRows(12));
+    const error = await importPortableArchive({ userId, householdId, archive: archiveWithSections(2), passphrase, conflictItemIds: [] })
+      .then(() => undefined, (caught: unknown) => caught);
+    expect(error).toMatchObject({ code: "archive_sections_over_limit", status: 422 });
+    expect((error as AppError).message).toBe("This archive would give the household more than 12 sections; remove or merge some first");
+    expect(mocks.insertCalls).toEqual([]);
+  });
+
+  it("an archive file that itself carries 13 sections is refused before anything is written, and one with 12 is read (#1391)", async () => {
+    seedHouseholdAccess();
+    const error = await previewPortableImport(userId, householdId, archiveWithSections(13), passphrase).then(() => undefined, (caught: unknown) => caught);
+    expect(error).toMatchObject({ status: 422 });
+    expect(mocks.insertCalls).toEqual([]);
+
+    seedHouseholdAccess();
+    queue(mocks.selectQueues, "sections", []);
+    await expect(previewPortableImport(userId, householdId, archiveWithSections(12), passphrase)).resolves.toBeDefined();
   });
 });
 
@@ -650,6 +689,7 @@ describe("portable archive import is all-or-nothing (#1151 RANGE-R2)", () => {
       queue(mocks.selectQueues, "portable_archive_imports", [{
         id: "stale-import-1", householdId, actorUserId: userId, finishedAt: null,
         createdItemIds: [], createdSectionIds: [],
+        // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
         startedAt: new Date(Date.now() - 2 * 60 * 60 * 1_000),
       }]);
     }
@@ -748,8 +788,12 @@ describe("an import whose undo fails tells the administrators (#1421, on #1390's
   }
 
   const neverAnswers = () => new Promise<undefined>(() => undefined);
-  const withinSeconds = <T,>(work: Promise<T>) =>
-    Promise.race([work, new Promise<"waited">((resolve) => setTimeout(() => resolve("waited"), 3_000))]);
+  /** What `work` settles to while the alert never answers; a wait on the alert hangs and the test's own limit names this wait. */
+  const settledWithoutTheAlert = async <T,>(work: Promise<T>) => {
+    let outcome: { value: T } | undefined;
+    void work.then((value) => { outcome = { value }; });
+    return (await until("the import to settle while the alert never answers", () => outcome)).value;
+  };
 
   describe("point 1: a document fails to restore and the undo then fails", () => {
     function seed() {
@@ -781,7 +825,7 @@ describe("an import whose undo fails tells the administrators (#1421, on #1390's
     it("does not make the member wait on the alert", async () => {
       seed();
       mocks.raiseAdminAlert.mockImplementationOnce(neverAnswers);
-      const failure = await withinSeconds(runImport().catch((error: unknown) => error));
+      const failure = await settledWithoutTheAlert(runImport().catch((error: unknown) => error));
       expect(failure).toBeInstanceOf(AppError);
       expect(failure).toMatchObject({ code: "archive_import_failed" });
       expect(mocks.raiseAdminAlert).toHaveBeenCalledTimes(1);
@@ -818,7 +862,7 @@ describe("an import whose undo fails tells the administrators (#1421, on #1390's
     it("does not make the member wait on the alert", async () => {
       seed();
       mocks.raiseAdminAlert.mockImplementationOnce(neverAnswers);
-      const failure = await withinSeconds(runImport().catch((error: unknown) => error));
+      const failure = await settledWithoutTheAlert(runImport().catch((error: unknown) => error));
       expect(failure).toBeInstanceOf(AppError);
       expect(failure).toMatchObject({ code: "archive_import_failed", message: `Nothing was imported, and ${tidySentence}` });
       expect(mocks.raiseAdminAlert).toHaveBeenCalledTimes(1);

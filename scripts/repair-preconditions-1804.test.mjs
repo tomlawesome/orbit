@@ -311,7 +311,7 @@ describe("#1798.1 an undecided folder check blocks start-services", () => {
     const check = runRepair(targetDir, ["--check"], state);
     expect(check.stdout).not.toContain("folder-moved");
     expect(check.stdout).not.toContain("folder-elsewhere");
-    expect(check.stdout).toMatch(/diagnosis result=failed checked=19 skipped=1$/mu);
+    expect(check.stdout).toMatch(/diagnosis result=failed checked=20 skipped=1$/mu);
     expect(check.stdout).toContain("finding class=services-not-running");
 
     const plan = runRepair(targetDir, ["--plan"], state);

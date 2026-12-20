@@ -279,7 +279,9 @@ function bandsInto(gl, bitmap, level, bind, { format, type, tag, name, keep, ali
    TEXTURE_MIN_LOD. Each larger size then lands in its own level (in bands where the crop is honoured, as uploadBanded;
    whole otherwise), and the texture's least level of detail is eased down to it over EASE ms (easeLevels, called by
    whoever draws, before each frame), so a sharper size comes in as a sharpening, never a jump; a chore sets the last
-   value when the ease is over, whether anything was drawn or not */
+   value when the ease is over, whether anything was drawn or not. A map no one is looking at yet (the live door's, whose canvas
+   is not on the page until every map is in) is given `jump`: each size is the level's value at once, with no ease and no wait
+   (#162: progressive loading's transition is for a visible surface only) */
 const EASE = 1000;
 /* the pause before a dropped larger size is asked for once more, ms */
 const RETRY = 1500;
@@ -311,30 +313,38 @@ export function easeLevels(gl) {
  * @property {(gl: WebGL2RenderingContext, texture: WebGLTexture) => void} [setup] the caller's own parameters (wrap modes)
  * @property {(gl: WebGL2RenderingContext, texture: WebGLTexture) => void} [after] and the rest (anisotropy)
  * @property {() => boolean} [gone] the caller is taken down: no larger size is asked for or put in after it says so
+ * @property {boolean} [jump] a larger size takes effect at once, with no ease and no wait for one (default false: for a map
+ *   whose canvas is on the page; the live door's is not until all its maps are in)
  */
 /**
  * A map's sizes (largest first, each the next level of the texture: level i is floor(w0 / 2^i) wide) put on the GPU
  * smallest first. `first`: resolves with the texture once the smallest size is in and it may be drawn; `more()`: then
- * each larger size in turn, resolving once the last is in and its ease over (never rejecting: a size that fails leaves
- * the texture as sharp as it was, and says so)
+ * each larger size in turn, resolving once the last is in and its ease over (at once with `jump`; never rejecting: a size that fails, or whose
+ * bitmap is not exactly the size of the level it goes into (a build fault: refused, never resized), leaves the texture as
+ * sharp as it was, and says so with console.warn)
  * @param {WebGL2RenderingContext} gl
  * @param {Size[]} sizes
  * @param {SizedOptions} options
  * @returns {{ first: Promise<WebGLTexture | null>, more: () => Promise<void> }} (first: null once gone)
  */
-export function uploadSized(gl, sizes, { decode, tag = "", more: moreTag = tag, name = "map", setup, after, gone = () => false }) {
+export function uploadSized(gl, sizes, { decode, tag = "", more: moreTag = tag, name = "map", setup, after, gone = () => false, jump = false }) {
   const T = gl.TEXTURE_2D, s = sizes.length - 1, top = sizes[0];
   const levels = Math.floor(Math.log2(Math.max(top.w, top.h))) + 1;
   const alive = () => { if (gl.isContextLost()) throw new Error(`upload: ${name}: the context was lost`); };
-  /** @param {ImageBitmap} bm @param {Size} z */
-  const fits = (bm, z) => { if ((bm.width !== z.w || bm.height !== z.h) && say()) note(`upload: ${name}: ${bm.width}x${bm.height} where ${z.w}x${z.h} was expected (tools/map-sizes.py)`); };
+  /** @param {ImageBitmap} bm @param {Size} z @param {number} k */
+  const fits = (bm, z, k) => {
+    /* the level the GPU holds, not only the size the list declares: WebGL does not throw for a bitmap that is not its
+       level's size, it uploads nothing (too large) or fills a corner (too small); refused here, by the route a failed size takes */
+    const w = Math.max(1, top.w >> k), h = Math.max(1, top.h >> k);
+    if (bm.width !== w || bm.height !== h) throw new Error(`upload: ${name}: ${bm.width}x${bm.height} where ${w}x${h} was expected (level ${k}, listed as ${z.w}x${z.h}; tools/map-sizes.py)`);
+  };
   /** @type {WebGLTexture | null} */
   let t = null;
   /* (stopped before it is in: nothing put on the GPU, and null for the texture) */
   const first = decode(sizes[s].url).then((bm) => (gone() ? (bm.close?.(), null) : chore(() => {
     if (gone()) { bm.close?.(); return null; }
     try {
-      alive(); fits(bm, sizes[s]);
+      alive(); fits(bm, sizes[s], s);
       t = gl.createTexture(); gl.bindTexture(T, t);
       gl.texStorage2D(T, levels, gl.RGBA8, top.w, top.h);
       gl.texSubImage2D(T, s, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bm);
@@ -366,6 +376,12 @@ export function uploadSized(gl, sizes, { decode, tag = "", more: moreTag = tag, 
       gl.bindTexture(T, tx); gl.texParameterf(T, gl.TEXTURE_MIN_LOD, to || -1000);
     }, 0, tag, { soft: true }));
   };
+  /* the texture's least level put at once, with no ease: a chore (the context may be lost, or the texture given back, by then) */
+  /** @param {WebGLTexture} tx @param {number} to @returns {Promise<void>} */
+  const land = (tx, to) => chore(() => {
+    if (gone() || gl.isContextLost() || !gl.isTexture(tx)) return;
+    gl.bindTexture(T, tx); gl.texParameterf(T, gl.TEXTURE_MIN_LOD, to || -1000);
+  }, 0, tag, { soft: true });
   const more = () => first.then(async (tx) => {
     if (!tx) return;
     let k = s - 1;
@@ -377,7 +393,7 @@ export function uploadSized(gl, sizes, { decode, tag = "", more: moreTag = tag, 
         const bm = await decode(sizes[k].url).catch(async () => { await new Promise((r) => setTimeout(r, RETRY)); return gone() ? null : decode(sizes[k].url); });
         if (!bm) return;
         if (gone()) { bm.close?.(); return; }
-        fits(bm, sizes[k]);
+        try { fits(bm, sizes[k], k); } catch (e) { bm.close?.(); throw e; }
         const level = k;
         /* (stopped part-way: the texture is someone else's to give back, never bound again here) */
         const bind = () => { if (gone()) throw new Error(`upload: ${name}: stopped`); gl.bindTexture(T, tx); };
@@ -385,9 +401,10 @@ export function uploadSized(gl, sizes, { decode, tag = "", more: moreTag = tag, 
           await chore(() => { try { alive(); bind(); gl.texSubImage2D(T, level, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bm); } finally { bm.close?.(); } }, 60, moreTag);
         } else await bandsInto(gl, bm, level, bind, { format: gl.RGBA, type: gl.UNSIGNED_BYTE, tag: moreTag, name, keep: false, alive });
         if (gone()) return;
-        if (say()) note(`upload: ${name} ${sizes[k].w}x${sizes[k].h} in, eased in over ${EASE / 1000} s`);
+        if (say()) note(`upload: ${name} ${sizes[k].w}x${sizes[k].h} in${jump ? "" : `, eased in over ${EASE / 1000} s`}`);
         /* (a larger size's ease is not waited for; a chore of it that throws is let go, the level as it was) */
-        if (k) ease(tx, k).catch(() => {}); else await ease(tx, 0);
+        if (jump) await land(tx, k).catch(() => {});
+        else if (k) ease(tx, k).catch(() => {}); else await ease(tx, 0);
       }
     } catch (e) { if (!gone()) console.warn(`orbit: ${name} stays at ${sizes[k + 1]?.w ?? "its smallest"} wide`, e); }
   });

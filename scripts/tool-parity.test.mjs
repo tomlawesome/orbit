@@ -2,6 +2,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { processWatchdog } from "./process-budget.mjs";
+
 /*
  * Parity: the real tools, asserted against the behaviours the fakes model.
  *
@@ -190,16 +192,21 @@ describe.runIf(selected.includes("curl"))("curl", () => {
     server = spawn(process.execPath, ["-e", source], { stdio: ["ignore", "pipe", "inherit"] });
     const port = await new Promise((resolve, reject) => {
       let buffered = "";
-      const timer = setTimeout(() => reject(new Error("the parity HTTP server did not report a port")), 20_000);
+      // Today's single limit (20 s) as both deadlines, so none is lowered.
+      const watchdog = processWatchdog({ label: "the parity HTTP server's port report", kill: () => server.kill("SIGKILL"), idleMs: 20_000, ceilingMs: 20_000, subject: "server" });
       server.stdout.setEncoding("utf8");
       server.stdout.on("data", (chunk) => {
         buffered += chunk;
         if (buffered.includes("\n")) {
-          clearTimeout(timer);
+          watchdog.stop();
           resolve(buffered.trim());
         }
       });
-      server.on("error", (error) => { clearTimeout(timer); reject(error); });
+      server.on("error", (error) => { watchdog.stop(); reject(error); });
+      server.on("close", () => {
+        watchdog.stop();
+        reject(watchdog.reason ? watchdog.error({ stdout: buffered }) : new Error("the parity HTTP server ended before it reported a port"));
+      });
     });
     base = `http://127.0.0.1:${port}`;
   }, 30_000);

@@ -76,8 +76,10 @@ describe("pocket sign-out: the goodbye waits for the sheet's history entry (#170
     await loader.mount("lib/pocket/Hatch.svelte", { open: true, name: "Emma Harlow", onsignedout: goodbye });
     expect(router().entries.has("pocketSheet"), "the stub router and the sheet agree on the pushed entry").toBe(pushes);
     const back = vi.spyOn(window.history, "back").mockImplementation(() => {
+      // eslint-disable-next-line no-restricted-syntax -- fixture timer on the fake clock: the stub history's popstate arrives later
       setTimeout(() => {
         window.dispatchEvent(new Event("popstate"));
+        // eslint-disable-next-line no-restricted-syntax -- fixture timer on the fake clock: the stub router clears its entry later
         setTimeout(() => router().entries.clear(), clearAfter);
       }, backAfter);
     });

@@ -30,6 +30,7 @@ import {
   type RecipientWarningDays,
 } from "@/lib/preferences";
 import { readRuntimeSecret } from "@/lib/runtime-secret";
+import { resolvePushKeys } from "@/server/push-keys";
 import { openInstanceMetadataReader, openMetadataReaders } from "@/server/metadata/fields";
 import { appHost, formatInvitationDate, householdLine, renderMail } from "@/server/invitations/mail";
 import { deliverApprovalNotices } from "@/server/mail-in/approval-notice";
@@ -295,10 +296,14 @@ export function notificationRetryDelayMs(attempts: number): number {
 }
 
 export function getNotificationWorkerConfig(environment: NodeJS.ProcessEnv = process.env): NotificationWorkerConfig {
+  const smtpPassword = readRuntimeSecret(environment, "SMTP_PASSWORD");
+  /* #2055: both push keys come from the private key; the VAPID_PUBLIC_KEY line
+     is only a record and is never used as the key. */
+  const pushKeys = resolvePushKeys(environment);
   const parsed = notificationEnvironmentSchema.parse({
     ...environment,
-    SMTP_PASSWORD: readRuntimeSecret(environment, "SMTP_PASSWORD"),
-    VAPID_PRIVATE_KEY: readRuntimeSecret(environment, "VAPID_PRIVATE_KEY"),
+    SMTP_PASSWORD: smtpPassword,
+    VAPID_PRIVATE_KEY: pushKeys.privateKey,
   });
   const smtpRequested = Boolean(parsed.SMTP_HOST || parsed.SMTP_USER || parsed.SMTP_PASSWORD);
   if (smtpRequested && !(parsed.SMTP_HOST && parsed.SMTP_USER && parsed.SMTP_PASSWORD)) throw new Error("SMTP_HOST, SMTP_USER, and SMTP_PASSWORD must be configured together");
@@ -312,7 +317,7 @@ export function getNotificationWorkerConfig(environment: NodeJS.ProcessEnv = pro
     smtpSecurity,
     smtpFrom: parsed.SMTP_FROM,
     vapidSubject: parsed.VAPID_SUBJECT,
-    vapidPublicKey: parsed.VAPID_PUBLIC_KEY,
+    vapidPublicKey: pushKeys.publicKey,
     vapidPrivateKey: parsed.VAPID_PRIVATE_KEY,
     pollMilliseconds: parsed.WORKER_POLL_SECONDS * 1_000,
     maxAttempts: parsed.NOTIFICATION_MAX_ATTEMPTS,

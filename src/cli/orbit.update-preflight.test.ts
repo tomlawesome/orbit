@@ -219,3 +219,71 @@ describe("runUpdatePreflight, the function the command calls", () => {
     expect(result.lines[0]).toBe("update-preflight: blocked documents.content_sha256 rows=4");
   });
 });
+
+// #1986 (measure note, section 1): the preflight is readiness only again. It
+// measures nothing and prints no sizes line: the sizes come from
+// `orbit update --measure` (src/cli/orbit.update-measure-1986.test.ts). This
+// replaces the earlier tests that had the preflight print
+// `update-preflight: sizes ...` through an optional `capacity` port, which
+// nothing released ever printed. The old port is still passed below, as a
+// caller that had not been updated would, to see that it is never asked.
+describe("runUpdatePreflight prints no sizes line and measures nothing (#1986)", () => {
+  const asked: string[] = [];
+  const capacity = {
+    measureLiveDatabaseSizeBytes: () => {
+      asked.push("database");
+      return 123456;
+    },
+    measureLiveDocumentTreeKib: () => {
+      asked.push("documents");
+      return 2048;
+    },
+  };
+  const ready = async (options: Record<string, unknown> = {}) => {
+    const applied = await readExpectedMigrationHashes(MIGRATIONS);
+    return (runUpdatePreflight as (options: unknown) => Promise<{ ready: boolean; exitCode: number; lines: string[] }>)({
+      migrationsFolder: MIGRATIONS,
+      preconditions: [],
+      query: async (sql: string) => (sql.includes("__drizzle_migrations") ? applied.map((entry) => [entry.hash]) : [["0"]]),
+      ...options,
+    });
+  };
+
+  it("a ready answer is the ready line alone, and neither measurement is called", async () => {
+    asked.length = 0;
+    const result = await ready({ capacity });
+    expect(result).toMatchObject({ ready: true, exitCode: 0, lines: ["update-preflight: ready"] });
+    expect(result.lines.join("\n")).not.toContain("sizes");
+    expect(asked, "no measurement was called").toEqual([]);
+  });
+
+  it("what it hands to emit is the ready line alone", async () => {
+    asked.length = 0;
+    const emitted: string[] = [];
+    const result = await ready({ capacity, emit: (line: string) => emitted.push(line) });
+    expect(emitted).toEqual(["update-preflight: ready"]);
+    expect(emitted).toEqual(result.lines);
+    expect(asked).toEqual([]);
+  });
+
+  it("a blocked answer is unchanged and measures nothing either", async () => {
+    asked.length = 0;
+    const result = await ready({
+      capacity,
+      preconditions: [{ migrationTag: "9999_pending_contract", column: "documents.content_sha256", description: "plain content hashes", pendingSql: "SELECT count(*) FROM documents", remedy: ["Run the update again later."] }],
+      migrationsFolder: imageCarrying(["9999_pending_contract"]),
+      query: async (sql: string) => {
+        const applied = await readExpectedMigrationHashes(MIGRATIONS);
+        if (sql.includes("__drizzle_migrations")) return applied.map((entry) => [entry.hash]);
+        return [["3"]];
+      },
+    });
+    expect(result.lines).toEqual(["update-preflight: blocked documents.content_sha256 rows=3", "Run the update again later."]);
+    expect(asked).toEqual([]);
+  });
+
+  it("with no capacity port the lines are exactly the ready line", async () => {
+    const result = await ready();
+    expect(result.lines).toEqual(["update-preflight: ready"]);
+  });
+});

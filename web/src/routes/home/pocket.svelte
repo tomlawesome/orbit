@@ -12,6 +12,7 @@
   import SectionKey from "$lib/SectionKey.svelte";
   import { planetFillOf, sectionColourOf } from "$lib/option-colour.js";
   import { pressKeepsChooser } from "./drawer-modes.svelte.js";
+import { scrollRowAboveSheet } from "$lib/editing/sheet-room.js";
   import { completeToday, createDrawerActs } from "./drawer-acts.svelte.js";
   import { rereadAfterLanded } from "$lib/data/landed.js";
   import { archiveCommand, statusCommand } from "$lib/data/commands.js";
@@ -155,9 +156,6 @@
   // +page.svelte's own dial via bands.js, rather than a second, diverging
   // copy (bands.js's own tlabel is now the null-safe version this file's
   // old copy had, per #1151 W1-F3's unscheduled band).
-  // #1005: a renewal comes round, a one-off ends.
-  /** @type {(s: { scheduleKind?: ?string }) => string} */
-  const dateWord = (s) => (s.scheduleKind === "expiry" ? "ends" : "renews");
   /** @type {(b: DialBody) => string} */
   const bodyColour = (b) => `var(${BAND_VAR[b.overdue ? "overdue" : b.paint === "ended" ? "ended" : b.paint === "amber" ? "due-soon" : b.paint === "sky" ? "upcoming" : "ok"]})`;
   /** @type {(b: DialBody) => number} */
@@ -630,6 +628,14 @@
       },
     };
   }
+  /* #2084: the reminders row is brought up into the room the sheet leaves */
+  $effect(() => {
+    const choosing = modes.edit.choosing;
+    if (choosing?.key !== "reminders") return;
+    const frame = requestAnimationFrame(() =>
+      scrollRowAboveSheet(choosing.from, document.querySelector(".pk-chseat .chooser")));
+    return () => cancelAnimationFrame(frame);
+  });
   /* A press off the chooser sheet puts it away: on its scrim (inside the
      seat, so this leaves it to the scrim's own click), or anywhere else
      still live, the wake's undo say. */
@@ -1031,7 +1037,7 @@
                heading={amending ? liveTitle : undefined}
                meta={burnsIn(s) !== null ? `burns up in ${burnsIn(s)}d` : ""}
                trail={s.costMinor !== null && s.costMinor !== undefined ? money(s.costMinor, s.currency, true) : ""}
-               trailSub={s.renewsOn ? `${dateWord(s)} ${dayMonth(s.renewsOn)}` : ""} trailTone="var(--accent-text)"
+               trailSub={s.renewsOn ? `key date ${dayMonth(s.renewsOn)}` : ""} trailTone="var(--accent-text)"
                acts={amending ? [] : suggestionActs(s)} ontoggle={onRowToggle(s.id)}>
             {#snippet mark()}<span class="pk-dot hollow"></span>{/snippet}
             {#snippet detail()}<SuggestionDrawer suggestion={s} problem={rowProblem[s.id] ?? null}
@@ -1124,7 +1130,8 @@
          lands on the page behind as well. Escape and close · esc are the
          keyboard's, so it needs no key handler of its own. -->
     <div class="pk-chscrim" aria-hidden="true" onclick={() => modes.closeChooser(false)}></div>
-    <ChooserCard ask={chooserAsk} layout="sheet" onpick={acts.pickChoice} onclose={() => modes.closeChooser(true)} />
+    <ChooserCard ask={chooserAsk} layout="sheet" onpick={acts.pickChoice} onclose={() => modes.closeChooser(true)}
+                 onsettings={modes.edit.choosing?.key === "reminders" ? () => modes.edit.useSettings() : undefined} />
   </div>
 {/if}
 

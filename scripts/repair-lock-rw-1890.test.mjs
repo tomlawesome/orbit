@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import { ACTIONS, runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims, realTool } from "./repair-priv-shims.mjs";
 import { composeUpCalls, makeFixture, runRepair, scratchDir, treeSnapshot } from "./repair-test-harness.mjs";
@@ -14,7 +15,7 @@ import { composeUpCalls, makeFixture, runRepair, scratchDir, treeSnapshot } from
 // to the lock. The cases that need a lock the user can read but not write use chmod 0444 on the test's own lock,
 // so none of them needs root. L4 (docs) is not tested here.
 
-vi.setConfig({ testTimeout: Math.max(PROCESS_TEST_TIMEOUT_MS, 60_000) });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const isRoot = process.getuid?.() === 0;
 const STOPPED = { db: "stopped", app: "stopped" };
@@ -26,7 +27,7 @@ const LOCK = ["backups", ".orbit-backup-restore.lock"];
 const lockOf = (targetDir) => join(targetDir, ...LOCK);
 const NOT_ROOT = { root: false, setpriv: false };
 const orbitLines = (result) => result.stderr.split("\n").filter((line) => line.startsWith("Orbit repair:"));
-const NO_COMPOSE_UP = (result) => composeUpCalls(result).filter((line) => !line.includes("--no-recreate"));
+const NO_COMPOSE_UP = (result) => composeUpCalls(result).filter((line) => !line.includes("--no-deps"));
 
 // L2: the refusal words (the cause is the one #1873's unwritable refusal pins).
 const WORDS = [
@@ -229,11 +230,11 @@ trap __orbit_lock_swap DEBUG
       const { targetDir, state, env, flag, opened, path } = swapped("fifo", mode);
       const shims = privShims(targetDir, shimOptions);
       try {
-        const result = runOwner(targetDir, { shims, state, env, capSeconds: 60 });
+        const result = runOwner(targetDir, { shims, state, env });
         expect(existsSync(flag), "the swap did not happen, so the test proves nothing").toBe(true);
         expect(result.hung, "repair blocked opening the FIFO").toBe(false);
         // The spec's 5 s, timed on the open alone (swap to return, from the hook), so host load on repair's start-up
-        // and its other checks cannot fail it; `hung` (the 60 s cap on the whole run, a hang guard only, #1933 77a) stays the backstop.
+        // and its other checks cannot fail it; `hung` (the house hang guard on the whole run, #1933 77a, #2039 85a) stays the backstop.
         expect(openMs(flag, opened), "repair waited on the lock").toBeLessThan(5_000);
         expect(result.stdout).not.toContain(start.done);
         expect(result.status).not.toBe(0);
@@ -249,7 +250,7 @@ trap __orbit_lock_swap DEBUG
       const { targetDir, state, env, flag } = swapped("link", mode);
       const shims = privShims(targetDir, shimOptions);
       try {
-        const result = runOwner(targetDir, { shims, state, env, capSeconds: 60 });
+        const result = runOwner(targetDir, { shims, state, env });
         expect(existsSync(flag), "the swap did not happen, so the test proves nothing").toBe(true);
         expect(result.hung).toBe(false);
         expect(result.stdout, "repair followed a swapped link and took the lock").not.toContain(start.done);
@@ -265,7 +266,7 @@ trap __orbit_lock_swap DEBUG
     const { targetDir, state, env, flag, path } = swapped("fifo", 0o600);
     const shims = privShims(targetDir);
     try {
-      const result = runOwner(targetDir, { shims, state, env, capSeconds: 60 });
+      const result = runOwner(targetDir, { shims, state, env });
       expect(existsSync(flag)).toBe(true);
       expect(result.hung).toBe(false);
       expect(result.stdout).not.toContain(start.done);
@@ -308,13 +309,12 @@ describe.skipIf(isRoot)("#1890 L3: `held` and `untestable` keep their meaning", 
   const LOCK_REASON = "a backup, restore or export is running right now; wait for it to end, then re-run repair.";
 
   async function holdLock(path) {
-    const holder = spawn("flock", ["-x", path, "sleep", "60"], { stdio: "ignore" });
-    const deadline = Date.now() + 10_000;
-    while (spawnSync("flock", ["-n", path, "true"]).status === 0) {
-      if (Date.now() > deadline) throw new Error("the background flock never took the lock");
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    return () => holder.kill("SIGKILL");
+    const holder = spawn("flock", ["-x", path, "sleep", "infinity"], { stdio: "ignore", detached: true });
+    await until("the background flock to take the lock", () => spawnSync("flock", ["-n", path, "true"]).status !== 0, { unless: new Promise((resolve) => holder.once("exit", resolve)) });
+    // flock forks its `sleep infinity`: kill the group, or the sleep outlives flock holding the lock.
+    return () => {
+      try { process.kill(-holder.pid, "SIGKILL"); } catch { /* gone */ }
+    };
   }
 
   it("a lock another process holds flock on is reported held (writable lock), not unwritable", async () => {

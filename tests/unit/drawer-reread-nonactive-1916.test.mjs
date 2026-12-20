@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1916: a re-read (rereadSearchDocuments(also, mustRead)) for a retired item
@@ -34,7 +35,7 @@ beforeEach(() => {
   wakes.wake.mockReset();
 });
 
-const tick = () => new Promise((r) => setTimeout(r, 0));
+const tick = () => nextTurn();
 
 /** SEARCH_DOC_CONCURRENCY active items carrying papers, then one retired item
  *  last, so its read waits behind the first reads, held on a gate. */

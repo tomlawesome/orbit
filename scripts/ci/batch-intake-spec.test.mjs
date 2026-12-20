@@ -187,9 +187,11 @@ describe.skipIf(SKIP)("#1720/#1776 merge requests into a batch run the static ch
   const before = mergedYaml(tmp, ROOT);
   rmSync(tmp, { force: true });
   const allJobs = Object.entries(after).filter(([n, d]) => isJob(n, d)).map(([n]) => n);
-  // `fast` and everything it needs, transitively (#1776).
+  // `fast` and everything it needs, transitively (#1776); optional needs are not needs (#2066).
   const needClosure = (name, seen = new Set()) => {
     for (const need of after[name]?.needs ?? []) {
+      // GitLab drops an optional need whose job is not in the pipeline, so only hard needs count.
+      if (typeof need !== "string" && need.optional === true) continue;
       const dep = typeof need === "string" ? need : need.job;
       if (dep && !seen.has(dep)) { seen.add(dep); needClosure(dep, seen); }
     }

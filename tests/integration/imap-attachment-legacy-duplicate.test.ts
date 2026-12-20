@@ -217,6 +217,7 @@ describe("a retried legacy mail does not hold the same file twice (A-S1)", () =>
         recipientAliasSha256: "legacy-retry", userId: member, status: "processing",
         expiresAt: new Date(Date.now() + 86_400_000), receiptStatus: "processing",
         attachmentProcessingAttempts: 1, attachmentProcessingLeaseToken: randomUUID(),
+        // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
         attachmentProcessingLockedAt: new Date(Date.now() - 11 * 60_000), attachmentProcessingNextAttemptAt: null,
       }).returning({ id: imapIngestionMessages.id });
       receipts.push(receipt.id);

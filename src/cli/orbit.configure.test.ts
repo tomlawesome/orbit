@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setDeploymentProfileUsage } from "./configure-usage";
+import { runConfigureApply } from "../lib/configure-engine";
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "../../scripts/process-budget.mjs";
 
 // `orbit configure` end-to-end (issue #294): the write side of
@@ -29,6 +31,17 @@ function runCli(args: string[], options: { input?: string; env?: NodeJS.ProcessE
     ...processGuard(),
   }), { label: "runCli" });
   return { status: result.status ?? -1, stdout: result.stdout, stderr: result.stderr };
+}
+
+// A configured deployment for a test to start from, made in this process:
+// what bare `orbit configure` runs, without a second real child. The real
+// child's own bare run is the first describe below. A setup hook has
+// Vitest's 10 s, not the 45 s a spawning test gets, and under load one real
+// CLI start took 15 to 21 s, so a hook must not start one (#2039).
+function configureInProcess(dir: string): void {
+  runConfigureApply(dir, process.env.ORBIT_IMAGE, {
+    trustOrbitImage: process.env.ORBIT_CONFIGURE_TRUST_ORBIT_IMAGE === "1",
+  });
 }
 
 let sandbox: string;
@@ -60,7 +73,7 @@ describe("orbit configure (bare, no flags): the whole write side", () => {
   });
 
   it("guarantee #33: is idempotent — a second run preserves already-generated secrets", () => {
-    expect(runCli(["configure", "--dir", sandbox]).status).toBe(0);
+    configureInProcess(sandbox);
     const first = readFileSync(join(sandbox, ".orbit-secrets", "session-secret"), "utf8");
     const second = runCli(["configure", "--dir", sandbox]);
     expect(second.status).toBe(0);
@@ -200,7 +213,7 @@ describe("orbit configure --set-oidc-secret", () => {
 
 describe("orbit configure --set-deployment-profile", () => {
   beforeEach(() => {
-    expect(runCli(["configure", "--dir", sandbox]).status).toBe(0);
+    configureInProcess(sandbox);
   });
 
   it("standard clears the profile fields", () => {
@@ -209,15 +222,43 @@ describe("orbit configure --set-deployment-profile", () => {
     expect(readFileSync(join(sandbox, ".env-orbit"), "utf8")).toContain("COMPOSE_PROFILES=\n");
   });
 
-  it("ai sets the profile and model, and requires one", () => {
-    const missingModel = runCli(["configure", "--set-deployment-profile", "ai", "--dir", sandbox]);
-    expect(missingModel.status).toBe(2);
+  // #1999 (note 73480): no route offered to a person moves a deployment onto a local-model profile. The refusal is in
+  // this command, not in setDeploymentProfile (the install engine calls that for an existing local-model deployment).
+  // The ai/full tests that were here ("ai sets the profile and model, and requires one") are superseded by these.
+  const REFUSAL = "orbit: local-model profiles are not offered yet; choose standard or processing.";
 
-    const result = runCli(["configure", "--set-deployment-profile", "ai", "llama3:8b", "--dir", sandbox]);
+  it("processing sets the profile and Tika's address", () => {
+    const result = runCli(["configure", "--set-deployment-profile", "processing", "--dir", sandbox]);
     expect(result.status).toBe(0);
     const content = readFileSync(join(sandbox, ".env-orbit"), "utf8");
-    expect(content).toContain("COMPOSE_PROFILES=ai\n");
-    expect(content).toContain("OLLAMA_MODEL=llama3:8b\n");
+    expect(content).toContain("COMPOSE_PROFILES=processing\n");
+    expect(content).toContain("TIKA_URL=http://orbit-tika:9998\n");
+  });
+
+  it.each([
+    ["ai", ["ai", "llama3:8b"]],
+    ["full", ["full", "llama3.2:3b"]],
+  ])("%s with a model is refused with one plain line: exit 1, nothing written (#1999)", (_name, args) => {
+    const before = readFileSync(join(sandbox, ".env-orbit"), "utf8");
+    const result = runCli(["configure", "--set-deployment-profile", ...args, "--dir", sandbox]);
+    expect(result.status).toBe(1);
+    expect(result.stderr.split("\n")).toContain(REFUSAL);
+    expect(result.stdout).toBe("");
+    expect(readFileSync(join(sandbox, ".env-orbit"), "utf8")).toBe(before);
+  });
+
+  it.each([
+    ["ai with no model", ["ai"]],
+    ["full with no model", ["full"]],
+    ["ai with a bad model", ["ai", "bad model!"]],
+    ["full with a hostile model", ["full", "private-model;print-secret"]],
+  ])("%s gets the refusal first, not a model complaint: exit 1, the exact line, nothing written, the value not echoed (#1999)", (_name, args) => {
+    const before = readFileSync(join(sandbox, ".env-orbit"), "utf8");
+    const result = runCli(["configure", "--set-deployment-profile", ...args, "--dir", sandbox]);
+    expect(result.status).toBe(1);
+    expect(result.stderr.split("\n")).toContain(REFUSAL);
+    expect(`${result.stdout}${result.stderr}`).not.toContain("print-secret");
+    expect(readFileSync(join(sandbox, ".env-orbit"), "utf8")).toBe(before);
   });
 
   it("an unknown preset exits 2 (usage error), not 1", () => {
@@ -225,10 +266,17 @@ describe("orbit configure --set-deployment-profile", () => {
     expect(result.status).toBe(2);
   });
 
-  it("wrong argument count exits 2 with a usage message", () => {
-    const result = runCli(["configure", "--set-deployment-profile", "--dir", sandbox]);
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain("usage");
+  // A pure check, not a spawned CLI: the exit 2 and the stderr are usageExit's,
+  // which every other usage case here still exercises through a real child (#2039).
+  it("wrong argument count gets a usage message", () => {
+    const usage = setDeploymentProfileUsage([]);
+    expect(usage).toContain("usage");
+    // #1999: the usage line offers only what the command accepts.
+    expect(usage).toContain("orbit configure --set-deployment-profile <standard|processing>");
+    expect(usage).not.toContain("ai|full");
+    expect(setDeploymentProfileUsage(["a", "b", "c"])).toBe(usage);
+    expect(setDeploymentProfileUsage(["standard"])).toBeUndefined();
+    expect(setDeploymentProfileUsage(["standard", "model"])).toBeUndefined();
   });
 });
 
@@ -275,17 +323,25 @@ describe("orbit configure (ported from scripts/configure.test.mjs)", () => {
     writeFileSync(envFile(), content, { mode: 0o600 });
   }
 
-  it("rejects missing or hostile local-model identifiers without mutation or disclosure", () => {
+  // #1999: superseded. The command now refuses a local-model profile before looking at the model (exit 1, not 2); what
+  // this ported case protected -- no mutation and no disclosure of the identifier -- still holds and is asserted.
+  // Two tests, one real child each: two starts in one test did not fit the test's limit under load (#2039).
+  it("rejects a missing local-model identifier without mutation (#1999: by the refusal, exit 1)", () => {
     const initial = "COMPOSE_PROFILES=\nTIKA_URL=\nOLLAMA_MODEL=\n";
     seed(initial);
 
     const missing = runCli(["configure", "--set-deployment-profile", "full", "--dir", sandbox], { env: bareEnv() });
-    expect(missing.status).toBe(2);
+    expect(missing.status).toBe(1);
     expect(readFileSync(envFile(), "utf8")).toBe(initial);
+  });
+
+  it("rejects a hostile local-model identifier without mutation or disclosure (#1999: by the refusal, exit 1)", () => {
+    const initial = "COMPOSE_PROFILES=\nTIKA_URL=\nOLLAMA_MODEL=\n";
+    seed(initial);
 
     const hostileValue = "private-model;print-secret";
     const hostile = runCli(["configure", "--set-deployment-profile", "full", hostileValue, "--dir", sandbox], { env: bareEnv() });
-    expect(hostile.status).toBe(2);
+    expect(hostile.status).toBe(1);
     expect(`${hostile.stdout}${hostile.stderr}`).not.toContain(hostileValue);
     expect(readFileSync(envFile(), "utf8")).toBe(initial);
   });

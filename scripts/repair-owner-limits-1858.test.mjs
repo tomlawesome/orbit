@@ -2,9 +2,10 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { ACTIONS, mailFolder, runOwner } from "./repair-owner-fixtures.mjs";
-import { expectStalledStepsEnded, privShims, realTool } from "./repair-priv-shims.mjs";
+import { expectShimEnded, expectStalledStepsEnded, privShims, realTool } from "./repair-priv-shims.mjs";
 import { scratchDir, treeSnapshot } from "./repair-test-harness.mjs";
 
 // #1858 (spec: note 61727, T1-T5): run as root in a folder another user owns, every child repair runs as that
@@ -15,17 +16,15 @@ import { scratchDir, treeSnapshot } from "./repair-test-harness.mjs";
 // retire-smtp-lines (it already runs its writes as the owner); the owner's side is the setpriv shim of
 // repair-priv-shims.mjs, in variants that stop, ignore TERM, leave a grandchild on the pipe or flood.
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 // #1933 (owner 77a): a stall case is judged by its events (the stalled child got TERM and, if it ignores TERM,
-// KILL; the timed-out line; the status; nothing left), not by how long repair took. STALL_CAP is the one cap per
-// case, there only to catch a real hang (the default 25 s cap was overrun by a loaded runner). 5 s, not 2: the
+// KILL; the timed-out line; the status; nothing left), not by how long repair took. The run itself is guarded by the house hang guard. 5 s, not 2: the
 // limit is every owner step's, and at 2 s a step that does not stall could overrun on a loaded runner (#1928).
 // Cases that stall nothing run under the default limit, or (the control) a long one.
 const STALL_SECONDS = 5;
 const LIMIT = { ORBIT_REPAIR_OWNER_STEP_TIMEOUT: String(STALL_SECONDS) };
 const LONG_LIMIT = { ORBIT_REPAIR_OWNER_STEP_TIMEOUT: "30" };
-const STALL_CAP = 60;
 const LOCK = ["backups", ".orbit-backup-restore.lock"];
 const MAIL_DONE = "execute action=retire-smtp-lines resolves=smtp-lines-retirable result=done";
 
@@ -44,7 +43,7 @@ const orbitLines = (result) => result.stderr.split("\n").filter((line) => line.s
 
 /** The common outcome of every limit: bounded, named, nothing left, lock free. */
 function expectBounded(result, targetDir, before, reason, shims) {
-  expect(result.hung, `repair was still running after the test's own cap:\n${result.stderr.slice(0, 600)}`).toBe(false);
+  expect(result.hung, `repair was still running at the hang guard:\n${result.stderr.slice(0, 600)}`).toBe(false);
   expect(result.stdout).not.toContain(MAIL_DONE);
   expect(result.status).not.toBe(0);
   const named = orbitLines(result).filter((line) => reason.test(line));
@@ -73,9 +72,10 @@ describe("#1858 T1, T2, T5: a stopped, TERM-proof or pipe-holding owner child en
         const shims = privShims(targetDir, { variant: { kind, match: vehicle.match } });
         const before = treeSnapshot(targetDir);
         try {
-          const result = runOwner(targetDir, { shims, state: { db: "running", app: "running" }, env: LIMIT, capSeconds: STALL_CAP });
+          const result = runOwner(targetDir, { shims, state: { db: "running", app: "running" }, env: LIMIT });
           expect(shims.setprivCalls().length, "no owner child was started").toBeGreaterThan(0);
           if (kind !== "grandchild") expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
+          expectShimEnded(shims, STALL_SECONDS);
           expectBounded(result, targetDir, before, reason, shims);
         } finally {
           shims.cleanup();
@@ -143,7 +143,9 @@ describe("#1858 T4: root reads only a regular file, at most 1 MiB, in time", () 
     // The overlay is a FIFO afterwards in every outcome, so the folder is compared with it taken out of the way.
     const before = treeSnapshot(targetDir).split("\n").filter((line) => !line.startsWith("./docker-compose.mail.yml ")).join("\n");
     try {
-      const result = runOwner(targetDir, { shims, state: { db: "running", app: "running" }, env: { ...LIMIT, PATH: `${statDir}:${shims.env.PATH}` } });
+      const result = runOwner(targetDir, { shims, state: { db: "running", app: "running" }, env: { PATH: `${statDir}:${shims.env.PATH}` } });
+      // No short owner-step limit here (#2039): a slow unrelated owner step must not fail this test. A root that blocks
+      // on the FIFO is caught by the run's own cap (result.hung) and the assertions below.
       expect(result.hung, "root blocked on the FIFO").toBe(false);
       expect(orbitLines(result).filter((line) => /timed out/iu.test(line)), "root blocked until a step limit stopped it").toEqual([]);
       expect(result.stdout).not.toContain(MAIL_DONE);

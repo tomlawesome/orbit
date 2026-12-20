@@ -94,7 +94,7 @@ describe("install.sh --update: the readiness preflight is bounded (#1779)", () =
     expect(result.preflightTimeouts[0]).toMatch(/(^| )60s /u);
     expect(result.preflightTimeouts[0]).toContain("run --rm --no-deps");
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns, "the engine ran").toHaveLength(1);
+    expect(result.engineRuns, "the engine ran").toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
   it("when the bound expires (exit 124) fails as update-readiness retry before the engine, with nothing started", () => {

@@ -3,6 +3,7 @@
   import { invalidateAll } from "$app/navigation";
   import { readAdminScreen, readSignInMethods, startStepUp } from "$lib/data/workspace.js";
   import { createArm } from "$lib/arm.js";
+  import { dismissRecoveryBundleWarning } from "$lib/pick.js";
   import { deletionNameMatches } from "$lib/data/household.js";
   import { SETUP_LINK_FIXTURES } from "$lib/data/fixtures/admin.js";
   import { galaxyOf } from "$lib/data/chart.js";
@@ -19,11 +20,11 @@
     ALIAS_GRACE_DAYS, JOB_KINDS, JOB_STATES, SETUP_LINK_DAYS, blankMailDraft, providerAsk, probeWords, fetchNowRefusal, fetchNowWords, daysLeft, expired, failedHalvesOf,
     exportsKeptShort, freshInvite, gigabytes, jobCountsOf, jobMetaOf, jobsOf, lapses, mailDraftOf, megabytes, documentsOwed, storeSize, namesOf,
     notMailedWords, openFor, plainly, providerHost,
-    sendWords, setupWords, stamp, systemDotsOf, tellsOf, testMetaOf, testVerdict,
+    bundleLineShown, sendWords, setupWords, stamp, systemDotsOf, tellsOf, testMetaOf, testVerdict,
     SENDING_HOW_HREF, SENDING_NOT_SET, blankSendDraft, importSkippedWords, mailboxSubmissionHost, sendDraftOf, sendingOutcomeWords, sendingRowsOf,
   } from "./words.js";
   import {
-    card, commandMail, deleteSystemNow, inviteLocalUser, issueSetupLink, makeSystem, placePerson, restoreSystem, setAddress,
+    card, commandMail, deleteSystemNow, inviteLocalUser, issueSetupLink, makeSystem, placePerson, restoreSystem, setAddress, setAdministrator, setDisabled,
     runMailTest, retryJob, saveSending, setArchiveStorage, setContact, setMailLimit, setUploadLimit,
   } from "./acts.svelte.js";
   import {
@@ -174,7 +175,7 @@
    * @param {{ id: string, name: string }} household
    */
   const placeNow = (person, household) =>
-    placePerson(person, household, { card: peopleCard, reread, landed: () => (placing = null) });
+    (peopleSaid = null, placePerson(person, household, { card: peopleCard, reread, landed: () => (placing = null) }));
 
   /* A NEW SYSTEM, MADE FOR SOMEBODY ELSE (#1052, Fable's decision of
      2026-09-19). The Systems card's head button was drawn from the mockup and
@@ -255,6 +256,28 @@
   /** @param {{ id: string, name: string }} row */
   const doomNameOk = (row) => deletionNameMatches(doomTypedName[row.id] ?? "", row.name);
 
+  /* The recovery-bundle line's dismissal (#1508): two taps, saved on the server
+     for this administrator, and hidden on the desk and the phone at once. */
+  let bundleArmed = $state(false);
+  const bundleArm = createArm({ onchange: (next) => (bundleArmed = Boolean(next)) });
+  const dismissBundleLine = () => {
+    const at = new Date().toISOString();
+    if (view?.user) view = { ...view, user: { ...view.user, recoveryBundleWarningDismissedAt: at } };
+    return dismissRecoveryBundleWarning();
+  };
+
+  /* When the line goes, focus goes to the heading of the section that now
+     follows the spot it filled, not to the top of the page. The desk draws its
+     grid in document order, so that is the grid's first heading. */
+  const focusAfterBundleLine = () => {
+    tick().then(() => {
+      const heading = /** @type {HTMLElement | null} */ (document.querySelector(".page .grid h2"));
+      if (!heading) return;
+      if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+      heading.focus();
+    });
+  };
+
   /* The two-tap protocol (lib/arm.js): the first tap arms the button and does
      nothing else; the second fires. An unfired arm relaxes after 4 seconds,
      on scroll, on Escape and on a tap elsewhere. */
@@ -325,6 +348,8 @@
   /** The same for an "email_address_set" step-up (#1869): whose address,
       and what was typed, so the phone reopens its own sheet. */
   let resumedAddress = $state(/** @type {{ personId: string, email: string } | null} */ (null));
+  /** The same for an "administrator_set" step-up (#1633): whose access. */
+  let resumedAdminPersonId = $state(/** @type {string | null} */ (null));
 
   /**
    * The typed draft, carried across a step-up (#915). Leaving for the provider
@@ -344,7 +369,7 @@
   /** @param {string} intent */
   /**
    * @param {string} intent
-   * @param {{ resend?: { personId: string, days: number } | null, address?: { personId: string, email: string } | null }} [about]
+   * @param {{ resend?: { personId: string, days: number } | null, address?: { personId: string, email: string } | null, admin?: { personId: string } | null }} [about]
    */
   function stashDraft(intent, about = {}) {
     // `about` names what the challenged tap was opening: it is stashed
@@ -356,6 +381,7 @@
       systemName: systemName ?? "",
       resend: about.resend ?? (resendFor ? { personId: resendFor, days: resendDays } : null),
       ...(about.address ?? addressFor ? { address: about.address ?? { personId: addressFor, email: addressDraft } } : {}),
+      ...(about.admin ?? adminFor ? { admin: about.admin ?? { personId: adminFor } } : {}),
       // #1604 G11-FR1: a stale draft is an abandoned errand; see restoreDraft.
       at: Date.now(),
     };
@@ -393,6 +419,10 @@
         addressDraft = draft.address.email ?? "";
         resumedAddress = { personId: draft.address.personId, email: draft.address.email ?? "" };
       }
+      if (draft.intent === "administrator_set" && draft.admin?.personId) {
+        adminFor = draft.admin.personId;
+        resumedAdminPersonId = draft.admin.personId;
+      }
     } catch { /* nothing held, or unreadable: the form starts empty */ }
   }
 
@@ -425,6 +455,57 @@
     wake: (text, options) => (addressSaid = { text, failure: options?.failure === true }),
     });
   };
+  /* GIVING OR REMOVING ADMINISTRATOR ACCESS (#1633): one more row action,
+     the resend band's shape, behind its own intent `administrator_set` so a
+     proof for a setup link cannot pay for an elevation (ADR-0023 §5). */
+  /** Which person's administrator-access band is open, by user id. @type {string | null} */
+  let adminFor = $state(null);
+  let adminPassword = $state("");
+  const adminCard = $state(card());
+  /** What the last change said, for the line under the roster. @type {string | null} */
+  let adminSaid = $state(null);
+  /** Closes the band and hands focus back to the control that opened it. @param {string} personId */
+  const closeAdmin = (personId) => {
+    adminFor = null;
+    adminPassword = "";
+    adminCard.problem = null;
+    tick().then(() => document.getElementById(`admin-access-${personId}`)?.focus());
+  };
+  /** Escape anywhere in the band closes it, as cancel does. @param {string} personId */
+  const escapeAdmin = (personId) => (/** @type {KeyboardEvent} */ event) => {
+    if (event.key === "Escape") { event.preventDefault(); closeAdmin(personId); }
+  };
+  /** Opens the band for one person, behind its own challenge. @param {{ id: string }} person */
+  const openAdmin = (person) => { adminCard.problem = null; peopleSaid = null; return challengeThen("administrator_set", () => {
+    adminFor = adminFor === person.id ? null : person.id;
+    adminPassword = "";
+    adminSaid = null;
+    if (adminFor) {
+      tick().then(() => /** @type {HTMLElement | null} */ (document.querySelector("#admin-band input, #admin-band button[type=submit]"))?.focus());
+    }
+  }, (message) => (adminCard.problem = message), { admin: { personId: person.id } }); };
+  /** @param {{ id: string, displayName: string, isInstanceAdmin?: boolean }} person */
+  const setAdministratorNow = (person) => {
+    /* Never a PUT with neither a password nor a live proof: it can only be
+       refused. Once the proof is spent, the press starts a fresh step-up. */
+    if (!actorHasPassword && provenIntent !== "administrator_set") {
+      return challengeThen("administrator_set", () => {}, (message) => (adminCard.problem = message), { admin: { personId: person.id } });
+    }
+    return setAdministrator(person, !person.isInstanceAdmin, adminPassword, {
+    card: adminCard, actorHasPassword, reread,
+    landed: () => { adminFor = null; adminPassword = ""; provenIntent = ""; },
+    /* With no password, the step-up proof was spent by that request: close the
+       band, so the next try starts a fresh step-up rather than a PUT that
+       carries nothing. */
+    refused: () => {
+      if (actorHasPassword) return;
+      provenIntent = ""; adminFor = null;
+      /* The refusal line stays; focus goes back to the control, as cancel does. */
+      tick().then(() => document.getElementById(`admin-access-${person.id}`)?.focus());
+    },
+    wake: (text, options) => { if (!options?.failure) adminSaid = text; },
+    });
+  };
   /** @type {import("./acts.svelte.js").Delivery | null} */
   let resendDelivery = $state(null);
 
@@ -440,11 +521,11 @@
    * @param {string} intent
    * @param {() => void} openField
    * @param {(message: string) => void} [report]
-   * @param {{ resend?: { personId: string, days: number } | null, address?: { personId: string, email: string } | null }} [about] what the tap is opening, for stashDraft
+   * @param {{ resend?: { personId: string, days: number } | null, address?: { personId: string, email: string } | null, admin?: { personId: string } | null }} [about] what the tap is opening, for stashDraft
    */
   async function challengeThen(intent, openField, report = (message) => (localCard.problem = message), about = {}) {
     localCard.problem = null;
-    resendCard.problem = null;
+    resendCard.problem = null; peopleSaid = null;
     if (actorHasPassword || provenIntent === intent) { openField(); return; }
     try {
       stashDraft(intent, about);
@@ -472,7 +553,7 @@
   });
 
   /** Opens the address form for one person, behind its own challenge (#1869). @param {{ id: string }} person */
-  const openAddress = (person) => { addressCard.problem = null; return challengeThen("email_address_set", () => {
+  const openAddress = (person) => { addressCard.problem = null; peopleSaid = null; return challengeThen("email_address_set", () => {
     addressFor = addressFor === person.id ? null : person.id;
     addressDraft = "";
     addressPassword = "";
@@ -489,7 +570,15 @@
    * @param {number} days
    * @param {string} password
    */
-  const sendSetupLinkNow = (userId, days, password) => issueSetupLink(userId, days, password, {
+  const sendSetupLinkNow = (userId, days, password) => {
+    /* #1959: never a POST with neither a password nor a live proof: it can
+       only be refused. Once the proof is spent, the press starts a fresh
+       step-up, as the administrator-access band does (#1633). */
+    if (!actorHasPassword && provenIntent !== "setup_link_issue") {
+      return challengeThen("setup_link_issue", () => {}, (message) => (resendCard.problem = message),
+        { resend: { personId: userId, days: Number(days) } });
+    }
+    return issueSetupLink(userId, days, password, {
     card: resendCard, lock: localCard, actorHasPassword,
     landed: (answer) => {
       resendDelivery = answer;
@@ -498,7 +587,16 @@
       resendPassword = "";
       provenIntent = "";
     },
-  });
+    /* With no password the proof was spent by that request: close the band,
+       so the next try starts a fresh step-up. The refusal line stays, and
+       focus goes back to the row's control, as cancel does. */
+    refused: () => {
+      if (actorHasPassword) return;
+      provenIntent = ""; resendFor = null;
+      tick().then(() => document.getElementById(`resend-${userId}`)?.focus());
+    },
+    });
+  };
 
   /* SIGN-IN PROVIDERS (#1676, ADR-0041 §6, design/v19/provider-removal/round-3/
      t-the-one-line.html, ratified).
@@ -563,6 +661,15 @@
      armed it first; "rotate every address" gets the same protocol from the
      start rather than shipping unarmed and needing its own fix later.
      One arm for the card's acts, keyed by act (lib/arm.js). */
+  /* #1957: disabling a person, as the phone does (pocket.svelte personActs):
+     disable arms on the row it was pressed on; enable is one press. What
+     happened is said on the People card. */
+  let disableArmed = $state(/** @type {string | false} */ (false));
+  const disableArm = createArm({ onchange: (next) => (disableArmed = next) });
+  let peopleSaid = $state(/** @type {string | null} */ (null));
+  /** @type {(text: string, options?: { failure?: boolean }) => void} */
+  const sayPeople = (text, options) => { if (!options?.failure) peopleSaid = text; };
+
   /** @type {string | boolean} */
   let mailboxArmed = $state(false);
   const mailboxArm = createArm({ onchange: (next) => (mailboxArmed = next) });
@@ -832,7 +939,7 @@
 <!-- #1123, proposal §2.12: administration on a phone, chosen by CSS. It
      shares this page's state and acts (the step-up challenge, the re-read),
      so both dialects answer the server the same way. -->
-<Pocket {view} fixtures={Boolean(data?.fixtures)} {actorHasPassword} {provenIntent} {resumedResendPersonId} {resumedAddress} bind:draft={localDraft}
+<Pocket {view} {dismissBundleLine} fixtures={Boolean(data?.fixtures)} {actorHasPassword} {provenIntent} {resumedResendPersonId} {resumedAddress} {resumedAdminPersonId} bind:draft={localDraft}
         challenge={challengeThen} {reread}
         spent={() => (provenIntent = "")} {screenProblem} {screenRefused} onretry={loadScreen} />
 
@@ -859,6 +966,32 @@
 
   {#if view}
     <div class="grid">
+
+      <!-- NO RECOVERY BUNDLE EXPORTED (#968, #1508): one amber line, first in
+           the grid, in the danger line's shape and the warm tokens. Any
+           administrator may dismiss it, with a second tap, until the next
+           completed key rotation (words.js bundleLineShown); the guide
+           holds the rest of what the old card said. Zero pixels once a
+           bundle is recorded. -->
+      {#if bundleLineShown(view)}
+        <div class="card wide warncard">
+          <div class="warnhead">
+            <svg width="17" height="17" viewBox="0 0 18 18" aria-hidden="true">
+              <path d="M9 2.2 16.4 15H1.6L9 2.2Z"/>
+              <path d="M9 6.6v4.1"/><path d="M9 12.8v.05"/>
+            </svg>
+            <h2>No recovery bundle exported</h2>
+            <span class="spacer"></span>
+            <a href="https://github.com/tomlawesome/orbit/blob/main/docs/administrator-operations.md#exporting-a-recovery-bundle" target="_blank" rel="noopener noreferrer">how to export one →</a>
+            <!-- The name a screen reader hears starts with the words on the button, in both states. -->
+            <button class:armed={bundleArmed}
+                    onclick={(event) => { if (bundleArm.tap(true, event.currentTarget)) { dismissBundleLine(); focusAfterBundleLine(); } }}>
+              {bundleArmed ? "dismiss until the next key rotation" : "dismiss"} <span class="sr-only">(recovery bundle warning)</span></button>
+          </div>
+          <p>Without one, a lost encryption key takes every document and every encrypted detail with it, for good.</p>
+          <span class="sr-only" role="status">{#if bundleArmed}Press again to dismiss the recovery bundle warning until the next key rotation.{/if}</span>
+        </div>
+      {/if}
 
       <!-- AN OPEN DOCUMENT-KEY ROTATION (#956). The composition call, made
            deliberately: this renders NOTHING when no rotation is open — the
@@ -942,35 +1075,6 @@
       {/if}
       {/if}
 
-      <!-- NO RECOVERY BUNDLE EXPORTED (#968, slice 1 of #966): the third card
-           in this family, same composition again — zero pixels once a bundle
-           is recorded, full width and no buttons while it isn't. Persistent
-           rather than a one-time nag (owner ruling, 2026-09-10): "enforced
-           means it persists, not that it blocks" — not dismissible while the
-           condition holds, never a modal, never blocks use of the instance.
-           Re-arms after a document-KEK rotation because a bundle wrapped
-           under the old key can no longer recover the new one
-           (server/recovery-bundle-status.ts's own rule). Wording matches
-           "Exporting a recovery bundle" in the administrator guide word for
-           word, per the issue's own done-when criterion. -->
-      {#if view.recoveryBundle && !view.recoveryBundle.exported}
-        <div class="card wide rotation">
-          <div class="cardhead"><h2>No recovery bundle exported</h2></div>
-          <p class="rotationwords">
-            If the encryption key is ever lost with no recovery bundle to recover it, every
-            document, all encrypted metadata, and — once account addresses are encrypted —
-            every stored address are gone for good. Run <code>bash scripts/backup.sh</code> then
-            <code>bash scripts/export-recovery-bundle.sh &lt;backup.tar&gt;</code> to make one. Keep its
-            two parts apart: the bundle file on storage separate from this instance, and its
-            passphrase in a password manager or on paper — never both together, because that
-            separation is what keeps anyone who gets hold of the file alone from being able to
-            use it. This reappears after every encryption-key rotation, because a bundle wrapped
-            under the previous key can no longer recover the current one. "Exporting a recovery
-            bundle" in the administrator guide has the steps.
-          </p>
-        </div>
-      {/if}
-
       <div class="card" id="people">
         <!-- "invite someone" is the head of the row below it, not a second
              flow: inviting somebody in Orbit IS creating their account and
@@ -978,7 +1082,7 @@
              always open under this head. So the button takes the reader to
              it rather than opening anything — the one thing left to do is
              type the address. -->
-        <div class="cardhead"><h2>People</h2>
+        <div class="cardhead"><h2 tabindex="-1">People</h2>
           <button onclick={() => document.getElementById("localuser-email")?.focus()}>invite someone</button></div>
 
         <!-- ADD A LOCAL USER (#915, ADR-0023 §3; composition §2.7): the row
@@ -1045,9 +1149,9 @@
             <span class="avatar">{initials(person.displayName)}</span>
             <div class="who">
               <b>{person.displayName}{person.id === view.user?.id ? " · you" : ""}</b>
-              <span>{[person.email ?? (person.metadataStatus?.email === "metadata_integrity_failed" ? "address can't be read" : null), view.peopleMeta[person.id]].filter(Boolean).join(" · ")}</span>
+              <span>{[person.email ?? (person.metadataStatus?.email === "metadata_integrity_failed" ? "address can't be read" : null), person.disabledAt ? "disabled" : view.peopleMeta[person.id]].filter(Boolean).join(" · ")}</span>
             </div>
-            <span class="role" class:admin={person.isInstanceAdmin}>{person.isInstanceAdmin ? "admin" : "user"}</span>
+            <span class="role" class:admin={person.isInstanceAdmin}>{person.isPrimaryAdministrator ? "primary admin" : person.isInstanceAdmin ? "admin" : "user"}</span>
             {#if !view.failed.session && !view.metadata?.locked
                  && person.metadataStatus?.email === "metadata_integrity_failed"}
               <!-- #1869: a stored address that cannot be read has no other way
@@ -1072,7 +1176,7 @@
                    asked for. It is the same button, the same step-up and the
                    same `setup_link_issue` intent; nothing new was built for
                    it, which is the point. -->
-              <button class="place" onclick={() => challengeThen("setup_link_issue", () => {
+              <button class="place" id={`resend-${person.id}`} onclick={() => challengeThen("setup_link_issue", () => {
                         resendFor = resendFor === person.id ? null : person.id;
                         resendDays = SETUP_LINK_DAYS.fallback;
                         resendPassword = "";
@@ -1085,6 +1189,34 @@
                  && person.metadataStatus?.email !== "metadata_integrity_failed"}
               <button class="place" onclick={() => openAddress(person)} aria-expanded={addressFor === person.id}
                       aria-label={person.id === view.user?.id ? "change your address" : `change the address of ${person.displayName}`}>{person.id === view.user?.id ? "change my address…" : "change address…"}</button>
+            {/if}
+            {#if !view.failed.session && person.id !== view.user?.id && !person.isPrimaryAdministrator
+                 && (person.isInstanceAdmin || !person.disabledAt)}
+              <!-- #1633: giving or removing administrator access. Never on the
+                   primary's row, nor giving to a disabled account: a button
+                   that can only be refused would be inert. The pill beside
+                   stays a status, never this control (#1624). -->
+              <button class="place" id={`admin-access-${person.id}`} onclick={() => openAdmin(person)}
+                      aria-expanded={adminFor === person.id}
+                      aria-label={person.isInstanceAdmin ? `remove ${person.displayName}'s administrator access` : `give ${person.displayName} administrator access`}
+                      >{person.isInstanceAdmin ? "remove admin access…" : "give admin access…"}</button>
+            {/if}
+            {#if !view.failed.session && person.id !== view.user?.id}
+              <!-- #1957: the phone's disable and enable, on the same rows. Not
+                   withheld from the primary or other administrators: the server
+                   refuses the primary, and its words are said on this card. -->
+              {#if person.disabledAt}
+                <button class="place" aria-label={`Enable ${person.displayName}`}
+                        onclick={() => { peopleSaid = null; setDisabled(person, false, { card: peopleCard, reread, wake: sayPeople }); }}>enable</button>
+              {:else}
+                <button class="dangerbtn" class:armed={disableArmed === person.id}
+                        aria-label={disableArmed === person.id ? `tap again to disable ${person.displayName}` : `Disable ${person.displayName}`}
+                        onclick={(event) => {
+                          if (!disableArm.tap(person.id, event.currentTarget)) return;
+                          peopleSaid = null;
+                          setDisabled(person, true, { card: peopleCard, reread, wake: sayPeople });
+                        }}>{disableArmed === person.id ? "tap again to disable" : "disable"}</button>
+              {/if}
             {/if}
           </div>
           {#if placing === person.id}
@@ -1132,11 +1264,31 @@
               </div>
             </form>
           {/if}
+          {#if adminFor === person.id}
+            <form class="localuser resend" id="admin-band" onsubmit={(event) => { event.preventDefault(); setAdministratorNow(person); }}>
+              <p class="mailboxnote">{person.isInstanceAdmin
+                ? `Removes ${person.displayName}'s administrator access. They keep their account and their households.`
+                : `Gives ${person.displayName} administrator access: they will see every household and every person on this instance, and can change who else is an administrator.`}</p>
+              {#if actorHasPassword}
+                <label for="admin-current">your current password</label>
+                <input id="admin-current" type="password" autocomplete="current-password"
+                       onkeydown={escapeAdmin(person.id)} bind:value={adminPassword} required />
+              {/if}
+              <div class="placerow localuserrow">
+                <button type="submit" disabled={adminCard.busy} onkeydown={escapeAdmin(person.id)}>{person.isInstanceAdmin ? "remove it" : "give it"}</button>
+                <button type="button" onclick={() => closeAdmin(person.id)} onkeydown={escapeAdmin(person.id)}>cancel</button>
+              </div>
+            </form>
+          {/if}
         {/each}
         {#if addressSaid}
           <div class="adminproblem" class:ok={!addressSaid.failure}>{addressSaid.text}</div>
         {/if}
         {#if addressCard.problem}<div class="adminproblem">{addressCard.problem}</div>{/if}
+        <!-- In the page before any text arrives, so a screen reader hears it
+             (a region inserted with its text is not reliably announced). -->
+        <div class="adminproblem" class:ok={Boolean(adminSaid)} role="status">{adminSaid ?? ""}</div>
+        <div class="adminproblem" role="status">{adminCard.problem ?? ""}</div>
         {#if resendDelivery}
           {#if resendDelivery.sendError}
             <div class="adminproblem">{sendWords(resendDelivery.sendError)}</div>
@@ -1145,6 +1297,7 @@
           {/if}
         {/if}
         {#if resendCard.problem}<div class="adminproblem">{resendCard.problem}</div>{/if}
+        {#if peopleSaid}<div class="adminproblem ok" role="status">{peopleSaid}</div>{/if}
         {#if peopleCard.problem}<div class="adminproblem">{peopleCard.problem}</div>{/if}
       </div>
 

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
+import { until } from "../../scripts/test-wait.mjs";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { auditLog, dueEvents, items, notificationStates, reminderRules } from "@/db/schema";
@@ -44,26 +45,19 @@ function unnamedActivity(itemId: string, details: Record<string, unknown> = {}) 
 
 async function waitForCompletionAdvisory(activityId: string): Promise<void> {
   const lockKey = `orbit:item-completion:${activityId}`;
-  const deadline = performance.now() + 5_000;
-  for (;;) {
-    if (performance.now() >= deadline) {
-      throw new Error(`Timed out waiting for completion advisory ownership: ${lockKey}`);
-    }
-    const ownsLock = await getDb().transaction(async (transaction) => {
-      const result = await transaction.execute<{ locked: boolean }>(sql`
-        select pg_try_advisory_lock(hashtextextended(${lockKey}, 0)) as locked
+  await until(`completion advisory ownership: ${lockKey}`, () => getDb().transaction(async (transaction) => {
+    const result = await transaction.execute<{ locked: boolean }>(sql`
+      select pg_try_advisory_lock(hashtextextended(${lockKey}, 0)) as locked
+    `);
+    const locked = Boolean(result[0]?.locked);
+    if (locked) {
+      await transaction.execute(sql`
+        select pg_advisory_unlock(hashtextextended(${lockKey}, 0))
       `);
-      const locked = Boolean(result[0]?.locked);
-      if (locked) {
-        await transaction.execute(sql`
-          select pg_advisory_unlock(hashtextextended(${lockKey}, 0))
-        `);
-      }
-      return locked;
-    });
-    if (!ownsLock) return;
-    await new Promise<void>((resolve) => setTimeout(resolve, 10));
-  }
+    }
+    // The lock is somebody else's once it cannot be taken here.
+    return !locked;
+  }));
 }
 
 function scheduledItem(fixture: Awaited<ReturnType<typeof createIntegrationFixture>>, version: number) {

@@ -5,8 +5,11 @@ import { pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { svelteCompile } from "../support/svelte-compiled.mjs";
+
 import { landOnSettings, settingsAnswer, showOnly } from "./support/settings-relay-mount.mjs";
 import { RELAY_FIXTURE } from "../../web/src/lib/data/fixtures/relay.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1654 and #1658: the member's Settings -> Mail screen, desk and phone.
@@ -102,7 +105,7 @@ function compileSvelte(/** @type {string} */ file) {
 }
 
 beforeAll(async () => {
-  ({ compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href));
+  compile = await svelteCompile();
   /* Inside the checkout (tmp/ is git-ignored), so the module resolves Svelte,
      the $lib alias and the vitest transforms the way any web/ module does. */
   mkdirSync(resolve(import.meta.dirname, "../../tmp"), { recursive: true });
@@ -203,7 +206,7 @@ const phoneQuery = {
 const settle = async () => {
   const { flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   for (let turn = 0; turn < 6; turn += 1) {
-    await new Promise((done) => setTimeout(done, 0));
+    await nextTurn();
     flushSync();
   }
 };

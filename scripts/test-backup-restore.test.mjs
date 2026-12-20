@@ -63,8 +63,19 @@ const restoreHealthProbeUrlSource = extractFunction(restoreSource, "health_probe
 
 const scratchDirs = [];
 const servers = [];
+// The blocked fake docker's pid files (prepareDrill): it hangs on `exec sleep infinity`, so one a failed test left
+// running is ended here (a test that passed has already shown it gone).
+const blockedPidFiles = [];
 
 afterEach(async () => {
+  while (blockedPidFiles.length > 0) {
+    const pidFile = blockedPidFiles.pop();
+    const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : 0;
+    let command = "";
+    try { command = readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { /* gone */ }
+    // Only the fake's own sleep: a pid already gone may have been reused.
+    if (pid > 0 && command === "sleep\0infinity\0") try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+  }
   while (scratchDirs.length > 0) {
     rmSync(scratchDirs.pop(), { recursive: true, force: true });
   }
@@ -606,6 +617,7 @@ async function prepareDrill(mode) {
   writeFileSync(envFile, `ORBIT_BIND_ADDRESS=127.0.0.1\nORBIT_PORT=${await freePort()}\n`);
   const calls = join(dir, "calls.log");
   const pidFile = join(dir, "blocked.pid");
+  blockedPidFiles.push(pidFile);
   writeFileSync(calls, "");
   writeFileSync(
     join(binDir, "docker"),
@@ -616,7 +628,7 @@ if [[ " $* " == *" --user orbit:orbit "* ]]; then
   if [[ "${mode}" == block ]]; then
     printf '%s' "$$" > "${pidFile}"
     printf 'stub-docker-blocked\\n' >&2
-    exec sleep 300
+    exec sleep infinity
   fi
   exit 1
 fi
@@ -627,7 +639,7 @@ case "${mode}:$1" in
   own-block:build)
     printf '%s' "$$" > "${pidFile}"
     printf 'stub-docker-blocked\\n' >&2
-    exec sleep 300 ;;
+    exec sleep infinity ;;
   own-fail:push) exit 1 ;;
   own-foreign:inspect) printf 'someone-else\\n' ;;
 esac

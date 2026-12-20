@@ -13,7 +13,8 @@ Three runners, and a check lives in the cheapest one that proves it
   browser and no Docker.
 - **The rig** proves front-end behaviour in a real browser against the fixture
   app, with no database, identity provider or mail: `pnpm --filter orbit-web rig`
-  (Chromium desktop and phone), `rig:firefox`, `rig:webkit` (desktop and phone)
+  (Chromium desktop and phone), `rig:firefox`, `rig:webkit` (desktop and phone;
+  `rig:webkit:desktop` and `rig:webkit:phone` run one each, as CI does)
   and `rig:all` (all five). Its specs are in `web/tests/rig/`; the visual gate
   (package script `fidelity`) and its WebKit twin (`fidelity:webkit`) share its
   config; neither is a CI job now, the rig jobs run them.
@@ -34,7 +35,7 @@ Three runners, and a check lives in the cheapest one that proves it
   running.
 - `pnpm test:coverage` produces V8 coverage for the fast suite, for
   information only. CI measures the coverage floors in `fast_coverage`, from
-  the merged coverage of `fast`'s two shards (#1933); a local run is unsharded
+  the merged coverage of `fast`'s five shards (#1933); a local run is unsharded
   and unchanged.
 
 The integration command needs Docker to be running. It never touches the
@@ -133,8 +134,9 @@ three jobs side by side -- `smoke` in Chromium, desktop and phone, and
 `smoke_webkit` / `smoke_webkit_mobile` running the WebKit sign-in sliver,
 desktop and phone (#1192, ADR-0039 section 4) -- plus `smoke_local_only` and
 the rig on the no-Docker runners (#1615): `rig_chromium` (journeys on desktop
-and phone), `rig_firefox` (desktop) and `rig_webkit` (desktop and phone),
-each a set of `parallel:` shards (2, 2 and 3; #1546). `film_webkit` (the phone
+and phone), `rig_firefox` (desktop), `rig_webkit` (desktop) and
+`rig_webkit_phone` (phone, one test at a time, #2089), each a set of
+`parallel:` shards (3, 2, 4 and 5; #1546). `film_webkit` (the phone
 film, #1692) also runs there, in 2 shards; it is a job of its own, split out of
 `rig_webkit`, not a rig job (ADR-0042). So does `screens_chromium` (the pixel
 screens, one worker), split out of `rig_chromium` (#1546). The tap-floor measurement is
@@ -146,7 +148,7 @@ the smoke jobs wait to be started by hand); and on a merge request into `dev`
 labelled `ci: acceptance`, in a pipeline started on the merge request after
 the label is added (#1514). A merge request into `dev` without that label,
 and every push to `dev`, run none of them. The exception is `rig_chromium`,
-`rig_firefox`, `rig_webkit` and `film_webkit`: they run nightly and nowhere
+`rig_firefox`, `rig_webkit`, `rig_webkit_phone` and `film_webkit`: they run nightly and nowhere
 else, and nothing that publishes waits on them (owner answer 125, #1763).
 
 CodeQL runs separately on the GitHub mirror.
@@ -264,7 +266,10 @@ push each other past the 5 s test timeout. Without `CI` set, Vitest runs at
 most `min(8, max(1, floor(availableParallelism / 2)))` workers, half the CPUs
 and never more than 8 (#1864). `ORBIT_TEST_WORKERS=<1 to 64>` replaces that cap
 in any environment, and a bad value stops the run at config load; an explicit
-`--maxWorkers` wins over both. CI sets no cap. Before a full run,
+`--maxWorkers` wins over both. In CI, the `fast` job sets
+`ORBIT_TEST_WORKERS` in its variables in `.gitlab-ci.yml`, to a number below
+its lane's CPU count, so the job does not take every CPU on a shared runner;
+other CI jobs set no cap. Before a full run,
 `scripts/test-backend.sh` prints a load warning when the 1-minute load average
 is above the CPU count. A failure that is only a timeout, seen under that
 warning, is re-run once the host is quiet, not trusted.
@@ -352,6 +357,34 @@ evidence. GitHub milestones and issues own delivery status. Product directions
 outside the stable contract remain in the
 [feature register](feature-register.md).
 
+## Waiting in tests (#2039)
+
+Tests wait on what they wait for, never on time, and state no limit of their
+own: the test's timeout ends a hung wait.
+
+- Vitest and node scripts: `until(label, condition, { unless })` from
+  `scripts/test-wait.mjs` polls until the condition is truthy and names the
+  label if the test dies waiting; `holds(() => expect(...))` turns an
+  assertion into a condition; `nextTurn()` is one event-loop yield. Stack
+  specs use `tests/e2e/support/until.ts`, the rig uses Playwright's own
+  `expect(...)` and locator waits (`web/tests/rig/README.md`).
+- Not `setTimeout` or `setInterval`, `page.waitForTimeout`, `Atomics.wait`,
+  `sleep` in shell text, or `vi.waitFor`/`vi.waitUntil` (their own 1 s default is
+  a limit), and no clock read in a loop or an `expect`. `eslint.config.mjs` and
+  `scripts/ci/check-shell-sleep.mjs` refuse them, with no suppressions file.
+- `until()` cannot run under `vi.useFakeTimers()` (its poll uses the faked
+  `setTimeout`); see the header of `scripts/test-wait.mjs` for the file-local
+  real-`setImmediate` turn.
+
+To let one line through, where the timer or the limit is the thing under test,
+put the reason on the line above and nothing else:
+
+    // eslint-disable-next-line no-restricted-syntax -- <why this line must wait on real time>
+    // shell-sleep-ok -- <why> (for `sleep` in shell text; `#` inside shell)
+
+A disable with no reason after `--` is itself an error. A reviewer must be
+able to check the reason from the line.
+
 ## Local harnesses
 
 Check this list before building a test rig or handing a check to the owner.
@@ -361,8 +394,8 @@ Each script's own header holds its full usage.
 | --- | --- |
 | `scripts/test-all.sh` | `test-backend.sh`, then `test-frontend.sh` (Playwright against a running instance; `ORBIT_SKIP_E2E=true` skips it). |
 | `scripts/test-backend.sh` | Static analysis and the fast Vitest suite. |
-| `scripts/test-frontend.sh` | Playwright against a running instance. It leaves out tests tagged `@quarantine` (flaky at three sightings, agent-infra#30), which `--quarantine` runs on their own: CI's browser jobs and the rig jobs (`rig_chromium`, `rig_firefox`, `rig_webkit`, `film_webkit`) run their quarantined tests after the gate; a failure there marks the job "passed with warnings" (exit 3, the only failure it allows; #1447), and a run so marked is not reused. In a file that runs in serial order, the tests after a quarantined one usually use its state, so they are tagged too and move with it. |
-| `pnpm --filter orbit-web rig` | The rig (#1614, ADR-0039): browser specs in `web/tests/rig/` against the fixture app, in parallel (`ORBIT_RIG_WORKERS`, default half the CPUs, at least two). `rig` is Chromium desktop and phone; `rig:firefox` and `rig:webkit` (desktop and phone) are their own commands, as WebKit needs the CI Playwright image on this host; `rig:all` runs all five. |
+| `scripts/test-frontend.sh` | Playwright against a running instance. It leaves out tests tagged `@quarantine` (flaky at three sightings, agent-infra#30), which `--quarantine` runs on their own: CI's browser jobs and the rig jobs (`rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`) run their quarantined tests after the gate; a failure there marks the job "passed with warnings" (exit 3, the only failure it allows; #1447), and a run so marked is not reused. In a file that runs in serial order, the tests after a quarantined one usually use its state, so they are tagged too and move with it. |
+| `pnpm --filter orbit-web rig` | The rig (#1614, ADR-0039): browser specs in `web/tests/rig/` against the fixture app, in parallel (`ORBIT_RIG_WORKERS`, default half the CPUs, at least two). `rig` is Chromium desktop and phone; `rig:firefox` and `rig:webkit` (desktop and phone; `rig:webkit:desktop` and `rig:webkit:phone` one each) are their own commands, as WebKit needs the CI Playwright image on this host; `rig:all` runs all five. |
 | `pnpm --filter orbit-web fidelity` | The v19 visual gate: stands up the adapter-node build and the mockup host, compares every screen in `SCREENS` against the committed baselines. In CI it runs as `screens_chromium` (it left `rig_chromium` in #1546), pinned to the Playwright image the baselines were proven against; run it locally the same way if a diff disagrees. |
 | `scripts/test-integration.mjs` | Integration suite against a real database. |
 | `scripts/test-e2e-local.sh` | Local stack with disposable OIDC and GreenMail sidecars, then Playwright. `--profile local-only` swaps them for an Orbit with no identity provider and runs the short list in `tests/e2e/local-only-specs.txt`, which is what CI's `smoke_local_only` runs too (#916). `--reuse PROJECT` skips the build and `compose up` and runs Playwright against a stack a prior `--keep` run left up, identified by Compose's project/service labels and health-checked first; it never tears that stack down (#947). `--ci-cap` adds the cpu/memory overlay CI's acceptance stack runs under, so a local timing measurement transfers; off by default because an uncapped stack is the faster loop (#1080). **WebKit runs on this host only inside the CI Playwright image** (`mcr.microsoft.com/playwright:v1.63.0-noble`, already pulled): the host lacks WebKit's system packages, and that is not a reason to leave the check to a pipeline. The script does this itself for any run that includes a WebKit project (#1235); `--project desktop-webkit --spec <file>` with `--reuse` runs one file in WebKit alone. A change to a WebKit-affected e2e test is run locally on both WebKit projects before it is pushed; the pipeline is the second check, not the first (owner, 2026-10-06). |

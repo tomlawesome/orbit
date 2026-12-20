@@ -7,6 +7,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { landOnSettings, settingsAnswer, showOnly } from "./support/settings-relay-mount.mjs";
 import { RELAY_FIXTURE } from "../../web/src/lib/data/fixtures/relay.js";
+import { nextTurn } from "../../scripts/test-wait.mjs";
+import { svelteCompile } from "../support/svelte-compiled.mjs";
 
 /*
  * #1650 screens, from note 49429 (the view), note 54816 (days left, held mail)
@@ -115,7 +117,7 @@ function compileSvelte(/** @type {string} */ file) {
 }
 
 beforeAll(async () => {
-  ({ compile } = await import(pathToFileURL(join(svelteSrc, "compiler/index.js")).href));
+  compile = await svelteCompile();
   /* Inside the checkout (tmp/ is git-ignored), so the module resolves Svelte,
      the $lib alias and the vitest transforms the way any web/ module does. */
   mkdirSync(resolve(import.meta.dirname, "../../tmp"), { recursive: true });
@@ -130,6 +132,14 @@ beforeAll(async () => {
   compiledPage = compileSvelte(join(web, "src/routes/settings/+page.svelte"));
   compiledInbox = compileSvelte(join(web, "src/routes/inbox/+page.svelte"));
   // Compiling two whole pages can outlast the 10 s default on a loaded runner (#2058).
+  /* Cold-load every module the tests import lazily here, with the compile, so the first
+     test does not pay for it (it hit Vitest's 5 s limit under load, #2039). Same
+     specifiers as the tests use. */
+  await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
+  await import(/* @vite-ignore */ compiledPage);
+  await import(/* @vite-ignore */ compiledInbox);
+  await import("../../web/src/lib/data/workspace.js");
+  await import("../../web/src/routes/settings/mail/sender.js");
 }, 120_000);
 afterAll(() => { rmSync(compiledDir, { recursive: true, force: true }); });
 
@@ -228,7 +238,7 @@ const phoneQuery = {
 const settle = async () => {
   const { flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   for (let turn = 0; turn < 6; turn += 1) {
-    await new Promise((done) => setTimeout(done, 0));
+    await nextTurn();
     flushSync();
   }
 };
@@ -410,14 +420,14 @@ describe.each(LAYOUTS)("#1650: %s lists the extra addresses", (_name, pocket) =>
     expect(input()?.value).toBe("");
   });
 
-  it("shows the server's own words when the add is refused, in an alert, and keeps what was typed", async () => {
+  it("shows the server's own words (led by not added) when the add is refused, in an alert, and keeps what was typed", async () => {
     await mountScreen({ sender: SEEDED, senders: [SEEDED], pocket });
     /* #1810: an add is never refused for an address in use any more (item 2),
        so the dead 409 words went; the live refusal stands in for it. */
     server.answer = () => refusal(400, "sender_address_invalid", "That is not an address Orbit can use");
     await typeInto("someone.else@example.test");
     await press("add");
-    expect(alertSaying("That is not an address Orbit can use")).not.toBeNull();
+    expect(alertSaying("not added — That is not an address Orbit can use")).not.toBeNull();
     expect(input()?.value).toBe("someone.else@example.test");
   });
 
@@ -560,7 +570,7 @@ describe.each(LAYOUTS)("#1650: %s inbox", (_name, pocket) => {
 describe.each(LAYOUTS)("#1650: %s inbox, lane and countdown", (_name, pocket) => {
   it("draws the held receipt in the lane addable mail sits in, not under `Failed to process`", async () => {
     await mountInbox([HELD], pocket);
-    const lane = addButtons()[0]?.closest(".lane");
+    const lane = addButtons()[0]?.closest(".group, .pki-lane");
     expect(lane, "the held receipt's add control sits in a lane").toBeTruthy();
     expect(text(lane)).not.toContain("Failed to process");
     if (!pocket) expect(text(lane?.querySelector("h2"))).toMatch(/^For your review/u);

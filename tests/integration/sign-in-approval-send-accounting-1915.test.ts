@@ -47,6 +47,7 @@ async function account(): Promise<string> {
 /** A pending approval last mailed `secondsAgo` seconds ago. */
 async function pending(userId: string, secondsAgo = 600) {
   const claim = crypto.randomUUID();
+  // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   const lastSentAt = new Date(Date.now() - secondsAgo * 1000);
   const [row] = await getDb().insert(signInApprovals).values({
     userId,

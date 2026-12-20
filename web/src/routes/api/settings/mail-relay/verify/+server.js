@@ -14,17 +14,19 @@ import { verifySenderAddress } from "orbit/server/mail-in/sender-addresses";
  * so somebody who can read the mail but is not that member gains nothing from
  * it. The token is one-use, it expires, and only its digest was ever stored.
  *
- * Every outcome is a redirect back to the relay page rather than a JSON body,
- * because a person opened this from their mail program and an error envelope
- * is not an answer to them. Signed out redirects to sign in and comes back. A
- * bad, spent, expired or someone-else's link all land identically, saying the
- * address is not checked: this page must not become a way of asking whether a
- * token is real.
+ * Every outcome is a redirect to the check's own landing (#2077) rather than
+ * a JSON body, because a person opened this from their mail program and an
+ * error envelope is not an answer to them. Signed out redirects to sign in and
+ * comes back. A checked link lands with the row's id and the number of held
+ * messages the check released; the landing reads that row back from the
+ * member's own rows only. A bad, spent, expired or someone-else's link all
+ * land identically, on the bare landing, byte for byte: this page must not
+ * become a way of asking whether a token is real.
  *
  * Written without the shared `api()` wrapper on purpose — that wrapper turns
  * anything thrown into the error envelope, which would swallow a redirect.
  */
-const RELAY_PAGE = "/settings";
+const LANDING = "/settings/mail/checked";
 
 /** @param {string} location */
 function seeOther(location) {
@@ -59,10 +61,12 @@ export async function GET(event) {
     return seeOther(`/login?returnTo=${back}`);
   }
 
+  let checked;
   try {
-    await verifySenderAddress(session.user.id, token);
+    checked = await verifySenderAddress(session.user.id, token);
   } catch {
-    return seeOther(`${RELAY_PAGE}?sender=unverified`);
+    return seeOther(LANDING);
   }
-  return seeOther(`${RELAY_PAGE}?sender=verified`);
+  const query = new URLSearchParams({ id: checked.id, released: String(checked.released) });
+  return seeOther(`${LANDING}?${query}`);
 }

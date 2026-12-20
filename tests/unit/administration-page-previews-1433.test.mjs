@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { fixtureApi } from "../support/fixture-api.mjs";
 import { WORKSPACE_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1433 D20, owner ruling on where the figures go: the kept page previews'
@@ -52,7 +53,7 @@ async function mount(figures, pocket) {
   }));
   await loader.mount(PAGE, { data: { fixtures: false } }, { url: "http://localhost/administration" });
   const { flushSync } = await runtime();
-  for (let turn = 0; turn < 10; turn += 1) { await new Promise((done) => setTimeout(done, 0)); flushSync(); }
+  for (let turn = 0; turn < 10; turn += 1) { await nextTurn(); flushSync(); }
 }
 
 const clean = (/** @type {string | null} */ text) => (text ?? "").replace(/\s+/gu, " ").trim();

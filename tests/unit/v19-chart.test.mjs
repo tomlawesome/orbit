@@ -419,7 +419,8 @@ describe("manifestGroupsOf", () => {
     expect(groups.attention[1].section).toBe("Vehicles");
     expect(groups.closest.id).toBe("i-b");
     expect(groups.suggestions[0].id).toBe("sug-1");
-    expect(groups.attention[0].costIsEstimate).toBe(true);
+    /* #1619: a stored item is never an estimate, whatever a stale payload says. */
+    expect(groups.attention[0].costIsEstimate).toBe(false);
   });
 });
 

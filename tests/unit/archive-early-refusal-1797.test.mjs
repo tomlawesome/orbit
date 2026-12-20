@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "../support/archive-low-disk-safe.ts";
 import { archiveForm, encodeForm, fileContentOffset, readStream } from "../integration/support/portable-archive-upload.ts";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /*
  * #1797 (an over-limit archive upload is refused early; spec: GitLab note
@@ -39,9 +40,6 @@ const HOUSEHOLD_B = "22222222-2222-4222-8222-222222222222";
 const HOUSEHOLD_C = "33333333-3333-4333-8333-333333333333";
 const HOUSEHOLD_D = "44444444-4444-4444-8444-444444444444";
 
-const realImmediate = globalThis.setImmediate;
-const realNow = () => performance.now();
-
 const mocks = vi.hoisted(() => ({
   readSession: vi.fn(),
   requireSession: vi.fn(),
@@ -53,7 +51,7 @@ const mocks = vi.hoisted(() => ({
   getKeyState: vi.fn(),
   requireRecentAuthentication: vi.fn(),
   requirePortableArchiveAccess: vi.fn(),
-  createPortableArchive: vi.fn(),
+  enqueuePortableArchiveExport: vi.fn(),
   importPortableArchive: vi.fn(),
   inspectPortableArchiveUpload: vi.fn(),
   previewPortableImport: vi.fn(),
@@ -72,6 +70,7 @@ vi.mock("orbit/server/maintenance", () => ({
   readEffectiveMaintenance: mocks.readEffectiveMaintenance,
   assertOutsideMaintenance: mocks.assertOutsideMaintenance,
 }));
+vi.mock("orbit/server/document-maintenance/export-jobs", () => ({ notifyExportWorker: vi.fn() }));
 vi.mock("orbit/server/key-state", async (importOriginal) => ({ ...(await importOriginal()), getKeyState: mocks.getKeyState }));
 vi.mock("orbit/server/upload-limit", () => ({ readEffectiveUploadLimit: async () => 50 * MIB }));
 vi.mock("orbit/lib/auth/recent-auth", () => ({ requireRecentAuthentication: mocks.requireRecentAuthentication }));
@@ -80,7 +79,8 @@ vi.mock("orbit/server/portable-archive-repository", async (importOriginal) => {
   mocks.realSpool = real.spoolPortableArchiveUpload;
   return {
     requirePortableArchiveAccess: mocks.requirePortableArchiveAccess,
-    createPortableArchive: mocks.createPortableArchive,
+    enqueuePortableArchiveExport: mocks.enqueuePortableArchiveExport,
+    readPortableArchiveExportState: async () => ({ export: null, latest: null }),
     importPortableArchive: mocks.importPortableArchive,
     inspectPortableArchiveUpload: mocks.inspectPortableArchiveUpload,
     previewPortableImport: mocks.previewPortableImport,
@@ -219,7 +219,7 @@ beforeEach(() => {
   mocks.requirePortableArchiveAccess.mockImplementation(async (userId, householdId) => {
     if (!people[userId]?.owns.includes(householdId)) throw new AppError("household_not_found", "That household is not available", 404);
   });
-  mocks.createPortableArchive.mockResolvedValue({ id: "archive-1", expiresAt: "2026-11-10T00:00:00.000Z", includesDocuments: false });
+  mocks.enqueuePortableArchiveExport.mockResolvedValue({ id: "job-1", status: "pending" });
   mocks.importPortableArchive.mockImplementation(async (input) => {
     const bytes = await readStream(input.archive);
     engineCalls.push({ userId: input.userId, bytes, slotHeld: slot.archiveSlotHeld() });
@@ -243,28 +243,25 @@ afterEach(async () => {
   vi.useRealTimers();
   for (const blocker of blockers) blocker.open();
   for (const clean of cleanups) clean();
-  await Promise.race([Promise.allSettled(pending), new Promise((resolve) => setTimeout(resolve, 3_000))]);
+  await Promise.allSettled(pending);
   // Whatever a failed test left behind, the next starts with the slot free.
-  const deadline = realNow() + 3_000;
-  while (slot.archiveSlotHeld() && realNow() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  await until(() => !slot.archiveSlotHeld(), "the archive slot is free");
   delete process.env.ORBIT_ARCHIVE_SLOT_WAIT_MS;
 });
 
 // --- helpers ----------------------------------------------------------------
 
 /** One real turn of the event loop, so file-system work in flight can complete. */
-const turn = () => new Promise((resolve) => realImmediate(resolve));
+const turn = nextTurn;
 
 async function settle(turns = 20) {
   for (let index = 0; index < turns; index += 1) await turn();
 }
 
-/** Waits, in real time and without moving the fake clock, for `predicate`. */
-async function until(predicate, label, timeoutMs = 4_000) {
-  const deadline = realNow() + timeoutMs;
+/** Waits, in real time and without moving the fake clock, for `predicate`. It has no limit of its own: the test's limit ends it (#2039). */
+async function until(predicate, _label) {
   for (;;) {
     if (await predicate()) return;
-    if (realNow() > deadline) throw new Error(`timed out waiting for: ${label}`);
     await turn();
   }
 }
@@ -321,12 +318,6 @@ async function requestBytes(route, household, file = FILE, conflictItemIds = [])
   return { bytes: upload.bytes, contentType: upload.contentType, fileStart: fileContentOffset(upload.bytes) };
 }
 
-/** A whole request, answered: the response. */
-async function whole(route, who, household) {
-  const request = await requestBytes(route, household);
-  return run(route, who, household, new Uint8Array(request.bytes), request.contentType);
-}
-
 const END = Symbol("end");
 
 /**
@@ -377,14 +368,13 @@ function gate() {
   return { promise, open };
 }
 
-/** The export engine blocks on the returned gate: an export is processing, holding the archive slot. */
+/** An export is processing: the worker (not the route, design 2.1) holds the archive slot until the gate opens. */
 function blockExport() {
   const blocker = gate();
   blockers.push(blocker);
-  mocks.createPortableArchive.mockImplementation(async () => {
-    await blocker.promise;
-    return { id: "archive-1", expiresAt: "2026-11-10T00:00:00.000Z", includesDocuments: false };
-  });
+  const claim = slot.claimArchiveSlot();
+  if (!claim) throw new Error("the slot was not free for the export worker");
+  blocker.promise.then(() => claim.release());
   return blocker;
 }
 
@@ -428,7 +418,7 @@ describe("#1797 test 3: an honest import is not refused early", () => {
     await wait();
     expect(held.response.settled, "not refused at P bytes").toBe(false);
     // The spool file comes from a threadpool open, which a fixed number of turns does not bound.
-    await until(() => spoolFiles().length === 1, "the .upload.tmp exists", 2_000).catch(() => {});
+    await until(() => spoolFiles().length === 1, "the .upload.tmp exists");
     expect(spoolFiles(), "still spooling").toHaveLength(1);
     held.finish();
     await until(() => held.response.settled, "the import's answer");
@@ -492,8 +482,7 @@ describe("#1797 test 8: the inspection gives up when the slot is held until the 
   it("an export holds the slot past the end of the body: the import then takes the slot once and is refused archive_over_quota by the final check", async () => {
     // Regression guard for the give-up path. Passes before and after.
     const blocker = blockExport();
-    const exporting = track(whole(EXPORT, "owner-3", HOUSEHOLD_C));
-    await until(() => slot.archiveSlotHeld() && mocks.createPortableArchive.mock.calls.length === 1, "the export is processing");
+    expect(slot.archiveSlotHeld(), "the export worker is processing").toBe(true);
 
     const file = fakeArchive("v2", "over", 3 * FAKE_P);
     const request = await requestBytes(IMPORT, HOUSEHOLD_A, file);
@@ -508,7 +497,7 @@ describe("#1797 test 8: the inspection gives up when the slot is held until the 
     expect(inspections, "the inspection never had the slot").toEqual([]);
 
     blocker.open();
-    await until(() => exporting.settled && importing.settled, "both answers", 10_000);
+    await until(() => importing.settled, "the import answer");
     expect(importing.value.status).toBe(413);
     expect((await errorOf(importing.value)).code).toBe("archive_over_quota");
     expect(importCalls(), "the import took the slot once").toHaveLength(1);

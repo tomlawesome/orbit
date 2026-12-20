@@ -70,6 +70,17 @@ const workerIdentity = (slot, role, title) => [
   { sub: `oidc-test-w${slot}-${role}`, email: `w${slot}-${role}@example.test`, name: `Orbit W${slot} ${title}` },
 ];
 const slots = Array.from({ length: WORKER_IDENTITY_SETS }, (_, slot) => slot);
+/*
+ * SECOND-FACTOR READERS, ONE PER REPEAT (#2075). ADR-0027 §8 allows five
+ * approval mails per reader per hour, and tests/e2e/second-factor.spec.ts
+ * sends three per run, so a second repeat in one stack on the same reader hits
+ * the limit. Each repeat (Playwright's repeatEachIndex) signs in as its own
+ * reader instead, up to this many repeats -- the issue's `--repeat-each=5`.
+ * Single-digit, so no name here is a substring of another.
+ * SECOND_FACTOR_REPEATS in tests/e2e/support/worker-identity.ts must match.
+ */
+const SECOND_FACTOR_REPEATS = 5;
+const repeats = Array.from({ length: SECOND_FACTOR_REPEATS }, (_, repeat) => repeat);
 const users = new Map([
   ...slots.map((slot) => workerIdentity(slot, "administrator", "Administrator")),
   ...fixedUsers,
@@ -78,6 +89,7 @@ const users = new Map([
     workerIdentity(slot, "outsider", "Outsider"),
     workerIdentity(slot, "newcomer", "Newcomer"),
     workerIdentity(slot, "doorstep", "Doorstep"),
+    ...repeats.map((repeat) => workerIdentity(slot, `second-factor-${repeat}`, `Second-factor ${repeat}`)),
   ]),
 ]);
 const codes = new Map();

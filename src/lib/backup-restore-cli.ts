@@ -28,6 +28,7 @@ import {
   type BackupDockerAdapter,
   type BackupManifestFields,
   RecoveryBundleRefusal,
+  authenticateBackupManifest,
   type CreateBackupBundleResult,
   RECOVERY_BUNDLE_MEMBERS,
   SECURE_DIRECTORY_MODE,
@@ -38,6 +39,7 @@ import {
   decryptDocumentKek,
   encryptDocumentKek,
   extractTar,
+  extractTarMember,
   isValidDocumentKekHex,
   publishBundleAtomically,
   requireMatchingPassphrase,
@@ -48,6 +50,7 @@ import {
   validateBackupBundleLayout,
   validateRecoveryBundleLayout,
   validateRecoveryManifestFormatVersion,
+  verifyChecksumsFileMember,
   verifyRecoveryBundleChecksums,
   writeSecretFile,
 } from "./recovery-bundle";
@@ -55,18 +58,24 @@ import {
   type RestoreDisposeResult,
   type RestoreDockerAdapter,
   type RestoreDurabilityHooks,
+  type RestoreJournalFields,
   type RestorePaths,
   RestoreRun,
   checkRestoreCapacity,
   deriveRestorePaths,
   directoryUsageKib,
   clearNoKeyImportMarker,
+  ensureInstallId,
   fsyncPath,
   noKeyImportMarkerPath,
-  loadRestoreJournal,
+  readRestoreJournalFields,
+  refuseIfAnotherInstallsJournal,
+  refuseUnlessThisInstallsJournal,
+  requireRestoreCheckpoint,
   type RecoverRestoreOptions,
   filesystemAvailableKib,
   listOrphanedCheckpoints,
+  preflightMigrationJournal,
   preflightValidateBundle,
   recoverRestore,
   refuseIfDocumentKekRotationOpen,
@@ -365,6 +374,8 @@ export interface RunBackupOptions {
   documentKekHex: string | (() => string);
   /** The live key file; the CLI always passes it so an open rotation is refused. */
   documentKekFile?: string;
+  /** #2014: the deployment folder, so a journal another install left says so. */
+  deploymentDirectory?: string;
   adapter: BackupDockerAdapter;
   now: Date;
 }
@@ -376,11 +387,14 @@ export interface RunBackupOptions {
  * refuse while any journal exists. Called under the lock: a restore still
  * running holds it and writes the journal, and must be answered as
  * restore-locked (75, it owns orbit-app); only a journal with no holder is
- * restore-unfinished.
+ * restore-unfinished. A journal shown to be another install's says so
+ * (#2014 L1): --finish and --recover here could not help.
  */
-function refuseWhileRestoreUnfinished(backupDirectory: string): void {
-  const { journalPath } = deriveRestorePaths(backupDirectory, ""); // the key file plays no part in the journal path
+function refuseWhileRestoreUnfinished(backupDirectory: string, deploymentDirectory: string | undefined): void {
+  const paths = deriveRestorePaths(backupDirectory, "", deploymentDirectory); // the key file plays no part in the journal path
+  const { journalPath } = paths;
   if (existsSync(journalPath) || isSymlinkPath(journalPath)) {
+    refuseIfAnotherInstallsJournal(paths);
     refuse(
       "restore-unfinished",
       "A restore has not been finished; run bash scripts/restore.sh --finish once Orbit is healthy, or --recover to roll it back.",
@@ -398,7 +412,7 @@ export function runBackup(options: RunBackupOptions): CreateBackupBundleResult {
   // can race a concurrent restore's document-tree/database cutover.
   const releaseLock = acquireBackupRestoreLock(options.backupDirectory, { operation: "backup", ownsApp: true });
   try {
-    refuseWhileRestoreUnfinished(options.backupDirectory);
+    refuseWhileRestoreUnfinished(options.backupDirectory, options.deploymentDirectory);
     // #1151 RANGE-R7: read only now, under the lock — an import's two-rename
     // key swap (taken under the same lock) can leave the live key file
     // briefly absent.
@@ -447,8 +461,10 @@ export function stageAndPreflightRestoreBundle(
   backupTarPath: string,
   documentKekHex: string,
   workDir: string,
-  adapter: Pick<RestoreDockerAdapter, "pgRestoreListOk" | "createStageDatabase" | "dropStageDatabase" | "listStageDatabases" | "restoreDumpToDatabase" | "queryReport">,
+  adapter: Pick<RestoreDockerAdapter, "pgRestoreListOk" | "createStageDatabase" | "dropStageDatabase" | "listStageDatabases" | "restoreDumpToDatabase" | "queryReport" | "queryAppliedMigrations">,
   stagingId: string,
+  /** #1965: this image's migration hashes, in order (PreflightValidateBundleOptions.imageMigrationHashes). */
+  imageMigrationHashes: readonly string[],
   /** Only under the lock: a preflight holds none. */
   dropLeftovers = false,
 ): StagedRestoreBundle {
@@ -464,7 +480,7 @@ export function stageAndPreflightRestoreBundle(
     refuse("staging-failed", "preflight/staging failed; the document tree could not be staged privately.");
   }
   if (dropLeftovers) dropLeftoverStageDatabases(adapter);
-  preflightValidateBundle({ adapter, databaseDumpPath: join(extractedDir, "database.dump"), stagedDocumentsRoot, stagingId });
+  preflightValidateBundle({ adapter, databaseDumpPath: join(extractedDir, "database.dump"), stagedDocumentsRoot, stagingId, imageMigrationHashes });
   return { extractedDir, stagedDocumentsRoot, manifestFields };
 }
 
@@ -490,6 +506,8 @@ export interface RunRestoreOptions {
   documentKekHex: string;
   paths: RestorePaths;
   adapter: RestoreDockerAdapter;
+  /** #1965: this image's migration hashes, in order, from migration-integrity.ts's reader; the staged backup's journal must be a prefix of them. */
+  imageMigrationHashes: readonly string[];
   /** Caller-owned scratch directory for this whole run (staging, capacity probing, and RestoreRun's own workDir all live under it); removed by the caller after this function returns or throws. */
   workDir: string;
   /**
@@ -523,6 +541,8 @@ export interface RunRestoreOptions {
    * never an input.
    */
   preflightOnly?: boolean;
+  /** #2014: ORBIT_RESTORE_CLAIM as given. A fresh restore never takes it: a journal that names no install refuses as any journal does. */
+  restoreClaim?: string;
 }
 
 export type RunRestoreResult = RestoreDisposeResult | { outcome: "completed" } | { outcome: "preflight-passed" };
@@ -549,6 +569,7 @@ function runRestoreLocked(options: RunRestoreOptions): RunRestoreResult {
   // A link at the journal's path counts as an unfinished restore too, as it
   // did for restore.sh: only nothing at all means no restore is open.
   if (existsSync(options.paths.journalPath) || isSymlinkPath(options.paths.journalPath)) {
+    refuseIfAnotherInstallsJournal(options.paths);
     refuse("restore-journal-exists", "preflight/journal failed; an unfinished restore exists; run bash scripts/restore.sh --recover before starting a new restore.");
   }
   // restore.sh checked for an open document-KEK rotation before reading the
@@ -566,7 +587,7 @@ function runRestoreLocked(options: RunRestoreOptions): RunRestoreResult {
   const stagingWorkDir = join(options.workDir, "staging");
   mkdirSync(stagingWorkDir, { recursive: true });
   const stagingId = `${Date.now()}_${process.pid}`;
-  const staged = stageAndPreflightRestoreBundle(options.backupTarPath, options.documentKekHex, stagingWorkDir, options.adapter, stagingId, !options.preflightOnly);
+  const staged = stageAndPreflightRestoreBundle(options.backupTarPath, options.documentKekHex, stagingWorkDir, options.adapter, stagingId, options.imageMigrationHashes, !options.preflightOnly);
 
   checkRestoreCapacity({
     stagedDocumentsKib: directoryUsageKib(staged.stagedDocumentsRoot),
@@ -583,6 +604,8 @@ function runRestoreLocked(options: RunRestoreOptions): RunRestoreResult {
     refuse("restore-not-confirmed", options.confirmedByYesFlag ? "--yes needs ORBIT_NONINTERACTIVE_RESTORE=true; restore cancelled." : "confirmation failed; restore cancelled.");
   }
 
+  // #2014: the id this restore's journal records, made now if absent; L4 when it cannot be, before anything is changed.
+  const installId = options.paths.deploymentDirectory === undefined ? undefined : ensureInstallId(options.paths.deploymentDirectory);
   const runWorkDir = join(options.workDir, "run");
   mkdirSync(runWorkDir, { recursive: true });
   const run = RestoreRun.prepare({
@@ -592,6 +615,7 @@ function runRestoreLocked(options: RunRestoreOptions): RunRestoreResult {
     rollbackDocumentKekFile: options.rollbackDocumentKekFile,
     noPreviousDocumentKek: options.noPreviousDocumentKek,
     noKeyImportMarkerFile: options.noKeyImportMarkerFile,
+    installId,
     hooks: options.hooks,
   });
 
@@ -644,6 +668,9 @@ function dropLeftoverStageDatabases(adapter: Pick<RestoreDockerAdapter, "listSta
 export function runRecoverRestore(options: RecoverRestoreOptions): RestoreDisposeResult {
   const releaseLock = acquireBackupRestoreLock(options.paths.backupDirectory, { operation: "recover", ownsApp: true });
   try {
+    // #2014: another install's (or an unclaimed) journal is refused before anything is dropped.
+    const fields = readJournalFieldsIfReadable(options.paths.journalPath);
+    if (fields !== undefined) refuseUnlessThisInstallsJournal(options.paths, fields, options.restoreClaim);
     dropLeftoverStageDatabases(options.adapter);
     const result = recoverRestore(options);
     if (result.outcome === "completed") {
@@ -654,6 +681,15 @@ export function runRecoverRestore(options: RecoverRestoreOptions): RestoreDispos
     return result;
   } finally {
     releaseLock();
+  }
+}
+
+/** The journal's fields, or undefined for any journal that cannot be read: recoverRestore then refuses it as before. */
+function readJournalFieldsIfReadable(journalPath: string): RestoreJournalFields | undefined {
+  try {
+    return readRestoreJournalFields(journalPath);
+  } catch {
+    return undefined;
   }
 }
 
@@ -681,12 +717,16 @@ function removeSpentImportRollbackKey(documentKekFile: string): void {
  * the running image cannot serve can still be undone with `restore --recover`.
  * No journal means nothing to finish. Only a completed restore's evidence is
  * removed: any other state is an unfinished restore or failed rollback.
+ * #2014: only this install's own restore (or one it claims) is finished;
+ * another install's journal and checkpoint are that install's only way back.
  */
-export function runFinishRestore(options: { paths: RestorePaths }): void {
+export function runFinishRestore(options: { paths: RestorePaths; restoreClaim?: string }): void {
   const releaseLock = acquireBackupRestoreLock(options.paths.backupDirectory, { operation: "finish", ownsApp: true });
   try {
     if (!existsSync(options.paths.journalPath)) return;
-    const { fields, checkpointDirectory } = loadRestoreJournal(options.paths.journalPath, options.paths.restoreRoot);
+    const fields = readRestoreJournalFields(options.paths.journalPath);
+    refuseUnlessThisInstallsJournal(options.paths, fields, options.restoreClaim);
+    const checkpointDirectory = requireRestoreCheckpoint(fields, options.paths.restoreRoot);
     if (fields.state !== "database-restored") {
       refuse(
         "restore-unfinished",
@@ -718,6 +758,8 @@ export interface RunExportRecoveryBundleOptions {
   /** Returns a passphrase it has already had confirmed. */
   collectPassphrase?: () => string;
   backupDirectory: string;
+  /** #2014: the deployment folder, so a journal another install left says so. */
+  deploymentDirectory?: string;
   adapter: Pick<BackupDockerAdapter, "pgRestoreListOk" | "recordRecoveryBundleExported">;
   now: Date;
 }
@@ -732,7 +774,7 @@ export function runExportRecoveryBundle(options: RunExportRecoveryBundleOptions)
   // never stops orbit-app, so a backup or restore it turns away restarts it.
   const releaseLock = acquireBackupRestoreLock(options.backupDirectory, { operation: "export", ownsApp: false });
   try {
-    refuseWhileRestoreUnfinished(options.backupDirectory);
+    refuseWhileRestoreUnfinished(options.backupDirectory, options.deploymentDirectory);
     sweepKilledBackupScratch(options.backupDirectory);
     return exportRecoveryBundleLocked(options);
   } finally {
@@ -803,11 +845,17 @@ export interface RunImportRecoveryBundleOptions {
   passphrase: string | (() => string);
   liveDocumentKekFile: string;
   backupDirectory: string;
+  /** #2014: the deployment folder, whose install id the inner restore's journal records. */
+  deploymentDirectory?: string;
   adapter: RestoreDockerAdapter;
+  /** #1965: passed to the inner restore's preflight (RunRestoreOptions.imageMigrationHashes). */
+  imageMigrationHashes: readonly string[];
   /** import-recovery-bundle.sh guarantee #19: "Type IMPORT RECOVERY to continue". A callback is asked only once the recovered key has decrypted. */
   importConfirmed: boolean | (() => boolean);
   /** Runs once confirmed, before anything is changed (the CLI's PostgreSQL client check). */
   beforeRestore?: () => void;
+  /** #1965, A-S2 (#2027): the CLI's PostgreSQL client check, before Orbit is stopped: the --preflight run's only database-side check, and in the full run made after beforeRestore, before the migration check reads the authenticated dump. */
+  checkPostgresClient?: () => void;
   /** restore.sh guarantee #46, re-prompted by the inner restore.sh invocation (import-recovery-bundle.sh's `run_engine`, in its shared block, passes no `--yes`; it forwards `ORBIT_NONINTERACTIVE_RESTORE` only when the caller exported it, and one flag alone is never enough, so the inner script always re-confirms interactively) — a genuinely separate gate from `importConfirmed`, not a duplicate of it; see runRestore's `confirm` for why this is a callback, not a precomputed boolean. */
   confirmRestore: () => boolean;
   hooks?: RestoreDurabilityHooks;
@@ -876,8 +924,9 @@ export function runImportRecoveryBundle(options: RunImportRecoveryBundleOptions)
 
 function importRecoveryBundleUnlocked(options: RunImportRecoveryBundleOptions): { outcome: "completed" } | { outcome: "preflight-passed" } {
   requireRegularNonSymlinkFile(options.recoveryBundlePath, "Usage: bash scripts/import-recovery-bundle.sh <recovery.tar>");
-  const paths = deriveRestorePaths(options.backupDirectory, options.liveDocumentKekFile);
+  const paths = deriveRestorePaths(options.backupDirectory, options.liveDocumentKekFile, options.deploymentDirectory);
   if (existsSync(paths.journalPath)) {
+    refuseIfAnotherInstallsJournal(paths);
     refuse(
       "restore-journal-exists",
       "preflight/journal failed; an unfinished restore exists; run bash scripts/restore.sh --recover before importing another recovery bundle.",
@@ -918,7 +967,16 @@ function importRecoveryBundleUnlocked(options: RunImportRecoveryBundleOptions): 
     try {
       const extractedDir = join(workDir, "extracted");
       preflightRecoveryBundle(options.recoveryBundlePath, extractedDir);
-      if (options.preflightOnly) return { outcome: "preflight-passed" as const };
+      const innerBundlePath = join(extractedDir, "orbit-backup.tar");
+      if (options.preflightOnly) {
+        // The shell's --preflight run, made while Orbit is still up and asking
+        // nothing. It has no key, so it does nothing with the inner backup
+        // (#1965, A-S2 (#2027): its dump is read only once authenticated); the
+        // client check reads nothing from the bundle and names a missing or
+        // mismatched pg_restore before Orbit is stopped.
+        options.checkPostgresClient?.();
+        return { outcome: "preflight-passed" as const };
+      }
 
       const passphrase = typeof options.passphrase === "function" ? options.passphrase() : options.passphrase;
       const envelope = readFileSync(join(extractedDir, "document-kek.enc"));
@@ -947,7 +1005,14 @@ function importRecoveryBundleUnlocked(options: RunImportRecoveryBundleOptions): 
         requireRegularNonSymlinkFile(options.liveDocumentKekFile, "The current document KEK must be a regular file.");
       }
       options.beforeRestore?.();
-      return swapKeyAndRestore(options, paths, previousKekPath, recoveredKekHex, join(extractedDir, "orbit-backup.tar"), workDir);
+      // #1965, A-S2 (#2027): the client check, then the inner backup is
+      // authenticated with the recovered key and only then is its dump's
+      // migration journal checked, before this run stops Orbit or swaps the key.
+      options.checkPostgresClient?.();
+      preflightRecoveryBackupMigrations(options, innerBundlePath, workDir, recoveredKekHex);
+      // #2014: the id the inner restore's journal records, made before the key swap changes anything.
+      if (paths.deploymentDirectory !== undefined) ensureInstallId(paths.deploymentDirectory);
+      return swapKeyAndRestore(options, paths, previousKekPath, recoveredKekHex, innerBundlePath, workDir);
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }
@@ -1063,6 +1128,37 @@ function preflightRecoveryBundle(recoveryBundlePath: string, extractedDir: strin
   asImportRefusal(() => verifyRecoveryBundleChecksums(extractedDir), {}, "preflight/checksum failed; a recovery bundle member is corrupt.");
 }
 
+/**
+ * #1965: the inner backup's migration journal alone, checked against this
+ * image in the full run before it stops Orbit or swaps the key. Verify, then
+ * use (A-S2 (#2027)): only the manifest, checksums, HMAC and database dump are
+ * unpacked; the manifest's format version, the key fingerprint and the HMAC
+ * are checked with the recovered key, and the dump against its entry in the
+ * now-authenticated checksum list, refused as the inner restore refuses them.
+ * Only then is the dump's journal restored, into a private stage database.
+ * The document archive is left to the inner restore, which verifies the whole
+ * backup and repeats the migration check on the whole database before its
+ * checkpoint.
+ */
+function preflightRecoveryBackupMigrations(options: RunImportRecoveryBundleOptions, innerBundlePath: string, workDir: string, recoveredKekHex: string): void {
+  validateBackupBundleLayout(innerBundlePath);
+  const innerDir = join(workDir, "inner-backup");
+  mkdirSync(innerDir, { recursive: true });
+  try {
+    extractTarMember(innerBundlePath, ["manifest", "checksums.sha256", "manifest.hmac", "database.dump"], innerDir);
+    authenticateBackupManifest(innerDir, recoveredKekHex);
+    verifyChecksumsFileMember(innerDir, join(innerDir, "checksums.sha256"), "database.dump");
+    preflightMigrationJournal({
+      adapter: options.adapter,
+      databaseDumpPath: join(innerDir, "database.dump"),
+      stagingId: `${Date.now()}_${process.pid}_journal`,
+      imageMigrationHashes: options.imageMigrationHashes,
+    });
+  } finally {
+    rmSync(innerDir, { recursive: true, force: true });
+  }
+}
+
 function swapKeyAndRestore(
   options: RunImportRecoveryBundleOptions,
   paths: RestorePaths,
@@ -1102,6 +1198,7 @@ function swapKeyAndRestore(
       documentKekHex: recoveredKekHex,
       paths,
       adapter: options.adapter,
+      imageMigrationHashes: options.imageMigrationHashes,
       workDir: restoreWorkDir,
       confirm: options.confirmRestore,
       ...(noPreviousKek ? { noPreviousDocumentKek: true, noKeyImportMarkerFile: markerFile } : { rollbackDocumentKekFile: previousKekPath }),

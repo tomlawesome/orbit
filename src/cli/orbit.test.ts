@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard, processWatchdog } from "../../scripts/process-budget.mjs";
+import { until } from "../../scripts/test-wait.mjs";
 
 // Issue #296 slice 4 safety requirement: `orbit backup` / `orbit restore` /
 // `orbit export-recovery-bundle` / `orbit import-recovery-bundle` must be
@@ -391,6 +392,7 @@ describe("backup/restore scratch directories are cleaned up on exit and on SIGIN
           detached: true,
           stdio: ["ignore", "pipe", "pipe"],
         });
+        const closed = new Promise((resolveClosed) => child.once("close", resolveClosed));
         let stdout = "";
         let stderr = "";
         let capturedWorkDir: string | undefined;
@@ -413,16 +415,18 @@ describe("backup/restore scratch directories are cleaned up on exit and on SIGIN
                 reject(new Error(`expected the scratch directory to exist before signalling it: ${capturedWorkDir}`));
                 return;
               }
-              // A short delay rather than signalling the instant the
-              // "workDir=" line arrives: printing that line and starting
-              // the blocking spawnSync("sleep", ...) call are two separate
-              // steps in the child, and signalling the process group before
-              // the sleep grandchild actually exists sends the signal to a
-              // group that does not yet contain it — the signal is not
-              // "lost" exactly, but spawnSync's own wait loop (confirmed
-              // separately not to service the default loop's pending signal
-              // data) then blocks for the full sleep duration regardless.
-              setTimeout(() => process.kill(-child.pid!, signal), 300);
+              // Not the instant the "workDir=" line arrives: printing that
+              // line and starting the blocking spawnSync("sleep", ...) call
+              // are two separate steps in the child, and signalling the
+              // process group before the sleep grandchild exists sends the
+              // signal to a group that does not yet contain it; spawnSync's
+              // own wait loop (confirmed separately not to service the
+              // default loop's pending signal data) then blocks for the full
+              // sleep regardless. So wait for the sleep to be in the group.
+              until("the rehearsal's sleep child to join its process group", () => spawnSync("pgrep", ["-g", String(child.pid), "-x", "sleep"]).status === 0, { unless: closed }).then(
+                () => process.kill(-child.pid!, signal),
+                reject,
+              );
             }
           }
         });

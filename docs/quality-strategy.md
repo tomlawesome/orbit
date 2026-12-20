@@ -98,7 +98,7 @@ Coverage is collected for diagnostic visibility. The initial baseline does not
 fail on a global percentage.
 
 1. Publish text and machine-readable coverage from `fast_coverage`, which
-   merges the coverage of `fast`'s two shards (#1933).
+   merges the coverage of `fast`'s five shards (#1933).
 2. Use uncovered critical modules and branches to refine risk-ranked issues.
 3. Exclude generated declarations, tests, and intentionally declarative assets;
    do not exclude difficult production code merely to improve a number.
@@ -108,9 +108,9 @@ fail on a global percentage.
    above it, so a gain is locked in by raising the floor. Floors only go up and
    are set at the measured value rounded down; a change that needs a lower
    floor needs more tests. CI measures the floors once, in `fast_coverage`:
-   `fast` runs as two shards (`ORBIT_TEST_SHARD`, #1933), each writes its
+   `fast` runs as five shards (`ORBIT_TEST_SHARD`, #1933), each writes its
    coverage into a Vitest blob with the thresholds off (Vitest enforces them
-   per run, and a shard sees half the suite), and `fast_coverage` merges the
+   per run, and a shard sees only part of the suite), and `fast_coverage` merges the
    blobs with `vitest --merge-reports`, which enforces the thresholds on the
    merged map, then runs the floor check. The merge gives the same totals as
    one unsharded run. To get numbers that match CI, run the unsharded
@@ -273,7 +273,7 @@ limit and per-job cap are set in its `config.toml` on that host, not here:
 | Tag | Jobs at once | Per job | Used for |
 |---|---|---|---|
 | `big` (gitlab-runners-01) | 2 | 8 CPUs, 18 GB | the default lane: `fast`, `sidecar_images`, `build_launcher` |
-| `light` | 4 | 6 CPUs, 6 GB | the quick policy jobs, the rig (`rig_chromium`, `rig_firefox`, `rig_webkit`, `film_webkit`, `screens_chromium`, `pocket_measure`; three workers each (the film runs one), `ORBIT_RIG_WORKERS`), `integration` |
+| `light` | 4 | 6 CPUs, 6 GB | the quick policy jobs, the rig (`rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `pocket_measure`; three workers each (the film and the WebKit phone rig run one), `ORBIT_RIG_WORKERS`), `integration` |
 | `orbit-build` (runner 8) | 2 | 8 CPUs, 16 GB | privileged; every job needing a Docker daemon (`.privileged_runner`, #811): the image build, the browser suites and the other stack jobs |
 | `docker` | 2 | 8 CPUs, 18 GB | the sibling projects' Docker jobs |
 | `orbit-signing` and the publish runners | 1 each | | `sign_evidence`, `publish_channel`, `promote_stable` |
@@ -331,9 +331,9 @@ door imports) run with a job token that cannot read `ai/orbit-base-image`
 All three stay unprotected and masked, and are scoped to the `ci-read-tokens`
 environment (owner decision 11a, v0.3.2 audit, 2026-10-28): GitLab gives an
 environment-scoped variable only to jobs that declare that environment, so
-only `classify`, `build_image` and `launch_timing` receive
-them. Every other merge-request job, including those running a dependency
-branch's install and tests, sees none of them. The three jobs declare it with
+only `classify`, `build_image`, `build_image_release`,
+`release_readiness`, `hotfix_tag_free` and `signing_image_age` receive them. Every other merge-request job, including those running a dependency
+branch's install and tests, sees none of them. The six jobs declare it with
 `action: prepare`, which records no deployment;
 `scripts/gitlab-ci-lanes.test.mjs` checks that exactly the jobs reading the
 tokens declare it. Scope them in Settings > CI/CD > Variables > Edit >
@@ -342,12 +342,12 @@ Environment scope: `ci-read-tokens`.
 ### Browsers run at promotion and every night, not on merge requests (#1412)
 
 Owner ruling, 2026-10-22. A merge request into `dev`, and the push that lands
-it, start none of the nine browser jobs: `smoke`, `smoke_webkit`,
+it, start none of the ten browser jobs: `smoke`, `smoke_webkit`,
 `smoke_webkit_mobile`, `smoke_local_only`, `rig_chromium`, `rig_firefox`,
-`rig_webkit`, `film_webkit` and `screens_chromium` (#1615, #1692; `smoke_firefox`, `fidelity` and `fidelity_webkit`
+`rig_webkit`, `rig_webkit_phone`, `film_webkit` and `screens_chromium` (#1615, #1692, #2089; `smoke_firefox`, `fidelity` and `fidelity_webkit`
 before it). They still get the fast checks, integration, the image
-build and the non-browser journeys. `rig_chromium`, `rig_firefox`, `rig_webkit`
-and `film_webkit` run nightly and nowhere else, and nothing that publishes waits
+build and the non-browser journeys. `rig_chromium`, `rig_firefox`, `rig_webkit`,
+`rig_webkit_phone` and `film_webkit` run nightly and nowhere else, and nothing that publishes waits
 on them (owner answer 125, #1763). The other five run in full:
 
 - at promotion: the push to `preview` (and `hotfix/*`). The `dev -> preview`
@@ -408,7 +408,7 @@ Amended by ADR-0039 (owner answer 1a, 2026-11-01), as the target until
   desktop and phone plus a WebKit sliver of the sign-in journeys (entry,
   local sign-in, first-run door). Firefox and WebKit otherwise run the rig
   nightly (answer 2a; nightly only since owner answer 125, #1763).
-- The rig jobs (`rig_chromium`, `rig_firefox`, `rig_webkit`, `film_webkit`, `screens_chromium`; #1615, #1692) replace
+- The rig jobs (`rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`; #1615, #1692, #2089) replace
   the `fidelity` jobs and carry the journeys (`web/tests/rig/`, #1614) as
   well as the screens gate.
 
@@ -431,9 +431,9 @@ shares no state. The stack suite keeps two workers and the reset gate; #949's
 per-spec isolation is not built.
 
 Sharded browser jobs (#1546, design note 52876, owner decision 97a). The
-the nightly runs ten rig-lane jobs where there were four (the promotion runs
+the nightly runs seventeen rig-lane jobs where there were four (the promotion runs
 only `screens_chromium` of them since #1763):
-`rig_chromium` 3, `rig_firefox` 2, `rig_webkit` 4 and `film_webkit` 2 shards,
+`rig_chromium` 3, `rig_firefox` 2, `rig_webkit` 4, `rig_webkit_phone` 5 (#2089) and `film_webkit` 2 shards,
 plus `screens_chromium`. The shard rule: GitLab's `parallel:` gives each job
 `CI_NODE_INDEX` and `CI_NODE_TOTAL`, `web/playwright.config.js` turns them
 into Playwright's own `--shard` when the total is above one, and Playwright
@@ -479,7 +479,7 @@ for each.
 | --- | --- | --- |
 | documentation (`risk=fast`) | prose, issue templates, policy files and unit-only tests | `classify`, `fast`, `base_image`, `gitleaks`, `licence_policy` where the file is one it reads; a change to `supply-chain/licence-policy.yml` also runs the image build (`build_image`) and the system jobs, because the Dockerfile fails the build on an apk licence that file does not allow (#1823) |
 | ignore/policy (#889) | `.gitleaksignore` | `classify`, `gitleaks`, `licence_policy`, `supply_chain_source` |
-| CI definition (#889) | `.gitlab-ci.yml`, `scripts/ci/`, the classifier and the tests that read the pipeline file | `classify`, `fast`, `fast_checks`, `fast_docker`, `gitleaks`, `supply_chain_source`, `code_scanners` |
+| CI definition (#889) | `.gitlab-ci.yml`, `scripts/ci/`, the classifier and the tests that read the pipeline file | `classify`, `fast`, `fast_checks`, `fast_docker`, `gitleaks`, `supply_chain_source`, `code_scanners`, `knip_scan` |
 
 The documentation lane is the risk classifier's `fast` result and predates the
 other two: it shortens the pipeline by axis, so a job still runs when its own
@@ -510,8 +510,11 @@ for the same thing.
 `scripts/ci/` sits in the CI lane by the owner's decision on #889. Several of
 those scripts are the acceptance stage's own checks, so a change confined to
 the CI-definition lane's own merge request does not exercise them: that lane
-runs `fast`, `fast_checks`, `fast_docker`, `gitleaks`, `supply_chain_source` and `code_scanners` only, and
-skips the acceptance stage entirely. `scripts/ci/` matches no path in
+runs `fast`, `fast_checks`, `fast_docker`, `gitleaks`, `supply_chain_source`, `code_scanners` and `knip_scan` only, and
+skips the acceptance stage entirely. One exception (#1231): where a merge
+request changes the publish path, `build_image` and `build_launcher_branch`
+build in this lane too, so that `publish_rehearsal` has an image to publish;
+the jobs that test the image still skip. `scripts/ci/` matches no path in
 `classifyCiRisk`'s `fastPatterns`, `systemPatterns` or `integrationPatterns`,
 so it falls through to the function's catch-all default, `CI_RISK.SYSTEM`
 (`scripts/classify-changed-paths.mjs`) — the same default `.gitleaksignore`
@@ -712,6 +715,15 @@ the push fails, where an export-only invocation cannot touch the image
 already built. A registry outage or a login failure degrades to an uncached
 build, never a red pipeline.
 
+Dead code and duplication are reported, not yet blocking (#1596). jscpd
+(duplicated TypeScript, JavaScript and Svelte) runs in `code_scanners` beside
+#1592's scanners, a release binary pinned by checksum in
+`scripts/ci/ensure-jscpd.sh`. knip (unused files, exports and dependencies,
+read with `knip.json`) runs in its own `knip_scan` job, from the separate,
+Renovate-ignored `tools/knip` manifest with `--ignore-scripts` installs, inside
+a nested container with no network and a read-only root. Reports:
+`.orbit-code-scan/jscpd.json` and `knip.json`.
+
 The three Trivy scanner jobs (`supply_chain_source`, `sidecar_images`,
 `supply_chain_image`) each downloaded the ~111 MB vulnerability database
 fresh on every pipeline (#923 finding 6c). They now share one GitLab `cache:`
@@ -781,7 +793,12 @@ forge-native combined-state queue is available, only one release train is
 admitted to protected CI at a time while
 independent implementation and local validation continue concurrently.
 
-### Launch timing runs at the promotion gate, not on every merge (#1048)
+### Launch timing: by hand on a quiet host, no pipeline (#2039)
+
+Since #2039 (owner answer 46) no pipeline measures speed. The `launch_timing` job
+is gone; `scripts/dev/run-benchmarks.sh` runs the `launch-timing` project, the
+three speed tests under `tests/benchmarks/` and the report, by hand, on a quiet
+host. What follows is the history of why the measurement left every merge (#1048).
 
 Frame timings through the launch hand-off used to run on every front-end
 merge request, because `web/package.json`'s `fidelity` script was a bare
@@ -794,7 +811,7 @@ regression and a bad one as a win.
 
 The spec is now its own Playwright project. `fidelity` runs the `fidelity`
 project — appearance, every front-end merge request, unchanged otherwise — and
-the `launch_timing` job runs the `launch-timing` project at the `dev` →
+the `launch_timing` job ran the `launch-timing` project at the `dev` →
 `preview` promotion: the push to `preview` that lands it (the merge request
 into `preview` runs the quick checks only, #1546). That `rules:` condition is
 written out rather than reusing `orbit_full_gate`, whose first arm matches every push

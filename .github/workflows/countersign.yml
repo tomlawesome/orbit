@@ -127,14 +127,21 @@ jobs:
       # window is measured from when the release was tagged instead: evidence
       # may be at most seven days older than the tag, so the verifier gets 7
       # plus the whole days since the tagger date. The tagger date comes from
-      # the annotated tag the checkout fetched; a lightweight or missing tag
-      # has none, and that is a refusal, never a wider window. Handed on via
+      # the annotated tag the checkout fetched. A lightweight tag has none
+      # (v0.3.10 was tagged that way, #2065), so it gets the base seven days,
+      # never a wider window; a missing tag is a refusal. Handed on via
       # GITHUB_ENV so the verify step's own env stays as it was.
       - name: Measure the evidence window from the tag date
         run: |
           ref="refs/tags/${RELEASE}"
-          if [[ "$(git cat-file -t "${ref}" 2>/dev/null || true)" != "tag" ]]; then
-            printf '::error::%s is not an annotated tag here, so it has no tagger date to measure the evidence window from; refusing\n' "${RELEASE}"
+          kind="$(git cat-file -t "${ref}" 2>/dev/null || true)"
+          if [[ "${kind}" == "commit" ]]; then
+            printf '::notice::%s is a lightweight tag with no tagger date; the evidence window stays at the base 7 days\n' "${RELEASE}"
+            printf 'ORBIT_MAX_EVIDENCE_AGE_DAYS=7\n' >> "${GITHUB_ENV}"
+            exit 0
+          fi
+          if [[ "${kind}" != "tag" ]]; then
+            printf '::error::%s is not a tag here, so it has no date to measure the evidence window from; refusing\n' "${RELEASE}"
             exit 1
           fi
           tagged="$(git for-each-ref --format='%(taggerdate:unix)' "${ref}")"

@@ -186,13 +186,15 @@ describe("the administrator's aggregate", () => {
     expect(ADMINISTRATION).toContain("<h2>Encrypted details are locked</h2>");
     expect(ADMINISTRATION).toContain("<h2>Damaged encrypted details</h2>");
     // #956's composition, reused rather than reinvented: card wide, no buttons.
-    // Three of them in this region since #968: locked, damaged, and the
-    // recovery-bundle card, which joined the same family rather than drawing
-    // its own. The bundle card's own content is pinned by
-    // tests/unit/v19-recovery-bundle-card.test.mjs; what this asserts is that
-    // the composition stayed shared.
-    const cards = ADMINISTRATION.slice(ADMINISTRATION.indexOf("{#if view.metadata}"), ADMINISTRATION.indexOf("<h2>People</h2>"));
-    expect(cards.match(/class="card wide rotation"/g)).toHaveLength(3);
+    // Two of them remain in this region: locked and damaged. The recovery-bundle
+    // warning left the family in #1508: it is one dismissible line (.warncard)
+    // at the top of the screen, above this region, not a "card wide rotation"
+    // card. Its own content is pinned by tests/unit/v19-recovery-bundle-card.test.mjs.
+    // #1508: the People heading is the focus target when the line is dismissed, so it carries tabindex="-1".
+    const cards = ADMINISTRATION.slice(ADMINISTRATION.indexOf("{#if view.metadata}"), ADMINISTRATION.indexOf(`<h2 tabindex="-1">People</h2>`));
+    expect(cards.match(/class="card wide rotation"/g)).toHaveLength(2);
+    expect(cards).not.toContain("warncard");
+    expect(ADMINISTRATION.indexOf("warncard")).toBeLessThan(ADMINISTRATION.indexOf("{#if view.metadata}"));
     expect(cards).not.toContain("<button");
     expect(cards).toContain("in the administrator guide has the steps.");
     // The honest caveat about sightings-based counting survives.

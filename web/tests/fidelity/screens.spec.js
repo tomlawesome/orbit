@@ -735,7 +735,7 @@ const SCREENS = [
     path: "/inbox",
     /* owned (owner 27a, 2026-11-19): approved as built after "remove" left the unreadable fixture item (#1605); no longer compared with its mock-up (#1917). */
     stage: "owned",
-    mockup: "/design/v19/inbox.html",
+    mockup: "/design/v19/inbox-layout/round-3/aa-several.html",
     /* Settled once the queue has its review card — the data arrives client-side. */
     settle: () => Boolean(document.querySelector(".receipt .actions")),
     /* The mockup's empty-queue demo toolbar and self-description. */
@@ -1373,9 +1373,15 @@ async function captureAppOnce(page, screen) {
   return png;
 }
 
+// Out of date since these screens changed on purpose (2026-12-09..11); quarantined
+// for v0.3.11 (owner 95a, #2125): they run and report but do not block.
+const QUARANTINED = new Set(["notfound mockup", "notfound baseline", "inbox baseline", "settings baseline", "administration baseline"]);
+/** @param {string} name @param {"mockup" | "baseline"} kind */
+const quarantine = (name, kind) => (QUARANTINED.has(`${name} ${kind}`) ? { tag: "@quarantine" } : {});
+
 for (const screen of SCREENS) {
   if (screen.stage === "porting") {
-    test(`${screen.name} matches its mockup (porting)`, async ({ page }) => {
+    test(`${screen.name} matches its mockup (porting)`, quarantine(screen.name, "mockup"), async ({ page }) => {
       const mockup = await capture(
         page, MOCKUPS + screen.mockup, screen.settle, screen.mockupOnly, screen.viewport,
         false, { reducedMotion: screen.reducedMotion, trim: screen.mockupTrim, region: screen.region });
@@ -1391,7 +1397,7 @@ for (const screen of SCREENS) {
     });
   }
 
-  if (screen.baseline !== false) test(`${screen.name} matches its approved appearance`, async ({ page }) => {
+  if (screen.baseline !== false) test(`${screen.name} matches its approved appearance`, quarantine(screen.name, "baseline"), async ({ page }) => {
     const actual = await captureAppOnce(page, screen);
     const baselinePath = `${baselines}/${screen.name}.png`;
 

@@ -17,7 +17,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { PROCESS_DEADLINE_MS, PROCESS_TEST_TIMEOUT_MS, processWatchdog } from "./process-budget.mjs";
+import { until } from "./test-wait.mjs";
 import {
   baseEnvironment,
   digest,
@@ -87,7 +88,7 @@ function installedFolder({ folderName, composeFile = "services: {}\n", projectNa
 // The wrapper docker. FAKE_ONEOFF_MODE: hang (records its start in oneoff-started, then sleeps),
 // huge (FAKE_ONEOFF_PREFIX, then blank lines up to FAKE_ONEOFF_BLANK bytes, then FAKE_ONEOFF_SUFFIX, exit FAKE_READINESS_EXIT),
 // endless (FAKE_ONEOFF_PREFIX, blank lines up to 16384 bytes, the marker line, then blank lines until stdout closes or 8 s pass).
-// hang-early writes oneoff-early first, sleeps 0.3 s, then behaves as hang. FAKE_EPIPE_EXIT=1: a failed write exits 1 at once.
+// hang-early writes oneoff-early first, holds until the test drops the `go` file (after it has sent its signal), then behaves as hang. FAKE_EPIPE_EXIT=1: a failed write exits 1 at once.
 // FAKE_RM_FAIL=1 makes `docker rm -f` exit 1 after logging it. Everything else goes to the shared fake docker.
 const wrapperScript = (realDocker) => `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -100,7 +101,7 @@ if (argv[0] === "rm" && argv[1] === "-f" && env.FAKE_RM_FAIL === "1") {
   log("docker " + argv.join(" "));
   process.exit(1);
 }
-if (mode && argv[0] === "compose" && argv.includes("run") && argv.includes("orbit-app")) {
+if (mode && argv[0] === "compose" && argv.includes("run") && argv.includes("orbit-app") && argv.includes("--preflight")) {
   log("docker " + argv.join(" "));
   fs.appendFileSync(env.FAKE_STATE_DIR + "/readiness-oneoff.jsonl", JSON.stringify({ argv: argv.slice(1), orbitImage: env.ORBIT_IMAGE, composeFile: env.COMPOSE_FILE }) + "\\n");
   const write = (text) => { try { fs.writeSync(1, text); return true; } catch { if (env.FAKE_EPIPE_EXIT === "1") process.exit(1); return false; } };
@@ -108,7 +109,13 @@ if (mode && argv[0] === "compose" && argv.includes("run") && argv.includes("orbi
   if (mode === "hang" || mode === "hang-early") {
     if (mode === "hang-early") {
       fs.writeFileSync(env.FAKE_STATE_DIR + "/oneoff-early", String(process.pid));
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+      // Ends with its parent (the installer), so a test that fails before dropping go leaves nothing polling.
+      const parent = process.ppid;
+      const parentAlive = () => { try { process.kill(parent, 0); return true; } catch { return false; } };
+      while (!fs.existsSync(env.FAKE_STATE_DIR + "/go")) {
+        if (!parentAlive()) process.exit(1);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      }
     }
     fs.writeFileSync(env.FAKE_STATE_DIR + "/oneoff-started", String(process.pid));
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);
@@ -157,6 +164,10 @@ const oneOffName = (result) => {
 const removals = (calls) => calls.split("\n").filter((line) => /^docker rm /u.test(line));
 const orbitLines = (stderr) => stderr.split("\n").filter((line) => line.startsWith("Orbit installer: "));
 
+// #1986 (measure-1986 note, section 1): the preflight prints the ready line and nothing more; the sizes come from the measuring one-off,
+// which this file's wrapper leaves to the shared fake docker (it intercepts only the `update --preflight` one-off).
+const READY_WITH_SIZES = "update-preflight: ready\n";
+
 describe("#1842 item 1: the one-off's stdout is capped at 16384 bytes", () => {
   it("drops output past the cap: a blocked line after 16384 bytes of blank lines is never read", () => {
     const result = update(installedFolder(), {
@@ -193,15 +204,15 @@ describe("#1842 item 1: the one-off's stdout is capped at 16384 bytes", () => {
   });
 
   it("exit 0 with 100 KB of output still passes to the engine", () => {
-    const result = update(installedFolder(), { FAKE_ONEOFF_MODE: "huge", FAKE_ONEOFF_PREFIX: "update-preflight: ready\n", FAKE_ONEOFF_BLANK: "100000", FAKE_READINESS_EXIT: "0" });
+    const result = update(installedFolder(), { FAKE_ONEOFF_MODE: "huge", FAKE_ONEOFF_PREFIX: READY_WITH_SIZES, FAKE_ONEOFF_BLANK: "100000", FAKE_READINESS_EXIT: "0" });
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns).toHaveLength(1);
+    expect(result.engineRuns).toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
   it("a one-off that dies on a failed write (EPIPE) with exit 0 and 100 KB of output still passes: output past the cap is drained", () => {
-    const result = update(installedFolder(), { FAKE_ONEOFF_MODE: "huge", FAKE_ONEOFF_PREFIX: "update-preflight: ready\n", FAKE_ONEOFF_BLANK: "100000", FAKE_READINESS_EXIT: "0", FAKE_EPIPE_EXIT: "1" });
+    const result = update(installedFolder(), { FAKE_ONEOFF_MODE: "huge", FAKE_ONEOFF_PREFIX: READY_WITH_SIZES, FAKE_ONEOFF_BLANK: "100000", FAKE_READINESS_EXIT: "0", FAKE_EPIPE_EXIT: "1" });
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns).toHaveLength(1);
+    expect(result.engineRuns).toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
   it("exit 2 with 100 KB of output is the could-not-check refusal, not the reader's status", () => {
@@ -220,7 +231,7 @@ describe("#1842 item 2: the deployment path and the one-off's mount", () => {
     const mount = result.oneOffs[0].argv[result.oneOffs[0].argv.indexOf("-v") + 1];
     expect(mount.endsWith("sub,x:/orbit-deploy:ro")).toBe(true);
     expect(result.stdout).not.toContain("reason=update-readiness");
-    expect(result.engineRuns).toHaveLength(1);
+    expect(result.engineRuns).toHaveLength(2); // #1984: the plan run, then the apply run
   });
 
   it("a ':' in the path is refused with the existing message before any docker compose run", () => {
@@ -295,37 +306,47 @@ function interrupted(signal, { mode = "hang", trigger = "oneoff-started", extraE
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk) => (stderr += chunk));
     child.stdout.resume();
-    let sentAt = 0;
-    const poll = setInterval(() => {
-      if (!sentAt && ready()) {
-        sentAt = Date.now();
+    let sent = false;
+    const closed = new Promise((resolveClosed) => child.once("close", resolveClosed));
+    until("the trigger to hold before the signal", ready, { unless: closed }).then(
+      () => {
+        sent = true;
         send(signal);
-      }
-    }, 10);
+        writeFileSync(join(logDir, "go"), ""); // releases a hang-early fake now that the signal is out
+      },
+      () => {}, // the installer ended first: nothing to signal
+    );
     const hungPid = () => Number(readOptional(join(logDir, "oneoff-started")) || readOptional(join(logDir, "oneoff-early")) || readOptional(join(logDir, "hung-engine"))) || 0;
-    const watchdog = setTimeout(() => {
-      const pid = hungPid();
-      if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
-      send("SIGKILL");
-    }, PROCESS_DEADLINE_MS - 5000);
+    // Today's limit (PROCESS_DEADLINE_MS - 5000) as both deadlines, so none is lowered.
+    const watchdog = processWatchdog({
+      label: "the installer with a hanging one-off",
+      kill: () => {
+        const pid = hungPid();
+        if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+        send("SIGKILL");
+      },
+      idleMs: PROCESS_DEADLINE_MS - 5000,
+      ceilingMs: PROCESS_DEADLINE_MS - 5000,
+    });
     child.on("error", reject);
     child.on("close", (code, closedBy) => {
-      clearInterval(poll);
-      clearTimeout(watchdog);
+      watchdog.stop();
+      if (watchdog.reason) return reject(watchdog.error({ stderr }));
       const pid = hungPid();
       const oneOffAlive = pid > 0 && pidAlive(pid);
       if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
       if (group) send("SIGKILL");
       const calls = readOptional(join(logDir, "calls.log"));
-      resolve({ code, closedBy, started: sentAt > 0, elapsedMs: sentAt ? Date.now() - sentAt : -1, oneOffAlive, stderr, calls, before, after: treeSnapshot(targetDir) });
+      resolve({ code, closedBy, started: sent, oneOffAlive, stderr, calls, before, after: treeSnapshot(targetDir) });
     });
   });
 }
 
 function expectInterruptedCleanly(result, status) {
   expect(result.started, "the signal was sent").toBe(true);
-  expect(result.elapsedMs, "ended well inside the 60 s bound").toBeLessThan(8000);
+  // #2039: acted on at once, not after the 60 s bound: the signal's own exit, and no line that the check timed out.
   expect(result.code).toBe(status);
+  expect(result.stderr).not.toContain(TIMEOUT_NOTE);
   const run = result.calls.split("\n").findIndex((line) => line.includes("update --preflight"));
   expect(run).toBeGreaterThanOrEqual(0);
   const name = /--name (orbit-update-preflight-[0-9]+)/u.exec(result.calls)?.[1];
@@ -342,7 +363,7 @@ describe("#1842 item 4: INT, TERM and HUP during the check act at once", () => {
     ["SIGTERM", 143],
     ["SIGINT", 130],
     ["SIGHUP", 129],
-  ])("%s ends the installer within a few seconds with exit %i, the one-off stopped and removed, nothing changed", async (signal, status) => {
+  ])("%s ends the installer at once with exit %i, the one-off stopped and removed, nothing changed", async (signal, status) => {
     expectInterruptedCleanly(await interrupted(signal), status);
   });
 
@@ -351,10 +372,10 @@ describe("#1842 item 4: INT, TERM and HUP during the check act at once", () => {
   });
 
   it("the traps in force before the check are back after it: a SIGTERM to the group during the engine step, after a passing check, ends with 143", async () => {
-    const result = await interrupted("SIGTERM", { mode: "huge", trigger: "hung-engine", extraEnv: { FAKE_ONEOFF_BLANK: "10", FAKE_READINESS_EXIT: "0", FAKE_ENGINE_HANG_BEFORE: "1" }, group: true });
+    const result = await interrupted("SIGTERM", { mode: "huge", trigger: "hung-engine", extraEnv: { FAKE_ONEOFF_PREFIX: READY_WITH_SIZES, FAKE_ONEOFF_BLANK: "10", FAKE_READINESS_EXIT: "0", FAKE_ENGINE_HANG_BEFORE: "1" }, group: true });
     expect(result.started, "the engine was reached").toBe(true);
     expect(result.code).toBe(143);
-    expect(result.elapsedMs).toBeLessThan(8000);
+    expect(result.stderr).not.toContain(TIMEOUT_NOTE);
     expect(removals(result.calls)).toEqual([]);
   });
 });

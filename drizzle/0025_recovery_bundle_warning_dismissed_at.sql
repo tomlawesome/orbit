@@ -1,0 +1,1 @@
+ALTER TABLE "user_preferences" ADD COLUMN "recovery_bundle_warning_dismissed_at" timestamp with time zone;

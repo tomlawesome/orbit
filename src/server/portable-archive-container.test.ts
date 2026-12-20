@@ -21,6 +21,7 @@ import {
   type V2HeaderFields,
 } from "../../tests/support/portable-archive-v2";
 import { KDF_TEST_TIMEOUT_MS } from "../../scripts/process-budget.mjs";
+import { nextTurn } from "../../scripts/test-wait.mjs";
 
 /**
  * #1390 (design note §4, unit lines 1-7, 10 and 13; ADR-0045): the v2
@@ -403,7 +404,8 @@ describe("§4 line 10: key derivation is asynchronous", () => {
   async function orderDuring(work: () => Promise<unknown>): Promise<string[]> {
     const order: string[] = [];
     const pending = work().catch(() => undefined).then(() => { order.push("derivation settled"); });
-    await new Promise<void>((resolve) => setImmediate(() => { order.push("next loop turn"); resolve(); }));
+    await nextTurn();
+    order.push("next loop turn");
     await pending; // a hang is bounded by the file's test timeout
     return order;
   }

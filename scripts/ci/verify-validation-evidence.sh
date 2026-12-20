@@ -70,8 +70,11 @@
 #                          carries. Computed by scripts/ci/policy-version.sh
 #                          when unset -- callers normally leave it unset so
 #                          the recomputation is from their own checkout.
-#   COSIGN_PUBLIC_KEY      Optional; path to the committed public key,
-#                          default cosign.pub in the repository root.
+#   ORBIT_PUBLISH_REHEARSAL, ORBIT_REHEARSAL_PUBLIC_KEY, CI_PIPELINE_SOURCE
+#                          Read by scripts/ci/lib-trusted-key.sh, the one rule
+#                          for which public key is trusted (#1231): the
+#                          committed cosign.pub, or in a publish rehearsal the
+#                          throwaway key it names. No variable names a key.
 #   ORBIT_MAX_EVIDENCE_AGE_DAYS  Optional; default 7.
 #   ORBIT_SBOM_OUT         Optional; a path to write the image's SBOM to,
 #                          for publishing (D-S6 43a, #1848). Only when set does
@@ -102,6 +105,8 @@ repo_root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "${repo_root}"
 # shellcheck source=scripts/release-metadata-patterns.sh
 source "${repo_root}/scripts/release-metadata-patterns.sh"
+# shellcheck source=scripts/ci/lib-trusted-key.sh
+source "${repo_root}/scripts/ci/lib-trusted-key.sh"
 # An empty pattern matches every string, so the digest checks below would accept anything.
 : "${ORBIT_DIGEST_PATTERN:?ORBIT_DIGEST_PATTERN is empty or unset: the shared digest pattern from scripts/release-metadata-patterns.sh is required}"
 
@@ -136,9 +141,8 @@ refuse() { # $1 ground, $2 exit code, $3 message
 max_age_days="${ORBIT_MAX_EVIDENCE_AGE_DAYS:-7}"
 [[ "$max_age_days" =~ ^[0-9]+$ ]] || fail "ORBIT_MAX_EVIDENCE_AGE_DAYS is not a whole number: ${max_age_days}"
 
-public_key="${COSIGN_PUBLIC_KEY:-${repo_root}/cosign.pub}"
-[[ -f "$public_key" ]] ||
-  fail "the validation public key is not at ${public_key}; the owner commits cosign.pub at the repository root (docs/releasing.md), and without it nothing can be verified"
+resolve_trusted_key "$repo_root" || fail "$trusted_key_refusal"
+public_key="$trusted_key"
 
 sbom_out="${ORBIT_SBOM_OUT:-}"
 if [[ -n "$sbom_out" ]]; then

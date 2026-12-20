@@ -74,34 +74,22 @@ const parsesEachWith = (schema: z.ZodType): Check => ({
 
 const noSchema = (what: string): Contract => ({ skip: what });
 
-/* Item cost estimates: the home screen reads `costIsEstimate` off every item
-   (chart.js dialBodiesOf, manifest and search rows, ItemView, ItemDrawer) to
-   draw the "~" estimate mark, but the engine's item has no such field (not in
-   workspaceItemShape or the database), so zod strips it and the live app
-   never shows the mark on a stored item; only mail suggestions are hard-set
-   to estimates. The fixture keeps the field so the pixel baselines do not
-   move. Product defect, #1619 (item cost estimate mark is
-   fixture-only). Remove this entry when the field is real or the reads go. */
-const WORKSPACE_GAPS: KnownGap[] = [
-  { field: /^households\.\d+\.items\.\d+\.costIsEstimate: the schema has no such field$/, skip: "items.costIsEstimate: read by the home screens, sent by no engine route (product defect, #1619)" },
-];
-
 const CONTRACTS: Record<string, Contract> = {
   /* GET /api/workspace answers { workspace }, parsed here as workspaceSchema. */
-  "workspace.WORKSPACE_FIXTURE": parsesWith(workspaceSchema, WORKSPACE_GAPS),
+  "workspace.WORKSPACE_FIXTURE": parsesWith(workspaceSchema),
   /* The archived scene's item (#1609) sits in Harlow Home beside the sample's own, as a browser that asks for the scene is sent it. */
   "workspace.ARCHIVED_ITEM_FIXTURE": {
     check: (value) => {
       const sample = modules.workspace.WORKSPACE_FIXTURE as { households: { items: unknown[] }[] };
       const [harlow, ...others] = sample.households;
-      return parsesWith(workspaceSchema, WORKSPACE_GAPS).check({ ...sample, households: [{ ...harlow, items: [...harlow.items, value] }, ...others] });
+      return parsesWith(workspaceSchema).check({ ...sample, households: [{ ...harlow, items: [...harlow.items, value] }, ...others] });
     },
   },
   /* The import-closed scene (#1611) stands in Harlow Home's place, as a browser that asks for the scene is sent it. */
   "workspace.IMPORT_CLOSED_HOUSEHOLD_FIXTURE": {
     check: (value) => {
       const sample = modules.workspace.WORKSPACE_FIXTURE as { households: { id: string }[] };
-      return parsesWith(workspaceSchema, WORKSPACE_GAPS).check({ ...sample, households: sample.households.map((one) => (one.id === (value as { id: string }).id ? value : one)) });
+      return parsesWith(workspaceSchema).check({ ...sample, households: sample.households.map((one) => (one.id === (value as { id: string }).id ? value : one)) });
     },
   },
   "workspace.WORKSPACE_FIXTURE_TODAY": noSchema("not an API field: the chart's date pin, sent beside the workspace by the fixture routes (#1357)"),
@@ -176,10 +164,6 @@ describe("contract fixtures parse with the engine's schemas (#1357)", () => {
         it(name, () => failWith(name, contract.check(value)));
       }
     }
-  }
-
-  for (const gap of WORKSPACE_GAPS) {
-    it.skip(`workspace.WORKSPACE_FIXTURE: ${gap.skip}`, () => {});
   }
 
   it("every fixture export is covered by this table, and every entry names a real export", () => {
