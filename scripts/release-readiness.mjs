@@ -200,20 +200,26 @@ function isSettled(value) {
   );
 }
 
-/** What is wrong with the gates on one settled pipeline, as short phrases. */
-function gateProblems(jobs, gates, { rig }) {
+/**
+ * What is wrong with the gates on one settled pipeline, as short phrases. With
+ * `rig` (the browser gates) a job that failed with allow_failure true, the
+ * quarantine exit (#2129), counts as passed and is named in `quarantined`.
+ */
+function gateProblems(jobs, gates, { rig }, quarantined = []) {
   const problems = [];
+  const quarantine = (job) => rig && job.status === "failed" && job.allow_failure === true;
   for (const gate of gates) {
     const runs = jobs.filter((job) => jobBase(job.job) === gate);
     if (runs.length === 0) problems.push(`${gate} did not run`);
     else {
-      const bad = runs.filter((job) => job.status !== "success");
+      quarantined.push(...runs.filter(quarantine).map((job) => job.job));
+      const bad = runs.filter((job) => job.status !== "success" && !quarantine(job));
       if (bad.length > 0) problems.push(`${gate} is ${[...new Set(bad.map((job) => job.status))].join("/")}`);
     }
   }
   if (rig) {
     for (const job of jobs) {
-      if (/^rig_/u.test(jobBase(job.job)) && job.status === "failed") problems.push(`${job.job} failed`);
+      if (/^rig_/u.test(jobBase(job.job)) && job.status === "failed" && job.allow_failure !== true) problems.push(`${job.job} failed`);
     }
   }
   return problems;
@@ -250,8 +256,9 @@ function checkSlowGates(gates) {
   }
 
   const failures = [];
+  const quarantined = [];
   if (browser) {
-    const problems = gateProblems(browser.jobs, BROWSER_GATES, { rig: true });
+    const problems = gateProblems(browser.jobs, BROWSER_GATES, { rig: true }, quarantined);
     if (problems.length > 0) failures.push(`${pipelineText(browser.pipeline)}, accepted for ${listed(BROWSER_GATES)}, is not green: ${problems.join(", ")}`);
   }
   if (fast) {
@@ -275,13 +282,14 @@ function checkSlowGates(gates) {
     if (unproven.length > 0) parts.push(`${unproven.join("; ")}, then re-run this check`);
     return { ok: false, message: parts.join(". ") };
   }
+  const quarantineNote = quarantined.length > 0 ? `; ${[...new Set(quarantined)].join(", ")} passed with quarantined failures (allow_failure)` : "";
   if (browser.match === "exact") {
-    return { ok: true, message: "screens_chromium, smoke, fast and fast_coverage are green on a dev pipeline with this tree" };
+    return { ok: true, message: `screens_chromium, smoke, fast and fast_coverage are green on a dev pipeline with this tree${quarantineNote}` };
   }
   const paths = Array.isArray(browser.unreachable) ? browser.unreachable : [];
   return {
     ok: true,
-    message: `${listed(BROWSER_GATES)} are green on the earlier dev ${pipelineText(browser.pipeline)} at ${browser.pipeline.sha}, whose tree differs from this one only in paths the browsers cannot reach (ADR-0050): ${paths.join(", ")}; ${listed(FAST_GATES)} are green on dev ${pipelineText(fast.pipeline)} with this tree`,
+    message: `${listed(BROWSER_GATES)} are green on the earlier dev ${pipelineText(browser.pipeline)} at ${browser.pipeline.sha}, whose tree differs from this one only in paths the browsers cannot reach (ADR-0050): ${paths.join(", ")}; ${listed(FAST_GATES)} are green on dev ${pipelineText(fast.pipeline)} with this tree${quarantineNote}`,
   };
 }
 
@@ -677,7 +685,7 @@ async function slowGateEvidence({ repoDir, remote, sourceSha }) {
       if (batch.length < 100) break;
     }
     process.stderr.write(`slow gates: read pipeline ${pipeline.id} (${pipeline.web_url ?? pipeline.sha})\n`);
-    return jobs.map((job) => ({ id: job.id, job: job.name, status: job.status }));
+    return jobs.map((job) => ({ id: job.id, job: job.name, status: job.status, allow_failure: job.allow_failure }));
   };
   // A gate job that printed `skipped: ...` exits 0 and shows as success, but
   // ran nothing (#2124). Its log is the only place that says so; an unreadable
