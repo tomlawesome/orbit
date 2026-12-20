@@ -104,8 +104,7 @@ function fixture(files = {}, inputsByChunk) {
   }
   const git = (...a) => spawnSync("/usr/bin/git", a, { cwd: root, encoding: "utf8" });
   git("init", "-q");
-  git("add", "-A");
-  git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "fx");
+  git("add", "-A"); // the generators read `git ls-files`; a commit is not needed
   return root;
 }
 
@@ -397,5 +396,234 @@ describe("8. --why", () => {
     const r = run(root, "--why", "package.json");
     expect(r.both).toContain("chunk-a");
     expect(r.both).toContain("chunk-b");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Step 4 additions (#2128): rules 9 to 12 of the step-4 specification.
+// ---------------------------------------------------------------------------
+
+const CONFIG_WITH_LITERALS = `import { defineConfig } from "vitest/config";
+import path from "node:path";
+export default defineConfig({
+  resolve: { alias: { "@alias": path.resolve(__dirname, "src/aliased") } },
+  test: {
+    reporters: ["default", "./scripts/my-reporter.mjs"],
+    globalSetup: "tests/global-setup.ts",
+    setupFiles: ["tests/setup.ts"],
+    snapshotSerializers: ["tests/serializer.ts"],
+    pool: "forks",
+  },
+});
+`;
+
+describe("9. files the test config names", () => {
+  const files = {
+    "vitest.config.ts": CONFIG_WITH_LITERALS,
+    "scripts/my-reporter.mjs": 'import { rhelp } from "./reporter-helper.mjs";\nexport default rhelp;\n',
+    "scripts/reporter-helper.mjs": "export const rhelp = 1;\n",
+    "tests/global-setup.ts": 'import "./gs-dep";\n',
+    "tests/gs-dep.ts": "export const g = 1;\n",
+    "tests/serializer.ts": "export default {};\n",
+  };
+  it("lists a reporter path written in vitest.config.ts, with its import closure", () => {
+    const i = generate(fixture(files));
+    expect(i).toContain("scripts/my-reporter.mjs");
+    expect(i).toContain("scripts/reporter-helper.mjs");
+  });
+  it("lists globalSetup and any other option's repository path, with closures", () => {
+    const i = generate(fixture(files));
+    expect(i).toContain("tests/global-setup.ts");
+    expect(i).toContain("tests/gs-dep.ts");
+    expect(i).toContain("tests/serializer.ts");
+  });
+  it("makes them inputs of every chunk", () => {
+    const root = fixture(files);
+    generate(root);
+    for (const chunk of ["chunk-a", "chunk-b"]) {
+      const i = inputsOf(root, chunk);
+      expect(i, chunk).toContain("scripts/my-reporter.mjs");
+      expect(i, chunk).toContain("scripts/reporter-helper.mjs");
+      expect(i, chunk).toContain("tests/global-setup.ts");
+    }
+  });
+  it("does not fail on literals that are not repository paths", () => {
+    const root = fixture(files);
+    expect(run(root).code).toBe(0);
+    expect(inputsOf(root, "chunk-a")).not.toContain("forks");
+    expect(inputsOf(root, "chunk-a")).not.toContain("default");
+  });
+  it("--check fails, naming the path, when the reporter is missing from the manifest", () => {
+    const root = fixture(files);
+    const good = generate(root);
+    writeFileSync(
+      join(root, "ci/chunks-manifest.yml"),
+      manifest({
+        "chunk-a": good.filter((p) => p !== "scripts/my-reporter.mjs"),
+        "chunk-b": inputsOf(root, "chunk-b"),
+      }),
+    );
+    const r = run(root, "--check");
+    expect(r.code).not.toBe(0);
+    expect(r.both).toContain("scripts/my-reporter.mjs");
+  });
+});
+
+describe("10. declared inputs (// chunk-inputs:)", () => {
+  const DECL = (line) => ({
+    "src/helpers/h2.ts": `${line}\nexport const h2 = 1;\n`,
+  });
+  const extra = {
+    "fixtures/extra/one.txt": "1\n",
+    "fixtures/extra/sub/two.txt": "2\n",
+    "fixtures/extra/tool.ts": 'import { dep } from "../../src/extra-dep";\nexport const t = dep;\n',
+    "src/extra-dep.ts": "export const dep = 1;\n",
+    "docs/note.md": "note\n",
+    "fixtures/glob/top.txt": "t\n",
+    "fixtures/glob/deeper/nested.txt": "n\n",
+  };
+  it("lists every tracked file a ** pattern matches, for a chunk reaching the declaring file", () => {
+    const i = generate(fixture({ ...extra, ...DECL("// chunk-inputs: fixtures/extra/**") }));
+    expect(i).toContain("fixtures/extra/one.txt");
+    expect(i).toContain("fixtures/extra/sub/two.txt");
+    expect(i).toContain("fixtures/extra/tool.ts");
+  });
+  it("lists the import closure of each matched JavaScript or TypeScript file", () => {
+    const i = generate(fixture({ ...extra, ...DECL("// chunk-inputs: fixtures/extra/**") }));
+    expect(i).toContain("src/extra-dep.ts");
+  });
+  it("accepts several space-separated patterns on one line", () => {
+    const i = generate(fixture({ ...extra, ...DECL("// chunk-inputs: docs/note.md fixtures/extra/one.txt") }));
+    expect(i).toContain("docs/note.md");
+    expect(i).toContain("fixtures/extra/one.txt");
+  });
+  it("a single * does not cross a directory boundary", () => {
+    const i = generate(fixture({ ...extra, ...DECL("// chunk-inputs: fixtures/glob/*.txt") }));
+    expect(i).toContain("fixtures/glob/top.txt");
+    expect(i).not.toContain("fixtures/glob/deeper/nested.txt");
+  });
+  it("works in a .mjs file and in a test file itself", () => {
+    const root = fixture({
+      ...extra,
+      "src/b.test.ts": BASE["src/b.test.ts"] + "// chunk-inputs: docs/note.md\n",
+    });
+    generate(root);
+    expect(inputsOf(root, "chunk-b")).toContain("docs/note.md");
+  });
+  it("only chunks that reach the declaring file list the matches", () => {
+    const root = fixture({ ...extra, ...DECL("// chunk-inputs: docs/note.md") });
+    generate(root);
+    expect(inputsOf(root, "chunk-a")).toContain("docs/note.md");
+    expect(inputsOf(root, "chunk-b")).not.toContain("docs/note.md");
+  });
+  it("a declaration in a file no chunk reaches adds nothing", () => {
+    const root = fixture({
+      ...extra,
+      "src/unused.ts": "// chunk-inputs: docs/note.md\nexport const unused = 1;\n",
+    });
+    generate(root);
+    expect(inputsOf(root, "chunk-a")).not.toContain("docs/note.md");
+    expect(inputsOf(root, "chunk-b")).not.toContain("docs/note.md");
+  });
+  it("a pattern that matches no tracked file is an error naming the declaring file and the pattern", () => {
+    const root = fixture({ ...extra, ...DECL("// chunk-inputs: docs/note.md nothing/here/**") });
+    const before = readFileSync(join(root, "ci/chunks-manifest.yml"), "utf8");
+    const r = run(root);
+    expect(r.code).not.toBe(0);
+    expect(r.both).toContain("src/helpers/h2.ts");
+    expect(r.both).toContain("nothing/here/**");
+    expect(readFileSync(join(root, "ci/chunks-manifest.yml"), "utf8")).toBe(before);
+    const c = run(root, "--check");
+    expect(c.code).not.toBe(0);
+    expect(c.both).toContain("src/helpers/h2.ts");
+    expect(c.both).toContain("nothing/here/**");
+  });
+  it("--check fails, naming the path, when a declared file is missing from the manifest", () => {
+    const root = fixture({ ...extra, ...DECL("// chunk-inputs: docs/note.md") });
+    const good = generate(root);
+    writeFileSync(
+      join(root, "ci/chunks-manifest.yml"),
+      manifest({ "chunk-a": good.filter((p) => p !== "docs/note.md"), "chunk-b": inputsOf(root, "chunk-b") }),
+    );
+    const r = run(root, "--check");
+    expect(r.code).not.toBe(0);
+    expect(r.both).toContain("docs/note.md");
+  });
+  it("is deterministic and sorted with declared inputs", () => {
+    const root = fixture({ ...extra, ...DECL("// chunk-inputs: fixtures/extra/**") });
+    const i = generate(root);
+    expect(i).toEqual([...i].sort());
+    expect(new Set(i).size).toBe(i.length);
+    const first = readFileSync(join(root, "ci/chunks-manifest.yml"), "utf8");
+    expect(run(root).code).toBe(0);
+    expect(readFileSync(join(root, "ci/chunks-manifest.yml"), "utf8")).toBe(first);
+  });
+});
+
+describe("11. fail closed on untraceable code loading", () => {
+  const cases = {
+    "a computed import()": 'const n = "x";\nvoid import(n);\n',
+    "a computed require()": 'const n = "x";\nrequire(n);\n',
+    "a concatenated import()": 'void import("./p" + "q");\n',
+    "a template import() with a substitution": "const n = 1;\nvoid import(`./m${n}`);\n",
+  };
+  for (const [name, code] of Object.entries(cases)) {
+    it(`errors on ${name} in a reached file, naming file and line`, () => {
+      const body = "export const h2 = 1;\n" + code;
+      const root = fixture({ "src/helpers/h2.ts": body });
+      const line = body.split("\n").findIndex((l) => /import\(|require\(/.test(l)) + 1;
+      const before = readFileSync(join(root, "ci/chunks-manifest.yml"), "utf8");
+      for (const args of [[], ["--check"]]) {
+        const r = run(root, ...args);
+        expect(r.code, args.join(" ")).not.toBe(0);
+        expect(r.both).toContain("src/helpers/h2.ts");
+        expect(r.both).toMatch(new RegExp(`(src/helpers/h2\\.ts:${line}\\b|line ${line}\\b)`));
+      }
+      expect(readFileSync(join(root, "ci/chunks-manifest.yml"), "utf8")).toBe(before);
+    });
+  }
+  it("is not an error in a file that carries a chunk-inputs line", () => {
+    const root = fixture({
+      "src/helpers/h2.ts": '// chunk-inputs: docs/note.md\nconst n = "x";\nvoid import(n);\nexport const h2 = 1;\n',
+      "docs/note.md": "note\n",
+    });
+    const r = run(root);
+    expect(r.code, r.both).toBe(0);
+  });
+  it("is not an error in a file no chunk reaches", () => {
+    const root = fixture({ "src/unused.ts": 'const n = "x";\nvoid import(n);\n' });
+    const r = run(root);
+    expect(r.code, r.both).toBe(0);
+  });
+  it("literal import() and require() stay fine", () => {
+    const r = run(fixture());
+    expect(r.code, r.both).toBe(0);
+  });
+});
+
+describe("12. --why names the declaring file", () => {
+  const files = {
+    "docs/note.md": "note\n",
+    "fixtures/extra/tool.ts": 'import { dep } from "../../src/extra-dep";\nexport const t = dep;\n',
+    "src/extra-dep.ts": "export const dep = 1;\n",
+    "src/helpers/h2.ts": "// chunk-inputs: docs/note.md fixtures/extra/tool.ts\nexport const h2 = 1;\n",
+  };
+  it("names the declaring file, the chunk and the chain for a declared path", () => {
+    const root = fixture(files);
+    generate(root);
+    const r = run(root, "--why", "docs/note.md");
+    expect(r.code, r.both).toBe(0);
+    expect(r.both).toContain("chunk-a");
+    expect(r.both).not.toContain("chunk-b");
+    expect(r.out).toContain("src/helpers/h2.ts");
+    expect(r.out.indexOf("src/a.test.ts")).toBeLessThan(r.out.indexOf("src/helpers/h2.ts"));
+  });
+  it("names the declaring file for a file reached through a declared file's closure", () => {
+    const root = fixture(files);
+    generate(root);
+    const r = run(root, "--why", "src/extra-dep.ts");
+    expect(r.code, r.both).toBe(0);
+    expect(r.out).toContain("src/helpers/h2.ts");
+    expect(r.out).toContain("fixtures/extra/tool.ts");
   });
 });

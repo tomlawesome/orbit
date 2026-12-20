@@ -1,0 +1,406 @@
+/**
+ * scripts/ci/chunks-jobs.mjs (ai/orbit#2128, step 4): writes ci/chunks-jobs.yml,
+ * one job per chunk in ci/chunks-manifest.yml. Written from the specification
+ * (rules 1 to 10 of "chunks-jobs.mjs" in the step-4 spec), through the CLI and
+ * the file it writes. Drives the real script as a child process with the
+ * working directory set to a throwaway repository: `git init` and `git add`
+ * only, no commit (the script reads `git ls-files`).
+ */
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, describe, expect, it } from "vitest";
+
+const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "chunks-jobs.mjs");
+const roots = [];
+
+const INSTALL = "env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile";
+
+const manifestFor = (chunks) => `version: 1
+go_modules: []
+test_files:
+  - "src/**/*.test.ts"
+  - "scripts/**/*.test.mjs"
+  - "tests/integration/**/*.test.ts"
+chunks:
+${chunks
+  .map(
+    (c) => `  "${c.name}":
+    tests:
+      paths: [${c.tests.map((t) => `"${t}"`).join(", ")}]
+    inputs:
+      paths: []
+${c.uses ? `    uses: [${c.uses.map((u) => `"${u}"`).join(", ")}]\n` : ""}    tools: [node]
+    release: true
+`,
+  )
+  .join("")}`;
+
+const DEFAULT_CHUNKS = [
+  { name: "test:node:a", tests: ["src/a/**/*.test.ts"] },
+  { name: "test:node:b", tests: ["src/b/*.test.ts", "scripts/tool.test.mjs"] },
+  { name: "test:integration:x", tests: ["tests/integration/**/*.test.ts"], uses: ["test:node:a"] },
+];
+
+// Chunk b holds only node:test files once its vitest file switches, so it writes no coverage blob.
+const VITEST_TEST = 'import { it } from "vitest";\nit("t", () => {});\n';
+const NODE_TEST = 'import { test } from "node:test";\ntest("t", () => {});\n';
+
+const FILES = {
+  "package.json": '{"name":"fx","private":true}\n',
+  "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+  "src/a/one.test.ts": VITEST_TEST,
+  "src/a/deep/two.test.ts": VITEST_TEST,
+  "src/b/three.test.ts": VITEST_TEST,
+  "scripts/tool.test.mjs": NODE_TEST,
+  "tests/integration/db.test.ts": VITEST_TEST,
+};
+
+const gitlabCi = (needs) => `stages: [fast]
+fast_coverage:
+  stage: fast
+  needs:
+${needs.map((n) => `    - job: "${n}"`).join("\n")}
+  variables:
+    CHUNK_COVERAGE_BLOBS: "${needs.length}"
+  script:
+    - echo coverage
+`;
+
+const ONLY_A = gitlabCi(["test:node:a"]);
+
+function fixture({ chunks = DEFAULT_CHUNKS, files = {}, ci = gitlabCi(["test:node:a", "test:node:b"]) } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "chunks-jobs-"));
+  roots.push(root);
+  const all = { ...FILES, ...files, "ci/chunks-manifest.yml": manifestFor(chunks), ".gitlab-ci.yml": ci };
+  for (const [p, c] of Object.entries(all)) {
+    if (c === null) continue;
+    mkdirSync(dirname(join(root, p)), { recursive: true });
+    writeFileSync(join(root, p), c);
+  }
+  const git = (...a) => spawnSync("/usr/bin/git", a, { cwd: root, encoding: "utf8" });
+  git("init", "-q");
+  git("add", "-A"); // the generator reads `git ls-files`; a commit is not needed
+  return root;
+}
+
+function run(root, ...args) {
+  const r = spawnSync("node", [SCRIPT, ...args], { cwd: root, encoding: "utf8", timeout: 60000 });
+  return { code: r.status, out: r.stdout ?? "", err: r.stderr ?? "", both: (r.stdout ?? "") + (r.stderr ?? "") };
+}
+
+const jobsPath = (root) => join(root, "ci/chunks-jobs.yml");
+function generate(opts) {
+  const root = fixture(opts);
+  const r = run(root);
+  expect(r.code, r.both).toBe(0);
+  return { root, text: readFileSync(jobsPath(root), "utf8") };
+}
+
+const RESERVED = new Set(["include", "stages", "variables", "default", "workflow", "image", "services", "cache", "before_script", "after_script"]);
+/** Top-level keys of the jobs file, in order, with the text of each. */
+function topLevel(text) {
+  const out = [];
+  const lines = text.split("\n");
+  let cur = null;
+  for (const line of lines) {
+    const m = /^("(?:[^"\\]|\\.)*"|[^\s#"][^:]*):/.exec(line);
+    if (m) {
+      const name = m[1].startsWith('"') ? JSON.parse(m[1]) : m[1];
+      cur = { name, text: line };
+      out.push(cur);
+    } else if (cur) cur.text += "\n" + line;
+  }
+  return out;
+}
+const jobs = (text) => topLevel(text).filter((k) => !k.name.startsWith(".") && !RESERVED.has(k.name));
+const jobOf = (text, name) => jobs(text).find((j) => j.name === name);
+
+afterAll(() => {
+  for (const r of roots) rmSync(r, { recursive: true, force: true });
+});
+
+describe("1. one job per chunk", () => {
+  it("names the jobs exactly as the chunks, in manifest order, and has no others", () => {
+    const { text } = generate();
+    expect(jobs(text).map((j) => j.name)).toEqual(DEFAULT_CHUNKS.map((c) => c.name));
+  });
+  it("follows the manifest order when it is not alphabetical", () => {
+    const chunks = [...DEFAULT_CHUNKS].reverse().map((c) => ({ ...c, uses: undefined }));
+    const { text } = generate({ chunks });
+    expect(jobs(text).map((j) => j.name)).toEqual(chunks.map((c) => c.name));
+  });
+  it("a single-chunk manifest gives a single job", () => {
+    const { text } = generate({
+      chunks: [DEFAULT_CHUNKS[0]],
+      ci: gitlabCi(["test:node:a"]),
+      files: { "src/b/three.test.ts": null, "scripts/tool.test.mjs": null, "tests/integration/db.test.ts": null },
+    });
+    expect(jobs(text).map((j) => j.name)).toEqual(["test:node:a"]);
+  });
+});
+
+describe("2. each job runs exactly its chunk's files", () => {
+  it("names every file its patterns match, and none that another chunk owns", () => {
+    const { text } = generate();
+    const a = jobOf(text, "test:node:a").text;
+    expect(a).toContain("src/a/one.test.ts");
+    expect(a).toContain("src/a/deep/two.test.ts");
+    expect(a).not.toContain("src/b/three.test.ts");
+    expect(a).not.toContain("scripts/tool.test.mjs");
+    expect(a).not.toContain("tests/integration/db.test.ts");
+    const b = jobOf(text, "test:node:b").text;
+    expect(b).toContain("src/b/three.test.ts");
+    expect(b).toContain("scripts/tool.test.mjs");
+    expect(b).not.toContain("src/a/one.test.ts");
+    const x = jobOf(text, "test:integration:x").text;
+    expect(x).toContain("tests/integration/db.test.ts");
+    expect(x).not.toContain("src/a/one.test.ts");
+  });
+  it("a new tracked file a pattern claims is run by that job", () => {
+    const { text } = generate({ files: { "src/a/deep/er/new.test.ts": VITEST_TEST } });
+    expect(jobOf(text, "test:node:a").text).toContain("src/a/deep/er/new.test.ts");
+  });
+  it("an untracked file is not run", () => {
+    const root = fixture();
+    writeFileSync(join(root, "src/a/untracked.test.ts"), VITEST_TEST);
+    expect(run(root).code).toBe(0);
+    expect(readFileSync(jobsPath(root), "utf8")).not.toContain("untracked.test.ts");
+  });
+  it("a node:test file runs under node --test and a vitest file does not", () => {
+    const { text } = generate();
+    expect(text).toContain("node --test");
+    const b = jobOf(text, "test:node:b").text;
+    expect(b).toContain("scripts/tool.test.mjs");
+  });
+  it("the output differs only by how the file is run when a file switches to node:test", () => {
+    const base = generate().text;
+    const switched = generate({ files: { "src/b/three.test.ts": NODE_TEST }, ci: ONLY_A }).text;
+    expect(switched).not.toBe(base);
+    expect(jobOf(switched, "test:node:b").text).toContain("src/b/three.test.ts");
+  });
+  it("accepts a node:test import in single quotes", () => {
+    const base = generate().text;
+    const sq = generate({ files: { "src/b/three.test.ts": "import { test } from 'node:test';\ntest('t', () => {});\n" }, ci: ONLY_A }).text;
+    const dq = generate({ files: { "src/b/three.test.ts": NODE_TEST }, ci: ONLY_A }).text;
+    expect(sq).toBe(dq);
+    expect(sq).not.toBe(base);
+  });
+  it("an integration chunk runs under the integration Vitest project", () => {
+    const { text } = generate();
+    expect(jobOf(text, "test:integration:x").text).toMatch(/integration/);
+    expect(jobOf(text, "test:node:a").text).not.toMatch(/--project integration/);
+  });
+  it("every test file the manifest's test_files match is run by exactly one job", () => {
+    const { text } = generate();
+    for (const f of ["src/a/one.test.ts", "src/a/deep/two.test.ts", "src/b/three.test.ts", "scripts/tool.test.mjs", "tests/integration/db.test.ts"]) {
+      const owners = jobs(text).filter((j) => j.text.includes(f));
+      expect(owners.length, f).toBe(1);
+    }
+  });
+});
+
+describe("3. Vitest collection is compared with the list", () => {
+  it("the output lists collection via Vitest and fails on a difference", () => {
+    const { text } = generate();
+    expect(text).toMatch(/vitest[^\n]*\blist\b/);
+    expect(text).toMatch(/exit 1|process\.exit\(1\)/);
+  });
+  it("compares in both directions (a missing file and an extra one)", () => {
+    const { text } = generate();
+    expect(text).toMatch(/would not run|missing|not collected/i);
+    expect(text).toMatch(/also run|extra|unexpected/i);
+  });
+});
+
+describe("4. install", () => {
+  it("installs with exactly the stripped-token command, and no other pnpm install", () => {
+    const { text } = generate();
+    expect(text).toContain(INSTALL);
+    const lines = text.split("\n").filter((l) => /pnpm install/.test(l) && !/^\s*#/.test(l));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const l of lines) expect(l, l).toContain(INSTALL);
+  });
+});
+
+describe("5. uses and empty tests", () => {
+  it("a chunk with uses needs each provider with artifacts: false", () => {
+    const { text } = generate();
+    const x = jobOf(text, "test:integration:x").text;
+    expect(x).toMatch(/needs:/);
+    expect(x).toMatch(/job:\s*"?test:node:a"?\s*\n\s*artifacts:\s*false/);
+  });
+  it("each of several providers is needed with artifacts: false", () => {
+    const chunks = [
+      DEFAULT_CHUNKS[0],
+      DEFAULT_CHUNKS[1],
+      { name: "test:integration:x", tests: ["tests/integration/**/*.test.ts"], uses: ["test:node:a", "test:node:b"] },
+    ];
+    const { text } = generate({ chunks });
+    const x = jobOf(text, "test:integration:x").text;
+    expect(x).toMatch(/job:\s*"?test:node:a"?\s*\n\s*artifacts:\s*false/);
+    expect(x).toMatch(/job:\s*"?test:node:b"?\s*\n\s*artifacts:\s*false/);
+  });
+  it("a chunk without uses has no needs", () => {
+    const { text } = generate();
+    expect(jobOf(text, "test:node:a").text).not.toMatch(/needs:/);
+    expect(jobOf(text, "test:node:b").text).not.toMatch(/needs:/);
+  });
+  it("refuses a chunk with empty tests, naming it, and writes nothing", () => {
+    const chunks = [...DEFAULT_CHUNKS, { name: "build:image", tests: [] }];
+    const root = fixture({ chunks });
+    const r = run(root);
+    expect(r.code).not.toBe(0);
+    expect(r.both).toContain("build:image");
+    expect(existsSync(jobsPath(root))).toBe(false);
+  });
+  it("--check also refuses a chunk with empty tests", () => {
+    const chunks = [...DEFAULT_CHUNKS, { name: "build:image", tests: [] }];
+    const r = run(fixture({ chunks }), "--check");
+    expect(r.code).not.toBe(0);
+    expect(r.both).toContain("build:image");
+  });
+});
+
+describe("6. no parallel, retry only for runner faults", () => {
+  it("has no parallel: key", () => {
+    expect(generate().text).not.toMatch(/^\s*parallel:/m);
+  });
+  it("retries on runner faults only", () => {
+    const { text } = generate();
+    for (const w of ["runner_system_failure", "stuck_or_timeout_failure"]) expect(text).toContain(w);
+    expect(text).not.toContain("script_failure");
+    expect(text).not.toMatch(/when:\s*always/);
+  });
+  it("a job that sets its own retry never retries a script failure", () => {
+    for (const j of jobs(generate().text)) expect(j.text).not.toContain("script_failure");
+  });
+});
+
+describe("7. images and services are pinned by digest", () => {
+  it("every image and service name carries a sha256 digest", () => {
+    const { text } = generate();
+    const refs = [];
+    const lines = text.split("\n");
+    let parent = null;
+    let parentIndent = -1;
+    lines.forEach((l, idx) => {
+      const ind = l.length - l.trimStart().length;
+      const m = /^\s*(?:- )?([A-Za-z_]+):\s*(.*)$/.exec(l);
+      if (!m) return;
+      if (m[2] === "" || m[2] === "&x") {
+        parent = m[1];
+        parentIndent = ind;
+      }
+      if (m[1] === "image" && m[2] && !m[2].startsWith("*")) refs.push([idx + 1, m[2]]);
+      if (m[1] === "name" && (parent === "image" || parent === "services") && ind > parentIndent) refs.push([idx + 1, m[2]]);
+    });
+    expect(refs.length).toBeGreaterThan(0);
+    for (const [n, v] of refs) expect(v, `line ${n}`).toMatch(/@sha256:[0-9a-f]{64}/);
+  });
+  it("the integration job's database service is pinned", () => {
+    const { text } = generate();
+    expect(text).toMatch(/postgres:[^\s"]*@sha256:[0-9a-f]{64}/);
+  });
+});
+
+describe("8. deterministic", () => {
+  it("two runs on one tree write byte-identical output", () => {
+    const { root, text } = generate();
+    expect(run(root).code).toBe(0);
+    expect(readFileSync(jobsPath(root), "utf8")).toBe(text);
+  });
+  it("two identical fixture trees give identical output", () => {
+    expect(generate().text).toBe(generate().text);
+  });
+  it("does not depend on the order files were added to git", () => {
+    const a = generate().text;
+    const root = fixture();
+    spawnSync("/usr/bin/git", ["rm", "-r", "-q", "--cached", "."], { cwd: root });
+    for (const f of Object.keys(FILES).reverse().concat(["ci/chunks-manifest.yml", ".gitlab-ci.yml"])) {
+      spawnSync("/usr/bin/git", ["add", f], { cwd: root });
+    }
+    expect(run(root).code).toBe(0);
+    expect(readFileSync(jobsPath(root), "utf8")).toBe(a);
+  });
+});
+
+describe("9. --check", () => {
+  const coverageNeeds = (text) =>
+    jobs(text)
+      .filter((j) => j.text.includes(".vitest/blob") || /blob/.test(j.text))
+      .map((j) => j.name);
+
+  it("exits 0 when the jobs file is current and fast_coverage needs match", () => {
+    const { root, text } = generate();
+    const needs = coverageNeeds(text);
+    expect(needs.length).toBeGreaterThan(0);
+    writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(needs));
+    const r = run(root, "--check");
+    expect(r.code, r.both).toBe(0);
+  });
+  it("fails when the jobs file does not exist", () => {
+    const r = run(fixture(), "--check");
+    expect(r.code).not.toBe(0);
+    expect(r.both).toContain("chunks-jobs.yml");
+  });
+  it("fails when the jobs file was edited", () => {
+    const { root, text } = generate();
+    writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(coverageNeeds(text)));
+    writeFileSync(jobsPath(root), text + "# edit\n");
+    expect(run(root, "--check").code).not.toBe(0);
+  });
+  it("a new test file that a chunk's pattern claims fails --check until regenerated", () => {
+    const { root, text } = generate();
+    writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(coverageNeeds(text)));
+    expect(run(root, "--check").code).toBe(0);
+    writeFileSync(join(root, "src/a/added.test.ts"), VITEST_TEST);
+    spawnSync("/usr/bin/git", ["add", "src/a/added.test.ts"], { cwd: root });
+    expect(run(root, "--check").code).not.toBe(0);
+    expect(run(root).code).toBe(0);
+    expect(readFileSync(jobsPath(root), "utf8")).toContain("src/a/added.test.ts");
+    expect(run(root, "--check").code).toBe(0);
+  });
+  it("--check does not rewrite the jobs file", () => {
+    const { root, text } = generate();
+    writeFileSync(jobsPath(root), text + "# edit\n");
+    run(root, "--check");
+    expect(readFileSync(jobsPath(root), "utf8")).toBe(text + "# edit\n");
+  });
+  it("fails, naming the job, when fast_coverage lacks a chunk that writes a coverage blob", () => {
+    const { root, text } = generate();
+    const needs = coverageNeeds(text);
+    expect(needs.length).toBeGreaterThan(0);
+    const dropped = needs[0];
+    writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(needs.filter((n) => n !== dropped)));
+    const r = run(root, "--check");
+    expect(r.code).not.toBe(0);
+    expect(r.both).toContain(dropped);
+  });
+  it("fails, naming the job, when fast_coverage needs a chunk that writes no blob", () => {
+    const { root, text } = generate();
+    const needs = coverageNeeds(text);
+    expect(needs).not.toContain("test:integration:x");
+    writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi([...needs, "test:integration:x"]));
+    const r = run(root, "--check");
+    expect(r.code).not.toBe(0);
+    expect(r.both).toContain("test:integration:x");
+  });
+});
+
+describe("10. bad arguments", () => {
+  for (const args of [["--bogus"], ["--check", "--check"], ["extra"], ["--check", "x"]]) {
+    it(`exits 2 with a usage line for: ${args.join(" ")}`, () => {
+      const r = run(fixture(), ...args);
+      expect(r.code).toBe(2);
+      expect(r.both.toLowerCase()).toContain("usage");
+    });
+  }
+  it("a bad argument writes nothing", () => {
+    const root = fixture();
+    run(root, "--bogus");
+    expect(existsSync(jobsPath(root))).toBe(false);
+  });
+});
