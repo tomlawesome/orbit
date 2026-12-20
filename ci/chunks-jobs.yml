@@ -132,7 +132,8 @@ default:
       export DEBIAN_FRONTEND=noninteractive
       apt-get update -qq && apt-get install -y -qq --no-install-recommends jq poppler-utils fonts-liberation
     fi
-    pnpm install --frozen-lockfile
+    # The release tokens stay out of lifecycle scripts (#2041).
+    env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
   # Fails unless Vitest would collect exactly the files in .chunk-vitest: it
   # reads each argument as a substring filter and silently drops a file its
   # config excludes. Run as root, before the checkout is handed to `node`.

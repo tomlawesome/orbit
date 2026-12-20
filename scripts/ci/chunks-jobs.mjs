@@ -87,13 +87,14 @@ function parseManifest(text) {
       if ((m = /^ {2}- (.*?)\s*$/.exec(line))) testFiles.push(scalar(m[1]));
     } else if (section === "chunks") {
       if ((m = /^ {2}("(?:[^"\\]|\\.)*"|[^\s#"][^:]*):\s*$/.exec(line))) {
-        chunk = { name: scalar(m[1]), tests: [], tools: [] };
+        chunk = { name: scalar(m[1]), tests: [], tools: [], uses: [] };
         chunks.push(chunk);
         sub = null;
       } else if ((m = /^ {4}([a-z_]+):(.*)$/.exec(line))) {
         sub = m[1];
         inPaths = false;
         if (sub === "tools") chunk.tools = flow(m[2]) ?? [];
+        if (sub === "uses") chunk.uses = flow(m[2]) ?? [];
       } else if ((m = /^ {6}([a-z_]+):(.*)$/.exec(line))) {
         inPaths = sub === "tests" && m[1] === "paths";
         if (inPaths) chunk.tests.push(...(flow(m[2]) ?? []));
@@ -115,7 +116,10 @@ const servesWebBuild = (f) => read(f).includes("web/build/index.js");
 
 const plans = chunks.map((c) => {
   const files = matching(c.tests, allTests).sort();
-  if (files.length === 0) problems.push(`${c.name}: its tests.paths match no test file`);
+  // A build chunk (empty tests, tools: docker; #2128) has no job shape here yet.
+  if (c.tests.length === 0) problems.push(`${c.name}: a chunk with no tests (a build chunk) is not generated yet`);
+  else if (files.length === 0) problems.push(`${c.name}: its tests.paths match no test file`);
+  for (const u of c.uses) if (!chunks.some((o) => o.name === u)) problems.push(`${c.name}: uses ${u}, which is not a chunk`);
   for (const f of files) if (/\s|'|"/.test(f)) problems.push(`${c.name}: ${f}: a test path with a blank or a quote cannot be passed on`);
   const kind = c.name.startsWith("test:integration:") ? "integration" : c.tools.includes("docker") ? "docker" : "node";
   const nodeTest = files.filter(usesNodeTest);
@@ -124,6 +128,7 @@ const plans = chunks.map((c) => {
   return {
     name: c.name,
     kind,
+    uses: c.uses,
     files,
     nodeTest,
     vitest,
@@ -154,6 +159,10 @@ function job(p) {
   if (p.kind === "node") vars.push(`CHUNK_COVERAGE: ${q(String(p.coverage))}`, `CHUNK_COSIGN: ${q(String(p.cosign))}`);
   if (p.kind === "integration") vars.push(`CHUNK_WEB_BUILD: ${q(String(p.webBuild))}`);
   if (p.kind === "docker") vars.push(`CHUNK_GREENMAIL: ${q(String(p.greenmail))}`);
+  // needs: only the chunks it uses, and nothing from them (no produced
+  // digest). A job with no needs waits by stage and gets classify's dotenv; one
+  // with needs does not, and its gate then runs it (ORBIT_LANE unset is full).
+  if (p.uses.length) out.push("  needs:", ...p.uses.map((u) => `    - job: ${q(u)}\n      artifacts: false`));
   out.push("  variables:", block(vars, 4));
   out.push("  script:", "    - |", block(heredoc(".chunk-vitest", p.vitest), 6));
   if (p.nodeTest.length) out.push("    - |", block(heredoc(".chunk-node-test", p.nodeTest), 6));
