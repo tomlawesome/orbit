@@ -6271,7 +6271,7 @@ promote_stable:
       allow_failure: false
   script:
     - *apk_retry
-    - apk_add bash git nodejs curl
+    - apk_add bash git nodejs curl openssl
     - bash scripts/ci/promote-stable.sh
 
 # --- maintenance -------------------------------------------------------------

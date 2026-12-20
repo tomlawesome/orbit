@@ -22,7 +22,7 @@
 # that parent's, and the verifier judges the parent against the image's own
 # source-branch label. The verifier is unchanged and nothing is signed here; the tested
 # commit's own signed manifest is fetched by commit (CI_JOB_TOKEN) and verified,
-# and its imageDigest must equal the digest being tagged.
+# and its image.digest must equal the digest being tagged.
 #
 # The tag is created registry-side with `docker buildx imagetools create`: no
 # bytes move, so the digest cannot change between validation and publication.
@@ -250,11 +250,11 @@ if [[ "$from_second_parent" == "true" ]]; then
   manifest_digest="$(node -e '
     try {
       const doc = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-      process.stdout.write(typeof doc.imageDigest === "string" ? doc.imageDigest : "");
+      process.stdout.write(typeof doc.image?.digest === "string" ? doc.image.digest : "");
     } catch {}
   ' -- "$manifest_file")"
   [[ "$manifest_digest" == "$digest" ]] ||
-    fail "the tested commit's signed release manifest has imageDigest '${manifest_digest:-<none>}', not the digest being tagged (${digest})"
+    fail "the tested commit's signed release manifest has image.digest '${manifest_digest:-<none>}', not the digest being tagged (${digest})"
 fi
 
 # --- Publication: the tag is the only thing this script creates ------------
