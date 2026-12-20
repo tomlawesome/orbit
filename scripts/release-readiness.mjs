@@ -219,7 +219,9 @@ function gateProblems(jobs, gates, { rig }, quarantined = []) {
   }
   if (rig) {
     for (const job of jobs) {
-      if (/^rig_/u.test(jobBase(job.job)) && job.status === "failed" && job.allow_failure !== true) problems.push(`${job.job} failed`);
+      if (!/^rig_/u.test(jobBase(job.job)) || job.status !== "failed") continue;
+      if (quarantine(job)) quarantined.push(job.job);
+      else problems.push(`${job.job} failed`);
     }
   }
   return problems;
@@ -661,7 +663,8 @@ function browserReach(repoDir, candidateSha, sourceSha) {
  * EVIDENCE_WINDOW_DAYS whose commit is in the checkout and whose every
  * differing path the browsers cannot reach. A gate counts as run only if no
  * gate job (every shard) has a log line starting `skipped: ` (#2124; the log is
- * read at /jobs/<id>/trace, ANSI codes and CRs removed); an unreadable log
+ * read at /jobs/<id>/trace; plainLog removes ANSI codes, CRs and GitLab's
+ * per-line timestamp prefix); an unreadable log
  * counts as not run, and stderr names each pipeline passed over. Fail closed (#1953 ruling, note
  * 74840): the first such candidate whose commit is not in the checkout (or
  * whose sha is not a commit id), met before the browser gates are settled, is

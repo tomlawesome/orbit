@@ -599,14 +599,15 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
       expect(evidence.browser.pipeline.id).toBe(300);
       expect(check.ok).toBe(false);
       expect(check.message).toContain("screens_chromium is failed");
-      expect(stderr).toMatch(/pipeline 400\b/u);
+      expect(stderr).toMatch(/pipeline 400 passed over for .*: (screens_chromium|smoke) skipped itself/u);
     });
 
     it("passes over a pipeline when a stderr-stream (E) line says skipped", async () => {
       const log = `${stamped("Running with the runner", "00O")}\n${stamped("skipped: nightly_idle", "01E")}\n`;
       await serve([{ id: 400, jobs: gates({ "fast 2/5": { log } }) }, passingRun(300)]);
-      const { evidence } = await lookup();
+      const { evidence, stderr } = await lookup();
       expect(evidence.fast.pipeline.id).toBe(300);
+      expect(stderr).toContain("pipeline 400 passed over for fast and fast_coverage: fast 2/5 skipped itself");
     });
 
     it("still counts a job whose timestamped log merely has 'skipped:' later in a line", async () => {
@@ -626,8 +627,7 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
       await serve([{ id: 400, jobs: gates({ smoke: { log: bodyOf(CAP + 1024) } }) }, passingRun(300)]);
       const { evidence, stderr } = await lookup();
       expect(evidence.browser.pipeline.id).toBe(300);
-      expect(stderr).toMatch(/400/u);
-      expect(stderr).toMatch(/smoke|log|trace/iu);
+      expect(stderr).toMatch(/pipeline 400 not accepted for .*: the log of smoke could not be read \(.*byte cap\)/u);
     });
 
     it("counts a gate job whose log is just under the cap", async () => {
@@ -667,8 +667,7 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
     it.each(["screens_chromium", "smoke"])("counts %s as passed, naming the quarantined failure, when it failed with allow_failure true", async (gate) => {
       const result = await checkFor({ [gate]: quarantined });
       expect(result.ok).toBe(true);
-      expect(result.message).toContain(gate);
-      expect(result.message).toMatch(/quarantine/iu);
+      expect(result.message).toContain(`${gate} passed with quarantined failures`);
     });
 
     it.each([
@@ -692,6 +691,7 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
       const result = await checkFor({}, [{ name: "rig_desktop", ...quarantined }]);
       expect(result.ok).toBe(true);
       expect(result.message).not.toContain("rig_desktop failed");
+      expect(result.message).toContain("rig_desktop passed with quarantined failures");
     });
 
     it("still reports a rig_* job that failed without allow_failure", async () => {
