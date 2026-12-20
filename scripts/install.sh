@@ -6711,7 +6711,7 @@ measure_update_sizes() {
     if ((snapshot > progressed)); then
       progressed="$snapshot"
       progress_at="$SECONDS"
-    elif ((SECONDS - progress_at > 10#$measure_stall_seconds)) && [[ -z "$interrupted" ]]; then
+    elif ((SECONDS - progress_at > 10#$measure_stall_seconds)) && [[ -z "$interrupted" ]] && kill -0 "$measure_pid" 2>/dev/null; then
       stalled=1
       break
     fi
@@ -6722,10 +6722,10 @@ measure_update_sizes() {
   fi
   if [[ -n "$stalled" ]]; then
     stop_update_readiness_one_off "$measure_pid" "$measure_name" "$update_readiness_work_dir/one-off.pid"
-    # A signal while it was being stopped: an interrupt, as above.
-    [[ -z "$interrupted" ]] || exit "$interrupted"
     trap - INT TERM HUP
     eval "$(<"$update_readiness_work_dir/traps")"
+    # A signal while it was being stopped or the traps restored: an interrupt.
+    [[ -z "$interrupted" ]] || exit "$interrupted"
     { read -r part <"$update_readiness_work_dir/part"; } 2>/dev/null || part=""
     rm -rf -- "$update_readiness_work_dir" || true
     update_readiness_work_dir=""
@@ -7541,7 +7541,7 @@ if [[ "$requested_action" == update ]]; then
   fi
   # The backup's room (#1986), before the plan run: a refusal comes before
   # the review screen's question, and the figures go on that screen. The
-  # measuring is its own step with no time limit, after the image and host
+  # measuring is its own step with no total time limit, after the image and host
   # facts. Every update, however chosen, is measured here: an update the
   # menu chose (#2001) after its choosing run, before its one plan run.
   room_saved_phase="$installer_ui_phase"
