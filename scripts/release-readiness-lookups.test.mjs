@@ -286,8 +286,14 @@ describe("slowGates (GitLab API stubbed)", () => {
         const path = url.pathname.replace(/^.*\/projects\/1/u, "");
         requested.push(`${path}${url.search}`);
         const reply = (body) => ({ ok: status === 200, status, json: async () => body });
-        const strip = (list) =>
-          list.map(({ id, sha, ref, created_at }) => ({ id, sha, ref, created_at: created_at ?? hoursAgo(1), web_url: urlOf(id) }));
+        // GitLab pages a list (#2122): per_page items from `page`, 20 by default.
+        const strip = (list) => {
+          const size = Number(url.searchParams.get("per_page") ?? 20);
+          const page = Number(url.searchParams.get("page") ?? 1);
+          return list
+            .slice((page - 1) * size, page * size)
+            .map(({ id, sha, ref, created_at }) => ({ id, sha, ref, created_at: created_at ?? hoursAgo(1), web_url: urlOf(id) }));
+        };
         if (path === "/pipelines" && url.searchParams.get("ref") === "dev") return reply(strip(pipelines));
         if (path === "/pipelines" && url.searchParams.get("source") === "merge_request_event") return reply(strip(mrPipelines));
         const mr = /^\/merge_requests\/(\d+)$/u.exec(path);
@@ -540,15 +546,25 @@ describe("slowGates (GitLab API stubbed)", () => {
       expect(gates.browser.jobs.find((j) => j.job === "smoke").status).toBe("failed");
     });
 
-    it("never accepts a merge request pipeline whose tree differs", async () => {
-      const { dir, c1 } = earlierRun({ "docs/x.md": "# x\n" });
-      stubGitlab({
+    // #2122 (spec test 18): a merge-request pipeline into dev counts for the
+    // relaxed match only when its commit is an ancestor of the source. This
+    // one sits on a side branch that never reached the source.
+    it("never accepts a merge request pipeline whose tree differs and whose commit is not an ancestor of the source", async () => {
+      const dir = repoForGates();
+      git(dir, ["checkout", "-q", "-b", "side"]);
+      write(dir, "docs/side.md", "# side\n");
+      const side = commit(dir, "side");
+      git(dir, ["checkout", "-q", "dev"]);
+      write(dir, "docs/x.md", "# x\n");
+      commit(dir, "change");
+      const requested = stubGitlab({
         repos: [dir],
         pipelines: [],
-        mrPipelines: [{ id: 40, sha: c1, ref: "refs/merge-requests/7/head", jobs: GREEN }],
+        mrPipelines: [{ id: 40, sha: side, ref: "refs/merge-requests/7/head", jobs: GREEN }],
         mergeRequests: { 7: "dev" },
       });
       expect(await lookupsFor(dir).slowGates()).toEqual({ browser: null, fast: null, rejected: null, unread: null });
+      expect(requested.some((r) => r.startsWith("/pipelines/40/jobs"))).toBe(false);
     });
 
     // A commit GitLab knows and this checkout does not: made in a clone, never fetched back.
@@ -805,6 +821,234 @@ describe("slowGates (GitLab API stubbed)", () => {
     });
   });
 
+  // #2122: the release landing (a merge request into dev with a `Cut: release`
+  // line) runs smoke and screens_chromium on its own tree, so its pipeline is
+  // evidence. Exact matches already took merge-request pipelines; the relaxed
+  // match (ADR-0050, amended by ADR-0051) now takes one whose commit is an
+  // ancestor of the source, and both lists are read back over the whole window.
+  describe("a landing's merge-request pipeline as browser evidence (#2122)", () => {
+    const MR = (id) => `refs/merge-requests/${id}/head`;
+    // dev at c1, the source adds `paths` on top; the landing ran on c1 or on the source.
+    function landingRepo(paths = { "docs/x.md": "# x\n" }) {
+      const dir = repoForGates();
+      const c1 = head(dir);
+      for (const [path, content] of Object.entries(paths)) write(dir, path, content);
+      const source = commit(dir, "change");
+      return { dir, c1, source };
+    }
+    const landing = (id, sha, jobs = GREEN, extra = {}) => ({ id, sha, ref: MR(7), jobs, ...extra });
+    const none = { browser: null, fast: null, rejected: null, unread: null };
+
+    // Spec test 13: already true today, held here so the build cannot lose it.
+    it("settles the browser and fast gates as exact from a landing pipeline with the source's tree", async () => {
+      const { dir, source } = landingRepo();
+      stubGitlab({ repos: [dir], pipelines: [], mrPipelines: [landing(40, source)], mergeRequests: { 7: "dev" } });
+      const gates = await lookupsFor(dir).slowGates();
+      expect(gates.browser.pipeline).toEqual(pipelineOf(40, source));
+      expect(gates.browser.match).toBe("exact");
+      expect(gates.fast.pipeline).toEqual(pipelineOf(40, source));
+    });
+
+    // Spec test 14, likewise already true.
+    it("takes a landing pipeline run on the branch head when the source is the merge commit with the same tree", async () => {
+      const dir = repoForGates();
+      git(dir, ["checkout", "-q", "-b", "feature"]);
+      write(dir, "docs/x.md", "# x\n");
+      const featureHead = commit(dir, "feature");
+      git(dir, ["checkout", "-q", "dev"]);
+      git(dir, ["merge", "-q", "--no-ff", "-m", "Merge feature", "feature"]);
+      const merge = head(dir);
+      expect(merge).not.toBe(featureHead);
+      expect(git(dir, ["rev-parse", `${merge}^{tree}`])).toBe(git(dir, ["rev-parse", `${featureHead}^{tree}`]));
+      stubGitlab({ repos: [dir], pipelines: [], mrPipelines: [landing(40, featureHead)], mergeRequests: { 7: "dev" } });
+      const gates = await lookupsFor(dir).slowGates();
+      expect(gates.browser.pipeline).toEqual(pipelineOf(40, featureHead));
+      expect(gates.browser.match).toBe("exact");
+    });
+
+    // Spec test 15, likewise already true.
+    it("passes over a same-tree landing pipeline that ran no browser job, and an older run decides", async () => {
+      const { dir, c1, source } = landingRepo();
+      stubGitlab({
+        repos: [dir],
+        pipelines: [{ id: 30, sha: c1, ref: "dev", jobs: GREEN }],
+        mrPipelines: [landing(40, source, FAST_ONLY)],
+        mergeRequests: { 7: "dev" },
+      });
+      const gates = await lookupsFor(dir).slowGates();
+      expect(gates.browser.pipeline).toEqual(pipelineOf(30, c1));
+      expect(gates.browser.match).toBe("relaxed");
+      expect(gates.fast.pipeline).toEqual(pipelineOf(40, source));
+    });
+
+    // Spec test 16.
+    it("settles the browser gates as relaxed from a landing pipeline on an ancestor differing only in docs, naming the paths", async () => {
+      const { dir, c1 } = landingRepo({ "docs/x.md": "# x\n" });
+      stubGitlab({ repos: [dir], pipelines: [], mrPipelines: [landing(40, c1)], mergeRequests: { 7: "dev" } });
+      const gates = await lookupsFor(dir).slowGates();
+      expect(gates.browser?.pipeline).toEqual(pipelineOf(40, c1));
+      expect(gates.browser?.match).toBe("relaxed");
+      expect(gates.browser?.unreachable).toEqual(["docs/x.md"]);
+      expect(gates.fast).toBeNull();
+    });
+
+    // Spec test 17.
+    it.each([
+      ["web/x.js", { "web/x.js": "export const x = 1;\n" }],
+      [".gitlab-ci.yml", { ".gitlab-ci.yml": "# changed\n" }],
+    ])("records an ancestor landing pipeline as rejected, and reads none of its jobs, when the diff holds %s", async (reaching, paths) => {
+      const { dir, c1 } = landingRepo({ "docs/a.md": "# a\n", ...paths });
+      const requested = stubGitlab({ repos: [dir], pipelines: [], mrPipelines: [landing(40, c1)], mergeRequests: { 7: "dev" } });
+      const gates = await lookupsFor(dir).slowGates();
+      expect(gates.browser).toBeNull();
+      expect(gates.rejected).toEqual({ pipeline: pipelineOf(40, c1), reaching });
+      expect(requested.some((r) => r.startsWith("/pipelines/40/jobs"))).toBe(false);
+    });
+
+    // Spec test 18 is the rewritten "never accepts a merge request pipeline whose tree differs" above.
+
+    // Spec test 19.
+    it.each([
+      ["a branch of the same tree", ({ source }) => source],
+      ["an ancestor differing only in docs", ({ c1 }) => c1],
+    ])("ignores a landing pipeline whose merge request targets another branch, for %s", async (_name, pick) => {
+      const { dir, c1, source } = landingRepo();
+      const requested = stubGitlab({ repos: [dir], pipelines: [], mrPipelines: [landing(40, pick({ c1, source }))], mergeRequests: { 7: "batch-a" } });
+      expect(await lookupsFor(dir).slowGates()).toEqual(none);
+      expect(requested.some((r) => r.startsWith("/pipelines/40/jobs"))).toBe(false);
+    });
+
+    // Spec test 20.
+    it("lets a red landing pipeline newer than a green nightly decide, red", async () => {
+      const { dir, c1 } = landingRepo();
+      const red = GREEN.map((j) => (j.name === "smoke" ? { ...j, status: "failed" } : j));
+      stubGitlab({
+        repos: [dir],
+        pipelines: [{ id: 30, sha: c1, ref: "dev", jobs: GREEN }],
+        mrPipelines: [landing(40, c1, red)],
+        mergeRequests: { 7: "dev" },
+      });
+      const gates = await lookupsFor(dir).slowGates();
+      expect(gates.browser?.pipeline.id).toBe(40);
+      expect(gates.browser?.jobs.find((j) => j.job === "smoke").status).toBe("failed");
+    });
+
+    it("lets a green landing pipeline newer than a red nightly decide, green", async () => {
+      const { dir, c1 } = landingRepo();
+      const red = GREEN.map((j) => (j.name === "smoke" ? { ...j, status: "failed" } : j));
+      stubGitlab({
+        repos: [dir],
+        pipelines: [{ id: 30, sha: c1, ref: "dev", jobs: red }],
+        mrPipelines: [landing(40, c1)],
+        mergeRequests: { 7: "dev" },
+      });
+      const gates = await lookupsFor(dir).slowGates();
+      expect(gates.browser?.pipeline.id).toBe(40);
+      expect(gates.browser?.jobs.find((j) => j.job === "smoke").status).toBe("success");
+    });
+
+    // Spec test 21: a landing pipeline whose commit is absent from the checkout is
+    // no ancestor the checkout can show, so it is passed over silently; the
+    // existing "a merge-request pipeline" case above holds the same expectation.
+    it("passes over an ancestor-test failure silently: no unread, no rejected, for a landing whose commit is absent", async () => {
+      const dir = repoForGates();
+      const c1 = head(dir);
+      write(dir, "docs/x.md", "# x\n");
+      const source = commit(dir, "change");
+      const elsewhere = join(root, `elsewhere-${counter++}`);
+      git(root, ["clone", "-q", dir, elsewhere]);
+      git(elsewhere, ["config", "user.name", "Ada Agent"]);
+      git(elsewhere, ["config", "user.email", "ada@example.test"]);
+      git(elsewhere, ["config", "commit.gpgsign", "false"]);
+      write(elsewhere, "docs/y.md", "# y\n");
+      const absent = commit(elsewhere, "not fetched");
+      stubGitlab({
+        repos: [dir, elsewhere],
+        pipelines: [{ id: 30, sha: c1, ref: "dev", jobs: GREEN }],
+        mrPipelines: [landing(40, absent)],
+        mergeRequests: { 7: "dev" },
+      });
+      const gates = await lookupsFor(dir).slowGates();
+      expect(gates.unread).toBeNull();
+      expect(gates.rejected).toBeNull();
+      expect(gates.browser.pipeline).toEqual(pipelineOf(30, c1));
+      expect(source).not.toBe(absent);
+    });
+
+    // Spec test 22.
+    it("does not take a landing pipeline older than the window for the relaxed match, and does take one inside it", async () => {
+      const { dir, c1 } = landingRepo();
+      stubGitlab({ repos: [dir], pipelines: [], mrPipelines: [landing(40, c1, GREEN, { created_at: hoursAgo(24 * 8) })], mergeRequests: { 7: "dev" } });
+      expect(await lookupsFor(dir).slowGates()).toEqual(none);
+      stubGitlab({ repos: [dir], pipelines: [], mrPipelines: [landing(40, c1, GREEN, { created_at: hoursAgo(24 * 6) })], mergeRequests: { 7: "dev" } });
+      expect((await lookupsFor(dir).slowGates()).browser?.pipeline.id).toBe(40);
+    });
+
+    // Spec test 23.
+    describe("reads each list back over the whole window", () => {
+      // Landings of other merge requests (into batch-a) that settle nothing, newest first.
+      const fillers = (count, firstId) =>
+        Array.from({ length: count }, (_unused, index) => ({ id: firstId - index, sha: "0".repeat(40), ref: MR(9), jobs: [] }));
+
+      it("finds a landing pipeline that sits 45th in the merge-request list", async () => {
+        const { dir, c1 } = landingRepo();
+        stubGitlab({ repos: [dir], pipelines: [], mrPipelines: [...fillers(44, 500), landing(40, c1)], mergeRequests: { 7: "dev", 9: "batch-a" } });
+        expect((await lookupsFor(dir).slowGates()).browser?.pipeline.id).toBe(40);
+      });
+
+      it("finds a ref-dev pipeline that sits 45th in the dev list", async () => {
+        const { dir, c1 } = landingRepo();
+        const onDev = Array.from({ length: 44 }, (_unused, index) => ({ id: 500 - index, sha: "0".repeat(40), ref: "feature/x", jobs: [] }));
+        stubGitlab({ repos: [dir], pipelines: [...onDev, { id: 40, sha: c1, ref: "dev", jobs: GREEN }] });
+        expect((await lookupsFor(dir).slowGates()).browser?.pipeline.id).toBe(40);
+      });
+
+      it("stops at 200 pipelines per list: the 200th is read, the 201st is not", async () => {
+        const { dir, c1 } = landingRepo();
+        const mergeRequests = { 7: "dev", 9: "batch-a" };
+        stubGitlab({ repos: [dir], pipelines: [], mrPipelines: [...fillers(199, 900), landing(40, c1)], mergeRequests });
+        expect((await lookupsFor(dir).slowGates()).browser?.pipeline.id).toBe(40);
+        stubGitlab({ repos: [dir], pipelines: [], mrPipelines: [...fillers(200, 900), landing(40, c1)], mergeRequests });
+        expect((await lookupsFor(dir).slowGates()).browser).toBeNull();
+      });
+
+      it("stops paging at the first page that holds a pipeline older than the window", async () => {
+        const { dir } = landingRepo();
+        const old = Array.from({ length: 150 }, (_unused, index) => ({ id: 900 - index, sha: "0".repeat(40), ref: MR(9), created_at: hoursAgo(24 * 9), jobs: [] }));
+        const requested = stubGitlab({ repos: [dir], pipelines: [], mrPipelines: old, mergeRequests: { 9: "batch-a" } });
+        await lookupsFor(dir).slowGates();
+        expect(requested.filter((r) => r.startsWith("/pipelines?") && r.includes("source=merge_request_event"))).toHaveLength(1);
+      });
+    });
+
+    // Spec test 24, with #2124's log check.
+    it("takes an ancestor landing pipeline whose gate logs say 'Standing on job', as it stands on a real earlier pass", async () => {
+      const { dir, c1 } = landingRepo();
+      // Job ids are pipeline * 100 + index: screens_chromium 0, smoke 1.
+      const standing = "Running with the runner\nStanding on job 12 from pipeline 3: key abc unchanged\n";
+      stubGitlab({
+        repos: [dir],
+        pipelines: [],
+        mrPipelines: [landing(40, c1)],
+        mergeRequests: { 7: "dev" },
+        traces: { 4000: standing, 4001: standing },
+      });
+      expect((await lookupsFor(dir).slowGates()).browser?.pipeline.id).toBe(40);
+    });
+
+    it("passes over an ancestor landing pipeline whose smoke log has a skipped: line, and an older run decides", async () => {
+      const { dir, c1 } = landingRepo();
+      stubGitlab({
+        repos: [dir],
+        pipelines: [{ id: 30, sha: c1, ref: "dev", jobs: GREEN }],
+        mrPipelines: [landing(40, c1)],
+        mergeRequests: { 7: "dev" },
+        traces: { 4001: "skipped: no change to the v19 front end or the browser suite; no reuse evidence recorded\n" },
+      });
+      expect((await lookupsFor(dir).slowGates()).browser?.pipeline.id).toBe(30);
+    });
+  });
+
   // The issue's "Done when", end to end: the real lookup over a real repository
   // with the GitLab API stubbed, judged by the real slow-gates-green check.
   describe("slow-gates-green end to end (#1953, Done when)", () => {
@@ -845,6 +1089,45 @@ describe("slowGates (GitLab API stubbed)", () => {
       for (const part of [urlOf(30), c1, "docs/flakes.md", ".github/supply-chain-policy.json", urlOf(40)]) {
         expect(result.message).toContain(part);
       }
+    });
+
+    // #2122, spec test 25: the readiness sentence names a merge request
+    // pipeline when that is the evidence, and a red landing is named.
+    it("names a merge request pipeline into dev, not 'the earlier dev pipeline', when a landing is the relaxed evidence", async () => {
+      const { dir, c1, source } = history({ "docs/a.md": "# a\n" }, { "docs/a.md": "# a\n\nmore\n" });
+      stubGitlab({
+        repos: [dir],
+        pipelines: [{ id: 41, sha: source, ref: "dev", jobs: FAST_ONLY }],
+        mrPipelines: [{ id: 40, sha: c1, ref: "refs/merge-requests/7/head", jobs: GREEN }],
+        mergeRequests: { 7: "dev" },
+      });
+      const result = await slowGatesGreen(dir);
+      expect(result.message).toContain(urlOf(40));
+      expect(result.message).toContain("merge request pipeline into dev");
+      expect(result.message).not.toContain("the earlier dev pipeline");
+    });
+
+    it("says 'the earlier dev pipeline' as before when the relaxed evidence is a pipeline on dev", async () => {
+      const { dir, c1, source } = history({ "docs/a.md": "# a\n" }, { "docs/a.md": "# a\n\nmore\n" });
+      stubGitlab({ repos: [dir], pipelines: [{ id: 41, sha: source, ref: "dev", jobs: FAST_ONLY }, { id: 30, sha: c1, ref: "dev", jobs: GREEN }] });
+      const result = await slowGatesGreen(dir);
+      expect(result.message).toContain("the earlier dev pipeline");
+      expect(result.message).not.toContain("merge request pipeline into dev");
+    });
+
+    it("fails naming a red landing pipeline that is newer than a green nightly", async () => {
+      const { dir, c1, source } = history({ "docs/a.md": "# a\n" }, { "docs/a.md": "# a\n\nmore\n" });
+      const red = GREEN.map((j) => (j.name === "smoke" ? { ...j, status: "failed" } : j));
+      stubGitlab({
+        repos: [dir],
+        pipelines: [{ id: 41, sha: source, ref: "dev", jobs: FAST_ONLY }, { id: 30, sha: c1, ref: "dev", jobs: GREEN }],
+        mrPipelines: [{ id: 40, sha: c1, ref: "refs/merge-requests/7/head", jobs: red }],
+        mergeRequests: { 7: "dev" },
+      });
+      const result = await slowGatesGreen(dir);
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain(urlOf(40));
+      expect(result.message).toContain("smoke");
     });
 
     it("fails when the tree differs in anything the CI stacks start", async () => {
