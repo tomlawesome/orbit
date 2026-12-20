@@ -22,7 +22,7 @@ three and a half hours of wall time, most of it repeating `classify`, the
 
 #2122 makes the release landing run the two jobs. Interim, until the #2128
 chunk skipping is live: a merge request into `dev` whose description has a
-`Cut: release` line (RE2 `(?m)^Cut: release(\s|$)`; `\b` would also take
+`Cut: release` line (RE2 `(^|\n)Cut: release(\s|$)`, with no inline flag; `\b` would also take
 `Cut: release-notes`), or whose description GitLab cut off at 2,700
 characters, runs `smoke` and `screens_chromium` for real on its own tree. The
 rule sets `ORBIT_BROWSER_EVIDENCE=true` on `build_image`, `smoke` and

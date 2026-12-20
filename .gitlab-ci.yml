@@ -293,16 +293,17 @@ workflow:
 # slow-gates evidence (ADR-0051). Any source branch. GitLab cuts the
 # description variable off at 2,700 characters and Cut lines sit near the end,
 # so a truncated description fires the rule too (any doubt gives run; the cost
-# is the two jobs on a long non-release landing). `(\s|$)` and not `\b`, which
-# would also take `Cut: release-notes`; `[ ]` is the space, as in the label
-# tests. The rule sets ORBIT_BROWSER_EVIDENCE on the three jobs that carry it
+# is the two jobs on a long non-release landing). No `(?m)` flag: `(^|\n)`
+# and `(\s|$)` mark the line without depending on how GitLab reads inline
+# flags, and `(\s|$)` and not `\b`, which would also take `Cut: release-notes`
+# (`\s` takes a CRLF end too); `[ ]` is the space, as in the label tests. The rule sets ORBIT_BROWSER_EVIDENCE on the three jobs that carry it
 # (`build_image`, `smoke`, `screens_chromium`) and on no other, so those pass
 # the lane, system, ORBIT_E2E and ORBIT_WEB skips (`orbit_lane_admits`,
 # `*system_lane_gate`); the nightly lanes still stop them. Put before
 # `*no_browsers_on_dev` in `smoke` (`.smoke_rules`) and `screens_chromium`
 # (`.rig_rules`), and before the rehearsal rules in `build_image`.
 .release_landing_browsers: &release_landing_browsers
-  if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev" && ($CI_MERGE_REQUEST_DESCRIPTION =~ /(?m)^Cut:[ ]release(\s|$)/ || $CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED == "true")
+  if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev" && ($CI_MERGE_REQUEST_DESCRIPTION =~ /(^|\n)Cut:[ ]release(\s|$)/ || $CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED == "true")
   variables: { ORBIT_BROWSER_EVIDENCE: "true" }
 
 # Nor does the merge request into `preview` (#1546, owner ruling 2026-10-28,

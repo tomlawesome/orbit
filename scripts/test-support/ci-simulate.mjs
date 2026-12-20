@@ -18,12 +18,7 @@ export function evaluate(expression, env) {
   const source = expression
     .replace(
       /\$([A-Z][A-Z0-9_]*)\s*(=~|!~)\s*\/((?:\\\/|[^/])*)\//gu,
-      (_all, name, operator, pattern) => {
-        // RE2 flag groups (`(?m)`, #2122) are JavaScript flags here.
-        const flags = /^\(\?([a-z]+)\)/u.exec(pattern);
-        const source = pattern.replace(/\\\//gu, "/").replace(/^\(\?[a-z]+\)/u, "");
-        return `match(value("${name}"), new RegExp(${JSON.stringify(source)}, ${JSON.stringify(`u${flags ? flags[1] : ""}`)}), ${operator === "!~"})`;
-      },
+      (_all, name, operator, pattern) => `match(value("${name}"), new RegExp(${JSON.stringify(pattern.replace(/\\\//gu, "/"))}, "u"), ${operator === "!~"})`,
     )
     .replace(/\$([A-Z][A-Z0-9_]*)/gu, (_all, name) => `value("${name}")`);
   return Boolean(new Function("value", "match", `return (${source});`)(value, match));
