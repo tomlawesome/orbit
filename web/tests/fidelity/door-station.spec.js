@@ -36,11 +36,8 @@ import { settled } from "./settled.js";
  * The 404 glow on pocket sizes (#2125, decision "The 404 glow on pocket
  * sizes"): the well is raised so the glow ends 12px above the words, which
  * stand 278.2px tall from the bottom edge at the default text size.
- * Written from the specification before the fix; PENDING is the one
- * quarantine tag (tests/quarantine.txt counts the text, so every pending
- * test here shares it). The builder removes it, and its uses, with the fix.
+ * Written from the specification before the fix.
  */
-const PENDING = { tag: "@quarantine" };
 const WORDS_HEIGHT = 278.2;
 const AIR = 12;
 const nfFloor = (/** @type {number} */ vh) => vh - WORDS_HEIGHT - AIR;
@@ -316,7 +313,7 @@ for (const size of SIZES) {
     test.use({ viewport: size, hasTouch: true, isMobile: true });
 
     // Quarantined for v0.3.11 (owner 95a, #2125): the 404's language row moved the text above the glow.
-    test("the 4s span the width inside the gutters and the glow ends above the heading", PENDING, async ({ page }) => {
+    test("the 4s span the width inside the gutters and the glow ends above the heading", async ({ page }) => {
       await page.goto(`${APP}/door-station-no-such-page`, { waitUntil: "load" });
       await settled(page);
 
@@ -372,7 +369,7 @@ for (const size of SIZES) {
     test.use({ viewport: size, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
     const want = EXPECTED[/** @type {keyof typeof EXPECTED} */ (`${size.width}x${size.height}`)];
 
-    test("scale, hole centre and glow end are the decision's table", PENDING, async ({ page }) => {
+    test("scale, hole centre and glow end are the decision's table", async ({ page }) => {
       await page.goto(`${APP}/door-station-no-such-page`, { waitUntil: "load" });
       await settled(page);
       const b = await wellBox(page);
@@ -385,7 +382,7 @@ for (const size of SIZES) {
     });
 
     for (const key of KEYS) {
-      test(`${key}: the first visible words start at or below the glow, and the well does not move`, PENDING, async ({ page }) => {
+      test(`${key}: the first visible words start at or below the glow, and the well does not move`, async ({ page }) => {
         await page.goto(`${APP}/door-station-no-such-page`, { waitUntil: "load" });
         await settled(page);
         const before = await wellBox(page);
@@ -410,7 +407,7 @@ for (const size of SIZES) {
 
 test.describe("the 404 well on a tall phone is unchanged (#2125)", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
-  test("the svg's top is half the height less 500 scene units", PENDING, async ({ page }) => {
+  test("the svg's top is half the height less 500 scene units", async ({ page }) => {
     await page.goto(`${APP}/door-station-no-such-page`, { waitUntil: "load" });
     await settled(page);
     const b = await wellBox(page);
