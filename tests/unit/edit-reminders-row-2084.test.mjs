@@ -857,6 +857,7 @@ describe.each(/** @type {const} */ (["desk", "phone"]))("the Settings read's 3 s
     const { scope, session } = await mountHome({ surface, sessionMode: "hangPair" });
     await edit(scope());
     await openChooser(scope());
+    expect(limitTimers.length, "the hand clock holds the limit's timer, so the limit is not timed on the real clock").toBeGreaterThan(0);
     await tickLimit(LIMIT - 1);
     expect(cardWords(), "one tick before the limit the card is still loading").not.toContain("could not be read");
     expect(chips(chooser()).every((one) => one.disabled)).toBe(true);
