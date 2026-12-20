@@ -123,6 +123,9 @@ function buildDocumentTree(root: string, storageKey: string, contentLength: numb
 }
 
 /** As backup-restore-cli.test.ts's FakeAdapter: a real document tree and an in-memory database. */
+/** #1965: this image's migration hashes, as backup-restore-cli.test.ts sets them. */
+const TEST_IMAGE_MIGRATIONS: readonly string[] = ["test-migration"];
+
 class FakeAdapter implements RestoreDockerAdapter {
   appRunning = true;
   stopCalls = 0;
@@ -189,6 +192,13 @@ class FakeAdapter implements RestoreDockerAdapter {
     return true;
   }
   resetScanRecoveryLeases(): boolean {
+    return true;
+  }
+  /** #1965: the staged backup's migration journal matches this image's. */
+  queryAppliedMigrations(): string[] | null {
+    return [...TEST_IMAGE_MIGRATIONS];
+  }
+  restoreMigrationJournalToDatabase(): boolean {
     return true;
   }
   queryReport(name: string, query: string): string {
@@ -399,6 +409,7 @@ const restore = (who: Install, options: { preflightOnly?: boolean } = {}) =>
     documentKekHex: LIVE_KEK,
     paths: who.paths,
     adapter: who.adapter,
+    imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
     workDir: mkdtempSync(join(sandbox, "restore-work-")),
     confirm: () => true,
     ...options,
@@ -454,6 +465,7 @@ describe("#2024 order: the removing state is written while the checkpoint is who
         documentKekHex: LIVE_KEK,
         paths: who.paths,
         adapter: who.adapter,
+        imageMigrationHashes: TEST_IMAGE_MIGRATIONS,
         workDir: mkdtempSync(join(sandbox, "restore-work-")),
         confirm: () => true,
         testHooks: {
