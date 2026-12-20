@@ -92,6 +92,7 @@ function stalled(steps, stall) {
   const before = targetEntries(targetDir);
   const started = performance.now();
   const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_SCRIPT: script(steps), [SETTING]: String(stall) });
+  // eslint-disable-next-line no-restricted-syntax -- the measurement under test: how soon the stall stop ends the measuring (#2033), not a wait
   const elapsedMs = performance.now() - started;
   return { result, elapsedMs, targetDir, marker, before };
 }
@@ -126,6 +127,7 @@ describe("install.sh --update: a measuring step that keeps printing is never cut
     steps.push({ out: STANDARD });
     const started = performance.now();
     const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_MEASURE_SCRIPT: script(steps), [SETTING]: "3" });
+    // eslint-disable-next-line no-restricted-syntax -- the measurement under test: how long the update takes with a 3 s stall limit (#2033), not a wait
     const elapsedMs = performance.now() - started;
     expect(result.status, result.stderr).toBe(0);
     expect(elapsedMs, "ran past four stall times in all").toBeGreaterThanOrEqual(12_000);
@@ -187,12 +189,14 @@ describe("install.sh --update: an interrupt while measuring still works with the
       child.stderr.on("data", (chunk) => (stderr += chunk));
       let sent = false;
       const hungPid = () => Number(readOptional(join(logDir, "hung-measure"))) || 0;
+      // eslint-disable-next-line no-restricted-syntax -- the hung child writes a file and gives no event, so the file is checked every 10 ms to send the signal while it hangs
       const poll = setInterval(() => {
         if (!sent && existsSync(join(logDir, "hung-measure"))) {
           sent = true;
           child.kill(signal);
         }
       }, 10);
+      // eslint-disable-next-line no-restricted-syntax -- a safety net, not a wait: kills a hung measure child if the test fails, so no process outlives it
       const watchdog = setTimeout(() => {
         if (hungPid()) try { process.kill(hungPid(), "SIGKILL"); } catch { /* gone */ }
         child.kill("SIGKILL");
