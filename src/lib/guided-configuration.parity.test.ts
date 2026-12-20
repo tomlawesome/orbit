@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
+// chunk-inputs: src/lib/__fixtures__/install-guided-configuration/*.json src/lib/__fixtures__/configure-machine-prompts/*.json
 import { readGolden } from "./__fixtures__/golden";
 import { PROCESS_TEST_TIMEOUT_MS, processWatchdog } from "../../scripts/process-budget.mjs";
 import {

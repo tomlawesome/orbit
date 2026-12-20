@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { DEPLOYMENT_ASSETS, DEPLOYMENT_FILE_LIST, buildManagedPaths } from "./deployment-assets";
+// chunk-inputs: src/lib/__fixtures__/install-transaction/*.json
 import { readGolden } from "./__fixtures__/golden";
 import { InstallTransaction, type ManagedPath } from "./install-transaction";
 

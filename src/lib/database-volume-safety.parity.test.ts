@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
+// chunk-inputs: src/lib/__fixtures__/database-volume-safety/*.json
 import { readGolden } from "./__fixtures__/golden";
 import {
   DatabaseVolumeSafetyRefusal,
