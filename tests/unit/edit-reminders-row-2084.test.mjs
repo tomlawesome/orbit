@@ -4,6 +4,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { fixtureApi } from "../support/fixture-api.mjs";
 import { SESSION_FIXTURE, WORKSPACE_FIXTURE, WORKSPACE_FIXTURE_TODAY } from "../../web/src/lib/data/fixtures/workspace.js";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
+// eslint-disable-next-line no-restricted-syntax -- the real timers, to pass on every timer but the limit's
+const realSetTimeout = globalThis.setTimeout, realClearTimeout = globalThis.clearTimeout;
 import { holds, nextTurn, until } from "../../scripts/test-wait.mjs";
 
 /*
@@ -56,10 +58,16 @@ const norm = (/** @type {string | null | undefined} */ text) => (text ?? "").rep
  * fake time moves only when the test says so.
  */
 let clock = false;
+/** One real macrotask, which the fake clock does not own (a message on a channel, not a timer). */
+const realTurn = () => new Promise((resolve) => {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => { port1.close(); resolve(undefined); };
+  port2.postMessage(0);
+});
 /** Lets queued work run without moving the fake clock. */
 const settleClock = async () => {
   const { flushSync } = await runtime();
-  for (let turn = 0; turn < 4; turn += 1) { await vi.advanceTimersByTimeAsync(0); flushSync(); }
+  for (let turn = 0; turn < 4; turn += 1) { await vi.advanceTimersByTimeAsync(0); await realTurn(); flushSync(); }
 };
 /** Moves the fake clock by `ms`, then lets the work it woke finish. @param {number} ms */
 const advance = async (ms) => { await vi.advanceTimersByTimeAsync(ms); await settleClock(); };
@@ -88,8 +96,9 @@ async function mountHome({ surface, days = [], pairs = [{ first: 14, final: 3 }]
   let asked = 0;
   /** @type {(() => void)[]} */
   const waiting = [];
-  /** How the session lookup answers now: a test sets it. @type {{ mode: "ok" | "hang" | "down" }} */
+  /** How the session lookup answers now: a test sets it. @type {{ mode: "ok" | "hang" | "down" | "hangPair" }} */
   const session = { mode: sessionMode };
+  /* "hangPair": the page's own session lookup is answered; only the member pair's (asked from member-pair.svelte.js) hangs */
   const api = fixtureApi({
     "GET /api/workspace": () => {
       const workspace = structuredClone(WORKSPACE_FIXTURE);
@@ -101,7 +110,7 @@ async function mountHome({ surface, days = [], pairs = [{ first: 14, final: 3 }]
       }
       return { workspace, fixtureToday: WORKSPACE_FIXTURE_TODAY };
     },
-    "GET /api/auth/session": () => session.mode === "hang" ? new Promise(() => {})
+    "GET /api/auth/session": () => session.mode === "hang" || (session.mode === "hangPair" && /member-pair/u.test(new Error().stack ?? "")) ? new Promise(() => {})
       : session.mode === "down" ? new Response(JSON.stringify({ error: { message: "down" } }), { status: 500 })
         : ({ ...structuredClone(SESSION_FIXTURE), user: { ...SESSION_FIXTURE.user, id: user } }),
     "GET /api/households/*/items/*/documents": () => ({ documents: [] }),
@@ -791,8 +800,11 @@ describe.each(/** @type {const} */ (["desk", "phone"]))("the review fixes, on th
 /*
  * The limit is the product's real 3 s, driven by a fake clock (#2119): no wall
  * time is allowed for mounting or drawing, so a slow host cannot move a result.
- * Fake time starts at the mount, where the read begins, and moves only by
- * `advance`.
+ * `startClock` fakes setTimeout, clearTimeout and Date from where it is called
+ * (after the mount, for a read the test starts itself); `fakeOnlyTheLimit`
+ * sends just the product's 3000 ms timer to the fake clock, so a read that
+ * starts inside the mount is on it too while the page still draws on real
+ * timers. Fake time moves only by `advance`.
  */
 describe.each(/** @type {const} */ (["desk", "phone"]))("the Settings read's 3 s limit covers the session lookup, on the %s", (surface) => {
   const LIMIT = 3000;
@@ -802,13 +814,63 @@ describe.each(/** @type {const} */ (["desk", "phone"]))("the Settings read's 3 s
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     clock = true;
   };
+  /**
+   * For a read that starts inside the mount (the desk's drawer asks as it is
+   * drawn): the page needs real timers to draw, so only the timer armed from
+   * member-pair.svelte.js (the product's limit, whatever its delay) is taken
+   * over, by a hand-kept clock that `tickLimit` moves; every other timer stays
+   * real. A limit other than 3 s then fires at the wrong tick, not late in real time.
+   * @type {{ at: number, run: () => void }[]}
+   */
+  const limitTimers = [];
+  let limitNow = 0;
+  const takeOverTheLimit = () => {
+    limitTimers.length = 0;
+    limitNow = 0;
+    vi.stubGlobal("setTimeout", (/** @type {(...a: any[]) => void} */ fn, /** @type {number | undefined} */ ms, /** @type {any[]} */ ...rest) => {
+      if (!/member-pair/u.test(new Error().stack ?? "")) return realSetTimeout(fn, ms, ...rest);
+      const timer = { at: limitNow + ms, run: () => fn(...rest) };
+      limitTimers.push(timer);
+      return timer;
+    });
+    vi.stubGlobal("clearTimeout", (/** @type {any} */ timer) => {
+      const at = limitTimers.indexOf(timer);
+      if (at >= 0) limitTimers.splice(at, 1); else realClearTimeout(timer);
+    });
+  };
+  /** Moves the hand-kept clock by `ms`, runs what falls due, and lets the page draw. @param {number} ms */
+  const tickLimit = async (ms) => {
+    limitNow += ms;
+    for (const due of limitTimers.filter((one) => one.at <= limitNow)) { limitTimers.splice(limitTimers.indexOf(due), 1); due.run(); }
+    await flushed();
+  };
   afterEach(() => {
     clock = false;
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
   const sessionCalls = (/** @type {{ calls: any[] }} */ api) => api.calls.filter((c) => c.path === "/api/auth/session").length;
 
-  it("with no pair read yet, a session call that hangs is still loading just before the limit and ends `failed` at it, and `try again` works", async () => {
+  it("with no pair read yet, a session call that hangs from the start is still loading just before the limit and ends `failed` at it, and `try again` works", async () => {
+    /* the read starts as the page mounts, so the limit's timer is on the fake clock from there */
+    takeOverTheLimit();
+    const { scope, session } = await mountHome({ surface, sessionMode: "hangPair" });
+    await edit(scope());
+    await openChooser(scope());
+    await tickLimit(LIMIT - 1);
+    expect(cardWords(), "one tick before the limit the card is still loading").not.toContain("could not be read");
+    expect(chips(chooser()).every((one) => one.disabled)).toBe(true);
+    await tickLimit(1);
+    await wait("the card to say the Settings warnings could not be read", holds(() => expect(cardWords()).toContain(FAILED)));
+    expect(rowValue(scope())).toBe(SETTINGS);
+    expect(chips(chooser()).every((one) => one.disabled)).toBe(true);
+    session.mode = "ok";
+    await press(buttonNamed(chooser(), /^try again$/iu));
+    await wait("the pair to load on try again", holds(() => expect(edged(chooser())).toEqual([3, 14])));
+    expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
+  });
+
+  it("with no pair read yet, a session call that hangs on `try again` is still loading just before the limit and ends `failed` at it, and `try again` works", async () => {
     /* the first read fails at once, so no pair is read; the hang starts at `try again`, on the fake clock */
     const { scope, session } = await mountHome({ surface, sessionMode: "down" });
     await edit(scope());
@@ -858,6 +920,13 @@ describe.each(/** @type {const} */ (["desk", "phone"]))("the Settings read's 3 s
     expect(sessionCalls(api), "the stale pair is read again, so the session is asked").toBe(before + 1);
     await advance(LIMIT - 1);
     expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
+    if (mode === "hang") {
+      /* just before the limit the read is still on its way, so a new edit does not ask again: a limit under 3 s would fail here */
+      await press([...scope().querySelectorAll("button")].find((one) => norm(one.textContent) === "cancel") ?? null);
+      await wait("back to reading", holds(() => expect(scope().querySelector("[data-edit-rows]")).toBeNull()));
+      await edit(scope());
+      expect(sessionCalls(api), "one tick before the limit the read is still on its way").toBe(before + 1);
+    }
     await advance(1);
     expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
     const card = await openChooser(scope());
