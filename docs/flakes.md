@@ -1249,3 +1249,11 @@ timeout on this one case rather than a global raise.
 ## tests/integration/document-upload-stream.test.ts "one upload in a warmed process raises its peak memory by less than the document's base64 size (#1567) > holds under ceil(size / 3) * 4 bytes for a warm upload"
 
 - 2026-12-12 · !1591 batch-a 3863688298 · pipeline 7300 / integration 2/5 · the upload was refused (`document.inspection state=blocked reason=processing_interrupted`, after 5018 ms: "The file couldn't be uploaded") on a loaded runner. The same file passed at 3863688298 run alone on this host (scripts/test-integration.mjs, exit 0). First sighting.
+
+## scripts/repair.test.mjs "scripts/repair.sh --execute --safe-only > O-R4 review: a failing sync does not stop the .env-orbit rollback"
+
+- 2026-12-20 · preview push ddc357977 · pipeline 7881 / fast 4/5 (job 94102) · the output held `execute action=fix-permissions ...` where `execute action=restore-transaction ...` was expected (repair.test.mjs:3293). The repair code is unchanged since preview pipeline 7825, where fast 4/5 passed (job 93461). Retried. First sighting.
+
+## sidecar_images: the image cache refused connections
+
+- 2026-12-20 · preview push fd4143534 · pipeline 7857 / sidecar_images (job 93898) · Trivy could not fetch a node layer: the runner's local image cache refused the connection. Infrastructure, not the scan. First sighting.
