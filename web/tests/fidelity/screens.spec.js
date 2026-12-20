@@ -733,7 +733,7 @@ const SCREENS = [
   {
     name: "inbox",
     path: "/inbox",
-    /* owned (owner 27a, 2026-11-19): approved as built after "remove" left the unreadable fixture item (#1605); no longer compared with its mock-up (#1917). */
+    /* owned (owner 27a, 2026-11-19): approved as built after "remove" left the unreadable fixture item (#1605); no longer compared with its mock-up (#1917). Moved on purpose (owner 2026-12-12, #2086): round 3 direction AA (73a), one column with the relay drawer on top, then review, still reading, failed, Filed; "key date" is 61a. Re-baselined (#2125). */
     stage: "owned",
     mockup: "/design/v19/inbox-layout/round-3/aa-several.html",
     /* Settled once the queue has its review card — the data arrives client-side. */
@@ -1375,7 +1375,7 @@ async function captureAppOnce(page, screen) {
 
 // Out of date since these screens changed on purpose (2026-12-09..11); quarantined
 // for v0.3.11 (owner 95a, #2125): they run and report but do not block.
-const QUARANTINED = new Set(["notfound mockup", "notfound baseline", "inbox baseline", "settings baseline", "administration baseline"]);
+const QUARANTINED = new Set(["notfound mockup", "notfound baseline", "settings baseline", "administration baseline"]);
 /** @param {string} name @param {"mockup" | "baseline"} kind */
 const quarantine = (name, kind) => (QUARANTINED.has(`${name} ${kind}`) ? { tag: "@quarantine" } : {});
 
