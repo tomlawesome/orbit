@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { realLookups, runReadiness } from "./release-readiness.mjs";
 
@@ -584,6 +584,75 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
     expect(evidence.fast.pipeline.id).toBe(400);
     // The verdict rests on reading the gate logs (GET /jobs/<id>/trace).
     expect(requests).toContain("GET /jobs/40001/trace");
+  });
+
+  // #2124 plan C: real logs carry GitLab's `<time> <nn><O|E>[+] ` prefix on every line.
+  const stamped = (text, stream = "01O") => `2026-12-17T02:06:32.843367Z ${stream} ${text}`;
+  const stampedLog = (...texts) =>
+    ["section_start:1765936900:step_script\r\u001b[0K" + stamped("Executing step_script", "00O"), ...texts.map((text) => stamped(text))].join("\n") + "\n";
+
+  describe("real, timestamped logs (#2124 plan C)", () => {
+    it("does not take a gate job whose timestamped log says skipped as evidence", async () => {
+      const skipped = stampedLog("skipped: dev has not moved since the last nightly browser run (#1412)");
+      await serve([{ id: 400, jobs: gates({ screens_chromium: { log: skipped }, smoke: { log: skipped } }) }, failedRun(300)]);
+      const { evidence, check, stderr } = await lookup();
+      expect(evidence.browser.pipeline.id).toBe(300);
+      expect(check.ok).toBe(false);
+      expect(check.message).toContain("screens_chromium is failed");
+      expect(stderr).toMatch(/pipeline 400\b/u);
+    });
+
+    it("passes over a pipeline when a stderr-stream (E) line says skipped", async () => {
+      const log = `${stamped("Running with the runner", "00O")}\n${stamped("skipped: nightly_idle", "01E")}\n`;
+      await serve([{ id: 400, jobs: gates({ "fast 2/5": { log } }) }, passingRun(300)]);
+      const { evidence } = await lookup();
+      expect(evidence.fast.pipeline.id).toBe(300);
+    });
+
+    it("still counts a job whose timestamped log merely has 'skipped:' later in a line", async () => {
+      const log = stampedLog("3 tests skipped: not on this platform", "Standing on job 123 from pipeline 456: key abc unchanged");
+      await serve([{ id: 400, jobs: gates({ screens_chromium: { log }, smoke: { log } }) }, failedRun(300)]);
+      const { evidence } = await lookup();
+      expect(evidence.browser.pipeline.id).toBe(400);
+    });
+  });
+
+  // The log size cap (MAX_TRACE_BYTES, 64 MiB): over it, the job counts as not run.
+  describe("the trace size cap (#2124)", () => {
+    const CAP = 64 * 1024 * 1024;
+    const bodyOf = (bytes) => `${"x".repeat(bytes - 1)}\n`;
+
+    it("counts a gate job whose log is over the cap as not run, naming it on stderr", async () => {
+      await serve([{ id: 400, jobs: gates({ smoke: { log: bodyOf(CAP + 1024) } }) }, passingRun(300)]);
+      const { evidence, stderr } = await lookup();
+      expect(evidence.browser.pipeline.id).toBe(300);
+      expect(stderr).toMatch(/400/u);
+      expect(stderr).toMatch(/smoke|log|trace/iu);
+    });
+
+    it("counts a gate job whose log is just under the cap", async () => {
+      await serve([{ id: 400, jobs: gates({ smoke: { log: bodyOf(CAP - 1024) } }) }, passingRun(300)]);
+      const { evidence } = await lookup();
+      expect(evidence.browser.pipeline.id).toBe(400);
+    });
+  });
+
+  // Fake timers cannot reach the real socket and AbortSignal.timeout, so this
+  // checks the per-request limit handed to the fetch layer instead.
+  describe("a slow trace (#2124 Low)", () => {
+    it("allows the trace request at least 120 s, not the default 30 s", async () => {
+      await serve([passingRun(300)]);
+      const timeouts = [];
+      const original = AbortSignal.timeout.bind(AbortSignal);
+      const spy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => (timeouts.push(ms), original(ms)));
+      try {
+        await lookup();
+      } finally {
+        spy.mockRestore();
+      }
+      expect(requests.some((entry) => /\/trace$/u.test(entry))).toBe(true);
+      expect(Math.max(...timeouts)).toBeGreaterThanOrEqual(120_000);
+    });
   });
 
   // #2129: GitLab reports a job that ended with an allowed exit code (3, the

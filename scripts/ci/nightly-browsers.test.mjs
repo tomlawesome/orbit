@@ -13,6 +13,8 @@ import {
   failingTests,
   main,
   nearestMilestone,
+  nightlyVerdict,
+  plainLog,
 } from "./nightly-browsers.mjs";
 
 /*
@@ -854,5 +856,56 @@ describe("moved reads only what it needs (#1604 b1 ci-nightly-1)", () => {
     const pipelinesRead = new Set(read.map((request) => /\/pipelines\/(\d+)\/jobs/u.exec(request)?.[1]).filter(Boolean));
     expect([...pipelinesRead]).toEqual(["95"]);
     expect(read.filter((request) => request.includes("/trace"))).toHaveLength(1);
+  });
+});
+
+// #2124 cause 3 / plan C: real job logs start every line with a GitLab prefix.
+describe("timestamped job logs (#2124)", () => {
+  const STAMP = "2026-12-17T02:03:48.976369Z";
+  const line = (text, stream = "01O") => `${STAMP} ${stream} ${text}`;
+  const log = (verdictLine, stream) =>
+    [
+      line("Running with the runner", "00O"),
+      "section_start:1765936900:step_script\r\u001b[0K" + line("Executing step_script", "00O"),
+      line(verdictLine, stream),
+      "section_end:1765936901:step_script\r\u001b[0K",
+    ].join("\n") + "\n";
+
+  it.each([
+    ["idle", "01O"],
+    ["run", "01O"],
+    ["yield", "01O"],
+    ["idle", "00O"],
+    ["yield", "00O"],
+    ["run", "01E"],
+    ["idle", "02E"],
+  ])("reads %s from a prefixed line on stream %s", (verdict, stream) => {
+    expect(nightlyVerdict(log(`nightly browser run: ${verdict}`, stream))).toBe(verdict);
+  });
+
+  it("reads the verdict through colour codes and carriage returns after the prefix", () => {
+    expect(nightlyVerdict(`${STAMP} 01O \u001b[0;32mnightly browser run: idle\u001b[0m\r\n`)).toBe("idle");
+  });
+
+  it("reads the verdict from a continued line (the + marker)", () => {
+    expect(nightlyVerdict(`${STAMP} 01O+ nightly browser run: yield\n`)).toBe("yield");
+  });
+
+  it("does not match the script's own source line with a prefix", () => {
+    expect(nightlyVerdict(line('echo "nightly browser run: ${verdict}"'))).toBeNull();
+    expect(nightlyVerdict(line("  echo \"nightly browser run: ${verdict}\""))).toBeNull();
+  });
+
+  it("does not match a verdict that sits mid-line after the prefix", () => {
+    expect(nightlyVerdict(line("the nightly browser run: idle"))).toBeNull();
+  });
+
+  it("plainLog strips the prefix and leaves unprefixed lines as they are", () => {
+    const text = [line("nightly browser run: idle"), "plain line: 2026 is a year", "01O not a prefix", line("skipped: nightly_idle", "00E")].join("\n");
+    expect(plainLog(text).split("\n")).toEqual(["nightly browser run: idle", "plain line: 2026 is a year", "01O not a prefix", "skipped: nightly_idle"]);
+  });
+
+  it("plainLog strips the prefix of a continued line and still removes colour codes", () => {
+    expect(plainLog(`${STAMP} 01O+ \u001b[33mskipped: x\u001b[0m\r`)).toBe("skipped: x");
   });
 });
