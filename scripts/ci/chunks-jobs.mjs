@@ -1,0 +1,210 @@
+#!/usr/bin/env node
+// Writes ci/chunks-jobs.yml, one named job per chunk in ci/chunks-manifest.yml
+// (ai/orbit#2128, CI chunks pilot step 1; agent-infra scripts/chunks/ADOPTING.md
+// step 4). Each job runs exactly its chunk's `tests`, named file by file:
+//
+//  - a file that imports node:test runs under `node --test` (vitest.config.ts
+//    excludes them; scripts/test-backend.sh ran them the same way);
+//  - every other file runs under Vitest, the integration project for an
+//    integration chunk, with an explicit file list. Vitest reads a file
+//    argument as a substring filter and drops a file its config excludes
+//    without a word, so each job first lists what Vitest would collect and
+//    fails unless it is exactly the list.
+//
+// The manifest's patterns are expanded over the tracked files here, so a new
+// test file that a chunk's pattern claims changes this output: `--check`, run
+// by `chunks_inputs_check` in every pipeline, then fails until the jobs file is
+// written again. `--check` also holds fast_coverage's `needs:` in
+// .gitlab-ci.yml to the chunks that write a coverage blob.
+//
+// Usage: node scripts/ci/chunks-jobs.mjs [--check]
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const args = process.argv.slice(2);
+if (args.length > 1 || (args.length === 1 && args[0] !== "--check")) {
+  console.error("usage: node scripts/ci/chunks-jobs.mjs [--check]");
+  process.exit(2);
+}
+const check = args[0] === "--check";
+
+const repo = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+const MANIFEST = "ci/chunks-manifest.yml";
+const JOBS = "ci/chunks-jobs.yml";
+const PIPELINE = ".gitlab-ci.yml";
+const read = (f) => readFileSync(resolve(repo, f), "utf8");
+const tracked = execFileSync("git", ["-C", repo, "ls-files", "-z"], { encoding: "utf8" }).split("\0").filter(Boolean);
+
+// --- SPEC 4.1 patterns ---------------------------------------------------------
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+function patternRegExp(p) {
+  if (p.endsWith("/")) return new RegExp(`^${esc(p)}.+$`);
+  const segs = p.split("/");
+  let out = "";
+  segs.forEach((s, i) => {
+    const last = i === segs.length - 1;
+    if (s === "**") {
+      out += last ? ".*" : "(?:[^/]+/)*";
+      return;
+    }
+    out += [...s].map((c) => (c === "*" ? "[^/]*" : c === "?" ? "[^/]" : esc(c))).join("");
+    if (!last) out += "/";
+  });
+  return new RegExp(`^${out}$`);
+}
+const matching = (patterns, files) => {
+  const res = patterns.map(patternRegExp);
+  return files.filter((f) => res.some((r) => r.test(f)));
+};
+
+// --- the manifest: test_files, and each chunk's tests.paths and tools -----------
+// The subset of YAML scripts/ci/chunks-inputs.mjs writes and reads.
+const scalar = (x) => {
+  x = x.trim();
+  return x.startsWith('"') ? JSON.parse(x) : x.replace(/^'(.*)'$/, "$1");
+};
+const flow = (x) => {
+  const m = /^\[(.*)\]\s*(#.*)?$/.exec(x.trim());
+  if (!m) return null;
+  return m[1].trim() === "" ? [] : m[1].split(",").map(scalar);
+};
+function parseManifest(text) {
+  const testFiles = [];
+  const chunks = [];
+  let section = null;
+  let chunk = null;
+  let sub = null;
+  let inPaths = false;
+  for (const line of text.split("\n")) {
+    let m;
+    if (/^[A-Za-z_]+:/.test(line)) {
+      section = line.split(":")[0];
+      continue;
+    }
+    if (/^\s*(#.*)?$/.test(line)) continue;
+    if (section === "test_files") {
+      if ((m = /^ {2}- (.*?)\s*$/.exec(line))) testFiles.push(scalar(m[1]));
+    } else if (section === "chunks") {
+      if ((m = /^ {2}("(?:[^"\\]|\\.)*"|[^\s#"][^:]*):\s*$/.exec(line))) {
+        chunk = { name: scalar(m[1]), tests: [], tools: [] };
+        chunks.push(chunk);
+        sub = null;
+      } else if ((m = /^ {4}([a-z_]+):(.*)$/.exec(line))) {
+        sub = m[1];
+        inPaths = false;
+        if (sub === "tools") chunk.tools = flow(m[2]) ?? [];
+      } else if ((m = /^ {6}([a-z_]+):(.*)$/.exec(line))) {
+        inPaths = sub === "tests" && m[1] === "paths";
+        if (inPaths) chunk.tests.push(...(flow(m[2]) ?? []));
+      } else if (inPaths && (m = /^ {8}- (.*?)\s*$/.exec(line))) {
+        chunk.tests.push(scalar(m[1]));
+      }
+    }
+  }
+  return { testFiles, chunks };
+}
+
+const { testFiles, chunks } = parseManifest(read(MANIFEST));
+const allTests = matching(testFiles, tracked);
+const problems = [];
+
+const slug = (name) => name.replace(/[^a-z0-9]+/g, "-");
+const usesNodeTest = (f) => /from\s+["']node:test["']/.test(read(f));
+const servesWebBuild = (f) => read(f).includes("web/build/index.js");
+
+const plans = chunks.map((c) => {
+  const files = matching(c.tests, allTests).sort();
+  if (files.length === 0) problems.push(`${c.name}: its tests.paths match no test file`);
+  for (const f of files) if (/\s|'|"/.test(f)) problems.push(`${c.name}: ${f}: a test path with a blank or a quote cannot be passed on`);
+  const kind = c.name.startsWith("test:integration:") ? "integration" : c.tools.includes("docker") ? "docker" : "node";
+  const nodeTest = files.filter(usesNodeTest);
+  const vitest = files.filter((f) => !nodeTest.includes(f));
+  if (kind === "integration" && nodeTest.length) problems.push(`${c.name}: node:test files in an integration chunk: ${nodeTest.join(" ")}`);
+  return {
+    name: c.name,
+    kind,
+    files,
+    nodeTest,
+    vitest,
+    coverage: kind === "node" && vitest.length > 0,
+    cosign: c.tools.includes("cosign"),
+    webBuild: kind === "integration" && vitest.some(servesWebBuild),
+    greenmail: files.includes("scripts/greenmail-roots.test.mjs"),
+  };
+});
+
+// Every test file is run by exactly one job (G5 says so of the manifest; this
+// says so of what the jobs actually pass on).
+const owner = new Map();
+for (const p of plans) for (const f of p.files) owner.set(f, [...(owner.get(f) ?? []), p.name]);
+for (const f of allTests) {
+  const o = owner.get(f) ?? [];
+  if (o.length !== 1) problems.push(`${f}: run by ${o.length ? o.join(", ") : "no chunk job"}, not exactly one`);
+}
+
+// --- the jobs file ---------------------------------------------------------------
+const q = (s) => JSON.stringify(s);
+const block = (lines, indent) => lines.map((l) => (l === "" ? "" : " ".repeat(indent) + l)).join("\n");
+const heredoc = (file, list) => [`cat > ${file} <<'EOF'`, ...list, "EOF"];
+
+function job(p) {
+  const out = [`${q(p.name)}:`, `  extends: .chunk_${p.kind}`];
+  const vars = [`CHUNK_SLUG: ${q(slug(p.name))}`];
+  if (p.kind === "node") vars.push(`CHUNK_COVERAGE: ${q(String(p.coverage))}`, `CHUNK_COSIGN: ${q(String(p.cosign))}`);
+  if (p.kind === "integration") vars.push(`CHUNK_WEB_BUILD: ${q(String(p.webBuild))}`);
+  if (p.kind === "docker") vars.push(`CHUNK_GREENMAIL: ${q(String(p.greenmail))}`);
+  out.push("  variables:", block(vars, 4));
+  out.push("  script:", "    - |", block(heredoc(".chunk-vitest", p.vitest), 6));
+  if (p.nodeTest.length) out.push("    - |", block(heredoc(".chunk-node-test", p.nodeTest), 6));
+  out.push(`    - *chunk_${p.kind}_run`);
+  if (p.coverage) {
+    out.push(
+      "  artifacts:",
+      `    name: ${q(`chunk-${slug(p.name)}`)}`,
+      "    paths:",
+      "      - .vitest/blob/",
+      "    expire_in: 7 days",
+      "    when: on_success",
+    );
+  }
+  return out.join("\n");
+}
+
+const TEMPLATE = readFileSync(new URL("./chunks-jobs.template.yml", import.meta.url), "utf8");
+const jobsText = `${TEMPLATE.trimEnd()}\n\n${plans.map(job).join("\n\n")}\n`;
+
+// --- fast_coverage's needs, in .gitlab-ci.yml -----------------------------------
+const coverageChunks = plans.filter((p) => p.coverage).map((p) => p.name).sort();
+const pipeline = read(PIPELINE);
+const fc = /^fast_coverage:\n((?: .*\n|\n)*)/m.exec(pipeline);
+if (!fc) problems.push(`${PIPELINE}: no fast_coverage job`);
+else {
+  const needs = [...fc[1].matchAll(/^ {4}- job: "?(test:node:[^"\s]+)"?$/gm)].map((m) => m[1]).sort();
+  const missing = coverageChunks.filter((n) => !needs.includes(n));
+  const extra = needs.filter((n) => !coverageChunks.includes(n));
+  for (const n of missing) problems.push(`${PIPELINE}: fast_coverage does not need ${n}, which writes a coverage blob`);
+  for (const n of extra) problems.push(`${PIPELINE}: fast_coverage needs ${n}, which writes no coverage blob`);
+  const count = /CHUNK_COVERAGE_BLOBS: "(\d+)"/.exec(fc[1]);
+  if (!count || Number(count[1]) !== coverageChunks.length)
+    problems.push(`${PIPELINE}: fast_coverage's CHUNK_COVERAGE_BLOBS must be "${coverageChunks.length}"`);
+}
+
+if (problems.length) {
+  for (const p of problems) console.error(`chunks-jobs: ${p}`);
+  process.exit(1);
+}
+if (check) {
+  let current = "";
+  try {
+    current = read(JOBS);
+  } catch {}
+  if (current !== jobsText) {
+    console.error(`chunks-jobs: ${JOBS} is not what ${MANIFEST} and the tracked test files give; run node scripts/ci/chunks-jobs.mjs and commit it`);
+    process.exit(1);
+  }
+  console.log(`chunks-jobs: ${JOBS} is current (${plans.length} chunk jobs)`);
+} else {
+  writeFileSync(resolve(repo, JOBS), jobsText);
+  console.log(`chunks-jobs: wrote ${JOBS} (${plans.length} chunk jobs, ${coverageChunks.length} with coverage)`);
+}
