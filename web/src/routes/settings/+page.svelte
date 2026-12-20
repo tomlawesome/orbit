@@ -198,8 +198,10 @@
   /*
    * YOUR RELAY (#1509). The rotation, the senders the server last answered
    * and the check just sent are shared by the desk's panel and the phone's,
-   * so one layout's write shows in the other after a resize. Each draws its
-   * writes and announcements only while it is the layout showing.
+   * so one layout's write shows in the other after a resize. Both layouts stay
+   * mounted (CSS picks the one on screen) and neither checks which is showing:
+   * a write comes from whichever panel the member used, and `working` is shared
+   * so a write in flight in one blocks the other's controls too.
    */
   const relayShared = $state({ rotated: null, sentExpires: null, checked: false, working: false });
   let pocket = $state(isPocket());

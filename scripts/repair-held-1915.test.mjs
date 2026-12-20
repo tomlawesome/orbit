@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { ACTIONS, runOwner } from "./repair-owner-fixtures.mjs";
 import { UID, expectShimEnded, privShims, realTool } from "./repair-priv-shims.mjs";
@@ -11,7 +12,7 @@ import { composeUpCalls, makeFixture, scratchDir } from "./repair-test-harness.m
 // cleaned of terminal control characters, O-F11 the checkpoint temp file shape is removable. Written from the
 // findings alone; root is simulated by the setpriv shim.
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
 const LIMIT = { ORBIT_REPAIR_OWNER_STEP_TIMEOUT: "2" };
 const RUNNING = { db: "running", app: "running" };
@@ -38,7 +39,7 @@ describe("#1915 O-F8 / O-F10: --dangerous with nothing to do still clears leftov
   it("a healthy folder, --execute --dangerous: a leftover .orbit-repair-discard.* is removed and reported", () => {
     const targetDir = makeFixture();
     leftoverDiscard(targetDir);
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, args: ["--execute", "--dangerous"], capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, args: ["--execute", "--dangerous"] });
     expect(result.stdout, result.stderr).toContain("dangerous result=empty");
     expect(names(targetDir, ".orbit-repair-discard."), "the leftover discard folder is still there").toEqual([]);
     expect(result.stderr).toContain("which an earlier repair run left part removed");
@@ -49,7 +50,7 @@ describe("#1915 O-F8 / O-F10: --dangerous with nothing to do still clears leftov
     // A safe action is on the table, so the confirmation is really asked.
     chmodSync(join(targetDir, ".orbit-secrets", "postgres-password"), 0o644);
     leftoverDiscard(targetDir);
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, args: ["--execute", "--safe-only", "--dangerous"], input: "\n", capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, args: ["--execute", "--safe-only", "--dangerous"], input: "\n" });
     expect(result.stdout, result.stderr).toContain("execution result=declined");
     expect(result.stdout, result.stderr).toContain("dangerous result=empty");
     expect(names(targetDir, ".orbit-repair-discard."), "a declined run removed the leftover discard folder").toEqual([".orbit-repair-discard.abc123"]);
@@ -59,7 +60,7 @@ describe("#1915 O-F8 / O-F10: --dangerous with nothing to do still clears leftov
   it("the same run without --dangerous removes it (control)", () => {
     const targetDir = makeFixture();
     leftoverDiscard(targetDir);
-    runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, args: ["--execute", "--safe-only"], capSeconds: 60 });
+    runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, args: ["--execute", "--safe-only"] });
     expect(names(targetDir, ".orbit-repair-discard.")).toEqual([]);
   });
 });
@@ -88,7 +89,7 @@ exec '${realTool("rm")}' "$@"`;
     writeFileSync(join(original, ".env-orbit"), "APP_URL=https://orbit.old-good-state.internal\nCOMPOSE_PROJECT_NAME=repairtest\n", { mode: 0o600 });
     writeFileSync(join(original, "docker-compose.yml"), "services:\n  orbit-app:\n    image: old-good\n");
     writeFileSync(join(targetDir, "docker-compose.mail.yml"), "services: {}\n");
-    const result = runOwner(targetDir, { shims: withStubs(targetDir, { rm: RM_REFUSES }), state: { ...RUNNING }, capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: withStubs(targetDir, { rm: RM_REFUSES }), state: { ...RUNNING } });
     const left = names(targetDir, ".orbit-repair-recovery.");
     expect(left.length, `no recovery folder remained, so the test proves nothing:\n${result.stderr.slice(0, 1500)}`).toBeGreaterThan(0);
     for (const folder of left) {
@@ -119,7 +120,7 @@ describe("#1915 O-S2: discard_staging_root counts a timed-out rename that landed
     const folder = stagingFolder();
     const shims = privShims(folder.targetDir, { variant: { kind: "run-then-stop", match: "*mv*-n*-T*orbit-install-staging*" } });
     try {
-      const result = runOwner(folder.targetDir, { shims, state: folder.state, env: LIMIT, capSeconds: 40 });
+      const result = runOwner(folder.targetDir, { shims, state: folder.state, env: LIMIT });
       expectShimEnded(shims, Number(LIMIT.ORBIT_REPAIR_OWNER_STEP_TIMEOUT));
       expect(shims.setprivCalls().some((line) => /mv\s+-n\s+-T/u.test(line)), "the owner's rename never ran").toBe(true);
       expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
@@ -135,7 +136,7 @@ describe("#1915 O-S2: discard_staging_root counts a timed-out rename that landed
     const folder = stagingFolder();
     const shims = privShims(folder.targetDir, { variant: { kind: "stop", match: "*mv*-n*-T*orbit-install-staging*" } });
     try {
-      const result = runOwner(folder.targetDir, { shims, state: folder.state, env: LIMIT, capSeconds: 40 });
+      const result = runOwner(folder.targetDir, { shims, state: folder.state, env: LIMIT });
       expectShimEnded(shims, Number(LIMIT.ORBIT_REPAIR_OWNER_STEP_TIMEOUT));
       expect(result.stdout).not.toContain(DONE);
       expect(names(folder.targetDir, ".orbit-install-staging.")).toEqual([STAGING]);
@@ -152,7 +153,7 @@ describe("#1915 O-R2: a config-rollback restore whose rename timed out but lande
     const { targetDir, state } = action.make();
     const shims = privShims(targetDir, { variant: { kind: "run-then-stop", match: "*mv*-fT*" } });
     try {
-      const result = runOwner(targetDir, { shims, state, env: LIMIT, capSeconds: 40 });
+      const result = runOwner(targetDir, { shims, state, env: LIMIT });
       expectShimEnded(shims, Number(LIMIT.ORBIT_REPAIR_OWNER_STEP_TIMEOUT));
       expect(shims.setprivCalls().some((line) => /mv\s+-fT/u.test(line)), "the owner's mv was never run").toBe(true);
       expect(result.hung, result.stderr.slice(0, 600)).toBe(false);
@@ -169,7 +170,7 @@ describe("#1915 O-R2: a config-rollback restore whose rename timed out but lande
     const { targetDir, state } = action.make();
     const shims = privShims(targetDir, { variant: { kind: "stop", match: "*mv*-fT*" } });
     try {
-      const result = runOwner(targetDir, { shims, state, env: LIMIT, capSeconds: 40 });
+      const result = runOwner(targetDir, { shims, state, env: LIMIT });
       expectShimEnded(shims, Number(LIMIT.ORBIT_REPAIR_OWNER_STEP_TIMEOUT));
       expect(result.stdout).not.toContain(action.done);
     } finally {
@@ -191,7 +192,7 @@ describe("#1915 SEC-O3: discard_staging_root's messages clean the names", () => 
     writeFileSync(join(original, "docker-compose.yml"), "services:\n  orbit-app:\n    image: old-good\n");
     writeFileSync(join(targetDir, "docker-compose.mail.yml"), "services: {}\n");
     writeFileSync(join(targetDir, discard), "in the way\n");
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING } });
     expect(existsSync(join(targetDir, discard)), "the discard name was not left in the way, so the test proves nothing").toBe(true);
     const lines = result.stderr.split("\n").filter((line) => line.includes("could not be removed:"));
     expect(lines.length, result.stderr.slice(0, 1500)).toBeGreaterThan(0);
@@ -208,7 +209,7 @@ describe("#1915 O-F11: a checkpoint folder holding the bundle's temp file is rem
       const dir = join(targetDir, ".orbit-repair-checkpoint.zzzzzz");
       mkdirSync(dir, { mode: 0o700 });
       writeFileSync(join(dir, leftover), "bundle\n", { mode: 0o600 });
-      const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, capSeconds: 60 });
+      const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING } });
       expect(result.status, result.stderr).toBe(0);
       expect(checkpoints(targetDir), result.stderr.slice(0, 1500)).toEqual([]);
     });
@@ -220,7 +221,7 @@ describe("#1915 SEC-O3: remove_leftover_discards' 'was kept' line cleans the nam
   it("a leftover .orbit-repair-discard.* that is a file, with a control sequence in its name, is named cleaned", () => {
     const targetDir = makeFixture();
     writeFileSync(join(targetDir, ".orbit-repair-discard.ab\x1b[31mcd"), "not a folder\n");
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING } });
     const lines = result.stderr.split("\n").filter((line) => line.includes("was kept: it is not a folder repair made"));
     expect(lines.length, result.stderr.slice(0, 1500)).toBe(1);
     expect(lines[0], "an escape character reached the terminal").not.toContain("\x1b");
@@ -260,7 +261,7 @@ trap __orbit_lock_remove DEBUG
     const hook = removeHook(path, "probe_backup_restore_lock");
     const shims = privShims(targetDir, { root: false, setpriv: false, getent: "fail" });
     try {
-      const result = runOwner(targetDir, { shims, state, env: hook.env, capSeconds: 20 });
+      const result = runOwner(targetDir, { shims, state, env: hook.env });
       expect(existsSync(hook.flag), "the removal did not happen, so the test proves nothing").toBe(true);
       expect(existsSync(path), "the backup/restore lock was removed").toBe(true);
       expect(statSync(path).size).toBe(0);
@@ -302,7 +303,7 @@ describe("#1874 O-S2: a healthy re-check that could not check Docker keeps the c
 
   it("docker unavailable: the checkpoint is kept and both docker-unavailable lines are printed", () => {
     const targetDir = checkpoint();
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING, docker: { unavailable: true } }, capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING, docker: { unavailable: true } } });
     const lines = result.stderr.split("\n");
     expect(names(targetDir, ".orbit-repair-checkpoint."), result.stderr.slice(0, 1500)).toEqual([".orbit-repair-checkpoint.zzzzzz"]);
     expect(lines).toContain("Orbit repair: the pre-rotation credential checkpoint ./.orbit-repair-checkpoint.zzzzzz was kept, because this run's re-check could not check Docker (docker-unavailable), so it could not confirm the rotated database password works.");
@@ -311,7 +312,7 @@ describe("#1874 O-S2: a healthy re-check that could not check Docker keeps the c
 
   it("control: docker available and a healthy re-check removes the checkpoint", () => {
     const targetDir = checkpoint();
-    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING }, capSeconds: 60 });
+    const result = runOwner(targetDir, { shims: privShims(targetDir, { root: false }), state: { ...RUNNING } });
     expect(names(targetDir, ".orbit-repair-checkpoint."), result.stderr.slice(0, 1500)).toEqual([]);
     expect(result.stderr).not.toContain("docker-unavailable");
   });

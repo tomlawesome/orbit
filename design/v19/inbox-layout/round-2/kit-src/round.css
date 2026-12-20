@@ -1,0 +1,145 @@
+/* The round's own rules. Everything else in kit/ is a shipped stylesheet,
+   copied as it is by build.mjs. */
+
+@font-face{font-family:'Inter Variable';font-weight:100 900;font-display:block;src:url(inter-latin-wght-normal.woff2) format('woff2')}
+@font-face{font-family:'JetBrains Mono Variable';font-weight:100 800;font-display:block;src:url(jetbrains-mono-latin-wght-normal.woff2) format('woff2')}
+@font-face{font-family:'Space Grotesk';font-weight:500;font-display:block;src:url(space-grotesk-latin-500-normal.woff2) format('woff2')}
+@font-face{font-family:'Space Grotesk';font-weight:600;font-display:block;src:url(space-grotesk-latin-600-normal.woff2) format('woff2')}
+
+/* ── the desk's frame, from PageSky.svelte and Chrome.svelte ─────────────── */
+.sky{position:fixed;inset:0;pointer-events:none;opacity:var(--stars);z-index:0}
+.sky svg{position:absolute;inset:0;width:100%;height:100%}
+.sky .far{animation:driftf 400s linear infinite}
+.sky .near{animation:driftn 195s linear infinite}
+.vignette{position:fixed;inset:0;pointer-events:none;z-index:1;
+          background:radial-gradient(ellipse at 50% 34%, transparent 55%, rgba(0,0,0,.28) 100%)}
+.back{position:fixed;top:30px;left:26px;z-index:6;font:0.6875rem var(--mono);
+      letter-spacing:.14em;color:var(--ink-quiet);text-decoration:none;
+      text-shadow:0 0 2px var(--bg),0 0 5px var(--bg),0 0 11px var(--bg)}
+.orb{position:fixed;top:22px;right:26px;z-index:6;width:40px;height:40px;
+     border-radius:50%;border:1px solid var(--line);background:var(--panel);
+     backdrop-filter:blur(10px);display:grid;place-items:center;
+     font:0.75rem var(--mono);color:var(--ink-mid)}
+@media (prefers-reduced-motion:reduce){.sky .far,.sky .near{animation:none}}
+
+/* ── batch-a's rule for a disabled button (#2088), which this branch's
+   inbox.css does not carry yet. Copied as it is. */
+.inbox-page :is(.receipt .actions,.failed) button:is([aria-disabled="true"],:disabled){opacity:.5;cursor:default}
+
+/* ── Y and Z: one column ─────────────────────────────────────────────────
+   760 wide at every desk width, centred; the heading sits on its left edge.
+   Sections are 36px apart. Filed is the done pile: it stands off from what
+   is waiting behind one hairline. */
+.inbox-page:is(.dir-y,.dir-z) .page{max-width:808px}
+.inbox-page .column{margin-top:34px}
+.inbox-page .column .group{margin-top:0;margin-bottom:36px}
+.inbox-page .column .group:last-child{margin-bottom:0}
+.inbox-page .column .retention{margin-top:-20px;text-align:left;padding-left:4px}
+.inbox-page .column .group.relay{margin-top:36px}
+.inbox-page .column > .filed{margin-top:44px;padding-top:36px;border-top:1px solid var(--line-soft)}
+/* nothing waiting: the words lead into the relay card, on the column's edge */
+.inbox-page .column .quietnote{margin-top:0;text-align:left}
+.inbox-page .column .quietnote p{padding-left:4px}
+.inbox-page .column .relaybar,
+.inbox-page .column .quietnote .relaybar{max-width:none;margin:14px 0 0}
+.inbox-page .column .group.relay .relaybar{margin-top:0}
+/* nothing filed: one dashed slot, the size of the row that will land in it */
+.inbox-page .column .filed .slot{border:1px dashed var(--line-soft);border-radius:12px;padding:17px 13px;
+  font:0.65625rem var(--mono);color:var(--ink-quiet)}
+
+/* ── the phone: the shipped pocket inbox, not changed by this round ───────
+   Its components keep their rules in scoped Svelte styles, so those are
+   ported here by hand (Row, ReviewCard, TopChrome, Sky, routes/inbox/pocket). */
+.pk-inbox{display:none}
+@media (max-width:839.98px), (max-height:479.98px){
+  .pk-inbox{display:block;position:relative;min-height:100dvh}
+  .inbox-page > .page,.back,.orb,.sky,.vignette{display:none}
+}
+.p-sky{position:fixed;inset:-5%;z-index:0;pointer-events:none;opacity:var(--stars, 1)}
+.p-sky svg{position:absolute;inset:0;width:100%;height:100%}
+.p-vignette{position:fixed;inset:0;z-index:1;pointer-events:none;
+  background:radial-gradient(ellipse at 50% 34%, transparent 55%, rgba(0,0,0,.28) 100%)}
+.p-chrome{position:fixed;top:0;left:0;right:0;z-index:20;box-sizing:border-box;height:var(--p-chrome);
+  padding:0 calc(var(--p-gutter) - 8px);display:flex;align-items:center;justify-content:space-between}
+.p-chrome .pback{display:inline-flex;align-items:center;min-height:var(--p-hit);padding:0 8px;
+  font:var(--p-type-meta)/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;
+  color:var(--ink-mid);text-decoration:none;
+  text-shadow:0 0 2px var(--bg),0 0 5px var(--bg),0 0 11px var(--bg)}
+.porb{appearance:none;width:var(--p-hit);height:var(--p-hit);padding:0;border:0;background:none;
+  display:grid;place-items:center}
+.porb span{width:36px;height:36px;border-radius:50%;border:1px solid var(--line);
+  background:var(--panel);display:grid;place-items:center;
+  font:var(--p-type-meta) var(--mono);color:var(--ink-mid)}
+
+.pki-column{position:relative;z-index:2;box-sizing:border-box;max-width:var(--p-column);margin:0 auto;
+  padding:calc(var(--p-chrome) + 8px) var(--p-gutter) 40px}
+.pki-head{margin:0 0 8px;padding:0 2px}
+.pki-headline{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.pki-dish{position:relative;width:34px;height:34px;flex:none}
+.pki-dish i{position:absolute;inset:13px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2.5px var(--bg)}
+.pki-dish span{position:absolute;inset:0;border:1px solid var(--ok);border-radius:50%;opacity:0;
+  animation:pki-signal 3s ease-out infinite}
+.pki-dish span:nth-child(2){animation-delay:1s}
+.pki-dish span:nth-child(3){animation-delay:2s}
+@keyframes pki-signal{from{opacity:.7;transform:scale(.3)}to{opacity:0;transform:scale(1.4)}}
+.pki-lane{margin-top:var(--p-group-above)}
+.pki-lanehead{display:flex;align-items:center;gap:10px;margin:0 0 var(--p-group-below);padding:0 2px}
+.p-body.pki-failmark{color:var(--degraded)}
+.pki-rows{padding:4px 0;overflow:hidden;display:flex;flex-direction:column}
+.pki-slot{position:relative}
+.pki-slot + .pki-slot::before{content:"";position:absolute;z-index:2;top:0;right:0;pointer-events:none;
+  left:calc(var(--p-gutter) + var(--p-row-mark) + var(--p-row-gap));border-top:1px solid var(--line-soft)}
+.pki-empty{margin:0}
+.pki-quiet{margin-top:20px}
+.pki-quiet-h{margin:0 0 12px;font:600 var(--p-type-sheet)/1.3 var(--display);color:var(--ink)}
+.pki-alias{margin:0;padding:12px;border:1px dashed color-mix(in srgb, var(--accent) 45%, var(--line-soft));border-radius:12px;
+  font:500 var(--p-type-meta)/1.4 var(--mono);color:var(--accent-text);overflow-wrap:anywhere;text-align:center}
+.pki-live{margin:8px 0 16px;text-align:center;font:var(--p-type-meta)/1.4 var(--mono);color:var(--ink-quiet)}
+.pki-live .ok{color:var(--ok-text)}
+.pki-foot{margin:28px 0 0;text-align:center;font:var(--p-type-meta)/1.7 var(--mono);color:var(--ink-quiet)}
+
+.p-row{position:relative;overflow:clip;border-radius:12px}
+.p-row .face{position:relative;z-index:1;display:flex;align-items:stretch;min-height:var(--p-row-min);
+  box-sizing:border-box;border-radius:12px}
+.p-row .hit{flex:1;min-width:0;display:flex;align-items:center;gap:var(--p-row-gap);box-sizing:border-box;
+  min-height:var(--p-row-min);margin:0;padding:6px var(--p-gutter);border:0;border-radius:inherit;
+  background:none;color:var(--ink);font:inherit;text-align:left;text-decoration:none}
+.p-row .mark{flex:none;width:var(--p-row-mark);display:grid;place-items:center;color:var(--ink-mid)}
+.p-row .text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.p-row .title{font:500 var(--p-type-body)/1.3 var(--ui);color:var(--ink);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.p-row .meta{font:var(--p-type-meta)/1.4 var(--mono);color:var(--ink-quiet);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.rv-head{display:flex;align-items:flex-start;gap:var(--p-row-gap)}
+.rv-touch{position:relative;flex:none;width:var(--p-row-mark);height:24px;display:grid;place-items:center}
+.rv-words{flex:1;min-width:0}
+.rv-title{margin:0;font:600 var(--p-type-sheet)/1.3 var(--display);color:var(--ink);overflow-wrap:anywhere}
+.rv-when{margin:4px 0 0;font:var(--p-type-meta)/1.4 var(--mono);color:var(--ink-quiet)}
+.rv-reads{margin:12px 0 4px;padding:0}
+.rv-reads .p-kv{align-items:baseline}
+.rv-reads dt{flex:none}
+.rv-reads dd{margin:0;min-width:0;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:baseline;
+  gap:4px 8px;text-align:right}
+.rv-reads i{font:normal var(--p-type-caps)/1 var(--mono);letter-spacing:var(--p-type-caps-track);
+  text-transform:uppercase;color:var(--ok-text)}
+.rv-reads i.unsure{color:var(--warm-text)}
+.rv-paper{display:flex;align-items:baseline;gap:8px;margin:8px 0 0;padding:10px 12px;
+  border:1px solid var(--line-soft);border-radius:12px;font:var(--p-type-meta)/1.5 var(--mono);color:var(--ink-mid);
+  min-height:var(--p-hit);width:100%;text-align:left;appearance:none;background:none}
+.rv-pname{min-width:0;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rv-paper .clean{flex:none;white-space:nowrap;color:var(--ok-text)}
+.rv-paper .clean::before{content:"· ";color:var(--ink-quiet)}
+.rv-chev{flex:none;margin-left:auto;color:var(--accent-text)}
+.rv-unread{margin:10px 0 0;color:var(--ink-mid)}
+.rv-acts{display:flex;flex-direction:column;gap:var(--p-pill-gap);margin-top:16px}
+.rv-acts .p-pill:disabled{opacity:.55;box-shadow:none}
+.rv-acts .rv-no{--act:var(--overdue);--act-text:var(--overdue-text)}
+.rv-amend{display:flex;align-items:center;justify-content:center;width:100%;min-height:var(--p-hit);margin-top:4px;
+  appearance:none;border:0;background:none;padding:0;
+  font:var(--p-type-meta)/1.2 var(--mono);color:var(--accent-text);letter-spacing:.02em}
+.pk-inbox .p-card{animation:none}
+@media (prefers-reduced-motion:reduce){.pki-dish span{animation:none}}
+/* inbox.css resets every margin under .inbox-page; these put the kit's own back for the port. */
+.pk-inbox .p-card{margin-bottom:var(--p-card-gap)}
+.pk-inbox .p-hint{margin:8px 0 0 calc(var(--p-row-mark) + var(--p-row-gap))}

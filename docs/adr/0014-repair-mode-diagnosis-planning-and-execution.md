@@ -185,7 +185,12 @@ filesystem-reversible but mints live credential material, a materially
 different risk, so it is excluded. `restore-compose-file` (#1484) joined the
 allowlist: it puts back a missing `docker-compose.yml` from the deployment's
 own pinned image, which is that version's exact file and so a restore, not
-fabrication; a Compose file that exists is only ever reported, never replaced. Safe-batch approval is machine-prompt,
+fabrication; a Compose file that exists is only ever reported, never replaced.
+`restore-secret-placeholder` (#2015, owner answer O1a) joined it too: it
+creates the empty `oidc-client-secret` file single sign-on off needs only
+when nothing is at that name, never replaces anything and restarts nothing;
+it is never a secret, so the exclusion of `regenerate-secret` above is
+unchanged. Safe-batch approval is machine-prompt,
 then interactive `y`, then non-interactive automation. The dangerous batch
 (`rotate-database-credential`, and `regenerate-secret` when its slice lands)
 is never automatable: no flag combination runs it unattended; it requires a

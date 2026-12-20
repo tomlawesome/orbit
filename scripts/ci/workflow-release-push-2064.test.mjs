@@ -174,7 +174,7 @@ describe.skipIf(SKIP)("#2064 release pushes start a pipeline with a back-merge o
 describe("#2064 release pushes with an open merge request, simulated", () => {
   const text = readCi();
   const templates = [
-    readFileSync(new URL("../test-support/fixtures/backmerge-skip-v1-ci-template.yml", import.meta.url), "utf8"),
+    readFileSync(new URL("../test-support/fixtures/backmerge-skip-v3-ci-template.yml", import.meta.url), "utf8"),
     readFileSync(new URL("../test-support/fixtures/dev-landing-v1-ci-template.yml", import.meta.url), "utf8"),
   ];
   const run = (env) => pipelineOf(env, text, templates);

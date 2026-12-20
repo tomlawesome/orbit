@@ -159,6 +159,14 @@ function validateContainerImage(entry, index, now) {
   if (new Set(entry.locations).size !== entry.locations.length) {
     throw new Error(`${label} locations must be unique.`);
   }
+  if (entry?.shipped !== undefined && typeof entry.shipped !== "boolean") {
+    throw new Error(`${label} shipped must be true or false.`);
+  }
+  // Fail closed (#1996): an image may only warn instead of block while every
+  // place that uses it is a test fixture.
+  if (entry?.shipped === false && entry.locations.some((location) => !location.startsWith("tests/"))) {
+    throw new Error(`${label} cannot be marked shipped: false while used outside tests/.`);
+  }
   for (const key of ["source", "registry", "licenseSource"]) {
     const value = requiredString(entry?.[key], `${label} ${key}`);
     if (!value.startsWith("https://")) {
@@ -426,18 +434,21 @@ function secretFinding(secret, target) {
   };
 }
 
-export function summarizeFindings(findings, thresholdKey, policy, scope) {
+export function summarizeFindings(findings, thresholdKey, policy, scope, { shipped = true } = {}) {
   let blocked = 0;
+  let warned = 0;
   let excepted = 0;
   const thresholds = new Set(policy.thresholds[thresholdKey]);
   const reviewed = findings.map((finding) => {
     const blocks = thresholds.has(finding.severity);
     const exception = blocks ? matchingException(policy, finding, scope) : undefined;
+    const warns = blocks && !exception && !shipped;
     if (exception) excepted += 1;
+    else if (warns) warned += 1;
     else if (blocks) blocked += 1;
     return {
       ...finding,
-      policy: exception ? "excepted" : blocks ? "blocked" : "reported",
+      policy: exception ? "excepted" : warns ? "warned" : blocks ? "blocked" : "reported",
       ...(exception
         ? {
             exception: {
@@ -449,7 +460,7 @@ export function summarizeFindings(findings, thresholdKey, policy, scope) {
         : {}),
     };
   });
-  return { findings: reviewed, blocked, excepted };
+  return { findings: reviewed, blocked, warned, excepted };
 }
 
 function contentHash(value) {

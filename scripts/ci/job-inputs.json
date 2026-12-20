@@ -129,6 +129,11 @@
       "definitionCoversPipeline": true,
       "shards": 4
     },
+    "rig_webkit_phone": {
+      "deny": [],
+      "definitionCoversPipeline": true,
+      "shards": 5
+    },
     "film_webkit": {
       "deny": [],
       "definitionCoversPipeline": true,

@@ -565,7 +565,7 @@ describe("launcher build runs wherever upgrade_cell_launcher runs (#1727 D-F2, D
   // rehearsal's three, written once and shared with build_image and
   // publish_rehearsal, so it may sit in a shared list rather than in this job's own
   // rules. What is checked is what GitLab would do, rule by rule, not where the text is.
-  const templates = ["dev-landing-v1-ci-template.yml", "backmerge-skip-v1-ci-template.yml"].map((name) =>
+  const templates = ["dev-landing-v1-ci-template.yml", "backmerge-skip-v3-ci-template.yml"].map((name) =>
     readFileSync(new URL(`./test-support/fixtures/${name}`, import.meta.url), "utf8"),
   );
   const branchRules = () => effectiveRules("build_launcher_branch", gitlabCi, templates);

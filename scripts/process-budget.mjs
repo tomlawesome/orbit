@@ -65,6 +65,9 @@ export const PROCESS_TEST_TIMEOUT_MS = PROCESS_DEADLINE_MS + 15_000;
  * scripts these drivers run is the 0.2s key read in installer-ui.sh, and
  * every wait loop prints an event per poll; 20s is a hundred times that and
  * still short enough that a stall is named well before the ceiling.
+ * install.sh's update rollback is the exception: it prints nothing until it
+ * ends, so runInstallSignalled also counts its fake commands' writes as
+ * activity (#2100).
  */
 export const PROCESS_IDLE_DEADLINE_MS = 20_000;
 

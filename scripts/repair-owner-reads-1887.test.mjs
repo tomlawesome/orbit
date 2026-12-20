@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
 
 import { mailFolder, runOwner } from "./repair-owner-fixtures.mjs";
 import { expectShimEnded, expectStalledStepsEnded, privShims, realTool } from "./repair-priv-shims.mjs";
@@ -13,9 +14,9 @@ import { makeFixture, scratchDir } from "./repair-test-harness.mjs";
 // A failed or timed-out read means "cannot check", never "same". Not root: unchanged, except SHA-256 for the sum.
 // Written from the spec alone, on the #1857 shims (simulated root; see repair-owner-writes-1872.test.mjs).
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS * 2 });
 
-// #1933 (owner 77a): a stall case is judged by its events, not by how long repair took; restore()'s 40 s cap only
+// #1933 (owner 77a): a stall case is judged by its events, not by how long repair took; runOwner's house hang guard (#2039, 85a) only
 // catches a real hang. 5 s, not 2: the limit is every owner step's, and at 2 s a step that does not stall could
 // overrun on a loaded runner (#1928). The flood case stalls nothing and runs under the default limit.
 const STALL_SECONDS = 5;
@@ -48,7 +49,7 @@ function identicalFolder() {
   return { targetDir, state: { ...RUNNING } };
 }
 
-const restore = (shims, folder, options = {}) => runOwner(folder.targetDir, { shims, state: folder.state, args: ["--execute", "--safe-only"], input: "y\n", capSeconds: 40, ...options });
+const restore = (shims, folder, options = {}) => runOwner(folder.targetDir, { shims, state: folder.state, args: ["--execute", "--safe-only"], input: "y\n", ...options });
 
 // --- R1: the directory compare ----------------------------------------------------------------------------------------
 
@@ -81,7 +82,7 @@ describe("#1887 R1: the directory compare runs diff -r as the owner, under the o
       try {
         const result = restore(shims, folder, kind === "stop" ? { env: LIMIT } : {});
         expect(setprivNaming(shims, DIFF_AS_OWNER), "diff -r never went through setpriv").not.toEqual([]);
-        expect(result.hung, "repair was still running after the test's own cap").toBe(false);
+        expect(result.hung, "repair was still running at the hang guard").toBe(false);
         if (kind === "stop") expectStalledStepsEnded(shims.stalledSteps(), result, STALL_SECONDS);
         if (kind === "stop") expectShimEnded(shims, STALL_SECONDS);
         expect(result.stderr, "a diff that did not finish was compared as the same").not.toMatch(SAME_LINE);
@@ -171,7 +172,7 @@ function envTwins(base) {
 // --- R2 (and R3's SHA-256): smtp_env_sum --------------------------------------------------------------------------------
 
 describe("#1887 R2: smtp_env_sum reads .env-orbit through the bounded read and digests it with SHA-256", () => {
-  const run = (shims, targetDir, options = {}) => runOwner(targetDir, { shims, state: RUNNING, capSeconds: 25, ...options });
+  const run = (shims, targetDir, options = {}) => runOwner(targetDir, { shims, state: RUNNING, ...options });
   const envPath = (targetDir) => join(targetDir, ".env-orbit");
 
   /** A `grep` that, once repair has asked whether .env-orbit still has SMTP lines (the call just before its first sum), swaps .env-orbit for a symlink or a FIFO. */
@@ -201,7 +202,7 @@ describe("#1887 R2: smtp_env_sum reads .env-orbit through the bounded read and d
     it(`a .env-orbit swapped for a ${kind} before the sum is not read through by root: refused, bounded, no cksum`, () => {
       const targetDir = mailFolder();
       const shims = shimsFor(targetDir);
-      const result = run(shims, targetDir, { env: { PATH: `${swapGrep(targetDir, kind)}:${shims.env.PATH}` }, capSeconds: 30 });
+      const result = run(shims, targetDir, { env: { PATH: `${swapGrep(targetDir, kind)}:${shims.env.PATH}` } });
       expect(result.hung, "root blocked on .env-orbit").toBe(false);
       expect(orbitLines(result).filter((line) => /timed out/iu.test(line)), "root blocked until a step limit stopped it").toEqual([]);
       expect(result.stdout, "the swapped file was retired").not.toContain(MAIL_DONE);
@@ -283,7 +284,7 @@ describe("#1887 R3: not root, nothing changes except that the env sum is a SHA-2
   it("retire-smtp-lines retires an unchanged .env-orbit as before (pin)", () => {
     const targetDir = mailFolder();
     const shims = notRoot(targetDir);
-    const result = runOwner(targetDir, { shims, state: RUNNING, capSeconds: 25 });
+    const result = runOwner(targetDir, { shims, state: RUNNING });
     expect(result.stdout, result.stderr).toContain(MAIL_DONE);
     expect(shims.setprivCalls()).toEqual([]);
   });
@@ -291,7 +292,7 @@ describe("#1887 R3: not root, nothing changes except that the env sum is a SHA-2
   it("the env sum is a SHA-256: sha256sum ran on .env-orbit and cksum did not", () => {
     const targetDir = mailFolder();
     const shims = notRoot(targetDir);
-    const result = runOwner(targetDir, { shims, state: RUNNING, capSeconds: 25 });
+    const result = runOwner(targetDir, { shims, state: RUNNING });
     expect(result.stdout, result.stderr).toContain(MAIL_DONE);
     expect(rootCalls(shims, "cksum"), "the sum still uses cksum").toEqual([]);
     expect(rootCalls(shims, "sha256sum"), "no SHA-256 of .env-orbit was made").not.toEqual([]);

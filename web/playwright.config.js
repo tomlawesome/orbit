@@ -60,7 +60,8 @@ export default defineConfig({
   fullyParallel: false,
   /* The ceiling for a run. Each project below sets its own limit under it:
      `fidelity` stays at one, `pocket-measure` takes all four, and the rig
-     projects take RIG_WORKERS, at most four. */
+     projects take RIG_WORKERS, at most four, except rig-webkit-phone, which
+     runs one at a time (#2089). */
   workers: 4,
   ...(SHARD ? { shard: SHARD } : {}),
   reporter: BLOB ? [["list"], ["blob"]] : [["list"]],
@@ -144,7 +145,8 @@ export default defineConfig({
        no database, no identity provider, no mail -- in the five browsers and
        sizes the front end is judged on. Its specs live in web/tests/rig/.
        Unlike the projects above it compares no pixels and times nothing, so
-       it runs tests in parallel (ORBIT_RIG_WORKERS) rather than one at a time.
+       it runs tests in parallel (ORBIT_RIG_WORKERS) rather than one at a time;
+       rig-webkit-phone is the exception, one at a time (#2089).
        Chromium desktop and the phone are the default (`pnpm --filter orbit-web
        rig`); Firefox and WebKit are their own commands, because WebKit's
        system libraries are not on every host (see pocket-webkit). The phones
@@ -161,7 +163,10 @@ export default defineConfig({
        itself), so the WebKit projects keep it out for all of them rather
        than each spec remembering to (#1615, #1611). */
     { name: "rig-webkit-desktop", ...rig, use: { ...rig.use, browserName: "webkit", serviceWorkers: "block" } },
-    { name: "rig-webkit-phone", ...rig, use: { ...rig.use, ...devices["iPhone 15"], browserName: "webkit", serviceWorkers: "block" } },
+    /* One test at a time (#2089): on a starved CPU, several WebKit phone
+       workers at once draw a frame only every few seconds and the run's
+       tests time out; one at a time they pass. */
+    { name: "rig-webkit-phone", ...rig, workers: 1, use: { ...rig.use, ...devices["iPhone 15"], browserName: "webkit", serviceWorkers: "block" } },
   ],
   use: {
     /*

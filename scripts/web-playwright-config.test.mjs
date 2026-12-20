@@ -63,13 +63,14 @@ describe("web/playwright.config.js rig projects", () => {
 
   it("takes the rig workers from ORBIT_RIG_WORKERS", async () => {
     const { config, byName } = await loadConfig({ ORBIT_RIG_WORKERS: "3" });
-    for (const name of RIG) expect(setting(config, byName.get(name), "workers"), name).toBe(3);
+    // #2089: the WebKit phone runs one test at a time whatever the setting.
+    for (const name of RIG) expect(setting(config, byName.get(name), "workers"), name).toBe(name === "rig-webkit-phone" ? 1 : 3);
   });
 
   it("defaults the rig workers to half the CPUs, at least two", async () => {
     const { config, byName } = await loadConfig();
     const expected = Math.max(2, Math.floor(os.cpus().length / 2));
-    for (const name of RIG) expect(setting(config, byName.get(name), "workers"), name).toBe(expected);
+    for (const name of RIG) expect(setting(config, byName.get(name), "workers"), name).toBe(name === "rig-webkit-phone" ? 1 : expected);
   });
 
   it("runs the engines the names promise", async () => {
@@ -185,6 +186,9 @@ describe("web/package.json rig scripts", () => {
     ["rig", ["rig-desktop", "rig-phone"]],
     ["rig:firefox", ["rig-firefox"]],
     ["rig:webkit", ["rig-webkit-desktop", "rig-webkit-phone"]],
+    // #2089: one script per WebKit project, for the two CI jobs.
+    ["rig:webkit:desktop", ["rig-webkit-desktop"]],
+    ["rig:webkit:phone", ["rig-webkit-phone"]],
     ["rig:all", RIG],
   ];
   for (const [name, projects] of cases) {

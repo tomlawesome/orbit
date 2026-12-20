@@ -27,6 +27,7 @@
  * scripts/ci into the scratch repository and runs them there.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   cpSync,
@@ -100,6 +101,13 @@ function git(cwd, args, { buffer = false, input } = {}) {
 /** Bytes that would not survive a text round trip: CRLF, a NUL, high bytes. */
 const BINARY = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x00, 0xff, 0xfe, 0x0d, 0x0a, 0x80, 0x00, 0x0a]);
 
+/** The 404's words as upstream has them in every fixture: valid, and already imported into the scratch Orbit (#2048). */
+const NOTFOUND_WORDS = JSON.stringify({ en: { name: "English", line: "Lost.", link: "go home" } }) + "\n";
+/** The tree hash scripts/ci/door-tree-hash.sh gives a folder holding only words.json. */
+const NOTFOUND_TREE = createHash("sha256")
+  .update(Buffer.concat([Buffer.from("words.json\0"), Buffer.from(`${createHash("sha256").update(NOTFOUND_WORDS).digest("hex")}\n`)]))
+  .digest("hex");
+
 const doorFiles = {
   "README.md": "# The shared door\r\nwith CRLF line ends\r\n",
   "index.js": 'export { createDoor } from "./journey.js";\n',
@@ -133,6 +141,8 @@ function deployUpstream(files = doorFiles) {
     "README.md": "the site\n",
     "assets/js/journeys.js": "// the site's own, not the door\n",
     "docs/adr/0001.md": "an ADR\n",
+    // #2048 R1: the 404's words are a required source too; a valid file keeps these tests about the door.
+    "assets/notfound/words.json": NOTFOUND_WORDS,
   });
   git(dir, ["add", "-A"]);
   git(dir, ["commit", "--quiet", "-m", "the door, first"]);
@@ -197,6 +207,9 @@ function deployOrbit({ extraFiles = {} } = {}) {
     [OLD_STALE_FILE]: "// gone upstream\n",
     "web/src/lib/door-host.js": "// Orbit's own host module\n",
     "README.md": "orbit\n",
+    // the words already imported and recorded, so these tests propose only the door (#2048)
+    "web/src/lib/notfound/words.json": NOTFOUND_WORDS,
+    "web/src/lib/notfound.upstream.json": JSON.stringify({ project: "ai/orbit-site", ref: "main", commit: "0".repeat(40), path: "assets/notfound", tree: NOTFOUND_TREE }, null, 2) + "\n",
     ...extraFiles,
   });
   git(dir, ["init", "--quiet", "--initial-branch=dev"]);
@@ -822,7 +835,11 @@ describe("import-door.sh refuses what the credential review ruled out (kept in t
       { mode: "40000", name: "..", sha: inner },
       { mode: "100644", name: "index.js", sha: blob("export {};\n") },
     ]);
-    const assets = tree([{ mode: "40000", name: "door", sha: door }]);
+    const notfound = tree([{ mode: "100644", name: "words.json", sha: blob('{"en":{"name":"English","line":"Lost.","link":"go home"}}\n') }]);
+    const assets = tree([
+      { mode: "40000", name: "door", sha: door },
+      { mode: "40000", name: "notfound", sha: notfound },
+    ]);
     const root = tree([{ mode: "40000", name: "assets", sha: assets }]);
     const commit = git(dir, ["commit-tree", root, "-m", "a door with a .. part"]).trim();
     git(dir, ["update-ref", "refs/heads/main", commit]);

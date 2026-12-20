@@ -287,7 +287,8 @@ for (const size of SIZES) {
   test.describe(`the well's fit at ${size.width}x${size.height}`, () => {
     test.use({ viewport: size, hasTouch: true, isMobile: true });
 
-    test("the 4s span the width inside the gutters and the glow ends above the heading", async ({ page }) => {
+    // Quarantined for v0.3.11 (owner 95a, #2125): the 404's language row moved the text above the glow.
+    test("the 4s span the width inside the gutters and the glow ends above the heading", { tag: "@quarantine" }, async ({ page }) => {
       await page.goto(`${APP}/door-station-no-such-page`, { waitUntil: "load" });
       await settled(page);
 

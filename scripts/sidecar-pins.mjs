@@ -18,6 +18,13 @@
 //      request.
 //   1. The tag moved. Upstream republished; the tag we pinned from now
 //      resolves elsewhere. Remedy: re-pin both places, which `sync` does.
+//      A moved linux/amd64 manifest follows the same minimum release age as
+//      axis 3 (#2120): built less than MINIMUM_RELEASE_AGE_DAYS ago it is
+//      `cooling` (not behind; `requiredFrom` says when it is required),
+//      otherwise `moved`. It fails strict: an unreadable build time is
+//      `unreachable`; a missing, unparsable or future time counts as old
+//      enough. An index-only move is `moved` at once. `--red` switches the
+//      age rule off here too.
 //   2. The pinned image's own packages are stale. The digest is still current
 //      but its distribution has published fixes since it was built. There is
 //      nothing to re-pin to: either upstream rebuilds, or each pending upgrade
@@ -508,7 +515,7 @@ function checkDrift(entry, repoDir) {
 
 // --- Axis 1: has the tag moved on? -------------------------------------------
 
-async function checkTag(entry, resolveTag) {
+async function checkTag(entry, resolveTag, tagPublishedAt, now) {
   const pinnedDigest = digestOf(entry.reference);
   let resolution;
   try {
@@ -562,12 +569,47 @@ async function checkTag(entry, resolveTag) {
       summary: `the pinned digest is still the current linux/amd64 manifest of ${entry.tag}`,
     };
   }
+  if (!manifestMoved) {
+    return {
+      ...shared,
+      status: "moved",
+      summary: `${entry.tag} still resolves to the pinned manifest, but its index digest moved`,
+    };
+  }
+  // The minimum release age (#2120), as axis 3 applies it (#1997): a manifest
+  // built less than MINIMUM_RELEASE_AGE_DAYS ago is not required yet.
+  const { repository, tagName } = splitTagReference(entry.tag);
+  let builtAt;
+  try {
+    builtAt = await tagPublishedAt(repository, tagName);
+  } catch (error) {
+    return {
+      ...shared,
+      status: "unreachable",
+      summary: `could not read when the current ${entry.tag} manifest was built from its registry: ${
+        error instanceof Error ? error.message : "unknown failure"
+      }`,
+    };
+  }
+  const nowMs = now.getTime();
+  const builtMs =
+    typeof builtAt === "string" && ISO_DATE_TIME_PATTERN.test(builtAt)
+      ? Date.parse(builtAt)
+      : Number.NaN;
+  // A missing, unparsable or future time counts as old enough: fail strict.
+  if (Number.isFinite(builtMs) && builtMs <= nowMs && nowMs - builtMs < MINIMUM_RELEASE_AGE_MS) {
+    const requiredFrom = new Date(builtMs + MINIMUM_RELEASE_AGE_MS);
+    return {
+      ...shared,
+      status: "cooling",
+      requiredFrom: requiredFrom.toISOString(),
+      summary: `${entry.tag} now resolves to ${currentDigest}, built less than ${MINIMUM_RELEASE_AGE_DAYS} days ago; it is not required until ${minuteOf(requiredFrom)}`,
+    };
+  }
   return {
     ...shared,
     status: "moved",
-    summary: manifestMoved
-      ? `${entry.tag} now resolves to a different linux/amd64 manifest`
-      : `${entry.tag} still resolves to the pinned manifest, but its index digest moved`,
+    summary: `${entry.tag} now resolves to a different linux/amd64 manifest`,
   };
 }
 
@@ -891,7 +933,7 @@ export async function checkPins({
       drift: drift
         ? checkDrift(entry, repoDir)
         : { status: "skipped", files: [], summary: "not checked" },
-      tag: offline ? SKIPPED_TAG_AXIS : await checkTag(entry, resolveTag),
+      tag: offline ? SKIPPED_TAG_AXIS : await checkTag(entry, resolveTag, tagPublishedAt, now),
       release: offline
         ? SKIPPED_RELEASE_AXIS
         : await checkRelease(entry, listTags, tagPublishedAt, now),
@@ -946,7 +988,7 @@ export const PACKAGE_UPDATE_MARKER = "sidecar-pins-package-updates: ";
  */
 const WARNABLE_AXIS_STATUSES = {
   drift: new Set(["aligned"]),
-  tag: new Set(["current"]),
+  tag: new Set(["current", "cooling"]),
   release: new Set(["current", "cooling", "rolling", "not-versioned"]),
   packages: new Set(["current", "excepted", "stale"]),
 };
@@ -1038,6 +1080,12 @@ export function renderReport(result) {
       );
     }
 
+    if (image.axes.tag.status === "cooling") {
+      lines.push(`  - pinned manifest: \`${image.axes.tag.pinnedDigest}\``);
+      lines.push(`  - new manifest: \`${image.axes.tag.currentDigest}\``);
+      lines.push(`  - required from: \`${image.axes.tag.requiredFrom}\``);
+    }
+
     if (image.axes.tag.status === "index-pin") {
       lines.push(`  - pinned digest: \`${image.axes.tag.pinnedDigest}\` (the index)`);
       lines.push(`  - linux/amd64 manifest: \`${image.axes.tag.currentDigest}\``);
@@ -1101,10 +1149,15 @@ export function renderReport(result) {
             ? "Every checked pin is in step with its upstream tag, the newest release upstream has published, and its own packages."
             : "Every checked pin matches the policy, is still the current manifest of its tag, and is not behind the newest release upstream has published. The packages inside each pin were not checked.",
   );
-  if (!result.behind && result.images.some((image) => image.axes.release.status === "cooling")) {
+  if (
+    !result.behind &&
+    result.images.some(
+      (image) => image.axes.release.status === "cooling" || image.axes.tag.status === "cooling",
+    )
+  ) {
     lines.push("");
     lines.push(
-      `A release published less than ${MINIMUM_RELEASE_AGE_DAYS} days ago is not required yet (#1997); see "cooling release" above for when it will be.`,
+      `A release or rebuild published less than ${MINIMUM_RELEASE_AGE_DAYS} days ago is not required yet (#1997, #2120); see "cooling" above for when it will be.`,
     );
   }
   lines.push("");
@@ -1266,7 +1319,7 @@ export function parseArguments(argv) {
 async function runTagRedCheck({ policy, repoDir, resolveTag, entry, today, write }) {
   const staleDigest = rotateDigest(digestOf(entry.reference));
   write(
-    `sidecar pins: self-test. Pretending ${entry.tag} is pinned to ${staleDigest}, which it is not, and asking the check whether the tag has moved. Nothing is written.\n`,
+    `sidecar pins: self-test. Pretending ${entry.tag} is pinned to ${staleDigest}, which it is not, and asking the check whether the tag has moved. The minimum release age rule is switched off for this self-test: a changed manifest counts as old enough. Nothing is written.\n`,
   );
   const result = await checkPins({
     policy: {
