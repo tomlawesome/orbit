@@ -134,7 +134,17 @@ export async function nightlyPipelines({ base, projectId, options, sha, skipId, 
   return found;
 }
 
-export const plainLog = (trace) => String(trace).replace(/\u001b\[[0-9;]*[A-Za-z]/gu, "").replace(/\r/gu, "");
+// GitLab starts every log line with `<RFC 3339 time> <2 hex digits><O|E>[+] `
+// (#2124): removed from each line, so the checks see the job's own text. A line
+// without it is left alone.
+const LINE_PREFIX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}) [0-9a-f]{2}[OE]\+? /u;
+export const plainLog = (trace) =>
+  String(trace)
+    .replace(/\u001b\[[0-9;]*[A-Za-z]/gu, "")
+    .replace(/\r/gu, "")
+    .split("\n")
+    .map((line) => line.replace(LINE_PREFIX, ""))
+    .join("\n");
 
 /* The verdict classify prints. The next night reads it back: a night that
  * yielded to a promotion, or sat idle, ran classify and nothing else yet

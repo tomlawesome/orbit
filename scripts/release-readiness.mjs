@@ -609,6 +609,7 @@ function gitlabApi(repoDir, remote) {
 
 // A gate log is text, not JSON: a larger cap than a JSON reply gets.
 const MAX_TRACE_BYTES = 64 * 1024 * 1024;
+const TRACE_TIMEOUT_MS = 120 * 1000;
 
 const COMMIT_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 
@@ -688,7 +689,7 @@ async function slowGateEvidence({ repoDir, remote, sourceSha }) {
     for (const job of jobs.filter((candidate) => gates.includes(jobBase(candidate.job)))) {
       let trace;
       try {
-        trace = await api.get(`/jobs/${job.id}/trace`, { text: true, maxBytes: MAX_TRACE_BYTES });
+        trace = await api.get(`/jobs/${job.id}/trace`, { text: true, maxBytes: MAX_TRACE_BYTES, timeoutMs: TRACE_TIMEOUT_MS });
       } catch (error) {
         process.stderr.write(`slow gates: pipeline ${pipeline.id} not accepted for ${listed(gates)}: the log of ${job.job} could not be read (${errorText(error)})\n`);
         ran = false;
