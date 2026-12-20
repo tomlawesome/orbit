@@ -160,9 +160,29 @@ For a promotion into `preview` (`--target preview`):
   failures; `fast` and `fast_coverage` get no such pass. The browser gates (`screens_chromium` and
   `smoke`) may instead stand on an earlier `dev` pipeline from the last 7 days
   when every file changed since it is one the browsers cannot see
-  ([ADR-0050](adr/0050-readiness-accepts-earlier-browser-run.md)). The `fast`
-  gates (both shards and `fast_coverage`) still need a pipeline on exactly the
-  source tree. With none, it says which pipeline to run first. A stale
+  ([ADR-0050](adr/0050-readiness-accepts-earlier-browser-run.md)); a merged
+  landing's merge request pipeline into `dev` counts for that too when its
+  commit is an ancestor of the source
+  ([ADR-0051](adr/0051-readiness-accepts-release-landing-pipeline.md)). Both
+  lists of pipelines are read back over the whole 7 days, up to 200 each. The
+  `fast` gates (both shards and `fast_coverage`) still need a pipeline on
+  exactly the source tree. With none, it says which pipeline to run first.
+
+  The release landing is the usual evidence (#2122; interim until the #2128
+  chunk skipping is live): a merge request into `dev` whose description has a
+  line `Cut: release` runs `smoke` and `screens_chromium` for real on its own
+  tree, whatever its diff holds, so the promotion that follows needs no
+  separate browser run. Put the line in the description when you open the
+  landing. The description is read when a pipeline is created, so a line added
+  later needs a new pipeline on the merge request (the reuse gate keeps the
+  other jobs cheap). The line must start the line and be followed by nothing
+  or a space: `Cut: release-notes` or the words inside a sentence do not
+  count. GitLab cuts the description off at 2,700 characters for the pipeline;
+  a cut-off description runs the two jobs too, so a long release landing is
+  never silently skipped. A red `smoke` there fails the landing pipeline and
+  blocks the merge. Without it (the line forgotten and already merged), the
+  nightly or a pipeline on `dev` with `ORBIT_NIGHTLY_BROWSERS=true` still
+  gives the evidence. A stale
   checkout, missing the commit of a newer `dev` pipeline, fails the check with
   "fetch dev". It reads the
   pipelines API with the read-only `ORBIT_REUSE_TOKEN` in CI (the job declares
