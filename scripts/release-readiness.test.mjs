@@ -1,10 +1,11 @@
+import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { runReadiness } from "./release-readiness.mjs";
+import { realLookups, runReadiness } from "./release-readiness.mjs";
 
 /*
  * scripts/release-readiness.mjs runs every pre-promotion check in one go (#1860).
@@ -396,6 +397,193 @@ describe("no secret value in any message", () => {
     });
     expect(report.ok).toBe(false);
     expect(JSON.stringify(report)).not.toContain(secret);
+  });
+});
+
+// #2124: the lookup itself, against a real HTTP server standing in for GitLab.
+// A gate job that printed `skipped: ...` exits 0 and shows as success, but is
+// no evidence; its log, read at GET /jobs/<id>/trace, says so.
+describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
+  const GATES = ["screens_chromium", "smoke", "fast 1/5", "fast 2/5", "fast_coverage"];
+  const SYSTEM_SKIP = "skipped: no system-risk change, and this is neither a delivery push nor the promotion gate";
+  const LANE_SKIP = "skipped: nightly_idle";
+  const OK_LOG = "Running with the runner\nall good\nCleaning up\n";
+  let server;
+  let requests;
+  const saved = {};
+  const ENV_NAMES = ["CI_API_V4_URL", "CI_PROJECT_ID", "ORBIT_REUSE_TOKEN", "GITLAB_TOKEN", "CI_COMMIT_SHA", "CI_MERGE_REQUEST_SOURCE_BRANCH_SHA"];
+
+  // pipelines: [{ id, jobs: [{ name, status?, log? , unreadable? }] }], newest first. Job ids are id * 100 + index.
+  async function serve(pipelines) {
+    requests = [];
+    const jobsOf = (pipeline) =>
+      pipeline.jobs.map((job, index) => ({ id: pipeline.id * 100 + index, name: job.name, status: job.status ?? "success", spec: job }));
+    server = createServer((request, response) => {
+      const url = new URL(request.url, "http://localhost");
+      requests.push(`${request.method} ${url.pathname}`);
+      const path = url.pathname.replace("/api/v4/projects/49", "");
+      const json = (body, status = 200) => {
+        response.writeHead(status, { "content-type": "application/json" });
+        response.end(JSON.stringify(body));
+      };
+      if (path === "/pipelines") {
+        if (url.searchParams.get("ref") !== "dev") return json([]);
+        return json(
+          pipelines.map((pipeline) => ({
+            id: pipeline.id,
+            sha: SOURCE_SHA,
+            ref: "dev",
+            status: "success",
+            created_at: new Date().toISOString(),
+            web_url: `https://gitlab.example.test/ai/orbit/-/pipelines/${pipeline.id}`,
+          })),
+        );
+      }
+      if (path.startsWith("/repository/compare")) return json({ diffs: [] });
+      const listing = /^\/pipelines\/(\d+)\/jobs$/u.exec(path);
+      if (listing) {
+        const pipeline = pipelines.find((candidate) => candidate.id === Number(listing[1]));
+        return json(pipeline ? jobsOf(pipeline).map(({ id, name, status }) => ({ id, name, status })) : []);
+      }
+      const trace = /^\/jobs\/(\d+)\/trace$/u.exec(path);
+      if (trace) {
+        const id = Number(trace[1]);
+        const pipeline = pipelines.find((candidate) => Math.floor(id / 100) === candidate.id);
+        const job = pipeline && jobsOf(pipeline).find((candidate) => candidate.id === id);
+        if (!job) return json({ message: "404 Not Found" }, 404);
+        if (job.spec.unreadable) return json({ message: "boom" }, 500);
+        response.writeHead(200, { "content-type": "text/plain" });
+        return response.end(job.spec.log ?? OK_LOG);
+      }
+      return json({ message: "unexpected" }, 404);
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    process.env.CI_API_V4_URL = `http://127.0.0.1:${server.address().port}/api/v4`;
+  }
+
+  beforeEach(() => {
+    for (const name of ENV_NAMES) saved[name] = process.env[name];
+    process.env.CI_PROJECT_ID = "49";
+    process.env.ORBIT_REUSE_TOKEN = "TEST-READINESS-TOKEN-NOT-REAL";
+    process.env.CI_COMMIT_SHA = SOURCE_SHA;
+    delete process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA;
+    delete process.env.GITLAB_TOKEN;
+  });
+  afterEach(async () => {
+    for (const name of ENV_NAMES) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
+    if (server) await new Promise((resolve) => server.close(resolve));
+    server = undefined;
+  });
+
+  const gates = (overrides = {}) => GATES.map((name) => ({ name, ...(overrides[name] ?? {}) }));
+  const real = (jobs = gates()) => ({ jobs });
+  const idleNight = (id) => ({ id, jobs: [{ name: "classify" }, ...gates(Object.fromEntries(GATES.map((name) => [name, { log: `${OK_LOG}${LANE_SKIP}\n` }])))] });
+  const failedRun = (id) => ({ id, jobs: gates({ screens_chromium: { status: "failed" } }) });
+  const passingRun = (id) => ({ id, jobs: gates() });
+
+  async function lookup() {
+    const writes = [];
+    const original = process.stderr.write;
+    process.stderr.write = (chunk) => (writes.push(String(chunk)), true);
+    try {
+      const lookups = realLookups({ repoDir: repo(), target: "preview", remote: "origin" });
+      const evidence = await lookups.slowGates();
+      const report = await run("preview", { slowGates: async () => evidence });
+      return { evidence, check: byId(report, "slow-gates-green"), stderr: writes.join("") };
+    } finally {
+      process.stderr.write = original;
+    }
+  }
+
+  it("is red, naming the failed run's gates, when an idle nightly with skipped-green gates is newer than a failed real run", async () => {
+    await serve([idleNight(400), failedRun(300)]);
+    const { evidence, check, stderr } = await lookup();
+    expect(evidence.browser.pipeline.id).toBe(300);
+    expect(evidence.fast.pipeline.id).toBe(300);
+    expect(check.ok).toBe(false);
+    expect(check.message).toContain("pipeline 300");
+    expect(check.message).toContain("screens_chromium is failed");
+    expect(check.message).not.toContain("pipeline 400");
+    expect(stderr).toMatch(/pipeline 400\b/u);
+    expect(stderr).toMatch(/skipped/u);
+  });
+
+  it("is green, standing on the real run, when the idle nightly is in front of a passing real run", async () => {
+    await serve([idleNight(400), passingRun(300)]);
+    const { evidence, check } = await lookup();
+    expect(evidence.browser.pipeline.id).toBe(300);
+    expect(evidence.fast.pipeline.id).toBe(300);
+    expect(check.ok).toBe(true);
+    // Only gate jobs' logs are read: shards included, the classify job never.
+    expect(requests).toContain("GET /jobs/40001/trace");
+    expect(requests).toContain("GET /jobs/40002/trace");
+    expect(requests).not.toContain("GET /jobs/40000/trace");
+  });
+
+  it("reports no pipeline found when only an idle nightly has the tree", async () => {
+    await serve([idleNight(400)]);
+    const { evidence, check } = await lookup();
+    expect(evidence.browser).toBeNull();
+    expect(evidence.fast).toBeNull();
+    expect(check.ok).toBe(false);
+    expect(check.message).toContain("no dev pipeline (nightly or merge request) has the same tree as the source branch");
+  });
+
+  it("passes over a same-tree pipeline where only smoke skipped, for the browser gates", async () => {
+    const skippedSmoke = { id: 400, jobs: gates({ smoke: { log: `${OK_LOG}${SYSTEM_SKIP}\n` } }) };
+    await serve([skippedSmoke, passingRun(300)]);
+    const { evidence, check } = await lookup();
+    expect(evidence.browser.pipeline.id).toBe(300);
+    expect(evidence.fast.pipeline.id).toBe(400);
+    expect(check.ok).toBe(true);
+  });
+
+  it("stops the fast gates counting for a pipeline when one shard of fast skipped", async () => {
+    const skippedShard = { id: 400, jobs: gates({ "fast 2/5": { log: `${OK_LOG}${LANE_SKIP}\n` } }) };
+    await serve([skippedShard, passingRun(300)]);
+    const { evidence } = await lookup();
+    expect(evidence.fast.pipeline.id).toBe(300);
+    expect(evidence.browser.pipeline.id).toBe(400);
+  });
+
+  it.each([
+    ["colour codes around the line", `${OK_LOG}\u001b[0;33m${SYSTEM_SKIP}\u001b[0m\n`],
+    ["a carriage return and a clear-line code before it", `${OK_LOG}\r\u001b[0K\u001b[33;1m${SYSTEM_SKIP}\u001b[0;m\r\n`],
+    ["carriage returns around it", `${OK_LOG}\r${SYSTEM_SKIP}\r\n`],
+  ])("sees a skipped line with %s", async (_label, log) => {
+    await serve([{ id: 400, jobs: gates({ screens_chromium: { log } }) }, passingRun(300)]);
+    const { evidence } = await lookup();
+    expect(evidence.browser.pipeline.id).toBe(300);
+  });
+
+  it("counts a gate job whose log cannot be read as not run, and says so on stderr", async () => {
+    await serve([{ id: 400, jobs: gates({ smoke: { unreadable: true } }) }, passingRun(300)]);
+    const { evidence, stderr } = await lookup();
+    expect(evidence.browser.pipeline.id).toBe(300);
+    expect(stderr).toMatch(/400/u);
+    expect(stderr).toMatch(/log|trace/iu);
+  });
+
+  it("still counts a job that stood on an earlier pass, and a log that only mentions skipped tests", async () => {
+    const standing = "Standing on job 123 from pipeline 456: key abc unchanged";
+    await serve([
+      {
+        id: 400,
+        jobs: gates({
+          screens_chromium: { log: `${OK_LOG}${standing}\n` },
+          smoke: { log: `${OK_LOG}3 tests skipped: not on this platform\n${standing}\n` },
+        }),
+      },
+      failedRun(300),
+    ]);
+    const { evidence } = await lookup();
+    expect(evidence.browser.pipeline.id).toBe(400);
+    expect(evidence.fast.pipeline.id).toBe(400);
+    // The verdict rests on reading the gate logs (GET /jobs/<id>/trace).
+    expect(requests).toContain("GET /jobs/40001/trace");
   });
 });
 

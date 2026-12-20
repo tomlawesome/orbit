@@ -148,6 +148,25 @@ describe("moved", () => {
     expect(seen.tokens.every((token) => token === TOKEN)).toBe(true);
   });
 
+  // #2124: a nightly that did not pass on this commit is no reason to stay idle.
+  it.each(["failed", "running", "pending"])("runs when the last nightly on this very commit is %s, and logs its id and status", async (status) => {
+    const api = await start({ pipelines: [{ id: 90, sha: SHA, status }] });
+    const result = await run(["moved"], base(api));
+    expect(result).toMatchObject({ code: 0, out: "run" });
+    expect(result.err).toMatch(/pipeline 90\b/u);
+    expect(result.err).toContain(status);
+  });
+
+  it("stays idle when the last nightly on this commit passed, whatever older ones did", async () => {
+    const api = await start({
+      pipelines: [
+        { id: 90, sha: SHA, status: "success" },
+        { id: 80, sha: SHA, status: "failed" },
+      ],
+    });
+    expect(await run(["moved"], base(api))).toMatchObject({ code: 0, out: "idle" });
+  });
+
   it("runs when dev has moved, when no nightly has run, and when the last one failed on an older commit", async () => {
     for (const pipelines of [
       [{ id: 90, sha: OTHER_SHA, status: "success" }],
