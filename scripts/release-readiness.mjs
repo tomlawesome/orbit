@@ -33,6 +33,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { plainLog } from "./ci/nightly-browsers.mjs";
 import { parseVersion } from "./calculate-version.mjs";
 import { blockedFromMap, isBlockedStartingRelease, sameBlockedFrom } from "./ci/upgrade-versions.mjs";
 import { EXIT_ONLY_PACKAGE_UPDATES, PACKAGE_UPDATE_MARKER } from "./sidecar-pins.mjs";
@@ -601,10 +602,13 @@ function gitlabApi(repoDir, remote) {
   // for a local run. Never the job token, never printed.
   const token = process.env.ORBIT_REUSE_TOKEN || process.env.GITLAB_TOKEN;
   if (!token) throw new Error("no GitLab credential to read pipelines with (ORBIT_REUSE_TOKEN in CI; GITLAB_TOKEN with read_api locally)");
-  const get = async (path) =>
-    fetchJson(`${base.replace(/\/+$/u, "")}/projects/${project}${path}`, { "PRIVATE-TOKEN": token }, `GitLab API ${path.split("?")[0]}`);
+  const get = async (path, options) =>
+    fetchJson(`${base.replace(/\/+$/u, "")}/projects/${project}${path}`, { "PRIVATE-TOKEN": token }, `GitLab API ${path.split("?")[0]}`, options);
   return { get };
 }
+
+// A gate log is text, not JSON: a larger cap than a JSON reply gets.
+const MAX_TRACE_BYTES = 64 * 1024 * 1024;
 
 const COMMIT_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 
@@ -646,7 +650,10 @@ function browserReach(repoDir, candidateSha, sourceSha) {
  * tree (ref dev, or a merge request into dev): either kind. Different tree:
  * the browser gates only, from a ref-dev pipeline created within
  * EVIDENCE_WINDOW_DAYS whose commit is in the checkout and whose every
- * differing path the browsers cannot reach. Fail closed (#1953 ruling, note
+ * differing path the browsers cannot reach. A gate counts as run only if no
+ * gate job (every shard) has a log line starting `skipped: ` (#2124; the log is
+ * read at /jobs/<id>/trace, ANSI codes and CRs removed); an unreadable log
+ * counts as not run, and stderr names each pipeline passed over. Fail closed (#1953 ruling, note
  * 74840): the first such candidate whose commit is not in the checkout (or
  * whose sha is not a commit id), met before the browser gates are settled, is
  * recorded as `unread` and no later candidate may settle the browser gates;
@@ -669,7 +676,30 @@ async function slowGateEvidence({ repoDir, remote, sourceSha }) {
       if (batch.length < 100) break;
     }
     process.stderr.write(`slow gates: read pipeline ${pipeline.id} (${pipeline.web_url ?? pipeline.sha})\n`);
-    return jobs.map((job) => ({ job: job.name, status: job.status }));
+    return jobs.map((job) => ({ id: job.id, job: job.name, status: job.status }));
+  };
+  // A gate job that printed `skipped: ...` exits 0 and shows as success, but
+  // ran nothing (#2124). Its log is the only place that says so; an unreadable
+  // log counts as not run. Gate jobs only, and only for a pipeline that would
+  // settle a kind.
+  const gatesRan = async (pipeline, jobs, gates) => {
+    if (!ranGates(jobs, gates)) return false;
+    let ran = true;
+    for (const job of jobs.filter((candidate) => gates.includes(jobBase(candidate.job)))) {
+      let trace;
+      try {
+        trace = await api.get(`/jobs/${job.id}/trace`, { text: true, maxBytes: MAX_TRACE_BYTES });
+      } catch (error) {
+        process.stderr.write(`slow gates: pipeline ${pipeline.id} not accepted for ${listed(gates)}: the log of ${job.job} could not be read (${errorText(error)})\n`);
+        ran = false;
+        continue;
+      }
+      if (plainLog(trace).split("\n").some((line) => line.startsWith("skipped: "))) {
+        process.stderr.write(`slow gates: pipeline ${pipeline.id} passed over for ${listed(gates)}: ${job.job} skipped itself\n`);
+        ran = false;
+      }
+    }
+    return ran;
   };
   let browser = null;
   let fast = null;
@@ -690,8 +720,8 @@ async function slowGateEvidence({ repoDir, remote, sourceSha }) {
       // A same-tree pipeline that ran neither kind (an ordinary merge request
       // into dev) is no evidence either way: look further back.
       const jobs = await readJobs(pipeline);
-      if (!browser && !unread && ranGates(jobs, BROWSER_GATES)) browser = { pipeline: ref, match: "exact", unreachable: [], jobs };
-      if (!fast && ranGates(jobs, FAST_GATES)) fast = { pipeline: ref, jobs };
+      if (!browser && !unread && (await gatesRan(pipeline, jobs, BROWSER_GATES))) browser = { pipeline: ref, match: "exact", unreachable: [], jobs };
+      if (!fast && (await gatesRan(pipeline, jobs, FAST_GATES))) fast = { pipeline: ref, jobs };
       continue;
     }
     // A merge-request pipeline runs the branch's own CI file (ADR-0042 section
@@ -710,7 +740,7 @@ async function slowGateEvidence({ repoDir, remote, sourceSha }) {
       continue;
     }
     const jobs = await readJobs(pipeline);
-    if (ranGates(jobs, BROWSER_GATES)) browser = { pipeline: ref, match: "relaxed", unreachable: reach.unreachable, jobs };
+    if (await gatesRan(pipeline, jobs, BROWSER_GATES)) browser = { pipeline: ref, match: "relaxed", unreachable: reach.unreachable, jobs };
   }
   return { browser, fast, rejected, unread };
 }

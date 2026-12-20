@@ -420,8 +420,8 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
       pipeline.jobs.map((job, index) => ({ id: pipeline.id * 100 + index, name: job.name, status: job.status ?? "success", spec: job }));
     server = createServer((request, response) => {
       const url = new URL(request.url, "http://localhost");
-      requests.push(`${request.method} ${url.pathname}`);
       const path = url.pathname.replace("/api/v4/projects/49", "");
+      requests.push(`${request.method} ${path}`);
       const json = (body, status = 200) => {
         response.writeHead(status, { "content-type": "application/json" });
         response.end(JSON.stringify(body));

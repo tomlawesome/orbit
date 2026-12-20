@@ -258,7 +258,7 @@ describe("containsTarget", () => {
 describe("slowGates (GitLab API stubbed)", () => {
   const GREEN = ["screens_chromium", "smoke", "fast", "fast_coverage"].map((job) => ({ name: job, status: "success" }));
   const FAST_ONLY = ["fast 1/5", "fast 2/5", "fast 3/5", "fast 4/5", "fast 5/5", "fast_coverage"].map((job) => ({ name: job, status: "success" }));
-  const asJobs = (list) => list.map(({ name, status }) => ({ job: name, status }));
+  const asJobs = (list) => list.map(({ name, status }) => ({ id: expect.any(Number), job: name, status }));
   const urlOf = (id) => `https://gitlab.example.test/p/${id}`;
   // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   const hoursAgo = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -300,8 +300,11 @@ describe("slowGates (GitLab API stubbed)", () => {
         const jobs = /^\/pipelines\/(\d+)\/jobs$/u.exec(path);
         if (jobs) {
           const found = [...pipelines, ...mrPipelines].find((p) => String(p.id) === jobs[1]);
-          return reply(url.searchParams.get("page") === "1" ? (found?.jobs ?? []) : []);
+          const listed = (found?.jobs ?? []).map((job, index) => ({ id: Number(jobs[1]) * 100 + index, ...job }));
+          return reply(url.searchParams.get("page") === "1" ? listed : []);
         }
+        // A gate job's log (#2124): these stubs' jobs never skipped themselves.
+        if (/^\/jobs\/\d+\/trace$/u.test(path)) return { ok: true, status: 200, text: async () => "Running with the runner\nall good\n" };
         return { ok: false, status: 404, json: async () => ({}) };
       }),
     );

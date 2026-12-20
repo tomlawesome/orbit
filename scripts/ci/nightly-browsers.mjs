@@ -7,8 +7,10 @@
  *            or `main` is running or pending (#1546: a promotion and a nightly
  *            on the same runner double each other's time, and the promotion
  *            is the one that matters); `idle` when the last nightly pipeline
- *            that ran the browsers did so on this very commit (a night that
- *            yielded or sat idle is not counted); otherwise `run`. Any doubt
+ *            that ran the browsers did so on this very commit and passed (a
+ *            night that yielded or sat idle is not counted; a last night
+ *            on this commit that failed, or has not finished, gives `run`,
+ *            #2124); otherwise `run`. Any doubt
  *            prints `run`:
  *            a night that tests twice costs minutes, a night that wrongly
  *            skips costs a day's coverage.
@@ -132,7 +134,7 @@ export async function nightlyPipelines({ base, projectId, options, sha, skipId, 
   return found;
 }
 
-const plainLog = (trace) => String(trace).replace(/\u001b\[[0-9;]*[A-Za-z]/gu, "").replace(/\r/gu, "");
+export const plainLog = (trace) => String(trace).replace(/\u001b\[[0-9;]*[A-Za-z]/gu, "").replace(/\r/gu, "");
 
 /* The verdict classify prints. The next night reads it back: a night that
  * yielded to a promotion, or sat idle, ran classify and nothing else yet
@@ -179,7 +181,8 @@ export async function promotionInFlight({ base, projectId, options, skipId, now 
 
 /*
  * `yield` while a promotion is in flight; else `idle` when the newest earlier
- * nightly ran on this commit; else `run`.
+ * nightly ran on this commit and its status is `success`; else `run` (#2124:
+ * a failed or unfinished run on this commit is not a reason to skip).
  */
 export async function moved({ base, projectId, pipelineId, sha, token, fetchImpl = fetch, log = () => {} }) {
   const options = { token, fetchImpl };
@@ -202,6 +205,10 @@ export async function moved({ base, projectId, pipelineId, sha, token, fetchImpl
   const [last] = nightlies;
   if (!last) {
     log("no earlier nightly run: running");
+    return "run";
+  }
+  if (last.sha === sha && last.status !== "success") {
+    log(`the last nightly on ${sha.slice(0, 12)}, pipeline ${last.id}, did not pass (status ${last.status}): running`);
     return "run";
   }
   if (last.sha === sha) {
