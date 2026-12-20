@@ -417,7 +417,7 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
   async function serve(pipelines) {
     requests = [];
     const jobsOf = (pipeline) =>
-      pipeline.jobs.map((job, index) => ({ id: pipeline.id * 100 + index, name: job.name, status: job.status ?? "success", spec: job }));
+      pipeline.jobs.map((job, index) => ({ id: pipeline.id * 100 + index, name: job.name, status: job.status ?? "success", allow_failure: job.allow_failure, spec: job }));
     server = createServer((request, response) => {
       const url = new URL(request.url, "http://localhost");
       const path = url.pathname.replace("/api/v4/projects/49", "");
@@ -443,7 +443,7 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
       const listing = /^\/pipelines\/(\d+)\/jobs$/u.exec(path);
       if (listing) {
         const pipeline = pipelines.find((candidate) => candidate.id === Number(listing[1]));
-        return json(pipeline ? jobsOf(pipeline).map(({ id, name, status }) => ({ id, name, status })) : []);
+        return json(pipeline ? jobsOf(pipeline).map(({ id, name, status, allow_failure }) => ({ id, name, status, allow_failure })) : []);
       }
       const trace = /^\/jobs\/(\d+)\/trace$/u.exec(path);
       if (trace) {
@@ -584,6 +584,52 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
     expect(evidence.fast.pipeline.id).toBe(400);
     // The verdict rests on reading the gate logs (GET /jobs/<id>/trace).
     expect(requests).toContain("GET /jobs/40001/trace");
+  });
+
+  // #2129: GitLab reports a job that ended with an allowed exit code (3, the
+  // quarantined fidelity checks) as status failed with allow_failure true.
+  describe("a quarantined-only failure (#2129)", () => {
+    const quarantined = { status: "failed", allow_failure: true };
+    const checkFor = async (overrides, extra = []) => {
+      await serve([{ id: 300, jobs: [...gates(overrides), ...extra] }]);
+      return (await lookup()).check;
+    };
+
+    it.each(["screens_chromium", "smoke"])("counts %s as passed, naming the quarantined failure, when it failed with allow_failure true", async (gate) => {
+      const result = await checkFor({ [gate]: quarantined });
+      expect(result.ok).toBe(true);
+      expect(result.message).toContain(gate);
+      expect(result.message).toMatch(/quarantine/iu);
+    });
+
+    it.each([
+      ["screens_chromium", { status: "failed", allow_failure: false }],
+      ["screens_chromium", { status: "failed" }],
+      ["smoke", { status: "failed", allow_failure: false }],
+      ["smoke", { status: "failed" }],
+    ])("stays red for %s failed with %j", async (gate, spec) => {
+      const result = await checkFor({ [gate]: spec });
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain(`${gate} is failed`);
+    });
+
+    it("stays red when one fast shard failed with allow_failure true (only the browser gates have a quarantine exit)", async () => {
+      const result = await checkFor({ "fast 2/5": quarantined });
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("fast is failed");
+    });
+
+    it("does not report a rig_* job that failed with allow_failure true", async () => {
+      const result = await checkFor({}, [{ name: "rig_desktop", ...quarantined }]);
+      expect(result.ok).toBe(true);
+      expect(result.message).not.toContain("rig_desktop failed");
+    });
+
+    it("still reports a rig_* job that failed without allow_failure", async () => {
+      const result = await checkFor({}, [{ name: "rig_desktop", status: "failed" }]);
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("rig_desktop failed");
+    });
   });
 });
 
