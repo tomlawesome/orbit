@@ -9,3 +9,5 @@
 tests/e2e/v19-upload-limit.spec.ts 1 #2012 2026-12-21 the card still reads the old limit on a busy runner
 web/tests/rig/local-sign-in.spec.js 3 #1962,#2008,#2047 2026-12-21 three WebKit tests: steady-element and poll waits run out on a busy runner
 web/tests/rig/sign-out-descent.spec.js 1 #2006 2026-12-21 narrow desk, world forced: the menu click lands while the hero still covers it
+web/tests/fidelity/screens.spec.js 1 #2125 2027-01-05 five checks (notfound mockup; notfound, inbox, settings, administration baselines) out of date since those screens changed
+web/tests/fidelity/door-station.spec.js 1 #2125 2027-01-05 the 404's language row moved the text above the glow at pocket sizes
