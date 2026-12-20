@@ -144,6 +144,21 @@ fail() { printf 'promote-stable: %s\n' "$1" >&2; exit 1; }
 : "${CI_REGISTRY_USER:?CI_REGISTRY_USER is not set; this script must run inside a GitLab CI job}"
 : "${CI_REGISTRY_PASSWORD:?CI_REGISTRY_PASSWORD is not set; this script must run inside a GitLab CI job}"
 : "${CI_REGISTRY_IMAGE:?CI_REGISTRY_IMAGE is not set; this script must run inside a GitLab CI job}"
+
+# #2042: in CI, refuse steering inputs (the sudo env_reset pattern: a privileged
+# step refuses inputs not on its allowlist). Set-but-empty counts; values are
+# never printed.
+if [[ -n "${GITLAB_CI:-}" ]]; then
+  steering=()
+  while IFS= read -r v; do steering+=("$v"); done < <(
+    compgen -v PROMOTE_ || true
+    compgen -v ORBIT_PROMOTE_ || true
+    [[ -z "${GHCR_IMAGE+x}" ]] || echo GHCR_IMAGE
+    [[ -z "${GIT_REMOTE+x}" ]] || echo GIT_REMOTE
+  )
+  ((${#steering[@]} == 0)) ||
+    fail "refusing override variables in CI: ${steering[*]} (#2042)"
+fi
 : "${GHCR_PUBLISH_TOKEN:?GHCR_PUBLISH_TOKEN is not set. Create a GHCR token scoped only to write:packages and set it as a masked CI/CD variable (docs/releasing.md).}"
 : "${GITLAB_RELEASE_TOKEN:?GITLAB_RELEASE_TOKEN is not set. Create a project access token (Maintainer, scope: api) named release-tagging and set it as a masked CI/CD variable (docs/releasing.md).}"
 
