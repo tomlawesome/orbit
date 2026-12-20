@@ -189,7 +189,13 @@ const pipeline = read(PIPELINE);
 const fc = /^fast_coverage:\n((?: .*\n|\n)*)/m.exec(pipeline);
 if (!fc) problems.push(`${PIPELINE}: no fast_coverage job`);
 else {
-  const needs = [...fc[1].matchAll(/^ {4}- job: "?(test:node:[^"\s]+)"?$/gm)].map((m) => m[1]).sort();
+  // every need that names a chunk or a test job (classify and the hotfix gate
+  // are not); a need on a chunk that writes no blob is as wrong as a missing one
+  const chunkNames = new Set(plans.map((p) => p.name));
+  const needs = [...fc[1].matchAll(/^ {4}- (?:job: |\{ ?job: )"?([^",\s}]+)"?/gm)]
+    .map((m) => m[1])
+    .filter((n) => chunkNames.has(n) || n.startsWith("test:"))
+    .sort();
   const missing = coverageChunks.filter((n) => !needs.includes(n));
   const extra = needs.filter((n) => !coverageChunks.includes(n));
   for (const n of missing) problems.push(`${PIPELINE}: fast_coverage does not need ${n}, which writes a coverage blob`);

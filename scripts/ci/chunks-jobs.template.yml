@@ -58,7 +58,7 @@ default:
   tags: [big]
   retry:
     max: 2
-    when: [runner_system_failure, stuck_or_timeout_failure]
+    when: [runner_system_failure, stuck_or_timeout_failure, scheduler_failure]
 
 # The rules each kind keeps from the job it replaces (allowed in step 1).
 .chunk_rules:
@@ -239,7 +239,7 @@ default:
   timeout: 30m
   retry:
     max: 2
-    when: [runner_system_failure, stuck_or_timeout_failure]
+    when: [runner_system_failure, stuck_or_timeout_failure, scheduler_failure]
   variables:
     COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
     # Beside the project directory, so `node` can read the pnpm root activated.
