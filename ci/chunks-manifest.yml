@@ -3751,7 +3751,7 @@ chunks:
     tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
     release: true
     always: false
-  # 23 files, ~9.6 min wall
+  # 24 files, ~9.6 min wall
   "test:integration:auth":
     tests:
       paths:
@@ -3760,6 +3760,7 @@ chunks:
         - "tests/integration/admin-own-address-1900.test.ts"
         - "tests/integration/admin-set-address-1869.test.ts"
         - "tests/integration/admin-set-administrator-1633.test.ts"
+        - "tests/integration/admin-setup-link-ends-2131.test.ts"
         - "tests/integration/admin-user-list-cap.test.ts"
         - "tests/integration/administrator-gate.test.ts"
         - "tests/integration/auth-session-contracts.test.ts"
