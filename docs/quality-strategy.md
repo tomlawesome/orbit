@@ -144,12 +144,14 @@ need a Docker daemon, which `fast_docker` ran) and the integration chunks
 admitted chunk runs all of its files on every pipeline it runs in, merge
 requests included. The merge-request narrowing (`vitest run --changed`
 against the merge base, with the tiers of `scripts/ci/changed-test-tier.sh`,
-#1934) and the reuse of an earlier run's evidence are not carried over to
-the chunks yet (#2128); the plan (step 3) skips a chunk when none of its
-inputs changed. Those inputs are the import closure of its tests plus what
-a `// chunk-inputs:` line declares, so a test that reads a changed file
-without importing it (a fixture, a script run as a process) is named there
-rather than left to the `dev` push, the accepted gap of the old `--changed`
+#1934) is not carried over to the chunks yet (#2128). Each chunk does reuse
+an earlier run's evidence, through the merge-request reuse gate, and writes
+its own; `fast_coverage` fetches the coverage of a chunk that was reused.
+The plan job (step 3) is not built yet; it is meant to skip a chunk when none
+of its inputs changed. Those inputs would be the import closure of its tests
+plus what a `// chunk-inputs:` line declares, so a test that reads a changed
+file without importing it (a fixture, a script run as a process) would be
+named there rather than left to the `dev` push, the accepted gap of the old `--changed`
 run.
 
 Coverage cannot prove authorization, concurrency, provider behaviour,
@@ -274,7 +276,7 @@ limit and per-job cap are set in its `config.toml` on that host, not here:
 | Tag | Jobs at once | Per job | Used for |
 |---|---|---|---|
 | `big` (gitlab-runners-01) | 2 | 8 CPUs, 18 GB | the default lane: the node chunk jobs (`test:node:*`), `sidecar_images`, `build_launcher` |
-| `light` | 4 | 6 CPUs, 6 GB | the quick policy jobs, the rig (`rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `pocket_measure`; three workers each (the film and the WebKit phone rig run one), `ORBIT_RIG_WORKERS`), `integration` |
+| `light` | 4 | 6 CPUs, 6 GB | the quick policy jobs, the rig (`rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `pocket_measure`; three workers each (the film and the WebKit phone rig run one), `ORBIT_RIG_WORKERS`), the `test:integration:*` chunks |
 | `orbit-build` (runner 8) | 2 | 8 CPUs, 16 GB | privileged; every job needing a Docker daemon (`.privileged_runner`, #811): the image build, the browser suites and the other stack jobs |
 | `docker` | 2 | 8 CPUs, 18 GB | the sibling projects' Docker jobs |
 | `orbit-signing` and the publish runners | 1 each | | `sign_evidence`, `publish_channel`, `promote_stable` |
@@ -614,7 +616,8 @@ ordered layer content hashes, excluding the final per-commit stamp layer
 (`scripts/ci/image-content-id.sh`). `classify` computes and looks up the
 evidence for the source-keyed jobs (`fast_checks`, `fidelity`) before
 anything is built; the chunk jobs that replaced `fast`, `fast_docker` and
-`integration` are not reuse candidates yet (#2128) and run in full; `build_image`
+`integration` reuse evidence through the merge-request reuse gate, each keyed on
+the whole tree (#2128), and write their own; `build_image`
 finishes the six image jobs' keys once it has the content ID and looks those
 up too (`scripts/ci/reuse-lookup.mjs`). Where a lookup finds a passing run on
 the same key, the job stands on it and stops; where it does not, it runs.
@@ -653,8 +656,7 @@ Vitest run, whose static half went to `fast_checks` in #1831), `fast_docker`
 - `test:node:docker` runs on the privileged `orbit-build` lane, as
   `fast_docker` did, the suites confirmed (by running them with `docker`
   absent from PATH, `big`'s real condition) to need the Docker binary or a
-  daemon: `src/lib/install-script-adapters.test.ts` (a real `docker build`),
-  `src/lib/recovery-bundle.parity.test.ts` and
+  daemon: `src/lib/recovery-bundle.parity.test.ts` and
   `scripts/test-e2e-local-reuse.test.mjs` (#947), which spawn scripts that
   gate on `docker`, `scripts/app-memory-limit-contract.test.mjs` (#1429) and
   `scripts/dev/test-bed-compose.test.mjs` (#1158, #1445, #1642), which render
@@ -664,8 +666,8 @@ Vitest run, whose static half went to `fast_checks` in #1831), `fast_docker`
 
 `fast_checks` runs type-check, lint, the web build and the render proof and
 publishes `web/build/`. Every check runs in exactly one job. No chunk narrows
-to the changed tests or stands on an earlier run yet (#2128): each admitted
-chunk runs its files in full.
+to the changed tests yet (#2128): each admitted chunk runs its files in full,
+unless the reuse gate lets it stand on an earlier pass of itself.
 
 The acceptance stage waits for `fast_checks`, `test:node:docker` and
 `fast_coverage` (which needs every node chunk that writes coverage), so a red
