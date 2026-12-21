@@ -33,7 +33,8 @@
 //     matches nothing is an error.
 //
 //  7. every word of a string literal (any length, any number of lines) is read
-//     as in 2, with the part after `=` of a `--name=path` word; a template
+//     as in 2, with the part after `=` of a `--name=path` word, and without a
+//     `:line` or `:line:column` ending; a template
 //     with `${...}` takes the root or the file's directory for leading
 //     substitutions, and every tracked file matching the text around a later
 //     one (only when the text before holds a `/` and names a tracked directory);
@@ -497,6 +498,7 @@ function wordPaths(w, fdir) {
   const eq = w.indexOf("=");
   if (eq >= 0) forms.add(w.slice(eq + 1));
   for (const x of [...forms]) forms.add(x.replace(/^[(\[{]+/, "").replace(/[.,;:)\]}]+$/, ""));
+  for (const x of [...forms]) forms.add(x.replace(/(?::\d+){1,2}$/, "")); // path:line, path:line:column
   return [...forms].flatMap((x) => candidates(x, fdir));
 }
 // Rule 14, a substitution after text: every tracked file whose path starts with

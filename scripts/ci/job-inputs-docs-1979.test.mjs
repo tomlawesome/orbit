@@ -150,6 +150,8 @@ const NAMED_NOT_READ = [
 const root = new URL("../../", import.meta.url);
 const repoPath = (path) => new URL(path, root);
 
+// `vitest list` finds these files, so no literal names them (#2128).
+// chunk-inputs: scripts/**/*.test.mjs scripts/**/*.test.ts src/**/*.test.ts tests/support/**/*.test.ts tests/unit/**/*.test.js tests/unit/**/*.test.mjs tests/unit/**/*.test.ts vitest.config.ts scripts/test-backend.sh
 function fastTestFiles() {
   const listed = execFileSync("npx", ["vitest", "list", "--filesOnly", "--project", "default"], {
     cwd: root,
