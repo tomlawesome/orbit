@@ -187,7 +187,7 @@ function checkUpgradeMatrix(state) {
 }
 
 const NO_SLOW_GATES_PIPELINE =
-  "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, fast and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly) on this exact commit, then re-run this check";
+  "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, the test chunks and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly) on this exact commit, then re-run this check";
 
 // A parallel job is named "name i/n"; every shard counts.
 const jobBase = (name) => String(name).replace(/ \d+\/\d+$/u, "");
@@ -281,7 +281,7 @@ function checkSlowGates(gates) {
     return { ok: false, message: parts.join(". ") };
   }
   if (browser.match === "exact") {
-    return { ok: true, message: "screens_chromium, smoke, fast and fast_coverage are green on a dev pipeline with this tree" };
+    return { ok: true, message: "screens_chromium, smoke, the test chunks and fast_coverage are green on a dev pipeline with this tree" };
   }
   const paths = Array.isArray(browser.unreachable) ? browser.unreachable : [];
   return {
