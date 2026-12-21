@@ -558,50 +558,6 @@
     {
       "kind": "stale-package",
       "image": "apache/tika:4.2.0-2-full",
-      "package": "libgssapi-krb5-2",
-      "installedVersion": "1.22.1-2ubuntu4.1",
-      "availableVersion": "1.22.1-2ubuntu4.3",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libgssapi-krb5-2 1.22.1-2ubuntu4.3; the pin is the newest build of the tag (checked 2026-11-26). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "apache/tika:4.2.0-2-full",
-      "package": "libkrb5-3",
-      "installedVersion": "1.22.1-2ubuntu4.1",
-      "availableVersion": "1.22.1-2ubuntu4.3",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libkrb5-3 1.22.1-2ubuntu4.3; the pin is the newest build of the tag (checked 2026-11-26). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "apache/tika:4.2.0-2-full",
-      "package": "libkrb5support0",
-      "installedVersion": "1.22.1-2ubuntu4.1",
-      "availableVersion": "1.22.1-2ubuntu4.3",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libkrb5support0 1.22.1-2ubuntu4.3; the pin is the newest build of the tag (checked 2026-11-26). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "apache/tika:4.2.0-2-full",
-      "package": "libk5crypto3",
-      "installedVersion": "1.22.1-2ubuntu4.1",
-      "availableVersion": "1.22.1-2ubuntu4.3",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libk5crypto3 1.22.1-2ubuntu4.3; the pin is the newest build of the tag (checked 2026-11-26). Owner decisions 89a and 114a: named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "apache/tika:4.2.0-2-full",
       "package": "python3-jwt",
       "installedVersion": "2.10.1-4ubuntu1.4",
       "availableVersion": "2.10.1-4ubuntu1.5",
