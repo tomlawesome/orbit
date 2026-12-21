@@ -1692,13 +1692,14 @@ function measuredOrRefused(measurement: () => number, reason: string): number {
 /**
  * `orbit update --measure --dir <deployment>` (#1986, the note "measuring
  * becomes its own step"): run by install.sh as a second compose one-off on
- * orbit-app, from the new image, after a ready preflight and with no time
- * limit. Measures what the update's backup needs room for, as the restore
+ * orbit-app, from the new image, after a ready preflight; no total time
+ * limit (the installer stops it after its stall time without a new line). Measures what the update's backup needs room for, as the restore
  * capacity check measures it, in a read-only session; a document folder it
  * cannot read fails the measurement, never shortens it. stdout, each line as
  * it is decided (a pipe write is synchronous on Linux, so progress is out
  * while the walk runs): `update-measure: database`, `update-measure: documents
- * entries=<n>` as the walk moves, then `update-measure: sizes database=<bytes>
+ * entries=0` once the database size is read (#2033), `update-measure:
+ * documents entries=<n>` as the walk moves, then `update-measure: sizes database=<bytes>
  * documents=<bytes>` (exit 0). A failed measurement exits 1 with a bounded
  * reason and no sizes line.
  */

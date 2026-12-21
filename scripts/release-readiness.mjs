@@ -33,6 +33,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { plainLog } from "./ci/nightly-browsers.mjs";
 import { parseVersion } from "./calculate-version.mjs";
 import { blockedFromMap, isBlockedStartingRelease, sameBlockedFrom } from "./ci/upgrade-versions.mjs";
 import { EXIT_ONLY_PACKAGE_UPDATES, PACKAGE_UPDATE_MARKER } from "./sidecar-pins.mjs";
@@ -85,6 +86,10 @@ export { FETCH_TIMEOUT_MS, MAX_JSON_BYTES, fetchJson };
 // The GitHub mirror whose owner holds GHCR's image and the handoff repository.
 export const GITHUB_REPOSITORY = "tomlawesome/orbit";
 export const EVIDENCE_WINDOW_DAYS = 7;
+// How far back slow-gates evidence is listed (#2122): pages of this size, up
+// to the cap per list, stopping at the first page that reaches past the window.
+export const PIPELINE_PAGE_SIZE = 100;
+export const PIPELINE_LIST_CAP = 200;
 export const GUIDE_PATH = "docs/releasing.md";
 export const RECORD_DIR = "docs/releases";
 export const GUIDE_CHANGED = "guide changed; re-read docs/releasing.md and regenerate the record";
@@ -187,7 +192,7 @@ function checkUpgradeMatrix(state) {
 }
 
 const NO_SLOW_GATES_PIPELINE =
-  "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, the test chunks and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly) on this exact commit, then re-run this check";
+  "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, the test chunks and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly, or put `Cut: release` on the landing) on this exact commit, then re-run this check";
 
 // A parallel job is named "name i/n"; every shard counts.
 const jobBase = (name) => String(name).replace(/ \d+\/\d+$/u, "");
@@ -205,20 +210,28 @@ function isSettled(value) {
   );
 }
 
-/** What is wrong with the gates on one settled pipeline, as short phrases. */
-function gateProblems(jobs, gates, { rig }) {
+/**
+ * What is wrong with the gates on one settled pipeline, as short phrases. With
+ * `rig` (the browser gates) a job that failed with allow_failure true, the
+ * quarantine exit (#2129), counts as passed and is named in `quarantined`.
+ */
+function gateProblems(jobs, gates, { rig }, quarantined = []) {
   const problems = [];
+  const quarantine = (job) => rig && job.status === "failed" && job.allow_failure === true;
   for (const gate of gates) {
     const runs = jobs.filter((job) => jobBase(job.job) === gate);
     if (runs.length === 0) problems.push(`${gate} did not run`);
     else {
-      const bad = runs.filter((job) => job.status !== "success");
+      quarantined.push(...runs.filter(quarantine).map((job) => job.job));
+      const bad = runs.filter((job) => job.status !== "success" && !quarantine(job));
       if (bad.length > 0) problems.push(`${gate} is ${[...new Set(bad.map((job) => job.status))].join("/")}`);
     }
   }
   if (rig) {
     for (const job of jobs) {
-      if (/^rig_/u.test(jobBase(job.job)) && job.status === "failed") problems.push(`${job.job} failed`);
+      if (!/^rig_/u.test(jobBase(job.job)) || job.status !== "failed") continue;
+      if (quarantine(job)) quarantined.push(job.job);
+      else problems.push(`${job.job} failed`);
     }
   }
   return problems;
@@ -255,8 +268,9 @@ function checkSlowGates(gates) {
   }
 
   const failures = [];
+  const quarantined = [];
   if (browser) {
-    const problems = gateProblems(browser.jobs, BROWSER_GATES, { rig: true });
+    const problems = gateProblems(browser.jobs, BROWSER_GATES, { rig: true }, quarantined);
     if (problems.length > 0) failures.push(`${pipelineText(browser.pipeline)}, accepted for ${listed(BROWSER_GATES)}, is not green: ${problems.join(", ")}`);
   }
   if (fast) {
@@ -268,7 +282,7 @@ function checkSlowGates(gates) {
     unproven.push(
       unreadText
         ? `${listed(BROWSER_GATES)} are unproven: ${unreadText}${rejectedText ? `; ${rejectedText}` : ""}`
-        : `${listed(BROWSER_GATES)} are unproven: no dev pipeline has this tree, or an earlier one from the last ${EVIDENCE_WINDOW_DAYS} days differing only in paths the browsers cannot reach (ADR-0050), and ran them; run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly)${rejectedText ? `; ${rejectedText}` : ""}`,
+        : `${listed(BROWSER_GATES)} are unproven: no dev pipeline has this tree, or an earlier one from the last ${EVIDENCE_WINDOW_DAYS} days differing only in paths the browsers cannot reach (ADR-0050), and ran them; run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly, or put \`Cut: release\` on the landing)${rejectedText ? `; ${rejectedText}` : ""}`,
     );
   }
   if (!fast) {
@@ -280,13 +294,14 @@ function checkSlowGates(gates) {
     if (unproven.length > 0) parts.push(`${unproven.join("; ")}, then re-run this check`);
     return { ok: false, message: parts.join(". ") };
   }
+  const quarantineNote = quarantined.length > 0 ? `; ${[...new Set(quarantined)].join(", ")} passed with quarantined failures (allow_failure)` : "";
   if (browser.match === "exact") {
-    return { ok: true, message: "screens_chromium, smoke, the test chunks and fast_coverage are green on a dev pipeline with this tree" };
+    return { ok: true, message: `screens_chromium, smoke, the test chunks and fast_coverage are green on a dev pipeline with this tree${quarantineNote}` };
   }
   const paths = Array.isArray(browser.unreachable) ? browser.unreachable : [];
   return {
     ok: true,
-    message: `${listed(BROWSER_GATES)} are green on the earlier dev ${pipelineText(browser.pipeline)} at ${browser.pipeline.sha}, whose tree differs from this one only in paths the browsers cannot reach (ADR-0050): ${paths.join(", ")}; ${listed(FAST_GATES)} are green on dev ${pipelineText(fast.pipeline)} with this tree`,
+    message: `${listed(BROWSER_GATES)} are green on the earlier ${browser.mergeRequest === true ? "merge request pipeline into dev, " : "dev "}${pipelineText(browser.pipeline)} at ${browser.pipeline.sha}, whose tree differs from this one only in paths the browsers cannot reach (ADR-0050): ${paths.join(", ")}; ${listed(FAST_GATES)} are green on dev ${pipelineText(fast.pipeline)} with this tree${quarantineNote}`,
   };
 }
 
@@ -607,10 +622,14 @@ function gitlabApi(repoDir, remote) {
   // for a local run. Never the job token, never printed.
   const token = process.env.ORBIT_REUSE_TOKEN || process.env.GITLAB_TOKEN;
   if (!token) throw new Error("no GitLab credential to read pipelines with (ORBIT_REUSE_TOKEN in CI; GITLAB_TOKEN with read_api locally)");
-  const get = async (path) =>
-    fetchJson(`${base.replace(/\/+$/u, "")}/projects/${project}${path}`, { "PRIVATE-TOKEN": token }, `GitLab API ${path.split("?")[0]}`);
+  const get = async (path, options) =>
+    fetchJson(`${base.replace(/\/+$/u, "")}/projects/${project}${path}`, { "PRIVATE-TOKEN": token }, `GitLab API ${path.split("?")[0]}`, options);
   return { get };
 }
+
+// A gate log is text, not JSON: a larger cap than a JSON reply gets.
+const MAX_TRACE_BYTES = 64 * 1024 * 1024;
+const TRACE_TIMEOUT_MS = 120 * 1000;
 
 const COMMIT_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 
@@ -650,9 +669,15 @@ function browserReach(repoDir, candidateSha, sourceSha) {
  * pipelines, newest first, each kind of gate settled by the first pipeline
  * that ran it and whose tree that kind cannot tell from the source's. Same
  * tree (ref dev, or a merge request into dev): either kind. Different tree:
- * the browser gates only, from a ref-dev pipeline created within
- * EVIDENCE_WINDOW_DAYS whose commit is in the checkout and whose every
- * differing path the browsers cannot reach. Fail closed (#1953 ruling, note
+ * the browser gates only, from a ref-dev pipeline, or a merge-request pipeline
+ * into dev whose commit is an ancestor of the source (ADR-0051, #2122),
+ * created within EVIDENCE_WINDOW_DAYS whose commit is in the checkout and
+ * whose every differing path the browsers cannot reach. Both lists are read
+ * back over the window, up to PIPELINE_LIST_CAP each. A gate counts as run only if no
+ * gate job (every shard) has a log line starting `skipped: ` (#2124; the log is
+ * read at /jobs/<id>/trace; plainLog removes ANSI codes, CRs and GitLab's
+ * per-line timestamp prefix); an unreadable log
+ * counts as not run, and stderr names each pipeline passed over. Fail closed (#1953 ruling, note
  * 74840): the first such candidate whose commit is not in the checkout (or
  * whose sha is not a commit id), met before the browser gates are settled, is
  * recorded as `unread` and no later candidate may settle the browser gates;
@@ -661,10 +686,18 @@ function browserReach(repoDir, candidateSha, sourceSha) {
  */
 async function slowGateEvidence({ repoDir, remote, sourceSha }) {
   const api = gitlabApi(repoDir, remote);
-  const [onDev, onMergeRequests] = await Promise.all([
-    api.get("/pipelines?ref=dev&order_by=id&sort=desc&per_page=40"),
-    api.get("/pipelines?source=merge_request_event&order_by=id&sort=desc&per_page=40"),
-  ]);
+  // Each list back over the whole window (#2122): page until a pipeline is
+  // older than EVIDENCE_WINDOW_DAYS, at most PIPELINE_LIST_CAP per list.
+  const recent = async (query) => {
+    const pipelines = [];
+    for (let page = 1; pipelines.length < PIPELINE_LIST_CAP; page += 1) {
+      const batch = await api.get(`/pipelines?${query}&order_by=id&sort=desc&per_page=${PIPELINE_PAGE_SIZE}&page=${page}`);
+      pipelines.push(...batch);
+      if (batch.length < PIPELINE_PAGE_SIZE || batch.some((pipeline) => !(daysSince(pipeline.created_at) <= EVIDENCE_WINDOW_DAYS))) break;
+    }
+    return pipelines.slice(0, PIPELINE_LIST_CAP);
+  };
+  const [onDev, onMergeRequests] = await Promise.all([recent("ref=dev"), recent("source=merge_request_event")]);
   const candidates = [...onDev, ...onMergeRequests].sort((a, b) => b.id - a.id);
   const targets = new Map();
   const readJobs = async (pipeline) => {
@@ -675,7 +708,30 @@ async function slowGateEvidence({ repoDir, remote, sourceSha }) {
       if (batch.length < 100) break;
     }
     process.stderr.write(`slow gates: read pipeline ${pipeline.id} (${pipeline.web_url ?? pipeline.sha})\n`);
-    return jobs.map((job) => ({ job: job.name, status: job.status }));
+    return jobs.map((job) => ({ id: job.id, job: job.name, status: job.status, allow_failure: job.allow_failure }));
+  };
+  // A gate job that printed `skipped: ...` exits 0 and shows as success, but
+  // ran nothing (#2124). Its log is the only place that says so; an unreadable
+  // log counts as not run. Gate jobs only, and only for a pipeline that would
+  // settle a kind.
+  const gatesRan = async (pipeline, jobs, gates) => {
+    if (!ranGates(jobs, gates)) return false;
+    let ran = true;
+    for (const job of jobs.filter((candidate) => gates.includes(jobBase(candidate.job)))) {
+      let trace;
+      try {
+        trace = await api.get(`/jobs/${job.id}/trace`, { text: true, maxBytes: MAX_TRACE_BYTES, timeoutMs: TRACE_TIMEOUT_MS });
+      } catch (error) {
+        process.stderr.write(`slow gates: pipeline ${pipeline.id} not accepted for ${listed(gates)}: the log of ${job.job} could not be read (${errorText(error)})\n`);
+        ran = false;
+        continue;
+      }
+      if (plainLog(trace).split("\n").some((line) => line.startsWith("skipped: "))) {
+        process.stderr.write(`slow gates: pipeline ${pipeline.id} passed over for ${listed(gates)}: ${job.job} skipped itself\n`);
+        ran = false;
+      }
+    }
+    return ran;
   };
   let browser = null;
   let fast = null;
@@ -696,14 +752,21 @@ async function slowGateEvidence({ repoDir, remote, sourceSha }) {
       // A same-tree pipeline that ran neither kind (an ordinary merge request
       // into dev) is no evidence either way: look further back.
       const jobs = await readJobs(pipeline);
-      if (!browser && !unread && ranGates(jobs, BROWSER_GATES)) browser = { pipeline: ref, match: "exact", unreachable: [], jobs };
-      if (!fast && ranGates(jobs, FAST_GATES)) fast = { pipeline: ref, jobs };
+      if (!browser && !unread && (await gatesRan(pipeline, jobs, BROWSER_GATES))) browser = { pipeline: ref, match: "exact", unreachable: [], jobs };
+      if (!fast && (await gatesRan(pipeline, jobs, FAST_GATES))) fast = { pipeline: ref, jobs };
       continue;
     }
-    // A merge-request pipeline runs the branch's own CI file (ADR-0042 section
-    // 1), so only a pipeline on dev itself counts for the relaxed match.
-    if (browser || unread || mr) continue;
+    // A merge-request pipeline into dev counts for the relaxed match only when
+    // its commit is an ancestor of the source (ADR-0051, amending ADR-0050
+    // decision 2): a landing that reached the source, not a branch that never
+    // did. It ran the branch's own CI file (ADR-0042 section 1), but every
+    // differing path must be browser-unreachable, and `.gitlab-ci.yml` and
+    // scripts/ci/** never are, so it ran the source's pipeline definition. A
+    // commit the checkout lacks is no ancestor it can show: passed over
+    // silently, as before, not `unread`.
+    if (browser || unread) continue;
     if (!(daysSince(pipeline.created_at) <= EVIDENCE_WINDOW_DAYS)) continue;
+    if (mr && !(COMMIT_SHA.test(String(pipeline.sha)) && gitSucceeds(repoDir, ["merge-base", "--is-ancestor", pipeline.sha, sourceSha]))) continue;
     if (!COMMIT_SHA.test(String(pipeline.sha)) || !gitSucceeds(repoDir, ["cat-file", "-e", `${pipeline.sha}^{commit}`])) {
       process.stderr.write(`slow gates: stopped at pipeline ${pipeline.id} for the browser gates: its commit ${pipeline.sha} is not in this checkout\n`);
       unread = { pipeline: ref };
@@ -716,7 +779,9 @@ async function slowGateEvidence({ repoDir, remote, sourceSha }) {
       continue;
     }
     const jobs = await readJobs(pipeline);
-    if (ranGates(jobs, BROWSER_GATES)) browser = { pipeline: ref, match: "relaxed", unreachable: reach.unreachable, jobs };
+    if (await gatesRan(pipeline, jobs, BROWSER_GATES)) {
+      browser = { pipeline: ref, match: "relaxed", unreachable: reach.unreachable, jobs, ...(mr ? { mergeRequest: true } : {}) };
+    }
   }
   return { browser, fast, rejected, unread };
 }

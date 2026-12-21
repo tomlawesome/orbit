@@ -69,7 +69,8 @@ once Compose had started.
    confirms.
 4. **The room rule.** Before the plan run, `orbit update --measure` measures
    the database and the document tree in the new image, as a step of its own
-   with no time limit that keeps reporting progress while it moves. The
+   with no total time limit that keeps reporting progress while it moves and
+   is stopped after 10 minutes without progress (#2033). The
    backup needs about twice their sum (`needs`); a rollback needs about
    twice that (`rollback-needs`). Free space in the backup folder's
    filesystem below `needs` refuses the update before anything changes, and

@@ -503,17 +503,6 @@
     {
       "kind": "stale-package",
       "image": "apache/tika:4.2.0-2-full",
-      "package": "perl-base",
-      "installedVersion": "5.40.1-7ubuntu0.3",
-      "availableVersion": "5.40.1-7ubuntu0.5",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 1950,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with the newer perl-base; the pin is the newest build of the tag. Owner decision 89a (#1856): named, 7-day exception; remove once upstream rebuilds and the pin is synced. Renewed 2026-11-25 to 2026-12-07: the pinned image's tag head still carries the package (no upstream rebuild). Renewed to 2026-12-10 by owner answer 6a (2026-12-03, #2056), on the terms of 134a, so v0.3.10 can ship. On 2026-12-04 Ubuntu published 5.40.1-7ubuntu0.5 in place of 0.4; the entry now names it, same terms and expiry. Rechecked 2026-12-09: upstream not rebuilt; renewed 7 days (owner 66a). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "apache/tika:4.2.0-2-full",
       "package": "libpcre2-8-0",
       "installedVersion": "10.46-1build1",
       "availableVersion": "10.46-1ubuntu0.1",
@@ -1020,17 +1009,6 @@
     {
       "kind": "stale-package",
       "image": "apache/tika:4.2.0-2-full",
-      "package": "libjxl0.11",
-      "installedVersion": "0.11.1-6ubuntu4.2",
-      "availableVersion": "0.11.1-6ubuntu4.3",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2056,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libjxl0.11 0.11.1-6ubuntu4.3; on 2026-12-03 the pin is the newest build of the tag. Owner answer 6a (2026-12-03, #2056), on the terms of 134a (#2040): named exception to 2026-12-10 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-08: upstream not rebuilt; renewed 7 days (owner 47a). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "apache/tika:4.2.0-2-full",
       "package": "libtiff6",
       "installedVersion": "4.7.0-3ubuntu5",
       "availableVersion": "4.7.0-3ubuntu5.2",
@@ -1084,83 +1062,6 @@
       "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libdrm-intel1 2.4.134-3~ubuntu0.26.04.1 (Ubuntu resolute-updates); on 2026-12-05 the pin is still the tag's current manifest. Added on the terms of owner answer 6a (2026-12-03, #2056): named, expiring 2026-12-10, so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-08: upstream not rebuilt; renewed 7 days (owner 47a). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
     },
     {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "bsdutils",
-      "installedVersion": "1:2.39.3-9ubuntu6.6",
-      "availableVersion": "1:2.39.3-9ubuntu6.7",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2056,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with bsdutils 1:2.39.3-9ubuntu6.7. The dated claims here were made on ollama/ollama:0.40.19, the pin until 2026-12-09, not on 0.40.21: on 2026-12-03 the pin was the newest build of the tag. Owner answer 6a (2026-12-03, #2056), on the terms of 134a (#2040): named exception to 2026-12-10 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-08 on 0.40.19: upstream not rebuilt; renewed 7 days (owner 47a). The pin moved to 0.40.21 on 2026-12-09, then to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "util-linux",
-      "installedVersion": "2.39.3-9ubuntu6.6",
-      "availableVersion": "2.39.3-9ubuntu6.7",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2056,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with util-linux 2.39.3-9ubuntu6.7. The dated claims here were made on ollama/ollama:0.40.19, the pin until 2026-12-09, not on 0.40.21: on 2026-12-03 the pin was the newest build of the tag. Owner answer 6a (2026-12-03, #2056), on the terms of 134a (#2040): named exception to 2026-12-10 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-08 on 0.40.19: upstream not rebuilt; renewed 7 days (owner 47a). The pin moved to 0.40.21 on 2026-12-09, then to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "mount",
-      "installedVersion": "2.39.3-9ubuntu6.6",
-      "availableVersion": "2.39.3-9ubuntu6.7",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2056,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with mount 2.39.3-9ubuntu6.7. The dated claims here were made on ollama/ollama:0.40.19, the pin until 2026-12-09, not on 0.40.21: on 2026-12-03 the pin was the newest build of the tag. Owner answer 6a (2026-12-03, #2056), on the terms of 134a (#2040): named exception to 2026-12-10 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-08 on 0.40.19: upstream not rebuilt; renewed 7 days (owner 47a). The pin moved to 0.40.21 on 2026-12-09, then to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "libblkid1",
-      "installedVersion": "2.39.3-9ubuntu6.6",
-      "availableVersion": "2.39.3-9ubuntu6.7",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2056,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with libblkid1 2.39.3-9ubuntu6.7. The dated claims here were made on ollama/ollama:0.40.19, the pin until 2026-12-09, not on 0.40.21: on 2026-12-03 the pin was the newest build of the tag. Owner answer 6a (2026-12-03, #2056), on the terms of 134a (#2040): named exception to 2026-12-10 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-08 on 0.40.19: upstream not rebuilt; renewed 7 days (owner 47a). The pin moved to 0.40.21 on 2026-12-09, then to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "libmount1",
-      "installedVersion": "2.39.3-9ubuntu6.6",
-      "availableVersion": "2.39.3-9ubuntu6.7",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2056,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with libmount1 2.39.3-9ubuntu6.7. The dated claims here were made on ollama/ollama:0.40.19, the pin until 2026-12-09, not on 0.40.21: on 2026-12-03 the pin was the newest build of the tag. Owner answer 6a (2026-12-03, #2056), on the terms of 134a (#2040): named exception to 2026-12-10 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-08 on 0.40.19: upstream not rebuilt; renewed 7 days (owner 47a). The pin moved to 0.40.21 on 2026-12-09, then to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "libsmartcols1",
-      "installedVersion": "2.39.3-9ubuntu6.6",
-      "availableVersion": "2.39.3-9ubuntu6.7",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2056,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with libsmartcols1 2.39.3-9ubuntu6.7. The dated claims here were made on ollama/ollama:0.40.19, the pin until 2026-12-09, not on 0.40.21: on 2026-12-03 the pin was the newest build of the tag. Owner answer 6a (2026-12-03, #2056), on the terms of 134a (#2040): named exception to 2026-12-10 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-08 on 0.40.19: upstream not rebuilt; renewed 7 days (owner 47a). The pin moved to 0.40.21 on 2026-12-09, then to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "libuuid1",
-      "installedVersion": "2.39.3-9ubuntu6.6",
-      "availableVersion": "2.39.3-9ubuntu6.7",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2056,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with libuuid1 2.39.3-9ubuntu6.7. The dated claims here were made on ollama/ollama:0.40.19, the pin until 2026-12-09, not on 0.40.21: on 2026-12-03 the pin was the newest build of the tag. Owner answer 6a (2026-12-03, #2056), on the terms of 134a (#2040): named exception to 2026-12-10 so v0.3.10 can ship; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-08 on 0.40.19: upstream not rebuilt; renewed 7 days (owner 47a). The pin moved to 0.40.21 on 2026-12-09, then to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
       "kind": "vulnerability",
       "scope": "image",
       "id": "CVE-2026-140230",
@@ -1192,61 +1093,6 @@
       "trackingIssue": 2051,
       "installedVersion": "7.5.22",
       "rationale": "CVE-2026-140229 (HIGH) is in tar 7.5.22 in node:24-alpine (test-only (tests/oidc and tests/dkim-dns; never shipped)). Fixed in 8.0.0; on 2026-12-06 each pinned digest is still the newest build of its tag, so there is nothing to re-pin to. Reachability inside each image was not checked. Orbit's own image is not affected. One more tar finding in the same test-only image, found 2026-12-06, on the terms of owner answer 4a (2026-12-02, #2051) and the 2026-12-10 horizon of 6a; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-08: upstream not rebuilt; renewed 7 days (owner 47a). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "postgres:18-alpine",
-      "package": "libffi",
-      "installedVersion": "3.8.2-r1",
-      "availableVersion": "3.8.3-r0",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt postgres:18-alpine with libffi 3.8.3-r0; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "node:24-alpine",
-      "package": "libapk",
-      "installedVersion": "3.0.11-r0",
-      "availableVersion": "3.0.12-r0",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt node:24-alpine with libapk 3.0.12-r0; on 2026-12-11 the pin is the newest build of the tag that meets the 3-day age. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "node:24-alpine",
-      "package": "apk-tools",
-      "installedVersion": "3.0.11-r0",
-      "availableVersion": "3.0.12-r0",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt node:24-alpine with apk-tools 3.0.12-r0; on 2026-12-11 the pin is the newest build of the tag that meets the 3-day age. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "postgres:18-alpine",
-      "package": "libapk",
-      "installedVersion": "3.0.11-r0",
-      "availableVersion": "3.0.12-r0",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt postgres:18-alpine with libapk 3.0.12-r0; on 2026-12-11 the pin is the newest build of the tag that meets the 3-day age. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "postgres:18-alpine",
-      "package": "apk-tools",
-      "installedVersion": "3.0.11-r0",
-      "availableVersion": "3.0.12-r0",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt postgres:18-alpine with apk-tools 3.0.12-r0; on 2026-12-11 the pin is the newest build of the tag that meets the 3-day age. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
     },
     {
       "kind": "stale-package",
@@ -1335,17 +1181,6 @@
       "expiresOn": "2026-12-24",
       "trackingIssue": 2094,
       "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with gnupg2 2.4.8-4ubuntu3.2; on 2026-12-11 the pin is the newest build of the tag that meets the 3-day age. Owner answer 77a (2026-12-11, #2094, extending 76a): named exception to 2026-12-17; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "gpgv",
-      "installedVersion": "2.4.4-2ubuntu17.6",
-      "availableVersion": "2.4.4-2ubuntu17.7",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2094,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with gpgv 2.4.4-2ubuntu17.7; on 2026-12-11 the pin is the newest build of the tag that meets the 3-day age. Owner answer 77a (2026-12-11, #2094, extending 76a): named exception to 2026-12-17; remove once upstream rebuilds and the pin is synced. Carried to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
     },
     {
       "kind": "stale-package",
@@ -1448,50 +1283,6 @@
     },
     {
       "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "libgfortran5",
-      "installedVersion": "14.2.0-4ubuntu2~24.04.1",
-      "availableVersion": "14.2.0-4ubuntu2~24.04.2",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2094,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with libgfortran5 14.2.0-4ubuntu2~24.04.2 (a GCC runtime security update); on 2026-12-11 the pin is the newest build of the tag. Owner answer 5a (2026-12-11, #2094, extending 76a/77a): named exception to 2026-12-17; remove once upstream rebuilds and the pin is synced. Carried to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "gcc-14-base",
-      "installedVersion": "14.2.0-4ubuntu2~24.04.1",
-      "availableVersion": "14.2.0-4ubuntu2~24.04.2",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2094,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with gcc-14-base 14.2.0-4ubuntu2~24.04.2 (a GCC runtime security update); on 2026-12-11 the pin is the newest build of the tag. Owner answer 5a (2026-12-11, #2094, extending 76a/77a): named exception to 2026-12-17; remove once upstream rebuilds and the pin is synced. Carried to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "libgcc-s1",
-      "installedVersion": "14.2.0-4ubuntu2~24.04.1",
-      "availableVersion": "14.2.0-4ubuntu2~24.04.2",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2094,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with libgcc-s1 14.2.0-4ubuntu2~24.04.2 (a GCC runtime security update); on 2026-12-11 the pin is the newest build of the tag. Owner answer 5a (2026-12-11, #2094, extending 76a/77a): named exception to 2026-12-17; remove once upstream rebuilds and the pin is synced. Carried to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "libstdc++6",
-      "installedVersion": "14.2.0-4ubuntu2~24.04.1",
-      "availableVersion": "14.2.0-4ubuntu2~24.04.2",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2094,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with libstdc++6 14.2.0-4ubuntu2~24.04.2 (a GCC runtime security update); on 2026-12-11 the pin is the newest build of the tag. Owner answer 5a (2026-12-11, #2094, extending 76a/77a): named exception to 2026-12-17; remove once upstream rebuilds and the pin is synced. Carried to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
       "image": "apache/tika:4.2.0-2-full",
       "package": "libc-gconv-modules-extra",
       "installedVersion": "2.43-2ubuntu2.4",
@@ -1544,28 +1335,6 @@
       "expiresOn": "2026-12-24",
       "trackingIssue": 2019,
       "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libexpat1 2.7.4-1ubuntu0.5; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "apache/tika:4.2.0-2-full",
-      "package": "login.defs",
-      "installedVersion": "1:4.17.4-2ubuntu3",
-      "availableVersion": "1:4.17.4-2ubuntu3.1",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with login.defs 1:4.17.4-2ubuntu3.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "apache/tika:4.2.0-2-full",
-      "package": "passwd",
-      "installedVersion": "1:4.17.4-2ubuntu3",
-      "availableVersion": "1:4.17.4-2ubuntu3.1",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with passwd 1:4.17.4-2ubuntu3.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
     },
     {
       "kind": "stale-package",
@@ -1709,39 +1478,6 @@
       "expiresOn": "2026-12-24",
       "trackingIssue": 2019,
       "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libopenjp2-7 2.5.4-1ubuntu0.2; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "libc6",
-      "installedVersion": "2.39-0ubuntu8.12",
-      "availableVersion": "2.39-0ubuntu8.13",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with libc6 2.39-0ubuntu8.13; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced. Carried to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "libc-bin",
-      "installedVersion": "2.39-0ubuntu8.12",
-      "availableVersion": "2.39-0ubuntu8.13",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with libc-bin 2.39-0ubuntu8.13; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced. Carried to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "libzstd1",
-      "installedVersion": "1.5.5+dfsg2-2build1.1",
-      "availableVersion": "1.5.5+dfsg2-2ubuntu0.1",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with libzstd1 1.5.5+dfsg2-2ubuntu0.1; on 2026-12-09 the pin is the newest build of the tag. Owner answer 66a (2026-12-09, #2019): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced. Carried to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
     },
     {
       "kind": "vulnerability",
@@ -1907,17 +1643,6 @@
       "expiresOn": "2026-12-24",
       "trackingIssue": 2019,
       "rationale": "Upstream has not yet rebuilt apache/tika:4.2.0-2-full with libxi6 2:1.8.2-2ubuntu0.26.04.2; on 2026-12-09 the pin is the newest build of the tag. Added under owner answer 66a by the lead (2026-12-09, #2019; the owner can overrule): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
-    },
-    {
-      "kind": "stale-package",
-      "image": "ollama/ollama:0.40.22",
-      "package": "tar",
-      "installedVersion": "1.35+dfsg-3ubuntu0.4",
-      "availableVersion": "1.35+dfsg-3ubuntu0.5",
-      "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-24",
-      "trackingIssue": 2019,
-      "rationale": "Upstream has not yet rebuilt ollama/ollama with tar 1.35+dfsg-3ubuntu0.5; on 2026-12-09 the pin is the newest build of the tag. Added under owner answer 66a by the lead (2026-12-09, #2019; the owner can overrule): named exception to 2026-12-17, in line with the other upstream image exceptions; remove once upstream rebuilds and the pin is synced. Carried to ollama/ollama:0.40.22 on 2026-12-14: that release, the newest at least 3 days old, still ships the old version (owner answer 5a, #2094). Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a)."
     },
     {
       "kind": "stale-package",
@@ -2377,9 +2102,9 @@
     },
     {
       "name": "Ollama optional local AI service",
-      "tag": "ollama/ollama:0.40.22",
-      "reference": "ollama/ollama:0.40.22@sha256:427a038b83452dcc780021326c41efad71d50a025602bb2afa61d7551948a3fd",
-      "indexDigest": "sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06",
+      "tag": "ollama/ollama:0.40.24",
+      "reference": "ollama/ollama:0.40.24@sha256:cd4174979a363dc57d8043919fefd71baaaffde0f5fbfb6c42f041195089c314",
+      "indexDigest": "sha256:f9a92abdf334d4b28a0f4549ba42b155382ed8cfb154e9a88411daa61fad8c60",
       "platform": "linux/amd64",
       "locations": [
         "docker-compose.yml"
@@ -2389,7 +2114,7 @@
       "license": "MIT",
       "licenseSource": "https://github.com/ollama/ollama/blob/main/LICENSE",
       "updateOwner": "Orbit maintainers",
-      "resolvedOn": "2026-12-09",
+      "resolvedOn": "2026-12-21",
       "reviewBy": "2027-01-31"
     }
   ],

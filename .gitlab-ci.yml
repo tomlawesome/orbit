@@ -270,7 +270,10 @@ workflow:
 # label asks for the whole gate before merging (#572), browsers included
 # (#1514, owner 2026-10-27). Labels start no pipeline themselves; start one on
 # the merge request after adding it. `[ ]` is the label's space: a plain
-# colon-space would end the YAML value.
+# colon-space would end the YAML value. Two more merge requests into `dev` run
+# browser jobs, by rules put above this one: the `preview` back-merge
+# (`.backmerge_to_dev_browsers`) and, for `smoke` and `screens_chromium` alone,
+# the release landing (`.release_landing_browsers`, interim, #2122).
 .no_browsers_on_dev: &no_browsers_on_dev
   if: ($CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev" && $CI_MERGE_REQUEST_LABELS !~ /(^|,)ci:[ ]acceptance(,|$)/) || ($CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "dev")
   when: never
@@ -286,6 +289,27 @@ workflow:
 # (`acceptance` and `repair_journeys` already run on every merge request).
 .backmerge_to_dev_browsers: &backmerge_to_dev_browsers
   if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "preview" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"
+
+# INTERIM (#2122, owner 99c and 100a): it comes off when the #2128 chunk
+# skipping is live. The release landing proves the browser checks, so a
+# promotion needs no separate browser run: a merge request into `dev` whose
+# description has a `Cut: release` line runs `smoke` and `screens_chromium`
+# for real on its own tree, and release_readiness takes that pipeline as the
+# slow-gates evidence (ADR-0051). Any source branch. GitLab cuts the
+# description variable off at 2,700 characters and Cut lines sit near the end,
+# so a truncated description fires the rule too (any doubt gives run; the cost
+# is the two jobs on a long non-release landing). No `(?m)` flag: `(^|\n)`
+# and `(\s|$)` mark the line without depending on how GitLab reads inline
+# flags, and `(\s|$)` and not `\b`, which would also take `Cut: release-notes`
+# (`\s` takes a CRLF end too); `[ ]` is the space, as in the label tests. The rule sets ORBIT_BROWSER_EVIDENCE on the three jobs that carry it
+# (`build_image`, `smoke`, `screens_chromium`) and on no other, so those pass
+# the lane, system, ORBIT_E2E and ORBIT_WEB skips (`orbit_lane_admits`,
+# `*system_lane_gate`); the nightly lanes still stop them. Put before
+# `*no_browsers_on_dev` in `smoke` (`.smoke_rules`) and `screens_chromium`
+# (`.rig_rules`), and before the rehearsal rules in `build_image`.
+.release_landing_browsers: &release_landing_browsers
+  if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev" && ($CI_MERGE_REQUEST_DESCRIPTION =~ /(^|\n)Cut:[ ]release(\s|$)/ || $CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED == "true")
+  variables: { ORBIT_BROWSER_EVIDENCE: "true" }
 
 # Nor does the merge request into `preview` (#1546, owner ruling 2026-10-28,
 # question 7a): it runs the quick checks, the same jobs a merge request into
@@ -315,7 +339,8 @@ workflow:
 # The three smoke jobs (`smoke`, `smoke_webkit`, `smoke_webkit_mobile`): no
 # browser job on a merge request into `dev` or its push; at promotion and
 # nightly (#1412, `.nightly_browsers`). `smoke_local_only` also runs on a
-# hotfix, so it keeps its own list.
+# hotfix, so it keeps its own list. `smoke` runs on the release landing too
+# (#2122), so it has `.smoke_rules`: this list with one rule added.
 .browser_suite_rules: &browser_suite_rules
   - !reference [.dev-landing, job_rule]
   - !reference [.backmerge-skip, job_rule]
@@ -338,6 +363,28 @@ workflow:
   # this rule) shows "blocked" until the job is played.
   - when: manual
 
+# `smoke`'s rules (#2122, interim until #2128): `.browser_suite_rules` with
+# `*release_landing_browsers` before `*no_browsers_on_dev`, so the WebKit
+# smoke jobs do not start on the release landing. A second written copy, as
+# GitLab takes no list nested in a list; scripts/gitlab-ci-lanes.test.mjs holds
+# the two equal but for that rule. The comments on the shared list hold here.
+.smoke_rules: &smoke_rules
+  - !reference [.dev-landing, job_rule]
+  - !reference [.backmerge-skip, job_rule]
+  - *batch_intake_skip
+  - *hotfix_preview_skip
+  - *not_on_main_push
+  - *nightly_browsers
+  - *not_scheduled
+  - *not_on_hotfix
+  - *backmerge_to_dev_browsers
+  - *release_landing_browsers
+  - *no_browsers_on_dev
+  - *no_browsers_on_preview_mr
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  - if: $CI_COMMIT_BRANCH == "dev" || $CI_COMMIT_BRANCH == "preview"
+  - when: manual
+
 # The full browser suite (`rig_chromium`, `rig_firefox`, `rig_webkit`,
 # `rig_webkit_phone`, `film_webkit`) runs nightly and nowhere else (owner answer 125, #1763): it is
 # off the promotion's critical path, and nothing that publishes waits on it. No
@@ -356,7 +403,8 @@ workflow:
   # - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev"
 
 # `screens_chromium`, the pixel gate: at promotion and nightly (#1412,
-# `.nightly_browsers`); never on a merge request.
+# `.nightly_browsers`), and on the release landing (#2122, interim until
+# #2128); on no other merge request but the `preview` back-merge.
 .rig_rules: &rig_rules
   - !reference [.dev-landing, job_rule]
   - !reference [.backmerge-skip, job_rule]
@@ -367,6 +415,7 @@ workflow:
   - *not_scheduled
   - *not_on_hotfix
   - *backmerge_to_dev_browsers
+  - *release_landing_browsers
   - *no_browsers_on_dev
   - *no_browsers_on_preview_mr
   - when: on_success
@@ -669,10 +718,23 @@ variables:
   # the rehearsal always has an image and the launcher archives. The variable
   # is set on no other job, and this names the two builds, so every job that
   # tests the image still stops in its lane as before.
+  #
+  # A second, interim (#2122, until #2128): on the release landing
+  # (`.release_landing_browsers`) its rule sets ORBIT_BROWSER_EVIDENCE=true on
+  # build_image, smoke and screens_chromium, and those three run whatever the
+  # lane says, so the landing's pipeline is real browser evidence for
+  # release_readiness. Named here, so no other job changes; the nightly lanes
+  # come first and still stop them.
   orbit_lane_admits() {
     if [ "${ORBIT_BUILD_FOR_REHEARSAL:-}" = "true" ]; then
       case "$1" in
         build_image | build_launcher) echo "building for publish_rehearsal whatever the ${ORBIT_LANE:-full} lane says (#1231)"; return 0 ;;
+      esac
+    fi
+    if [ "${ORBIT_BROWSER_EVIDENCE:-}" = "true" ]; then
+      case "${ORBIT_LANE:-full}:$1" in
+        nightly_idle:* | nightly_yield:*) ;;
+        *:build_image | *:smoke | *:screens_chromium) echo "running for the release landing's browser evidence whatever the ${ORBIT_LANE:-full} lane says (#2122)"; return 0 ;;
       esac
     fi
     case "${ORBIT_LANE:-full}:$1" in
@@ -694,9 +756,11 @@ variables:
 # lane named runs, and one it did not has already stopped at
 # `orbit_lane_admits`. A build for publish_rehearsal (ORBIT_BUILD_FOR_REHEARSAL,
 # set by build_image's rehearsal rules alone, #1231 amendment 2 E) is never
-# out of reach: the rehearsal needs its image whatever the diff holds.
+# out of reach: the rehearsal needs its image whatever the diff holds. Nor is
+# a job on the release landing (ORBIT_BROWSER_EVIDENCE, set by
+# `.release_landing_browsers` alone, #2122): its run is the browser evidence.
 .system_lane_gate: &system_lane_gate |
-  if [ "${ORBIT_BUILD_FOR_REHEARSAL:-}" != "true" ] && [ "${ORBIT_LANE:-full}" = "full" ] && ! orbit_full_gate && [ "${ORBIT_SYSTEM:-true}" != "true" ]; then
+  if [ "${ORBIT_BUILD_FOR_REHEARSAL:-}" != "true" ] && [ "${ORBIT_BROWSER_EVIDENCE:-}" != "true" ] && [ "${ORBIT_LANE:-full}" = "full" ] && ! orbit_full_gate && [ "${ORBIT_SYSTEM:-true}" != "true" ]; then
     echo "skipped: no system-risk change, and this is neither a delivery push nor the promotion gate"
     exit 0
   fi
@@ -3081,7 +3145,8 @@ screens_chromium:
     pull_policy: if-not-present
   # About 5 minutes of screens plus set-up, with headroom.
   timeout: 15m
-  # At promotion and nightly (#1412, `.nightly_browsers`); never on a merge request.
+  # At promotion and nightly (#1412, `.nightly_browsers`), and on the release
+  # landing (#2122, `.release_landing_browsers`).
   rules: *rig_rules
   needs: *needs_rig
   script:
@@ -3090,8 +3155,10 @@ screens_chromium:
     - *resource_peak
     - orbit_lane_admits screens_chromium || exit 0
     - *reuse_gate
+    # On the release landing (ORBIT_BROWSER_EVIDENCE, #2122) the screens run
+    # whatever ORBIT_WEB says: that run is the promotion's browser evidence.
     - |
-      if [ "${ORBIT_WEB:-true}" != "true" ]; then
+      if [ "${ORBIT_BROWSER_EVIDENCE:-}" = "true" ]; then echo "the release landing's browser evidence (#2122): the screens run whatever ORBIT_WEB says"; elif [ "${ORBIT_WEB:-true}" != "true" ]; then
         echo "skipped: no change to the v19 front end"
         exit 0
       fi
@@ -3751,6 +3818,12 @@ build_image:
     # first; `publish_rehearsal` is not started there.
     - if: $HOTFIX_PREVIEW_MR == "true" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^hotfix\// && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
       needs: []
+    # The release landing (#2122, interim until #2128): before the rehearsal
+    # rules, so the build carries ORBIT_BROWSER_EVIDENCE for `smoke` and
+    # `screens_chromium`. That variable lets the build through in any lane as
+    # ORBIT_BUILD_FOR_REHEARSAL does, so a landing that also changes the
+    # publish path still has its image for publish_rehearsal.
+    - *release_landing_browsers
     - *rehearsal_build_rules
     - *nightly_browsers
     - *not_scheduled
@@ -3886,8 +3959,9 @@ smoke:
     ORBIT_E2E_ENGINES: chromium
     COMPOSE_FILES: -f docker-compose.yml -f docker-compose.mail.yml -f compose/docker-compose.acceptance.yml -f compose/docker-compose.ci-cap.yml
   # No browser job on a merge request into `dev` or its push; at promotion and
-  # nightly (#1412, `.nightly_browsers`).
-  rules: *browser_suite_rules
+  # nightly (#1412, `.nightly_browsers`); and on the release landing (#2122,
+  # `.release_landing_browsers`), which the WebKit smoke jobs do not take.
+  rules: *smoke_rules
   script:
     - *hotfix_promoted_skip
     - *reach_helpers
@@ -3927,8 +4001,10 @@ smoke:
     # A skip ends the job here, before *reuse_evidence (#1187): evidence from a
     # run that never clicked through would let a later pipeline with the same
     # key -- the promotion among them -- stand on it and skip the suite too.
+    # On the release landing (ORBIT_BROWSER_EVIDENCE, #2122) the suite runs
+    # whatever the axis says: that run is the promotion's browser evidence.
     - |
-      if [ "${ORBIT_E2E:-true}" != "true" ]; then
+      if [ "${ORBIT_BROWSER_EVIDENCE:-}" = "true" ]; then echo "the release landing's browser evidence (#2122): the suite runs whatever ORBIT_E2E says"; elif [ "${ORBIT_E2E:-true}" != "true" ]; then
         echo "skipped: no change to the v19 front end or the browser suite; no reuse evidence recorded"
         exit 0
       fi

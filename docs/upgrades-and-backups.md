@@ -112,8 +112,11 @@ changed. The folder is the deployment directory's full path: check that it
 is the one you meant.
 
 **The backup.** The update needs room for its backup: about twice the size
-of the database and the documents, measured before it asks. With less free
-space than that, it stops before anything changes:
+of the database and the documents, measured before it asks. Measuring has
+no total time limit, but it stops after 10 minutes without progress, and the
+update stops with nothing changed (`ORBIT_INSTALLER_MEASURE_STALL_SECONDS`,
+1 to 3600, changes that). With less free space than that, it stops before
+anything changes:
 
 ```text
 Orbit installer: Not enough room for the backup: about 1.2 GB is needed in /srv/orbit/backups and 819.2 MB is free. Free some space, or set ORBIT_BACKUP_DIR to a folder with room, then run the update again.
@@ -355,7 +358,10 @@ and `--finish` refuse a restore that another install started, and say so. A
 restore started by an older version of Orbit does not say whose it is: if it
 was not started from this directory's `restore.sh`, the command stops and
 prints the same command with `ORBIT_RESTORE_CLAIM=yes` in front. Use that only
-when no other install uses the backup folder.
+when no other install uses the backup folder. If a newer Orbit was stopped
+while removing a finished restore's checkpoint, an older version says the
+restore journal is invalid: run `bash scripts/restore.sh --finish` with the
+newer version.
 
 A restore needs the deployment directory to be on a file system that can make
 hard links. Most can; exFAT and some shared or network folders cannot. On one

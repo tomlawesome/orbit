@@ -262,7 +262,10 @@ Browsers are the exception to "a merge request is tested like a push": a merge
 request into `dev` or `preview` starts no browser job. They run at promotion
 and nightly on `dev` (see "Browsers run at promotion and every night" below, #1412). The
 exception is a merge request labelled `ci: acceptance`, which runs them before
-it merges (#1514).
+it merges (#1514). Interim, until the #2128 chunk skipping is live: the
+release landing, a merge request into `dev` whose description has a
+`Cut: release` line (or is cut off), runs `smoke` and `screens_chromium` for
+real, so the promotion can stand on it (#2122, ADR-0051).
 
 Five runners serve the project, all on the host `gitlab-runners` (32 CPUs,
 47 GB, 13 jobs at once in all; owner, #1546, 2026-10-28). Each runner's job
