@@ -3675,8 +3675,8 @@ describe("signing_image_age warns without failing the pipeline (#1830)", () => {
  * #2128: `integration` is the test:integration:* chunks. The build is in the
  * `integration_run` script every integration chunk shares, behind CHUNK_WEB_BUILD
  * (the chunks that serve web/build set it); the lane gate, the install and the
- * ORBIT_INTEGRATION skip run before it, in `.chunk`'s before_script. Removed: "after
- * the reuse gate" (a chunk has no reuse gate).
+ * ORBIT_INTEGRATION skip run before it, in `.chunk`'s before_script, and the
+ * chunk's reuse gate runs after those skips (#2128 gate 2).
  */
 describe("integration builds a missing web artefact (#1853, #2128)", () => {
   const BUILD = "node scripts/web-build-stamp.mjs check || pnpm --filter orbit-web build";
