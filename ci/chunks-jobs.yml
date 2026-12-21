@@ -56,6 +56,8 @@ variables:
 default:
   interruptible: true
   tags: [big]
+  # Runner and GitLab faults only, never a test result: scheduler_failure is
+  # GitLab failing to hand the job to a runner (gate 2, #2128).
   retry:
     max: 2
     when: [runner_system_failure, stuck_or_timeout_failure, scheduler_failure]
@@ -237,6 +239,7 @@ default:
   # A hang detector, not a budget: the largest chunk is about 15 minutes on
   # the measured timings (ci/chunks-manifest.yml).
   timeout: 30m
+  # Runner and GitLab faults only (see `default:` above).
   retry:
     max: 2
     when: [runner_system_failure, stuck_or_timeout_failure, scheduler_failure]

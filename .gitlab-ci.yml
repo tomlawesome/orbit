@@ -1917,13 +1917,12 @@ fast_checks:
 # scripts/ci/chunks-jobs.mjs generates from the manifest. Guard G4 only checks
 # that every file is in some chunk; a new import across chunks would otherwise
 # leave a chunk wrongly skippable once step 3 skips chunks, and a new test file
-# would run in no job. The rules of the docker and integration chunks
-# (.chunk_rules batch_skip in ci/chunks-jobs.yml): every merge request and
-# push a chunk runs on, but not where only the node chunks run -- a batch
-# merge request (its tree is checked again on the batch's merge request into
-# dev) and the nightly (dev's tree, already checked when it landed) -- nor
-# on a push to main, the dev landing or a hotfix merge request into preview,
-# which run no chunk. By stage, not `needs: []`, so on a promotion it waits
+# would run in no job. The rules of the node chunks (.chunk_rules node in
+# ci/chunks-jobs.yml), the widest of the chunk rules: it runs in every
+# pipeline any chunk runs in, batch merge requests and the nightly included,
+# so a stale manifest cannot reach a batch unchecked (gate 2, #2128). Not on a
+# push to main, the dev landing or a hotfix merge request into preview, which
+# run no chunk. By stage, not `needs: []`, so on a promotion it waits
 # for release_readiness like everything else (#1860).
 chunks_inputs_check:
   stage: classify
@@ -1933,9 +1932,9 @@ chunks_inputs_check:
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
-    - *batch_intake_skip
     - *hotfix_preview_skip
     - *not_on_main_push
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $ORBIT_NIGHTLY_BROWSERS == "true"
     - *not_scheduled
     - when: on_success
   script:
@@ -1953,8 +1952,8 @@ chunks_inputs_check:
 # scripts/ci/chunks-jobs.template.yml and ci/chunks-jobs.yml regenerated
 # (test-image-digest.txt names it). Not a chunk: an image build (ADOPTING.md,
 # "Not covered by chunks"). Runs only where the docker and integration chunks
-# run (the rules of `chunks_inputs_check`), and only when its one input, the
-# Dockerfile, changed.
+# run (.chunk_rules batch_skip in ci/chunks-jobs.yml), and only when its one
+# input, the Dockerfile, changed.
 test_image:
   stage: fast
   extends: .dind
