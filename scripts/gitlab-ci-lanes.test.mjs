@@ -836,7 +836,7 @@ function listRules(entries, indent) {
       }
       const rule = {};
       for (const entry of hidden.split("\n").slice(1)) {
-        const pair = entry.match(/^ {2}(if|when|allow_failure): (.*)$/u);
+        const pair = entry.match(/^ {2}(if|when|allow_failure|variables): (.*)$/u);
         if (pair) rule[pair[1]] = pair[2];
       }
       rules.push(rule);
@@ -847,7 +847,7 @@ function listRules(entries, indent) {
       rules.push({ [first[1]]: first[2] });
       continue;
     }
-    const more = line.match(new RegExp(`^${lead}  (if|when|allow_failure): (.*)$`, "u"));
+    const more = line.match(new RegExp(`^${lead}  (if|when|allow_failure|variables): (.*)$`, "u"));
     if (more && rules.length > 0) rules[rules.length - 1][more[1]] = more[2];
   }
   return rules;
@@ -865,7 +865,12 @@ function evaluate(expression, env) {
   const source = expression
     .replace(
       /\$([A-Z][A-Z0-9_]*)\s*(=~|!~)\s*\/((?:\\\/|[^/])*)\//gu,
-      (_all, name, operator, pattern) => `match(value("${name}"), new RegExp(${JSON.stringify(pattern.replace(/\\\//gu, "/"))}, "u"), ${operator === "!~"})`,
+      (_all, name, operator, pattern) => {
+        // RE2 flag groups (`(?m)`, #2122) are JavaScript flags here.
+        const flags = /^\(\?([a-z]+)\)/u.exec(pattern);
+        const source = pattern.replace(/\\\//gu, "/").replace(/^\(\?[a-z]+\)/u, "");
+        return `match(value("${name}"), new RegExp(${JSON.stringify(source)}, ${JSON.stringify(`u${flags ? flags[1] : ""}`)}), ${operator === "!~"})`;
+      },
     )
     .replace(/\$([A-Z][A-Z0-9_]*)/gu, (_all, name) => `value("${name}")`);
   return Boolean(new Function("value", "match", `return (${source});`)(value, match));
@@ -3810,5 +3815,310 @@ describe("smoke job timeouts (#1943, owner decision 83a)", () => {
     const comment = [];
     for (let i = at - 1; i >= 0 && /^ {2}#/u.test(lines[i]); i--) comment.unshift(lines[i]);
     expect(comment.join("\n")).not.toMatch(/30m \+ the quarantine run/u);
+  });
+});
+
+/*
+ * #2122: the release landing proves the browser checks, so a promotion needs no
+ * separate browser run. An interim rule (it comes off when the #2128 chunk
+ * skipping is live): a merge request into `dev` whose description has a
+ * `Cut: release` line runs `smoke` and `screens_chromium` for real on its own
+ * tree. GitLab cuts the description variable off at 2,700 characters, so a
+ * truncated one fires the rule too (any doubt gives run). The rule sets
+ * ORBIT_BROWSER_EVIDENCE on `build_image`, `smoke` and `screens_chromium` only,
+ * and those jobs then pass the lane, system, ORBIT_E2E and ORBIT_WEB skips.
+ * Rules are evaluated, job gates are run, as above.
+ */
+describe("the release landing runs the two browser jobs (#2122)", () => {
+  const CUT_BODY = "Release v0.4.0.\n\nWhat changed:\n- one\n- two\n\nCut: release\n\nNotes below.";
+  const landing = (description, extra = {}) => ({
+    ...events.devMergeRequest,
+    ...(description === undefined ? {} : { CI_MERGE_REQUEST_DESCRIPTION: description }),
+    ...extra,
+  });
+  const EVIDENCE_JOBS = ["build_image", "smoke", "screens_chromium"];
+  const NEVER_ON_LANDING = ["smoke_webkit", "smoke_webkit_mobile", "smoke_local_only", ...NIGHTLY_ONLY_JOBS];
+  const setsEvidence = (rule) => /ORBIT_BROWSER_EVIDENCE:\s*"?true"?/u.test(rule.variables ?? "");
+  // The first rule that matches decides, variables and all, as in GitLab.
+  function decision(name, env) {
+    if (verdictOf(rulesOf("workflow"), env) === "never") return { verdict: "never", evidence: false };
+    const rules = rulesOf(name);
+    const first = rules.find((rule) => rule.if === undefined || evaluate(rule.if, env));
+    return { verdict: verdictOf(rules, env), evidence: first !== undefined && setsEvidence(first) };
+  }
+
+  describe("which pipelines start the jobs", () => {
+    it("runs smoke, screens_chromium and build_image on a merge request into dev with a `Cut: release` line, with the evidence variable", () => {
+      for (const name of EVIDENCE_JOBS) {
+        expect(decision(name, landing(CUT_BODY)), name).toEqual({ verdict: "run", evidence: true });
+      }
+    });
+
+    it("starts none of the other browser jobs on that landing: no WebKit, local-only or rig job, no film", () => {
+      for (const name of NEVER_ON_LANDING) {
+        expect(jobVerdict(name, landing(CUT_BODY)), name).toBe("never");
+      }
+    });
+
+    it.each([
+      ["a line alone", "Cut: release"],
+      ["the last line", "Body\nCut: release"],
+      ["the first line", "Cut: release\nBody"],
+      ["a line in the middle", CUT_BODY],
+    ])("matches %s", (_name, description) => {
+      expect(decision("smoke", landing(description))).toEqual({ verdict: "run", evidence: true });
+      expect(decision("screens_chromium", landing(description))).toEqual({ verdict: "run", evidence: true });
+    });
+
+    it.each([
+      ["no description", undefined],
+      ["an empty description", ""],
+      ["a near miss, `Cut: release-notes`", "Body\nCut: release-notes\nMore"],
+      ["a longer word, `Cut: releases`", "Cut: releases"],
+      ["the words inside a sentence", "Please do not Cut: release this yet."],
+      ["the words after a bullet", "- Cut: release"],
+      ["another case", "cut: release"],
+      ["another cut", "Cut: batch"],
+    ])("does not match %s, so neither job starts and no variable is set", (_name, description) => {
+      for (const name of ["smoke", "screens_chromium"]) {
+        expect(decision(name, landing(description)), name).toEqual({ verdict: "never", evidence: false });
+      }
+      expect(decision("build_image", landing(description)).evidence).toBe(false);
+    });
+
+    it("fires on a truncated description, whatever it holds, so a long release landing is never silently skipped", () => {
+      for (const name of EVIDENCE_JOBS) {
+        const env = landing("No cut line in the first 2,700 characters.", { CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED: "true" });
+        expect(decision(name, env), name).toEqual({ verdict: "run", evidence: true });
+      }
+      for (const name of NEVER_ON_LANDING) {
+        expect(jobVerdict(name, landing("x", { CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED: "true" })), name).toBe("never");
+      }
+    });
+
+    it.each(["false", "", undefined])("does not fire when the truncated flag is %j", (flag) => {
+      const env = landing("short", flag === undefined ? {} : { CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED: flag });
+      expect(decision("smoke", env)).toEqual({ verdict: "never", evidence: false });
+    });
+
+    it("changes nothing for a merge request into any other branch, whatever its description", () => {
+      const targets = ["batch-a", "batch-b", "preview", "main", "hotfix/x"];
+      const marks = [
+        { CI_MERGE_REQUEST_DESCRIPTION: CUT_BODY },
+        { CI_MERGE_REQUEST_DESCRIPTION: "short", CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED: "true" },
+      ];
+      const everyJob = jobs.filter(([, block]) => /^ {2}stage: /mu.test(block)).map(([name]) => name);
+      for (const target of targets) {
+        const plain = { CI_PIPELINE_SOURCE: "merge_request_event", CI_MERGE_REQUEST_TARGET_BRANCH_NAME: target, CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: "feature/x" };
+        for (const mark of marks) {
+          for (const name of everyJob) {
+            expect(decision(name, { ...plain, ...mark }), `${name} into ${target}`).toEqual(decision(name, plain));
+          }
+        }
+      }
+    });
+
+    it("changes nothing on the preview -> dev back-merge, a push to dev, the nightly or a pipeline started by hand", () => {
+      const everyJob = jobs.filter(([, block]) => /^ {2}stage: /mu.test(block)).map(([name]) => name);
+      const others = [
+        { ...events.devMergeRequest, CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: "preview" },
+        events.devPush,
+        events.nightly,
+        { CI_PIPELINE_SOURCE: "web", CI_COMMIT_BRANCH: "dev" },
+      ];
+      for (const env of others) {
+        for (const name of everyJob) {
+          const marked = { ...env, CI_MERGE_REQUEST_DESCRIPTION: CUT_BODY, CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED: "true" };
+          const { verdict } = decision(name, marked);
+          expect(verdict, `${name} on ${JSON.stringify(env)}`).toBe(decision(name, env).verdict);
+        }
+      }
+    });
+
+    it("sets the variable on no pipeline but the landing: not on the nightly, a push or the promotion", () => {
+      for (const env of [events.nightly, events.devPush, events.previewPush, events.mainPush, events.promotionMergeRequest, landing("short")]) {
+        for (const name of EVIDENCE_JOBS) {
+          expect(decision(name, env).evidence, `${name} on ${JSON.stringify(env)}`).toBe(false);
+        }
+      }
+    });
+
+    it("still starts every smoke job and screens_chromium for ci: acceptance, alone or with a Cut line", () => {
+      for (const labels of ["ci: acceptance", "bug,ci: acceptance"]) {
+        for (const description of [undefined, CUT_BODY]) {
+          const env = landing(description, { CI_MERGE_REQUEST_LABELS: labels });
+          for (const name of ["smoke", "smoke_webkit", "smoke_webkit_mobile", "screens_chromium"]) {
+            expect(decision(name, env).verdict, `${name} with ${labels}`).toBe("run");
+          }
+        }
+      }
+    });
+
+    it("starts the same jobs for a landing whose merge request into dev comes from a release branch", () => {
+      const env = landing(CUT_BODY, { CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: "release/v0.4.0" });
+      for (const name of EVIDENCE_JOBS) expect(decision(name, env), name).toEqual({ verdict: "run", evidence: true });
+    });
+  });
+
+  describe("rule lists", () => {
+    const suiteRules = () => listRules(allBlocks.get(".browser_suite_rules").split("\n").slice(1), 2);
+
+    it("gives smoke its own list: the shared browser-suite list plus one rule that sets the variable, before the dev skip", () => {
+      const own = rulesOf("smoke");
+      const added = own.filter(setsEvidence);
+      expect(added, "smoke has no rule that sets ORBIT_BROWSER_EVIDENCE").toHaveLength(1);
+      expect(own.filter((rule) => !setsEvidence(rule))).toEqual(suiteRules());
+      const skip = own.findIndex((rule) => /ci:\[ \]acceptance/u.test(rule.if ?? "") && rule.when === "never");
+      expect(skip, "the dev skip rule").toBeGreaterThan(-1);
+      expect(own.indexOf(added[0])).toBeLessThan(skip);
+    });
+
+    it("leaves the two WebKit smoke jobs on the shared list, without the rule", () => {
+      for (const name of ["smoke_webkit", "smoke_webkit_mobile"]) {
+        expect(rulesOf(name).some(setsEvidence), name).toBe(false);
+        expect(rulesOf(name), name).toEqual(suiteRules());
+      }
+    });
+
+    it("puts the rule before the dev skip in screens_chromium and before the rehearsal rules in build_image", () => {
+      const screens = rulesOf("screens_chromium");
+      const at = screens.findIndex(setsEvidence);
+      expect(at, "screens_chromium has no such rule").toBeGreaterThan(-1);
+      expect(at).toBeLessThan(screens.findIndex((rule) => /ci:\[ \]acceptance/u.test(rule.if ?? "") && rule.when === "never"));
+      const build = rulesOf("build_image");
+      const first = build.findIndex(setsEvidence);
+      expect(first, "build_image has no such rule").toBeGreaterThan(-1);
+      expect(first).toBeLessThan(build.findIndex((rule) => /ORBIT_BUILD_FOR_REHEARSAL/u.test(rule.variables ?? "")));
+    });
+
+    it("sets ORBIT_BROWSER_EVIDENCE by rules on exactly three jobs: build_image, smoke and screens_chromium", () => {
+      const setting = jobs.filter(([name]) => rulesOf(name).some(setsEvidence)).map(([name]) => name);
+      expect(setting.sort()).toEqual([...EVIDENCE_JOBS].sort());
+    });
+
+    it("keeps the rule marked as interim, tied to #2128 and the Cut: release line", () => {
+      const text = gitlabCi;
+      const at = text.search(/ORBIT_BROWSER_EVIDENCE: "true"/u);
+      expect(at, "no rule sets the variable").toBeGreaterThan(-1);
+      const around = text.slice(Math.max(0, at - 2500), at + 200);
+      expect(around).toMatch(/#2128/u);
+      expect(around).toMatch(/Cut: release/u);
+      expect(around).toMatch(/interim|temporary|comes off/iu);
+    });
+  });
+
+  describe("what the three jobs do with the variable (run, not read)", () => {
+    const helpers = hiddenBlockScript(".reach_helpers");
+    const admits = (job, environment) => {
+      const result = spawnSync("sh", ["-c", `${helpers}\norbit_lane_admits ${job}`], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, ...environment },
+      });
+      return { admitted: result.status === 0, output: result.stdout.trim() };
+    };
+    const ON = { ORBIT_BROWSER_EVIDENCE: "true" };
+    const NARROW = [CI_LANE.CI, CI_LANE.IGNORE_POLICY, "no_change"];
+
+    it.each(EVIDENCE_JOBS)("admits %s in the ci, ignore_policy and no_change lanes with the variable, and not without it", (job) => {
+      for (const lane of NARROW) {
+        expect(admits(job, { ...ON, ORBIT_LANE: lane }).admitted, `${job} in ${lane} with it`).toBe(true);
+        expect(admits(job, { ORBIT_LANE: lane }).admitted, `${job} in ${lane} without it`).toBe(false);
+      }
+    });
+
+    it("still refuses every other job in those lanes, even with the variable", () => {
+      for (const lane of NARROW) {
+        for (const job of ["acceptance", "smoke_webkit", "smoke_webkit_mobile", "smoke_local_only", "integration", "repair_journeys", "rig_chromium", "build_launcher", "record_image"]) {
+          const { admitted, output } = admits(job, { ...ON, ORBIT_LANE: lane });
+          expect(admitted, `${job} in ${lane}`).toBe(false);
+          expect(output, `${job} in ${lane}`).toMatch(/^skipped: /u);
+        }
+      }
+    });
+
+    it("still skips the three jobs in the nightly lanes when the variable is set: the nightly cases come first", () => {
+      for (const lane of ["nightly_idle", "nightly_yield"]) {
+        for (const job of EVIDENCE_JOBS) {
+          const { admitted, output } = admits(job, { ...ON, ORBIT_LANE: lane });
+          expect(admitted, `${job} in ${lane}`).toBe(false);
+          expect(output, `${job} in ${lane}`).toMatch(/^skipped: /u);
+        }
+      }
+    });
+
+    it("lets the system gate pass with the variable when no system risk changed, and still skips without it", () => {
+      const environment = { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "dev", ORBIT_LANE: "full", ORBIT_SYSTEM: "false" };
+      const on = runSystemLaneGate({ ...environment, ...ON });
+      expect(on).not.toContain("skipped");
+      expect(on).toContain("REACHED_AFTER_GATE");
+      const off = runSystemLaneGate(environment);
+      expect(off).toContain("skipped: no system-risk change");
+      expect(off).not.toContain("REACHED_AFTER_GATE");
+    });
+
+    it.each([".build_image", "smoke"])("%s runs the system gate in its script, so the variable reaches it", (name) => {
+      expect(scriptItems(name)).toContain("*system_lane_gate");
+    });
+
+    // The jobs' own skip blocks, run: the `if` that prints `skipped:` and exits.
+    const skipBlock = (name, variable) => {
+      const item = scriptItems(name).find((text) => text.includes(`${variable}:-`));
+      expect(item, `${name} has no ${variable} check`).toBeDefined();
+      const lines = item.split("\n");
+      const start = lines.findIndex((line) => line.includes(`${variable}:-`));
+      const end = lines.findIndex((line, index) => index > start && /^\s*fi\s*$/u.test(line));
+      return lines.slice(start, end + 1).join("\n");
+    };
+    const runSkip = (name, variable, environment) => {
+      const result = spawnSync("sh", ["-c", `${helpers}\n${skipBlock(name, variable)}\necho REACHED_THE_SUITE`], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, ...environment },
+      });
+      return result.stdout;
+    };
+
+    it.each([
+      ["smoke", "ORBIT_E2E"],
+      ["screens_chromium", "ORBIT_WEB"],
+    ])("%s does not skip on %s=false with the variable, and still skips without it", (name, variable) => {
+      const on = runSkip(name, variable, { ...ON, [variable]: "false" });
+      expect(on).toContain("REACHED_THE_SUITE");
+      expect(on).not.toContain("skipped:");
+      const off = runSkip(name, variable, { [variable]: "false" });
+      expect(off).toContain("skipped:");
+      expect(off).not.toContain("REACHED_THE_SUITE");
+    });
+
+    it.each(["smoke", "screens_chromium"])("%s still stands on an earlier run when the reuse gate has a verdict, with the variable and a narrow lane", (name) => {
+      // The real script items up to the reuse gate, with the gate's script
+      // replaced by a stand-in that says it found a verdict.
+      const known = { reach_helpers: hiddenBlockScript(".reach_helpers"), system_lane_gate: hiddenBlockScript(".system_lane_gate"), reuse_gate: hiddenBlockScript(".reuse_gate"), hotfix_promoted_skip: hiddenBlockScript(".hotfix_promoted_skip") };
+      const items = scriptItems(name);
+      const stop = items.findIndex((item) => item.trim() === "*reuse_gate");
+      expect(stop, `${name} has no *reuse_gate`).toBeGreaterThan(-1);
+      const prefix = items
+        .slice(0, stop + 1)
+        .map((item) => {
+          const alias = /^\*(\w+)$/u.exec(item.trim());
+          if (alias) return known[alias[1]] ?? ":";
+          return item;
+        })
+        .join("\n");
+      const directory = mkdtempSync(join(tmpdir(), "orbit-evidence-reuse-"));
+      try {
+        mkdirSync(join(directory, "scripts", "ci"), { recursive: true });
+        writeFileSync(join(directory, "scripts", "ci", "reuse-gate.sh"), "echo 'Standing on job 12 from pipeline 3: key k unchanged'\nexit 0\n");
+        const result = spawnSync("sh", ["-c", `${prefix}\necho REACHED_THE_WORK`], {
+          cwd: directory,
+          encoding: "utf8",
+          env: { PATH: process.env.PATH, ...ON, ORBIT_LANE: "ci", CI_JOB_NAME: name, ORBIT_SYSTEM: "false" },
+        });
+        expect(result.stdout).toContain("Standing on job");
+        expect(result.stdout).not.toContain("REACHED_THE_WORK");
+        expect(result.stdout).not.toContain("skipped:");
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    });
   });
 });

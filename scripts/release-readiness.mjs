@@ -80,6 +80,10 @@ export { FETCH_TIMEOUT_MS, MAX_JSON_BYTES, fetchJson };
 // The GitHub mirror whose owner holds GHCR's image and the handoff repository.
 export const GITHUB_REPOSITORY = "tomlawesome/orbit";
 export const EVIDENCE_WINDOW_DAYS = 7;
+// How far back slow-gates evidence is listed (#2122): pages of this size, up
+// to the cap per list, stopping at the first page that reaches past the window.
+export const PIPELINE_PAGE_SIZE = 100;
+export const PIPELINE_LIST_CAP = 200;
 export const GUIDE_PATH = "docs/releasing.md";
 export const RECORD_DIR = "docs/releases";
 export const GUIDE_CHANGED = "guide changed; re-read docs/releasing.md and regenerate the record";
@@ -182,7 +186,7 @@ function checkUpgradeMatrix(state) {
 }
 
 const NO_SLOW_GATES_PIPELINE =
-  "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, fast and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly) on this exact commit, then re-run this check";
+  "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, fast and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly, or put `Cut: release` on the landing) on this exact commit, then re-run this check";
 
 // A parallel job is named "name i/n"; every shard counts.
 const jobBase = (name) => String(name).replace(/ \d+\/\d+$/u, "");
@@ -272,7 +276,7 @@ function checkSlowGates(gates) {
     unproven.push(
       unreadText
         ? `${listed(BROWSER_GATES)} are unproven: ${unreadText}${rejectedText ? `; ${rejectedText}` : ""}`
-        : `${listed(BROWSER_GATES)} are unproven: no dev pipeline has this tree, or an earlier one from the last ${EVIDENCE_WINDOW_DAYS} days differing only in paths the browsers cannot reach (ADR-0050), and ran them; run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly)${rejectedText ? `; ${rejectedText}` : ""}`,
+        : `${listed(BROWSER_GATES)} are unproven: no dev pipeline has this tree, or an earlier one from the last ${EVIDENCE_WINDOW_DAYS} days differing only in paths the browsers cannot reach (ADR-0050), and ran them; run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly, or put \`Cut: release\` on the landing)${rejectedText ? `; ${rejectedText}` : ""}`,
     );
   }
   if (!fast) {
@@ -291,7 +295,7 @@ function checkSlowGates(gates) {
   const paths = Array.isArray(browser.unreachable) ? browser.unreachable : [];
   return {
     ok: true,
-    message: `${listed(BROWSER_GATES)} are green on the earlier dev ${pipelineText(browser.pipeline)} at ${browser.pipeline.sha}, whose tree differs from this one only in paths the browsers cannot reach (ADR-0050): ${paths.join(", ")}; ${listed(FAST_GATES)} are green on dev ${pipelineText(fast.pipeline)} with this tree${quarantineNote}`,
+    message: `${listed(BROWSER_GATES)} are green on the earlier ${browser.mergeRequest === true ? "merge request pipeline into dev, " : "dev "}${pipelineText(browser.pipeline)} at ${browser.pipeline.sha}, whose tree differs from this one only in paths the browsers cannot reach (ADR-0050): ${paths.join(", ")}; ${listed(FAST_GATES)} are green on dev ${pipelineText(fast.pipeline)} with this tree${quarantineNote}`,
   };
 }
 
@@ -659,9 +663,11 @@ function browserReach(repoDir, candidateSha, sourceSha) {
  * pipelines, newest first, each kind of gate settled by the first pipeline
  * that ran it and whose tree that kind cannot tell from the source's. Same
  * tree (ref dev, or a merge request into dev): either kind. Different tree:
- * the browser gates only, from a ref-dev pipeline created within
- * EVIDENCE_WINDOW_DAYS whose commit is in the checkout and whose every
- * differing path the browsers cannot reach. A gate counts as run only if no
+ * the browser gates only, from a ref-dev pipeline, or a merge-request pipeline
+ * into dev whose commit is an ancestor of the source (ADR-0051, #2122),
+ * created within EVIDENCE_WINDOW_DAYS whose commit is in the checkout and
+ * whose every differing path the browsers cannot reach. Both lists are read
+ * back over the window, up to PIPELINE_LIST_CAP each. A gate counts as run only if no
  * gate job (every shard) has a log line starting `skipped: ` (#2124; the log is
  * read at /jobs/<id>/trace; plainLog removes ANSI codes, CRs and GitLab's
  * per-line timestamp prefix); an unreadable log
@@ -674,10 +680,18 @@ function browserReach(repoDir, candidateSha, sourceSha) {
  */
 async function slowGateEvidence({ repoDir, remote, sourceSha }) {
   const api = gitlabApi(repoDir, remote);
-  const [onDev, onMergeRequests] = await Promise.all([
-    api.get("/pipelines?ref=dev&order_by=id&sort=desc&per_page=40"),
-    api.get("/pipelines?source=merge_request_event&order_by=id&sort=desc&per_page=40"),
-  ]);
+  // Each list back over the whole window (#2122): page until a pipeline is
+  // older than EVIDENCE_WINDOW_DAYS, at most PIPELINE_LIST_CAP per list.
+  const recent = async (query) => {
+    const pipelines = [];
+    for (let page = 1; pipelines.length < PIPELINE_LIST_CAP; page += 1) {
+      const batch = await api.get(`/pipelines?${query}&order_by=id&sort=desc&per_page=${PIPELINE_PAGE_SIZE}&page=${page}`);
+      pipelines.push(...batch);
+      if (batch.length < PIPELINE_PAGE_SIZE || batch.some((pipeline) => !(daysSince(pipeline.created_at) <= EVIDENCE_WINDOW_DAYS))) break;
+    }
+    return pipelines.slice(0, PIPELINE_LIST_CAP);
+  };
+  const [onDev, onMergeRequests] = await Promise.all([recent("ref=dev"), recent("source=merge_request_event")]);
   const candidates = [...onDev, ...onMergeRequests].sort((a, b) => b.id - a.id);
   const targets = new Map();
   const readJobs = async (pipeline) => {
@@ -736,10 +750,17 @@ async function slowGateEvidence({ repoDir, remote, sourceSha }) {
       if (!fast && (await gatesRan(pipeline, jobs, FAST_GATES))) fast = { pipeline: ref, jobs };
       continue;
     }
-    // A merge-request pipeline runs the branch's own CI file (ADR-0042 section
-    // 1), so only a pipeline on dev itself counts for the relaxed match.
-    if (browser || unread || mr) continue;
+    // A merge-request pipeline into dev counts for the relaxed match only when
+    // its commit is an ancestor of the source (ADR-0051, amending ADR-0050
+    // decision 2): a landing that reached the source, not a branch that never
+    // did. It ran the branch's own CI file (ADR-0042 section 1), but every
+    // differing path must be browser-unreachable, and `.gitlab-ci.yml` and
+    // scripts/ci/** never are, so it ran the source's pipeline definition. A
+    // commit the checkout lacks is no ancestor it can show: passed over
+    // silently, as before, not `unread`.
+    if (browser || unread) continue;
     if (!(daysSince(pipeline.created_at) <= EVIDENCE_WINDOW_DAYS)) continue;
+    if (mr && !(COMMIT_SHA.test(String(pipeline.sha)) && gitSucceeds(repoDir, ["merge-base", "--is-ancestor", pipeline.sha, sourceSha]))) continue;
     if (!COMMIT_SHA.test(String(pipeline.sha)) || !gitSucceeds(repoDir, ["cat-file", "-e", `${pipeline.sha}^{commit}`])) {
       process.stderr.write(`slow gates: stopped at pipeline ${pipeline.id} for the browser gates: its commit ${pipeline.sha} is not in this checkout\n`);
       unread = { pipeline: ref };
@@ -752,7 +773,9 @@ async function slowGateEvidence({ repoDir, remote, sourceSha }) {
       continue;
     }
     const jobs = await readJobs(pipeline);
-    if (await gatesRan(pipeline, jobs, BROWSER_GATES)) browser = { pipeline: ref, match: "relaxed", unreachable: reach.unreachable, jobs };
+    if (await gatesRan(pipeline, jobs, BROWSER_GATES)) {
+      browser = { pipeline: ref, match: "relaxed", unreachable: reach.unreachable, jobs, ...(mr ? { mergeRequest: true } : {}) };
+    }
   }
   return { browser, fast, rejected, unread };
 }

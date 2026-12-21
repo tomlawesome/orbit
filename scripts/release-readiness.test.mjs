@@ -705,7 +705,7 @@ describe("check: slow-gates-green", () => {
   // Today's sentences, which the build note keeps unchanged (#1953).
   const SUCCESS = "screens_chromium, smoke, fast and fast_coverage are green on a dev pipeline with this tree";
   const NONE =
-    "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, fast and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly) on this exact commit, then re-run this check";
+    "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, fast and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly, or put `Cut: release` on the landing) on this exact commit, then re-run this check";
   const RELAXED_SHA = "3c9d0e1f2a3b4c5d6e7f80910111213141516171";
   const BROWSER_JOBS = jobsOf(["screens_chromium", "smoke"]);
   const FAST_JOBS = jobsOf(["fast 1/5", "fast 2/5", "fast 3/5", "fast 4/5", "fast 5/5", "fast_coverage"]);
@@ -821,6 +821,35 @@ describe("check: slow-gates-green", () => {
     expect(result.message).toContain("screens_chromium");
     expect(result.message).toContain("smoke");
     expect(result.message).toContain("unproven");
+  });
+
+  // #2122: a release landing carrying a `Cut: release` line runs the browser
+  // jobs on its own tree, so the messages offer it beside the nightly.
+  describe("the landing is offered as a way to get browser evidence (#2122)", () => {
+    const HINT = "or put `Cut: release` on the landing";
+
+    it("says so when neither kind is settled", async () => {
+      const result = await check({ browser: null, fast: null, rejected: null, unread: null });
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain(HINT);
+    });
+
+    it("says so when only the browser gates are unsettled", async () => {
+      const result = await check({ browser: null, fast: exactFast(), rejected: null, unread: null });
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain(HINT);
+    });
+
+    it("never calls it a label", async () => {
+      const result = await check({ browser: null, fast: null, rejected: null, unread: null });
+      expect(result.message).not.toMatch(/label/iu);
+    });
+
+    it("still says the earlier dev pipeline for a relaxed match on dev, as before", async () => {
+      const result = await check({ browser: relaxedBrowser(), fast: exactFast(), rejected: null, unread: null });
+      expect(result.ok).toBe(true);
+      expect(result.message).toContain("the earlier dev pipeline");
+    });
   });
 
   it("fails as no pipeline found for anything but the new shape: the old job array, null, or a missing key", async () => {
