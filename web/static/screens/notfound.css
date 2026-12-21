@@ -167,6 +167,23 @@ body{background:#04070f}
   .stage .said+p a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 }
 
+/* The glow ends above the words on pocket sizes (#2125). --nf-words repeats
+   the words' own layout from the bottom edge (safe area, gap, heading, gap,
+   line, gap, link, gap, language row, names, rule): a change to the heading,
+   line, pill or row spacing must change this sum too. The well is raised, not
+   shrunk, unless the space above the words is shorter than the glow, and it is
+   placed from the screen's size, not the words' measured height, so choosing a
+   language does not move it. */
+@media (max-width: 839.98px) and (orientation: portrait){
+  .world>svg,.fall,.first{
+    --nf-words:calc(env(safe-area-inset-bottom, 0px) + 22px + var(--p-type-title) * var(--p-type-title-lh) + 14px + .9375rem * 1.4 + 18px + var(--p-hit) + 22px + 15px + 2 * var(--p-hit) + 2px);
+    --nf-floor:calc(100cqh - var(--nf-words) - 12px);
+    --kw:min((100cqw - 2 * var(--p-gutter)) / 760, 58cqh / 640, var(--nf-floor) / 640);
+    --nf-hole:min(50cqh - 50 * var(--kw), var(--nf-floor) - 320 * var(--kw))}
+  .world>svg{top:calc(var(--nf-hole) - 450 * var(--kw))}
+  .fall,.first{top:calc(var(--nf-hole) - var(--band) / 2)}
+}
+
 /* ══ THE LANGUAGE ROW (#2048) ═════════════════════════════════════════════
    Ported from orbit-site's round-3 404. The line, the link and the row are
    one block standing on the bottom edge, so a longer language grows upward
