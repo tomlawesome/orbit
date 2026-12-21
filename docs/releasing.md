@@ -151,7 +151,13 @@ For a promotion into `preview` (`--target preview`):
   whose commit has the same tree as the source branch and that ran them,
   `screens_chromium`, `smoke`, both `fast` shards and `fast_coverage` (the
   coverage floors and headroom, measured on the merged shards since #1933) are
-  green and no `rig_*` job failed. The browser gates (`screens_chromium` and
+  green and no `rig_*` job failed. A gate job whose log has a line starting
+  `skipped: ` (a lane, the system gate or the nightly stopped it, though GitLab
+  shows it as success), or whose log cannot be read or is over the size cap,
+  does not count as run, and the check looks at an older pipeline. A browser
+  gate or `rig_*` job that failed with `allow_failure` true (the quarantine
+  exit 3) counts as passed, and the result names it as passed with quarantined
+  failures; `fast` and `fast_coverage` get no such pass. The browser gates (`screens_chromium` and
   `smoke`) may instead stand on an earlier `dev` pipeline from the last 7 days
   when every file changed since it is one the browsers cannot see
   ([ADR-0050](adr/0050-readiness-accepts-earlier-browser-run.md)). The `fast`

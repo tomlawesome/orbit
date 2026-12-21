@@ -258,7 +258,7 @@ describe("containsTarget", () => {
 describe("slowGates (GitLab API stubbed)", () => {
   const GREEN = ["screens_chromium", "smoke", "fast", "fast_coverage"].map((job) => ({ name: job, status: "success" }));
   const FAST_ONLY = ["fast 1/5", "fast 2/5", "fast 3/5", "fast 4/5", "fast 5/5", "fast_coverage"].map((job) => ({ name: job, status: "success" }));
-  const asJobs = (list) => list.map(({ name, status }) => ({ job: name, status }));
+  const asJobs = (list) => list.map(({ name, status }) => ({ id: expect.any(Number), job: name, status }));
   const urlOf = (id) => `https://gitlab.example.test/p/${id}`;
   // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
   const hoursAgo = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -266,7 +266,7 @@ describe("slowGates (GitLab API stubbed)", () => {
   // pipelines: [{ id, sha, ref, created_at?, jobs }]; mergeRequests: { iid: targetBranch }.
   // The compare call is answered truthfully, from git, in the first of `repos`
   // that holds both commits (#1953: the stub never says "same tree" by fiat).
-  function stubGitlab({ repos = [], pipelines, mrPipelines = [], mergeRequests = {}, status = 200 }) {
+  function stubGitlab({ repos = [], pipelines, mrPipelines = [], mergeRequests = {}, status = 200, traces = {} }) {
     const requested = [];
     const diffBetween = (from, to) => {
       for (const dir of repos) {
@@ -300,8 +300,12 @@ describe("slowGates (GitLab API stubbed)", () => {
         const jobs = /^\/pipelines\/(\d+)\/jobs$/u.exec(path);
         if (jobs) {
           const found = [...pipelines, ...mrPipelines].find((p) => String(p.id) === jobs[1]);
-          return reply(url.searchParams.get("page") === "1" ? (found?.jobs ?? []) : []);
+          const listed = (found?.jobs ?? []).map((job, index) => ({ id: Number(jobs[1]) * 100 + index, ...job }));
+          return reply(url.searchParams.get("page") === "1" ? listed : []);
         }
+        // A gate job's log (#2124): these stubs' jobs never skipped themselves.
+        const trace = /^\/jobs\/(\d+)\/trace$/u.exec(path);
+        if (trace) return { ok: true, status: 200, text: async () => traces[trace[1]] ?? "Running with the runner\nall good\n" };
         return { ok: false, status: 404, json: async () => ({}) };
       }),
     );
@@ -471,6 +475,29 @@ describe("slowGates (GitLab API stubbed)", () => {
       expect(gates.browser.unreachable).toEqual(["docs/x.md"]);
       expect(gates.browser.jobs).toEqual(expect.arrayContaining(asJobs(GREEN.slice(0, 2))));
       expect(gates.fast).toBeNull();
+    });
+
+    it("passes over a relaxed-match pipeline whose browser gates skipped, and an older real run decides (#2124)", async () => {
+      const dir = repoForGates();
+      const c0 = head(dir);
+      write(dir, "docs/y.md", "# y\n");
+      const c1 = commit(dir, "docs");
+      write(dir, "docs/x.md", "# x\n");
+      commit(dir, "more docs");
+      // GREEN jobs get ids pipeline*100 + index: screens_chromium 0, smoke 1.
+      const skipped = "skipped: dev has not moved since the last nightly browser run (#1412)\n";
+      const requested = stubGitlab({
+        repos: [dir],
+        pipelines: [
+          { id: 40, sha: c1, ref: "dev", jobs: GREEN },
+          { id: 30, sha: c0, ref: "dev", jobs: GREEN },
+        ],
+        traces: { 4000: skipped, 4001: skipped },
+      });
+      const gates = await lookupsFor(dir).slowGates();
+      expect(requested).toContain("/jobs/4000/trace");
+      expect(gates.browser.pipeline).toEqual(pipelineOf(30, c0));
+      expect(gates.browser.match).toBe("relaxed");
     });
 
     it("takes the fast gates from the same-tree pipeline and the browser gates from the earlier one", async () => {
