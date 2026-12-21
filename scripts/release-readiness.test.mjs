@@ -4,7 +4,9 @@ import { join } from "node:path";
 
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 
-import { runReadiness } from "./release-readiness.mjs";
+// #2128: `fast` is the node chunk jobs of ci/chunks-jobs.yml, so the fast gates are FAST_GATES
+// (every node chunk, then fast_coverage), not "fast" and its five shards.
+import { FAST_GATES, runReadiness } from "./release-readiness.mjs";
 
 /*
  * scripts/release-readiness.mjs runs every pre-promotion check in one go (#1860).
@@ -77,7 +79,7 @@ function repo({ changelog = GOOD_CHANGELOG, index = GOOD_INDEX, notesFile = true
 const SOURCE_SHA = "a".repeat(40);
 const pipelineRef = (id, sha = SOURCE_SHA) => ({ id, url: `https://gitlab.example.test/ai/orbit/-/pipelines/${id}`, sha });
 const jobsOf = (names, status = "success") => names.map((job) => ({ job, status }));
-function exactGates({ id = 500, jobs = jobsOf(["screens_chromium", "smoke", "fast", "fast_coverage"]) } = {}) {
+function exactGates({ id = 500, jobs = jobsOf(["screens_chromium", "smoke", ...FAST_GATES]) } = {}) {
   return {
     browser: { pipeline: pipelineRef(id), match: "exact", unreachable: [], jobs },
     fast: { pipeline: pipelineRef(id), jobs },
@@ -406,7 +408,7 @@ describe("check: slow-gates-green", () => {
     "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, fast and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly) on this exact commit, then re-run this check";
   const RELAXED_SHA = "3c9d0e1f2a3b4c5d6e7f80910111213141516171";
   const BROWSER_JOBS = jobsOf(["screens_chromium", "smoke"]);
-  const FAST_JOBS = jobsOf(["fast 1/5", "fast 2/5", "fast 3/5", "fast 4/5", "fast 5/5", "fast_coverage"]);
+  const FAST_JOBS = jobsOf(FAST_GATES);
   const UNREACHABLE = ["docs/flakes.md", ".github/supply-chain-policy.json", "docker-compose.yml [orbit-ollama, orbit-ollama-model-pull]"];
   const relaxedBrowser = ({ id = 410, jobs = BROWSER_JOBS, unreachable = UNREACHABLE } = {}) => ({
     pipeline: pipelineRef(id, RELAXED_SHA),
@@ -457,14 +459,14 @@ describe("check: slow-gates-green", () => {
   });
 
   it("fails on a red same-tree pipeline for either kind, naming it and the job", async () => {
-    const redBrowser = exactGates({ jobs: jobsOf(["screens_chromium", "smoke", "fast", "fast_coverage"]).map((j) => (j.job === "screens_chromium" ? { ...j, status: "failed" } : j)) });
+    const redBrowser = exactGates({ jobs: jobsOf(["screens_chromium", "smoke", ...FAST_GATES]).map((j) => (j.job === "screens_chromium" ? { ...j, status: "failed" } : j)) });
     let result = await check(redBrowser);
     expect(result.ok).toBe(false);
     expect(result.message).toContain("500");
     expect(result.message).toContain("screens_chromium");
     expect(result.message).toContain("Fix it on dev");
 
-    const fast = exactFast({ jobs: [...jobsOf(["fast 1/5", "fast 2/5", "fast 3/5", "fast 4/5", "fast 5/5"]), { job: "fast_coverage", status: "canceled" }] });
+    const fast = exactFast({ jobs: [...jobsOf(FAST_GATES.filter((gate) => gate !== "fast_coverage")), { job: "fast_coverage", status: "canceled" }] });
     result = await check({ browser: relaxedBrowser(), fast, rejected: null, unread: null });
     expect(result.ok).toBe(false);
     expect(result.message).toContain(String(fast.pipeline.id));
@@ -508,7 +510,8 @@ describe("check: slow-gates-green", () => {
     expect(result.ok).toBe(false);
     expect(result.message).not.toBe(NONE);
     expect(result.message).toContain("fast_coverage");
-    expect(result.message).toMatch(/\bfast\b(?!_)/u);
+    // Every node chunk is named as unproven, where the single word "fast" was (#2128).
+    for (const gate of FAST_GATES) expect(result.message, gate).toContain(gate);
     expect(result.message).toContain("unproven");
   });
 

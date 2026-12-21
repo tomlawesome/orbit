@@ -4,10 +4,13 @@ import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { SLOW_GATES, runReadiness } from "./release-readiness.mjs";
+import { FAST_GATES, SLOW_GATES, runReadiness } from "./release-readiness.mjs";
 
 /*
  * #1933 (103a): fast_coverage is a slow gate; all five fast shards count.
+ * #2128: `fast` and its five shards are the node chunk jobs of ci/chunks-jobs.yml, so "all five
+ * shards" is "every node chunk" (FAST_GATES is those and fast_coverage), and a single chunk that is
+ * red or did not run settles nothing, as a single shard did.
  * Written from the ruling alone. Run: pnpm exec vitest run scripts/release-readiness-fast-coverage-1933.test.mjs
  */
 const root = mkdtempSync(join(tmpdir(), "rr-fast-coverage-"));
@@ -42,7 +45,8 @@ const lookups = (jobs) => ({
   evidenceAgeDays: async () => 2,
 });
 const ok = (job) => ({ job, status: "success" });
-const GREEN = [ok("screens_chromium"), ok("smoke"), ok("fast 1/5"), ok("fast 2/5"), ok("fast 3/5"), ok("fast 4/5"), ok("fast 5/5"), ok("fast_coverage")];
+const NODE_CHUNKS = FAST_GATES.filter((gate) => gate !== "fast_coverage");
+const GREEN = [ok("screens_chromium"), ok("smoke"), ...FAST_GATES.map(ok)];
 // #1953: the lookup returns one object; a same-tree pipeline that ran these
 // jobs settles each kind whose gates it ran (fast_coverage missing leaves the
 // fast gates unsettled).
@@ -53,7 +57,7 @@ const shape = (jobs) =>
     ? null
     : {
         browser: ran(jobs, ["screens_chromium", "smoke"]) ? { pipeline, match: "exact", unreachable: [], jobs } : null,
-        fast: ran(jobs, ["fast", "fast_coverage"]) ? { pipeline, jobs } : null,
+        fast: ran(jobs, FAST_GATES) ? { pipeline, jobs } : null,
         rejected: null,
         unread: null,
       };
@@ -65,20 +69,30 @@ async function gate(jobs) {
 describe("release-readiness slow gates with sharded fast (#1933)", () => {
   it("lists fast_coverage in SLOW_GATES", () => {
     expect(SLOW_GATES).toContain("fast_coverage");
-    expect(SLOW_GATES).toContain("fast");
+    expect(NODE_CHUNKS.length).toBeGreaterThan(15);
+    for (const chunk of NODE_CHUNKS) expect(SLOW_GATES, chunk).toContain(chunk);
   });
 
-  it("passes when all five fast shards and fast_coverage are green", async () => {
+  it("passes when every node chunk and fast_coverage are green", async () => {
     expect(SLOW_GATES).toContain("fast_coverage");
     expect((await gate(GREEN)).ok).toBe(true);
   });
 
-  it("fails when fast 1/5 to 4/5 are green but fast 5/5 failed", async () => {
-    const r = await gate([ok("screens_chromium"), ok("smoke"), ok("fast 1/5"), ok("fast 2/5"), ok("fast 3/5"), ok("fast 4/5"), { job: "fast 5/5", status: "failed" }, ok("fast_coverage")]);
+  it("fails when every node chunk but the last is green and the last failed, naming it", async () => {
+    const last = NODE_CHUNKS.at(-1);
+    const r = await gate(GREEN.map((j) => (j.job === last ? { ...j, status: "failed" } : j)));
     expect(r.ok).toBe(false);
-    expect(r.message).toMatch(/\bfast\b(?!_)/u);
+    expect(r.message).toContain(last);
     expect(r.message).toContain("Fix it on dev");
     expect(SLOW_GATES).toContain("fast_coverage");
+  });
+
+  it("fails when any one node chunk did not run: each counts, as each shard did", async () => {
+    for (const chunk of NODE_CHUNKS) {
+      const r = await gate(GREEN.filter((j) => j.job !== chunk));
+      expect(r.ok, chunk).toBe(false);
+      expect(r.message, chunk).toContain("unproven");
+    }
   });
 
   it("fails when fast_coverage did not run", async () => {

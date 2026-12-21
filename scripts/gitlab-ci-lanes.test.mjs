@@ -20,14 +20,16 @@ import { CI_LANE, CI_RISK, classifyCiLane, pathRisk } from "./classify-changed-p
 // A namespace import: a missing export fails the one test that reads it, not the file.
 import * as nightlyBrowsers from "./ci/nightly-browsers.mjs";
 import { UPGRADE_FROM_COUNT } from "./ci/upgrade-versions.mjs";
-import { jobBlocks } from "./test-support/gitlab-ci.mjs";
+import { effectiveRules, jobBlocks, readCi } from "./test-support/gitlab-ci.mjs";
 
 // #889: `classify` hands the pipeline a lane, and each job decides for itself
 // whether that lane runs it. Nothing else checks the two halves agree -- a
 // mistyped job name in `orbit_lane_admits` reads as a job the lane never
 // names, so it would skip in every narrow lane and no test would notice until
 // somebody wondered where a check had gone. This is that test.
-const gitlabCi = readFileSync(new URL("../.gitlab-ci.yml", import.meta.url), "utf8");
+// #2128: with the chunk jobs of ci/chunks-jobs.yml expanded (readCi), which are what `fast`,
+// `fast_docker` and `integration` became.
+const gitlabCi = readCi();
 
 // Top-level blocks by name: the shared reader (#1362).
 const allBlocks = jobBlocks(gitlabCi);
@@ -208,14 +210,13 @@ describe("pipeline lanes", () => {
       // #1608: the same build on every ref but the release branches.
       "build_launcher_branch",
       "code_scanners",
-      "fast",
       "fast_checks",
-      // #1933: merges fast's shard blobs and runs the floor check.
+      // #1933: merges the node chunks' shard blobs and runs the floor check.
+      // #2128: `fast`, `fast_docker` and `integration` are chunk jobs now; they are guarded by the
+      // chunk gate (the tests after "names the classifier's lanes" below), not by orbit_lane_admits.
       "fast_coverage",
-      "fast_docker",
       // #1692: the phone film, split out of rig_webkit.
       "film_webkit",
-      "integration",
       // #1596: report-only knip, guarded like code_scanners.
       "knip_scan",
       // #1076: it consumes build_image's artifact, so it has to stop on a
@@ -265,6 +266,64 @@ describe("pipeline lanes", () => {
       // ORBIT_LANE arrives as a dotenv artifact, so a job that reads it must
       // need `classify` and take its artifacts.
       expect(/- job: classify\n\s+artifacts: true\n/u.test(needsOf(block)), name).toBe(true);
+    }
+  });
+
+  // #2128: the guard the chunk jobs took over from `fast`, `fast_docker` and `integration`: the
+  // `chunk_gate` script in ci/chunks-jobs.yml, which every chunk runs first. Run, not read.
+  const chunkGateScript = () => {
+    const text = readFileSync(new URL("../ci/chunks-jobs.yml", import.meta.url), "utf8");
+    const start = text.indexOf("  gate: &chunk_gate |\n");
+    const end = text.indexOf("  # pnpm from corepack", start);
+    expect(start, "the chunk gate moved").toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    return text
+      .slice(start, end)
+      .split("\n")
+      .slice(1)
+      .map((line) => line.replace(/^ {4}/u, ""))
+      .join("\n");
+  };
+  const chunkGate = (kind, environment) => {
+    const result = spawnSync("sh", ["-c", `${chunkGateScript()}\necho RAN`], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, CHUNK_KIND: kind, ...environment },
+    });
+    return { ran: /^RAN$/mu.test(result.stdout), stdout: result.stdout, status: result.status };
+  };
+
+  it("guards the chunk jobs with the chunk gate: every lane but full and ci skips all of them (#889, #2128)", () => {
+    for (const kind of ["node", "docker", "integration"]) {
+      for (const lane of [CI_LANE.IGNORE_POLICY, "no_change", "docs"]) {
+        const gate = chunkGate(kind, { ORBIT_LANE: lane });
+        expect(gate.status, `${kind} in ${lane}`).toBe(0);
+        expect(gate.ran, `${kind} in ${lane}`).toBe(false);
+        expect(gate.stdout.trim(), `${kind} in ${lane}`).toBe(`skipped: the ${lane} lane does not run ${kind} chunks (#889, #1412)`);
+      }
+    }
+  });
+
+  it("the ci lane runs the node and docker chunks and not the integration chunks (#2128)", () => {
+    expect(chunkGate("node", { ORBIT_LANE: CI_LANE.CI }).ran).toBe(true);
+    expect(chunkGate("docker", { ORBIT_LANE: CI_LANE.CI }).ran).toBe(true);
+    expect(chunkGate("integration", { ORBIT_LANE: CI_LANE.CI }).ran).toBe(false);
+  });
+
+  it("the full lane runs every kind, and an unset lane counts as full (#2128)", () => {
+    for (const kind of ["node", "docker"]) {
+      expect(chunkGate(kind, { ORBIT_LANE: CI_LANE.FULL }).ran, kind).toBe(true);
+      expect(chunkGate(kind, {}).ran, kind).toBe(true);
+    }
+    const integration = { ORBIT_LANE: CI_LANE.FULL, ORBIT_SYSTEM: "true", ORBIT_INTEGRATION: "true" };
+    expect(chunkGate("integration", integration).ran).toBe(true);
+  });
+
+  it("every chunk job is a node, docker or integration chunk the gate knows, and waits for classify by stage (#2128)", () => {
+    const chunkJobs = jobs.filter(([name]) => name.startsWith("test:"));
+    expect(chunkJobs.length).toBeGreaterThan(20);
+    for (const [name, block] of chunkJobs) {
+      expect(block, name).toMatch(/^ {2}extends: \.chunk_(node|docker|integration)$/mu);
+      expect(block, name).toContain("case \"${ORBIT_LANE:-full}:$CHUNK_KIND\" in");
     }
   });
 
@@ -796,7 +855,10 @@ const PROMOTION_BROWSER_JOBS = BROWSER_JOBS.filter((name) => !NIGHTLY_ONLY_JOBS.
 // fast_checks since #1831: it publishes the web/build the rig jobs serve.
 // fast_coverage since #1933: the nightly is the dev proof release_readiness
 // reads, and the floors are measured there now.
-const NIGHTLY_SUPPORT_JOBS = ["classify", "fast", "fast_checks", "fast_coverage", "build_image"];
+// #2128: `fast` is the node chunks (the docker and integration chunks, like fast_docker and
+// integration before them, do not run on the nightly).
+const NODE_CHUNKS = jobs.filter(([name, block]) => name.startsWith("test:") && /^ {2}extends: \.chunk_node$/mu.test(block)).map(([name]) => name);
+const NIGHTLY_SUPPORT_JOBS = ["classify", ...NODE_CHUNKS, "fast_checks", "fast_coverage", "build_image"];
 
 // The `rules:` list of a block as [{ if, when }], with `- *alias` entries
 // replaced by the hidden key's own rule (or, when the hidden key is itself a
@@ -917,7 +979,7 @@ describe("browser jobs by event (#1412)", () => {
   });
 
   it("keeps the fast checks, the build and the non-browser journeys on a merge request into dev", () => {
-    for (const name of ["classify", "fast", "build_image", "integration", "acceptance", "repair_journeys", "launcher_install_compat"]) {
+    for (const name of ["classify", "test:node:scripts", "test:node:docker", "build_image", "test:integration:auth", "acceptance", "repair_journeys", "launcher_install_compat"]) {
       expect(jobVerdict(name, events.devMergeRequest), name).toBe("run");
     }
   });
@@ -940,7 +1002,7 @@ describe("browser jobs by event (#1412)", () => {
       expect(jobVerdict(name, hotfixPush), name).toBe("never");
     }
     // #2063: a push builds the image in build_image_release, not build_image.
-    for (const name of ["classify", "fast", "integration", "build_image_release", "supply_chain_image", "smoke_local_only", "build_launcher", "launcher_install_compat", "record_image", "sign_evidence", "publish_channel"]) {
+    for (const name of ["classify", "test:node:scripts", "test:integration:auth", "build_image_release", "supply_chain_image", "smoke_local_only", "build_launcher", "launcher_install_compat", "record_image", "sign_evidence", "publish_channel"]) {
       expect(jobVerdict(name, hotfixPush), name).toBe("run");
     }
     expect(jobVerdict("build_image", hotfixPush), "build_image").toBe("never");
@@ -957,7 +1019,7 @@ describe("browser jobs by event (#1412)", () => {
     }
     // A merge request builds the launcher in build_launcher_branch; build_launcher
     // is the release-branch push job (#1608).
-    for (const name of ["classify", "fast", "integration", "build_image", "supply_chain_image", "smoke_local_only", "build_launcher_branch", "launcher_install_compat"]) {
+    for (const name of ["classify", "test:node:scripts", "test:integration:auth", "build_image", "supply_chain_image", "smoke_local_only", "build_launcher_branch", "launcher_install_compat"]) {
       expect(jobVerdict(name, hotfixMergeRequest), name).toBe("run");
     }
   });
@@ -1117,7 +1179,7 @@ describe("browser jobs by event (#1412)", () => {
   });
 
   it("stops every job the nightly starts when dev has not moved (the nightly_idle lane)", () => {
-    for (const name of [...BROWSER_JOBS, "pocket_measure", "fast", "build_image"]) {
+    for (const name of [...BROWSER_JOBS, "pocket_measure", ...NODE_CHUNKS, "build_image"]) {
       const script = `${hiddenBlockScript(".reach_helpers")}\norbit_lane_admits ${name} && echo ADMITTED || echo STOPPED`;
       const stdout = execFileSync("sh", ["-c", script], {
         encoding: "utf8",
@@ -1298,29 +1360,41 @@ const TOKEN_MODES = { "nightly-browsers.mjs": ["moved"] };
   });
 });
 
-// #1642 (L1): every file vitest.config.ts excludes under ORBIT_TEST_SKIP_DOCKER
-// (the `fast` job sets it) must be run by `fast_docker`, the only job that has
-// the docker binary. An excluded file nobody runs is a test that never executes.
-describe("every docker-skipped vitest file runs in fast_docker (#1642)", () => {
+// #1642 (L1): every file vitest.config.ts excludes under ORBIT_TEST_SKIP_DOCKER must be run by
+// the one job that has the docker binary. An excluded file nobody runs is a test that never
+// executes.
+// #2128: that job is the docker chunk, `test:node:docker`, which takes the place of
+// `fast_docker`. No chunk sets ORBIT_TEST_SKIP_DOCKER (the node chunks keep the docker files out
+// by not listing them), so the property becomes: every file the config excludes under the
+// variable is in the docker chunk's file list, and in no other chunk's.
+describe("every docker-skipped vitest file runs in the docker chunk (#1642, #2128)", () => {
   const config = readFileSync(new URL("../vitest.config.ts", import.meta.url), "utf8");
   const start = config.indexOf('process.env.ORBIT_TEST_SKIP_DOCKER === "true"');
   const list = config.slice(start, config.indexOf("]", start));
   const skipped = [...list.matchAll(/^\s*"([^"]+\.test\.[cm]?[jt]sx?)",?\s*$/gmu)].map((m) => m[1]);
-  const fastDocker = allBlocks.get("fast_docker") ?? "";
-  const run = fastDocker
-    .split("\n")
-    .filter((line) => !/^\s*#/u.test(line) && /vitest run/u.test(line))
-    .join(" ");
+  // The files a chunk job runs: its `.chunk-vitest` and `.chunk-node-test` here-documents.
+  const filesOf = (block) =>
+    [...block.matchAll(/cat > \.chunk-(?:vitest|node-test) <<'EOF'\n([\s\S]*?)\n\s*EOF\n/gu)].flatMap((m) =>
+      m[1].split("\n").map((line) => line.trim()).filter(Boolean),
+    );
+  const chunksText = readFileSync(new URL("../ci/chunks-jobs.yml", import.meta.url), "utf8");
+  const chunkFiles = new Map();
+  for (const match of chunksText.matchAll(/^"(test:[^"]+)":\n([\s\S]*?)(?=^\S)/gmu)) chunkFiles.set(match[1], filesOf(match[2]));
+  const dockerChunk = chunkFiles.get("test:node:docker") ?? [];
 
-  it("finds the skipped files and the fast_docker vitest command", () => {
+  it("finds the skipped files and the docker chunk's file list", () => {
     expect(start).toBeGreaterThan(-1);
     expect(skipped.length).toBeGreaterThan(0);
-    expect(run).not.toBe("");
+    expect(dockerChunk.length).toBeGreaterThan(0);
   });
 
-  it("fast_docker lists every file excluded under ORBIT_TEST_SKIP_DOCKER", () => {
-    const listed = run.split(/[\s'"]+/u);
-    expect(skipped.filter((file) => !listed.includes(file))).toEqual([]);
+  it("the docker chunk lists every file excluded under ORBIT_TEST_SKIP_DOCKER", () => {
+    expect(skipped.filter((file) => !dockerChunk.includes(file))).toEqual([]);
+  });
+
+  it("no other chunk lists one of them", () => {
+    const elsewhere = [...chunkFiles].filter(([name]) => name !== "test:node:docker").flatMap(([name, files]) => files.filter((file) => skipped.includes(file)).map((file) => `${name}: ${file}`));
+    expect(elsewhere).toEqual([]);
   });
 });
 
@@ -1452,152 +1526,80 @@ function jobVariables(name) {
 const BASE_MISSING_LINE = /merge base.*not in the clone.*whole suite|whole suite.*merge base.*not in the clone/iu;
 
 describe("merge requests run changed-reachable tests, the dev push runs everything (#1414)", () => {
-  // `fast`: the job decides what it hands scripts/test-backend.sh.
-  describe("fast", () => {
-    function fastDecision(environment) {
-      const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-fast-decision-")));
-      try {
-        mkdirSync(join(directory, "scripts"));
-        writeFileSync(
-          join(directory, "scripts", "test-backend.sh"),
-          [
-            "#!/bin/sh",
-            'echo "ran"',
-            'echo "coverage=${ORBIT_TEST_COVERAGE:-}"',
-            'echo "base=${ORBIT_TEST_CHANGED_BASE:-}"',
-            'echo "skip_docker=${ORBIT_TEST_SKIP_DOCKER:-}"',
-            "",
-          ].join("\n"),
-        );
-        stubBin(directory);
-        // The items that decide the environment of the test run and what is
-        // recorded afterwards: the ones that name the run's variables, the
-        // script itself, the merge base check or the reuse evidence, in job
-        // order. They share one shell, as in the job.
-        const relevant = scriptItems("fast")
-          .map(expandAlias)
-          .filter((item) =>
-            /ORBIT_TEST_CHANGED_BASE|ORBIT_TEST_COVERAGE|test-backend\.sh|reuse-evidence|cat-file|CI_MERGE_REQUEST/u.test(item),
-          );
-        expect(relevant.some((item) => /test-backend\.sh/u.test(item))).toBe(true);
-        const prelude = 'orbit_as_node() { sh -c "$1"; }';
-        const result = runItems([prelude, ...relevant], jobEnvironment(directory, environment), directory);
-        const seen = Object.fromEntries(
-          result.stdout
-            .split("\n")
-            .filter((line) => /^(coverage|base|skip_docker)=/u.test(line))
-            .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
-        );
-        return { ran: /^ran$/mu.test(result.stdout), ...seen, ...observed(directory, result) };
-      } finally {
-        rmSync(directory, { recursive: true, force: true });
+  // #2128: `fast` is the node chunks (ci/chunks-jobs.yml). A chunk takes no run mode: it never
+  // narrows to the changed tests, so what #1414 decided per event ("a merge request runs the
+  // changed-reachable tests, a push runs everything") is "every event runs the whole chunk".
+  // What follows holds the properties that survive that. Removed with no replacement, because
+  // the thing they judged is gone: the merge-base checks (a base in the clone, not in the
+  // clone, empty), the "ran" and base= observations of test-backend.sh in `fast`, `fast`'s
+  // reuse evidence, and the GIT_DEPTH 0 of `fast`/`integration` read as "the merge base is
+  // there" (a chunk still clones everything; gitlab-ci-fast-shards-1933.test.mjs holds it).
+  const chunksText = readFileSync(new URL("../ci/chunks-jobs.yml", import.meta.url), "utf8");
+  // The chunk file without its comment lines: what the chunks run.
+  const chunkCode = chunksText.split("\n").filter((line) => !/^\s*#/u.test(line)).join("\n");
+  const chunkNamesOf = (extend) => jobs.filter(([name, block]) => name.startsWith("test:") && block.includes(`extends: .chunk_${extend}`)).map(([name]) => name);
+  const allEvents = { "a merge request": mergeRequestEnv, ...fullRunEvents };
+  // The job's own rules only: a push to dev starts no pipeline at all (the workflow rules, the
+  // dev landing), which is not what these ask about.
+  const ownVerdict = (name, environment) => verdictOf(rulesOf(name), environment);
+  // A chunk job's variables, as written in the chunk file (up to its script).
+  const chunkVariablesOf = (name) => {
+    const at = chunksText.indexOf(`\n"${name}":\n`);
+    return chunksText.slice(at, chunksText.indexOf("  script:", at));
+  };
+
+  describe("the node and docker chunks", () => {
+    it("never narrow to the changed tests: no --changed, no merge base, no merge request variable in a script", () => {
+      expect(chunkCode).not.toMatch(/--changed/u);
+      expect(chunkCode).not.toMatch(/ORBIT_TEST_CHANGED_BASE|DIFF_BASE_SHA|cat-file|merge[- ]base/iu);
+      // The merge request variables the file does read are in rules (and the gate's promotion
+      // case), never in a chunk's test command.
+      for (const line of chunkCode.split("\n").filter((text) => /pnpm exec vitest|node --test/u.test(text))) {
+        expect(line, line).not.toMatch(/CI_MERGE_REQUEST/u);
       }
-    }
-
-    it("on a merge request hands test-backend.sh the merge base and leaves coverage off", () => {
-      const seen = fastDecision(mergeRequestEnv);
-      expect(seen.ran).toBe(true);
-      expect(seen.base).toBe(MERGE_BASE);
-      expect(seen.coverage).not.toBe("true");
-      expect(seen.skip_docker).toBe("true");
     });
 
-    for (const [event, environment] of Object.entries(fullRunEvents)) {
-      it(`on ${event} runs the full suite with coverage and no changed-only base`, () => {
-        const seen = fastDecision(environment);
-        expect(seen.ran).toBe(true);
-        expect(seen.base).toBe("");
-        expect(seen.coverage).toBe("true");
-        expect(seen.skip_docker).toBe("true");
-      });
-    }
-
-    // #1812 step 2: a batch -> dev merge request is the last gate before dev, so it
-    // runs the whole suite with the coverage floors, as the preview push does.
-    // Every other merge request keeps the narrowed, no-coverage run.
-    const mergeRequestFor = (source, target) => ({
-      ...mergeRequestEnv,
-      CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: source,
-      CI_MERGE_REQUEST_TARGET_BRANCH_NAME: target,
+    it("start on a merge request and on every event that runs everything (the node chunks on all of them)", () => {
+      const node = chunkNamesOf("node");
+      expect(node.length).toBeGreaterThan(15);
+      for (const [event, environment] of Object.entries(allEvents)) {
+        for (const name of node) expect(ownVerdict(name, environment), `${name} on ${event}`).toBe("run");
+      }
     });
 
-    for (const batch of ["batch-a", "batch-b"]) {
-      it(`on a ${batch} -> dev merge request runs the whole suite with coverage (#1812)`, () => {
-        const seen = fastDecision(mergeRequestFor(batch, "dev"));
-        expect(seen.ran).toBe(true);
-        expect(seen.base).toBe("");
-        expect(seen.coverage).toBe("true");
-        expect(seen.skip_docker).toBe("true");
-      });
-    }
-
-    for (const [label, source, target] of [
-      ["a feature -> batch-b", "fix/1815-changelog-lows", "batch-b"],
-      ["a batch-a -> preview", "batch-a", "preview"],
-      ["a batch-b -> main", "batch-b", "main"],
-      ["a non-batch -> dev", "fix/1815-changelog-lows", "dev"],
-      ["a branch merely named like a batch -> dev", "batch-abc", "dev"],
-    ]) {
-      it(`on ${label} merge request keeps the narrowed run without coverage (#1812)`, () => {
-        const seen = fastDecision(mergeRequestFor(source, target));
-        expect(seen.ran).toBe(true);
-        expect(seen.base).toBe(MERGE_BASE);
-        expect(seen.coverage).not.toBe("true");
-        expect(seen.skip_docker).toBe("true");
-      });
-    }
-
-    it("does not treat a merge base variable on a non-merge-request pipeline as a reason to narrow", () => {
-      // A variable alone changes nothing: the pipeline source decides.
-      const seen = fastDecision({ CI_PIPELINE_SOURCE: "push", CI_COMMIT_BRANCH: "dev", CI_MERGE_REQUEST_DIFF_BASE_SHA: MERGE_BASE });
-      expect(seen.base).toBe("");
-      expect(seen.coverage).toBe("true");
+    it("start docker chunks on everything but the nightly", () => {
+      const docker = chunkNamesOf("docker");
+      expect(docker).toEqual(["test:node:docker"]);
+      for (const [event, environment] of Object.entries(allEvents)) {
+        const expected = event === "the nightly schedule" ? "never" : "run";
+        for (const name of docker) expect(ownVerdict(name, environment), `${name} on ${event}`).toBe(expected);
+      }
     });
 
-    it("clones the whole history, so the merge base is there to compare against", () => {
-      expect(jobVariables("fast").some((line) => /^ {4}GIT_DEPTH: ["']?0["']?\s*(#.*)?$/u.test(line))).toBe(true);
+    // #1812: a batch -> dev merge request is the last gate before dev and runs the whole suite
+    // with the coverage floors. Every chunk runs whole now, so this holds on every merge request:
+    // the writers always write their blob, and fast_coverage always checks the floors.
+    it("write their coverage blob on every event, because the writers' setting is not conditional (#1812)", () => {
+      const writers = chunkNamesOf("node").filter((name) => /CHUNK_COVERAGE: "true"/u.test(chunkVariablesOf(name)));
+      expect(writers.length).toBe(17);
+      // The coverage argument is added by the chunk's own variable and nothing else.
+      expect(chunkCode).toContain('if [ "$CHUNK_COVERAGE" = "true" ]; then');
+      expect(chunkCode.match(/--coverage/gu)).toHaveLength(1);
+      expect(chunkCode).not.toMatch(/ORBIT_TEST_COVERAGE/u);
     });
 
-    it("on a merge request whose base is in the clone narrows the run and writes no reuse evidence", () => {
-      const seen = fastDecision(mergeRequestEnv);
-      expect(seen.base).toBe(MERGE_BASE);
-      expect(seen.coverage).not.toBe("true");
-      expect(seen.evidence).toEqual([]);
-      expect(seen.output).not.toMatch(BASE_MISSING_LINE);
+    it("do not skip the docker files with ORBIT_TEST_SKIP_DOCKER, as `fast` did: the node chunks do not list them", () => {
+      expect(chunkCode).not.toContain("ORBIT_TEST_SKIP_DOCKER");
     });
 
-    for (const [absence, base, present] of [
-      ["is not in the clone", MERGE_BASE, "ffffffffffffffffffffffffffffffffffffffff"],
-      ["is empty", "", MERGE_BASE],
-    ]) {
-      it(`on a merge request whose base ${absence} says so and runs the whole suite with coverage`, () => {
-        const seen = fastDecision({ ...mergeRequestEnv, CI_MERGE_REQUEST_DIFF_BASE_SHA: base, GIT_STUB_PRESENT: present });
-        expect(seen.ran).toBe(true);
-        expect(seen.output).toMatch(BASE_MISSING_LINE);
-        expect(seen.base).toBe("");
-        expect(seen.coverage).toBe("true");
-        expect(seen.skip_docker).toBe("true");
-      });
-
-      it(`on a merge request whose base ${absence} still writes reuse evidence, as the full run it is`, () => {
-        const seen = fastDecision({ ...mergeRequestEnv, CI_MERGE_REQUEST_DIFF_BASE_SHA: base, GIT_STUB_PRESENT: present });
-        expect(seen.evidence).toEqual(["job"]);
-      });
-    }
-
-    for (const [event, environment] of Object.entries(fullRunEvents)) {
-      it(`on ${event} writes reuse evidence and never asks about the merge base`, () => {
-        const seen = fastDecision(environment);
-        expect(seen.evidence).toEqual(["job"]);
-        expect(seen.output).not.toMatch(BASE_MISSING_LINE);
-      });
-    }
+    it("write no reuse evidence and ask no reuse gate: the evidence belongs to fast_coverage and the jobs that keep a gate", () => {
+      expect(chunkCode).not.toMatch(/reuse-evidence\.sh|reuse_evidence|reuse_gate|reuse-lookup\.mjs/u);
+    });
   });
 
-  // `fast_coverage` (#1933): the same `.fast_run_mode` decides whether there are
-  // floors to measure. A narrowed run stops before the merge and records no
-  // evidence; a whole-suite run merges with coverage, runs the floor check and
-  // records evidence.
+  // `fast_coverage` (#1933): merges the blobs and holds the floors. #2128: it has no run mode
+  // any more (the narrowed run it had to tell from a whole-suite run does not exist), so it
+  // always merges, always checks the floors and always writes evidence, on every event.
   describe("fast_coverage", () => {
     function coverageDecision(environment) {
       const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-fast-coverage-decision-")));
@@ -1605,10 +1607,8 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
         mkdirSync(join(directory, "scripts"));
         stubBin(directory);
         const items = scriptItems("fast_coverage").map(expandAlias);
-        expect(items.some((item) => /cat-file/u.test(item)), "the run-mode anchor is in fast_coverage").toBe(true);
-        const relevant = items.filter((item) =>
-          /ORBIT_TEST_CHANGED_BASE|--merge-reports|coverage-floor-check|reuse-evidence|cat-file|CI_MERGE_REQUEST/u.test(item),
-        );
+        const relevant = items.filter((item) => /--merge-reports|coverage-floor-check|reuse-evidence/u.test(item));
+        expect(relevant.length, "the merge, the floor check and the evidence are in fast_coverage").toBe(3);
         const prelude = 'orbit_as_node() { printf "node: %s\\n" "$1"; }';
         const result = runItems([prelude, ...relevant], jobEnvironment(directory, environment), directory);
         expect(result.status, result.stderr).toBe(0);
@@ -1622,12 +1622,12 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
       }
     }
 
-    it("on a narrowed merge request stops before the merge and writes no evidence", () => {
+    it("on a merge request merges, checks the floors and writes evidence: nothing is narrowed", () => {
       const seen = coverageDecision(mergeRequestEnv);
-      expect(seen.merged).toBe(false);
-      expect(seen.floors).toBe(false);
-      expect(seen.evidence).toEqual([]);
-      expect(seen.output).toMatch(/no floors on a narrowed run/u);
+      expect(seen.merged).toBe(true);
+      expect(seen.floors).toBe(true);
+      expect(seen.evidence).toEqual(["job"]);
+      expect(seen.output).not.toMatch(/no floors on a narrowed run/u);
     });
 
     for (const [event, environment] of Object.entries(fullRunEvents)) {
@@ -1647,16 +1647,16 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
       });
     }
 
-    it("on a merge request whose base is not in the clone merges, as fast runs the whole suite", () => {
+    it("on a merge request whose base is not in the clone merges all the same, and says nothing about a base", () => {
       const seen = coverageDecision({ ...mergeRequestEnv, GIT_STUB_PRESENT: "ffffffffffffffffffffffffffffffffffffffff" });
-      expect(seen.output).toMatch(BASE_MISSING_LINE);
+      expect(seen.output).not.toMatch(BASE_MISSING_LINE);
       expect(seen.merged).toBe(true);
       expect(seen.evidence).toEqual(["job"]);
     });
 
-    it("takes the run mode from the same anchor as fast", () => {
-      expect(scriptItems("fast")).toContain("*fast_run_mode");
-      expect(scriptItems("fast_coverage")).toContain("*fast_run_mode");
+    it("takes no run mode: the .fast_run_mode anchor is gone from the file and from both jobs", () => {
+      expect(gitlabCi).not.toContain("fast_run_mode");
+      expect(scriptItems("fast_coverage")).not.toContain("*fast_run_mode");
     });
   });
 
@@ -1801,29 +1801,24 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
   });
 
   // `integration`: one shell item, branching on the pipeline source.
+  // #2128: the integration chunks (test:integration:*) replace `integration`'s five shards.
   describe("integration", () => {
+    const items = () => {
+      const lines = chunksText.split("\n");
+      const start = lines.findIndex((line) => /^ {2}integration_run: &chunk_integration_run$/u.test(line));
+      expect(start, "no integration_run in .chunk_scripts").toBeGreaterThan(-1);
+      return scriptItemsOf(lines.slice(start + 1), 4);
+    };
+    const STUB_LOGGER = (name) => `#!/bin/sh\nprintf '${name}\\t%s\\n' "$*" >> "$STUB_LOG"\nexit 0\n`;
     function integrationRun(environment) {
       const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-integration-decision-")));
       try {
         const log = join(directory, "calls.log");
         stubBin(directory, { pnpm: STUB_LOGGER("pnpm"), node: STUB_LOGGER("node") });
-        // The vitest step, plus whatever else in the job checks the merge base
-        // or records the reuse evidence; they share one shell, as in the job.
-        const items = scriptItems("integration")
-          .map(expandAlias)
-          .filter((text) => /vitest run --project integration|reuse-evidence|cat-file/u.test(text));
-        expect(items.some((text) => /vitest run --project integration/u.test(text)), "integration has no vitest step").toBe(true);
-        const result = runItems(items, jobEnvironment(directory, {
-          STUB_LOG: log,
-          ORBIT_INTEGRATION: "true",
-          POSTGRES_USER: "orbit_test",
-          POSTGRES_PASSWORD: "test-only",
-          POSTGRES_DB: "orbit_integration",
-          CI_JOB_ID: "1",
-          CI_NODE_INDEX: "2",
-          CI_NODE_TOTAL: "5",
-          ...environment,
-        }), directory);
+        writeFileSync(join(directory, ".chunk-vitest"), "tests/integration/a.test.ts\ntests/integration/b.test.ts\n");
+        const vitest = items().filter((text) => /vitest run --project integration/u.test(text));
+        expect(vitest, "integration_run has one vitest step").toHaveLength(1);
+        const result = runItems(vitest, jobEnvironment(directory, { STUB_LOG: log, ...environment }), directory);
         const calls = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
         return {
           vitest: calls.filter((call) => call.startsWith("pnpm\texec vitest")).map((call) => call.split("\t")[1]),
@@ -1833,59 +1828,41 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
         rmSync(directory, { recursive: true, force: true });
       }
     }
-    const integrationVitestCalls = (environment) => integrationRun(environment).vitest;
-    const STUB_LOGGER = (name) => `#!/bin/sh\nprintf '${name}\\t%s\\n' "$*" >> "$STUB_LOG"\nexit 0\n`;
+    // Every event, a merge request included, runs the chunk's whole file list: no --changed, no --shard.
+    const WHOLE = ["exec vitest run --project integration tests/integration/a.test.ts tests/integration/b.test.ts"];
 
-    it("on a merge request runs only the changed-reachable integration tests", () => {
-      expect(integrationVitestCalls(mergeRequestEnv)).toEqual([`exec vitest run --project integration --changed ${MERGE_BASE} --shard=2/5 --passWithNoTests`]);
+    it("on a merge request runs the chunk's whole file list, not only the changed-reachable tests", () => {
+      expect(integrationRun(mergeRequestEnv).vitest).toEqual(WHOLE);
     });
 
     for (const [event, environment] of Object.entries(fullRunEvents)) {
-      it(`on ${event} runs the whole integration project`, () => {
-        expect(integrationVitestCalls(environment)).toEqual(["exec vitest run --project integration --shard=2/5 --passWithNoTests"]);
+      it(`on ${event} runs the whole integration chunk`, () => {
+        expect(integrationRun(environment).vitest).toEqual(WHOLE);
       });
     }
 
-    it("never adds coverage to either run", () => {
+    it("never adds coverage to any run", () => {
       for (const environment of [mergeRequestEnv, ...Object.values(fullRunEvents)]) {
-        expect(integrationVitestCalls(environment).join("\n")).not.toMatch(/--coverage/u);
+        expect(integrationRun(environment).vitest.join("\n")).not.toMatch(/--coverage/u);
+      }
+      expect(chunksText.match(/CHUNK_COVERAGE: "true"/gu).length).toBe(17);
+      for (const name of chunkNamesOf("integration")) {
+        expect(chunkVariablesOf(name), name).not.toContain("CHUNK_COVERAGE");
       }
     });
 
-    it("clones the whole history, so the merge base is there to compare against", () => {
-      expect(jobVariables("integration").some((line) => /^ {4}GIT_DEPTH: ["']?0["']?\s*(#.*)?$/u.test(line))).toBe(true);
+    it("takes no shard: the file list is the chunk, and no integration chunk uses parallel: (#1806 is the manifest's)", () => {
+      expect(chunksText).not.toMatch(/^\s*parallel:/mu);
+      expect(chunkCode).not.toMatch(/--shard/u);
     });
 
-    it("on a merge request whose base is in the clone writes no reuse evidence", () => {
-      const run = integrationRun(mergeRequestEnv);
-      expect(run.vitest).toEqual([`exec vitest run --project integration --changed ${MERGE_BASE} --shard=2/5 --passWithNoTests`]);
-      expect(run.evidence).toEqual([]);
-      expect(run.output).not.toMatch(BASE_MISSING_LINE);
-    });
-
-    for (const [absence, base, present] of [
-      ["is not in the clone", MERGE_BASE, "ffffffffffffffffffffffffffffffffffffffff"],
-      ["is empty", "", MERGE_BASE],
-    ]) {
-      it(`on a merge request whose base ${absence} says so and runs the whole integration project`, () => {
-        const run = integrationRun({ ...mergeRequestEnv, CI_MERGE_REQUEST_DIFF_BASE_SHA: base, GIT_STUB_PRESENT: present });
-        expect(run.output).toMatch(BASE_MISSING_LINE);
-        expect(run.vitest).toEqual(["exec vitest run --project integration --shard=2/5 --passWithNoTests"]);
-      });
-
-      it(`on a merge request whose base ${absence} still writes reuse evidence, as the full run it is`, () => {
-        const run = integrationRun({ ...mergeRequestEnv, CI_MERGE_REQUEST_DIFF_BASE_SHA: base, GIT_STUB_PRESENT: present });
-        expect(run.evidence).toEqual(["job"]);
-      });
-    }
-
-    for (const [event, environment] of Object.entries(fullRunEvents)) {
-      it(`on ${event} writes reuse evidence and never asks about the merge base`, () => {
+    it("writes no reuse evidence and says nothing about a merge base, on any event", () => {
+      for (const environment of [mergeRequestEnv, { ...mergeRequestEnv, GIT_STUB_PRESENT: "" }, ...Object.values(fullRunEvents)]) {
         const run = integrationRun(environment);
-        expect(run.evidence).toEqual(["job"]);
+        expect(run.evidence).toEqual([]);
         expect(run.output).not.toMatch(BASE_MISSING_LINE);
-      });
-    }
+      }
+    });
   });
 
   it("docs/quality-strategy.md states the accepted gap of the narrowed merge request run", () => {
@@ -1898,18 +1875,32 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
 // #1620: `fast` carries lint, typecheck, the web build and the coverage run, so
 // its timeout is a hang detector sized to about 1.5x its slowest green run, not
 // the shared 15m. `fast_docker` is a smaller job and keeps 15m.
+// #2128: those three are chunk jobs; see the notes in each test.
 describe("job timeouts (#1620)", () => {
   const timeoutOf = (name) => allBlocks.get(name).match(/^ {2}timeout: (\S+)\s*$/mu)?.[1];
+  // #2128: `fast`, `fast_docker` and `integration` are chunk jobs, which take their timeout from
+  // the chunk templates of ci/chunks-jobs.yml: `.chunk` 30m (node), `.chunk_docker` 20m,
+  // `.chunk_integration` 25m. The templates are not jobs, so they are read from the chunk file.
+  const chunkFile = readFileSync(new URL("../ci/chunks-jobs.yml", import.meta.url), "utf8");
+  const templateBlock = (name) => {
+    const at = chunkFile.indexOf(`\n${name}:\n`);
+    expect(at, `${name} is in the chunk file`).toBeGreaterThan(-1);
+    const rest = chunkFile.slice(at + 1);
+    return rest.slice(0, rest.search(/\n\S/u) + 1);
+  };
+  const templateTimeout = (name) => templateBlock(name).match(/^ {2}timeout: (\S+)\s*(?:#.*)?$/mu)?.[1];
 
-  it("gives fast a 30m timeout (#1861)", () => {
-    expect(timeoutOf("fast")).toBe("30m");
+  it("gives the node chunks a 30m timeout (#1861)", () => {
+    expect(templateTimeout(".chunk")).toBe("30m");
+    // The node chunks take it unchanged: .chunk_node sets none of its own.
+    expect(templateTimeout(".chunk_node")).toBeUndefined();
   });
 
-  it("documents fast's 30m timeout with its measured basis and hang-detector role (#1861)", () => {
-    const lines = allBlocks.get("fast").split("\n");
+  it("documents the chunks' 30m timeout with its measured basis and hang-detector role (#1861)", () => {
+    const lines = templateBlock(".chunk").split("\n");
     const at = lines.findIndex((line) => /^ {2}timeout: /u.test(line));
-    const above = lines.slice(Math.max(0, at - 10), at).join("\n");
-    expect(above).toContain("4308");
+    const above = lines.slice(Math.max(0, at - 4), at).join("\n");
+    expect(above).toContain("measured timings");
     expect(above).toContain("hang detector");
   });
 
@@ -1921,12 +1912,17 @@ describe("job timeouts (#1620)", () => {
     expect(timeoutOf("fast_coverage")).toBe("10m");
   });
 
-  it("keeps fast_docker at 15m", () => {
-    expect(timeoutOf("fast_docker")).toBe("15m");
+  it("gives the docker chunk a 20m timeout, below the node chunks' 30m (#2128, was fast_docker's 15m)", () => {
+    expect(templateTimeout(".chunk_docker")).toBe("20m");
   });
 
-  it("gives each integration shard a 15m timeout (#1806)", () => {
-    expect(timeoutOf("integration")).toBe("15m");
+  it("gives each integration chunk a 25m timeout (#2128, was each shard's 15m, #1806)", () => {
+    expect(templateTimeout(".chunk_integration")).toBe("25m");
+  });
+
+  it("gives no chunk job a timeout of its own: the kind's template decides", () => {
+    for (const [name, block] of jobs) if (name.startsWith("test:")) expect(timeoutOf(name), name).toBeUndefined();
+    expect(chunkFile.match(/^ {2}timeout:/gmu)).toHaveLength(3);
   });
 });
 
@@ -1966,8 +1962,9 @@ describe("rig jobs by runner (#1615, ADR-0039)", () => {
       }
       return out;
     };
-    const block = allBlocks.get(name);
-    const alias = /^ {2}needs: \*(\S+)$/mu.exec(block);
+    const block = allBlocks.get(name) ?? "";
+    // #2128: a name that starts with `*` is the anchor itself (`*needs_gated`).
+    const alias = name.startsWith("*") ? [null, name.slice(1)] : /^ {2}needs: \*(\S+)$/mu.exec(block);
     let lines;
     if (alias) lines = listAfter(gitlabCi, new RegExp(`^\\.[\\w]+: &${alias[1]}$`, "u"));
     else {
@@ -2005,7 +2002,8 @@ describe("rig jobs by runner (#1615, ADR-0039)", () => {
       expect(block, name).toMatch(/^ {2}tags: \[light\]$/mu);
       expect(block, name).toMatch(/^ {4}name: \$PLAYWRIGHT_IMAGE$/mu);
       // Behaviour, not spelling (see jobNeeds): every need the gated set has, kept as it is.
-      const gated = jobNeeds("integration").filter((need) => need.job !== "integration");
+      // #2128: the gated set is `.needs_gated_with_fast_artifacts`, which `integration` took as its own `needs:`.
+      const gated = jobNeeds("*needs_gated_with_fast_artifacts");
       expect(gated.length, "the gated set").toBeGreaterThan(0);
       const needs = jobNeeds(name);
       for (const need of gated) expect(needs, `${name}: keeps need ${need.job}`).toContainEqual(need);
@@ -2027,16 +2025,18 @@ describe("rig jobs by runner (#1615, ADR-0039)", () => {
     }
   });
 
-  it("makes each rig job wait for integration to finish, without its artifacts and only if integration exists (#1615, pipeline 3494)", () => {
+  it("makes each rig job wait for every integration chunk to finish, without its artifacts and only if it exists (#1615, pipeline 3494, #2128)", () => {
+    const integration = jobs.map(([name]) => name).filter((name) => name.startsWith("test:integration:"));
+    expect(integration.length).toBe(7);
     for (const name of RIG_JOBS) {
-      const wait = jobNeeds(name).find((need) => need.job === "integration");
-      expect(wait, `${name}: needs integration`).toBeDefined();
-      expect(wait, name).toMatchObject({ artifacts: false, optional: true });
+      for (const chunk of integration) {
+        const wait = jobNeeds(name).find((need) => need.job === `"${chunk}"` || need.job === chunk);
+        expect(wait, `${name}: needs ${chunk}`).toBeDefined();
+        expect(wait, `${name}: ${chunk}`).toMatchObject({ artifacts: false, optional: true });
+      }
     }
-    // integration's own needs do not change: it does not wait for itself or the rigs.
-    const own = jobNeeds("integration").map((need) => need.job);
-    expect(own).not.toContain("integration");
-    for (const name of RIG_JOBS) expect(own, name).not.toContain(name);
+    // The chunks' own needs do not change: they have none, so they wait for no rig.
+    for (const chunk of integration) expect(allBlocks.get(chunk), chunk).not.toMatch(/^ {2}needs:/mu);
   });
 
   // #1546 review: Playwright's blob reporter empties web/blob-report at the start
@@ -2306,8 +2306,9 @@ exit 0
    * evidence would name jobs the pipeline never runs.
    */
   const BROWSER_SHARDED = { rig_chromium: 3, rig_firefox: 2, rig_webkit: 4, rig_webkit_phone: 5, film_webkit: 2 };
-  // #1933 (103a): `fast` is Vitest shards; its blobs go to fast_coverage, not browser_report.
-  const SHARDED = { ...BROWSER_SHARDED, fast: 5 };
+  // #1933 (103a): `fast` was Vitest shards, its blobs going to fast_coverage, not browser_report.
+  // #2128: the node chunks replace those shards and chunks use no `parallel:` (see the next test).
+  const SHARDED = { ...BROWSER_SHARDED };
   const inputsJson = () => JSON.parse(readFileSync(new URL("./ci/job-inputs.json", import.meta.url), "utf8"));
   const parallelOf = (name) => allBlocks.get(name).match(/^ {2}parallel: (\S+)\s*(?:#.*)?$/mu)?.[1];
 
@@ -2318,14 +2319,21 @@ exit 0
     }
   });
 
-  it("splits integration into five `parallel:` jobs, equal to its `shards` in job-inputs.json (#1806)", () => {
-    expect(inputsJson().jobs.integration?.shards, "integration: shards in job-inputs.json").toBe(5);
-    expect(parallelOf("integration"), "integration: parallel:").toBe("5");
+  // #1806 split integration into five `parallel:` shards. #2128: the seven integration chunks are
+  // that split, as named jobs; no chunk is a `parallel:` job and none has a `shards` count.
+  it("splits integration into named chunk jobs, none of them `parallel:` or sharded in job-inputs.json (#1806, #2128)", () => {
+    const chunks = jobs.map(([name]) => name).filter((name) => name.startsWith("test:integration:"));
+    expect(chunks).toHaveLength(7);
+    for (const name of chunks) {
+      expect(parallelOf(name), `${name}: parallel:`).toBeUndefined();
+      expect(inputsJson().jobs[name]?.shards, `${name}: shards`).toBeUndefined();
+    }
+    expect(inputsJson().jobs.integration, "the replaced job has no entry").toBeUndefined();
   });
 
   it("shards no other job by `shards`, and gives screens_chromium no `parallel:` (one worker cannot shard, #1148)", () => {
     for (const [name, declared] of Object.entries(inputsJson().jobs)) {
-      if (name in SHARDED || name === "integration") continue;
+      if (name in SHARDED) continue;
       expect(declared.shards, `${name}: shards`).toBeUndefined();
     }
     expect(parallelOf("screens_chromium")).toBeUndefined();
@@ -3491,7 +3499,7 @@ describe("the fast job is split by phase (#1831)", () => {
           indent = entry[1].length;
           lists.push(current);
         }
-        current.push({ job: entry[2], artifacts: undefined });
+        current.push({ job: entry[2].replace(/^"|"$/gu, ""), artifacts: undefined });
         continue;
       }
       const flag = /^\s+artifacts: (true|false)\s*$/u.exec(line);
@@ -3510,58 +3518,95 @@ describe("the fast job is split by phase (#1831)", () => {
     expect(code("fast_checks")).toMatch(/^ {2}stage: fast$/mu);
   });
 
-  it("gives fast_checks the same rules as fast", () => {
-    expect(rulesText("fast_checks")).toBe(rulesText("fast"));
+  // #2128: `fast` is the node chunks (ci/chunks-jobs.yml). The chunk jobs are not read out of
+  // allBlocks with their scripts and artifacts (it holds only what the rule and script readers use of
+  // them), so the chunk file is read here.
+  const chunkFileText = readFileSync(new URL("../ci/chunks-jobs.yml", import.meta.url), "utf8");
+  const chunkHeads = [...chunkFileText.matchAll(/^"(test:[^"]+)":\n/gmu)];
+  const chunkTexts = new Map(
+    chunkHeads.map((head, index) => [head[1], chunkFileText.slice(head.index, index + 1 < chunkHeads.length ? chunkHeads[index + 1].index : chunkFileText.length)]),
+  );
+  const fixtureTemplates = ["backmerge-skip-v3-ci-template.yml", "dev-landing-v1-ci-template.yml"].map((file) =>
+    readFileSync(new URL(`./test-support/fixtures/${file}`, import.meta.url), "utf8"),
+  );
+
+  it("gives fast_checks the same rules as the node chunks, which are fast's", () => {
+    const chunkRules = effectiveRules("test:node:scripts", gitlabCi, fixtureTemplates);
+    expect(chunkRules.length).toBeGreaterThan(0);
+    expect(effectiveRules("fast_checks", gitlabCi, fixtureTemplates)).toEqual(chunkRules);
   });
 
-  it("gives fast_checks the same needs as fast", () => {
+  // `fast` had `needs: classify` (artifacts) and the release-readiness wait, and fast_checks the
+  // same. A chunk has no `needs:`: it waits by stage for the stage before `fast`, where `classify`
+  // runs, and takes its dotenv. Removed with no replacement: "the needs text is identical".
+  it("gives fast_checks a classify need with artifacts, and the chunks the same by stage: no needs, classify in an earlier stage", () => {
     expect(needsText("fast_checks")).not.toBeNull();
-    expect(needsText("fast_checks")).toBe(needsText("fast"));
+    expect(needsText("fast_checks")).toMatch(/- job: classify\n\s+artifacts: true/u);
+    for (const [name, text] of chunkTexts) expect(text, name).not.toMatch(/^ {2}needs:/mu);
+    const stages = [...gitlabCi.match(/^stages:\n((?: {2}- \S+\n)+)/mu)[1].matchAll(/- (\S+)/gu)].map((match) => match[1]);
+    const stageOf = (name) => allBlocks.get(name).match(/^ {2}stage: (\S+)/mu)?.[1];
+    expect(stages.indexOf(stageOf("classify")), "classify's stage").toBeGreaterThan(-1);
+    expect(stages.indexOf(stageOf("classify"))).toBeLessThan(stages.indexOf("fast"));
+    expect(stageOf("fast_checks")).toBe("fast");
   });
 
-  it("gives fast a 30m timeout and keeps fast_checks at 10m (#1861)", () => {
-    expect(code("fast")).toMatch(/^ {2}timeout: 30m\s*$/mu);
+  it("keeps fast_checks at 10m (#1861); the chunks' 30m is held under \"job timeouts\"", () => {
     expect(code("fast_checks")).toMatch(/^ {2}timeout: 10m\s*$/mu);
   });
 
-  // #1933: fast_coverage's own needs name `fast` for its blobs; it merges
-  // coverage and reads nothing of fast_checks', so it is the one exception.
-  const isFastCoverage = (list) => list.map((need) => need.job).join(",") === "classify,fast";
+  // #1933: fast_coverage's own needs name the writer chunks for their blobs; it merges coverage and
+  // reads nothing of fast_checks', so it is the one exception. #2128: the lists that named `fast`
+  // as a wait name the docker chunk (the one chunk kept in them) in its place.
+  const isFastCoverage = (list) => list.some((need) => need.job === "test:node:scripts");
 
-  it("names fast_checks in every needs list that names fast", () => {
-    const withFast = needLists().filter((list) => list.some((need) => need.job === "fast") && !isFastCoverage(list));
-    expect(withFast.length, "lists naming fast").toBeGreaterThan(0);
+  it("names fast_checks in every needs list that names the docker chunk (fast's place in the lists)", () => {
+    const withFast = needLists().filter((list) => list.some((need) => need.job === "test:node:docker") && !isFastCoverage(list));
+    expect(withFast.length, "lists naming the docker chunk").toBeGreaterThan(0);
     for (const list of withFast) {
       expect(list.map((need) => need.job), JSON.stringify(list)).toContain("fast_checks");
     }
   });
 
-  it("makes every job that takes fast_checks' artifacts take them, and fast only as a wait (#1831, #1933)", () => {
+  it("makes every job that takes fast_checks' artifacts take them, and the docker chunk only as a wait (#1831, #1933)", () => {
     const takers = needLists().filter((list) => list.some((need) => need.job === "fast_checks" && need.artifacts === true));
     expect(takers.length, "lists taking fast_checks' artifacts").toBeGreaterThan(0);
-    for (const list of takers) {
-      // #1933: fast's artefacts are the shard blobs, which only fast_coverage reads.
-      expect(list.find((need) => need.job === "fast"), JSON.stringify(list)).toMatchObject({ artifacts: false });
+    for (const list of takers.filter((candidate) => candidate.some((need) => need.job === "test:node:docker"))) {
+      // #1933: the chunks' artefacts are the shard blobs, which only fast_coverage reads.
+      expect(list.find((need) => need.job === "test:node:docker"), JSON.stringify(list)).toMatchObject({ artifacts: false });
     }
   });
 
-  it("publishes web/build from fast_checks and not from fast", () => {
+  const chunkArtifactPaths = (text) => {
+    const section = text.match(/^ {2}artifacts:\n((?: {4}[^\n]*\n| *\n)*)/mu)?.[1] ?? "";
+    return [...section.matchAll(/^ {6}- (\S+)\s*$/gmu)].map((m) => m[1]);
+  };
+
+  it("publishes web/build from fast_checks and not from any chunk", () => {
     expect(artifactPaths("fast_checks")).toContain("web/build/");
-    expect(artifactPaths("fast")).not.toContain("web/build/");
+    for (const [name, text] of chunkTexts) expect(chunkArtifactPaths(text), name).not.toContain("web/build/");
+    expect(chunkFileText).not.toMatch(/web\/build\/\s*$/mu);
   });
 
   // #1933: the shards publish blobs; fast_coverage merges them into coverage/.
-  it("publishes coverage/ from fast_coverage, and the shard blobs from fast", () => {
+  it("publishes coverage/ from fast_coverage, and the blobs from the coverage-writing node chunks", () => {
     expect(artifactPaths("fast_coverage")).toContain("coverage/");
-    expect(artifactPaths("fast")).toContain(".vitest/blob/");
-    expect(artifactPaths("fast")).not.toContain("coverage/");
+    const writers = [...chunkTexts].filter(([, text]) => /CHUNK_COVERAGE: "true"/u.test(text));
+    expect(writers).toHaveLength(17);
+    // The artifacts sit in the kind's template, so read it there.
+    const template = chunkFileText.slice(chunkFileText.indexOf("\n.chunk:\n"));
+    expect(template).toMatch(/\.vitest\/blob\//u);
+    expect(chunkFileText).not.toMatch(/^\s+- coverage\/\s*$/mu);
   });
 
-  it("calls test-backend.sh with ORBIT_TEST_PHASE=checks in fast_checks and tests in fast", () => {
+  // #1831: the checks ran in one job and the tests in the other, so every check ran exactly once.
+  // #2128: the chunks never call test-backend.sh at all (they run test files, not its phases), so the
+  // checks phase is fast_checks' alone.
+  it("calls test-backend.sh with ORBIT_TEST_PHASE=checks in fast_checks, and no chunk calls it or sets a phase", () => {
     expect(code("fast_checks")).toMatch(/ORBIT_TEST_PHASE=['"]?checks\b[^\n]*test-backend\.sh|ORBIT_TEST_PHASE: ["']?checks/u);
     expect(code("fast_checks")).not.toMatch(/ORBIT_TEST_PHASE=['"]?tests/u);
-    expect(code("fast")).toMatch(/ORBIT_TEST_PHASE=['"]?tests\b[^\n]*test-backend\.sh|ORBIT_TEST_PHASE: ["']?tests/u);
-    expect(code("fast")).not.toMatch(/ORBIT_TEST_PHASE=['"]?checks/u);
+    const chunkCommands = chunkFileText.split("\n").filter((line) => !/^\s*#/u.test(line)).join("\n");
+    expect(chunkCommands).not.toMatch(/ORBIT_TEST_PHASE/u);
+    expect(chunkCommands).not.toMatch(/scripts\/test-backend\.sh/u);
   });
 
   it("lists ci:fast_checks in the lane case list", () => {
@@ -3617,49 +3662,79 @@ describe("signing_image_age warns without failing the pipeline (#1830)", () => {
  * #1853: `integration` builds the web application when `fast_checks` left none
  * (the "build if the artefact is missing or stale" stamp check, as fast_checks
  * and the rig jobs use). Only a job that really tests builds.
+ *
+ * #2128: `integration` is the test:integration:* chunks. The build is in the
+ * `integration_run` script every integration chunk shares, behind CHUNK_WEB_BUILD
+ * (the chunks that serve web/build set it); the lane gate, the install and the
+ * ORBIT_INTEGRATION skip run before it, in `.chunk`'s before_script. Removed: "after
+ * the reuse gate" (a chunk has no reuse gate).
  */
-describe("integration builds a missing web artefact (#1853)", () => {
+describe("integration builds a missing web artefact (#1853, #2128)", () => {
   const BUILD = "node scripts/web-build-stamp.mjs check || pnpm --filter orbit-web build";
-  // The job's lines with comments dropped, trimmed of the YAML list dash.
+  const chunkFile = readFileSync(new URL("../ci/chunks-jobs.yml", import.meta.url), "utf8");
+  // The chunk file's lines with comments dropped, trimmed of the YAML list dash.
   const lines = () =>
-    allBlocks
-      .get("integration")
+    chunkFile
       .split("\n")
       .filter((line) => !/^\s*#/u.test(line))
       .map((line) => line.trim().replace(/^- /u, ""));
   const at = (matcher) => lines().findIndex((line) => matcher.test(line));
+  // The integration run script's own lines.
+  const runLines = () => {
+    const text = lines();
+    const start = text.findIndex((line) => line === "integration_run: &chunk_integration_run");
+    expect(start, "integration_run").toBeGreaterThan(-1);
+    const end = text.findIndex((line, index) => index > start && line === ".chunk:");
+    return { text, start, end };
+  };
 
   it("runs the stamp check with the build fallback, once, as its own command", () => {
     expect(lines().filter((line) => line === BUILD)).toHaveLength(1);
   });
 
-  it("runs it after pnpm install --frozen-lockfile", () => {
-    const build = lines().indexOf(BUILD);
-    const install = at(/^pnpm install --frozen-lockfile$/u);
-    expect(install).toBeGreaterThan(-1);
-    expect(build).toBeGreaterThan(install);
+  it("builds only when the chunk says so, and only some integration chunks do", () => {
+    const { text, start, end } = runLines();
+    const build = text.indexOf(BUILD);
+    expect(build).toBeGreaterThan(start);
+    expect(build).toBeLessThan(end);
+    expect(text[build - 1]).toBe('if [ "$CHUNK_WEB_BUILD" = "true" ]; then');
+    const flags = [...chunkFile.matchAll(/CHUNK_WEB_BUILD: "(true|false)"/gu)].map((match) => match[1]);
+    expect(flags).toContain("true");
+    expect(flags).toContain("false");
+    // Only the integration chunks carry the flag.
+    for (const [name, text2] of [...chunkFile.matchAll(/^"(test:[^"]+)":\n([\s\S]*?)(?=^\S)/gmu)].map((m) => [m[1], m[2]])) {
+      if (/CHUNK_WEB_BUILD/u.test(text2)) expect(name, name).toMatch(/^test:integration:/u);
+    }
   });
 
-  it("runs it before the first vitest run", () => {
+  it("runs it after pnpm install --frozen-lockfile, which .chunk's before_script runs before any script", () => {
     const build = lines().indexOf(BUILD);
-    const vitest = at(/vitest run/u);
+    const install = at(/pnpm install --frozen-lockfile$/u);
+    expect(install).toBeGreaterThan(-1);
+    expect(build).toBeGreaterThan(install);
+    const chunk = chunkFile.slice(chunkFile.indexOf("\n.chunk:\n"), chunkFile.indexOf("\n.chunk_node:\n"));
+    expect(chunk).toMatch(/^ {2}before_script:\n {4}- \*chunk_gate\n {4}- \*chunk_setup\n/mu);
+  });
+
+  it("runs it before the first vitest run of the integration chunks", () => {
+    const { text, start, end } = runLines();
+    const build = text.indexOf(BUILD);
+    const vitest = text.findIndex((line, index) => index > start && index < end && /vitest run/u.test(line));
     expect(vitest).toBeGreaterThan(-1);
     expect(build).toBeGreaterThan(-1);
     expect(build).toBeLessThan(vitest);
   });
 
-  it("runs it after the lane gate, the reuse gate and the ORBIT_INTEGRATION skip exit", () => {
+  it("runs it after the lane gate and the ORBIT_INTEGRATION skip exit", () => {
     const build = lines().indexOf(BUILD);
     expect(build).toBeGreaterThan(-1);
-    const lane = at(/orbit_lane_admits integration \|\| exit 0/u);
-    const reuse = at(/^\*reuse_gate$/u);
+    const lane = at(/case "\$\{ORBIT_LANE:-full\}:\$CHUNK_KIND" in/u);
     const skipMessage = at(/skipped: no integration-risk change/u);
     expect(lane).toBeGreaterThan(-1);
-    expect(reuse).toBeGreaterThan(-1);
     expect(skipMessage).toBeGreaterThan(-1);
     const skipExit = lines().findIndex((line, index) => index > skipMessage && line === "exit 0");
     expect(skipExit).toBeGreaterThan(-1);
-    for (const gate of [lane, reuse, skipExit]) expect(build).toBeGreaterThan(gate);
+    for (const gate of [lane, skipExit]) expect(build).toBeGreaterThan(gate);
   });
 
   it("is not inside the skip branch (the build line is not between the ORBIT_INTEGRATION test and its fi)", () => {

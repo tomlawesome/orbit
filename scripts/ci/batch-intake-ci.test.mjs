@@ -30,13 +30,15 @@ const before = Object.fromEntries(Object.entries(OTHER_EVENTS).map(([event, env]
 // or starts a browser or a service.
 const STATIC_CHECKS = ["flake_check", "gitleaks", "private-details"];
 
-// #1776 (owner 14a): a batch merge request also runs the unit tests, `fast`,
-// and whatever `fast` needs. Read from the file, so a changed `needs:` is followed.
+// #1776 (owner 14a): a batch merge request also runs the unit tests, and whatever
+// they need. Since #2128 the unit tests are the node chunk jobs (ci/chunks-jobs.yml)
+// and `fast_coverage` needs exactly the ones that write coverage, so its closure
+// stands where `fast`'s did. Read from the file, so a changed `needs:` is followed.
 function needsOf(name, text) {
   const block = jobBlock(name, text);
   const m = /^ {2}needs:\s*(\[\])?\s*\n((?: {4}.*\n?)*)/mu.exec(block);
   if (!m || m[1]) return [];
-  return [...m[2].matchAll(/^ {4}- (?:job:\s*)?([\w.-]+)/gmu)].map((x) => x[1]);
+  return [...m[2].matchAll(/^ {4}- (?:job:\s*)?"?([\w.:-]+)"?\s*(?:#.*)?$/gmu)].map((x) => x[1]);
 }
 function closureOf(name, text, seen = new Set()) {
   for (const need of needsOf(name, text)) {
@@ -47,11 +49,11 @@ function closureOf(name, text, seen = new Set()) {
   }
   return seen;
 }
-const FAST_NEEDS = [...closureOf("fast", ci)];
+const FAST_NEEDS = [...closureOf("fast_coverage", ci)];
 // #1831: `fast_checks` is the static half of what `fast` was, so it runs here too.
 // #1933: `fast_coverage` carries `fast`'s rules (it holds its floor check); on a
 // batch merge request it sees a narrowed run and stops at once.
-const BATCH_JOBS = [...STATIC_CHECKS, "fast", "fast_checks", "fast_coverage", ...FAST_NEEDS].sort();
+const BATCH_JOBS = [...STATIC_CHECKS, "fast_checks", "fast_coverage", ...FAST_NEEDS].sort();
 
 describe("a merge request into a batch branch (#1720)", () => {
   for (const [event, env] of Object.entries(BATCH_EVENTS)) {
@@ -61,8 +63,9 @@ describe("a merge request into a batch branch (#1720)", () => {
       expect(variables).toMatchObject({ BATCH_INTAKE: "true" });
     });
 
-    it(`${event}: runs exactly the static checks, fast and what fast needs, automatically (#1776)`, () => {
-      expect(FAST_NEEDS, "fast needs classify").toContain("classify");
+    it(`${event}: runs exactly the static checks, the node chunks and what they need, automatically (#1776)`, () => {
+      expect(FAST_NEEDS, "fast_coverage needs classify").toContain("classify");
+      expect(FAST_NEEDS.filter((name) => name.startsWith("test:node:")).length, "fast_coverage needs the coverage-writing chunks").toBeGreaterThan(10);
       const { jobs } = pipelineOf(env, ci, templates);
       expect(Object.keys(jobs).sort()).toEqual(BATCH_JOBS);
       for (const name of BATCH_JOBS) expect(jobs[name], name).toBe("run");

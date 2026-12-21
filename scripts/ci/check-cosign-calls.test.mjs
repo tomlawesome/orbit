@@ -778,21 +778,29 @@ describe("includes from other projects are never fetched or scanned (#1843, owne
   });
 
   describe("on this repository", () => {
-    it("passes, and each of the three ai/agent-infra includes prints a not-scanned line with its pinned ref and file", () => {
+    // #2128: ci/chunks-jobs.yml carries the back-merge skip and dev-landing includes too, at the same pins.
+    it("passes, and each ai/agent-infra include (three in .gitlab-ci.yml, two in ci/chunks-jobs.yml) prints a not-scanned line with its pinned ref and file", () => {
       const result = spawnSync("node", [checker, "--root", worktree], { encoding: "utf8" });
       assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
       const lines = (result.stdout + result.stderr).split("\n").filter((l) => notScanned.test(l));
-      assert.equal(lines.length, 3, `expected 3 not-scanned lines, got:\n${result.stdout}${result.stderr}`);
+      assert.equal(lines.length, 5, `expected 5 not-scanned lines, got:\n${result.stdout}${result.stderr}`);
       const expected = [
         ["c93bc8e78bf5807b8f2c2f5d7c13784f4a54746d", "scripts/private-details/ci-template.yml"],
         ["01b40b582aafd54aac334fa009f1affc6e9c9a39", "scripts/backmerge-skip/ci-template.yml"],
         ["1dca70057bd93f68ded22c6b159f315c987c1663", "scripts/dev-landing/ci-template.yml"],
       ];
+      const chunkFileHas = (file) => file !== "scripts/private-details/ci-template.yml";
       for (const [ref, file] of expected) {
         assert.ok(
-          lines.some((l) => l.includes("ai/agent-infra") && l.includes(ref) && l.includes(file)),
+          lines.some((l) => l.startsWith(".gitlab-ci.yml:") && l.includes("ai/agent-infra") && l.includes(ref) && l.includes(file)),
           `no not-scanned line for ${ref} ${file} in:\n${lines.join("\n")}`,
         );
+        if (chunkFileHas(file)) {
+          assert.ok(
+            lines.some((l) => l.startsWith("ci/chunks-jobs.yml:") && l.includes("ai/agent-infra") && l.includes(ref) && l.includes(file)),
+            `no not-scanned line for ${ref} ${file} in ci/chunks-jobs.yml in:\n${lines.join("\n")}`,
+          );
+        }
       }
     });
   });
