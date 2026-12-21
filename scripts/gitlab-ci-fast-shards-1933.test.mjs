@@ -135,7 +135,7 @@ describe("fast_coverage (#1933)", () => {
   });
 
   it("is in the ci lane's admission list", () => {
-    expect(ci).toMatch(/ci:fast \| ci:fast_checks \| ci:fast_docker \| ci:fast_coverage/u);
+    expect(ci).toMatch(/ci:fast_checks \| ci:fast_coverage/u);
   });
 });
 

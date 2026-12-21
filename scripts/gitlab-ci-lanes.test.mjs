@@ -59,7 +59,7 @@ const jobs = [...allBlocks].filter(([name]) => !name.startsWith("."));
 const laneMembers = {
   [CI_LANE.IGNORE_POLICY]: ["gitleaks", "licence_policy", "private-details", "supply_chain_source"],
   // #1596: knip_scan beside code_scanners; most of what it reads is scripts.
-  [CI_LANE.CI]: ["code_scanners", "fast", "fast_checks", "fast_coverage", "fast_docker", "gitleaks", "knip_scan", "private-details", "supply_chain_source"],
+  [CI_LANE.CI]: ["code_scanners", "fast_checks", "fast_coverage", "gitleaks", "knip_scan", "private-details", "supply_chain_source"],
   // #1597: a proven empty diff runs the same four as the ignore/policy lane.
   // Spelled as a literal, not CI_LANE.NO_CHANGE, so the key means what it says
   // whether or not the classifier exports the constant yet.
@@ -188,6 +188,31 @@ const everythingOn = {
   ORBIT_LANE: "full",
 };
 
+// #2128: the guard the chunk jobs took over from `fast`, `fast_docker` and `integration`: the
+// `chunk_gate` script in ci/chunks-jobs.yml, which every chunk runs first. Run, not read.
+const chunkGateScript = () => {
+  const text = readFileSync(new URL("../ci/chunks-jobs.yml", import.meta.url), "utf8");
+  const start = text.indexOf("  gate: &chunk_gate |\n");
+  const end = text.indexOf("  # pnpm from corepack", start);
+  expect(start, "the chunk gate moved").toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  return text
+    .slice(start, end)
+    .split("\n")
+    .slice(1)
+    .map((line) => line.replace(/^ {4}/u, ""))
+    .join("\n");
+};
+const chunkJobNames = () => jobs.filter(([name]) => name.startsWith("test:")).map(([name]) => name);
+const chunkKind = (name) => allBlocks.get(name).match(/^ {2}extends: \.chunk_(\w+)$/mu)[1];
+const chunkGate = (kind, environment) => {
+  const result = spawnSync("sh", ["-c", `${chunkGateScript()}\necho RAN`], {
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, CHUNK_KIND: kind, ...environment },
+  });
+  return { ran: /^RAN$/mu.test(result.stdout), stdout: result.stdout, status: result.status };
+};
+
 describe("pipeline lanes", () => {
   it("guards every job a narrow lane can skip", () => {
     // sidecar_images left this list in #944 (owner ruling on #923 rec 16a,
@@ -268,29 +293,6 @@ describe("pipeline lanes", () => {
       expect(/- job: classify\n\s+artifacts: true\n/u.test(needsOf(block)), name).toBe(true);
     }
   });
-
-  // #2128: the guard the chunk jobs took over from `fast`, `fast_docker` and `integration`: the
-  // `chunk_gate` script in ci/chunks-jobs.yml, which every chunk runs first. Run, not read.
-  const chunkGateScript = () => {
-    const text = readFileSync(new URL("../ci/chunks-jobs.yml", import.meta.url), "utf8");
-    const start = text.indexOf("  gate: &chunk_gate |\n");
-    const end = text.indexOf("  # pnpm from corepack", start);
-    expect(start, "the chunk gate moved").toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    return text
-      .slice(start, end)
-      .split("\n")
-      .slice(1)
-      .map((line) => line.replace(/^ {4}/u, ""))
-      .join("\n");
-  };
-  const chunkGate = (kind, environment) => {
-    const result = spawnSync("sh", ["-c", `${chunkGateScript()}\necho RAN`], {
-      encoding: "utf8",
-      env: { PATH: process.env.PATH, CHUNK_KIND: kind, ...environment },
-    });
-    return { ran: /^RAN$/mu.test(result.stdout), stdout: result.stdout, status: result.status };
-  };
 
   it("guards the chunk jobs with the chunk gate: every lane but full and ci skips all of them (#889, #2128)", () => {
     for (const kind of ["node", "docker", "integration"]) {
@@ -387,7 +389,13 @@ describe("pipeline lanes", () => {
       const admitted = admissions()
         .filter(([candidate]) => candidate === lane)
         .map(([, job]) => job);
-      expect([...new Set(admitted)].sort(), lane).toEqual([...expected].sort());
+      // #2128: the chunk jobs are not in `orbit_lane_admits`; the chunk gate admits them, so the
+      // jobs this lane runs are those plus the chunk jobs whose kind the gate runs here.
+      const chunks = chunkJobNames().filter((job) => chunkGate(chunkKind(job), { ORBIT_LANE: lane }).ran);
+      const wanted = lane === CI_LANE.CI ? chunkJobNames().filter((job) => ["node", "docker"].includes(chunkKind(job))) : [];
+      expect(chunks.sort(), `${lane} chunk jobs`).toEqual(wanted.sort());
+      expect(chunks.length > 0, `${lane} runs chunk jobs`).toBe(lane === CI_LANE.CI);
+      expect([...new Set([...admitted, ...chunks])].sort(), lane).toEqual([...expected, ...chunks].sort());
     }
     // The full lane admits everything with one wildcard rather than a list.
     expect(admissions().filter(([lane]) => lane === CI_LANE.FULL)).toEqual([[CI_LANE.FULL, "*"]]);
@@ -1179,7 +1187,7 @@ describe("browser jobs by event (#1412)", () => {
   });
 
   it("stops every job the nightly starts when dev has not moved (the nightly_idle lane)", () => {
-    for (const name of [...BROWSER_JOBS, "pocket_measure", ...NODE_CHUNKS, "build_image"]) {
+    for (const name of [...BROWSER_JOBS, "pocket_measure", "build_image"]) {
       const script = `${hiddenBlockScript(".reach_helpers")}\norbit_lane_admits ${name} && echo ADMITTED || echo STOPPED`;
       const stdout = execFileSync("sh", ["-c", script], {
         encoding: "utf8",
@@ -1188,6 +1196,14 @@ describe("browser jobs by event (#1412)", () => {
       expect(stdout, name).toMatch(/dev has not moved/u);
       expect(stdout, name).toMatch(/STOPPED/u);
       expect(stdout, name).not.toMatch(/ADMITTED/u);
+    }
+    // #2128: the node chunks are not in orbit_lane_admits; their own gate must stop them, in every
+    // kind, so no chunk runs when dev has not moved.
+    expect(NODE_CHUNKS.length).toBeGreaterThan(0);
+    for (const kind of ["node", "docker", "integration"]) {
+      const gate = chunkGate(kind, { ORBIT_LANE: "nightly_idle", ORBIT_SYSTEM: "true", ORBIT_INTEGRATION: "true" });
+      expect(gate.ran, `${kind} chunk in nightly_idle`).toBe(false);
+      expect(gate.stdout, kind).toMatch(/skipped: the nightly_idle lane does not run/u);
     }
   });
 

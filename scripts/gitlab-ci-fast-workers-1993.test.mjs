@@ -190,16 +190,16 @@ describe("the node and docker chunks cap their test workers below their lane's C
   });
 });
 
-describe("docs/testing.md says the fast job sets the worker cap (#1993)", () => {
+describe("docs/testing.md says the chunk jobs set the worker cap (#1993, #2128)", () => {
   const paragraph = testingDoc.split(/\n\s*\n/u).find((text) => text.includes("ORBIT_TEST_WORKERS"));
 
   it("no longer says CI sets no cap (#1993)", () => {
     expect(testingDoc).not.toMatch(/CI sets no cap/iu);
   });
 
-  it("names ORBIT_TEST_WORKERS together with the fast job in one paragraph (#1993)", () => {
+  it("names ORBIT_TEST_WORKERS together with the chunk jobs in one paragraph (#1993, #2128)", () => {
     expect(paragraph, "docs/testing.md has no paragraph naming ORBIT_TEST_WORKERS").toBeDefined();
-    expect(paragraph).toMatch(/\bfast\b/u);
-    expect(paragraph).toMatch(/\bjob\b/iu);
+    expect(paragraph).toMatch(/\bchunk jobs?\b/iu);
+    expect(paragraph).toMatch(/\bCHUNK_TEST_WORKERS\b/u);
   });
 });
