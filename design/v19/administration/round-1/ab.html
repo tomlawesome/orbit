@@ -1,0 +1,23 @@
+<style>
+.page{max-width:760px}
+.list{margin-top:22px;padding:8px}.need{margin-top:20px}
+.area{border-radius:12px}
+.area>.row{min-height:66px;padding:12px 14px;box-shadow:none}.area>.row b{font-size:15.5px}
+.area.open{background:color-mix(in srgb,var(--panel-raised) 45%,transparent);box-shadow:none}
+.area.open>.row{background:none}
+.area.open+.area::before{display:none}
+.in{padding:2px 14px 18px 48px}.in .row,.in .act,.in .set,.in .kv{padding-left:10px;padding-right:10px}
+.tools{display:flex;justify-content:flex-end;margin-bottom:8px}
+.inl{padding:0 0 12px 45px}
+@media (max-width:839.98px){.in{padding:0 4px 14px}.inl{padding-left:8px}.area>.row b{font-size:17px}.tools{justify-content:stretch}.tools .btn{flex:1;justify-content:center}}
+</style>
+<script>
+function own(k,v){if(k==="sec"||k==="goto"){S.sec=S.sec===v&&k==="sec"?null:v;S.who=S.form=S.arm=null}}
+function setScene(k){S.sec={person:"people",disable:"people",invite:"people",many:"people",mail:"mail",mailall:"mail",documents:"documents",systems:"systems",orbit:"orbit"}[k]||null;if(k==="person")S.who="emma";if(k==="disable"){S.who="emma";S.arm="off"}if(k==="invite")S.form="invite"}
+function inner(k){
+ if(k==="people")return (S.form==="invite"?inviteForm():`<div class="tools"><button class="btn main" ${D("form","invite")}>invite someone</button></div>`)+peopleList({inline:true});
+ if(k==="systems")return (S.form==="newsys"?newSystemForm():`<div class="tools"><button class="btn main" ${D("form","newsys")}>new system</button></div>`)+systemsList();
+ return body[k]()}
+function frame(){return `<main class="page"><h1>Administration</h1><p class="sub">${okLine()}</p>${needBlock()}<section class="card list">${Object.keys(NAMES).map(k=>{const o=S.sec===k;return `<div class="area ${o?"open":""}"><button class="row" ${D("sec",k)} aria-expanded="${o}">${ico(k)}<span class="t"><b>${NAMES[k]}</b><span>${sumry(k)}</span></span>${bad(k)?'<span class="dot bad"></span>':""}${chev}</button>${o?`<div class="in">${inner(k)}</div>`:""}</div>`}).join("")}</section></main>`}
+scene(H||"rest");
+</script>
