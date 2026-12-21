@@ -459,6 +459,7 @@ default:
       scripts/release-readiness-package-warn.test.mjs
       scripts/release-readiness.test.mjs
       scripts/renovate-config.test.mjs
+      scripts/restore-finish-removing-2024.test.mjs
       scripts/restore-owner-2014.test.mjs
       scripts/restore-pending-marker.test.mjs
       scripts/rig-hang-guard.test.mjs
@@ -728,6 +729,7 @@ default:
       scripts/install.update-backups-mount-2007.test.mjs
       scripts/install.update-gate-1987.test.mjs
       scripts/install.update-measure-1986.test.mjs
+      scripts/install.update-measure-stall-2033.test.mjs
       scripts/install.update-owner-2014.test.mjs
       scripts/install.update-path.test.mjs
       scripts/install.update-plan-1984.test.mjs
@@ -1114,6 +1116,7 @@ default:
       src/lib/restore-engine.parity.test.ts
       src/lib/restore-engine.previews-1433.test.ts
       src/lib/restore-engine.previews.test.ts
+      src/lib/restore-engine.removing-2024.test.ts
       src/lib/restore-engine.test.ts
       src/lib/runtime-secret.test.ts
       src/lib/section-limit-constant.test.ts
