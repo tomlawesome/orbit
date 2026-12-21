@@ -876,6 +876,7 @@ chunks:
         - "docs/adr/0049-update-is-a-checkpointed-transaction.md"
         - "docs/adr/0050-readiness-accepts-earlier-browser-run.md"
         - "docs/adr/0051-readiness-accepts-release-landing-pipeline.md"
+        - "docs/adr/0052-ci-test-chunks.md"
         - "docs/adr/README.md"
         - "docs/architecture.md"
         - "docs/assets/product-tour/inbox.png"
