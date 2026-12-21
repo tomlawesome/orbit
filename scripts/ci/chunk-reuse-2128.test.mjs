@@ -211,7 +211,7 @@ const BASE_TREE = [
   [".gitlab-ci.yml", "1"],
   ["package.json", "2"],
   ["README.md", "3"],
-  ["design/v19/zz-outside-every-chunk.md", "4"],
+  [".opengrep/zz-outside-every-chunk.md", "4"],
   ["web/tests/zz-outside.spec.ts", "5"],
   ["scripts/ci/zz-helper.sh", "6"],
   ["scripts/ci/job-inputs.mjs", "7"],
@@ -251,13 +251,13 @@ describe("a chunk's key is the whole tracked tree", () => {
   });
 
   it("holds a file outside every chunk's inputs.paths, so the test below proves the whole tree", () => {
-    for (const path of ["design/v19/zz-outside-every-chunk.md", ".agents/reviews/zz-new-file.md"]) {
+    for (const path of [".opengrep/zz-outside-every-chunk.md", ".agents/reviews/zz-new-file.md"]) {
       for (const [name, chunk] of chunks) expect(patternsSelect(chunk.inputs, path), `${name} ${path}`).toBe(false);
     }
   });
 
   for (const [path, why] of [
-    ["design/v19/zz-outside-every-chunk.md", "a file outside every chunk's inputs.paths"],
+    [".opengrep/zz-outside-every-chunk.md", "a file outside every chunk's inputs.paths"],
     ["README.md", "a markdown file at the root"],
     ["web/tests/zz-outside.spec.ts", "a file under a tree a source-only job denies"],
     ["scripts/ci/zz-helper.sh", "a script under scripts/ci, which stays in the checkout axis"],

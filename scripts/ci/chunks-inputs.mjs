@@ -44,8 +44,16 @@
 //     exec call or a shell line, stops the run unless the file declares inputs;
 //  9. a named test file, code file or shell script (also an extensionless one
 //     with a #! line) is followed wherever it lives;
-// 10. every chunk lists .gitlab-ci.yml, its local includes, the jobs template
-//     and generator, and the scripts the template names, followed.
+// 10. a chunk lists the scripts its own job in ci/chunks-jobs.yml names,
+//     followed. The CI files themselves are not listed: the chunks tool hashes
+//     each chunk's expanded job (agent-infra scripts/chunks/SPEC.md 5.1);
+// 11. every chunk lists what `pnpm install` reads: each workspace package.json,
+//     what its install-time scripts name, .npmrc, the pnpmfiles and patches;
+// 12. every chunk with a file of Vitest's default project lists the CLI bundle's
+//     sources, which that project's globalSetup builds on every run.
+//
+// The title of a test block (`it`, `test`, `describe`, `suite`, with or without
+// a modifier) names nothing: 2 and 7 skip it.
 //
 // A path a test builds at run time from variables is not found by 2: declare
 // it with a chunk-inputs line (`//` in code, `#` in a shell script) next to the
@@ -636,6 +644,22 @@ function handleRuns(runs, c) {
     }
   }
 }
+// Is this the first argument of a test block: `it("...")`, `it.skip("...")`,
+// `describe.each(table)("...")`, `it.runIf(x)("...")`?
+const BLOCK_FNS = new Set(["it", "test", "describe", "suite"]);
+const BLOCK_MODS = new Set(["skip", "only", "todo", "concurrent", "sequential", "shuffle", "fails", "each", "for", "skipIf", "runIf"]);
+function isTitle(n) {
+  const call = n.parent;
+  if (!call || !ts.isCallExpression(call) || call.arguments[0] !== n) return false;
+  let e = call.expression;
+  for (;;) {
+    if (ts.isIdentifier(e)) return BLOCK_FNS.has(e.text);
+    if (ts.isCallExpression(e)) e = e.expression;
+    else if (ts.isTaggedTemplateExpression(e)) e = e.tag;
+    else if (ts.isPropertyAccessExpression(e) && BLOCK_MODS.has(e.name.text)) e = e.expression;
+    else return false;
+  }
+}
 const CMD_FNS = new Set(["exec", "execSync", "execFile", "execFileSync", "spawn", "spawnSync", "fork", "execa", "execaSync", "execaCommand"]);
 // Rules 13 to 15 over a code file's syntax tree: every string and template
 // literal, of any length, over any number of lines.
@@ -644,6 +668,7 @@ function astScan(f, body, fdir) {
   const sf = ts.createSourceFile(name, body, ts.ScriptTarget.Latest, true);
   const data = [];
   const problems = [];
+  const titles = []; // [start, end) of each test title's text, its `${...}` parts left out
   const lineOf = (n) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
   const isCmd = (call) => {
     const e = call.expression;
@@ -657,7 +682,10 @@ function astScan(f, body, fdir) {
   };
   const isStr = (n) => ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n);
   const visit = (n) => {
-    if (isStr(n) || ts.isTemplateExpression(n)) {
+    if ((isStr(n) || ts.isTemplateExpression(n)) && isTitle(n)) {
+      const parts = ts.isTemplateExpression(n) ? [n.head, ...n.templateSpans.map((s) => s.literal)] : [n];
+      for (const p of parts) titles.push([p.getStart(sf), p.getEnd()]);
+    } else if (isStr(n) || ts.isTemplateExpression(n)) {
       const words = wordsOf(tokensOf(n));
       for (const w of words) data.push(...wordTargets(w, fdir));
       handleRuns(findPkgRuns(words.map((w) => ({ t: textOf(w) }))), { file: f, line: lineOf(n), strict: strictFor(n), data, problems });
@@ -670,7 +698,7 @@ function astScan(f, body, fdir) {
     ts.forEachChild(n, visit);
   };
   visit(sf);
-  return { data, problems };
+  return { data, problems, titles };
 }
 // A shell script's lines (comments already blanked, line numbers kept).
 function shellScan(f, src) {
@@ -820,6 +848,7 @@ function scan(f) {
       code.push(...resolveImport(imp.fileName, f));
     }
     extra = astScan(f, body, fdir);
+    for (const [a, b] of extra.titles) src = src.slice(0, a) + src.slice(a, b).replace(/[^\n]/g, " ") + src.slice(b);
     src = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/\s\/\/\s.*$/gm, "");
   } else {
     const r = { code, data, raw, problems: [] };
@@ -902,37 +931,113 @@ function closure(starts, { dataToo = true, parent = null } = {}) {
 }
 
 // --- per chunk ----------------------------------------------------------------
-// Rule 18: the CI files every chunk lists. Local includes of .gitlab-ci.yml are
-// followed through their own includes; the template's named scripts are followed.
-function ciIncludes(file, seen = new Set()) {
-  if (seen.has(file) || !T.has(file)) return [];
-  seen.add(file);
-  const lines = read(file).split("\n");
-  const out = [];
-  let inside = false;
-  for (const l of lines) {
-    if (/^include:/.test(l)) {
-      inside = true;
-      const one = /^include:\s*["']?([^"'\s#]+\.ya?ml)/.exec(l);
-      if (one) out.push(one[1]);
-      continue;
-    }
-    if (inside && /^\S/.test(l) && !l.startsWith("-") && !l.startsWith("#")) inside = false;
-    if (!inside) continue;
-    const v = /^\s*(?:-\s*)?(?:local:\s*)?["']?([^"'\s#:]+\.ya?ml)["']?\s*(?:#.*)?$/.exec(l);
-    if (v) out.push(v[1]);
+const bare = (v) => v.replace(/\s+#.*$/, "").trim().replace(/^(["'])(.*)\1$/, "$2");
+
+// Rule 18: the scripts a chunk's own job names, that is its entry in the jobs
+// file with what it takes from the same file (`extends`, anchors, `!reference`,
+// `default`, `variables`). A key the job overrides counts too: an extra input
+// only costs a rerun.
+const JOBS = "ci/chunks-jobs.yml";
+const CI_FILES = new Set([".gitlab-ci.yml", JOBS, "scripts/ci/chunks-jobs.template.yml", "scripts/ci/chunks-jobs.mjs"]);
+const jobLines = readIf(JOBS)
+  .split("\n")
+  .map((l) => (/^\s*#/.test(l) ? "" : l.replace(/\s#\s.*$/, "")));
+const indentOf = (l) => /^ */.exec(l)[0].length;
+const KEY = /^\s*(?:-\s+)?(?:"([^"]+)"|'([^']+)'|([^\s"'-].*?)):(?:\s|$)/;
+const keyOf = (l) => {
+  const m = KEY.exec(l);
+  return m && (m[1] ?? m[2] ?? m[3]);
+};
+// line `at` and everything nested under it
+function yamlNode(at) {
+  const depth = indentOf(jobLines[at]);
+  const item = /^\s*-/.test(jobLines[at]);
+  let end = at + 1;
+  while (end < jobLines.length) {
+    const l = jobLines[end];
+    if (l.trim() && indentOf(l) <= depth && (item || indentOf(l) < depth || !/^\s*-(\s|$)/.test(l))) break;
+    end++;
   }
-  return [...new Set(out.map((f) => f.replace(/^\/+/, "")))].filter((f) => T.has(f)).flatMap((f) => [f, ...ciIncludes(f, seen)]);
+  return [at, end];
 }
-const CI_TEMPLATE = "scripts/ci/chunks-jobs.template.yml";
-const CI_GENERATOR = "scripts/ci/chunks-jobs.mjs";
-const CI_LISTED = [...new Set([".gitlab-ci.yml", ...ciIncludes(".gitlab-ci.yml"), CI_TEMPLATE, "scripts/ci/chunks-jobs.mjs"])].filter((f) => T.has(f) && f !== MANIFEST);
-const CI_FOLLOWED = [
-  ...new Set([
-    ...(T.has("scripts/ci/chunks-jobs.mjs") ? ["scripts/ci/chunks-jobs.mjs"] : []),
-    ...[...readIf(CI_TEMPLATE).matchAll(/scripts\/[A-Za-z0-9_@./-]*[A-Za-z0-9_]/g)].map((m) => m[0]).filter((f) => T.has(f) && !dirFiles.has(f)),
-  ]),
-].sort();
+const topLevel = new Map();
+const anchors = new Map();
+jobLines.forEach((l, i) => {
+  if (/^[^\s-]/.test(l) && keyOf(l)) topLevel.set(keyOf(l), i);
+  const a = /(?::|-)\s+&([\w.-]+)(?:\s|$)/.exec(l);
+  if (a) anchors.set(a[1], i);
+});
+const listOf = (v) => v.replace(/^\[|\]$/g, "").split(",").map(bare).filter(Boolean);
+function referenced([name, ...path]) {
+  let at = topLevel.get(name);
+  for (const key of path) {
+    if (at === undefined) return undefined;
+    const [from, to] = yamlNode(at);
+    const depth = Math.min(...jobLines.slice(from + 1, to).filter((l) => l.trim()).map(indentOf));
+    const next = jobLines.slice(from + 1, to).findIndex((l) => l.trim() && indentOf(l) === depth && keyOf(l) === key);
+    at = next < 0 ? undefined : from + 1 + next;
+  }
+  return at;
+}
+function jobScripts(chunk) {
+  if (!topLevel.has(chunk)) return [];
+  const seen = new Set();
+  const names = new Set();
+  const stack = [chunk, "default", "variables"].map((k) => topLevel.get(k));
+  while (stack.length) {
+    const at = stack.pop();
+    if (at === undefined || seen.has(at)) continue;
+    seen.add(at);
+    const [from, to] = yamlNode(at);
+    for (let i = from; i < to; i++) {
+      const l = jobLines[i];
+      for (const m of l.matchAll(/scripts\/[\w@./-]*\w/g)) names.add(m[0]);
+      for (const m of l.matchAll(/(?:^|[\s[,])\*([\w.-]+)/g)) stack.push(anchors.get(m[1]));
+      for (const m of l.matchAll(/!reference\s*(\[[^\]]*\])/g)) stack.push(referenced(listOf(m[1])));
+      const e = /^\s+extends:\s*(.*)$/.exec(l);
+      if (!e) continue;
+      const [a, b] = yamlNode(i);
+      const parents = e[1] ? listOf(e[1]) : jobLines.slice(a + 1, b).map((x) => bare(x.replace(/^\s*-\s*/, "")));
+      stack.push(...parents.map((n) => topLevel.get(n)));
+    }
+  }
+  return [...names].filter((f) => T.has(f) && !CI_FILES.has(f)).sort();
+}
+
+// Rule 19: what `pnpm install --frozen-lockfile` reads, as [file, the file that
+// names it] pairs; the files its scripts name are followed.
+const INSTALL_SCRIPTS = ["preinstall", "install", "postinstall", "preprepare", "prepare", "postprepare"];
+function yamlBlock(text, key) {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => l.startsWith(`${key}:`));
+  if (at < 0) return [];
+  const end = lines.findIndex((l, i) => i > at && /^[^\s#-]/.test(l));
+  return lines.slice(at + 1, end < 0 ? undefined : end).filter((l) => l.trim() && !/^\s*#/.test(l));
+}
+function installInputs() {
+  const ws = "pnpm-workspace.yaml";
+  const wsText = readIf(ws);
+  const globs = yamlBlock(wsText, "packages").map((l) => bare(l.replace(/^\s*-\s*/, "")));
+  const pkgOf = (g) => posix.normalize(posix.join(g, "package.json"));
+  const named = (gs) => new Set(gs.flatMap((g) => matching(pkgOf(g), tracked)));
+  const dropped = named(globs.filter((g) => g.startsWith("!")).map((g) => g.slice(1)));
+  const packages = [...named([".", ...globs.filter((g) => g && !g.startsWith("!"))])].filter((f) => !dropped.has(f));
+  const out = packages.map((f) => [f, null]);
+  for (const pj of packages) {
+    for (const name of INSTALL_SCRIPTS) if (defines(pj, name)) out.push(...expandScript(pj, name).data.map((d) => [d, pj]));
+  }
+  for (const f of [".npmrc", ".pnpmfile.cjs", ".pnpmfile.mjs"]) out.push([f, null]);
+  for (const l of yamlBlock(wsText, "patchedDependencies")) out.push([bare(l.replace(/^\s*(?:"[^"]*"|'[^']*'|[^:]+):\s*/, "")), ws]);
+  let root = {};
+  try {
+    root = JSON.parse(readIf("package.json") || "{}");
+  } catch {
+    // an unreadable package.json names no patch
+  }
+  for (const p of Object.values(root.pnpm?.patchedDependencies ?? {})) if (typeof p === "string") out.push([p, "package.json"]);
+  return out.filter(([d]) => d.startsWith(DIR) || T.has(d.startsWith(LIST) ? d.slice(LIST.length) : d));
+}
+const INSTALL = installInputs();
 
 const CONFIG = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "web/package.json", "vitest.config.ts"].concat(
   tracked.filter((f) => /^tsconfig[^/]*\.json$/.test(f)),
@@ -956,22 +1061,26 @@ function chunkInputs(chunk, files, parent) {
     all.add(f);
     if (!parent.has(f)) parent.set(f, null);
   }
-  for (const f of CI_LISTED) {
-    all.add(f);
-    if (!parent.has(f)) parent.set(f, null);
-  }
-  // the generator is followed for what it imports only: its literals name the
-  // manifest, the jobs file and the test files it checks for, none of them read
-  const ci = closure(CI_FOLLOWED.filter((f) => f !== CI_GENERATOR), { parent });
-  const gen = closure(T.has(CI_GENERATOR) ? [CI_GENERATOR] : [], { dataToo: false, parent });
-  for (const c of [ci, gen]) {
-    c.delete(MANIFEST); // the chunks tool puts each chunk's own entry in its fingerprint
-    add(c);
+  for (const f of jobScripts(chunk.name)) {
+    if (!parent.has(f)) parent.set(f, JOBS);
+    if (kindOf(f)) add(closure([f], { parent }));
+    else all.add(f);
   }
   add(closure(["vitest.config.ts"].filter((f) => T.has(f)), { dataToo: false, parent }));
   add(closure(CONFIG_NAMED, { dataToo: false, parent }));
   for (const f of CONFIG_NAMED) if (!parent.get(f)) parent.set(f, "vitest.config.ts");
-  if (own.loaded.has("scripts/test-cli-bundle.mjs")) add(closure(["scripts/bundle-orbit-cli.mjs", "src/cli/orbit.ts"], { parent }));
+  for (const [d, from] of INSTALL) {
+    const f = d.startsWith(LIST) ? d.slice(LIST.length) : d.startsWith(DIR) ? `${d.slice(DIR.length)}/` : d;
+    if (f !== from && !parent.has(f)) parent.set(f, from);
+    if (d.startsWith(DIR)) dirs.add(d.slice(DIR.length));
+    else if (!d.startsWith(LIST) && kindOf(d)) add(closure([d], { parent }));
+    else all.add(f);
+  }
+  // the default project's globalSetup builds the bundle whether or not a test uses it
+  const inDefault = !integration && files.some((f) => !GUARDS.has(f) && !/^tests\/(integration|benchmarks)\//.test(f) && !/["']node:test["']/.test(read(f)));
+  if (inDefault || own.loaded.has("scripts/test-cli-bundle.mjs")) {
+    add(closure(["scripts/bundle-orbit-cli.mjs", "src/cli/orbit.ts"].filter((f) => T.has(f)), { parent }));
+  }
   if (own.loaded.has("tests/support/svelte-compiled.mjs")) add(closure(WEB_SRC, { parent }));
   if ([...own.loaded].some((f) => /web\/build\b|web-build-stamp/.test(scan(f).raw))) add(closure(WEB_BUILD.concat(["scripts/web-build-stamp.mjs"]), { parent }));
   if (integration && T.has("src/db/migrate.ts")) {
