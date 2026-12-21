@@ -26,14 +26,30 @@
 //     (reporters, setup files, serializers ...), with its import closure, for
 //     every chunk. Literals under an `exclude` key are left out: they name
 //     files the suite does NOT load;
-//  6. declared inputs: a comment line in a JS/TS source file, `//` then
+//  6. declared inputs: a comment line in a code or shell file, `//` or `#` then
 //     `chunk-inputs:` then repository patterns (SPEC 4.1), adds every tracked
 //     file the patterns match, and the import closure of each matched code
 //     file, to every chunk that reaches the declaring file. A pattern that
 //     matches nothing is an error.
 //
+//  7. every word of a string literal (any length, any number of lines) is read
+//     as in 2, with the part after `=` of a `--name=path` word; a template
+//     with `${...}` takes the root or the file's directory for leading
+//     substitutions, and every tracked file matching the text around a later
+//     one (only when the text before holds a `/` and names a tracked directory);
+//  8. `pnpm run X`, `pnpm X`, `npm run X`, `npm test` (one string, argv, or a
+//     shell line): the package.json, the files the script and the scripts it
+//     runs name, pre/post scripts, and a non-root package's whole directory.
+//     A computed name, or a root script naming no tracked file, in a spawn or
+//     exec call or a shell line, stops the run unless the file declares inputs;
+//  9. a named test file, code file or shell script (also an extensionless one
+//     with a #! line) is followed wherever it lives;
+// 10. every chunk lists .gitlab-ci.yml, its local includes, the jobs template
+//     and generator, and the scripts the template names, followed.
+//
 // A path a test builds at run time from variables is not found by 2: declare
-// it with a chunk-inputs line next to the code that builds it.
+// it with a chunk-inputs line (`//` in code, `#` in a shell script) next to the
+// code that builds it.
 //
 // An `import()` or `require()` of anything but a string literal, in a file a
 // chunk reaches, stops the run (exit 2) naming the file and line, unless that
@@ -59,6 +75,10 @@ const USAGE = `usage: node scripts/ci/chunks-inputs.mjs [--check | --why <path> 
   --why <path>   print each chunk that lists <path> and the chain of files
                  that led there
   --scan <path>  print what one file imports and names (debugging)
+
+Exit 2 names the file and line of an import() or require() with a computed
+argument or a package script that cannot be traced; declare it with a
+"chunk-inputs:" comment line.
 
 Runs on the git checkout that holds the current directory.`;
 
@@ -272,7 +292,27 @@ const EXTS = ["", ".ts", ".js", ".mjs", ".cjs", ".mts", ".svelte", ".json", ".d.
 const CODE = /\.(ts|mts|cts|js|mjs|cjs|svelte)$/;
 const TEST = /\.(test|spec)\.(c|m)?[jt]sx?$/;
 const DIR = "\0dir:";
+const LIST = "\0list:"; // a file listed but not followed
 const COMMON_BASENAMES = new Set(["package.json", "index.ts", "index.js", "README.md", ".gitignore", "tsconfig.json"]);
+
+// What a tracked file is run or loaded as: "sh" (a .sh file, or a file with no
+// extension whose first line is a shell #!), "code" (a code file, or one whose
+// #! names node), or null. Rule 17.
+const kinds = new Map();
+function kindOf(f) {
+  if (kinds.has(f)) return kinds.get(f);
+  let k = null;
+  if (T.has(f)) {
+    if (f.endsWith(".sh")) k = "sh";
+    else if (CODE.test(f)) k = "code";
+    else if (!posix.basename(f).includes(".")) {
+      const first = (readIf(f).slice(0, 300).split("\n", 1)[0] ?? "").trim();
+      if (first.startsWith("#!")) k = /\bnode\b/.test(first) ? "code" : /\b(?:ba|da|z|k)?sh\b/.test(first) ? "sh" : null;
+    }
+  }
+  kinds.set(f, k);
+  return k;
+}
 
 function norm(p) {
   if (p == null) return null;
@@ -294,6 +334,8 @@ const VIRTUAL = /^(\$app\/|\$env\/|\$service-worker$|virtual:)|(^|\/)\$types(\.j
 // Imports that name no repository file on purpose, each with its reason. Keep
 // this short: every entry is a file the generator cannot see.
 const RUNTIME_IMPORTS = {
+  // web's svelte, resolved by Vite from the web package; the lockfile pins it
+  "tests/unit/support/SuggestionDrawerHost.svelte svelte": "the svelte package of the web workspace",
   // copied next to the adapter's output and loads it from there; the web
   // build's inputs are listed for chunks that start the web server
   "scripts/web-server.mjs ./index.js": "web/build/index.js at run time",
@@ -366,7 +408,13 @@ function resolveImport(spec, from) {
 
 // A literal that names a tracked file, or a directory where `dirOk` says the
 // text is plainly a path (it has a `/`, or a call builds it from the repo root).
+const candCache = new Map();
 function candidates(lit, fdir, bareDir = false) {
+  const key = `${fdir}\0${bareDir}\0${lit}`;
+  if (!candCache.has(key)) candCache.set(key, candidatesOf(lit, fdir, bareDir));
+  return candCache.get(key);
+}
+function candidatesOf(lit, fdir, bareDir) {
   let l = lit.trim();
   if (!l || l.includes(" ") || l.length < 3) return [];
   l = l.replace(/^\$\{?[A-Za-z_]+\}?\//, "");
@@ -388,6 +436,257 @@ function candidates(lit, fdir, bareDir = false) {
     if (m.length > 0 && m.length <= 2) out.push(...m);
   }
   return out;
+}
+
+// --- rules 13 to 15: words of a literal, templates, package scripts ----------
+// A literal is read as a list of words; each word is a piece list of strings and
+// SUB (a `${...}` substitution). A space inside `${...}` does not split a word.
+const SUB = Symbol("substitution");
+const mergePieces = (ps) => {
+  const out = [];
+  for (const p of ps) {
+    if (p === "") continue;
+    if (typeof p === "string" && typeof out[out.length - 1] === "string") out[out.length - 1] += p;
+    else out.push(p);
+  }
+  return out;
+};
+function wordsOf(tokens) {
+  const words = [];
+  let cur = [];
+  for (const t of tokens) {
+    if (t === SUB) {
+      cur.push(SUB);
+      continue;
+    }
+    for (const part of t.split(/(\s+)/)) {
+      if (part === "") continue;
+      if (/^\s+$/.test(part)) {
+        if (cur.length) words.push(mergePieces(cur));
+        cur = [];
+      } else cur.push(part);
+    }
+  }
+  if (cur.length) words.push(mergePieces(cur));
+  return words.map(unquote);
+}
+// quotes and closing punctuation around a word are not part of it
+function unquote(w) {
+  const o = [...w];
+  if (typeof o[0] === "string") o[0] = o[0].replace(/^["'`(]+/, "");
+  const l = o.length - 1;
+  if (typeof o[l] === "string") o[l] = o[l].replace(/["'`;,)]+$/, "");
+  return mergePieces(o);
+}
+const textOf = (w) => (w.every((p) => typeof p === "string") ? w.join("") : null);
+const tokensOf = (n) => (ts.isTemplateExpression(n) ? [n.head.text, ...n.templateSpans.flatMap((s) => [SUB, s.literal.text])] : [n.text]);
+
+// What one plain word (no substitution) names.
+function wordPaths(w, fdir) {
+  if (!w || w.length > 500) return [];
+  const forms = new Set([w]);
+  const eq = w.indexOf("=");
+  if (eq >= 0) forms.add(w.slice(eq + 1));
+  for (const x of [...forms]) forms.add(x.replace(/^[(\[{]+/, "").replace(/[.,;:)\]}]+$/, ""));
+  return [...forms].flatMap((x) => candidates(x, fdir));
+}
+// Rule 14, a substitution after text: every tracked file whose path starts with
+// the text before the first substitution and ends with the text after the last.
+function templated(rest, fdir) {
+  const first = rest.indexOf(SUB);
+  const stripped = rest.slice(0, first).join("").replace(/^(?:\.?\/+)+/, "");
+  if (!stripped.includes("/")) return [];
+  const suffix = rest.slice(rest.lastIndexOf(SUB) + 1).join("");
+  const run = CODE.test(suffix) || suffix.endsWith(".sh"); // matches are followed only then
+  const out = [];
+  for (const p of new Set([norm(posix.join(fdir, stripped)), norm(stripped)])) {
+    if (!p) continue;
+    const dir = p.slice(0, p.lastIndexOf("/"));
+    if (!dir || !dirFiles.has(dir)) continue;
+    for (const f of dirFiles.get(dir)) if (f.startsWith(p) && f.endsWith(suffix) && f.length >= p.length + suffix.length) out.push(run ? f : LIST + f);
+  }
+  return out;
+}
+function wordTargets(word, fdir) {
+  const variants = [word];
+  if (typeof word[0] === "string" && word[0].includes("=")) variants.push(mergePieces([word[0].slice(word[0].indexOf("=") + 1), ...word.slice(1)]));
+  const out = [];
+  for (const v of variants) {
+    let i = 0;
+    while (i < v.length && v[i] === SUB) i++; // leading substitutions: the root or the file's directory
+    const rest = v.slice(i);
+    if (!rest.length) continue;
+    out.push(...(rest.includes(SUB) ? templated(rest, fdir) : wordPaths(rest.join(""), fdir)));
+  }
+  return out;
+}
+
+// Rule 15: package scripts. A word list in, the scripts it runs out; `t` is the
+// word's text, null when computed.
+const OPT_VALUE = new Set(["--dir", "-C", "--filter", "-F", "--filter-prod", "--prefix", "--workspace", "--reporter", "--loglevel", "--registry", "--cwd", "--workspace-concurrency"]);
+const DIR_OPT = new Set(["--dir", "-C", "--prefix", "--cwd"]);
+const SEP = /^[;|&]+$/;
+function findPkgRuns(words) {
+  const out = [];
+  for (let i = 0; i < words.length; i++) {
+    const tool = words[i].t;
+    if (tool !== "pnpm" && tool !== "npm") continue;
+    let j = i + 1;
+    let dir = null;
+    const skipOptions = () => {
+      while (j < words.length && words[j].t?.startsWith("-") && words[j].t !== "--") {
+        const o = words[j].t;
+        const nx = words[j + 1]?.t ?? "";
+        const nn = words[j + 2]?.t ?? "";
+        const eq = o.indexOf("=");
+        if (eq >= 0) {
+          if (DIR_OPT.has(o.slice(0, eq))) dir = o.slice(eq + 1);
+          j++;
+        } else if (OPT_VALUE.has(o) || (tool === "npm" && o === "-w") || (nx !== "" && !nx.startsWith("-") && /^(run|run-script)$/.test(nn))) {
+          if (DIR_OPT.has(o)) dir = words[j + 1]?.t ?? null;
+          j += 2;
+        } else j++;
+      }
+    };
+    skipOptions();
+    if (j >= words.length || (words[j].t !== null && SEP.test(words[j].t))) continue;
+    const verb = words[j].t;
+    if (verb === null) out.push({ name: null, dir });
+    else if (/^(run|run-script|rum|urn)$/.test(verb)) {
+      j++;
+      skipOptions();
+      if (j < words.length && !(words[j].t !== null && SEP.test(words[j].t))) out.push({ name: words[j].t, dir });
+    } else if (tool === "npm") {
+      if (/^(test|t|tst)$/.test(verb)) out.push({ name: "test", dir });
+      else if (/^(start|stop|restart)$/.test(verb)) out.push({ name: verb, dir });
+    } else out.push({ name: verb, dir });
+  }
+  return out;
+}
+const pkgCache = new Map();
+function scriptsOf(pj) {
+  if (!pkgCache.has(pj)) {
+    let s = {};
+    try {
+      const j = JSON.parse(read(pj));
+      if (j.scripts && typeof j.scripts === "object") s = j.scripts;
+    } catch {
+      // an unreadable package.json has no scripts
+    }
+    pkgCache.set(pj, s);
+  }
+  return pkgCache.get(pj);
+}
+const packageFiles = tracked.filter((f) => f === "package.json" || f.endsWith("/package.json"));
+const defines = (pj, name) => Object.hasOwn(scriptsOf(pj), name) && typeof scriptsOf(pj)[name] === "string";
+// Every tracked package.json that defines the script; an explicit directory
+// option narrows it to that package when it defines it.
+function scriptDefs(name, dir) {
+  const all = packageFiles.filter((pj) => defines(pj, name));
+  if (dir != null) {
+    const pj = norm(posix.join(dir, "package.json"));
+    if (all.includes(pj)) return [pj];
+  }
+  return all;
+}
+// The files a package script and the scripts it runs name, `names` telling
+// whether any of them names a tracked file at all.
+function expandScript(pj, name, seen = new Set()) {
+  const out = { data: [], names: false };
+  const key = `${pj}\0${name}`;
+  if (seen.has(key)) return out;
+  seen.add(key);
+  const dir = posix.dirname(pj);
+  out.data.push(LIST + pj);
+  if (dir !== ".") out.data.push(...(dirFiles.get(dir) ?? []).map((x) => LIST + x));
+  for (const n of [`pre${name}`, name, `post${name}`]) {
+    if (!defines(pj, n)) continue;
+    const words = wordsOf([scriptsOf(pj)[n]]);
+    for (const w of words) {
+      const got = wordTargets(w, dir);
+      if (got.length) out.names = true;
+      out.data.push(...got);
+    }
+    for (const r of findPkgRuns(words.map((w) => ({ t: textOf(w) })))) {
+      if (r.name === null) continue;
+      const defs = defines(pj, r.name) ? [pj] : scriptDefs(r.name, r.dir);
+      for (const d of defs) {
+        const sub = expandScript(d, r.name, seen);
+        out.data.push(...sub.data);
+        out.names ||= sub.names;
+      }
+    }
+  }
+  return out;
+}
+// `strict`: the text runs a command (a spawn or exec call, a shell script line),
+// where a computed name or a root script that names no file is an error.
+function handleRuns(runs, c) {
+  for (const r of runs) {
+    if (r.name === null) {
+      if (c.strict) c.problems.push(`${c.file}:${c.line}: the package script run here has a computed name; add a "chunk-inputs:" line naming what it runs`);
+      continue;
+    }
+    for (const pj of scriptDefs(r.name, r.dir)) {
+      const ex = expandScript(pj, r.name);
+      c.data.push(...ex.data);
+      if (c.strict && posix.dirname(pj) === "." && !ex.names) {
+        c.problems.push(`${c.file}:${c.line}: package script "${r.name}" names no tracked file, so what it reads cannot be known; add a "chunk-inputs:" line naming it`);
+      }
+    }
+  }
+}
+const CMD_FNS = new Set(["exec", "execSync", "execFile", "execFileSync", "spawn", "spawnSync", "fork", "execa", "execaSync", "execaCommand"]);
+// Rules 13 to 15 over a code file's syntax tree: every string and template
+// literal, of any length, over any number of lines.
+function astScan(f, body, fdir) {
+  const name = f.endsWith(".svelte") ? `${f}.ts` : /\.[a-z]+$/i.test(f) ? f : `${f}.js`;
+  const sf = ts.createSourceFile(name, body, ts.ScriptTarget.Latest, true);
+  const data = [];
+  const problems = [];
+  const lineOf = (n) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+  const isCmd = (call) => {
+    const e = call.expression;
+    const nm = ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? e.name.text : null;
+    return nm !== null && CMD_FNS.has(nm);
+  };
+  const strictFor = (n) => {
+    let p = n.parent;
+    if (p && ts.isArrayLiteralExpression(p)) p = p.parent;
+    return !!p && ts.isCallExpression(p) && isCmd(p);
+  };
+  const isStr = (n) => ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n);
+  const visit = (n) => {
+    if (isStr(n) || ts.isTemplateExpression(n)) {
+      const words = wordsOf(tokensOf(n));
+      for (const w of words) data.push(...wordTargets(w, fdir));
+      handleRuns(findPkgRuns(words.map((w) => ({ t: textOf(w) }))), { file: f, line: lineOf(n), strict: strictFor(n), data, problems });
+    }
+    if (ts.isCallExpression(n) && n.arguments.length >= 2 && isStr(n.arguments[0]) && /(^|\/)(pnpm|npm)$/.test(n.arguments[0].text) && ts.isArrayLiteralExpression(n.arguments[1])) {
+      const words = [{ t: n.arguments[0].text.split("/").pop() }];
+      for (const el of n.arguments[1].elements) words.push({ t: isStr(el) ? el.text : ts.isTemplateExpression(el) ? textOf(mergePieces(tokensOf(el))) : null });
+      handleRuns(findPkgRuns(words), { file: f, line: lineOf(n), strict: isCmd(n), data, problems });
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return { data, problems };
+}
+// A shell script's lines (comments already blanked, line numbers kept).
+function shellScan(f, src) {
+  const data = [];
+  const problems = [];
+  src.split("\n").forEach((l, i) => {
+    if (/^\s*#/.test(l) || !/\b(?:pnpm|npm)\b/.test(l)) return;
+    const words = l
+      .replace(/\s#\s.*$/, "")
+      .replace(/[;|&]+/g, " ; ")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((w) => ({ t: /[$`]/.test(w) ? null : w.replace(/^["'(]+|["'),]+$/g, "") }));
+    handleRuns(findPkgRuns(words), { file: f, line: i + 1, strict: true, data, problems });
+  });
+  return { data, problems };
 }
 
 const STR = /"((?:[^"\\\n]|\\.){1,200})"|'((?:[^'\\\n]|\\.){1,200})'|`([^`$\n]{1,200})`/g;
@@ -460,12 +759,12 @@ function computedLoads(f, body) {
 }
 
 // Declared inputs (rule 10): `chunk-inputs:` comment lines in a code file.
-const DECLARATION = /^\s*\/\/\s*chunk-inputs:(.*)$/;
+const DECLARATION = /^\s*(?:\/\/|#)\s*chunk-inputs:(.*)$/;
 const declaredCache = new Map();
 function declarations(f) {
   if (declaredCache.has(f)) return declaredCache.get(f);
   const out = [];
-  if (CODE.test(f) && T.has(f)) {
+  if (kindOf(f)) {
     read(f)
       .split("\n")
       .forEach((l) => {
@@ -502,9 +801,12 @@ function scan(f) {
   const code = [];
   const data = [];
   const raw = src;
-  if (f.endsWith(".sh")) {
+  const kind = kindOf(f);
+  let extra = { data: [], problems: [] };
+  if (kind === "sh") {
     src = src.replace(/^\s*#.*$/gm, "");
-  } else if (CODE.test(f)) {
+    extra = shellScan(f, raw);
+  } else if (kind === "code") {
     let body = src;
     // a .svelte file's script blocks, everything else blanked so lines keep
     // their numbers
@@ -517,12 +819,14 @@ function scan(f) {
       if (computed.some((c) => imp.pos >= c.start && imp.pos < c.end)) continue;
       code.push(...resolveImport(imp.fileName, f));
     }
+    extra = astScan(f, body, fdir);
     src = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/\s\/\/\s.*$/gm, "");
   } else {
-    const r = { code, data, raw };
+    const r = { code, data, raw, problems: [] };
     scanned.set(f, r);
     return r;
   }
+  data.push(...extra.data);
   for (const l of lits(src)) data.push(...candidates(l, fdir));
   for (const args of callArgs(src)) {
     const segs = lits(args);
@@ -531,10 +835,10 @@ function scan(f) {
     const rootish = /root|repo|dirname|import\.meta|cwd|here|base/i.test(head);
     data.push(...candidates(segs.join("/"), fdir, rootish), ...candidates(segs.join("/"), "", rootish));
   }
-  if (f.endsWith(".sh")) {
+  if (kind === "sh") {
     for (const m of src.matchAll(/[A-Za-z0-9_./${}-]+\.(?:sh|mjs|js|json|ya?ml|conf|env|sql|txt|cjs|ts)\b/g)) data.push(...candidates(m[0], fdir));
   }
-  const r = { code, data, raw };
+  const r = { code, data, raw, problems: extra.problems };
   scanned.set(f, r);
   return r;
 }
@@ -571,6 +875,12 @@ function closure(starts, { dataToo = true, parent = null } = {}) {
     // a directory a test names counts whole but is not followed; a single
     // script or module it names is run or loaded, so it is
     for (const c of dataToo ? data : []) {
+      if (c.startsWith(LIST)) {
+        const l = c.slice(LIST.length);
+        if (parent && !parent.has(l)) parent.set(l, f);
+        seen.add(l);
+        continue;
+      }
       if (c.startsWith(DIR)) {
         const d = c.slice(DIR.length);
         if (parent && !parent.has(d + "/")) parent.set(d + "/", f);
@@ -579,8 +889,12 @@ function closure(starts, { dataToo = true, parent = null } = {}) {
       }
       if (seen.loaded.has(c)) continue;
       if (parent && !parent.has(c)) parent.set(c, f);
-      const follow = (c.endsWith(".sh") || CODE.test(c)) && !TEST.test(c) && /^(scripts|tests|src|web)\//.test(c);
-      if (follow) stack.push(c);
+      // rules 16 and 17: any named code or shell file, test files and files
+      // outside scripts/, tests/, src/ and web/ included
+      // vitest.config.ts is a shared input already (rules 3 and 5, without the
+      // `exclude` literals, which name files the suite does not load); following
+      // it from a script that names it would list them
+      if (kindOf(c) && c !== "vitest.config.ts") stack.push(c);
       else seen.add(c);
     }
   }
@@ -588,6 +902,38 @@ function closure(starts, { dataToo = true, parent = null } = {}) {
 }
 
 // --- per chunk ----------------------------------------------------------------
+// Rule 18: the CI files every chunk lists. Local includes of .gitlab-ci.yml are
+// followed through their own includes; the template's named scripts are followed.
+function ciIncludes(file, seen = new Set()) {
+  if (seen.has(file) || !T.has(file)) return [];
+  seen.add(file);
+  const lines = read(file).split("\n");
+  const out = [];
+  let inside = false;
+  for (const l of lines) {
+    if (/^include:/.test(l)) {
+      inside = true;
+      const one = /^include:\s*["']?([^"'\s#]+\.ya?ml)/.exec(l);
+      if (one) out.push(one[1]);
+      continue;
+    }
+    if (inside && /^\S/.test(l) && !l.startsWith("-") && !l.startsWith("#")) inside = false;
+    if (!inside) continue;
+    const v = /^\s*(?:-\s*)?(?:local:\s*)?["']?([^"'\s#:]+\.ya?ml)["']?\s*(?:#.*)?$/.exec(l);
+    if (v) out.push(v[1]);
+  }
+  return [...new Set(out.map((f) => f.replace(/^\/+/, "")))].filter((f) => T.has(f)).flatMap((f) => [f, ...ciIncludes(f, seen)]);
+}
+const CI_TEMPLATE = "scripts/ci/chunks-jobs.template.yml";
+const CI_GENERATOR = "scripts/ci/chunks-jobs.mjs";
+const CI_LISTED = [...new Set([".gitlab-ci.yml", ...ciIncludes(".gitlab-ci.yml"), CI_TEMPLATE, "scripts/ci/chunks-jobs.mjs"])].filter((f) => T.has(f) && f !== MANIFEST);
+const CI_FOLLOWED = [
+  ...new Set([
+    ...(T.has("scripts/ci/chunks-jobs.mjs") ? ["scripts/ci/chunks-jobs.mjs"] : []),
+    ...[...readIf(CI_TEMPLATE).matchAll(/scripts\/[A-Za-z0-9_@./-]*[A-Za-z0-9_]/g)].map((m) => m[0]).filter((f) => T.has(f) && !dirFiles.has(f)),
+  ]),
+].sort();
+
 const CONFIG = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "web/package.json", "vitest.config.ts"].concat(
   tracked.filter((f) => /^tsconfig[^/]*\.json$/.test(f)),
 );
@@ -609,6 +955,18 @@ function chunkInputs(chunk, files, parent) {
     if (!T.has(f)) continue;
     all.add(f);
     if (!parent.has(f)) parent.set(f, null);
+  }
+  for (const f of CI_LISTED) {
+    all.add(f);
+    if (!parent.has(f)) parent.set(f, null);
+  }
+  // the generator is followed for what it imports only: its literals name the
+  // manifest, the jobs file and the test files it checks for, none of them read
+  const ci = closure(CI_FOLLOWED.filter((f) => f !== CI_GENERATOR), { parent });
+  const gen = closure(T.has(CI_GENERATOR) ? [CI_GENERATOR] : [], { dataToo: false, parent });
+  for (const c of [ci, gen]) {
+    c.delete(MANIFEST); // the chunks tool puts each chunk's own entry in its fingerprint
+    add(c);
   }
   add(closure(["vitest.config.ts"].filter((f) => T.has(f)), { dataToo: false, parent }));
   add(closure(CONFIG_NAMED, { dataToo: false, parent }));
@@ -652,7 +1010,7 @@ function generate(text) {
 
 if (args[0] === "--scan") {
   const { code, data } = scan(args[1]);
-  console.log(JSON.stringify({ code: [...new Set(code)], data: [...new Set(data.map((d) => d.replace(DIR, "(dir) ")))] }, null, 1));
+  console.log(JSON.stringify({ code: [...new Set(code)], data: [...new Set(data.map((d) => d.replace(DIR, "(dir) ").replace(LIST, "(listed) ")))] }, null, 1));
   process.exit(0);
 }
 
@@ -677,7 +1035,7 @@ if (unresolved.size) {
 const problems = [];
 let declaring = [];
 try {
-  declaring = execFileSync("git", ["-C", repo, "grep", "-l", "-E", "^[[:space:]]*//[[:space:]]*chunk-inputs:"], { encoding: "utf8" })
+  declaring = execFileSync("git", ["-C", repo, "grep", "-l", "-E", "^[[:space:]]*(//|#)[[:space:]]*chunk-inputs:"], { encoding: "utf8" })
     .split("\n")
     .filter(Boolean);
 } catch {
@@ -692,6 +1050,11 @@ for (const f of [...REACHED].sort()) {
   for (const c of untraceable.get(f) ?? []) {
     problems.push(`${f}:${c.line}: import() or require() of a computed specifier cannot be traced; add a "chunk-inputs:" comment line naming what it loads`);
   }
+}
+// rule 15: a package script that cannot be traced, in a file some chunk reaches
+for (const f of [...REACHED].sort()) {
+  if (declarations(f).length) continue;
+  problems.push(...scan(f).problems);
 }
 if (problems.length) {
   for (const p of problems) console.error(`chunks-inputs: ${p}`);
