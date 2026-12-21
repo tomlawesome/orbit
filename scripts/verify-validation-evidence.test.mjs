@@ -80,7 +80,7 @@ const COSIGN_STUB = [
   "  exit 1",
   "fi",
   '# D-S6 43a: the SBOM is verified with a second call, --type spdxjson, which',
-  '# prints one DSSE line per verified SBOM attestation (cosign 3.1.4); with',
+  '# prints one DSSE line per verified SBOM attestation (cosign 3.1.7); with',
   '# none it fails like cosign does.',
   'if [ "${verify_type:-}" = "spdxjson" ]; then',
   '  [ -s "${STUB_COSIGN_SBOM_OUTPUT:-/nonexistent}" ] || refuse "no matching attestations: none of the attestations match the predicate type: spdxjson"',
