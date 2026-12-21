@@ -203,12 +203,13 @@ describe.each(LAYOUTS)("%s", (layout) => {
     };
 
     it("says none are waiting, and how many are", async () => {
-      expect((await jobs({ previewsPending: 0 })).text()).toMatch(/Page previews: [^.]*none waiting/);
+      expect((await jobs({ previewsPending: 0 })).text()).toMatch(/Page previews: [^.]*\bnone\b/);
     });
 
     it("figures the server did not have are never shown as none or 0", async () => {
       const s = await jobs({ previewBytes: null, previewsPending: null });
-      expect(s.text()).not.toMatch(/none waiting|Page previews: 0/);
+      expect(s.text()).toMatch(/Page previews: [^.]*unknown[^.]*unknown/);
+      expect(s.text()).not.toMatch(/Page previews: [^.]*(\bnone\b|\b0\b)/);
     });
   });
 });

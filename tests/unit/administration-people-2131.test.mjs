@@ -3,7 +3,7 @@
  * People on the administration screen (#2131, owner decision 52): the rows,
  * opening one person, the actions that apply to them and what each one asks
  * for, the invitation and the search. Every action sends exactly what the
- * server takes, once, and says whose it was when it is refused.
+ * server takes, once, and what came of it is said where it was done.
  */
 import { describe, expect, it, vi } from "vitest";
 import { MAILBOX, NO_SENDING, PASSWORD, SCENES } from "../support/administration-answers.mjs";
@@ -14,10 +14,11 @@ const screen = administrationScreen("people");
 
 const PEOPLE = ["Gran", "Rob Harlow", "Ned Harlow", "Sue Harlow", "Emma Harlow"];
 const PLACE = "Place in a system", ADDRESS = "Change address", LINK = "Send a new setup link", GIVE = "Give admin access",
-  REMOVE = "Remove admin access", DISABLE = "Disable", LET_IN = "Let them sign in again", OWN = "Change my address", SET = "Set their address";
+  REMOVE = "Remove admin access", DISABLE = "Disable", LET_IN = "Let them sign in again", ENABLE = "Enable", OWN = "Change my address", SET = "Set their address";
 const EVERY = [SET, PLACE, ADDRESS, LINK, GIVE, REMOVE, DISABLE, LET_IN, OWN];
-/** The card's actions, in the order they stand. */
-const actions = (s, card) => s.all("button", card).map((el) => EVERY.find((title) => s.text(el).startsWith(title))).filter(Boolean);
+/** The card's actions, in the order they stand. The mock-up titles the way back "Let them sign in again", the build notes "Enable": either is it. */
+const actions = (s, card) => s.all("button", card).map((el) => (s.text(el).startsWith(ENABLE) ? LET_IN : EVERY.find((title) => s.text(el).startsWith(title)))).filter(Boolean);
+const wayBack = (s, card) => (s.buttons(ENABLE, card).length ? ENABLE : LET_IN);
 
 describe("the rows", () => {
   it.each(LAYOUTS)("%s: a name, an address, and a word only where it differs", async (layout) => {
@@ -70,8 +71,39 @@ describe.each(LAYOUTS)("opening one person, on the %s", (layout) => {
     card = s.card("Hugo Lind");
     /* The server refuses to make a disabled person an administrator (#1633), so it is not offered. */
     expect(actions(s, card)).toEqual([PLACE, ADDRESS, LINK, LET_IN]);
-    expect(s.has("Hugo was disabled on 2 December", s.button(LET_IN, card))).toBe(true);
+    expect(s.has("Hugo was disabled on 2 December", s.button(wayBack(s, card), card))).toBe(true);
     expect(s.has("Not in any system yet", card)).toBe(true);
+  });
+
+  it("an administrator who is disabled can still have it removed", async () => {
+    const users = SCENES.many.users.map((one) => (one.id === "u-aisha" ? { ...one, disabledAt: "2026-12-02T09:00:00.000Z" } : one));
+    const s = await screen.open({ phone, scene: { users } });
+    const card = await s.person("Aisha Bell");
+    expect(actions(s, card)).toEqual([PLACE, ADDRESS, LINK, REMOVE, LET_IN]);
+    await s.press(REMOVE, card);
+    await s.fill("Your password", PASSWORD);
+    await s.press("remove admin access");
+    expect(s.orbit.sent.map((one) => one.body)).toEqual([{ userId: "u-aisha", administrator: false, currentPassword: PASSWORD }]);
+  });
+
+  it.each([
+    ["Sue Harlow", "Hasn’t joined yet. The setup link works until 28 December.", "run out"],
+    ["Rob Harlow", "Hasn’t joined yet. Their setup link has run out.", "works until"],
+    ["Gran", "Hasn’t joined yet. Their setup link has run out.", "works until"],
+  ])("%s has no way to sign in yet: “%s”", async (who, says, not) => {
+    const s = await screen.open({ phone, scene: SCENES.joining });
+    if (phone) await s.section("People");
+    expect(s.text(s.row(who))).toMatch(/hasn’t joined yet$/);
+    expect(s.has("hasn’t joined", s.row("Emma Harlow"))).toBe(false);
+    s.row(who).click();
+    await s.turn();
+    expect(s.has(says, s.card(who))).toBe(true);
+    expect(s.has(not, s.card(who))).toBe(false);
+  });
+
+  it("somebody who can sign in is never said not to have joined", async () => {
+    const s = await screen.open({ phone, scene: SCENES.joining });
+    expect(s.has("joined yet", await s.person("Emma Harlow"))).toBe(false);
   });
 
   it("your own card has your address and nothing that could lock Orbit out", async () => {
@@ -190,7 +222,7 @@ describe.each(LAYOUTS)("each action's form, on the %s", (layout) => {
     expect(s.field("Your password").type).toBe("password");
   });
 
-  it("a refusal is told, and what was typed is kept", async () => {
+  it("a refusal is told in the card, and what was typed is kept", async () => {
     const s = await screen.open({ phone, before: (orbit) => orbit.refuse("PUT /api/admin/users/u-emma/email", {
       status: 409, code: "conflict", message: "Somebody already signs in with that address",
     }) });
@@ -198,7 +230,7 @@ describe.each(LAYOUTS)("each action's form, on the %s", (layout) => {
     await s.fill("New address", "rob@harlow.example");
     await s.fill("Your password", PASSWORD);
     await s.press("change address");
-    expect(s.told()).toContain("Somebody already signs in with that address");
+    expect(s.has("Somebody already signs in with that address", s.card("Emma Harlow"))).toBe(true);
     expect(s.field("New address").value).toBe("rob@harlow.example");
     s.button("change address");
   });
@@ -211,13 +243,47 @@ describe.each(LAYOUTS)("what is said afterwards, on the %s", (layout) => {
     [GIVE, "Emma Harlow", "give admin access", "Emma Harlow is now an administrator"],
     [REMOVE, "Aisha Bell", "remove admin access", "Aisha Bell is no longer an administrator"],
     [LINK, "Emma Harlow", "send the link", "Setup link sent to emma@harlow.example, valid until"],
-  ])("%s: its result", async (title, who, submit, said) => {
+  ])("%s: its result, in the person's card", async (title, who, submit, said) => {
     const s = await screen.open({ phone, scene: SCENES.many });
     await s.press(title, await s.person(who));
     await s.fill("Your password", PASSWORD);
     await s.press(submit);
-    expect(s.told()).toContain(said);
+    expect(s.has(said, s.card(who))).toBe(true);
     expect(s.fields("Your password")).toEqual([]);
+  });
+
+  it.each([
+    [PLACE, "place Emma", /Emma Harlow is in Mum & Dad’s/],
+    [ADDRESS, "change address", /emma\.new@harlow\.example/],
+  ])("%s: its result, in the card too", async (title, submit, said) => {
+    const s = await screen.open({ phone });
+    await s.press(title, await s.person("Emma Harlow"));
+    if (title === PLACE) await s.choose("System", "Mum & Dad’s");
+    else {
+      await s.fill("New address", "emma.new@harlow.example");
+      await s.fill("Your password", PASSWORD);
+    }
+    await s.press(submit);
+    expect(s.text(s.card("Emma Harlow"))).toMatch(said);
+  });
+
+  it("a setup link whose email was refused says so in the card, with “send again”", async () => {
+    const s = await screen.open({ phone, scene: { sendError: "smtp_rejected" } });
+    await s.press(LINK, await s.person("Emma Harlow"));
+    await s.fill("Your password", PASSWORD);
+    await s.press("send the link");
+    const card = s.card("Emma Harlow");
+    expect(s.text(card)).toMatch(/mail server refused the message/i);
+    expect(s.has("Setup link sent to", card)).toBe(false);
+    s.orbit.state.sendError = null;
+    await s.press("send again", card);
+    if (s.fields("Your password").length) {
+      await s.fill("Your password", PASSWORD);
+      await s.press("send");
+    }
+    expect(s.orbit.wrote("POST /api/admin/users/u-emma/setup-link")).toHaveLength(2);
+    expect(s.has("Setup link sent to emma@harlow.example", s.card("Emma Harlow"))).toBe(true);
+    expect(s.text(s.card("Emma Harlow"))).not.toMatch(/refused the message/i);
   });
 
   it("a wrong password says nothing was changed, and cancel takes the line away with the form (#1633)", async () => {
@@ -225,7 +291,7 @@ describe.each(LAYOUTS)("what is said afterwards, on the %s", (layout) => {
     await s.press(GIVE, await s.person("Emma Harlow"));
     await s.fill("Your password", "not-the-password");
     await s.press("give admin access");
-    expect(s.told()).toMatch(/that isn[’']t your current password — nothing was changed/);
+    expect(s.text(s.card("Emma Harlow"))).toMatch(/that isn[’']t your current password — nothing was changed/);
     await s.press("cancel", s.card("Emma Harlow"));
     expect(s.text()).not.toMatch(/current password/);
   });
@@ -236,7 +302,7 @@ describe.each(LAYOUTS)("what is said afterwards, on the %s", (layout) => {
     await s.press(REMOVE, await s.person("Aisha Bell"));
     await s.fill("Your password", PASSWORD);
     await s.press("remove admin access");
-    expect(s.told()).toContain(words);
+    expect(s.has(words, s.card("Aisha Bell"))).toBe(true);
     expect(s.has("aisha@harlow.example · admin", s.card("Aisha Bell"))).toBe(true);
   });
 });
@@ -261,13 +327,36 @@ describe.each(LAYOUTS)("stopping somebody signing in, on the %s", (layout) => {
     expect(s.orbit.sent[0].body).toEqual({ userId: "u-emma", disabled: true });
     const card = s.cards("Emma Harlow")[0] ?? await s.person("Emma Harlow");
     expect(s.confirms("Disable Emma Harlow?")).toEqual([]);
-    s.button(LET_IN, card);
+    s.button(wayBack(s, card), card);
     expect(s.buttons(DISABLE, card)).toEqual([]);
+  });
+
+  it("says so in the card, with the undo beside it, and undoing is sent once", async () => {
+    const s = await screen.open({ phone });
+    await s.press(DISABLE, await s.person("Emma Harlow"));
+    await s.press("disable Emma");
+    expect(s.has("Emma Harlow is disabled", s.card("Emma Harlow"))).toBe(true);
+    s.button("undo", s.card("Emma Harlow"));
+    s.orbit.sent.length = 0;
+    expect(await s.submitTwice("undo", "PATCH /api/admin/users")).toEqual({ once: 1, after: 1 });
+    expect(s.orbit.sent[0].body).toEqual({ userId: "u-emma", disabled: false });
+    s.button(DISABLE, s.card("Emma Harlow"));
+    expect(s.buttons("undo", s.card("Emma Harlow"))).toEqual([]);
+  });
+
+  it("a refusal is told in the card, and nothing offers to undo it", async () => {
+    const words = "Orbit must retain at least one administrator";
+    const s = await screen.open({ phone, before: (orbit) => orbit.refuse("PATCH /api/admin/users", { status: 409, code: "last_administrator", message: words }) });
+    await s.press(DISABLE, await s.person("Emma Harlow"));
+    await s.press("disable Emma");
+    expect(s.has(words, s.card("Emma Harlow"))).toBe(true);
+    expect(s.buttons("undo")).toEqual([]);
   });
 
   it("lets them back in, once", async () => {
     const s = await screen.open({ phone, scene: SCENES.many });
-    await s.press(LET_IN, await s.person("Hugo Lind"));
+    const card = await s.person("Hugo Lind");
+    await s.press(wayBack(s, card), card);
     expect(s.has("Hugo gets back everything they had.")).toBe(true);
     expect(await s.submitTwice("enable Hugo", "PATCH /api/admin/users")).toEqual({ once: 1, after: 1 });
     expect(s.orbit.sent[0].body).toEqual({ userId: "u-hugo", disabled: false });
@@ -284,15 +373,50 @@ describe.each(LAYOUTS)("stopping somebody signing in, on the %s", (layout) => {
 });
 
 describe.each(LAYOUTS)("your own address, on the %s", (layout) => {
-  it("warns that a mistake locks you out, and is checked before it is saved", async () => {
+  const NEW = "ned.new@harlow.example", YES = `yes, use ${NEW}`, KEY = "PUT /api/admin/users/u-fixture/email";
+  const form = async () => {
     const s = await screen.open({ phone: layout === "phone" });
     await s.press(OWN, await s.person("Ned Harlow"));
+    return s;
+  };
+  const checked = async () => {
+    const s = await form();
+    await s.fill("New address", NEW);
+    await s.fill("Your password", PASSWORD);
+    await s.press("check the address");
+    return s;
+  };
+
+  it("the second press says the address back, and is sent once", async () => {
+    const s = await checked();
+    expect(s.orbit.sent).toEqual([]);
+    expect(s.buttons("check the address")).toEqual([]);
+    expect(await s.submitTwice(YES, KEY)).toEqual({ once: 1, after: 1 });
+    expect(s.orbit.sent[0].body).toEqual({ email: NEW, confirmEmail: NEW, currentPassword: PASSWORD });
+    expect(s.has(NEW, s.card("Ned Harlow"))).toBe(true);
+  });
+
+  it("typing another address, or cancelling, asks for the check again", async () => {
+    const s = await checked();
+    await s.fill("New address", "ned.other@harlow.example");
+    expect(s.buttons("yes, use")).toEqual([]);
+    await s.press("check the address");
+    s.button("yes, use ned.other@harlow.example");
+    await s.press("cancel", s.card("Ned Harlow"));
+    await s.press(OWN, s.card("Ned Harlow"));
+    s.button("check the address");
+    expect(s.buttons("yes, use")).toEqual([]);
+    expect(s.orbit.sent).toEqual([]);
+  });
+
+  it("warns that a mistake locks you out, and is checked before it is saved", async () => {
+    const s = await form();
     expect(s.has("Your next sign-in waits for an approval sent to the new address. If it’s mistyped you’ll be locked out, so you’ll be asked to check it before it’s saved.")).toBe(true);
     await s.fill("New address", "ned.new@harlow.example");
     await s.fill("Your password", PASSWORD);
     await s.pressTwice("check the address");
     expect(s.orbit.sent).toEqual([]);
-    expect(s.told()).toContain("ned.new@harlow.example");
+    s.button(YES);
   });
 });
 
@@ -333,6 +457,35 @@ describe.each(LAYOUTS)("inviting someone, on the %s", (layout) => {
     expect(s.has("Hasn’t joined yet. The setup link works until 28 December.", card)).toBe(true);
   });
 
+  it("its result stands where the form was", async () => {
+    const s = await open();
+    await s.fill("Their email", "newcomer@harlow.example");
+    await s.fill("Their name", "Newcomer Harlow");
+    await s.fill("Your password", PASSWORD);
+    await s.press("send the invite");
+    expect(s.has("Setup link sent to newcomer@harlow.example")).toBe(true);
+    expect(s.fields("Their email")).toEqual([]);
+  });
+
+  it("an email that was refused is said where the form was, with “send again”", async () => {
+    const s = await open({ scene: { sendError: "smtp_rejected" } });
+    await s.fill("Their email", "newcomer@harlow.example");
+    await s.fill("Their name", "Newcomer Harlow");
+    await s.fill("Your password", PASSWORD);
+    await s.press("send the invite");
+    expect(s.row("Newcomer Harlow")).toBeTruthy();
+    expect(s.text()).toMatch(/mail server refused the message/i);
+    s.orbit.state.sendError = null;
+    await s.press("send again");
+    if (s.fields("Your password").length) {
+      await s.fill("Your password", PASSWORD);
+      await s.press("send");
+    }
+    expect(s.orbit.wrote("POST /api/admin/users")).toHaveLength(1);
+    expect(s.orbit.wrote("POST /api/admin/users/u-new-5/setup-link")).toHaveLength(1);
+    expect(s.text()).not.toMatch(/refused the message/i);
+  });
+
   it("cancel puts the button back and sends nothing", async () => {
     const s = await open();
     await s.fill("Their name", "Nobody");
@@ -347,7 +500,7 @@ describe.each(LAYOUTS)("inviting someone, on the %s", (layout) => {
     await s.fill("Their name", "Rob Again");
     await s.fill("Your password", PASSWORD);
     await s.press("send the invite");
-    expect(s.told()).toContain("Somebody already signs in with that address");
+    expect(s.has("Somebody already signs in with that address")).toBe(true);
     expect(s.field("Their email").value).toBe("rob@harlow.example");
   });
 

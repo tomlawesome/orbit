@@ -5,7 +5,7 @@
  */
 import { expect, test } from "@playwright/test";
 
-import { administration, back, heading, onPhone, open, opener, SCENES } from "./administration-support.js";
+import { administration, back, heading, onPhone, open, opener, openPerson, PASSWORD, SCENES } from "./administration-support.js";
 
 /** @param {import("@playwright/test").Page} page */
 const needs = (page) => page.getByRole("region", { name: "Needs you" });
@@ -32,6 +32,56 @@ test("red and amber are not the same colour", async ({ page }) => {
     return [...new Set(seen)].sort().join("|");
   }));
   expect(inks[0]).not.toBe(inks[2]);
+});
+
+/**
+ * The colour of the small round mark nearest these words: the first one found
+ * in the words' own element, or in the closest thing around them that has one.
+ * @param {import("@playwright/test").Locator} words
+ */
+const markBy = (words) => words.first().evaluate((el) => {
+  for (let at = /** @type {Element | null} */ (el); at && at.tagName !== "MAIN"; at = at.parentElement) {
+    const dot = [...at.querySelectorAll("*")].find((one) => {
+      const box = one.getBoundingClientRect();
+      return box.width > 0 && box.width <= 14 && box.height <= 14 && !["transparent", "rgba(0, 0, 0, 0)"].includes(getComputedStyle(one).backgroundColor);
+    });
+    if (dot) return getComputedStyle(dot).backgroundColor;
+  }
+  return "no mark";
+});
+const DOWN = { state: "down" }, WARNING = { state: "warn", lastErrorAt: "2026-12-21T10:30:00.000Z" };
+
+test("a service that is down is red, one with a warning amber, and a healthy one neither", async ({ page }) => {
+  await administration(page, { unwell: { "virus-scanner": DOWN, "document-parser": WARNING } });
+  await open(page, "This Orbit");
+  const main = page.getByRole("main");
+  const [down, warning, healthy] = [await markBy(main.getByText("unreachable")), await markBy(main.getByText(/^retrying/i)), await markBy(main.getByText("Database", { exact: true }))];
+  expect(new Set([down, warning, healthy, "no mark"]).size, `${down} ${warning} ${healthy}`).toBe(4);
+  await administration(page, SCENES.trouble);
+  expect(await markBy(needs(page).getByText("Orbit can’t send mail"))).toBe(down);
+  expect(await markBy(needs(page).getByText("No recovery bundle saved"))).toBe(warning);
+});
+
+test("a paused mailbox is amber, not red", async ({ page }) => {
+  const orbit = await administration(page, SCENES.bundle);
+  const amber = await markBy(needs(page).getByText("No recovery bundle saved"));
+  orbit.state.mailbox.enabled = false;
+  await page.reload();
+  await open(page, "Mail");
+  expect(await markBy(page.getByText("Paused. Mail is waiting in the mailbox."))).toBe(amber);
+});
+
+test("a setup link whose email was refused is a red line", async ({ page }) => {
+  await administration(page, { ...SCENES.trouble, sendError: "smtp_rejected" });
+  const red = await markBy(needs(page).getByText("Orbit can’t send mail"));
+  const card = await openPerson(page, "Emma Harlow");
+  await card.getByRole("button", { name: /^Send a new setup link/ }).click();
+  await card.getByLabel("Your password").fill(PASSWORD);
+  await card.getByRole("button", { name: "send the link" }).click();
+  const line = card.getByText(/mail server refused the message/i);
+  await expect(line).toBeVisible();
+  await expect(card.getByRole("button", { name: "send again" })).toBeVisible();
+  expect([await line.evaluate((el) => getComputedStyle(el).color), await markBy(line)]).toContain(red);
 });
 
 test("hiding the recovery bundle's row asks once more, and leaves the keyboard somewhere", async ({ page }) => {

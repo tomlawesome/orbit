@@ -56,6 +56,28 @@ describe.each(LAYOUTS)("%s", (layout) => {
     expect(how.getAttribute("href")).toBeTruthy();
   });
 
+  it.each([["lines_unusable", "they are incomplete or unusable"], ["key_unavailable", "the encryption key couldn’t be read"]])(
+    "settings that couldn't be copied say why (%s), and where to go", async (reason, why) => {
+      const s = await open({ ...SCENES.sending, importSkipped: { reason } });
+      expect(s.has(`The SMTP lines in .env-orbit couldn’t be copied: ${why}. Set sending up here.`)).toBe(true);
+      expect(s.button("How ↗").getAttribute("href")).toMatch(/administrator-operations\.md#outgoing-mail$/);
+      s.button("set up sending");
+    });
+
+  it("a paused mailbox says so, and is resumed from the main row, once", async () => {
+    const s = await open({ mailbox: MAILBOX({ enabled: false }) });
+    expect(s.has("Paused. Mail is waiting in the mailbox.")).toBe(true);
+    expect(s.has("Collecting from")).toBe(false);
+    expect(s.button("More for the mailbox").getAttribute("aria-expanded")).toBe("false");
+    s.button("resume");
+    await s.press("More for the mailbox");
+    expect(s.buttons("Pause collecting")).toEqual([]);
+    expect(await s.submitTwice("resume", MAILBOX_POST)).toEqual({ once: 1, after: 1 });
+    expect(s.orbit.sent[0].body).toEqual({ action: "enable", expectedVersion: 3 });
+    expect(s.has("Collecting from orbit@harlow.example.")).toBe(true);
+    expect(s.buttons("resume")).toEqual([]);
+  });
+
   it("settings made here carry no such notice", async () => {
     const s = await open();
     expect(s.has(".env-orbit")).toBe(false);
@@ -232,6 +254,46 @@ describe.each(LAYOUTS)("%s", (layout) => {
         expect(s.orbit.sent[0].body).toMatchObject(body);
       });
 
+    const LOOK = "Look for new mail without waiting for the next check";
+    /** Whether `words` stand after the job `title` and before the job `next`. */
+    const under = (/** @type {any} */ s, /** @type {string} */ words, /** @type {string} */ title, /** @type {string} */ next) => {
+      const all = s.text().toLowerCase(), at = all.indexOf(words.toLowerCase());
+      expect(at, `“${words}” in ${s.text()}`).toBeGreaterThan(all.indexOf(title.toLowerCase()));
+      expect(at).toBeLessThan(all.indexOf(next.toLowerCase()));
+    };
+
+    it("“Fetch now” says it is fetching while it is, then its result under it", async () => {
+      const s = await more();
+      const release = s.orbit.hold(MAILBOX_POST);
+      await s.press("Fetch now");
+      expect(s.has("Fetching…")).toBe(true);
+      release();
+      await s.turn();
+      expect(s.has("Fetching…")).toBe(false);
+      under(s, "anything new is in the mail inbox", "Fetch now", "Change the mailbox password");
+    });
+
+    it.each([["a check is out already", { checkRunning: true }, "a check is already running"], ["it is paused", { enabled: false }, "paused"]])(
+      "when %s, “Fetch now” gives the reason in place of its explanation", async (_name, over, why) => {
+        const s = await more({ mailbox: MAILBOX(over) });
+        expect(s.has(LOOK)).toBe(false);
+        expect(s.text(s.button("Fetch now")).toLowerCase()).toContain(why);
+        await s.press("Fetch now");
+        expect(s.orbit.sent).toEqual([]);
+      });
+
+    it.each([
+      ["sending", { smtp: "provider_unavailable" }, ["Outgoing mail failed"], ["Incoming mail failed"]],
+      ["collecting", { imap: "provider_unavailable" }, ["Incoming mail failed"], ["Outgoing mail failed"]],
+      ["both", { smtp: "provider_unavailable", imap: "provider_unavailable" }, ["Outgoing mail failed", "Incoming mail failed"], []],
+    ])("the setup check names what failed, beside it: %s", async (_name, health, failed, not) => {
+      const s = await more({ probe: "provider_unavailable" });
+      Object.assign(s.orbit.state.mailbox.health, { status: "provider_unavailable", ...health });
+      await s.press("Run the setup check");
+      for (const words of [...failed, "The server log says why."]) under(s, words, "Run the setup check", "Change every system’s address");
+      for (const words of not) expect(s.has(words), words).toBe(false);
+    });
+
     it("a new password is checked before it is kept, and sent once", async () => {
       const s = await more();
       await s.press("Change the mailbox password");
@@ -286,8 +348,8 @@ describe.each(LAYOUTS)("%s", (layout) => {
   });
 
   describe("connection details", () => {
-    const details = async (/** @type {any} */ scene = {}) => {
-      const s = await open(scene);
+    const details = async (/** @type {any} */ scene = {}, /** @type {any} */ before = undefined) => {
+      const s = await open(scene, before);
       const folds = s.buttons("Connection details");
       expect(folds.map((el) => el.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
       for (const fold of folds) { fold.click(); await s.turn(); }
@@ -309,13 +371,34 @@ describe.each(LAYOUTS)("%s", (layout) => {
       ]) expect(s.has(`${label}${value}`), `${label} ${value}`).toBe(true);
     });
 
-    it("the largest message is changed there, once", async () => {
-      const s = await details();
-      expect(s.has("25 MB")).toBe(true);
-      const row = s.all("button").filter((el) => /largest message/i.test(el.getAttribute("aria-label") ?? s.text(el.parentElement ?? el)) && /change/.test(el.getAttribute("aria-label") ?? s.text(el)));
+    const change = async (/** @type {any} */ s) => {
+      const row = s.all("button").filter((/** @type {HTMLElement} */ el) => /largest message/i.test(el.getAttribute("aria-label") ?? s.text(el.parentElement ?? el)) && /change/.test(el.getAttribute("aria-label") ?? s.text(el)));
       expect(row).toHaveLength(1);
       row[0].click();
       await s.turn();
+    };
+
+    it("the largest message's form keeps its range and what happens to what is already kept", async () => {
+      const s = await details();
+      await change(s);
+      expect(s.has("From 1 MB to 50 MB")).toBe(true);
+      expect(s.has("Documents already kept are unaffected")).toBe(true);
+      expect(s.buttons("use the default")).toEqual([]);
+    });
+
+    it("a largest message somebody set says so, and goes back to the default once", async () => {
+      const s = await details({}, (/** @type {any} */ orbit) => Object.assign(orbit.limits.mail, { maxBytes: 40 * 1_048_576, overrideBytes: 40 * 1_048_576 }));
+      expect(s.has("Largest messageSet by an admin. The default is 25 MB.")).toBe(true);
+      await change(s);
+      expect(await s.submitTwice("use the default (25 MB)", "POST /api/admin/mail-limit")).toEqual({ once: 1, after: 1 });
+      expect(s.orbit.sent[0].body).toEqual({ action: "default", expectedVersion: 6 });
+      expect(s.has("Largest messageThe default")).toBe(true);
+    });
+
+    it("the largest message is changed there, once", async () => {
+      const s = await details();
+      expect(s.has("25 MB")).toBe(true);
+      await change(s);
       const field = s.all("form input").find((el) => /** @type {HTMLInputElement} */ (el).value === "25");
       expect(field).toBeTruthy();
       /** @type {HTMLInputElement} */ (field).value = "40";

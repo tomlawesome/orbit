@@ -12,8 +12,8 @@ vi.mock("$lib/backdrops/station.js", () => ({ mountStation: () => () => {} }));
 const screen = administrationScreen("documents-orbit");
 
 describe.each(LAYOUTS)("Documents, on the %s", (layout) => {
-  const open = async (/** @type {any} */ scene = {}) => {
-    const s = await screen.open({ phone: layout === "phone", scene });
+  const open = async (/** @type {any} */ scene = {}, /** @type {any} */ before = undefined) => {
+    const s = await screen.open({ phone: layout === "phone", scene, before });
     await s.section("Documents");
     return s;
   };
@@ -53,7 +53,7 @@ describe.each(LAYOUTS)("Documents, on the %s", (layout) => {
 
   it("the largest document is changed in place, and sent once", async () => {
     const s = await open();
-    expect(s.has("The biggest file someone can add")).toBe(true);
+    expect(s.has("Largest documentThe default")).toBe(true);
     expect(s.has("50 MB")).toBe(true);
     await s.press("change largest document");
     expect(s.has("If something sits in front of Orbit, such as a reverse proxy, it must allow files this big too.")).toBe(true);
@@ -63,6 +63,58 @@ describe.each(LAYOUTS)("Documents, on the %s", (layout) => {
     expect(s.orbit.sent[0].body).toEqual({ action: "set", expectedVersion: 5, megabytes: 80 });
     expect(s.has("80 MB")).toBe(true);
     s.button("change largest document");
+  });
+
+  it("the document form keeps its range, what happens to files already kept, and mail's own limit", async () => {
+    const s = await open();
+    await s.press("change largest document");
+    for (const words of ["From 1 MB to 100 MB", "Documents already kept are unaffected", "Mail has its own limit, under Mail"]) expect(s.has(words), words).toBe(true);
+    const field = s.field("Largest document, in MB");
+    expect([field.getAttribute("min"), field.getAttribute("max")]).toEqual(["1", "100"]);
+    expect(s.buttons("use the default")).toEqual([]);
+  });
+
+  it("a document limit somebody set says so, and goes back to the default once", async () => {
+    const s = await open({}, (orbit) => Object.assign(orbit.limits.upload, { maxBytes: 80 * 1_048_576, overrideBytes: 80 * 1_048_576 }));
+    expect(s.has("Largest documentSet by an admin. The default is 50 MB.")).toBe(true);
+    expect(s.has("80 MB")).toBe(true);
+    await s.press("change largest document");
+    expect(await s.submitTwice("use the default (50 MB)", "POST /api/admin/upload-limit")).toEqual({ once: 1, after: 1 });
+    expect(s.orbit.sent[0].body).toEqual({ action: "default", expectedVersion: 5 });
+    expect(s.has("Largest documentThe default")).toBe(true);
+    expect(s.has("80 MB")).toBe(false);
+  });
+
+  it("the export form keeps its ranges and what happens to exports already written", async () => {
+    const s = await open();
+    expect(s.has("Exports keptThe default")).toBe(true);
+    await s.press("change exports kept");
+    expect(s.has("From 1 to 720 hours, 1 to 10 per system, 1 GB and up")).toBe(true);
+    expect(s.text()).toMatch(/shorter time applies to exports already written/i);
+    expect(["Keep for, in hours", "Kept per system"].map((label) => [s.field(label).getAttribute("min"), s.field(label).getAttribute("max")])).toEqual([["1", "720"], ["1", "10"]]);
+    expect(s.buttons("use the default")).toEqual([]);
+  });
+
+  it("export limits somebody set say so, and go back to the default once", async () => {
+    const s = await open({}, (orbit) => Object.assign(orbit.limits.archive, { retentionHours: 12, overrides: { ...orbit.limits.archive.overrides, retentionHours: 12 } }));
+    expect(s.has("12 hours")).toBe(true);
+    expect(s.text()).toMatch(/Exports kept ?Set by an admin\. The default is [^.]*6 hours/);
+    await s.press("change exports kept");
+    expect(await s.submitTwice("use the default", "POST /api/admin/archive-storage")).toEqual({ once: 1, after: 1 });
+    expect(s.orbit.sent[0].body).toEqual({ action: "default", expectedVersion: 7 });
+    expect(s.has("Exports keptThe default")).toBe(true);
+    expect(s.has("12 hours")).toBe(false);
+  });
+
+  it.each([
+    ["how big they are and that none wait", { previewBytes: 212 * 1_048_576, previewsPending: 0 }, /Page previews: [^.]*212 MB[^.]*\bnone\b/],
+    ["how many are not yet drawn", { previewBytes: 212 * 1_048_576, previewsPending: 3 }, /Page previews: [^.]*212 MB[^.]*\b3\b/],
+    ["unknown for a figure the server did not have", { previewBytes: null, previewsPending: null }, /Page previews: [^.]*unknown[^.]*unknown/],
+  ])("the page previews say %s", async (_name, previews, says) => {
+    const s = await open({ previews });
+    await s.press("Recent jobs");
+    expect(s.text()).toMatch(says);
+    expect(s.text()).not.toMatch(/212 kept|Page previews: [^.]*\b0\b/);
   });
 
   it("the exports kept are changed in place, and sent once", async () => {
@@ -105,7 +157,22 @@ describe.each(LAYOUTS)("This Orbit, on the %s", (layout) => {
     expect(places.every((at) => at >= 0), words).toBe(true);
     expect(places).toEqual([...places].sort((a, b) => a - b));
     expect(s.has("healthy")).toBe(true);
+    expect(s.text(), "a healthy service shows the word only").not.toMatch(/last success|signatures/);
     for (const id of ["document-parser", "notification-worker", "mailbox-ingestion"]) expect(s.has(id)).toBe(false);
+  });
+
+  it.each([
+    ["one that is down", "Virus scanner", { "virus-scanner": { state: "down" } }, /unreachable/],
+    ["one that is retrying", "Document reader", { "document-parser": { state: "warn", lastErrorAt: "2026-12-21T10:30:00.000Z" } }, /retrying/],
+    ["a scanner with old signatures", "Virus scanner", { "virus-scanner": { state: "warn", signaturesAt: "2026-12-11T10:42:00.000Z" } }, /out of date/],
+    ["one that is switched off", "Virus scanner", { "virus-scanner": { state: "off" } }, /off by choice/],
+  ])("%s says what is the matter under its name", async (_name, name, unwell, detail) => {
+    const s = await open({ unwell });
+    const words = s.text().slice(s.text().indexOf("Services"));
+    expect(words).toMatch(detail);
+    expect(words.search(detail)).toBeGreaterThan(words.indexOf(name));
+    const next = ["Database", "Virus scanner", "Document reader", "Scheduler", "Set once"].map((one) => words.indexOf(one)).filter((at) => at > words.indexOf(name));
+    expect(words.search(detail)).toBeLessThan(Math.min(...next));
   });
 
   it("says what is running, and that nothing leaves the machine", async () => {
@@ -119,10 +186,23 @@ describe.each(LAYOUTS)("This Orbit, on the %s", (layout) => {
     expect(s.has("not set")).toBe(true);
     await s.press("set public contact");
     expect(s.has("Shown to people who can’t sign in, so they know who to ask.")).toBe(true);
+    expect(s.has("Anyone can read it, signed in or not")).toBe(true);
+    expect(s.buttons("remove it")).toEqual([]);
     await s.fill("Address", "help@harlow.example");
     expect(await s.submitTwice("save", "POST /api/admin/contact")).toEqual({ once: 1, after: 1 });
     expect(s.orbit.sent[0].body).toEqual({ action: "set", expectedVersion: 1, address: "help@harlow.example" });
     expect(s.has("help@harlow.example")).toBe(true);
     expect(s.has("not set")).toBe(false);
+  });
+
+  it("an address that is set can be removed, once", async () => {
+    const s = await open({ contact: { address: "help@harlow.example", version: 4, updatedAt: null } });
+    await s.press("change public contact");
+    expect(s.field("Address").value).toBe("help@harlow.example");
+    s.button("save");
+    expect(await s.submitTwice("remove it", "POST /api/admin/contact")).toEqual({ once: 1, after: 1 });
+    expect(s.orbit.sent[0].body).toEqual({ action: "clear", expectedVersion: 4 });
+    expect(s.has("help@harlow.example")).toBe(false);
+    expect(s.has("not set")).toBe(true);
   });
 });

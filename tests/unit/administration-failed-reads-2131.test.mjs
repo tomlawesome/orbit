@@ -73,34 +73,86 @@ describe.each(LAYOUTS)("%s", (layout) => {
   });
 });
 
-/* The parts the mock-up draws no words of their own for: it is still said that
-   something could not be read, and no stand-in value takes its place. */
-describe("no other failed read passes for an answer", () => {
-  it.each([
-    ["relay", "Mail", ["set up the mailbox", "Not set up"]],
-    ["mailLimit", "Mail", ["25 MB"]],
-    ["operations", "Documents", ["Nothing waiting", "0 documents read"]],
-    ["uploadLimit", "Documents", ["50 MB"]],
-    ["archiveStorage", "Documents", ["6 hours", "2 for each system"]],
-    ["services", "This Orbit", ["All services running", "healthy", "1.3.0"]],
-    ["contact", "This Orbit", ["not set"]],
-    ["metadata", "People", ["Everything is working"]],
-    ["rotation", "People", ["Everything is working"]],
-    ["recoveryBundle", "People", ["Everything is working", "No recovery bundle saved"]],
-  ])("%s", async (key, section, standIns) => {
-    const s = await screen.open({ before: (orbit) => orbit.fails(key) });
+/** Every other part, by its ratified name: it says it can't be shown, and no stand-in value takes its place. */
+const NOTHING = /Orbit couldn’t read [^.]+\. Nothing has changed\./;
+const PARTS = [
+  ["Mailbox", "relay", "Mail", ["set up the mailbox", "Not set up"]],
+  ["Largest message", "mailLimit", "Mail", ["25 MB"]],
+  ["Document jobs", "operations", "Documents", ["Nothing waiting", "0 documents read"]],
+  ["Largest document", "uploadLimit", "Documents", ["50 MB"]],
+  ["Exports kept", "archiveStorage", "Documents", ["6 hours", "2 for each system"]],
+  ["Services", "services", "This Orbit", ["All services running", "healthy"]],
+  ["Version", "services", "This Orbit", ["1.3.0"]],
+  ["Public contact", "contact", "This Orbit", ["not set"]],
+];
+describe.each(LAYOUTS)("no other failed read passes for an answer, on the %s", (layout) => {
+  const phone = layout === "phone";
+  const unfold = async (s, section) => {
+    if (section === "Mail") for (const fold of s.buttons("Connection details").filter((el) => el.getAttribute("aria-expanded") !== "true")) { fold.click(); await s.turn(); }
+  };
+
+  it.each(PARTS)("%s", async (name, key, section, standIns) => {
+    const s = await screen.open({ phone, before: (orbit) => orbit.fails(key) });
     expect(s.has("Everything is working")).toBe(false);
     await s.section(section);
-    if (section === "Mail") for (const fold of s.buttons("Connection details")) { fold.click(); await s.turn(); }
+    await unfold(s, section);
+    expect(s.has(`${name} can’t be shown`)).toBe(true);
+    expect(s.text()).toMatch(NOTHING);
+    expect(s.has("Tried again")).toBe(false);
     for (const words of standIns) expect(s.has(words), `“${words}” in ${s.text()}`).toBe(false);
-    expect(s.buttons("try again").length).toBeGreaterThan(0);
+    s.buttons("try again")[0].click();
+    await s.turn();
+    await unfold(s, section);
+    expect(s.has(`${name} can’t be shown`)).toBe(true);
+    expect(s.has("Tried again, still no answer.")).toBe(true);
+    s.orbit.recovers();
+    s.buttons("try again")[0].click();
+    await s.turn();
+    await unfold(s, section);
+    expect(s.has("can’t be shown")).toBe(false);
+    expect(s.has(standIns.at(-1)), "a stand-in is what a good read says").toBe(!["Mailbox", "Document jobs"].includes(name));
   });
 
+  it.each([["Key change", "rotation"], ["Encrypted details", "metadata"], ["Recovery bundle", "recoveryBundle"]])(
+    "%s says it among what needs you", async (name, key) => {
+      const s = await screen.open({ phone, before: (orbit) => orbit.fails(key) });
+      const row = () => s.problem(`${name} can’t be shown`);
+      expect(row().dataset.severity).toBe("warn");
+      expect(s.text(row())).toMatch(NOTHING);
+      expect(s.problems()).toHaveLength(1);
+      await s.press("try again", row());
+      expect(s.has("Tried again, still no answer.", row())).toBe(true);
+      s.orbit.recovers();
+      await s.press("try again", row());
+      expect(s.needs()).toBeNull();
+      expect(s.has("Everything is working")).toBe(true);
+    });
+
   it("a failed read of the members leaves the systems without a made-up owner", async () => {
-    const s = await screen.open({ before: (orbit) => orbit.fails("owners") });
+    const s = await screen.open({ phone, before: (orbit) => orbit.fails("owners") });
     await s.section("Systems");
+    expect(s.has("Systems can’t be shown")).toBe(true);
+    expect(s.text()).toMatch(NOTHING);
     expect(s.has("Harlow Home")).toBe(true);
     expect(s.has("Owned by")).toBe(false);
     expect(s.buttons("try again").length).toBeGreaterThan(0);
+  });
+
+  it("not knowing who is signed in shows the people, and changes nobody", async () => {
+    const s = await screen.open({ phone, before: (orbit) => orbit.fails("session") });
+    await s.section("People");
+    expect(s.has("Your own row can’t be shown. Orbit couldn’t tell who is signed in, so nobody can be changed.")).toBe(true);
+    for (const who of ["Ned Harlow", "Emma Harlow"]) {
+      expect(s.has("· you", s.row(who))).toBe(false);
+      s.row(who).click();
+      await s.turn();
+      const names = s.all("button", s.card(who)).map((el) => s.text(el)).join(" | ");
+      expect(names).not.toMatch(/Place in a system|address|setup link|admin access|Disable|Enable|sign in/i);
+      if (phone) await s.press("‹ People");
+    }
+    s.orbit.recovers();
+    await s.press("try again");
+    expect(s.has("Your own row can’t be shown")).toBe(false);
+    expect(s.has("Ned Harlow · you", s.row("Ned Harlow"))).toBe(true);
   });
 });

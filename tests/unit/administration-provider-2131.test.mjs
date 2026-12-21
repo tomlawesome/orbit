@@ -94,12 +94,15 @@ describe.each(LAYOUTS)("%s", (layout) => {
     const s = await open({ ...SCENES.provider, providerLinks: PROVIDER_LINKS(over) });
     expect(s.has("Switched off, but 3 people are still linked to it")).toBe(true);
     expect(s.buttons("remove links…")).toEqual([]);
+    expect(s.has("Only Emma, the primary admin, can remove these.")).toBe(true);
   });
 
-  it("a primary administrator with no password is not offered it either", async () => {
+  it("a primary administrator with no password is sent to set one first", async () => {
     const s = await open({ ...SCENES.provider, hasPassword: false, providerLinks: PROVIDER_LINKS({ viewerHasPassword: false }) });
     expect(s.has("Switched off, but 3 people are still linked to it")).toBe(true);
     expect(s.buttons("remove links…")).toEqual([]);
+    expect(s.button("Set a password first, in Settings, Sign-in methods").getAttribute("href")).toMatch(/^\/settings\b/);
+    expect(s.has("can remove these")).toBe(false);
   });
 
   it("is refused there, with the way to Mail, while nothing can be sent", async () => {

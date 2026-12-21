@@ -69,10 +69,13 @@ test("on a phone the page's own way back does not pile up in the browser's", asy
   await expect(heading(page, "Documents"), "back from the list does not reopen a section already left").toBeHidden();
 });
 
-test("an address that names Mail opens Mail", async ({ page }) => {
+test("an address that names Mail opens Mail", async ({ page }, testInfo) => {
   await administration(page, {}, { at: "#mail" });
   await expect(heading(page, "Mail")).toBeVisible();
   await expect(page.getByRole("button", { name: "test this mailbox" })).toBeVisible();
+  /* The nine cards stood together, so Mail was on show whatever the address said. */
+  for (const other of SECTIONS.filter((one) => one !== "Mail")) await expect(heading(page, other)).toBeHidden();
+  await expect(onPhone(testInfo) ? back(page) : opener(page, "Mail")).toBeVisible();
 });
 
 test("the keyboard is not lost when a section opens or closes", async ({ page }, testInfo) => {

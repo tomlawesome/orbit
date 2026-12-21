@@ -16,6 +16,11 @@
  *   orbit.fails("users")                      that read answers 500 from now on
  *   orbit.refuse("PUT /api/admin/users", { status, code, message })   the next one only
  *   orbit.hold("PUT /api/admin/users")        the next one waits; returns the release
+ *
+ * One field the server does not have yet: a person in the people answer who has
+ * no way to sign in carries `setupLinkEndsAt`, the end of their newest unused
+ * setup link or null for none; for everyone else the key is absent
+ * (tests/integration/admin-setup-link-ends-2131.test.ts).
  */
 import { SESSION_FIXTURE, WORKSPACE_FIXTURE } from "../../web/src/lib/data/fixtures/workspace.js";
 
@@ -48,6 +53,12 @@ export const NINE = () => [
   person("u-owen", "Owen Price", "owen"),
   person("u-carys", "Carys Lloyd", "carys"),
 ];
+
+/** Three who cannot sign in yet: Sue's link still works, Rob's has run out, Gran has none. */
+export const JOINING = () => FIVE().map((one) => {
+  const ends = /** @type {Record<string, string | null>} */ ({ "u-sue": "2026-12-28T09:00:00.000Z", "u-rob": "2026-12-14T09:00:00.000Z", "u-gran": null });
+  return one.id in ends ? { ...one, setupLinkEndsAt: ends[one.id] } : one;
+});
 
 /** Who is in what. The owner is not always first, and Emma's systems are not in the order her card says them. */
 const MEMBERS = {
@@ -121,7 +132,13 @@ const REST = () => ({
   jobCounts: /** @type {Record<string, number>} */ ({ completed: 41 }),
   rotation: { inProgress: false, startedAt: /** @type {string | null} */ (null), secondKeyLoaded: false },
   metadata: { ...FINE },
-  previewCount: 212,
+  previews: { previewBytes: /** @type {number | null} */ (212 * MB), previewsPending: /** @type {number | null} */ (0) },
+  /** Why this start could not copy the environment file's SMTP lines. @type {{ reason: "key_unavailable" | "lines_unusable" } | null} */
+  importSkipped: null,
+  /** What the setup check comes to. */
+  probe: "delivered",
+  /** The services that are not healthy, by id. @type {Record<string, object>} */
+  unwell: {},
   bundle: { exported: true, exportedAt: /** @type {string | null} */ ("2026-11-03T09:00:00.000Z"), rotationCompletedAt: /** @type {string | null} */ (null) },
   dismissedAt: /** @type {string | null} */ (null),
   recoverable: /** @type {{ id: string, name: string, deleteAfter: string }[]} */ ([]),
@@ -163,6 +180,7 @@ export const SCENES = {
   },
   systems: { recoverable: [{ id: "hh-allotment", name: "The Allotment", deleteAfter: "2027-01-02T09:00:00.000Z" }] },
   many: { users: NINE() },
+  joining: { users: JOINING() },
 };
 
 /** The reads by the screen's own name for them (`failed.<key>` in lib/data/workspace.js). */
@@ -228,17 +246,17 @@ export function administrationOrbit(over = {}) {
       case "/api/admin/mail-limit": return { mailLimit: limits.mail };
       case "/api/admin/archive-storage": return { archiveStorage: limits.archive };
       case "/api/admin/documents/rotation": return { rotation: state.rotation };
-      case "/api/admin/documents/health": return { health: { metadata: state.metadata, previewBytes: 212 * MB, previewsPending: 0 } };
+      case "/api/admin/documents/health": return { health: { metadata: state.metadata, ...state.previews } };
       case "/api/admin/recovery-bundle": return { recoveryBundle: state.bundle };
       case "/api/admin/provider-links": return state.providerLinks;
       case "/api/admin/operations": return { operations: {
         documentJobs: state.jobs, documentJobCounts: state.jobCounts, mailProbes: state.probes,
-        mailSending: { source: state.sending.source, importSkipped: null, importedFromEnvironment: state.sending.source === "imported" },
+        mailSending: { source: state.sending.source, importSkipped: state.importSkipped, importedFromEnvironment: state.sending.source === "imported" },
       } };
       case "/api/admin/health": return { health: {
         build: { version: "1.3.0", channel: "preview", revision: "fd6a7e6" },
         services: ["document-parser", "virus-scanner", "database", "mailbox-ingestion", "notification-worker"]
-          .map((id) => ({ id, state: "ok", checkedAt: at(1), lastSuccessAt: at(1), lastErrorAt: null, signaturesAt: at(300) })),
+          .map((id) => ({ id, state: "ok", checkedAt: at(1), lastSuccessAt: at(1), lastErrorAt: null, signaturesAt: at(300), ...state.unwell[id] })),
       } };
       default: {
         const household = /^\/api\/households\/([^/]+)\/members$/.exec(path)?.[1];
@@ -248,6 +266,12 @@ export function administrationOrbit(over = {}) {
     }
   }
 
+  /** @param {any} limit @param {any} body */
+  function setLimit(limit, body) {
+    limit.overrideBytes = body.action === "default" ? null : body.megabytes * MB;
+    limit.maxBytes = limit.overrideBytes ?? limit.defaultBytes;
+  }
+
   /** What a write does, once it is let through. @param {string} method @param {string} path @param {any} body */
   function write(method, path, body) {
     const key = `${method} ${path}`;
@@ -255,13 +279,14 @@ export function administrationOrbit(over = {}) {
     if (key === "PUT /api/admin/users" && one) { one.isInstanceAdmin = body.administrator; return roster(); }
     if (key === "PATCH /api/admin/users" && one) { /** @type {any} */ (one).disabledAt = body.disabled ? NOW : null; return roster(); }
     if (key === "POST /api/admin/users") {
-      const user = person(`u-new-${state.users.length}`, body.displayName, "x", { email: body.email });
+      const user = person(`u-new-${state.users.length}`, body.displayName, "x", { email: body.email, setupLinkEndsAt: week() });
       state.users.push(user);
       return { user, sentTo: body.email, expiresAt: week(), sendError: state.sendError };
     }
     const own = /^\/api\/admin\/users\/([^/]+)\/(setup-link|email)$/.exec(path);
     if (own) {
       const user = /** @type {any} */ (state.users.find((each) => each.id === own[1]));
+      if (own[2] === "setup-link" && "setupLinkEndsAt" in user) user.setupLinkEndsAt = week();
       if (own[2] === "setup-link") return { sentTo: user.email, expiresAt: week(), sendError: state.sendError };
       user.email = body.email;
       delete user.metadataStatus;
@@ -286,7 +311,7 @@ export function administrationOrbit(over = {}) {
       if (body.action === "set") state.mailbox = MAILBOX({ ...body, action: undefined, password: undefined, version: 4 });
       if (body.action === "disable" || body.action === "enable") state.mailbox.enabled = body.action === "enable";
       if (body.action === "remove") Object.assign(state.mailbox, { hasPassword: false, enabled: false });
-      return { mailbox: state.mailbox, outcome: { set: "verified", rotate: "verified", verify: "verified", probe: "delivered", fetch_now: "checked" }[/** @type {string} */ (body.action)] ?? null, reason: null };
+      return { mailbox: state.mailbox, outcome: { set: "verified", rotate: "verified", verify: "verified", probe: state.probe, fetch_now: "checked" }[/** @type {string} */ (body.action)] ?? null, reason: null };
     }
     if (key === "POST /api/admin/sending") { state.sending = SENDING({ via: body.via, version: 3 }); return { sending: state.sending, outcome: "verified" }; }
     if (key === "POST /api/admin/operations/smtp-test") return { result: state.probes.relay?.result ?? "available" };
@@ -296,10 +321,12 @@ export function administrationOrbit(over = {}) {
       return { ok: true };
     }
     if (key === "POST /api/admin/contact") { state.contact = { ...state.contact, address: body.address ?? null, version: 2 }; return { contact: state.contact }; }
-    if (key === "POST /api/admin/upload-limit") { limits.upload.maxBytes = body.megabytes * MB; return { uploadLimit: limits.upload }; }
-    if (key === "POST /api/admin/mail-limit") { limits.mail.maxBytes = body.megabytes * MB; return { mailLimit: limits.mail }; }
+    if (key === "POST /api/admin/upload-limit") { setLimit(limits.upload, body); return { uploadLimit: limits.upload }; }
+    if (key === "POST /api/admin/mail-limit") { setLimit(limits.mail, body); return { mailLimit: limits.mail }; }
     if (key === "POST /api/admin/archive-storage") {
-      Object.assign(limits.archive, { retentionHours: body.retentionHours, keepPerHousehold: body.keepPerHousehold, maxTotalBytes: body.maxTotalGigabytes * GB });
+      const set = { retentionHours: body.retentionHours, keepPerHousehold: body.keepPerHousehold, maxTotalBytes: body.maxTotalGigabytes * GB };
+      const none = { retentionHours: null, keepPerHousehold: null, maxTotalBytes: null };
+      Object.assign(limits.archive, body.action === "default" ? { ...limits.archive.defaults, overrides: none } : { ...set, overrides: set });
       return { archiveStorage: limits.archive };
     }
     if (key === "POST /api/admin/systems") return { id: "hh-new" };
@@ -308,7 +335,7 @@ export function administrationOrbit(over = {}) {
   }
 
   return {
-    state, sent, reads,
+    state, sent, reads, limits,
     /** The writes of one kind. @param {string} key "PUT /api/admin/users" */
     wrote: (key) => sent.filter((one) => `${one.method} ${one.path}` === key).map((one) => one.body),
     /** Those reads fail from now on. @param {...string} keys */

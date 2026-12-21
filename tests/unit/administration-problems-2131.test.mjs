@@ -107,6 +107,40 @@ describe("a row's button goes to the thing", () => {
     });
 });
 
+describe("the recovery bundle's commands live in the guide", () => {
+  it.each(LAYOUTS)("%s: the button opens the guide at that section, and the page repeats none of it", async (layout) => {
+    const s = await screen.open({ phone: layout === "phone", scene: SCENES.bundle });
+    const link = s.button("how to save one ↗");
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("href")).toMatch(/\/docs\/administrator-operations\.md#exporting-a-recovery-bundle$/);
+    expect(s.text()).not.toMatch(/export-recovery-bundle|passphrase/);
+    expect(s.all("[role=dialog]")).toEqual([]);
+  });
+});
+
+describe("a service that isn't healthy needs you", () => {
+  it.each(LAYOUTS.flatMap((layout) => [
+    [layout, "down", "bad", { "virus-scanner": { state: "down" } }, "irus scanner"],
+    [layout, "a warning", "warn", { "document-parser": { state: "warn", lastErrorAt: "2026-12-21T10:30:00.000Z" } }, "ocument reader"],
+  ]))("%s: %s is %s, and “see services” opens This Orbit", async (layout, _state, severity, unwell, name) => {
+    const s = await screen.open({ phone: layout === "phone", scene: { unwell } });
+    expect(s.problems()).toHaveLength(1);
+    const [row] = s.problems();
+    expect(row.dataset.severity).toBe(severity);
+    expect(s.text(row)).toContain(name);
+    expect(s.has("All services running")).toBe(false);
+    expect(s.has("Everything is working")).toBe(false);
+    await s.press("see services", row);
+    expect(s.all("h3").map((h) => s.text(h))).toContain("Services");
+  });
+
+  it("one switched off by choice does not", async () => {
+    const s = await screen.open({ scene: { unwell: { "virus-scanner": { state: "off" } } } });
+    expect(s.needs()).toBeNull();
+    expect(s.has("Everything is working")).toBe(true);
+  });
+});
+
 describe("damaged details are repaired from the row itself", () => {
   it.each(LAYOUTS)("%s: the repairs open in place, and close", async (layout) => {
     const s = await screen.open({ phone: layout === "phone", scene: SCENES.damaged });
