@@ -104,6 +104,15 @@ while IFS=$'\t' read -r name slug; do
     failed=1
     continue
   fi
+  # curl calls an unfollowed redirect or a sign-in page a success too, so the
+  # body has to parse as the JSON that Vitest writes before it may be merged.
+  if ! node -e 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))' "${partial}" 2> /dev/null; then
+    rm -f "${partial}"
+    printf 'chunk-coverage-blobs: %s has no blob: what job %s returned for %s is not a coverage file; %s\n' \
+      "${name}" "${job_id}" "${blob}" "${rerun}" >&2
+    failed=1
+    continue
+  fi
   mv "${partial}" "${blob}"
 done <<< "${chunks}"
 
