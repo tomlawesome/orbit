@@ -18,8 +18,10 @@
 # `parallel:` and no shards. No `needs:`: a chunk job uses no other chunk, and
 # without `needs:` it waits by stage, as `fast` waited, for `classify` and the
 # release-readiness gate, and takes their dotenv (ORBIT_LANE and the rest).
-# No reuse gate and no `--changed` narrowing either: until the plan job of
-# step 3 decides, every admitted chunk runs in full. Retries are for runner
+# No `--changed` narrowing: until the plan job of step 3 decides, an admitted
+# chunk runs in full, or stands on an earlier pass of itself through the
+# merge-request reuse gate (ADR-0028), keyed on the whole tree as `fast` was
+# (gate 2; removed when the step-3 plan job decides, #2128). Retries are for runner
 # faults only; a test failure is never retried here, and a flaky chunk is
 # rerun by hand, alone, and gets an issue.
 
@@ -120,6 +122,20 @@ default:
         exit 0
       fi
     fi
+  # The merge-request reuse gate (ADR-0028, .reuse_gate in .gitlab-ci.yml):
+  # after the skips above, before any install or test work. Ends the job,
+  # successfully, when `classify` found an earlier pass of this same job on
+  # the same whole-tree key; any fault runs the chunk. Removed when the step-3
+  # plan job decides which chunks run (#2128).
+  reuse_gate: &chunk_reuse_gate |
+    if bash scripts/ci/reuse-gate.sh "$CI_JOB_NAME"; then
+      exit 0
+    fi
+  # The evidence the next pipeline's lookup reads: the LAST entry of every
+  # chunk job's `script:`, so it is reached only when every test passed; never
+  # after_script. Removed with the gate when the step-3 plan job decides (#2128).
+  reuse_evidence: &chunk_reuse_evidence |
+    bash scripts/ci/reuse-evidence.sh "$CI_JOB_NAME"
   # pnpm from corepack, the tools the tests run for real, and the install.
   setup: &chunk_setup |
     corepack enable
@@ -262,6 +278,7 @@ default:
     policy: pull
   before_script:
     - *chunk_gate
+    - *chunk_reuse_gate
     - *chunk_setup
 
 .chunk_node:
@@ -296,6 +313,7 @@ default:
     CI_DEBUG_SERVICES: "true"
   before_script:
     - *chunk_gate
+    - *chunk_reuse_gate
     # The Docker client and compose plugin, from Docker's apt repository, as
     # `.docker_cli` in .gitlab-ci.yml. The `docker` tool's version is in the
     # chunk's fingerprint.
@@ -511,10 +529,12 @@ default:
       tests/dkim-dns/server.test.mjs
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-scripts"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -533,6 +553,13 @@ default:
       src/lib/recovery-bundle.parity.test.ts
       EOF
     - *chunk_docker_run
+    - *chunk_reuse_evidence
+  artifacts:
+    name: "chunk-test-node-docker"
+    paths:
+      - ci-evidence/
+    expire_in: 7 days
+    when: on_success
 
 "test:node:ci":
   extends: .chunk_node
@@ -554,6 +581,8 @@ default:
       scripts/ci/channel-name.test.mjs
       scripts/ci/check-shell-sleep.test.mjs
       scripts/ci/checkout-launcher-source.test.mjs
+      scripts/ci/chunk-reuse-2128.test.mjs
+      scripts/ci/chunks-inputs-check-rules.test.mjs
       scripts/ci/chunks-inputs.test.mjs
       scripts/ci/chunks-jobs.test.mjs
       scripts/ci/classify-release-tag.test.mjs
@@ -616,10 +645,12 @@ default:
       scripts/ci/write-test-manifest.test.mjs
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-ci"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -647,10 +678,12 @@ default:
       scripts/installer-ui.test.mjs
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-install-setup"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -672,10 +705,12 @@ default:
       scripts/install.rollback.test.mjs
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-install-undo"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -703,10 +738,12 @@ default:
       scripts/install.update-room-1986.test.mjs
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-install-update-prepare"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -722,10 +759,12 @@ default:
       scripts/install.update-finish-rollback-1988.test.mjs
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-install-update-finish-rollback"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -755,10 +794,12 @@ default:
       scripts/install.update-volume-rule-break2-2020.test.mjs
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-install-update-recover"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -774,10 +815,12 @@ default:
       scripts/install.update-resume-1988.test.mjs
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-install-update-resume"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -793,10 +836,12 @@ default:
       scripts/install.update-resume-consent-2034.test.mjs
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-install-update-resume-consent"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -812,10 +857,12 @@ default:
       scripts/install.update-rollback-1987.test.mjs
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-install-update-rollback"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -863,10 +910,12 @@ default:
       scripts/repair-vapid-key-2053.test.mjs
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-repair-steps"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -890,10 +939,12 @@ default:
       scripts/repair-owner-writes-1875.test.mjs
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-repair-owner"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -913,10 +964,12 @@ default:
       scripts/repair-wording-1848.test.mjs
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-repair-retire"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -932,10 +985,12 @@ default:
       scripts/repair.test.mjs
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-repair-main"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -1074,10 +1129,12 @@ default:
       src/lib/workspace.test.ts
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-lib-cli"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -1259,10 +1316,12 @@ default:
       src/server/workspace-repository.test.ts
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-server"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success
 
@@ -1309,6 +1368,13 @@ default:
       tests/integration/workspace-kind-bound.test.ts
       EOF
     - *chunk_integration_run
+    - *chunk_reuse_evidence
+  artifacts:
+    name: "chunk-test-integration-workspace"
+    paths:
+      - ci-evidence/
+    expire_in: 7 days
+    when: on_success
 
 "test:integration:auth":
   extends: .chunk_integration
@@ -1343,6 +1409,13 @@ default:
       tests/integration/sign-in-second-factor.test.ts
       EOF
     - *chunk_integration_run
+    - *chunk_reuse_evidence
+  artifacts:
+    name: "chunk-test-integration-auth"
+    paths:
+      - ci-evidence/
+    expire_in: 7 days
+    when: on_success
 
 "test:integration:platform":
   extends: .chunk_integration
@@ -1380,6 +1453,13 @@ default:
       tests/integration/whats-new.test.ts
       EOF
     - *chunk_integration_run
+    - *chunk_reuse_evidence
+  artifacts:
+    name: "chunk-test-integration-platform"
+    paths:
+      - ci-evidence/
+    expire_in: 7 days
+    when: on_success
 
 "test:integration:documents":
   extends: .chunk_integration
@@ -1425,6 +1505,13 @@ default:
       tests/integration/scanner-timeout-preview-1810.test.ts
       EOF
     - *chunk_integration_run
+    - *chunk_reuse_evidence
+  artifacts:
+    name: "chunk-test-integration-documents"
+    paths:
+      - ci-evidence/
+    expire_in: 7 days
+    when: on_success
 
 "test:integration:mail-in":
   extends: .chunk_integration
@@ -1463,6 +1550,13 @@ default:
       tests/integration/provider-link-removal.test.ts
       EOF
     - *chunk_integration_run
+    - *chunk_reuse_evidence
+  artifacts:
+    name: "chunk-test-integration-mail-in"
+    paths:
+      - ci-evidence/
+    expire_in: 7 days
+    when: on_success
 
 "test:integration:mail":
   extends: .chunk_integration
@@ -1504,6 +1598,13 @@ default:
       tests/integration/mail-transfer-settle-sweep-1932.test.ts
       EOF
     - *chunk_integration_run
+    - *chunk_reuse_evidence
+  artifacts:
+    name: "chunk-test-integration-mail"
+    paths:
+      - ci-evidence/
+    expire_in: 7 days
+    when: on_success
 
 "test:integration:archive":
   extends: .chunk_integration
@@ -1537,6 +1638,13 @@ default:
       tests/integration/portable-archive.test.ts
       EOF
     - *chunk_integration_run
+    - *chunk_reuse_evidence
+  artifacts:
+    name: "chunk-test-integration-archive"
+    paths:
+      - ci-evidence/
+    expire_in: 7 days
+    when: on_success
 
 "test:node:unit":
   extends: .chunk_node
@@ -2041,9 +2149,11 @@ default:
       tests/unit/workspace-sign-out-late-401-1355.test.js
       EOF
     - *chunk_node_run
+    - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-unit"
     paths:
       - .vitest/blob/
+      - ci-evidence/
     expire_in: 7 days
     when: on_success

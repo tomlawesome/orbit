@@ -167,17 +167,19 @@ function job(p) {
   out.push("  variables:", block(vars, 4));
   out.push("  script:", "    - |", block(heredoc(".chunk-vitest", p.vitest), 6));
   if (p.nodeTest.length) out.push("    - |", block(heredoc(".chunk-node-test", p.nodeTest), 6));
-  out.push(`    - *chunk_${p.kind}_run`);
-  if (p.coverage) {
-    out.push(
-      "  artifacts:",
-      `    name: ${q(`chunk-${slug(p.name)}`)}`,
-      "    paths:",
-      "      - .vitest/blob/",
-      "    expire_in: 7 days",
-      "    when: on_success",
-    );
-  }
+  // The reuse evidence last (#2128 gate 2; removed when the step-3 plan job
+  // decides), and ci-evidence/ uploaded so the next pipeline's lookup can read
+  // it: the gate writes it there too when the job stands on an earlier pass.
+  out.push(`    - *chunk_${p.kind}_run`, "    - *chunk_reuse_evidence");
+  out.push(
+    "  artifacts:",
+    `    name: ${q(`chunk-${slug(p.name)}`)}`,
+    "    paths:",
+    ...(p.coverage ? ["      - .vitest/blob/"] : []),
+    "      - ci-evidence/",
+    "    expire_in: 7 days",
+    "    when: on_success",
+  );
   return out.join("\n");
 }
 

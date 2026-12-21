@@ -18,8 +18,10 @@
 # `parallel:` and no shards. No `needs:`: a chunk job uses no other chunk, and
 # without `needs:` it waits by stage, as `fast` waited, for `classify` and the
 # release-readiness gate, and takes their dotenv (ORBIT_LANE and the rest).
-# No reuse gate and no `--changed` narrowing either: until the plan job of
-# step 3 decides, every admitted chunk runs in full. Retries are for runner
+# No `--changed` narrowing: until the plan job of step 3 decides, an admitted
+# chunk runs in full, or stands on an earlier pass of itself through the
+# merge-request reuse gate (ADR-0028), keyed on the whole tree as `fast` was
+# (gate 2; removed when the step-3 plan job decides, #2128). Retries are for runner
 # faults only; a test failure is never retried here, and a flaky chunk is
 # rerun by hand, alone, and gets an issue.
 
@@ -120,6 +122,20 @@ default:
         exit 0
       fi
     fi
+  # The merge-request reuse gate (ADR-0028, .reuse_gate in .gitlab-ci.yml):
+  # after the skips above, before any install or test work. Ends the job,
+  # successfully, when `classify` found an earlier pass of this same job on
+  # the same whole-tree key; any fault runs the chunk. Removed when the step-3
+  # plan job decides which chunks run (#2128).
+  reuse_gate: &chunk_reuse_gate |
+    if bash scripts/ci/reuse-gate.sh "$CI_JOB_NAME"; then
+      exit 0
+    fi
+  # The evidence the next pipeline's lookup reads: the LAST entry of every
+  # chunk job's `script:`, so it is reached only when every test passed; never
+  # after_script. Removed with the gate when the step-3 plan job decides (#2128).
+  reuse_evidence: &chunk_reuse_evidence |
+    bash scripts/ci/reuse-evidence.sh "$CI_JOB_NAME"
   # pnpm from corepack, the tools the tests run for real, and the install.
   setup: &chunk_setup |
     corepack enable
@@ -262,6 +278,7 @@ default:
     policy: pull
   before_script:
     - *chunk_gate
+    - *chunk_reuse_gate
     - *chunk_setup
 
 .chunk_node:
@@ -296,6 +313,7 @@ default:
     CI_DEBUG_SERVICES: "true"
   before_script:
     - *chunk_gate
+    - *chunk_reuse_gate
     # The Docker client and compose plugin, from Docker's apt repository, as
     # `.docker_cli` in .gitlab-ci.yml. The `docker` tool's version is in the
     # chunk's fingerprint.

@@ -31,9 +31,11 @@
     "`image` means the image content ID build_image computes; a job with no",
     "`artefact` is keyed on the source alone.",
     "The chunk jobs (ci/chunks-jobs.yml, #2128) that replaced `fast`, `fast_docker`",
-    "and `integration` have no entry: this machinery keys top-level jobs of",
-    ".gitlab-ci.yml only, and a chunk's inputs are its `inputs.paths` in",
-    "ci/chunks-manifest.yml, which step 3 of the chunks pilot compares instead."
+    "and `integration` are candidates by a rule in job-inputs.mjs, not by an",
+    "entry here: every chunk in ci/chunks-manifest.yml is keyed on the whole",
+    "checkout, nothing denied, the pipeline file and scripts/ci/** kept in the",
+    "checkout axis, as `fast` was. Not on its `inputs.paths`: per-chunk keys",
+    "are step 3's. That rule is removed when the step-3 plan job decides (#2128)."
   ],
   "definition": [
     "scripts/ci/job-inputs.json",
