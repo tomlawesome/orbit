@@ -74,6 +74,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { dirname, posix, resolve } from "node:path";
 import ts from "typescript";
+import { bare, readJobs, scriptsNamed } from "./chunk-job-text.mjs";
 
 const USAGE = `usage: node scripts/ci/chunks-inputs.mjs [--check | --why <path> | --scan <path> | --help]
 
@@ -931,78 +932,11 @@ function closure(starts, { dataToo = true, parent = null } = {}) {
 }
 
 // --- per chunk ----------------------------------------------------------------
-const bare = (v) => v.replace(/\s+#.*$/, "").trim().replace(/^(["'])(.*)\1$/, "$2");
-
-// Rule 18: the scripts a chunk's own job names, that is its entry in the jobs
-// file with what it takes from the same file (`extends`, anchors, `!reference`,
-// `default`, `variables`). A key the job overrides counts too: an extra input
-// only costs a rerun.
+// Rule 18: the scripts a chunk's own job names (chunk-job-text.mjs).
 const JOBS = "ci/chunks-jobs.yml";
 const CI_FILES = new Set([".gitlab-ci.yml", JOBS, "scripts/ci/chunks-jobs.template.yml", "scripts/ci/chunks-jobs.mjs"]);
-const jobLines = readIf(JOBS)
-  .split("\n")
-  .map((l) => (/^\s*#/.test(l) ? "" : l.replace(/\s#\s.*$/, "")));
-const indentOf = (l) => /^ */.exec(l)[0].length;
-const KEY = /^\s*(?:-\s+)?(?:"([^"]+)"|'([^']+)'|([^\s"'-].*?)):(?:\s|$)/;
-const keyOf = (l) => {
-  const m = KEY.exec(l);
-  return m && (m[1] ?? m[2] ?? m[3]);
-};
-// line `at` and everything nested under it
-function yamlNode(at) {
-  const depth = indentOf(jobLines[at]);
-  const item = /^\s*-/.test(jobLines[at]);
-  let end = at + 1;
-  while (end < jobLines.length) {
-    const l = jobLines[end];
-    if (l.trim() && indentOf(l) <= depth && (item || indentOf(l) < depth || !/^\s*-(\s|$)/.test(l))) break;
-    end++;
-  }
-  return [at, end];
-}
-const topLevel = new Map();
-const anchors = new Map();
-jobLines.forEach((l, i) => {
-  if (/^[^\s-]/.test(l) && keyOf(l)) topLevel.set(keyOf(l), i);
-  const a = /(?::|-)\s+&([\w.-]+)(?:\s|$)/.exec(l);
-  if (a) anchors.set(a[1], i);
-});
-const listOf = (v) => v.replace(/^\[|\]$/g, "").split(",").map(bare).filter(Boolean);
-function referenced([name, ...path]) {
-  let at = topLevel.get(name);
-  for (const key of path) {
-    if (at === undefined) return undefined;
-    const [from, to] = yamlNode(at);
-    const depth = Math.min(...jobLines.slice(from + 1, to).filter((l) => l.trim()).map(indentOf));
-    const next = jobLines.slice(from + 1, to).findIndex((l) => l.trim() && indentOf(l) === depth && keyOf(l) === key);
-    at = next < 0 ? undefined : from + 1 + next;
-  }
-  return at;
-}
-function jobScripts(chunk) {
-  if (!topLevel.has(chunk)) return [];
-  const seen = new Set();
-  const names = new Set();
-  const stack = [chunk, "default", "variables"].map((k) => topLevel.get(k));
-  while (stack.length) {
-    const at = stack.pop();
-    if (at === undefined || seen.has(at)) continue;
-    seen.add(at);
-    const [from, to] = yamlNode(at);
-    for (let i = from; i < to; i++) {
-      const l = jobLines[i];
-      for (const m of l.matchAll(/scripts\/[\w@./-]*\w/g)) names.add(m[0]);
-      for (const m of l.matchAll(/(?:^|[\s[,])\*([\w.-]+)/g)) stack.push(anchors.get(m[1]));
-      for (const m of l.matchAll(/!reference\s*(\[[^\]]*\])/g)) stack.push(referenced(listOf(m[1])));
-      const e = /^\s+extends:\s*(.*)$/.exec(l);
-      if (!e) continue;
-      const [a, b] = yamlNode(i);
-      const parents = e[1] ? listOf(e[1]) : jobLines.slice(a + 1, b).map((x) => bare(x.replace(/^\s*-\s*/, "")));
-      stack.push(...parents.map((n) => topLevel.get(n)));
-    }
-  }
-  return [...names].filter((f) => T.has(f) && !CI_FILES.has(f)).sort();
-}
+const JOB_TEXT = readJobs(readIf(JOBS));
+const jobScripts = (chunk) => scriptsNamed(JOB_TEXT.job(chunk)?.lines ?? []).filter((f) => T.has(f) && !CI_FILES.has(f));
 
 // Rule 19: what `pnpm install --frozen-lockfile` reads, as [file, the file that
 // names it] pairs; the files its scripts name are followed.

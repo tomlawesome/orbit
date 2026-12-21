@@ -20,10 +20,15 @@
 // `benchmarks`, which CI never runs, #2039) that no chunk's `tests` claims: it
 // would run nowhere. If Vitest cannot give the list, `--check` exits 2.
 //
+// Both modes refuse a chunk job that uses a variable the jobs file does not
+// set: as a child pipeline's configuration (step 3) it gets none of the parent
+// pipeline's global `variables`.
+//
 // Usage: node scripts/ci/chunks-jobs.mjs [--check]
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { readJobs, scriptsNamed, unsetVariables } from "./chunk-job-text.mjs";
 
 const args = process.argv.slice(2);
 if (args.length > 1 || (args.length === 1 && args[0] !== "--check")) {
@@ -229,6 +234,19 @@ function job(p) {
 
 const TEMPLATE = readFileSync(new URL("./chunks-jobs.template.yml", import.meta.url), "utf8");
 const jobsText = `${TEMPLATE.trimEnd()}\n\n${plans.map(job).join("\n\n")}\n`;
+
+// --- rule 12: variables a chunk job uses and nothing sets ------------------------
+const jobTexts = readJobs(jobsText);
+const parentVariables = readJobs(read(PIPELINE)).topVariables;
+const isShell = (f) => f.endsWith(".sh") || (!/\.\w+$/.test(f) && /^#!.*\b(?:ba|da|z|k)?sh\b/.test(read(f)));
+for (const { name } of plans) {
+  const { lines, sets } = jobTexts.job(name);
+  for (const v of unsetVariables(lines, sets, parentVariables)) problems.push(`${name}: uses $${v}, which ${JOBS} does not set`);
+  for (const f of scriptsNamed(lines).filter((x) => tracked.includes(x) && isShell(x))) {
+    for (const v of unsetVariables(read(f).split("\n"), sets, parentVariables))
+      problems.push(`${name}: runs ${f}, which uses $${v}, which ${JOBS} does not set`);
+  }
+}
 
 // --- fast_coverage's needs, in .gitlab-ci.yml -----------------------------------
 const coverageChunks = plans.filter((p) => p.coverage).map((p) => p.name).sort();

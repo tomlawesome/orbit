@@ -596,6 +596,7 @@ default:
       scripts/ci/chunks-inputs-trace-2128.test.mjs
       scripts/ci/chunks-inputs.test.mjs
       scripts/ci/chunks-jobs-unclaimed-2128.test.mjs
+      scripts/ci/chunks-jobs-variables-2128.test.mjs
       scripts/ci/chunks-jobs.test.mjs
       scripts/ci/classify-release-tag.test.mjs
       scripts/ci/code-quality-scanners.test.mjs

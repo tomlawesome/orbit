@@ -7,7 +7,8 @@
  * The script reads its template from beside itself, so each fixture runs a
  * copy of the script with its own template in a throwaway git repository
  * (`git init` and `git add` only; the script reads `git ls-files`). The script
- * imports node built-ins only, so the copy needs no node_modules.
+ * imports node built-ins and chunk-job-text.mjs only, so the copies need no
+ * node_modules.
  */
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -114,6 +115,7 @@ function fixture({ tpl = template(), ci = ciFile(), files = {} } = {}) {
     writeFileSync(join(root, p), c);
   }
   copyFileSync(SCRIPT, join(root, "scripts/ci/chunks-jobs.mjs"));
+  copyFileSync(join(HERE, "chunk-job-text.mjs"), join(root, "scripts/ci/chunk-job-text.mjs"));
   const git = (...a) => spawnSync("/usr/bin/git", a, { cwd: root, encoding: "utf8" });
   git("init", "-q");
   git("add", "-A");
