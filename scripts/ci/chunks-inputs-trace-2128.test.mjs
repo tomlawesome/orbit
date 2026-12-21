@@ -161,6 +161,39 @@ describe("13. literals with spaces", () => {
   });
 });
 
+describe("13 (added). a path with a line number", () => {
+  const code = { "libl/t.ts": 'import "./t-dep";\n', "libl/t-dep.ts": "export {};\n" };
+  it("lists a tracked file named as path.ext:14", () => {
+    expect(inputsFor('readFileSync("docs/ln1.md:14");', { "docs/ln1.md": "x\n" })).toContain("docs/ln1.md");
+  });
+  it("lists a tracked file named as path.ts:14:3", () => {
+    expect(inputsFor('readFileSync("docs/ln2.txt:14:3");', { "docs/ln2.txt": "x\n" })).toContain("docs/ln2.txt");
+  });
+  it("follows a code file named with a line number", () => {
+    const i = inputsFor('readFileSync("libl/t.ts:14");', code);
+    expect(i).toContain("libl/t.ts");
+    expect(i).toContain("libl/t-dep.ts");
+  });
+  it("lists it inside a longer literal with spaces and closing punctuation", () => {
+    const i = inputsFor('execSync("see docs/ln3.md:14, then stop");', { "docs/ln3.md": "x\n" });
+    expect(i).toContain("docs/ln3.md");
+  });
+  it("lists it after = in a --name=path:N word", () => {
+    expect(inputsFor('execSync("tool --file=docs/ln4.md:14");', { "docs/ln4.md": "x\n" })).toContain("docs/ln4.md");
+  });
+  it("a line-numbered word whose path is not tracked lists nothing extra and is no error", () => {
+    const i = inputsFor('execSync("see nothing/here.ts:14 and nothing/there.md:9:2");');
+    expect(i).not.toContain("nothing/here.ts");
+    expect(i).not.toContain("docs/orphan.md");
+  });
+  it("a tracked file whose own name ends in :<digits> is still listed", () => {
+    expect(inputsFor('readFileSync("docs/odd:14");', { "docs/odd:14": "x\n" })).toContain("docs/odd:14");
+  });
+  it("--check exits 1 naming a path found only by its line-number form when it is dropped", () => {
+    expectCheckCatches({ "src/a.test.ts": aTest('readFileSync("docs/ln5.md:14");'), "docs/ln5.md": "x\n" }, "docs/ln5.md");
+  });
+});
+
 describe("14. templates with ${...}", () => {
   const web = { "web/x.js": 'import "./dep.js";\n', "web/dep.js": "export const d = 1;\n" };
   it("leading ${root}web/x.js (no slash) stands for the repository root", () => {
