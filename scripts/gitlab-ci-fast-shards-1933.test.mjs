@@ -64,12 +64,14 @@ describe("the node chunks are fast's shards (#1933, #2128)", () => {
     expect(block("fast_coverage")).toContain(`CHUNK_COVERAGE_BLOBS: "${writers.length}"`);
   });
 
-  it("uploads the vitest blob, no coverage/ directory and no evidence, for 7 days", () => {
+  it("uploads the vitest blob and its reuse evidence, no coverage/ directory, for 7 days", () => {
     for (const [name, text] of writers) {
       const artifacts = text.match(/^ {2}artifacts:\n((?: {4}[^\n]*\n)+)/mu)?.[1] ?? "";
       expect(artifacts, name).toContain(".vitest/blob/");
       expect(artifacts, name).not.toMatch(/coverage\//u);
-      expect(artifacts, name).not.toContain("ci-evidence/");
+      // Each chunk records its own reuse evidence since #2128 gate 2 (spec item 5);
+      // the retired shards recorded none.
+      expect(artifacts, name).toContain("ci-evidence/");
       expect(artifacts, name).toMatch(/expire_in: 7 days/u);
     }
   });
