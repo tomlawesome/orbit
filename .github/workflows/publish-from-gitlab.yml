@@ -114,6 +114,10 @@ jobs:
     # inside the lock).
     concurrency:
       group: publish-from-gitlab-${{ github.ref }}
+      # Keep every waiting run, first in first out. The default keeps only the
+      # newest waiting run and cancels the one before it, so its image would
+      # never be published.
+      queue: max
       cancel-in-progress: false
     permissions:
       # Read only, as at the top: see the header (#1107, 21a).
