@@ -37,6 +37,6 @@ fi
 if [[ -n "${REGISTRY_NAME:-}" && "${REGISTRY_ID:-}" =~ ^[0-9a-f]{64}$ ]]; then
   current_registry_id="$(docker inspect --format '{{.Id}}' "${REGISTRY_NAME}" 2> /dev/null || true)"
   if [[ "${current_registry_id}" == "${REGISTRY_ID}" ]]; then
-    docker rm --force "${REGISTRY_ID}" > /dev/null 2>&1 || true
+    docker rm --force --volumes "${REGISTRY_ID}" > /dev/null 2>&1 || true
   fi
 fi

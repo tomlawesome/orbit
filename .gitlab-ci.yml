@@ -1989,7 +1989,7 @@ fast_checks:
     - *reuse_gate
     # jq and the poppler tools: see `fast`; the render proof below runs the real ones.
     - command -v jq > /dev/null 2>&1 && command -v pdftoppm > /dev/null 2>&1 || { export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends jq poppler-utils fonts-liberation; }
-    - pnpm install --frozen-lockfile
+    - env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
     # Unprivileged, as in `fast`. See .drop_to_node.
     - *drop_to_node
     # No cosign telemetry, and no Rekor upload except the marked public proof (#1841).
@@ -2919,7 +2919,7 @@ rig_chromium:
       # neither is installed here: replacing either would defeat the pin. Only
       # pnpm is missing, and corepack is not the route in this image.
       npm install --global "$(node -p "require('./package.json').packageManager")"
-      pnpm install --frozen-lockfile
+      env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
       # web/tsconfig.json extends ./.svelte-kit/tsconfig.json, which
       # `svelte-kit sync` generates and which is gitignored. Playwright reads
       # that tsconfig while loading its config, before the webServer command
@@ -2988,7 +2988,7 @@ rig_firefox:
       fi
       # Same preparation as `rig_chromium`.
       npm install --global "$(node -p "require('./package.json').packageManager")"
-      pnpm install --frozen-lockfile
+      env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
       pnpm --filter orbit-web exec svelte-kit sync
       node scripts/web-build-stamp.mjs check || echo "the rig will build its own copy"
       pnpm --filter orbit-web rig:firefox
@@ -3043,7 +3043,7 @@ rig_webkit:
       fi
       # Same preparation as `rig_chromium`.
       npm install --global "$(node -p "require('./package.json').packageManager")"
-      pnpm install --frozen-lockfile
+      env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
       pnpm --filter orbit-web exec svelte-kit sync
       node scripts/web-build-stamp.mjs check || echo "the rig will build its own copy"
       # The desktop project only; the phone project is `rig_webkit_phone` (#2089).
@@ -3096,7 +3096,7 @@ film_webkit:
       fi
       # Same preparation as `rig_chromium`.
       npm install --global "$(node -p "require('./package.json').packageManager")"
-      pnpm install --frozen-lockfile
+      env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
       pnpm --filter orbit-web exec svelte-kit sync
       node scripts/web-build-stamp.mjs check || echo "the rig will build its own copy"
       pnpm --filter orbit-web fidelity:webkit
@@ -3147,7 +3147,7 @@ rig_webkit_phone:
       fi
       # Same preparation as `rig_chromium`.
       npm install --global "$(node -p "require('./package.json').packageManager")"
-      pnpm install --frozen-lockfile
+      env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
       pnpm --filter orbit-web exec svelte-kit sync
       node scripts/web-build-stamp.mjs check || echo "the rig will build its own copy"
       pnpm --filter orbit-web rig:webkit:phone
@@ -3198,7 +3198,7 @@ screens_chromium:
       fi
       # Same preparation as `rig_chromium`.
       npm install --global "$(node -p "require('./package.json').packageManager")"
-      pnpm install --frozen-lockfile
+      env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
       pnpm --filter orbit-web exec svelte-kit sync
       node scripts/web-build-stamp.mjs check || echo "the screens will build their own copy"
       pnpm --filter orbit-web fidelity
@@ -3335,7 +3335,7 @@ pocket_measure:
     - |
       # Same preparation as `rig_chromium`.
       npm install --global "$(node -p "require('./package.json').packageManager")"
-      pnpm install --frozen-lockfile
+      env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
       pnpm --filter orbit-web exec svelte-kit sync
       node scripts/web-build-stamp.mjs check || echo "the measurement will build its own copy"
     # The main run leaves the quarantined states out (#1670 W-F3); its log is
@@ -4090,7 +4090,7 @@ smoke:
     - *reuse_gate
     - *docker_in_job
     - *resource_peak
-    - pnpm install --frozen-lockfile
+    - env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
     - docker load --input image.tar
     # configure.sh runs inside the image under test (#1210), so the
     # configuration is created from ORBIT_IMAGE, the image just loaded.
@@ -4227,7 +4227,7 @@ smoke_webkit:
     - *docker_in_job
     - *resource_peak
     - *webkit_oidc_hosts
-    - pnpm install --frozen-lockfile
+    - env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
     - docker load --input image.tar
     # configure.sh runs inside the image under test (#1210), so the
     # configuration is created from ORBIT_IMAGE, the image just loaded.
@@ -4328,7 +4328,7 @@ smoke_webkit_mobile:
     - *docker_in_job
     - *resource_peak
     - *webkit_oidc_hosts
-    - pnpm install --frozen-lockfile
+    - env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
     - docker load --input image.tar
     # configure.sh runs inside the image under test (#1210), so the
     # configuration is created from ORBIT_IMAGE, the image just loaded.
@@ -4463,7 +4463,7 @@ smoke_local_only:
     - *reuse_gate
     - *docker_in_job
     - *resource_peak
-    - pnpm install --frozen-lockfile
+    - env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
     - docker load --input image.tar
     # configure.sh runs inside the image under test (#1210), so the
     # configuration is created from ORBIT_IMAGE, the image just loaded.
@@ -6255,6 +6255,11 @@ promote_stable:
   stage: publish
   extends: .dind
   interruptible: false
+  # #2041: the owner scopes GHCR_PUBLISH_TOKEN and GITLAB_RELEASE_TOKEN to this
+  # environment, so no other job sees them.
+  environment:
+    name: release-tokens
+    action: access
   variables:
     # Stable Git tags are the version calculator's durable baseline, and
     # merge-base/tree-diff evidence needs main, preview and hotfix/* history
@@ -6266,12 +6271,12 @@ promote_stable:
     - *batch_intake_skip
     - *hotfix_preview_skip
     - *not_scheduled
-    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"
       when: manual
       allow_failure: false
   script:
     - *apk_retry
-    - apk_add bash git nodejs curl
+    - apk_add bash git nodejs curl openssl
     - bash scripts/ci/promote-stable.sh
 
 # --- maintenance -------------------------------------------------------------

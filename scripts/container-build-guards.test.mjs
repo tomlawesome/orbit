@@ -374,7 +374,7 @@ describe("installer validation scripts", () => {
     expect(cleanupSection).toContain('"${runner_temp}"/orbit-installer-target.');
     expect(cleanupSection).toContain("! -L");
     expect(cleanupSection).toContain("down --volumes --remove-orphans");
-    expect(cleanupSection).toContain('docker rm --force "${REGISTRY_ID}"');
+    expect(cleanupSection).toContain('docker rm --force --volumes "${REGISTRY_ID}"');
     expect(cleanupSection).toContain("current_registry_id=");
     expect(cleanupSection).toContain('${current_registry_id}" == "${REGISTRY_ID}"');
   });
