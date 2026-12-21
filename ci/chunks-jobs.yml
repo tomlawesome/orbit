@@ -595,6 +595,7 @@ default:
       scripts/ci/fetch-tested-manifest-review-2102.test.mjs
       scripts/ci/fetch-tested-manifest.test.mjs
       scripts/ci/github-await-handoff.test.mjs
+      scripts/ci/github-channel-tags.test.mjs
       scripts/ci/github-prune-handoffs.test.mjs
       scripts/ci/github-upload-handoff.test.mjs
       scripts/ci/handoff-job.test.mjs
