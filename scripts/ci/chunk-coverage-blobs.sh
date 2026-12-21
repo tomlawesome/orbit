@@ -51,6 +51,20 @@ if [[ -z "${chunks}" ]]; then
 fi
 
 mkdir -p "${blob_dir}"
+
+# The job token goes to curl in a header file, never on its command line,
+# where the process list would show it (as fetch-tested-manifest.sh does).
+# Written only when a blob has to be fetched; removed on every exit.
+header_file=""
+cleanup() { [[ -z "${header_file}" ]] || rm -f "${header_file}"; }
+trap cleanup EXIT
+job_token_header() {
+  if [[ -z "${header_file}" ]]; then
+    header_file="$(umask 077 && mktemp)"
+    printf 'JOB-TOKEN: %s\n' "${CI_JOB_TOKEN:?CI_JOB_TOKEN is required to fetch a blob}" > "${header_file}"
+  fi
+}
+
 failed=0
 count=0
 declare -A expected=()
@@ -79,8 +93,9 @@ while IFS=$'\t' read -r name slug; do
   partial="${blob}.part"
   # No --location: curl would send the JOB-TOKEN header on to whatever host a
   # redirect names. 500 MB and five minutes bound a runaway download.
+  job_token_header
   if ! curl --fail --silent --show-error --max-time 300 --max-filesize 500000000 \
-    --header "JOB-TOKEN: ${CI_JOB_TOKEN:?CI_JOB_TOKEN is required to fetch a blob}" \
+    --header @"${header_file}" \
     "${CI_API_V4_URL:?}/projects/${CI_PROJECT_ID:?}/jobs/${job_id}/artifacts/${blob}" \
     -o "${partial}"; then
     rm -f "${partial}"
