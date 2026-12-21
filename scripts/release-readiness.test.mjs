@@ -403,9 +403,9 @@ describe("no secret value in any message", () => {
 
 describe("check: slow-gates-green", () => {
   // Today's sentences, which the build note keeps unchanged (#1953).
-  const SUCCESS = "screens_chromium, smoke, fast and fast_coverage are green on a dev pipeline with this tree";
+  const SUCCESS = "screens_chromium, smoke, the test chunks and fast_coverage are green on a dev pipeline with this tree";
   const NONE =
-    "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, fast and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly) on this exact commit, then re-run this check";
+    "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, the test chunks and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly) on this exact commit, then re-run this check";
   const RELAXED_SHA = "3c9d0e1f2a3b4c5d6e7f80910111213141516171";
   const BROWSER_JOBS = jobsOf(["screens_chromium", "smoke"]);
   const FAST_JOBS = jobsOf(FAST_GATES);
