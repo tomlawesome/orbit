@@ -200,8 +200,30 @@ describe("2. each job runs exactly its chunk's files", () => {
   });
   it("an integration chunk runs under the integration Vitest project", () => {
     const { text } = generate();
-    expect(jobOf(text, "test:integration:x").text).toMatch(/integration/);
-    expect(jobOf(text, "test:node:a").text).not.toMatch(/--project integration/);
+    // What a job really runs: its own script lines plus the anchors its `*alias` entries point at.
+    const anchorBody = (name) => {
+      const lines = text.split("\n");
+      const at = lines.findIndex((l) => new RegExp(`^\\s*[\\w-]+: &${name}(\\s|$)`, "u").test(l));
+      expect(at, `no anchor &${name} in the generated file`).toBeGreaterThan(-1);
+      const indent = /^\s*/u.exec(lines[at])[0].length;
+      const body = [];
+      for (const l of lines.slice(at + 1)) {
+        if (l.trim() !== "" && /^\s*/u.exec(l)[0].length <= indent) break;
+        body.push(l);
+      }
+      return body.join("\n");
+    };
+    const executed = (jobText) => {
+      const aliases = [...jobText.matchAll(/^\s*- \*(\w+)\s*$/gmu)].map((m) => m[1]);
+      return [jobText, ...aliases.map(anchorBody)].join("\n");
+    };
+    const vitestLines = (code) => code.split("\n").filter((l) => /vitest run/u.test(l) && !/^\s*#/u.test(l));
+    const integration = vitestLines(executed(jobOf(text, "test:integration:x").text));
+    expect(integration.length).toBeGreaterThan(0);
+    for (const l of integration) expect(l).toMatch(/vitest run --project integration /u);
+    const node = executed(jobOf(text, "test:node:a").text);
+    expect(vitestLines(node).length).toBeGreaterThan(0);
+    expect(node).not.toMatch(/--project integration/u);
   });
   it("every test file the manifest's test_files match is run by exactly one job", () => {
     const { text } = generate();
