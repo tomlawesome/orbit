@@ -112,8 +112,11 @@ changed. The folder is the deployment directory's full path: check that it
 is the one you meant.
 
 **The backup.** The update needs room for its backup: about twice the size
-of the database and the documents, measured before it asks. With less free
-space than that, it stops before anything changes:
+of the database and the documents, measured before it asks. Measuring has
+no total time limit, but it stops after 10 minutes without progress, and the
+update stops with nothing changed (`ORBIT_INSTALLER_MEASURE_STALL_SECONDS`,
+1 to 3600, changes that). With less free space than that, it stops before
+anything changes:
 
 ```text
 Orbit installer: Not enough room for the backup: about 1.2 GB is needed in /srv/orbit/backups and 819.2 MB is free. Free some space, or set ORBIT_BACKUP_DIR to a folder with room, then run the update again.
