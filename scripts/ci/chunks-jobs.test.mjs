@@ -188,6 +188,16 @@ describe("2. each job runs exactly its chunk's files", () => {
     expect(sq).toBe(dq);
     expect(sq).not.toBe(base);
   });
+  it("a vitest file whose string names node:test does not import it and runs under vitest", () => {
+    const stringy = "import { it } from \"vitest\";\nconst NODE_TEST = 'import { test } from \"node:test\";';\nit(\"t\", () => {});\n";
+    const base = generate().text;
+    const { text } = generate({ files: { "src/a/one.test.ts": stringy } });
+    expect(text).toBe(base);
+    const b = jobOf(text, "test:node:a").text;
+    const nodeLine = b.split("\n").find((l) => l.includes("node --test")) ?? "";
+    expect(nodeLine).not.toContain("src/a/one.test.ts");
+    expect(b).toContain("src/a/one.test.ts");
+  });
   it("an integration chunk runs under the integration Vitest project", () => {
     const { text } = generate();
     expect(jobOf(text, "test:integration:x").text).toMatch(/integration/);
