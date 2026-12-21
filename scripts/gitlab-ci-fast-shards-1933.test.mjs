@@ -26,7 +26,6 @@ const fixtureTemplates = ["backmerge-skip-v3-ci-template.yml", "dev-landing-v1-c
 );
 const blocks = jobBlocks(ci);
 const block = (name) => blocks.get(name) ?? "";
-const parallelOf = (name) => block(name).match(/^ {2}parallel: (\d+)/mu)?.[1];
 // The chunk jobs, from the file they are generated into (readCi() adds only the parts the
 // rule and script readers use).
 const chunkText = readFileSync(new URL("../ci/chunks-jobs.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");

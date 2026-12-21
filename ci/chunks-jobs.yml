@@ -148,7 +148,7 @@ default:
         const missing = want.filter((f) => !got.includes(f));
         const extra = got.filter((f) => !want.includes(f));
         for (const f of missing) console.error(`chunk: Vitest would not run ${f}`);
-        for (const f of extra) console.error(`chunk: Vitest would also run ${f}, which is not this chunk's`);
+        for (const f of extra) console.error(`chunk: Vitest would also run ${f}, which this chunk does not list`);
         if (missing.length || extra.length) process.exit(1);
         console.log(`chunk: Vitest runs exactly the ${want.length} listed files`);
       '

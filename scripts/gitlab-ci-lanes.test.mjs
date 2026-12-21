@@ -1531,13 +1531,6 @@ const jobEnvironment = (directory, environment) => ({
   ...environment,
 });
 
-// `variables:` of one job, as the lines under it.
-function jobVariables(name) {
-  const section = allBlocks.get(name).match(/^ {2}variables:\s*\n((?: {4}.*\n|[ \t]*\n)*)/mu);
-  expect(section, `${name} has no variables:`).not.toBeNull();
-  return section[1].split("\n").filter((line) => !/^\s*#/u.test(line));
-}
-
 // The sentence a job prints when it falls back to the whole suite.
 const BASE_MISSING_LINE = /merge base.*not in the clone.*whole suite|whole suite.*merge base.*not in the clone/iu;
 
@@ -1937,7 +1930,7 @@ describe("job timeouts (#1620)", () => {
   });
 
   it("gives no chunk job a timeout of its own: the kind's template decides", () => {
-    for (const [name, block] of jobs) if (name.startsWith("test:")) expect(timeoutOf(name), name).toBeUndefined();
+    for (const [name] of jobs) if (name.startsWith("test:")) expect(timeoutOf(name), name).toBeUndefined();
     expect(chunkFile.match(/^ {2}timeout:/gmu)).toHaveLength(3);
   });
 });

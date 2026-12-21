@@ -605,7 +605,11 @@ function chunkInputs(chunk, files, parent) {
     c.forEach((x) => all.add(x));
     c.dirs?.forEach((d) => dirs.add(d));
   };
-  for (const f of CONFIG) if (T.has(f)) all.add(f), parent.has(f) || parent.set(f, null);
+  for (const f of CONFIG) {
+    if (!T.has(f)) continue;
+    all.add(f);
+    if (!parent.has(f)) parent.set(f, null);
+  }
   add(closure(["vitest.config.ts"].filter((f) => T.has(f)), { dataToo: false, parent }));
   add(closure(CONFIG_NAMED, { dataToo: false, parent }));
   for (const f of CONFIG_NAMED) if (!parent.get(f)) parent.set(f, "vitest.config.ts");
@@ -720,8 +724,16 @@ if (args[0] === "--check") {
   for (const c of result.chunks) {
     const want = new Set(c.inputs);
     const had = new Set(c.had);
-    for (const p of c.inputs) if (!had.has(p)) (bad = true), console.error(`${c.name}: missing input ${p}`);
-    for (const p of c.had) if (!want.has(p)) (bad = true), console.error(`${c.name}: extra input ${p}`);
+    for (const p of c.inputs) {
+      if (had.has(p)) continue;
+      bad = true;
+      console.error(`${c.name}: missing input ${p}`);
+    }
+    for (const p of c.had) {
+      if (want.has(p)) continue;
+      bad = true;
+      console.error(`${c.name}: extra input ${p}`);
+    }
   }
   if (!bad && result.text !== current) {
     bad = true;
