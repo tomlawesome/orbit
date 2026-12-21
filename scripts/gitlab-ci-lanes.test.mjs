@@ -1130,7 +1130,9 @@ describe("browser jobs by event (#1412)", () => {
     }
     const everyJob = jobs.filter(([, block]) => /^ {2}stage: /mu.test(block)).map(([name]) => name);
     const started = everyJob.filter((name) => jobVerdict(name, events.nightly) !== "never");
-    expect(started.sort()).toEqual([...BROWSER_JOBS, ...NIGHTLY_SUPPORT_JOBS, "pocket_measure", "pocket_measure_filing", "nightly_report", "browser_report", "backup_drill"].sort());
+    expect(started.sort()).toEqual([...BROWSER_JOBS, ...NIGHTLY_SUPPORT_JOBS, "pocket_measure", "pocket_measure_filing", "nightly_report", "browser_report", "backup_drill",
+      // #2128 gate 2 item 1: chunks_inputs_check runs in every pipeline where any chunk job runs, the nightly included.
+      "chunks_inputs_check"].sort());
     // The alarm waits for a failure; it does not run on a green night, so a
     // green night never needs its token. A tap-floor miss is filed by
     // pocket_measure_filing, which installs nothing (#1616, D-SEC2).
@@ -1606,8 +1608,30 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
       expect(chunkCode).not.toContain("ORBIT_TEST_SKIP_DOCKER");
     });
 
-    it("write no reuse evidence and ask no reuse gate: the evidence belongs to fast_coverage and the jobs that keep a gate", () => {
-      expect(chunkCode).not.toMatch(/reuse-evidence\.sh|reuse_evidence|reuse_gate|reuse-lookup\.mjs/u);
+    // #2128, gate 2: until the step-3 plan job decides which chunks run, every chunk job takes the
+    // merge-request reuse gate (after the lane skips, before the install) and ends its script on the
+    // evidence line. chunk-reuse-2128.test.mjs holds the behaviour; this holds the placement.
+    it("take the merge-request reuse gate after the lane gate and write the evidence as the last script line (#2128)", () => {
+      const templates = [".chunk:", ".chunk_docker:"].map((head) => {
+        const at = chunksText.indexOf(`\n${head}\n`);
+        expect(at, head).toBeGreaterThan(-1);
+        return chunksText.slice(at, chunksText.indexOf("\n  script:", at) > -1 ? undefined : at + 4000);
+      });
+      for (const template of templates) {
+        const before = template.slice(template.indexOf("  before_script:"));
+        expect(before.indexOf("- *chunk_gate"), "lane gate first").toBeGreaterThan(-1);
+        expect(before.indexOf("- *chunk_reuse_gate"), "reuse gate after the lane gate").toBeGreaterThan(before.indexOf("- *chunk_gate"));
+      }
+      const chunks = chunkNamesOf("node").concat(chunkNamesOf("docker"), chunkNamesOf("integration"));
+      expect(chunks.length).toBeGreaterThan(20);
+      for (const name of chunks) {
+        const at = chunksText.indexOf(`\n"${name}":\n`);
+        const block = chunksText.slice(at + 1, chunksText.indexOf("\n\n", at));
+        const script = block.slice(block.indexOf("  script:\n")).split("\n").slice(1);
+        const items = script.slice(0, script.findIndex((line) => /^ {2}\S/u.test(line)) === -1 ? undefined : script.findIndex((line) => /^ {2}\S/u.test(line)));
+        const last = items.filter((line) => /^ {4}- /u.test(line)).pop();
+        expect(last, `${name}: the evidence is the last script line`).toBe("    - *chunk_reuse_evidence");
+      }
     });
   });
 
@@ -3721,13 +3745,13 @@ describe("integration builds a missing web artefact (#1853, #2128)", () => {
     }
   });
 
-  it("runs it after pnpm install --frozen-lockfile, which .chunk's before_script runs before any script", () => {
+  it("runs it after pnpm install --frozen-lockfile, which .chunk's before_script runs (lane gate, reuse gate, setup) before any script", () => {
     const build = lines().indexOf(BUILD);
     const install = at(/pnpm install --frozen-lockfile$/u);
     expect(install).toBeGreaterThan(-1);
     expect(build).toBeGreaterThan(install);
     const chunk = chunkFile.slice(chunkFile.indexOf("\n.chunk:\n"), chunkFile.indexOf("\n.chunk_node:\n"));
-    expect(chunk).toMatch(/^ {2}before_script:\n {4}- \*chunk_gate\n {4}- \*chunk_setup\n/mu);
+    expect(chunk).toMatch(/^ {2}before_script:\n {4}- \*chunk_gate\n {4}- \*chunk_reuse_gate\n {4}- \*chunk_setup\n/mu);
   });
 
   it("runs it before the first vitest run of the integration chunks", () => {
