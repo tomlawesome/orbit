@@ -581,6 +581,7 @@ default:
       scripts/ci/channel-name.test.mjs
       scripts/ci/check-shell-sleep.test.mjs
       scripts/ci/checkout-launcher-source.test.mjs
+      scripts/ci/chunk-coverage-blobs.test.mjs
       scripts/ci/chunk-reuse-2128.test.mjs
       scripts/ci/chunks-inputs-check-rules.test.mjs
       scripts/ci/chunks-inputs.test.mjs

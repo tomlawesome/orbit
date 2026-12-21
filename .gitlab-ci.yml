@@ -1731,8 +1731,11 @@ classify:
 #
 # Its `needs:` are exactly the chunks that write a blob, and
 # CHUNK_COVERAGE_BLOBS is their count: scripts/ci/chunks-jobs.mjs --check
-# (`chunks_inputs_check`) holds both to the manifest. A missing blob fails
-# here rather than measuring the floors on part of the suite. Its own reuse
+# (`chunks_inputs_check`) holds both to the manifest. A chunk that stood on
+# an earlier run (the merge-request reuse gate) left no blob, so
+# scripts/ci/chunk-coverage-blobs.sh fetches it from the job that did the
+# work; a blob still missing fails here rather than measuring the floors on
+# part of the suite. Its own reuse
 # key keeps supply-chain/coverage-floors.mjs, which `@source_only` denies:
 # this job reads the floors. Every job that waited for `fast` waits for this
 # one, which cannot start before every node chunk has passed.
@@ -1801,16 +1804,21 @@ fast_coverage:
     - *reach_helpers
     - orbit_lane_admits fast_coverage || exit 0
     - *reuse_gate
+    # Exactly one blob per coverage chunk in ci/chunks-jobs.yml: a chunk that
+    # stood on an earlier run left none, so its blob is fetched from the job
+    # its reuse verdict names, with the job token; anything missing or extra
+    # fails here, naming the chunk (#2128 addendum). Before the install, so a
+    # gap fails in seconds; as root, before the checkout goes to `node`.
+    - bash scripts/ci/chunk-coverage-blobs.sh
+    - |
+      found="$(find .vitest/blob -maxdepth 1 -type f -name '*.json' | wc -l)"
+      if [ "$found" -ne "$CHUNK_COVERAGE_BLOBS" ]; then
+        echo "fast_coverage: $found coverage blobs in .vitest/blob, expected $CHUNK_COVERAGE_BLOBS (the chunks this job needs)" >&2
+        exit 1
+      fi
     # Vitest and the v8 coverage provider only; see browser_report.
     - pnpm install --frozen-lockfile --ignore-scripts
     - *drop_to_node
-    - |
-      found="$(find .vitest/blob -maxdepth 1 -type f -name '*.json' 2> /dev/null | wc -l)"
-      if [ "$found" -ne "$CHUNK_COVERAGE_BLOBS" ]; then
-        echo "fast_coverage: $found coverage blobs in .vitest/blob, expected $CHUNK_COVERAGE_BLOBS (one per node chunk); a missing one would measure part of the suite" >&2
-        ls -1 .vitest/blob >&2 || true
-        exit 1
-      fi
     # --reporter=dot replaces the test reporters for this run only: progress
     # lines for ~930 files that run nowhere would mean nothing. The coverage
     # reporters are the config's and write coverage/ as before.
