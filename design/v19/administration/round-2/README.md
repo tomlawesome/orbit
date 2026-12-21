@@ -32,4 +32,6 @@ Fixed after looking at the shots: a white border on the amber block, the after d
 
 ## Owner verdicts
 
-None yet.
+2026-12-21, asked "Is this the administration screen to build?" (107a yes, build it as drawn; 107b not yet): "107a".
+
+- **AE, the side list, complete: ratified for building**, desk and phone. Recorded as owner decision 52.
