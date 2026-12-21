@@ -174,7 +174,7 @@ body{background:#04070f}
    shrunk, unless the space above the words is shorter than the glow, and it is
    placed from the screen's size, not the words' measured height, so choosing a
    language does not move it. */
-@media (max-width: 839.98px) and (orientation: portrait){
+@media (max-width: 839.98px) and (orientation: portrait), (max-height: 479.98px) and (orientation: portrait){
   .world>svg,.fall,.first{
     --nf-words:calc(env(safe-area-inset-bottom, 0px) + 22px + var(--p-type-title) * var(--p-type-title-lh) + 14px + .9375rem * 1.4 + 18px + var(--p-hit) + 22px + 15px + 2 * var(--p-hit) + 2px);
     --nf-floor:calc(100cqh - var(--nf-words) - 12px);

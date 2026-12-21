@@ -19,6 +19,10 @@ test's own name, which does not move with the shard.
 
 - 2026-12-14 · !1605 6ee43b1c7 · pipeline 7533 / fast 1/5 (job 89867, retried as 90019) · `Test timed out in 15000ms` on a loaded runner; 2.1 s locally on the same tree. First sighting.
 
+## src/lib/recovery-import-newer-backup-1965.independent.test.ts "recovery import: backup newer than this Orbit (#1965) > a newer backup with several extra entries is refused the same way"
+
+- 2026-12-21 · !1629 ce9a34482 · pipeline 8002 / fast 1/5 (job 95286) · `Test timed out in 15000ms` (16.2 s) on a loaded runner; the file passed alone on the same tree. First sighting. The same file's mismatch test timed out the same way on 2026-12-14 (above).
+
 ## scripts/install.update-resume-consent-2034.test.mjs "a resumed run that fails or is stopped with no yes puts nothing back (#2034, points 1 to 5) > not healthy in time, record `committed` before the run: nothing restored, the record still `started`, the two no lines, exit non-zero; the next run carries on to healthy"
 
 - 2026-12-14 · !1605 6ee43b1c7 · pipeline 7533 / fast 4/5 (job 89870, retried as 90080) · the next run ended `The database did not become healthy within 10 s` (exit 1, expected 0) on a loaded runner; the whole file passed locally on the same tree (62/62). First sighting.
