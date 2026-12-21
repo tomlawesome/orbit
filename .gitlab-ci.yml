@@ -644,9 +644,10 @@ variables:
   #                     supply_chain_source
   #   ci             .gitlab-ci.yml, scripts/ci/, the classifier and the two
   #                  tests that read this file
-  #                  -> fast, fast_checks, fast_docker, fast_coverage, gitleaks,
-  #                     private-details, supply_chain_source, code_scanners,
-  #                     knip_scan
+  #                  -> fast_checks, fast_coverage, gitleaks, private-details,
+  #                     supply_chain_source, code_scanners, knip_scan, and the
+  #                     node and docker chunk jobs (ci/chunks-jobs.yml), which
+  #                     admit themselves with the same lane test (#2128)
   #   no_change      a proven comparison that found no changed path, such
   #                  as a back-merge (#1597)
   #                  -> gitleaks, licence_policy, private-details,
@@ -655,9 +656,11 @@ variables:
   # `gitleaks` and `private-details` are in both and need no call: they start
   # before `classify` and so never see ORBIT_LANE. Membership is
   # unconditional -- a member runs whether or not its own axis would also have
-  # asked for it, which is the point of a lane naming the job. `fast_docker` joined the `ci` lane's membership when
-  # #950 split it out of `fast`, and `fast_checks` when #1831 did: both are the pipeline-definition change's own
-  # coverage, same as before the split. `fast_coverage` (#1933) holds `fast`'s floor check, so it joins with it.
+  # asked for it, which is the point of a lane naming the job. `fast_checks`
+  # joined the `ci` lane when #1831 split it out of `fast`, and `fast_coverage`
+  # (#1933) holds the floor check. `fast` and `fast_docker` are the node and
+  # docker chunk jobs since #2128: their gate (.chunk_scripts in
+  # ci/chunks-jobs.yml) runs node and docker chunks in this lane, not here.
   #
   # One exception, and only for the two builds (#1231 amendment 2 E): where
   # publish_rehearsal runs, its rules set ORBIT_BUILD_FOR_REHEARSAL=true on
@@ -677,7 +680,7 @@ variables:
       nightly_yield:*) echo "skipped: a pipeline on preview or main is running; the nightly yields to it (#1546)"; return 1 ;;
       full:*) return 0 ;;
       ignore_policy:gitleaks | ignore_policy:licence_policy | ignore_policy:private-details | ignore_policy:supply_chain_source) return 0 ;;
-      ci:fast | ci:fast_checks | ci:fast_docker | ci:fast_coverage | ci:gitleaks | ci:private-details | ci:supply_chain_source | ci:code_scanners | ci:knip_scan) return 0 ;;
+      ci:fast_checks | ci:fast_coverage | ci:gitleaks | ci:private-details | ci:supply_chain_source | ci:code_scanners | ci:knip_scan) return 0 ;;
       no_change:gitleaks | no_change:licence_policy | no_change:private-details | no_change:supply_chain_source) return 0 ;;
     esac
     echo "skipped: the ${ORBIT_LANE:-full} lane does not run ${1} (#889)"
@@ -749,11 +752,13 @@ variables:
 
 # What nothing expensive may start before (#898, criterion 2).
 #
-# The acceptance stage used to start beside `fast` and the policy jobs, so a
-# red `fast` still cost a full image build, a browser suite, an installer run
-# and a launcher install before anyone read the first failure. Waiting for
-# `fast` costs nothing extra on a green pipeline and saves the whole
-# acceptance stage on a red one.
+# The acceptance stage used to start beside the tests and the policy jobs, so
+# a red test still cost a full image build, a browser suite, an installer run
+# and a launcher install before anyone read the first failure. Waiting for the
+# tests costs nothing extra on a green pipeline and saves the whole acceptance
+# stage on a red one. Since #2128 the tests are the chunk jobs: the waits name
+# `fast_coverage`, which needs every node chunk that writes coverage, and
+# `test:node:docker`, in place of `fast`, its shards and `fast_docker`.
 #
 # `gitleaks`, `licence_policy` and `supply_chain_source` used to be in this
 # wait too. #923 finding 8 measured them queuing 541-1105 s on the shared
@@ -762,7 +767,7 @@ variables:
 # output. #945 (owner ruling on #923 rec 16b, 2026-09-09) drops them here:
 # `build_image` and `sidecar_images` (both `.needs_gated`) and the six jobs
 # that test the image (`.needs_gated_image`) now wait only on `classify` and
-# `fast`. A red `gitleaks`/`licence_policy`/`supply_chain_source` still fails
+# the tests. A red `gitleaks`/`licence_policy`/`supply_chain_source` still fails
 # the pipeline overall -- none of them is `allow_failure: true` -- it just no
 # longer holds up a job that never reads their result. Accepted risk: a late
 # policy finding can now arrive after the acceptance stage has already
@@ -772,22 +777,18 @@ variables:
 # acceptance-stage failure it also cancelled sibling passes a fix push
 # needed as reuse evidence.
 #
-# The rig jobs (`.needs_rig`) and `integration` (`.needs_gated_with_fast_artifacts`)
-# keep the full wait, unchanged by #945.
+# The rig jobs (`.needs_rig`) keep the full wait, unchanged by #945, and also
+# wait for the integration chunks (`test:integration:*`).
 #
-# `fast_checks` (#1831) is in every wait `fast` is in, and the rig jobs take
-# web/build from it; `fast` no longer publishes one, only its shard blobs
-# (#1933; `fast_coverage` publishes coverage/).
+# `fast_checks` (#1831) is in every wait, and the rig jobs take web/build
+# from it.
 #
-# `fast_docker` (#950) joins every wait `fast` is in: it is the other half of
-# what `fast` used to be, on the coverage and correctness side, so a job that
-# had to wait for `fast` to pass must wait for both halves now, or a red
-# `fast_docker` would stop blocking anything.
+# `test:node:docker` (the old `fast_docker`, #950) is in every wait: it is the
+# Docker half of the unit suite, so a red docker chunk keeps blocking.
 #
-# `fast_coverage` (#1933) joins every wait `fast` is in for the same reason:
-# the coverage floors moved there from `fast`, so a job that had to wait for
-# `fast` to pass must wait for the floors too, or a red floor would stop
-# blocking anything.
+# `fast_coverage` (#1933) is in every wait: it needs every node chunk that
+# writes coverage and holds the floors, so a red node chunk or a red floor
+# blocks what waits on it.
 #
 # `optional: true`, because a pipeline that does not create one of these jobs
 # -- a lane, a future rule -- must skip the wait rather than fail to build.
@@ -809,15 +810,15 @@ variables:
     artifacts: true
     optional: true
 
-# The same wait, for the two jobs that already took `fast`'s artefacts, and
-# that still wait on the policy jobs (#945 did not touch this anchor).
+# The same wait, for the jobs that take `fast_checks`' artefacts, and that
+# still wait on the policy jobs (#945 did not touch this anchor).
 #
 # `artifacts: true` is spelled out rather than left to the default since #1061:
 # `fast_checks` publishes the built web application here, and the rig serves it
 # rather than building its own. A `needs:` that stopped delivering artefacts
 # would not fail — the gate would quietly rebuild — so the delivery says so.
-# `fast` itself is a waiting order only since #1933: its artefacts are now
-# the shards' Vitest blobs (about 20 MB each), which only `fast_coverage` reads.
+# The chunks' Vitest blobs go to `fast_coverage` alone, so every other wait
+# on the tests takes no artefacts.
 .needs_gated_with_fast_artifacts: &needs_gated_with_fast_artifacts
   - job: classify
     artifacts: true
@@ -841,7 +842,7 @@ variables:
     artifacts: true
     optional: true
 
-# The rig jobs: the same set, and they wait for `integration` too (#1615).
+# The rig jobs: the same set, and they wait for the integration chunks too (#1615).
 # Started together on the one `light` host, they slowed integration until its
 # 15-minute limit killed it (pipeline 3494). Optional: a pipeline without
 # integration (a nightly) skips the wait. YAML cannot extend a list, so the
@@ -1827,7 +1828,7 @@ fast_coverage:
 # The static checks, the web build and the render proof, split out of `fast`
 # by phase (#1831, the split the #1620 note set as the trigger). Same rules,
 # wait, checkout and install as `fast`; test-backend.sh runs only its `checks`
-# phase here, and `fast` runs the rest, so every check runs in exactly one.
+# phase here, and the node chunks run the rest, so every check runs in exactly one.
 # It publishes web/build for the rig jobs.
 fast_checks:
   stage: fast

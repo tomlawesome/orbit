@@ -364,7 +364,7 @@ chunks:
     tools: [bash, docker, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
     release: true
     always: false
-  # 67 files, ~7.8 min wall, 2 file(s) unmeasured
+  # 71 files; ~7.8 min wall as measured at 67 files
   "test:node:ci":
     tests:
       paths:
@@ -386,7 +386,6 @@ chunks:
         - "scripts/ci/detect-processor-scope.test.mjs"
         - "scripts/ci/dev-landing-ci.test.mjs"
         - "scripts/ci/ensure-go-toolchain.test.mjs"
-        - "scripts/ci/fast-coverage-blobs.test.mjs"
         - "scripts/ci/fetch-tested-manifest-review-2102.test.mjs"
         - "scripts/ci/fetch-tested-manifest.test.mjs"
         - "scripts/ci/github-await-handoff.test.mjs"

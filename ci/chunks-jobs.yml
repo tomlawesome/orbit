@@ -557,7 +557,6 @@ default:
       scripts/ci/detect-processor-scope.test.mjs
       scripts/ci/dev-landing-ci.test.mjs
       scripts/ci/ensure-go-toolchain.test.mjs
-      scripts/ci/fast-coverage-blobs.test.mjs
       scripts/ci/fetch-tested-manifest-review-2102.test.mjs
       scripts/ci/fetch-tested-manifest.test.mjs
       scripts/ci/github-await-handoff.test.mjs
