@@ -8,11 +8,10 @@ import { jobBlock, jobBlocks, jobNamesOf } from "../test-support/gitlab-ci.mjs";
  * #2041 (spec note 89757): the two release tokens are scoped to the
  * `release-tokens` environment, which only promote_stable names; every other
  * job that runs `pnpm install` either skips lifecycle scripts or runs the
- * install with both tokens stripped. fast, fast_docker and integration are
- * excluded (being replaced by the chunk jobs, #2128); nothing under ci/ is
- * read here.
+ * install with both tokens stripped. The chunk jobs in ci/chunks-jobs.yml
+ * (#2128) are not read here; scripts/ci/chunks-jobs.test.mjs holds their
+ * install line to the same rule.
  */
-const EXCLUDED = new Set(["fast", "fast_docker", "integration"]);
 const blocks = jobBlocks();
 const jobs = jobNamesOf();
 const releasing = readFileSync(new URL("../../docs/releasing.md", import.meta.url), "utf8");
@@ -43,10 +42,10 @@ describe("release-tokens environment (#2041)", () => {
     expect(stripping.some((l) => /-u GHCR_PUBLISH_TOKEN\b/u.test(l) && /-u GITLAB_RELEASE_TOKEN\b/u.test(l))).toBe(true);
   });
 
-  it("every pnpm install outside fast, fast_docker and integration has --ignore-scripts or strips both tokens", () => {
+  it("every pnpm install in .gitlab-ci.yml has --ignore-scripts or strips both tokens", () => {
     const offenders = [];
     for (const [name, body] of blocks) {
-      if (EXCLUDED.has(name) || name === "include") continue;
+      if (name === "include") continue;
       for (const line of body.split("\n")) {
         if (isComment(line) || !/\bpnpm\s+(install|i)\b/u.test(line)) continue;
         if (/--ignore-scripts\b/u.test(line) || STRIP.test(line)) continue;
