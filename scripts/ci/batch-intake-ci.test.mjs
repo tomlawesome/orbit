@@ -55,7 +55,9 @@ const FAST_NEEDS = [...closureOf("fast_coverage", ci)];
 // batch merge request it sees a narrowed run and stops at once.
 // #2128 gate 2: `chunks_inputs_check` runs wherever a chunk runs, so a stale
 // chunk manifest cannot reach a batch unchecked.
-const BATCH_JOBS = [...STATIC_CHECKS, "chunks_inputs_check", "fast_checks", "fast_coverage", ...FAST_NEEDS].sort();
+// #2128: `test_image` too, but only when its Dockerfile changed (the simulated
+// diff matches every path): the change is finished with the digests it pushes.
+const BATCH_JOBS = [...STATIC_CHECKS, "chunks_inputs_check", "fast_checks", "fast_coverage", "test_image", ...FAST_NEEDS].sort();
 
 describe("a merge request into a batch branch (#1720)", () => {
   for (const [event, env] of Object.entries(BATCH_EVENTS)) {

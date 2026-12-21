@@ -201,7 +201,9 @@ workflow:
 # the back-merge rule, the same shape), stops the job there. The target test
 # is repeated so a BATCH_INTAKE set by hand on any other pipeline strips
 # nothing. Kept out: `licence_policy`, everything that builds an image,
-# starts a browser or a service, and `supply_chain_source`.
+# starts a browser or a service, and `supply_chain_source`. One image build
+# has no copy of this rule: `test_image`, which runs only when its Dockerfile
+# changed (#2128).
 .batch_intake_skip: &batch_intake_skip
   if: $BATCH_INTAKE == "true" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME =~ /^batch-[ab]$/
   when: never
@@ -2016,16 +2018,17 @@ chunks_inputs_check:
     - node scripts/ci/chunks-inputs.mjs --check
     - node scripts/ci/chunks-jobs.mjs --check
 
-# The chunk jobs' image (#2128): ci/test-image/Dockerfile, the pinned Node
-# image with jq, poppler-utils and fonts-liberation baked in, so a chunk's
-# tools are fixed by a digest. Built and pushed to this project's registry
-# only when that Dockerfile changes, under a tag naming the Dockerfile's
-# content; the pushed digest is then pinned by hand in
-# scripts/ci/chunks-jobs.template.yml and ci/chunks-jobs.yml regenerated
-# (test-image-digest.txt names it). Not a chunk: an image build (ADOPTING.md,
-# "Not covered by chunks"). Runs only where the docker and integration chunks
-# run (.chunk_rules batch_skip in ci/chunks-jobs.yml), and only when its one
-# input, the Dockerfile, changed.
+# The chunk jobs' images (#2128): ci/test-image/Dockerfile, the pinned Node
+# image with jq, poppler-utils and fonts-liberation baked in (`test`), and the
+# same with the Docker client and Compose plugin for the docker chunks
+# (`test-docker`), so a chunk's tools are fixed by a digest. Built and pushed to
+# this project's registry only when that Dockerfile changes, under tags naming
+# the Dockerfile's content; the pushed digests (test-image-digest.txt, one
+# `<target> <digest>` line each) are then pinned by hand in
+# scripts/ci/chunks-jobs.template.yml and ci/chunks-jobs.yml regenerated. Not a
+# chunk: an image build (ADOPTING.md, "Not covered by chunks"). It has no
+# batch skip, unlike every other image build: the digests are needed on the
+# merge request that changes the Dockerfile, and those go into a batch.
 test_image:
   stage: fast
   extends: .dind
@@ -2033,7 +2036,6 @@ test_image:
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
-    - *batch_intake_skip
     - *hotfix_preview_skip
     - *not_on_main_push
     - *not_scheduled
@@ -2047,11 +2049,17 @@ test_image:
         docker info > /dev/null 2>&1 && break
         sleep 1
       done
-      tag="$CI_REGISTRY_IMAGE/test-image:$(sha256sum ci/test-image/Dockerfile | cut -c1-16)"
+      content="$(sha256sum ci/test-image/Dockerfile | cut -c1-16)"
       printf '%s' "$CI_REGISTRY_PASSWORD" | docker login --username "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
-      docker build --pull --tag "$tag" ci/test-image
-      docker push "$tag"
-      docker image inspect --format '{{index .RepoDigests 0}}' "$tag" | tee test-image-digest.txt
+      : > test-image-digest.txt
+      for target in test test-docker; do
+        tag="$CI_REGISTRY_IMAGE/test-image:$target-$content"
+        docker build --pull --target "$target" --tag "$tag" ci/test-image
+        docker push "$tag"
+        digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$tag")"
+        [ -n "$digest" ] || { echo "no digest for $tag" >&2; exit 1; }
+        echo "$target $digest" | tee -a test-image-digest.txt
+      done
   artifacts:
     paths:
       - test-image-digest.txt

@@ -43,11 +43,12 @@ variables:
   # The cap on Vitest workers in a node chunk, below the lane's CPU count (#1993).
   CHUNK_TEST_WORKERS: "4"
   # PLACEHOLDER until `test_image` (.gitlab-ci.yml) has built
-  # ci/test-image/Dockerfile once: the chunk image below is then still the
-  # plain Node image, and the setup installs jq, poppler-utils and
-  # fonts-liberation at run time. When the build exists, put its digest in
-  # `.chunk`'s image, set this to "true", and the run-time install is gone:
-  # with "true" a missing tool fails the job instead.
+  # ci/test-image/Dockerfile once: until then the chunks run in the plain Node
+  # image and install jq, poppler-utils, fonts-liberation and, for the docker
+  # chunks, the Docker client at run time. When the build exists, put the
+  # `test` digest in `.chunk`'s image and the `test-docker` digest in
+  # `.chunk_docker`'s, and set this to "true": then nothing is installed at run
+  # time, and a missing tool fails the job instead.
   CHUNK_TEST_IMAGE_BUILT: "false"
   # See .gitlab-ci.yml: the checkout is handed to `node`, and git as root in
   # it must still trust it.
@@ -143,7 +144,7 @@ default:
     pnpm config set store-dir .pnpm-store
     if ! command -v jq > /dev/null 2>&1 || ! command -v pdftoppm > /dev/null 2>&1 || [ ! -d /usr/share/fonts/truetype/liberation ]; then
       if [ "$CHUNK_TEST_IMAGE_BUILT" = "true" ]; then
-        echo "the chunk image lacks jq, poppler-utils or fonts-liberation: rebuild ci/test-image/Dockerfile" >&2
+        echo "the chunk image lacks jq, pdftoppm (poppler-utils) or fonts-liberation: rebuild ci/test-image/Dockerfile" >&2
         exit 1
       fi
       # PLACEHOLDER: see CHUNK_TEST_IMAGE_BUILT.
@@ -314,20 +315,25 @@ default:
   before_script:
     - *chunk_gate
     - *chunk_reuse_gate
-    # The Docker client and compose plugin, from Docker's apt repository, as
-    # `.docker_cli` in .gitlab-ci.yml. The `docker` tool's version is in the
-    # chunk's fingerprint.
+    # The Docker client and compose plugin: in the `test-docker` image, or,
+    # until it is built, from Docker's apt repository, as `.docker_cli` in
+    # .gitlab-ci.yml. The `docker` tool's version is in the chunk's fingerprint.
     - |
-      export DEBIAN_FRONTEND=noninteractive
-      . /etc/os-release
-      install -m 0755 -d /etc/apt/keyrings
-      curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
-      chmod a+r /etc/apt/keyrings/docker.asc
-      printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian %s stable\n' \
-        "$VERSION_CODENAME" > /etc/apt/sources.list.d/docker.list
-      apt-get update -qq
-      apt-get install -y -qq --no-install-recommends docker-ce-cli docker-compose-plugin
-      docker compose version
+      if [ "$CHUNK_TEST_IMAGE_BUILT" = "true" ]; then
+        docker compose version || { echo "the chunk image lacks docker or its compose plugin: rebuild ci/test-image/Dockerfile" >&2; exit 1; }
+      else
+        # PLACEHOLDER: see CHUNK_TEST_IMAGE_BUILT.
+        export DEBIAN_FRONTEND=noninteractive
+        . /etc/os-release
+        install -m 0755 -d /etc/apt/keyrings
+        curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+        chmod a+r /etc/apt/keyrings/docker.asc
+        printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian %s stable\n' \
+          "$VERSION_CODENAME" > /etc/apt/sources.list.d/docker.list
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends docker-ce-cli docker-compose-plugin
+        docker compose version
+      fi
       for _ in $(seq 1 60); do
         docker info > /dev/null 2>&1 && break
         sleep 1

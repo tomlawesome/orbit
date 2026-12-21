@@ -802,9 +802,10 @@
       "locations": [
         ".gitlab-ci.yml",
         "ci/chunks-jobs.yml",
+        "ci/test-image/Dockerfile",
         "scripts/ci/chunks-jobs.template.yml"
       ],
-      "reason": "CI Docker-in-Docker service for the image-building jobs; ships nothing to operators. Pinned under an `image:`/`services:` key in .gitlab-ci.yml, which Renovate's gitlabci manager proposes updates for; not watched by sidecar-pins."
+      "reason": "CI Docker-in-Docker service for the image-building jobs, and the source of the Docker client in the docker chunks' test image; ships nothing to operators. Pinned under an `image:`/`services:` key in .gitlab-ci.yml, which Renovate's gitlabci manager proposes updates for; not watched by sidecar-pins."
     },
     {
       "reference": "docker:29.6.2-cli@sha256:be132a9f282288de4afaf63379dff75711fda0147c6b72a9df44e51841402144",
