@@ -176,7 +176,7 @@ describe("archive card: take it with you (#1354)", () => {
     expect(ctl.written).toEqual(WRITTEN);
     expect([ctl.passOut, ctl.passAgain]).toEqual(["", ""]);
     expect(ctl.readyUntil).not.toBe("");
-    expect(wake).toHaveBeenCalledWith(expect.stringContaining("the archive is written · download it before"));
+    expect(wake).toHaveBeenCalledWith(expect.stringContaining("the archive is written · download it before"), { wrap: true });
   });
 
   it("a refusal returns to the form in the server's words, 'not written — ...'", async () => {

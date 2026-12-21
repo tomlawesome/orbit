@@ -59,7 +59,7 @@ const refusalWords = (error) => fileChangedSincePicked(error)
  *   householdId: () => string,
  *   limits: () => import("$lib/data/engine-limits.js").EngineLimits | null,
  *   tabIdPrefix: string,
- *   wake?: (words: string) => void,
+ *   wake?: (words: string, options?: { wrap?: boolean }) => void,
  * }} on
  */
 export function createArchiveController({ householdId, limits, tabIdPrefix, wake = quiet }) {
@@ -266,7 +266,7 @@ export function createArchiveController({ householdId, limits, tabIdPrefix, wake
     outPhase = phase;
     /* The wake only for a job this page saw live, never for one found finished. */
     if (phase === "written" && before && exportLive({ export: before }) && before.id === state.export?.id) {
-      wake(`the archive is written · download it before ${readyUntil}`);
+      wake(`the archive is written · download it before ${readyUntil}`, { wrap: true });
     }
   }
 

@@ -62,7 +62,7 @@ function seen(locator) {
     boxes.push({ l: own.left, r: own.right, t: own.top, b: own.bottom });
     for (let p = /** @type {Element | null} */ (el); p && p !== document.documentElement; p = p.parentElement) {
       const cs = getComputedStyle(p);
-      const clips = (v) => v !== "visible";
+      const clips = (/** @type {string} */ v) => v !== "visible";
       if (clips(cs.overflowX) || clips(cs.overflowY) || cs.clipPath !== "none") {
         const r = p.getBoundingClientRect();
         boxes.push({
@@ -194,7 +194,7 @@ for (const [width, height] of [[390, 844], [320, 640]]) {
       });
       expect(overlap, "the message and the button do not overlap").toBe(false);
       await dismiss.click();
-      await expect(page.locator(".p-wake")).toHaveCount(0);
+      await expect(page.locator(".p-wake.up")).toHaveCount(0);
     });
 
     test(`the archive card's ready line shows all its words and the file name keeps one line with an ellipsis (${width})`, async ({ page }) => {
