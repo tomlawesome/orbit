@@ -31,7 +31,10 @@ const BLOB = ".vitest/blob";
 
 const STUB_CURL = `#!/bin/sh
 printf 'curl' >> "$STUB_LOG"
-for a in "$@"; do printf '\\037%s' "$a" >> "$STUB_LOG"; done
+for a in "$@"; do
+  printf '\\037%s' "$a" >> "$STUB_LOG"
+  case "$a" in @*) cat "\${a#@}" >> "$STUB_LOG.headers"; printf '\\n' >> "$STUB_LOG.headers" ;; esac
+done
 printf '\\n' >> "$STUB_LOG"
 out=""; url=""
 while [ $# -gt 0 ]; do
@@ -120,7 +123,10 @@ describe("chunk-coverage-blobs.sh (#2128 addendum)", () => {
     expect(r.status, r.stderr).toBe(0);
     const calls = curlLog();
     expect(calls).toContain(`${API}/projects/42/jobs/777/artifacts/${BLOB}/test-node-beta.json`);
-    expect(calls).toContain("JOB-TOKEN: job-token-not-real");
+    // The token goes in a header file (curl --header @file), never on curl's
+    // command line, where the process list would show it.
+    expect(calls).not.toContain("job-token-not-real");
+    expect(readFileSync(`${log}.headers`, "utf8")).toContain("JOB-TOKEN: job-token-not-real");
     expect(calls.trim().split("\n")).toHaveLength(1);
     expect(blobs()).toEqual(allSlugs);
     expect(readFileSync(join(root, BLOB, "test-node-alpha.json"), "utf8")).toBe('{"local":"test:node:alpha"}');
