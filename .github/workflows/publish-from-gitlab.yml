@@ -34,9 +34,14 @@ name: Publish the GitLab-tested image to GHCR
 #      predicate type annotation must match what was verified.
 #
 # The mirror push lands within minutes of the merge while the GitLab pipeline
-# takes the best part of an hour, so the first step waits for the handoff. If
+# takes the best part of an hour, so the first job waits for the handoff. If
 # GitLab's pipeline fails, no handoff appears, this fails too and publishes
 # nothing; retry on GitLab, then run this again from the Actions tab.
+#
+# Two jobs (#2130): `wait` holds no lock, so a run waiting for a handoff that
+# never comes delays no other commit's publish; `publish` takes the lock and
+# writes to GHCR. It runs github-await-handoff.sh again, which returns on its
+# first poll because the handoff now exists, and fetches the files itself.
 #
 # The channel tag is `preview` for hotfix branches as well, as the retired
 # GitHub build did: verify_preview and
@@ -58,13 +63,6 @@ on:
       - "hotfix/**"
   workflow_dispatch: {}
 
-concurrency:
-  group: publish-from-gitlab-${{ github.ref }}
-  # Never cancel: every merge deserves its own published digest. A slower run
-  # for an older commit still publishes its sha- tag; it only moves the channel
-  # tag if that commit is still the head of the branch (checked below).
-  cancel-in-progress: false
-
 permissions:
   contents: read
 
@@ -77,10 +75,46 @@ env:
   THROWAWAY_IMAGE: 127.0.0.1:5000/ai/orbit
 
 jobs:
+  wait:
+    name: Wait for GitLab's handoff
+    runs-on: ubuntu-latest
+    # No lock here: waiting up to ORBIT_WAIT_MINUTES (120 by default) for an
+    # outside event must not hold up another commit's publish (#2130).
+    timeout-minutes: 150
+    permissions:
+      # Read only, as at the top: see the header (#1107, 21a).
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Wait for GitLab's handoff and check it
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_HANDOFF_REPO: ${{ github.repository_owner }}/orbit-handoff
+          ORBIT_COMMIT: ${{ github.sha }}
+          ORBIT_REF: ${{ github.ref_name }}
+          ORBIT_FETCH_IMAGE: "1"
+        run: bash scripts/ci/github-await-handoff.sh
+
   publish:
     name: Copy tested digest to GHCR
+    needs: wait
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    # The lock covers only the GHCR writes: the wait for the handoff is in the
+    # `wait` job above, outside it. Never cancel: every merge deserves its own
+    # published digest. A slower run for an older commit still publishes its
+    # sha- tag; it moves the channel tag only if its commit is still the head
+    # of the branch or has the head's tree (checked just before the tag moves,
+    # inside the lock).
+    concurrency:
+      group: publish-from-gitlab-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       # Read only, as at the top: see the header (#1107, 21a).
       contents: read
@@ -90,10 +124,9 @@ jobs:
     outputs:
       # Space-separated, same value the "Decide which tags this commit may
       # take" step below computes: "sha-<sha>" alone, or "sha-<sha> preview"
-      # when this commit is still the branch head and the channel tag moved.
-      # verify_bootstrap reads this to know whether there is a freshly moved
-      # channel tag worth re-proving, rather than re-running on every commit
-      # that only got a sha- tag.
+      # when this commit may move the channel tag. verify_bootstrap reads this
+      # to know whether there is a freshly moved channel tag worth re-proving,
+      # rather than re-running on every commit that only got a sha- tag.
       tags: ${{ steps.tags.outputs.list }}
 
     steps:
@@ -102,7 +135,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Wait for GitLab's handoff and check it
+      # Same script as in `wait`. The handoff exists by now, so it returns on
+      # its first poll; it fetches the files again because jobs share none.
+      - name: Load GitLab's handoff and check it
         id: evidence
         env:
           GH_TOKEN: ${{ github.token }}
@@ -167,22 +202,6 @@ jobs:
           # to this path (D-S6 43a, #1848). No handed-off file is trusted.
           ORBIT_SBOM_OUT: .orbit-supply-chain/image.spdx.json
         run: bash scripts/ci/verify-validation-evidence.sh
-
-      # Only the newest commit on the branch may own the channel tag. This run
-      # could be for an older commit if two merges landed within an hour.
-      - name: Decide which tags this commit may take
-        id: tags
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          head="$(gh api "repos/${GITHUB_REPOSITORY}/branches/${GITHUB_REF_NAME}" --jq '.commit.sha')"
-          tags="sha-${GITHUB_SHA}"
-          if [[ "${head}" == "${GITHUB_SHA}" ]]; then
-            tags="${tags} preview"
-          else
-            printf '%s is no longer the head of %s (now %s); publishing only the sha- tag.\n' "${GITHUB_SHA}" "${GITHUB_REF_NAME}" "${head}"
-          fi
-          printf 'list=%s\n' "${tags}" >> "${GITHUB_OUTPUT}"
 
       - name: Log in to GHCR
         env:
@@ -375,8 +394,18 @@ jobs:
           ORBIT_IMAGE="${REGISTRY}/${IMAGE_NAME,,}"
           bash scripts/ci/verify-validation-evidence.sh
 
+      # Only the newest commit on the branch may own the channel tag; so may a
+      # commit whose tree equals the head's (a back-merge that changed no
+      # file). Checked here, inside the lock, right before the tag moves.
+      - name: Decide which tags this commit may take
+        id: tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORBIT_CHANNEL: preview
+        run: bash scripts/ci/github-channel-tags.sh
+
       # Only now the channel tag, if this commit may take it (the "Decide
-      # which tags" step): registry-side, by digest, so no bytes move and it
+      # which tags" step above): registry-side, by digest, so no bytes move and it
       # can only name the image whose attestation was just found on GHCR.
       - name: Move the channel tag
         env:
@@ -479,7 +508,8 @@ jobs:
     #
     # Gated on needs.publish.outputs.tags containing "preview" rather than
     # needs.publish.result alone: a run for a commit that lost the race to be
-    # branch head (see "Decide which tags this commit may take" above)
+    # branch head (see "Decide which tags this commit may take" above, in the
+    # `publish` job)
     # published only its sha- tag and left the channel tag untouched, so
     # there is nothing this commit's publish changed for the harness to
     # re-prove.

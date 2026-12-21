@@ -37,16 +37,85 @@ const recordScript = readFileSync(
   new URL("./ci/gitlab-record-tested-image.sh", import.meta.url),
   "utf8",
 ).replaceAll("\r\n", "\n");
+/*
+ * #2130: jobs are cut from the text by their two-space key, because the
+ * workflow's job names are not fixed by the issue. The wait job is the one that
+ * runs github-await-handoff.sh; the locked job is the one that runs `crane copy`.
+ */
+function split() {
+  const body = workflow.slice(workflow.indexOf("\njobs:\n") + "\njobs:\n".length);
+  const jobs = body
+    .split(/\n(?=  [A-Za-z_][\w-]*:\n)/u)
+    .map((text) => ({ name: /^\s*([\w-]+):/u.exec(text)[1], text }));
+  const wait = jobs.find((job) => job.text.includes("bash scripts/ci/github-await-handoff.sh"));
+  const locked = jobs.find((job) => job.text.includes('crane copy "${SOURCE}"'));
+  const verify = jobs.find((job) => job.name === "verify_bootstrap");
+  expect(wait, "a job that waits for the handoff").toBeDefined();
+  expect(locked, "a job that copies to GHCR").toBeDefined();
+  expect(verify, "verify_bootstrap").toBeDefined();
+  return { jobs, wait, locked, verify };
+}
+const needsOf = (job) => {
+  const match = /\n    needs:[ \t]*(.*)\n((?:      - .*\n)*)/u.exec(`${job.text}\n`);
+  if (!match) return [];
+  return `${match[1]} ${match[2]}`.replace(/[[\],-]/gu, " ").trim().split(/\s+/u).filter(Boolean);
+};
+
+describe("publish-from-gitlab workflow", () => {
+  it("waits for the handoff outside any concurrency group (#2130)", () => {
+    const { wait, locked } = split();
+    expect(wait.name).not.toBe(locked.name);
+    expect(wait.text).not.toContain("concurrency:");
+    expect(wait.text).not.toContain("crane copy");
+    expect(wait.text).not.toContain("packages: write");
+    expect(wait.text).not.toContain("id-token: write");
+    expect(wait.text).not.toContain("attestations: write");
+    expect(locked.text).toContain("id: evidence");
+    expect(wait.text).toContain("ORBIT_REF: ${{ github.ref_name }}");
+  });
+
+  it("has no workflow-level concurrency group left (#2130)", () => {
+    const header = workflow.slice(0, workflow.indexOf("\njobs:\n"));
+    expect(header).not.toMatch(/^concurrency:/mu);
+    expect(header).not.toContain("cancel-in-progress");
+  });
+
+  it("holds publish-from-gitlab-<ref>, never cancelling, in the GHCR-writing job that needs the wait job (#2130)", () => {
+    const { wait, locked } = split();
+    expect(locked.text).toMatch(/\n    concurrency:\n/u);
+    expect(locked.text).toContain("group: publish-from-gitlab-${{ github.ref }}");
+    expect(locked.text).toContain("cancel-in-progress: false");
+    expect(needsOf(locked)).toContain(wait.name);
+    for (const step of ["Copy the exact tested digest", "Move the channel tag", "Attest published image provenance", "Record published image"]) {
+      expect(locked.text, step).toContain(`- name: ${step}`);
+      expect(wait.text, step).not.toContain(`- name: ${step}`);
+    }
+  });
+
+  it("keeps the wait limit of 120 minutes and the existing give-up message (#2130)", () => {
+    expect(awaitScript).toMatch(/ORBIT_WAIT_MINUTES:-120\}/u);
+    expect(awaitScript).toContain("gave up");
+  });
+
+  it("runs verify_bootstrap only after a publish that moved the channel tag (#2130)", () => {
+    const { locked, verify } = split();
+    expect(needsOf(verify)).toContain(locked.name);
+    expect(verify.text).toMatch(/\n    if: success\(\) && contains\(needs\.\w+\.outputs\.tags, 'preview'\)\n/u);
+    expect(verify.text).toContain(`contains(needs.${locked.name}.outputs.tags, 'preview')`);
+    // The locked job exports the list the script wrote.
+    expect(locked.text).toMatch(/\n    outputs:\n(?:.*\n)*?      tags: \$\{\{ steps\.tags\.outputs\.list \}\}\n/u);
+  });
+});
+
 describe("publish-from-gitlab workflow", () => {
   it("runs for the mirror's preview and hotfix pushes and never cancels one", () => {
-    const trigger = workflow.slice(workflow.indexOf("\non:\n"), workflow.indexOf("\nconcurrency:\n"));
+    const trigger = workflow.slice(workflow.indexOf("\non:\n"), workflow.indexOf("\npermissions:\n"));
     expect(trigger).toContain("      - preview\n");
     expect(trigger).toContain('      - "hotfix/**"\n');
     expect(trigger).not.toContain("      - dev\n");
     expect(trigger).not.toContain("      - main\n");
     expect(trigger).not.toContain("pull_request");
     expect(trigger).toContain("workflow_dispatch:");
-    expect(workflow).toContain("cancel-in-progress: false");
   });
 
   it("copies the recorded digest without building anything", () => {
@@ -142,14 +211,23 @@ describe("publish-from-gitlab workflow", () => {
     expect(steps[copy]).not.toContain("steps.tags.outputs.list");
   });
 
-  it("gives the channel tag only to the current head of the branch", () => {
-    const tags = workflow.slice(
-      workflow.indexOf("- name: Decide which tags this commit may take"),
-      workflow.indexOf("- name: Copy the exact tested digest"),
-    );
-    expect(tags).toContain('tags="sha-${GITHUB_SHA}"');
-    expect(tags).toContain('if [[ "${head}" == "${GITHUB_SHA}" ]]');
-    expect(tags).toContain('tags="${tags} preview"');
+  it("hands the channel-tag decision to scripts/ci/github-channel-tags.sh, inside the locked job (#2130)", () => {
+    const { locked } = split();
+    const steps = locked.text.split(/\n(?=      - name:)/u);
+    const decide = steps.findIndex((step) => step.includes("bash scripts/ci/github-channel-tags.sh"));
+    expect(decide, "a step in the locked job that runs the script").toBeGreaterThanOrEqual(0);
+    // Right before the tag moves: after GitLab's evidence is proven on GHCR.
+    const arrival = steps.findIndex((step) => /- name: Verify GitLab's evidence arrived on GHCR/u.test(step));
+    const move = steps.findIndex((step) => /- name: Move the channel tag/u.test(step));
+    expect(arrival).toBeGreaterThanOrEqual(0);
+    expect(move).toBeGreaterThan(decide);
+    expect(decide).toBeGreaterThan(arrival);
+    expect(steps[decide]).toMatch(/\bid: tags\b/u);
+    expect(steps[decide]).toContain("GH_TOKEN: ${{ github.token }}");
+    expect(steps[move]).toContain("TAGS: ${{ steps.tags.outputs.list }}");
+    // The inline decision is gone from the workflow.
+    expect(workflow).not.toContain('tags="sha-${GITHUB_SHA}"');
+    expect(workflow).not.toContain("no longer the head of");
     expect(workflow).not.toContain("type=raw,value=");
   });
 

@@ -549,6 +549,14 @@ it, and each file must be under 2 GiB. Trust stays in the key:
   attestations are copied to GHCR with the validation ones, and the GHCR
   check demands them. Digests attested before 43a have no SBOM attestation,
   so GitHub refuses to publish them: re-validate them on GitLab.
+  The wait is its own job (`wait`), outside the `publish-from-gitlab-<ref>`
+  concurrency group, so a run whose handoff never comes (the wait gives up
+  after 120 minutes) delays no other commit's publish (#2130). The `publish`
+  job holds the group, never cancelling, and covers only the GHCR writes; it
+  loads the handoff itself. Just before the channel tag moves,
+  `scripts/ci/github-channel-tags.sh` gives `:preview` to a commit that is the
+  branch head or has the head's tree (a back-merge that changed no file); a
+  different head tree gets the `sha-` tag only, with a workflow warning.
 - `release-on-tag.yml` takes the launcher archives, manifest and `.sig` from
   the same handoff release, read-only, and runs every check it ran before.
 - `countersign.yml` verifies GitLab's attestation on GHCR, where the publish
