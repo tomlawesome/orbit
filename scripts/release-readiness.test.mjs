@@ -406,7 +406,8 @@ describe("no secret value in any message", () => {
 // A gate job that printed `skipped: ...` exits 0 and shows as success, but is
 // no evidence; its log, read at GET /jobs/<id>/trace, says so.
 describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
-  const GATES = ["screens_chromium", "smoke", "fast 1/5", "fast 2/5", "fast_coverage"];
+  const GATES = ["screens_chromium", "smoke", ...FAST_GATES];
+  const CHUNK = FAST_GATES[1]; // a node chunk job, not fast_coverage
   const SYSTEM_SKIP = "skipped: no system-risk change, and this is neither a delivery push nor the promotion gate";
   const LANE_SKIP = "skipped: nightly_idle";
   const OK_LOG = "Running with the runner\nall good\nCleaning up\n";
@@ -542,8 +543,8 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
     expect(check.ok).toBe(true);
   });
 
-  it("stops the fast gates counting for a pipeline when one shard of fast skipped", async () => {
-    const skippedShard = { id: 400, jobs: gates({ "fast 2/5": { log: `${OK_LOG}${LANE_SKIP}\n` } }) };
+  it("stops the fast gates counting for a pipeline when one node chunk skipped", async () => {
+    const skippedShard = { id: 400, jobs: gates({ [CHUNK]: { log: `${OK_LOG}${LANE_SKIP}\n` } }) };
     await serve([skippedShard, passingRun(300)]);
     const { evidence } = await lookup();
     expect(evidence.fast.pipeline.id).toBe(300);
@@ -605,10 +606,10 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
 
     it("passes over a pipeline when a stderr-stream (E) line says skipped", async () => {
       const log = `${stamped("Running with the runner", "00O")}\n${stamped("skipped: nightly_idle", "01E")}\n`;
-      await serve([{ id: 400, jobs: gates({ "fast 2/5": { log } }) }, passingRun(300)]);
+      await serve([{ id: 400, jobs: gates({ [CHUNK]: { log } }) }, passingRun(300)]);
       const { evidence, stderr } = await lookup();
       expect(evidence.fast.pipeline.id).toBe(300);
-      expect(stderr).toContain("pipeline 400 passed over for fast and fast_coverage: fast 2/5 skipped itself");
+      expect(stderr).toContain(`pipeline 400 passed over for ${FAST_GATES.slice(0, -1).join(", ")} and fast_coverage: ${CHUNK} skipped itself`);
     });
 
     it("still counts a job whose timestamped log merely has 'skipped:' later in a line", async () => {
@@ -682,10 +683,10 @@ describe("slowGates lookup: a skipped gate job is not evidence (#2124)", () => {
       expect(result.message).toContain(`${gate} is failed`);
     });
 
-    it("stays red when one fast shard failed with allow_failure true (only the browser gates have a quarantine exit)", async () => {
-      const result = await checkFor({ "fast 2/5": quarantined });
+    it("stays red when one node chunk failed with allow_failure true (only the browser gates have a quarantine exit)", async () => {
+      const result = await checkFor({ [CHUNK]: quarantined });
       expect(result.ok).toBe(false);
-      expect(result.message).toContain("fast is failed");
+      expect(result.message).toContain(`${CHUNK} is failed`);
     });
 
     it("does not report a rig_* job that failed with allow_failure true", async () => {

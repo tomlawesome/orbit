@@ -134,7 +134,7 @@ const NAMED_NOT_READ = [
       "scripts/release-readiness-lookups.test.mjs:1077",
       "scripts/release-readiness-lookups.test.mjs:1078",
       "scripts/release-readiness-lookups.test.mjs:1090",
-      "scripts/release-readiness.test.mjs:714",
+      "scripts/release-readiness.test.mjs:715",
     ],
     reason: "named in comments and test titles, and used as a sample path in test input strings; the report writes sighting text for it but nothing opens it",
   },
