@@ -46,13 +46,13 @@ const BASE = {
   "docs/orphan.md": "named by nothing\n",
 };
 
-function manifest(inputsByChunk) {
+function manifest(inputsByChunk, testsByChunk = {}) {
   const chunk = (name, test) => {
     const ins = inputsByChunk?.[name];
     const block = ins ? ins.map((p) => `        - "${p}"`).join("\n") : "";
     return `  "${name}":
     tests:
-      paths: ["${test}"]
+      paths: [${(testsByChunk[name] ?? [test]).map((t) => `"${t}"`).join(", ")}]
     inputs:
       paths:${ins && ins.length ? "\n" + block : " []"}
     tools: [node]
@@ -515,51 +515,152 @@ describe("17. code anywhere", () => {
   });
 });
 
-describe("18. CI files", () => {
-  const CI = {
-    ".gitlab-ci.yml": "include:\n  - local: ci/chunks-jobs.yml\n  - local: ci/absent.yml\nstages: [fast]\n",
-    "ci/chunks-jobs.yml": "# generated\n",
-    "scripts/ci/chunks-jobs.template.yml": "script:\n  - bash scripts/ci/step.sh\n  - bash scripts/ci/gone.sh\n  - node scripts/ci/chunks-jobs.mjs\n",
-    "scripts/ci/chunks-jobs.mjs": "export {};\n",
-    "scripts/ci/step.sh": "#!/bin/sh\nnode scripts/ci/step-dep.mjs\n",
-    "scripts/ci/step-dep.mjs": 'import "../../lib/deep.mjs";\n',
-    "lib/deep.mjs": "export {};\n",
-    "scripts/ci/unnamed.sh": "#!/bin/sh\n",
-  };
-  for (const chunk of ["chunk-a", "chunk-b"]) {
-    it(`${chunk} lists .gitlab-ci.yml, the included file, the template and the generator`, () => {
-      const i = generate(fixture(CI), chunk);
-      for (const p of [".gitlab-ci.yml", "ci/chunks-jobs.yml", "scripts/ci/chunks-jobs.template.yml", "scripts/ci/chunks-jobs.mjs"]) {
-        expect(i, p).toContain(p);
-      }
-    });
-    it(`${chunk} lists a script the template names, followed`, () => {
-      const i = generate(fixture(CI), chunk);
-      expect(i).toContain("scripts/ci/step.sh");
-      expect(i).toContain("scripts/ci/step-dep.mjs");
-      expect(i).toContain("lib/deep.mjs");
-    });
-    it(`${chunk} does not list the manifest, an absent include, an absent script or an unnamed script`, () => {
-      const i = generate(fixture(CI), chunk);
-      for (const p of ["ci/chunks-manifest.yml", "ci/absent.yml", "scripts/ci/gone.sh", "scripts/ci/unnamed.sh"]) {
-        expect(i, p).not.toContain(p);
+describe("18. scripts a chunk's job runs", () => {
+  const script = (n, dep = `lib/${n}-lib.mjs`) => ({
+    [`scripts/ci/${n}.mjs`]: `import "../../${dep}";\n`,
+    [dep]: "export {};\n",
+  });
+  const SCRIPTS = Object.assign({}, ...["own", "t1", "t2", "l1", "l2", "anch", "ref", "dflt", "var", "only-b", "ycomment", "scomment"].map((n) => script(n)));
+  const job = (n) => `bash scripts/ci/${n}.mjs`.replace("bash", "node");
+  /** A jobs file: `top` first, then one entry per chunk. */
+  const jobs = (aEntry, bEntry = '  script:\n    - node scripts/ci/only-b.mjs\n', top = "") =>
+    `# generated\n${top}\n"chunk-a":\n${aEntry}\n"chunk-b":\n${bEntry}`;
+  const withJobs = (text, extra = {}) => ({ ...SCRIPTS, "ci/chunks-jobs.yml": text, ...extra });
+  const own = `  script:\n    - ${job("own")}\n`;
+
+  const FOLLOWED = [
+    ["a script named in the chunk's own script:", jobs(own), "own"],
+    [
+      "a script from a template named by extends (string)",
+      jobs("  extends: .t1\n", undefined, `.t1:\n  script:\n    - ${job("t1")}\n`),
+      "t1",
+    ],
+    [
+      "a script from a template two levels up through extends",
+      jobs("  extends: .mid\n", undefined, `.mid:\n  extends: .base\n.base:\n  script:\n    - ${job("t2")}\n`),
+      "t2",
+    ],
+    [
+      "scripts from templates named by an extends list",
+      jobs("  extends: [.p, .q]\n", undefined, `.p:\n  script:\n    - ${job("l1")}\n.q:\n  before_script:\n    - ${job("l2")}\n`),
+      "l1",
+      "l2",
+    ],
+    [
+      "a script from an extends list of two levels, written as a block list",
+      jobs("  extends:\n    - .p\n", undefined, `.p:\n  extends:\n    - .q\n.q:\n  script:\n    - ${job("t2")}\n`),
+      "t2",
+    ],
+    [
+      "a script from a YAML anchor and its alias",
+      jobs("  script: *anch\n", undefined, `.defs:\n  steps: &anch\n    - ${job("anch")}\n`),
+      "anch",
+    ],
+    [
+      "a script from !reference",
+      jobs("  script:\n    - !reference [.shared, script]\n", undefined, `.shared:\n  script:\n    - ${job("ref")}\n`),
+      "ref",
+    ],
+    [
+      "a script from default: before_script",
+      jobs(own, undefined, `default:\n  before_script:\n    - ${job("dflt")}\n`),
+      "dflt",
+    ],
+    [
+      "a script from top-level variables",
+      jobs(own, undefined, `variables:\n  SETUP_CMD: "${job("var")}"\n`),
+      "var",
+    ],
+  ];
+  for (const [title, text, ...names] of FOLLOWED) {
+    it(`lists ${title}, followed through its imports`, () => {
+      const i = generate(fixture(withJobs(text)));
+      for (const n of names) {
+        expect(i, n).toContain(`scripts/ci/${n}.mjs`);
+        expect(i, n).toContain(`lib/${n}-lib.mjs`);
       }
     });
   }
-  it("a repository without these files is not an error and lists none of them", () => {
-    const i = generate(fixture());
-    for (const p of [".gitlab-ci.yml", "ci/chunks-jobs.yml", "scripts/ci/chunks-jobs.template.yml"]) expect(i).not.toContain(p);
+  it("a script only chunk-b's job names is not in chunk-a's inputs, and is in chunk-b's", () => {
+    const root = fixture(withJobs(jobs(own)));
+    expect(generate(root, "chunk-a")).not.toContain("scripts/ci/only-b.mjs");
+    expect(generate(root, "chunk-a")).not.toContain("lib/only-b-lib.mjs");
+    expect(inputsOf(root, "chunk-b")).toContain("scripts/ci/only-b.mjs");
+    expect(inputsOf(root, "chunk-b")).not.toContain("scripts/ci/own.mjs");
   });
-  it("a repository with only .gitlab-ci.yml lists just that file of the set", () => {
-    const i = generate(fixture({ ".gitlab-ci.yml": "stages: [fast]\n" }));
-    expect(i).toContain(".gitlab-ci.yml");
-    expect(i).not.toContain("scripts/ci/chunks-jobs.mjs");
+  it("a script named only on a YAML comment line is not listed", () => {
+    const text = jobs(`  script:\n    - ${job("own")}\n    # ${job("ycomment")}\n`);
+    const i = generate(fixture(withJobs(text)));
+    expect(i).toContain("scripts/ci/own.mjs");
+    expect(i).not.toContain("scripts/ci/ycomment.mjs");
   });
-  it("--check exits 1 naming the CI file when it is dropped from a chunk", () => {
-    expectCheckCatches(CI, "ci/chunks-jobs.yml");
+  it("a script named only on a shell comment line inside a block is not listed", () => {
+    const text = jobs(`  script:\n    - |\n      # ${job("scomment")}\n      ${job("own")}\n`);
+    const i = generate(fixture(withJobs(text)));
+    expect(i).toContain("scripts/ci/own.mjs");
+    expect(i).not.toContain("scripts/ci/scomment.mjs");
   });
-  it("--check exits 1 naming a script the template names when it is dropped", () => {
-    expectCheckCatches(CI, "scripts/ci/step-dep.mjs");
+  const FOUR = {
+    ".gitlab-ci.yml": "stages: [fast]\n",
+    "ci/chunks-jobs.yml": jobs(own),
+    "scripts/ci/chunks-jobs.template.yml": "script:\n  - echo hi\n",
+    "scripts/ci/chunks-jobs.mjs": "export {};\n",
+  };
+  it("lists none of .gitlab-ci.yml, the jobs file, the template or the generator by default", () => {
+    for (const chunk of ["chunk-a", "chunk-b"]) {
+      const i = generate(fixture({ ...SCRIPTS, ...FOUR }), chunk);
+      for (const p of Object.keys(FOUR)) expect(i, `${chunk} ${p}`).not.toContain(p);
+    }
+  });
+  for (const p of Object.keys(FOUR)) {
+    it(`a chunk whose test reads ${p} lists it, the other chunk does not`, () => {
+      const root = fixture({ ...SCRIPTS, ...FOUR, "src/a.test.ts": aTest(`readFileSync("${p}");`) });
+      expect(generate(root, "chunk-a")).toContain(p);
+      expect(inputsOf(root, "chunk-b")).not.toContain(p);
+    });
+  }
+  it("a repository without a jobs file adds nothing and is not an error", () => {
+    const i = generate(fixture(SCRIPTS));
+    expect(i.filter((p) => p.startsWith("scripts/ci/") || p.startsWith("lib/"))).toEqual([]);
+  });
+  it("a jobs file with no entry for the chunk adds nothing for it and is not an error", () => {
+    const root = fixture(withJobs(`# generated\n"chunk-b":\n  script:\n    - ${job("only-b")}\n`));
+    const i = generate(root, "chunk-a");
+    expect(i.filter((p) => p.startsWith("scripts/ci/") || p.startsWith("lib/"))).toEqual([]);
+    expect(inputsOf(root, "chunk-b")).toContain("scripts/ci/only-b.mjs");
+  });
+  it("a script the job names that is not tracked is not an error and is not listed", () => {
+    const i = generate(fixture(withJobs(jobs(`  script:\n    - ${job("own")}\n    - node scripts/ci/gone.mjs\n`))));
+    expect(i).toContain("scripts/ci/own.mjs");
+    expect(i).not.toContain("scripts/ci/gone.mjs");
+  });
+  it("adding a test file to chunk-a leaves chunk-b's inputs identical", () => {
+    const files = withJobs(jobs(`  script:\n    - ${job("own")}\n    - npx vitest run src/a.test.ts\n`));
+    const root = fixture(files);
+    generate(root);
+    const before = inputsOf(root, "chunk-b");
+    expect(before).toContain("scripts/ci/only-b.mjs");
+    writeFileSync(join(root, "src/c.test.ts"), 'import { it } from "vitest";\nit("c", () => {});\n');
+    writeFileSync(join(root, "ci/chunks-manifest.yml"), manifest({}, { "chunk-a": ["src/a.test.ts", "src/c.test.ts"] }));
+    writeFileSync(join(root, "ci/chunks-jobs.yml"), jobs(`  script:\n    - ${job("own")}\n    - npx vitest run src/a.test.ts src/c.test.ts\n`));
+    spawnSync("/usr/bin/git", ["add", "-A"], { cwd: root });
+    generate(root);
+    expect(inputsOf(root, "chunk-b")).toEqual(before);
+  });
+  it("--why names the chain for a job script", () => {
+    const root = fixture(withJobs(jobs(own)));
+    generate(root);
+    const r = run(root, "--why", "lib/own-lib.mjs");
+    expect(r.code, r.both).toBe(0);
+    expect(r.out).toContain("chunk-a");
+    expect(r.out).toContain("scripts/ci/own.mjs -> lib/own-lib.mjs");
+    expect(r.out).not.toContain("chunk-b");
+  });
+  it("--check exits 1 naming a job script dropped from the manifest", () => {
+    expectCheckCatches(withJobs(jobs(own)), "scripts/ci/own.mjs");
+  });
+  it("--check exits 1 naming what a job script imports when it is dropped", () => {
+    expectCheckCatches(withJobs(jobs(own)), "lib/own-lib.mjs");
   });
 });
 
@@ -639,15 +740,17 @@ describe("--why for a path each rule adds", () => {
       ["src/a.test.ts", "tools/run.mjs"],
     );
   });
-  it("rule 18 (a CI file, for every chunk)", () => {
-    const root = fixture({ ".gitlab-ci.yml": "stages: [fast]\n" });
+  it("rule 18 (a script a job runs)", () => {
+    const root = fixture({
+      "ci/chunks-jobs.yml": '"chunk-a":\n  script:\n    - node scripts/ci/own.mjs\n',
+      "scripts/ci/own.mjs": "export {};\n",
+    });
     generate(root);
-    const r = run(root, "--why", ".gitlab-ci.yml");
+    const r = run(root, "--why", "scripts/ci/own.mjs");
     expect(r.code, r.both).toBe(0);
     expect(r.out).toContain("chunk-a");
-    expect(r.out).toContain("chunk-b");
-  });
-});
+    expect(r.out).not.toContain("chunk-b");
+  });});
 
 describe("no over-reach", () => {
   const KITCHEN = {
@@ -690,7 +793,7 @@ describe("no over-reach", () => {
     }
   });
   it("two runs on the new rules give a byte-identical manifest", () => {
-    const root = fixture({ ...KITCHEN, ".gitlab-ci.yml": "stages: [fast]\n" });
+    const root = fixture({ ...KITCHEN, "ci/chunks-jobs.yml": '"chunk-a":\n  script:\n    - node scripts/x.mjs\n' });
     generate(root);
     const first = readFileSync(join(root, "ci/chunks-manifest.yml"), "utf8");
     generate(root);
