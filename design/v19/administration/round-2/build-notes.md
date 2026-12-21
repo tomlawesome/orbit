@@ -53,3 +53,14 @@ server doesn't give. Settled with the design, so the build invents nothing. The 
   "Tried again, still no answer." after a second failure. Names: Systems, Mailbox, Sending, Largest message,
   Document jobs, Largest document, Exports kept, Services, Public contact, Version, Key change, Encrypted
   details, Recovery bundle. Key change, Encrypted details and Recovery bundle say it in the problems block.
+
+## Settled after the tests were written
+
+- **A disabled person's action** is titled as drawn: "Let them sign in again".
+- **A service that isn't healthy**, under "Needs you": "<Service> isn't working" when it is down, "<Service> needs a
+  look" for a warning. The service's own detail is the second line. It comes after the other rows of the same
+  severity; red always comes before amber.
+- **Exports kept, by default:** "The default", or "Set by an admin. The default is 2 for each system, 10 GB in all,
+  for 6 hours." The figures come from the server.
+- **Someone linked only to a provider that was removed** has joined, so they never read "hasn't joined yet" and
+  the server leaves `setupLinkEndsAt` out for them. The field is for people who have never had a way to sign in.
