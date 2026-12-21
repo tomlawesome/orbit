@@ -46,4 +46,8 @@ Scenes, by `#name`: rest, person, disable, invite, many, trouble, mail, document
 
 ## Owner verdicts
 
-None yet.
+2026-12-21, asked which layout to take forward (106a side list, 106b one list that opens in place, 106c one page and a side panel): "106a".
+
+- **AC, a side list: accepted.** Round 2 carries `ac.html`, `shared.css` and `shared.js` forward as they are and adds the parts not drawn yet.
+- AB, one list that opens in place: dropped. Nothing left to carry.
+- AD, one page and a side panel: dropped. Nothing left to carry.
