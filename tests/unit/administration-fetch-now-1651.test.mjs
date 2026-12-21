@@ -3,11 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /*
- * #1651, with the ratified override from design/v19/mail-setup/round-1/
- * j-one-card.html and note 54742: the button's words are `fetch now`, it is
- * the FIRST button of the Mailbox half's button row on the one Mail card,
- * before `change mailbox…`, not beside the poll interval. Source text, like
- * administration-mail-card-1629.test.mjs. The wire is
+ * #1651: `fetch now` asks for a mailbox check at once. The button, its place
+ * and its press are mounted in administration-mail-2131.test.mjs. Source text
+ * here: the page and the modules beside it, read together. The wire is
  * `{ action: "fetch_now" }` on /api/admin/mailbox.
  *
  * Words chosen here for the three refusals (the builder keeps them):
@@ -16,8 +14,6 @@ import { describe, expect, it } from "vitest";
  * L3); the counts and reasons stay in the imap.ingestion log event.
  */
 const dir = new URL("../../web/src/routes/administration/", import.meta.url);
-const page = readFileSync(new URL("+page.svelte", dir), "utf8");
-const pocket = readFileSync(new URL("pocket.svelte", dir), "utf8");
 const all = readdirSync(dir)
   .filter((name) => /\.(svelte|js)$/u.test(name) && !name.includes("server"))
   .map((name) => readFileSync(new URL(name, dir), "utf8"))
@@ -25,54 +21,11 @@ const all = readdirSync(dir)
 const flat = all.replace(/\s+/gu, " ");
 const tick = "(?:'|’|&rsquo;|&#39;)";
 
-const label = /(?:>\s*|["'`]\s*)fetch now\s*(?:<|["'`])/u;
-
-/** The whole <button …> element text that carries the `fetch now` label. */
-function fetchButton(text) {
-  const at = text.search(label);
-  if (at < 0) return null;
-  const start = text.lastIndexOf("<button", at);
-  return { start, at, open: text.slice(start, at + 20) };
-}
-
 describe("the fetch now button (#1651)", () => {
-  for (const [name, text, row] of [["desk", page, /class="placerow mailboxrow"/u], ["phone", pocket, /class="p-pills"/u]]) {
-    it(`is the first button in the Mailbox button row, before change mailbox, on the ${name}`, () => {
-      const found = fetchButton(text);
-      expect(found, "a button labelled fetch now").not.toBeNull();
-      const change = text.search(/>\s*change mailbox/u);
-      expect(change).toBeGreaterThan(-1);
-      expect(found.at).toBeLessThan(change);
-      /* Same row: no row closed between the two, and the row opens before fetch now. */
-      expect(text.slice(found.start, change)).not.toMatch(/<\/div>/u);
-      const rowStart = Math.max(...[...text.slice(0, found.start).matchAll(new RegExp(row.source, "gu"))].map((m) => m.index));
-      expect(rowStart).toBeGreaterThan(-1);
-      expect(text.slice(rowStart, found.start)).not.toMatch(/<button/u);
-    });
-
-    it(`is disabled by a condition, on the ${name}`, () => {
-      expect(fetchButton(text).open).toMatch(/disabled=\{/u);
-    });
-
-    it(`shows the three refusal reasons in words, on the ${name}`, () => {
-      const words = (text === page ? page : pocket).replace(/\s+/gu, " ") + flat;
-      expect(words).toMatch(/a check is already running/u);
-      expect(words).toMatch(/ingest is paused/u);
-      expect(words).toMatch(new RegExp(`no mailbox is set up yet|the mailbox isn${tick}t set up yet`, "u"));
-    });
-
-    it(`sends the action and shows the outcome inline, on the ${name}`, () => {
-      expect(text).toMatch(/["'`]fetch_now["'`]/u);
-      expect(text.replace(/\s+/gu, " ")).toMatch(/fetchNow|fetch_now|fetched/u);
-    });
-  }
-
-  it("is not placed beside the poll interval", () => {
-    for (const text of [page, pocket]) {
-      const found = fetchButton(text);
-      const nearby = text.slice(Math.max(0, found.start - 400), found.start + 400);
-      expect(nearby).not.toMatch(/poll ?(?:interval|seconds)/iu);
-    }
+  it("has the three refusal reasons in words", () => {
+    expect(flat).toMatch(/a check is already running/u);
+    expect(flat).toMatch(/ingest is paused/u);
+    expect(flat).toMatch(new RegExp(`no mailbox is set up yet|the mailbox isn${tick}t set up yet`, "u"));
   });
 
   it("says only that the check ran and points to the mail inbox: no counts, no reason labels (#1799 L3)", () => {
@@ -88,20 +41,12 @@ describe("the fetch now button (#1651)", () => {
     expect(flat).not.toMatch(/another change is in progress/u);
   });
 
-  it("disables the button with \"a check is already running\" when the mailbox view says a check is running at load, on both layouts", () => {
-    expect(flat).toMatch(/checkRunning/u);
-    for (const [name, text] of [["desk", page], ["phone", pocket]]) {
-      const open = fetchButton(text).open;
-      expect(open, name).toMatch(/disabled=\{/u);
-    }
+  it("knows from the mailbox view that a check is running at load", () => {
     expect(flat).toMatch(/checkRunning[^;]{0,200}a check is already running|a check is already running[^;]{0,200}checkRunning/u);
   });
 
-  it("shows \"fetching…\" and no refusal text during its own press, on both layouts", () => {
-    for (const [name, text] of [["desk", page], ["phone", pocket]]) {
-      expect(text.replace(/\s+/gu, " "), name).toMatch(/fetching(?:…|&hellip;|\.\.\.)/u);
-    }
-    /* A press in flight is not a refusal: "a check is already running" must not be the pressed-state words. */
+  it("a press in flight is \"fetching…\", not a refusal", () => {
+    expect(flat).toMatch(/fetching(?:…|&hellip;|\.\.\.)/u);
     expect(flat).not.toMatch(/busy === ["']fetch["'] \? ["']a check is already running["']/u);
   });
 

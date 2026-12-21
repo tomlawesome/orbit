@@ -44,15 +44,10 @@ function blockAfter(src, marker) {
 }
 
 describe("administration: the tells (#1344, web-8)", () => {
-  // #1353: both layouts' tells are words.js's tellsOf now; the desk calls it.
+  // #1353: both layouts' tells are words.js's tellsOf now.
   const desk = () => blockAfter(route("administration/words.js"), "export function tellsOf(view, jobs, { services = false } = {})");
 
-  it("the desk builds its tells from the shared tellsOf", () => {
-    expect(route("administration/+page.svelte")).toMatch(/const tells = \$derived\.by\(\(\) => tellsOf\(view, jobs\)/);
-  });
-
   it("the desk falls back to the mailbox's own verificationState when there is no probe, as the phone does", () => {
-    // phone: pocket.svelte -- mailProbes.mailbox ? probe verdict : view.mailbox?.verificationState === "failed"
     expect(desk()).toMatch(/verificationState\s*===\s*["']failed["']/);
   });
 
@@ -66,12 +61,7 @@ describe("administration: contactAction's re-entry guard (#1344, web-9)", () => 
   // #1353: both layouts send the contact through acts.svelte.js's setContact.
   const act = () => blockAfter(route("administration/acts.svelte.js"), "export async function setContact(current, partial, { card, reread, landed = quiet, settled = quiet, wake = quiet })");
 
-  it("the desk sends its contact through the shared setContact", () => {
-    expect(route("administration/+page.svelte")).toMatch(/const saveContact = \(partial\) =>\s*setContact\(/);
-  });
-
   it("the desk refuses a second contact write while one is in flight, as the phone does", () => {
-    // phone: `if (!current || contactBusy) return;`
     expect(act()).toMatch(/if\s*\([^)]*\bcard\.busy\b[^)]*\)\s*return/);
   });
 

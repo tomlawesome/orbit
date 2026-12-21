@@ -115,12 +115,12 @@ const SCREENS = [
     ready: async (page) => {
       await expect(page.getByRole("heading", { name: "Administration" })).toBeVisible();
       /* The heading draws before `view` has loaded (the cards below it are
-         `{#if view}`-gated), so wait for the loading skeleton to clear, then
-         for the cards' own entrance fades: a scan mid-fade reads a control's
+         `{#if view}`-gated), so wait for the sections to be listed, then
+         for their own entrance fades: a scan mid-fade reads a control's
          ink through its fading-in opacity and axe calls that a contrast
          violation that is gone a frame later (entrancesSettled's doc). */
-      await expect(page.locator(".ad-loading")).toHaveCount(0);
-      await entrancesSettled(page.locator(".ad-pocket"));
+      await expect(page.getByRole("button", { name: /^(People|Documents)/ }).filter({ visible: true }).first()).toBeVisible();
+      await entrancesSettled(page.locator('[data-administration="phone"]'));
     },
   },
   {

@@ -38,6 +38,5 @@ describe("outbound SMTP is called outgoing mail (#1627)", () => {
       expect(text, file).not.toMatch(/the relay (?:refused|couldn’t|couldn't)/u);
       expect(text, file).not.toMatch(/relay failed/u);
     }
-    expect(source("+page.svelte")).toMatch(/outgoing mail test/u);
   });
 });
