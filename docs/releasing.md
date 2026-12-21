@@ -1026,7 +1026,7 @@ stop as above, and the candidate's failing update must roll back onto the
 stop: its image running, `.env-orbit` and `scripts/` byte for byte the stop's
 (`step=assert assertion=stop-files-restored`), and the data read back.
 `ORBIT_PROMOTE_SKIP_UPDATE_PATH=1` skips the check for local runs and tests
-only; CI never sets it.
+only; it is refused in CI (#2042).
 
 ## Stable promotion (on GitLab)
 
@@ -1337,6 +1337,10 @@ protected (the jobs only ever run on a protected ref):
   Maintainer role, `api` scope, named `release-tagging`. It is what lets the
   job create the tag through the API; a lower role or a `read_api`-only scope
   cannot.
+
+Set Environment scope = `release-tokens` on both of these variables and mark
+both Protected (#2041). `promote_stable` is the only job in that environment,
+so no other job receives them.
 
 Promotion to `preview` does not wait on the nightly browser run, and does not
 run the full browser set either (owner answer 125, #1763): the push to

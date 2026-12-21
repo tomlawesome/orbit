@@ -13,6 +13,7 @@ import { spawnSync } from "node:child_process";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
+import { writeRealManifest } from "./release-manifest-fixture.mjs";
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "../process-budget.mjs";
 
 /*
@@ -229,17 +230,17 @@ function scenario({
     stale: PRE_TAG_RELEASES.slice(1),
   };
   const manifestPath = join(root, "orbit-release-manifest.json");
-  writeFileSync(
-    manifestPath,
-    JSON.stringify({
-      schema: "https://tomlawson.io/schemas/orbit-release-manifest/v1",
-      version,
-      imageDigest: DIGEST,
-      updateFrom: updateFromLists[updateFrom],
+  // Made by the real producer (write-release-manifest.sh, #2126), so the digest is at
+  // image.digest as in a real manifest; only the two lists are then set to the case's.
+  writeRealManifest(manifestPath, {
+    digest: DIGEST,
+    version,
+    patch: (doc) => {
+      doc.updateFrom = updateFromLists[updateFrom];
       // #2113 note 86732: no blocked release among these tags, so blockedFrom is {}.
-      blockedFrom: {},
-    }),
-  );
+      doc.blockedFrom = {};
+    },
+  });
   writeFileSync(`${manifestPath}.sig`, "SIGNATURE");
 
   const result = failOnProcessDeadline(

@@ -96,7 +96,7 @@ fail() { printf '[repair-journeys] FAIL: %s\n' "$*" >&2; exit 1; }
 result_line() { printf 'journey %s result=%s\n' "$1" "$2"; }
 
 sweep_debris() {
-  docker rm -f "$registry_name" >/dev/null 2>&1 || true
+  docker rm -f -v "$registry_name" >/dev/null 2>&1 || true
   docker ps -aq --filter "label=com.docker.compose.project=$project" |
     xargs -r docker rm -f >/dev/null 2>&1 || true
   docker volume ls -q --filter "label=com.docker.compose.project=$project" |
@@ -247,7 +247,7 @@ install_deployment() {
       fail 'working-tree image build failed'
   fi
 
-  docker rm -f "$registry_name" >/dev/null 2>&1 || true
+  docker rm -f -v "$registry_name" >/dev/null 2>&1 || true
   # Pinned by digest (ai/orbit#1111) so a local run without
   # ORBIT_REPAIR_JOURNEYS_REGISTRY_IMAGE set still pulls a known-good image
   # instead of a moving tag; CI points the variable at the dependency
