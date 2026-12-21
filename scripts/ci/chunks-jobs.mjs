@@ -111,7 +111,8 @@ const allTests = matching(testFiles, tracked);
 const problems = [];
 
 const slug = (name) => name.replace(/[^a-z0-9]+/g, "-");
-const usesNodeTest = (f) => /from\s+["']node:test["']/.test(read(f));
+// An import statement at the start of a line, not the text inside a string.
+const usesNodeTest = (f) => /^\s*import\b[^;]*?\bfrom\s+["']node:test["']/m.test(read(f));
 const servesWebBuild = (f) => read(f).includes("web/build/index.js");
 
 const plans = chunks.map((c) => {

@@ -552,6 +552,7 @@ default:
       scripts/ci/check-shell-sleep.test.mjs
       scripts/ci/checkout-launcher-source.test.mjs
       scripts/ci/chunks-inputs.test.mjs
+      scripts/ci/chunks-jobs.test.mjs
       scripts/ci/classify-release-tag.test.mjs
       scripts/ci/code-quality-scanners.test.mjs
       scripts/ci/detect-processor-scope.test.mjs
@@ -610,10 +611,6 @@ default:
       scripts/ci/workflow-release-push-2064.test.mjs
       scripts/ci/write-release-manifest.test.mjs
       scripts/ci/write-test-manifest.test.mjs
-      EOF
-    - |
-      cat > .chunk-node-test <<'EOF'
-      scripts/ci/chunks-jobs.test.mjs
       EOF
     - *chunk_node_run
   artifacts:
