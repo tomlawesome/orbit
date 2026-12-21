@@ -1,0 +1,55 @@
+# Building administration round 2 (#2131)
+
+Where today's screen says or does something the mock-up leaves out, or the mock-up draws something the
+server doesn't give. Settled with the design, so the build invents nothing. The owner can overrule any line.
+
+## People
+
+- **"Hasn't joined yet" and the link's end date.** Drawn, so built. The people answer gains one read-only
+  field, administrators only: when the person has no way to sign in yet, the end of their newest unused
+  setup link, or that there is none. Card line: "Hasn't joined yet. The setup link works until 28 December."
+  or "Hasn't joined yet. Their setup link has run out." The link itself is never in the answer.
+- **Who can remove provider links.** In place of the button: "Only Ned, the primary admin, can remove these."
+  A primary admin without a password: "Set a password first, in Settings, Sign-in methods" (a link).
+- **Failed session read.** In People, above the list: "Your own row can't be shown. Orbit couldn't tell who is
+  signed in, so nobody can be changed." with "try again". Rows show; opening one shows no actions.
+- **Results, refusals, undo and a refused email.** Said where the action was: in the person's card, the form's
+  place, or under the button. A refused email is a red line with "send again". On a phone the wake line keeps
+  its job for anything it says today. An undo stays beside the result that offers it.
+- **Second press on your own address:** the button becomes "yes, use new@example.com".
+- **A disabled person** is offered "Enable" and never "Give admin access"; an admin who is disabled can still
+  have it removed. The mock-up is wrong there.
+
+## Mail
+
+- **Setup check result**, beside its action: "Outgoing mail failed", "Incoming mail failed" or both, then
+  "The server log says why."
+- **Settings that couldn't be copied**, under Sending when it isn't set up: "The SMTP lines in .env-orbit
+  couldn't be copied: they are incomplete or unusable. Set sending up here. How ↗" (or "the encryption key
+  couldn't be read").
+- **Fetch now** says "Fetching…" while it runs, then its result under it. When it can't run, the reason takes the
+  place of its explanation. Paused: the Mailbox line reads "Paused. Mail is waiting in the mailbox." with an
+  amber dot and a "resume" button in the main row; "Pause collecting" goes from the fold.
+
+## Limits and contact
+
+- **Public contact** form: "remove it" beside "save" once an address is set. It keeps the note that anyone can
+  read it, signed in or not.
+- **Document, message and export limits:** the row's second line says "The default" or "Set by an admin. The
+  default is 50 MB." The form has "use the default (50 MB)" once changed, and keeps today's range and what
+  happens to files already kept. The document form keeps "Mail has its own limit, under Mail" and the
+  reverse-proxy line.
+
+## Problems, documents and services
+
+- **Recovery bundle.** The commands and the custody sentence live in the administrator guide, which the button
+  opens at that section. The phone's sheet goes. Check the guide holds both before removing them.
+- **Page previews:** the size, and how many are not yet drawn. No "212 kept": there is no such count. Unknown
+  figures say "unknown", never 0.
+- **A service** shows its detail under its name whenever it isn't healthy; healthy ones show the word only. Colours
+  follow what the server's tone says today: down is red, a warning is amber. Either also counts as something
+  that needs you, with "see services", as in "Something wrong".
+- **Not-read words:** "<Name> can't be shown", then "Orbit couldn't read <what>. Nothing has changed.", with
+  "Tried again, still no answer." after a second failure. Names: Systems, Mailbox, Sending, Largest message,
+  Document jobs, Largest document, Exports kept, Services, Public contact, Version, Key change, Encrypted
+  details, Recovery bundle. Key change, Encrypted details and Recovery bundle say it in the problems block.
