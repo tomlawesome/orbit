@@ -47,6 +47,7 @@ done
 for gone in $STUB_GONE; do
   case "$url" in */jobs/$gone/*) echo "curl: (22) The requested URL returned error: 404" >&2; exit 22 ;; esac
 done
+case "$url" in */jobs/$STUB_BODY_JOB/*) [ -n "$out" ] && printf '%s' "$STUB_BODY" > "$out"; exit 0 ;; esac
 [ -n "$out" ] && printf '{"stub":"%s"}' "$url" > "$out"
 exit 0
 `;
@@ -100,6 +101,8 @@ function run(env = {}) {
       CI_API_V4_URL: API,
       CI_PROJECT_ID: "42",
       STUB_GONE: "",
+      STUB_BODY_JOB: "none",
+      STUB_BODY: "",
       ...env,
     },
   });
@@ -182,6 +185,41 @@ describe("chunk-coverage-blobs.sh (#2128 addendum)", () => {
     expect(r.stderr).toContain("ci: rerun");
     expect(blobs()).not.toContain("test-node-beta.json");
     expect(blobs().some((f) => f.endsWith(".part"))).toBe(false);
+  });
+
+  // curl calls a download a success when the server answered 200, whatever the
+  // body is: an unfollowed 302 leaves it empty, a sign-in page is HTML, a cut
+  // transfer is half a JSON document.
+  it.each([
+    ["an empty body", ""],
+    ["an HTML page answered with 200", "<!DOCTYPE html><html><body>Sign in</body></html>"],
+    ["a JSON document cut off half way", '{"version":1,"files":[{"name":"a.t'],
+  ])("fails naming the chunk, the job and the remedy when curl succeeds with %s, and leaves no file behind", (_label, body) => {
+    present("test:node:alpha", "test:node:gamma");
+    const r = run({ ...verdict("test:node:beta", 777), STUB_BODY_JOB: "777", STUB_BODY: body });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("test:node:beta");
+    expect(r.stderr).toContain("777");
+    expect(r.stderr).toContain("ci: rerun");
+    expect(blobs()).toEqual(["test-node-alpha.json", "test-node-gamma.json"]);
+    expect(blobs().some((f) => f.endsWith(".part"))).toBe(false);
+    expect(readFileSync(join(root, BLOB, "test-node-alpha.json"), "utf8")).toBe('{"local":"test:node:alpha"}');
+  });
+
+  it("never follows a redirect: curl would send the JOB-TOKEN header on to the other host", () => {
+    present("test:node:alpha");
+    const r = run({ ...verdict("test:node:beta", 11), ...verdict("test:node:gamma", 22) });
+    expect(r.status, r.stderr).toBe(0);
+    const args = curlLog()
+      .trim()
+      .split("\n")
+      .flatMap((line) => line.split("\u001f").slice(1));
+    expect(args.length).toBeGreaterThan(0);
+    for (const a of args) {
+      expect(a).not.toBe("--location");
+      expect(a).not.toBe("--location-trusted");
+      expect(a).not.toMatch(/^-[A-Za-z]*L/u);
+    }
   });
 
   it("never sends the reuse token", () => {
