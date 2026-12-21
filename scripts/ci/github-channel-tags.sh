@@ -31,9 +31,15 @@ fail() { printf 'github-channel-tags: %s\n' "$1" >&2; exit 1; }
 : "${GITHUB_OUTPUT:?the output file is required}"
 : "${ORBIT_CHANNEL:?the channel tag is required}"
 
+# The ref is printed into a workflow command below; accept only plain branch
+# names, so this script is safe on its own, not only behind the wait script.
+[[ "${GITHUB_REF_NAME}" =~ ^[A-Za-z0-9._/-]+$ ]] || fail "unexpected branch name"
+
 api="repos/${GITHUB_REPOSITORY}"
-head="$(gh api "${api}/branches/${GITHUB_REF_NAME}" --jq '.commit.sha')" || fail "could not read branch ${GITHUB_REF_NAME}"
-head_tree="$(gh api "${api}/branches/${GITHUB_REF_NAME}" --jq '.commit.commit.tree.sha')" || fail "could not read the tree of ${GITHUB_REF_NAME}"
+# One read for the head and its tree, so both describe the same commit.
+branch="$(gh api "${api}/branches/${GITHUB_REF_NAME}" --jq '.commit.sha + " " + .commit.commit.tree.sha')" || fail "could not read branch ${GITHUB_REF_NAME}"
+read -r head head_tree <<<"${branch}" || true
+head="${head:-}" head_tree="${head_tree:-}"
 tree="$(gh api "${api}/commits/${GITHUB_SHA}" --jq '.commit.tree.sha')" || fail "could not read commit ${GITHUB_SHA}"
 for value in "${head}" "${head_tree}" "${tree}"; do
   [[ "${value}" =~ ^[0-9a-f]{40}$ ]] || fail "GitHub gave no usable commit or tree id (got '${value}')"

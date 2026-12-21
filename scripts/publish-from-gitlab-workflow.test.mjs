@@ -68,6 +68,9 @@ describe("publish-from-gitlab workflow", () => {
     expect(wait.text).not.toContain("concurrency:");
     expect(wait.text).not.toContain("crane copy");
     expect(wait.text).not.toContain("packages: write");
+    expect(wait.text).not.toContain("id-token: write");
+    expect(wait.text).not.toContain("attestations: write");
+    expect(locked.text).toContain("id: evidence");
     expect(wait.text).toContain("ORBIT_REF: ${{ github.ref_name }}");
   });
 
