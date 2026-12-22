@@ -187,9 +187,14 @@ test("a newcomer sees the labelled sky, asks, is approved, and enters the system
     const adminPage = await adminContext.newPage();
     await signIn(adminPage, { returnTo: "/administration" });
     await adminPage.goto("/administration");
-    await expect(adminPage.getByRole("heading", { name: "Administration" })).toBeVisible();
-    /* the panels have rendered, so their absence below is a real absence */
-    await expect(adminPage.locator(".card").first()).toBeVisible();
+    await expect(adminPage.getByRole("heading", { name: "Administration", level: 1 })).toBeVisible();
+    /* People, the section a desk opens on, then Systems, where a request to
+       join one would be: each has rendered, so the absence is a real one */
+    await expect(adminPage.getByRole("heading", { name: "People", level: 2 })).toBeVisible();
+    await expect(adminPage.locator(".joinreq")).toHaveCount(0);
+    await expect(adminPage.locator(".joinbadge")).toHaveCount(0);
+    await adminPage.getByRole("navigation", { name: "Administration" }).getByRole("button", { name: /^Systems/ }).click();
+    await expect(adminPage.getByRole("heading", { name: "Systems", level: 2 })).toBeVisible();
     await expect(adminPage.locator(".joinreq")).toHaveCount(0);
     await expect(adminPage.locator(".joinbadge")).toHaveCount(0);
   } finally {
