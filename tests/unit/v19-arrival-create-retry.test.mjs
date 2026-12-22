@@ -229,6 +229,7 @@ const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await next
 
 /** Mounts Arrival on an empty instance and returns the first administrator's two moves. */
 async function mountOnEmptyInstance() {
+  // chunk-inputs: web/src/lib/arrival/Arrival.svelte web/src/lib/arrival/stage.js pnpm-lock.yaml
   const { mount, unmount, flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   const { default: Arrival } = await import(/* @vite-ignore */ compiledArrival);
   const component = mount(Arrival, { target: document.body, props: { data: {} } });

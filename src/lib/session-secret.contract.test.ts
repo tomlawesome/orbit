@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+// chunk-inputs: src/lib/__fixtures__/session-secret-configure/*.json
 import { readGolden } from "./__fixtures__/golden";
 import { envOrbitSchema, isValidSessionSecret, secretFileFormatMessage } from "./config-contract";
 import { ensureSecretFile } from "./configure-engine";

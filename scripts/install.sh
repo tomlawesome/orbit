@@ -226,6 +226,15 @@ if [[ ! "$compose_up_timeout_seconds" =~ ^[1-9][0-9]{0,2}$ ]] ||
   printf 'Orbit installer: ORBIT_INSTALLER_COMPOSE_UP_TIMEOUT_SECONDS must be between 1 and %s.\n' "$compose_up_timeout_ceiling" >&2
   exit 2
 fi
+# The measuring step's stall stop (#2033): it ends after this long with no
+# new line from the engine, however long it has run in all. The default
+# 600 is the owner's answer (131a).
+measure_stall_seconds="${ORBIT_INSTALLER_MEASURE_STALL_SECONDS:-600}"
+if [[ ! "$measure_stall_seconds" =~ ^[1-9][0-9]{0,3}$ ]] ||
+  ((10#$measure_stall_seconds > 3600)); then
+  printf 'Orbit installer: ORBIT_INSTALLER_MEASURE_STALL_SECONDS must be between 1 and 3600.\n' >&2
+  exit 2
+fi
 [[ "$channel" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || {
   printf 'Orbit installer: ORBIT_CHANNEL is invalid.\n' >&2
   exit 2
@@ -6473,7 +6482,8 @@ check_update_readiness() {
 # The #1573 design's "Room", in restore.sh's check_capacity shape: a capacity
 # check before the checkpoint. The new image's `orbit update --measure`
 # reports the size of the database and of the document tree, as its own step
-# with no time limit (measure_update_sizes); the backup needs about twice their
+# with no total time limit that stops after the stall time without progress
+# (measure_update_sizes); the backup needs about twice their
 # sum (the bundle and its scratch), a rollback about that again. Free space
 # in the backup folder's filesystem below the backup's needs refuses the
 # update before anything changes; below `rollback-needs` (twice them,
@@ -6519,7 +6529,14 @@ read_update_sizes() {
 # probe (check_update_readiness, 60 s), then a separate unbounded job that
 # reports a heartbeat and can be interrupted. After a ready answer, the new
 # image's `orbit update --measure` runs as a second named one-off with no
-# time limit: measuring a large document tree takes as long as it takes.
+# total time limit: measuring a large document tree takes as long as it
+# takes. It stops after the stall time without progress (#2033, a stall
+# stop: an idle timeout, as rsync's --timeout and curl's --speed-time count
+# idle time): no new line from the engine for measure_stall_seconds (default
+# 10 minutes) stops and removes the one-off as an interrupt does, and the
+# update refuses (backup-space) naming the part it was on, from the last
+# `update-measure: database` or `documents` line (none: it did not start).
+# One that keeps printing is never cut off.
 # The heartbeat is the engine's own progress lines, not the installer's
 # clock, so a measurement that has hung is one a person can see stop: a
 # waiting event at most once a poll interval, and only for output the
@@ -6561,8 +6578,11 @@ update_measure_event() {
 
 # update_measure_reader <work-dir>: the end of the measuring one-off's
 # pipeline, reading its stdout straight from the pipe, so each line is acted
-# on as it arrives. Writes `seen` (lines begun so far), `sizes` and `notes`
-# there; returns 1 when it cannot write one of them. A line is read in
+# on as it arrives. Writes `seen` (lines begun so far), `part` (database
+# or documents, from the last `update-measure: database` or
+# `update-measure: documents ...` line, rewritten only when it changes,
+# #2033), `sizes` and `notes` there; returns 1 when it cannot write one of
+# them. A line is read in
 # pieces: `read -n` under LC_ALL=C returns after update_measure_line_cap
 # bytes, or at a newline, which it consumes and does not keep. The first
 # piece is the line as kept; a full-length piece may have more behind it,
@@ -6573,7 +6593,7 @@ update_measure_event() {
 # what it read, which still counts as a line. bash drops a NUL byte without
 # counting it, so a NUL neither ends a piece nor shortens one.
 update_measure_reader() {
-  local dir="$1" piece line more=1 rest=0 seen=0 sizes=0 notes=0
+  local dir="$1" piece line more=1 rest=0 seen=0 sizes=0 notes=0 part="" now
   local LC_ALL=C
   while ((more)); do
     piece=""
@@ -6585,6 +6605,13 @@ update_measure_reader() {
     ((more)) || [[ -n "$piece" ]] || break
     ((${#piece} < update_measure_line_cap)) || rest=1
     seen=$((seen + 1))
+    now=""
+    [[ "$piece" != "update-measure: database" ]] || now=database
+    [[ "$piece" != "update-measure: documents "* ]] || now=documents
+    if [[ -n "$now" && "$now" != "$part" ]]; then
+      printf '%s\n' "$now" >"$dir/part" || return 1
+      part="$now"
+    fi
     if [[ "$piece" == "update-measure: sizes"* ]] && ((sizes < 2)); then
       printf '%s\n' "$piece" >>"$dir/sizes" || return 1
       sizes=$((sizes + 1))
@@ -6598,6 +6625,19 @@ update_measure_reader() {
     fi
     printf '%s\n' "$seen" >"$dir/seen" || return 1
   done
+}
+
+# measure_stall_words <seconds>: the stall time as the refusal reads it
+# (#2033): whole minutes as "1 minute" or "10 minutes", else "<n> s".
+measure_stall_words() {
+  local seconds=$((10#$1))
+  if ((seconds % 60 != 0)); then
+    printf '%d s' "$seconds"
+  elif ((seconds == 60)); then
+    printf '1 minute'
+  else
+    printf '%d minutes' "$((seconds / 60))"
+  fi
 }
 
 # measure_update_sizes
@@ -6616,7 +6656,7 @@ measure_update_sizes() {
   local compose_project_name overlay status=0 measure_pid interrupted="" line sizes=""
   local -a statuses
   local measure_name="orbit-update-measure-$$" beat_at seen snapshot=0 reported=0
-  local started="$SECONDS"
+  local started="$SECONDS" progress_at progressed=0 stalled="" part="" stall_words
   update_measure_event starting check "Measuring Orbit's database and documents for the backup."
   compose_project_name="$(update_readiness_project_name)" ||
     fail_with backup-space retry "$backup_sizes_not_measured"
@@ -6652,7 +6692,11 @@ measure_update_sizes() {
   # beat past a short measurement. SECONDS, as the installer's other
   # deadlines: a beat comes at the first poll after the whole second it is
   # due, so beats keep one poll interval apart on average and never drift.
+  # The stall stop counts idle time on the same clock, from the last poll
+  # that saw a new line; `>` because SECONDS moves in whole seconds, so
+  # the one-off has been silent for at least the stall time when it ends.
   beat_at="$SECONDS"
+  progress_at="$SECONDS"
   while [[ -z "$interrupted" ]] && kill -0 "$measure_pid" 2>/dev/null; do
     sleep 0.1
     ((SECONDS - beat_at >= 10#$readiness_poll_seconds)) || continue
@@ -6664,10 +6708,33 @@ measure_update_sizes() {
     seen=""
     { read -r seen <"$update_readiness_work_dir/seen"; } 2>/dev/null || true
     [[ ! "$seen" =~ ^[0-9]{1,18}$ ]] || snapshot="$seen"
+    if ((snapshot > progressed)); then
+      progressed="$snapshot"
+      progress_at="$SECONDS"
+    elif ((SECONDS - progress_at > 10#$measure_stall_seconds)) && [[ -z "$interrupted" ]] && kill -0 "$measure_pid" 2>/dev/null; then
+      stalled=1
+      break
+    fi
   done
   if [[ -n "$interrupted" ]]; then
     stop_update_readiness_one_off "$measure_pid" "$measure_name" "$update_readiness_work_dir/one-off.pid"
     exit "$interrupted"
+  fi
+  if [[ -n "$stalled" ]]; then
+    stop_update_readiness_one_off "$measure_pid" "$measure_name" "$update_readiness_work_dir/one-off.pid"
+    trap - INT TERM HUP
+    eval "$(<"$update_readiness_work_dir/traps")"
+    # A signal while it was being stopped or the traps restored: an interrupt.
+    [[ -z "$interrupted" ]] || exit "$interrupted"
+    { read -r part <"$update_readiness_work_dir/part"; } 2>/dev/null || part=""
+    rm -rf -- "$update_readiness_work_dir" || true
+    update_readiness_work_dir=""
+    stall_words="$(measure_stall_words "$measure_stall_seconds")"
+    case "$part" in
+      database) fail_with backup-space retry "Measuring Orbit's database for the backup made no progress for $stall_words, so it was stopped. Nothing was changed. Check that the database is answering, then run the update again." ;;
+      documents) fail_with backup-space retry "Measuring Orbit's documents for the backup made no progress for $stall_words, so it was stopped. Nothing was changed. Check the disk that holds Orbit's documents, then run the update again." ;;
+      *) fail_with backup-space retry "Measuring for the backup did not start within $stall_words, so it was stopped. Nothing was changed. Check that Docker is responding, then run the update again." ;;
+    esac
   fi
   wait "$measure_pid" || status=$?
   trap - INT TERM HUP
@@ -7474,7 +7541,7 @@ if [[ "$requested_action" == update ]]; then
   fi
   # The backup's room (#1986), before the plan run: a refusal comes before
   # the review screen's question, and the figures go on that screen. The
-  # measuring is its own step with no time limit, after the image and host
+  # measuring is its own step with no total time limit, after the image and host
   # facts. Every update, however chosen, is measured here: an update the
   # menu chose (#2001) after its choosing run, before its one plan run.
   room_saved_phase="$installer_ui_phase"

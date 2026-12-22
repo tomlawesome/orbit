@@ -4,6 +4,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { fixtureApi } from "../support/fixture-api.mjs";
 import { SESSION_FIXTURE, WORKSPACE_FIXTURE, WORKSPACE_FIXTURE_TODAY } from "../../web/src/lib/data/fixtures/workspace.js";
 import { createPageLoader, runtime } from "../support/svelte-page.mjs";
+// eslint-disable-next-line no-restricted-syntax -- the real timers, to pass on every timer but the limit's
+const realSetTimeout = globalThis.setTimeout, realClearTimeout = globalThis.clearTimeout;
 import { holds, nextTurn, until } from "../../scripts/test-wait.mjs";
 
 /*
@@ -49,10 +51,40 @@ afterEach(() => {
 });
 
 const norm = (/** @type {string | null | undefined} */ text) => (text ?? "").replace(/\s+/gu, " ").trim();
+/*
+ * The 3 s limit tests (#2119) run on a fake clock: `clock` is true while one
+ * does, and then setTimeout, clearTimeout and Date are the fake ones, so a
+ * test's own waits cannot use them. Its turns are the clock's own async advance, and
+ * fake time moves only when the test says so.
+ */
+let clock = false;
+/** One real macrotask, which the fake clock does not own (a message on a channel, not a timer). */
+const realTurn = () => new Promise((resolve) => {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => { port1.close(); resolve(undefined); };
+  port2.postMessage(0);
+});
+/** Lets queued work run without moving the fake clock. */
+const settleClock = async () => {
+  const { flushSync } = await runtime();
+  for (let turn = 0; turn < 4; turn += 1) { await vi.advanceTimersByTimeAsync(0); await realTurn(); flushSync(); }
+};
+/** Moves the fake clock by `ms`, then lets the work it woke finish. @param {number} ms */
+const advance = async (ms) => { await vi.advanceTimersByTimeAsync(ms); await settleClock(); };
 const flushed = async () => {
+  if (clock) return settleClock();
   const { flushSync } = await runtime();
   for (let turn = 0; turn < 4; turn += 1) { await nextTurn(); flushSync(); }
 };
+/** `until`, or on the fake clock a count of turns (fake time does not move) that names the wait when it runs out. */
+async function wait(/** @type {string} */ label, /** @type {any} */ condition) {
+  if (!clock) return until(label, condition);
+  for (let turn = 0; turn < 500; turn += 1) {
+    if (await condition()) return true;
+    await settleClock();
+  }
+  throw new Error(`gave up waiting for ${label}${condition.lastError ? `\n  last assertion failure: ${condition.lastError.message ?? condition.lastError}` : ""}`);
+}
 
 /**
  * Home mounted over the fixtures, the Car MOT carrying `days`, and the member's
@@ -64,8 +96,9 @@ async function mountHome({ surface, days = [], pairs = [{ first: 14, final: 3 }]
   let asked = 0;
   /** @type {(() => void)[]} */
   const waiting = [];
-  /** How the session lookup answers now: a test sets it. @type {{ mode: "ok" | "hang" | "down" }} */
+  /** How the session lookup answers now: a test sets it. @type {{ mode: "ok" | "hang" | "down" | "hangPair" }} */
   const session = { mode: sessionMode };
+  /* "hangPair": the page's own session lookup is answered; only the member pair's (asked from member-pair.svelte.js) hangs */
   const api = fixtureApi({
     "GET /api/workspace": () => {
       const workspace = structuredClone(WORKSPACE_FIXTURE);
@@ -77,7 +110,7 @@ async function mountHome({ surface, days = [], pairs = [{ first: 14, final: 3 }]
       }
       return { workspace, fixtureToday: WORKSPACE_FIXTURE_TODAY };
     },
-    "GET /api/auth/session": () => session.mode === "hang" ? new Promise(() => {})
+    "GET /api/auth/session": () => session.mode === "hang" || (session.mode === "hangPair" && /member-pair/u.test(new Error().stack ?? "")) ? new Promise(() => {})
       : session.mode === "down" ? new Response(JSON.stringify({ error: { message: "down" } }), { status: 500 })
         : ({ ...structuredClone(SESSION_FIXTURE), user: { ...SESSION_FIXTURE.user, id: user } }),
     "GET /api/households/*/items/*/documents": () => ({ documents: [] }),
@@ -113,8 +146,8 @@ async function mountHome({ surface, days = [], pairs = [{ first: 14, final: 3 }]
     /** @type {HTMLElement} */ (scope().querySelector("[data-row-face]")).click();
     await flushed();
   }
-  await until("the item's drawer to stand", holds(() => expect(scope()).not.toBeNull()));
-  await until("its read view to stand", holds(() => expect(scope().querySelector('[aria-label="Edit this item"]')).not.toBeNull()));
+  await wait("the item's drawer to stand", holds(() => expect(scope()).not.toBeNull()));
+  await wait("its read view to stand", holds(() => expect(scope().querySelector('[aria-label="Edit this item"]')).not.toBeNull()));
   await flushed();
   const release = async () => { for (const answer of waiting.splice(0)) answer(); await flushed(); };
   return { api, scope, release, session, reminderReads: () => api.calls.filter((c) => c.path === "/api/settings/reminders").length };
@@ -140,7 +173,7 @@ function rowButton(scope) {
 async function edit(/** @type {HTMLElement} */ scope) {
   /** @type {HTMLElement} */ (scope.querySelector('[aria-label="Edit this item"]')).click();
   await flushed();
-  await until("the rows to be editable", holds(() => expect(scope.querySelector("[data-edit-rows]")).not.toBeNull()));
+  await wait("the rows to be editable", holds(() => expect(scope.querySelector("[data-edit-rows]")).not.toBeNull()));
 }
 async function press(/** @type {Element | null} */ el) {
   expect(el, "the control to press is drawn").not.toBeNull();
@@ -764,44 +797,148 @@ describe.each(/** @type {const} */ (["desk", "phone"]))("the review fixes, on th
 });
 
 /* ══ a session lookup that hangs or fails (20) ════════════════════════════ */
+/*
+ * The limit is the product's real 3 s, driven by a fake clock (#2119): no wall
+ * time is allowed for mounting or drawing, so a slow host cannot move a result.
+ * `startClock` fakes setTimeout, clearTimeout and Date from where it is called
+ * (after the mount, for a read the test starts itself); `fakeOnlyTheLimit`
+ * sends just the product's 3000 ms timer to the fake clock, so a read that
+ * starts inside the mount is on it too while the page still draws on real
+ * timers. Fake time moves only by `advance`.
+ */
 describe.each(/** @type {const} */ (["desk", "phone"]))("the Settings read's 3 s limit covers the session lookup, on the %s", (surface) => {
-  afterEach(() => { vi.useRealTimers(); });
-  /** Resolves after a real wait: the limit under test is a real 3 s. @param {number} ms @param {string} value */
-  const after = (ms, value) => new Promise((resolve) => {
-    // eslint-disable-next-line no-restricted-syntax -- one real wait: the limit under test is a real 3 s
-    setTimeout(() => resolve(value), ms);
+  const LIMIT = 3000;
+  const FAILED = "your Settings warnings could not be read · try again";
+  /** From here the limit's timers are fake. After the mount, which needs real ones to draw the page. */
+  const startClock = () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    clock = true;
+  };
+  /**
+   * For a read that starts inside the mount (the desk's drawer asks as it is
+   * drawn): the page needs real timers to draw, so only the timer armed from
+   * member-pair.svelte.js (the product's limit, whatever its delay) is taken
+   * over, by a hand-kept clock that `tickLimit` moves; every other timer stays
+   * real. A limit other than 3 s then fires at the wrong tick, not late in real time.
+   * @type {{ at: number, run: () => void }[]}
+   */
+  const limitTimers = [];
+  let limitNow = 0;
+  const takeOverTheLimit = () => {
+    limitTimers.length = 0;
+    limitNow = 0;
+    vi.stubGlobal("setTimeout", (/** @type {(...a: any[]) => void} */ fn, /** @type {number | undefined} */ ms, /** @type {any[]} */ ...rest) => {
+      if (!/member-pair/u.test(new Error().stack ?? "")) return realSetTimeout(fn, ms, ...rest);
+      const timer = { at: limitNow + ms, run: () => fn(...rest) };
+      limitTimers.push(timer);
+      return timer;
+    });
+    vi.stubGlobal("clearTimeout", (/** @type {any} */ timer) => {
+      const at = limitTimers.indexOf(timer);
+      if (at >= 0) limitTimers.splice(at, 1); else realClearTimeout(timer);
+    });
+  };
+  /** Moves the hand-kept clock by `ms`, runs what falls due, and lets the page draw. @param {number} ms */
+  const tickLimit = async (ms) => {
+    limitNow += ms;
+    for (const due of limitTimers.filter((one) => one.at <= limitNow)) { limitTimers.splice(limitTimers.indexOf(due), 1); due.run(); }
+    await flushed();
+  };
+  afterEach(() => {
+    clock = false;
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
+  const sessionCalls = (/** @type {{ calls: any[] }} */ api) => api.calls.filter((c) => c.path === "/api/auth/session").length;
 
-  it.each(/** @type {const} */ ([["hangs", "hang"], ["fails", "down"]]))("with no pair read yet, a session call that %s from the start ends `failed` within the limit, and `try again` works", async (_what, mode) => {
-    const { scope, session } = await mountHome({ surface, sessionMode: mode });
-    const late = after(4500, "still loading after the 3 s limit");
+  it("with no pair read yet, a session call that hangs from the start is still loading just before the limit and ends `failed` at it, and `try again` works", async () => {
+    /* the read starts as the page mounts, so the limit's timer is on the fake clock from there */
+    takeOverTheLimit();
+    const { scope, session } = await mountHome({ surface, sessionMode: "hangPair" });
     await edit(scope());
-    const card = await openChooser(scope());
-    await until("the card to say the Settings warnings could not be read", holds(() => expect(cardWords()).toContain("your Settings warnings could not be read · try again")), { unless: late });
+    await openChooser(scope());
+    expect(limitTimers.length, "the hand clock holds the limit's timer, so the limit is not timed on the real clock").toBeGreaterThan(0);
+    await tickLimit(LIMIT - 1);
+    expect(cardWords(), "one tick before the limit the card is still loading").not.toContain("could not be read");
+    expect(chips(chooser()).every((one) => one.disabled)).toBe(true);
+    await tickLimit(1);
+    await wait("the card to say the Settings warnings could not be read", holds(() => expect(cardWords()).toContain(FAILED)));
     expect(rowValue(scope())).toBe(SETTINGS);
-    expect(chips(card).every((one) => one.disabled)).toBe(true);
+    expect(chips(chooser()).every((one) => one.disabled)).toBe(true);
     session.mode = "ok";
     await press(buttonNamed(chooser(), /^try again$/iu));
-    await until("the pair to load on try again", holds(() => expect(edged(chooser())).toEqual([3, 14])), { unless: late });
+    await wait("the pair to load on try again", holds(() => expect(edged(chooser())).toEqual([3, 14])));
+    expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
+  });
+
+  it("with no pair read yet, a session call that hangs on `try again` is still loading just before the limit and ends `failed` at it, and `try again` works", async () => {
+    /* the first read fails at once, so no pair is read; the hang starts at `try again`, on the fake clock */
+    const { scope, session } = await mountHome({ surface, sessionMode: "down" });
+    await edit(scope());
+    await openChooser(scope());
+    await wait("the first read to fail", holds(() => expect(cardWords()).toContain(FAILED)));
+    startClock();
+    session.mode = "hang";
+    await press(buttonNamed(chooser(), /^try again$/iu));
+    await advance(LIMIT - 1);
+    expect(cardWords(), "one tick before the limit the card is still loading").not.toContain("could not be read");
+    expect(chips(chooser()).every((one) => one.disabled)).toBe(true);
+    await advance(1);
+    await wait("the card to say the Settings warnings could not be read", holds(() => expect(cardWords()).toContain(FAILED)));
+    expect(rowValue(scope())).toBe(SETTINGS);
+    expect(chips(chooser()).every((one) => one.disabled)).toBe(true);
+    session.mode = "ok";
+    await press(buttonNamed(chooser(), /^try again$/iu));
+    await wait("the pair to load on try again", holds(() => expect(edged(chooser())).toEqual([3, 14])));
+    expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
+  });
+
+  it("with no pair read yet, a session call that fails from the start ends `failed` without waiting for the limit, and `try again` works", async () => {
+    const { scope, session, api } = await mountHome({ surface, sessionMode: "down" });
+    await edit(scope());
+    const card = await openChooser(scope());
+    await wait("the card to say the Settings warnings could not be read", holds(() => expect(cardWords()).toContain(FAILED)));
+    expect(rowValue(scope())).toBe(SETTINGS);
+    expect(chips(card).every((one) => one.disabled)).toBe(true);
+    expect(api.calls.filter((c) => c.path === "/api/settings/reminders"), "the Settings read is never reached").toEqual([]);
+    session.mode = "ok";
+    await press(buttonNamed(chooser(), /^try again$/iu));
+    await wait("the pair to load on try again", holds(() => expect(edged(chooser())).toEqual([3, 14])));
     expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
   });
 
   it.each(/** @type {const} */ ([["hangs", "hang"], ["fails", "down"]]))("with a good pair already read, a session call that then %s leaves the row and chooser as they were (15)", async (_what, mode) => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const { scope, session } = await mountHome({ surface });
+    const { scope, session, api } = await mountHome({ surface });
     await edit(scope());
     expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
+    startClock();
     await press([...scope().querySelectorAll("button")].find((one) => norm(one.textContent) === "cancel") ?? null);
-    await until("back to reading", holds(() => expect(scope().querySelector("[data-edit-rows]")).toBeNull()));
+    await wait("back to reading", holds(() => expect(scope().querySelector("[data-edit-rows]")).toBeNull()));
     session.mode = mode;
-    vi.setSystemTime(Date.now() + 61_000);
+    const before = sessionCalls(api);
+    await advance(61_000);
     await edit(scope());
-    await after(3600, "waited past the limit");
-    await flushed();
+    expect(sessionCalls(api), "the stale pair is read again, so the session is asked").toBe(before + 1);
+    await advance(LIMIT - 1);
+    expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
+    if (mode === "hang") {
+      /* just before the limit the read is still on its way, so a new edit does not ask again: a limit under 3 s would fail here */
+      await press([...scope().querySelectorAll("button")].find((one) => norm(one.textContent) === "cancel") ?? null);
+      await wait("back to reading", holds(() => expect(scope().querySelector("[data-edit-rows]")).toBeNull()));
+      await edit(scope());
+      expect(sessionCalls(api), "one tick before the limit the read is still on its way").toBe(before + 1);
+    }
+    await advance(1);
     expect(rowValue(scope())).toBe("from Settings · 14d · 3d");
     const card = await openChooser(scope());
     expect(edged(card)).toEqual([3, 14]);
     expect(chips(card).every((one) => !one.disabled)).toBe(true);
     expect(cardWords()).not.toContain("could not be read");
+    /* the limit has ended the read: another edit asks again (a read still on its way would be left alone) */
+    await press(/** @type {Element | null} */ (document.querySelector('[role="dialog"] [aria-label="Close"]')) ?? document.body);
+    await press([...scope().querySelectorAll("button")].find((one) => norm(one.textContent) === "cancel") ?? null);
+    await wait("back to reading", holds(() => expect(scope().querySelector("[data-edit-rows]")).toBeNull()));
+    await edit(scope());
+    expect(sessionCalls(api), "once the limit passed the read was over, so a new edit asks again").toBeGreaterThan(before + 1);
   });
 });

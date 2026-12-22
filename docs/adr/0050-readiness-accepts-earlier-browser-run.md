@@ -6,6 +6,8 @@ on #1953 and the owner can overrule any of them)
 **Date:** 2026-11-27
 **Amends:** [ADR-0042](0042-delivery-push-stands-on-trusted-passes.md) section 6
 (what the readiness check accepts before a promotion opens)
+**Amended by:** [ADR-0051](0051-readiness-accepts-release-landing-pipeline.md)
+(decision 2, #2122)
 **Relates to:** [ADR-0028](0028-ci-reuse-keyed-on-tested-artefact.md) (allowlist
 stance: a forgotten entry costs a rerun, never a missed test); #1953, #1546,
 #1741, #1980, #1996
@@ -44,7 +46,9 @@ own inputs instead (below).
 2. **Whose runs count.** For the relaxed match, only pipelines on ref `dev`,
    created within `EVIDENCE_WINDOW_DAYS` (7). A merge-request pipeline runs
    the branch's own CI file and counts only for the exact-tree match, as
-   before.
+   before. *Amended by [ADR-0051](0051-readiness-accepts-release-landing-pipeline.md)
+   (#2122): a merge-request pipeline into `dev` whose commit is an ancestor of
+   the source now counts for the relaxed match too.*
 3. **The newest qualifying pipeline decides, green or red.** A red one is
    reported with "fix it on dev"; the check never looks past it for an older
    green one.

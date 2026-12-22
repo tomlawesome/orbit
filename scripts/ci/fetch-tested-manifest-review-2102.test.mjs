@@ -5,12 +5,15 @@ import { spawnSync } from "node:child_process";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { realManifest } from "./release-manifest-fixture.mjs";
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "../process-budget.mjs";
 
 /*
  * #2102 review attack: the .sig must come from the sign_evidence job of the SAME
  * pipeline whose record_image manifest matched the expected digest. The fake serves a
  * different manifest digest per record_image job and a .sig only from sign_evidence jobs.
+ * The manifests come from the real producer, write-release-manifest.sh (#2126), so the
+ * digest sits at image.digest, where record_image puts it.
  */
 vi.setConfig({ testTimeout: PROCESS_TEST_TIMEOUT_MS });
 
@@ -37,7 +40,7 @@ const CURL_STUB = [
   '  *"/pipelines?sha="*) printf \'%s\' "$STUB_PIPELINES" ;;',
   '  *"/pipelines/"*"/jobs"*) p="${url#*/pipelines/}"; p="${p%%/*}"; v="STUB_JOBS_$p"; printf \'%s\' "${!v:-[]}" ;;',
   '  *"/artifacts/"*".sig") j="${url#*/jobs/}"; j="${j%%/*}"; v="STUB_SIGJOB_$j"; if [ -n "${!v:-}" ]; then printf \'%s\' "SIG-OF-$j" > "$out"; else echo "curl: (22) 404" >&2; exit 22; fi ;;',
-  '  *"/artifacts/"*) j="${url#*/jobs/}"; j="${j%%/*}"; v="STUB_DIGEST_$j"; printf \'{"imageDigest":"%s"}\' "${!v:-}" > "$out" ;;',
+  '  *"/artifacts/"*) j="${url#*/jobs/}"; j="${j%%/*}"; v="STUB_MANIFEST_$j"; printf \'%s\' "${!v:-}" > "$out" ;;',
   "esac",
   "exit 0",
   "",
@@ -62,7 +65,7 @@ function run({ digest, pipelines, jobs, sigJobs = [], digests }) {
   };
   for (const [p, list] of Object.entries(jobs)) env[`STUB_JOBS_${p}`] = JSON.stringify(list);
   for (const j of sigJobs) env[`STUB_SIGJOB_${j}`] = "1";
-  for (const [j, d] of Object.entries(digests)) env[`STUB_DIGEST_${j}`] = d;
+  for (const [j, d] of Object.entries(digests)) env[`STUB_MANIFEST_${j}`] = realManifest({ digest: d });
   const args = [script, COMMIT, out, header, ...(digest ? [digest] : [])];
   const result = failOnProcessDeadline(spawnSync("bash", args, { encoding: "utf8", env, ...processGuard() }), { label: "fetch-review" });
   const urls = readFileSync(log, "utf8").split("\n").filter(Boolean);
@@ -82,7 +85,7 @@ describe("fetch-tested-manifest.sh pairs a manifest and .sig of one pipeline onl
     expect(result.status, result.stderr).toBe(0);
     expect(urls.some((u) => u.includes("/jobs/9102/"))).toBe(false);
     expect(readFileSync(join(out, "orbit-release-manifest.json.sig"), "utf8")).toBe("SIG-OF-9002");
-    expect(JSON.parse(readFileSync(join(out, "orbit-release-manifest.json"), "utf8")).imageDigest).toBe(WANT);
+    expect(JSON.parse(readFileSync(join(out, "orbit-release-manifest.json"), "utf8")).image.digest).toBe(WANT);
   });
 
   it("fails, and never borrows an older pipeline's .sig, when the matching newer pipeline's sign_evidence failed", () => {
@@ -123,6 +126,6 @@ describe("fetch-tested-manifest.sh pairs a manifest and .sig of one pipeline onl
       sigJobs: [9102, 9002], digests: { 9101: OTHER, 9001: WANT },
     });
     expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(readFileSync(join(out, "orbit-release-manifest.json"), "utf8")).imageDigest).toBe(OTHER);
+    expect(JSON.parse(readFileSync(join(out, "orbit-release-manifest.json"), "utf8")).image.digest).toBe(OTHER);
   });
 });

@@ -48,6 +48,8 @@ const runUpdateMeasure = (preconditions as unknown as { runUpdateMeasure: (optio
 
 const DATABASE = "update-measure: database";
 const DOCUMENTS = /^update-measure: documents entries=([0-9]+)$/u;
+// #2033: `update-measure: documents entries=0` marks the start of the walk; it is not a progress count.
+const DOCUMENTS_START = "update-measure: documents entries=0";
 const sizes = (database: number, documents: number) => `update-measure: sizes database=${database} documents=${documents}`;
 
 /** A document walk that reports `count` entries at fake time `at` (ms), in order, then answers `kib`. */
@@ -89,8 +91,16 @@ function harness(options: { databaseBytes?: number | Error; documentKib?: number
       return { result: undefined, error };
     }
   };
-  const documentLines = () => emitted.filter((entry) => DOCUMENTS.test(entry.line));
-  return { run, emitted, documentLines, seenWhenDatabaseAsked, order };
+  // The growing counts only: #2033's start line (entries=0) is not one of them.
+  const documentLines = () => emitted.filter((entry) => DOCUMENTS.test(entry.line) && entry.line !== DOCUMENTS_START);
+  // What had been emitted when the document walk was asked for (#2033).
+  const seenWhenWalkAsked: string[][] = [];
+  const walkAsk = capacity.measureLiveDocumentTreeKib;
+  capacity.measureLiveDocumentTreeKib = (arg?: unknown) => {
+    seenWhenWalkAsked.push(emitted.map((entry) => entry.line));
+    return walkAsk(arg);
+  };
+  return { run, emitted, documentLines, seenWhenWalkAsked, seenWhenDatabaseAsked, order };
 }
 
 describe("runUpdateMeasure, the function `orbit update --measure` calls (#1986)", () => {
@@ -105,7 +115,7 @@ describe("runUpdateMeasure, the function `orbit update --measure` calls (#1986)"
     expect(lines.at(-1)).toBe(sizes(123456, 2048 * 1024));
     expect(lines.filter((line) => line.startsWith("update-measure: sizes "))).toHaveLength(1);
     expect(lines.filter((line) => line === DATABASE)).toHaveLength(1);
-    // Everything between the database line and the sizes line is a documents progress line.
+    // Everything between the database line and the sizes line is a documents line (the start line of #2033, then progress).
     for (const line of lines.slice(1, -1)) expect(line).toMatch(DOCUMENTS);
     expect(result?.lines.at(-1)).toBe(sizes(123456, 2048 * 1024));
   });
@@ -155,8 +165,37 @@ describe("runUpdateMeasure, the function `orbit update --measure` calls (#1986)"
   it("a walk that reports nothing at all (an empty tree) prints no progress line, only the database and sizes lines", async () => {
     const h = harness({ walk: [], documentKib: 4 });
     const { result } = await h.run();
-    expect(h.emitted.map((entry) => entry.line)).toEqual([DATABASE, sizes(123456, 4 * 1024)]);
+    // #2033: the start line now stands between them (it used to be absent).
+    expect(h.emitted.map((entry) => entry.line)).toEqual([DATABASE, DOCUMENTS_START, sizes(123456, 4 * 1024)]);
     expect(result?.exitCode).toBe(0);
+  });
+
+  it("#2033: prints `documents entries=0` after the database size is read and before the document walk is asked for", async () => {
+    const h = harness({ walk: [[0, 10]] });
+    const { error } = await h.run();
+    expect(error).toBeUndefined();
+    expect(h.seenWhenDatabaseAsked, "not yet when the database size is asked").toEqual([[DATABASE]]);
+    expect(h.seenWhenWalkAsked, "out before the walk is asked for").toEqual([[DATABASE, DOCUMENTS_START]]);
+    expect(h.order).toEqual(["database", "documents"]);
+    expect(h.emitted.map((entry) => entry.line)).toEqual([DATABASE, DOCUMENTS_START, "update-measure: documents entries=10", sizes(123456, 2048 * 1024)]);
+  });
+
+  it("#2033: a first growing count still prints at once, at the walk's first report, after the start line", async () => {
+    const h = harness({ walk: [[40, 7]] });
+    await h.run();
+    const progress = h.emitted.filter((entry) => entry.line === "update-measure: documents entries=7");
+    expect(progress).toHaveLength(1);
+    expect(progress[0].at, "at the time of the report, not held back").toBe(40);
+    const lines = h.emitted.map((entry) => entry.line);
+    expect(lines.indexOf(DOCUMENTS_START), "the start line is there").toBeGreaterThanOrEqual(0);
+    expect(lines.indexOf(DOCUMENTS_START)).toBeLessThan(lines.indexOf("update-measure: documents entries=7"));
+  });
+
+  it("#2033: the start line is not printed when the database size cannot be read", async () => {
+    const h = harness({ databaseBytes: new Error("capacity-measurement-invalid") });
+    await h.run();
+    expect(h.emitted.map((entry) => entry.line)).not.toContain(DOCUMENTS_START);
+    expect(h.seenWhenWalkAsked).toEqual([]);
   });
 
   it("a database size that cannot be read fails with no sizes line and no document walk counted short", async () => {

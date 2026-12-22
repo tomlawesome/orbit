@@ -98,7 +98,8 @@ Coverage is collected for diagnostic visibility. The initial baseline does not
 fail on a global percentage.
 
 1. Publish text and machine-readable coverage from `fast_coverage`, which
-   merges the coverage of `fast`'s five shards (#1933).
+   merges the coverage blobs of the node chunk jobs (`test:node:*` in
+   `ci/chunks-jobs.yml`; #1933, #2128).
 2. Use uncovered critical modules and branches to refine risk-ranked issues.
 3. Exclude generated declarations, tests, and intentionally declarative assets;
    do not exclude difficult production code merely to improve a number.
@@ -108,9 +109,10 @@ fail on a global percentage.
    above it, so a gain is locked in by raising the floor. Floors only go up and
    are set at the measured value rounded down; a change that needs a lower
    floor needs more tests. CI measures the floors once, in `fast_coverage`:
-   `fast` runs as five shards (`ORBIT_TEST_SHARD`, #1933), each writes its
-   coverage into a Vitest blob with the thresholds off (Vitest enforces them
-   per run, and a shard sees only part of the suite), and `fast_coverage` merges the
+   each node chunk job (#2128) runs its own files and writes their coverage
+   into a Vitest blob with the thresholds off (`ORBIT_TEST_SHARD` set; Vitest
+   enforces them per run, and a chunk sees only part of the suite), and
+   `fast_coverage` needs exactly the chunks that write a blob, merges the
    blobs with `vitest --merge-reports`, which enforces the thresholds on the
    merged map, then runs the floor check. The merge gives the same totals as
    one unsharded run. To get numbers that match CI, run the unsharded
@@ -120,8 +122,8 @@ fail on a global percentage.
    `coverage/coverage-summary.json`, or download the `fast_coverage` job's
    `coverage/` artifact. Only `scripts/test-backend.sh` reads `ORBIT_TEST_COVERAGE`; it
    narrows to the tests a change touches only when `ORBIT_TEST_CHANGED_BASE`
-   is set (CI sets it on merge requests), and then measures no coverage at
-   all. A local run with the Docker suites moves the numbers
+   is set, and then measures no coverage at all; CI no longer sets it
+   (#2128). A local run with the Docker suites moves the numbers
    up; set `ORBIT_COVERAGE_SKIP_HEADROOM=1` to skip only the "more than 5
    points above" check for such a run (CI never sets it, #1536).
 5. The front end is measured with the rest: `vitest.config.ts` includes
@@ -134,25 +136,23 @@ fail on a global percentage.
 6. Apply stronger expectations to security, authorization, lifecycle, and
    migration code than to declarative UI composition.
 
-Merge requests run only the tests that import a changed file (`vitest run
---changed` against the merge base, for `fast` and `integration`), with no
-coverage, except a merge request from `batch-a` or `batch-b` into `dev`, which
-runs everything with the coverage ratchet (owner, 2026-11-13, #1812); the push
-that lands on `dev` runs everything with the coverage ratchet (#1414). In
-`fast` the selection is test impact analysis with conservative over-selection
-by partition (#1934), in two widening tiers chosen by
-`scripts/ci/changed-test-tier.sh`. `whole`: a merge request that changes any
-file other than JavaScript, TypeScript or Svelte source (the CI YAML, a
-Dockerfile) runs the whole suite, because `--changed` cannot see who reads such
-a file. `unit`: a change under `web/src/` or `src/` runs the `--changed`
-selection plus all of `tests/unit/` (about 30 s), because the tests that read
-screens and fixtures as text are not reached through imports. Markdown is the
-exception and keeps the narrow run (owner, 2026-11-03): a docs test it breaks
-fails in the whole-suite run on `dev` instead. `integration` keeps `--changed`
-for every change: none of its tests reads such a file.
-Accepted gap: a test that reads a changed source file without importing it (a
-fixture, a script run as a process) is not selected on the merge request, and
-the `dev` push catches it.
+Since #2128 the tests run as one CI job per chunk of test files
+(`ci/chunks-manifest.yml`, generated into `ci/chunks-jobs.yml`): the node
+chunks (`test:node:*`, with coverage), `test:node:docker` (the suites that
+need a Docker daemon, which `fast_docker` ran) and the integration chunks
+(`test:integration:*`, real PostgreSQL, which `integration` ran). Every
+admitted chunk runs all of its files on every pipeline it runs in, merge
+requests included. The merge-request narrowing (`vitest run --changed`
+against the merge base, with the tiers of `scripts/ci/changed-test-tier.sh`,
+#1934) is not carried over to the chunks yet (#2128). Each chunk does reuse
+an earlier run's evidence, through the merge-request reuse gate, and writes
+its own; `fast_coverage` fetches the coverage of a chunk that was reused.
+The plan job (step 3) is not built yet; it is meant to skip a chunk when none
+of its inputs changed. Those inputs would be the import closure of its tests
+plus what a `// chunk-inputs:` line declares, so a test that reads a changed
+file without importing it (a fixture, a script run as a process) would be
+named there rather than left to the `dev` push, the accepted gap of the old `--changed`
+run.
 
 Coverage cannot prove authorization, concurrency, provider behaviour,
 accessibility, or recoverability. Those require the appropriate layer above.
@@ -199,7 +199,7 @@ and first fail at the container build on the `preview` push.
 It compiles it **once** (#1061). The build used to happen three times in one
 pipeline — `scripts/test-backend.sh` did it, `fast` did it again on the same
 checkout, and the fidelity gate's Playwright `webServer` did it a third time
-from source. `fast` now publishes `web/build` as an artefact (`fast_checks` since #1831) and `fidelity`
+from source. `fast_checks` now publishes `web/build` as an artefact (`fast` did until #1831) and `fidelity`
 takes it. What stops a stale build being served instead is
 `scripts/web-build-stamp.mjs`: the build records a hash of everything it was
 made from — `web/` less its tests, `src/`, and the manifests that pin the
@@ -264,7 +264,10 @@ Browsers are the exception to "a merge request is tested like a push": a merge
 request into `dev` or `preview` starts no browser job. They run at promotion
 and nightly on `dev` (see "Browsers run at promotion and every night" below, #1412). The
 exception is a merge request labelled `ci: acceptance`, which runs them before
-it merges (#1514).
+it merges (#1514). Interim, until the #2128 chunk skipping is live: the
+release landing, a merge request into `dev` whose description has a
+`Cut: release` line (or is cut off), runs `smoke` and `screens_chromium` for
+real, so the promotion can stand on it (#2122, ADR-0051).
 
 Five runners serve the project, all on the host `gitlab-runners` (32 CPUs,
 47 GB, 13 jobs at once in all; owner, #1546, 2026-10-28). Each runner's job
@@ -272,8 +275,8 @@ limit and per-job cap are set in its `config.toml` on that host, not here:
 
 | Tag | Jobs at once | Per job | Used for |
 |---|---|---|---|
-| `big` (gitlab-runners-01) | 2 | 8 CPUs, 18 GB | the default lane: `fast`, `sidecar_images`, `build_launcher` |
-| `light` | 4 | 6 CPUs, 6 GB | the quick policy jobs, the rig (`rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `pocket_measure`; three workers each (the film and the WebKit phone rig run one), `ORBIT_RIG_WORKERS`), `integration` |
+| `big` (gitlab-runners-01) | 2 | 8 CPUs, 18 GB | the default lane: the node chunk jobs (`test:node:*`), `sidecar_images`, `build_launcher` |
+| `light` | 4 | 6 CPUs, 6 GB | the quick policy jobs, the rig (`rig_chromium`, `rig_firefox`, `rig_webkit`, `rig_webkit_phone`, `film_webkit`, `screens_chromium`, `pocket_measure`; three workers each (the film and the WebKit phone rig run one), `ORBIT_RIG_WORKERS`), the `test:integration:*` chunks |
 | `orbit-build` (runner 8) | 2 | 8 CPUs, 16 GB | privileged; every job needing a Docker daemon (`.privileged_runner`, #811): the image build, the browser suites and the other stack jobs |
 | `docker` | 2 | 8 CPUs, 18 GB | the sibling projects' Docker jobs |
 | `orbit-signing` and the publish runners | 1 each | | `sign_evidence`, `publish_channel`, `promote_stable` |
@@ -355,7 +358,7 @@ on them (owner answer 125, #1763). The other five run in full:
   browsers (#1546);
 - every night on `dev`, from a pipeline schedule that sets
   `ORBIT_NIGHTLY_BROWSERS=true`, 02:00 Europe/London every night except
-  Monday. That pipeline holds only `classify`, `fast`, `fast_checks`, `build_image` and the
+  Monday. That pipeline holds only `classify`, the node chunk jobs, `fast_checks`, `fast_coverage`, `build_image` and the
   nine, plus `nightly_report`. It does nothing when `dev` has not moved since the
   last nightly run (`classify` asks `scripts/ci/nightly-browsers.mjs`; the
   jobs stop on the `nightly_idle` lane; a night that yielded or sat idle is
@@ -397,7 +400,7 @@ Amended by ADR-0039 (owner answer 1a, 2026-11-01), as the target until
   #1412 stands as written. The run holds the journeys and the pixel screens
   (decided with 1a, overrulable).
 - The 44 px tap floor is checked where the code changes (owner, 2026-11-01).
-  A fast static test in `fast` checks that every phone control takes its
+  A fast static test in the node chunk jobs checks that every phone control takes its
   size from `--p-hit`, the one CSS token that holds the 44 px. Whoever
   changes a phone screen runs `pocket-measure` for the affected screens
   before handing back. The full 508-box measurement runs nightly only and
@@ -421,8 +424,8 @@ this table is what runs.
 
 | Event | Runs |
 | --- | --- |
-| Merge request into `dev` | `vitest run --changed <merge base>` for the default and integration projects, without coverage; lint and type check; `rig_chromium` (journeys, web changes; three shards) once it measures under 10 minutes on three runs (the rule is written and switched off until then) |
-| Push to `dev` | the full Vitest run with the coverage ratchet; integration in full; the non-browser stack jobs as today |
+| Merge request into `dev` | every admitted chunk job in full, with coverage (the `vitest run --changed <merge base>` narrowing is not carried over to the chunk jobs yet, #2128); lint and type check; `rig_chromium` (journeys, web changes; three shards) once it measures under 10 minutes on three runs (the rule is written and switched off until then) |
+| Push to `dev` | every chunk job in full with the coverage ratchet (`fast_coverage`), the integration chunks included; the non-browser stack jobs as today |
 | Promotion (push to `preview`) | everything but the nightly browser suite and the tap-floor measurement: the full Vitest run and the Chromium pixel screens (`screens_chromium`, one worker, no shards), then `browser_report`, the stack on Chromium desktop and phone (`smoke`, `smoke_local_only`) plus the WebKit sign-in sliver (`smoke_webkit`, `smoke_webkit_mobile`) |
 | Nightly | the same, plus the full tap-floor measurement (`pocket_measure`), which never fails the pipeline for a miss: a miss ends it as a warning, and `pocket_measure_filing`, which installs nothing and alone holds the filing token, files the screens that missed as one issue labelled `priority: low`; a failure that names no screen fails the filing job and is the night's ordinary failure |
 
@@ -477,9 +480,9 @@ for each.
 
 | Lane | The change touches only | Jobs it runs |
 | --- | --- | --- |
-| documentation (`risk=fast`) | prose, issue templates, policy files and unit-only tests | `classify`, `fast`, `base_image`, `gitleaks`, `licence_policy` where the file is one it reads; a change to `supply-chain/licence-policy.yml` also runs the image build (`build_image`) and the system jobs, because the Dockerfile fails the build on an apk licence that file does not allow (#1823) |
+| documentation (`risk=fast`) | prose, issue templates, policy files and unit-only tests | `classify`, the node chunk jobs (`test:node:*`), `fast_coverage`, `base_image`, `gitleaks`, `licence_policy` where the file is one it reads; a change to `supply-chain/licence-policy.yml` also runs the image build (`build_image`) and the system jobs, because the Dockerfile fails the build on an apk licence that file does not allow (#1823) |
 | ignore/policy (#889) | `.gitleaksignore` | `classify`, `gitleaks`, `licence_policy`, `supply_chain_source` |
-| CI definition (#889) | `.gitlab-ci.yml`, `scripts/ci/`, the classifier and the tests that read the pipeline file | `classify`, `fast`, `fast_checks`, `fast_docker`, `gitleaks`, `supply_chain_source`, `code_scanners`, `knip_scan` |
+| CI definition (#889) | `.gitlab-ci.yml`, `scripts/ci/`, the classifier and the tests that read the pipeline file | `classify`, the node and docker chunk jobs (`test:node:*`), `fast_checks`, `fast_coverage`, `gitleaks`, `supply_chain_source`, `code_scanners`, `knip_scan` |
 
 The documentation lane is the risk classifier's `fast` result and predates the
 other two: it shortens the pipeline by axis, so a job still runs when its own
@@ -510,7 +513,7 @@ for the same thing.
 `scripts/ci/` sits in the CI lane by the owner's decision on #889. Several of
 those scripts are the acceptance stage's own checks, so a change confined to
 the CI-definition lane's own merge request does not exercise them: that lane
-runs `fast`, `fast_checks`, `fast_docker`, `gitleaks`, `supply_chain_source`, `code_scanners` and `knip_scan` only, and
+runs the node and docker chunk jobs, `fast_checks`, `fast_coverage`, `gitleaks`, `supply_chain_source`, `code_scanners` and `knip_scan` only, and
 skips the acceptance stage entirely. One exception (#1231): where a merge
 request changes the publish path, `build_image` and `build_launcher_branch`
 build in this lane too, so that `publish_rehearsal` has an image to publish;
@@ -532,7 +535,7 @@ accidental drift — runs again in full only at the `dev -> preview` promotion.
 
 `.gitlab-ci.yml`'s `orbit_full_gate` names the events that run every
 `.system_lane_gate`-gated job (`smoke`, `smoke_local_only`, `acceptance`,
-`integration`, `build_image`, `repair_journeys`, `supply_chain_image`,
+the integration chunks (`test:integration:*`, the same check inline), `build_image`, `repair_journeys`, `supply_chain_image`,
 `supply_chain_source`) whatever the diff holds: a push to `preview`, `main`
 or `hotfix/*` (`orbit_on_delivery_branch`), and the merge request into
 `preview` or `main` — the two promotion gates. A push to `dev` is no longer
@@ -611,8 +614,10 @@ instead of being reused.
 finishes, always computes the content ID: a SHA-256 over the runner image's
 ordered layer content hashes, excluding the final per-commit stamp layer
 (`scripts/ci/image-content-id.sh`). `classify` computes and looks up the
-evidence for the source-keyed jobs (`fast`, `fast_checks`, `fast_docker`,
-`integration`, `fidelity`) before anything is built; `build_image`
+evidence for the source-keyed jobs (`fast_checks`, `fidelity`) before
+anything is built; the chunk jobs that replaced `fast`, `fast_docker` and
+`integration` reuse evidence through the merge-request reuse gate, each keyed on
+the whole tree (#2128), and write their own; `build_image`
 finishes the six image jobs' keys once it has the content ID and looks those
 up too (`scripts/ci/reuse-lookup.mjs`). Where a lookup finds a passing run on
 the same key, the job stands on it and stops; where it does not, it runs.
@@ -639,39 +644,34 @@ push and has been protected since #1084 (it was the fallback until #1412). The
 nightly check reads the pipelines API with the same token alone. Without it
 every merge-request verdict is "runs" — the safe direction.
 
-`fast` (#950, owner ruling on #923 rec 15a, 2026-09-09) is the docker-free
-part of what used to be one job: type-check, lint, the coverage-bearing
-Vitest run and the web build, on the unprivileged `big` lane. Since #1831
-that is itself split by phase (`ORBIT_TEST_PHASE` in `scripts/test-backend.sh`):
-`fast_checks` runs type-check, lint, the web build and the render proof and
-publishes `web/build/`; `fast` runs the guards and the Vitest run. Since #1933
-`fast` is two `parallel:` shards (the guards run in shard 1 only), each
-publishing a Vitest blob, and `fast_coverage` merges the blobs, publishes
-`coverage/` and runs the floor check; every wait that names `fast` names it
-too. Every check runs in exactly one of them. `fast_docker`
-is the other half, on the privileged `orbit-build` lane, and runs the
-suites, of everything that mentions Docker, actually confirmed (by running
-the candidate set with `docker` entirely absent from PATH, matching `big`'s
-real condition) to depend on it: `src/lib/install-script-adapters.test.ts`,
-whose `beforeAll` runs a real `docker build`;
-`src/lib/recovery-bundle.parity.test.ts`, whose "no Docker daemon reachable"
-tests never reach a live daemon but still spawn real scripts that gate on
-`docker` being present before the logic under test runs; and
-`scripts/test-e2e-local-reuse.test.mjs` (#947), which drives
-`test-e2e-local.sh --reuse` far enough to reach its own discovery code, past
-preconditions that demand both the binary and a reachable daemon. That last
-one arrived red on `fast` rather than being predicted: a suite that spawns a
-real script belongs here whether or not the test file itself says "docker".
-`scripts/app-memory-limit-contract.test.mjs` (#1429) is here too: it renders
-`docker compose config`, which needs the binary but no daemon, and so is
-`scripts/dev/test-bed-compose.test.mjs` (#1158, #1445), which renders the test
-bed the same way; it was excluded from `fast` but ran nowhere until #1642.
-The split frees the
-~200-300 s `orbit-build` used to hold for `fast`'s docker-free work every
-pipeline.
+The tests run as chunk jobs (#2128; `ci/chunks-jobs.yml`, generated from
+`ci/chunks-manifest.yml`), one named job per chunk of test files, each running
+exactly its own files with no shards. They replaced `fast` (the docker-free
+Vitest run, whose static half went to `fast_checks` in #1831), `fast_docker`
+(#950) and `integration`:
 
-The acceptance stage waits for `fast`, `fast_checks` and `fast_docker`, so a
-red one of them costs no image build, no browser suite and no installer run. It no
+- the node chunks (`test:node:*`) run on the unprivileged `big` lane, and each
+  writes a Vitest coverage blob that `fast_coverage` merges, publishing
+  `coverage/` and running the floor check (#1933);
+- `test:node:docker` runs on the privileged `orbit-build` lane, as
+  `fast_docker` did, the suites confirmed (by running them with `docker`
+  absent from PATH, `big`'s real condition) to need the Docker binary or a
+  daemon: `src/lib/recovery-bundle.parity.test.ts` and
+  `scripts/test-e2e-local-reuse.test.mjs` (#947), which spawn scripts that
+  gate on `docker`, `scripts/app-memory-limit-contract.test.mjs` (#1429) and
+  `scripts/dev/test-bed-compose.test.mjs` (#1158, #1445, #1642), which render
+  `docker compose config`;
+- the integration chunks (`test:integration:*`) run against a PostgreSQL
+  service, as `integration` did.
+
+`fast_checks` runs type-check, lint, the web build and the render proof and
+publishes `web/build/`. Every check runs in exactly one job. No chunk narrows
+to the changed tests yet (#2128): each admitted chunk runs its files in full,
+unless the reuse gate lets it stand on an earlier pass of itself.
+
+The acceptance stage waits for `fast_checks`, `test:node:docker` and
+`fast_coverage` (which needs every node chunk that writes coverage), so a red
+one of them costs no image build, no browser suite and no installer run. It no
 longer also waits for
 `gitleaks`, `licence_policy` and `supply_chain_source` (#945, owner ruling on
 #923 rec 16b, 2026-09-09): those three queued 541–1105 s on the shared
@@ -680,9 +680,9 @@ over five minutes. A red one of the three still fails the pipeline overall —
 none is `allow_failure: true` — it just no longer blocks a job that never
 reads its result; the acceptance stage keeps running rather than being
 cancelled (ADR-0028 §5 removed the project's `auto_cancel` on job failure).
-The rig jobs and `integration` still wait for all
-six: `fast`, `fast_checks`, `fast_docker`, `gitleaks`, `licence_policy` and
-`supply_chain_source`.
+The rig jobs still wait for all six: `fast_checks`, `test:node:docker`,
+`fast_coverage`, `gitleaks`, `licence_policy` and `supply_chain_source`, and
+for the integration chunks.
 
 `sidecar_images` and `launcher_install_compat` (#944, owner ruling on #923
 rec 16a, 2026-09-09) used to queue for a slot and only then, inside

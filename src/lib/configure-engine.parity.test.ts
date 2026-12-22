@@ -19,6 +19,7 @@ import {
   runConfigureApply,
   setDeploymentProfile,
 } from "./configure-engine";
+// chunk-inputs: src/lib/__fixtures__/configure-write/*.json
 import { readGolden } from "./__fixtures__/golden";
 
 // Content parity between the engine's write flows and what the retired bash

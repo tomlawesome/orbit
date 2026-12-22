@@ -13,6 +13,8 @@ const WEB = resolve(import.meta.dirname, "../../web/src");
 const url = (p) => pathToFileURL(resolve(WEB, p)).href;
 
 describe("decideSync", () => {
+  // chunk-inputs: web/src/lib/preferences-sync.js web/src/lib/data/workspace.js web/src/lib/pick.js
+  // chunk-inputs: web/src/lib/text-size.js
   const load = () => import(/* @vite-ignore */ url("lib/preferences-sync.js"));
   const server = (themeId, textSize) => ({ themeId, textSize });
 

@@ -502,6 +502,7 @@ describe("a registered address that moves to a claimed address and back (#1316)"
  */
 const landingLoad = async () => {
   const specifier = new URL("../../web/src/routes/settings/mail/checked/+page.server.js", import.meta.url).href;
+  // chunk-inputs: web/src/routes/settings/mail/checked/+page.server.js
   return (await import(/* @vite-ignore */ specifier)).load as (event: unknown) => Promise<Record<string, unknown>>;
 };
 

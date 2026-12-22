@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
+// chunk-inputs: src/lib/__fixtures__/configuration-migration/*.json src/lib/__fixtures__/configuration-migration-parity/*.json
 import { readGolden } from "./__fixtures__/golden";
 import {
   CONFIGURATION_ROLLBACK_SUFFIX,

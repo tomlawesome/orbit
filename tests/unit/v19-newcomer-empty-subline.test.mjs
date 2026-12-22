@@ -64,6 +64,7 @@ afterEach(() => { unmountCard?.(); unmountCard = null; document.body.innerHTML =
 
 /** Mounts the card over the given systems and returns its heading and subline. */
 async function mountCard(/** @type {{ id: string, name: string, requested?: boolean }[]} */ visibleHouseholds) {
+  // chunk-inputs: web/src/lib/arrival/Newcomer.svelte pnpm-lock.yaml
   const { mount, unmount, flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   const { default: Newcomer } = await import(/* @vite-ignore */ compiledNewcomer);
   const component = mount(Newcomer, { target: document.body, props: { visibleHouseholds } });

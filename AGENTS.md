@@ -183,7 +183,7 @@ Reasoning for each is in [docs/testing.md](docs/testing.md#local-traps).
 - `tmp/` is gitignored scratch for prototypes; the gates skip it. Nothing there
   is built or shipped.
 - Every tappable thing on the phone layout is at least 44x44px (`--p-hit`).
-  A static test in `fast` (`tests/unit/pocket-tap-floor.test.mjs`) reads the
+  A static test in the unit test chunks (`tests/unit/pocket-tap-floor.test.mjs`) reads the
   pocket pages and every component they import, and catches a literal size
   under 44px, a size it cannot resolve, and a control no rule sizes. A change that can move
   a tap also runs the measurement for the affected screens before the

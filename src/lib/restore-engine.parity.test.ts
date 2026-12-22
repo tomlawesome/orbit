@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+// chunk-inputs: src/lib/__fixtures__/restore-sh/*.json
 import { readGolden } from "./__fixtures__/golden";
 import { sha256File } from "./recovery-bundle";
 import {

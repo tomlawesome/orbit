@@ -154,12 +154,17 @@ export const UPDATE_MEASURE_PROGRESS_INTERVAL_MS = 2000;
  * What `orbit update --measure` prints (#1986, the note "measuring becomes
  * its own step"), each line handed to `emit` as it is decided:
  *   update-measure: database                  before the database is asked its size;
- *   update-measure: documents entries=<n>     while the document tree is walked, at most
+ *   update-measure: documents entries=0       once the database size is read, before the
+ *                                             document tree is walked (#2033), so the
+ *                                             installer knows which part it is on;
+ *   update-measure: documents entries=<n>     while the document tree is walked: the first
+ *                                             growing count at once, later ones at most
  *                                             one line every 2 seconds and only when the
  *                                             count has grown since the last line;
  *   update-measure: sizes database=<bytes> documents=<bytes>   last.
  * The progress lines are the installer's heartbeat: a walk that has stopped
- * moving prints nothing, so the seconds a person sees stop too. A
+ * moving prints nothing, so the seconds a person sees stop too, and the
+ * installer stops the step after its stall time without a new line. A
  * measurement that fails throws, so the promise rejects with no sizes line:
  * it never counts short. `now` is the clock the throttle reads (Date.now
  * when left out).
@@ -177,6 +182,7 @@ export async function runUpdateMeasure(options: {
   };
   emit("update-measure: database");
   const databaseBytes = measuredSize(options.capacity.measureLiveDatabaseSizeBytes());
+  emit("update-measure: documents entries=0");
   let printedEntries = 0;
   let printedAt: number | undefined;
   const onEntries = (entries: number): void => {

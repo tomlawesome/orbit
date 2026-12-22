@@ -66,6 +66,7 @@ afterEach(() => {
    tests by name instead of stopping the whole file. */
 const BACKFILL_MODULE = "@/server/document-maintenance/content-index-backfill";
 async function backfillDocumentContentIndexes(limit?: number): Promise<unknown> {
+  // chunk-inputs: src/server/document-maintenance/content-index-backfill.ts
   const module = await import(/* @vite-ignore */ BACKFILL_MODULE) as { backfillDocumentContentIndexes: (limit?: number) => Promise<unknown> };
   return module.backfillDocumentContentIndexes(limit);
 }

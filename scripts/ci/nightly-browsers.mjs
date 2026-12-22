@@ -7,8 +7,10 @@
  *            or `main` is running or pending (#1546: a promotion and a nightly
  *            on the same runner double each other's time, and the promotion
  *            is the one that matters); `idle` when the last nightly pipeline
- *            that ran the browsers did so on this very commit (a night that
- *            yielded or sat idle is not counted); otherwise `run`. Any doubt
+ *            that ran the browsers did so on this very commit and passed (a
+ *            night that yielded or sat idle is not counted; a last night
+ *            on this commit that failed, or has not finished, gives `run`,
+ *            #2124); otherwise `run`. Any doubt
  *            prints `run`:
  *            a night that tests twice costs minutes, a night that wrongly
  *            skips costs a day's coverage.
@@ -132,7 +134,17 @@ export async function nightlyPipelines({ base, projectId, options, sha, skipId, 
   return found;
 }
 
-const plainLog = (trace) => String(trace).replace(/\u001b\[[0-9;]*[A-Za-z]/gu, "").replace(/\r/gu, "");
+// GitLab starts every log line with `<RFC 3339 time> <2 hex digits><O|E>[+] `
+// (#2124): removed from each line, so the checks see the job's own text. A line
+// without it is left alone.
+const LINE_PREFIX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}) [0-9a-f]{2}[OE]\+? /u;
+export const plainLog = (trace) =>
+  String(trace)
+    .replace(/\u001b\[[0-9;]*[A-Za-z]/gu, "")
+    .replace(/\r/gu, "")
+    .split("\n")
+    .map((line) => line.replace(LINE_PREFIX, ""))
+    .join("\n");
 
 /* The verdict classify prints. The next night reads it back: a night that
  * yielded to a promotion, or sat idle, ran classify and nothing else yet
@@ -179,7 +191,8 @@ export async function promotionInFlight({ base, projectId, options, skipId, now 
 
 /*
  * `yield` while a promotion is in flight; else `idle` when the newest earlier
- * nightly ran on this commit; else `run`.
+ * nightly ran on this commit and its status is `success`; else `run` (#2124:
+ * a failed or unfinished run on this commit is not a reason to skip).
  */
 export async function moved({ base, projectId, pipelineId, sha, token, fetchImpl = fetch, log = () => {} }) {
   const options = { token, fetchImpl };
@@ -202,6 +215,10 @@ export async function moved({ base, projectId, pipelineId, sha, token, fetchImpl
   const [last] = nightlies;
   if (!last) {
     log("no earlier nightly run: running");
+    return "run";
+  }
+  if (last.sha === sha && last.status !== "success") {
+    log(`the last nightly on ${sha.slice(0, 12)}, pipeline ${last.id}, did not pass (status ${last.status}): running`);
     return "run";
   }
   if (last.sha === sha) {

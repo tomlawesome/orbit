@@ -64,6 +64,14 @@ cell_init() {
   OLD_TREE="${UPGRADE_CELL_OLD_TREE:-$WORK/old}"
   OLD_INSTALLER="${UPGRADE_CELL_OLD_INSTALLER:-$OLD_TREE/scripts/install.sh}"
   TARGET="${UPGRADE_CELL_TARGET:-$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/orbit-upgrade-target.XXXXXX")}"
+  # #2115: a local run shares one Docker daemon with real deployments, and the
+  # installer's default Compose project is "orbit". Give this cell its own
+  # project, before the old installer runs; the installer, the shapes and the
+  # clean-up below all see it through the environment. In CI each job has its
+  # own daemon, so the name changes nothing there.
+  COMPOSE_PROJECT_NAME="orbit-cell-${SLOT}-${SHAPE}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+  COMPOSE_PROJECT_NAME="$(printf '%s' "$COMPOSE_PROJECT_NAME" | tr 'A-Z' 'a-z')"
+  export COMPOSE_PROJECT_NAME
   LOGDIR="$(mktemp -d)"
   OUT="$LOGDIR/step.out"
   slot_var="ORBIT_UPGRADE_SLOT_$(printf '%s' "$SLOT" | tr 'a-z-' 'A-Z_')"
@@ -374,7 +382,7 @@ cell_assert() {
 
 # Clean-up, whatever the outcome; its own failures never change the verdict.
 cell_cleanup() {
-  (cd "$TARGET" && docker compose --env-file .env-orbit down -v --remove-orphans) >/dev/null 2>&1 || true
+  (cd "$TARGET" && docker compose -p "$COMPOSE_PROJECT_NAME" --env-file .env-orbit down -v --remove-orphans) >/dev/null 2>&1 || true
   REGISTRY_NAME="$REGISTRY_NAME" REGISTRY_ID="$REGISTRY_ID" bash "$REPO_ROOT/scripts/ci/clean-up-installer.sh" >/dev/null 2>&1 || true
   if [[ -n $OIDC_CONTAINER ]]; then
     docker rm -f -v "$OIDC_CONTAINER" >/dev/null 2>&1 || true

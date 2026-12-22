@@ -55,6 +55,7 @@ async function load(origin, adapter) {
   else process.env.ORIGIN = origin;
   vi.resetModules();
   globalThis.__orbitTestAdapter = adapter;
+  // chunk-inputs: scripts/web-server.mjs
   await import(SHIM);
 }
 

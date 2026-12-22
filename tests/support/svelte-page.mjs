@@ -57,6 +57,7 @@ const SVELTE = {
 };
 
 /** The svelte runtime the compiled pages run on. */
+// chunk-inputs: web/src/**/*.svelte web/src/**/*.svelte.js pnpm-lock.yaml
 export const runtime = () => import(/* @vite-ignore */ pathToFileURL(join(svelteSrc, "index-client.js")).href);
 
 /** Lets pending promises and timers of a page settle, a few turns. */

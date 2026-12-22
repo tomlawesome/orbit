@@ -195,6 +195,8 @@ const phoneQuery = {
   removeListener: () => {},
 };
 const settle = async () => {
+  // chunk-inputs: web/src/routes/settings/+page.svelte web/src/routes/settings/mail/sender.js
+  // chunk-inputs: web/src/lib/data/workspace.js pnpm-lock.yaml
   const { flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   for (let turn = 0; turn < 6; turn += 1) {
     await nextTurn();
