@@ -45,16 +45,16 @@
    * check that fails keeps its form open with what was typed.
    * @param {string} id @param {string} place @param {Record<string, unknown>} command @param {(card: import("./screen.svelte.js").ActCard) => { text: string, bad?: boolean } | null} words
    */
-  const command = (id, place, command, words) => s.run(id, place, async (card) => {
+  const command = (id, place, command, words) => s.run(id, place, async (on) => {
     await commandMail(id, command, {
-      card: /** @type {any} */ (card), reread: s.reread,
+      card: /** @type {any} */ (on), reread: s.reread,
       landed: (closes) => {
         if (closes) s.close(id);
-        const said = words(card);
+        const said = words(on);
         if (said && (closes || s.form !== id)) s.said[place] = { bad: false, ...said };
       },
     });
-    if (s.form === id && card.outcome && !card.problem) card.problem = `${refusedWhy(card.outcome)} Nothing was saved.`;
+    if (s.form === id && on.outcome && !on.problem) on.problem = `${refusedWhy(on.outcome)} Nothing was saved.`;
   });
   const version = () => ({ expectedVersion: mailbox?.version ?? null });
 
@@ -93,10 +93,10 @@
   /* ── the tests ───────────────────────────────────────────────────────── */
 
   /** @param {"mailbox" | "relay"} which @param {string} place */
-  const test = (which, place) => s.run(`test-${which}`, place, async (card) => {
-    await runMailTest(which, { card: /** @type {any} */ (card), reread: s.reread });
+  const test = (which, place) => s.run(`test-${which}`, place, async (on) => {
+    await runMailTest(which, { card: /** @type {any} */ (on), reread: s.reread });
     const result = view.operations?.mailProbes?.[which]?.result;
-    if (card.problem || !result) return;
+    if (on.problem || !result) return;
     const good = testVerdict(result).tone !== "over";
     s.said[place] = { text: good ? "The test passed just now." : `The test failed just now. ${refusedWhy(result)}`, bad: !good };
   });
@@ -113,15 +113,15 @@
   /* ── sending ─────────────────────────────────────────────────────────── */
 
   const openSending = () => s.open("sending", sending?.via ? sendDraftOf(sending) : blankSendDraft(mailbox?.configured ? mailbox : null), "sending");
-  const save = () => s.run("sending", "sending", async (card, say) => {
+  const save = () => s.run("sending", "sending", async (on, say) => {
     const { via, host, port, security, user, password, senderName, senderAddress } = s.draft;
     await saveSending({
       action: "set", expectedVersion: sending?.version ?? null, via, senderName, senderAddress,
       ...(via === "account" ? { host: host.trim(), port: Number(port), security, user, password } : {}),
     }, {
-      card: /** @type {any} */ (card), reread: s.reread, landed: (closes) => { if (closes) s.close("sending"); }, wake: say,
+      card: /** @type {any} */ (on), reread: s.reread, landed: (closes) => { if (closes) s.close("sending"); }, wake: say,
     });
-    if (s.form === "sending" && card.outcome && !card.problem) card.problem = `${refusedWhy(card.outcome)} Nothing was saved.`;
+    if (s.form === "sending" && on.outcome && !on.problem) on.problem = `${refusedWhy(on.outcome)} Nothing was saved.`;
   });
   const skipped = $derived(view.operations?.mailSending?.importSkipped ?? null);
 
@@ -131,7 +131,7 @@
   const kept = $derived(known["unreviewed arrivals"]?.replace(/^burn up after /, ""));
 </script>
 
-{#snippet kv(/** @type {string} */ name, /** @type {string} */ value)}
+{#snippet kv(name = "", value = "")}
   <div class="ad-kv"><span>{name}</span><b>{value}</b></div>
 {/snippet}
 

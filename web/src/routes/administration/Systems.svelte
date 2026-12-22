@@ -21,6 +21,8 @@
   const view = $derived(/** @type {import("./words.js").AdminView} */ (s.view));
   const people = $derived((view.users ?? []).filter((person) => !person.disabledAt));
   const PLACE = "systems";
+  /** @type {{ cx: number, cy: number, r: number, tone: string }[]} */
+  const NO_DOTS = [];
 
   /** What the way to the sign-in provider carries. */
   const held = () => ({ systemName: s.draft.name ?? "", systemOwner: s.draft.owner ?? "" });
@@ -54,7 +56,7 @@
   };
 </script>
 
-{#snippet ring(/** @type {{ cx: number, cy: number, r: number, tone: string }[]} */ dots, /** @type {string} */ ink, /** @type {boolean} */ dashed)}
+{#snippet ring(dots = NO_DOTS, ink = "chart-ink", dashed = false)}
   <svg class="ad-ring" width="32" height="32" viewBox="0 0 34 34" aria-hidden="true">
     <circle cx="17" cy="17" r="13" fill="none" stroke={`var(--${ink})`} stroke-opacity={dashed ? 1 : 0.6} stroke-dasharray={dashed ? "3 3" : null} />
     <circle cx="17" cy="17" r="2.6" fill={dashed ? `var(--${ink})` : "var(--ink-mid)"} />
