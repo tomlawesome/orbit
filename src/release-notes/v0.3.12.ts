@@ -4,10 +4,10 @@ import type { ReleaseNotes } from "./index";
 export const notes: ReleaseNotes = {
   version: "v0.3.12",
   forEveryone: [
-    { lead: "Page not found", text: "On a phone, the glow on the page-not-found screen no longer covers the words." },
+    { lead: "Page not found", text: "On a phone held upright, the glow on the page-not-found screen no longer covers the words." },
   ],
   forAdministrators: [
     { lead: "Update", text: "If measuring for the backup makes no progress for 10 minutes, the update stops with nothing changed and tells you what to check." },
-    { lead: "Restore", text: "If a restore is stopped during its final clean-up, the next restore command finishes the clean-up, so no copy of your data is left behind." },
+    { lead: "Restore", text: "If a restore is stopped during its final clean-up, running bash scripts/restore.sh --finish now removes the copy of your data it left in the backups folder." },
   ],
 };
