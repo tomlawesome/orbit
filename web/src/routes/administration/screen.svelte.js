@@ -333,7 +333,7 @@ export class AdminScreen {
     if (place) delete this.said[place];
     await tick();
     const form = document.getElementById(`ad-form-${id}`);
-    /** @type {HTMLElement | null | undefined} */ (form?.querySelector("input:not([disabled]), select, button[aria-pressed='true'], button"))?.focus();
+    /** @type {HTMLElement | null | undefined} */ (form?.querySelector("input:not([disabled]), button[aria-pressed='true'], button"))?.focus();
   }
 
   /** Closes the open form, forgets what was typed and gives the keyboard back to its button. @param {string} [id] */

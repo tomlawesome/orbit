@@ -1711,6 +1711,7 @@ default:
       tests/unit/administration-retried-job-settles.test.mjs
       tests/unit/administration-retry-job-double-press-1605.test.mjs
       tests/unit/administration-retry-job-double-press.test.mjs
+      tests/unit/administration-saved-first-2131.test.mjs
       tests/unit/administration-sections-2131.test.mjs
       tests/unit/administration-set-address-1869.test.mjs
       tests/unit/administration-setup-link-days.test.mjs

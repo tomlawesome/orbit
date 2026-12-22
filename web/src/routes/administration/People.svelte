@@ -10,12 +10,12 @@
   import OldProvider from "./OldProvider.svelte";
   import Said from "./Said.svelte";
   import { useScreen } from "./screen.svelte.js";
-  import { freshInvite } from "./words.js";
+  import { freshInvite, inOrder } from "./words.js";
 
   /** Past this many people the list can be searched. */
   const FEW = 8;
   const s = useScreen();
-  const people = $derived(s.view?.users ?? []);
+  const people = $derived(inOrder(s.view?.users ?? [], s.view?.user?.id));
   const systemsOf = $derived((/** @type {string} */ id) => (s.view?.households ?? []).filter((system) => s.view?.rosters?.[system.id]?.some((member) => member.id === id)).map((system) => system.name));
   const found = $derived.by(() => {
     const q = s.q.trim().toLowerCase();

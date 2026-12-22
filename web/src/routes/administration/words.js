@@ -17,6 +17,20 @@ export const dayLong = (iso) => dayMonthLong(iso, localZone());
 /** The name somebody is spoken of by. @param {string} name */
 export const firstName = (name) => name.trim().split(/\s+/)[0] || name;
 
+/** What somebody goes by in a list: their name, or their address without one. @param {{ displayName: string, email?: string | null }} person */
+export const knownAs = (person) => person.displayName.trim() || (person.email ?? "");
+
+/**
+ * The order people are listed in: the reader first, then everyone by name in
+ * the reader's language, where an accent or a small letter moves nobody.
+ * @template {{ id: string, displayName: string, email?: string | null }} P
+ * @param {P[]} people @param {string | undefined} me @returns {P[]}
+ */
+export const inOrder = (people, me) => {
+  const { compare } = new Intl.Collator(undefined, { sensitivity: "base" });
+  return [...people].sort((a, b) => Number(b.id === me) - Number(a.id === me) || compare(knownAs(a), knownAs(b)));
+};
+
 /** Why an email did not go, under the name of the person it was for (#2131). @param {string | null | undefined} reason */
 export const refusedWords = (reason) =>
   reason === "smtp_rejected" ? "The mail server refused the message"

@@ -8,6 +8,7 @@
   import { initials } from "$lib/format.js";
   import Act from "./Act.svelte";
   import ActForm from "./ActForm.svelte";
+  import Choice from "./Choice.svelte";
   import Field from "./Field.svelte";
   import LinkForm from "./LinkForm.svelte";
   import Password from "./Password.svelte";
@@ -119,9 +120,7 @@
         {#if damaged}{@render address()}{/if}
         {#if s.form === "place"}
           <ActForm id="place" go={`place ${first}`} intro={`${first} can see everything in the system you pick.`} onsubmit={place}>
-            <label class="ad-field">System<select class="ad-input" value={s.draft.system} onchange={(event) => { s.draft.system = event.currentTarget.value; }} required>
-              {#each others as system (system.id)}<option value={system.id}>{system.name}</option>{/each}
-            </select></label>
+            <Choice label="System" bind:value={s.draft.system} choices={others.map((system) => ({ value: system.id, words: system.name }))} />
           </ActForm>
         {:else if others.length}
           <Act id="place" name="Place in a system" what={`Add ${first} to a system that’s already here`} onclick={() => s.open("place", { system: others[0].id }, PLACE)} />

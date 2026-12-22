@@ -7,6 +7,7 @@
   import { deletionNameMatches } from "$lib/data/household.js";
   import { plural } from "$lib/format.js";
   import ActForm from "./ActForm.svelte";
+  import Choice from "./Choice.svelte";
   import Field from "./Field.svelte";
   import NotRead from "./NotRead.svelte";
   import Password from "./Password.svelte";
@@ -15,7 +16,7 @@
   import { deleteSystemNow, makeSystem, restoreSystem } from "./acts.svelte.js";
   import { spoken } from "./problems.js";
   import { useScreen } from "./screen.svelte.js";
-  import { dayLong, expired, systemDotsOf } from "./words.js";
+  import { dayLong, expired, inOrder, knownAs, systemDotsOf } from "./words.js";
 
   const s = useScreen();
   const view = $derived(/** @type {import("./words.js").AdminView} */ (s.view));
@@ -75,9 +76,7 @@
     <ActForm id="newsys" go="create it" intro="The owner can add people and documents straight away." onsubmit={make}>
       <div class="ad-two">
         <label class="ad-field">Name<input class="ad-input" id="newsystem-name" maxlength={NAME_LIMIT} bind:value={s.draft.name} placeholder="Seaside Cottage" autocomplete="off" required /></label>
-        <label class="ad-field">Owner<select class="ad-input" value={s.draft.owner} onchange={(event) => { s.draft.owner = event.currentTarget.value; }} required>
-          {#each people as person (person.id)}<option value={person.id}>{person.displayName}</option>{/each}
-        </select></label>
+        <Choice label="Owner" bind:value={s.draft.owner} choices={inOrder(people, view.user?.id).map((person) => ({ value: person.id, words: knownAs(person) }))} />
       </div>
       <Password />
     </ActForm>

@@ -77,3 +77,7 @@
 .mission-page [data-administration=phone] .ad-need{margin-top:18px}
 .mission-page [data-administration=phone] .ad-sub+.ad-nav{margin-top:18px}
 .mission-page [data-administration=phone] .ad-seg .ad-pick{min-width:var(--p-hit)}
+
+/* The chooser's sheet and its clear scrim, on <body>, as home's stand (routes/home/pocket.css). */
+.ad-sheet{position:fixed;left:0;right:0;bottom:0;z-index:45}
+.ad-scrim{position:fixed;inset:0;z-index:-1}

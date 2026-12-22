@@ -230,6 +230,7 @@
       </Fold>
       <Fold id="mbdet" name="Connection details">
         {@render kv("Collection domain", known["collection domain"] ?? "not set")}
+        {#if mailbox.aliasPattern}{@render kv("Addresses look like", mailbox.aliasPattern)}{/if}
         {@render kv("Server", `${mailbox.host}, port ${mailbox.port}`)}
         {@render kv("Certificate name", mailbox.tlsServerName || mailbox.host)}
         {@render kv("Provider", mailbox.providerProfile)}

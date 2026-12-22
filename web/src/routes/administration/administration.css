@@ -105,6 +105,15 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
 .mission-page .ad-sure p{font-size:max(12px,0.8125rem);color:var(--ink-mid);margin-top:3px}
 .mission-page .ad-field{display:grid;gap:5px;font-size:max(12px,0.78125rem);color:var(--ink-mid)}
 .mission-page .ad-input{width:100%;font:max(12px,0.875rem) var(--ui);color:var(--ink);background:color-mix(in srgb,var(--bg) 55%,transparent);border:1px solid var(--line);border-radius:9px;padding:9px 12px;min-height:40px}
+.mission-page .ad-choice{position:relative;align-content:start}
+.mission-page .ad-choice>.ad-input{display:flex;align-items:center;gap:10px}
+.mission-page .ad-choice>.ad-input>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.mission-page .ad-choice>.ad-input>.ad-chev{transform:rotate(90deg)}
+/* The chooser stands under its button, solid over the rows it covers; a long list scrolls in it. */
+.mission-page .ad-seat{position:absolute;top:calc(100% + 8px);right:0;z-index:40;width:356px;max-width:calc(100vw - 32px)}
+.mission-page .ad-seat .chooser{background:linear-gradient(var(--panel-raised),var(--panel-raised)),var(--bg)}
+.mission-page .ad-seat h3{font:400 var(--p-type-caps) var(--mono)}
+.mission-page .ad-seat .tiles{max-height:min(46vh,360px);overflow-y:auto;margin:6px -4px 0;padding:4px}
 .mission-page .ad-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .mission-page .ad-search{position:relative;margin-bottom:8px}
 .mission-page .ad-kv{display:flex;gap:14px;justify-content:space-between;padding:8px 12px;font-size:max(12px,0.8125rem);color:var(--ink-mid)}
@@ -123,14 +132,15 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
 .mission-page .ad-block>.ad-btns{padding-left:12px;padding-right:12px}
 .mission-page .ad-fold{display:flex;align-items:center;gap:8px;font-size:max(12px,0.8125rem);color:var(--ink-mid);padding:10px 12px;width:100%;min-height:40px}
 .mission-page .ad-fold:hover{color:var(--ink)}
-.mission-page .ad-need{border:1px solid color-mix(in srgb,var(--overdue) 45%,var(--line-soft));border-radius:16px;background:color-mix(in srgb,var(--overdue) 5%,color-mix(in srgb,var(--bg) 40%,var(--panel)));padding:6px 10px}
+/* Solid: the panel's own ground under the tint, so the station never shows through the words. */
+.mission-page .ad-need{border:1px solid color-mix(in srgb,var(--overdue) 45%,var(--line-soft));border-radius:16px;--ad-tint:color-mix(in srgb,var(--overdue) 7%,transparent);background:linear-gradient(var(--ad-tint),var(--ad-tint)),linear-gradient(var(--panel),var(--panel)),var(--bg);padding:6px 10px}
 .mission-page .ad-needrow{display:flex;align-items:center;gap:13px;padding:11px 10px;min-height:60px}
 .mission-page .ad-needrow .ad-t{flex:1}
 .mission-page .ad-needrow b{display:block;color:var(--ink);font-size:max(12px,0.875rem);font-weight:530}
 .mission-page .ad-needrow span{font-size:max(12px,0.78125rem);color:var(--ink-mid)}
 .mission-page .ad-foot{font-size:max(12px,0.78125rem);color:var(--ink-quiet);padding:10px 12px}
 .mission-page .ad-none{font-size:max(12px,0.8125rem);color:var(--ink-quiet);padding:14px 12px}
-.mission-page .ad-need.ad-soft{border-color:color-mix(in srgb,var(--warm) 45%,var(--line-soft));background:color-mix(in srgb,var(--warm) 5%,color-mix(in srgb,var(--bg) 40%,var(--panel)))}
+.mission-page .ad-need.ad-soft{border-color:color-mix(in srgb,var(--warm) 45%,var(--line-soft));--ad-tint:color-mix(in srgb,var(--warm) 7%,transparent)}
 .mission-page .ad-seg{display:flex;flex-wrap:wrap;gap:8px}
 .mission-page .ad-pick{font:max(12px,0.84375rem) var(--ui);color:var(--ink-mid);border:1px solid var(--line);border-radius:9px;padding:9px 14px;min-height:40px}
 .mission-page .ad-pick:hover{color:var(--ink)}
