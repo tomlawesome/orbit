@@ -1,0 +1,745 @@
+#!/usr/bin/env node
+// The `inputs.paths` of every chunk in ci/chunks-manifest.yml (#2128, CI chunks
+// pilot). A chunk that passed on dev is skipped on preview and main when none
+// of its inputs changed, so each list holds what that chunk's tests read, and
+// nothing more:
+//
+//  1. the import closure of the chunk's test files: static and type-only
+//     imports, `require`, and `import()` of a literal string, read with the
+//     TypeScript compiler's own pre-processor; relative specifiers, the
+//     tsconfig `paths` and the vitest.config.ts aliases resolve to tracked
+//     files; packages are covered by the lockfile;
+//  2. files a test reads or runs without importing them: a string literal or
+//     the literal arguments of a path-building call (join, resolve, URL,
+//     readFileSync, spawn ...) that names a tracked file or directory, and
+//     the script names in a shell script. A named script or module is
+//     followed in turn; a named directory counts whole but is not followed;
+//  3. what the suite reads before any test: package.json, the lockfile, the
+//     workspace file, tsconfig, vitest.config.ts and the import closure of
+//     the default project's globalSetup and setupFiles;
+//  4. what those setups build, only for chunks that use it: the CLI bundle
+//     (scripts/test-cli-bundle.mjs) and the compiled web/src screens
+//     (tests/support/svelte-compiled.mjs); the web build for chunks whose
+//     tests name web/build; the migrations for integration chunks; and
+//     scripts/test-backend.sh for chunks holding a `node --test` guard;
+//  5. every repository path written as a literal in vitest.config.ts
+//     (reporters, setup files, serializers ...), with its import closure, for
+//     every chunk. Literals under an `exclude` key are left out: they name
+//     files the suite does NOT load;
+//  6. declared inputs: a comment line in a JS/TS source file, `//` then
+//     `chunk-inputs:` then repository patterns (SPEC 4.1), adds every tracked
+//     file the patterns match, and the import closure of each matched code
+//     file, to every chunk that reaches the declaring file. A pattern that
+//     matches nothing is an error.
+//
+// A path a test builds at run time from variables is not found by 2: declare
+// it with a chunk-inputs line next to the code that builds it.
+//
+// An `import()` or `require()` of anything but a string literal, in a file a
+// chunk reaches, stops the run (exit 2) naming the file and line, unless that
+// file carries a chunk-inputs line saying what it loads.
+//
+// An import that resolves to no tracked file, no installed package and no
+// framework virtual module stops the run (exit 2) naming the importer and the
+// specifier: a dropped import would be a missing input, which is a stale pass.
+//
+// Runs on the git checkout holding the current directory.
+// Exit 0 done or up to date, 1 out of date (--check), 2 error or bad usage.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
+import { dirname, posix, resolve } from "node:path";
+import ts from "typescript";
+
+const USAGE = `usage: node scripts/ci/chunks-inputs.mjs [--check | --why <path> | --scan <path> | --help]
+
+  (no option)    rewrite every chunk's inputs.paths in ci/chunks-manifest.yml
+  --check        change nothing; exit 1 naming each chunk and path that is
+                 missing from or extra in the manifest
+  --why <path>   print each chunk that lists <path> and the chain of files
+                 that led there
+  --scan <path>  print what one file imports and names (debugging)
+
+Runs on the git checkout that holds the current directory.`;
+
+const args = process.argv.slice(2);
+const MODES = { "--check": 0, "--why": 1, "--scan": 1, "--help": 0, "-h": 0 };
+if (args.length && (!(args[0] in MODES) || args.length !== 1 + MODES[args[0]])) {
+  console.error(`chunks-inputs: unknown or incomplete arguments: ${args.join(" ")}\n\n${USAGE}`);
+  process.exit(2);
+}
+if (args[0] === "--help" || args[0] === "-h") {
+  console.log(USAGE);
+  process.exit(0);
+}
+
+let repo;
+try {
+  repo = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+} catch {
+  console.error("chunks-inputs: the current directory is not in a git checkout");
+  process.exit(2);
+}
+const SCRIPT_DIR = import.meta.dirname;
+const MANIFEST = "ci/chunks-manifest.yml";
+
+
+const tracked = execFileSync("git", ["-C", repo, "ls-files", "-z"], { encoding: "utf8" })
+  .split("\0")
+  .filter(Boolean);
+const T = new Set(tracked);
+const dirFiles = new Map(); // every tracked directory -> the tracked files below it
+const byBase = new Map();
+for (const f of tracked) {
+  const parts = f.split("/");
+  for (let i = 1; i < parts.length; i++) {
+    const d = parts.slice(0, i).join("/");
+    if (!dirFiles.has(d)) dirFiles.set(d, []);
+    dirFiles.get(d).push(f);
+  }
+  const b = parts[parts.length - 1];
+  if (!byBase.has(b)) byBase.set(b, []);
+  byBase.get(b).push(f);
+}
+const read = (f) => readFileSync(resolve(repo, f), "utf8");
+const readIf = (f) => (T.has(f) ? read(f) : "");
+
+// --- SPEC 4.1 patterns -------------------------------------------------------
+function patternRegExp(p) {
+  if (p.endsWith("/")) return new RegExp(`^${escape(p)}.+$`);
+  const segs = p.split("/");
+  let out = "";
+  segs.forEach((s, i) => {
+    const last = i === segs.length - 1;
+    if (s === "**") {
+      out += last ? ".*" : "(?:[^/]+/)*";
+      return;
+    }
+    out += [...s].map((c) => (c === "*" ? "[^/]*" : c === "?" ? "[^/]" : escape(c))).join("");
+    if (!last) out += "/";
+  });
+  return new RegExp(`^${out}$`);
+}
+function escape(s) {
+  return s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+}
+const matching = (p, files) => {
+  const r = patternRegExp(p);
+  return files.filter((f) => r.test(f));
+};
+
+// --- the manifest: the subset of YAML this script and its generator write ---
+function scalar(x) {
+  x = x.trim();
+  return x.startsWith('"') ? JSON.parse(x) : x.replace(/^'(.*)'$/, "$1");
+}
+function flowList(x) {
+  const m = /^\[(.*)\]\s*(#.*)?$/.exec(x.trim());
+  if (!m) return null;
+  return m[1].trim() === "" ? [] : (m[1].match(/"(?:[^"\\]|\\.)*"|'[^']*'|[^,\s][^,]*/g) ?? []).map(scalar);
+}
+function parseManifest(text) {
+  const lines = text.split("\n");
+  const testFiles = [];
+  const chunks = [];
+  let section = null;
+  let chunk = null;
+  let sub = null;
+  let inPaths = false;
+  const listItem = (line, indent) => {
+    const m = new RegExp(`^ {${indent}}- (.*?)\\s*$`).exec(line);
+    return m ? scalar(m[1]) : null;
+  };
+  lines.forEach((line, i) => {
+    let m;
+    if (/^[A-Za-z_]+:/.test(line)) {
+      section = line.split(":")[0];
+      const flow = flowList(line.slice(line.indexOf(":") + 1));
+      if (section === "test_files" && flow) testFiles.push(...flow);
+      return;
+    }
+    if (/^\s*(#.*)?$/.test(line)) return;
+    if (section === "test_files") {
+      const v = listItem(line, 2);
+      if (v != null) testFiles.push(v);
+    } else if (section === "chunks") {
+      if ((m = /^ {2}("(?:[^"\\]|\\.)*"|[^\s#"][^:]*):\s*$/.exec(line))) {
+        chunk = { name: scalar(m[1]), tests: [], inputs: [], inputsStart: -1, inputsEnd: -1 };
+        chunks.push(chunk);
+        sub = null;
+      } else if ((m = /^ {4}([a-z_]+):(.*)$/.exec(line))) {
+        if (sub === "inputs") chunk.inputsEnd = i;
+        sub = m[1];
+        inPaths = false;
+        if (sub === "inputs") chunk.inputsStart = i;
+      } else if ((m = /^ {6}([a-z_]+):(.*)$/.exec(line))) {
+        inPaths = m[1] === "paths";
+        const flow = flowList(m[2]);
+        if (inPaths && flow && sub === "tests") chunk.tests.push(...flow);
+        if (inPaths && flow && sub === "inputs") chunk.inputs.push(...flow);
+      } else if (inPaths) {
+        const v = listItem(line, 8);
+        if (v != null && sub === "tests") chunk.tests.push(v);
+        if (v != null && sub === "inputs") chunk.inputs.push(v);
+      }
+    }
+  });
+  for (const c of chunks) {
+    if (c.inputsStart < 0) throw new Error(`chunk ${c.name} has no inputs block`);
+    if (c.inputsEnd < 0) c.inputsEnd = c.inputsStart + 1 + lines.slice(c.inputsStart + 1).findIndex((l) => !/^ {6}|^\s*$/.test(l));
+  }
+  return { lines, testFiles, chunks };
+}
+
+// --- aliases and setup files, from tsconfig.json and vitest.config.ts --------
+// vitest.config.ts is read with the TypeScript parser: every `alias` object
+// (and any object spread into one), each value reduced to the string literals
+// in it joined as a path (`fileURLToPath(new URL("./src", ...))` -> src,
+// `path.resolve(__dirname, "src/x")` -> src/x); and the strings of every
+// `setupFiles` and `globalSetup`.
+function vitestConfig() {
+  const out = { aliases: [], setup: [], named: [] };
+  if (!T.has("vitest.config.ts")) return out;
+  const sf = ts.createSourceFile("vitest.config.ts", read("vitest.config.ts"), ts.ScriptTarget.Latest, true);
+  const vars = new Map();
+  const strings = (n) => {
+    const acc = [];
+    const walk = (x) => {
+      if (ts.isStringLiteralLike(x)) acc.push(x.text);
+      ts.forEachChild(x, walk);
+    };
+    walk(n);
+    return acc;
+  };
+  const propName = (p) => (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name)) ? p.name.text : null);
+  const aliasObjects = [];
+  // every literal naming a tracked file, outside an `exclude` key
+  const named = (n, excluded) => {
+    if (ts.isPropertyAssignment(n) && propName(n) === "exclude") excluded = true;
+    if (!excluded && ts.isStringLiteralLike(n)) {
+      const p = norm(n.text);
+      if (p && T.has(p) && !dirFiles.has(p)) out.named.push(p);
+    }
+    ts.forEachChild(n, (c) => named(c, excluded));
+  };
+  named(sf, false);
+  const visit = (n) => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && ts.isObjectLiteralExpression(n.initializer)) {
+      vars.set(n.name.text, n.initializer);
+    }
+    if (ts.isPropertyAssignment(n)) {
+      const k = propName(n);
+      if (k === "alias" && ts.isObjectLiteralExpression(n.initializer)) aliasObjects.push(n.initializer);
+      if (k === "setupFiles" || k === "globalSetup") out.setup.push(...strings(n.initializer).map((x) => posix.normalize(x)));
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  const seen = new Set();
+  const take = (obj) => {
+    if (seen.has(obj)) return;
+    seen.add(obj);
+    for (const p of obj.properties) {
+      if (ts.isSpreadAssignment(p) && ts.isIdentifier(p.expression) && vars.has(p.expression.text)) take(vars.get(p.expression.text));
+      else if (ts.isPropertyAssignment(p) && propName(p) != null) {
+        const parts = strings(p.initializer);
+        if (parts.length) out.aliases.push([propName(p), posix.normalize(posix.join(...parts))]);
+      }
+    }
+  };
+  aliasObjects.forEach(take);
+  return out;
+}
+function tsconfigAliases() {
+  const out = [];
+  if (!T.has("tsconfig.json")) return out;
+  const opts = ts.parseConfigFileTextToJson("tsconfig.json", read("tsconfig.json")).config?.compilerOptions ?? {};
+  const base = opts.baseUrl ?? ".";
+  for (const [k, v] of Object.entries(opts.paths ?? {})) {
+    const to = v?.[0];
+    if (typeof to !== "string") continue;
+    if (k.endsWith("/*") && to.endsWith("/*")) out.push([k.slice(0, -1), posix.normalize(posix.join(base, to.slice(0, -1))) + "/"]);
+    else if (!k.includes("*")) out.push([k, posix.normalize(posix.join(base, to))]);
+  }
+  return out;
+}
+const VITEST = vitestConfig();
+// longest key first, so "@alias" is tried before "@"
+const ALIASES = [...tsconfigAliases(), ...VITEST.aliases].sort((a, b) => b[0].length - a[0].length);
+
+// --- resolving a name to tracked files ---------------------------------------
+const EXTS = ["", ".ts", ".js", ".mjs", ".cjs", ".mts", ".svelte", ".json", ".d.mts", "/index.ts", "/index.js", "/index.mjs"];
+const CODE = /\.(ts|mts|cts|js|mjs|cjs|svelte)$/;
+const TEST = /\.(test|spec)\.(c|m)?[jt]sx?$/;
+const DIR = "\0dir:";
+const COMMON_BASENAMES = new Set(["package.json", "index.ts", "index.js", "README.md", ".gitignore", "tsconfig.json"]);
+
+function norm(p) {
+  if (p == null) return null;
+  const n = posix.normalize(p);
+  return n.startsWith("..") || n.startsWith("/") ? null : n;
+}
+function resolveFile(cand) {
+  if (cand == null) return [];
+  for (const e of EXTS) if (T.has(cand + e)) return [cand + e];
+  if (cand.endsWith(".js")) {
+    for (const e of [".ts", ".mts"]) if (T.has(cand.slice(0, -3) + e)) return [cand.slice(0, -3) + e];
+  }
+  if (dirFiles.has(cand)) return dirFiles.get(cand);
+  return [];
+}
+// SvelteKit's generated modules: provided by the framework at build time,
+// never files in the repository (an alias above wins over these).
+const VIRTUAL = /^(\$app\/|\$env\/|\$service-worker$|virtual:)|(^|\/)\$types(\.js)?$/;
+// Imports that name no repository file on purpose, each with its reason. Keep
+// this short: every entry is a file the generator cannot see.
+const RUNTIME_IMPORTS = {
+  // copied next to the adapter's output and loads it from there; the web
+  // build's inputs are listed for chunks that start the web server
+  "scripts/web-server.mjs ./index.js": "web/build/index.js at run time",
+};
+const pkgName = (spec) => (spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0]);
+// Dependencies declared in a tracked package.json on the way up from `from`.
+function declared(name, from) {
+  for (let d = posix.dirname(from); ; d = posix.dirname(d)) {
+    const pj = d === "." ? "package.json" : `${d}/package.json`;
+    if (T.has(pj)) {
+      try {
+        const j = JSON.parse(read(pj));
+        for (const k of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+          if (j[k] && name in j[k]) return true;
+        }
+      } catch {
+        // an unreadable package.json declares nothing
+      }
+    }
+    if (d === ".") return false;
+  }
+}
+// A package is known when a package.json on the way up declares it, or its
+// folder is in a node_modules on the way up from the importing file or from
+// this script (the toolchain it runs with).
+function installed(spec, from) {
+  const name = pkgName(spec);
+  if (declared(name, from)) return true;
+  for (let d of [resolve(repo, posix.dirname(from)), SCRIPT_DIR]) {
+    for (;;) {
+      if (existsSync(resolve(d, "node_modules", name))) return true;
+      const up = dirname(d);
+      if (up === d) break;
+      d = up;
+    }
+  }
+  return false;
+}
+const unresolved = new Map(); // "importer\0specifier" -> true
+function resolveImport(spec, from) {
+  const bare = spec.split("?")[0];
+  const fileOnly = (r) => (r.length === 1 && T.has(r[0]) && !dirFiles.has(r[0]) ? r : []);
+  let target;
+  if (bare.startsWith(".") || bare.startsWith("/")) target = norm(posix.join(posix.dirname(from), bare));
+  else {
+    for (const [k, v] of ALIASES) {
+      if (k.endsWith("/") ? bare.startsWith(k) : bare === k || bare.startsWith(k + "/")) {
+        const rest = bare.slice(k.length);
+        target = norm(v.endsWith("/") || rest === "" ? v + rest : posix.join(v, rest));
+        break;
+      }
+    }
+  }
+  if (RUNTIME_IMPORTS[`${from} ${spec}`]) return [];
+  const nm = target?.lastIndexOf("node_modules/") ?? -1;
+  if (nm >= 0 && (nm === 0 || target[nm - 1] === "/")) {
+    // a relative path into an installed package: the lockfile pins it
+    const pkg = pkgName(target.slice(nm + "node_modules/".length));
+    if (existsSync(resolve(repo, target)) || declared(pkg, `${target.slice(0, nm)}x`)) return [];
+  } else if (target === undefined) {
+    // a package: its files are pinned by the lockfile, not listed
+    if (isBuiltin(bare) || VIRTUAL.test(bare) || installed(bare, from)) return [];
+  } else {
+    const r = fileOnly(resolveFile(target));
+    if (r.length || VIRTUAL.test(bare)) return r;
+  }
+  unresolved.set(`${from}\0${spec}`, true);
+  return [];
+}
+
+// A literal that names a tracked file, or a directory where `dirOk` says the
+// text is plainly a path (it has a `/`, or a call builds it from the repo root).
+function candidates(lit, fdir, bareDir = false) {
+  let l = lit.trim();
+  if (!l || l.includes(" ") || l.length < 3) return [];
+  l = l.replace(/^\$\{?[A-Za-z_]+\}?\//, "");
+  if (l.startsWith("/") && !l.startsWith("//")) l = l.replace(/^\/+/, "");
+  const trimmed = l.replace(/\/+$/, "");
+  const last = trimmed.split("/").pop();
+  const dirOk = (trimmed.includes("/") || bareDir) && ![".", "..", ""].includes(last);
+  const out = [];
+  for (const c of [norm(posix.join(fdir, l)), norm(l)]) {
+    let r = resolveFile(c);
+    if (r.length === 1 && r[0] !== c && dirFiles.has(c) && !dirOk) r = [];
+    if (r.length > 1 && !dirOk) r = [];
+    // a directory is read, not run: its files are marked so closure() keeps
+    // them without following them
+    out.push(...(dirFiles.get(c) === r ? [DIR + c] : r));
+  }
+  if (!out.length && !l.includes("/") && l.includes(".") && !COMMON_BASENAMES.has(l)) {
+    const m = byBase.get(l) ?? [];
+    if (m.length > 0 && m.length <= 2) out.push(...m);
+  }
+  return out;
+}
+
+const STR = /"((?:[^"\\\n]|\\.){1,200})"|'((?:[^'\\\n]|\\.){1,200})'|`([^`$\n]{1,200})`/g;
+const lits = (s) => [...s.matchAll(STR)].map((m) => m[1] ?? m[2] ?? m[3]);
+const CALL = /(?:\bjoin|\bresolve|\bURL|\bspawnSync|\bspawn|\bexecFileSync|\bexecFile|\breadFileSync|\breaddirSync|\bcpSync|\bexistsSync)\s*\(/g;
+
+// The top-level text of each path-building call's arguments, nested calls'
+// own text dropped, so `join(root, "a", "b")` reads as "a" "b".
+function callArgs(src) {
+  const out = [];
+  for (const m of src.matchAll(CALL)) {
+    const start = m.index + m[0].length;
+    let depth = 1;
+    let j = start;
+    let quote = null;
+    while (j < src.length && depth && j - start < 2000) {
+      const ch = src[j];
+      if (quote) {
+        if (ch === "\\") j++;
+        else if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+      else if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+      j++;
+    }
+    const body = src.slice(start, j - 1);
+    let flat = "";
+    let d = 0;
+    let q = null;
+    for (const ch of body) {
+      if (q) {
+        if (d === 0) flat += ch;
+        if (ch === q) q = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === "`") {
+        q = ch;
+        if (d === 0) flat += ch;
+      } else if (ch === "(") d++;
+      else if (ch === ")") d--;
+      else if (d === 0) flat += ch;
+    }
+    out.push(flat);
+  }
+  return out;
+}
+
+// import() and require() calls whose argument is not a string literal: the
+// loaded file cannot be known statically (rule 11).
+const untraceable = new Map(); // file -> [{ line, start, end }]
+function computedLoads(f, body) {
+  if (!/\b(import|require)\s*\(/.test(body)) return [];
+  const sf = ts.createSourceFile(f.endsWith(".svelte") ? `${f}.ts` : f, body, ts.ScriptTarget.Latest, true);
+  const out = [];
+  const visit = (n) => {
+    if (
+      ts.isCallExpression(n) &&
+      (n.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(n.expression) && n.expression.text === "require")) &&
+      n.arguments.length > 0
+    ) {
+      const a = n.arguments[0];
+      if (!ts.isStringLiteral(a) && !ts.isNoSubstitutionTemplateLiteral(a)) {
+        out.push({ line: sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1, start: a.getStart(sf), end: a.end });
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+// Declared inputs (rule 10): `chunk-inputs:` comment lines in a code file.
+const DECLARATION = /^\s*\/\/\s*chunk-inputs:(.*)$/;
+const declaredCache = new Map();
+function declarations(f) {
+  if (declaredCache.has(f)) return declaredCache.get(f);
+  const out = [];
+  if (CODE.test(f) && T.has(f)) {
+    read(f)
+      .split("\n")
+      .forEach((l) => {
+        const m = DECLARATION.exec(l);
+        if (m) for (const p of m[1].trim().split(/\s+/).filter(Boolean)) out.push(p);
+      });
+  }
+  declaredCache.set(f, out);
+  return out;
+}
+const declaredBy = new Map(); // a declared path -> the file declaring it
+function declaredFiles(f) {
+  const out = [];
+  for (const p of declarations(f)) {
+    for (const m of matching(p, tracked)) {
+      out.push(m);
+      if (!declaredBy.has(m)) declaredBy.set(m, f);
+    }
+  }
+  return [...new Set(out)].sort();
+}
+const REACHED = new Set(); // every file some closure loaded
+
+const scanned = new Map();
+function scan(f) {
+  if (scanned.has(f)) return scanned.get(f);
+  let src;
+  try {
+    src = read(f);
+  } catch {
+    src = "";
+  }
+  const fdir = posix.dirname(f);
+  const code = [];
+  const data = [];
+  const raw = src;
+  if (f.endsWith(".sh")) {
+    src = src.replace(/^\s*#.*$/gm, "");
+  } else if (CODE.test(f)) {
+    let body = src;
+    // a .svelte file's script blocks, everything else blanked so lines keep
+    // their numbers
+    if (f.endsWith(".svelte"))
+      body = src.replace(/(<script[^>]*>)([\s\S]*?)(<\/script>)|[^\n]/g, (m, a, b, c) => (b === undefined ? " " : a.replace(/./g, " ") + b + c.replace(/./g, " ")));
+    const computed = computedLoads(f, body);
+    untraceable.set(f, computed);
+    for (const imp of ts.preProcessFile(body, true, true).importedFiles) {
+      // a literal inside a computed argument ("./p" + q) is not the specifier
+      if (computed.some((c) => imp.pos >= c.start && imp.pos < c.end)) continue;
+      code.push(...resolveImport(imp.fileName, f));
+    }
+    src = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/\s\/\/\s.*$/gm, "");
+  } else {
+    const r = { code, data, raw };
+    scanned.set(f, r);
+    return r;
+  }
+  for (const l of lits(src)) data.push(...candidates(l, fdir));
+  for (const args of callArgs(src)) {
+    const segs = lits(args);
+    if (!segs.length) continue;
+    const head = args.split(/["'`]/, 1)[0];
+    const rootish = /root|repo|dirname|import\.meta|cwd|here|base/i.test(head);
+    data.push(...candidates(segs.join("/"), fdir, rootish), ...candidates(segs.join("/"), "", rootish));
+  }
+  if (f.endsWith(".sh")) {
+    for (const m of src.matchAll(/[A-Za-z0-9_./${}-]+\.(?:sh|mjs|js|json|ya?ml|conf|env|sql|txt|cjs|ts)\b/g)) data.push(...candidates(m[0], fdir));
+  }
+  const r = { code, data, raw };
+  scanned.set(f, r);
+  return r;
+}
+
+// Every file reached from `starts`, plus `.dirs`, the directories read whole.
+// With `dataToo` false only imports are followed (what a setup file loads, not
+// what it reads). `parent` records the first path to each file, for --why.
+function closure(starts, { dataToo = true, parent = null } = {}) {
+  const seen = new Set();
+  seen.loaded = new Set(); // files imported or run, as against only read
+  seen.dirs = new Set();
+  const stack = [...starts];
+  for (const s of starts) if (parent && !parent.has(s)) parent.set(s, null);
+  while (stack.length) {
+    const f = stack.pop();
+    if (seen.loaded.has(f)) continue;
+    seen.add(f);
+    seen.loaded.add(f);
+    REACHED.add(f);
+    const { code, data } = scan(f);
+    // declared inputs: listed, and a code file's import closure followed
+    for (const d of declaredFiles(f)) {
+      if (seen.loaded.has(d)) continue;
+      if (parent && !parent.has(d)) parent.set(d, f);
+      if (CODE.test(d)) stack.push(d);
+      else seen.add(d);
+    }
+    for (const c of code) {
+      if (!seen.loaded.has(c)) {
+        if (parent && !parent.has(c)) parent.set(c, f);
+        stack.push(c);
+      }
+    }
+    // a directory a test names counts whole but is not followed; a single
+    // script or module it names is run or loaded, so it is
+    for (const c of dataToo ? data : []) {
+      if (c.startsWith(DIR)) {
+        const d = c.slice(DIR.length);
+        if (parent && !parent.has(d + "/")) parent.set(d + "/", f);
+        seen.dirs.add(d);
+        continue;
+      }
+      if (seen.loaded.has(c)) continue;
+      if (parent && !parent.has(c)) parent.set(c, f);
+      const follow = (c.endsWith(".sh") || CODE.test(c)) && !TEST.test(c) && /^(scripts|tests|src|web)\//.test(c);
+      if (follow) stack.push(c);
+      else seen.add(c);
+    }
+  }
+  return seen;
+}
+
+// --- per chunk ----------------------------------------------------------------
+const CONFIG = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "web/package.json", "vitest.config.ts"].concat(
+  tracked.filter((f) => /^tsconfig[^/]*\.json$/.test(f)),
+);
+const CONFIG_NAMED = [...new Set(VITEST.named)].sort();
+const GUARDS = new Set([...readIf("scripts/test-backend.sh").matchAll(/node --test ([^\s;]+\.test\.mjs)/g)].map((m) => m[1]));
+const WEB_SRC = (dirFiles.get("web/src") ?? []).filter((f) => !TEST.test(f));
+const WEB_BUILD = tracked.filter((f) => f.startsWith("web/") && !TEST.test(f) && !f.startsWith("web/tests/"));
+
+function chunkInputs(chunk, files, parent) {
+  const integration = chunk.name.startsWith("test:integration:");
+  const own = closure(files, { parent });
+  const all = new Set(own);
+  const dirs = new Set(own.dirs);
+  const add = (c) => {
+    c.forEach((x) => all.add(x));
+    c.dirs?.forEach((d) => dirs.add(d));
+  };
+  for (const f of CONFIG) {
+    if (!T.has(f)) continue;
+    all.add(f);
+    if (!parent.has(f)) parent.set(f, null);
+  }
+  add(closure(["vitest.config.ts"].filter((f) => T.has(f)), { dataToo: false, parent }));
+  add(closure(CONFIG_NAMED, { dataToo: false, parent }));
+  for (const f of CONFIG_NAMED) if (!parent.get(f)) parent.set(f, "vitest.config.ts");
+  if (own.loaded.has("scripts/test-cli-bundle.mjs")) add(closure(["scripts/bundle-orbit-cli.mjs", "src/cli/orbit.ts"], { parent }));
+  if (own.loaded.has("tests/support/svelte-compiled.mjs")) add(closure(WEB_SRC, { parent }));
+  if ([...own.loaded].some((f) => /web\/build\b|web-build-stamp/.test(scan(f).raw))) add(closure(WEB_BUILD.concat(["scripts/web-build-stamp.mjs"]), { parent }));
+  if (integration && T.has("src/db/migrate.ts")) {
+    add(closure(["src/db/migrate.ts"], { parent }));
+    if (dirFiles.has("drizzle")) dirs.add("drizzle");
+  }
+  if (files.some((f) => GUARDS.has(f))) all.add("scripts/test-backend.sh");
+  return listing(all, dirs);
+}
+
+// Files one by one, and `dir/` only for a directory a test reads whole (an
+// inner directory is dropped when an outer one is listed).
+function listing(files, dirs) {
+  const top = [...dirs].filter((d) => ![...dirs].some((o) => o !== d && d.startsWith(o + "/")));
+  const under = (f) => top.some((d) => f.startsWith(d + "/"));
+  return [...new Set([...top.map((d) => d + "/"), ...[...files].filter((f) => T.has(f) && !under(f))])].sort();
+}
+
+function generate(text) {
+  const { lines, testFiles, chunks } = parseManifest(text);
+  const testSet = new Set(testFiles.flatMap((p) => matching(p, tracked)));
+  const out = [];
+  let at = 0;
+  const result = [];
+  for (const c of chunks) {
+    const files = [...new Set(c.tests.flatMap((p) => matching(p, tracked)))].filter((f) => testSet.has(f)).sort();
+    const parent = new Map();
+    const inputs = chunkInputs(c, files, parent);
+    result.push({ name: c.name, inputs, had: c.inputs, parent });
+    out.push(...lines.slice(at, c.inputsStart), "    inputs:", "      paths:", ...inputs.map((p) => `        - ${JSON.stringify(p)}`));
+    at = c.inputsEnd;
+  }
+  out.push(...lines.slice(at));
+  return { text: out.join("\n"), chunks: result };
+}
+
+if (args[0] === "--scan") {
+  const { code, data } = scan(args[1]);
+  console.log(JSON.stringify({ code: [...new Set(code)], data: [...new Set(data.map((d) => d.replace(DIR, "(dir) ")))] }, null, 1));
+  process.exit(0);
+}
+
+let current;
+let result;
+try {
+  current = read(MANIFEST);
+  result = generate(current);
+} catch (e) {
+  console.error(`chunks-inputs: ${MANIFEST}: ${e.message}`);
+  process.exit(2);
+}
+if (unresolved.size) {
+  for (const k of [...unresolved.keys()].sort()) {
+    const [from, spec] = k.split("\0");
+    console.error(`chunks-inputs: ${from}: cannot resolve import "${spec}" to a tracked file or an installed package`);
+  }
+  process.exit(2);
+}
+
+// rule 10: every declared pattern matches a tracked file
+const problems = [];
+let declaring = [];
+try {
+  declaring = execFileSync("git", ["-C", repo, "grep", "-l", "-E", "^[[:space:]]*//[[:space:]]*chunk-inputs:"], { encoding: "utf8" })
+    .split("\n")
+    .filter(Boolean);
+} catch {
+  // git grep exits 1 when nothing matches
+}
+for (const f of declaring.sort()) {
+  for (const p of declarations(f)) if (matching(p, tracked).length === 0) problems.push(`${f}: chunk-inputs pattern ${p} matches no tracked file`);
+}
+// rule 11: no computed import() or require() in a reached file without a declaration
+for (const f of [...REACHED].sort()) {
+  if (declarations(f).length) continue;
+  for (const c of untraceable.get(f) ?? []) {
+    problems.push(`${f}:${c.line}: import() or require() of a computed specifier cannot be traced; add a "chunk-inputs:" comment line naming what it loads`);
+  }
+}
+if (problems.length) {
+  for (const p of problems) console.error(`chunks-inputs: ${p}`);
+  process.exit(2);
+}
+
+if (args[0] === "--why") {
+  const want = args[1];
+  let found = false;
+  for (const c of result.chunks) {
+    const entry = c.inputs.find((p) => p === want || (p.endsWith("/") && want.startsWith(p)));
+    if (!entry) continue;
+    found = true;
+    const chain = [];
+    for (let x = c.parent.has(want) ? want : entry; x != null && !chain.includes(x); x = c.parent.get(x)) chain.unshift(x);
+    const decl = chain.filter((x, i) => i > 0 && declaredBy.get(x) === chain[i - 1]).map((x) => `${x} declared by ${declaredBy.get(x)}`);
+    console.log(
+      `${c.name}: ${chain.join(" -> ")}${entry !== want ? ` (listed as ${entry})` : ""}${chain.length === 1 && !c.parent.get(chain[0]) ? " (shared config or test file)" : ""}${decl.length ? ` (chunk-inputs: ${decl.join("; ")})` : ""}`,
+    );
+  }
+  if (!found) {
+    console.error(`chunks-inputs: no chunk lists ${want}`);
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
+if (args[0] === "--check") {
+  let bad = false;
+  for (const c of result.chunks) {
+    const want = new Set(c.inputs);
+    const had = new Set(c.had);
+    for (const p of c.inputs) {
+      if (had.has(p)) continue;
+      bad = true;
+      console.error(`${c.name}: missing input ${p}`);
+    }
+    for (const p of c.had) {
+      if (want.has(p)) continue;
+      bad = true;
+      console.error(`${c.name}: extra input ${p}`);
+    }
+  }
+  if (!bad && result.text !== current) {
+    bad = true;
+    console.error(`${MANIFEST}: inputs are not written in generated order or form`);
+  }
+  if (bad) console.error(`${MANIFEST} inputs are out of date: run node scripts/ci/chunks-inputs.mjs`);
+  process.exit(bad ? 1 : 0);
+}
+if (result.text !== current) writeFileSync(resolve(repo, MANIFEST), result.text);

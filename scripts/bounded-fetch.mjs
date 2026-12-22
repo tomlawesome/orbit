@@ -11,9 +11,10 @@ export const errorText = (error) => (error instanceof Error ? error.message : St
  * cap counted as bytes arrive. `what` names the call in errors; the URL's query
  * and the headers are never in them. `onResponse(response)`, if given, sees the
  * reply before the status check; it may throw to word an HTTP failure itself or
- * keep a header.
+ * keep a header. `text: true` returns the body as a string, not parsed (a job
+ * trace, #2124).
  */
-export async function fetchJson(url, headers, what, { timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_JSON_BYTES, onResponse } = {}) {
+export async function fetchJson(url, headers, what, { timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_JSON_BYTES, onResponse, text = false } = {}) {
   const signal = AbortSignal.timeout(timeoutMs);
   const timedOut = () => new Error(`${what} did not answer within ${timeoutMs / 1000}s`);
   const tooBig = () => new Error(`${what} sent more than the ${maxBytes}-byte cap`);
@@ -42,13 +43,13 @@ export async function fetchJson(url, headers, what, { timeoutMs = FETCH_TIMEOUT_
     // No body stream (a stub that only parses): check the size after parsing.
     let body;
     try {
-      body = await limited(response.json());
+      body = await limited(text ? response.text() : response.json());
     } catch (error) {
       if (error instanceof SyntaxError) throw notJson();
       if (isTimeout(error) || signal.aborted || error?.message === timedOut().message) throw timedOut();
       throw new Error(`${what} could not be read: ${errorText(error)}`);
     }
-    if (Buffer.byteLength(JSON.stringify(body) ?? "") > maxBytes) throw tooBig();
+    if (Buffer.byteLength(text ? body : JSON.stringify(body) ?? "") > maxBytes) throw tooBig();
     return body;
   }
   const reader = response.body.getReader();
@@ -71,6 +72,7 @@ export async function fetchJson(url, headers, what, { timeoutMs = FETCH_TIMEOUT_
     if (isTimeout(error) || signal.aborted || error?.message === timedOut().message) throw timedOut();
     throw new Error(`${what} could not be read: ${errorText(error)}`);
   }
+  if (text) return Buffer.concat(chunks).toString("utf8");
   try {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {

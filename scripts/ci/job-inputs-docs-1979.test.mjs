@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { denyGlobs, jobNames, readConfig, selects } from "./job-inputs.mjs";
+import { patternsSelect, readChunks } from "../test-support/chunks-manifest.mjs";
 
 /*
  * #1979: `fast` and `fast_coverage` deny `docs/**` (the @source_only group), so
@@ -95,15 +96,14 @@ const NAMED_NOT_READ = [
       "scripts/classify-changed-paths.test.mjs:280",
       "scripts/classify-changed-paths.test.mjs:441",
       "scripts/classify-changed-paths.test.mjs:442",
-      "scripts/ci/job-inputs.test.mjs:79",
-      "scripts/ci/job-inputs.test.mjs:115",
-      "scripts/ci/job-inputs.test.mjs:171",
-      "scripts/ci/job-inputs.test.mjs:192",
-      "scripts/ci/job-inputs.test.mjs:209",
-      "scripts/ci/job-inputs.test.mjs:325",
+      "scripts/ci/job-inputs.test.mjs:82",
+      "scripts/ci/job-inputs.test.mjs:118",
+      "scripts/ci/job-inputs.test.mjs:174",
+      "scripts/ci/job-inputs.test.mjs:216",
+      "scripts/ci/job-inputs.test.mjs:334",
       "tests/integration/document-read-memory.test.ts:14",
     ],
-    reason: "a sample path string in classifier and key tests (job-inputs.test.mjs:192 asserts fast does NOT cover it); a comment elsewhere",
+    reason: "a sample path string in classifier and key tests (job-inputs.test.mjs:174 asserts acceptance does NOT cover it); a comment elsewhere",
   },
   {
     path: "docs/extraction-method.md",
@@ -130,11 +130,11 @@ const NAMED_NOT_READ = [
       "scripts/browser-reach-honesty-1953.test.mjs:255",
       "scripts/browser-reach-honesty-1953.test.mjs:257",
       "scripts/classify-browser-reach-1953.test.mjs:31",
-      "scripts/release-readiness-lookups.test.mjs:803",
-      "scripts/release-readiness-lookups.test.mjs:805",
-      "scripts/release-readiness-lookups.test.mjs:806",
-      "scripts/release-readiness-lookups.test.mjs:818",
-      "scripts/release-readiness.test.mjs:410",
+      "scripts/release-readiness-lookups.test.mjs:1075",
+      "scripts/release-readiness-lookups.test.mjs:1077",
+      "scripts/release-readiness-lookups.test.mjs:1078",
+      "scripts/release-readiness-lookups.test.mjs:1090",
+      "scripts/release-readiness.test.mjs:715",
     ],
     reason: "named in comments and test titles, and used as a sample path in test input strings; the report writes sighting text for it but nothing opens it",
   },
@@ -242,16 +242,34 @@ describe("fast's reuse key and the docs its tests read (#1979)", () => {
     expect(docsPathsRead(arch, "scripts/ci/job-inputs.test.mjs")).toEqual(["docs/architecture.md"]);
   });
 
-  it("denies none of the docs files a fast test reads, in fast's or fast_coverage's inputs", () => {
-    const jobs = ["fast", "fast_coverage"].filter((job) => jobNames(config).includes(job));
-    expect(jobs).toContain("fast");
+  it("denies none of the docs files a fast test reads, in fast_coverage's inputs", () => {
+    expect(jobNames(config)).toContain("fast_coverage");
     const denied = [];
-    for (const job of jobs) {
-      const globs = denyGlobs(config, job);
-      for (const [path, by] of readers) {
-        if (selects(globs, path)) denied.push(`${job} denies ${path} (read by ${by.join(", ")})`);
-      }
+    const globs = denyGlobs(config, "fast_coverage");
+    for (const [path, by] of readers) {
+      if (selects(globs, path)) denied.push(`fast_coverage denies ${path} (read by ${by.join(", ")})`);
     }
     expect(denied).toEqual([]);
+  });
+
+  // #2128: `fast` is the node chunks, whose inputs are `inputs.paths` in
+  // ci/chunks-manifest.yml. The same property: a docs file a test reads is an
+  // input of every chunk that runs that test.
+  it("lists every docs file a test reads among the inputs of the chunk that runs the test", () => {
+    const chunks = readChunks();
+    // The heuristic above sees a path in a comment as a read; the chunk inputs
+    // come from what a test imports, so these are comment-only mentions.
+    const commentOnly = new Set(["src/server/documents/model-extraction.test.ts docs/administrator-operations.md"]);
+    const missing = [];
+    for (const [path, by] of readers) {
+      for (const file of by) {
+        if (commentOnly.has(`${file} ${path}`)) continue;
+        const owners = [...chunks].filter(([, chunk]) => patternsSelect(chunk.tests, file));
+        for (const [name, chunk] of owners) {
+          if (!patternsSelect(chunk.inputs, path)) missing.push(`${name} runs ${file}, which reads ${path}, but does not list it`);
+        }
+      }
+    }
+    expect(missing).toEqual([]);
   });
 });

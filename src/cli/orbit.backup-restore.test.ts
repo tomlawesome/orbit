@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "../../scripts/process-budget.mjs";
 import { until } from "../../scripts/test-wait.mjs";
+// chunk-inputs: src/lib/__fixtures__/import-recovery-bundle-sh/*.json src/lib/__fixtures__/backup-sh-verify/*.json
 import { readGolden } from "../lib/__fixtures__/golden";
 import { buildRecoveryManifest } from "../lib/recovery-bundle";
 

@@ -34,6 +34,7 @@ const fromWeb = createRequire(path.join(webRoot, "package.json"));
    package's CommonJS bundle, whose output does not carry the bug, and this
    check would pass everything. */
 const svelteRoot = path.dirname(fromWeb.resolve("svelte/package.json"));
+// chunk-inputs: pnpm-lock.yaml
 const { compile } = await import(pathToFileURL(path.join(svelteRoot, "src", "compiler", "index.js")).href);
 const { transformSync } = fromWeb("esbuild");
 

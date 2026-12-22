@@ -15,13 +15,13 @@ test's own name, which does not move with the shard.
 - 2026-11-30 · local, audit-fix/v0311e on 0a5dbde17 · 8 backup, restore and installer test files with `--maxWorkers=2`, load average 64-80 · 7 tests of 528 hit their own deadlines (`Test timed out` at 5 s, 20 s and 30 s; one unhandled `kill ESRCH`): 6 in src/lib/backup-restore-cli.test.ts, 1 in src/lib/recovery-bundle.backup.test.ts. Both files passed run alone straight after, at load 34-55.
 - 2026-12-12 · local, chore/batch-b-cut-2 on f66636328 (the joined batch-b cut) · `vitest run` of tests/unit and the policy tests with the default worker count (CI uses 4), beside three other local test runs, load average about 42 · 7 files of 491 hit the 10 s hook limit in their `beforeAll` (compiling a Svelte page), no test failed: tests/unit/inbox-{filed-from-2085,layout-2086,relay-address-copy,screens-landed-then-reread,terminal-outcomes-screen}, tests/unit/sign-out-provider-session, tests/unit/v19-mail-sender-check. The seven passed run alone straight after (146 tests, exit 0), at load 28.
 
-## tests/unit/edit-reminders-row-2084.test.mjs "the Settings read's 3 s limit covers the session lookup, on the desk > with no pair read yet, a session call that fails from the start ends `failed` within the limit, and `try again` works" (#2119)
-
-- 2026-12-14 · !1604 db60bbf1a · pipeline 7530 / fast 1/5 (job 89809, retried as 89841) · `gave up waiting for the card to say the Settings warnings could not be read: still loading after the 3 s limit` (5.8 s) on a loaded runner; the change touches none of it. First sighting of this test; the third of the file's 3 s limit tests, so #2119.
-
 ## src/lib/recovery-import-newer-backup-1965.independent.test.ts "recovery import: different history (#1965) > a differing entry plus extra entries is still a mismatch, not newer"
 
 - 2026-12-14 · !1605 6ee43b1c7 · pipeline 7533 / fast 1/5 (job 89867, retried as 90019) · `Test timed out in 15000ms` on a loaded runner; 2.1 s locally on the same tree. First sighting.
+
+## src/lib/recovery-import-newer-backup-1965.independent.test.ts "recovery import: backup newer than this Orbit (#1965) > a newer backup with several extra entries is refused the same way"
+
+- 2026-12-21 · !1629 ce9a34482 · pipeline 8002 / fast 1/5 (job 95286) · `Test timed out in 15000ms` (16.2 s) on a loaded runner; the file passed alone on the same tree. First sighting. The same file's mismatch test timed out the same way on 2026-12-14 (above).
 
 ## scripts/install.update-resume-consent-2034.test.mjs "a resumed run that fails or is stopped with no yes puts nothing back (#2034, points 1 to 5) > not healthy in time, record `committed` before the run: nothing restored, the record still `started`, the two no lines, exit non-zero; the next run carries on to healthy"
 
@@ -1301,14 +1301,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-10 · !1577 c14c0080d · pipeline 7046 / fast 3/5 (job 83649) · `runInstallOnTerminal: the pty child produced no output for 20000ms and was killed` after the `yes` answer, on a loaded runner; the change touches none of it. Retried as job 83796 (failed on another flake), then 83813, passed. First sighting.
 
-## tests/unit/edit-reminders-row-2084.test.mjs:775 "the Settings read's 3 s limit covers the session lookup, on the phone > with no pair read yet, a session call that hangs from the start ends `failed` within the limit, and `try again` works"
-
-- 2026-12-10 · !1581 a9d4f54ac · pipeline 7097 / fast 1/5 (job 84338) · `gave up waiting for the card to say the Settings warnings could not be read: still loading after the 3 s limit` on a loaded runner (the shard took 749 s); the test allows 1.5 s past the 3 s limit for mount and render. The same test passed in pipeline 7111 (job 84443) on 56cbd309d, whose only change was a test listing elsewhere. First sighting.
-
-## tests/unit/edit-reminders-row-2084.test.mjs:775 "the Settings read's 3 s limit covers the session lookup, on the desk > with no pair read yet, a session call that hangs from the start ends `failed` within the limit, and `try again` works"
-
-- 2026-12-12 · !1594 e138829fb · pipeline 7257 / fast 1/5 (job 86066) · `gave up waiting for the card to say the Settings warnings could not be read: still loading after the 3 s limit` on a loaded runner (host load about 150); the change touches none of it. The desk run of the test whose phone run has the heading above. First sighting of the desk run; fixing it is #2039.
-
 ## sidecar_images job: the image cache refused the connection mid-scan
 
 - 2026-12-12 · !1591 batch-a 3863688298 · pipeline 7300 / sidecar_images (job 86536) · the image cache refused the connection part-way through the scan; the change touches none of it. Retried as job 86623, passed. First sighting.
@@ -1340,3 +1332,11 @@ timeout on this one case rather than a global raise.
 ## web/tests/rig/v19-axe-sweep.spec.js:209 "the signed-in v19 sweep › /home with an item's drawer open, its preview up, then its chooser up, has no automated WCAG A/AA violations" — rig-webkit-desktop
 
 - 2026-12-15 · dev f6342912d · nightly pipeline 7567 / rig_webkit 2/4 (job 90484, retried as 90613) · failed both attempts, on a loaded runner; passed on the job retry. First sighting in WebKit; the same test has flaked in rig-firefox and rig-desktop (Chromium), above.
+
+## scripts/install.update-measure-1986.test.mjs "install.sh --update: the measuring step keeps the seconds moving while the engine moves (#1986) > a measurement that is slow and silent emits no waiting event"
+
+- 2026-12-01 · local, fix/2033-measure-stall on 41bd24408 plus the #2033 change · the file run alone, load average 5-10 just after a host restart · the update ended 1 with `Orbit did not report ready within 2 s.`, after the measuring step had passed; the test passed twice straight after on the same tree, and twice on d78349634 without the change. First sighting.
+
+## tests/unit/wallclock-guard-2039.test.mjs:58 "refuses page.waitForTimeout"
+
+- 2026-12-20 · fix/2119-settings-limit-clock 80b59d917 · local whole `tests/unit` run, `--maxWorkers=2`, on a busy host · timed out (once at 9.9 s); passed alone on unchanged code. First sighting.

@@ -20,7 +20,7 @@ import {
   statfsSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { firstMigrationDivergence } from "../db/migration-integrity";
 import { applyHostOwnership } from "./host-ownership";
@@ -254,17 +254,31 @@ export function writeSecretFileDurably(path: string, content: string | Buffer, m
 
 export const RESTORE_JOURNAL_FORMAT_VERSION = "1";
 
-export type RestoreJournalState = "checkpointed" | "documents-replaced" | "database-restored" | "rollback-failed";
+/**
+ * #2024: `removing` is the journal's last record (write-ahead): the restore is
+ * over and only the removal of its checkpoint, then of the journal, is left.
+ */
+export type RestoreJournalState = "checkpointed" | "documents-replaced" | "database-restored" | "rollback-failed" | "removing";
 
 const RESTORE_JOURNAL_STATES: readonly RestoreJournalState[] = [
   "checkpointed",
   "documents-replaced",
   "database-restored",
   "rollback-failed",
+  "removing",
 ];
 
 function isRestoreJournalState(value: string): value is RestoreJournalState {
   return (RESTORE_JOURNAL_STATES as readonly string[]).includes(value);
+}
+
+/** #2024: how a restore in state `removing` ended: Orbit serves the restored data (`completed`) or the data from before it (`rolled-back`). */
+export type RestoreEnding = "completed" | "rolled-back";
+
+const RESTORE_ENDINGS: readonly RestoreEnding[] = ["completed", "rolled-back"];
+
+function isRestoreEnding(value: string | undefined): value is RestoreEnding {
+  return (RESTORE_ENDINGS as readonly (string | undefined)[]).includes(value);
 }
 
 const RESTORE_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -329,6 +343,8 @@ export interface RestoreJournalFields extends RestoreCheckpointDigests {
   state: RestoreJournalState;
   /** #2014: the install that wrote the journal; absent in an older release's journal, or when the writer had no readable id. */
   installId?: string;
+  /** #2024: present exactly when `state` is `removing`. */
+  ended?: RestoreEnding;
 }
 
 /**
@@ -373,6 +389,9 @@ export function writeRestoreJournal(
   if (!digests.every((value) => SHA256_HEX_PATTERN.test(value))) {
     refuse("checkpoint-integrity-failed", "checkpoint/integrity failed; checkpoint digests were not available for the recovery journal.");
   }
+  if (fields.state === "removing" && !isRestoreEnding(fields.ended)) {
+    refuse("journal-invalid", "checkpoint/journal failed; the recovery journal could not be durably published.");
+  }
 
   const pid = process.pid;
   const journalTemp = join(paths.restoreRoot, `.restore.journal.${pid}`);
@@ -380,6 +399,7 @@ export function writeRestoreJournal(
     `format_version=${RESTORE_JOURNAL_FORMAT_VERSION}\n` +
     `restore_id=${fields.restoreId}\n` +
     `state=${fields.state}\n` +
+    (fields.state === "removing" ? `ended=${fields.ended}\n` : "") +
     (fields.installId !== undefined && INSTALL_ID_PATTERN.test(fields.installId) ? `install_id=${fields.installId}\n` : "") +
     `database_sha256=${fields.databaseSha256}\n` +
     `documents_sha256=${fields.documentsSha256}\n` +
@@ -478,11 +498,15 @@ export function readRestoreJournalFields(journalPath: string): RestoreJournalFie
   const state = readJournalField(content, "state") ?? "";
   const installIdLines = content.split("\n").filter((line) => line.startsWith("install_id="));
   const installId = installIdLines[0]?.slice("install_id=".length);
+  // #2024: `removing` needs exactly one valid `ended` line; any other state ignores the line.
+  const endedLines = content.split("\n").filter((line) => line.startsWith("ended="));
+  const ended = endedLines[0]?.slice("ended=".length);
   if (
     !RESTORE_ID_PATTERN.test(restoreId) ||
     !isRestoreJournalState(state) ||
     installIdLines.length > 1 ||
-    (installId !== undefined && !INSTALL_ID_PATTERN.test(installId))
+    (installId !== undefined && !INSTALL_ID_PATTERN.test(installId)) ||
+    (state === "removing" && (endedLines.length !== 1 || !isRestoreEnding(ended)))
   ) {
     refuse("journal-invalid", "recovery/journal failed; the restore journal is invalid and must be reviewed by an operator.");
   }
@@ -499,6 +523,7 @@ export function readRestoreJournalFields(journalPath: string): RestoreJournalFie
 
   const fields: RestoreJournalFields = { restoreId, state, databaseSha256, documentsSha256, documentKekSha256 };
   if (installId !== undefined) fields.installId = installId;
+  if (state === "removing" && isRestoreEnding(ended)) fields.ended = ended;
   return fields;
 }
 
@@ -1505,6 +1530,131 @@ export function removeOrphanedCheckpoint(restoreRoot: string, orphan: OrphanedCh
   rmSync(orphan.checkpointDirectory, { recursive: true, force: true });
 }
 
+// ---------------------------------------------------------------------------
+// The end of a restore (#2024): a write-ahead journal with a last record.
+// `state=removing` (with `ended=`) is written while the checkpoint is whole;
+// then the checkpoint goes, then the journal. A run with the lock that meets
+// this install's `removing` journal redoes the removal (every step is safe to
+// repeat) and then carries on as with no journal.
+// ---------------------------------------------------------------------------
+
+function syncDirectoryBestEffort(directory: string): void {
+  try {
+    fsyncPath(directory);
+  } catch {
+    // The entry is already gone from the namespace; only its durability is in doubt.
+  }
+}
+
+/**
+ * Removes the checkpoint folder the journal names, then the journal. Only a
+ * real folder directly under `.orbit-restore` is removed: anything else at
+ * that name (a link) is left as it is, never followed.
+ */
+function removeEndedRestore(paths: Pick<RestorePaths, "journalPath" | "restoreRoot">, restoreId: string): void {
+  const checkpointDirectory = join(paths.restoreRoot, `checkpoint-${restoreId}`);
+  if (RESTORE_ID_PATTERN.test(restoreId) && isRealNonSymlinkDirectory(checkpointDirectory)) {
+    rmSync(checkpointDirectory, { recursive: true, force: true });
+  }
+  syncDirectoryBestEffort(paths.restoreRoot);
+  rmSync(paths.journalPath, { force: true });
+  syncDirectoryBestEffort(paths.restoreRoot);
+}
+
+/**
+ * The one routine every restore ends through (`--finish`, a successful
+ * `--recover`, a successful automatic rollback): writes `state=removing` with
+ * how it ended, by the same atomic journal write as every other state, then
+ * removes the checkpoint and then the journal.
+ */
+export function endRestore(
+  paths: Pick<RestorePaths, "journalPath" | "restoreRoot">,
+  fields: Omit<RestoreJournalFields, "state" | "ended">,
+  ended: RestoreEnding,
+  hooks: RestoreDurabilityHooks = {},
+): void {
+  const { restoreId, databaseSha256, documentsSha256, documentKekSha256, installId } = fields;
+  const removing: RestoreJournalFields = { restoreId, state: "removing", ended, databaseSha256, documentsSha256, documentKekSha256 };
+  if (installId !== undefined) removing.installId = installId;
+  writeRestoreJournal(paths, removing, hooks);
+  removeEndedRestore(paths, restoreId);
+}
+
+/** A run with the lock met this install's journal in state `removing`: finishes the removal and says so in one line. */
+export function finishStoppedRestoreRemoval(paths: Pick<RestorePaths, "journalPath" | "restoreRoot">, fields: RestoreJournalFields): void {
+  removeEndedRestore(paths, fields.restoreId);
+  const how = fields.ended === "rolled-back" ? "had been rolled back" : "had completed";
+  process.stderr.write(`Orbit restore: an earlier restore ${how} and was stopped while removing its checkpoint; the removal was finished.\n`);
+}
+
+/**
+ * This install's own journal in state `removing` (#2014's owner rule; with no
+ * deployment folder no owner is checked), or undefined for anything else: no
+ * journal, one that cannot be read, another state, another install's.
+ */
+export function thisInstallsRemovingJournal(paths: RestorePaths): RestoreJournalFields | undefined {
+  let fields: RestoreJournalFields;
+  try {
+    fields = readRestoreJournalFields(paths.journalPath);
+  } catch {
+    return undefined;
+  }
+  if (fields.state !== "removing") return undefined;
+  if (paths.deploymentDirectory === undefined) return fields;
+  return restoreJournalOwner(paths.deploymentDirectory, paths.journalPath, fields.installId).owner === "mine" ? fields : undefined;
+}
+
+/**
+ * Whether the backups folder is inside this install's folder, judged by the
+ * host paths the shell passes (ORBIT_HOST_DEPLOY_DIR, ORBIT_HOST_BACKUP_DIR)
+ * or, where unset, the paths given. A backups folder elsewhere may be shared
+ * by other installs.
+ */
+function backupsFolderIsThisInstalls(paths: RestorePaths): boolean {
+  if (paths.deploymentDirectory === undefined) return false;
+  const deployment = displayHostPaths(paths.deploymentDirectory);
+  const backups = displayHostPaths(paths.backupDirectory);
+  if (!isAbsolute(deployment) || !isAbsolute(backups)) return false;
+  const inside = relative(resolve(deployment), resolve(backups));
+  return inside === "" || (inside !== ".." && !inside.startsWith("../") && !isAbsolute(inside));
+}
+
+const LEFTOVER_CONTENTS = "a database dump, a documents archive and an unprotected copy of the document key";
+
+/**
+ * #2024 point 9: with the lock held and no journal, a real `checkpoint-*`
+ * folder with no `.preparing` marker can only be what a finish of the old
+ * order (journal first) left when it was stopped. Removed when the backups
+ * folder is provably this install's; otherwise named and kept. Links are
+ * never followed; a folder still marked `.preparing` is left to the orphan
+ * sweep above.
+ */
+export function sweepStoppedFinishLeftovers(paths: RestorePaths): void {
+  if (existsAsAnything(paths.journalPath)) return;
+  let entries: string[];
+  try {
+    entries = readdirSync(paths.restoreRoot).sort();
+  } catch {
+    return;
+  }
+  const ours = backupsFolderIsThisInstalls(paths);
+  for (const entry of entries) {
+    if (!entry.startsWith("checkpoint-")) continue;
+    const folder = join(paths.restoreRoot, entry);
+    if (!isRealNonSymlinkDirectory(folder) || existsAsAnything(join(folder, CHECKPOINT_PREPARING_MARKER))) continue;
+    const shown = displayHostPaths(folder);
+    if (ours) {
+      rmSync(folder, { recursive: true, force: true });
+      syncDirectoryBestEffort(paths.restoreRoot);
+      process.stderr.write(`Orbit restore: removed ${shown}, a checkpoint an earlier restore left behind when it was stopped while finishing. It held ${LEFTOVER_CONTENTS}.\n`);
+    } else {
+      process.stderr.write(
+        `Orbit restore: ${shown} is a checkpoint an earlier restore left behind. It holds ${LEFTOVER_CONTENTS}. It could not be shown to belong to this install, so it was kept; if no restore is under way for any install that uses this backups folder, delete it.\n`,
+      );
+    }
+  }
+}
+
 export type RestoreDisposeOutcome = "rolled-back" | "rollback-failed" | "manual-recovery-required" | "completed" | "no-checkpoint";
 
 export interface RestoreDisposeResult {
@@ -1849,14 +1999,15 @@ export class RestoreRun {
     this.appStopped = false;
   }
 
+  /** A successful `--recover`: Orbit serves the data from before the restore (#2024: ended=rolled-back). */
   markCompleted(): void {
     this.completed = true;
-    this.removeJournalAndCheckpoint();
+    this.endRolledBack();
   }
 
-  private removeJournalAndCheckpoint(): void {
-    rmSafely(this.paths.journalPath);
-    rmSync(this.checkpointDirectory, { recursive: true, force: true });
+  /** #2024: through endRestore, the one routine every restore ends by. */
+  private endRolledBack(): void {
+    endRestore(this.paths, this.journalFields("removing", this.checkpointDigests!), "rolled-back", this.hooks);
   }
 
   /**
@@ -1885,7 +2036,12 @@ export class RestoreRun {
         this.writeRollbackFailedJournalBestEffort();
         result = { outcome: "manual-recovery-required", checkpointDirectory: this.checkpointDirectory };
       } else if (this.rollback()) {
-        this.removeJournalAndCheckpoint();
+        try {
+          this.endRolledBack();
+        } catch {
+          // The rollback stands and the run's own error is what is reported. A journal still at its
+          // earlier state is rolled back again by --recover; one at `removing` is finished by the next run.
+        }
         result = { outcome: "rolled-back" };
       } else {
         this.adapter.stopApp();
@@ -1976,17 +2132,17 @@ export function recoverRestore(options: RecoverRestoreOptions): RestoreDisposeRe
     // journaled for it, so nothing durable was ever promised — removing it
     // is always safe. A genuinely empty restoreRoot (no journal, no orphan)
     // still refuses exactly as before.
-    if (error instanceof RestoreEngineRefusal && error.code === "journal-missing") {
-      const orphans = listOrphanedCheckpoints(options.paths.restoreRoot);
-      if (orphans.length > 0) {
-        for (const orphan of orphans) removeOrphanedCheckpoint(options.paths.restoreRoot, orphan);
-        return { outcome: "no-checkpoint" };
-      }
-    }
+    if (error instanceof RestoreEngineRefusal && error.code === "journal-missing") return recoverWithNoJournal(options.paths.restoreRoot);
     throw error;
   }
   // #2014: whose restore it is, before anything is read from the checkpoint or changed.
   const installId = refuseUnlessThisInstallsJournal(options.paths, fields, options.restoreClaim);
+  // #2024: a restore stopped while removing its checkpoint is over; nothing is put back from
+  // that checkpoint, whole or not. The removal is finished, then it is as with no journal.
+  if (fields.state === "removing") {
+    finishStoppedRestoreRemoval(options.paths, fields);
+    return recoverWithNoJournal(options.paths.restoreRoot);
+  }
   const checkpointDirectory = requireRestoreCheckpoint(fields, options.paths.restoreRoot);
   // Recovery writes the checkpoint's document-kek back over the live one,
   // so it must refuse during an open rotation for the same reason prepare()
@@ -2005,7 +2161,7 @@ export function recoverRestore(options: RecoverRestoreOptions): RestoreDisposeRe
   }
 
   const run = RestoreRun.resume(
-    { adapter: options.adapter, paths: options.paths, workDir: options.workDir, hooks: options.hooks, installId },
+    { adapter: options.adapter, paths: options.paths, workDir: options.workDir, hooks: options.hooks, installId: installId ?? fields.installId },
     checkpointDirectory,
     fields.restoreId,
     digests,
@@ -2023,10 +2179,21 @@ export function recoverRestore(options: RecoverRestoreOptions): RestoreDisposeRe
     run.recoverFromCheckpoint();
     succeeded = true;
   } finally {
-    if (succeeded) run.markCompleted();
-    run.dispose();
+    try {
+      if (succeeded) run.markCompleted();
+    } finally {
+      run.dispose();
+    }
   }
   return { outcome: "completed" };
+}
+
+/** `--recover` with no journal: removes checkpoints never journaled (O2-R10), else refuses as journal-missing. */
+function recoverWithNoJournal(restoreRoot: string): RestoreDisposeResult {
+  const orphans = listOrphanedCheckpoints(restoreRoot);
+  if (orphans.length === 0) refuse("journal-missing", "recovery/journal failed; no unfinished restore evidence was found.");
+  for (const orphan of orphans) removeOrphanedCheckpoint(restoreRoot, orphan);
+  return { outcome: "no-checkpoint" };
 }
 
 // Re-exported for tests that need to assert on raw filesystem/predicate

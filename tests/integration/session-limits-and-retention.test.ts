@@ -25,6 +25,7 @@ import { callRoute, callRouteForSession, loadRoute } from "./support/request-eve
 const { GET: sessionStatus } = await loadRoute("auth/session");
 // The import route's whole body limit, read per request since #1390: the
 // largest archive file plus a small allowance for the fields around it.
+// chunk-inputs: web/src/lib/server/body-limit.js
 const { archiveBodyLimit } = (await import(
   /* @vite-ignore */ new URL("../../web/src/lib/server/body-limit.js", import.meta.url).href
 ) as { archiveBodyLimit(): number });

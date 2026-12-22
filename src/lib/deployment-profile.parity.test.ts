@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
+// chunk-inputs: src/lib/__fixtures__/deployment-profile/*.json
 import { readGolden } from "./__fixtures__/golden";
 import { currentDeploymentProfile, isValidLocalModel } from "./deployment-profile";
 

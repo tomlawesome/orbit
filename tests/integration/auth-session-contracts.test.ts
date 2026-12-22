@@ -45,6 +45,7 @@ const { GET: listSessions } = await loadRoute("auth/sessions");
 // that isn't an HTTP method, one of its own options, or `_`-prefixed -- so
 // this crosses the same tsc/web boundary loadRoute does, once more, for the
 // one constant rather than the whole route.
+// chunk-inputs: web/src/lib/server/session-limits.js
 const SESSION_LIST_LIMIT = (await import(
   /* @vite-ignore */ new URL("../../web/src/lib/server/session-limits.js", import.meta.url).href
 ) as { SESSION_LIST_LIMIT: number }).SESSION_LIST_LIMIT;

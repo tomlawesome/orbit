@@ -177,7 +177,7 @@ const CURL_STUB = [
   '  *"/pipelines/"*"/jobs"*) printf \'%s\' "${STUB_JOBS:-$jobs_default}" ;;',
   // Only sign_evidence (job 9002) uploads the .sig; record_image's is a 404.
   '  *".sig") case "$url" in *"/jobs/9002/artifacts/"*) [ -z "$out" ] || printf sig > "$out" ;; *) echo "curl: (22) 404" >&2; exit 22 ;; esac ;;',
-  `  *"/artifacts/"*) d='{"imageDigest":"'"$STUB_TESTED_DIGEST"'"}'; [ -z "$out" ] || printf '%s' "\${STUB_MANIFEST_BODY:-$d}" > "$out" ;;`,
+  `  *"/artifacts/"*) d='{"image":{"digest":"'"$STUB_TESTED_DIGEST"'"}}'; [ -z "$out" ] || printf '%s' "\${STUB_MANIFEST_BODY:-$d}" > "$out" ;;`,
   "esac",
   "exit 0",
   "",
@@ -680,7 +680,7 @@ describe("a preview push at a merge commit (#2066)", () => {
 
   // #2066 (note 83499): the manifest check is not skipped on this path. The
   // tested commit's record_image manifest and .sig are fetched by commit with
-  // CI_JOB_TOKEN alone, verified by the unchanged verifier, and its imageDigest
+  // CI_JOB_TOKEN alone, verified by the unchanged verifier, and its image.digest
   // must equal exactly the digest being tagged.
   describe("the manifest of the tested commit", () => {
     const curls = (calls) => calls.filter((call) => call[0] === "curl");
@@ -762,15 +762,15 @@ describe("a preview push at a merge commit (#2066)", () => {
     });
 
     it.each([
-      ["names another digest", JSON.stringify({ imageDigest: OTHER_DIGEST })],
-      ["has no imageDigest", JSON.stringify({ image: { digest: DIGEST } })],
-      ["has an imageDigest that is not a string", JSON.stringify({ imageDigest: 12345 })],
-      ["has an imageDigest that only contains the digest", JSON.stringify({ imageDigest: `${DIGEST}0` })],
+      ["names another digest", JSON.stringify({ image: { digest: OTHER_DIGEST } })],
+      ["has only the evidence file's top-level imageDigest", JSON.stringify({ imageDigest: DIGEST })],
+      ["has an image.digest that is not a string", JSON.stringify({ image: { digest: 12345 } })],
+      ["has an image.digest that only contains the digest", JSON.stringify({ image: { digest: `${DIGEST}0` } })],
       ["is not JSON", "not json"],
-    ])("refuses, naming imageDigest, when the manifest %s", (_name, body) => {
+    ])("refuses, naming image.digest, when the manifest %s", (_name, body) => {
       const { result, calls } = runAt("identical", { env: { STUB_MANIFEST_BODY: body } });
       expect(result.status).not.toBe(0);
-      expect(result.stderr).toMatch(/imageDigest/u);
+      expect(result.stderr).toMatch(/image\.digest/u);
       expect(created(calls())).toBe(false);
     });
 

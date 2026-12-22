@@ -292,9 +292,12 @@ chooses is measured and its room checked in the same way, after its
 choosing run and before its one plan run (#2001), so its review shows the
 room figures too. The
 new image's `orbit update --measure` runs as a second named one-off with
-**no time limit**: on its stdout, `update-measure: database`, then
-`update-measure: documents entries=<n>` while it walks the document tree (at
-most one line every 2 seconds, and only when the count has grown), then
+**no total time limit; stops after 10 minutes without progress** (#2033):
+on its stdout, `update-measure: database` before it asks the database its
+size, `update-measure: documents entries=0` once it has the size and before
+it walks the document tree, then `update-measure: documents entries=<n>`
+while it walks (the first growing count at once, later ones at most one line
+every 2 seconds, and only when the count has grown), then
 `update-measure: sizes database=<bytes> documents=<bytes>`. The step emits
 `state=starting reason=backup-space action=check` once, before the one-off
 starts, and while it runs `state=waiting reason=backup-space action=wait` at
@@ -302,10 +305,20 @@ most once a poll interval, and only when the engine has printed something
 new since the last event: the seconds keep moving while the measuring moves
 and stop when it has stopped. On a plain stream these events, and the
 installer's events queued before them, are written as they happen, not after
-the engine has run. There is no stall message: a measurement that has
-stopped moving shows no more events, and an interrupt (Ctrl-C, TERM, HUP)
-stops and removes the one-off and exits with the signal's status, nothing
-changed. On a terminal they read in plain words on stderr as they happen:
+the engine has run. There is no stall message while it waits: a
+measurement that has stopped moving shows no more events, and an interrupt
+(Ctrl-C, TERM, HUP) stops and removes the one-off and exits with the
+signal's status, nothing changed. When the engine has printed no new line
+for the stall time, the installer stops it: a stall stop (an idle timeout,
+as rsync's `--timeout` counts idle time), not a total time limit, so a slow
+measurement that keeps printing is never cut off. The stall time is 600 s;
+`ORBIT_INSTALLER_MEASURE_STALL_SECONDS` (1-3600) sets it, and any other
+value exits 2 before anything runs. The one-off is stopped and removed as on
+an interrupt, nothing has changed, and the run ends before the plan run
+with `state=failed reason=backup-space action=retry` and one line naming
+the part it was on, from the last `update-measure: database` or
+`update-measure: documents` line: `Measuring Orbit's database for the backup made no progress for 10 minutes, so it was stopped. Nothing was changed. Check that the database is answering, then run the update again.` (the last line was `update-measure: database`), `Measuring Orbit's documents for the backup made no progress for 10 minutes, so it was stopped. Nothing was changed. Check the disk that holds Orbit's documents, then run the update again.` (the last such line was a `documents` one), or `Measuring for the backup did not start within 10 minutes, so it was stopped. Nothing was changed. Check that Docker is responding, then run the update again.` (no line at all). The time reads
+`1 minute` or `<n> minutes` for whole minutes, else `<n> s`. On a terminal they read in plain words on stderr as they happen:
 `Orbit installer: Measuring Orbit's database and documents for the backup.`
 and `Orbit installer: Still measuring Orbit's database and documents for the
 backup (<n> s).` There the starting event is also shown once in the

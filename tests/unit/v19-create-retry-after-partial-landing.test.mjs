@@ -72,6 +72,8 @@ async function sharedCheck() {
   expect(names.size, "both forms hand their dryRunner the same check").toBe(1);
   expect(name, "the forms pass a `check` to dryRunner").toBeTruthy();
   for (const module of ["lib/data/workspace.js", "lib/data/dry-run.js", "lib/data/commands.js", "routes/create/entry.js"]) {
+    // chunk-inputs: web/src/lib/data/workspace.js web/src/lib/data/dry-run.js web/src/lib/data/commands.js
+    // chunk-inputs: web/src/routes/create/entry.js
     const exports = await import(`../../web/src/${module}`);
     if (typeof exports[name] === "function") return exports[name];
   }
