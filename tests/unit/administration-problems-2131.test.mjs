@@ -104,8 +104,33 @@ describe("a row's button goes to the thing", () => {
       expect(link.tagName).toBe("A");
       expect(link.getAttribute("href")).toBeTruthy();
       expect(link.getAttribute("target")).toBe("_blank");
-      expect(link.getAttribute("rel") ?? "").toMatch(/noopener|noreferrer/);
+      expect(outsideRel(link), "withholds the opener and the referrer").toEqual(["noopener", "noreferrer"]);
     });
+});
+
+/** The words a link's rel carries, sorted. Both are needed: noopener alone sends the instance's address to the site as the Referer. @param {Element} link */
+const outsideRel = (link) => (link.getAttribute("rel") ?? "").toLowerCase().split(/\s+/u).filter(Boolean).sort();
+
+describe("every link that opens an outside site withholds the opener and the referrer (W-W15)", () => {
+  /** where, scene, section to open, how to reach the link, the link's words */
+  const LINKS = [
+    ["Needs you: restore the key", SCENES.locked, null, null, "how to restore the key ↗"],
+    ["Needs you: finish the key change", SCENES.keychange, null, null, "how to finish it ↗"],
+    ["Needs you: check the key change", SCENES.keylost, null, null, "how to check ↗"],
+    ["Needs you: save a recovery bundle", SCENES.bundle, null, null, "how to save one ↗"],
+    ["Mail: settings that could not be copied", { ...SCENES.sending, importSkipped: { reason: "lines_unusable" } }, "Mail", null, "How ↗"],
+    ["Mail: settings that were copied", SCENES.copied, "Mail", null, "How ↗"],
+    ["Documents: the install guide", {}, "Documents", "change largest document", "The install guide says how ↗"],
+  ];
+  it.each(LAYOUTS.flatMap((layout) => LINKS.map((row) => [layout, ...row])))("%s, %s", async (layout, _where, scene, section, open, words) => {
+    const s = await screen.open({ phone: layout === "phone", scene });
+    if (section) await s.section(section);
+    if (open) await s.press(open);
+    const link = s.button(words);
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(outsideRel(link)).toEqual(["noopener", "noreferrer"]);
+  });
 });
 
 describe("the recovery bundle's commands live in the guide", () => {
