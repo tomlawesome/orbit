@@ -656,6 +656,71 @@ describe("cosign called from a Dockerfile (#1843)", () => {
   }
 });
 
+describe("comment and blank lines inside a continued Dockerfile instruction (#2138)", () => {
+  const df = "Dockerfile";
+  /** Exact `file:line` set the checker reports. */
+  function reported(files) {
+    const result = run(fixture(files));
+    const out = result.stdout + result.stderr;
+    const found = [...out.matchAll(/^(\S+?):(\d+): \S/gm)].map((m) => `${m[1]}:${m[2]}`);
+    return { status: result.status, found, out };
+  }
+  function exactly(body, lines) {
+    const { status, found, out } = reported({ [df]: body });
+    assert.deepEqual(found, lines.map((n) => `${df}:${n}`), out);
+    assert.equal(status, lines.length ? 1 : 0, out);
+  }
+
+  it("flags cosign without the flag after a comment line", () => {
+    exactly("FROM x\nRUN apk add y; \\\n    # note\n    cosign sign img\n", [4]);
+  });
+
+  it("flags OTEL_ in a continued ENV and ARG after a comment line", () => {
+    exactly("FROM x\nENV A=1 \\\n    # note\n    OTEL_X=1\n", [4]);
+    exactly("FROM x\nARG A=1 \\\n    # note\n    OTEL_X=1\n", [4]);
+  });
+
+  it("copes with several comment lines in a row and an unindented comment", () => {
+    exactly("FROM x\nRUN apk add y; \\\n# a\n    # b\n# c\n    cosign sign img\n", [6]);
+    exactly("FROM x\nENV A=1 \\\n# a\n    # b\n    OTEL_X=1\n", [5]);
+    exactly("FROM x\nARG A=1 \\\n# a\n    OTEL_X=1\n", [4]);
+  });
+
+  it("copes with a blank line inside the instruction, alone and beside a comment", () => {
+    exactly("FROM x\nRUN apk add y; \\\n\n    cosign sign img\n", [4]);
+    exactly("FROM x\nENV A=1 \\\n\n    OTEL_X=1\n", [4]);
+    exactly("FROM x\nARG A=1 \\\n\n    OTEL_X=1\n", [4]);
+    exactly("FROM x\nRUN apk add y; \\\n    # note\n\n    cosign sign img\n", [5]);
+    exactly("FROM x\nENV A=1 \\\n\n    # note\n    OTEL_X=1\n", [5]);
+  });
+
+  it("keeps going after a comment line that itself ends in a backslash", () => {
+    exactly("FROM x\nRUN apk add y; \\\n    # note \\\n    cosign sign img\n", [4]);
+    exactly("FROM x\nENV A=1 \\\n    # note \\\n    OTEL_X=1\n", [4]);
+  });
+
+  it("passes a cosign call with the flag after a comment line", () => {
+    exactly("FROM x\nRUN apk add y; \\\n    # note\n    cosign sign --tlog-upload=false img\n", []);
+  });
+
+  it("does not flag a comment line that mentions cosign sign or OTEL_", () => {
+    exactly("FROM x\nRUN apk add y \\\n    # cosign sign img\n    # OTEL_X=1\n    && true\n", []);
+  });
+
+  it("reports ENV OTEL_ once, at its own line, after an ended instruction and a comment", () => {
+    exactly("FROM x\nRUN apk add y\n# note\nENV OTEL_X=1\n", [4]);
+  });
+
+  it("still ends a shell-script continuation at a comment line", () => {
+    // Skipping comments would join the flag onto the call and pass; today the
+    // call ends at the comment, lacks the flag, and is reported at line 1.
+    const sh = "scripts/x.sh";
+    const { found, status, out } = reported({ [sh]: "cosign sign \\\n# note\n  --tlog-upload=false img\n" });
+    assert.deepEqual(found, [`${sh}:1`], out);
+    assert.equal(status, 1, out);
+  });
+});
+
 describe("the new code-file scan on this repository (#1843)", () => {
   // scripts/supply-chain-policy.mjs only mentions cosign in a comment, and
   // src/lib/host-facts.ts only has a cosignUsable field: neither is a call.
