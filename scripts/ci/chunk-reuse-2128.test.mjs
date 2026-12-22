@@ -239,6 +239,9 @@ function keyed({ tree = BASE_TREE, manifest } = {}) {
 const changed = (tree, path, seed) => tree.map(([file, was]) => (file === path ? [file, seed] : [file, was]));
 
 describe("a chunk's key is the whole tracked tree", () => {
+  // test:node:whole-tree's one input is `**`: every file is inside it.
+  const realLists = [...chunks].filter(([, chunk]) => chunk.inputs.join() !== "**");
+
   const before = () => keyed().keys;
 
   it("is stable for an identical tree, and differs from chunk to chunk", () => {
@@ -252,7 +255,7 @@ describe("a chunk's key is the whole tracked tree", () => {
 
   it("holds a file outside every chunk's inputs.paths, so the test below proves the whole tree", () => {
     for (const path of [".opengrep/zz-outside-every-chunk.md", ".agents/reviews/zz-new-file.md"]) {
-      for (const [name, chunk] of chunks) expect(patternsSelect(chunk.inputs, path), `${name} ${path}`).toBe(false);
+      for (const [name, chunk] of realLists) expect(patternsSelect(chunk.inputs, path), `${name} ${path}`).toBe(false);
     }
   });
 

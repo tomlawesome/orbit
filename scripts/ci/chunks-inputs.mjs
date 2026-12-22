@@ -30,7 +30,9 @@
 //     `chunk-inputs:` then repository patterns (SPEC 4.1), adds every tracked
 //     file the patterns match, and the import closure of each matched code
 //     file, to every chunk that reaches the declaring file. A pattern that
-//     matches nothing is an error.
+//     matches nothing is an error. `**` alone means every tracked file:
+//     the chunk's one input is then `**`, and nothing is followed for it. In a
+//     test file it counts only for the chunk that runs the test.
 //
 //  7. every word of a string literal (any length, any number of lines) is read
 //     as in 2, with the part after `=` of a `--name=path` word, and without a
@@ -806,10 +808,11 @@ function declarations(f) {
   declaredCache.set(f, out);
   return out;
 }
+const WHOLE = "**"; // declares the whole repository
 const declaredBy = new Map(); // a declared path -> the file declaring it
 function declaredFiles(f) {
   const out = [];
-  for (const p of declarations(f)) {
+  for (const p of declarations(f).filter((x) => x !== WHOLE)) {
     for (const m of matching(p, tracked)) {
       out.push(m);
       if (!declaredBy.has(m)) declaredBy.set(m, f);
@@ -878,6 +881,7 @@ function scan(f) {
 // Every file reached from `starts`, plus `.dirs`, the directories read whole.
 // With `dataToo` false only imports are followed (what a setup file loads, not
 // what it reads). `parent` records the first path to each file, for --why.
+// `.whole` is the first file that declares the whole repository.
 function closure(starts, { dataToo = true, parent = null } = {}) {
   const seen = new Set();
   seen.loaded = new Set(); // files imported or run, as against only read
@@ -892,6 +896,9 @@ function closure(starts, { dataToo = true, parent = null } = {}) {
     REACHED.add(f);
     const { code, data } = scan(f);
     // declared inputs: listed, and a code file's import closure followed
+    // `**`: every tracked file, so following could add nothing. A test file's
+    // counts only where that test runs, not where another test names it.
+    if (declarations(f).includes(WHOLE) && (!TEST.test(f) || starts.includes(f))) seen.whole ??= f;
     for (const d of declaredFiles(f)) {
       if (seen.loaded.has(d)) continue;
       if (parent && !parent.has(d)) parent.set(d, f);
@@ -988,7 +995,9 @@ function chunkInputs(chunk, files, parent) {
   const own = closure(files, { parent });
   const all = new Set(own);
   const dirs = new Set(own.dirs);
+  let whole = own.whole;
   const add = (c) => {
+    whole ??= c.whole;
     c.forEach((x) => all.add(x));
     c.dirs?.forEach((d) => dirs.add(d));
   };
@@ -1024,6 +1033,10 @@ function chunkInputs(chunk, files, parent) {
     if (dirFiles.has("drizzle")) dirs.add("drizzle");
   }
   if (files.some((f) => GUARDS.has(f))) all.add("scripts/test-backend.sh");
+  if (whole) {
+    parent.set(WHOLE, whole);
+    return [WHOLE];
+  }
   return listing(all, dirs);
 }
 
@@ -1110,11 +1123,11 @@ if (args[0] === "--why") {
   const want = args[1];
   let found = false;
   for (const c of result.chunks) {
-    const entry = c.inputs.find((p) => p === want || (p.endsWith("/") && want.startsWith(p)));
+    const entry = c.inputs.find((p) => p === want || (p === WHOLE && T.has(want)) || (p.endsWith("/") && want.startsWith(p)));
     if (!entry) continue;
     found = true;
     const chain = [];
-    for (let x = c.parent.has(want) ? want : entry; x != null && !chain.includes(x); x = c.parent.get(x)) chain.unshift(x);
+    for (let x = entry !== WHOLE && c.parent.has(want) ? want : entry; x != null && !chain.includes(x); x = c.parent.get(x)) chain.unshift(x);
     const decl = chain.filter((x, i) => i > 0 && declaredBy.get(x) === chain[i - 1]).map((x) => `${x} declared by ${declaredBy.get(x)}`);
     console.log(
       `${c.name}: ${chain.join(" -> ")}${entry !== want ? ` (listed as ${entry})` : ""}${chain.length === 1 && !c.parent.get(chain[0]) ? " (shared config or test file)" : ""}${decl.length ? ` (chunk-inputs: ${decl.join("; ")})` : ""}`,

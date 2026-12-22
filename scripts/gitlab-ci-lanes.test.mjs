@@ -1597,7 +1597,7 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
     // the writers always write their blob, and fast_coverage always checks the floors.
     it("write their coverage blob on every event, because the writers' setting is not conditional (#1812)", () => {
       const writers = chunkNamesOf("node").filter((name) => /CHUNK_COVERAGE: "true"/u.test(chunkVariablesOf(name)));
-      expect(writers.length).toBe(17);
+      expect(writers.length).toBe(18);
       // The coverage argument is added by the chunk's own variable and nothing else.
       expect(chunkCode).toContain('if [ "$CHUNK_COVERAGE" = "true" ]; then');
       expect(chunkCode.match(/--coverage/gu)).toHaveLength(1);
@@ -1883,7 +1883,7 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
       for (const environment of [mergeRequestEnv, ...Object.values(fullRunEvents)]) {
         expect(integrationRun(environment).vitest.join("\n")).not.toMatch(/--coverage/u);
       }
-      expect(chunksText.match(/CHUNK_COVERAGE: "true"/gu).length).toBe(17);
+      expect(chunksText.match(/CHUNK_COVERAGE: "true"/gu).length).toBe(18);
       for (const name of chunkNamesOf("integration")) {
         expect(chunkVariablesOf(name), name).not.toContain("CHUNK_COVERAGE");
       }
@@ -3629,7 +3629,7 @@ describe("the fast job is split by phase (#1831)", () => {
   it("publishes coverage/ from fast_coverage, and the blobs from the coverage-writing node chunks", () => {
     expect(artifactPaths("fast_coverage")).toContain("coverage/");
     const writers = [...chunkTexts].filter(([, text]) => /CHUNK_COVERAGE: "true"/u.test(text));
-    expect(writers).toHaveLength(17);
+    expect(writers).toHaveLength(18);
     // The artifacts sit in the kind's template, so read it there.
     const template = chunkFileText.slice(chunkFileText.indexOf("\n.chunk:\n"));
     expect(template).toMatch(/\.vitest\/blob\//u);

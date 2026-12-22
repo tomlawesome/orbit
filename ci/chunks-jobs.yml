@@ -378,7 +378,6 @@ default:
       scripts/acceptance-sigpipe-safety.test.mjs
       scripts/attest-tested-image.test.mjs
       scripts/backup-restore-shell.test.mjs
-      scripts/browser-reach-honesty-1953.test.mjs
       scripts/bundle-orbit-cli-rewrap-kek.test.mjs
       scripts/bundle-orbit-cli.test.mjs
       scripts/calculate-version-cli.test.mjs
@@ -435,7 +434,6 @@ default:
       scripts/gitleaks-job.test.mjs
       scripts/greenmail-compose-contract.test.mjs
       scripts/guard-worktree-install.test.mjs
-      scripts/handoff-workflows.test.mjs
       scripts/healthcheck-timing-contract.test.mjs
       scripts/home-sun-round-4-build.test.mjs
       scripts/image-cache-sources.test.mjs
@@ -484,7 +482,6 @@ default:
       scripts/sign-evidence-image.test.mjs
       scripts/stable-promotion-policy.test.mjs
       scripts/supply-chain-policy-stale-package.test.mjs
-      scripts/supply-chain-policy.test.mjs
       scripts/test-backend-shard-1933.test.mjs
       scripts/test-backup-restore.test.mjs
       scripts/test-e2e-local.test.mjs
@@ -539,6 +536,31 @@ default:
     - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-scripts"
+    paths:
+      - .vitest/blob/
+      - ci-evidence/
+    expire_in: 7 days
+    when: on_success
+
+"test:node:whole-tree":
+  extends: .chunk_node
+  variables:
+    CHUNK_SLUG: "test-node-whole-tree"
+    CHUNK_COVERAGE: "true"
+    CHUNK_COSIGN: "false"
+  script:
+    - |
+      cat > .chunk-vitest <<'EOF'
+      scripts/browser-reach-honesty-1953.test.mjs
+      scripts/ci/handoff-job.test.mjs
+      scripts/ci/job-inputs-docs-1979.test.mjs
+      scripts/handoff-workflows.test.mjs
+      scripts/supply-chain-policy.test.mjs
+      EOF
+    - *chunk_node_run
+    - *chunk_reuse_evidence
+  artifacts:
+    name: "chunk-test-node-whole-tree"
     paths:
       - .vitest/blob/
       - ci-evidence/
@@ -609,7 +631,6 @@ default:
       scripts/ci/github-channel-tags.test.mjs
       scripts/ci/github-prune-handoffs.test.mjs
       scripts/ci/github-upload-handoff.test.mjs
-      scripts/ci/handoff-job.test.mjs
       scripts/ci/hotfix-lane-2066.test.mjs
       scripts/ci/hotfix-promotion-gate.test.mjs
       scripts/ci/hotfix-tag-free.test.mjs
@@ -618,7 +639,6 @@ default:
       scripts/ci/import-notfound-2048.test.mjs
       scripts/ci/job-image-digest-pins.test.mjs
       scripts/ci/job-inputs-definition.test.mjs
-      scripts/ci/job-inputs-docs-1979.test.mjs
       scripts/ci/job-inputs-fast-shards-1933.test.mjs
       scripts/ci/job-inputs.test.mjs
       scripts/ci/launch-timing-report.test.mjs

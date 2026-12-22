@@ -194,8 +194,8 @@ if (check) {
     console.error(`chunks-jobs: cannot read the files Vitest collects: ${String(e.stderr || e.message).trim().split("\n").slice(-3).join(" | ")}`);
     process.exit(2);
   }
-  const claimed = new Set(chunks.flatMap((c) => matching(c.tests, tracked)));
-  for (const f of collected) if (!claimed.has(f)) problems.push(`${f}: collected by Vitest, claimed by no chunk's tests, so no job runs it`);
+  const claimed = new Set(plans.flatMap((p) => p.files)); // what a job runs: `tests` within `test_files`
+  for (const f of collected) if (!claimed.has(f)) problems.push(`${f}: collected by Vitest, claimed by no chunk's tests (within test_files), so no job runs it`);
 }
 
 // --- the jobs file ---------------------------------------------------------------

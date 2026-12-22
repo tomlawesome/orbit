@@ -18,7 +18,13 @@ const keyOf = (l) => {
   return m && (m[1] ?? m[2] ?? m[3]);
 };
 const listOf = (v) => v.replace(/^\[|\]$/g, "").split(",").map(bare).filter(Boolean);
-const uncomment = (l) => (/^\s*#/.test(l) ? "" : l.replace(/\s#\s.*$/, ""));
+const QUOTED = /"(?:\\.|[^"\\])*"|'[^']*'/g;
+// a `#` inside quotes starts no comment
+const uncomment = (l) => {
+  if (/^\s*#/.test(l)) return "";
+  const at = l.replace(QUOTED, (m) => "_".repeat(m.length)).search(/\s#(?:\s|$)/);
+  return at < 0 ? l : l.slice(0, at);
+};
 
 /**
  * `job(name)` gives `{ lines, sets }` (its text, the variables it sets), or null
@@ -116,13 +122,15 @@ const SET_ELSEWHERE = {
  * ones the job sets. `parent` are the ones the parent pipeline sets for all its
  * jobs: when the job does not set one itself, it is reported even with a default
  * or an assignment (`X="${X:-y}"`), which would hide that it stopped arriving.
+ * What looks like an assignment inside a quoted message sets nothing.
  */
 export function unsetVariables(lines, sets, parent) {
   const text = lines.map(uncomment).join("\n");
+  const code = text.split("\n").map((l) => l.replace(QUOTED, '""')).join("\n");
   const assigned = new Set([
-    ...[...text.matchAll(/(?<![\w$-])([A-Z][A-Z0-9_]*)\+?=(?!=)/g)].map((m) => m[1]),
-    ...[...text.matchAll(/\bfor\s+([A-Z][A-Z0-9_]*)\s+in\b/g)].map((m) => m[1]),
-    ...[...text.matchAll(/\bread\s+((?:-\w+\s+)*[\w \t]+)/g)].flatMap((m) => m[1].split(/\s+/)),
+    ...[...code.matchAll(/(?<![\w$-])([A-Z][A-Z0-9_]*)\+?=(?!=)/g)].map((m) => m[1]),
+    ...[...code.matchAll(/\bfor\s+([A-Z][A-Z0-9_]*)\s+in\b/g)].map((m) => m[1]),
+    ...[...code.matchAll(/\bread\s+((?:-\w+\s+)*[\w \t]+)/g)].flatMap((m) => m[1].split(/\s+/)),
   ]);
   const out = new Set();
   for (const m of text.matchAll(/(?<![\\$])\$(?:\{[#!]?(\w+)(:?-)?|(\w+))/g)) {

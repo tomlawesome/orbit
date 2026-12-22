@@ -23,17 +23,19 @@ A file too many only costs a rerun.
 
 1. **`ci/chunks-manifest.yml` lists the chunks and `ci/chunks-jobs.yml` holds
    their jobs.** The tests of a chunk are chosen by hand; the rest is
-   generated, and `chunks_inputs_check` fails any pipeline where either file is
-   stale.
+   generated, and `chunks_inputs_check` fails the pipeline when either file is
+   stale. It runs on merge requests and batches, not on the landings that
+   repeat an already checked tree.
 2. **Input lists are generated, never edited.** The shared decision has
    languages other than Go declare theirs. `scripts/ci/chunks-inputs.mjs`
    instead follows what each test imports, names, runs and starts, because
    Orbit's scripts tests reach hundreds of files that nobody would keep listed
    by hand. The script's header states the rules.
-3. **What cannot be traced fails.** An import, package script or load with a
-   computed name stops the generator, unless the file says what it reads on a
+3. **A computed name fails.** An import, package script or load with a computed
+   name stops the generator, unless the file says what it reads on a
    `chunk-inputs:` comment line. A test file Vitest would run and no chunk
-   claims fails the check too.
+   claims fails the check too. A file list a test gets by walking a folder or
+   asking git is not seen: see Consequences.
 4. **When in doubt, list it.** A template such as `scripts/${name}` lists every
    file it could mean.
 5. **The CI files are not listed.** The chunks tool puts each chunk's own
@@ -49,10 +51,14 @@ The pattern is content-addressed test caching, as Bazel and Nx do it.
 
 ## Consequences
 
-- **Not found by reading:** a path a test builds from variables alone. It needs
-  a `chunk-inputs:` line. Running each chunk with only its listed files is what
-  catches a missed one (SPEC 9.5); it was done by hand for every chunk, results
-  on #2128, and the tool does it in every run once skipping is on.
+- **Not found by reading:** a path a test builds from variables alone, and files
+  it finds by walking a folder or through `git ls-files` or `git grep`. Each
+  needs a `chunk-inputs:` line. Running a chunk with only its listed files
+  (SPEC 9.5) catches a missing read, but not a search that simply finds less, so
+  the runs done by hand for #2128 also logged every look at a removed file or a
+  folder that held one.
+- **`test:node:whole-tree` runs on every change.** It holds the tests that cover
+  every tracked file; they declare `**`, and the chunk's one input is `**`.
 - **Some chunks rerun on most changes.** `test:node:scripts`, `test:node:ci`
   and `test:node:unit` list most of the repository. They hold tests that read
   whole directories, and they reach `design/` through the mock-up server the
