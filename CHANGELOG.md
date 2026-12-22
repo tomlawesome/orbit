@@ -4,6 +4,18 @@ What changed in each Orbit release, for the people who run and use it.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.12] - 2026-12-22
+
+### Changed
+
+- An update stops with nothing changed when measuring for its backup makes no progress for 10 minutes, and says which part to check; `ORBIT_INSTALLER_MEASURE_STALL_SECONDS` changes the time (#2033).
+- Ollama is updated to 0.40.24 (was 0.40.22), and Orbit's own image is built on a newer base image (#2019, #2112).
+
+### Fixed
+
+- A restore stopped during its final clean-up no longer leaves its copy of the database, documents and document key behind: the next restore command finishes the clean-up, and copies left by an older version are removed or named (#2024).
+- On a phone, the glow on the page-not-found screen no longer covers the words (#2125).
+
 ## [0.3.11] - 2026-12-15
 
 ### Added
