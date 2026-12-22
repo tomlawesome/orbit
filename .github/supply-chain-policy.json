@@ -499,7 +499,7 @@
       "owner": "Orbit maintainers",
       "expiresOn": "2027-01-02",
       "trackingIssue": 2094,
-      "rationale": "In ollama/ollama:0.40.22; fixed in 1:4.13+dfsg1-4ubuntu3.4 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21)."
+      "rationale": "In ollama/ollama:0.40.25 (rescanned 2026-12-22, first excepted for 0.40.22); fixed in 1:4.13+dfsg1-4ubuntu3.4 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21)."
     },
     {
       "kind": "vulnerability",
@@ -521,7 +521,7 @@
       "owner": "Orbit maintainers",
       "expiresOn": "2027-01-02",
       "trackingIssue": 2094,
-      "rationale": "In ollama/ollama:0.40.22; fixed in 1:4.13+dfsg1-4ubuntu3.4 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21)."
+      "rationale": "In ollama/ollama:0.40.25 (rescanned 2026-12-22, first excepted for 0.40.22); fixed in 1:4.13+dfsg1-4ubuntu3.4 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21)."
     },
     {
       "kind": "vulnerability",
@@ -638,8 +638,8 @@
     {
       "name": "Orbit base image (Alpine plus Node from official signed source)",
       "tag": "ghcr.io/tomlawesome/orbit-base-image:latest",
-      "reference": "ghcr.io/tomlawesome/orbit-base-image:latest@sha256:18b12a493883589c810eb9e15de81095033b890513b024a06a36ae58bd3d669c",
-      "indexDigest": "sha256:18b12a493883589c810eb9e15de81095033b890513b024a06a36ae58bd3d669c",
+      "reference": "ghcr.io/tomlawesome/orbit-base-image:latest@sha256:60f22510e144afb5fd45bafa087ef2867478c4fc6686d5d659b4933a4881e627",
+      "indexDigest": "sha256:60f22510e144afb5fd45bafa087ef2867478c4fc6686d5d659b4933a4881e627",
       "platform": "linux/amd64",
       "locations": [
         "Dockerfile"
@@ -649,7 +649,7 @@
       "license": "MIT",
       "licenseSource": "https://github.com/nodejs/node/blob/main/LICENSE",
       "updateOwner": "Orbit maintainers",
-      "resolvedOn": "2026-12-12",
+      "resolvedOn": "2026-12-22",
       "reviewBy": "2027-01-31"
     },
     {
