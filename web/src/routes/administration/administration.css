@@ -70,6 +70,8 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
 .mission-page .ad-row .ad-t{flex:1;min-width:0}
 .mission-page .ad-row .ad-t b{display:block;font-size:max(12px,0.90625rem);font-weight:530;color:var(--ink)}
 .mission-page .ad-row .ad-t span{display:block;font-size:max(12px,0.78125rem);color:var(--ink-quiet);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Why a document could not be read is the one line that says what to do: it wraps, never cut. */
+.mission-page .ad-job .ad-t span{overflow:visible;text-overflow:clip;white-space:normal}
 .mission-page .ad-row .ad-end{font-size:max(12px,0.78125rem);color:var(--ink-mid);flex:none}
 .mission-page .ad-row .ad-end.ad-acc{color:var(--accent-text)}
 .mission-page .ad-row .ad-end.ad-warnt{color:var(--warm-text)}
