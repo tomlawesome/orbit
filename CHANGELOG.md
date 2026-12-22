@@ -13,8 +13,8 @@ and Orbit uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- A restore stopped during its final clean-up no longer leaves its copy of the database, documents and document key behind: the next restore command finishes the clean-up, and copies left by an older version are removed or named (#2024).
-- On a phone, the glow on the page-not-found screen no longer covers the words (#2125).
+- A restore stopped during its final clean-up no longer leaves its copy of the database, documents and document key in the backups folder for good: `bash scripts/restore.sh --finish` now removes it, and removes or names copies left by an older version (#2024).
+- On a phone held upright, the glow on the page-not-found screen no longer covers the words (#2125).
 
 ## [0.3.11] - 2026-12-15
 
