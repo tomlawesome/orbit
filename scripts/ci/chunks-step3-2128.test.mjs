@@ -1,0 +1,617 @@
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+
+import { BATCH_EVENTS, OTHER_EVENTS, pipelineOf, verdictOf } from "../test-support/ci-simulate.mjs";
+import { chunkJobsText, effectiveRules, includesOf, jobBlocks, jobNamesOf, readCi } from "../test-support/gitlab-ci.mjs";
+import { readChunks } from "../test-support/chunks-manifest.mjs";
+import { inputsVariable, variableSuffix } from "./job-inputs.mjs";
+import { evidenceSlug, run as lookup } from "./reuse-lookup.mjs";
+
+/*
+ * #2128 step 3 (skipping unchanged chunks), the CI definition: the points of
+ * the step-3 specification that are about what the files say or do. Written
+ * from the specification alone. The agent-infra template is not in this
+ * repository and is not fetched: what is held here is what Orbit's own files
+ * say about it (the include, the commit, the !reference) and what its rules do.
+ * The chunks guard (point 10) needs the downloaded tool and is not tested here.
+ *
+ * Point numbers are those of the specification. A test whose name starts with
+ * "guard:" holds behaviour that already holds and must stay.
+ */
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, "../..");
+const PIN = "7392eef3ae8e613e642aa42b60f7de07bfbb7a74";
+const TEMPLATE_FILE = "scripts/chunks/ci-template.yml";
+
+// Quoted job names unquoted, as the shared readers expect them.
+const unquoted = (text) => text.replaceAll(/^"([^"\n]+)":[ \t]*$/gmu, "$1:");
+const ciText = unquoted(readCi());
+const jobsText = chunkJobsText();
+const ciBlocks = jobBlocks(ciText);
+const jobBlocksOf = jobBlocks(jobsText);
+const fixtureTemplates = ["backmerge-skip-v3-ci-template.yml", "dev-landing-v1-ci-template.yml"].map((file) =>
+  readFileSync(new URL(`../test-support/fixtures/${file}`, import.meta.url), "utf8"),
+);
+
+const isComment = (line) => /^\s*#/u.test(line);
+const codeOf = (text) => text.split("\n").filter((line) => !isComment(line)).join("\n");
+const ciCode = codeOf(ciText);
+const jobsCode = codeOf(jobsText);
+const clean = (value) => value.trim().replace(/^["']|["']$/gu, "");
+const indentOf = (line) => line.length - line.trimStart().length;
+const CHUNK_NAMES = [...readChunks().keys()];
+
+// The value of `key:` at two spaces in a block, or null.
+const topValue = (block, key) => new RegExp(`^ {2}${key}:[ \\t]*(.*?)[ \\t]*(?:#.*)?$`, "mu").exec(block)?.[1] ?? null;
+// The two-space keys of a block.
+const keysOf = (block) => [...block.split("\n").slice(1).join("\n").matchAll(/^ {2}([A-Za-z_][\w-]*):/gmu)].map((m) => m[1]);
+// The names a block extends: inline name, inline list or block list.
+function extendsOf(block) {
+  const lines = block.split("\n");
+  const at = lines.findIndex((line) => /^ {2}extends:/u.test(line));
+  if (at < 0) return [];
+  const head = lines[at].replace(/^ {2}extends:\s*/u, "").replace(/\s+#.*$/u, "").trim();
+  if (head.startsWith("[")) return head.slice(1, -1).split(",").map(clean).filter(Boolean);
+  if (head !== "") return [clean(head)];
+  const names = [];
+  for (const line of lines.slice(at + 1)) {
+    const item = /^ {4}- (\S+)/u.exec(line);
+    if (!item) break;
+    names.push(clean(item[1]));
+  }
+  return names;
+}
+
+// `needs:` entries: { job, artifacts, optional } as strings, from block style or flow style.
+function needsOf(name, blocks = ciBlocks) {
+  const lines = blocks.get(name)?.split("\n");
+  if (!lines) throw new Error(`no ${name}`);
+  let region;
+  if (name.startsWith(".")) region = lines.slice(1);
+  else {
+    const at = lines.findIndex((line) => /^ {2}needs:/u.test(line));
+    if (at < 0) return [];
+    region = [];
+    for (const line of lines.slice(at + 1)) {
+      if (/^ {2}[^\s#]/u.test(line)) break;
+      region.push(line);
+    }
+  }
+  const items = [];
+  for (const line of region) {
+    if (/^\s*(#.*)?$/u.test(line)) continue;
+    let m;
+    if ((m = /^\s*-\s*\{(.*)\}/u.exec(line))) {
+      const entry = {};
+      for (const pair of m[1].split(",")) {
+        const [key, value] = pair.split(":").map((part) => clean(part));
+        entry[key] = value;
+      }
+      items.push(entry);
+    } else if ((m = /^\s*-\s*job:\s*"?([^"\s#]+)"?/u.exec(line))) items.push({ job: m[1] });
+    else if ((m = /^\s+(artifacts|optional):\s*(\w+)/u.exec(line)) && items.length) items.at(-1)[m[1]] = m[2];
+  }
+  return items;
+}
+
+/* ---- A. files and includes (points 1 to 3) ---------------------------------- */
+
+describe("A. the includes (points 1 to 3)", () => {
+  const pick = (text) => includesOf(text).map((entry) => ({ ...entry, file: entry.file && clean(entry.file), project: entry.project && clean(entry.project), ref: entry.ref && clean(entry.ref), local: entry.local && clean(entry.local) }));
+
+  it("1: .gitlab-ci.yml includes the chunks template from ai/agent-infra at the pinned commit, once", () => {
+    const hits = pick(ciText).filter((entry) => entry.file === TEMPLATE_FILE);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].project).toBe("ai/agent-infra");
+    expect(hits[0].ref).toBe(PIN);
+  });
+
+  it("1: .gitlab-ci.yml no longer includes ci/chunks-jobs.yml", () => {
+    expect(pick(ciText).filter((entry) => /chunks-jobs/u.test(entry.local ?? ""))).toEqual([]);
+  });
+
+  it("2: ci/chunks-jobs.yml includes the same file at the same commit", () => {
+    const hits = pick(jobsText).filter((entry) => entry.file === TEMPLATE_FILE);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].project).toBe("ai/agent-infra");
+    expect(hits[0].ref).toBe(PIN);
+  });
+
+  it("2: ci/chunks-jobs.yml drops the dev-landing and back-merge-skip includes", () => {
+    const files = pick(jobsText).map((entry) => entry.file ?? entry.local);
+    expect(files.filter((file) => /dev-landing|backmerge-skip/u.test(file ?? ""))).toEqual([]);
+  });
+
+  it("2: the two includes name the same commit", () => {
+    const refOf = (text) => pick(text).find((entry) => entry.file === TEMPLATE_FILE)?.ref;
+    expect(refOf(jobsText)).toBeDefined();
+    expect(refOf(jobsText)).toBe(refOf(ciText));
+  });
+
+  it("3: no job in .gitlab-ci.yml names a chunk, in `needs` or anywhere else GitLab reads", () => {
+    expect(CHUNK_NAMES.length).toBeGreaterThan(20);
+    const named = CHUNK_NAMES.filter((name) => {
+      const escaped = name.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+      const stripped = ciCode.split("\n").map((line) => line.replace(/\s+#\s.*$/u, "")).join("\n");
+      return new RegExp(`(?<![\\w:.-])${escaped}(?![\\w:.-])`, "u").test(stripped);
+    });
+    expect(named).toEqual([]);
+  });
+});
+
+/* ---- B. the chunk jobs (points 4 to 7) -------------------------------------- */
+
+describe("B. the chunk jobs in ci/chunks-jobs.yml (points 4 to 7)", () => {
+  it("4: the local base is `.orbit_chunk`, extending the template's `.chunk`; the file defines no `.chunk`", () => {
+    const base = jobBlocksOf.get(".orbit_chunk");
+    expect(base, ".orbit_chunk").toBeDefined();
+    expect(extendsOf(base)).toContain(".chunk");
+    expect(jobBlocksOf.has(".chunk")).toBe(false);
+  });
+
+  it("4: .chunk_node, .chunk_docker and .chunk_integration extend .orbit_chunk", () => {
+    for (const kind of [".chunk_node", ".chunk_docker", ".chunk_integration"]) {
+      const block = jobBlocksOf.get(kind);
+      expect(block, kind).toBeDefined();
+      expect(extendsOf(block), kind).toContain(".orbit_chunk");
+    }
+  });
+
+  it("5: every before_script in the jobs file starts with `!reference [.chunk, before_script]`", () => {
+    const withBefore = [...jobBlocksOf].filter(([, block]) => /^ {2}before_script:/mu.test(block));
+    expect(withBefore.length, "no block has a before_script").toBeGreaterThan(0);
+    for (const [name, block] of withBefore) {
+      const lines = block.split("\n");
+      const at = lines.findIndex((line) => /^ {2}before_script:/u.test(line));
+      const first = lines.slice(at + 1).find((line) => !/^\s*(#.*)?$/u.test(line));
+      expect(first, name).toMatch(/^\s*-\s*!reference\s*\[\s*\.chunk\s*,\s*before_script\s*\]\s*(#.*)?$/u);
+    }
+  });
+
+  it("5: no chunk sets after_script, so the template's stays", () => {
+    expect(jobsCode).not.toMatch(/^\s*after_script:/mu);
+  });
+
+  it("6: no `rules`, no `.chunk_rules`, no lane or hotfix gate, no reuse gate or evidence line in the jobs file", () => {
+    expect(jobsCode).not.toMatch(/^\s*rules:/mu);
+    expect(jobBlocksOf.has(".chunk_rules")).toBe(false);
+    expect(jobsCode).not.toMatch(/chunk_rules|chunk_gate|reuse_gate|reuse_evidence|reuse-gate|reuse-evidence/u);
+  });
+
+  it.each(["ORBIT_LANE", "HOTFIX_PROMOTED", "ORBIT_SYSTEM", "ORBIT_INTEGRATION", "ORBIT_REUSE"])("6: no chunk job reads %s", (variable) => {
+    // ORBIT_INTEGRATION_RUN_ID is another variable; ORBIT_REUSE_* is a family.
+    const pattern = variable === "ORBIT_REUSE" ? /\bORBIT_REUSE\w*/u : new RegExp(`\\b${variable}\\b`, "u");
+    expect(pattern.exec(jobsCode)?.[0] ?? null).toBeNull();
+  });
+
+  it("7: chunks:kit gets `tags: [light]` and nothing else", () => {
+    const kit = jobBlocksOf.get("chunks:kit");
+    expect(kit, "chunks:kit").toBeDefined();
+    expect(keysOf(kit)).toEqual(["tags"]);
+    expect(topValue(kit, "tags")?.replaceAll(/\s/gu, "")).toBe("[light]");
+  });
+
+  it("7: guard: the file's own default still puts a job on the big runner", () => {
+    expect(jobBlocksOf.get("default")).toMatch(/tags:\s*\[big\]/u);
+  });
+});
+
+/* ---- C. chunks:plan and chunks:run (points 11 to 15) ------------------------ */
+
+const WEEKLY = { CI_PIPELINE_SOURCE: "schedule", CI_COMMIT_BRANCH: "dev", CHUNKS_RUN_ALL: "1" };
+const EVENTS = {
+  "a merge request into dev": OTHER_EVENTS.mrIntoDev,
+  "a merge request into batch-a": BATCH_EVENTS.mrIntoBatchA,
+  "a merge request into preview": OTHER_EVENTS.mrIntoPreview,
+  "a hotfix merge request into preview": { CI_PIPELINE_SOURCE: "merge_request_event", CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: "hotfix/1.2.4", CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "preview" },
+  "a push to main": OTHER_EVENTS.pushMain,
+  "a push to preview": OTHER_EVENTS.pushPreview,
+  "the nightly schedule": OTHER_EVENTS.scheduleNightlyBrowsers,
+  "another schedule (renovate)": OTHER_EVENTS.scheduleRenovate,
+  "a schedule with no variable": OTHER_EVENTS.scheduleWithoutVariable,
+};
+const verdictFor = (event, job) => {
+  const pipeline = pipelineOf(event, ciText, fixtureTemplates);
+  return pipeline.pipeline ? (pipeline.jobs[job] ?? "never") : "never";
+};
+
+describe("C. chunks:plan and chunks:run (points 11 to 14)", () => {
+  it("11: chunks:plan runs on the light runner", () => {
+    const plan = ciBlocks.get("chunks:plan");
+    expect(plan, "chunks:plan in .gitlab-ci.yml").toBeDefined();
+    expect(topValue(plan, "tags")?.replaceAll(/\s/gu, "")).toBe("[light]");
+  });
+
+  it("12: both jobs carry rules of their own in .gitlab-ci.yml", () => {
+    for (const name of ["chunks:plan", "chunks:run"]) {
+      expect(ciBlocks.get(name), name).toBeDefined();
+      expect(effectiveRules(name, ciText, fixtureTemplates).length, `${name} rules`).toBeGreaterThan(0);
+    }
+  });
+
+  for (const [label, event] of Object.entries(EVENTS)) {
+    it(`12: ${label}: chunks:plan and chunks:run are created exactly where fast_coverage is`, () => {
+      const wanted = verdictFor(event, "fast_coverage");
+      expect(verdictFor(event, "chunks:plan"), "chunks:plan").toBe(wanted);
+      expect(verdictFor(event, "chunks:run"), "chunks:run").toBe(wanted);
+    });
+  }
+
+  it("12: guard: fast_coverage itself is created for a merge request into dev, batch-a and preview", () => {
+    for (const event of [OTHER_EVENTS.mrIntoDev, BATCH_EVENTS.mrIntoBatchA, OTHER_EVENTS.mrIntoPreview]) expect(verdictFor(event, "fast_coverage")).toBe("run");
+  });
+
+  it("12: they never run in a child pipeline", () => {
+    for (const name of ["chunks:plan", "chunks:run"]) {
+      const rules = effectiveRules(name, ciText, fixtureTemplates);
+      for (const source of ["parent_pipeline"]) {
+        for (const branch of ["dev", "feature/x", "preview"]) {
+          expect(verdictOf(rules, { CI_PIPELINE_SOURCE: source, CI_COMMIT_BRANCH: branch }), `${name} ${source} ${branch}`).toBe("never");
+          expect(verdictOf(rules, { CI_PIPELINE_SOURCE: source, CI_COMMIT_BRANCH: branch, CHUNKS_RUN_ALL: "1" }), `${name} ${source} ${branch} with CHUNKS_RUN_ALL`).toBe("never");
+        }
+      }
+    }
+  });
+
+  it("13: a schedule with CHUNKS_RUN_ALL=1 creates a pipeline of chunks:plan and chunks:run only", () => {
+    const pipeline = pipelineOf(WEEKLY, ciText, fixtureTemplates);
+    expect(pipeline.pipeline).toBe(true);
+    expect(Object.keys(pipeline.jobs).sort()).toEqual(["chunks:plan", "chunks:run"]);
+    expect(pipeline.jobs["chunks:plan"]).toBe("run");
+    expect(pipeline.jobs["chunks:run"]).toBe("run");
+  });
+
+  for (const value of ["true", "0", "yes", "2", "1 "]) {
+    it(`13: a schedule with CHUNKS_RUN_ALL=${JSON.stringify(value)} admits nothing`, () => {
+      const pipeline = pipelineOf({ ...WEEKLY, CHUNKS_RUN_ALL: value }, ciText, fixtureTemplates);
+      expect(pipeline.pipeline ? Object.keys(pipeline.jobs) : []).toEqual([]);
+    });
+  }
+
+  it("13: CHUNKS_RUN_ALL=1 on anything but a schedule changes nothing for chunks:plan and chunks:run", () => {
+    for (const event of [OTHER_EVENTS.mrIntoDev, OTHER_EVENTS.pushMain]) {
+      for (const name of ["chunks:plan", "chunks:run"]) {
+        expect(verdictFor({ ...event, CHUNKS_RUN_ALL: "1" }, name), `${name} ${event.CI_PIPELINE_SOURCE}`).toBe(verdictFor(event, name));
+      }
+    }
+  });
+
+  it("14: chunks:run is not allow_failure, and does not weaken the template's strategy or forward block", () => {
+    const run = ciBlocks.get("chunks:run");
+    expect(run, "chunks:run in .gitlab-ci.yml").toBeDefined();
+    const code = codeOf(run);
+    expect(code).not.toMatch(/allow_failure:\s*(true|\{)/u);
+    for (const m of code.matchAll(/^\s*strategy:\s*(\S+)/gmu)) expect(m[1]).toBe("depend");
+    expect(code).not.toMatch(/yaml_variables:\s*true|pipeline_variables:\s*true/u);
+  });
+
+  it("14: the template's pin is the commit the specification names (the forward block and strategy come with it)", () => {
+    const hit = includesOf(ciText).find((entry) => clean(entry.file ?? "") === TEMPLATE_FILE);
+    expect(clean(hit?.ref ?? "")).toBe(PIN);
+  });
+});
+
+describe("C. parent variables stay out (point 15)", () => {
+  it("15: .gitlab-ci.yml sets a global CHUNKS_PARENT_MARKER: \"set\"", () => {
+    expect(ciBlocks.get("variables")).toMatch(/^ {2}CHUNKS_PARENT_MARKER:\s*"set"\s*(#.*)?$/mu);
+  });
+
+  it("15: the jobs file does not set it", () => {
+    expect(jobsCode).not.toMatch(/CHUNKS_PARENT_MARKER\s*(:\s|=)/u);
+  });
+
+  // The unit of script text a line belongs to: its block scalar, else the line.
+  function unitOf(lines, at) {
+    const here = indentOf(lines[at]);
+    for (let up = at - 1; up >= 0; up -= 1) {
+      const line = lines[up];
+      if (/^\s*(#.*)?$/u.test(line) || indentOf(line) >= here) continue;
+      if (/(^|\s)[|>][-+]?\s*(#.*)?$/u.test(line)) {
+        const body = [];
+        for (const next of lines.slice(up + 1)) {
+          if (next.trim() !== "" && indentOf(next) <= indentOf(line)) break;
+          body.push(next);
+        }
+        return { header: up, body };
+      }
+      break;
+    }
+    return { header: at, body: [lines[at].replace(/^\s*-\s*/u, "").replace(/^(['"])(.*)\1$/u, "$2")] };
+  }
+  const dedent = (body) => {
+    const least = Math.min(...body.filter((line) => line.trim() !== "").map(indentOf));
+    return body.map((line) => line.slice(least)).join("\n");
+  };
+  const lines = jobsText.split("\n");
+  const units = [];
+  lines.forEach((line, at) => {
+    if (isComment(line) || !/CHUNKS_PARENT_MARKER|no parent variables reach this job/u.test(line)) return;
+    const unit = unitOf(lines, at);
+    if (!units.some((u) => u.header === unit.header)) units.push(unit);
+  });
+  const check = units.map((unit) => dedent(unit.body)).join("\n");
+  const runCheck = (env) => spawnSync("bash", ["-c", check], { env: { PATH: process.env.PATH, ...env }, encoding: "utf8" });
+
+  it("15: the jobs file holds a check of the marker", () => {
+    expect(units.length, "no script in ci/chunks-jobs.yml reads CHUNKS_PARENT_MARKER").toBeGreaterThan(0);
+  });
+
+  it("15: the check fails when the variable is in the environment", () => {
+    expect(units.length).toBeGreaterThan(0);
+    const result = runCheck({ CHUNKS_PARENT_MARKER: "set" });
+    expect(result.status, result.stdout + result.stderr).not.toBe(0);
+    expect(result.stdout + result.stderr).toContain("CHUNKS_PARENT_MARKER");
+  });
+
+  it("15: the check passes and prints `chunk: no parent variables reach this job` when it is not", () => {
+    expect(units.length).toBeGreaterThan(0);
+    const result = runCheck({});
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout + result.stderr).toContain("chunk: no parent variables reach this job");
+  });
+
+  it("15: the check does not print that line when it fails", () => {
+    expect(units.length).toBeGreaterThan(0);
+    const result = runCheck({ CHUNKS_PARENT_MARKER: "set" });
+    expect(result.stdout + result.stderr).not.toContain("chunk: no parent variables reach this job");
+  });
+
+  // The script a chunk job runs first: the nearest before_script up its extends chain, aliases followed.
+  function expandedBefore(name) {
+    const chain = [];
+    for (let current = name; current && chain.length < 8; ) {
+      chain.push(current);
+      current = extendsOf(jobBlocksOf.get(current) ?? "")[0];
+    }
+    for (const link of chain) {
+      const block = jobBlocksOf.get(link);
+      const all = block?.split("\n") ?? [];
+      const at = all.findIndex((line) => /^ {2}before_script:/u.test(line));
+      if (at < 0) continue;
+      const section = [];
+      for (const line of all.slice(at + 1)) {
+        if (/^ {2}[^\s#]/u.test(line)) break;
+        section.push(line);
+      }
+      let text = section.join("\n");
+      for (let depth = 0; depth < 4; depth += 1) {
+        for (const alias of [...text.matchAll(/^\s*-\s*\*(\w+)/gmu)].map((m) => m[1])) {
+          const defAt = lines.findIndex((line) => new RegExp(`&${alias}(\\s|$)`, "u").test(line));
+          if (defAt < 0) continue;
+          const unit = unitOf(lines, defAt + 1);
+          text += `\n${lines[defAt]}\n${unit.header === defAt ? unit.body.join("\n") : lines.slice(defAt + 1, defAt + 40).join("\n")}`;
+        }
+      }
+      return text;
+    }
+    return "";
+  }
+
+  it("15: every chunk job runs the check (it is in the before_script each one inherits)", () => {
+    const chunkJobs = jobNamesOf(jobsText).filter((name) => name.startsWith("test:"));
+    expect(chunkJobs.length).toBeGreaterThan(20);
+    for (const name of chunkJobs) expect(expandedBefore(name), name).toMatch(/CHUNKS_PARENT_MARKER/u);
+  });
+});
+
+/* ---- D. fast_coverage (points 16 and 17) ------------------------------------ */
+
+describe("D. fast_coverage (points 16 and 17)", () => {
+  const block = ciBlocks.get("fast_coverage");
+  const code = codeOf(block).replaceAll(/\\\n\s*/gu, " ");
+
+  it("16: needs classify and hotfix_promotion_gate as today, and chunks:run, not optional and with no artefacts", () => {
+    const needs = needsOf("fast_coverage");
+    const find = (job) => needs.find((entry) => entry.job === job);
+    expect(find("classify"), "classify").toMatchObject({ artifacts: "true" });
+    expect(find("hotfix_promotion_gate"), "hotfix_promotion_gate").toMatchObject({ artifacts: "true", optional: "true" });
+    const run = find("chunks:run");
+    expect(run, "chunks:run").toBeDefined();
+    expect(run.optional ?? "false").toBe("false");
+    expect(run.artifacts).toBe("false");
+  });
+
+  it("16: needs nothing else: no chunk, and nothing but those three", () => {
+    expect(needsOf("fast_coverage").map((entry) => entry.job).sort()).toEqual(["chunks:run", "classify", "hotfix_promotion_gate"]);
+  });
+
+  it("16: guard: it keeps its lane gate and reuse gate, its merge command, its floor check and the count of 18", () => {
+    expect(code).toContain("orbit_lane_admits fast_coverage || exit 0");
+    expect(code).toContain("*reuse_gate");
+    expect(code).toContain("--merge-reports .vitest/blob");
+    expect(code).toContain("scripts/ci/coverage-floor-check.mjs");
+    expect(code).toMatch(/CHUNK_COVERAGE_BLOBS: "18"/u);
+    expect(code).toContain('[ "$found" -ne "$CHUNK_COVERAGE_BLOBS" ]');
+  });
+
+  const PLAN = /CHUNKS_RUN_ALL=0\s+(\S*)chunks plan\b([^\n]*)/u;
+
+  it("17: runs `CHUNKS_RUN_ALL=0 chunks plan --plan ci-evidence/chunks-plan.json --child <a temporary file>`", () => {
+    const m = PLAN.exec(code);
+    expect(m, "no `CHUNKS_RUN_ALL=0 chunks plan` command").not.toBeNull();
+    expect(m[2]).toMatch(/--plan\s+ci-evidence\/chunks-plan\.json(\s|$)/u);
+    const child = /--child\s+(\S+)/u.exec(m[2])?.[1];
+    expect(child, "no --child file").toBeDefined();
+    expect(child).toMatch(/mktemp|\/tmp\/|TMPDIR/u);
+  });
+
+  it("17: a non-zero exit of the plan fails the job (no `||`, no `;` after it)", () => {
+    const line = PLAN.exec(code)?.[0] ?? "";
+    expect(line).not.toBe("");
+    expect(line).not.toMatch(/\|\||;|\|\s*true/u);
+  });
+
+  it("17: the tool comes from the template's own download steps, by !reference or extends, and its version and hash are not written a second time", () => {
+    expect(code).toMatch(/\.chunks-tool/u);
+    for (const text of [ciCode, jobsCode]) {
+      expect(text).not.toMatch(/CHUNKS_SHA256\s*(:\s|=)|CHUNKS_VERSION\s*(:\s|=)/u);
+      expect(text).not.toMatch(/(?<![\w:])[0-9a-f]{64}(?![\w])/u);
+    }
+  });
+
+  it("17: after its gates, it plans, then checks the blobs, and only then installs, merges and checks the floors", () => {
+    const at = (pattern) => code.search(pattern);
+    const order = [
+      at(/orbit_lane_admits fast_coverage/u),
+      at(/\*reuse_gate/u),
+      at(/CHUNKS_RUN_ALL=0\s+\S*chunks plan\b/u),
+      at(/bash scripts\/ci\/chunk-coverage-blobs\.sh ci-evidence\/chunks-plan\.json(\s|$)/u),
+      at(/pnpm install/u),
+      at(/--merge-reports/u),
+      at(/coverage-floor-check/u),
+    ];
+    expect(order.every((index) => index >= 0), `a step is missing (positions ${order.join(", ")})`).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it("18: the blob script is called with the plan as its argument, and no failure of it is ignored", () => {
+    const line = /bash scripts\/ci\/chunk-coverage-blobs\.sh[^\n]*/u.exec(code)?.[0] ?? "";
+    expect(line).toMatch(/chunk-coverage-blobs\.sh\s+ci-evidence\/chunks-plan\.json\s*$/u);
+  });
+});
+
+/* ---- E. jobs that wait for tests (point 20) --------------------------------- */
+
+describe("E. waits for tests go through fast_coverage and fast_checks only (point 20)", () => {
+  // Today's flags: whether each wait is optional stays as it is.
+  const WAITS = {
+    ".needs_gated": { fast_coverage: "true", fast_checks: "true" },
+    ".needs_gated_with_fast_artifacts": { fast_coverage: "false", fast_checks: "false" },
+    ".needs_rig": { fast_coverage: "false", fast_checks: "false" },
+    ".needs_gated_image": { fast_coverage: "true", fast_checks: "true" },
+    ".needs_gated_image_checked": { fast_coverage: "true", fast_checks: "true" },
+    launcher_install_compat: { fast_coverage: "true", fast_checks: "true" },
+    record_image: { fast_coverage: "false", fast_checks: "false" },
+  };
+  for (const [name, flags] of Object.entries(WAITS)) {
+    it(`${name} waits for the tests through fast_coverage and fast_checks only`, () => {
+      const needs = needsOf(name);
+      const tests = needs.filter((entry) => /^(fast_|test:)/u.test(entry.job)).map((entry) => entry.job).sort();
+      expect(tests).toEqual(["fast_checks", "fast_coverage"]);
+      expect(needs.filter((entry) => entry.job.startsWith("test:"))).toEqual([]);
+    });
+
+    it(`guard: ${name} keeps each of those waits as optional as it was`, () => {
+      const needs = needsOf(name);
+      for (const [job, optional] of Object.entries(flags)) {
+        expect((needs.find((entry) => entry.job === job)?.optional ?? "false"), `${name} ${job}`).toBe(optional);
+      }
+    });
+  }
+});
+
+/* ---- F. the old reuse lookup (point 22) ------------------------------------- */
+
+const scratch = [];
+const temp = (prefix) => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  scratch.push(dir);
+  return dir;
+};
+afterAll(() => {
+  for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
+});
+
+const sha = (seed) => seed.repeat(40).slice(0, 40);
+const TREE = [
+  [".gitlab-ci.yml", "1"],
+  ["package.json", "2"],
+  ["README.md", "3"],
+  ["scripts/ci/job-inputs.mjs", "7"],
+  ["src/zz-in-no-chunk.ts", "8"],
+];
+// `job-inputs.mjs keys` in a throwaway directory holding the pipeline, and the manifest and jobs file when asked.
+function keyed({ withManifest }) {
+  const cwd = temp("orbit-step3-keys-");
+  cpSync(join(ROOT, ".gitlab-ci.yml"), join(cwd, ".gitlab-ci.yml"));
+  if (withManifest) {
+    mkdirSync(join(cwd, "ci"), { recursive: true });
+    cpSync(join(ROOT, "ci/chunks-manifest.yml"), join(cwd, "ci/chunks-manifest.yml"));
+    cpSync(join(ROOT, "ci/chunks-jobs.yml"), join(cwd, "ci/chunks-jobs.yml"));
+  }
+  const listing = join(cwd, "tree.txt");
+  writeFileSync(listing, TREE.map(([path, seed]) => `100644 blob ${sha(seed)}\t${path}\0`).join(""));
+  const result = spawnSync(process.execPath, [join(HERE, "job-inputs.mjs"), "keys", "--tree", listing], { cwd, encoding: "utf8" });
+  return result;
+}
+
+describe("F. job-inputs.mjs and reuse-lookup.mjs know no chunk (point 22)", () => {
+  const withManifest = keyed({ withManifest: true });
+  const withoutManifest = keyed({ withManifest: false });
+  const chunkVariables = (output) => CHUNK_NAMES.filter((name) => output.includes(`_${variableSuffix(name)}=`));
+
+  it("job-inputs.mjs keys gives no chunk a key", () => {
+    expect(withManifest.status, withManifest.stderr).toBe(0);
+    expect(chunkVariables(withManifest.stdout)).toEqual([]);
+  });
+
+  it("job-inputs.mjs keys does not read the chunk manifest: the same output with none, and nothing said about it", () => {
+    expect(withoutManifest.status, withoutManifest.stderr).toBe(0);
+    expect(withoutManifest.stderr).not.toMatch(/chunk manifest|chunks-manifest/iu);
+    expect(withoutManifest.stdout).toBe(withManifest.stdout);
+  });
+
+  it("guard: job-inputs.mjs keys still keys the other jobs", () => {
+    const keys = withManifest.stdout.split("\n").filter((line) => /^ORBIT_(SOURCE|INPUTS)_\w+=[0-9a-f]{64}$/u.test(line));
+    expect(keys.length).toBeGreaterThan(10);
+  });
+
+  const KEY = "a".repeat(64);
+  const NOW = Date.parse("2026-12-01T12:00:00Z");
+  const TOKEN = "TEST-REUSE-TOKEN-NOT-REAL";
+  const CHUNK = "test:node:scripts";
+  const PLAIN = "fast_checks";
+  let server;
+  afterEach(() => new Promise((resolve) => (server ? server.close(resolve) : resolve())));
+  const passed = (id, name) => ({ id, name, status: "success", finished_at: new Date(NOW - 60_000).toISOString() });
+  const evidence = (name, id) => ({ [evidenceSlug(name)]: { job: name, inputs: KEY, pipeline: 299, job_id: id, stands_on: null } });
+  async function lookupWith(extra = {}) {
+    const jobs = [passed(9001, CHUNK), passed(9002, PLAIN)];
+    const files = { 9001: evidence(CHUNK, 9001), 9002: evidence(PLAIN, 9002) };
+    server = createServer((request, response) => {
+      const send = (status, body) => {
+        response.writeHead(status, { "content-type": "application/json" });
+        response.end(JSON.stringify(body));
+      };
+      if (request.url.startsWith("/api/v4/projects/49/pipelines?")) return send(200, [{ id: 299, ref: "dev" }]);
+      if (/^\/api\/v4\/projects\/49\/pipelines\/299\/jobs/u.test(request.url)) return send(200, jobs);
+      const file = request.url.match(/^\/api\/v4\/projects\/49\/jobs\/(\d+)\/artifacts\/ci-evidence\/(.+)\.json$/u);
+      const found = file && files[file[1]]?.[file[2]];
+      return found ? send(200, found) : send(404, { message: "404 Not Found" });
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const directory = temp("orbit-step3-lookup-");
+    const envFile = join(directory, "reuse.env");
+    writeFileSync(envFile, `${[CHUNK, PLAIN].map((name) => `${inputsVariable(name)}=${KEY}`).join("\n")}\n`);
+    const logged = [];
+    await lookup({
+      env: { CI_PIPELINE_SOURCE: "merge_request_event", CI_PROJECT_ID: "49", CI_MERGE_REQUEST_IID: "7", CI_PIPELINE_ID: "300", ORBIT_REUSE_TOKEN: TOKEN, ORBIT_REUSE_API_URL: `http://127.0.0.1:${server.address().port}/api/v4` },
+      envFile,
+      now: NOW,
+      log: (line) => logged.push(String(line)),
+      ...extra,
+    });
+    return { emitted: readFileSync(envFile, "utf8"), logged: logged.join("\n") };
+  }
+
+  it("reuse-lookup.mjs gives a chunk no verdict, even with a key in reuse.env and an earlier pass", async () => {
+    const { emitted } = await lookupWith();
+    expect(emitted).not.toContain(`ORBIT_REUSE_${variableSuffix(CHUNK)}`);
+  });
+
+  it("reuse-lookup.mjs does not read the chunk manifest: an unreadable one is not mentioned", async () => {
+    const { logged } = await lookupWith({ manifest: join(tmpdir(), "no-such-dir-2128", "chunks-manifest.yml") });
+    expect(logged).not.toMatch(/chunk manifest|chunks-manifest/iu);
+  });
+
+  it("guard: reuse-lookup.mjs still gives another job its verdict", async () => {
+    const { emitted } = await lookupWith();
+    expect(emitted).toContain(`ORBIT_REUSE_${variableSuffix(PLAIN)}=9002`);
+  });
+});

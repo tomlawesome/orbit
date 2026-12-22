@@ -256,7 +256,7 @@ describe("containsTarget", () => {
 });
 
 describe("slowGates (GitLab API stubbed)", () => {
-  // #2128: `fast` is the node chunk jobs, so the fast gates are FAST_GATES (the chunks, then fast_coverage).
+  // #2128: `fast` is the node chunks, so the fast gates are FAST_GATES (fast_coverage alone since step 3).
   const GREEN = ["screens_chromium", "smoke", ...FAST_GATES].map((job) => ({ name: job, status: "success" }));
   const FAST_ONLY = FAST_GATES.map((job) => ({ name: job, status: "success" }));
   const asJobs = (list) => list.map(({ name, status }) => ({ id: expect.any(Number), job: name, status }));

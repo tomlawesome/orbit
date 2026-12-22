@@ -146,9 +146,8 @@ function anchorText(name) {
   return body.map((line) => line.slice(pad)).join("\n");
 }
 
-// #2128: a chunk job (ci/chunks-jobs.yml) starts with its gate in `before_script`,
-// where `fast`, `fast_docker` and `integration` had it as their first `script` entry;
-// readCi() writes each chunk's before_script out in full.
+// #2128 step 3: no chunk job is in the main pipeline; the tests run in the child
+// pipeline of `chunks:run`, so `fast_coverage` is the job that holds the snippet.
 function scriptEntries(name, seen = new Set()) {
   if (seen.has(name)) return null;
   seen.add(name);
@@ -241,8 +240,8 @@ describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", (
   });
 
   it("the snippet exits 0 at once only with HOTFIX_PROMOTED=true on a push pipeline, and lets the job go on otherwise", () => {
-    const snippet = scriptEntries("test:node:scripts")?.[0];
-    expect(snippet, "the chunk's first before_script entry").toMatch(/HOTFIX_PROMOTED/u);
+    const snippet = scriptEntries("fast_coverage")?.[0];
+    expect(snippet, "fast_coverage's first script entry").toMatch(/HOTFIX_PROMOTED/u);
     const runIt = (value, source = "push") =>
       spawnSync("bash", ["-c", `${snippet}\necho REACHED-THE-JOB`], {
         cwd: REPO,
@@ -263,7 +262,7 @@ describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", (
   });
 
   it("a hand-set HOTFIX_PROMOTED=true does not skip a web, api, trigger, schedule or merge request pipeline", () => {
-    const snippet = scriptEntries("test:node:scripts")?.[0];
+    const snippet = scriptEntries("fast_coverage")?.[0];
     for (const source of ["web", "api", "trigger", "schedule", "merge_request_event", undefined]) {
       const result = spawnSync("bash", ["-c", `${snippet}\necho REACHED-THE-JOB`], {
         cwd: REPO,

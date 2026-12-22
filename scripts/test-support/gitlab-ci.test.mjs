@@ -70,21 +70,18 @@ describe("the real .gitlab-ci.yml", () => {
     expect(isAbsolute(CI_PATH)).toBe(true);
     expect(basename(CI_PATH)).toBe(".gitlab-ci.yml");
     expect(existsSync(CI_PATH)).toBe(true);
-    // #2128: .gitlab-ci.yml, then the chunk jobs it includes from ci/chunks-jobs.yml.
-    expect(readCi()).toBe(`${readFileSync(CI_PATH, "utf8")}\n${chunkJobsText()}\n`);
+    // Step 3: the chunk jobs are the child pipeline's file, not part of this one.
+    expect(readCi()).toBe(readFileSync(CI_PATH, "utf8"));
     expect(existsSync(CHUNKS_JOBS_PATH)).toBe(true);
   });
 
-  it("expands every chunk job of ci/chunks-jobs.yml into a block the readers know (#2128)", () => {
+  it("reads every chunk job of ci/chunks-jobs.yml as a block the readers know (#2128)", () => {
     const blocks = jobBlocks(chunkJobsText());
     const names = [...readFileSync(CHUNKS_JOBS_PATH, "utf8").matchAll(/^"(test:[^"]+)":$/gmu)].map((match) => match[1]);
     expect(names.length).toBeGreaterThan(20);
-    expect([...blocks.keys()]).toEqual(names);
+    expect(jobNamesOf(chunkJobsText())).toEqual(names);
     for (const name of names) {
-      expect(blocks.get(name), name).toMatch(/^ {2}stage: fast$/mu);
       expect(blocks.get(name), name).toMatch(/^ {2}extends: \.chunk_(node|docker|integration)$/mu);
-      expect(blocks.get(name), name).toMatch(/^ {2}rules:\n {4}- /mu);
-      expect(blocks.get(name), name).toMatch(/^ {2}before_script:\n {4}- /mu);
     }
   });
 

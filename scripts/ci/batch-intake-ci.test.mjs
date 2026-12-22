@@ -31,10 +31,12 @@ const before = Object.fromEntries(Object.entries(OTHER_EVENTS).map(([event, env]
 const STATIC_CHECKS = ["flake_check", "gitleaks", "private-details"];
 
 // #1776 (owner 14a): a batch merge request also runs the unit tests, and whatever
-// they need. Since #2128 the unit tests are the node chunk jobs (ci/chunks-jobs.yml)
-// and `fast_coverage` needs exactly the ones that write coverage, so its closure
-// stands where `fast`'s did. Read from the file, so a changed `needs:` is followed.
+// they need. Since #2128 step 3 the unit tests run in the child pipeline of
+// `chunks:run`, which `fast_coverage` needs, so its closure stands where `fast`'s
+// did. Read from the file, so a changed `needs:` is followed.
 function needsOf(name, text) {
+  // A need on a job the file does not define has no needs of its own to follow.
+  if (!jobNamesOf(text).includes(name)) return [];
   const block = jobBlock(name, text);
   const m = /^ {2}needs:\s*(\[\])?\s*\n((?: {4}.*\n?)*)/mu.exec(block);
   if (!m || m[1]) return [];
@@ -57,7 +59,8 @@ const FAST_NEEDS = [...closureOf("fast_coverage", ci)];
 // chunk manifest cannot reach a batch unchecked.
 // #2128: `test_image` too, but only when its Dockerfile changed (the simulated
 // diff matches every path): the change is finished with the digests it pushes.
-const BATCH_JOBS = [...STATIC_CHECKS, "chunks_inputs_check", "fast_checks", "fast_coverage", "test_image", ...FAST_NEEDS].sort();
+// Step 3: `chunks:plan` and `chunks:run` carry fast_coverage's rules, so they run too.
+const BATCH_JOBS = [...new Set([...STATIC_CHECKS, "chunks_inputs_check", "chunks:plan", "fast_checks", "fast_coverage", "test_image", ...FAST_NEEDS])].sort();
 
 describe("a merge request into a batch branch (#1720)", () => {
   for (const [event, env] of Object.entries(BATCH_EVENTS)) {
@@ -67,9 +70,10 @@ describe("a merge request into a batch branch (#1720)", () => {
       expect(variables).toMatchObject({ BATCH_INTAKE: "true" });
     });
 
-    it(`${event}: runs exactly the static checks, the node chunks and what they need, automatically (#1776)`, () => {
+    it(`${event}: runs exactly the static checks, the chunk run and what it needs, automatically (#1776, #2128)`, () => {
       expect(FAST_NEEDS, "fast_coverage needs classify").toContain("classify");
-      expect(FAST_NEEDS.filter((name) => name.startsWith("test:node:")).length, "fast_coverage needs the coverage-writing chunks").toBeGreaterThan(10);
+      expect(FAST_NEEDS, "fast_coverage needs the chunk run, which holds the unit tests").toContain("chunks:run");
+      expect(FAST_NEEDS.filter((name) => name.startsWith("test:")), "no chunk job is in the main pipeline").toEqual([]);
       const { jobs } = pipelineOf(env, ci, templates);
       expect(Object.keys(jobs).sort()).toEqual(BATCH_JOBS);
       for (const name of BATCH_JOBS) expect(jobs[name], name).toBe("run");
