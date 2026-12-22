@@ -164,6 +164,16 @@ export class AdminScreen {
     if (!this.#disposed && screen) this.#show(screen);
   };
 
+  /**
+   * Puts what a save answered on the screen at once (#2012). The re-read still
+   * follows and replaces the whole screen, so it wins wherever it differs.
+   * @template {"uploadLimit" | "mailLimit" | "archiveStorage" | "contact" | "sending"} K
+   * @param {K} key @param {AdminView[K]} value
+   */
+  show = (key, value) => {
+    if (this.view) this.view = { ...this.view, [key]: value };
+  };
+
   /* ── starting ──────────────────────────────────────────────────────── */
 
   /**

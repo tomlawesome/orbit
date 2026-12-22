@@ -119,7 +119,7 @@
       action: "set", expectedVersion: sending?.version ?? null, via, senderName, senderAddress,
       ...(via === "account" ? { host: host.trim(), port: Number(port), security, user, password } : {}),
     }, {
-      card: /** @type {any} */ (on), reread: s.reread, landed: (closes) => { if (closes) s.close("sending"); }, wake: say,
+      card: /** @type {any} */ (on), reread: s.reread, landed: (closes) => { if (closes) s.close("sending"); }, shown: (value) => s.show("sending", value), wake: say,
     });
     if (s.form === "sending" && on.outcome && !on.problem) on.problem = `${refusedWhy(on.outcome)} Nothing was saved.`;
   });
@@ -143,7 +143,7 @@
     <Setting id="maillimit" name="Largest message" label="change largest message" value={megabytes(limit.maxBytes)}
              what={limit.overrideBytes === null ? "The default" : `Set by an admin. The default is ${megabytes(limit.defaultBytes)}.`}
              draft={() => ({ size: Math.round(limit.maxBytes / 1048576) })}>
-      <SizeForm id="maillimit" label="Largest message, in MB" {limit} set={setMailLimit}
+      <SizeForm id="maillimit" key="mailLimit" label="Largest message, in MB" {limit} set={setMailLimit}
                 more="A bigger message is refused, and the mail inbox says so. Documents already kept are unaffected." />
     </Setting>
     <Said place="maillimit" />

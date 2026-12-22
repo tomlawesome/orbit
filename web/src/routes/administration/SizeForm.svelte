@@ -6,14 +6,14 @@
   import { megabytes } from "./words.js";
 
   /**
-   * @type {{ id: string, label: string, limit: NonNullable<import("./words.js").AdminView["uploadLimit"]>, more: string,
+   * @type {{ id: string, key: "uploadLimit" | "mailLimit", label: string, limit: NonNullable<import("./words.js").AdminView["uploadLimit"]>, more: string,
    *   set: (current: any, partial: any, on: any) => Promise<unknown>, children?: import("svelte").Snippet }}
    */
-  let { id, label, limit, more, set, children } = $props();
+  let { id, key, label, limit, more, set, children } = $props();
   const s = useScreen();
   const MB = 1048576;
   /** @param {{ action: "set", megabytes: number } | { action: "default" }} partial */
-  const save = (partial) => s.run(id, id, (card, say) => set(limit, partial, { card, reread: s.reread, landed: () => { s.close(id); },
+  const save = (partial) => s.run(id, id, (card, say) => set(limit, partial, { card, reread: s.reread, landed: () => { s.close(id); }, shown: (/** @type {typeof limit} */ value) => s.show(key, value),
     wake: partial.action === "set" ? valueSaved("the new limit is saved", say) : say }));
 </script>
 

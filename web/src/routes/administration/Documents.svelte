@@ -37,7 +37,7 @@
   const keptWords = (/** @type {{ keepPerHousehold: number, maxTotalBytes: number }} */ kept) => `${kept.keepPerHousehold} for each system, ${gigabytes(kept.maxTotalBytes)} in all`;
   const exportsSet = $derived(Boolean(exportsKept && Object.values(exportsKept.overrides ?? {}).some((value) => value !== null && value !== undefined)));
   /** @param {Parameters<typeof setArchiveStorage>[1]} partial */
-  const saveExports = (partial) => s.run("ex", "ex", (card, say) => setArchiveStorage(exportsKept, partial, { card, reread: s.reread, landed: () => { s.close("ex"); }, wake: say }));
+  const saveExports = (partial) => s.run("ex", "ex", (card, say) => setArchiveStorage(exportsKept, partial, { card, reread: s.reread, landed: () => { s.close("ex"); }, shown: (value) => s.show("archiveStorage", value), wake: say }));
 </script>
 
 <section class="ad-card ad-panel" aria-labelledby="ad-section">
@@ -74,7 +74,7 @@
       <Setting id="up" name="Largest document" label="change largest document" value={megabytes(limit.maxBytes)}
                what={limit.overrideBytes === null ? "The default" : `Set by an admin. The default is ${megabytes(limit.defaultBytes)}.`}
                draft={() => ({ size: Math.round(limit.maxBytes / 1048576) })}>
-        <SizeForm id="up" label="Largest document, in MB" {limit} set={setUploadLimit} more="Documents already kept are unaffected. Mail has its own limit, under Mail.">
+        <SizeForm id="up" key="uploadLimit" label="Largest document, in MB" {limit} set={setUploadLimit} more="Documents already kept are unaffected. Mail has its own limit, under Mail.">
           <p>If something sits in front of Orbit, such as a reverse proxy, it must allow files this big too. <a class="ad-inline" href={INSTALL_HREF} target="_blank" rel="noopener">The install guide says how ↗</a></p>
         </SizeForm>
       </Setting>
