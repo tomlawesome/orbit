@@ -1762,10 +1762,10 @@ classify:
 #   Interval      weekly
 #   Variable      CHUNKS_RUN_ALL = 1
 .chunks_rules: &chunks_rules
-  - if: $CI_PIPELINE_SOURCE == "parent_pipeline"
-    when: never
   - !reference [.dev-landing, job_rule]
   - !reference [.backmerge-skip, job_rule]
+  - if: $CI_PIPELINE_SOURCE == "parent_pipeline"
+    when: never
   - *hotfix_preview_skip
   - *not_on_main_push
   - *nightly_browsers
