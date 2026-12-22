@@ -33,13 +33,27 @@ describe.each(LAYOUTS)("%s", (layout) => {
     const s = await open();
     await s.press("new system");
     expect(s.has("The owner can add people and documents straight away.")).toBe(true);
-    expect(s.options("Owner").map((one) => one.replace(" · you", "")).sort()).toEqual(["Emma Harlow", "Gran", "Ned Harlow", "Rob Harlow", "Sue Harlow"]);
+    expect((await s.options("Owner")).map((one) => one.replace(" · you", "")).sort()).toEqual(["Emma Harlow", "Gran", "Ned Harlow", "Rob Harlow", "Sue Harlow"]);
     await s.fill("Name", "Shed");
     await s.choose("Owner", "Sue Harlow");
     await s.fill("Your password", PASSWORD);
     expect(await s.submitTwice("create it", "POST /api/admin/systems")).toEqual({ once: 1, after: 1 });
     expect(s.orbit.sent[0].body).toEqual({ name: "Shed", ownerId: "u-sue", currentPassword: PASSWORD });
     s.button("new system");
+  });
+
+  it("the owner is picked in Orbit's own chooser, and Esc closes only that", async () => {
+    const s = await open();
+    await s.press("new system");
+    expect(s.all("select"), "no browser <select>").toEqual([]);
+    await s.fill("Name", "Shed");
+    await s.choose("Owner", "Emma Harlow");
+    await s.opened("Owner");
+    await s.key("Escape");
+    expect(s.choosers()).toEqual([]);
+    expect(s.has("Emma Harlow", s.picker("Owner"))).toBe(true);
+    expect(s.field("Name").value).toBe("Shed");
+    expect(s.orbit.sent).toEqual([]);
   });
 
   it("a refused new system keeps what was typed", async () => {

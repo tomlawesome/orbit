@@ -34,6 +34,30 @@ test("red and amber are not the same colour", async ({ page }) => {
   expect(inks[0]).not.toBe(inks[2]);
 });
 
+/** How much of what is behind a box its own ground hides, 0 to 1. @param {import("@playwright/test").Locator} box */
+const groundOf = (box) => box.evaluate((el) => {
+  const { backgroundColor, opacity } = getComputedStyle(el);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const ink = /** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d"));
+  ink.fillStyle = backgroundColor;
+  ink.fillRect(0, 0, 1, 1);
+  return { hides: ink.getImageData(0, 0, 1, 1).data[3] / 255 * Number(opacity), backgroundColor };
+});
+
+for (const theme of ["afterdark", "clouds"]) {
+  for (const [severity, scene] of /** @type {const} */ ([["bad", SCENES.trouble], ["warn", SCENES.bundle]])) {
+    test(`${theme}: the ${severity === "bad" ? "red" : "amber"} box is solid, so the drawing behind never shows through its words`, async ({ page }) => {
+      await page.addInitScript((id) => localStorage.setItem("orbit-theme", id), theme);
+      await administration(page, scene);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await expect(needs(page).locator("[data-severity]").first()).toHaveAttribute("data-severity", severity);
+      const { hides, backgroundColor } = await groundOf(needs(page));
+      expect(hides, backgroundColor).toBe(1);
+    });
+  }
+}
+
 /**
  * The colour of the small round mark nearest these words: the first one found
  * in the words' own element, or in the closest thing around them that has one.

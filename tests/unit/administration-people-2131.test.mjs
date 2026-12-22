@@ -6,7 +6,7 @@
  * server takes, once, and what came of it is said where it was done.
  */
 import { describe, expect, it, vi } from "vitest";
-import { MAILBOX, NO_SENDING, PASSWORD, SCENES } from "../support/administration-answers.mjs";
+import { FIVE, MAILBOX, NO_SENDING, PASSWORD, SCENES } from "../support/administration-answers.mjs";
 import { administrationScreen, LAYOUTS } from "../support/administration-screen.mjs";
 
 vi.mock("$lib/backdrops/station.js", () => ({ mountStation: () => () => {} }));
@@ -34,6 +34,35 @@ describe("the rows", () => {
   it("no action shows until a person is opened", async () => {
     const s = await screen.open();
     for (const title of EVERY) expect(s.buttons(title), title).toEqual([]);
+  });
+});
+
+describe.each(LAYOUTS)("the order, on the %s", (layout) => {
+  const phone = layout === "phone";
+  /** Who is listed, in order, by the part of their address before the @. */
+  const listed = (/** @type {any} */ s) => [...new Set(s.all("button *, a[href] *").map((el) => /^([a-z]+)@harlow\.example$/.exec(s.text(el))?.[1]).filter(Boolean))];
+  const one = (/** @type {string} */ id, /** @type {string} */ displayName) => ({
+    id: `u-${id}`, displayName, email: `${id}@harlow.example`, isInstanceAdmin: false, isPrimaryAdministrator: false, disabledAt: null,
+  });
+
+  it("you come first, then everyone else by name", async () => {
+    const s = await screen.open({ phone });
+    if (phone) await s.section("People");
+    expect(listed(s)).toEqual(["ned", "emma", "gran", "rob", "sue"]);
+  });
+
+  it("an accent or a small letter doesn't move a name, and someone without one goes by their address", async () => {
+    const s = await screen.open({ phone, scene: { users: [...FIVE(), one("zoe", "Émile Roux"), one("fay", ""), one("tom", "aaron Price")] } });
+    if (phone) await s.section("People");
+    expect(listed(s)).toEqual(["ned", "tom", "zoe", "emma", "fay", "gran", "rob", "sue"]);
+  });
+
+  it("a search keeps the order", async () => {
+    const s = await screen.open({ phone, scene: SCENES.many });
+    if (phone) await s.section("People");
+    expect(listed(s)).toEqual(["ned", "aisha", "carys", "emma", "gran", "hugo", "owen", "rob", "sue"]);
+    await s.fill("Find a person", "harlow home");
+    expect(listed(s)).toEqual(["ned", "emma"]);
   });
 });
 
@@ -186,12 +215,25 @@ describe.each(LAYOUTS)("each action's form, on the %s", (layout) => {
     s.button("cancel", s.card("Emma Harlow"));
     if (fields) for (const [label, value] of Object.entries(fields)) await s.fill(label, value);
     else {
-      expect(s.options("System").sort()).toEqual(["Mum & Dad’s", "The Narrowboat"]);
+      expect((await s.options("System")).sort()).toEqual(["Mum & Dad’s", "The Narrowboat"]);
       await s.choose("System", "Mum & Dad’s");
     }
     expect(await s.submitTwice(submit, key)).toEqual({ once: 1, after: 1 });
     expect(s.orbit.sent).toHaveLength(1);
     expect(s.orbit.sent[0].body).toEqual(body);
+  });
+
+  it("the system is picked in Orbit's own chooser, and Esc closes only that", async () => {
+    const s = await screen.open({ phone });
+    await s.press(PLACE, await s.person("Emma Harlow"));
+    expect(s.all("select"), "no browser <select>").toEqual([]);
+    await s.choose("System", "The Narrowboat");
+    await s.opened("System");
+    await s.key("Escape");
+    expect(s.choosers()).toEqual([]);
+    expect(s.has("The Narrowboat", s.picker("System"))).toBe(true);
+    await s.press("place Emma");
+    expect(s.orbit.sent.map((one) => one.path)).toEqual(["/api/households/hh-narrow-15033/members"]);
   });
 
   it("taking admin access away asks for the password too, and is sent once", async () => {

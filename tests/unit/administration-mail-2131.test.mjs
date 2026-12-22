@@ -364,6 +364,15 @@ describe.each(LAYOUTS)("%s", (layout) => {
       ]) expect(s.has(`${label}${value}`), `${label} ${value}`).toBe(true);
     });
 
+    it("say what an address looks like, as the server gives it", async () => {
+      const s = await open({ mailbox: MAILBOX({ aliasPattern: "intake+<code>@harlow.example" }) });
+      const [mailbox] = s.buttons("Connection details");
+      expect(s.has("Addresses look like")).toBe(false);
+      mailbox.click();
+      await s.turn();
+      expect(s.has("Addresses look likeintake+<code>@harlow.example")).toBe(true);
+    });
+
     it("and sending's", async () => {
       const s = await details({ sending: SENDING() });
       for (const [label, value] of [
