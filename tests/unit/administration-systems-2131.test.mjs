@@ -5,7 +5,7 @@
  * deleted for good only once its name has been typed.
  */
 import { describe, expect, it, vi } from "vitest";
-import { PASSWORD, SCENES } from "../support/administration-answers.mjs";
+import { FIVE, PASSWORD, SCENES } from "../support/administration-answers.mjs";
 import { administrationScreen, LAYOUTS } from "../support/administration-screen.mjs";
 
 vi.mock("$lib/backdrops/station.js", () => ({ mountStation: () => () => {} }));
@@ -34,6 +34,9 @@ describe.each(LAYOUTS)("%s", (layout) => {
     await s.press("new system");
     expect(s.has("The owner can add people and documents straight away.")).toBe(true);
     expect((await s.options("Owner")).map((one) => one.replace(" · you", "")).sort()).toEqual(["Emma Harlow", "Gran", "Ned Harlow", "Rob Harlow", "Sue Harlow"]);
+    /* On a phone the chooser is a modal sheet: nothing behind it can be typed in until it is closed. */
+    await s.key("Escape");
+    expect(s.choosers()).toEqual([]);
     await s.fill("Name", "Shed");
     await s.choose("Owner", "Sue Harlow");
     await s.fill("Your password", PASSWORD);
@@ -54,6 +57,31 @@ describe.each(LAYOUTS)("%s", (layout) => {
     expect(s.has("Emma Harlow", s.picker("Owner"))).toBe(true);
     expect(s.field("Name").value).toBe("Shed");
     expect(s.orbit.sent).toEqual([]);
+  });
+
+  it("the owner starts as you, whoever the server lists first", async () => {
+    const s = await open();
+    expect(s.orbit.state.users[0].displayName, "the server lists someone else first").toBe("Gran");
+    await s.press("new system");
+    expect(s.text(s.picker("Owner"))).toMatch(/^Ned Harlow/);
+  });
+
+  it("a new system made without touching the owner is yours", async () => {
+    const s = await open();
+    await s.press("new system");
+    await s.fill("Name", "Shed");
+    await s.fill("Your password", PASSWORD);
+    await s.press("create it");
+    expect(s.orbit.wrote("POST /api/admin/systems")).toEqual([{ name: "Shed", ownerId: "u-fixture", currentPassword: PASSWORD }]);
+  });
+
+  it("when you aren't in the list, the owner starts as the first person shown", async () => {
+    const s = await open({ users: FIVE().filter((one) => one.id !== "u-fixture") });
+    await s.press("new system");
+    const starts = s.text(s.picker("Owner"));
+    const shown = await s.options("Owner");
+    expect(shown[0]).toBe("Emma Harlow");
+    expect(starts).toBe(shown[0]);
   });
 
   it("a refused new system keeps what was typed", async () => {
