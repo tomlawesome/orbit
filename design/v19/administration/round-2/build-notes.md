@@ -112,3 +112,5 @@ server doesn't give. Settled with the design, so the build invents nothing. The 
 - **The phone's Mail line** on another day: "Stopped 21 December, 09:40".
 - **The mailbox has no "settings saved" time.** A good verification newer than the failed test counts instead, beside
   the password's time and a good check.
+- **"Last verified" after a failure** says "failed, last worked 3 November", or "failed" if it never worked: the time Orbit
+  keeps is the last good one's, not the failure's.
