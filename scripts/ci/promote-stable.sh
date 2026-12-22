@@ -417,7 +417,7 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
   [[ "$manifest_digest" == "$PREVIEW_DIGEST" ]] || {
     [[ -z "$manifest_dir" ]] || rm -rf "$manifest_dir"
     if [[ -n "$manifest_dir" ]]; then
-      fail "${source_branch}'s release manifest is for another build: its image.digest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; run record_image again on the current ${source_branch}, or, if ${source_branch} has moved on since this build was tested, give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
+      fail "${source_branch}'s release manifest is for another build: its image.digest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
     fi
     fail "the given release manifest ${ORBIT_RELEASE_MANIFEST} is for another build: its image.digest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; give the signed release manifest of the build being promoted"
   }
@@ -430,7 +430,7 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
     if [[ "${tag_done}" == true ]]; then
       fail "the release manifest's updateFrom does not match the stable tags from before ${version}, or its blockedFrom the stops of the blocked ones among them (this is a rerun, so ${version} itself is left out); give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
     fi
-    fail "the release manifest's updateFrom or blockedFrom does not match the stable tags; run record_image again on the current ${source_branch}"
+    fail "the release manifest's updateFrom or blockedFrom does not match the stable tags; run record_image and then sign_evidence again in the pipeline that built the tested commit ${tested_commit}"
   }
 fi
 

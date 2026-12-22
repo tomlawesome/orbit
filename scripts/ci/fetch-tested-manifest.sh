@@ -24,7 +24,8 @@
 #
 # With the optional fourth argument, a pipeline whose manifest names a
 # different image.digest is skipped, and the next one is tried; if none
-# matches, the message names each skipped pipeline's image.digest.
+# matches, the message names each skipped pipeline's image.digest. A request
+# that fails is reported as that, with curl's error, never as a missing job.
 #
 # Inputs (environment): CI_API_V4_URL, CI_PROJECT_ID.
 set -Eeuo pipefail
@@ -52,7 +53,8 @@ api_curl() {
   curl --silent --show-error --fail --max-time 60 --header "@${header_file}" "$@"
 }
 
-pipelines="$(api_curl "${project_api}/pipelines?sha=${commit}" 2> /dev/null)" || pipelines=""
+pipelines="$(api_curl "${project_api}/pipelines?sha=${commit}")" ||
+  fail "could not list the pipelines of the tested commit ${commit} (curl's error is above)"
 
 # Prints the id of the pipeline's successful job named $1, if any.
 job_of() {
@@ -64,14 +66,19 @@ digest_of() {
 
 found_job=false
 skipped=()
+unreadable=()
 while IFS= read -r pipeline_id; do
   [[ "$pipeline_id" =~ ^[0-9]+$ ]] || continue
-  jobs="$(api_curl "${project_api}/pipelines/${pipeline_id}/jobs?per_page=100" 2> /dev/null)" || continue
+  jobs="$(api_curl "${project_api}/pipelines/${pipeline_id}/jobs?per_page=100")" || {
+    # Another pipeline may still hold the build; named below if none does.
+    unreadable+=("pipeline ${pipeline_id}")
+    continue
+  }
   job_id="$(printf '%s' "$jobs" | job_of record_image)"
   [[ "$job_id" =~ ^[0-9]+$ ]] || continue
   found_job=true
   rm -f -- "$manifest_out" "${manifest_out}.sig"
-  api_curl --output "$manifest_out" "${project_api}/jobs/${job_id}/artifacts/${artifact_path}" 2> /dev/null ||
+  api_curl --output "$manifest_out" "${project_api}/jobs/${job_id}/artifacts/${artifact_path}" ||
     fail "could not download the release manifest of record_image job ${job_id} for the tested commit ${commit}"
   if [[ -n "$expected_digest" ]]; then
     got_digest="$(digest_of "$manifest_out")"
@@ -88,11 +95,15 @@ while IFS= read -r pipeline_id; do
     rm -f -- "$manifest_out"
     fail "pipeline ${pipeline_id} of the tested commit ${commit} has a record_image manifest but no successful sign_evidence job, so the manifest's .sig cannot be fetched"
   }
-  api_curl --output "${manifest_out}.sig" "${project_api}/jobs/${sign_job_id}/artifacts/${artifact_path}.sig" 2> /dev/null ||
+  api_curl --output "${manifest_out}.sig" "${project_api}/jobs/${sign_job_id}/artifacts/${artifact_path}.sig" ||
     fail "could not download the .sig of the release manifest from sign_evidence job ${sign_job_id} for the tested commit ${commit}"
   exit 0
 done < <(printf '%s' "$pipelines" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{for(const p of JSON.parse(d))console.log(p.id)}catch{}})' 2> /dev/null || true)
 
+if [[ "${#unreadable[@]}" -gt 0 ]]; then
+  names="$(printf ', %s' "${unreadable[@]}")"
+  fail "could not read the jobs of ${names:2} of the tested commit ${commit} (curl's error is above), and no other pipeline has the signed release manifest wanted"
+fi
 if [[ "$found_job" == "true" ]]; then
   fail "no pipeline of the tested commit ${commit} has a record_image manifest whose image.digest is ${expected_digest} (skipped: $(IFS=';'; printf '%s' "${skipped[*]}"))"
 fi

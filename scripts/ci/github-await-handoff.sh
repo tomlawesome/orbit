@@ -204,8 +204,11 @@ for name in "${wanted[@]}"; do
   mv -f "$partial" "${evidence_dir}/${name}"
 done
 
-# GitLab decided; this checks the part that can be seen from here, so a wrong or
-# forged file cannot hide a merge that brought in something of its own.
+# GitLab decided, and its word is trusted as far as the handoff token is. This
+# checks only what can be seen from here: the merge added nothing to the branch
+# it merged. It does not prove that branch was published: an ordinary merge can
+# look the same. A false note leaves GHCR without the build; it cannot put a
+# wrong one there.
 if [[ "$already" == true ]]; then
   note="${evidence_dir}/${ALREADY}"
   noted_commit="$(json 'input?.commit' < "$note")" || fail "${ALREADY} is not readable JSON"

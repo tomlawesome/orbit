@@ -553,7 +553,11 @@ After a merged hotfix or an empty back-merge there is nothing to publish
 (`scripts/ci/handoff-already-published.sh`). GitHub's `wait` job checks that the
 commit really is a two-parent merge holding exactly the files of the branch it
 merged; if so the run ends green with `publish` skipped, otherwise it fails. A
-push GitLab does build sends no such file, so GitHub never skips it.
+push GitLab does build sends no such file, so its publish is not skipped. The
+check does not prove the merged branch was published, because an ordinary merge
+can look the same: for that GitHub relies on GitLab, and on the handoff token
+staying private. A false note could leave GHCR without a build, never put a wrong
+one there.
 
 The handoff release is only the carrier, not a trust anchor: anyone can read
 it, and each file must be under 2 GiB. Trust stays in the key:
@@ -812,7 +816,10 @@ after a rotation.
 
 `record_image` also saves the build before this one, its signed release
 manifest and signature, as `.orbit-supply-chain/previous/`, so the launcher's
-live update test can find the previous preview build by branch.
+live update test can find the previous preview build by branch. After an empty
+back-merge or a merged hotfix the newest `preview` pipeline recorded no build
+(#2127), so a lookup by branch finds nothing until the next build; use the job
+ids of the last pipeline whose `record_image` passed.
 `scripts/ci/carry-previous-release.sh` does it in two calls. `--prepare` runs
 before the image is pushed: it finds the predecessor, fetches its manifest and
 signature, verifies them against `cosign.pub` and stages them, so a failure
@@ -1377,6 +1384,10 @@ What each side reads:
 | Orbit | `orbit-launcher_linux_amd64.tar.gz`, `orbit-launcher_linux_arm64.tar.gz` | `build_launcher`, built from the pinned tag |
 | Launcher | `orbit-release-manifest.json` | the `record_image` job artifact of the `preview` pipeline (`.orbit-supply-chain/orbit-release-manifest.json`) |
 | Launcher | `orbit-release-manifest.json.sig` | the `sign_evidence` job artifact of the same pipeline (`.orbit-supply-chain/orbit-release-manifest.json.sig`) |
+
+"The `preview` pipeline" is the newest one whose `record_image` job passed: after
+an empty back-merge or a merged hotfix the newest pipeline has neither file
+(#2127).
 
 The launcher never needs an Orbit release to tag, and Orbit never needs a
 launcher run to promote: the launcher's proof follows the preview run rather
