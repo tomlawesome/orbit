@@ -25,6 +25,38 @@ test("shows one section at a time", async ({ page }, testInfo) => {
   }
 });
 
+test("a long version on a phone wraps inside the list instead of widening the page", async ({ page }, testInfo) => {
+  test.skip(!onPhone(testInfo), "the list of sections is a phone's own page");
+  /* The width the fault showed at. Measured against 390, not window.innerWidth: a phone's layout viewport widens to a page that overflows. */
+  await page.setViewportSize({ width: 390, height: 844 });
+  await administration(page);
+  const version = "0.3.13-dev+ee8041ace";
+  await page.route(`${APP}/api/admin/health`, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    return route.fulfill({ response, json: { ...body, health: { ...body.health, build: { ...body.health.build, version } } } });
+  });
+  await page.reload();
+  const row = sections(page).getByRole("button", { name: /^This Orbit/ });
+  const said = row.locator(".ad-t > span");
+  await expect(said).toHaveText(`All services running. Version ${version}`);
+  const fit = await page.evaluate(() => {
+    const line = document.querySelector("#ad-nav-orbit .ad-t > span");
+    const box = line?.getBoundingClientRect();
+    const range = document.createRange();
+    if (line) range.selectNodeContents(line);
+    const text = range.getBoundingClientRect();
+    return {
+      wide: document.documentElement.scrollWidth,
+      right: box?.right ?? Infinity, textRight: text.right, cut: line ? line.scrollWidth > line.clientWidth : true,
+    };
+  });
+  expect(fit.wide, "the page is no wider than the screen").toBeLessThanOrEqual(390);
+  expect(fit.right, "the line ends inside the screen").toBeLessThanOrEqual(390);
+  expect(fit.textRight, "no word runs past the screen").toBeLessThanOrEqual(390);
+  expect(fit.cut, "the line is wrapped, not cut off").toBe(false);
+});
+
 test("a reload keeps you in the section", async ({ page }) => {
   await administration(page);
   await open(page, "Documents");
