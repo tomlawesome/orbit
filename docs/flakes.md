@@ -1366,3 +1366,7 @@ timeout on this one case rather than a global raise.
 ## tests/e2e/local-sign-in.spec.ts:163 "and the password signs them back in" — desktop-chromium (`smoke_local_only`)
 
 - 2026-12-22 · preview push 8064453ff · pipeline 8139 / smoke_local_only (job 97330, retried as 97560) · `#idemail` not found within the default 5 s at :172; the page still showed the "Sign in" button it draws before the server's first answer, with no error state, and the sign-in page tests after it passed. The slow step was not found. First sighting. Job 90503 (dev, pipeline 7567) failed the same way one test earlier, waiting for `#idname` at :91.
+
+## scripts/test-backend-shard-1933.test.mjs "shard 1/5 runs the node --test guards", 10 s setup limit (host)
+
+- 2026-12-22 · 3230e00fd (#2128 step 3) · local, 78 files with `--maxWorkers=3`, load average up to 30 · `Hook timed out in 10000ms`; no assertion failed. Passed alone straight after on the same commit. First sighting.

@@ -233,6 +233,9 @@ describe.skipIf(SKIP)("#1720/#1776 merge requests into a batch run the static ch
     for (const name of allJobs) {
       if (BATCH_JOBS.includes(name)) continue;
       const rules = flat(after[name].rules);
+      // #2128: `chunks:kit`, from the chunks template, can only be in the child pipeline, never in a merge request's own.
+      const adds = rules.filter((r) => r.when !== "never");
+      if (adds.length > 0 && adds.every((r) => r.if === '$CI_PIPELINE_SOURCE == "parent_pipeline"')) continue;
       const stop = rules.findIndex((r) => r.when === "never" && /\$BATCH_INTAKE\s*==\s*"true"/.test(String(r.if ?? "")));
       const firstAdd = rules.findIndex((r) => r.when !== "never");
       if (stop === -1 || (firstAdd !== -1 && firstAdd < stop)) bad.push(name);
