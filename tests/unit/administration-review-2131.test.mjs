@@ -7,7 +7,7 @@
  * keeps from the screen it replaced.
  */
 import { describe, expect, it, vi } from "vitest";
-import { JOINING, MAILBOX, NO_MAILBOX, NO_SENDING, PASSWORD, SCENES, SENDING } from "../support/administration-answers.mjs";
+import { JOINING, MAILBOX, NO_MAILBOX, NO_SENDING, NOW, PASSWORD, SCENES, SENDING } from "../support/administration-answers.mjs";
 import { administrationScreen, LAYOUTS } from "../support/administration-screen.mjs";
 
 vi.mock("$lib/backdrops/station.js", () => ({ mountStation: () => () => {} }));
@@ -228,6 +228,88 @@ describe.each(LAYOUTS)("a failed mail test, on the %s", (layout) => {
     if (phone) expect(saying(s, s.navButton("Mail"), new RegExp(`^${stopped} since ${day}, 18:05$`)), s.text(s.navButton("Mail"))).toHaveLength(1);
     await s.section("Mail");
     expect(s.has(`Stopped on ${day} at 18:05.`), s.text()).toBe(true);
+  });
+});
+
+/** The server keeps each mail test's last answer: a test made here is the answer of the next read, as it is on the real one. @param {any} orbit @param {Record<string, string>} results by "mailbox" or "relay" */
+const serverTests = (orbit, results) => {
+  const real = orbit.answer;
+  orbit.answer = async (/** @type {string} */ method, /** @type {string} */ path, /** @type {any} */ body) => {
+    const which = /** @type {Record<string, string>} */ ({ "/api/admin/operations/smtp-test": "relay", "/api/admin/operations/imap-test": "mailbox" })[path];
+    if (method === "POST" && which) orbit.state.probes[which] = { result: results[which], at: NOW };
+    return real(method, path, body);
+  };
+};
+
+describe.each(LAYOUTS)("a mail test says its own result, on the %s", (layout) => {
+  const phone = layout === "phone";
+  const PASSED_AT = { result: "available", at: LONG_AGO }, FAILED_AT = { result: "provider_unavailable", at: LONG_AGO };
+  const RIGHT = { mailbox: "available", relay: "available" }, WRONG = { mailbox: "provider_unavailable", relay: "provider_unavailable" };
+  const TESTS = /** @type {[string, "mailbox" | "relay"][]} */ ([["test outgoing mail", "relay"], ["test this mailbox", "mailbox"]]);
+
+  it.each(TESTS.flatMap(([button, which]) => /** @type {[string, "mailbox" | "relay", any, any, RegExp][]} */ ([
+    [button, which, PASSED_AT, WRONG, /The test failed just now\. The mail server couldn’t be reached\./],
+    [button, which, FAILED_AT, RIGHT, /The test passed just now\./],
+    [button, which, null, RIGHT, /The test passed just now\./],
+  ])))("“%s” (%s), earlier %j, now %j: the re-read that follows is dropped, and the line is still the test just made", async (button, which, earlier, now, line) => {
+    const s = await screen.open({
+      phone, scene: { probes: { mailbox: which === "mailbox" ? earlier : PASSED_AT, relay: which === "relay" ? earlier : PASSED_AT } },
+      before: (/** @type {any} */ orbit) => serverTests(orbit, now),
+    });
+    await s.section("Mail");
+    await details(s, "Mailbox");
+    /* The test's own re-read is out when the other setting is saved: that answer is on the screen at once, which drops it, and the save's own re-read is not back yet. */
+    const older = s.orbit.holdReads({ asAsked: true });
+    await s.press(button);
+    expect(s.orbit.wrote(`POST /api/admin/operations/${which === "relay" ? "smtp" : "imap"}-test`), "the test was made").toHaveLength(1);
+    const newer = s.orbit.holdReads({ asAsked: true });
+    await details(s, "Mailbox");
+    await s.press("change largest message");
+    await s.fill("Largest message, in MB", "40");
+    await s.press("save");
+    expect(s.orbit.wrote("POST /api/admin/mail-limit"), "the other setting was saved").toHaveLength(1);
+    expect(s.has("40 MB"), "the other setting shows its answer").toBe(true);
+    older();
+    await s.turn();
+    expect(s.told(), "after the dropped re-read").toMatch(line);
+    newer();
+    await s.turn();
+    expect(s.told(), "after the later full re-read").toMatch(line);
+  });
+});
+
+describe.each(LAYOUTS)("hiding the recovery bundle's row, on the %s", (layout) => {
+  const phone = layout === "phone";
+  const ROW = "No recovery bundle saved";
+  /* The route takes a save only with the reader's theme, as the session carries it. */
+  const BUNDLE = { ...SCENES.bundle, preferences: { themeId: "clouds" } };
+
+  it("lands on a screen where another form was opened meanwhile: that form stays, with what was typed, and the row goes", async () => {
+    const s = await screen.open({ phone, scene: BUNDLE });
+    await s.press("hide", s.problem(ROW));
+    const answer = s.orbit.hold("PUT /api/preferences");
+    await s.press("hide it");
+    expect(s.orbit.wrote("PUT /api/preferences"), "the hide was sent").toHaveLength(1);
+    await s.section("Mail");
+    await details(s, "Mailbox");
+    await s.press("change largest message");
+    expect(s.fields("Largest message, in MB"), s.text()).toHaveLength(1);
+    await s.fill("Largest message, in MB", "37");
+    answer();
+    await s.turn();
+    expect(s.field("Largest message, in MB").value, "the other form, with what was typed").toBe("37");
+    s.button("save");
+    if (phone) await s.press("‹ Administration");
+    expect(s.has(ROW), s.text()).toBe(false);
+  });
+
+  it("with nothing else opened, the hide form closes and the row goes", async () => {
+    const s = await screen.open({ phone, scene: BUNDLE });
+    await s.press("hide", s.problem(ROW));
+    await s.press("hide it");
+    expect(s.orbit.sent.map((one) => `${one.method} ${one.path}`), s.text()).toEqual(["PUT /api/preferences"]);
+    expect(s.buttons("hide it")).toEqual([]);
+    expect(s.has(ROW), s.text()).toBe(false);
   });
 });
 
