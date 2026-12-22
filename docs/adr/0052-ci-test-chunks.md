@@ -34,8 +34,9 @@ A file too many only costs a rerun.
 3. **A computed name fails.** An import, package script or load with a computed
    name stops the generator, unless the file says what it reads on a
    `chunk-inputs:` comment line. A test file Vitest would run and no chunk
-   claims fails the check too. A file list a test gets by walking a folder or
-   asking git is not seen: see Consequences.
+   claims fails the check too. A folder a test names is listed whole, but one
+   it reaches by a computed name, or a file list it gets from git, is not seen:
+   see Consequences.
 4. **When in doubt, list it.** A template such as `scripts/${name}` lists every
    file it could mean.
 5. **The CI files are not listed.** The chunks tool puts each chunk's own

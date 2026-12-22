@@ -2035,6 +2035,8 @@ test_image:
   stage: fast
   extends: .dind
   timeout: 20m
+  # one at a time, or two pipelines both find the tag missing and both push it
+  resource_group: test_image
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
@@ -2060,7 +2062,9 @@ test_image:
         # pin without a tag, and garbage collection deletes it.
         if found="$(docker pull --quiet "$tag" 2>&1)"; then
           echo "$tag is already in the registry"
-        elif printf '%s' "$found" | grep -qiE 'manifest unknown|not found'; then
+        # Docker 29's whole answer for a missing tag or repository ends this way;
+        # "not found" alone also ends a proxy's or a credential helper's error.
+        elif [ "${found%"$tag: not found"}" != "$found" ]; then
           docker build --pull --target "$target" --tag "$tag" ci/test-image
           docker push "$tag"
         else
