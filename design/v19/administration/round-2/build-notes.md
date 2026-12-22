@@ -79,3 +79,5 @@ server doesn't give. Settled with the design, so the build invents nothing. The 
   only because it used a picture of the dark one.
 - **Saved settings** show the save's own answer at once, then what the re-read says (#2012). A refused save never
   shows the new value.
+- **Owner of a new system starts as you.** You are first in the list, so you are the one already picked. Before, it
+  was whoever the server listed first, which nobody could predict. If you are not in the list, the first person shown.
