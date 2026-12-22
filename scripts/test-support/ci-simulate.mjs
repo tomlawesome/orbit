@@ -24,6 +24,18 @@ export function evaluate(expression, env) {
   return Boolean(new Function("value", "match", `return (${source});`)(value, match));
 }
 
+// A job's rules depend only on the config, not on the event, and reading them is
+// the slow part (#2137): each is read once for a config and its templates.
+const configsRead = [];
+function rulesReader(text, templates) {
+  let config = configsRead.find((each) => each.text === text && each.templates.length === templates.length && each.templates.every((part, index) => part === templates[index]));
+  if (!config) configsRead.push((config = { text, templates: [...templates], rules: new Map() }));
+  return (name) => {
+    if (!config.rules.has(name)) config.rules.set(name, effectiveRules(name, text, templates));
+    return config.rules.get(name);
+  };
+}
+
 const matches = (rule, env) => (rule.if === undefined || evaluate(rule.if, env)) && !(rule.changes && env.EMPTY_DIFF === "true");
 
 // The `variables:` of each inline rule in Orbit's workflow, in order. The
@@ -140,9 +152,10 @@ export function pipelineOf(env, text, templates) {
   const variables = workflowOf(env, text, templates);
   if (variables === null) return { pipeline: false };
   const full = { ...env, ...variables };
+  const rulesOf = rulesReader(text, templates);
   const jobs = {};
   for (const name of jobNamesOf(text)) {
-    const verdict = verdictOf(effectiveRules(name, text, templates), full);
+    const verdict = verdictOf(rulesOf(name), full);
     if (verdict !== "never") jobs[name] = verdict;
   }
   return { pipeline: true, jobs };
