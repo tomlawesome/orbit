@@ -1805,6 +1805,7 @@ default:
       tests/unit/body-limit.test.mjs
       tests/unit/browser-currency.test.mjs
       tests/unit/changed-test-tier-1934.test.mjs
+      tests/unit/cheap-password-hashing-2127.test.ts
       tests/unit/check-landing-2077.test.mjs
       tests/unit/claim-link-instructions.test.mjs
       tests/unit/completion-preview-ui.test.mjs

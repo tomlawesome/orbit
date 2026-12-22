@@ -15,6 +15,7 @@ import { createLocalUserAndSendSetupLink, sendSetupLink } from "@/server/local-c
 import { collectSignInApproval, startSignInApproval } from "@/server/sign-in-approvals";
 import type { SmtpNotification } from "@/server/notification-worker";
 import { ORIGIN } from "./support/auth";
+import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { deferred } from "./support/concurrency";
 import {
   accountAddressColumns,
@@ -47,6 +48,8 @@ vi.mock("nodemailer", async (importOriginal) => {
   const replaced = { ...actual, createTransport: mocks.createTransport };
   return { ...replaced, default: { ...actual.default, createTransport: mocks.createTransport } };
 });
+
+useCheapPasswordHashing();
 
 const { GET: listUsers } = await loadRoute("admin/users");
 const { PUT: setAddress } = await loadRoute("admin/users/[userId]/email");

@@ -5309,6 +5309,7 @@ chunks:
         - "tests/integration/sign-in-methods.test.ts"
         - "tests/integration/sign-in-second-factor.test.ts"
         - "tests/integration/support/auth.ts"
+        - "tests/integration/support/cheap-password-hashing.ts"
         - "tests/integration/support/concurrency.ts"
         - "tests/integration/support/fixtures.ts"
         - "tests/integration/support/mail-sending-1629.ts"
