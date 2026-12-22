@@ -45,7 +45,7 @@ tool_commands:
   bash: "bash --version | head -n 1"
   cosign: "sed -n 's/^readonly COSIGN_VERSION=\"\\(.*\\)\"$/\\1/p' scripts/ci/ensure-cosign.sh"
 chunks:
-  # 157 files, ~3.5 min wall, 13 file(s) unmeasured
+  # 156 files, ~3.5 min wall, 13 file(s) unmeasured
   "test:node:scripts":
     tests:
       paths:
@@ -178,7 +178,6 @@ chunks:
         - "scripts/test-wait-pty-pins.test.mjs"
         - "scripts/test-wait.test.mjs"
         - "scripts/test-workers-1864.test.mjs"
-        - "scripts/timeout-shim.test.mjs"
         - "scripts/tool-parity.test.mjs"
         - "scripts/tour-veil-shared-teardown-1994.test.mjs"
         - "scripts/trivy-db-retry.test.mjs"
@@ -494,7 +493,7 @@ chunks:
     tools: [bash, cosign, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm, python]
     release: true
     always: false
-  # 10 files; each covers every tracked file (`// chunk-inputs: **`), so this chunk runs
+  # 12 files; each covers every tracked file (`// chunk-inputs: **`), so this chunk runs
   # on every change and the others keep a real list
   "test:node:whole-tree":
     tests:
@@ -502,11 +501,13 @@ chunks:
         - "scripts/browser-reach-honesty-1953.test.mjs"
         - "scripts/ci/check-cosign-calls.test.mjs"
         - "scripts/ci/check-shell-sleep.test.mjs"
+        - "scripts/ci/chunks-jobs-variables-2128.test.mjs"
         - "scripts/ci/handoff-job.test.mjs"
         - "scripts/ci/job-inputs-docs-1979.test.mjs"
         - "scripts/handoff-workflows.test.mjs"
         - "scripts/installer-guarantees.test.mjs"
         - "scripts/supply-chain-policy.test.mjs"
+        - "scripts/timeout-shim.test.mjs"
         - "src/lib/config-contract.coverage.test.ts"
         - "src/lib/uuid.single-predicate.test.ts"
     inputs:
@@ -712,7 +713,7 @@ chunks:
     tools: [bash, docker, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
     release: true
     always: false
-  # 70 files; ~7.8 min wall as measured at 67 files
+  # 69 files; ~7.8 min wall as measured at 67 files
   "test:node:ci":
     tests:
       paths:
@@ -734,7 +735,6 @@ chunks:
         - "scripts/ci/chunks-inputs-trace-2128.test.mjs"
         - "scripts/ci/chunks-inputs.test.mjs"
         - "scripts/ci/chunks-jobs-unclaimed-2128.test.mjs"
-        - "scripts/ci/chunks-jobs-variables-2128.test.mjs"
         - "scripts/ci/chunks-jobs.test.mjs"
         - "scripts/ci/classify-release-tag.test.mjs"
         - "scripts/ci/code-quality-scanners.test.mjs"

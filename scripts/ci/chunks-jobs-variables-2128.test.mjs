@@ -163,6 +163,8 @@ afterAll(() => {
 });
 
 describe("12. variables a chunk job uses", () => {
+  // It reads every tracked test file (#2128).
+  // chunk-inputs: **
   it("the real repository passes --check", () => {
     const r = spawnSync("node", ["scripts/ci/chunks-jobs.mjs", "--check"], { cwd: REPO, encoding: "utf8", timeout: 110000 });
     expect(r.status, (r.stdout ?? "") + (r.stderr ?? "")).toBe(0);
