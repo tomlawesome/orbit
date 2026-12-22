@@ -451,6 +451,8 @@ describe("scripts/flight-glows.mjs is gone (item 19)", () => {
 
   it("nothing calls it: package.json, web/package.json, .gitlab-ci.yml, .gitlab/ and scripts/ never name it", () => {
     expect(existsSync(repoFile("package.json")), "package.json not found").toBe(true);
+    // Nothing is tracked under .gitlab/ today; if that changes, add it here (#2128).
+    // chunk-inputs: scripts/**
     const files = [
       repoFile("package.json"),
       repoFile("web/package.json"),

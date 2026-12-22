@@ -1176,11 +1176,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-30 · local run, worktree two-fixc, #1987/#1988 test files · host load average about 20-30 (other projects' test runs), run-gate log 20261130-164319-2985415.log · `runInstall: the child was killed after its 30000ms deadline without exiting`. The file rerun alone on the same code passed. First sighting.
 
-## scripts/ci/handoff-job.test.mjs "handoff_to_github job (#1824) > is created on push pipelines for preview and hotfix/* and on no other event"
-
-- 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 1/2 (job 77456) · `Test timed out in 30000ms` in a 1050 s run on a loaded runner; the change touches none of it. First sighting.
-- 2026-12-12 · chore/batch-b-cut-2 on e46f53ece (the joined batch-b cut) · local `vitest run` of this file with `upgrade-versions.test.mjs`, load average 55 to 60 · `Test timed out in 30000ms` at 39 s; no assertion failed, and the other 14 cases passed. Second sighting.
-
 ## scripts/release-readiness-limits-1866.test.mjs "fetchJson against a real server > parses a body under the cap"
 
 - 2026-12-04 · !1538 56fe5c3f9 · pipeline 6429 / fast 2/2 (job 77457) · `the thing did not answer within 1s` from a local test server on a loaded runner; the change touches none of it. First sighting.
@@ -1229,6 +1224,7 @@ timeout on this one case rather than a global raise.
 ## fast_checks job: hit its 10-minute limit inside svelte-check (host)
 
 - 2026-12-06 · !1564 · fast_checks (job 78984) · hit its 10-minute limit inside svelte-check (SIGTERM). Retried as job 79085. Evidence for the 24a condition on #2039 (limits reassessed if tests keep failing under them). First sighting.
+- 2026-12-19 · preview push e05113d94 · pipeline 7825 / fast_checks (job 93464) · hit its 10-minute limit inside svelte-check (SIGTERM) on a busy runner; the same check took 333 s in preview pipeline 7814 on near-identical code. Retried as job 93745. Second sighting.
 
 ## tests/unit/pocket-inbox.test.mjs "review & amend"
 
@@ -1340,3 +1336,27 @@ timeout on this one case rather than a global raise.
 ## tests/unit/wallclock-guard-2039.test.mjs:58 "refuses page.waitForTimeout"
 
 - 2026-12-20 · fix/2119-settings-limit-clock 80b59d917 · local whole `tests/unit` run, `--maxWorkers=2`, on a busy host · timed out (once at 9.9 s); passed alone on unchanged code. First sighting.
+
+## scripts/install.update-measure-1986.test.mjs:418 "an interrupt while measuring an update the menu chose (#2001) > SIGINT: the one-off is stopped and removed, the exit status is the signal's ..."
+
+- 2026-12-22 · ci/chunks-prereqs-2128 1a6bc9c70 · local run of the `test:node:install-update-prepare` chunk job in the CI test image, three test workers, another chunk running beside it · `expected 1 to be 130`; the same case with SIGTERM passed in that run. The installer's output was not kept, so where the 1 came from is not known; the assertion now prints it. 240 repeats on the same code passed, 180 of them in the same image with three workers. First sighting.
+
+## tests/integration/portable-archive-early-refusal-1797.test.ts:191 "#1797 test 11: an early refusal leaves nothing behind > no start record, no staged document and no .upload.tmp once the refusal is answered, with the rest of the body still unsent"
+
+- 2026-12-22 · ci/chunks-prereqs-2128 09253f842 · local run of the `test:integration:archive` chunk job in the CI test image, another chunk running beside it · timed out at 300 s waiting for the early 413; the other early-refusal cases in the file passed in that run. The early check is best effort and swallows its own errors (web/src/lib/server/archive-upload.js:113), so what stopped it is not known; the final check still refuses. First sighting.
+
+## scripts/repair.test.mjs "scripts/repair.sh --execute --safe-only > O-R4 review: a failing sync does not stop the .env-orbit rollback"
+
+- 2026-12-20 · preview push ddc357977 · pipeline 7881 / fast 4/5 (job 94102) · the output held `execute action=fix-permissions ...` where `execute action=restore-transaction ...` was expected (repair.test.mjs:3293). The repair code is unchanged since preview pipeline 7825, where fast 4/5 passed (job 93461). Retried. First sighting.
+
+## sidecar_images: the image cache refused connections
+
+- 2026-12-20 · preview push fd4143534 · pipeline 7857 / sidecar_images (job 93898) · Trivy could not fetch a node layer: the runner's local image cache refused the connection. Infrastructure, not the scan. First sighting.
+
+## tests/integration/forced-reset-after-refusal-1881.test.ts (`test:integration:auth`)
+
+- 2026-12-22 · !1636 8e9da234a · pipeline 8083 / test:integration:auth (job 96166, retried as 96278) · several cases hit their 15 s limit on a loaded runner; no assertion failed. First sighting.
+
+## launcher TestLive_InstallHealthyEndpointThenRemove (`launcher_install_compat`)
+
+- 2026-12-22 · !1636 8e9da234a · pipeline 8083 / launcher_install_compat (job 96207, retried as 96490) · the install stopped at "OIDC provider is unavailable". Same symptom as TestLive_InstallPortConflictFailsCleanly, above (2026-10-31). First sighting for this test.

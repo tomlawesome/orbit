@@ -35,7 +35,7 @@ const upstreamImage = JSON.stringify(policy)
   .match(/greenmail\/standalone:[0-9.]+@sha256:[0-9a-f]{64}/u)?.[0];
 /** The tag fast_docker and scripts/test-backend.sh build tests/greenmail as. */
 export const GREENMAIL_ROOTS_TAG = "orbit-greenmail-roots:local";
-const BUILD_HINT = `build it first: docker build -t ${GREENMAIL_ROOTS_TAG} tests/greenmail (fast_docker and scripts/test-backend.sh do)`;
+const BUILD_HINT = `build it first: docker build -t ${GREENMAIL_ROOTS_TAG} tests/greenmail (CI and the local gate do)`;
 
 // The blocked set, by certificate subject (never by alias or file name):
 // every emSign root (O=eMudhra) and COMODO AAA / ECC / RSA. COMODO AAA's

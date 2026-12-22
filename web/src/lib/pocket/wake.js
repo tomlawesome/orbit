@@ -2,7 +2,8 @@
  * THE WAKE (#1120, proposal §1.13): the pocket's one toast. One line rising
  * from the foot, held 4s, with "undo" where the act is reversible. One at a
  * time: a new wake replaces the one showing. Failures are announced
- * assertively, everything else politely (§1.12).
+ * assertively, everything else politely (§1.12). `wrap` lets a wake take the
+ * lines it needs, for one whose last words must be read (#2108: a date).
  *
  * A plain store so any screen can raise one without holding a component:
  *   import { wake } from "$lib/pocket/wake.js";
@@ -13,7 +14,7 @@
 export const WAKE_HOLD_MS = 4000;
 
 /**
- * @typedef {{ id: number, message: string, undo: (() => void) | null, failure: boolean }} WakeEntry
+ * @typedef {{ id: number, message: string, undo: (() => void) | null, failure: boolean, wrap: boolean }} WakeEntry
  */
 
 /** @type {WakeEntry | null} */
@@ -30,12 +31,12 @@ const publish = () => {
 
 /**
  * @param {string} message
- * @param {{ undo?: () => void, failure?: boolean, hold?: number }} [options]
+ * @param {{ undo?: () => void, failure?: boolean, hold?: number, wrap?: boolean }} [options]
  * @returns {number} the wake's id, for dismissWake
  */
-export function wake(message, { undo, failure = false, hold = WAKE_HOLD_MS } = {}) {
+export function wake(message, { undo, failure = false, hold = WAKE_HOLD_MS, wrap = false } = {}) {
   clearTimeout(timer);
-  current = { id: nextId++, message, undo: undo ?? null, failure };
+  current = { id: nextId++, message, undo: undo ?? null, failure, wrap };
   const id = current.id;
   timer = setTimeout(() => dismissWake(id), hold);
   publish();

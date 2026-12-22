@@ -233,7 +233,8 @@ describe("update.sh (#1770)", () => {
 
   it("is executable in the source tree, so the installed copy can be run as ./update.sh", () => {
     const mode = statSync(join(repoRoot, "scripts", "update.sh")).mode;
-    expect(mode & 0o111).toBe(0o111);
+    // Git records one execute bit, and the checkout's umask may cut group's and others': the owner's is the one it decides (#2117).
+    expect(mode & 0o100).toBe(0o100);
   });
 });
 

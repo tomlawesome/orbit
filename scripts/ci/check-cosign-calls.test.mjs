@@ -26,6 +26,8 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const checker = fileURLToPath(new URL("./check-cosign-calls.mjs", import.meta.url));
+// The checker walks the whole checkout (#2128).
+// chunk-inputs: **
 const worktree = fileURLToPath(new URL("../../", import.meta.url));
 
 const scratch = mkdtempSync(join(tmpdir(), "check-cosign-calls-"));

@@ -9,6 +9,10 @@
 // past the 2 or 3 s stall time, and then to print the sizes, so a run
 // that does not stop it ends in a plan run or a success), and not to have
 // ended before the stall time. The poll interval is the support file's 1 s.
+// The installer's stall clock starts when it launches the one-off, and on a
+// busy host the fake can take longer than 2 s to print its first line. So
+// where the one-off prints before it goes silent, `heldUntilRead` holds the
+// installer's own polling until those lines have been read.
 //
 // Not pinned here: the "10 minutes" wording at the default (waiting 600 s is
 // not affordable and the installer has no function a test can call alone).
@@ -77,6 +81,30 @@ function update(targetDir, args, extraEnv = {}) {
   return runInstall(targetDir, { ...recognised(), FAKE_FREE_BYTES: String(400 * MIB), ...extraEnv }, args);
 }
 
+/**
+ * The environment that holds the installer's first poll of the measuring one-off (its `sleep 0.1`) until its reader
+ * has counted `lines` lines, so the stall clock runs from output, not from how soon the fake starts. Gives up after 60 s.
+ */
+function heldUntilRead(lines) {
+  const bin = makeFakeBin();
+  const tmp = mkdtempSync(join(tmpdir(), "orbit-measure-2033-tmp-"));
+  writeFileSync(
+    join(bin, "sleep"),
+    `#!/usr/bin/env bash
+until ((SECONDS >= 60)); do
+  dir="$(compgen -G "$TMPDIR/orbit-update-measure.*")" || break
+  seen=0
+  { read -r seen <"$dir/seen"; } 2>/dev/null
+  ((\${seen:-0} < ${lines})) || break
+  command -p sleep 0.05
+done
+command -p sleep "$@"
+`,
+  );
+  chmodSync(join(bin, "sleep"), 0o755);
+  return { PATH: `${bin}:${process.env.PATH}`, TMPDIR: tmp };
+}
+
 const backupEvents = (stdout) =>
   eventLines(stdout)
     .filter((entry) => entry.startsWith("phase=backup ") && entry.includes(" reason=backup-space "))
@@ -90,8 +118,13 @@ const oneOffName = (entry) => /--name (\S+)/u.exec(entry ?? "")?.[1];
 function stalled(steps, stall) {
   const { targetDir, marker } = installed();
   const before = targetEntries(targetDir);
+  const silentAt = steps.findIndex((step) => step.sleepMs);
   const started = performance.now();
-  const result = update(targetDir, ["--plain", "--update"], { FAKE_MEASURE_SCRIPT: script(steps), [SETTING]: String(stall) });
+  const result = update(targetDir, ["--plain", "--update"], {
+    ...(silentAt > 0 ? heldUntilRead(silentAt) : {}), // each step before the silence prints one line
+    FAKE_MEASURE_SCRIPT: script(steps),
+    [SETTING]: String(stall),
+  });
   // eslint-disable-next-line no-restricted-syntax -- the measurement under test: how soon the stall stop ends the measuring (#2033), not a wait
   const elapsedMs = performance.now() - started;
   return { result, elapsedMs, targetDir, marker, before };
@@ -126,7 +159,7 @@ describe("install.sh --update: a measuring step that keeps printing is never cut
     for (let entries = 100; entries < 100 + 18 * 100; entries += 100) steps.push({ sleepMs: 700 }, { out: `update-measure: documents entries=${entries}\n` });
     steps.push({ out: STANDARD });
     const started = performance.now();
-    const result = update(targetDir, ["--plain", "--update", "--plan"], { FAKE_MEASURE_SCRIPT: script(steps), [SETTING]: "3" });
+    const result = update(targetDir, ["--plain", "--update", "--plan"], { ...heldUntilRead(1), FAKE_MEASURE_SCRIPT: script(steps), [SETTING]: "3" });
     // eslint-disable-next-line no-restricted-syntax -- the measurement under test: how long the update takes with a 3 s stall limit (#2033), not a wait
     const elapsedMs = performance.now() - started;
     expect(result.status, result.stderr).toBe(0);

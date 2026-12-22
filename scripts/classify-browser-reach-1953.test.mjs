@@ -500,6 +500,7 @@ describe("CI_COMPOSE_PROFILES against scripts/ci, scripts/test-frontend.sh and .
     const { execFileSync } = await import("node:child_process");
     const { fileURLToPath } = await import("node:url");
     const root = new URL("../", import.meta.url);
+    // chunk-inputs: scripts/ci/*.sh scripts/test-frontend.sh .gitlab-ci.yml
     const files = execFileSync("git", ["ls-files", "--", "scripts/ci/*.sh", "scripts/test-frontend.sh", ".gitlab-ci.yml"], {
       cwd: fileURLToPath(root),
       encoding: "utf8",

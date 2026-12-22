@@ -17,6 +17,8 @@ import * as classifier from "./classify-changed-paths.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+// Every tracked file's name counts here, and git lists them, not a literal (#2128).
+// chunk-inputs: **
 const TREE = execFileSync("git", ["ls-tree", "-r", "--name-only", "-z", "HEAD"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
   .split("\0")
   .filter(Boolean);
