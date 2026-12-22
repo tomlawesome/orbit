@@ -274,8 +274,16 @@ for (const p of plans.filter((x) => x.coverage)) {
 }
 if (check) {
   // One commit of the tool plans, runs and records: the two includes agree.
-  const refOf = (text) => /- project: ai\/agent-infra\n +ref: (\S+)\n +file: scripts\/chunks\/ci-template\.yml/.exec(text)?.[1];
-  const [ours, theirs] = [refOf(pipeline), refOf(jobsText)];
+  // Keys in any order, quotes and trailing comments allowed; an include whose
+  // commit cannot be read is a problem, not a match.
+  const refOf = (name, text) => {
+    const lines = text.split("\n").filter((l) => !/^\s*#/.test(l));
+    const item = lines.join("\n").split(/^(?= *- )/m).find((i) => /^ *(?:- )?file: *["']?scripts\/chunks\/ci-template\.yml["']?\s*(?:#.*)?$/m.test(i));
+    const ref = item && /^ *(?:- )?ref: *["']?([^\s"'#]+)/m.exec(item)?.[1];
+    if (item && !ref) problems.push(`${name}: no commit (\`ref\`) can be read for its include of the chunks template`);
+    return ref;
+  };
+  const [ours, theirs] = [refOf(PIPELINE, pipeline), refOf(JOBS, jobsText)];
   if (ours && theirs && ours !== theirs)
     problems.push(`${PIPELINE} includes the chunks template at commit ${ours} and ${JOBS} at ${theirs}: they must be the same`);
 }

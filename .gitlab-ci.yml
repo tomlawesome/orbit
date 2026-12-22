@@ -1833,6 +1833,10 @@ fast_coverage:
     # The verdict of every chunk of any kind (`strategy: depend`).
     - job: "chunks:run"
       artifacts: false
+    # And that no test file is in no job and no input list is stale: what
+    # publishes waits for the tests through this job alone.
+    - job: chunks_inputs_check
+      artifacts: false
   variables:
     COREPACK_HOME: $CI_BUILDS_DIR/.corepack
     CHUNK_COVERAGE_BLOBS: "18"

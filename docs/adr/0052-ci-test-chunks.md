@@ -47,7 +47,7 @@ A file too many only costs a rerun.
    (`ci/test-image/Dockerfile`), with a second target that adds the Docker
    client for the docker chunks. No chunk installs a system package at run time.
 7. **A chunk is skipped when it has already passed on the same inputs.**
-   `chunks:plan`, first in the main pipeline, looks up each chunk's
+   `chunks:plan`, early in the main pipeline, looks up each chunk's
    fingerprint; `chunks:run` starts `ci/chunks-jobs.yml` as a child pipeline in
    which only the chunks with no recorded pass run, and fails when one fails.
    The others are there as manual jobs. Both exist wherever `fast_coverage`
@@ -90,9 +90,10 @@ The pattern is content-addressed test caching, as Bazel and Nx do it.
   `fast_coverage`; its message names the chunk.
 - The integration and docker chunks know no lane or risk class: they run
   wherever their inputs changed, batch merge requests and the nightly included.
-- The chunks start right after the plan, before `classify` and, on a promotion,
-  before `release_readiness`. A pipeline that fails there may have spent runner
-  time on them; it lets nothing through.
+- The chunks start right after the plan and do not wait for `classify` or
+  `chunks_inputs_check`. A pipeline that fails there may have spent runner time
+  on them; `fast_coverage` waits for both, so it lets nothing through. On a
+  promotion the plan, and so every chunk, waits for `release_readiness`.
 
 ## Alternatives considered
 

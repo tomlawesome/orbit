@@ -80,7 +80,7 @@ verdicts="$(node -e '
     const text = `${name}: ${row.decision} (${reason})`.replace(/[\r\n]+/g, " ");
     const green = /^green: job ([0-9]+), pipeline [0-9]+, commit [0-9a-f]{12}$/.exec(reason);
     const held = coverage === "true" || base === ".chunk_node";
-    if (held && !(row.decision === "SKIP" && green)) console.log(`fault ${text}: no green run of this chunk to take the coverage of`);
+    if (held && !(row.decision === "SKIP" && green)) console.log(`fault ${text}: no green run of this chunk to take the coverage of; rerun its job in this pipeline\x27s child pipeline, then retry fast_coverage`);
     else if (coverage === "true") console.log(`fetch ${green[1]} ${slug} ${name}`);
     else console.log(`note ${text}`);
   }
