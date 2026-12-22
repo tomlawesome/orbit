@@ -957,12 +957,6 @@ timeout on this one case rather than a global raise.
 - 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 1/4 (job 69744) · failed both attempts: `locator.click` on `#idbtn` at :104 timed out after 15 s; host load about 10-35. The same job failed `local-sign-in.spec.js:160` (see its heading) and flaked `:120` (see its heading). The retried job 69883 passed. First sighting.
 - 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 1/4 (job 70560, retried as job 70649, green) · flaky: failed its first attempt on a 45 s predicate timeout and passed on the in-job retry. Second sighting.
 
-## web/tests/rig/local-sign-in.spec.js:160 "no sign-in card sits over an invited reader's landing" — rig-webkit-desktop — #1962
-
-- 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_webkit 1/4 (job 69744) · failed both attempts: the `expect.poll` for the `showwarp` body class at :178 hit its 45 s timeout; host load about 10-35. The retried job 69883 passed. First sighting.
-- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 1/4 (job 70560, retried as job 70649, green) · failed both attempts: the `expect.poll` for the `showwarp` body class hit its 45 s timeout. Same job as the `:143` and `:89` sightings. Second sighting.
-- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / rig_webkit 3/4 (job 70562, rig-webkit-phone, then 70727 and 70736, which did not fail it) · failed its first attempt and passed on the in-job retry: the same 45 s predicate timeout. Third sighting; no issue filed yet.
-
 ## web/tests/rig/v19-axe-sweep.spec.js:209 "the signed-in v19 sweep › /home with an item's drawer open, its preview up, then its chooser up, has no automated WCAG A/AA violations" — rig-firefox
 
 - 2026-11-28 · dev 69668406 (the !1516 merge; no product code) · nightly pipeline 5714 / rig_firefox 1/2 (job 69742) · failed both attempts at the 60 s test timeout (`frame.evaluate` and `page.evaluate` inside axe's `analyze`, :231 and :224); the job then hit its 15-minute limit and was terminated. `household-acts-1354.spec.js:261` also failed a first attempt and passed on in-job retry. Host load about 10-35. The retried job 69884 passed. First sighting.
