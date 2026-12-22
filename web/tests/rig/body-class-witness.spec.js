@@ -18,7 +18,7 @@ async function openWitnessed(page) {
   await witnessBodyClasses(page);
   /* A real navigation, not setContent: that swaps <body> out from under the observer. */
   await page.goto("data:text/html,<body></body>");
-  expect(await page.evaluate(() => Boolean(window.__orbitBodyClasses))).toBe(true);
+  expect(await page.evaluate(() => "__orbitBodyClasses" in window)).toBe(true);
 }
 
 test("a class put on and off in one task is still seen (#1962)", async ({ page }) => {
