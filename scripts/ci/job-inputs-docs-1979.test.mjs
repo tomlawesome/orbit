@@ -68,7 +68,7 @@ const NAMED_NOT_READ = [
     path: "docs/adr-notes/295-install-port-plan.md",
     mentions: [
       "src/lib/target-identity.test.ts:18",
-      "src/lib/install-transaction.test.ts:29",
+      "src/lib/install-transaction.test.ts:30",
       "src/lib/database-volume-safety.test.ts:19",
     ],
     reason: "named in a code comment as background; never opened",
