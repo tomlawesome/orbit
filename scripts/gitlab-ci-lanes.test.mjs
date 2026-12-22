@@ -1894,11 +1894,61 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
       expect(chunkCode).not.toMatch(/--shard/u);
     });
 
-    it("writes no reuse evidence and says nothing about a merge base, on any event", () => {
+    // The job's real `script:` entries, in order, with each alias entry expanded to the text of its anchor.
+    const jobScriptSteps = (name) => {
+      const lines = chunksText.split("\n");
+      const at = lines.findIndex((line) => line === `"${name}":`);
+      expect(at, `${name} is in the chunk file`).toBeGreaterThan(-1);
+      const rest = lines.slice(at + 1);
+      const end = rest.findIndex((line) => /^\S/u.test(line));
+      const block = end === -1 ? rest : rest.slice(0, end);
+      const script = block.findIndex((line) => line === "  script:");
+      expect(script, `${name} has a script`).toBeGreaterThan(-1);
+      return scriptItemsOf(block.slice(script + 1), 4).flatMap(expandChunkAlias);
+    };
+    const expandChunkAlias = (item) => {
+      const alias = item.trim().match(/^\*([A-Za-z_]\w*)$/u);
+      if (!alias) return [item];
+      const lines = chunksText.split("\n");
+      const at = lines.findIndex((line) => new RegExp(`^ {2}[\\w-]+: &${alias[1]}( \\|)?$`, "u").test(line));
+      expect(at, `no anchor &${alias[1]}`).toBeGreaterThan(-1);
+      if (lines[at].endsWith("|")) {
+        const body = [];
+        for (const line of lines.slice(at + 1)) {
+          if (line.trim() !== "" && !line.startsWith("    ")) break;
+          body.push(line.slice(4));
+        }
+        return [body.join("\n")];
+      }
+      return scriptItemsOf(lines.slice(at + 1), 4).flatMap(expandChunkAlias);
+    };
+    const THE_JOB = "test:integration:workspace";
+    function runJobScript(environment, vitestExit) {
+      const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbit-integration-evidence-")));
+      try {
+        const log = join(directory, "calls.log");
+        const pnpm = `#!/bin/sh\nprintf 'pnpm\\t%s\\n' "$*" >> "$STUB_LOG"\ncase "$*" in "exec vitest run"*) exit ${vitestExit} ;; esac\nexit 0\n`;
+        stubBin(directory, { pnpm, node: STUB_LOGGER("node") });
+        const steps = jobScriptSteps(THE_JOB);
+        // The runner stops a job at the first failing command, as `set -e` does here.
+        const result = runItems(["set -e", ...steps], jobEnvironment(directory, { STUB_LOG: log, CI_JOB_NAME: THE_JOB, ...environment }), directory);
+        const calls = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
+        return { vitest: calls.filter((call) => call.startsWith("pnpm\texec vitest run --project integration ")), status: result.status, ...observed(directory, result) };
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+
+    it("writes reuse evidence only after the integration tests passed, on any event", () => {
       for (const environment of [mergeRequestEnv, { ...mergeRequestEnv, GIT_STUB_PRESENT: "" }, ...Object.values(fullRunEvents)]) {
-        const run = integrationRun(environment);
-        expect(run.evidence).toEqual([]);
-        expect(run.output).not.toMatch(BASE_MISSING_LINE);
+        const failed = runJobScript(environment, 1);
+        expect(failed.vitest).toHaveLength(1);
+        expect(failed.status).not.toBe(0);
+        expect(failed.evidence).toEqual([]);
+        const passed = runJobScript(environment, 0);
+        expect(passed.vitest).toHaveLength(1);
+        expect(passed.status).toBe(0);
+        expect(passed.evidence).toEqual([THE_JOB]);
       }
     });
   });
