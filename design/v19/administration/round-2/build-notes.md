@@ -64,3 +64,18 @@ server doesn't give. Settled with the design, so the build invents nothing. The 
   for 6 hours." The figures come from the server.
 - **Someone linked only to a provider that was removed** has joined, so they never read "hasn't joined yet" and
   the server leaves `setupLinkEndsAt` out for them. The field is for people who have never had a way to sign in.
+
+## Settled after the first build
+
+- **"System" and "Owner"** use Orbit's own chooser, never a browser `<select>` (owner decision 43). The mock-up drew
+  a `<select>` only as a stand-in.
+- **People order:** you first, then everyone else by name, A to Z, in the reader's language. Someone with no name sorts
+  by their address. The same order on desk and phone.
+- **Address shape.** The mailbox's Connection details gain "Addresses look like", with today's value. It is on
+  today's screen, so it isn't dropped.
+- **The "Needs you" box is solid.** Its red or amber tint sits on the card's own ground, so the drawing behind never
+  shows through the words.
+- **The drawn station stays in every theme**, as on the other screens. The mock-up left it out of the lighter themes
+  only because it used a picture of the dark one.
+- **Saved settings** show the save's own answer at once, then what the re-read says (#2012). A refused save never
+  shows the new value.
