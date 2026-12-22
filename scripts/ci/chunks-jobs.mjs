@@ -226,7 +226,9 @@ function job(p) {
     "    paths:",
     ...(p.coverage ? ["      - .vitest/blob/"] : []),
     "      - ci-evidence/",
-    "    expire_in: 7 days",
+    // A chunk that writes coverage keeps it 8 days: a run up to 7 days old may be
+    // reused, and fast_coverage fetches that run's blob later (#2134).
+    `    expire_in: ${p.coverage ? 8 : 7} days`,
     "    when: on_success",
   );
   return out.join("\n");

@@ -85,10 +85,12 @@
 #                          Maintainer role, `api` scope, named
 #                          `release-tagging`. Sent to curl as a header file,
 #                          never a command-line argument or logged.
-#   GHCR_IMAGE             Optional; default ghcr.io/tomlawesome/orbit.
+#   GHCR_IMAGE             Optional; default ghcr.io/tomlawesome/orbit. For local
+#                          runs and tests; CI refuses it when set (#2042).
 #   GIT_REMOTE             Optional; default origin. The remote to read
 #                          main/preview HEADs, existing tags and branch
-#                          history from.
+#                          history from. For local runs and tests; CI refuses
+#                          it when set (#2042).
 #   ORBIT_RELEASE_MANIFEST Optional (#1667). Path to the signed release manifest
 #                          of the preview being promoted; its signature
 #                          (<manifest>.sig, beside it) must verify, its
@@ -98,25 +100,30 @@
 #                          #2107), or promotion stops (#2097). Unset, the script downloads
 #                          preview's newest record_image copy, and its .sig
 #                          from sign_evidence, with GITLAB_RELEASE_TOKEN; if that fails, promotion stops. ORBIT_PROMOTE_SKIP_UPDATE_PATH=1
-#                          skips the check (local runs and tests; CI never sets it).
+#                          skips the check (local runs and tests; CI refuses it when set, #2042).
 #   PROMOTE_NODE           Optional; default node. The command this script
 #                          uses to run scripts/calculate-version.mjs and
 #                          scripts/stable-promotion-policy.mjs, overridable
 #                          only so a test can point it at a wrapper; real use
-#                          always takes the default.
+#                          always takes the default. For local runs and tests;
+#                          CI refuses it when set (#2042).
 #   PROMOTE_VERIFY_SCRIPT  Optional; default
 #                          scripts/ci/verify-validation-evidence.sh. The
 #                          shared verifier this runs against the digest
 #                          before promoting (#877), overridable only so a
 #                          test can point it at a stub; real use always takes
-#                          the default.
+#                          the default. For local runs and tests; CI refuses it
+#                          when set (#2042).
 #   PROMOTE_VERIFY_MANIFEST_SCRIPT
 #                          Optional; default
 #                          scripts/ci/verify-release-manifest.sh. The shared
 #                          verifier run on the release manifest and its .sig
 #                          before any field is read (#2097), overridable only so
 #                          a test can point it at a stub; real use always takes
-#                          the default.
+#                          the default. For local runs and tests; CI refuses it
+#                          when set (#2042).
+#   Any other PROMOTE_* or ORBIT_PROMOTE_* variable is likewise for local runs
+#   and tests only; CI refuses it when set (#2042).
 set -Eeuo pipefail
 
 # scripts/calculate-version.mjs and scripts/stable-promotion-policy.mjs are

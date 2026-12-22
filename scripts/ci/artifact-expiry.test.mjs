@@ -8,8 +8,8 @@ import { describe, expect, it } from "vitest";
  *
  *   - `fast_docker` and the smoke jobs keep their artifacts for exactly
  *     7 days (scripts/ci/reuse-lookup.mjs reuses evidence up to 7 days old, so
- *     not shorter). Since #1933 that is `fast_coverage`, and `fast`'s shard
- *     blobs keep 8, one day past the reuse window.
+ *     not shorter). Since #1933 that is `fast_coverage`; the coverage chunks'
+ *     blobs keep 8, one day past the reuse window (#2134).
  *   - `build_launcher`'s archives expire after 3 days, except on `main`,
  *     `preview` and `hotfix/*`, which keep them 90 days. Hotfix was added at
  *     build time: a hotfix tag is released from its hotfix pipeline exactly as
@@ -343,10 +343,11 @@ describe("#1608 fast and smoke artifacts", () => {
   });
 
   // #2128: `fast`'s shards and `fast_docker` are the chunk jobs in
-  // ci/chunks-jobs.yml. A chunk that writes a coverage blob keeps it 7 days
-  // (no reuse gate runs any more, so nothing needs 8); `fast_docker`'s
-  // evidence artifact and `fast`'s 8-day shard blobs have no chunk equivalent.
-  it("every coverage-writing chunk keeps its blob for exactly 7 days (#2128)", () => {
+  // ci/chunks-jobs.yml. A chunk that writes a coverage blob keeps it 8 days:
+  // a chunk may stand on a run up to 7 days old, and `fast_coverage` fetches
+  // that run's blob later in the same pipeline (#2134). `fast_docker`'s
+  // evidence artifact has no chunk equivalent.
+  it("every coverage-writing chunk keeps its blob for exactly 8 days (#2128, #2134)", () => {
     const text = readFileSync(new URL("../../ci/chunks-jobs.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
     const heads = [...text.matchAll(/^"(test:[^"]+)":[ \t]*$/gmu)];
     const writers = heads
@@ -356,7 +357,7 @@ describe("#1608 fast and smoke artifacts", () => {
     for (const { name, body } of writers) {
       const found = /^ {4}expire_in:\s*(.+?)\s*$/mu.exec(body);
       expect(found, `${name} declares no artifacts expire_in`).not.toBeNull();
-      expect(expiryDays(stripComment(found[1])), `${name} has expire_in: ${found[1]}`).toBe(7);
+      expect(expiryDays(stripComment(found[1])), `${name} has expire_in: ${found[1]}`).toBe(8);
     }
   });
 });

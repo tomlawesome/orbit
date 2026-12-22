@@ -59,10 +59,12 @@ default:
   interruptible: true
   tags: [big]
   # Runner and GitLab faults only, never a test result: scheduler_failure is
-  # GitLab failing to hand the job to a runner (gate 2, #2128).
+  # GitLab failing to hand the job to a runner (gate 2, #2128). A job over its
+  # time limit is not retried, so a hung chunk runs once; the default in
+  # .gitlab-ci.yml names the deprecated reasons (#2134).
   retry:
     max: 2
-    when: [runner_system_failure, stuck_or_timeout_failure, scheduler_failure]
+    when: [runner_system_failure, stale_schedule, scheduler_failure]
 
 # The rules each kind keeps from the job it replaces (allowed in step 1).
 .chunk_rules:
@@ -253,10 +255,12 @@ default:
   # A hang detector, not a budget: the largest chunk is about 15 minutes on
   # the measured timings (ci/chunks-manifest.yml).
   timeout: 30m
-  # Runner and GitLab faults only (see `default:` above).
+  # Runner and GitLab faults only (see `default:` above). A job over its time
+  # limit is not retried; the default in .gitlab-ci.yml names the deprecated
+  # reasons (#2134).
   retry:
     max: 2
-    when: [runner_system_failure, stuck_or_timeout_failure, scheduler_failure]
+    when: [runner_system_failure, stale_schedule, scheduler_failure]
   variables:
     COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
     # Beside the project directory, so `node` can read the pnpm root activated.
@@ -538,7 +542,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:whole-tree":
@@ -573,7 +577,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:docker":
@@ -692,7 +696,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:install-setup":
@@ -724,7 +728,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:install-undo":
@@ -751,7 +755,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:install-update-prepare":
@@ -785,7 +789,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:install-update-finish-rollback":
@@ -806,7 +810,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:install-update-recover":
@@ -841,7 +845,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:install-update-resume":
@@ -862,7 +866,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:install-update-resume-consent":
@@ -883,7 +887,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:install-update-rollback":
@@ -904,7 +908,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:repair-steps":
@@ -957,7 +961,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:repair-owner":
@@ -986,7 +990,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:repair-retire":
@@ -1011,7 +1015,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:repair-main":
@@ -1032,7 +1036,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:lib-cli":
@@ -1175,7 +1179,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:node:server":
@@ -1362,7 +1366,7 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success
 
 "test:integration:workspace":
@@ -2191,5 +2195,5 @@ default:
     paths:
       - .vitest/blob/
       - ci-evidence/
-    expire_in: 7 days
+    expire_in: 8 days
     when: on_success

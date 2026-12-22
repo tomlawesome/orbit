@@ -235,6 +235,8 @@ describe("publish-from-gitlab workflow", () => {
     expect(decide).toBeGreaterThan(arrival);
     expect(steps[decide]).toMatch(/\bid: tags\b/u);
     expect(steps[decide]).toContain("GH_TOKEN: ${{ github.token }}");
+    // #2134 D-R5: the script asks GHCR whether the head's own run has published.
+    expect(steps[decide]).toContain("ORBIT_IMAGE: ${{ steps.publish.outputs.image }}");
     expect(steps[move]).toContain("TAGS: ${{ steps.tags.outputs.list }}");
     // The inline decision is gone from the workflow.
     expect(workflow).not.toContain('tags="sha-${GITHUB_SHA}"');
