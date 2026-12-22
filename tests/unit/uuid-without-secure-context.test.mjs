@@ -37,6 +37,7 @@ function insecureCrypto() {
 describe("#1623: the uuid helper", () => {
   it("returns a valid version 4 UUID when crypto.randomUUID is absent, distinct each call", async () => {
     vi.stubGlobal("crypto", insecureCrypto());
+    // chunk-inputs: web/src/lib/uuid.js
     const { uuid } = await import(/* @vite-ignore */ HELPER_URL);
     const seen = new Set();
     for (let i = 0; i < 500; i++) {

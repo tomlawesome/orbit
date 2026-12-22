@@ -27,6 +27,7 @@ const HELPER = pathToFileURL(resolve(root, "web/src/routes/home/attach-id.js")).
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 const load = async () => {
+  // chunk-inputs: web/src/routes/home/attach-id.js
   const mod = await import(/* @vite-ignore */ HELPER);
   expect(typeof mod.attachIdFor).toBe("function");
   return mod.attachIdFor;

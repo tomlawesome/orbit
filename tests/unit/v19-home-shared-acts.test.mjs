@@ -134,6 +134,7 @@ describe("#1582 the drawer acts on the id it is given, not the open item", () =>
 describe("#1582 commandItemOf: the item a drawer command addresses on the desk", () => {
   const detail = { id: "open", householdId: "h1", title: "Open one" };
   /** Loaded by absolute path inside each test, so the module being absent fails these tests alone. */
+  // chunk-inputs: web/src/routes/home/command-item.js
   const load = async () => (await import(/* @vite-ignore */ fileURLToPath(new URL("../../web/src/routes/home/command-item.js", import.meta.url)))).commandItemOf;
 
   it("answers the detail for its own id, given or left out", async () => {

@@ -144,6 +144,7 @@ const CONTRACTS: Record<string, Contract> = {
 
 const modules: Record<string, Record<string, unknown>> = {};
 for (const file of readdirSync(FIXTURES_DIR).filter((name) => name.endsWith(".js")).sort()) {
+  // chunk-inputs: web/src/lib/data/fixtures/*.js
   modules[basename(file, ".js")] = await import(/* @vite-ignore */ join(FIXTURES_DIR, file));
 }
 

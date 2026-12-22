@@ -203,6 +203,7 @@ export interface ContainerApi {
 export async function loadContainer(): Promise<ContainerApi> {
   const path = new URL("../../src/server/portable-archive-container.ts", import.meta.url).href;
   try {
+    // chunk-inputs: src/server/portable-archive-container.ts
     return (await import(/* @vite-ignore */ path)) as ContainerApi;
   } catch (error) {
     throw new Error(`src/server/portable-archive-container.ts is not built yet (#1390): ${String(error)}`);

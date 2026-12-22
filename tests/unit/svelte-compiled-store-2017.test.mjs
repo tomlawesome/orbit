@@ -33,6 +33,7 @@ vi.mock("../../web/node_modules/svelte/src/compiler/index.js", async () => {
   return await vi.importActual("../../web/node_modules/svelte/src/compiler/index.js");
 });
 
+// chunk-inputs: tests/support/svelte-compiled.mjs
 const helper = () => import(pathToFileURL(join(repo, "tests/support/svelte-compiled.mjs")).href);
 const realCompiler = async () => vi.importActual(compilerHref);
 const strip = (s) => s.replace(/\/\*\*(?:(?!\*\/)[^])*\*\//g, "");

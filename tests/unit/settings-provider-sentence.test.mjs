@@ -123,6 +123,7 @@ beforeAll(async () => {
   mkdirSync(resolve(import.meta.dirname, "../../tmp"), { recursive: true });
   outDir = mkdtempSync(resolve(import.meta.dirname, "../../tmp/settings-provider-sentence-"));
   pageModule = await build(join(web, "src/routes/settings/+page.svelte"));
+  // chunk-inputs: web/src/routes/settings/+page.svelte pnpm-lock.yaml
   await import(/* @vite-ignore */ pageModule);
 }, COLD_COMPILE_TIMEOUT_MS);
 afterAll(() => { rmSync(outDir, { recursive: true, force: true }); });

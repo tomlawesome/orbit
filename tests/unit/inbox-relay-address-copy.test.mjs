@@ -23,6 +23,7 @@ const ROOT = path.resolve(import.meta.dirname, "../..");
 const web = createRequire(path.join(ROOT, "web/package.json"));
 const compile = await svelteCompile({ compiler: true });
 const url = (/** @type {string} */ file) => pathToFileURL(file).href;
+// chunk-inputs: web/src/routes/inbox/+page.svelte pnpm-lock.yaml
 const nativeImport = (/** @type {string} */ specifier) => import(/* @vite-ignore */ specifier);
 
 const DOM_GLOBALS = [

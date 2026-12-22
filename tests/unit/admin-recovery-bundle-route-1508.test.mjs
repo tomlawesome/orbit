@@ -32,6 +32,7 @@ beforeEach(() => {
 });
 
 async function answer() {
+  // chunk-inputs: web/src/routes/api/admin/recovery-bundle/+server.js
   const { GET } = await import(/* @vite-ignore */ ROUTE);
   const response = await GET({ cookies: {}, request: new Request("http://localhost/api/admin/recovery-bundle") });
   return { response, body: await response.json() };

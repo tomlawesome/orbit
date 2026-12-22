@@ -55,6 +55,11 @@ function stubFetch(mode) {
     }
     if (href in ROUTE_FILES) {
       if (mode === "failing") return new Response(JSON.stringify({ error: "unexpected_failure" }), { status: 500 });
+      // chunk-inputs: web/src/routes/api/admin/health/+server.js
+      // chunk-inputs: web/src/routes/api/admin/documents/health/+server.js
+      // chunk-inputs: web/src/routes/api/admin/documents/rotation/+server.js
+      // chunk-inputs: web/src/routes/api/admin/recovery-bundle/+server.js
+      // chunk-inputs: web/src/routes/api/admin/archive-storage/+server.js
       const { GET } = await import(/* @vite-ignore */ ROUTE_FILES[href]);
       return GET({ cookies: {}, request: new Request(`http://localhost${href}`) });
     }

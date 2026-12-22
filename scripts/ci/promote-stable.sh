@@ -92,7 +92,7 @@
 #   ORBIT_RELEASE_MANIFEST Optional (#1667). Path to the signed release manifest
 #                          of the preview being promoted; its signature
 #                          (<manifest>.sig, beside it) must verify, its
-#                          imageDigest must equal PREVIEW_DIGEST exactly and its
+#                          image.digest must equal PREVIEW_DIGEST exactly and its
 #                          updateFrom and blockedFrom must match the stable tags (on
 #                          a rerun, those from before the release's own tag,
 #                          #2107), or promotion stops (#2097). Unset, the script downloads
@@ -144,6 +144,21 @@ fail() { printf 'promote-stable: %s\n' "$1" >&2; exit 1; }
 : "${CI_REGISTRY_USER:?CI_REGISTRY_USER is not set; this script must run inside a GitLab CI job}"
 : "${CI_REGISTRY_PASSWORD:?CI_REGISTRY_PASSWORD is not set; this script must run inside a GitLab CI job}"
 : "${CI_REGISTRY_IMAGE:?CI_REGISTRY_IMAGE is not set; this script must run inside a GitLab CI job}"
+
+# #2042: in CI, refuse steering inputs (the sudo env_reset pattern: a privileged
+# step refuses inputs not on its allowlist). Set-but-empty counts; values are
+# never printed.
+if [[ -n "${GITLAB_CI:-}" ]]; then
+  steering=()
+  while IFS= read -r v; do steering+=("$v"); done < <(
+    compgen -v PROMOTE_ || true
+    compgen -v ORBIT_PROMOTE_ || true
+    [[ -z "${GHCR_IMAGE+x}" ]] || echo GHCR_IMAGE
+    [[ -z "${GIT_REMOTE+x}" ]] || echo GIT_REMOTE
+  )
+  ((${#steering[@]} == 0)) ||
+    fail "refusing override variables in CI: ${steering[*]} (#2042)"
+fi
 : "${GHCR_PUBLISH_TOKEN:?GHCR_PUBLISH_TOKEN is not set. Create a GHCR token scoped only to write:packages and set it as a masked CI/CD variable (docs/releasing.md).}"
 : "${GITLAB_RELEASE_TOKEN:?GITLAB_RELEASE_TOKEN is not set. Create a project access token (Maintainer, scope: api) named release-tagging and set it as a masked CI/CD variable (docs/releasing.md).}"
 
@@ -360,7 +375,7 @@ ORBIT_REF="$source_branch" \
 # note 86732): a tag added or retracted since it was signed would make the installer
 # refuse or allow the wrong updates. On a rerun (the release's own tag is
 # there already) that tag is left out of the list (#2107). The manifest's signature is verified
-# first, then its imageDigest must equal PREVIEW_DIGEST (#2097). A gate fails
+# first, then its image.digest must equal PREVIEW_DIGEST (#2097, #2126). A gate fails
 # closed: no manifest or .sig, no promotion, unless the run explicitly opts out.
 if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFEST:-}" ]]; then
   manifest_dir=""
@@ -422,20 +437,20 @@ if [[ "${ORBIT_PROMOTE_SKIP_UPDATE_PATH:-}" != "1" || -n "${ORBIT_RELEASE_MANIFE
     [[ -z "$manifest_dir" ]] || rm -rf "$manifest_dir"
     fail "the signature of the release manifest ${ORBIT_RELEASE_MANIFEST} does not verify, so it is not used and the update-path cross-check (#1667) cannot run."
   }
-  # It must describe exactly the image being promoted: imageDigest, read as
-  # JSON, equals PREVIEW_DIGEST; the digest appearing elsewhere is not enough.
+  # It must describe exactly the image being promoted: image.digest, read as
+  # JSON, equals PREVIEW_DIGEST (write-release-manifest.sh writes it there, #2126); the digest appearing elsewhere is not enough.
   manifest_digest="$(run_node -e '
     try {
       const doc = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-      process.stdout.write(typeof doc.imageDigest === "string" ? doc.imageDigest : "");
+      process.stdout.write(typeof doc.image?.digest === "string" ? doc.image.digest : "");
     } catch {}
   ' -- "$ORBIT_RELEASE_MANIFEST")"
   [[ "$manifest_digest" == "$PREVIEW_DIGEST" ]] || {
     [[ -z "$manifest_dir" ]] || rm -rf "$manifest_dir"
     if [[ -n "$manifest_dir" ]]; then
-      fail "${source_branch}'s release manifest is for another build: its imageDigest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; run record_image again on the current ${source_branch}, or, if ${source_branch} has moved on since this build was tested, give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
+      fail "${source_branch}'s release manifest is for another build: its image.digest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; run record_image again on the current ${source_branch}, or, if ${source_branch} has moved on since this build was tested, give the signed release manifest of the tested build through ORBIT_RELEASE_MANIFEST"
     fi
-    fail "the given release manifest ${ORBIT_RELEASE_MANIFEST} is for another build: its imageDigest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; give the signed release manifest of the build being promoted"
+    fail "the given release manifest ${ORBIT_RELEASE_MANIFEST} is for another build: its image.digest is '${manifest_digest:-<none>}', not ${PREVIEW_DIGEST}; give the signed release manifest of the build being promoted"
   }
   update_path_ok=1
   update_path_args=()

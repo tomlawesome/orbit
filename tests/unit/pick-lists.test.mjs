@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 // lists with the six favourites first, shared by the desk, the phone and the
 // arrival stage instead of three hand-kept copies.
 const MODULE = pathToFileURL(join(import.meta.dirname, "..", "..", "web", "src", "lib", "pick-lists.js")).href;
+// chunk-inputs: web/src/lib/pick-lists.js
 const lists = () => import(/* @vite-ignore */ MODULE);
 
 const ZONES = ["Europe/London", "Europe/Dublin", "Europe/Paris", "America/New_York", "Australia/Sydney", "UTC"];

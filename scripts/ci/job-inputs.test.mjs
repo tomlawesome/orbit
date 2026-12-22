@@ -5,6 +5,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { chunkNamesOfKind, patternsSelect, readChunks } from "../test-support/chunks-manifest.mjs";
+
 import {
   artefactOf,
   checkoutEntries,
@@ -43,6 +45,7 @@ import {
  */
 
 const config = readConfig();
+const chunks = readChunks();
 const pipeline = readFileSync(new URL("../../.gitlab-ci.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 
 // The same block reader scripts/gitlab-ci-lanes.test.mjs uses: a `name:` at
@@ -183,28 +186,32 @@ describe("the deny-lists", () => {
    * (installer-guarantees) and tests/e2e/local-only-specs.txt
    * (test-e2e-local, which spawns the real script).
    */
-  it("keeps the files fast's own suites read out of fast's deny-list", () => {
-    expect(covers("fast", ".github/workflows/publish-from-gitlab.yml")).toBe(true);
-    expect(covers("fast", "docs/engine-events.md")).toBe(true);
-    expect(covers("fast", "docs/installer-guarantees.md")).toBe(true);
-    expect(covers("fast", "tests/e2e/local-only-specs.txt")).toBe(true);
-    // And what it really does not read.
-    expect(covers("fast", "docs/architecture.md")).toBe(false);
-    expect(covers("fast", "README.md")).toBe(false);
-    expect(covers("fast", "web/tests/fidelity/dashboard.png")).toBe(false);
-    expect(covers("fast", "tests/e2e/local-sign-in.spec.ts")).toBe(false);
+  // #2128: `fast` and `fast_docker` are the node and docker chunks, whose inputs are
+  // `inputs.paths` in ci/chunks-manifest.yml (what each chunk's tests import and read),
+  // not a deny-list. The positive half carries over: a file a suite reads is an input
+  // of the chunk that runs it. The negative half (the architecture doc, README.md and
+  // the others stay out of `fast`'s key) has no home: those files are read by suites
+  // in some node chunk, so the chunk inputs rightly select them.
+  it("keeps the files the node suites read in the inputs of the node chunks (was: out of fast's deny-list)", () => {
+    const node = chunkNamesOfKind("node", chunks).map((name) => chunks.get(name).inputs);
+    for (const path of [".github/workflows/publish-from-gitlab.yml", "docs/engine-events.md", "docs/installer-guarantees.md", "tests/e2e/local-only-specs.txt"]) {
+      expect(node.some((inputs) => patternsSelect(inputs, path)), `no node chunk has ${path} as an input`).toBe(true);
+    }
   });
 
-  // fast_docker runs three files and builds one Dockerfile target,
+  // The docker chunk runs a few files and builds one Dockerfile target,
   // vapid-generator, which copies scripts/generate-vapid.mjs and nothing else.
-  it("drops web/** for fast_docker and keeps it for fast", () => {
-    expect(covers("fast_docker", "web/src/routes/+page.svelte")).toBe(false);
-    expect(covers("fast", "web/src/routes/+page.svelte")).toBe(true);
-    expect(covers("fast_docker", "src/server/boot.ts")).toBe(true);
+  // `web/**` stays out of its inputs and in the node chunks'. (The old assertion that
+  // src/server/boot.ts is in its key has no home: inputs are what its files import.)
+  it("keeps web/** out of the docker chunk's inputs and in the node chunks' (was: drops web/** for fast_docker)", () => {
+    const docker = chunks.get("test:node:docker").inputs;
+    expect(patternsSelect(docker, "web/src/routes/+page.svelte")).toBe(false);
+    const node = chunkNamesOfKind("node", chunks).map((name) => chunks.get(name).inputs);
+    expect(node.some((inputs) => patternsSelect(inputs, "web/src/routes/+page.svelte"))).toBe(true);
   });
 
   it("denies nothing at all for the jobs ADR-0028 gives no deny-list", () => {
-    for (const job of ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "integration"]) {
+    for (const job of ["rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit"]) {
       expect(denyGlobs(config, job)).toEqual([]);
       expect(covers(job, "docs/architecture.md"), `${job} takes the whole checkout`).toBe(true);
     }
@@ -231,8 +238,10 @@ describe("the deny-lists", () => {
       // axis; the stack jobs, marked definitionCoversPipeline, do not.
       expect(covers(job, ".gitlab-ci.yml"), `${job} and the pipeline file`).toBe(!definitionCoversPipeline(config, job));
     }
-    for (const job of ["fast", "fast_docker"]) {
-      expect(definitionCoversPipeline(config, job), `${job} must keep the pipeline file in its checkout axis`).toBe(false);
+    // #2128: `fast` and `fast_docker` kept the pipeline file in their checkout axis;
+    // the chunks whose suites read it list it as an input.
+    for (const name of ["test:node:scripts", "test:node:docker"]) {
+      expect(patternsSelect(chunks.get(name).inputs, ".gitlab-ci.yml"), `${name} must keep the pipeline file among its inputs`).toBe(true);
     }
     for (const job of ["smoke", "acceptance", "repair_journeys", "supply_chain_image"]) {
       expect(definitionCoversPipeline(config, job), `${job} reaches the pipeline only through its definition`).toBe(true);
@@ -280,7 +289,7 @@ describe("the pipeline and the declarations agree", () => {
       "smoke_webkit_mobile",
       "supply_chain_image",
     ]);
-    for (const job of ["fast", "fast_checks", "fast_docker", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "integration"]) {
+    for (const job of ["fast_checks", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit"]) {
       expect(artefactOf(config, job)).toBe("");
     }
   });
@@ -326,7 +335,9 @@ describe("the key", () => {
     const withNewSource = tree.map((file) => (file.path === "src/server/boot.ts" ? entry(file.path, "zz") : file));
     expect(computeKeys(config, withNewDoc).get("smoke").source).toBe(before.get("smoke").source);
     expect(computeKeys(config, withNewSource).get("smoke").source).toBe(before.get("smoke").source);
-    expect(computeKeys(config, withNewSource).get("integration").source).not.toBe(before.get("integration").source);
+    // #2128: `integration` is the integration chunks; a source file they import is among their inputs.
+    const integration = chunkNamesOfKind("integration", chunks).map((name) => chunks.get(name).inputs);
+    expect(integration.some((inputs) => patternsSelect(inputs, "src/server/boot.ts"))).toBe(true);
   });
 
   it("moves for every job when the default block of the pipeline file changes, and on its sha alone only for the jobs whose suites read it", () => {
@@ -405,7 +416,7 @@ describe("what classify publishes", () => {
         `${job}'s key is not final until build_image has the content ID`,
       ).toBe(false);
     }
-    expect(lines.some((line) => line.startsWith(`${inputsVariable("fast")}=`))).toBe(true);
+    expect(lines.some((line) => line.startsWith(`${inputsVariable("fast_checks")}=`))).toBe(true);
   });
 
   it("names each value after its job, in a form a dotenv line can carry", () => {
@@ -524,7 +535,7 @@ describe("sidecar_images is never reused (#1370)", () => {
     const variables = formatVariables(computeKeys(config, tree));
     // Positive control: an empty string would satisfy the absence check below.
     expect(variables).toMatch(/^ORBIT_SOURCE_SMOKE=/mu);
-    expect(variables).toMatch(/^ORBIT_INPUTS_FAST=/mu);
+    expect(variables).toMatch(/^ORBIT_INPUTS_FAST_CHECKS=/mu);
     expect(variables).not.toMatch(/SIDECAR_IMAGES/u);
     expect(computeKeys(config, tree).has("sidecar_images")).toBe(false);
   });
@@ -572,19 +583,18 @@ describe("the retired private-names job is named nowhere it would mislead (D-F10
 describe("sharded candidates (#1546)", () => {
   const raw = JSON.parse(readFileSync(new URL("./job-inputs.json", import.meta.url), "utf8"));
 
-  it("declares the shard counts of the design: rig_chromium 3, rig_firefox 2, rig_webkit 4, rig_webkit_phone 5, film_webkit 2, integration 5", () => {
+  it("declares the shard counts of the design: rig_chromium 3, rig_firefox 2, rig_webkit 4, rig_webkit_phone 5, film_webkit 2", () => {
     expect(raw.jobs.rig_chromium.shards).toBe(3);
     expect(raw.jobs.rig_firefox.shards).toBe(2);
     expect(raw.jobs.rig_webkit.shards).toBe(4);
     expect(raw.jobs.rig_webkit_phone.shards).toBe(5);
     expect(raw.jobs.film_webkit.shards).toBe(2);
-    expect(raw.jobs.integration.shards).toBe(5);
   });
 
   it("shards nothing else, and screens_chromium runs alone", () => {
     const sharded = Object.entries(raw.jobs).filter(([, job]) => job.shards !== undefined).map(([name]) => name).sort();
-    // #1933 (103a): `fast` is five Vitest shards.
-    expect(sharded).toEqual(["fast", "film_webkit", "integration", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone"]);
+    // #2128: `fast` (five Vitest shards, #1933) and `integration` (five) are chunk jobs, which forbid `parallel:`.
+    expect(sharded).toEqual(["film_webkit", "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone"]);
     expect(raw.jobs.screens_chromium.shards).toBeUndefined();
   });
 
@@ -601,7 +611,14 @@ describe("sharded candidates (#1546)", () => {
     expect(shardNames(config, "rig_chromium")).toEqual(["rig_chromium 1/3", "rig_chromium 2/3", "rig_chromium 3/3"]);
     expect(shardNames(config, "film_webkit")).toEqual(["film_webkit 1/2", "film_webkit 2/2"]);
     expect(shardNames(config, "rig_webkit_phone")).toEqual([1, 2, 3, 4, 5].map((n) => `rig_webkit_phone ${n}/5`));
-    expect(shardNames(config, "integration")).toEqual(["integration 1/5", "integration 2/5", "integration 3/5", "integration 4/5", "integration 5/5"]);
+  });
+
+  // #2128: the matching property of the chunk design, replacing "fast has 5 shards"
+  // and "integration has 5": no chunk job is a `parallel:` job.
+  it("has no chunk job that uses parallel: (replaces fast's 5 shards and integration's 5)", () => {
+    const jobs = readFileSync(new URL("../../ci/chunks-jobs.yml", import.meta.url), "utf8");
+    expect(jobs).toMatch(/^"test:node:scripts":/mu);
+    expect(jobs.split("\n").filter((line) => /^\s*parallel:/u.test(line))).toEqual([]);
   });
 
   it("names an unsharded job as itself", () => {
@@ -638,7 +655,7 @@ describe("sharded candidates (#1546)", () => {
       const directory = mkdtempSync(join(tmpdir(), "orbit-shards-"));
       const file = join(directory, "job-inputs.json");
       writeFileSync(file, JSON.stringify({
-        jobs: { fast: { deny: [] }, rig_webkit: { deny: [], shards: value } },
+        jobs: { fast_checks: { deny: [] }, rig_webkit: { deny: [], shards: value } },
       }));
       return { directory, file };
     };
@@ -682,16 +699,17 @@ describe("sharded candidates (#1546)", () => {
 
 // #1831: the static checks and the web build are split out of `fast`.
 describe("fast_checks (#1831)", () => {
-  it("is keyed on the source alone, like fast", () => {
+  it("is keyed on the source alone, like fast_coverage", () => {
     expect(jobNames(config)).toContain("fast_checks");
     expect(jobsOnArtefact(config, "")).toContain("fast_checks");
-    expect(artefactOf(config, "fast_checks")).toBe(artefactOf(config, "fast"));
+    expect(artefactOf(config, "fast_checks")).toBe(artefactOf(config, "fast_coverage"));
     expect(artefactOf(config, "fast_checks")).toBe("");
     expect(shardNames(config, "fast_checks")).toEqual(["fast_checks"]);
   });
 
-  it("reads the same checkout as fast", () => {
-    expect(denyGlobs(config, "fast_checks")).toEqual(denyGlobs(config, "fast"));
-    expect(onlyGlobs(config, "fast_checks")).toEqual(onlyGlobs(config, "fast"));
+  it("reads the same checkout as fast did: it denies @source_only and nothing else", () => {
+    const raw = JSON.parse(readFileSync(new URL("./job-inputs.json", import.meta.url), "utf8"));
+    expect(raw.jobs.fast_checks).toEqual({ deny: ["@source_only"] });
+    expect(onlyGlobs(config, "fast_checks")).toEqual(onlyGlobs(config, "fast_coverage"));
   });
 });

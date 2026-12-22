@@ -75,7 +75,7 @@ describe("a hotfix/* merge request into preview (#2066, owner 70a)", () => {
     const others = jobNamesOf(ci).filter((name) => !HOTFIX_MR_JOBS.includes(name));
     expect(others.length).toBeGreaterThan(20);
     for (const name of others) expect(jobs?.[name], name).toBeUndefined();
-    for (const name of ["release_readiness", "fast", "integration", "upgrade_cell", "publish_rehearsal", "acceptance", "repair_journeys", "classify"]) {
+    for (const name of ["release_readiness", "test:node:scripts", "test:node:docker", "test:integration:workspace", "upgrade_cell", "publish_rehearsal", "acceptance", "repair_journeys", "classify"]) {
       expect(jobs?.[name], name).toBeUndefined();
     }
   });
@@ -146,11 +146,15 @@ function anchorText(name) {
   return body.map((line) => line.slice(pad)).join("\n");
 }
 
+// #2128: a chunk job (ci/chunks-jobs.yml) starts with its gate in `before_script`,
+// where `fast`, `fast_docker` and `integration` had it as their first `script` entry;
+// readCi() writes each chunk's before_script out in full.
 function scriptEntries(name, seen = new Set()) {
   if (seen.has(name)) return null;
   seen.add(name);
   const lines = jobBlock(name, ci).split("\n");
-  const start = lines.findIndex((line) => /^ {2}script:\s*$/u.test(line));
+  const key = name.startsWith("test:") ? "before_script" : "script";
+  const start = lines.findIndex((line) => new RegExp(`^ {2}${key}:\\s*$`, "u").test(line));
   if (start === -1) {
     const extend = lines.find((line) => /^ {2}extends:/u.test(line));
     if (!extend) return null;
@@ -237,8 +241,8 @@ describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", (
   });
 
   it("the snippet exits 0 at once only with HOTFIX_PROMOTED=true on a push pipeline, and lets the job go on otherwise", () => {
-    const snippet = scriptEntries("fast")?.[0];
-    expect(snippet, "fast's first script entry").toMatch(/HOTFIX_PROMOTED/u);
+    const snippet = scriptEntries("test:node:scripts")?.[0];
+    expect(snippet, "the chunk's first before_script entry").toMatch(/HOTFIX_PROMOTED/u);
     const runIt = (value, source = "push") =>
       spawnSync("bash", ["-c", `${snippet}\necho REACHED-THE-JOB`], {
         cwd: REPO,
@@ -259,7 +263,7 @@ describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", (
   });
 
   it("a hand-set HOTFIX_PROMOTED=true does not skip a web, api, trigger, schedule or merge request pipeline", () => {
-    const snippet = scriptEntries("fast")?.[0];
+    const snippet = scriptEntries("test:node:scripts")?.[0];
     for (const source of ["web", "api", "trigger", "schedule", "merge_request_event", undefined]) {
       const result = spawnSync("bash", ["-c", `${snippet}\necho REACHED-THE-JOB`], {
         cwd: REPO,

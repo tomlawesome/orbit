@@ -42,6 +42,7 @@ const { POST: previewRoute } = await loadRoute("portable-archives/preview");
 const { POST: importRoute } = await loadRoute("portable-archives/import");
 
 /** The archive slot hooks.server.js puts in front of both routes: the body under its 408 watchdog. */
+// chunk-inputs: web/src/lib/server/archive-slot.js
 const slot = (await import(/* @vite-ignore */ new URL("../../web/src/lib/server/archive-slot.js", import.meta.url).href)) as {
   holdArchiveSlot(routeId: string, request: Request, options?: { stallMs?: number }): null | Response | { request: Request; release(): void };
 };

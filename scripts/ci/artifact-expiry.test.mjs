@@ -333,7 +333,7 @@ const contexts = {
 // ---------------------------------------------------------------------------
 
 describe("#1608 fast and smoke artifacts", () => {
-  const sevenDayJobs = ["fast_coverage", "fast_docker", "smoke", "smoke_webkit", "smoke_webkit_mobile", "smoke_local_only"];
+  const sevenDayJobs = ["fast_coverage", "smoke", "smoke_webkit", "smoke_webkit_mobile", "smoke_local_only"];
 
   it.each(sevenDayJobs)("%s keeps its artifacts for exactly 7 days", (job) => {
     expect(blocks.has(job), `${job} is not defined in .gitlab-ci.yml`).toBe(true);
@@ -342,10 +342,22 @@ describe("#1608 fast and smoke artifacts", () => {
     expect(expiryDays(expireIn), `${job} has expire_in: ${expireIn}`).toBe(7);
   });
 
-  // #1933: a `fast` shard's blob must outlive the 7-day reuse window by a day,
-  // so fast_coverage can still fetch it for a shard that stood on that run.
-  it("fast keeps its shard blobs for 8 days, one past the reuse window (#1933)", () => {
-    expect(expiryDays(artifactField("fast", readExpireIn))).toBe(8);
+  // #2128: `fast`'s shards and `fast_docker` are the chunk jobs in
+  // ci/chunks-jobs.yml. A chunk that writes a coverage blob keeps it 7 days
+  // (no reuse gate runs any more, so nothing needs 8); `fast_docker`'s
+  // evidence artifact and `fast`'s 8-day shard blobs have no chunk equivalent.
+  it("every coverage-writing chunk keeps its blob for exactly 7 days (#2128)", () => {
+    const text = readFileSync(new URL("../../ci/chunks-jobs.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+    const heads = [...text.matchAll(/^"(test:[^"]+)":[ \t]*$/gmu)];
+    const writers = heads
+      .map((match, index) => ({ name: match[1], body: text.slice(match.index, index + 1 < heads.length ? heads[index + 1].index : text.length) }))
+      .filter(({ body }) => /CHUNK_COVERAGE: "true"/u.test(body));
+    expect(writers.length).toBeGreaterThan(0);
+    for (const { name, body } of writers) {
+      const found = /^ {4}expire_in:\s*(.+?)\s*$/mu.exec(body);
+      expect(found, `${name} declares no artifacts expire_in`).not.toBeNull();
+      expect(expiryDays(stripComment(found[1])), `${name} has expire_in: ${found[1]}`).toBe(7);
+    }
   });
 });
 
@@ -359,7 +371,7 @@ describe("#1723 artifact keep times", () => {
     "7 days": [
       // #2063: a retry of a preview or hotfix/* push pipeline needs these for 7 days.
       "build_image_release", "hotfix_promotion_gate", "classify",
-      "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "screens_chromium", "integration", "acceptance",
+      "rig_chromium", "rig_firefox", "rig_webkit", "rig_webkit_phone", "film_webkit", "screens_chromium", "acceptance",
       "repair_journeys", "pocket_measure", "upgrade_cell", "upgrade_cell_two_hop", "supply_chain_source", "sidecar_images", "gitleaks",
     ],
     "3 days": [".build_launcher", "build_launcher_branch"],

@@ -20,6 +20,7 @@ import {
   type EnvOrbitRecord,
   type OidcSecretFileFacts,
 } from "./config-contract";
+// chunk-inputs: src/lib/__fixtures__/configure-check/*.json src/lib/__fixtures__/configure-check-edge/*.json
 import { readGolden } from "./__fixtures__/golden";
 
 // Cross-implementation parity: for identical fixtures, the TypeScript

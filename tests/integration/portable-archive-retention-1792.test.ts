@@ -72,6 +72,7 @@ type RetentionModule = {
   readArchiveRetentionSettings(actorUserId: string): Promise<Settings>;
 };
 const RETENTION_MODULE = "@/server/archive-retention";
+// chunk-inputs: src/server/archive-retention.ts
 const retention = async () => (await import(/* @vite-ignore */ RETENTION_MODULE)) as RetentionModule;
 
 /** An administrator to change the settings with: any fixture's admin. */

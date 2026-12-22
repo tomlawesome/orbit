@@ -100,6 +100,7 @@ async function run(entry: "pnpm" | "orbit", args: string[]): Promise<RunResult> 
   process.argv = entry === "pnpm" ? ["node", "src/db/rewrap-kek.ts", ...args] : ["node", "orbit", "rewrap-kek", ...args];
   resetDocumentConfigForTests();
   vi.resetModules();
+  // chunk-inputs: src/db/rewrap-kek.ts src/cli/orbit.ts
   await import(entry === "pnpm" ? "../db/rewrap-kek" : "./orbit");
   await until("the command to exit or close the database", () => exitCode !== undefined || process.exitCode !== undefined || state.calls.includes("closeDatabase"));
   for (let turn = 0; turn < 5; turn += 1) await nextTurn();
