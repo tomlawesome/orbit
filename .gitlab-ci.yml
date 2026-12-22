@@ -639,8 +639,8 @@ variables:
 # empty/expired cache -- costs exactly what every run cost before #946:
 # nothing here can fail the job on its own, only fall back to the unwarmed
 # download trivy would have done anyway. Both jobs have bash (the wrapper
-# needs it); scripts/trivy-db-retry.sh retries only a database-download
-# failure, three times.
+# needs it); scripts/trivy-db-retry.sh retries only a failed database or
+# refused layer download, three attempts in all.
 .trivy_db_warm: &trivy_db_warm |
   if [ ! -e "$TRIVY_CACHE_DIR/db/trivy.db" ]; then
     # --timeout 40m: a warm-up gets its own deadline, sized to the download,
@@ -2643,7 +2643,8 @@ sidecar_images:
               *) pull_target="$CI_IMAGE_CACHE_DOCKERHUB/library/$2" ;;
             esac
             echo "scanning $2 (pulled via $pull_target)"
-            trivy image \
+            # Retried only when the cache refuses a connection (#2127).
+            bash scripts/trivy-db-retry.sh trivy image \
               --cache-dir "$cache" \
               --skip-db-update \
               --skip-java-db-update \
