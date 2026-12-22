@@ -38,19 +38,19 @@ const CURL_STUB = [
   "  shift",
   "done",
   "printf 'curl\\x1f' >> \"$STUB_LOG\"; printf '%s\\x1f' \"${rec[@]}\" >> \"$STUB_LOG\"; printf '\\x1e' >> \"$STUB_LOG\"",
-  'if [ -n "${STUB_FAIL_URL:-}" ] && [[ "$url" == *"$STUB_FAIL_URL"* ]]; then echo "curl: (22) 404" >&2; exit 22; fi',
+  'for f in ${STUB_FAIL_URL:-}; do if [[ "$url" == *"$f"* ]]; then echo "curl: (22) STUB-CURL-ERROR for $url" >&2; exit 22; fi; done',
   'case "$url" in',
   '  *"/pipelines?sha="*) printf \'%s\' "${STUB_PIPELINES:-[]}" ;;',
   '  *"/pipelines/7/jobs"*) printf \'%s\' "${STUB_JOBS_7:-[]}" ;;',
   '  *"/pipelines/8/jobs"*) printf \'%s\' "${STUB_JOBS_8:-[]}" ;;',
-  '  *"/artifacts/"*".sig") case "$url" in *"/jobs/9002/"*) [ -z "$out" ] || printf \'%s\' "SIG $url" > "$out" ;; *) echo "curl: (22) 404" >&2; exit 22 ;; esac ;;',
-  '  *"/artifacts/"*) [ -z "$out" ] || printf \'%s\' "ARTIFACT $url" > "$out" ;;',
+  '  *"/artifacts/"*".sig") case "$url" in *"/jobs/9002/"*) [ -z "$out" ] || printf \'%s\' "SIG $url" > "$out" ;; *) echo "curl: (22) STUB-CURL-ERROR for $url" >&2; exit 22 ;; esac ;;',
+  '  *"/artifacts/"*) jid="${url#*/jobs/}"; jid="${jid%%/*}"; var="STUB_MANIFEST_$jid"; [ -z "$out" ] || printf \'%s\' "${!var:-ARTIFACT $url}" > "$out" ;;',
   "esac",
   "exit 0",
   "",
 ].join("\n");
 
-function run({ pipelines = [{ id: 7 }], jobs7 = [{ id: 9001, name: "record_image", status: "success" }, { id: 9002, name: "sign_evidence", status: "success" }], jobs8 = [], failUrl = "" } = {}) {
+function run({ pipelines = [{ id: 7 }], jobs7 = [{ id: 9001, name: "record_image", status: "success" }, { id: 9002, name: "sign_evidence", status: "success" }], jobs8 = [], failUrl = "", digest = "", manifests = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "fetch-manifest-"));
   const log = join(dir, "calls.log");
   writeFileSync(log, "");
@@ -61,7 +61,7 @@ function run({ pipelines = [{ id: 7 }], jobs7 = [{ id: 9001, name: "record_image
   const out = join(dir, "out");
   mkdirSync(out);
   const result = failOnProcessDeadline(
-    spawnSync("bash", [script, COMMIT, out, header], {
+    spawnSync("bash", [script, COMMIT, out, header, ...(digest ? [digest] : [])], {
       encoding: "utf8",
       env: {
         PATH: `${dir}:${process.env.PATH}`,
@@ -72,6 +72,7 @@ function run({ pipelines = [{ id: 7 }], jobs7 = [{ id: 9001, name: "record_image
         STUB_JOBS_7: JSON.stringify(jobs7),
         STUB_JOBS_8: JSON.stringify(jobs8),
         STUB_FAIL_URL: failUrl,
+        ...Object.fromEntries(Object.entries(manifests).map(([id, body]) => [`STUB_MANIFEST_${id}`, body])),
       },
       ...processGuard(),
     }),
@@ -145,5 +146,89 @@ describe("scripts/ci/fetch-tested-manifest.sh (#2066)", () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr).not.toMatch(/No such file/u);
     expect(result.stderr).toContain(COMMIT);
+  });
+
+  /*
+   * #2127: a GitLab read failure is named, never called a missing job. The stub's
+   * failing curl writes "STUB-CURL-ERROR for <url>" to stderr, as real curl
+   * does with --show-error.
+   */
+  const MISSING = "no successful record_image job";
+  const TOKEN = "TEST-JOB-TOKEN-NOT-REAL";
+  const GOOD_JOBS_7 = [{ id: 9001, name: "record_image", status: "success" }, { id: 9002, name: "sign_evidence", status: "success" }];
+  const manifestWith = (digest) => JSON.stringify({ image: { digest } });
+
+  it("names the pipeline list as unreadable when it cannot be read, never a missing job", () => {
+    const { result, out } = run({ failUrl: "/pipelines?sha=" });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(`could not list the pipelines of the tested commit ${COMMIT}`);
+    expect(result.stderr).not.toContain(MISSING);
+    expect(existsSync(join(out, "orbit-release-manifest.json"))).toBe(false);
+  });
+
+  it("still succeeds when one pipeline's job list cannot be read but another pipeline matches", () => {
+    const { result, urls } = run({ pipelines: [{ id: 8 }, { id: 7 }], failUrl: "/pipelines/8/jobs" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(urls).toContain("https://gitlab.example.test/api/v4/projects/49/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json");
+  });
+
+  it("names the pipeline whose job list cannot be read, and the commit, when no other pipeline matches", () => {
+    const { result } = run({ pipelines: [{ id: 7 }], failUrl: "/pipelines/7/jobs" });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("could not read the jobs of pipeline 7");
+    expect(result.stderr).toContain(COMMIT);
+    expect(result.stderr).not.toContain(MISSING);
+  });
+
+  it("names the unreadable pipeline when another pipeline was read and held no job", () => {
+    const { result } = run({ pipelines: [{ id: 8 }, { id: 7 }], jobs7: [{ id: 1, name: "fast", status: "success" }], failUrl: "/pipelines/8/jobs" });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("could not read the jobs of pipeline 8");
+    expect(result.stderr).not.toContain(MISSING);
+  });
+
+  it("names every pipeline whose job list cannot be read when two fail", () => {
+    const { result } = run({ pipelines: [{ id: 8 }, { id: 7 }], failUrl: "/pipelines/8/jobs /pipelines/7/jobs" });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("pipeline 8");
+    expect(result.stderr).toContain("pipeline 7");
+    expect(result.stderr).toContain("could not read the jobs of pipeline");
+    expect(result.stderr).toContain(COMMIT);
+    expect(result.stderr).not.toContain(MISSING);
+  });
+
+  it("with an expected digest, names the unreadable pipeline when another was skipped by digest", () => {
+    const { result } = run({
+      pipelines: [{ id: 8 }, { id: 7 }],
+      jobs8: [{ id: 9101, name: "record_image", status: "success" }, { id: 9102, name: "sign_evidence", status: "success" }],
+      manifests: { 9101: manifestWith("sha256:other") },
+      failUrl: "/pipelines/7/jobs",
+      digest: "sha256:wanted",
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("could not read the jobs of pipeline 7");
+    expect(result.stderr).not.toContain(MISSING);
+  });
+
+  it("keeps the missing-job message when every list was read and none holds the job", () => {
+    const { result } = run({ pipelines: [{ id: 8 }, { id: 7 }], jobs7: [{ id: 1, name: "fast", status: "success" }] });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(MISSING);
+    expect(result.stderr).toContain(COMMIT);
+    expect(result.stderr).not.toContain("could not read");
+    expect(result.stderr).not.toContain("could not list");
+  });
+
+  it.each([
+    ["pipeline list", "/pipelines?sha="],
+    ["job list", "/pipelines/7/jobs"],
+    ["manifest download", "/jobs/9001/artifacts/.orbit-supply-chain/orbit-release-manifest.json"],
+    [".sig download", "/jobs/9002/artifacts/.orbit-supply-chain/orbit-release-manifest.json.sig"],
+  ])("shows curl's own error on stderr when the %s fails, and never the credential", (_kind, failUrl) => {
+    const { result } = run({ jobs7: GOOD_JOBS_7, failUrl });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(`STUB-CURL-ERROR for https://gitlab.example.test/api/v4/projects/49${failUrl}`);
+    expect(result.stdout).not.toContain(TOKEN);
+    expect(result.stderr).not.toContain(TOKEN);
   });
 });
