@@ -1225,6 +1225,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-06 · !1564 · fast_checks (job 78984) · hit its 10-minute limit inside svelte-check (SIGTERM). Retried as job 79085. Evidence for the 24a condition on #2039 (limits reassessed if tests keep failing under them). First sighting.
 - 2026-12-19 · preview push e05113d94 · pipeline 7825 / fast_checks (job 93464) · hit its 10-minute limit inside svelte-check (SIGTERM) on a busy runner; the same check took 333 s in preview pipeline 7814 on near-identical code. Retried as job 93745. Second sighting.
+- 2026-12-22 · preview push 8064453ff · pipeline 8139 / fast_checks (job 97312, retried as 97376) · hit its 10-minute limit inside svelte-check (SIGTERM) on a crowded runner (load 38 to 45 on 32 cores); the same tree took 283 s in job 96327. Third sighting: the limit is due the reassessment #2039 asked for.
 
 ## tests/unit/pocket-inbox.test.mjs "review & amend"
 
@@ -1356,6 +1357,7 @@ timeout on this one case rather than a global raise.
 ## tests/integration/forced-reset-after-refusal-1881.test.ts (`test:integration:auth`)
 
 - 2026-12-22 · !1636 8e9da234a · pipeline 8083 / test:integration:auth (job 96166, retried as 96278) · several cases hit their 15 s limit on a loaded runner; no assertion failed. First sighting.
+- 2026-12-22 · preview push 8064453ff · pipeline 8139 / test:integration:auth (job 97304) · "clears the mark and signs the person in" hit its 15 s limit, as did sign-in-hold-1901 "wrong passwords past the door's free attempts"; the other 285 passed. The same tree passed in pipeline 8124.
 
 ## launcher TestLive_InstallHealthyEndpointThenRemove (`launcher_install_compat`)
 
