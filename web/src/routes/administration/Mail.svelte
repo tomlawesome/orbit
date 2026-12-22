@@ -286,10 +286,10 @@
         {:else}<span class="ad-dot"></span><span>Sending as {sending.senderAddress || sending.sendsAs}. {sending.lastSent ? `Last sent ${agoLong(sending.lastSent.at, view.now)}` : "Nothing sent yet"}.</span>{/if}
       </p>
       {#if skipped && !sending.configured}
-        <p class="ad-say"><span class="ad-dot ad-warn"></span><span>The SMTP lines in .env-orbit couldn’t be copied: {skipped.reason === "key_unavailable" ? "the encryption key couldn’t be read" : "they are incomplete or unusable"}. Set sending up here. <a class="ad-inline" href={SENDING_HOW_HREF} target="_blank" rel="noopener">How ↗</a></span></p>
+        <p class="ad-say"><span class="ad-dot ad-warn"></span><span>The SMTP lines in .env-orbit couldn’t be copied: {skipped.reason === "key_unavailable" ? "the encryption key couldn’t be read" : "they are incomplete or unusable"}. Set sending up here. <a class="ad-inline" href={SENDING_HOW_HREF} target="_blank" rel="noopener noreferrer">How ↗</a></span></p>
       {/if}
       {#if sending.configured && sending.source === "imported"}
-        <p class="ad-say"><span class="ad-dot ad-off"></span><span>These settings were copied from .env-orbit{sending.setAt ? ` on ${dayLong(sending.setAt)}` : ""}. The SMTP lines in that file can go now. <a class="ad-inline" href={SENDING_HOW_HREF.replace("#outgoing-mail", "#moving-off-the-smtp-lines")} target="_blank" rel="noopener">How ↗</a></span></p>
+        <p class="ad-say"><span class="ad-dot ad-off"></span><span>These settings were copied from .env-orbit{sending.setAt ? ` on ${dayLong(sending.setAt)}` : ""}. The SMTP lines in that file can go now. <a class="ad-inline" href={SENDING_HOW_HREF.replace("#outgoing-mail", "#moving-off-the-smtp-lines")} target="_blank" rel="noopener noreferrer">How ↗</a></span></p>
       {/if}
       <div class="ad-btns">
         {#if chosen}<button class="ad-btn" type="button" aria-busy={s.busy("test-relay")} onclick={() => test("relay", "sending")}>test outgoing mail</button>{/if}

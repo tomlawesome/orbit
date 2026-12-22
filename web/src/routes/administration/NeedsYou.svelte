@@ -36,7 +36,7 @@
         </span>
         {#if row.hide && s.form !== "hide"}<button class="ad-link ad-quiet" id="ad-act-hide" type="button" onclick={() => s.open("hide")}>hide</button>{/if}
         {#if row.href}
-          <a class="ad-btn ad-main" href={row.href} target="_blank" rel="noopener">{row.words}</a>
+          <a class="ad-btn ad-main" href={row.href} target="_blank" rel="noopener noreferrer">{row.words}</a>
         {:else if row.repair}
           <button class="ad-btn ad-main" type="button" aria-expanded={repairing} onclick={() => { repairing = !repairing; }}>{repairing ? "close" : row.words}</button>
         {:else if row.reread}

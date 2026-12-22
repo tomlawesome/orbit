@@ -76,7 +76,7 @@
                what={limit.overrideBytes === null ? "The default" : `Set by an admin. The default is ${megabytes(limit.defaultBytes)}.`}
                draft={() => ({ size: Math.round(limit.maxBytes / 1048576) })}>
         <SizeForm id="up" key="uploadLimit" label="Largest document, in MB" {limit} set={setUploadLimit} more="Documents already kept are unaffected. Mail has its own limit, under Mail.">
-          <p>If something sits in front of Orbit, such as a reverse proxy, it must allow files this big too. <a class="ad-inline" href={INSTALL_HREF} target="_blank" rel="noopener">The install guide says how ↗</a></p>
+          <p>If something sits in front of Orbit, such as a reverse proxy, it must allow files this big too. <a class="ad-inline" href={INSTALL_HREF} target="_blank" rel="noopener noreferrer">The install guide says how ↗</a></p>
         </SizeForm>
       </Setting>
       <Said place="up" />
