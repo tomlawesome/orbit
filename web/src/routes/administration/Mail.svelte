@@ -138,6 +138,13 @@
   /* Beside what else the mailbox's details hold, or on its own while there are none or it can't be read: that is never said inside a fold. */
   const apart = $derived(view.failed.mailLimit || view.failed.relay || mailbox?.configured === false);
 
+  /** When the mailbox was last verified: the time kept is the last good one's, never a failure's. @param {{ verifiedAt: string | null, verificationState: string }} box */
+  const verified = ({ verifiedAt, verificationState }) => {
+    const on = verifiedAt && lately(verifiedAt);
+    if (verificationState === "failed") return on ? `failed, last worked ${on}` : "failed";
+    return on ? `${on}, worked` : "never";
+  };
+
   /** The rows a build without a live mailbox still says of itself. */
   const known = $derived(/** @type {Record<string, string>} */ (Object.fromEntries((view.relay ?? []).map(([label, value]) => [label, value]))));
   const round = $derived(known["address generation"]?.replace(" · ", ", "));
@@ -251,7 +258,7 @@
         {@render kv("Password set by", mailbox.hasPassword && mailbox.credentialSetAt ? `${mailbox.credentialSetBy ? `${firstName(mailbox.credentialSetBy)}, ` : ""}${dayLong(mailbox.credentialSetAt)}` : "not set")}
         {#if round}{@render kv("Address round", round)}{/if}
         {#if kept}{@render kv("Unreviewed mail is kept", kept)}{/if}
-        {@render kv("Last verified", mailbox.verifiedAt ? `${lately(mailbox.verifiedAt)}, ${mailbox.verificationState === "failed" ? "failed" : "worked"}` : "never")}
+        {@render kv("Last verified", verified(mailbox))}
         {@render kv("Last test", lastTest("mailbox"))}
         {#if !apart}{@render largest()}{/if}
       </Fold>

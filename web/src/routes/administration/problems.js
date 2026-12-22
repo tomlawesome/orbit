@@ -72,14 +72,14 @@ const listed = (words) => (words.length < 2 ? words.join("") : `${words.slice(0,
 /**
  * When something stopped, in the reader's own zone: "09:40" today, and with
  * its day before that ("21 December, 09:40"). `on` is a sentence's way of it.
- * @typedef {{ today: boolean, since: string, on: string }} When
+ * @typedef {{ since: string, on: string }} When
  * @param {string} iso @param {string} now @returns {When}
  */
 function whenOf(iso, now) {
   const zone = localZone(), clock = clockOf(iso, zone), day = dayMonthLong(iso, zone);
   const date = (/** @type {string} */ at) => new Date(at).toLocaleDateString("en-CA", { timeZone: zone });
   const today = date(iso) === date(now);
-  return { today, since: today ? clock : `${day}, ${clock}`, on: today ? `at ${clock}` : `on ${day} at ${clock}` };
+  return { since: today ? clock : `${day}, ${clock}`, on: today ? `at ${clock}` : `on ${day} at ${clock}` };
 }
 
 /** The services by their plain names, in the order they are drawn. */
@@ -339,7 +339,7 @@ function mailSummary(view) {
   if (view.failed.relay) return "Mailbox can’t be shown";
   const stopped = sendingStopped(view), uncollected = collectingStopped(view);
   for (const [half, what] of /** @type {const} */ ([[stopped, "Not sending"], [uncollected, "Not collecting"]])) {
-    if (half) return !half.at ? what : half.at.today ? `${what} since ${half.at.since}` : `Stopped ${half.at.since}`;
+    if (half) return half.at ? `${what} since ${half.at.since}` : what;
   }
   if (!view.sending?.configured) return "Not set up";
   if (!view.mailbox?.configured) return "Sending works. No mailbox set up";
