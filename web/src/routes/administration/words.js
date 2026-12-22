@@ -6,14 +6,13 @@
 import { constellationPlanetsOf, ringDotsOf } from "$lib/data/chart.js";
 import { wordsOf } from "$lib/data/workspace.js";
 
-import { ago, agoLong, dayMonth, localZone, plural } from "$lib/format.js";
+import { ago, agoLong, dayMonth, dayMonthLong, localZone, plural } from "$lib/format.js";
 
 /** A setup link's last day, day and month only. @param {?string} iso */
 export const lapsesShort = (iso) => (iso ? dayMonth(iso) : "never");
 
 /** "28 December": a day as a sentence says it, on this device's calendar. @param {string} iso */
-export const dayLong = (iso) =>
-  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: localZone() });
+export const dayLong = (iso) => dayMonthLong(iso, localZone());
 
 /** The name somebody is spoken of by. @param {string} name */
 export const firstName = (name) => name.trim().split(/\s+/)[0] || name;
