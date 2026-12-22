@@ -183,7 +183,7 @@ services:
   # separate, deliberate step -- see the one-shot model pull helper below.
   orbit-ollama:
     container_name: orbit-ollama
-    image: ollama/ollama:0.40.24@sha256:cd4174979a363dc57d8043919fefd71baaaffde0f5fbfb6c42f041195089c314
+    image: ollama/ollama:0.40.25@sha256:151985a4d3005beb98698707ed1b55f71b891cf339c8af3e8917e63e52694931
     profiles: ["ai"]
     restart: unless-stopped
     environment:
@@ -242,7 +242,7 @@ services:
     # length of the download only, writes to the volume, and stops. Deliberately
     # no container_name, and restart "no": a one-shot `run` container must not
     # claim a name a long-lived service could want, nor come back by itself.
-    image: ollama/ollama:0.40.24@sha256:cd4174979a363dc57d8043919fefd71baaaffde0f5fbfb6c42f041195089c314
+    image: ollama/ollama:0.40.25@sha256:151985a4d3005beb98698707ed1b55f71b891cf339c8af3e8917e63e52694931
     profiles: ["ai-model-pull"]
     restart: "no"
     environment:
