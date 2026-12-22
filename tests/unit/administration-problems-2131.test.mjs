@@ -4,6 +4,8 @@
  * block, its rows, their order, and red against amber. Red is something that
  * cannot wait; amber can.
  */
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { themePreferenceUpdateSchema } from "../../src/lib/preferences.ts";
 import { NOW, SCENES } from "../support/administration-answers.mjs";
@@ -130,6 +132,28 @@ describe("every link that opens an outside site withholds the opener and the ref
     expect(link.tagName).toBe("A");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(outsideRel(link)).toEqual(["noopener", "noreferrer"]);
+  });
+});
+
+describe("no page in web/src sends another site the instance's address (W-W15)", () => {
+  // chunk-inputs: web/src/**
+  const root = path.resolve(import.meta.dirname, "../../web/src");
+  const anchors = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".svelte")).flatMap((name) =>
+    [...readFileSync(path.join(root, name), "utf8").matchAll(/<a\b(?:[^>{]|\{[^}]*\})*>/gu)].map(([tag]) => ({ name, tag })));
+  const rel = (tag) => (/\brel="([^"]*)"/u.exec(tag)?.[1] ?? "").split(/\s+/u);
+  const newTab = anchors.filter(({ tag }) => /\starget=(?!"_self")/u.test(tag));
+  /* Marked external, or a written-out address: a path of Orbit's own ("/…") is not another site. */
+  const outside = anchors.filter(({ tag }) => (rel(tag).includes("external") && !/\bhref="\//u.test(tag)) || /\bhref=["'{`]+https?:/u.test(tag));
+
+  it("finds the links it is about", () => {
+    expect(newTab.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(outside.map(({ name }) => name))).toEqual(new Set(["routes/about/+page.svelte", "routes/about/Credit.svelte"]));
+  });
+  it("every link that opens a new tab carries noopener and noreferrer", () => {
+    expect(newTab.filter(({ tag }) => !rel(tag).includes("noopener") || !rel(tag).includes("noreferrer"))).toEqual([]);
+  });
+  it("every link to another site in the same tab carries noreferrer", () => {
+    expect(outside.filter(({ tag }) => !rel(tag).includes("noreferrer"))).toEqual([]);
   });
 });
 
