@@ -1773,8 +1773,10 @@ classify:
   - *not_scheduled
   - when: on_success
 
+# In `classify`, not the template's `.pre`: on a promotion it waits, by stage,
+# for release_readiness, so no chunk starts before that has passed (#1860).
 chunks:plan:
-  stage: .pre
+  stage: classify
   tags: [light]
   rules: *chunks_rules
 

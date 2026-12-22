@@ -126,6 +126,7 @@ const slug = (name) => name.replace(/[^a-z0-9]+/g, "-");
 // An import statement at the start of a line, not the text inside a string.
 const usesNodeTest = (f) => /^\s*import\b[^;]*?\bfrom\s+["']node:test["']/m.test(read(f));
 const servesWebBuild = (f) => read(f).includes("web/build/index.js");
+const runsCosign = (f) => read(f).includes("process.env.ORBIT_COSIGN");
 
 const plans = chunks.map((c) => {
   const files = matching(c.tests, allTests).sort();
@@ -148,7 +149,7 @@ const plans = chunks.map((c) => {
     nodeTest,
     vitest,
     coverage: kind === "node" && vitest.length > 0,
-    cosign: c.tools.includes("cosign"),
+    cosign: kind === "node" && files.some(runsCosign),
     webBuild: kind === "integration" && vitest.some(servesWebBuild),
     greenmail: files.includes("scripts/greenmail-roots.test.mjs"),
   };
