@@ -147,14 +147,16 @@ describe("the rule is documented (#1720)", () => {
     expect(Math.abs(at1720 - at113), "the #1720 note sits beside the #113 rule").toBeLessThan(3000);
   });
 
-  it("in docs/releasing.md: a batch merge request runs the static checks and the test:node chunks (#1776, #2128)", () => {
+  it("in docs/releasing.md: a batch merge request runs the static checks and the tests whose inputs changed (#1776, #2128)", () => {
     const page = readFileSync(new URL("../../docs/releasing.md", import.meta.url), "utf8");
     const doc = page.replace(/\s+/gu, " ");
     expect(doc).toMatch(/#1720/u);
     expect(doc).toMatch(/#1776/u);
     // Only the bullet about batch merge requests counts: the page names the chunks elsewhere too.
     const [bullet = ""] = /^- A merge request into `batch-a` or `batch-b` runs .*\n(?: {2}.*\n)*/mu.exec(page) ?? [];
-    expect(bullet.replace(/\s+/gu, " ")).toContain("every `test:node:*` chunk except `test:node:docker`, with the `classify` job they need");
+    // Step 3: chunks of every kind run there when their inputs changed, in chunks:run's child pipeline.
+    expect(bullet.replace(/\s+/gu, " ")).toMatch(/the tests whose inputs changed \(`chunks:plan`, `chunks:run`, `fast_coverage`; #2128\), with the `classify` job they need/u);
+    expect(bullet, "no chunk is a job of the main pipeline").not.toMatch(/`test:(node|integration)/u);
     expect(bullet, "the `fast` job is gone").not.toContain("`fast`");
     expect(doc).toMatch(/`batch-a`/u);
     expect(doc).toMatch(/`batch-b`/u);

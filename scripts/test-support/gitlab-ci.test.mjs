@@ -79,7 +79,8 @@ describe("the real .gitlab-ci.yml", () => {
     const blocks = jobBlocks(chunkJobsText());
     const names = [...readFileSync(CHUNKS_JOBS_PATH, "utf8").matchAll(/^"(test:[^"]+)":$/gmu)].map((match) => match[1]);
     expect(names.length).toBeGreaterThan(20);
-    expect(jobNamesOf(chunkJobsText())).toEqual(names);
+    // chunks:kit is the chunks template's own job, given a runner tag there; it is not a chunk.
+    expect(jobNamesOf(chunkJobsText())).toEqual(["chunks:kit", ...names]);
     for (const name of names) {
       expect(blocks.get(name), name).toMatch(/^ {2}extends: \.chunk_(node|docker|integration)$/mu);
     }

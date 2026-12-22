@@ -228,8 +228,22 @@ describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", (
     }
   });
 
-  it("every job that skips has the skip snippet as the first entry of its script, before any reuse_evidence line", () => {
-    for (const name of skipping()) {
+  // #2128 step 3: these two carry no skip line. chunks:plan's script is the shared chunks
+  // template's, chunks:run is a trigger and has no script, and on a hotfix push the chunks'
+  // green records do the skipping: a chunk the hotfix branch proved does not run again.
+  const SKIPPED_BY_RECORDS = ["chunks:plan", "chunks:run"];
+
+  it("chunks:plan and chunks:run start on the push with no skip line or script of their own", () => {
+    for (const name of SKIPPED_BY_RECORDS) {
+      expect(skipping(), name).toContain(name);
+      const code = jobBlock(name, ci).split("\n").filter((line) => !/^\s*#/u.test(line)).join("\n");
+      expect(code, name).not.toMatch(/HOTFIX_PROMOTED|hotfix_promoted_skip/u);
+      expect(code, name).not.toMatch(/^ {2}(before_script|script|extends):/mu);
+    }
+  });
+
+  it("every other job that skips has the skip snippet as the first entry of its script, before any reuse_evidence line", () => {
+    for (const name of skipping().filter((job) => !SKIPPED_BY_RECORDS.includes(job))) {
       const entries = scriptEntries(name);
       expect(entries, `${name} has a script (own or extended)`).not.toBeNull();
       expect(entries[0], `${name}: first script entry`).toMatch(/HOTFIX_PROMOTED/u);

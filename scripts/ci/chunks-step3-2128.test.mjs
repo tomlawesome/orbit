@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { BATCH_EVENTS, OTHER_EVENTS, pipelineOf, verdictOf } from "../test-support/ci-simulate.mjs";
-import { chunkJobsText, effectiveRules, includesOf, jobBlocks, jobNamesOf, readCi } from "../test-support/gitlab-ci.mjs";
-import { readChunks } from "../test-support/chunks-manifest.mjs";
+import { chunkJobsText, effectiveRules, includesOf, jobBlocks, jobNamesOf, readCi, stagesOf } from "../test-support/gitlab-ci.mjs";
+import { patternsSelect, readChunks } from "../test-support/chunks-manifest.mjs";
 import { inputsVariable, variableSuffix } from "./job-inputs.mjs";
 import { evidenceSlug, run as lookup } from "./reuse-lookup.mjs";
 
@@ -21,7 +21,8 @@ import { evidenceSlug, run as lookup } from "./reuse-lookup.mjs";
  * say about it (the include, the commit, the !reference) and what its rules do.
  * The chunks guard (point 10) needs the downloaded tool and is not tested here.
  *
- * Point numbers are those of the specification. A test whose name starts with
+ * Point numbers are those of the specification and its amendment (11, 17, 23).
+ * Point 24, the generator's CHUNK_COSIGN, is held in chunks-jobs.test.mjs. A test whose name starts with
  * "guard:" holds behaviour that already holds and must stay.
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -181,7 +182,10 @@ describe("B. the chunk jobs in ci/chunks-jobs.yml (points 4 to 7)", () => {
   it("6: no `rules`, no `.chunk_rules`, no lane or hotfix gate, no reuse gate or evidence line in the jobs file", () => {
     expect(jobsCode).not.toMatch(/^\s*rules:/mu);
     expect(jobBlocksOf.has(".chunk_rules")).toBe(false);
-    expect(jobsCode).not.toMatch(/chunk_rules|chunk_gate|reuse_gate|reuse_evidence|reuse-gate|reuse-evidence/u);
+    // A chunk's file list names test files such as reuse-gate.test.mjs: those lines run no gate.
+    const commands = jobsCode.split("\n").filter((line) => !/^\s*[\w./-]+\.test\.(?:mjs|js|ts)$/u.test(line)).join("\n");
+    expect(commands).toMatch(/pnpm exec vitest run/u);
+    expect(commands).not.toMatch(/chunk_rules|chunk_gate|reuse_gate|reuse_evidence|reuse-gate|reuse-evidence/u);
   });
 
   it.each(["ORBIT_LANE", "HOTFIX_PROMOTED", "ORBIT_SYSTEM", "ORBIT_INTEGRATION", "ORBIT_REUSE"])("6: no chunk job reads %s", (variable) => {
@@ -226,6 +230,25 @@ describe("C. chunks:plan and chunks:run (points 11 to 14)", () => {
     const plan = ciBlocks.get("chunks:plan");
     expect(plan, "chunks:plan in .gitlab-ci.yml").toBeDefined();
     expect(topValue(plan, "tags")?.replaceAll(/\s/gu, "")).toBe("[light]");
+  });
+
+  // Amended: by stage, so that on a promotion nothing long starts before release_readiness has passed (#1860).
+  it("11: chunks:plan is in the `classify` stage, after release_readiness's, and no `needs` lets it start sooner", () => {
+    const stages = stagesOf(ciText);
+    expect(topValue(ciBlocks.get("chunks:plan"), "stage")).toBe("classify");
+    const readiness = ciBlocks.get("release_readiness");
+    expect(stages.indexOf(topValue(readiness, "stage"))).toBeGreaterThan(-1);
+    expect(stages.indexOf(topValue(readiness, "stage"))).toBeLessThan(stages.indexOf("classify"));
+    // A job that may fail, or that waits for a person, would hold nothing back.
+    expect(codeOf(readiness)).not.toMatch(/allow_failure:\s*(true|\{)|^ {4}\s*exit_codes:/mu);
+    expect(verdictFor(OTHER_EVENTS.mrIntoPreview, "release_readiness")).toBe("run");
+    expect(keysOf(ciBlocks.get("chunks:plan"))).not.toContain("needs");
+  });
+
+  it("11: chunks:run keeps the template's `needs`, so it waits for chunks:plan and not for classify", () => {
+    const run = ciBlocks.get("chunks:run");
+    expect(keysOf(run)).not.toContain("needs");
+    expect(stagesOf(ciText).indexOf(topValue(run, "stage"))).toBeGreaterThanOrEqual(stagesOf(ciText).indexOf("classify"));
   });
 
   it("12: both jobs carry rules of their own in .gitlab-ci.yml", () => {
@@ -447,12 +470,33 @@ describe("D. fast_coverage (points 16 and 17)", () => {
     expect(line).not.toMatch(/\|\||;|\|\s*true/u);
   });
 
+  // Every line that gives the tool a version or a hash other than by `!reference` to the
+  // template's own value, and every bare 64-hex string (an image digest follows a colon).
+  const literalPins = (text) =>
+    text.split("\n").filter((line) => {
+      const pin = /\b(CHUNKS_VERSION|CHUNKS_SHA256)["']?(?::\s|=)/u.exec(line)?.[1];
+      const reference = new RegExp(`^\\s*${pin}: !reference \\[\\.chunks-tool, variables, ${pin}\\]\\s*$`, "u");
+      return (pin !== undefined && !reference.test(line)) || /(?<![\w:])[0-9a-f]{64}(?!\w)/u.test(line);
+    });
+
   it("17: the tool comes from the template's own download steps, by !reference or extends, and its version and hash are not written a second time", () => {
     expect(code).toMatch(/\.chunks-tool/u);
-    for (const text of [ciCode, jobsCode]) {
-      expect(text).not.toMatch(/CHUNKS_SHA256\s*(:\s|=)|CHUNKS_VERSION\s*(:\s|=)/u);
-      expect(text).not.toMatch(/(?<![\w:])[0-9a-f]{64}(?![\w])/u);
-    }
+    expect(literalPins(ciCode)).toEqual([]);
+    expect(literalPins(jobsCode)).toEqual([]);
+    // The `!reference` form is allowed in fast_coverage, which runs the tool, and nowhere else.
+    expect(`${ciCode.replace(codeOf(block), "")}\n${jobsCode}`).not.toMatch(/CHUNKS_(VERSION|SHA256)\b/u);
+  });
+
+  it.each([
+    '    CHUNKS_VERSION: "0.1.0"',
+    "    CHUNKS_VERSION: 0.1.0",
+    `    CHUNKS_SHA256: "${"ab".repeat(32)}"`,
+    `    SOME_OTHER_NAME: ${"ab".repeat(32)}`,
+    "    - export CHUNKS_VERSION=0.1.0",
+    "    CHUNKS_VERSION: !reference [.somewhere-else, variables, CHUNKS_VERSION]",
+    "    CHUNKS_VERSION: !reference [.chunks-tool, variables, CHUNKS_SHA256]",
+  ])("17: a value written a second time is refused: %s", (line) => {
+    expect(literalPins(`job:\n  variables:\n${line}\n`)).toEqual([line]);
   });
 
   it("17: after its gates, it plans, then checks the blobs, and only then installs, merges and checks the floors", () => {
@@ -504,6 +548,59 @@ describe("E. waits for tests go through fast_coverage and fast_checks only (poin
       }
     });
   }
+});
+
+/* ---- Tool versions and the pinned tools (point 23) --------------------------- */
+
+describe("23: no tool version is read from the repository; the pins are covered as files", () => {
+  const manifestText = readFileSync(join(ROOT, "ci/chunks-manifest.yml"), "utf8");
+  const manifestChunks = readChunks(manifestText);
+  // `tool_commands:` as [tool, command] pairs.
+  const toolCommands = (text) =>
+    (/^tool_commands:[ \t]*(?:#.*)?\n((?:[ \t]+.*\n|\n)*)/mu.exec(text)?.[1] ?? "")
+      .split("\n")
+      .filter((line) => line.trim() !== "" && !isComment(line))
+      .map((line) => {
+        const entry = /^ {2}"?([^":\s]+)"?:\s+(\S.*)$/u.exec(line);
+        if (!entry) throw new Error(`tool_commands: cannot read ${line}`);
+        return [entry[1], entry[2]];
+      });
+  const listed = spawnSync("git", ["-C", ROOT, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const tracked = listed.stdout.split("\0").filter(Boolean);
+  // The names a command may reach a tracked file by: its path, or its own name after a `cd`.
+  const names = new Set(tracked.flatMap((file) => [file, ...(/\w\.\w+$/u.test(file) ? [file.split("/").at(-1)] : [])]));
+  const filesNamed = (command) => (command.match(/[\w@.+/-]+/gu) ?? []).filter((word) => names.has(word) || names.has(word.replace(/^(\.?\/)+/u, "")));
+
+  it("no tool command names a tracked file or package.json", () => {
+    expect(listed.status, listed.stderr).toBe(0);
+    expect(tracked).toContain("package.json");
+    const commands = toolCommands(manifestText);
+    expect(commands.length).toBeGreaterThan(0);
+    for (const [tool, command] of commands) {
+      expect(filesNamed(command), `${tool}: ${command}`).toEqual([]);
+      expect(command, tool).not.toContain("package.json");
+    }
+  });
+
+  it.each([
+    `node -p "require('./package.json').packageManager"`,
+    "sed -n 's/^VERSION=//p' scripts/ci/ensure-cosign.sh",
+    "cd scripts/ci && bash ensure-cosign.sh --version",
+  ])("a command that reads the checkout is seen: %s", (command) => {
+    expect(filesNamed(command)).toHaveLength(1);
+  });
+
+  it("every chunk lists package.json, or `**`", () => {
+    expect(manifestChunks.size).toBeGreaterThan(20);
+    const without = [...manifestChunks].filter(([, { inputs }]) => !inputs.includes("package.json") && !inputs.includes("**")).map(([name]) => name);
+    expect(without).toEqual([]);
+  });
+
+  it("every chunk that runs the real cosign lists scripts/ci/ensure-cosign.sh, itself or through a folder", () => {
+    const users = [...jobBlocksOf].filter(([, block]) => /^ {4}CHUNK_COSIGN: "true"$/mu.test(block)).map(([name]) => name);
+    expect(users.length).toBeGreaterThan(0);
+    for (const name of users) expect(patternsSelect(manifestChunks.get(name)?.inputs ?? [], "scripts/ci/ensure-cosign.sh"), name).toBe(true);
+  });
 });
 
 /* ---- F. the old reuse lookup (point 22) ------------------------------------- */

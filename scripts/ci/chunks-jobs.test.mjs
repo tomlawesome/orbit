@@ -32,7 +32,7 @@ ${chunks
       paths: [${c.tests.map((t) => `"${t}"`).join(", ")}]
     inputs:
       paths: []
-${c.uses ? `    uses: [${c.uses.map((u) => `"${u}"`).join(", ")}]\n` : ""}    tools: [node]
+${c.uses ? `    uses: [${c.uses.map((u) => `"${u}"`).join(", ")}]\n` : ""}    tools: [${(c.tools ?? ["node"]).join(", ")}]
     release: ${c.release ?? true}
 ${c.always === undefined ? "" : `    always: ${c.always}\n`}`,
   )
@@ -116,7 +116,7 @@ function topLevel(text) {
   const lines = text.split("\n");
   let cur = null;
   for (const line of lines) {
-    const m = /^("(?:[^"\\]|\\.)*"|[^\s#"][^:]*):/.exec(line);
+    const m = /^("(?:[^"\\]|\\.)*"|[^\s#"].*?):(?=\s|$)/.exec(line);
     if (m) {
       const name = m[1].startsWith('"') ? JSON.parse(m[1]) : m[1];
       cur = { name, text: line };
@@ -125,7 +125,10 @@ function topLevel(text) {
   }
   return out;
 }
-const jobs = (text) => topLevel(text).filter((k) => !k.name.startsWith(".") && !RESERVED.has(k.name));
+// `chunks:kit` is the chunks template's own job (#2128 step 3, point 7: this file only gives it a runner tag), not a chunk.
+const HELPER = "chunks:kit";
+const allJobs = (text) => topLevel(text).filter((k) => !k.name.startsWith(".") && !RESERVED.has(k.name));
+const jobs = (text) => allJobs(text).filter((k) => k.name !== HELPER);
 const jobOf = (text, name) => jobs(text).find((j) => j.name === name);
 
 afterAll(() => {
@@ -136,6 +139,7 @@ describe("1. one job per chunk", () => {
   it("names the jobs exactly as the chunks, in manifest order, and has no others", () => {
     const { text } = generate();
     expect(jobs(text).map((j) => j.name)).toEqual(DEFAULT_CHUNKS.map((c) => c.name));
+    expect(allJobs(text).map((j) => j.name)).toEqual([HELPER, ...DEFAULT_CHUNKS.map((c) => c.name)]);
   });
   it("follows the manifest order when it is not alphabetical", () => {
     const chunks = [...DEFAULT_CHUNKS].reverse().map((c) => ({ ...c, uses: undefined }));
@@ -484,6 +488,35 @@ describe("8. coverage files are kept 30 days (step 3, point 8)", () => {
   it("the integration chunk writes no coverage blob", () => {
     const { text } = generate();
     expect(artifactsOf(jobOf(text, "test:integration:x").text)).not.toContain(".vitest/blob");
+  });
+});
+
+// Amendment, point 24: the real cosign goes to a node chunk with a test file that reads process.env.ORBIT_COSIGN.
+describe("24. CHUNK_COSIGN follows the test files, not `tools`", () => {
+  const COSIGN_TEST = 'import { it } from "vitest";\nconst bin = process.env.ORBIT_COSIGN;\nit("t", () => bin);\n';
+  const cosignOf = (text, name) => /^ {4}CHUNK_COSIGN: (.*)$/m.exec(jobOf(text, name).text)?.[1];
+
+  it('is "true" for the chunk whose test file reads process.env.ORBIT_COSIGN, and "false" for the other node chunk', () => {
+    const { text } = generate({ files: { "src/a/deep/two.test.ts": COSIGN_TEST } });
+    expect(cosignOf(text, "test:node:a")).toBe('"true"');
+    expect(cosignOf(text, "test:node:b")).toBe('"false"');
+  });
+  it('is "true" when the test file runs under node --test', () => {
+    const { text } = generate({ files: { "scripts/tool.test.mjs": `${NODE_TEST}process.env.ORBIT_COSIGN;\n` } });
+    expect(cosignOf(text, "test:node:a")).toBe('"false"');
+    expect(cosignOf(text, "test:node:b")).toBe('"true"');
+  });
+  it('is "false" for every node chunk when no test file reads it, cosign among the `tools` or not', () => {
+    const { text } = generate({ chunks: [{ ...DEFAULT_CHUNKS[0], tools: ["cosign", "node"] }, ...DEFAULT_CHUNKS.slice(1)] });
+    expect(cosignOf(text, "test:node:a")).toBe('"false"');
+    expect(cosignOf(text, "test:node:b")).toBe('"false"');
+  });
+  it('is "false" when a file that is no test reads it, and when a test only names ORBIT_COSIGN', () => {
+    const { text } = generate({
+      files: { "src/a/helper.ts": "export const bin = process.env.ORBIT_COSIGN;\n", "src/b/three.test.ts": `// ORBIT_COSIGN is not read here\n${VITEST_TEST}` },
+    });
+    expect(cosignOf(text, "test:node:a")).toBe('"false"');
+    expect(cosignOf(text, "test:node:b")).toBe('"false"');
   });
 });
 

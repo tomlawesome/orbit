@@ -1835,7 +1835,9 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
       }
     }
 
-    it("writes reuse evidence only after the integration tests passed, on any event", () => {
+    // #2128 step 3: a chunk writes no reuse evidence; the template's after_script records a job
+    // that passed, so what must hold is that the job passes only when its tests ran and passed.
+    it("passes only when the integration tests ran and passed, on any event, and writes no reuse evidence", () => {
       for (const environment of [mergeRequestEnv, { ...mergeRequestEnv, GIT_STUB_PRESENT: "" }, ...Object.values(fullRunEvents)]) {
         const failed = runJobScript(environment, 1);
         expect(failed.vitest).toHaveLength(1);
@@ -1844,7 +1846,7 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
         const passed = runJobScript(environment, 0);
         expect(passed.vitest).toHaveLength(1);
         expect(passed.status).toBe(0);
-        expect(passed.evidence).toEqual([THE_JOB]);
+        expect(passed.evidence).toEqual([]);
       }
     });
   });
@@ -1863,7 +1865,7 @@ describe("merge requests run changed-reachable tests, the dev push runs everythi
 describe("job timeouts (#1620)", () => {
   const timeoutOf = (name) => allBlocks.get(name).match(/^ {2}timeout: (\S+)\s*$/mu)?.[1];
   // #2128: `fast`, `fast_docker` and `integration` are chunk jobs, which take their timeout from
-  // the chunk templates of ci/chunks-jobs.yml: `.chunk` 30m (node), `.chunk_docker` 20m,
+  // the chunk templates of ci/chunks-jobs.yml: `.orbit_chunk` 30m (node), `.chunk_docker` 20m,
   // `.chunk_integration` 25m. The templates are not jobs, so they are read from the chunk file.
   const chunkFile = readFileSync(new URL("../ci/chunks-jobs.yml", import.meta.url), "utf8");
   const templateBlock = (name) => {
@@ -1875,13 +1877,14 @@ describe("job timeouts (#1620)", () => {
   const templateTimeout = (name) => templateBlock(name).match(/^ {2}timeout: (\S+)\s*(?:#.*)?$/mu)?.[1];
 
   it("gives the node chunks a 30m timeout (#1861)", () => {
-    expect(templateTimeout(".chunk")).toBe("30m");
+    expect(templateTimeout(".orbit_chunk")).toBe("30m");
     // The node chunks take it unchanged: .chunk_node sets none of its own.
+    expect(templateBlock(".chunk_node")).toMatch(/^ {2}extends: \.orbit_chunk$/mu);
     expect(templateTimeout(".chunk_node")).toBeUndefined();
   });
 
   it("documents the chunks' 30m timeout with its measured basis and hang-detector role (#1861)", () => {
-    const lines = templateBlock(".chunk").split("\n");
+    const lines = templateBlock(".orbit_chunk").split("\n");
     const at = lines.findIndex((line) => /^ {2}timeout: /u.test(line));
     const above = lines.slice(Math.max(0, at - 4), at).join("\n");
     expect(above).toContain("measured timings");
@@ -1905,7 +1908,7 @@ describe("job timeouts (#1620)", () => {
   });
 
   it("gives no chunk job a timeout of its own: the kind's template decides", () => {
-    for (const [name] of jobs) if (name.startsWith("test:")) expect(timeoutOf(name), name).toBeUndefined();
+    // The three are the templates' above, so no job has one.
     expect(chunkFile.match(/^ {2}timeout:/gmu)).toHaveLength(3);
   });
 });
@@ -3570,9 +3573,9 @@ describe("the fast job is split by phase (#1831)", () => {
     expect(artifactPaths("fast_coverage")).toContain("coverage/");
     const writers = [...chunkTexts].filter(([, text]) => /CHUNK_COVERAGE: "true"/u.test(text));
     expect(writers).toHaveLength(18);
-    // The artifacts sit in the kind's template, so read it there.
-    const template = chunkFileText.slice(chunkFileText.indexOf("\n.chunk:\n"));
-    expect(template).toMatch(/\.vitest\/blob\//u);
+    // #2128 step 3: each writer publishes its own blob, and no other chunk publishes one.
+    const publishers = [...chunkTexts].filter(([, text]) => chunkArtifactPaths(text).includes(".vitest/blob/"));
+    expect(publishers.map(([name]) => name)).toEqual(writers.map(([name]) => name));
     expect(chunkFileText).not.toMatch(/^\s+- coverage\/\s*$/mu);
   });
 
@@ -3643,9 +3646,9 @@ describe("signing_image_age warns without failing the pipeline (#1830)", () => {
  *
  * #2128: `integration` is the test:integration:* chunks. The build is in the
  * `integration_run` script every integration chunk shares, behind CHUNK_WEB_BUILD
- * (the chunks that serve web/build set it); the lane gate, the install and the
- * ORBIT_INTEGRATION skip run before it, in `.chunk`'s before_script, and the
- * chunk's reuse gate runs after those skips (#2128 gate 2).
+ * (the chunks that serve web/build set it); the install runs before it, in
+ * `.orbit_chunk`'s before_script. Step 3 removed the chunks' lane gate,
+ * ORBIT_INTEGRATION skip and reuse gate, so nothing else has to come first.
  */
 describe("integration builds a missing web artefact (#1853, #2128)", () => {
   const BUILD = "node scripts/web-build-stamp.mjs check || pnpm --filter orbit-web build";
@@ -3662,7 +3665,8 @@ describe("integration builds a missing web artefact (#1853, #2128)", () => {
     const text = lines();
     const start = text.findIndex((line) => line === "integration_run: &chunk_integration_run");
     expect(start, "integration_run").toBeGreaterThan(-1);
-    const end = text.findIndex((line, index) => index > start && line === ".chunk:");
+    const end = text.findIndex((line, index) => index > start && line === ".orbit_chunk:");
+    expect(end, ".orbit_chunk, the end of the run scripts").toBeGreaterThan(start);
     return { text, start, end };
   };
 
@@ -3685,13 +3689,24 @@ describe("integration builds a missing web artefact (#1853, #2128)", () => {
     }
   });
 
-  it("runs it after pnpm install --frozen-lockfile, which .chunk's before_script runs (lane gate, reuse gate, setup) before any script", () => {
+  it("runs it after pnpm install --frozen-lockfile, which .orbit_chunk's before_script runs (the template's own, the parent-variable check, setup) before any script", () => {
     const build = lines().indexOf(BUILD);
     const install = at(/pnpm install --frozen-lockfile$/u);
     expect(install).toBeGreaterThan(-1);
     expect(build).toBeGreaterThan(install);
-    const chunk = chunkFile.slice(chunkFile.indexOf("\n.chunk:\n"), chunkFile.indexOf("\n.chunk_node:\n"));
-    expect(chunk).toMatch(/^ {2}before_script:\n {4}- \*chunk_gate\n {4}- \*chunk_reuse_gate\n {4}- \*chunk_setup\n/mu);
+    const blockOf = (name) => {
+      const rest = chunkFile.split(`\n${name}:\n`)[1];
+      expect(rest, name).toBeDefined();
+      return rest.split(/\n(?=\S)/u)[0];
+    };
+    expect(blockOf(".orbit_chunk")).toMatch(/^ {2}before_script:\n {4}- !reference \[\.chunk, before_script\]\n {4}- \*chunk_no_parent\n {4}- \*chunk_setup$/mu);
+    // The install is chunk_setup's, and the integration chunks take that before_script as it is.
+    const setup = lines().indexOf("setup: &chunk_setup |");
+    expect(setup).toBeGreaterThan(-1);
+    expect(install).toBeGreaterThan(setup);
+    expect(install).toBeLessThan(lines().indexOf("vitest_list: &chunk_vitest_list |"));
+    expect(blockOf(".chunk_integration")).toMatch(/^ {2}extends: \.orbit_chunk$/mu);
+    expect(blockOf(".chunk_integration")).not.toMatch(/^ {2}before_script:/mu);
   });
 
   it("runs it before the first vitest run of the integration chunks", () => {
@@ -3701,28 +3716,6 @@ describe("integration builds a missing web artefact (#1853, #2128)", () => {
     expect(vitest).toBeGreaterThan(-1);
     expect(build).toBeGreaterThan(-1);
     expect(build).toBeLessThan(vitest);
-  });
-
-  it("runs it after the lane gate and the ORBIT_INTEGRATION skip exit", () => {
-    const build = lines().indexOf(BUILD);
-    expect(build).toBeGreaterThan(-1);
-    const lane = at(/case "\$\{ORBIT_LANE:-full\}:\$CHUNK_KIND" in/u);
-    const skipMessage = at(/skipped: no integration-risk change/u);
-    expect(lane).toBeGreaterThan(-1);
-    expect(skipMessage).toBeGreaterThan(-1);
-    const skipExit = lines().findIndex((line, index) => index > skipMessage && line === "exit 0");
-    expect(skipExit).toBeGreaterThan(-1);
-    for (const gate of [lane, skipExit]) expect(build).toBeGreaterThan(gate);
-  });
-
-  it("is not inside the skip branch (the build line is not between the ORBIT_INTEGRATION test and its fi)", () => {
-    const text = lines();
-    const open = text.findIndex((line) => /ORBIT_INTEGRATION:-true/u.test(line));
-    const close = text.findIndex((line, index) => index > open && line === "fi");
-    expect(open).toBeGreaterThan(-1);
-    expect(close).toBeGreaterThan(open);
-    const build = text.indexOf(BUILD);
-    expect(build).toBeGreaterThan(close);
   });
 
   it("the comment beside fast_checks' web/build artefact says integration builds too", () => {
