@@ -45,7 +45,7 @@ tool_commands:
   bash: "bash --version | head -n 1"
   cosign: "sed -n 's/^readonly COSIGN_VERSION=\"\\(.*\\)\"$/\\1/p' scripts/ci/ensure-cosign.sh"
 chunks:
-  # 158 files, ~3.5 min wall, 13 file(s) unmeasured
+  # 157 files, ~3.5 min wall, 13 file(s) unmeasured
   "test:node:scripts":
     tests:
       paths:
@@ -73,7 +73,6 @@ chunks:
         - "scripts/check-svelte-server-parse.test.mjs"
         - "scripts/check-v19-types.test.mjs"
         - "scripts/check-workflows.test.mjs"
-        - "scripts/ci/check-cosign-calls.test.mjs"
         - "scripts/ci/coverage-floor-check.test.mjs"
         - "scripts/ci/repin-base-image.test.mjs"
         - "scripts/clamav-first-update.test.mjs"
@@ -495,15 +494,18 @@ chunks:
     tools: [bash, cosign, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm, python]
     release: true
     always: false
-  # 5 files; each covers every tracked file (`// chunk-inputs: **`), so this chunk runs
+  # 8 files; each covers every tracked file (`// chunk-inputs: **`), so this chunk runs
   # on every change and the others keep a real list
   "test:node:whole-tree":
     tests:
       paths:
         - "scripts/browser-reach-honesty-1953.test.mjs"
+        - "scripts/ci/check-cosign-calls.test.mjs"
+        - "scripts/ci/check-shell-sleep.test.mjs"
         - "scripts/ci/handoff-job.test.mjs"
         - "scripts/ci/job-inputs-docs-1979.test.mjs"
         - "scripts/handoff-workflows.test.mjs"
+        - "scripts/installer-guarantees.test.mjs"
         - "scripts/supply-chain-policy.test.mjs"
     inputs:
       paths:
@@ -708,7 +710,7 @@ chunks:
     tools: [bash, docker, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
     release: true
     always: false
-  # 71 files; ~7.8 min wall as measured at 67 files
+  # 70 files; ~7.8 min wall as measured at 67 files
   "test:node:ci":
     tests:
       paths:
@@ -721,7 +723,6 @@ chunks:
         - "scripts/ci/carry-previous-release-setup.test.mjs"
         - "scripts/ci/carry-previous-release.test.mjs"
         - "scripts/ci/channel-name.test.mjs"
-        - "scripts/ci/check-shell-sleep.test.mjs"
         - "scripts/ci/checkout-launcher-source.test.mjs"
         - "scripts/ci/chunk-coverage-blobs.test.mjs"
         - "scripts/ci/chunk-reuse-2128.test.mjs"
@@ -879,7 +880,7 @@ chunks:
     tools: [bash, cosign, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
     release: true
     always: false
-  # 13 files, ~7.1 min wall
+  # 12 files, ~7.1 min wall
   "test:node:install-setup":
     tests:
       paths:
@@ -893,7 +894,6 @@ chunks:
         - "scripts/install.model-and-restarts.test.mjs"
         - "scripts/install.readiness.test.mjs"
         - "scripts/install.renamed-folder.test.mjs"
-        - "scripts/installer-guarantees.test.mjs"
         - "scripts/installer-simulation.test.mjs"
         - "scripts/installer-ui.test.mjs"
     inputs:
@@ -907,7 +907,6 @@ chunks:
         - "docker-compose.scanner-off.yml"
         - "docker-compose.yml"
         - "docs/administrator-operations.md"
-        - "docs/installer-guarantees.md"
         - "docs/operating.md"
         - "docs/testing.md"
         - "drizzle/meta/_journal.json"
@@ -940,8 +939,6 @@ chunks:
         - "scripts/install.readiness.test.mjs"
         - "scripts/install.renamed-folder.test.mjs"
         - "scripts/install.sh"
-        - "scripts/installer-guarantee-citations.mjs"
-        - "scripts/installer-guarantees.test.mjs"
         - "scripts/installer-simulation.sh"
         - "scripts/installer-simulation.test.mjs"
         - "scripts/installer-ui.sh"
@@ -957,7 +954,6 @@ chunks:
         - "scripts/start-maintenance.sh"
         - "scripts/test-cli-bundle.mjs"
         - "scripts/test-engine-container-stdio.cjs"
-        - "scripts/test-install-acceptance.sh"
         - "scripts/test-support/timeout-shim.mjs"
         - "scripts/test-support/timeout-shim.sh"
         - "scripts/test-wait.mjs"
@@ -1065,7 +1061,6 @@ chunks:
         - "src/server/sign-in-approvals/mail.ts"
         - "src/server/whats-new.ts"
         - "supply-chain/coverage-floors.mjs"
-        - "tests/oidc/"
         - "tests/support/app-env.ts"
         - "tests/support/app-manifest-module.ts"
         - "tests/support/app-navigation.ts"

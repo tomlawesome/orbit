@@ -519,7 +519,6 @@ default:
     - |
       cat > .chunk-node-test <<'EOF'
       scripts/bump-launcher-pin.test.mjs
-      scripts/ci/check-cosign-calls.test.mjs
       scripts/ci/coverage-floor-check.test.mjs
       scripts/ci/repin-base-image.test.mjs
       scripts/compose-project-name-resolution.test.mjs
@@ -552,10 +551,16 @@ default:
     - |
       cat > .chunk-vitest <<'EOF'
       scripts/browser-reach-honesty-1953.test.mjs
+      scripts/ci/check-shell-sleep.test.mjs
       scripts/ci/handoff-job.test.mjs
       scripts/ci/job-inputs-docs-1979.test.mjs
       scripts/handoff-workflows.test.mjs
+      scripts/installer-guarantees.test.mjs
       scripts/supply-chain-policy.test.mjs
+      EOF
+    - |
+      cat > .chunk-node-test <<'EOF'
+      scripts/ci/check-cosign-calls.test.mjs
       EOF
     - *chunk_node_run
     - *chunk_reuse_evidence
@@ -608,7 +613,6 @@ default:
       scripts/ci/carry-previous-release-setup.test.mjs
       scripts/ci/carry-previous-release.test.mjs
       scripts/ci/channel-name.test.mjs
-      scripts/ci/check-shell-sleep.test.mjs
       scripts/ci/checkout-launcher-source.test.mjs
       scripts/ci/chunk-coverage-blobs.test.mjs
       scripts/ci/chunk-reuse-2128.test.mjs
@@ -707,7 +711,6 @@ default:
       scripts/install.model-and-restarts.test.mjs
       scripts/install.readiness.test.mjs
       scripts/install.renamed-folder.test.mjs
-      scripts/installer-guarantees.test.mjs
       scripts/installer-simulation.test.mjs
       scripts/installer-ui.test.mjs
       EOF
