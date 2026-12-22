@@ -5,13 +5,13 @@
 **Follows:** the shared decision "CI in small chunks, rerun only when their
 inputs change" (ai/agent-infra, `docs/decisions/ci-chunks-and-fingerprints.md`)
 **Relates to:** [ADR-0028](0028-ci-reuse-keyed-on-tested-artefact.md) (reuse
-keyed on the tested artefact, which chunk records will replace for these
-jobs); #2128
+keyed on the tested artefact, which chunk records replace for the test
+chunks); #2128
 
 ## Context
 
 Orbit is the pilot for the shared decision: numbered test shards become named
-chunks, and later a chunk whose inputs have not changed is skipped. The reasons
+chunks, and a chunk whose inputs have not changed is skipped. The reasons
 and the rules are there and in the tool's `scripts/chunks/SPEC.md`; this ADR
 records only what is particular to Orbit.
 
@@ -45,8 +45,26 @@ A file too many only costs a rerun.
    scripts a job runs are listed, for the chunks whose job runs them.
 6. **The tools come from one test image, pinned by digest**
    (`ci/test-image/Dockerfile`), with a second target that adds the Docker
-   client for the docker chunks. No chunk installs a system package at run time
-   once the image is switched on.
+   client for the docker chunks. No chunk installs a system package at run time.
+7. **A chunk is skipped when it has already passed on the same inputs.**
+   `chunks:plan`, first in the main pipeline, looks up each chunk's
+   fingerprint; `chunks:run` starts `ci/chunks-jobs.yml` as a child pipeline in
+   which only the chunks with no recorded pass run, and fails when one fails.
+   The others are there as manual jobs. Both exist wherever `fast_coverage`
+   does. The jobs are the shared template's, included at one pinned commit by
+   both files.
+8. **Everything that waits for the tests waits for `fast_coverage`.** It needs
+   `chunks:run`, then makes a plan of its own, in which every coverage chunk
+   must be green, and fetches each chunk's coverage file from the job the plan
+   names, whichever pipeline that ran in. So the coverage floors are measured
+   on the whole suite in every pipeline. A coverage chunk may not be `always`
+   or `release: false`: the second plan could not call it green.
+9. **A full run once a week.** A schedule with `CHUNKS_RUN_ALL` = `1` runs every
+   chunk whatever its record says, and nothing else, so a wrong skip comes
+   to light within the week.
+10. **No variable of the main pipeline reaches a chunk.** No fingerprint covers
+   them. The main pipeline sets `CHUNKS_PARENT_MARKER` and every chunk job fails
+   if it sees it.
 
 The pattern is content-addressed test caching, as Bazel and Nx do it.
 
@@ -67,8 +85,14 @@ The pattern is content-addressed test caching, as Bazel and Nx do it.
   tests out is the way to narrow them, not shortening the list.
 - Adding a test file means running `node scripts/ci/chunks-jobs.mjs`, then
   `node scripts/ci/chunks-inputs.mjs`, and committing both files.
-- Skipping stays off until the shared tool's plan job is adopted (#2128, step
-  3). Until then every admitted chunk runs in full.
+- Coverage files are kept 30 days. When a skipped chunk's file has gone, play
+  that chunk's manual job in the pipeline's child pipeline, then retry
+  `fast_coverage`; its message names the chunk.
+- The integration and docker chunks know no lane or risk class: they run
+  wherever their inputs changed, batch merge requests and the nightly included.
+- The chunks start right after the plan, before `classify` and, on a promotion,
+  before `release_readiness`. A pipeline that fails there may have spent runner
+  time on them; it lets nothing through.
 
 ## Alternatives considered
 
