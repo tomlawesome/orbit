@@ -1340,3 +1340,7 @@ timeout on this one case rather than a global raise.
 ## tests/unit/wallclock-guard-2039.test.mjs:58 "refuses page.waitForTimeout"
 
 - 2026-12-20 · fix/2119-settings-limit-clock 80b59d917 · local whole `tests/unit` run, `--maxWorkers=2`, on a busy host · timed out (once at 9.9 s); passed alone on unchanged code. First sighting.
+
+## scripts/install.update-measure-1986.test.mjs:418 "an interrupt while measuring an update the menu chose (#2001) > SIGINT: the one-off is stopped and removed, the exit status is the signal's ..."
+
+- 2026-12-22 · ci/chunks-prereqs-2128 1a6bc9c70 · local run of the `test:node:install-update-prepare` chunk job in the CI test image, three test workers, another chunk running beside it · `expected 1 to be 130`; the same case with SIGTERM passed in that run. The installer's output was not kept, so where the 1 came from is not known; the assertion now prints it. 240 repeats on the same code passed, 180 of them in the same image with three workers. First sighting.
