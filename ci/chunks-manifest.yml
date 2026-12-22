@@ -44,6 +44,8 @@ no_tests:
 tool_commands:
   bash: "bash --version | head -n 1"
   cosign: "sed -n 's/^readonly COSIGN_VERSION=\"\\(.*\\)\"$/\\1/p' scripts/ci/ensure-cosign.sh"
+  # The test image has no pnpm: a chunk installs it after `chunks enter` has read the tools.
+  pnpm-pin: "node -p \"require('./package.json').packageManager\""
 chunks:
   # 156 files, ~3.5 min wall, 13 file(s) unmeasured
   "test:node:scripts":
@@ -490,7 +492,7 @@ chunks:
         - "tsconfig.json"
         - "vitest.config.ts"
         - "web/"
-    tools: [bash, cosign, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm, python]
+    tools: [bash, cosign, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin, python]
     release: true
     always: false
   # 12 files; each covers every tracked file (`// chunk-inputs: **`), so this chunk runs
@@ -513,7 +515,7 @@ chunks:
     inputs:
       paths:
         - "**"
-    tools: [bash, git, image, node, pkg:jq, pnpm]
+    tools: [bash, git, image, node, pkg:jq, pnpm-pin]
     release: true
     always: false
   # 5 files, wall not measured (fast_docker today: 15 min timeout), 5 file(s) unmeasured
@@ -707,7 +709,7 @@ chunks:
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
         - "web/tests/"
-    tools: [bash, docker, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, docker, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 69 files; ~7.8 min wall as measured at 67 files
@@ -876,7 +878,7 @@ chunks:
         - "tsconfig.json"
         - "vitest.config.ts"
         - "web/"
-    tools: [bash, cosign, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, cosign, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 12 files, ~7.1 min wall
@@ -1075,7 +1077,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 7 files, ~6.3 min wall
@@ -1217,7 +1219,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 13 files, ~9.6 min wall
@@ -1421,7 +1423,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 1 files, ~12.7 min wall
@@ -1595,7 +1597,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 15 files, ~9.1 min wall
@@ -1747,7 +1749,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 1 files, ~10.8 min wall
@@ -1929,7 +1931,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 1 files, ~14.8 min wall
@@ -2103,7 +2105,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 1 files, ~11.0 min wall
@@ -3003,7 +3005,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 33 files, ~8.4 min wall
@@ -3335,7 +3337,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 9 files, ~7.3 min wall
@@ -3529,7 +3531,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 5 files, ~9.1 min wall
@@ -3716,7 +3718,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 1 files, ~10.7 min wall
@@ -3889,7 +3891,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 122 files, ~6.0 min wall
@@ -4491,7 +4493,7 @@ chunks:
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
         - "web/src/routes/api/auth/callback/+server.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 167 files, ~8.3 min wall
@@ -4557,7 +4559,7 @@ chunks:
         - "vitest.config.ts"
         - "web/package.json"
         - "web/src/"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 33 files, ~6.2 min wall
@@ -4980,7 +4982,7 @@ chunks:
         - "web/src/routes/api/whats-new/dismiss/+server.js"
         - "web/src/routes/api/workspace/+server.js"
         - "web/src/routes/api/workspace/commands/+server.js"
-    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
+    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 23 files, ~9.6 min wall
@@ -5373,7 +5375,7 @@ chunks:
         - "web/src/routes/api/whats-new/dismiss/+server.js"
         - "web/src/routes/api/workspace/+server.js"
         - "web/src/routes/api/workspace/commands/+server.js"
-    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
+    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 26 files, ~7.1 min wall
@@ -5494,7 +5496,7 @@ chunks:
         - "tsconfig.json"
         - "vitest.config.ts"
         - "web/"
-    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
+    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 34 files, ~9.1 min wall
@@ -5932,7 +5934,7 @@ chunks:
         - "web/src/routes/api/whats-new/dismiss/+server.js"
         - "web/src/routes/api/workspace/+server.js"
         - "web/src/routes/api/workspace/commands/+server.js"
-    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
+    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 27 files, ~6.5 min wall
@@ -6343,7 +6345,7 @@ chunks:
         - "web/src/routes/api/whats-new/dismiss/+server.js"
         - "web/src/routes/api/workspace/+server.js"
         - "web/src/routes/api/workspace/commands/+server.js"
-    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
+    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 30 files, ~8.7 min wall
@@ -6759,7 +6761,7 @@ chunks:
         - "web/src/routes/api/workspace/+server.js"
         - "web/src/routes/api/workspace/commands/+server.js"
         - "web/src/routes/settings/mail/checked/+page.server.js"
-    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
+    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 22 files, ~9.8 min wall
@@ -7174,7 +7176,7 @@ chunks:
         - "web/src/routes/api/workspace/+server.js"
         - "web/src/routes/api/workspace/commands/+server.js"
         - "web/src/routes/household/[id]/archive.js"
-    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
+    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
   # 492 files, ~3.6 min wall
@@ -7238,6 +7240,6 @@ chunks:
         - "tsconfig.json"
         - "vitest.config.ts"
         - "web/"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm-pin]
     release: true
     always: false
