@@ -1344,3 +1344,7 @@ timeout on this one case rather than a global raise.
 ## scripts/install.update-measure-1986.test.mjs:418 "an interrupt while measuring an update the menu chose (#2001) > SIGINT: the one-off is stopped and removed, the exit status is the signal's ..."
 
 - 2026-12-22 · ci/chunks-prereqs-2128 1a6bc9c70 · local run of the `test:node:install-update-prepare` chunk job in the CI test image, three test workers, another chunk running beside it · `expected 1 to be 130`; the same case with SIGTERM passed in that run. The installer's output was not kept, so where the 1 came from is not known; the assertion now prints it. 240 repeats on the same code passed, 180 of them in the same image with three workers. First sighting.
+
+## tests/integration/portable-archive-early-refusal-1797.test.ts:191 "#1797 test 11: an early refusal leaves nothing behind > no start record, no staged document and no .upload.tmp once the refusal is answered, with the rest of the body still unsent"
+
+- 2026-12-22 · ci/chunks-prereqs-2128 09253f842 · local run of the `test:integration:archive` chunk job in the CI test image, another chunk running beside it · timed out at 300 s waiting for the early 413; the other early-refusal cases in the file passed in that run. The early check is best effort and swallows its own errors (web/src/lib/server/archive-upload.js:112), so what stopped it is not known; the final check still refuses. First sighting.
