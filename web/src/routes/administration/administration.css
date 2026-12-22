@@ -191,6 +191,8 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
 .mission-page .ad-who .ad-hd b{overflow-wrap:anywhere}
 .mission-page .ad-who .ad-hd span.ad-a{overflow-wrap:anywhere}
 .mission-page .ad-kv b{overflow-wrap:anywhere}
+.mission-page .ad-block>.ad-btns+.ad-said+.ad-set{margin-top:12px}
+.mission-page .ad-row .ad-t .ad-whole{white-space:normal}
 .mission-page .ad-svc .ad-t{min-width:0}
 .mission-page .ad-svc .ad-small{display:block}
 .mission-page .ad-svc b{flex:none}

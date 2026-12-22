@@ -35,8 +35,8 @@
       s.providers.password = s.draft.password;
       await removeNow(s.providers, provider);
       card.problem = s.providers.card.problem;
-      if (card.problem) s.draft.password = "";
-      else s.close(id);
+      if (!card.problem) s.close(id);
+      else if (s.form === id) s.draft.password = "";
     });
   };
   /** Somebody whose email was refused, as the link form wants them. @param {{ userId: string, name: string }} one */

@@ -10,14 +10,15 @@
   let { place } = $props();
   const s = useScreen();
   const said = $derived(s.said[place]);
-  const again = $derived(`again-${place}`);
+  /** The form that sends it again, by whom it is for. @param {string | undefined} person */
+  const again = (person) => `again-${place}-${person}`;
 </script>
 
 <div class="ad-said" role="status">
   {#if said?.again}
     <div class="ad-needrow">
       <span class="ad-dot ad-bad"></span><span class="ad-t"><b>{said.text}</b><span>{said.why}</span></span>
-      <button class="ad-btn ad-main" type="button" onclick={() => { const person = said.again; if (person) s.openLink(again, place, person); }}>send again</button>
+      <button class="ad-btn ad-main" type="button" onclick={() => { const person = said.again; if (person) s.openLink(again(person.id), place, person); }}>send again</button>
     </div>
   {:else if said}
     <p class="ad-say ad-res">
@@ -27,4 +28,4 @@
   {/if}
   {#if said?.note}<p class="ad-say ad-res"><span class="ad-dot ad-warn"></span><span>{said.note}</span></p>{/if}
 </div>
-{#if s.form === again && s.draft.person}<LinkForm id={again} {place} person={s.draft.person} />{/if}
+{#if s.draft.person && s.form === again(s.draft.person.id)}<LinkForm id={s.form} {place} person={s.draft.person} />{/if}

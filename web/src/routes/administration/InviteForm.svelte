@@ -13,11 +13,11 @@
   const send = () => {
     const { email, displayName, expiresInDays, password } = s.draft;
     const local = { email, displayName, expiresInDays };
-    return s.send("local_user_create", "invite", "invite", { local }, (card, _say, quiet) => inviteLocalUser(local, password, {
+    return s.send("local_user_create", "invite", "invite", { local }, (card, _say, quiet, put) => inviteLocalUser(local, password, {
       card, actorHasPassword: s.actorHasPassword, reread: s.reread, wake: quiet,
       landed: (answer) => {
         s.close("invite");
-        s.sayDelivery("invite", { id: answer.userId ?? "", displayName, email }, answer);
+        put(s.deliveryOf({ id: answer.userId ?? "", displayName, email }, answer));
       },
     }));
   };

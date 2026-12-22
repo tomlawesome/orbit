@@ -108,9 +108,9 @@ export async function inviteLocalUser(draft, password, { card, actorHasPassword,
  * `refused` hears any refusal: with no password the step-up proof was spent
  * by the request whatever the answer, so the layout must not send another on
  * it (#1959, the #1633 shape).
- * @param {{ card: Card, lock?: Card, actorHasPassword: boolean, landed: (delivery: Delivery) => void, refused?: () => void, wake?: Wake }} on
+ * @param {{ card: Card, lock?: Card, actorHasPassword: boolean, landed: (delivery: Delivery) => void, refused?: () => void, reread?: Reread, wake?: Wake }} on
  */
-export async function issueSetupLink(userId, days, password, { card, lock, actorHasPassword, landed, refused = quiet, wake = quiet }) {
+export async function issueSetupLink(userId, days, password, { card, lock, actorHasPassword, landed, refused = quiet, reread, wake = quiet }) {
   if (card.busy || lock?.busy) return;
   card.busy = true;
   if (lock) lock.busy = true;
@@ -123,6 +123,8 @@ export async function issueSetupLink(userId, days, password, { card, lock, actor
     landed(answer);
     if (answer.sendError) wake(sendWords(answer.sendError), { failure: true });
     else wake(`setup link sent · lapses ${lapsesShort(answer.expiresAt)}`);
+    /* The old link's day, or that it had run out, is on the screen until this. */
+    if (reread) await rereadAfterLanded(reread, unreadOn(card, wake));
   } catch (error) {
     card.problem = setupWords(error, actorHasPassword);
     /* With no password the band closes on a refusal, so the wake is where it is said. */

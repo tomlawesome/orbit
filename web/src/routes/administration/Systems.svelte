@@ -30,23 +30,23 @@
   const openNew = () => s.openProven("system_create", "newsys", { name: "", owner: inOrder(people, view.user?.id)[0]?.id ?? "" }, PLACE, { systemName: "", systemOwner: "" });
   const make = () => {
     const { name, owner, password } = s.draft;
-    return s.send("system_create", "newsys", PLACE, held(), (card, _say, quiet) => makeSystem(name, { id: owner }, password, {
+    return s.send("system_create", "newsys", PLACE, held(), (card, _say, quiet, put) => makeSystem(name, { id: owner }, password, {
       card, actorHasPassword: s.actorHasPassword, reread: s.reread, wake: quiet,
       landed: () => {
         s.close("newsys");
-        s.said[PLACE] = { text: `${name.trim()} is ready`, bad: false };
+        put({ text: `${name.trim()} is ready`, bad: false });
       },
     }));
   };
 
   /** @typedef {(typeof s.recoverable)[number]} Doomed */
   /** @param {Doomed} row */
-  const restore = (row) => s.run(`restore-${row.id}`, PLACE, async () => {
+  const restore = (row) => s.run(`restore-${row.id}`, PLACE, async (_card, _say, _quiet, put) => {
     /** @type {Record<string, { ok: boolean, text: string }>} */
     const said = {};
     await restoreSystem(row, said, s.reread);
     const answer = said[row.id];
-    if (answer) s.said[PLACE] = { text: spoken(answer.text.replace(/^restored · /, "")), bad: !answer.ok };
+    if (answer) put({ text: spoken(answer.text.replace(/^restored · /, "")), bad: !answer.ok });
   });
   /** @param {Doomed} row */
   const destroy = (row) => {
@@ -87,9 +87,8 @@
     {@const owner = view.failed.owners ? "" : view.owners[system.id]}
     <div class="ad-row">
       {@render ring(systemDotsOf(system, view.today), "chart-ink", false)}
-      <span class="ad-t"><b>{system.name}</b><span>{[
+      <span class="ad-t"><b>{system.name}</b><span class:ad-whole={system.importInProgress}>{system.importInProgress ? "Being imported. Its people show once it’s done." : [
         ...(owner ? [s.pocket ? owner : `Owned by ${owner}`] : []), plural(system.memberCount, "member"), plural(system.items?.length ?? 0, "item"),
-        ...(system.importInProgress ? ["bringing an archive in"] : []),
       ].join(" · ")}</span></span>
     </div>
   {:else}

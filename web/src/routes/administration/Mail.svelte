@@ -3,6 +3,7 @@
    * Mail coming in and mail going out. Each half says how it is in one line,
    * with what is needed day to day under it and the rest folded away.
    */
+  import { DONE_UNREAD } from "$lib/data/landed.js";
   import { agoLong, plural } from "$lib/format.js";
   import Act from "./Act.svelte";
   import ActForm from "./ActForm.svelte";
@@ -20,7 +21,7 @@
   import { useScreen } from "./screen.svelte.js";
   import {
     ALIAS_GRACE_DAYS, SENDING_HOW_HREF, blankMailDraft, blankSendDraft, dayLong, failedHalvesOf, fetchNowRefusal, fetchNowWords,
-    firstName, mailDraftOf, mailboxSubmissionHost, megabytes, plainly, probeWords, sendDraftOf, testVerdict,
+    firstName, mailDraftOf, mailboxSubmissionHost, megabytes, plainly, probeWords, securityWord, sendDraftOf, testVerdict,
   } from "./words.js";
 
   const s = useScreen();
@@ -38,6 +39,12 @@
   /** Why the server's check failed, as a sentence. @param {string} outcome */
   const refusedWhy = (outcome) => (REFUSED[outcome] ? `The mail server ${REFUSED[outcome]}.` : `${spoken(testVerdict(outcome).reason || plainly(outcome))}.`);
 
+  /** What a refused save leaves in its form: why, and all that was typed but the password. @param {string} id @param {import("./screen.svelte.js").ActCard} on @param {string} [password] */
+  const refuse = (id, on, password = "password") => {
+    if (on.outcome && on.outcome !== "verified") on.problem = `${refusedWhy(on.outcome)} Nothing was saved.`;
+    if (on.problem && on.problem !== DONE_UNREAD && s.form === id) s.draft[password] = "";
+  };
+
   /* ── the mailbox ─────────────────────────────────────────────────────── */
 
   /**
@@ -45,16 +52,17 @@
    * check that fails keeps its form open with what was typed.
    * @param {string} id @param {string} place @param {Record<string, unknown>} command @param {(card: import("./screen.svelte.js").ActCard) => { text: string, bad?: boolean } | null} words
    */
-  const command = (id, place, command, words) => s.run(id, place, async (on) => {
+  const command = (id, place, command, words) => s.run(id, place, async (on, _say, _quiet, put) => {
+    const typed = s.form === id;
     await commandMail(id, command, {
       card: /** @type {any} */ (on), reread: s.reread,
       landed: (closes) => {
         if (closes) s.close(id);
         const said = words(on);
-        if (said && (closes || s.form !== id)) s.said[place] = { bad: false, ...said };
+        if (said && (closes || !typed)) put({ bad: false, ...said });
       },
     });
-    if (s.form === id && on.outcome && !on.problem) on.problem = `${refusedWhy(on.outcome)} Nothing was saved.`;
+    if (typed) refuse(id, on, id === "mbpw" ? "mailboxPassword" : "password");
   });
   const version = () => ({ expectedVersion: mailbox?.version ?? null });
 
@@ -93,21 +101,21 @@
   /* ── the tests ───────────────────────────────────────────────────────── */
 
   /** @param {"mailbox" | "relay"} which @param {string} place */
-  const test = (which, place) => s.run(`test-${which}`, place, async (on) => {
+  const test = (which, place) => s.run(`test-${which}`, place, async (on, _say, _quiet, put) => {
     await runMailTest(which, { card: /** @type {any} */ (on), reread: s.reread });
-    const result = view.operations?.mailProbes?.[which]?.result;
+    const result = s.view?.operations?.mailProbes?.[which]?.result;
     if (on.problem || !result) return;
     const good = testVerdict(result).tone !== "over";
-    s.said[place] = { text: good ? "The test passed just now." : `The test failed just now. ${refusedWhy(result)}`, bad: !good };
+    put({ text: good ? "The test passed just now." : `The test failed just now. ${refusedWhy(result)}`, bad: !good });
   });
   const DAY = 86_400_000;
+  /** How long ago within a day, else the day. @param {string} at */
+  const lately = (at) => (Date.parse(view.now) - Date.parse(at) < DAY ? agoLong(at, view.now) : dayLong(at));
   /** When a test was last made, and how it went. @param {"mailbox" | "relay"} which */
   const lastTest = (which) => {
     const last = view.operations?.mailProbes?.[which];
     if (!last) return "never";
-    const verdict = testVerdict(last.result);
-    const recent = Date.parse(view.now) - Date.parse(last.at) < DAY;
-    return `${verdict.tone === "over" ? "failed" : "passed"}, ${recent ? agoLong(last.at, view.now) : dayLong(last.at)}`;
+    return `${testVerdict(last.result).tone === "over" ? "failed" : "passed"}, ${lately(last.at)}`;
   };
 
   /* ── sending ─────────────────────────────────────────────────────────── */
@@ -121,9 +129,14 @@
     }, {
       card: /** @type {any} */ (on), reread: s.reread, landed: (closes) => { if (closes) s.close("sending"); }, shown: (value) => s.show("sending", value), wake: say,
     });
-    if (s.form === "sending" && on.outcome && !on.problem) on.problem = `${refusedWhy(on.outcome)} Nothing was saved.`;
+    refuse("sending", on);
   });
+  /** Somebody has set sending up, even if it can't send now: its password may be gone. */
+  const chosen = $derived(Boolean(sending?.via));
   const skipped = $derived(view.operations?.mailSending?.importSkipped ?? null);
+
+  /* Beside what else the mailbox's details hold, or on its own while there are none or it can't be read: that is never said inside a fold. */
+  const apart = $derived(view.failed.mailLimit || view.failed.relay || mailbox?.configured === false);
 
   /** The rows a build without a live mailbox still says of itself. */
   const known = $derived(/** @type {Record<string, string>} */ (Object.fromEntries((view.relay ?? []).map(([label, value]) => [label, value]))));
@@ -157,7 +170,6 @@
     <h3>Mailbox</h3>
     {#if view.failed.relay}
       <NotRead name="Mailbox" what="the mailbox settings" />
-      <Fold id="mbdet" name="Connection details">{@render largest()}</Fold>
     {:else if s.form === "mailbox"}
       <MailboxForm onsubmit={saveMailbox} />
     {:else if mailbox && !mailbox.configured}
@@ -173,7 +185,7 @@
         {:else if !mailbox.enabled}
           <span class="ad-dot ad-warn"></span><span>Paused. Mail is waiting in the mailbox.</span>
         {:else if collecting}
-          <span class="ad-dot ad-bad"></span><span>{collecting.at ? `Stopped at ${collecting.at}.` : "Not collecting."} {collecting.why}</span>
+          <span class="ad-dot ad-bad"></span><span>{collecting.at ? `Stopped ${collecting.at.on}.` : "Not collecting."} {collecting.why}</span>
         {:else}
           <span class="ad-dot"></span><span>Collecting from {mailbox.accountUser}.{mailbox.health?.checkedAt ? ` Last checked ${agoLong(mailbox.health.checkedAt, view.now)}.` : ""}</span>
         {/if}
@@ -235,11 +247,13 @@
         {@render kv("Certificate name", mailbox.tlsServerName || mailbox.host)}
         {@render kv("Provider", mailbox.providerProfile)}
         {@render kv("Checks every", pollWords(mailbox.pollSeconds))}
+        {@render kv("Mail recognised by", mailbox.trustedRecipientHeader)}
         {@render kv("Password set by", mailbox.hasPassword && mailbox.credentialSetAt ? `${mailbox.credentialSetBy ? `${firstName(mailbox.credentialSetBy)}, ` : ""}${dayLong(mailbox.credentialSetAt)}` : "not set")}
         {#if round}{@render kv("Address round", round)}{/if}
         {#if kept}{@render kv("Unreviewed mail is kept", kept)}{/if}
+        {@render kv("Last verified", mailbox.verifiedAt ? `${lately(mailbox.verifiedAt)}, ${mailbox.verificationState === "failed" ? "failed" : "worked"}` : "never")}
         {@render kv("Last test", lastTest("mailbox"))}
-        {@render largest()}
+        {#if !apart}{@render largest()}{/if}
       </Fold>
     {:else}
       <!-- No live mailbox to act on: what the build says of itself, and nothing to press. -->
@@ -247,9 +261,10 @@
       <Fold id="mbdet" name="Connection details">
         {#if round}{@render kv("Address round", round)}{/if}
         {#if kept}{@render kv("Unreviewed mail is kept", kept)}{/if}
-        {@render largest()}
+        {#if !apart}{@render largest()}{/if}
       </Fold>
     {/if}
+    {#if apart}{@render largest()}{/if}
   </div>
 
   <div class="ad-block">
@@ -258,34 +273,33 @@
       <NotRead name="Sending" what="the sending settings" />
     {:else if s.form === "sending"}
       <SendingForm onsubmit={save} />
-    {:else if sending && !sending.configured}
-      <p class="ad-say"><span class="ad-dot ad-off"></span><span>Not set up. Orbit can’t send invites, reminders or address checks yet.</span></p>
-      {#if skipped}
-        <p class="ad-say"><span class="ad-dot ad-warn"></span><span>The SMTP lines in .env-orbit couldn’t be copied: {skipped.reason === "key_unavailable" ? "the encryption key couldn’t be read" : "they are incomplete or unusable"}. Set sending up here. <a class="ad-inline" href={SENDING_HOW_HREF} target="_blank" rel="noopener">How ↗</a></span></p>
-      {/if}
-      <div class="ad-btns"><button class="ad-btn" class:ad-main={mailbox?.configured || view.failed.relay} id="ad-act-sending" type="button" onclick={openSending}>set up sending</button></div>
-      <Said place="sending" />
     {:else if sending}
       <p class="ad-say">
-        {#if stopped}<span class="ad-dot ad-bad"></span><span>Stopped at {stopped.at}. {stopped.why}</span>
+        {#if !sending.configured}<span class="ad-dot ad-off"></span><span>Not set up. Orbit can’t send invites, reminders or address checks yet.</span>
+        {:else if stopped}<span class="ad-dot ad-bad"></span><span>Stopped {stopped.at?.on}. {stopped.why}</span>
         {:else}<span class="ad-dot"></span><span>Sending as {sending.senderAddress || sending.sendsAs}. {sending.lastSent ? `Last sent ${agoLong(sending.lastSent.at, view.now)}` : "Nothing sent yet"}.</span>{/if}
       </p>
-      {#if sending.source === "imported"}
+      {#if skipped && !sending.configured}
+        <p class="ad-say"><span class="ad-dot ad-warn"></span><span>The SMTP lines in .env-orbit couldn’t be copied: {skipped.reason === "key_unavailable" ? "the encryption key couldn’t be read" : "they are incomplete or unusable"}. Set sending up here. <a class="ad-inline" href={SENDING_HOW_HREF} target="_blank" rel="noopener">How ↗</a></span></p>
+      {/if}
+      {#if sending.configured && sending.source === "imported"}
         <p class="ad-say"><span class="ad-dot ad-off"></span><span>These settings were copied from .env-orbit{sending.setAt ? ` on ${dayLong(sending.setAt)}` : ""}. The SMTP lines in that file can go now. <a class="ad-inline" href={SENDING_HOW_HREF.replace("#outgoing-mail", "#moving-off-the-smtp-lines")} target="_blank" rel="noopener">How ↗</a></span></p>
       {/if}
       <div class="ad-btns">
-        <button class="ad-btn" type="button" aria-busy={s.busy("test-relay")} onclick={() => test("relay", "sending")}>test outgoing mail</button>
-        <button class="ad-btn" class:ad-main={stopped} id="ad-act-sending" type="button" onclick={openSending}>change sending…</button>
+        {#if chosen}<button class="ad-btn" type="button" aria-busy={s.busy("test-relay")} onclick={() => test("relay", "sending")}>test outgoing mail</button>{/if}
+        <button class="ad-btn" class:ad-main={sending.configured ? stopped : mailbox?.configured || view.failed.relay} id="ad-act-sending" type="button" onclick={openSending}>{sending.configured ? "change sending…" : "set up sending"}</button>
       </div>
       <Said place="sending" />
-      <Fold id="snddet" name="Connection details">
+      {#if chosen}<Fold id="snddet" name="Connection details">
         {@render kv("Sends as", [sending.senderName, sending.senderAddress].filter(Boolean).join(", ") || String(sending.sendsAs ?? ""))}
         {@render kv("Through", sending.via === "account" ? "another account" : "the mailbox account")}
-        {@render kv("Server", sending.via === "account" || !mailbox?.host ? `${sending.host}, port ${sending.port}` : `${mailboxSubmissionHost(mailbox)}, port 587`)}
+        {@render kv("Server", sending.via === "mailbox" && mailbox?.host ? `${mailboxSubmissionHost(mailbox)}, port 587` : sending.host ? `${sending.host}, port ${sending.port}` : "not set")}
+        {@render kv("Connection security", sending.via === "account" ? securityWord(sending.security) : "STARTTLS")}
         {#if sending.via === "account" && sending.user}{@render kv("User name", sending.user)}{/if}
         {@render kv("Password", sending.password === "mailbox" ? "the mailbox’s" : sending.credentialSetBy && sending.credentialSetAt ? `set by ${firstName(sending.credentialSetBy)}, ${dayLong(sending.credentialSetAt)}` : sending.password ? "set" : "not set")}
+        {@render kv("Last sent", sending.lastSent ? `${sending.lastSent.what}, ${lately(sending.lastSent.at)}` : "never")}
         {@render kv("Last test", lastTest("relay"))}
-      </Fold>
+      </Fold>{/if}
     {:else}
       <p class="ad-say"><span class="ad-dot"></span><span>{sentence(known["outbound reminders"] ?? "not known")}.</span></p>
     {/if}

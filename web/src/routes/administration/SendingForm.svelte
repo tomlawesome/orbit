@@ -35,7 +35,7 @@
     <p>Signs in to {mailboxSubmissionHost(mailbox)} as {mailbox.accountUser}, with the mailbox’s password.</p>
   {/if}
   <div class="ad-two">
-    <Field label="Sender name" bind:value={s.draft.senderName} required />
+    <Field label="Sender name" maxlength="80" bind:value={s.draft.senderName} required />
     <Field label="Sender address" type="email" bind:value={s.draft.senderAddress} required />
   </div>
   <p class="ad-small">Orbit signs in to check before anything is saved.{account ? " The password is stored encrypted and never shown again." : ""}</p>

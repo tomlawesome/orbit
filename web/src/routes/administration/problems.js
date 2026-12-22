@@ -4,7 +4,7 @@
  * and mark. Worked out from the screen's one read, so the desk, the phone and
  * the block can never disagree.
  */
-import { agoLong, clockOf, elapsed, localZone, plural } from "$lib/format.js";
+import { agoLong, clockOf, dayMonthLong, elapsed, localZone, plural } from "$lib/format.js";
 import { JOB_KINDS, JOB_REASONS, bundleLineShown, jobsOf, megabytes, plainly, testVerdict } from "./words.js";
 
 /** @typedef {import("./words.js").AdminView} AdminView */
@@ -69,8 +69,18 @@ export const sentence = (words) => words.charAt(0).toUpperCase() + words.slice(1
 export const spoken = (words) => words.split(" · ").map(sentence).join(". ");
 /** "a, b and c". @param {string[]} words */
 const listed = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
-/** "09:40", in the reader's own zone. @param {string} iso */
-const clock = (iso) => clockOf(iso, localZone());
+/**
+ * When something stopped, in the reader's own zone: "09:40" today, and with
+ * its day before that ("21 December, 09:40"). `on` is a sentence's way of it.
+ * @typedef {{ today: boolean, since: string, on: string }} When
+ * @param {string} iso @param {string} now @returns {When}
+ */
+function whenOf(iso, now) {
+  const zone = localZone(), clock = clockOf(iso, zone), day = dayMonthLong(iso, zone);
+  const date = (/** @type {string} */ at) => new Date(at).toLocaleDateString("en-CA", { timeZone: zone });
+  const today = date(iso) === date(now);
+  return { today, since: today ? clock : `${day}, ${clock}`, on: today ? `at ${clock}` : `on ${day} at ${clock}` };
+}
 
 /** The services by their plain names, in the order they are drawn. */
 const SERVICES = /** @type {const} */ ([
@@ -117,19 +127,35 @@ const MAIL_WHY = /** @type {Record<string, string>} */ ({
 /** Why a test failed. @param {string} result */
 const whyFailed = (result) => MAIL_WHY[result] ?? `${sentence((testVerdict(result).reason || plainly(result)).replaceAll(" · ", ", "))}.`;
 
-/** A mail test that failed when it was last made, or null. @param {AdminView} view @param {"mailbox" | "relay"} which */
-function failedProbe(view, which) {
+/** The last mail test, unless it was made while the mailbox was paused: that one tells nothing. @param {AdminView} view @param {"mailbox" | "relay"} which */
+function probeOf(view, which) {
   const probe = view.operations?.mailProbes?.[which];
-  return probe && testVerdict(probe.result).tone === "over" ? { at: clock(probe.at), why: whyFailed(probe.result), result: probe.result } : null;
+  return probe && probe.result !== "disabled" ? probe : null;
+}
+/**
+ * A mail test that failed and still stands, or null: anything in `since` that
+ * is newer shows it has been put right.
+ * @param {AdminView} view @param {"mailbox" | "relay"} which @param {(string | null | undefined | false)[]} since
+ * @returns {{ at: When | null, why: string } | null}
+ */
+function failedProbe(view, which, since) {
+  const probe = probeOf(view, which);
+  if (!probe || testVerdict(probe.result).tone !== "over") return null;
+  if (since.some((at) => at && Date.parse(at) > Date.parse(probe.at))) return null;
+  return { at: whenOf(probe.at, view.now), why: whyFailed(probe.result) };
 }
 /** Sending that has stopped, and why; null while it works or isn't set up. @param {AdminView} view */
-export const sendingStopped = (view) => (view.sending?.configured ? failedProbe(view, "relay") : null);
+export const sendingStopped = (view) => (view.sending?.configured ? failedProbe(view, "relay", [view.sending.setAt, view.sending.lastSent?.at]) : null);
 /** Collecting that has stopped, and why; null while it works, is paused or isn't set up. @param {AdminView} view */
 export function collectingStopped(view) {
-  if (!view.mailbox?.configured || !view.mailbox.enabled) return null;
-  const failed = failedProbe(view, "mailbox");
+  const { mailbox } = view;
+  if (!mailbox?.configured || !mailbox.enabled) return null;
+  /* Its settings keep no time of their own (a save verifies them, which has one). */
+  const failed = failedProbe(view, "mailbox", [
+    mailbox.credentialSetAt, mailbox.verificationState === "verified" && mailbox.verifiedAt, mailbox.health?.status === "available" && mailbox.health.checkedAt,
+  ]);
   if (failed) return failed;
-  return !view.operations?.mailProbes?.mailbox && view.mailbox.verificationState === "failed" ? { at: null, why: "The last check failed.", result: "" } : null;
+  return !probeOf(view, "mailbox") && mailbox.verificationState === "failed" ? { at: null, why: "The last check failed." } : null;
 }
 
 /** What one job is doing, for its row's name. @param {string} kind */
@@ -158,6 +184,13 @@ export function documentsOf(view, retried) {
     reading: failed.every((job) => job.kind === "scan"),
   };
 }
+
+/** What the failed jobs are called, on the page and among what needs you. @param {ReturnType<typeof documentsOf>} documents */
+export const failedJobs = ({ failures, reading }) => {
+  const many = failures > 1;
+  if (reading) return many ? `${failures} documents couldn’t be read` : "A document couldn’t be read";
+  return many ? `${failures} document jobs failed` : "A document job failed";
+};
 
 /** The parts of the page that did not answer. @param {AdminView} view */
 const unread = (view) => PARTS.filter((part) => view.failed[part.key]);
@@ -227,23 +260,21 @@ export function needsOf(view, { retried, again, stuck }) {
   if (stopped) {
     rows.push({
       id: "sending", severity: "bad", title: "Orbit can’t send mail",
-      why: `Since ${stopped.at}. Invites, reminders and sign-in codes aren’t going out`, words: "see mail", go: "mail",
+      why: `Since ${stopped.at?.since}. Invites, reminders and sign-in codes aren’t going out`, words: "see mail", go: "mail",
     });
   }
   const uncollected = collectingStopped(view);
   if (uncollected) {
     rows.push({
       id: "mailbox", severity: "bad", title: "Orbit can’t collect forwarded mail",
-      why: `${uncollected.at ? `Since ${uncollected.at}. ` : ""}${uncollected.why.slice(0, -1)}`, words: "see mail", go: "mail",
+      why: `${uncollected.at ? `Since ${uncollected.at.since}. ` : ""}${uncollected.why.slice(0, -1)}`, words: "see mail", go: "mail",
     });
   }
   const documents = documentsOf(view, retried);
   if (documents.failures) {
-    const [first] = documents.failed, many = documents.failures > 1;
+    const [first] = documents.failed;
     rows.push({
-      id: "documents", severity: "bad",
-      title: documents.reading ? (many ? `${documents.failures} documents couldn’t be read` : "A document couldn’t be read")
-        : many ? `${documents.failures} document jobs failed` : "A document job failed",
+      id: "documents", severity: "bad", title: failedJobs(documents),
       why: first ? `${first.kind === "scan" ? "" : `${jobKind(first.kind)}. `}${jobReason(first)}` : "The newest jobs don’t include it",
       words: "see documents", go: "documents",
     });
@@ -307,8 +338,9 @@ function mailSummary(view) {
   if (view.failed.sending) return "Sending can’t be shown";
   if (view.failed.relay) return "Mailbox can’t be shown";
   const stopped = sendingStopped(view), uncollected = collectingStopped(view);
-  if (stopped) return `Not sending since ${stopped.at}`;
-  if (uncollected) return uncollected.at ? `Not collecting since ${uncollected.at}` : "Not collecting";
+  for (const [half, what] of /** @type {const} */ ([[stopped, "Not sending"], [uncollected, "Not collecting"]])) {
+    if (half) return !half.at ? what : half.at.today ? `${what} since ${half.at.since}` : `Stopped ${half.at.since}`;
+  }
   if (!view.sending?.configured) return "Not set up";
   if (!view.mailbox?.configured) return "Sending works. No mailbox set up";
   if (!view.mailbox.enabled) return "Collecting is paused";

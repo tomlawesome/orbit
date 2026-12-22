@@ -30,6 +30,11 @@ import { SETUP_LINK_DAYS, dayLong, firstName, freshInvite, refusedWords, setupWo
  * @typedef {{ busy: any, problem: string | null, outcome?: string | null, fetched?: any }} ActCard
  * @typedef {{ section: Section | null, person: string | null, depth: number }} Place
  */
+/**
+ * What an act does. `say` keeps its words where it was pressed; `quiet` is for
+ * an act that says its own result, with `put`.
+ * @typedef {(card: ActCard, say: import("./acts.svelte.js").Wake, quiet: import("./acts.svelte.js").Wake, put: (said: Said) => void) => Promise<unknown>} Work
+ */
 
 const DRAFT_KEY = "orbit-local-user-draft";
 const HERE = "/administration";
@@ -94,6 +99,9 @@ export class AdminScreen {
 
   /** What is out at the moment: a second press on any of them sends nothing. @type {Set<string>} */
   #out = new Set();
+  /** The reads asked for so far, and which of them is on the screen: they can answer in any order. */
+  #asked = 0;
+  #shown = 0;
   #disposed = false;
   /** Called with the first screen that is read, for the sky behind it. @type {(view: AdminView) => void} */
   #onFirst = () => {};
@@ -125,11 +133,26 @@ export class AdminScreen {
     if (first) this.#onFirst(screen);
   }
 
+  /** Reads the screen. Null when there is nothing to show: shut out, gone, or a newer answer came first. @returns {Promise<AdminView | null>} */
+  async #read() {
+    const mine = ++this.#asked;
+    const late = () => this.#disposed || mine < this.#shown;
+    try {
+      const screen = await readAdminScreen();
+      if (late()) return null;
+      this.#shown = mine;
+      return this.#admitted(screen);
+    } catch (error) {
+      if (late()) return null;
+      throw error;
+    }
+  }
+
   /** The first read. */
   async #load() {
     try {
-      const screen = this.#admitted(await readAdminScreen());
-      if (!this.#disposed && screen) this.#show(screen);
+      const screen = await this.#read();
+      if (screen) this.#show(screen);
     } catch {
       if (!this.#disposed) this.unread = true;
     }
@@ -140,8 +163,8 @@ export class AdminScreen {
     if (this.retrying) return;
     this.retrying = true;
     try {
-      const screen = this.#admitted(await readAdminScreen());
-      if (this.#disposed || !screen) return;
+      const screen = await this.#read();
+      if (!screen) return;
       const missing = (/** @type {AdminView | null} */ view) => Object.entries(view?.failed ?? {}).filter(([, failed]) => failed).map(([part]) => part).join();
       this.#stuck = missing(screen) === missing(this.view);
       this.#show(screen);
@@ -160,17 +183,19 @@ export class AdminScreen {
 
   /** The read after an act: a failure is the act's to say (landed.js). */
   reread = async () => {
-    const screen = this.#admitted(await readAdminScreen());
-    if (!this.#disposed && screen) this.#show(screen);
+    const screen = await this.#read();
+    if (screen) this.#show(screen);
   };
 
   /**
    * Puts what a save answered on the screen at once (#2012). The re-read still
-   * follows and replaces the whole screen, so it wins wherever it differs.
+   * follows and replaces the whole screen, so it wins wherever it differs; a
+   * read asked for before the save is older than this and is dropped.
    * @template {"uploadLimit" | "mailLimit" | "archiveStorage" | "contact" | "sending"} K
    * @param {K} key @param {AdminView[K]} value
    */
   show = (key, value) => {
+    this.#shown = ++this.#asked;
     if (this.view) this.view = { ...this.view, [key]: value };
   };
 
@@ -198,7 +223,7 @@ export class AdminScreen {
       if (wanted) {
         const sent = /** @type {Record<string, any>} */ (SETUP_LINK_FIXTURES)[wanted] ?? SETUP_LINK_FIXTURES.sent;
         this.at = { ...this.at, section: "people" };
-        this.sayDelivery("invite", { id: "u-fixture-invited", displayName: sent.sentTo.split("@")[0], email: sent.sentTo }, sent);
+        this.said.invite = this.deliveryOf({ id: "u-fixture-invited", displayName: sent.sentTo.split("@")[0], email: sent.sentTo }, sent);
       }
     } else {
       readSignInMethods()
@@ -253,7 +278,8 @@ export class AdminScreen {
     this.form = null;
     this.draft = {};
     this.said = {};
-    this.cards = {};
+    /* What is still out keeps its card, for a reader who comes back to it. */
+    this.cards = Object.fromEntries(Object.entries(this.cards).filter(([id]) => this.#out.has(id)));
     this.folds = {};
   }
 
@@ -354,34 +380,61 @@ export class AdminScreen {
 
   /**
    * Runs one act, once however often it is pressed. What it says goes to
-   * `place`, and to the phone's line at the foot of the screen.
-   * @param {string} id @param {string} place
-   * @param {(card: ActCard, say: import("./acts.svelte.js").Wake, quiet: import("./acts.svelte.js").Wake) => Promise<unknown>} act
-   *   `say` keeps its words in `place`; `quiet` is for an act that says its result itself
+   * `place`, and to the phone's line at the foot of the screen. A reader who
+   * has moved on by the time it lands hears that line alone: `place` is by
+   * then about somebody or something else.
+   * @param {string} id  the act and whom it is for: two people's acts are never one
+   * @param {string} place @param {Work} work
    */
-  async run(id, place, act) {
+  run(id, place, work) {
+    return this.#run(id, place, work, { from: { section: this.section, person: this.at.person }, heard: "" });
+  }
+
+  /**
+   * @param {string} id @param {string} place @param {Work} work
+   * @param {{ from: { section: Section | null, person: string | null }, heard: string }} trail  where it was pressed, and the last line the phone gave it
+   */
+  async #run(id, place, work, trail) {
     if (this.#out.has(id)) return;
+    const here = () => this.section === trail.from.section && this.at.person === trail.from.person;
     this.#out.add(id);
-    delete this.said[place];
+    if (here()) delete this.said[place];
     const on = this.card(id);
+    /** What the act said for itself, to a reader who was gone. @type {Said | null} */
+    let missed = null;
+    /** @param {Said} said */
+    const put = (said) => {
+      if (here()) this.said[place] = said;
+      else missed = said;
+    };
     /** @param {boolean} keeps @returns {import("./acts.svelte.js").Wake} */
     const teller = (keeps) => (message, { failure = false, undo } = {}) => {
       /* An undo reports on the card of the act it takes back. */
-      const once = undo && (() => this.run(`undo-${id}`, place, async (mine) => {
+      const once = undo && (() => this.#run(`undo-${id}`, place, async (mine) => {
         await undo();
         mine.problem = on.problem;
         on.problem = null;
-      }));
-      if (this.pocket) wake(message, { failure, undo: once });
+      }, trail));
+      if (this.pocket) {
+        wake(message, { failure, undo: once });
+        trail.heard = message;
+      }
+      if (!here()) return;
       if (message === DONE_UNREAD) this.#note(place, message);
       else if (keeps && message !== on.problem) this.said[place] = { text: spoken(message), bad: failure, undo: once };
     };
+    trail.heard = "";
     try {
-      await act(on, teller(true), teller(false));
+      await work(on, teller(true), teller(false), put);
     } finally {
       this.#out.delete(id);
-      /* A problem is said in the form it is about; once that has closed, here. */
-      if (on.problem && this.form !== id) {
+      if (!here()) {
+        /* Not said twice, and never over a line that did say how it went. */
+        const words = missed ? /** @type {Said} */ (missed).text : on.problem;
+        if (this.pocket && words && (!trail.heard || (missed && trail.heard === DONE_UNREAD))) wake(words, { failure: missed ? /** @type {Said} */ (missed).bad : words !== DONE_UNREAD });
+        delete this.cards[id];
+      } else if (on.problem && this.form !== id) {
+        /* A problem is said in the form it is about; once that has closed, here. */
         if (on.problem === DONE_UNREAD) this.#note(place, DONE_UNREAD);
         else this.said[place] ??= { text: spoken(on.problem), bad: true };
         on.problem = null;
@@ -415,6 +468,7 @@ export class AdminScreen {
 
   /** Goes to the sign-in provider, keeping `held` for the way back. @param {string} intent @param {string} place @param {Record<string, any>} held */
   prove(intent, place, held) {
+    const form = this.form;
     return this.run(`prove-${intent}`, place, async (on) => {
       try {
         try {
@@ -425,8 +479,8 @@ export class AdminScreen {
         /* The handover never left, so nothing will come back for the draft. */
         this.#dropStash();
         on.problem = setupWords(error);
-        if (this.form && this.cards[this.form]) {
-          this.cards[this.form].problem = on.problem;
+        if (form && this.form === form && this.cards[form]) {
+          this.cards[form].problem = on.problem;
           on.problem = null;
         }
       }
@@ -437,15 +491,14 @@ export class AdminScreen {
    * Sends a form that needed the proof. A proof is spent by the request
    * whatever the answer (#1959), so with none left a press proves again
    * instead of sending.
-   * @param {string} intent @param {string} id @param {string} place @param {Record<string, any>} held
-   * @param {(card: ActCard, say: import("./acts.svelte.js").Wake, quiet: import("./acts.svelte.js").Wake) => Promise<unknown>} act
+   * @param {string} intent @param {string} id @param {string} place @param {Record<string, any>} held @param {Work} work
    */
-  send(intent, id, place, held, act) {
+  send(intent, id, place, held, work) {
     if (this.#out.has(id)) return undefined;
     if (!this.actorHasPassword && this.provenIntent !== intent) return this.prove(intent, place, held);
     return this.run(id, place, async (...on) => {
       try {
-        await act(...on);
+        await work(...on);
       } finally {
         if (!this.actorHasPassword) this.provenIntent = null;
       }
@@ -476,18 +529,18 @@ export class AdminScreen {
       if (intent === "local_user_create" && kept.local) resume("people", null, "invite", { ...freshInvite(), ...kept.local });
       if (intent === "system_create") resume("systems", null, "newsys", { name: kept.systemName ?? "", owner: kept.systemOwner ?? "" });
       if (intent === "setup_link_issue" && kept.resend?.personId) {
-        resume("people", kept.resend.personId, "link", { days: kept.resend.days ?? SETUP_LINK_DAYS.fallback });
+        resume("people", kept.resend.personId, `link-${kept.resend.personId}`, { days: kept.resend.days ?? SETUP_LINK_DAYS.fallback });
       }
-      if (intent === "email_address_set" && kept.address?.personId) resume("people", kept.address.personId, "addr", { email: kept.address.email ?? "", checked: false });
-      if (intent === "administrator_set" && kept.admin?.personId) resume("people", kept.admin.personId, "adm", {});
+      if (intent === "email_address_set" && kept.address?.personId) resume("people", kept.address.personId, `addr-${kept.address.personId}`, { email: kept.address.email ?? "", checked: false });
+      if (intent === "administrator_set" && kept.admin?.personId) resume("people", kept.admin.personId, `adm-${kept.admin.personId}`, {});
     } catch { /* nothing held, or unreadable: the form starts empty */ }
   }
 
   /* ── what a setup link's email came to ─────────────────────────────── */
 
-  /** @param {string} place @param {Mailed} person @param {{ sentTo: string, expiresAt: string, sendError?: string | null }} answer */
-  sayDelivery(place, person, answer) {
-    this.said[place] = answer.sendError
+  /** @param {Mailed} person @param {{ sentTo: string, expiresAt: string, sendError?: string | null }} answer @returns {Said} */
+  deliveryOf(person, answer) {
+    return answer.sendError
       ? { text: `${firstName(person.displayName)} wasn’t emailed`, bad: true, why: refusedWords(answer.sendError), again: person }
       : { text: `Setup link sent to ${answer.sentTo}, valid until ${dayLong(answer.expiresAt)}`, bad: false };
   }
@@ -495,14 +548,13 @@ export class AdminScreen {
   /**
    * Sends a person's setup link from the form `id`.
    * @param {string} id @param {string} place @param {Mailed} person
-   * @param {(answer: { sentTo: string, expiresAt: string, sendError?: string | null }) => void} [landed]
    */
-  sendLink(id, place, person, landed = (answer) => this.sayDelivery(place, person, answer)) {
+  sendLink(id, place, person) {
     const { days, password } = this.draft;
-    return this.send("setup_link_issue", id, place, { resend: { personId: person.id, days } }, (on, _say, quiet) =>
+    return this.send("setup_link_issue", id, place, { resend: { personId: person.id, days } }, (on, _say, quiet, put) =>
       issueSetupLink(person.id, days, password, {
-        card: on, actorHasPassword: this.actorHasPassword, wake: quiet,
-        landed: (answer) => { this.close(id); landed(answer); },
+        card: on, actorHasPassword: this.actorHasPassword, reread: this.reread, wake: quiet,
+        landed: (answer) => { this.close(id); put(this.deliveryOf(person, answer)); },
       }));
   }
 

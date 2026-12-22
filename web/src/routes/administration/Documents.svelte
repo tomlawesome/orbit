@@ -9,7 +9,7 @@
   import Setting from "./Setting.svelte";
   import SizeForm from "./SizeForm.svelte";
   import { retryJob, setArchiveStorage, setUploadLimit } from "./acts.svelte.js";
-  import { documentsOf, jobKind, jobReason } from "./problems.js";
+  import { documentsOf, failedJobs, jobKind, jobReason } from "./problems.js";
   import { useScreen } from "./screen.svelte.js";
   import { JOB_STATES, gigabytes, megabytes, plainly, storeSize } from "./words.js";
 
@@ -23,8 +23,9 @@
   const NUMBERS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
   const reading = $derived.by(() => {
     const { failures, waiting, done } = documents;
-    if (!failures) return `${waiting ? `${waiting} waiting` : "Nothing waiting"}. ${plural(done, "document")} read.`;
-    return `${NUMBERS[failures] ?? failures} document${failures === 1 ? "" : "s"} couldn’t be read. ${done} other${done === 1 ? " is" : "s are"} done.`;
+    if (!failures) return `${waiting ? `${waiting} waiting` : "Nothing waiting"}. ${plural(done, "job")} done.`;
+    const failed = documents.reading ? `${NUMBERS[failures] ?? failures} document${failures === 1 ? "" : "s"} couldn’t be read` : failedJobs(documents);
+    return `${failed}. ${done} other${done === 1 ? " is" : "s are"} done.`;
   });
   /** Newest first, and never the failures drawn above. */
   const recent = $derived(documents.jobs.filter((job) => job.status !== "failed").toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)));
