@@ -81,3 +81,29 @@ server doesn't give. Settled with the design, so the build invents nothing. The 
   shows the new value.
 - **Owner of a new system starts as you.** You are first in the list, so you are the one already picked. Before, it
   was whoever the server listed first, which nobody could predict. If you are not in the list, the first person shown.
+
+## Settled after the review
+
+- **An act belongs to one person, system or address.** Two people's acts of the same kind never share a busy state, a
+  form or a result. If the reader has moved on before an answer lands, it closes nothing, clears nothing and says
+  nothing on the new place; the phone's wake line still says it. The screen still re-reads.
+- **"Can't send" and "can't collect" need a failure that still stands.** A failed test stops counting once something
+  newer shows otherwise: for sending, settings saved or mail sent after it; for the mailbox, settings or password
+  saved, or a good check, after it. A test made while the mailbox was paused never counts. "Last test" in the
+  details still tells what the test said.
+- **When it stopped:** the time alone today, the day and the time otherwise ("Since 21 December, 09:40", "Stopped on
+  21 December at 09:40.").
+- **Sending someone a setup link** re-reads, so "has run out" goes as "sent" arrives.
+- **Largest message** shows whether or not a mailbox is set up, and "can't be shown" is never inside a closed fold. While
+  no mailbox is set up, or the limit can't be read, it is a row of its own under Mailbox.
+- **Re-reads:** an older answer never replaces a newer one.
+- **A refused save clears the password** and keeps everything else that was typed.
+- **Documents:** the healthy line counts jobs, "N jobs done". A failed job of any kind other than reading is "A document
+  job failed", the same words as "Needs you".
+- **A system being imported:** its card says "Being imported. Its people show once it's done." Nobody is told they are
+  in no system because of it: while one is being imported, a person in no other system reads "No system shown while
+  an import is running", and is still offered a place in the other systems.
+- **Kept from the old screen**, in the details folds: when the mailbox was last verified and how it went; how mail is
+  recognised (the first-recipient header); the sending connection's security (STARTTLS or TLS); what was last sent,
+  beside when. Sender name keeps its 80-character limit. Sending that has settings but isn't ready keeps its details
+  and its "test outgoing mail" button.
