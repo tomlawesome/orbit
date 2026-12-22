@@ -69,6 +69,7 @@
 .mission-page [data-administration=phone] .ad-set .ad-btn{grid-column:2;grid-row:1/span 2;align-self:center}
 .mission-page [data-administration=phone] .ad-nav{position:static}
 .mission-page [data-administration=phone] .ad-nav.ad-card{padding:6px}
+.mission-page [data-administration=phone] .ad-nav .ad-row .ad-t span{white-space:normal;overflow-wrap:anywhere}
 .mission-page [data-administration=phone] .ad-panel{padding:12px 6px}
 .mission-page [data-administration=phone] .ad-panel>.ad-head{padding:4px 8px 10px 10px}
 .mission-page [data-administration=phone] .ad-who{position:static;padding:14px 6px}

@@ -157,7 +157,7 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
 .mission-page .ad-more{padding:0 0 4px 21px}
 .mission-page .ad-page{max-width:1180px}
 .mission-page .ad-split{display:grid;grid-template-columns:224px minmax(0,1fr);gap:18px;margin-top:26px;align-items:start}
-.mission-page .ad-nav{display:grid;gap:2px;position:sticky;top:24px;padding:8px}
+.mission-page .ad-nav{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;position:sticky;top:24px;padding:8px}
 .mission-page .ad-tab{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;font-size:max(12px,0.90625rem);color:var(--ink-mid);min-height:44px}
 .mission-page .ad-tab:hover{color:var(--ink)}
 .mission-page .ad-tab[aria-current=true]{background:var(--panel-raised);color:var(--ink)}
