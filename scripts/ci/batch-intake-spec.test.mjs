@@ -202,7 +202,9 @@ describe.skipIf(SKIP)("#1720/#1776 merge requests into a batch run the static ch
   const FAST_NEEDS = [...needClosure("fast_coverage")];
   // #1831: `fast_checks` is the static half of what `fast` was, so it runs here too.
   // #1933: `fast_coverage` carries `fast`'s rules (it holds its floor check).
-  const BATCH_JOBS = [...STATIC_JOBS, "chunks:plan", "fast_checks", "fast_coverage", ...FAST_NEEDS];
+  // #2128, ADR 0052: a stale chunk manifest must not reach a batch unchecked, and a changed
+  // test-image Dockerfile (`test_image` runs on nothing else) needs its digests on the same merge request.
+  const BATCH_JOBS = [...STATIC_JOBS, "chunks:plan", "fast_checks", "fast_coverage", "chunks_inputs_check", "test_image", ...FAST_NEEDS];
 
   it("sanity: the merged file has the four static jobs, fast_coverage, the chunk run, classify and many heavy ones", () => {
     for (const name of [...STATIC_JOBS, "fast_coverage"]) expect(allJobs).toContain(name);

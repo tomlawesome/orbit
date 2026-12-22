@@ -259,6 +259,8 @@ chunks:
         - "tests/integration/admin-own-address-1900.test.ts"
         - "tests/integration/admin-set-address-1869.test.ts"
         - "tests/integration/admin-set-administrator-1633.test.ts"
+        - "tests/integration/admin-setup-link-ends-2131.test.ts"
+        - "tests/integration/admin-setup-link-joined-2131.test.ts"
         - "tests/integration/admin-user-list-cap.test.ts"
         - "tests/integration/administrator-gate.test.ts"
         - "tests/integration/approval-notice-query-plan-1787.test.ts"
@@ -438,6 +440,7 @@ chunks:
         - "tests/integration/support/archive-export-memory-child.ts"
         - "tests/integration/support/archive-import-memory-child.ts"
         - "tests/integration/support/auth.ts"
+        - "tests/integration/support/cheap-password-hashing.ts"
         - "tests/integration/support/check-landing-2077.ts"
         - "tests/integration/support/concurrency.ts"
         - "tests/integration/support/dkim-fixture.ts"
@@ -4859,6 +4862,7 @@ chunks:
         - "tests/integration/sign-in-second-factor.test.ts"
         - "tests/integration/stored-values-tolerated.test.ts"
         - "tests/integration/support/auth.ts"
+        - "tests/integration/support/cheap-password-hashing.ts"
         - "tests/integration/support/concurrency.ts"
         - "tests/integration/support/fixtures.ts"
         - "tests/integration/support/imap-attachment-hash.ts"
@@ -5000,7 +5004,7 @@ chunks:
     tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils]
     release: true
     always: false
-  # 23 files, ~9.6 min wall
+  # 24 files, ~9.6 min wall
   "test:integration:auth":
     tests:
       paths:
@@ -5009,6 +5013,8 @@ chunks:
         - "tests/integration/admin-own-address-1900.test.ts"
         - "tests/integration/admin-set-address-1869.test.ts"
         - "tests/integration/admin-set-administrator-1633.test.ts"
+        - "tests/integration/admin-setup-link-ends-2131.test.ts"
+        - "tests/integration/admin-setup-link-joined-2131.test.ts"
         - "tests/integration/admin-user-list-cap.test.ts"
         - "tests/integration/administrator-gate.test.ts"
         - "tests/integration/auth-session-contracts.test.ts"
@@ -5247,6 +5253,8 @@ chunks:
         - "tests/integration/admin-own-address-1900.test.ts"
         - "tests/integration/admin-set-address-1869.test.ts"
         - "tests/integration/admin-set-administrator-1633.test.ts"
+        - "tests/integration/admin-setup-link-ends-2131.test.ts"
+        - "tests/integration/admin-setup-link-joined-2131.test.ts"
         - "tests/integration/admin-user-list-cap.test.ts"
         - "tests/integration/administrator-gate.test.ts"
         - "tests/integration/auth-session-contracts.test.ts"
@@ -5266,6 +5274,7 @@ chunks:
         - "tests/integration/sign-in-methods.test.ts"
         - "tests/integration/sign-in-second-factor.test.ts"
         - "tests/integration/support/auth.ts"
+        - "tests/integration/support/cheap-password-hashing.ts"
         - "tests/integration/support/concurrency.ts"
         - "tests/integration/support/fixtures.ts"
         - "tests/integration/support/mail-sending-1629.ts"
@@ -7051,6 +7060,7 @@ chunks:
         - "tests/integration/support/archive-export-memory-child.ts"
         - "tests/integration/support/archive-import-memory-child.ts"
         - "tests/integration/support/auth.ts"
+        - "tests/integration/support/cheap-password-hashing.ts"
         - "tests/integration/support/check-landing-2077.ts"
         - "tests/integration/support/concurrency.ts"
         - "tests/integration/support/dkim-fixture.ts"

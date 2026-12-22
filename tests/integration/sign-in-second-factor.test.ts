@@ -33,6 +33,7 @@ import { getAuthConfig, resetAuthConfigForTests } from "@/lib/env";
 import { createLocalUser } from "@/server/local-credentials";
 import { readSignInApproval } from "@/server/sign-in-approvals";
 import { ORIGIN } from "./support/auth";
+import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { cleanupIntegrationEnvironment } from "./support/fixtures";
 import { callRoute, loadRoute } from "./support/request-event";
 import { readSetCookie } from "./support/set-cookie";
@@ -67,6 +68,8 @@ vi.mock("nodemailer", () => {
   });
   return { default: { createTransport }, createTransport };
 });
+
+useCheapPasswordHashing();
 
 /* The provider leg needs the provider switched on (ADR-0023 §1); the run's
    environment leaves it off, so this file turns it on for itself. */

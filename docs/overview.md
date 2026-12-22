@@ -64,8 +64,8 @@ Settings holds your own choices: how you sign in, which of the five themes
 your sky uses (star-chart, after dark, clouds, dawn and retrograde; after dark
 is the default), when reminders arrive and whether by email or browser alert,
 and your relay address. "Watch the tour" replays the short tour film
-that Orbit offers once you have a household. Settings for the whole instance live on the
-administration screen instead.
+that Orbit offers once you have a household. Settings for the whole instance live under
+**Administration** instead.
 
 ## Around your household
 

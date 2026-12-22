@@ -153,6 +153,14 @@ export const longDate = (value, zone) =>
 export const monthOnly = (value, zone) => render(value, zone, { month: "long" });
 
 /**
+ * "28 December": a day as a sentence says it, the year left out.
+ *
+ * @param {string} value
+ * @param {string} [zone]
+ */
+export const dayMonthLong = (value, zone) => render(value, zone, { day: "numeric", month: "long" });
+
+/**
  * "Thu": the weekday, short.
  * @param {string} value
  * @param {string} [zone]

@@ -1985,7 +1985,7 @@ export async function readAdminScreen() {
     }, () => null),
     adminRead("/api/admin/users", tally).then((response) => json(response))
       .then(
-        (/** @type {{ users?: { id: string, displayName: string, email?: string, isInstanceAdmin?: boolean, isPrimaryAdministrator?: boolean, disabledAt?: ?string, metadataStatus?: { email?: string } }[] }} */ body) =>
+        (/** @type {{ users?: { id: string, displayName: string, email?: string, isInstanceAdmin?: boolean, isPrimaryAdministrator?: boolean, disabledAt?: ?string, setupLinkEndsAt?: ?string, metadataStatus?: { email?: string } }[] }} */ body) =>
           body.users ?? [],
       )
       /* null, not []: a failed read is not an instance of nobody (#1442). */
@@ -2052,6 +2052,9 @@ export async function readAdminScreen() {
      stay as the gate's fallback where it doesn't, in fixture mode only. */
   /** @type {Record<string, string>} */
   const owners = fixtureMode ? { ...adminFixture.owners } : {};
+  /* Who is in each system, by system id: People says which ones a person is in. */
+  /** @type {Record<string, Member[]>} */
+  const rosters = {};
   let ownersFailed = false;
   await Promise.all(
     /* A household closed by an import (#1316) is not asked: it would refuse. */
@@ -2061,6 +2064,7 @@ export async function readAdminScreen() {
         const body = await json(
           await adminRead(`/api/households/${household.id}/members`),
         );
+        rosters[household.id] = body.members ?? [];
         const owner = (body.members ?? []).find((member) => member.role === "owner");
         if (owner?.displayName) owners[household.id] = owner.displayName;
       } catch {
@@ -2148,6 +2152,7 @@ export async function readAdminScreen() {
       : null,
     recoveryBundle: recoveryBundle.answer,
     owners,
+    rosters,
   };
 }
 

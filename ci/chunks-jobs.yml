@@ -1305,6 +1305,8 @@ chunks:kit:
       tests/integration/admin-own-address-1900.test.ts
       tests/integration/admin-set-address-1869.test.ts
       tests/integration/admin-set-administrator-1633.test.ts
+      tests/integration/admin-setup-link-ends-2131.test.ts
+      tests/integration/admin-setup-link-joined-2131.test.ts
       tests/integration/admin-user-list-cap.test.ts
       tests/integration/administrator-gate.test.ts
       tests/integration/auth-session-contracts.test.ts
@@ -1555,40 +1557,39 @@ chunks:kit:
       tests/unit/admin-systems-route.test.mjs
       tests/unit/admin-upload-limit-route.test.mjs
       tests/unit/administration-admin-access-1633.test.mjs
-      tests/unit/administration-admin-access-stepup-1633.test.mjs
-      tests/unit/administration-archive-storage-screens-1792.test.mjs
-      tests/unit/administration-demoted-1355.test.mjs
-      tests/unit/administration-desk-disable-1957.test.mjs
-      tests/unit/administration-draft-intent.test.mjs
+      tests/unit/administration-carried-over-2131.test.mjs
+      tests/unit/administration-documents-orbit-2131.test.mjs
       tests/unit/administration-draft-plain-mount-1604.test.mjs
-      tests/unit/administration-failed-card-screens.test.mjs
-      tests/unit/administration-failed-reads-screens.test.mjs
-      tests/unit/administration-failed-session-screens.test.mjs
+      tests/unit/administration-failed-reads-2131.test.mjs
       tests/unit/administration-fetch-now-1651.test.mjs
       tests/unit/administration-fetch-now-words-1799.test.mjs
       tests/unit/administration-header-first-load-1604.test.mjs
       tests/unit/administration-job-reason-words.test.mjs
       tests/unit/administration-landed-then-reread.test.mjs
+      tests/unit/administration-mail-2131.test.mjs
       tests/unit/administration-mail-card-1629.test.mjs
-      tests/unit/administration-mail-settings-screens.test.mjs
       tests/unit/administration-mail-test-words.test.mjs
       tests/unit/administration-outgoing-mail-words.test.mjs
       tests/unit/administration-own-address-1900.test.mjs
       tests/unit/administration-page-gate.test.mjs
-      tests/unit/administration-page-previews-1433.test.mjs
+      tests/unit/administration-people-2131.test.mjs
       tests/unit/administration-people-sign-in-states.test.mjs
       tests/unit/administration-pocket-tells-scope.test.mjs
-      tests/unit/administration-provider-chooser-1468.test.mjs
-      tests/unit/administration-providers-card.test.mjs
-      tests/unit/administration-recovery-bundle-line-1508.test.mjs
+      tests/unit/administration-problems-2131.test.mjs
+      tests/unit/administration-provider-2131.test.mjs
       tests/unit/administration-retried-job-settles.test.mjs
       tests/unit/administration-retry-job-double-press-1605.test.mjs
       tests/unit/administration-retry-job-double-press.test.mjs
+      tests/unit/administration-review-2131.test.mjs
+      tests/unit/administration-saved-first-2131.test.mjs
+      tests/unit/administration-sections-2131.test.mjs
       tests/unit/administration-set-address-1869.test.mjs
       tests/unit/administration-setup-link-days.test.mjs
       tests/unit/administration-setup-link-stepup-1959.test.mjs
       tests/unit/administration-station-caption-failed-reads.test.mjs
+      tests/unit/administration-step-up-2131.test.mjs
       tests/unit/administration-store-size-words.test.mjs
+      tests/unit/administration-systems-2131.test.mjs
       tests/unit/administration-words-v038.test.mjs
       tests/unit/adr-0022-claim-position.test.mjs
       tests/unit/api-key-gate-coverage.test.mjs
@@ -1638,6 +1639,7 @@ chunks:kit:
       tests/unit/body-limit.test.mjs
       tests/unit/browser-currency.test.mjs
       tests/unit/changed-test-tier-1934.test.mjs
+      tests/unit/cheap-password-hashing-2127.test.ts
       tests/unit/check-landing-2077.test.mjs
       tests/unit/claim-link-instructions.test.mjs
       tests/unit/completion-preview-ui.test.mjs
@@ -1647,7 +1649,6 @@ chunks:kit:
       tests/unit/create-reminders-follow-settings.test.mjs
       tests/unit/create-too-large-lane-1810.test.js
       tests/unit/default-sections.test.mjs
-      tests/unit/desk-administration-clock.test.mjs
       tests/unit/desk-inbox-retry-line.test.mjs
       tests/unit/desk-menu-administration.test.mjs
       tests/unit/desk-phone-small-drifts.test.mjs
@@ -1769,8 +1770,6 @@ chunks:kit:
       tests/unit/pdf-renderer-runtime-check.test.mjs
       tests/unit/pick-lists.test.mjs
       tests/unit/pill-motion-1974.test.mjs
-      tests/unit/pocket-administration-providers-card.test.mjs
-      tests/unit/pocket-administration.test.mjs
       tests/unit/pocket-create.test.mjs
       tests/unit/pocket-home-drawers.test.mjs
       tests/unit/pocket-home.test.mjs
@@ -1779,7 +1778,6 @@ chunks:kit:
       tests/unit/pocket-input-no-zoom.test.mjs
       tests/unit/pocket-kit.test.mjs
       tests/unit/pocket-measure-quarantine-script.test.mjs
-      tests/unit/pocket-resumes-proven-errand-once-1901.test.mjs
       tests/unit/pocket-search-deleted-item-1604.test.mjs
       tests/unit/pocket-sign-out-fallback.test.mjs
       tests/unit/pocket-sign-out-waits-for-history.test.mjs
@@ -1886,9 +1884,7 @@ chunks:kit:
       tests/unit/tour-add-pocket-due-1760.test.mjs
       tests/unit/unsaved.test.mjs
       tests/unit/uuid-without-secure-context.test.mjs
-      tests/unit/v19-administration-no-inert-buttons.test.mjs
       tests/unit/v19-administration-station-seed.test.mjs
-      tests/unit/v19-administration-upload-limit-note.test.mjs
       tests/unit/v19-arrival-create-retry.test.mjs
       tests/unit/v19-arrival-disposed-guard.test.mjs
       tests/unit/v19-arrival.test.mjs

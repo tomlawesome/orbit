@@ -158,8 +158,8 @@ describe("field maxlength hints vs the engine's bounds", () => {
     expect(maxlengthOf(source("web/src/routes/household/[id]/+page.svelte"), "hhname")).toBe(householdNameBound);
     expect(maxlengthOf(source("web/src/routes/household/[id]/pocket.svelte"), "hh-name")).toBe(householdNameBound);
     expect(maxlengthOf(source("web/src/lib/arrival/CreateSystem.svelte"), "hhname", constants)).toBe(householdNameBound);
-    expect(maxlengthOf(source("web/src/routes/administration/+page.svelte"), "newsystem-name", constants)).toBe(householdNameBound);
-    expect(maxlengthOf(source("web/src/routes/administration/pocket.svelte"), "ad-sys-name", constants)).toBe(householdNameBound);
+    // #2131: the desk and the phone draw the same section.
+    expect(maxlengthOf(source("web/src/routes/administration/Systems.svelte"), "newsystem-name", constants)).toBe(householdNameBound);
   });
 
   it("the section-name fields, on desk and phone, hold the section-name bound", () => {

@@ -96,8 +96,10 @@ until ((SECONDS >= 60)); do
   seen=0
   { read -r seen <"$dir/seen"; } 2>/dev/null
   ((\${seen:-0} < ${lines})) || break
+  # shell-sleep-ok -- the gap between two looks at the installer's own count of lines read, a file that gives no event; ends after 60 s
   command -p sleep 0.05
 done
+# shell-sleep-ok -- the installer's own sleep, passed on unchanged
 command -p sleep "$@"
 `,
   );

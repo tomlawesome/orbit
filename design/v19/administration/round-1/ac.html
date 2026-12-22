@@ -1,0 +1,37 @@
+<style>
+.page{max-width:1180px}
+.split{display:grid;grid-template-columns:224px minmax(0,1fr);gap:18px;margin-top:26px;align-items:start}
+.nav{display:grid;gap:2px;position:sticky;top:24px;padding:8px}
+.nav button{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;font-size:14.5px;color:var(--ink-mid);min-height:44px}
+.nav button:hover{color:var(--ink)}.nav button[aria-current=true]{background:var(--panel-raised);color:var(--ink)}
+.nav button[aria-current=true] .ico{stroke:var(--accent)}
+.nav .n{margin-left:auto;font-size:12.5px;color:var(--ink-quiet)}.nav .dot{margin-left:auto}
+.need{margin-bottom:18px;max-width:760px}
+.panel{padding:18px}.panel>.head{padding:2px 4px 14px 12px;align-items:center}
+.duo{display:grid;grid-template-columns:minmax(0,1fr) 384px;gap:18px;align-items:start}
+.who{position:sticky;top:24px;padding:18px 12px 12px}.who .hd{display:flex;gap:13px;align-items:center;padding:0 10px 8px}
+.who .hd .av{width:42px;height:42px;font-size:13px}.who .hd .t{flex:1;min-width:0}.who .hd b{font:600 17px var(--display);display:block}.who .hd span.a{font-size:12.5px;color:var(--ink-quiet)}
+.x{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:var(--ink-quiet);font-size:18px}.x:hover{color:var(--ink)}
+.duo .row .chev{display:none}
+.solo{max-width:760px}
+@media (min-width:840px){.phoneback{display:none}}
+@media (max-width:839.98px){.split{display:block;margin-top:18px}.nav{position:static}.nav.card{padding:6px}.panel{padding:12px 6px}.panel>.head{padding:4px 8px 10px 10px}.who .x{display:none}.who{position:static;padding:14px 6px}.phoneback{font-size:15px;color:var(--accent-text);min-height:44px;margin-bottom:4px}}
+</style>
+<script>
+function own(k,v){if(k==="sec"||k==="goto"){S.sec=v;S.who=S.form=S.arm=null;S.q=""}}
+function setScene(k){S.sec={mail:"mail",mailall:"mail",documents:"documents",systems:"systems",orbit:"orbit"}[k]||(phone()&&(k==="rest"||k==="trouble")?null:"people");if(k==="person")S.who="emma";if(k==="disable"){S.who="emma";S.arm="off"}if(k==="invite")S.form="invite"}
+function whoCard(){const p=people().find(p=>p[1]===S.who);return `<aside class="card who" aria-label="${p[0]}"><div class="hd">${mark(p)}<span class="t"><b>${p[0]}</b><span class="a">${p[1]}@harlow.example${p[3]?" · "+p[3]:""}</span></span><button class="x" ${D("who",p[1])} aria-label="Close">×</button></div>${personBody(p)}</aside>`}
+function pane(k){
+ if(k==="people"){const f=S.form==="invite";const list=`<section class="card panel"><div class="head"><h2 class="grow">People</h2>${f?"":`<button class="btn main" ${D("form","invite")}>invite someone</button>`}</div>${f?inviteForm():""}${peopleList({attr:"aria-current"})}</section>`;return S.who?`<div class="duo">${list}${whoCard()}</div>`:`<div class="solo">${list}</div>`}
+ if(k==="systems"){const f=S.form==="newsys";return `<div class="solo"><section class="card panel"><div class="head"><h2 class="grow">Systems</h2>${f?"":`<button class="btn main" ${D("form","newsys")}>new system</button>`}</div>${f?newSystemForm():""}${systemsList()}</section></div>`}
+ return `<div class="solo"><section class="card panel"><div class="head"><h2>${NAMES[k]}</h2></div>${body[k]()}</section></div>`}
+function nav(){return Object.keys(NAMES).map(k=>phone()?`<button class="row" ${D("sec",k)}>${ico(k)}<span class="t"><b>${NAMES[k]}</b><span>${sumry(k)}</span></span>${bad(k)?'<span class="dot bad"></span>':""}${chev}</button>`:`<button ${D("sec",k)} aria-current="${S.sec===k}">${ico(k)}${NAMES[k]}${bad(k)?'<span class="dot bad" role="img" aria-label="needs you"></span>':k==="people"?`<span class="n">${people().length}</span>`:k==="systems"?`<span class="n">${systems().length}</span>`:""}</button>`).join("")}
+function frame(){
+ if(phone()){
+  if(!S.sec)return `<main class="page"><h1>Administration</h1><p class="sub">${okLine()}</p><div style="height:18px"></div>${needBlock()}<nav class="nav card">${nav()}</nav></main>`;
+  if(S.who)return `<main class="page"><button class="phoneback" ${D("who",S.who)}>‹ People</button>${whoCard()}</main>`;
+  return `<main class="page"><button class="phoneback" ${D("sec","")}>‹ Administration</button>${pane(S.sec)}</main>`}
+ return `<main class="page"><h1>Administration</h1><p class="sub">${okLine()}</p><div class="split"><nav class="nav card" aria-label="Administration">${nav()}</nav><div>${needBlock()}${pane(S.sec)}</div></div></main>`}
+let was=phone();addEventListener("resize",()=>{if(was!==phone()){was=phone();scene(S.scene)}});
+scene(H||"rest");
+</script>

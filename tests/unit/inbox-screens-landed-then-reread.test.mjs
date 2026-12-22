@@ -35,7 +35,7 @@ import { svelteCompile } from "../support/svelte-compiled.mjs";
  *
  * There is no Svelte plugin in this suite, so the page and everything it
  * imports under web/src are compiled for the browser here (as
- * administration-failed-card-screens.test.mjs does), copied to a temporary
+ * administration-screen.mjs's loader does), copied to a temporary
  * folder with their imports rewritten, and mounted in happy-dom. The
  * server-reading module ($lib/data/workspace.js) and the parts that touch the
  * browser (Chrome, the sky, the wake, motion, the sheets) are stand-ins.

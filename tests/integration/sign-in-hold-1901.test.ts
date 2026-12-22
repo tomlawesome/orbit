@@ -48,6 +48,7 @@ import { getAuthConfig, resetAuthConfigForTests } from "@/lib/env";
 import { createLocalUser, LOCAL_SIGN_IN_FREE_ATTEMPTS } from "@/server/local-credentials";
 import { PASSWORD_CHANGE_HOLD_TTL_MS } from "@/lib/auth/password-change-hold";
 import { ORIGIN } from "./support/auth";
+import { useCheapPasswordHashing } from "./support/cheap-password-hashing";
 import { cleanupIntegrationEnvironment } from "./support/fixtures";
 import { clearSending, setUpSending } from "./support/mail-sending-1629";
 import { callRoute, loadRoute, type RouteHandler } from "./support/request-event";
@@ -68,6 +69,8 @@ vi.mock("nodemailer", () => {
   });
   return { default: { createTransport }, createTransport };
 });
+
+useCheapPasswordHashing();
 
 const previousOidcKey = process.env.ORBIT_AUTH_OIDC;
 process.env.ORBIT_AUTH_OIDC = "true";
