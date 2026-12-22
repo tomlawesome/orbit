@@ -1376,7 +1376,7 @@ async function captureAppOnce(page, screen) {
 // No fidelity check is quarantined now: administration was re-baselined with its
 // rework (#2131). A check goes here, named "<screen> mockup" or "<screen> baseline",
 // only with a line in tests/quarantine.txt (owner 95a, #2125).
-const QUARANTINED = new Set([]);
+const QUARANTINED = /** @type {Set<string>} */ (new Set());
 /** @param {string} name @param {"mockup" | "baseline"} kind */
 const quarantine = (name, kind) => (QUARANTINED.has(`${name} ${kind}`) ? { tag: "@quarantine" } : {});
 
