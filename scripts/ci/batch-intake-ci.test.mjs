@@ -143,11 +143,15 @@ describe("the rule is documented (#1720)", () => {
     expect(Math.abs(at1720 - at113), "the #1720 note sits beside the #113 rule").toBeLessThan(3000);
   });
 
-  it("in docs/releasing.md: a batch merge request runs the static checks and fast (#1776)", () => {
-    const doc = readFileSync(new URL("../../docs/releasing.md", import.meta.url), "utf8").replace(/\s+/gu, " ");
+  it("in docs/releasing.md: a batch merge request runs the static checks and the test:node chunks (#1776, #2128)", () => {
+    const page = readFileSync(new URL("../../docs/releasing.md", import.meta.url), "utf8");
+    const doc = page.replace(/\s+/gu, " ");
     expect(doc).toMatch(/#1720/u);
     expect(doc).toMatch(/#1776/u);
-    expect(doc).toContain("`fast`");
+    // Only the bullet about batch merge requests counts: the page names the chunks elsewhere too.
+    const [bullet = ""] = /^- A merge request into `batch-a` or `batch-b` runs .*\n(?: {2}.*\n)*/mu.exec(page) ?? [];
+    expect(bullet.replace(/\s+/gu, " ")).toContain("every `test:node:*` chunk except `test:node:docker`, with the `classify` job they need");
+    expect(bullet, "the `fast` job is gone").not.toContain("`fast`");
     expect(doc).toMatch(/`batch-a`/u);
     expect(doc).toMatch(/`batch-b`/u);
     for (const name of STATIC_CHECKS) expect(doc, name).toContain(`\`${name}\``);

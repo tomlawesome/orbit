@@ -108,7 +108,7 @@ no upstream fix to pin to on 2026-09-04 (#740): OpenSSL 3.5.7 in the Node and
 Postgres images until those tags are rebuilt, and Go standard-library findings
 compiled into `gosu`, Tika's `pebble` and the Ollama binary. Each entry names
 the installed version it was seen in, so a rebuilt image that is still
-vulnerable is blocked afresh, and every entry expires on the same date. #794
+vulnerable is blocked afresh, and every entry carries its own expiry date. #794
 tracks retiring them; when they expire the scan goes red until they are
 removed or renewed with a reason recorded there.
 

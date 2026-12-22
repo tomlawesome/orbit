@@ -92,6 +92,17 @@ describe("publish-from-gitlab workflow", () => {
     }
   });
 
+  it("queues every waiting publish run instead of keeping only the newest (queue: max, #2130)", () => {
+    const { locked } = split();
+    const block = /\n    concurrency:\n((?: {6}.*\n)+)/u.exec(`${locked.text}\n`);
+    expect(block, "the publish job has its own concurrency block").not.toBeNull();
+    const lines = block[1].split("\n").map((line) => line.trim()).filter(Boolean);
+    expect(lines).toContain("group: publish-from-gitlab-${{ github.ref }}");
+    expect(lines).toContain("queue: max");
+    expect(lines).toContain("cancel-in-progress: false");
+    expect(lines).not.toContain("cancel-in-progress: true");
+  });
+
   it("keeps the wait limit of 120 minutes and the existing give-up message (#2130)", () => {
     expect(awaitScript).toMatch(/ORBIT_WAIT_MINUTES:-120\}/u);
     expect(awaitScript).toContain("gave up");
