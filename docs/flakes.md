@@ -1301,6 +1301,7 @@ timeout on this one case rather than a global raise.
 ## sidecar_images job: the image cache refused the connection mid-scan
 
 - 2026-12-12 · !1591 batch-a 3863688298 · pipeline 7300 / sidecar_images (job 86536) · the image cache refused the connection part-way through the scan; the change touches none of it. Retried as job 86623, passed. First sighting.
+- 2026-12-20 · preview push fd4143534 · pipeline 7857 / sidecar_images (job 93898) · Trivy could not fetch a node layer: the runner's local image cache refused the connection. Infrastructure, not the scan. Second sighting.
 
 ## tests/support/temp-root.ts afterAll (removing the per-file temp root) "Hook timed out in 10000ms", seen on scripts/publish-channel.test.mjs
 
@@ -1349,10 +1350,6 @@ timeout on this one case rather than a global raise.
 ## scripts/repair.test.mjs "scripts/repair.sh --execute --safe-only > O-R4 review: a failing sync does not stop the .env-orbit rollback"
 
 - 2026-12-20 · preview push ddc357977 · pipeline 7881 / fast 4/5 (job 94102) · the output held `execute action=fix-permissions ...` where `execute action=restore-transaction ...` was expected (repair.test.mjs:3293). The repair code is unchanged since preview pipeline 7825, where fast 4/5 passed (job 93461). Retried. First sighting.
-
-## sidecar_images: the image cache refused connections
-
-- 2026-12-20 · preview push fd4143534 · pipeline 7857 / sidecar_images (job 93898) · Trivy could not fetch a node layer: the runner's local image cache refused the connection. Infrastructure, not the scan. First sighting.
 
 ## launcher TestLive_InstallHealthyEndpointThenRemove (`launcher_install_compat`)
 

@@ -39,10 +39,13 @@ A file too many only costs a rerun.
    see Consequences.
 4. **When in doubt, list it.** A template such as `scripts/${name}` lists every
    file it could mean.
-5. **The CI files are not listed.** The chunks tool puts each chunk's own
-   expanded job in its fingerprint. Listing `ci/chunks-jobs.yml`, which names
-   every test file, would rerun all chunks whenever one gained a test. The
-   scripts a job runs are listed, for the chunks whose job runs them.
+5. **The CI files are not listed for the job's own sake.** The chunks tool puts
+   each chunk's own expanded job in its fingerprint. Listing
+   `ci/chunks-jobs.yml`, which names every test file, for every chunk would
+   rerun all of them whenever one gained a test. A chunk whose tests read a CI
+   file does list that file, and `test:node:whole-tree` lists everything;
+   `ci/chunks-manifest.yml` shows which. The scripts a job runs are listed, for
+   the chunks whose job runs them.
 6. **The tools come from one test image, pinned by digest**
    (`ci/test-image/Dockerfile`), with a second target that adds the Docker
    client for the docker chunks. No chunk installs a system package at run time
