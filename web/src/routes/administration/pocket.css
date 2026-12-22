@@ -1,0 +1,79 @@
+/* Administration on a phone (#2131), from design/v19/administration/round-2: the
+ * sizes a finger and a small screen need, over ./administration.css. */
+
+/* Every control's reach. Bare on purpose: tests/unit/pocket-tap-floor-lib.mjs
+   reads them here, and the desk takes its own smaller ones back. */
+.ad-btn{min-height:var(--p-hit)}
+.ad-act{min-height:56px}
+.ad-fold{min-height:56px}
+.ad-row{min-height:56px}
+.ad-pick{min-height:var(--p-hit)}
+.ad-input{min-height:48px}
+.ad-back{min-height:var(--p-hit)}
+.ad-x{min-height:var(--p-hit);min-width:var(--p-hit)}
+/* A link inside a sentence keeps the reach without pushing its lines apart. */
+.ad-link{display:inline-flex;align-items:center;min-height:var(--p-hit);min-width:var(--p-hit);margin-block:-12px}
+.ad-inline{display:inline-flex;align-items:center;min-height:var(--p-hit);min-width:var(--p-hit);margin-block:-12px}
+
+/* The same query as $lib/pocket/media.js. The station stays, the page's
+   observatory personality (CON-9), with every label it draws hidden because
+   the screen's edge would cut them (§1.10) and the art dimmed one step
+   (§5.2). It fades in below the title, so nothing is drawn through a word. */
+@media (max-width:839.98px),(max-height:479.98px){
+  .mission-page :is(.station,.chartback) text{display:none}
+  .mission-page .station-backdrop .station{opacity:.6;
+    -webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 24%,#000 52%);
+    mask-image:linear-gradient(to bottom,transparent 0,transparent 24%,#000 52%)}
+  .mission-page .station-backdrop .chartback{opacity:calc(var(--chart-alpha,1) * .6)}
+}
+
+.mission-page .ad-page[data-administration=phone]{box-sizing:border-box;max-width:var(--p-column);min-height:100dvh;
+  padding:calc(var(--p-chrome) + env(safe-area-inset-top) + 8px) 12px calc(var(--p-kb,0px) + 40px + env(safe-area-inset-bottom))}
+.mission-page [data-administration=phone] h1{font-size:max(12px,1.75rem)}
+.mission-page [data-administration=phone] .ad-row .ad-t b,
+.mission-page [data-administration=phone] .ad-act b,
+.mission-page [data-administration=phone] .ad-set b,
+.mission-page [data-administration=phone] .ad-needrow b{font-size:max(12px,1rem)}
+.mission-page [data-administration=phone] .ad-row .ad-t span,
+.mission-page [data-administration=phone] .ad-act span,
+.mission-page [data-administration=phone] .ad-set span,
+.mission-page [data-administration=phone] .ad-sub,
+.mission-page [data-administration=phone] .ad-needrow span,
+.mission-page [data-administration=phone] .ad-kv,
+.mission-page [data-administration=phone] .ad-set .ad-v,
+.mission-page [data-administration=phone] .ad-foot,
+.mission-page [data-administration=phone] .ad-none,
+.mission-page [data-administration=phone] .ad-fold,
+.mission-page [data-administration=phone] .ad-block .ad-say,
+.mission-page [data-administration=phone] .ad-row .ad-end,
+.mission-page [data-administration=phone] .ad-field,
+.mission-page [data-administration=phone] .ad-actform p,
+.mission-page [data-administration=phone] .ad-sure p,
+.mission-page [data-administration=phone] .ad-link{font-size:max(12px,0.875rem)}
+.mission-page [data-administration=phone] .ad-btn{min-height:44px;font-size:max(12px,0.875rem);border-radius:22px;padding:0 16px;display:inline-flex;align-items:center}
+.mission-page [data-administration=phone] .ad-act,
+.mission-page [data-administration=phone] .ad-fold{min-height:56px}
+.mission-page [data-administration=phone] .ad-input{font-size:var(--p-type-input);min-height:48px}
+.mission-page [data-administration=phone] .ad-needrow{flex-wrap:wrap}
+.mission-page [data-administration=phone] .ad-needrow .ad-t{flex:1 1 70%}
+.mission-page [data-administration=phone] .ad-needrow .ad-btn{margin-left:21px}
+.mission-page [data-administration=phone] .ad-two{grid-template-columns:1fr}
+.mission-page [data-administration=phone] .ad-pick{font-size:max(12px,0.9375rem);min-height:44px}
+.mission-page [data-administration=phone] .ad-small{font-size:max(12px,0.875rem)!important}
+.mission-page [data-administration=phone] .ad-link.ad-quiet{min-height:44px;order:3}
+.mission-page [data-administration=phone] .ad-more{padding-left:6px}
+.mission-page [data-administration=phone] .ad-block .ad-btn,
+.mission-page [data-administration=phone] .ad-set .ad-btn{font-size:max(12px,0.8125rem);padding:0 10px}
+.mission-page [data-administration=phone] .ad-set{display:grid;grid-template-columns:1fr auto;gap:3px 14px}
+.mission-page [data-administration=phone] .ad-set .ad-v{grid-column:1;text-align:left;color:var(--ink-mid)}
+.mission-page [data-administration=phone] .ad-set .ad-btn{grid-column:2;grid-row:1/span 2;align-self:center}
+.mission-page [data-administration=phone] .ad-nav{position:static}
+.mission-page [data-administration=phone] .ad-nav.ad-card{padding:6px}
+.mission-page [data-administration=phone] .ad-panel{padding:12px 6px}
+.mission-page [data-administration=phone] .ad-panel>.ad-head{padding:4px 8px 10px 10px}
+.mission-page [data-administration=phone] .ad-who{position:static;padding:14px 6px}
+.mission-page [data-administration=phone] .ad-back{font-size:max(12px,0.9375rem);color:var(--accent-text);min-height:44px;margin-bottom:4px}
+.mission-page [data-administration=phone] .ad-btns{align-items:center}
+.mission-page [data-administration=phone] .ad-need{margin-top:18px}
+.mission-page [data-administration=phone] .ad-sub+.ad-nav{margin-top:18px}
+.mission-page [data-administration=phone] .ad-seg .ad-pick{min-width:var(--p-hit)}

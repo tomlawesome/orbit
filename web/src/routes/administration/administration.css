@@ -1,5 +1,6 @@
-/* Administration — mission control (#465), from design/v19/administration.html.
- * Tokens come from packs.css; everything here is scoped under .mission-page. */
+/* Administration (#2131), from design/v19/administration/round-2 (shared.css and
+ * ae.html). Tokens come from packs.css; everything here is under .mission-page,
+ * and its parts are named `ad-`. The phone's sizes are in ./pocket.css. */
 
 html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:var(--ink);
           font-family:var(--ui);line-height:1.55;transition:background .4s,color .4s}
@@ -33,343 +34,164 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
    and no pack sets it), so it is added here, scoped to this screen, rather
    than widened to every --chart-alpha reader at once. */
 [data-theme=clouds] .mission-page,[data-theme=dawn] .mission-page{--chart-alpha:.82}
-
-.mission-page .page{position:relative;z-index:2;max-width:980px;margin:0 auto;padding:96px 24px 120px}
-.mission-page header.screen h1{font:600 1.625rem var(--display);letter-spacing:.01em}
-.mission-page header.screen .sub{font:0.6875rem var(--mono);color:var(--ink-mid);margin-top:6px;letter-spacing:.04em}
-
-.mission-page .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:26px}
-@media (max-width:880px){.mission-page .grid{grid-template-columns:1fr}}
-.mission-page .card{background:var(--panel);backdrop-filter:blur(8px);border:1px solid var(--line-soft);
-      border-radius:16px;padding:20px 22px}
-.mission-page .card .cardhead{display:flex;align-items:baseline;gap:10px;margin-bottom:14px}
-.mission-page .card h2{font:0.65625rem var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--ink-quiet)}
-.mission-page .card .cardhead button,.mission-page .card .cardhead a{margin-left:auto;font:0.6875rem var(--mono);
-      color:var(--ink-mid);background:none;border:1px solid var(--line);
-      border-radius:9px;padding:6px 12px;cursor:pointer;text-decoration:none}
-.mission-page .card .cardhead :is(button,a):hover{border-color:var(--accent);color:var(--accent-text)}
-
-.mission-page .person{display:flex;align-items:center;gap:12px;padding:9px 2px;
-        border-bottom:1px solid var(--line-soft)}
-.mission-page .person:last-child{border:0}
-.mission-page .person .avatar{width:32px;height:32px;border-radius:50%;flex:none;
-                border:1px solid var(--line);background:var(--panel-raised);
-                display:grid;place-items:center;font:0.6875rem var(--mono);color:var(--ink-mid)}
-.mission-page .person .who{flex:1;min-width:0}
-.mission-page .person .who b{display:block;font-size:0.84375rem;font-weight:530}
-.mission-page .person .who span{display:block;font:0.65625rem var(--mono);color:var(--ink-quiet);
-                  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mission-page .role{font:0.625rem var(--mono);letter-spacing:.1em;text-transform:uppercase;
-      border:1px solid var(--line);border-radius:99px;padding:3px 10px;color:var(--ink-mid);flex:none}
-.mission-page .role.admin{color:var(--accent-text);border-color:var(--accent)}
-.mission-page .person .place{font:0.65625rem var(--mono);color:var(--ink-quiet);background:none;
-               border:0;cursor:pointer;padding:4px;flex:none}
-.mission-page .person .place:hover{color:var(--accent-text)}
-
-.mission-page .system{display:flex;align-items:center;gap:14px;padding:10px 2px;
-        border-bottom:1px solid var(--line-soft)}
-.mission-page .system:last-child{border:0}
-.mission-page .system svg{flex:none}
-.mission-page .system .who{flex:1;min-width:0}
-.mission-page .system .who b{display:block;font-size:0.84375rem;font-weight:530}
-.mission-page .system .who span{font:0.65625rem var(--mono);color:var(--ink-quiet)}
-
-/* HOUSEHOLD RECOVERY ON THE CLOCK (#1001, design/v19/household-recovery/
- * round-1/b-the-row-on-the-clock.html): the danger grammar, household-manage's
- * own — a red-outlined button that fills red once armed, and restore as the
- * card family's ordinary button in the accent. --on-danger is the danger
- * button's own text colour once armed, per pack, from household.css. */
-[data-theme=starchart] .mission-page{--on-danger:#060b1c}
+/* What is written on a filled danger button: each theme's own ground. */
+.mission-page{--on-danger:#060b1c}
 [data-theme=afterdark] .mission-page{--on-danger:#05070d}
 [data-theme=clouds] .mission-page{--on-danger:#f6f1e4}
 [data-theme=dawn] .mission-page{--on-danger:#ffffff}
 [data-theme=retrograde] .mission-page{--on-danger:#0a0410}
 
-.mission-page .system.doomed{flex-wrap:wrap;position:relative;border-bottom-color:var(--overdue)}
-.mission-page .system.doomed svg .ring{stroke:var(--overdue);stroke-dasharray:3 3}
-.mission-page .system.doomed svg .sun{fill:var(--overdue)}
-.mission-page .system.doomed .who span{color:var(--overdue-text)}
-.mission-page .system.doomed .acts{display:flex;gap:8px;align-items:center;flex-basis:100%;
-    padding-left:48px;margin-top:2px}
-.mission-page .system.doomed .confirm{flex-basis:100%;padding:12px 0 6px 48px}
-.mission-page .system.doomed .adminproblem.said,.mission-page .system.settled .adminproblem.said{
-    flex-basis:100%;padding-left:48px;margin-top:0}
-.mission-page .system.settled{flex-wrap:wrap}
-.mission-page .system.settled .adminproblem.gone{padding-left:0}
+:where(.mission-page [data-administration]) button{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:inherit;cursor:pointer}
+.mission-page [data-administration] :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:8px}
+.mission-page [aria-busy=true]:is(button){cursor:progress}
+.mission-page .ad-input::placeholder{color:var(--ink-quiet);opacity:1}
+.mission-page .ad-page{position:relative;z-index:2;margin:0 auto;padding:92px 24px 120px}
+.mission-page h1{font:600 max(12px,1.625rem)/1.2 var(--display);letter-spacing:.01em}
+.mission-page h2{font:600 max(12px,1.125rem)/1.3 var(--display)}
+.mission-page h3{font:600 max(12px,0.875rem)/1.4 var(--ui)}
+.mission-page .ad-sub{font-size:max(12px,0.84375rem);color:var(--ink-mid);margin-top:5px;display:flex;align-items:center;gap:9px}
+.mission-page .ad-head{display:flex;align-items:flex-start;gap:16px}
+.mission-page .ad-head .ad-grow{flex:1}
+.mission-page .ad-card{background:color-mix(in srgb,var(--bg) 35%,var(--panel));backdrop-filter:blur(8px);border:1px solid var(--line-soft);border-radius:16px}
+.mission-page .ad-dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none;display:inline-block}
+.mission-page .ad-dot.ad-bad{background:var(--overdue)}
+.mission-page .ad-dot.ad-warn{background:var(--warm)}
+.mission-page .ad-dot.ad-off{background:none;border:1.5px solid var(--ink-quiet)}
+.mission-page .ad-btn{font:max(12px,0.75rem)/1.2 var(--mono);color:var(--ink-mid);border:1px solid var(--line);border-radius:9px;padding:8px 13px;white-space:nowrap;flex:none;text-decoration:none}
+.mission-page .ad-btn:hover{border-color:var(--accent);color:var(--accent-text)}
+.mission-page .ad-btn.ad-main{border-color:color-mix(in srgb,var(--accent) 55%,transparent);color:var(--accent-text)}
+.mission-page .ad-btn.ad-danger:disabled{opacity:.5;cursor:default}
+.mission-page .ad-btn.ad-danger{background:var(--overdue);border-color:var(--overdue);color:var(--on-danger);font-weight:600}
+.mission-page .ad-link{font-size:max(12px,0.8125rem);color:var(--accent-text)}
+.mission-page .ad-link:hover{text-decoration:underline}
+.mission-page .ad-btns{display:flex;flex-wrap:wrap;gap:8px}
+.mission-page .ad-row{display:flex;align-items:center;gap:13px;width:100%;padding:10px 12px;border-radius:10px;min-height:56px}
+.mission-page button.ad-row:hover{background:var(--panel-raised)}
+.mission-page .ad-row[aria-expanded=true],
+.mission-page .ad-row[aria-current=true]{background:var(--panel-raised);box-shadow:none}
+.mission-page .ad-row .ad-t{flex:1;min-width:0}
+.mission-page .ad-row .ad-t b{display:block;font-size:max(12px,0.90625rem);font-weight:530;color:var(--ink)}
+.mission-page .ad-row .ad-t span{display:block;font-size:max(12px,0.78125rem);color:var(--ink-quiet);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mission-page .ad-row .ad-end{font-size:max(12px,0.78125rem);color:var(--ink-mid);flex:none}
+.mission-page .ad-row .ad-end.ad-acc{color:var(--accent-text)}
+.mission-page .ad-row .ad-end.ad-warnt{color:var(--warm-text)}
+.mission-page .ad-av{width:32px;height:32px;border-radius:50%;border:1px solid var(--line);background:var(--panel-raised);display:grid;place-items:center;font:max(12px,0.6875rem) var(--mono);color:var(--ink-mid);flex:none}
+.mission-page .ad-av.ad-adm{border-color:var(--accent)}
+.mission-page .ad-av.ad-off{opacity:.5;border-style:dashed}
+.mission-page .ad-chev{width:14px;height:14px;flex:none;stroke:var(--ink-quiet);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s}
+.mission-page [aria-expanded=true]>.ad-chev{transform:rotate(90deg)}
+.mission-page .ad-ico{width:20px;height:20px;flex:none;stroke:var(--ink-mid);fill:none;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.mission-page .ad-ring{flex:none}
+/* A hairline between neighbours, whatever quiet line for results stands between them. */
+.mission-page :is(.ad-row,.ad-act,.ad-kv,.ad-set,.ad-needrow,.ad-actform){position:relative}
+.mission-page :is(.ad-row~.ad-row,.ad-act~.ad-act,.ad-actform~.ad-act,.ad-act~.ad-actform,.ad-kv~.ad-kv,.ad-set~.ad-set,.ad-actform~.ad-set,.ad-set+.ad-actform,.ad-needrow~.ad-needrow)::before{content:"";position:absolute;top:0;left:12px;right:12px;height:1px;background:var(--line-soft)}
+.mission-page .ad-doomed{flex-wrap:wrap}
+.mission-page .ad-doomed .ad-t{flex:1 1 60%}
+.mission-page .ad-doomed .ad-t span{white-space:normal}
+.mission-page .ad-doomed .ad-btns{flex-basis:100%;padding-left:45px;align-items:center;gap:16px}
+.mission-page :is(.ad-sure+.ad-act,.ad-sure+.ad-said+.ad-act)::before{content:none}
+.mission-page .ad-acts{display:grid}
+.mission-page .ad-act{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;border-radius:10px;min-height:52px}
+.mission-page .ad-act:hover{background:var(--panel-raised)}
+.mission-page .ad-act .ad-t{flex:1}
+.mission-page .ad-act b{display:block;color:var(--ink);font-size:max(12px,0.84375rem);font-weight:530}
+.mission-page .ad-act span{display:block;font-size:max(12px,0.78125rem);color:var(--ink-quiet)}
+.mission-page .ad-act.ad-risk b{color:var(--overdue-text)}
+.mission-page .ad-actform{padding:14px 12px;display:grid;gap:12px}
+.mission-page .ad-actform p{font-size:max(12px,0.8125rem);color:var(--ink-mid)}
+.mission-page .ad-sure{border:1px solid var(--overdue);border-radius:12px;background:color-mix(in srgb,var(--overdue) 9%,transparent);padding:14px;margin:6px 0}
+.mission-page .ad-sureform{display:grid;gap:12px}
+.mission-page .ad-sure b{font-size:max(12px,0.875rem)}
+.mission-page .ad-sure p{font-size:max(12px,0.8125rem);color:var(--ink-mid);margin-top:3px}
+.mission-page .ad-field{display:grid;gap:5px;font-size:max(12px,0.78125rem);color:var(--ink-mid)}
+.mission-page .ad-input{width:100%;font:max(12px,0.875rem) var(--ui);color:var(--ink);background:color-mix(in srgb,var(--bg) 55%,transparent);border:1px solid var(--line);border-radius:9px;padding:9px 12px;min-height:40px}
+.mission-page .ad-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.mission-page .ad-search{position:relative;margin-bottom:8px}
+.mission-page .ad-kv{display:flex;gap:14px;justify-content:space-between;padding:8px 12px;font-size:max(12px,0.8125rem);color:var(--ink-mid)}
+.mission-page .ad-kv b{font-weight:500;color:var(--ink);text-align:right}
+.mission-page .ad-set{display:flex;align-items:center;gap:14px;padding:12px;min-height:60px}
+.mission-page .ad-set .ad-t{flex:1;min-width:0}
+.mission-page .ad-set b{display:block;color:var(--ink);font-size:max(12px,0.875rem);font-weight:530}
+.mission-page .ad-set span{display:block;font-size:max(12px,0.78125rem);color:var(--ink-quiet)}
+.mission-page .ad-set .ad-v{font-size:max(12px,0.84375rem);color:var(--ink);text-align:right}
+.mission-page .ad-block{padding:4px 0 10px}
+.mission-page .ad-block+.ad-block{border-top:1px solid var(--line-soft);padding-top:16px;margin-top:8px}
+.mission-page .ad-say{display:flex;align-items:baseline;gap:9px;font-size:max(12px,0.84375rem);color:var(--ink-mid);margin:4px 0 12px}
+.mission-page .ad-say .ad-dot{transform:translateY(-1px)}
+.mission-page .ad-block>h3,
+.mission-page .ad-panel .ad-say,
+.mission-page .ad-block>.ad-btns{padding-left:12px;padding-right:12px}
+.mission-page .ad-fold{display:flex;align-items:center;gap:8px;font-size:max(12px,0.8125rem);color:var(--ink-mid);padding:10px 12px;width:100%;min-height:40px}
+.mission-page .ad-fold:hover{color:var(--ink)}
+.mission-page .ad-need{border:1px solid color-mix(in srgb,var(--overdue) 45%,var(--line-soft));border-radius:16px;background:color-mix(in srgb,var(--overdue) 5%,color-mix(in srgb,var(--bg) 40%,var(--panel)));padding:6px 10px}
+.mission-page .ad-needrow{display:flex;align-items:center;gap:13px;padding:11px 10px;min-height:60px}
+.mission-page .ad-needrow .ad-t{flex:1}
+.mission-page .ad-needrow b{display:block;color:var(--ink);font-size:max(12px,0.875rem);font-weight:530}
+.mission-page .ad-needrow span{font-size:max(12px,0.78125rem);color:var(--ink-mid)}
+.mission-page .ad-foot{font-size:max(12px,0.78125rem);color:var(--ink-quiet);padding:10px 12px}
+.mission-page .ad-none{font-size:max(12px,0.8125rem);color:var(--ink-quiet);padding:14px 12px}
+.mission-page .ad-need.ad-soft{border-color:color-mix(in srgb,var(--warm) 45%,var(--line-soft));background:color-mix(in srgb,var(--warm) 5%,color-mix(in srgb,var(--bg) 40%,var(--panel)))}
+.mission-page .ad-seg{display:flex;flex-wrap:wrap;gap:8px}
+.mission-page .ad-pick{font:max(12px,0.84375rem) var(--ui);color:var(--ink-mid);border:1px solid var(--line);border-radius:9px;padding:9px 14px;min-height:40px}
+.mission-page .ad-pick:hover{color:var(--ink)}
+.mission-page .ad-pick[aria-pressed=true]{border-color:var(--accent);color:var(--ink);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.mission-page .ad-pick:disabled{opacity:.45;cursor:default}
+.mission-page .ad-actform .ad-fold{padding-left:0}
+.mission-page .ad-small{font-size:max(12px,0.78125rem)!important;color:var(--ink-quiet)!important}
+.mission-page .ad-say.ad-res{margin:12px 0 4px}
+.mission-page .ad-oldp{border-top:1px solid var(--line-soft);margin-top:10px;padding-top:16px}
+.mission-page .ad-tellit{display:flex;gap:9px;align-items:baseline}
+.mission-page .ad-link.ad-quiet{color:var(--ink-mid);padding:6px 4px}
+.mission-page .ad-needrow .ad-hideit{display:block;margin-top:6px}
+.mission-page .ad-hideit .ad-link{margin-left:10px}
+.mission-page .ad-more{padding:0 0 4px 21px}
+.mission-page .ad-page{max-width:1180px}
+.mission-page .ad-split{display:grid;grid-template-columns:224px minmax(0,1fr);gap:18px;margin-top:26px;align-items:start}
+.mission-page .ad-nav{display:grid;gap:2px;position:sticky;top:24px;padding:8px}
+.mission-page .ad-tab{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;font-size:max(12px,0.90625rem);color:var(--ink-mid);min-height:44px}
+.mission-page .ad-tab:hover{color:var(--ink)}
+.mission-page .ad-tab[aria-current=true]{background:var(--panel-raised);color:var(--ink)}
+.mission-page .ad-tab[aria-current=true] .ad-ico{stroke:var(--accent)}
+.mission-page .ad-nav .ad-n{margin-left:auto;font-size:max(12px,0.78125rem);color:var(--ink-quiet)}
+.mission-page .ad-nav .ad-dot{margin-left:auto}
+.mission-page .ad-need{margin-bottom:18px;max-width:760px}
+.mission-page .ad-panel{padding:18px}
+.mission-page .ad-panel>.ad-head{padding:2px 4px 14px 12px;align-items:center}
+.mission-page .ad-duo{display:grid;grid-template-columns:minmax(0,1fr) 384px;gap:18px;align-items:start}
+.mission-page .ad-who{position:sticky;top:24px;padding:18px 12px 12px}
+.mission-page .ad-who .ad-hd{display:flex;gap:13px;align-items:center;padding:0 10px 8px}
+.mission-page .ad-who .ad-hd .ad-av{width:42px;height:42px;font-size:max(12px,0.8125rem)}
+.mission-page .ad-who .ad-hd .ad-t{flex:1;min-width:0}
+.mission-page .ad-who .ad-hd b{font:600 max(12px,1.0625rem) var(--display);display:block}
+.mission-page .ad-who .ad-hd span.ad-a{font-size:max(12px,0.78125rem);color:var(--ink-quiet)}
+.mission-page .ad-x{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:var(--ink-quiet);font-size:max(12px,1.125rem)}
+.mission-page .ad-x:hover{color:var(--ink)}
+.mission-page .ad-duo .ad-row .ad-chev{display:none}
+.mission-page .ad-solo{max-width:760px}
 
-.mission-page .dangerbtn{font:600 0.6875rem var(--mono);letter-spacing:.15em;text-transform:uppercase;
-    color:var(--overdue-text);background:none;border:1.5px solid var(--overdue);border-radius:9px;
-    padding:7px 12px;font-size:0.65625rem;cursor:pointer;white-space:nowrap;
-    transition:background .15s,color .15s,border-color .15s}
-.mission-page .dangerbtn:hover{background:color-mix(in srgb,var(--overdue) 15%,transparent)}
-.mission-page .dangerbtn.armed{background:var(--overdue);color:var(--on-danger);border-color:var(--overdue)}
-.mission-page .dangerbtn:disabled{opacity:.42;cursor:not-allowed;background:none}
-.mission-page .rebtn{font:0.6875rem var(--mono);color:var(--accent-text);background:none;
-    border:1px solid var(--accent);border-radius:9px;padding:8px 14px;cursor:pointer;white-space:nowrap}
-.mission-page .rebtn:hover{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+/* What the design's sheet leaves to the browser, or had no need of. */
+.mission-page .ad-btn.ad-danger:hover{color:var(--on-danger)}
+.mission-page .ad-link.ad-over{color:var(--overdue-text)}
+.mission-page .ad-inline{color:var(--accent-text);text-decoration:none}
+.mission-page .ad-inline:hover{text-decoration:underline}
+.mission-page .ad-actform .ad-problem,.mission-page .ad-sure .ad-problem{color:var(--overdue-text)}
+.mission-page .ad-actform .ad-more{padding:0;display:grid;gap:12px}
+.mission-page .ad-actform .ad-btns{align-items:center}
+.mission-page .ad-alone{margin-top:26px}
+.mission-page .ad-who .ad-hd b{overflow-wrap:anywhere}
+.mission-page .ad-who .ad-hd span.ad-a{overflow-wrap:anywhere}
+.mission-page .ad-kv b{overflow-wrap:anywhere}
+.mission-page .ad-svc .ad-t{min-width:0}
+.mission-page .ad-svc .ad-small{display:block}
+.mission-page .ad-svc b{flex:none}
+.mission-page .ad-svc .ad-dot{margin-right:8px}
+.mission-page .ad-block>h3{margin-bottom:4px}
 
-.mission-page .confirm .field{margin-top:10px}
-.mission-page .confirm label{display:block;font:0.65625rem var(--mono);color:var(--ink-faint);
-    letter-spacing:.04em;margin-bottom:6px}
-.mission-page .confirm input{font:0.8125rem var(--mono);color:var(--ink);background:var(--panel-raised);
-    border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;max-width:320px;
-    box-sizing:border-box}
-.mission-page .confirm input:focus{outline:2px solid var(--accent);outline-offset:1px}
-.mission-page .confirm .stake{font-size:0.8125rem;color:var(--ink-mid);line-height:1.62;margin:0}
-.mission-page .adminproblem.gone{color:var(--overdue-text)}
+/* The desk's own sizes: a mouse needs less than the 44px ./pocket.css keeps for a finger. */
+.mission-page [data-administration=desk] :is(.ad-btn,.ad-link,.ad-inline){min-height:0;min-width:0}
+.mission-page [data-administration=desk] :is(.ad-link,.ad-inline){display:inline;margin-block:0}
+.mission-page [data-administration=desk] :is(.ad-pick,.ad-input,.ad-fold){min-height:40px}
+.mission-page [data-administration=desk] .ad-act{min-height:52px}
+.mission-page [data-administration=desk] .ad-x{min-height:32px;min-width:32px}
 
-@media (prefers-reduced-motion:reduce){.mission-page .dangerbtn{transition:none}}
-@media (max-width:560px){
-  .mission-page .dangerbtn{white-space:normal}
-  .mission-page .system.doomed .acts{flex-wrap:wrap}
-  .mission-page .system.doomed .acts,.mission-page .system.doomed .confirm,
-  .mission-page .system.doomed .adminproblem.said,.mission-page .system.settled .adminproblem.said{padding-left:0}
-}
-
-/* DOCUMENT JOBS AND THE TWO MAIL TESTS (#1071, design/v19/administration-ops/
- * round-2/f-the-screens-grammar.html). Job and test rows reuse the People
- * card's own `.person`/`.who`/`.place` furniture (already styled above);
- * this is only the state pill's colour family and the two cards' own
- * furniture (the head count, the foot line, the page-head tells). */
-.mission-page .role.bad{color:var(--overdue-text);border-color:var(--overdue)}
-.mission-page .role.warn{color:var(--warm-text);border-color:var(--warm)}
-.mission-page .role.run{color:var(--upcoming-text);border-color:var(--upcoming)}
-.mission-page .role.ok{color:var(--ok-text);border-color:var(--ok)}
-.mission-page .role.quiet{color:var(--ink-quiet);animation:mission-breathe 1.6s ease-in-out infinite}
-@keyframes mission-breathe{50%{opacity:.45}}
-
-.mission-page .tells{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
-.mission-page .tells .role{text-decoration:none}
-.mission-page .tells .role:hover{border-color:var(--accent);color:var(--accent-text)}
-
-.mission-page .card .count{margin-left:auto;font:0.65625rem var(--mono);color:var(--ink-quiet)}
-.mission-page .jobfoot{font:0.65625rem var(--mono);color:var(--ink-faint);padding:12px 2px 0}
-/* A link in a foot reads at the card's own control colour: ink-faint is too
-   faint for text you act on (WCAG AA contrast, #1285). */
-.mission-page .jobfoot a{color:var(--ink-mid)}
-/* the reason is the point of the subtext: it wraps rather than being cut */
-.mission-page #jobs-card .who span,.mission-page .machinery .who span{white-space:normal}
-.mission-page #jobs-card .place{flex-basis:100%;text-align:right}
-
-.mission-page .card .cardhead button+button{margin-left:6px}
-.mission-page .card .cardhead button[disabled]{cursor:default;color:var(--ink-quiet);border-color:var(--line-soft)}
-.mission-page .card .cardhead button.busy{animation:mission-breathe 1.6s ease-in-out infinite}
-
-@media (prefers-reduced-motion:reduce){
-  .mission-page .role.quiet,.mission-page .card .cardhead button.busy{animation:none}
-}
-@media (max-width:560px){
-  .mission-page .machinery .cardhead{flex-wrap:wrap;row-gap:8px}
-  .mission-page .machinery .cardhead h2{flex-basis:100%}
-  .mission-page .machinery .cardhead button{margin-left:0;min-height:44px}
-  .mission-page #jobs-card .cardhead{flex-wrap:wrap}
-  .mission-page #jobs-card .count{margin-left:0;flex-basis:100%}
-}
-
-/* §15-2g removed the joinbadge and the dashed join-request row from this
-   panel. Nothing replaces them and no spacing is patched in: the roster closes
-   on its last system (which loses its rule to :last-child), so the card ends on
-   a finished row rather than a cut edge — and the two columns now sit far closer
-   in height than they did with the decision row hanging below the roster. */
-
-.mission-page .kv{display:flex;justify-content:space-between;align-items:center;gap:14px;
-    font:0.71875rem var(--mono);color:var(--ink-mid);padding:8px 2px;
-    border-bottom:1px solid var(--line-soft)}
-.mission-page .kv:last-child{border:0}
-.mission-page .kv b{color:var(--ink);font-weight:500}
-.mission-page .kv .on{color:var(--ok-text)}
-.mission-page .kv button{font:0.6875rem var(--mono);color:var(--ink-mid);background:none;
-           border:1px solid var(--line);border-radius:9px;padding:5px 11px;cursor:pointer}
-.mission-page .kv button:hover{border-color:var(--accent);color:var(--accent-text)}
-
-/* §15: the machinery corner — the relay's instance levers are no longer a
-   panel of their own; they are MAIL MACHINERY, joined to operations in one
-   panel, split by a hairline. Each half keeps its own head and rows. */
-.mission-page .card.wide{grid-column:1 / -1}
-.mission-page .card.machinery{display:grid;grid-template-columns:1fr 1fr;gap:0 26px}
-.mission-page .card.machinery .half:last-child{padding-left:26px;border-left:1px solid var(--line-soft)}
-@media (max-width:880px){
-  .mission-page .card.machinery{grid-template-columns:1fr;gap:0}
-  .mission-page .card.machinery .half:last-child{padding-left:0;padding-top:22px;margin-top:22px;
-                                   border-left:0;border-top:1px solid var(--line-soft)}
-}
-
-.mission-page .svc{display:flex;align-items:center;gap:9px;font:0.75rem var(--mono);color:var(--ink-mid);padding:6px 2px}
-.mission-page .svc i{width:7px;height:7px;border-radius:50%;flex:none}
-.mission-page .svc b{color:var(--ink);font-weight:500;flex:1}
-.mission-page .svc small{color:var(--ink-quiet);font-size:0.65625rem}
-
-.mission-page .strip{margin-top:22px;text-align:center;font:0.65625rem var(--mono);
-       color:var(--ink-quiet);letter-spacing:.1em}
-/* stillness: the drift clock station.js runs is stopped in script, the way
-   satellites.js and constellations.js stop theirs — a requestAnimationFrame
-   loop cannot be turned off by a media query, so there is no CSS rule here. */
-
-/* #453: the placement picker and the shared problem line */
-.mission-page .placerow{display:flex;gap:6px;flex-wrap:wrap;padding:4px 2px 10px 44px;
-        border-bottom:1px solid var(--line-soft)}
-.mission-page .placerow button{font:0.65625rem var(--mono);color:var(--ink-mid);background:none;
-        border:1px solid var(--line);border-radius:99px;padding:4px 11px;cursor:pointer}
-.mission-page .placerow button:hover{border-color:var(--accent);color:var(--accent-text)}
-.mission-page .adminproblem{margin-top:10px;font:0.6875rem var(--mono);color:var(--warm-text)}
-/* #1633: a status region that stands in the page before its text arrives
-   takes no room while it is empty. */
-.mission-page .adminproblem:empty{margin-top:0}
-
-/* The Mail card, live (#743, ADR-0017 slice 2). The controls borrow the
-   panel's existing furniture — .kv rows, .placerow buttons, .adminproblem —
-   so this reads as the same card rather than a second design; only the form
-   itself is new, because the sheet had no form to borrow from. */
-.mission-page .mailboxrow{padding:10px 2px 4px}
-.mission-page .mailboxform{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;padding:12px 2px 2px}
-.mission-page .mailboxform label{display:flex;flex-direction:column;gap:4px;
-  font:0.65625rem var(--mono);letter-spacing:.06em;color:var(--ink-quiet)}
-.mission-page .mailboxform :is(input,select){font:0.75rem var(--mono);color:var(--ink);
-  background:none;border:1px solid var(--line-soft);border-radius:6px;padding:5px 7px}
-.mission-page .mailboxform :is(input,select):focus-visible{outline:none;border-color:var(--accent)}
-/* #1468: the provider profile is a pressed value; the chooser card's tiles stand under it */
-.mission-page .mailboxform .provfield{position:relative;display:flex;flex-direction:column;gap:4px}
-.mission-page .mailboxform .provfield label{display:block;font:0.65625rem var(--mono);letter-spacing:.06em;color:var(--ink-quiet)}
-.mission-page .mailboxform .provbtn{font:0.75rem var(--mono);color:var(--ink);background:none;border:1px solid var(--line-soft);
-  border-radius:6px;padding:5px 7px;text-align:left;cursor:pointer}
-.mission-page .mailboxform .provbtn:focus-visible,.mission-page .mailboxform .provbtn[aria-expanded=true]{outline:none;border-color:var(--accent)}
-.mission-page .mailboxform .provseat{position:absolute;top:calc(100% + 6px);left:0;z-index:40;width:356px;max-width:calc(100vw - 32px)}
-.mission-page .mailboxform .mailboxnote,
-.mission-page .mailboxform .mailboxrow{grid-column:1 / -1}
-.mission-page .mailboxform .mailboxnote{font:0.65625rem var(--mono);line-height:1.5;color:var(--ink-quiet);margin-top:2px}
-.mission-page .adminproblem.ok{color:var(--ok-text)}
-
-/* The one Mail card (#1629, design/v19/mail-setup/round-1, direction J):
-   the half titles, the "send through" pill pair and the calm imported
-   notice. Taken from the ratified mock-up as drawn; no new colours. */
-.mission-page .sublabel{font-size:0.84375rem;font-weight:530;color:var(--ink);padding:4px 2px 8px}
-.mission-page .sublabel.next{margin-top:26px}
-.mission-page .mailboxform .whole{grid-column:1 / -1}
-.mission-page .mailboxform .choice{grid-column:1 / -1;display:flex;flex-direction:column;gap:6px;
-  font:0.65625rem var(--mono);letter-spacing:.06em;color:var(--ink-quiet)}
-/* The security toggle takes one column, beside the user (#1629, J). */
-.mission-page .mailboxform .choice.cell{grid-column:auto}
-.mission-page .choice .opts{display:flex;gap:6px;flex-wrap:wrap}
-.mission-page .choice button{font:0.65625rem var(--mono);letter-spacing:0;color:var(--ink-mid);background:none;
-  border:1px solid var(--line);border-radius:99px;padding:4px 11px;cursor:pointer}
-.mission-page .choice button:hover:not(:disabled),.mission-page .choice button[aria-pressed=true]{border-color:var(--accent);color:var(--accent-text)}
-.mission-page .choice button:disabled{opacity:.5;cursor:default}
-.mission-page .adminproblem.calm{color:var(--ink-mid)}
-.mission-page .adminproblem .how{font:inherit;color:var(--accent-text);background:none;border:0;border-bottom:1px solid currentColor;
-  padding:0;cursor:pointer;text-decoration:none}
-.mission-page .adminproblem .how:hover{color:var(--ink)}
-.mission-page #mail-card .kv > :nth-child(2){min-width:0;text-align:right}
-
-/* THE ROSTER ROW HAS TWO ACTIONS NOW (#915), and two of them plus a name, an
-   address and a role pill do not fit across the People card's half of the
-   ratified two-column grid. Nothing is shrunk to make them: the type stays the
-   card's own and the address keeps the one ellipsis the ratified row already
-   gave it. The row simply wraps, and the actions take the line under the
-   person they belong to — the same accommodation the helm makes for its
-   session rows on a narrow viewport. Widening the card, or shortening the
-   control's ruled name, would both be composition calls and are not made here. */
-.mission-page .person{flex-wrap:wrap}
-.mission-page .person .who{flex:1 1 60%}
-.mission-page .person .place:first-of-type{margin-left:auto}
-
-/* Add a local user, and send a new setup link (#915, ADR-0023 §3; composition
-   §2.7). Built from the panel's existing furniture — .placerow buttons and
-   .adminproblem for both outcomes — with a label-and-field grid of its own,
-   because the People card had no form to borrow from. Labels sit beside their
-   fields rather than above, so the row stays one band above the roster instead
-   of a second panel; the type is the card's own, and nothing is shrunk. */
-.mission-page .localuser{display:grid;grid-template-columns:auto 1fr;gap:8px 12px;align-items:center;
-      padding:4px 2px 12px;border-bottom:1px solid var(--line-soft)}
-.mission-page .localuser label{font:0.65625rem var(--mono);letter-spacing:.06em;color:var(--ink-quiet)}
-.mission-page .localuser input{font:0.75rem var(--mono);color:var(--ink);background:none;
-      border:1px solid var(--line-soft);border-radius:6px;padding:5px 7px;width:100%}
-/* As the helm's challenge fields do: the accent border marks the focused
-   field and the browser's own ring stays, so a keyboard reader has an
-   indicator that does not depend on noticing a colour change. */
-.mission-page .localuser input:focus-visible{border-color:var(--accent)}
-.mission-page .localuser .days{display:flex;align-items:center;gap:8px;
-      font:0.65625rem var(--mono);color:var(--ink-quiet)}
-.mission-page .localuser .days input{width:5em}
-.mission-page .localuser .localuserrow{grid-column:1 / -1;padding:6px 2px 0;border-bottom:0}
-/* The per-row form is indented to the roster's own text column, the way the
-   placement picker is, so it reads as belonging to the person above it. */
-.mission-page .localuser.resend{padding-left:44px}
-/* The same "try again" closes a panel whose read failed, and the instance
-   strip when the build could not be read (#1442). */
-.mission-page .adminproblem .retry,.mission-page .strip .retry{font:0.65625rem var(--mono);color:var(--ink-mid);background:none;
-      border:1px solid var(--line);border-radius:99px;padding:3px 10px;margin-left:8px;cursor:pointer}
-.mission-page .adminproblem .retry:hover,.mission-page .strip .retry:hover{border-color:var(--accent);color:var(--accent-text)}
-@media (max-width:560px){.mission-page .localuser{grid-template-columns:1fr}}
-
-/* AN OPEN DOCUMENT-KEY ROTATION (#956). First in the grid only while one is
-   open; absent otherwise, so the everyday screen (and the fidelity baseline)
-   carries no trace of it. A notice in the card's ordinary voice — the accent
-   edge marks it out without borrowing .adminproblem's warning colour, because
-   a rotation mid-flight is deliberate, not wrong.
-
-   #941 reuses this composition unchanged for the locked and damaged Tier 1
-   metadata cards, which is what #956 reserved the slot for: three conditional
-   notices with one voice between them, rather than three sets of rules. The
-   class keeps its name because renaming it would be churn in a stylesheet the
-   fidelity baseline is photographed against; read it as "the notice card". */
-.mission-page .card.rotation{border-left:3px solid var(--accent)}
-.mission-page .card.rotation .since{margin-left:auto;font:0.65625rem var(--mono);color:var(--accent-text)}
-.mission-page .card.rotation .rotationwords{font:0.75rem/1.6 var(--mono);color:var(--ink-mid);max-width:74ch}
-
-/* THE RECOVERY-BUNDLE LINE (#1508, ruling note 72833 §2): the danger line's
-   shape (household.css, .dangercard) in the warm tokens, first in the grid.
-   At rest it is a line: the rule, the heading and the acts on the heading
-   line, with one sentence under it. */
-.mission-page .card.warncard{position:relative;overflow:hidden;
-                 border:1.5px solid var(--warm);padding:15px 22px 17px}
-/* the wash — one flat plane of the same amber, laid under the panel */
-.mission-page .warncard::after{content:"";position:absolute;inset:0;border-radius:inherit;
-                   background:var(--warm);opacity:.085;pointer-events:none}
-/* the light packs need more of it before the amber is felt rather than seen */
-[data-theme=clouds] .mission-page .warncard::after,
-[data-theme=dawn] .mission-page .warncard::after{opacity:.12}
-/* the rule — chart-pen ticks, hard edges only, along the top */
-.mission-page .warncard::before{content:"";position:absolute;left:0;right:0;top:0;height:6px;
-                    pointer-events:none;opacity:.9;
-                    background:repeating-linear-gradient(115deg,
-                      var(--warm) 0 2px, transparent 2px 6px)}
-.mission-page .warncard>*{position:relative;z-index:1}
-
-.mission-page .warnhead{display:flex;align-items:center;gap:11px;margin-bottom:11px}
-.mission-page .warncard h2{color:var(--warm-text);letter-spacing:.2em;font-weight:600}
-.mission-page .warnhead svg{flex:none;fill:none;stroke:var(--warm);stroke-width:1.5;
-                stroke-linecap:round;stroke-linejoin:round}
-.mission-page .warnhead .spacer{margin-left:auto}
-
-.mission-page .warncard p{font-size:0.8125rem;color:var(--ink-mid);max-width:none;line-height:1.62}
-
-/* the acts: amber on the outside at rest, a wash under the words once armed.
-   Both keep the 44px floor (ADR-0039 §6). */
-.mission-page .warnhead :is(a,button){display:inline-flex;align-items:center;min-height:44px;
-           font:600 0.6875rem var(--mono);letter-spacing:.15em;text-transform:uppercase;
-           color:var(--warm-text);background:none;border:1.5px solid var(--warm);
-           border-radius:9px;padding:0 16px;cursor:pointer;text-decoration:none;
-           transition:background .15s,color .15s,border-color .15s}
-.mission-page .warnhead :is(a,button):hover,.mission-page .warnhead button.armed{
-           background:color-mix(in srgb,var(--warm) 15%,transparent)}
-@media (prefers-reduced-motion:reduce){.mission-page .warnhead :is(a,button){transition:none}}
-@media (max-width:880px){
-  .mission-page .warnhead{flex-wrap:wrap}
-}
-
-/* SIGN-IN PROVIDERS (#1676, ADR-0041 §6), from design/v19/provider-removal/
- * round-3/t-the-one-line.html. The card is the page's own parts (.kv, .mailboxform,
- * .adminproblem); only their placing is here. */
-/* this card and Public contact sit at their own height, as the jobs card does (#1071) */
-.mission-page #providers-card,.mission-page #providers-card+.card{align-self:start}
-/* the built .kv wrap rule (Mail machinery on the phone, #1071), at every width:
-   the button or the quiet line drops under the row, on the right */
-.mission-page #providers-card .kv{flex-wrap:wrap}
-.mission-page #providers-card .kv > button,.mission-page #providers-card .kv > .note{margin-left:auto}
-.mission-page #providers-card .kv .note{font:0.65625rem var(--mono);color:var(--ink-faint);text-align:right;line-height:1.5}
-.mission-page #providers-card .kv .note a{color:var(--accent-text);text-decoration:none;border-bottom:1px solid currentColor}
-.mission-page #providers-card .kv .note a:hover{color:var(--ink)}
-.mission-page #providers-card .adminproblem a{color:inherit}
-@media (max-width:560px){
-  .mission-page #providers-card .kv > button{min-height:44px}
-}
+@media (prefers-reduced-motion:reduce){.mission-page [data-administration] *{transition:none!important;animation:none!important}}
