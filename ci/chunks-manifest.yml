@@ -257,6 +257,8 @@ chunks:
         - "tests/integration/admin-own-address-1900.test.ts"
         - "tests/integration/admin-set-address-1869.test.ts"
         - "tests/integration/admin-set-administrator-1633.test.ts"
+        - "tests/integration/admin-setup-link-ends-2131.test.ts"
+        - "tests/integration/admin-setup-link-joined-2131.test.ts"
         - "tests/integration/admin-user-list-cap.test.ts"
         - "tests/integration/administrator-gate.test.ts"
         - "tests/integration/approval-notice-query-plan-1787.test.ts"
