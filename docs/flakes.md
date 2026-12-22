@@ -1221,7 +1221,7 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-06 · !1564 · pipeline 6561 / fast 1/2 retry (job 79072) · the three tests named in the heading failed (each about 30 s), on different tests from the first attempt. Retried again. First sighting.
 
-## fast_checks job: hit its 10-minute limit inside svelte-check (host)
+## fast_checks job: hit its 10-minute limit inside svelte-check (host) (#2127, agent-infra#170)
 
 - 2026-12-06 · !1564 · fast_checks (job 78984) · hit its 10-minute limit inside svelte-check (SIGTERM). Retried as job 79085. Evidence for the 24a condition on #2039 (limits reassessed if tests keep failing under them). First sighting.
 - 2026-12-19 · preview push e05113d94 · pipeline 7825 / fast_checks (job 93464) · hit its 10-minute limit inside svelte-check (SIGTERM) on a busy runner; the same check took 333 s in preview pipeline 7814 on near-identical code. Retried as job 93745. Second sighting.
