@@ -48,7 +48,8 @@
 //  9. a named test file, code file or shell script (also an extensionless one
 //     with a #! line) is followed wherever it lives;
 // 10. a chunk lists the scripts its own job in ci/chunks-jobs.yml names,
-//     followed. The CI files themselves are not listed: the chunks tool hashes
+//     followed. The CI files are not listed for that job's sake, only where a
+//     test reads them: the chunks tool hashes
 //     each chunk's expanded job (agent-infra scripts/chunks/SPEC.md 5.1);
 // 11. every chunk lists what `pnpm install` reads: each workspace package.json,
 //     what its install-time scripts name, .npmrc, the pnpmfiles and patches;

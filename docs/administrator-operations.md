@@ -958,10 +958,10 @@ generic notification twice.
 
 ### Disable, restart, and credential rotation
 
-All of these are actions under **Administration → Mail**. **test this mailbox**
-and, while paused, **resume** are buttons on the Mailbox card itself; the
-other mailbox actions are in **More for the mailbox**. None needs a redeploy, and none is a container
-setting.
+All of these are actions under **Administration → Mail**. **test this
+mailbox** and, while paused, **resume** are buttons on the Mailbox card itself;
+the other mailbox actions listed here are in **More for the mailbox**. None
+needs a redeploy, and none is a container setting.
 
 - **Pause collecting** stops new polling and keeps everything: the mailbox
   cursor, receipts, private drafts and staging are untouched, exactly as the
