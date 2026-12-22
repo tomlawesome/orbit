@@ -79,10 +79,10 @@ const FILES = {
   "tests/benchmarks/speed.test.ts": TEST,
 };
 
-function fixture({ files = {}, modules = true } = {}) {
+function fixture({ files = {}, modules = true, manifest = MANIFEST } = {}) {
   const root = mkdtempSync(join(tmpdir(), "chunks-jobs-unclaimed-"));
   roots.push(root);
-  const all = { ...FILES, ...files, "ci/chunks-manifest.yml": MANIFEST, ".gitlab-ci.yml": CI };
+  const all = { ...FILES, ...files, "ci/chunks-manifest.yml": manifest, ".gitlab-ci.yml": CI };
   for (const [p, c] of Object.entries(all)) {
     if (c === null) continue;
     mkdirSync(dirname(join(root, p)), { recursive: true });
@@ -144,6 +144,13 @@ describe("11. Vitest-collected files that no chunk claims", () => {
     const r = check({ late });
     expect(r.code, r.both).toBe(1);
     expect(r.both).toContain("tests/db-extra/orphan.test.ts");
+  });
+  it("exits 1 naming a collected file that matches a chunk's tests but not test_files", () => {
+    // `extra/**` is in the chunk's `tests` but not in `test_files`, so no job runs it.
+    const manifest = MANIFEST.replace('paths: ["src/a/**/*.test.ts"]', 'paths: ["src/a/**/*.test.ts", "extra/**/*.test.ts"]');
+    const r = check({ manifest, late: { "extra/claimed-only.test.ts": TEST } });
+    expect(r.code, r.both).toBe(1);
+    expect(r.both).toContain("extra/claimed-only.test.ts");
   });
   it("names every unclaimed file, not only the first", () => {
     const r = check({ late: { "extra/lost.test.ts": TEST, "extra/lost2.test.ts": TEST } });
