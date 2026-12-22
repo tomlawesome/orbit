@@ -1354,11 +1354,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-20 · preview push fd4143534 · pipeline 7857 / sidecar_images (job 93898) · Trivy could not fetch a node layer: the runner's local image cache refused the connection. Infrastructure, not the scan. First sighting.
 
-## tests/integration/forced-reset-after-refusal-1881.test.ts (`test:integration:auth`)
-
-- 2026-12-22 · !1636 8e9da234a · pipeline 8083 / test:integration:auth (job 96166, retried as 96278) · several cases hit their 15 s limit on a loaded runner; no assertion failed. First sighting.
-- 2026-12-22 · preview push 8064453ff · pipeline 8139 / test:integration:auth (job 97304) · "clears the mark and signs the person in" hit its 15 s limit, as did sign-in-hold-1901 "wrong passwords past the door's free attempts"; the other 285 passed. The same tree passed in pipeline 8124.
-
 ## launcher TestLive_InstallHealthyEndpointThenRemove (`launcher_install_compat`)
 
 - 2026-12-22 · !1636 8e9da234a · pipeline 8083 / launcher_install_compat (job 96207, retried as 96490) · the install stopped at "OIDC provider is unavailable". Same symptom as TestLive_InstallPortConflictFailsCleanly, above (2026-10-31). First sighting for this test.
