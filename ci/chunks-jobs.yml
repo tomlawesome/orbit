@@ -37,7 +37,9 @@ variables:
   # missing tool fails the job. After a change to that Dockerfile, put the new
   # `test` digest in `.orbit_chunk`'s image and the `test-docker` digest in
   # `.chunk_docker`'s. "false", with the plain Node image in both, installs the
-  # tools at run time: the way back if the images are lost.
+  # tools at run time: the way back if the images are lost. The `pkg:` and
+  # `docker` tools must then leave ci/chunks-manifest.yml too: the skip tool
+  # reads their versions before anything is installed, and fails without them.
   CHUNK_TEST_IMAGE_BUILT: "true"
   # See .gitlab-ci.yml: the checkout is handed to `node`, and git as root in
   # it must still trust it.
