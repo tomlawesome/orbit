@@ -61,8 +61,7 @@
  * CLI:
  *   node scripts/ci/job-inputs.mjs keys [--tree FILE] [--config FILE]
  *       ORBIT_SOURCE_<JOB>=<source key> for every job, and
- *       ORBIT_INPUTS_<JOB>=<key> for the jobs whose key is already final,
- *       the chunk jobs of ci/chunks-manifest.yml (or --manifest FILE) included.
+ *       ORBIT_INPUTS_<JOB>=<key> for the jobs whose key is already final.
  *   node scripts/ci/job-inputs.mjs paths <job> [--tree FILE] [--config FILE]
  *       the paths that job's key covers, one per line -- for checking a
  *       deny-list by eye.
@@ -497,56 +496,6 @@ export function computeKeys(config, entries, options) {
   }));
 }
 
-/* ---- The chunk jobs (#2128, gate 2) ------------------------------------- */
-
-/*
- * The chunk jobs of ci/chunks-jobs.yml are candidates too, until the step-3
- * plan job decides which chunks run; this rule is removed when the step-3 plan
- * job decides (#2128). Each chunk is keyed as `fast` was: the whole checkout,
- * nothing denied, the pipeline file and scripts/ci/** left in the checkout
- * axis (not `definitionCoversPipeline`), and the reuse machinery as the
- * definition axis. Not its own `inputs.paths`: per-chunk keys are step 3's.
- * So a chunk stands on an earlier pass only when the whole tree is identical.
- *
- * The names come from the manifest, read relative to where this runs (as
- * .gitlab-ci.yml is), so a chunk added there is a candidate with no other
- * edit. A chunk is not a top-level job of .gitlab-ci.yml, which is why it has
- * no entry in job-inputs.json and no per-job definition walk.
- */
-export const CHUNKS_MANIFEST = "ci/chunks-manifest.yml";
-
-/* The chunk names under `chunks:`, in file order: each `  "name":` line. */
-export function chunkNames(text) {
-  const names = [];
-  let inChunks = false;
-  for (const line of String(text).split("\n")) {
-    if (/^chunks:\s*(?:#.*)?$/u.test(line)) {
-      inChunks = true;
-      continue;
-    }
-    if (!inChunks || /^\s*(?:#.*)?$/u.test(line)) continue;
-    if (/^\S/u.test(line)) break;
-    const head = /^ {2}("?)([^"\s:#][^"]*)\1:\s*(?:#.*)?$/u.exec(line);
-    if (head) names.push(head[2]);
-  }
-  return names;
-}
-
-export function readChunkNames(path = CHUNKS_MANIFEST) {
-  return chunkNames(readFileSync(path, "utf8"));
-}
-
-/* Every chunk's key: the whole tree, and the reuse machinery. A name that is
- * also a job in job-inputs.json is left to that entry. */
-export function computeChunkKeys(config, names, entries) {
-  const checkoutHash = hashEntries(entries);
-  const definitionHash = hashEntries(definitionEntries(config, entries));
-  return new Map(names.filter((name) => !config.jobs?.[name]).map((name) => {
-    const source = sourceKey(name, checkoutHash, definitionHash);
-    return [name, { artefact: "", checkout: checkoutHash, definition: definitionHash, source, key: compositeKey(name, source, "") }];
-  }));
-}
-
 /*
  * The lines `classify` publishes. A job whose key is not final yet publishes
  * only its source key: an `ORBIT_INPUTS_` line must always mean "this is the
@@ -617,15 +566,7 @@ function main(argv) {
 
   if (command === "keys") {
     const keys = computeKeys(config, entries, options);
-    // The chunk jobs (#2128; removed when the step-3 plan job decides). An
-    // unreadable manifest costs the chunks their reuse, never the other keys.
-    let chunks = new Map();
-    try {
-      chunks = computeChunkKeys(config, readChunkNames(option(argv, "--manifest") ?? CHUNKS_MANIFEST), entries);
-    } catch (error) {
-      process.stderr.write(`the chunk manifest could not be read (${error.message}): every chunk job runs\n`);
-    }
-    process.stdout.write(`${formatVariables(new Map([...keys, ...chunks]), (job) => shardNames(config, job))}\n`);
+    process.stdout.write(`${formatVariables(keys, (job) => shardNames(config, job))}\n`);
     return 0;
   }
   if (command === "paths") {
@@ -640,7 +581,7 @@ function main(argv) {
     process.stdout.write(`${[...new Set(covered)].sort().join("\n")}\n`);
     return 0;
   }
-  process.stderr.write("usage: job-inputs.mjs keys|paths <job> [--tree FILE] [--config FILE] [--ci FILE] [--manifest FILE]\n");
+  process.stderr.write("usage: job-inputs.mjs keys|paths <job> [--tree FILE] [--config FILE] [--ci FILE]\n");
   return 2;
 }
 

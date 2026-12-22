@@ -21,6 +21,7 @@ backups/
 coverage
 .orbit-reuse/
 ci-evidence/
+.chunks/
 playwright-report/
 test-results/
 *.tsbuildinfo
