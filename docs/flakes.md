@@ -1229,6 +1229,7 @@ timeout on this one case rather than a global raise.
 ## fast_checks job: hit its 10-minute limit inside svelte-check (host)
 
 - 2026-12-06 · !1564 · fast_checks (job 78984) · hit its 10-minute limit inside svelte-check (SIGTERM). Retried as job 79085. Evidence for the 24a condition on #2039 (limits reassessed if tests keep failing under them). First sighting.
+- 2026-12-19 · preview push e05113d94 · pipeline 7825 / fast_checks (job 93464) · hit its 10-minute limit inside svelte-check (SIGTERM) on a busy runner; the same check took 333 s in preview pipeline 7814 on near-identical code. Retried as job 93745. Second sighting.
 
 ## tests/unit/pocket-inbox.test.mjs "review & amend"
 
@@ -1340,3 +1341,19 @@ timeout on this one case rather than a global raise.
 ## tests/unit/wallclock-guard-2039.test.mjs:58 "refuses page.waitForTimeout"
 
 - 2026-12-20 · fix/2119-settings-limit-clock 80b59d917 · local whole `tests/unit` run, `--maxWorkers=2`, on a busy host · timed out (once at 9.9 s); passed alone on unchanged code. First sighting.
+
+## scripts/repair.test.mjs "scripts/repair.sh --execute --safe-only > O-R4 review: a failing sync does not stop the .env-orbit rollback"
+
+- 2026-12-20 · preview push ddc357977 · pipeline 7881 / fast 4/5 (job 94102) · the output held `execute action=fix-permissions ...` where `execute action=restore-transaction ...` was expected (repair.test.mjs:3293). The repair code is unchanged since preview pipeline 7825, where fast 4/5 passed (job 93461). Retried. First sighting.
+
+## sidecar_images: the image cache refused connections
+
+- 2026-12-20 · preview push fd4143534 · pipeline 7857 / sidecar_images (job 93898) · Trivy could not fetch a node layer: the runner's local image cache refused the connection. Infrastructure, not the scan. First sighting.
+
+## tests/integration/forced-reset-after-refusal-1881.test.ts (`test:integration:auth`)
+
+- 2026-12-22 · !1636 8e9da234a · pipeline 8083 / test:integration:auth (job 96166, retried as 96278) · several cases hit their 15 s limit on a loaded runner; no assertion failed. First sighting.
+
+## launcher TestLive_InstallHealthyEndpointThenRemove (`launcher_install_compat`)
+
+- 2026-12-22 · !1636 8e9da234a · pipeline 8083 / launcher_install_compat (job 96207, retried as 96490) · the install stopped at "OIDC provider is unavailable". Same symptom as TestLive_InstallPortConflictFailsCleanly, above (2026-10-31). First sighting for this test.
