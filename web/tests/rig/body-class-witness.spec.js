@@ -8,6 +8,9 @@ import { bodyClassAdds, bodyClassOrder, bodyClassSeen, bodyClassesTogether, witn
  * observer as a single batch whose current class list no longer held it, so it
  * was never recorded. The helper has to read each mutation record's oldValue
  * in order. The control (two tasks) passes with either reading.
+ *
+ * No wait is needed before reading: the observer has run by the end of the task
+ * that changed the class, and each `evaluate` is a task of its own.
  */
 
 /** @param {import("@playwright/test").Page} page */
@@ -24,7 +27,6 @@ test("a class put on and off in one task is still seen (#1962)", async ({ page }
     document.body.classList.add("blink");
     document.body.classList.remove("blink");
   });
-  await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
   expect(await bodyClassSeen(page, "blink")).toBe(true);
   expect(await bodyClassAdds(page, "blink")).toBe(1);
 });
@@ -32,9 +34,7 @@ test("a class put on and off in one task is still seen (#1962)", async ({ page }
 test("a class put on and off in separate tasks is seen once (#1962 control)", async ({ page }) => {
   await openWitnessed(page);
   await page.evaluate(() => document.body.classList.add("blink"));
-  await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
   await page.evaluate(() => document.body.classList.remove("blink"));
-  await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
   expect(await bodyClassSeen(page, "blink")).toBe(true);
   expect(await bodyClassAdds(page, "blink")).toBe(1);
 });
@@ -47,7 +47,6 @@ test("one task's overlapping classes are replayed in order (#1962)", async ({ pa
     document.body.classList.remove("a");
     document.body.classList.remove("b");
   });
-  await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
   expect(await bodyClassesTogether(page, "a", "b")).toBe(true);
   const order = await bodyClassOrder(page);
   expect(order.indexOf("a")).toBeGreaterThanOrEqual(0);
@@ -62,6 +61,5 @@ test("a class put on twice in one task counts twice (#1962)", async ({ page }) =
     document.body.classList.add("c");
     document.body.classList.remove("c");
   });
-  await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
   expect(await bodyClassAdds(page, "c")).toBe(2);
 });

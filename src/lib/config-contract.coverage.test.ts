@@ -139,6 +139,8 @@ const PLATFORM_KEYS = new Set([
   "ORBIT_REVISION",
 ]);
 
+// Walks all of src/ (#2128).
+// chunk-inputs: **
 function sourceFiles(dir: string): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir)) {

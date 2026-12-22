@@ -494,7 +494,7 @@ chunks:
     tools: [bash, cosign, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm, python]
     release: true
     always: false
-  # 8 files; each covers every tracked file (`// chunk-inputs: **`), so this chunk runs
+  # 10 files; each covers every tracked file (`// chunk-inputs: **`), so this chunk runs
   # on every change and the others keep a real list
   "test:node:whole-tree":
     tests:
@@ -507,6 +507,8 @@ chunks:
         - "scripts/handoff-workflows.test.mjs"
         - "scripts/installer-guarantees.test.mjs"
         - "scripts/supply-chain-policy.test.mjs"
+        - "src/lib/config-contract.coverage.test.ts"
+        - "src/lib/uuid.single-predicate.test.ts"
     inputs:
       paths:
         - "**"
@@ -3917,7 +3919,7 @@ chunks:
     tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
     release: true
     always: false
-  # 124 files, ~6.0 min wall
+  # 122 files, ~6.0 min wall
   "test:node:lib-cli":
     tests:
       paths:
@@ -3929,7 +3931,6 @@ chunks:
         - "src/lib/backup-restore-cli.parity.test.ts"
         - "src/lib/backup-restore-cli.test.ts"
         - "src/lib/calendar-date.test.ts"
-        - "src/lib/config-contract.coverage.test.ts"
         - "src/lib/config-contract.example.test.ts"
         - "src/lib/config-contract.parity.test.ts"
         - "src/lib/config-contract.test.ts"
@@ -4007,7 +4008,6 @@ chunks:
         - "src/lib/target-identity.parity.test.ts"
         - "src/lib/target-identity.test.ts"
         - "src/lib/target-identity.unsigned-copy-2010.test.ts"
-        - "src/lib/uuid.single-predicate.test.ts"
         - "src/lib/uuid.test.ts"
         - "src/lib/vapid-keys.test.ts"
         - "src/lib/vapid-public-key.test.ts"
@@ -4260,7 +4260,6 @@ chunks:
         - "src/lib/backup-restore-cli.ts"
         - "src/lib/calendar-date.test.ts"
         - "src/lib/calendar-date.ts"
-        - "src/lib/config-contract.coverage.test.ts"
         - "src/lib/config-contract.example.test.ts"
         - "src/lib/config-contract.parity.test.ts"
         - "src/lib/config-contract.test.ts"
@@ -4381,7 +4380,6 @@ chunks:
         - "src/lib/target-identity.test.ts"
         - "src/lib/target-identity.ts"
         - "src/lib/target-identity.unsigned-copy-2010.test.ts"
-        - "src/lib/uuid.single-predicate.test.ts"
         - "src/lib/uuid.test.ts"
         - "src/lib/uuid.ts"
         - "src/lib/vapid-keys.test.ts"

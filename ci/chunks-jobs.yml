@@ -557,6 +557,8 @@ default:
       scripts/handoff-workflows.test.mjs
       scripts/installer-guarantees.test.mjs
       scripts/supply-chain-policy.test.mjs
+      src/lib/config-contract.coverage.test.ts
+      src/lib/uuid.single-predicate.test.ts
       EOF
     - |
       cat > .chunk-node-test <<'EOF'
@@ -1082,7 +1084,6 @@ default:
       src/lib/backup-restore-cli.parity.test.ts
       src/lib/backup-restore-cli.test.ts
       src/lib/calendar-date.test.ts
-      src/lib/config-contract.coverage.test.ts
       src/lib/config-contract.example.test.ts
       src/lib/config-contract.parity.test.ts
       src/lib/config-contract.test.ts
@@ -1160,7 +1161,6 @@ default:
       src/lib/target-identity.parity.test.ts
       src/lib/target-identity.test.ts
       src/lib/target-identity.unsigned-copy-2010.test.ts
-      src/lib/uuid.single-predicate.test.ts
       src/lib/uuid.test.ts
       src/lib/vapid-keys.test.ts
       src/lib/vapid-public-key.test.ts
