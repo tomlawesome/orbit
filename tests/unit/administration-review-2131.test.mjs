@@ -40,6 +40,9 @@ function rowSaying(s, scope, words) {
   return s.text(found.parentElement === scope ? found : found.parentElement);
 }
 
+/** What a details row of that name says, without its name. @param {any} s @param {Element} scope @param {string} name */
+const valueOf = (s, scope, name) => rowSaying(s, scope, new RegExp(`^${name}$`)).slice(name.length).trim();
+
 /** Two people's acts of one kind: what is pressed, what is typed, how it is sent and what a landing says. */
 const ACTS = [
   { act: "Give admin access", submit: "give admin access", key: () => "PUT /api/admin/users", typed: { "Your password": PASSWORD }, said: "is now an administrator" },
@@ -222,7 +225,7 @@ describe.each(LAYOUTS)("a failed mail test, on the %s", (layout) => {
     const s = await open(scene);
     const { row, stopped } = KINDS[kind];
     expect(s.has(`Since ${day}, 18:05.`, s.problem(row)), s.text()).toBe(true);
-    if (phone) for (const words of [stopped, day, "18:05"]) expect(s.has(words, s.navButton("Mail")), words).toBe(true);
+    if (phone) expect(saying(s, s.navButton("Mail"), new RegExp(`^${stopped} since ${day}, 18:05$`)), s.text(s.navButton("Mail"))).toHaveLength(1);
     await s.section("Mail");
     expect(s.has(`Stopped on ${day} at 18:05.`), s.text()).toBe(true);
   });
@@ -372,23 +375,20 @@ describe.each(LAYOUTS)("Mail, on the %s", (layout) => {
 
   describe("kept from the old screen", () => {
     /* A test that passed, made on another day, so neither its word nor its day can be taken for the check's. */
-    const verified = (/** @type {string} */ verificationState) => ({
-      mailbox: MAILBOX({ verificationState, verifiedAt: "2026-10-17T09:00:00.000Z" }), probes: { relay: null, mailbox: { result: "available", at: LONG_AGO } },
-    });
-    const NOT = /fail|refused|didn’t|not verified|unverified/i;
-
-    it("the mailbox's details say when it was last verified, and how that went", async () => {
-      const s = await open(verified("verified"));
-      expect(rowSaying(s, await details(s, "Mailbox"), /17 October/)).not.toMatch(NOT);
-      s.close();
-      const failed = await open(verified("failed"));
-      expect(rowSaying(failed, await details(failed, "Mailbox"), /17 October/)).toMatch(NOT);
+    it.each([
+      ["it worked", "verified", "2026-10-17T09:00:00.000Z", "17 October, worked"],
+      ["it failed, after it had worked", "failed", "2026-10-17T09:00:00.000Z", "failed, last worked 17 October"],
+      ["it failed, and never worked", "failed", null, "failed"],
+      ["it hasn't been", "unverified", null, "never"],
+    ])("the mailbox's details say when it was last verified, and how that went: %s", async (_name, verificationState, verifiedAt, says) => {
+      const s = await open({ mailbox: MAILBOX({ verificationState, verifiedAt }), probes: { relay: null, mailbox: { result: "available", at: LONG_AGO } } });
+      expect(valueOf(s, await details(s, "Mailbox"), "Last verified")).toBe(says);
     });
 
     it.each(["X-Original-To", "Delivered-To"])("the mailbox's details say how mail is recognised: %s", async (trustedRecipientHeader) => {
       const s = await open({ mailbox: MAILBOX({ trustedRecipientHeader }) });
       expect(s.has(trustedRecipientHeader), "folded until asked for").toBe(false);
-      expect(s.has(trustedRecipientHeader, await details(s, "Mailbox"))).toBe(true);
+      expect(valueOf(s, await details(s, "Mailbox"), "Mail recognised by")).toBe(trustedRecipientHeader);
     });
 
     const ACCOUNT = { via: "account", host: "smtp.harlow.example", port: 1465, user: "post@harlow.example", password: "set" };
@@ -398,13 +398,12 @@ describe.each(LAYOUTS)("Mail, on the %s", (layout) => {
       ["TLS", "through another account", { ...ACCOUNT, security: "implicit_tls" }],
     ])("the sending details say the connection's security: %s, %s", async (word, _name, over) => {
       const s = await open({ sending: SENDING(over) });
-      const words = saying(s, await details(s, "Sending"), /TLS\b/).map((/** @type {Element} */ el) => /(?:START)?TLS\b/.exec(s.text(el))?.[0]);
-      expect(words).toEqual([word]);
+      expect(valueOf(s, await details(s, "Sending"), "Connection security")).toBe(word);
     });
 
     it.each(["a reminder", "an invitation"])("the sending details say what was last sent, beside when: %s", async (what) => {
       const s = await open({ sending: SENDING({ lastSent: { what, at: "2026-12-21T10:01:00.000Z" } }) });
-      expect(rowSaying(s, await details(s, "Sending"), new RegExp(what, "i"))).toMatch(/41 minutes ago/);
+      expect(valueOf(s, await details(s, "Sending"), "Last sent")).toMatch(new RegExp(`^${what}\\b.*41 minutes ago$`));
     });
 
     it.each([["set up sending", SCENES.sending], ["change sending…", {}]])("“%s” takes a sender name of 80 characters at most", async (words, scene) => {
