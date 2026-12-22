@@ -2008,3 +2008,4 @@ the side list and "107a" ratified it for building. Build from
 - Decisions 46 and 50 (one place for mail, one card to set it up) and 19 (the
   typed name to delete) still hold inside the new layout.
 - The nine-card administration layout is superseded.
+- Approved by the owner as built, 2026-12-22 ("110a").
