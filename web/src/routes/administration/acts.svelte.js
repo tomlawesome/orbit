@@ -527,28 +527,31 @@ export async function saveSending(command, { card, reread, landed, wake = quiet,
 }
 
 /**
- * One of the two live mail tests (#1071). The server keeps each one's last
- * answer, so the result is read off the re-read, not kept here. `busy` names
- * the test that is out.
+ * One of the two live mail tests (#1071). Answers this test's own result, or
+ * nothing if it could not be made: a save made meanwhile can drop the re-read,
+ * and the screen then still holds the test before. `busy` names the test that
+ * is out.
  * @param {"mailbox" | "relay"} which
  * @param {{ card: { busy: "mailbox" | "relay" | null, problem: string | null }, reread: Reread }} on
  */
 export async function runMailTest(which, { card, reread }) {
-  if (card.busy) return;
+  if (card.busy) return undefined;
   card.busy = which;
   card.problem = null;
+  let result;
   try {
-    await testMail(which);
+    ({ result } = await testMail(which));
   } catch (error) {
     card.problem = wordsOf(error);
     card.busy = null;
-    return;
+    return undefined;
   }
   try {
     await rereadAfterLanded(reread, unreadOn(card));
   } finally {
     card.busy = null;
   }
+  return result;
 }
 
 /** Job ids whose retry request is in flight (#1605 W-Q3). */

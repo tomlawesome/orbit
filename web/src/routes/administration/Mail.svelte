@@ -102,8 +102,7 @@
 
   /** @param {"mailbox" | "relay"} which @param {string} place */
   const test = (which, place) => s.run(`test-${which}`, place, async (on, _say, _quiet, put) => {
-    await runMailTest(which, { card: /** @type {any} */ (on), reread: s.reread });
-    const result = s.view?.operations?.mailProbes?.[which]?.result;
+    const result = await runMailTest(which, { card: /** @type {any} */ (on), reread: s.reread });
     if (on.problem || !result) return;
     const good = testVerdict(result).tone !== "over";
     put({ text: good ? "The test passed just now." : `The test failed just now. ${refusedWhy(result)}`, bad: !good });

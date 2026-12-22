@@ -576,7 +576,8 @@ export class AdminScreen {
         return;
       }
       if (this.view?.user) this.view = { ...this.view, user: { ...this.view.user, recoveryBundleWarningDismissedAt: at } };
-      this.form = null;
+      /* Another form opened since is the reader's own, and stays. */
+      if (this.form === "hide") this.form = null;
     });
   }
 }
