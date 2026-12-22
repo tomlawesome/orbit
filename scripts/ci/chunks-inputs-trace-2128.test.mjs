@@ -785,6 +785,93 @@ describe("--why for a path each rule adds", () => {
     expect(r.out).not.toContain("chunk-b");
   });});
 
+describe("10 (added). `chunk-inputs: **` declares the whole repository", () => {
+  const WHOLE = "// chunk-inputs: **\n";
+  const bReads = 'import { it } from "vitest";\nimport { readFileSync } from "node:fs";\nreadFileSync("docs/note.md");\nit("b", () => {});\n';
+  it("a test file with the line lists exactly [**] for its chunk", () => {
+    expect(inputsFor(`${WHOLE}readFileSync("docs/note.md");`)).toEqual(["**"]);
+  });
+  it("the line in a helper module lists exactly [**] for every chunk that reaches it", () => {
+    const root = fixture({
+      "src/a.test.ts": aTest('import "../lib/whole.mjs";'),
+      "src/b.test.ts": `import "../lib/whole.mjs";\n${bReads}`,
+      "lib/whole.mjs": `${WHOLE}export const w = 1;\n`,
+    });
+    generate(root);
+    expect(inputsOf(root, "chunk-a")).toEqual(["**"]);
+    expect(inputsOf(root, "chunk-b")).toEqual(["**"]);
+  });
+  it("the line in a shell script lists exactly [**] for every chunk that reaches it", () => {
+    const root = fixture({
+      "src/a.test.ts": aTest('execSync("sh ops/whole.sh");'),
+      "src/b.test.ts": `${bReads}execSync("sh ops/whole.sh");\n`,
+      "ops/whole.sh": "#!/bin/sh\n# chunk-inputs: **\necho run\n",
+    });
+    generate(root);
+    expect(inputsOf(root, "chunk-a")).toEqual(["**"]);
+    expect(inputsOf(root, "chunk-b")).toEqual(["**"]);
+  });
+  it("a chunk that does not reach the declaring file keeps its real list, with no **", () => {
+    const root = fixture({ "src/a.test.ts": aTest(`${WHOLE}`), "src/b.test.ts": bReads });
+    generate(root);
+    const b = inputsOf(root, "chunk-b");
+    expect(b).toContain("docs/note.md");
+    expect(b).not.toContain("**");
+  });
+  it("a chunk whose test only names another chunk's ** test file as a string keeps a real list", () => {
+    const root = fixture({
+      "src/a.test.ts": aTest(WHOLE),
+      "src/b.test.ts": `${bReads}readFileSync("src/a.test.ts");\n`,
+    });
+    generate(root);
+    expect(inputsOf(root, "chunk-a")).toEqual(["**"]);
+    const b = inputsOf(root, "chunk-b");
+    expect(b).toContain("docs/note.md");
+    expect(b).not.toContain("**");
+  });
+  it("a tracked .mjs no chunk reaches, importing a package that is not installed, is no error", () => {
+    const root = fixture({ "src/a.test.ts": aTest(WHOLE), "tools/lonely.mjs": 'import "no-such-package-xyz-2128";\n' });
+    const r = run(root);
+    expect(r.code, r.both).toBe(0);
+    expect(inputsOf(root, "chunk-a")).toEqual(["**"]);
+  });
+  it("a file added after generating leaves --check at exit 0 when only the ** chunk is affected", () => {
+    const root = fixture({ "src/a.test.ts": aTest(WHOLE) });
+    generate(root);
+    writeFileSync(join(root, "docs/added-later.md"), "new\n");
+    spawnSync("/usr/bin/git", ["add", "-A"], { cwd: root });
+    const r = run(root, "--check");
+    expect(r.code, r.both).toBe(0);
+  });
+  it("another pattern (docs/**) is still expanded to files, not kept as a pattern", () => {
+    const i = inputsFor("// chunk-inputs: docs/**\n");
+    expect(i).toContain("docs/note.md");
+    expect(i).toContain("docs/orphan.md");
+    expect(i).not.toContain("docs/**");
+    expect(i).not.toContain("**");
+  });
+  it("--why for a tracked path lists the chunk and names the declaring file", () => {
+    const root = fixture({ "src/a.test.ts": aTest(WHOLE) });
+    generate(root);
+    const r = run(root, "--why", "docs/orphan.md");
+    expect(r.code, r.both).toBe(0);
+    expect(r.out).toContain("chunk-a");
+    expect(r.out).toContain("src/a.test.ts");
+    expect(r.out).not.toContain("chunk-b");
+  });
+  it("--check exits 1 when the manifest holds a real list where ** is wanted", () => {
+    const root = fixture({ "src/a.test.ts": aTest(WHOLE) });
+    generate(root);
+    writeFileSync(
+      join(root, "ci/chunks-manifest.yml"),
+      manifest({ "chunk-a": ["docs/note.md", "scripts/x.mjs"], "chunk-b": inputsOf(root, "chunk-b") }),
+    );
+    const r = run(root, "--check");
+    expect(r.code, r.both).toBe(1);
+    expect(r.both).toContain("chunk-a");
+  });
+});
+
 describe("no over-reach", () => {
   const KITCHEN = {
     "src/a.test.ts": aTest(
