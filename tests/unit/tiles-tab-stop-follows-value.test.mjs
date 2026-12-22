@@ -53,6 +53,7 @@ const CHOICES = [
 
 /** Mounts the tiles with a reactive `value` the test can change. */
 async function mountTiles(/** @type {string} */ value) {
+  // chunk-inputs: web/src/lib/editing/Tiles.svelte pnpm-lock.yaml
   const { mount, unmount, flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   const { proxy } = await import(pathToFileURL(join(svelteSrc, "internal/client/index.js")).href);
   const { default: Tiles } = await import(/* @vite-ignore */ compiledTiles);

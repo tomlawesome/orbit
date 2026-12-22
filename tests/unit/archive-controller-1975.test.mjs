@@ -33,6 +33,7 @@ let outDir = "";
 /** @type {(opts: any) => any} */
 let createArchiveController = () => null;
 beforeAll(async () => {
+  // chunk-inputs: web/src/routes/household/[id]/archive-controller.svelte.js pnpm-lock.yaml
   const { compileModule } = await import(/* @vite-ignore */ pathToFileURL(resolve(import.meta.dirname, "../../web/node_modules/svelte/src/compiler/index.js")).href);
   const source = readFileSync(SOURCE, "utf8");
   /* JSDoc on an arrow's parameter prints as invalid JS; blank those comments but keep their lines. */

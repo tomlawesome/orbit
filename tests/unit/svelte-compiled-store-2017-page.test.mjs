@@ -18,6 +18,7 @@ vi.mock("../../web/node_modules/svelte/src/compiler/index.js", async () => {
 
 describe("#2017 through createPageLoader", () => {
   it("B11. a real page loads the compiler zero times; a host outside web/src loads it once and its real child still mounts", async () => {
+    // chunk-inputs: tests/support/svelte-page.mjs
     const { createPageLoader } = await import(pathToFileURL(join(repo, "tests/support/svelte-page.mjs")).href);
     const loader = createPageLoader("store2017-real");
     try {

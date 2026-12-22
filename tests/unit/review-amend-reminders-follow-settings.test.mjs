@@ -127,6 +127,7 @@ const settle = async () => { await vi.advanceTimersByTimeAsync(400); };
  * the form started with and every item the approval sent.
  */
 async function reviewAndApprove({ chosen = /** @type {number[] | null} */ (null) } = {}) {
+  // chunk-inputs: web/src/lib/pocket/ReviewSheet.svelte pnpm-lock.yaml
   const { mount, unmount, flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   const { default: ReviewSheet } = await import(/* @vite-ignore */ compiledSheet);
   /** @type {any[]} */

@@ -177,6 +177,7 @@ describe("#2039 chunk 5: the shim contract", () => {
 describe("#2039 chunk 5: one shared module, both harnesses install the same shim", () => {
   it("scripts/test-support/timeout-shim.mjs exports TIMEOUT_SHIM_PATH and installTimeoutShim", async () => {
     expect(existsSync(MODULE)).toBe(true);
+    // chunk-inputs: scripts/test-support/timeout-shim.mjs
     const mod = await import(MODULE);
     expect(mod.TIMEOUT_SHIM_PATH).toBe(SHIM);
     const binDir = mkdtempSync(join(tmpdir(), "orbit-shim-install-"));

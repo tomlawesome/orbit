@@ -44,6 +44,7 @@ const CHOICES = ["a", "b", "c", "d"].map((value) => ({ value, label: value.toUpp
 
 /** Mounts the tiles; the host echoes onpick back into `value`, as Settings does. */
 async function mountTiles(/** @type {string} */ value, /** @type {number} */ cols) {
+  // chunk-inputs: web/src/lib/editing/Tiles.svelte pnpm-lock.yaml
   const { mount, unmount, flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   const { proxy } = await import(pathToFileURL(join(svelteSrc, "internal/client/index.js")).href);
   const { default: Tiles } = await import(/* @vite-ignore */ compiledTiles);

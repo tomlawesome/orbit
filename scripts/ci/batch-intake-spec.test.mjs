@@ -187,7 +187,9 @@ describe.skipIf(SKIP)("#1720/#1776 merge requests into a batch run the static ch
   const before = mergedYaml(tmp, ROOT);
   rmSync(tmp, { force: true });
   const allJobs = Object.entries(after).filter(([n, d]) => isJob(n, d)).map(([n]) => n);
-  // `fast` and everything it needs, transitively (#1776); optional needs are not needs (#2066).
+  // The unit tests and everything they need, transitively (#1776); optional needs are not needs (#2066).
+  // Since #2128 the unit tests are the node chunk jobs (ci/chunks-jobs.yml), which
+  // `fast_coverage` needs exactly (the ones that write coverage), so its closure stands where `fast`'s did.
   const needClosure = (name, seen = new Set()) => {
     for (const need of after[name]?.needs ?? []) {
       // GitLab drops an optional need whose job is not in the pipeline, so only hard needs count.
@@ -197,15 +199,15 @@ describe.skipIf(SKIP)("#1720/#1776 merge requests into a batch run the static ch
     }
     return seen;
   };
-  const FAST_NEEDS = [...needClosure("fast")];
+  const FAST_NEEDS = [...needClosure("fast_coverage")];
   // #1831: `fast_checks` is the static half of what `fast` was, so it runs here too.
-  // #1933: `fast_coverage` carries `fast`'s rules (it holds its floor check); on a
-  // batch merge request it sees a narrowed run and stops at once.
-  const BATCH_JOBS = [...STATIC_JOBS, "fast", "fast_checks", "fast_coverage", ...FAST_NEEDS];
+  // #1933: `fast_coverage` carries `fast`'s rules (it holds its floor check).
+  const BATCH_JOBS = [...STATIC_JOBS, "fast_checks", "fast_coverage", ...FAST_NEEDS];
 
-  it("sanity: the merged file has the four static jobs, fast, classify and many heavy ones", () => {
-    for (const name of [...STATIC_JOBS, "fast"]) expect(allJobs).toContain(name);
+  it("sanity: the merged file has the four static jobs, fast_coverage, the node chunks, classify and many heavy ones", () => {
+    for (const name of [...STATIC_JOBS, "fast_coverage"]) expect(allJobs).toContain(name);
     expect(FAST_NEEDS).toContain("classify");
+    expect(FAST_NEEDS.filter((name) => name.startsWith("test:node:")).length).toBeGreaterThan(10);
     expect(allJobs.length).toBeGreaterThan(20);
   });
 
@@ -216,9 +218,9 @@ describe.skipIf(SKIP)("#1720/#1776 merge requests into a batch run the static ch
         expect(run, "workflow:rules must still create a pipeline").not.toBeNull();
         expect(run.env.BATCH_INTAKE).toBe("true");
       });
-      it("runs the static checks, fast and what fast needs, and nothing else (#1776)", () => {
+      it("runs the static checks, the node chunks and what they need, and nothing else (#1776)", () => {
         const { jobs } = jobsIn(after, env);
-        for (const name of ["gitleaks", "private-details", "flake_check", "fast", ...FAST_NEEDS]) expect(jobs).toContain(name);
+        for (const name of ["gitleaks", "private-details", "flake_check", "fast_coverage", ...FAST_NEEDS]) expect(jobs).toContain(name);
         expect(jobs.filter((j) => !BATCH_JOBS.includes(j))).toEqual([]);
       });
     });

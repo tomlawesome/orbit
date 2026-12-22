@@ -94,6 +94,8 @@ describe("supply-chain policy", () => {
       "docker-compose.yml",
       "scripts/test-integration.mjs",
       ".gitlab-ci.yml",
+      "ci/chunks-jobs.yml",
+      "scripts/ci/chunks-jobs.template.yml",
     ];
     // Where CI pulls the base image from: the root Dockerfile's own ARG
     // default is the vendor reference the policy tracks. Read here, never
@@ -127,12 +129,15 @@ describe("supply-chain policy", () => {
         // job; other `*_IMAGE:` pins here (node, playwright) are unrelated
         // images with no policy entry, so this only picks out postgres. It
         // is a plain Docker Hub name (#1510), the vendor reference itself.
+        // The generated chunk jobs pin it as a service: `- name: postgres:...`.
         const pipelinePostgres = (
           file === ".gitlab-ci.yml"
             ? line.match(
                 /^\s*POSTGRES_IMAGE:\s+(postgres:\S+)\s*$/u,
               )?.[1]
-            : undefined
+            : file.endsWith("chunks-jobs.yml") || file.endsWith("chunks-jobs.template.yml")
+              ? line.match(/^\s*-\s+name:\s+(postgres:\S+)\s*$/u)?.[1]
+              : undefined
         );
         const reference =
           from ?? compose ?? integration ?? pipelinePostgres;

@@ -132,7 +132,7 @@ test("editing an existing MOT's date keeps it a service whose completion is stil
     const newDate = householdDateFromToday(45);
     // The drawer reads first; the pencil puts its rows into edit mode.
     await page.getByRole("button", { name: "Edit this item" }).first().click();
-    const dueRow = page.getByRole("button", { name: /^due:/iu }).first();
+    const dueRow = page.getByRole("button", { name: /^key date:/iu }).first();
     await chooseDate(page, dueRow, newDate);
     await page.getByRole("button", { name: /^save/iu }).click();
 

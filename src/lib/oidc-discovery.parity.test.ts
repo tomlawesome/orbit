@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+// chunk-inputs: src/lib/__fixtures__/oidc-discovery/*.json
 import { readGolden } from "./__fixtures__/golden";
 import { buildDiscoveryUrl, classifyOidcFetchResult, validateDiscoveryDocument } from "./oidc-discovery";
 

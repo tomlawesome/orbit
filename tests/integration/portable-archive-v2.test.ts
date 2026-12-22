@@ -66,6 +66,7 @@ const v2Repository = repository as unknown as typeof repository & {
 };
 
 /** web/src/lib/server/body-limit.js and the browser's archive.js, as other integration tests reach web modules. */
+// chunk-inputs: web/src/lib/server/body-limit.js web/src/routes/household/[id]/archive.js
 const bodyLimit = (await import(/* @vite-ignore */ new URL("../../web/src/lib/server/body-limit.js", import.meta.url).href)) as {
   SMALL_BODY_LIMIT: number;
   bodyLimitFor(routeId: string | null, readLimit: () => Promise<number>): Promise<{ limit: number; code: string }>;

@@ -267,6 +267,7 @@ afterEach(() => { unmountPocket?.(); unmountPocket = null; entryForm.props = nul
 
 /** Mounts the pocket's form and fills it the way EntryForm would: fields, then a picked file. */
 async function fillPocket() {
+  // chunk-inputs: web/src/routes/create/pocket.svelte pnpm-lock.yaml
   const { mount, unmount, flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   const { default: Pocket } = await import(/* @vite-ignore */ compiledPocket);
   const component = mount(Pocket, { target: document.body });

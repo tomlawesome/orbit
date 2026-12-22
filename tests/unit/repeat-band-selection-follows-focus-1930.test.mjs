@@ -46,6 +46,7 @@ const CHOICES = [["1", "month"], ["3", "3 months"], ["6", "6 months"], ["12", "y
 
 /** Mounts the band; the host echoes onpick back into `value`, as the card's staging does. */
 async function mountBand(/** @type {string} */ value, { withCommit = true } = {}) {
+  // chunk-inputs: web/src/lib/editing/RepeatBand.svelte pnpm-lock.yaml
   const { mount, unmount, flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   const { proxy } = await import(pathToFileURL(join(svelteSrc, "internal/client/index.js")).href);
   const { default: RepeatBand } = await import(/* @vite-ignore */ compiledBand);

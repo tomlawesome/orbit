@@ -10,7 +10,7 @@
 # own pipelines are found instead.
 #
 # Usage:
-#   scripts/ci/fetch-tested-manifest.sh <commit> <outdir> <header-file> [<expected-imageDigest>]
+#   scripts/ci/fetch-tested-manifest.sh <commit> <outdir> <header-file> [<expected-image.digest>]
 #
 # Writes <outdir>/orbit-release-manifest.json and
 # <outdir>/orbit-release-manifest.json.sig. Exits non-zero, naming the commit,
@@ -22,15 +22,15 @@
 # redirect is followed, so the token never goes to another host.
 #
 # With the optional fourth argument, a pipeline whose manifest names a
-# different imageDigest is skipped, and the next one is tried; if none
-# matches, the message names each skipped pipeline's imageDigest.
+# different image.digest is skipped, and the next one is tried; if none
+# matches, the message names each skipped pipeline's image.digest.
 #
 # Inputs (environment): CI_API_V4_URL, CI_PROJECT_ID.
 set -Eeuo pipefail
 
 fail() { printf 'fetch-tested-manifest: %s\n' "$1" >&2; exit 1; }
 
-[[ "$#" -ge 3 && "$#" -le 4 ]] || fail "usage: fetch-tested-manifest.sh <commit> <outdir> <header-file> [<expected-imageDigest>]"
+[[ "$#" -ge 3 && "$#" -le 4 ]] || fail "usage: fetch-tested-manifest.sh <commit> <outdir> <header-file> [<expected-image.digest>]"
 commit="$1"
 outdir="$2"
 header_file="$3"
@@ -58,7 +58,7 @@ job_of() {
   node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const j=JSON.parse(d).find(x=>x.name===process.argv[1]&&x.status==="success");if(j)process.stdout.write(String(j.id))}catch{}})' -- "$1" 2> /dev/null || true
 }
 digest_of() {
-  node -e 'try{const d=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(typeof d.imageDigest==="string"?d.imageDigest:"")}catch{}' -- "$1" 2> /dev/null || true
+  node -e 'try{const d=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(typeof d.image?.digest==="string"?d.image.digest:"")}catch{}' -- "$1" 2> /dev/null || true
 }
 
 found_job=false
@@ -93,6 +93,6 @@ while IFS= read -r pipeline_id; do
 done < <(printf '%s' "$pipelines" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{for(const p of JSON.parse(d))console.log(p.id)}catch{}})' 2> /dev/null || true)
 
 if [[ "$found_job" == "true" ]]; then
-  fail "no pipeline of the tested commit ${commit} has a record_image manifest whose imageDigest is ${expected_digest} (skipped: $(IFS=';'; printf '%s' "${skipped[*]}"))"
+  fail "no pipeline of the tested commit ${commit} has a record_image manifest whose image.digest is ${expected_digest} (skipped: $(IFS=';'; printf '%s' "${skipped[*]}"))"
 fi
 fail "no successful record_image job found for the tested commit ${commit}, so its signed release manifest cannot be fetched"

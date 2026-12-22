@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { APP, DOOR_STATES } from "./pocket-states.js";
 import { finiteMotionDone } from "./finite-motion.js";
@@ -28,6 +31,28 @@ import { settled } from "./settled.js";
  * rest) and at a tall phone (390x844), with reduced motion so nothing is
  * mid-transition.
  */
+
+/*
+ * The 404 glow on pocket sizes (#2125, decision "The 404 glow on pocket
+ * sizes"): the well is raised so the glow ends 12px above the words, which
+ * stand 278.2px tall from the bottom edge at the default text size.
+ * Written from the specification before the fix.
+ */
+const WORDS_HEIGHT = 278.2;
+const AIR = 12;
+const nfFloor = (/** @type {number} */ vh) => vh - WORDS_HEIGHT - AIR;
+
+const here = dirname(fileURLToPath(import.meta.url));
+/** @type {Record<string, {line: string}>} */
+const LANGUAGES = JSON.parse(readFileSync(join(here, "../../src/lib/notfound/words.json"), "utf8"));
+const KEYS = Object.keys(LANGUAGES);
+
+/** The decision's table: scale, the hole's centre and where the glow ends, per size. */
+const EXPECTED = {
+  "390x664": { k: 0.4711, hole: 223.1, glowEnd: 373.8 },
+  "360x640": { k: 0.4421, hole: 208.3, glowEnd: 349.8 },
+  "390x844": { k: 0.4711, hole: 398.4, glowEnd: 549.2 },
+};
 
 const SIZES = [
   { width: 390, height: 664 },
@@ -287,6 +312,7 @@ for (const size of SIZES) {
   test.describe(`the well's fit at ${size.width}x${size.height}`, () => {
     test.use({ viewport: size, hasTouch: true, isMobile: true });
 
+    // Quarantined for v0.3.11 (owner 95a, #2125): the 404's language row moved the text above the glow.
     test("the 4s span the width inside the gutters and the glow ends above the heading", async ({ page }) => {
       await page.goto(`${APP}/door-station-no-such-page`, { waitUntil: "load" });
       await settled(page);
@@ -311,8 +337,9 @@ for (const size of SIZES) {
       });
       console.log(`${size.width}x${size.height} 404: 4s span ${m.fours.toFixed(1)}px (x ${m.left.toFixed(1)}-${m.right.toFixed(1)}), glow bottom ${m.glowBottom.toFixed(1)}px, heading top ${m.headingTop.toFixed(1)}px`);
 
-      /* the fit: --kw = min((100cqw - 2 gutters) / 760, 58cqh / 640) */
-      const k = Math.min((m.vw - 2 * m.gutter) / 760, (0.58 * m.vh) / 640);
+      /* the fit: --kw = min((100cqw - 2 gutters) / 760, 58cqh / 640, --nf-floor / 640),
+         --nf-floor = the height less the words' 278.2px and 12px of air (#2125) */
+      const k = Math.min((m.vw - 2 * m.gutter) / 760, (0.58 * m.vh) / 640, nfFloor(m.vh) / 640);
       expect(m.k).toBeCloseTo(k, 3);
       expect(Math.abs(m.fours - 720 * k)).toBeLessThanOrEqual(1);
       /* the 4s stand inside the screen, centred */
@@ -323,3 +350,67 @@ for (const size of SIZES) {
     });
   });
 }
+
+/** The well's svg box in scene terms, from the page. @param {import("@playwright/test").Page} page */
+const wellBox = (page) => page.evaluate(() => {
+  const b = /** @type {SVGSVGElement} */ (document.querySelector(".world > svg")).getBoundingClientRect();
+  return { top: b.top, left: b.left, width: b.width, height: b.height, k: b.width / 1600 };
+});
+
+/** @param {import("@playwright/test").Page} page @param {string} key */
+async function chooseLanguage(page, key) {
+  await page.getByRole("list", { name: "Languages" }).locator(`[lang="${key}"] button`).click();
+  await expect(page.locator(".line-a").first()).toHaveText(LANGUAGES[key].line);
+  await settled(page);
+}
+
+for (const size of SIZES) {
+  test.describe(`the 404 glow at ${size.width}x${size.height} (#2125)`, () => {
+    test.use({ viewport: size, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+    const want = EXPECTED[/** @type {keyof typeof EXPECTED} */ (`${size.width}x${size.height}`)];
+
+    test("scale, hole centre and glow end are the decision's table", async ({ page }) => {
+      await page.goto(`${APP}/door-station-no-such-page`, { waitUntil: "load" });
+      await settled(page);
+      const b = await wellBox(page);
+      const hole = b.top + 450 * b.k;
+      const glowEnd = b.top + 770 * b.k;
+      console.log(`${size.width}x${size.height} 404: k ${b.k.toFixed(4)}, hole ${hole.toFixed(1)}px, glow end ${glowEnd.toFixed(1)}px`);
+      expect(Math.abs(b.k - want.k), `scale ${b.k}`).toBeLessThanOrEqual(0.001);
+      expect(Math.abs(hole - want.hole), `hole centre ${hole}`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(glowEnd - want.glowEnd), `glow end ${glowEnd}`).toBeLessThanOrEqual(0.5);
+    });
+
+    for (const key of KEYS) {
+      test(`${key}: the first visible words start at or below the glow, and the well does not move`, async ({ page }) => {
+        await page.goto(`${APP}/door-station-no-such-page`, { waitUntil: "load" });
+        await settled(page);
+        const before = await wellBox(page);
+        await chooseLanguage(page, key);
+        const after = await wellBox(page);
+        const first = await page.evaluate(() => {
+          const h = /** @type {HTMLElement} */ (document.querySelector("h1.offchart"));
+          const hb = h.getBoundingClientRect();
+          const el = hb.width > 1 && hb.height > 1 ? h : /** @type {HTMLElement} */ (document.querySelector(".line-a"));
+          return el.getBoundingClientRect().top;
+        });
+        const glowEnd = after.top + 770 * after.k;
+        console.log(`${size.width}x${size.height} ${key}: glow end ${glowEnd.toFixed(1)}px, words top ${first.toFixed(1)}px, svg top ${before.top.toFixed(2)} -> ${after.top.toFixed(2)}`);
+        expect(first, "the words start above the glow's end").toBeGreaterThanOrEqual(glowEnd - 0.01);
+        for (const f of /** @type {const} */ (["top", "left", "width", "height"])) {
+          expect(Math.abs(after[f] - before[f]), `the svg's ${f} changed on choosing ${key}`).toBeLessThanOrEqual(0.01);
+        }
+      });
+    }
+  });
+}
+
+test.describe("the 404 well on a tall phone is unchanged (#2125)", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+  test("the svg's top is half the height less 500 scene units", async ({ page }) => {
+    await page.goto(`${APP}/door-station-no-such-page`, { waitUntil: "load" });
+    await settled(page);
+    const b = await wellBox(page);
+    expect(Math.abs(b.top - (844 / 2 - 500 * b.k))).toBeLessThanOrEqual(0.5);
+  });
+});

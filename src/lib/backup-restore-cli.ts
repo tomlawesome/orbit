@@ -80,6 +80,10 @@ import {
   recoverRestore,
   refuseIfDocumentKekRotationOpen,
   removeOrphanedCheckpoint,
+  endRestore,
+  finishStoppedRestoreRemoval,
+  sweepStoppedFinishLeftovers,
+  thisInstallsRemovingJournal,
   writeSecretFileDurably,
 } from "./restore-engine";
 
@@ -568,9 +572,15 @@ function runRestoreLocked(options: RunRestoreOptions): RunRestoreResult {
   ensureBackupDirectorySafe(options.paths);
   // A link at the journal's path counts as an unfinished restore too, as it
   // did for restore.sh: only nothing at all means no restore is open.
+  // #2024: this install's journal in state `removing` is a restore already over. With the lock
+  // its removal is finished here; the preflight holds none, so it removes nothing and goes on.
   if (existsSync(options.paths.journalPath) || isSymlinkPath(options.paths.journalPath)) {
-    refuseIfAnotherInstallsJournal(options.paths);
-    refuse("restore-journal-exists", "preflight/journal failed; an unfinished restore exists; run bash scripts/restore.sh --recover before starting a new restore.");
+    const removing = thisInstallsRemovingJournal(options.paths);
+    if (removing === undefined) {
+      refuseIfAnotherInstallsJournal(options.paths);
+      refuse("restore-journal-exists", "preflight/journal failed; an unfinished restore exists; run bash scripts/restore.sh --recover before starting a new restore.");
+    }
+    if (!options.preflightOnly) finishStoppedRestoreRemoval(options.paths, removing);
   }
   // restore.sh checked for an open document-KEK rotation before reading the
   // key or staging anything; RestoreRun.prepare() checks again, after the
@@ -580,8 +590,10 @@ function runRestoreLocked(options: RunRestoreOptions): RunRestoreResult {
   // directory still marked as being prepared can only be a killed run's
   // leftover; remove it rather than leave a full dump on disk forever. A
   // preflight holds no lock, so to it the marker could be a live run's.
+  // #2024: one with no marker can only be a stopped finish's of the old order.
   if (!options.preflightOnly) {
     for (const orphan of listOrphanedCheckpoints(options.paths.restoreRoot)) removeOrphanedCheckpoint(options.paths.restoreRoot, orphan);
+    sweepStoppedFinishLeftovers(options.paths);
   }
 
   const stagingWorkDir = join(options.workDir, "staging");
@@ -719,22 +731,31 @@ function removeSpentImportRollbackKey(documentKekFile: string): void {
  * removed: any other state is an unfinished restore or failed rollback.
  * #2014: only this install's own restore (or one it claims) is finished;
  * another install's journal and checkpoint are that install's only way back.
+ * #2024: it ends through endRestore (state `removing`, ended=completed, then
+ * the checkpoint, then the journal); a journal already at `removing` has its
+ * removal finished. Then, with no journal, a checkpoint the old order left
+ * is looked for.
  */
 export function runFinishRestore(options: { paths: RestorePaths; restoreClaim?: string }): void {
   const releaseLock = acquireBackupRestoreLock(options.paths.backupDirectory, { operation: "finish", ownsApp: true });
   try {
-    if (!existsSync(options.paths.journalPath)) return;
-    const fields = readRestoreJournalFields(options.paths.journalPath);
-    refuseUnlessThisInstallsJournal(options.paths, fields, options.restoreClaim);
-    const checkpointDirectory = requireRestoreCheckpoint(fields, options.paths.restoreRoot);
-    if (fields.state !== "database-restored") {
-      refuse(
-        "restore-unfinished",
-        "finish failed; the restore journal does not record a completed restore; keep Orbit stopped and run bash scripts/restore.sh --recover.",
-      );
+    if (existsSync(options.paths.journalPath)) {
+      const fields = readRestoreJournalFields(options.paths.journalPath);
+      const installId = refuseUnlessThisInstallsJournal(options.paths, fields, options.restoreClaim);
+      if (fields.state === "removing") {
+        finishStoppedRestoreRemoval(options.paths, fields);
+      } else {
+        requireRestoreCheckpoint(fields, options.paths.restoreRoot);
+        if (fields.state !== "database-restored") {
+          refuse(
+            "restore-unfinished",
+            "finish failed; the restore journal does not record a completed restore; keep Orbit stopped and run bash scripts/restore.sh --recover.",
+          );
+        }
+        endRestore(options.paths, { ...fields, installId: installId ?? fields.installId }, "completed");
+      }
     }
-    rmSync(options.paths.journalPath, { force: true });
-    rmSync(checkpointDirectory, { recursive: true, force: true });
+    sweepStoppedFinishLeftovers(options.paths);
   } finally {
     releaseLock();
   }
