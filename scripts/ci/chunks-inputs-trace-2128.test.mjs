@@ -920,3 +920,55 @@ describe("no over-reach", () => {
     expect(readFileSync(join(root, "ci/chunks-manifest.yml"), "utf8")).toBe(first);
   });
 });
+
+describe("SEC-1 (#2134): comments are what the parser says", () => {
+  const docs = Object.fromEntries(["one", "two", "three", "re", "tpl", "hid", "blk"].map((n) => [`docs/${n}.md`, `${n}\n`]));
+  // The body sits in a followed helper (not the test file) so only the literal scan sees its paths.
+  const scan = (body, files = {}) => inputsFor('import "./h.mjs";', { "src/h.mjs": body + "\n", ...docs, ...files });
+  it("a `/*` in a string, a `//` comment, or a `//` in a string hides no later path", () => {
+    const i = scan(
+      [
+        'const a = "x/*"; read("docs/one.md");',
+        "// see scripts/*.sh",
+        'read("docs/two.md");',
+        'const u = "https://x.test/ "; read("docs/three.md");',
+        'const end = "*/";',
+      ].join("\n"),
+    );
+    for (const p of ["docs/one.md", "docs/two.md", "docs/three.md"]) expect(i, p).toContain(p);
+  });
+  it("a `/*` in a regular expression or a template hides no later path", () => {
+    const i = scan(
+      ["const r = /a\\/*b/;", 'read("docs/re.md");', "const t = `x/*y`;", 'read("docs/tpl.md");', 'const end = "*/";'].join("\n"),
+    );
+    expect(i).toContain("docs/re.md");
+    expect(i).toContain("docs/tpl.md");
+  });
+  it("a path only in a real `//` or `/* */` comment is not listed", () => {
+    const i = scan(
+      ['// read("docs/hid.md");', '/* read("docs/blk.md"); */', 'read("docs/one.md");'].join("\n"),
+    );
+    expect(i).toContain("docs/one.md");
+    expect(i).not.toContain("docs/hid.md");
+    expect(i).not.toContain("docs/blk.md");
+  });
+  it("the same holds in the script block of a .svelte file", () => {
+    const page = [
+      "<script>",
+      'const a = "x/*"; read("docs/one.md");',
+      "// see scripts/*.sh",
+      'read("docs/two.md");',
+      'const u = "https://x.test/ "; read("docs/three.md");',
+      'const end = "*/";',
+      '// read("docs/hid.md");',
+      '/* read("docs/blk.md"); */',
+      "</script>",
+      "<p>hi</p>",
+      "",
+    ].join("\n");
+    const i = scan('import "../web/src/page.svelte";', { "web/src/page.svelte": page });
+    for (const p of ["docs/one.md", "docs/two.md", "docs/three.md"]) expect(i, p).toContain(p);
+    expect(i).not.toContain("docs/hid.md");
+    expect(i).not.toContain("docs/blk.md");
+  });
+});
