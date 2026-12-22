@@ -1357,3 +1357,7 @@ timeout on this one case rather than a global raise.
 ## launcher TestLive_InstallHealthyEndpointThenRemove (`launcher_install_compat`)
 
 - 2026-12-22 · !1636 8e9da234a · pipeline 8083 / launcher_install_compat (job 96207, retried as 96490) · the install stopped at "OIDC provider is unavailable". Same symptom as TestLive_InstallPortConflictFailsCleanly, above (2026-10-31). First sighting for this test.
+
+## tests/e2e/local-sign-in.spec.ts:163 "and the password signs them back in" — desktop-chromium (`smoke_local_only`)
+
+- 2026-12-22 · preview push 8064453ff · pipeline 8139 / smoke_local_only (job 97330, retried as 97560) · `#idemail` not found within the default 5 s at :172; the page still showed the "Sign in" button it draws before the server's first answer, with no error state, and the sign-in page tests after it passed. The slow step was not found. First sighting. Job 90503 (dev, pipeline 7567) failed the same way one test earlier, waiting for `#idname` at :91.
