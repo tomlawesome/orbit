@@ -229,6 +229,11 @@ describe("19. install inputs", () => {
     const i = generate(fixture({ "package.json": pkg, "patches/left-pad-1.0.0.patch": "diff\n" }));
     expect(i).toContain("patches/left-pad-1.0.0.patch");
   });
+  it("lists a patch file named under patchedDependencies in pnpm-workspace.yaml when tracked", () => {
+    const ws = 'packages:\n  - "."\npatchedDependencies:\n  "left-pad@1.0.0": patches/left-pad-1.0.0.patch\n';
+    const i = generate(fixture({ "pnpm-workspace.yaml": ws, "patches/left-pad-1.0.0.patch": "diff\n" }));
+    expect(i).toContain("patches/left-pad-1.0.0.patch");
+  });
   it("is not an error when .npmrc, the pnpmfiles and a named patch file are absent", () => {
     const pkg = JSON.stringify({ name: "fx", private: true, pnpm: { patchedDependencies: { "left-pad-1.0.0": "patches/missing.patch" } } });
     const root = fixture({ ...INSTALL, "package.json": pkg });

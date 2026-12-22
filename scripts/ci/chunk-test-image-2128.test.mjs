@@ -380,6 +380,9 @@ describe.each(FILES)('CHUNK_TEST_IMAGE_BUILT "true" (%s)', (file) => {
         expect(result.touchedApt, "no apt source is added").toBe(false);
         expect(result.status, result.output).not.toBe(0);
         expect(result.output).toMatch(names);
+        // The job's own message, not the shell's "docker: not found".
+        expect(result.output).toContain("rebuild ci/test-image/Dockerfile");
+        expect(result.output).toMatch(/the chunk image lacks/u);
       });
     }
   });
@@ -787,13 +790,20 @@ printf '%s\\n' "$*" >> "$STUB_DOCKER_LOG"
 digest() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
 case "$1" in
   login) cat > /dev/null ;;
+  pull)
+    case "$STUB_PULL" in
+      present) exit 0 ;;
+      "") for last; do :; done
+          echo "Error response from daemon: failed to resolve reference \"$last\": $last: not found" >&2; exit 1 ;;
+      *) echo "$STUB_PULL" >&2; exit 1 ;;
+    esac ;;
   push) for last; do :; done; echo "latest: digest: sha256:$(digest "$last") size: 1" ;;
   image | inspect) for last; do :; done; echo "\${last%%:*}@sha256:$(digest "$last")" ;;
 esac
 exit 0
 `;
 
-function runTestImage() {
+function runTestImage({ pull = "" } = {}) {
   const directory = temp("orbit-test-image-job-");
   const bin = join(directory, "bin");
   mkdirSync(bin);
@@ -816,6 +826,7 @@ function runTestImage() {
       CI_REGISTRY_USER: "ci-user",
       CI_REGISTRY_PASSWORD: "TEST-NOT-A-REAL-PASSWORD",
       STUB_DOCKER_LOG: log,
+      STUB_PULL: pull,
     },
   });
   expect(result.error, String(result.error)).toBeUndefined();
@@ -893,6 +904,59 @@ describe("test_image builds and pushes both targets (point 3)", () => {
       expect(byTarget[target]).toContain(sha256(tag));
     }
   });
+});
+
+describe("test_image pushes a tag once (point 3)", () => {
+  const isBuild = (call) => /(^|\s)build(\s|$)/u.test(call);
+  const isPush = (call) => call.startsWith("push ");
+
+  it("builds and pushes both targets when the registry says the tag is not found", () => {
+    const run = runTestImage();
+    expect(run.result.status, run.result.stderr).toBe(0);
+    expect(run.calls.filter(isBuild)).toHaveLength(2);
+    expect(run.calls.filter(isPush)).toHaveLength(2);
+  });
+
+  describe("the tag is already in the registry (pull succeeds)", () => {
+    const run = runTestImage({ pull: "present" });
+    it("succeeds and builds nothing", () => {
+      expect(run.result.status, run.result.stderr).toBe(0);
+      expect(run.calls.filter(isBuild)).toEqual([]);
+    });
+    it("pushes nothing", () => {
+      expect(run.calls.filter(isPush)).toEqual([]);
+    });
+    it("writes the existing digest of each target to test-image-digest.txt", () => {
+      expect(run.digests, "test-image-digest.txt was written").not.toBeNull();
+      expect(run.digests).toHaveLength(2);
+      const byTarget = Object.fromEntries(
+        run.digests.map((line) => line.split(/\s+/u)),
+      );
+      expect(Object.keys(byTarget).sort()).toEqual(["test", "test-docker"]);
+      for (const [target, digest] of Object.entries(byTarget))
+        expect(digest, target).toMatch(/@sha256:[0-9a-f]{64}$/u);
+    });
+  });
+
+  describe.each([
+    "connection refused",
+    "denied: requested access",
+    'error getting credentials - err: exec: "docker-credential-x": executable file not found in $PATH',
+    "404 page not found",
+  ])(
+    "any other pull error (%s)",
+    (message) => {
+      const run = runTestImage({ pull: message });
+      it("exits non-zero and prints the error", () => {
+        expect(run.result.status).not.toBe(0);
+        expect(`${run.result.stdout}${run.result.stderr}`).toContain(message);
+      });
+      it("builds and pushes nothing", () => {
+        expect(run.calls.filter(isBuild)).toEqual([]);
+        expect(run.calls.filter(isPush)).toEqual([]);
+      });
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------

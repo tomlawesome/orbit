@@ -244,6 +244,24 @@ describe("12. variables a chunk job uses", () => {
     });
   });
 
+  describe("quotes hide neither a use nor a set (ZZ)", () => {
+    it("a `#` inside quotes does not start a comment: `echo \"a # $ZZ\"` is refused", () => {
+      expectUnset(usesInRun('echo "a # $ZZ"'), "ZZ");
+    });
+    it("text in quotes sets nothing: `echo \"ZZ=1\"` then `$ZZ` is refused", () => {
+      expectUnset(usesInRun('echo "ZZ=1"; echo $ZZ'), "ZZ");
+    });
+    it("text in quotes sets nothing: `echo \"read ZZ\"` then `$ZZ` is refused", () => {
+      expectUnset(usesInRun('echo "read ZZ"; echo $ZZ'), "ZZ");
+    });
+    it("a real `ZZ=1` then `$ZZ` passes", () => {
+      expectFine(both({ tpl: template({ run: ["ZZ=1", "echo $ZZ"] }) }));
+    });
+    it("a real trailing comment ` # $ZZ` is still ignored", () => {
+      expectFine(usesInRun("echo ok # $ZZ"));
+    });
+  });
+
   describe("what is not looked at", () => {
     it("a use in `rules` is ignored", () => {
       expectFine(both({ tpl: template({ rules: ['- if: $ONLY_IN_RULES == "true"', "  when: never"] }) }));
