@@ -49,12 +49,20 @@
 #                       optional; "1" also downloads the signed release
 #                       manifest, its .sig and the two launcher archives
 #                       (ADR-0031 #8/#9)
+#   ORBIT_ALLOW_ALREADY_PUBLISHED
+#                       optional; "1" accepts GitLab's word that this commit has
+#                       nothing to publish (already-published.json, from
+#                       handoff-already-published.sh, #2127), if the checkout
+#                       shows a two-parent merge whose second parent has its
+#                       tree. Needs both parents in the checkout. Without it
+#                       the file is ignored, and the missing evidence refused.
 #
 # Outputs (appended to $GITHUB_OUTPUT when set, and only once every check has
 # passed): digest, source_reference, pipeline_url, evidence; with
 # ORBIT_FETCH_IMAGE=1, image_archive; with ORBIT_FETCH_LAUNCHER_ASSETS=1,
 # release_manifest, release_manifest_sig, launcher_amd64_archive,
-# launcher_arm64_archive.
+# launcher_arm64_archive. When there is nothing to publish, only
+# already_published=true.
 set -Eeuo pipefail
 
 fail() { printf 'github-await-handoff: %s\n' "$1" >&2; exit 1; }
@@ -67,6 +75,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib-github-handoff.sh"
 readonly COMPLETE=handoff-complete.json
 readonly EVIDENCE=gitlab-tested-image.json
 readonly IMAGE=orbit-image.oci.tar
+readonly ALREADY=already-published.json
 
 : "${GH_TOKEN:?a GitHub token that can read the handoff repository is required}"
 : "${ORBIT_COMMIT:?the commit to publish is required}"
@@ -167,6 +176,13 @@ pipeline_url="$(json 'input.pipelineUrl' < "$complete")"
   fail "${COMPLETE} names no GitLab pipeline URL: ${pipeline_url:-<missing>}"
 handoff_pipeline="${BASH_REMATCH[1]}"
 
+# GitLab's word that there is nothing to publish replaces the files wanted.
+already=""
+if [[ "${ORBIT_ALLOW_ALREADY_PUBLISHED:-}" == 1 ]]; then
+  already="$(json 'input.assets.some((a) => a && a.name === arg)' "$ALREADY" < "$complete")"
+  if [[ "$already" == true ]]; then wanted=("$ALREADY"); fi
+fi
+
 # Each wanted file: listed once, on the release, and the same bytes as listed.
 # Downloaded beside its final name and moved there only once it checks out.
 mkdir -p "$evidence_dir"
@@ -187,6 +203,23 @@ for name in "${wanted[@]}"; do
   fi
   mv -f "$partial" "${evidence_dir}/${name}"
 done
+
+# GitLab decided; this checks the part that can be seen from here, so a wrong or
+# forged file cannot hide a merge that brought in something of its own.
+if [[ "$already" == true ]]; then
+  note="${evidence_dir}/${ALREADY}"
+  noted_commit="$(json 'input?.commit' < "$note")" || fail "${ALREADY} is not readable JSON"
+  [[ "$noted_commit" == "$ORBIT_COMMIT" ]] || fail "${ALREADY} is for commit ${noted_commit:-<missing>}, not ${ORBIT_COMMIT}"
+  [[ "$(json 'input.alreadyPublished === true' < "$note")" == true ]] || fail "${ALREADY} does not say alreadyPublished: true"
+  parents_line="$(git rev-list --parents -n 1 "$ORBIT_COMMIT")" || fail "cannot read the parents of ${ORBIT_COMMIT}"
+  read -r -a parents <<< "$parents_line"
+  [[ "${#parents[@]}" -eq 3 ]] || fail "${ALREADY} is only for a two-parent merge, and ${ORBIT_COMMIT} is not one"
+  git diff --quiet "${parents[2]}^{tree}" "${ORBIT_COMMIT}^{tree}" ||
+    fail "${ALREADY} says there is nothing to publish, but the files of ${ORBIT_COMMIT} are not those of ${parents[2]}, the branch it merged"
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then printf 'already_published=true\n' >> "$GITHUB_OUTPUT"; fi
+  printf 'Nothing to publish: %s only merged files that are already published (%s).\n' "$ORBIT_COMMIT" "$pipeline_url"
+  exit 0
+fi
 
 # Every field the publisher will act on, checked against what this run knows
 # independently.

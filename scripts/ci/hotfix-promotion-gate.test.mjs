@@ -154,7 +154,9 @@ function makeBackmerge(shape) {
   git(dir, "add", ".");
   git(dir, "commit", "-q", "-m", "base");
   const base = git(dir, "rev-parse", "HEAD");
-  const merge = (tree, ...parents) => git(dir, "commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-m", "merge");
+  // The message counts up: two merges of the same parents in one second would be one commit.
+  let merges = 0;
+  const merge = (tree, ...parents) => git(dir, "commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-m", `merge ${++merges}`);
   let r;
   let p1;
   if (shape === "backmerge-hotfix") {

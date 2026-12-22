@@ -33,7 +33,6 @@ const templates = [
   readFileSync(new URL("../test-support/fixtures/backmerge-skip-v3-ci-template.yml", import.meta.url), "utf8"),
   readFileSync(new URL("../test-support/fixtures/dev-landing-v1-ci-template.yml", import.meta.url), "utf8"),
 ];
-const REPO = new URL("../../", import.meta.url).pathname;
 
 const mr = (source, target, extra = {}) => ({
   CI_PIPELINE_SOURCE: "merge_request_event",

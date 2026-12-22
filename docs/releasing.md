@@ -287,6 +287,8 @@ record names each one's evidence:
   `repair_journeys`.
 - After every promotion, back-merge (`preview` into `dev`, `main` into
   `preview`), and an empty back-merge MR runs only `backmerge-check` (#1698).
+  The push after an empty `main` -> `preview` back-merge publishes nothing
+  either: see "The push after an empty back-merge" below.
 - A merge request into `batch-a` or `batch-b` runs the static checks,
   `gitleaks`, `private-details` and `flake_check` (#1720), and the
   tests whose inputs changed (`chunks:plan`, `chunks:run`, `fast_coverage`; #2128),
@@ -325,7 +327,10 @@ gate and it signs the evidence; the steps after it only avoid repeating that.
    any error, runs the full lane. The gate never fails the pipeline.
 3. **If promoted,** every test, build and publish job ends at the top of its
    script, before any reuse evidence is written, except `gitleaks`,
-   `private-details`, `flake_check` and `publish_channel`. `handoff_to_github` is not re-run.
+   `private-details`, `flake_check` and `publish_channel`. `handoff_to_github`
+   only tells GitHub there is nothing to publish, and `record_image` ends with
+   exit code 86, shown as an allowed failure, so the next push does not take it
+   for a recorded build (#2127).
    Nothing new is signed, no `sha-<merge commit>` tag is made and no new release
    manifest is written. `publish_channel` moves the GitLab `preview` tag to the
    hotfix image: it finds the tested commit as promote-stable does (the second
@@ -341,16 +346,33 @@ gate and it signs the evidence; the steps after it only avoid repeating that.
    `preview` already moved on the hotfix push, so nothing is done there.
 4. **Merge `preview` into `main`.** `promote_stable` follows identical-tree
    second parents up to three hops: `main`, then the preview merge commit (no
-   image), then the hotfix tip (the image). For a `hotfix/*` source,
-   `promote-stable` finds the signed release manifest by commit, not by
-   branch: it looks up the tested commit's pipeline and fetches the manifest
-   from its successful `record_image` job, because a hotfix branch is deleted
-   when it merges.
+   image), then the hotfix tip (the image). `promote-stable` finds the
+   signed release manifest by commit, not by branch, for every source: it looks
+   up the tested commit's pipeline and fetches the manifest from its successful
+   `record_image` job. A hotfix branch is deleted when it merges, and the newest
+   `preview` pipeline has no manifest after an empty back-merge.
 5. **Back-merge `preview` into `dev`.** If it changes any file it runs `smoke`,
    `smoke_webkit`, `smoke_webkit_mobile`, `acceptance`, `repair_journeys` and
    `screens_chromium`, the suites the hotfix skipped. A failure files the same
    issue, titled for the back-merge and naming its merge request and head commit (`nightly_report`, the existing token); it never touches the nightly issue. An
    empty back-merge still runs only `backmerge-check`.
+
+### The push after an empty back-merge (#2127)
+
+Merging `main` back into `preview` after a release usually changes no file. On
+that push `hotfix_promotion_gate` also asks whether `preview` already published
+these files, and says yes only if all of these hold:
+
+- HEAD is a merge with two parents, and both have HEAD's tree;
+- the GitLab registry's `:preview` image was built from `preview` or `hotfix/*`,
+  from a commit in HEAD's history with HEAD's tree;
+- that commit's `sha-` tag names the same image; and
+- `scripts/ci/verify-validation-evidence.sh` accepts its evidence, so an image
+  tested over seven days ago is built and tested again.
+
+Then the push ends as a promoted hotfix's does, and `publish_channel` ends too:
+`:preview` keeps naming the tested image, so a `promote_stable` not yet pressed
+still works. Any other case, or any error, runs the full lane.
 
 ## Automatic preview version
 
@@ -525,6 +547,13 @@ the `handoff_to_github` job:
 The job is not allowed to fail: a build GitHub cannot publish is not
 releasable, and this is where that shows. It fails at once, naming the
 variable, if `GITHUB_HANDOFF_TOKEN` or `GITHUB_HANDOFF_REPO` is unset.
+
+After a merged hotfix or an empty back-merge there is nothing to publish
+(#2127). The job then hands over one file, `already-published.json`
+(`scripts/ci/handoff-already-published.sh`). GitHub's `wait` job checks that the
+commit really is a two-parent merge holding exactly the files of the branch it
+merged; if so the run ends green with `publish` skipped, otherwise it fails. A
+push GitLab does build sends no such file, so GitHub never skips it.
 
 The handoff release is only the carrier, not a trust anchor: anyone can read
 it, and each file must be under 2 GiB. Trust stays in the key:
@@ -1002,8 +1031,7 @@ list the matrix uses (#1667), and the installer allows an update only from a
 release `updateFrom` names; it refuses any other and names the release to
 update to first. Retracted tags are in neither list. `record_image` needs the
 tags fetched to write them. `promote_stable` downloads the signed manifest of
-the build it promotes (the newest `record_image` copy on the tested branch, or
-on a hotfix the tested commit's), checks its signature, requires its
+the build it promotes (from the tested commit's own pipeline), checks its signature, requires its
 `imageDigest` to be the promoted digest, and refuses when its `updateFrom` is
 no longer the newest three stable tags less blocked ones, when its
 `blockedFrom` is not the stops of the blocked releases among the tags, or when

@@ -55,7 +55,7 @@ describe("handoff-already-published.sh", () => {
     const [release] = fake.releases;
     expect(release.tag_name).toBe(TAG);
     expect(release.draft).toBe(false);
-    expect(release.assets.map((a) => a.name).sort()).toEqual(["handoff-complete.json", FILE]);
+    expect(release.assets.map((a) => a.name).sort()).toEqual([FILE, "handoff-complete.json"]);
     expect(publishes()).toHaveLength(1);
     // handoff-complete.json goes up last, and the release is published after it.
     expect(fake.uploads.at(-1).name).toBe("handoff-complete.json");
@@ -96,7 +96,7 @@ describe("handoff-already-published.sh", () => {
     const mine = fake.releases.filter((r) => r.tag_name === TAG);
     expect(mine).toHaveLength(1);
     expect(mine[0].draft).toBe(false);
-    expect(mine[0].assets.map((a) => a.name).sort()).toEqual(["handoff-complete.json", FILE]);
+    expect(mine[0].assets.map((a) => a.name).sort()).toEqual([FILE, "handoff-complete.json"]);
   });
 
   it.each([

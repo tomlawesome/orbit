@@ -4,10 +4,11 @@
 # record_image job of a pipeline for that commit wrote the manifest as an
 # artifact, and the sign_evidence job of the same pipeline wrote the .sig
 # (#2102); each is fetched from the job that publishes it. Used
-# by publish-channel.sh (second-parent path) and promote-stable.sh (hotfix
-# lookup), so the pipelines?sha= walk lives in one place. A hotfix branch is
-# deleted when it merges, so a branch-ref artifact URL would 404; the commit's
-# own pipelines are found instead.
+# by publish-channel.sh (second-parent path) and promote-stable.sh, so the
+# pipelines?sha= walk lives in one place. A branch-ref artifact URL would not
+# do: a hotfix branch is deleted when it merges, and the newest pipeline on
+# `preview` has no manifest after an empty back-merge (#2127). The commit's own
+# pipelines are found instead.
 #
 # Usage:
 #   scripts/ci/fetch-tested-manifest.sh <commit> <outdir> <header-file> [<expected-image.digest>]

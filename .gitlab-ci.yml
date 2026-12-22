@@ -809,15 +809,29 @@ variables:
 # here, successfully. The FIRST entry of a job's `script:`, so it is reached
 # before any work and before `*reuse_gate`, and a skipped job never gets to
 # `*reuse_evidence`: a skip writes no evidence, so nothing later stands on it.
+# The gate gives the same answer for the push after an empty back-merge, whose
+# files `preview` already published (#2127).
 # Put first in every job a `preview` push starts except `gitleaks`,
-# `private-details`, `flake_check` and `publish_channel`. It skips only when
+# `private-details`, `flake_check`, and three with an early end of their own:
+# `record_image` (below), `publish_channel` (only after an empty back-merge) and
+# `handoff_to_github` (it tells GitHub there is nothing to publish). It skips only when
 # HOTFIX_PROMOTED=true AND CI_PIPELINE_SOURCE=push, so a pipeline variable set
 # by hand on a web, api, trigger, schedule or merge request pipeline cannot
 # skip the suites. HOTFIX_PROMOTED is unset elsewhere, so the job goes on.
 .hotfix_promoted_skip: &hotfix_promoted_skip |
   if [ "${HOTFIX_PROMOTED:-}" = "true" ] && [ "${CI_PIPELINE_SOURCE:-}" = "push" ]; then
-    echo "skipped: a hotfix branch already ran this for the merged tree (#2066)"
+    echo "skipped: an earlier pipeline already ran this for the same files: a merged hotfix (#2066) or an empty back-merge (#2127)"
     exit 0
+  fi
+
+# The same for `record_image`, which must not look like a build that was
+# recorded: carry-previous-release.sh takes the newest successful record_image
+# as the build before, and one that ended early has no manifest. So it ends with
+# a status of its own, which only that job allows.
+.record_image_skip: &record_image_skip |
+  if [ "${HOTFIX_PROMOTED:-}" = "true" ] && [ "${CI_PIPELINE_SOURCE:-}" = "push" ]; then
+    echo "skipped: these files already have a recorded image; exit 86 marks that nothing was recorded here (#2127)"
+    exit 86
   fi
 
 # The other half: the evidence the next pipeline reads. The LAST line of a
@@ -1423,7 +1437,8 @@ hotfix_tag_free:
 # that already passed its own pipeline, unchanged in tree, and hands the answer
 # on as HOTFIX_PROMOTED in a dotenv. With "true" the jobs that would repeat that
 # work stop at their first script line (`*hotfix_promoted_skip`); with "false",
-# or no answer at all, the full lane runs. `allow_failure: true` because it only
+# or no answer at all, the full lane runs. It also says "true" for the push after
+# an empty back-merge, with PREVIEW_ALREADY_PUBLISHED=true beside it (#2127). `allow_failure: true` because it only
 # ever narrows work: a gate that broke simply leaves the full lane. `needs: []`
 # so it starts at once, in the first stage; every job that skips names it in its
 # `needs:` as optional, so the dotenv reaches it. `.dind` for the registry
@@ -5561,6 +5576,10 @@ record_image:
   # permanently without. Same reasoning as the old workflow's cancel-in-progress,
   # which is true only for pull requests.
   interruptible: false
+  # Only its own early end (`*record_image_skip`); any other failure stops the
+  # pipeline.
+  allow_failure:
+    exit_codes: 86
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]
@@ -5614,7 +5633,7 @@ record_image:
     # (#1667), as build_image needs them for calculate-version.mjs.
     GIT_DEPTH: 0
   script:
-    - *hotfix_promoted_skip
+    - *record_image_skip
     - *apk_retry
     # openssl for carry-previous-release's manifest check (the verifier
     # publish_channel uses); curl also fetches that verifier's pinned cosign.
@@ -5826,7 +5845,17 @@ publish_channel:
     - job: record_image
       artifacts: true
     - job: sign_evidence
+    - job: hotfix_promotion_gate
+      artifacts: true
+      optional: true
   script:
+    # After an empty back-merge `:preview` already names the right image. A
+    # merged hotfix still moves the tag, so HOTFIX_PROMOTED alone does not end it.
+    - |
+      if [ "${PREVIEW_ALREADY_PUBLISHED:-}" = "true" ] && [ "${CI_PIPELINE_SOURCE:-}" = "push" ]; then
+        echo "skipped: preview already names the image of these files (#2127)"
+        exit 0
+      fi
     - *apk_retry
     # node for the verifier's judgement and the policy validation; curl for
     # the pinned cosign download; openssl for the manifest's second signature
@@ -6007,7 +6036,13 @@ handoff_to_github:
     ORBIT_HANDOFF_DIR: $CI_PROJECT_DIR/.orbit-handoff
     ORBIT_HANDOFF_IMAGE_DIR: $CI_PROJECT_DIR/.orbit-handoff-image
   script:
-    - *hotfix_promoted_skip
+    # Nothing to publish: tell GitHub so, or its run for this commit waits two
+    # hours for a handoff and ends red (#2127).
+    - |
+      if [ "${HOTFIX_PROMOTED:-}" = "true" ] && [ "${CI_PIPELINE_SOURCE:-}" = "push" ]; then
+        ORBIT_COMMIT="$CI_COMMIT_SHA" ORBIT_PIPELINE_URL="$CI_PIPELINE_URL" bash scripts/ci/handoff-already-published.sh
+        exit $?
+      fi
     - |
       set -eu
       if [ -z "${GITHUB_HANDOFF_TOKEN:-}" ]; then

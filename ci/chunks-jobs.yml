@@ -551,6 +551,7 @@ chunks:kit:
       scripts/ci/github-channel-tags.test.mjs
       scripts/ci/github-prune-handoffs.test.mjs
       scripts/ci/github-upload-handoff.test.mjs
+      scripts/ci/handoff-already-published.test.mjs
       scripts/ci/hotfix-lane-2066.test.mjs
       scripts/ci/hotfix-promotion-gate.test.mjs
       scripts/ci/hotfix-tag-free.test.mjs
