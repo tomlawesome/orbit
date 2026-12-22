@@ -41,13 +41,15 @@
 
   /** @typedef {(typeof s.recoverable)[number]} Doomed */
   /** @param {Doomed} row */
-  const restore = (row) => s.run(`restore-${row.id}`, PLACE, async (_card, _say, _quiet, put) => {
+  const restore = (row) => {
     /** @type {Record<string, { ok: boolean, text: string }>} */
     const said = {};
-    await restoreSystem(row, said, s.reread);
-    const answer = said[row.id];
-    if (answer) put({ text: spoken(answer.text.replace(/^restored · /, "")), bad: !answer.ok });
-  });
+    return s.run(`restore-${row.id}`, PLACE, async (_card, _say, _quiet, put) => {
+      await restoreSystem(row, said, s.reread);
+      const answer = said[row.id];
+      if (answer) put({ text: spoken(answer.text.replace(/^restored · /, "")), bad: !answer.ok });
+    });
+  };
   /** @param {Doomed} row */
   const destroy = (row) => {
     const id = `doom-${row.id}`;
@@ -57,15 +59,15 @@
   };
 </script>
 
-{#snippet ring(dots = NO_DOTS, ink = "chart-ink", dashed = false)}
-  <svg class="ad-ring" width="32" height="32" viewBox="0 0 34 34" aria-hidden="true">
-    <circle cx="17" cy="17" r="13" fill="none" stroke={`var(--${ink})`} stroke-opacity={dashed ? 1 : 0.6} stroke-dasharray={dashed ? "3 3" : null} />
-    <circle cx="17" cy="17" r="2.6" fill={dashed ? `var(--${ink})` : "var(--ink-mid)"} />
-    {#each dots as dot, index (index)}<circle cx={dot.cx} cy={dot.cy} r={dot.r} fill={`var(${dot.tone})`} />{/each}
-  </svg>
-{/snippet}
-
 <section class="ad-card ad-panel" aria-labelledby="ad-section">
+  {#snippet ring(dots = NO_DOTS, ink = "chart-ink", dashed = false)}
+    <svg class="ad-ring" width="32" height="32" viewBox="0 0 34 34" aria-hidden="true">
+      <circle cx="17" cy="17" r="13" fill="none" stroke={`var(--${ink})`} stroke-opacity={dashed ? 1 : 0.6} stroke-dasharray={dashed ? "3 3" : null} />
+      <circle cx="17" cy="17" r="2.6" fill={dashed ? `var(--${ink})` : "var(--ink-mid)"} />
+      {#each dots as dot, index (index)}<circle cx={dot.cx} cy={dot.cy} r={dot.r} fill={`var(${dot.tone})`} />{/each}
+    </svg>
+  {/snippet}
+
   <div class="ad-head">
     <h2 class="ad-grow" id="ad-section" tabindex="-1">Systems</h2>
     {#if s.form !== "newsys" && !view.failed.users && view.user}

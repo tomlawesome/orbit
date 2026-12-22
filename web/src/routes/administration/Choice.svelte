@@ -11,10 +11,10 @@
   import Icon from "./Icon.svelte";
   import { useScreen } from "./screen.svelte.js";
 
+  const id = $props.id();
   /** @type {{ label: string, value: string, choices: { value: string, words: string }[] }} */
   let { label, value = $bindable(), choices } = $props();
   const s = useScreen();
-  const id = $props.id();
 
   let open = $state(false);
   /** @type {HTMLButtonElement} */

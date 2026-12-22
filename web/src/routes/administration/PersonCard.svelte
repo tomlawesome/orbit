@@ -88,24 +88,24 @@
   };
 </script>
 
-{#snippet address()}
-  {#if s.form === of("addr")}
-    <ActForm id={of("addr")} onsubmit={saveAddress}
-             go={me ? (checked ? `yes, use ${s.draft.checked}` : "check the address") : damaged ? "set the address" : "change address"}
-             intro={me ? "Your next sign-in waits for an approval sent to the new address. If it’s mistyped you’ll be locked out, so you’ll be asked to check it before it’s saved."
-               : damaged ? `Until it’s set, Orbit can’t email ${first}.`
-                 : `Setup links and sign-in approvals already sent to ${first} stop working. Send a new setup link afterwards if they need one.`}>
-      <Field label={damaged ? "Address" : "New address"} type="email" bind:value={s.draft.email} placeholder={me ? "you@example.com" : "them@example.com"} autocomplete="off" required />
-      <Password />
-    </ActForm>
-  {:else if damaged}
-    <Act id={of("addr")} name={me ? "Set my address" : "Set their address"} what="The stored one is damaged and can’t be read" onclick={openAddress} />
-  {:else}
-    <Act id={of("addr")} name={me ? "Change my address" : "Change address"} what={`The address ${me ? "you sign" : `${first} signs`} in with`} onclick={openAddress} />
-  {/if}
-{/snippet}
-
 <aside class="ad-card ad-who" aria-label={person.displayName}>
+  {#snippet address()}
+    {#if s.form === of("addr")}
+      <ActForm id={of("addr")} onsubmit={saveAddress}
+               go={me ? (checked ? `yes, use ${s.draft.checked}` : "check the address") : damaged ? "set the address" : "change address"}
+               intro={me ? "Your next sign-in waits for an approval sent to the new address. If it’s mistyped you’ll be locked out, so you’ll be asked to check it before it’s saved."
+                 : damaged ? `Until it’s set, Orbit can’t email ${first}.`
+                   : `Setup links and sign-in approvals already sent to ${first} stop working. Send a new setup link afterwards if they need one.`}>
+        <Field label={damaged ? "Address" : "New address"} type="email" bind:value={s.draft.email} placeholder={me ? "you@example.com" : "them@example.com"} autocomplete="off" required />
+        <Password />
+      </ActForm>
+    {:else if damaged}
+      <Act id={of("addr")} name={me ? "Set my address" : "Set their address"} what="The stored one is damaged and can’t be read" onclick={openAddress} />
+    {:else}
+      <Act id={of("addr")} name={me ? "Change my address" : "Change address"} what={`The address ${me ? "you sign" : `${first} signs`} in with`} onclick={openAddress} />
+    {/if}
+  {/snippet}
+
   <div class="ad-hd">
     <span class="ad-av" class:ad-adm={person.isInstanceAdmin} class:ad-off={person.disabledAt} aria-hidden="true">{initials(person.displayName)}</span>
     <span class="ad-t"><b id="ad-person" tabindex="-1">{person.displayName}</b><span class="ad-a">{person.email ?? "address can’t be read"}{role ? ` · ${role}` : ""}</span></span>

@@ -151,26 +151,26 @@
   const kept = $derived(known["unreviewed arrivals"]?.replace(/^burn up after /, ""));
 </script>
 
-{#snippet kv(name = "", value = "")}
-  <div class="ad-kv"><span>{name}</span><b>{value}</b></div>
-{/snippet}
-
-{#snippet largest()}
-  {#if view.failed.mailLimit}
-    <NotRead name="Largest message" what="the size limit for mail" />
-  {:else if view.mailLimit}
-    {@const limit = view.mailLimit}
-    <Setting id="maillimit" name="Largest message" label="change largest message" value={megabytes(limit.maxBytes)}
-             what={limit.overrideBytes === null ? "The default" : `Set by an admin. The default is ${megabytes(limit.defaultBytes)}.`}
-             draft={() => ({ size: Math.round(limit.maxBytes / 1048576) })}>
-      <SizeForm id="maillimit" key="mailLimit" label="Largest message, in MB" {limit} set={setMailLimit}
-                more="A bigger message is refused, and the mail inbox says so. Documents already kept are unaffected." />
-    </Setting>
-    <Said place="maillimit" />
-  {/if}
-{/snippet}
-
 <section class="ad-card ad-panel" aria-labelledby="ad-section">
+  {#snippet kv(name = "", value = "")}
+    <div class="ad-kv"><span>{name}</span><b>{value}</b></div>
+  {/snippet}
+
+  {#snippet largest()}
+    {#if view.failed.mailLimit}
+      <NotRead name="Largest message" what="the size limit for mail" />
+    {:else if view.mailLimit}
+      {@const limit = view.mailLimit}
+      <Setting id="maillimit" name="Largest message" label="change largest message" value={megabytes(limit.maxBytes)}
+               what={limit.overrideBytes === null ? "The default" : `Set by an admin. The default is ${megabytes(limit.defaultBytes)}.`}
+               draft={() => ({ size: Math.round(limit.maxBytes / 1048576) })}>
+        <SizeForm id="maillimit" key="mailLimit" label="Largest message, in MB" {limit} set={setMailLimit}
+                  more="A bigger message is refused, and the mail inbox says so. Documents already kept are unaffected." />
+      </Setting>
+      <Said place="maillimit" />
+    {/if}
+  {/snippet}
+
   <div class="ad-head"><h2 id="ad-section" tabindex="-1">Mail</h2></div>
 
   <div class="ad-block">
