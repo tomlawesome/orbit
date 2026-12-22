@@ -428,6 +428,47 @@ describe("9. --check", () => {
     expect(r.both).toMatch(/include|commit|ref/i);
   });
 
+  // Point 2 (clarified): each include is read with its keys in any order, quoted or not, with a trailing comment.
+  const SHAPES = {
+    "a trailing comment on the ref": (pin) => `ref: ${pin} # the pinned commit`,
+    "a double-quoted ref": (pin) => `ref: "${pin}"`,
+    "a single-quoted ref": (pin) => `ref: '${pin}'`,
+  };
+  const ciWith = (coverage, refLine, { reorder = false } = {}) => {
+    const include = reorder
+      ? `include:\n  - file: scripts/chunks/ci-template.yml\n    ${refLine}\n    project: ai/agent-infra\n`
+      : `include:\n  - project: ai/agent-infra\n    ${refLine}\n    file: scripts/chunks/ci-template.yml\n`;
+    return gitlabCi(coverage).replace(/^include:\n(?: {2,}.*\n){3}/mu, include);
+  };
+  const shapeCases = [
+    ...Object.entries(SHAPES).map(([label, line]) => [label, line, {}]),
+    ["the keys in another order", (pin) => `ref: ${pin}`, { reorder: true }],
+  ];
+  for (const [label, line, opts] of shapeCases) {
+    it(`2: ${label}: the same commit passes`, () => {
+      const { root, text } = generated();
+      writeFileSync(join(root, ".gitlab-ci.yml"), ciWith(coverageNeeds(text), line(PIN), opts));
+      const r = run(root, "--check");
+      expect(r.code, r.both).toBe(0);
+    });
+    it(`2: ${label}: commits that differ fail`, () => {
+      const { root, text } = generated();
+      writeFileSync(join(root, ".gitlab-ci.yml"), ciWith(coverageNeeds(text), line(OTHER_PIN), opts));
+      const r = run(root, "--check");
+      expect(r.code, r.both).not.toBe(0);
+      expect(r.both).toContain(OTHER_PIN);
+    });
+  }
+  it("2: an include of the template with no readable ref fails and names the file", () => {
+    const { root, text } = generated();
+    const noRef = gitlabCi(coverageNeeds(text)).replace(/^ {4}ref: .*\n/mu, "");
+    expect(noRef).not.toMatch(/ref:/u);
+    writeFileSync(join(root, ".gitlab-ci.yml"), noRef);
+    const r = run(root, "--check");
+    expect(r.code, r.both).not.toBe(0);
+    expect(r.both).toContain(".gitlab-ci.yml");
+  });
+
   // Point 9: a coverage chunk is a node chunk with Vitest files; it must be run on every release pipeline's
   // plan, never forced to run (always) and never left out of a release.
   const withChunks = (chunks) => run(fixture({ chunks }), "--check");

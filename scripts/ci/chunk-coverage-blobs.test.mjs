@@ -249,6 +249,17 @@ describe("chunk-coverage-blobs.sh: the plan decides, every file is fetched (poin
     });
   }
 
+  for (const decision of ["RUN", "CHECK", "OUTSIDE"]) {
+    it(`a coverage chunk that is ${decision} also says to rerun it in this pipeline's child pipeline and retry fast_coverage`, async () => {
+      writePlan(withEntry(goodPlan(), "test:node:beta", { decision, reason: "a reason the plan gave" }));
+      const r = await run();
+      expect(r.status).toBe(1);
+      expect(r.all).toContain("test:node:beta");
+      expect(r.all).toMatch(/child pipeline/u);
+      expect(r.all).toContain("retry fast_coverage");
+    });
+  }
+
   it("holds a chunk that extends .chunk_node but writes no coverage to the same rule", async () => {
     for (const decision of ["RUN", "CHECK", "OUTSIDE"]) {
       writePlan(withEntry(goodPlan(), "test:node:plain", { decision, reason: "no green record" }));

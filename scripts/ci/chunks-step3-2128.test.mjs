@@ -429,7 +429,7 @@ describe("D. fast_coverage (points 16 and 17)", () => {
   const block = ciBlocks.get("fast_coverage");
   const code = codeOf(block).replaceAll(/\\\n\s*/gu, " ");
 
-  it("16: needs classify and hotfix_promotion_gate as today, and chunks:run, not optional and with no artefacts", () => {
+  it("16: needs classify and hotfix_promotion_gate as today, and chunks:run and chunks_inputs_check, neither optional, neither with artefacts", () => {
     const needs = needsOf("fast_coverage");
     const find = (job) => needs.find((entry) => entry.job === job);
     expect(find("classify"), "classify").toMatchObject({ artifacts: "true" });
@@ -438,11 +438,28 @@ describe("D. fast_coverage (points 16 and 17)", () => {
     expect(run, "chunks:run").toBeDefined();
     expect(run.optional ?? "false").toBe("false");
     expect(run.artifacts).toBe("false");
+    const inputsCheck = find("chunks_inputs_check");
+    expect(inputsCheck, "chunks_inputs_check").toBeDefined();
+    expect(inputsCheck.optional ?? "false").toBe("false");
+    expect(inputsCheck.artifacts).toBe("false");
   });
 
-  it("16: needs nothing else: no chunk, and nothing but those three", () => {
-    expect(needsOf("fast_coverage").map((entry) => entry.job).sort()).toEqual(["chunks:run", "classify", "hotfix_promotion_gate"]);
+  it("16: needs nothing else: no chunk, and nothing but those four", () => {
+    expect(needsOf("fast_coverage").map((entry) => entry.job).sort()).toEqual(["chunks:run", "chunks_inputs_check", "classify", "hotfix_promotion_gate"]);
   });
+
+  // A need that is not optional on a job absent from the pipeline makes GitLab refuse the whole pipeline.
+  const NEED_EVENTS = {
+    ...EVENTS,
+    "the nightly schedule": OTHER_EVENTS.scheduleNightlyBrowsers,
+    "a push to a hotfix branch": OTHER_EVENTS.pushHotfix,
+  };
+  for (const [label, event] of Object.entries(NEED_EVENTS)) {
+    it(`16: ${label}: chunks_inputs_check is created wherever fast_coverage is`, () => {
+      const wanted = verdictFor(event, "fast_coverage");
+      expect(verdictFor(event, "chunks_inputs_check"), "chunks_inputs_check").toBe(wanted);
+    });
+  }
 
   it("16: guard: it keeps its lane gate and reuse gate, its merge command, its floor check and the count of 18", () => {
     expect(code).toContain("orbit_lane_admits fast_coverage || exit 0");
