@@ -107,3 +107,8 @@ server doesn't give. Settled with the design, so the build invents nothing. The 
   recognised (the first-recipient header); the sending connection's security (STARTTLS or TLS); what was last sent,
   beside when. Sender name keeps its 80-character limit. Sending that has settings but isn't ready keeps its details
   and its "test outgoing mail" button.
+- **Names of the kept rows:** "Last verified" (when, then "worked" or "failed"; "never" if it hasn't been), "Mail recognised
+  by" (the header), "Connection security" ("STARTTLS", "TLS"), "Last sent" (what, then when).
+- **The phone's Mail line** on another day: "Stopped 21 December, 09:40".
+- **The mailbox has no "settings saved" time.** A good verification newer than the failed test counts instead, beside
+  the password's time and a good check.
