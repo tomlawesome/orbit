@@ -21,6 +21,7 @@ import {
   COST_LOCKED, DAMAGED, LOCKED, NOTES_WORDS, PANEL_LOCKED, REFERENCE_WORDS,
   evidenceReadable, fieldState, itemLocked, receiptWords, saveProblem,
 } from "../../web/src/lib/data/metadata-status.js";
+import { needsOf } from "../../web/src/routes/administration/problems.js";
 
 const read = (path) => readFileSync(new URL(`../../web/src/${path}`, import.meta.url), "utf8");
 /* #1319: the belt's item page is gone; home's item drawer carries the item. */
@@ -34,7 +35,7 @@ const INBOX = read("routes/inbox/+page.svelte");
    which carries the identical evidenceReadable gate — read separately so
    the suppression can still be pinned at its real source. */
 const REVIEW = read("lib/pocket/review.js");
-const ADMINISTRATION = read("routes/administration/+page.svelte");
+const NEEDS_YOU = read("routes/administration/NeedsYou.svelte");
 const HOME_DETAIL = read("routes/home/ItemView.svelte");
 
 describe("the two states a member learns once", () => {
@@ -180,25 +181,25 @@ describe("the mail-in review surfaces", () => {
 });
 
 describe("the administrator's aggregate", () => {
-  it("earns zero pixels when nothing is wrong, and states the remedy when something is", () => {
-    expect(ADMINISTRATION).toContain("{#if view.metadata.locked}");
-    expect(ADMINISTRATION).toContain("{#if view.metadata.damagedValues > 0}");
-    expect(ADMINISTRATION).toContain("<h2>Encrypted details are locked</h2>");
-    expect(ADMINISTRATION).toContain("<h2>Damaged encrypted details</h2>");
-    // #956's composition, reused rather than reinvented: card wide, no buttons.
-    // Two of them remain in this region: locked and damaged. The recovery-bundle
-    // warning left the family in #1508: it is one dismissible line (.warncard)
-    // at the top of the screen, above this region, not a "card wide rotation"
-    // card. Its own content is pinned by tests/unit/v19-recovery-bundle-card.test.mjs.
-    // #1508: the People heading is the focus target when the line is dismissed, so it carries tabindex="-1".
-    const cards = ADMINISTRATION.slice(ADMINISTRATION.indexOf("{#if view.metadata}"), ADMINISTRATION.indexOf(`<h2 tabindex="-1">People</h2>`));
-    expect(cards.match(/class="card wide rotation"/g)).toHaveLength(2);
-    expect(cards).not.toContain("warncard");
-    expect(ADMINISTRATION.indexOf("warncard")).toBeLessThan(ADMINISTRATION.indexOf("{#if view.metadata}"));
-    expect(cards).not.toContain("<button");
-    expect(cards).toContain("in the administrator guide has the steps.");
+  /* #2131: the two cards became rows of "Needs you", worked out in problems.js. */
+  const rows = (metadata) => needsOf({ failed: {}, metadata }, { retried: {}, again: false, stuck: false })
+    .filter((row) => ["locked", "damaged"].includes(row.id));
+  const well = { locked: false, lockedItems: 0, lockedReceipts: 0, damagedValues: 0, damagedItems: 0, damagedReceipts: 0, damagedDocuments: 0 };
+
+  it("says nothing when nothing is wrong, and states the remedy when something is", () => {
+    expect(rows(well)).toEqual([]);
+
+    const [locked] = rows({ ...well, locked: true, lockedItems: 7, lockedReceipts: 2 });
+    expect(locked.title).toBe("Encrypted details are locked");
+    expect(locked.why).toContain("7 items and 2 mail messages");
+    expect(locked.href).toContain("docs/administrator-operations.md#");
+
+    const [damaged] = rows({ ...well, damagedValues: 3, damagedItems: 2 });
+    expect(damaged.title).toBe("Some encrypted details are damaged");
+    expect(damaged.why).toContain("3 values can’t be recovered, on 2 items");
+    expect(damaged.repair).toBe(true);
     // The honest caveat about sightings-based counting survives.
-    expect(cards).toContain("Counted as they're encountered");
+    expect(NEEDS_YOU).toContain("More can turn up as items are opened.");
   });
 
   it("shows a member no count and no key mechanic", () => {

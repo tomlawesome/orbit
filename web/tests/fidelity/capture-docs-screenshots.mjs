@@ -131,21 +131,21 @@ try {
   // a clock Playwright's animation freeze cannot reach — reduced motion
   // holds it, as the fidelity gate's own administration entry does).
   const adminSettle = () =>
-    Boolean(document.querySelector(".person"))
-    && Boolean(document.querySelector(".system svg"))
+    Boolean(document.querySelector("[data-administration] .ad-panel"))
     && Boolean(document.querySelector(".station .att"));
 
   await withPage(browser, { reducedMotion: "reduce" }, async (page) => {
     await page.goto(`${APP}/administration`, { waitUntil: "load" });
     await page.waitForFunction(adminSettle);
     await finishLoad(page);
-    await shoot(page, page.locator("form.localuser:not(.resend)"), "admin-add-local-user.png");
+    await page.getByRole("button", { name: "invite someone" }).click();
+    await shoot(page, page.locator("#ad-form-invite"), "admin-add-local-user.png");
   });
 
   await withPage(browser, { reducedMotion: "reduce" }, async (page) => {
     // Under fixtures GET /api/admin/mailbox answers { mailbox: null } (the
-    // route's own fixture branch), which hides the "set up mailbox…" button
-    // entirely (+page.svelte: `{#if view.mailbox && !editing}`). Answering an
+    // route's own fixture branch), which hides the "set up the mailbox" button
+    // entirely (Mail.svelte). Answering an
     // unconfigured-but-present mailbox, the shape setMailboxSettings would
     // hand back before anything is saved, is what puts the button — and then
     // the real empty settings form behind it — on the screen.
@@ -163,29 +163,29 @@ try {
           },
         },
       }));
-    await page.goto(`${APP}/administration`, { waitUntil: "load" });
+    await page.goto(`${APP}/administration#mail`, { waitUntil: "load" });
     await page.waitForFunction(adminSettle);
     await finishLoad(page);
-    await page.getByRole("button", { name: "set up mailbox…" }).click();
-    const form = page.locator("#mail-card form.mailboxform");
+    await page.getByRole("button", { name: "set up the mailbox" }).click();
+    const form = page.locator("#ad-form-mailbox");
     await form.waitFor({ state: "visible" });
     await shoot(page, form, "admin-mailbox-settings-form.png");
   });
 
-  // The three "additive" notice cards (#956, #941, #968): absent under the
-  // plain fixture (their routes answer null and the card renders nothing),
+  // The three rows of "Needs you" (#956, #941, #968): absent under the
+  // plain fixture (their routes answer null and there is no row),
   // so each is reached the same way the mounted page's test
   // (tests/unit/administration-problems-2131.test.mjs) reaches the recovery-bundle
-  // one — answering the one route that card reads.
+  // one — answering the one route that row reads.
   await withPage(browser, { reducedMotion: "reduce" }, async (page) => {
     await page.route(`${APP}/api/admin/recovery-bundle`, (route) =>
       route.fulfill({ json: { recoveryBundle: { exported: false, exportedAt: null, rotationCompletedAt: null } } }));
     await page.goto(`${APP}/administration`, { waitUntil: "load" });
     await page.waitForFunction(adminSettle);
     await finishLoad(page);
-    const card = page.locator(".card.wide.warncard", { has: page.locator("h2", { hasText: "No recovery bundle exported" }) });
-    await card.waitFor({ state: "visible" });
-    await shoot(page, card, "admin-no-recovery-bundle.png");
+    const row = page.locator(".ad-needrow", { hasText: "No recovery bundle saved" });
+    await row.waitFor({ state: "visible" });
+    await shoot(page, row, "admin-no-recovery-bundle.png");
   });
 
   await withPage(browser, { reducedMotion: "reduce" }, async (page) => {
@@ -203,9 +203,9 @@ try {
     await page.goto(`${APP}/administration`, { waitUntil: "load" });
     await page.waitForFunction(adminSettle);
     await finishLoad(page);
-    const card = page.locator(".card.wide.rotation", { has: page.locator("h2", { hasText: "Encrypted details are locked" }) });
-    await card.waitFor({ state: "visible" });
-    await shoot(page, card, "admin-encrypted-details-locked.png");
+    const row = page.locator(".ad-needrow", { hasText: "Encrypted details are locked" });
+    await row.waitFor({ state: "visible" });
+    await shoot(page, row, "admin-encrypted-details-locked.png");
   });
 
   await withPage(browser, { reducedMotion: "reduce" }, async (page) => {
@@ -216,9 +216,9 @@ try {
     await page.goto(`${APP}/administration`, { waitUntil: "load" });
     await page.waitForFunction(adminSettle);
     await finishLoad(page);
-    const card = page.locator(".card.wide.rotation", { has: page.locator("h2", { hasText: "Document key rotation in progress" }) });
-    await card.waitFor({ state: "visible" });
-    await shoot(page, card, "admin-key-rotation-in-progress.png");
+    const row = page.locator(".ad-needrow", { hasText: "A change of encryption key isn’t finished" });
+    await row.waitFor({ state: "visible" });
+    await shoot(page, row, "admin-key-rotation-in-progress.png");
   });
 } finally {
   await browser.close();
