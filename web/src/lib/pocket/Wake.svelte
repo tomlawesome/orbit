@@ -14,11 +14,12 @@
    */
   /** @type {import('./wake.js').WakeEntry | null} */
   let entry = $state(null);
-  /* The drawn line keeps its words while it falls away. */
+  /* The drawn line keeps its words, and its lines, while it falls away. */
   let shown = $state("");
+  let wraps = $state(false);
   $effect(() => subscribeWake((next) => {
     entry = next;
-    if (next) shown = next.message;
+    if (next) { shown = next.message; wraps = next.wrap; }
   }));
 </script>
 
@@ -28,7 +29,7 @@
   <div class="p-wake" class:up={entry !== null} class:failure={entry?.failure}
      class:reversible={Boolean(entry?.undo) && !entry?.failure}>
     <!-- Announced by the regions above; drawn here. -->
-    <span class="msg" aria-hidden="true">{shown}</span>
+    <span class="msg" class:wraps aria-hidden="true">{shown}</span>
     {#if entry?.undo}
       <button class="p-pill act-accent undo" onclick={undoWake}>undo</button>
     {:else if entry}
@@ -58,6 +59,7 @@
   .msg{font:var(--p-type-meta)/1.4 var(--ui);color:var(--ink);min-width:0;
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .msg{flex:1}
+  .msg.wraps{white-space:normal;overflow:visible;overflow-wrap:anywhere}
   /* The leading rule (§5.2) says what happened: done in --ok, reversible
      in the accent, a failure in red. No blur: the raised panel is opaque
      enough, and this layer is fixed over scrolling content (§5.3). */
