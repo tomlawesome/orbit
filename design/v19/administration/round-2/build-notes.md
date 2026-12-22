@@ -109,7 +109,8 @@ server doesn't give. Settled with the design, so the build invents nothing. The 
   and its "test outgoing mail" button.
 - **Names of the kept rows:** "Last verified" (when, then "worked" or "failed"; "never" if it hasn't been), "Mail recognised
   by" (the header), "Connection security" ("STARTTLS", "TLS"), "Last sent" (what, then when).
-- **The phone's Mail line** on another day: "Stopped 21 December, 09:40".
+- **The phone's Mail line** on another day: "Not sending since 21 December, 09:40", or "Not collecting since…", as it reads
+  today with the time alone.
 - **The mailbox has no "settings saved" time.** A good verification newer than the failed test counts instead, beside
   the password's time and a good check.
 - **"Last verified" after a failure** says "failed, last worked 3 November", or "failed" if it never worked: the time Orbit
