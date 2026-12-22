@@ -6,37 +6,25 @@
 import { constellationPlanetsOf, ringDotsOf } from "$lib/data/chart.js";
 import { wordsOf } from "$lib/data/workspace.js";
 
-import { ago, agoLong, dayMonth, dayMonthYear, elapsed, plural } from "$lib/format.js";
+import { ago, agoLong, dayMonth, localZone, plural } from "$lib/format.js";
 
-/** The lapse date as a reader reads it, in UTC so the gate photographs one date. @param {string} iso */
-export const lapses = (iso) => dayMonthYear(iso);
+/** A setup link's last day, day and month only. @param {?string} iso */
+export const lapsesShort = (iso) => (iso ? dayMonth(iso) : "never");
 
-/**
- * A date on the pocket, day and month only (round 3 §3.9, §8): the
- * setup-link line is `setup link sent · lapses 3 Oct`, the mailbox rows
- * `verified · 12 Aug` and `1 Aug · Ned Harlow`. @param {?string} iso
- */
-export const shortDay = (iso) => (iso ? dayMonth(iso) : "never");
-export const lapsesShort = shortDay;
+/** "28 December": a day as a sentence says it, on this device's calendar. @param {string} iso */
+export const dayLong = (iso) =>
+  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: localZone() });
 
-/**
- * The ingest row's meta on the pocket (round 3 §8): `every 30s` beside the
- * `on` trail, which already says enabled; the desk keeps `enabled · polling
- * every 30s`. @param {string} value
- */
-export const ingestShort = (value) => value.replace(/^enabled · polling every /, "every ");
+/** The name somebody is spoken of by. @param {string} name */
+export const firstName = (name) => name.trim().split(/\s+/)[0] || name;
 
-/**
- * The instance line on the pocket (round 3 §3.9, owner answer 10b): one line
- * of caps, `ORBIT 1.3.0 · PREVIEW · FD6A7E6`, read off the desk's own line
- * (workspace.js's instanceLineOf, or the fixture's) with its labels and the
- * self-hosted promise dropped. @param {string} line
- */
-export const versionLine = (line) =>
-  line.split(" · ")
-    .filter((part) => !/^self-hosted/i.test(part))
-    .map((part) => part.replace(/^(CHANNEL|REVISION) /, "").replace(/^ORBIT v/, "ORBIT ").toUpperCase())
-    .join(" · ");
+/** Why an email did not go, under the name of the person it was for (#2131). @param {string | null | undefined} reason */
+export const refusedWords = (reason) =>
+  reason === "smtp_rejected" ? "The mail server refused the message"
+    : reason === "smtp_unavailable" ? "The mail server couldn’t be reached"
+      : reason === "smtp_unconfigured" ? "Sending isn’t set up"
+        : reason === "stranded_after_check" ? "They had no way in after the check"
+          : "The message couldn’t be sent";
 
 /** The mailer's bounded word, said plainly. @param {string} reason */
 export const sendWords = (reason) =>
@@ -124,17 +112,6 @@ export const exportsKeptTitle = (kept) => `${kept.retentionHours} h · ${kept.ke
 
 /** @param {string} word */
 export const plainly = (word) => word.replaceAll("_", " ");
-
-/** @param {?string} iso */
-export const stamp = (iso) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "UTC" }) : "never");
-
-/**
- * How long the rotation card's subject has been open (#956), in the
- * sentence register — "open 3 days" — where format.js's ago() speaks in
- * chrome shorthand and appends "ago".
- * @param {string} iso
- */
-export const openFor = (iso) => elapsed(iso, new Date().toISOString());
 
 /** The setup link's lifetime, in days, as the server bounds it (ADR-0023 §3). */
 export const SETUP_LINK_DAYS = { min: 1, max: 14, fallback: 7 };
@@ -318,18 +295,6 @@ export function testMetaOf(which, testing, probes) {
 
 /* Outlook/Hotmail is no longer offered (#1780). */
 export const PROVIDER_PROFILES = ["mailcow", "gmail", "other"];
-
-/**
- * What the chooser card is asked for the mailbox's provider (#1468): the three
- * profiles as the card's own tiles (the "section" body), the saved
- * one pressed.
- * @param {string} value
- * @returns {import('$lib/editing/item-draft.js').ChooserAsk}
- */
-export const providerAsk = (value) => ({
-  key: "section", label: "provider", heading: "provider", value, today: "",
-  choices: PROVIDER_PROFILES.map((profile) => ({ value: profile, words: profile, colour: null })),
-});
 
 /** The mailbox form before anything is set. */
 export const blankMailDraft = () => ({
