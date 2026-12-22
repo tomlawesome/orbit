@@ -16,6 +16,7 @@
  *   orbit.fails("users")                      that read answers 500 from now on
  *   orbit.refuse("PUT /api/admin/users", { status, code, message })   the next one only
  *   orbit.hold("PUT /api/admin/users")        the next one waits; returns the release
+ *   orbit.holdReads()                         every read of a setting waits; returns the release
  *
  * One field the server does not have yet: a person in the people answer who has
  * no way to sign in carries `setupLinkEndsAt`, the end of their newest unused
@@ -141,6 +142,8 @@ const REST = () => ({
   unwell: {},
   bundle: { exported: true, exportedAt: /** @type {string | null} */ ("2026-11-03T09:00:00.000Z"), rotationCompletedAt: /** @type {string | null} */ (null) },
   dismissedAt: /** @type {string | null} */ (null),
+  /** The reader's own settings, as the session carries them. @type {Record<string, any>} */
+  preferences: {},
   recoverable: /** @type {{ id: string, name: string, deleteAfter: string }[]} */ ([]),
   providerLinks: PROVIDER_LINKS({ providers: [] }),
   viaProvider: false,
@@ -220,6 +223,8 @@ export function administrationOrbit(over = {}) {
   /** @type {Map<string, Promise<void>>} */
   const held = new Map();
   let failedAs = 500;
+  /** @type {Promise<void> | null} */
+  let readsHeld = null;
 
   const roster = () => ({ users: state.users, totalUsers: state.users.length, truncated: false });
   const workspace = () => {
@@ -233,7 +238,7 @@ export function administrationOrbit(over = {}) {
     switch (path) {
       case "/api/auth/session": return {
         ...structuredClone(SESSION_FIXTURE),
-        user: { ...SESSION_FIXTURE.user, isInstanceAdmin: true, recoveryBundleWarningDismissedAt: state.dismissedAt },
+        user: { ...SESSION_FIXTURE.user, ...state.preferences, isInstanceAdmin: true, recoveryBundleWarningDismissedAt: state.dismissedAt },
       };
       case "/api/auth/methods": return { local: { set: state.hasPassword, changedAt: null }, oidc: [] };
       case "/api/auth/sessions": return { sessions: [{ id: "s-own", current: true, viaProvider: state.viaProvider, createdAt: NOW, lastSeenAt: NOW }] };
@@ -313,7 +318,7 @@ export function administrationOrbit(over = {}) {
       if (body.action === "remove") Object.assign(state.mailbox, { hasPassword: false, enabled: false });
       return { mailbox: state.mailbox, outcome: { set: "verified", rotate: "verified", verify: "verified", probe: state.probe, fetch_now: "checked" }[/** @type {string} */ (body.action)] ?? null, reason: null };
     }
-    if (key === "POST /api/admin/sending") { state.sending = SENDING({ via: body.via, version: 3 }); return { sending: state.sending, outcome: "verified" }; }
+    if (key === "POST /api/admin/sending") { state.sending = SENDING({ via: body.via, senderName: body.senderName, senderAddress: body.senderAddress, sendsAs: `${body.senderName} <${body.senderAddress}>`, version: 3 }); return { sending: state.sending, outcome: "verified" }; }
     if (key === "POST /api/admin/operations/smtp-test") return { result: state.probes.relay?.result ?? "available" };
     if (key === "POST /api/admin/operations/imap-test") return { result: state.probes.mailbox?.result ?? "available" };
     if (/^POST \/api\/admin\/operations\/document-jobs\//.test(key)) {
@@ -353,9 +358,17 @@ export function administrationOrbit(over = {}) {
       held.set(key, new Promise((resolve) => { release = () => { held.delete(key); resolve(); }; }));
       return () => release();
     },
+    /** Every read of the administrator's waits until the returned function is called; it answers what is so by then. */
+    holdReads() {
+      /** @type {() => void} */
+      let release = () => {};
+      readsHeld = new Promise((resolve) => { release = () => { readsHeld = null; resolve(); }; });
+      return () => release();
+    },
     /** The answer to one request, or null for one this Orbit does not know. @param {string} method @param {string} path @param {any} [body] @returns {Promise<{ status: number, json: any } | null>} */
     async answer(method, path, body) {
       if (method === "GET") {
+        if (path.startsWith("/api/admin/")) await readsHeld;
         const known = read(path);
         if (known === null) return null;
         reads.push({ method, path });
@@ -367,7 +380,9 @@ export function administrationOrbit(over = {}) {
       const key = `${method} ${path}`;
       sent.push({ method, path, body });
       await held.get(key);
-      const refusal = refusals.get(key)?.shift();
+      const refusal = refusals.get(key)?.shift()
+        /* The route takes no change without the theme (themePreferenceUpdateSchema, src/lib/preferences.ts). */
+        ?? (key === "PUT /api/preferences" && !body?.theme ? { status: 400, code: "invalid_request", message: "Choose a theme" } : undefined);
       if (refusal) return { status: refusal.status, json: envelope(refusal.code, refusal.message) };
       const done = write(method, path, body);
       return done === null ? null : { status: 200, json: structuredClone(done) };

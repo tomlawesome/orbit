@@ -59,7 +59,7 @@ describe("administration: the tells (#1344, web-8)", () => {
 
 describe("administration: contactAction's re-entry guard (#1344, web-9)", () => {
   // #1353: both layouts send the contact through acts.svelte.js's setContact.
-  const act = () => blockAfter(route("administration/acts.svelte.js"), "export async function setContact(current, partial, { card, reread, landed = quiet, settled = quiet, wake = quiet })");
+  const act = () => blockAfter(route("administration/acts.svelte.js"), "export async function setContact(current, partial, { card, reread, landed = quiet, settled = quiet, wake = quiet, shown })");
 
   it("the desk refuses a second contact write while one is in flight, as the phone does", () => {
     expect(act()).toMatch(/if\s*\([^)]*\bcard\.busy\b[^)]*\)\s*return/);

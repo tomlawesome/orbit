@@ -5,6 +5,7 @@
  * cannot wait; amber can.
  */
 import { describe, expect, it, vi } from "vitest";
+import { themePreferenceUpdateSchema } from "../../src/lib/preferences.ts";
 import { NOW, SCENES } from "../support/administration-answers.mjs";
 import { administrationScreen, LAYOUTS } from "../support/administration-screen.mjs";
 
@@ -160,7 +161,9 @@ describe("damaged details are repaired from the row itself", () => {
 
 describe("hiding the recovery bundle's row", () => {
   it.each(LAYOUTS)("%s: takes two presses, and keeps it when you change your mind", async (layout) => {
-    const s = await screen.open({ phone: layout === "phone", scene: SCENES.bundle });
+    /* None of these is the default, so a save that puts the defaults back is seen. */
+    const own = { textSize: "large", labelDays: 90, skyDriver: "warning", planetSize: "importance", importanceOfferDismissed: true };
+    const s = await screen.open({ phone: layout === "phone", scene: { ...SCENES.bundle, preferences: { themeId: "clouds", ...own } } });
     await s.press("hide", s.needs());
     expect(s.has("Hide this until the next key change?", s.needs())).toBe(true);
     expect(s.orbit.sent).toEqual([]);
@@ -170,7 +173,8 @@ describe("hiding the recovery bundle's row", () => {
 
     await s.press("hide", s.needs());
     await s.press("hide it", s.needs());
-    expect(s.orbit.wrote("PUT /api/preferences")).toEqual([{ recoveryBundleWarningDismissedAt: expect.any(String) }]);
+    expect(s.orbit.wrote("PUT /api/preferences")).toEqual([{ theme: "clouds", ...own, recoveryBundleWarningDismissedAt: expect.any(String) }]);
+    expect(themePreferenceUpdateSchema.safeParse(s.orbit.sent[0].body).success, "the route takes it").toBe(true);
     expect(s.needs()).toBeNull();
     expect(s.has("Everything is working")).toBe(true);
   });

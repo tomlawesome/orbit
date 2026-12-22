@@ -120,7 +120,7 @@ const SCREENS = [
          ink through its fading-in opacity and axe calls that a contrast
          violation that is gone a frame later (entrancesSettled's doc). */
       await expect(page.getByRole("button", { name: /^(People|Documents)/ }).filter({ visible: true }).first()).toBeVisible();
-      await entrancesSettled(page.locator('[data-administration="phone"]'));
+      await entrancesSettled(page.locator("[data-administration]"));
     },
   },
   {

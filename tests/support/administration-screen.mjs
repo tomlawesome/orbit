@@ -151,7 +151,7 @@ export function administrationScreen(name) {
         /** @param {string} label @param {ParentNode} [scope] */
         fields: (label, scope) => {
           const labelled = all("label", scope).filter((el) => squash(labelWords(el)) === squash(label))
-            .map((el) => (el.getAttribute("for") ? document.getElementById(/** @type {string} */ (el.getAttribute("for"))) : el.querySelector("input, select, textarea")));
+            .map((el) => (el.getAttribute("for") ? document.getElementById(/** @type {string} */ (el.getAttribute("for"))) : el.querySelector("input, select, textarea, button[aria-haspopup=dialog]")));
           const named = all("input[aria-label], select[aria-label]", scope).filter((el) => squash(el.getAttribute("aria-label")) === squash(label));
           return /** @type {HTMLInputElement[]} */ ([...labelled, ...named].filter(Boolean));
         },
@@ -165,15 +165,37 @@ export function administrationScreen(name) {
           field.dispatchEvent(new Event("change", { bubbles: true }));
           await turn();
         },
-        /** Picks an option of a select by its words. @param {string} label @param {string} words */
-        async choose(label, words) {
-          const select = /** @type {HTMLSelectElement} */ (/** @type {unknown} */ (s.field(label)));
-          const option = [...select.options].find((one) => squash(one.textContent) === squash(words));
-          if (!option) throw new Error(`“${label}” offers no “${words}”: ${[...select.options].map((one) => one.textContent).join(", ")}`);
-          await s.fill(label, option.value);
+        /** The pressed value of one of Orbit's own choosers: a button that opens a dialog (owner decision 43). @param {string} label */
+        picker(label) {
+          const named = all("button").filter((el) => namesOf(el).includes(squash(label)) || s.fields(label).includes(/** @type {any} */ (el)));
+          const own = named.filter((el) => el.getAttribute("aria-haspopup") === "dialog");
+          if (!own.length && s.fields(label).some((el) => el.tagName === "SELECT")) throw new Error(`“${label}” is a browser <select>, not Orbit's own chooser (owner decision 43)`);
+          return only(own, `the chooser “${label}”`);
         },
-        /** What a select offers. @param {string} label */
-        options: (label) => [...(/** @type {HTMLSelectElement} */ (/** @type {unknown} */ (s.field(label)))).options].filter((one) => !one.disabled).map((one) => text(one)),
+        /** The chooser cards standing. */
+        choosers: () => /** @type {HTMLElement[]} */ ([...document.querySelectorAll("[role=dialog]")].filter((el) => shown(el) && /^Choose /.test(el.getAttribute("aria-label") ?? ""))),
+        /** Opens a chooser; answers its choices. @param {string} label */
+        async opened(label) {
+          if (!s.choosers().length) { s.picker(label).click(); await turn(); }
+          return all("[role=radio], [role=option]", only(s.choosers(), `the chooser card of “${label}”`));
+        },
+        /** Picks one of a chooser's choices by its words. @param {string} label @param {string} words */
+        async choose(label, words) {
+          const choices = await s.opened(label);
+          const choice = choices.find((one) => squash(one.textContent) === squash(words));
+          if (!choice) throw new Error(`“${label}” offers no “${words}”: ${choices.map((one) => text(one)).join(", ")}`);
+          choice.click();
+          await turn();
+          if (s.choosers().length) throw new Error(`the chooser of “${label}” is still open after “${words}” was picked`);
+          if (!s.has(words, s.picker(label))) throw new Error(`“${label}” doesn't show the “${words}” that was picked`);
+        },
+        /** What a chooser offers; it is left open. @param {string} label */
+        options: async (label) => (await s.opened(label)).map((one) => text(one)),
+        /** A key pressed where the keyboard is. @param {string} name */
+        async key(name) {
+          (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+          await turn();
+        },
         /** The confirming question. @param {string} title */
         confirms: (title) => all("[role=alertdialog]").filter((el) => squash(el.getAttribute("aria-label")) === squash(title)),
         /** @param {string} title */
@@ -185,7 +207,7 @@ export function administrationScreen(name) {
         /** The one row that begins so. @param {string} title */
         problem: (title) => only(s.problems().filter((row) => squash(row.textContent).startsWith(squash(title))), `the row “${title}”`),
         /** The nav's button for a section. @param {string} title */
-        navButton: (title) => only(all("nav").flatMap((nav) => all("button, a", nav)).filter((el) => squash(nameOf(el)).startsWith(squash(title))), `the section “${title}”`),
+        navButton: (title) => only(all("nav").flatMap((nav) => all("button, a", nav)).filter((el) => namesOf(el).some((name) => name.startsWith(squash(title)))), `the section “${title}”`),
         /** Opens a section; on a phone, from the list. @param {string} title */
         async section(title) {
           if (phone && buttons("‹ People").length) await s.press("‹ People");
