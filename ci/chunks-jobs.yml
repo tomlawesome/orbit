@@ -64,12 +64,7 @@ chunks:kit:
   # The main pipeline sets CHUNKS_PARENT_MARKER for all its jobs. Seen here, its
   # variables reach the chunks, where no fingerprint covers them (#2128).
   no_parent: &chunk_no_parent |
-    case "$(export -p)" in
-      *"declare -x CHUNKS_PARENT_MARKER"* | *"export CHUNKS_PARENT_MARKER"*)
-        echo "chunk: CHUNKS_PARENT_MARKER is set: the main pipeline's variables reach this job" >&2
-        exit 1
-        ;;
-    esac
+    case "$(export -p)" in *"declare -x CHUNKS_PARENT_MARKER"* | *"export CHUNKS_PARENT_MARKER"*) echo "chunk: CHUNKS_PARENT_MARKER is set: the main pipeline's variables reach this job" >&2; exit 1 ;; esac
     echo "chunk: no parent variables reach this job"
   # pnpm from corepack, the tools the tests run for real, and the install.
   setup: &chunk_setup |
