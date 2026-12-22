@@ -703,7 +703,7 @@ function astScan(f, body, fdir) {
     ts.forEachChild(n, visit);
   };
   visit(sf);
-  return { data, problems, titles };
+  return { data, problems, titles, comments: commentsOf(sf) };
 }
 // A shell script's lines (comments already blanked, line numbers kept).
 function shellScan(f, src) {
@@ -764,6 +764,30 @@ function callArgs(src) {
     }
     out.push(flat);
   }
+  return out;
+}
+
+// `text` with each [start, end) replaced by blanks, its lines kept.
+function blanked(text, ranges) {
+  let out = "";
+  let at = 0;
+  for (const [a, b] of ranges.sort((x, y) => x[0] - y[0])) {
+    if (b <= at) continue;
+    out += text.slice(at, Math.max(a, at)) + text.slice(Math.max(a, at), b).replace(/[^\n]/g, " ");
+    at = b;
+  }
+  return out + text.slice(at);
+}
+
+// [start, end) of each stretch between two tokens that holds a comment. The
+// parser finds them, so a `/*` in a string or after `//` starts none (#2134).
+function commentsOf(sf) {
+  const out = [];
+  (function walk(n) {
+    const kids = n.getChildren(sf).filter((k) => !ts.isJSDoc(k));
+    if (kids.length) return kids.forEach(walk);
+    if (/\S/.test(sf.text.slice(n.pos, n.getStart(sf)))) out.push([n.pos, n.getStart(sf)]);
+  })(sf);
   return out;
 }
 
@@ -854,8 +878,7 @@ function scan(f) {
       code.push(...resolveImport(imp.fileName, f));
     }
     extra = astScan(f, body, fdir);
-    for (const [a, b] of extra.titles) src = src.slice(0, a) + src.slice(a, b).replace(/[^\n]/g, " ") + src.slice(b);
-    src = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/\s\/\/\s.*$/gm, "");
+    src = blanked(src, [...extra.titles, ...extra.comments]);
   } else {
     const r = { code, data, raw, problems: [] };
     scanned.set(f, r);
