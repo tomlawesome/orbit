@@ -21,7 +21,7 @@ describe.each(LAYOUTS)("Documents, on the %s", (layout) => {
   it("nothing wrong: one line, the limits, and the jobs folded", async () => {
     const s = await open();
     expect(s.all("h3").map((h) => s.text(h))).toEqual(["Reading documents", "Limits"]);
-    expect(s.has("Nothing waiting. 41 documents read.")).toBe(true);
+    expect(s.has("Nothing waiting. 41 jobs done.")).toBe(true);
     expect(s.buttons("retry")).toEqual([]);
     expect(s.button("Recent jobs").getAttribute("aria-expanded")).toBe("false");
     expect(s.has("job 9a07")).toBe(false);

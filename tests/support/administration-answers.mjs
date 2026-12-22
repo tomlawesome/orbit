@@ -16,7 +16,9 @@
  *   orbit.fails("users")                      that read answers 500 from now on
  *   orbit.refuse("PUT /api/admin/users", { status, code, message })   the next one only
  *   orbit.hold("PUT /api/admin/users")        the next one waits; returns the release
+ *   orbit.hold(key, (body) => body.userId === "u-rob")   only his waits
  *   orbit.holdReads()                         every read of a setting waits; returns the release
+ *   orbit.holdReads({ asAsked: true })        and answers what was so when it was asked
  *
  * One field the server does not have yet: a person in the people answer who has
  * no way to sign in carries `setupLinkEndsAt`, the end of their newest unused
@@ -144,6 +146,8 @@ const REST = () => ({
   dismissedAt: /** @type {string | null} */ (null),
   /** The reader's own settings, as the session carries them. @type {Record<string, any>} */
   preferences: {},
+  /** The systems an import has closed for now, by id. @type {string[]} */
+  importing: [],
   recoverable: /** @type {{ id: string, name: string, deleteAfter: string }[]} */ ([]),
   providerLinks: PROVIDER_LINKS({ providers: [] }),
   viaProvider: false,
@@ -175,6 +179,8 @@ export const SCENES = {
   provider: { providerLinks: PROVIDER_LINKS(), viaProvider: true },
   bundle: { bundle: { exported: false, exportedAt: null, rotationCompletedAt: null } },
   trouble: {
+    /* Nothing newer than the failed test says otherwise, so it still stands. */
+    sending: SENDING({ lastSent: { what: "reminder", at: "2026-12-21T09:12:00.000Z" } }),
     probes: { mailbox: { result: "available", at: at(10) }, relay: { result: "smtp_rejected", at: "2026-12-21T09:40:00.000Z" } },
     jobs: [...DONE_JOBS(), FAILED_JOB()],
     jobCounts: { completed: 41, failed: 1 },
@@ -220,16 +226,20 @@ export function administrationOrbit(over = {}) {
   const failing = new Set();
   /** @type {Map<string, { status: number, code: string, message: string }[]>} */
   const refusals = new Map();
-  /** @type {Map<string, Promise<void>>} */
+  /** @type {Map<string, { until: Promise<void>, match: (body: any) => boolean }>} */
   const held = new Map();
   let failedAs = 500;
-  /** @type {Promise<void> | null} */
+  /** @type {{ until: Promise<void>, asAsked: boolean } | null} */
   let readsHeld = null;
 
   const roster = () => ({ users: state.users, totalUsers: state.users.length, truncated: false });
   const workspace = () => {
     const one = structuredClone(WORKSPACE_FIXTURE);
     for (const household of one.households) Object.assign(household, { today: NOW.slice(0, 10), memberCount: (/** @type {any} */ (members))[household.id].length });
+    /* A system being imported answers with its name and nothing in it (src/server/workspace-repository.ts). */
+    for (const household of one.households.filter(({ id }) => state.importing.includes(id))) {
+      Object.assign(household, { importInProgress: true, sections: [], items: [], activities: [], readNotificationIds: [], dismissedNotificationIds: [] });
+    }
     return { ...one, recoverableHouseholds: state.recoverable };
   };
 
@@ -351,35 +361,48 @@ export function administrationOrbit(over = {}) {
     failsAs: (status) => { failedAs = status; },
     /** @param {string} key @param {{ status: number, code: string, message: string }} refusal */
     refuse: (key, refusal) => { refusals.set(key, [...(refusals.get(key) ?? []), refusal]); },
-    /** The writes of that kind wait until the returned function is called. @param {string} key */
-    hold(key) {
+    /** The writes of that kind, or only those whose body `match` picks, wait until the returned function is called. @param {string} key @param {(body: any) => boolean} [match] */
+    hold(key, match = () => true) {
       /** @type {() => void} */
       let release = () => {};
-      held.set(key, new Promise((resolve) => { release = () => { held.delete(key); resolve(); }; }));
+      held.set(key, { match, until: new Promise((resolve) => { release = () => { held.delete(key); resolve(); }; }) });
       return () => release();
     },
-    /** Every read of the administrator's waits until the returned function is called; it answers what is so by then. */
-    holdReads() {
+    /**
+     * Every read of the administrator's waits until the returned function is called. It answers what is so by then, or
+     * with `asAsked` what was so when it was asked. A second hold keeps the reads asked after it, to be let go in any order.
+     * @param {{ asAsked?: boolean }} [how]
+     */
+    holdReads({ asAsked = false } = {}) {
       /** @type {() => void} */
       let release = () => {};
-      readsHeld = new Promise((resolve) => { release = () => { readsHeld = null; resolve(); }; });
+      const hold = { asAsked, until: /** @type {Promise<void>} */ (new Promise((resolve) => { release = () => { if (readsHeld === hold) readsHeld = null; resolve(); }; })) };
+      readsHeld = hold;
       return () => release();
     },
     /** The answer to one request, or null for one this Orbit does not know. @param {string} method @param {string} path @param {any} [body] @returns {Promise<{ status: number, json: any } | null>} */
     async answer(method, path, body) {
       if (method === "GET") {
-        if (path.startsWith("/api/admin/")) await readsHeld;
-        const known = read(path);
-        if (known === null) return null;
-        reads.push({ method, path });
-        const pattern = path.replace(/^\/api\/households\/[^/]+\/members$/, READS.owners);
-        return failing.has(pattern)
-          ? { status: failedAs, json: envelope(failedAs === 403 ? "forbidden" : "internal_error", "no answer") }
-          : { status: 200, json: structuredClone(known) };
+        const now = () => {
+          const known = read(path);
+          if (known === null) return null;
+          const household = /^\/api\/households\/([^/]+)\/members$/.exec(path)?.[1];
+          if (household && state.importing.includes(household)) return { status: 409, json: envelope("import_in_progress", "This system is being imported") };
+          return failing.has(household ? READS.owners : path)
+            ? { status: failedAs, json: envelope(failedAs === 403 ? "forbidden" : "internal_error", "no answer") }
+            : { status: 200, json: structuredClone(known) };
+        };
+        const hold = path.startsWith("/api/admin/") ? readsHeld : null;
+        const asked = hold?.asAsked ? now() : null;
+        await hold?.until;
+        const answered = asked ?? now();
+        if (answered) reads.push({ method, path });
+        return answered;
       }
       const key = `${method} ${path}`;
       sent.push({ method, path, body });
-      await held.get(key);
+      const waits = held.get(key);
+      if (waits?.match(body)) await waits.until;
       const refusal = refusals.get(key)?.shift()
         /* The route takes no change without the theme (themePreferenceUpdateSchema, src/lib/preferences.ts). */
         ?? (key === "PUT /api/preferences" && !body?.theme ? { status: 400, code: "invalid_request", message: "Choose a theme" } : undefined);

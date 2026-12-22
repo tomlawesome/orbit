@@ -78,7 +78,7 @@ const NOTHING = /Orbit couldn’t read [^.]+\. Nothing has changed\./;
 const PARTS = [
   ["Mailbox", "relay", "Mail", ["set up the mailbox", "Not set up"]],
   ["Largest message", "mailLimit", "Mail", ["25 MB"]],
-  ["Document jobs", "operations", "Documents", ["Nothing waiting", "0 documents read"]],
+  ["Document jobs", "operations", "Documents", ["Nothing waiting", "0 jobs done"]],
   ["Largest document", "uploadLimit", "Documents", ["50 MB"]],
   ["Exports kept", "archiveStorage", "Documents", ["6 hours", "2 for each system"]],
   ["Services", "services", "This Orbit", ["All services running", "healthy"]],

@@ -5,7 +5,7 @@
  * block names the issue it came from.
  */
 import { describe, expect, it, vi } from "vitest";
-import { MAILBOX, PASSWORD, SCENES } from "../support/administration-answers.mjs";
+import { MAILBOX, PASSWORD, SCENES, SENDING } from "../support/administration-answers.mjs";
 import { administrationScreen, LAYOUTS } from "../support/administration-screen.mjs";
 
 vi.mock("$lib/backdrops/station.js", () => ({ mountStation: () => () => {} }));
@@ -163,11 +163,12 @@ describe.each(LAYOUTS)("%s", (layout) => {
     });
 
     it("says why the last tests failed as soon as it opens (#1670)", async () => {
-      const s = await open({ probes: {
+      /* Nothing newer than either test says otherwise, so both still stand. */
+      const s = await open({ mailbox: MAILBOX({ health: { ...MAILBOX().health, checkedAt: "2026-12-21T08:30:00.000Z" } }), sending: SENDING({ lastSent: null }), probes: {
         mailbox: { result: "provider_unavailable", at: "2026-12-21T09:00:00.000Z" }, relay: { result: "smtp_unavailable", at: "2026-12-21T09:30:00.000Z" },
       } });
       expect(s.told()).toMatch(/couldn’t be reached|didn’t answer/);
-      expect(s.has("Last sent 41 minutes ago")).toBe(false);
+      expect(s.has("Sending as orbit@harlow.example")).toBe(false);
     });
 
     it("never shows a raw provider answer, and calls nothing a relay (#1626, #1627)", async () => {
