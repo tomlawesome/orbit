@@ -109,14 +109,18 @@ describe.each(LAYOUTS)("%s", (layout) => {
     const s = await open({ ...SCENES.provider, sending: NO_SENDING() }, (orbit) => orbit.refuse(REMOVE, {
       status: 409, code: "mail_not_ready", message: "Set up sending first",
     }));
-    if (s.buttons("remove links…").length) await s.press("remove links…");
-    if (s.fields("Your password").length) {
-      await s.fill("Your password", PASSWORD);
-      await s.press("remove 3 links");
-    }
+    await s.press("remove links…");
+    await s.fill("Your password", PASSWORD);
+    await s.press("remove 3 links");
+    expect(s.orbit.wrote(REMOVE), "the removal was sent, once").toHaveLength(1);
+    expect(s.orbit.wrote(REMOVE)[0]).toMatchObject({ issuer: PROVIDER, currentPassword: PASSWORD });
     expect(s.has("removed at")).toBe(false);
-    const ways = s.all("button, a[href]").filter((el) => /\bmail\b/i.test(s.text(el)) && !el.closest("nav, [aria-label='Needs you']"));
-    expect(ways.length).toBeGreaterThan(0);
+    const says = s.all("p").filter((el) => s.has("Nothing was removed.", el));
+    expect(says, "the refusal is told").toHaveLength(1);
+    expect(s.has("Orbit can’t email them a way in until sending works", says[0])).toBe(true);
+    await s.press("Set up mail first", says[0]);
+    expect(s.all("h2").map((h) => s.text(h)), "the way leads to Mail").toContain("Mail");
+    expect(s.orbit.wrote(REMOVE)).toHaveLength(1);
   });
 
   it("a wrong password is told and removes nothing", async () => {

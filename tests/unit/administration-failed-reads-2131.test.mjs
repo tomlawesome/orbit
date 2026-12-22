@@ -5,10 +5,11 @@
  * failure is told apart from the first.
  */
 import { describe, expect, it, vi } from "vitest";
+import { mountStation } from "$lib/backdrops/station.js";
 import { READ_KEYS } from "../support/administration-answers.mjs";
 import { administrationScreen, LAYOUTS } from "../support/administration-screen.mjs";
 
-vi.mock("$lib/backdrops/station.js", () => ({ mountStation: () => () => {} }));
+vi.mock("$lib/backdrops/station.js", () => ({ mountStation: vi.fn(() => () => {}) }));
 const screen = administrationScreen("failed-reads");
 
 const OWN = [
@@ -18,6 +19,17 @@ const OWN = [
 
 describe.each(LAYOUTS)("%s", (layout) => {
   const phone = layout === "phone";
+
+  it("hands the backdrop the crew it counted, and nothing, not a crew of 0, when the people could not be read (T-W4)", async () => {
+    const facts = () => /** @type {any} */ (vi.mocked(mountStation).mock.calls.at(-1)?.[1])?.facts;
+    vi.mocked(mountStation).mockClear();
+    await screen.open({ phone });
+    expect(facts()).toMatchObject({ crew: 5 });
+    vi.mocked(mountStation).mockClear();
+    await screen.open({ phone, before: (orbit) => orbit.fails("users") });
+    expect(vi.mocked(mountStation)).toHaveBeenCalledTimes(1);
+    expect(facts().crew).toBeNull();
+  });
 
   it.each(OWN)("%s says it can't be shown, and offers nothing it cannot know", async (section, key, title, why, absent) => {
     const s = await screen.open({ phone, before: (orbit) => orbit.fails(key) });

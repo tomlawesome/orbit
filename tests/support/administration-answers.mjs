@@ -157,6 +157,8 @@ const REST = () => ({
   sendError: null,
   /** Who the removal of the provider's links could not mail. @type {string[]} */
   unmailed: [],
+  /** Whether the sign-in provider takes a step-up start and says where to go (otherwise it cannot be reached). */
+  handover: false,
 });
 /** @typedef {ReturnType<typeof REST>} Orbit */
 
@@ -335,6 +337,7 @@ export function administrationOrbit(over = {}) {
       state.jobs = state.jobs.map((each) => (path.endsWith(each.id) ? { ...each, status: "pending", updatedAt: NOW } : each));
       return { ok: true };
     }
+    if (key === "POST /api/auth/step-up/start" && state.handover) return { location: "https://id.harlow.example/authorize?step-up" };
     if (key === "POST /api/admin/contact") { state.contact = { ...state.contact, address: body.address ?? null, version: 2 }; return { contact: state.contact }; }
     if (key === "POST /api/admin/upload-limit") { setLimit(limits.upload, body); return { uploadLimit: limits.upload }; }
     if (key === "POST /api/admin/mail-limit") { setLimit(limits.mail, body); return { mailLimit: limits.mail }; }

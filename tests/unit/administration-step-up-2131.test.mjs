@@ -5,7 +5,7 @@
  * #1959, carried into the redesigned screen of #2131). The proof is good for
  * one send, is never mistaken for a password, and is spent once.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { NOW } from "../support/administration-answers.mjs";
 import { administrationScreen, LAYOUTS } from "../support/administration-screen.mjs";
 
@@ -37,13 +37,15 @@ describe.each(LAYOUTS)("%s", (layout) => {
     expect(sessionStorage.getItem(DRAFT)).toBeNull();
   });
 
-  it.each(ERRANDS)("%s: a refused send never says it was a wrong password, and the next press proves again before it sends", async (intent, draft, _who, submit, key) => {
+  it.each(ERRANDS)("%s: a refused send never says it was a wrong password, and the next press asks the provider for a new proof before it sends", async (intent, draft, _who, submit, key) => {
     const s = await back(intent, draft, { before: (orbit) => orbit.refuse(key, REFUSED) });
     await s.press(submit);
     expect(s.orbit.wrote(key)).toHaveLength(1);
+    expect(s.orbit.wrote(START), "the proof that came back is used, not asked for again").toEqual([]);
     expect(s.told()).not.toContain("that isn't your current password");
     expect(s.told()).toContain(REFUSED.message);
-    if (s.buttons(submit).length) await s.press(submit);
+    await s.press(submit);
+    expect(s.orbit.wrote(START), "the spent proof is not reused: the provider is asked again").toEqual([expect.objectContaining({ intent })]);
     expect(s.orbit.wrote(key), "nothing more is sent on a spent proof").toHaveLength(1);
   });
 
@@ -54,6 +56,40 @@ describe.each(LAYOUTS)("%s", (layout) => {
     expect(s.orbit.wrote(START)).toEqual([expect.objectContaining({ intent: "setup_link_issue" })]);
     expect(s.orbit.wrote("POST /api/admin/users/u-emma/setup-link")).toEqual([]);
     expect(sessionStorage.getItem(DRAFT), "the provider could not be reached, so nothing is left behind").toBeNull();
+  });
+
+  describe("on the way to the provider (the challenge step as it runs)", () => {
+    afterEach(() => { vi.restoreAllMocks(); });
+    const handedOver = [];
+    const leave = () => {
+      handedOver.length = 0;
+      vi.spyOn(window.location, "assign").mockImplementation((to) => { handedOver.push(String(to)); });
+    };
+    const kept = () => JSON.parse(sessionStorage.getItem(DRAFT) ?? "null");
+
+    it("a setup link: the errand and the person are kept before leaving", async () => {
+      leave();
+      const s = await screen.open({ phone, scene: { hasPassword: false, handover: true } });
+      await s.press("Send a new setup link", await s.person("Emma Harlow"));
+      expect(s.orbit.wrote(START)).toEqual([expect.objectContaining({ intent: "setup_link_issue" })]);
+      expect(handedOver, "it left for the provider").toHaveLength(1);
+      expect(kept()).toEqual({ intent: "setup_link_issue", at: expect.any(Number), resend: { personId: "u-emma", days: expect.any(Number) } });
+      expect(s.orbit.wrote("POST /api/admin/users/u-emma/setup-link")).toEqual([]);
+    });
+
+    it("an invite sent on a spent proof: the errand and the typed person are kept before leaving again", async () => {
+      leave();
+      const [intent, draft, , submit, key] = ERRANDS[3];
+      const s = await back(intent, draft, { scene: { hasPassword: false, handover: true }, before: (orbit) => orbit.refuse(key, REFUSED) });
+      await s.press(submit);
+      expect(s.orbit.wrote(START)).toEqual([]);
+      await s.fill("Their name", "Newcomer Harlow Jr");
+      await s.press(submit);
+      expect(s.orbit.wrote(START)).toEqual([expect.objectContaining({ intent })]);
+      expect(handedOver, "it left for the provider").toHaveLength(1);
+      expect(kept()).toEqual({ intent, at: expect.any(Number), local: { email: "newcomer@harlow.example", displayName: "Newcomer Harlow Jr", expiresInDays: 5 } });
+      expect(s.orbit.wrote(key)).toHaveLength(1);
+    });
   });
 
   it("a return for a different errand fills nothing in, and drops what was kept", async () => {

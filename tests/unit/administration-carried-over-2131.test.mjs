@@ -162,13 +162,35 @@ describe.each(LAYOUTS)("%s", (layout) => {
       expect(s.told()).not.toMatch(/tagged mail/i);
     });
 
-    it("says why the last tests failed as soon as it opens (#1670)", async () => {
-      /* Nothing newer than either test says otherwise, so both still stand. */
+    /** The block under a heading of the Mail section. @param {any} s @param {string} name */
+    const blockOf = (s, name) => {
+      const heading = s.all("h3").find((h) => s.text(h) === name);
+      if (!heading?.parentElement) throw new Error(`no “${name}” block in: ${s.text()}`);
+      return heading.parentElement;
+    };
+
+    it("says why the last tests failed as soon as it opens, each in its own block (#1670)", async () => {
+      /* Nothing newer than either test says otherwise, so both still stand. Two different answers, so one block cannot borrow the other's. */
       const s = await open({ mailbox: MAILBOX({ health: { ...MAILBOX().health, checkedAt: "2026-12-21T08:30:00.000Z" } }), sending: SENDING({ lastSent: null }), probes: {
-        mailbox: { result: "provider_unavailable", at: "2026-12-21T09:00:00.000Z" }, relay: { result: "smtp_unavailable", at: "2026-12-21T09:30:00.000Z" },
+        mailbox: { result: "provider_unavailable", at: "2026-12-21T09:00:00.000Z" }, relay: { result: "smtp_rejected", at: "2026-12-21T09:30:00.000Z" },
       } });
-      expect(s.told()).toMatch(/couldn’t be reached|didn’t answer/);
+      const mailbox = blockOf(s, "Mailbox"), sending = blockOf(s, "Sending");
+      expect(s.has("Stopped at 09:00. The mail server couldn’t be reached.", mailbox)).toBe(true);
+      expect(s.has("refused the password", mailbox)).toBe(false);
+      expect(s.has("Stopped at 09:30. The mail server refused the password.", sending)).toBe(true);
+      expect(s.has("couldn’t be reached", sending)).toBe(false);
       expect(s.has("Sending as orbit@harlow.example")).toBe(false);
+    });
+
+    it("with no stored answer, no failure line shows on open (#1670)", async () => {
+      const s = await open({ probes: { mailbox: null, relay: null } });
+      for (const name of ["Mailbox", "Sending"]) {
+        const block = blockOf(s, name);
+        expect(s.has("Stopped", block), `${name}: ${s.text(block)}`).toBe(false);
+        expect(s.has("couldn’t be reached", block), name).toBe(false);
+        expect(s.has("refused the password", block), name).toBe(false);
+        expect(s.has("The last check failed", block), name).toBe(false);
+      }
     });
 
     it("never shows a raw provider answer, and calls nothing a relay (#1626, #1627)", async () => {
@@ -205,6 +227,14 @@ describe.each(LAYOUTS)("%s", (layout) => {
 
     it("says none are waiting, and how many are", async () => {
       expect((await jobs({ previewsPending: 0 })).text()).toMatch(/Page previews: [^.]*\bnone\b/);
+    });
+
+    it("a health answer with no figures at all draws no previews line (UT-W2)", async () => {
+      const s = await screen.open({ phone, scene: { previews: {} } });
+      await s.section("Documents");
+      await s.press("Recent jobs");
+      expect(s.has("The 25 most recent are kept.")).toBe(true);
+      expect(s.text()).not.toMatch(/Page previews:|not yet drawn|waiting is unknown|none waiting/);
     });
 
     it("figures the server did not have are never shown as none or 0", async () => {

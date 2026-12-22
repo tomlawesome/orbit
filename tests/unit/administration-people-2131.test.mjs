@@ -135,6 +135,17 @@ describe.each(LAYOUTS)("opening one person, on the %s", (layout) => {
     expect(s.has("joined yet", await s.person("Emma Harlow"))).toBe(false);
   });
 
+  it("the primary administrator's card, when it is not yours, offers no admin access to change, and still offers Disable (UT-W4)", async () => {
+    const users = FIVE().map((one) => (one.id === "u-emma" ? { ...one, isInstanceAdmin: true, isPrimaryAdministrator: true }
+      : one.id === "u-fixture" ? { ...one, isPrimaryAdministrator: false } : one));
+    const s = await screen.open({ phone, scene: { users } });
+    const card = await s.person("Emma Harlow");
+    expect(s.has("emma@harlow.example · primary admin", card)).toBe(true);
+    expect(s.buttons(GIVE, card)).toEqual([]);
+    expect(s.buttons(REMOVE, card)).toEqual([]);
+    expect(actions(s, card)).toEqual([PLACE, ADDRESS, LINK, DISABLE]);
+  });
+
   it("your own card has your address and nothing that could lock Orbit out", async () => {
     const s = await screen.open({ phone });
     const card = await s.person("Ned Harlow");
