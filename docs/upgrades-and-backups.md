@@ -317,7 +317,7 @@ may list it as left over from an unfinished install and plan to put that
 install's files back; that step fails without changing anything.
 
 If restore.sh says outgoing mail is not set up, enter the SMTP password
-again in Administration > Mail. A backup taken before the update that moved
+again in Administration → Mail, under Sending. A backup taken before the update that moved
 that password into Orbit's Mail settings does not hold it, and the copy on
 the server was deleted then.
 
