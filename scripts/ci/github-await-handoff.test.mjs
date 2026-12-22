@@ -117,13 +117,18 @@ function curlWithoutRetryPause(dir) {
 }
 const REAL_CURL = execFileSync("sh", ["-c", "command -v curl"], { encoding: "utf8" }).trim();
 
-async function run({ extra = {}, token = FAKE_TOKEN } = {}) {
+async function run({ extra = {}, token = FAKE_TOKEN, cwd = null, brokenGit = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "handoff-await-"));
   const output = join(dir, "github-output");
   writeFileSync(output, "");
   const evidenceDir = join(dir, "evidence");
+  const bin = curlWithoutRetryPause(dir);
+  // A git that fails every call, for "git cannot answer".
+  if (brokenGit) {
+    writeFileSync(join(bin, "git"), "#!/bin/sh\necho 'fatal: stub git failure' >&2\nexit 128\n", { mode: 0o755 });
+  }
   const env = {
-      PATH: `${curlWithoutRetryPause(dir)}:${process.env.PATH}`,
+      PATH: `${bin}:${process.env.PATH}`,
       REAL_CURL,
       GITHUB_API_URL: fake.apiUrl,
       GITHUB_HANDOFF_REPO: fake.repository,
@@ -140,7 +145,7 @@ async function run({ extra = {}, token = FAKE_TOKEN } = {}) {
       ...extra,
   };
   for (const [key, value] of Object.entries(env)) if (value === null) delete env[key];
-  const result = await runScript(SCRIPT, env, { cwd: dir });
+  const result = await runScript(SCRIPT, env, { cwd: cwd ?? dir });
   const outputs = Object.fromEntries(
     readFileSync(output, "utf8")
       .split("\n")
@@ -577,5 +582,189 @@ describe("github-await-handoff.sh, a flaky GitHub (#1848 SEC-D-S4)", () => {
     const result = await run();
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("refusing to pick one");
+  });
+});
+
+/*
+ * #2127/#2128 (item 2): GitLab may say "nothing to publish" for a commit it
+ * found already published: a file already-published.json in the handoff,
+ * holding {"commit", "alreadyPublished": true}. Only with
+ * ORBIT_ALLOW_ALREADY_PUBLISHED=1 does this script look for it. Listed, and
+ * checked like any other file, and with this commit a merge of exactly two
+ * parents in the local checkout whose second parent has its tree, the script
+ * writes only already_published=true to the outputs and exits 0. Any failed
+ * check, or git failing, is a refusal with no output. Not listed: as before.
+ */
+describe("github-await-handoff.sh, an already published commit (#2127, #2128)", () => {
+  const FILE = "already-published.json";
+  const GIT_ENV = {
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.test",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.test",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_SYSTEM: "/dev/null",
+  };
+  const git = (cwd, ...args) => execFileSync("/usr/bin/git", args, { cwd, env: { ...process.env, ...GIT_ENV }, encoding: "utf8" }).trim();
+
+  // A checkout whose HEAD is a commit with the given parents. X is the tree of
+  // the tip, Y the tree of the base; HEAD always has tree X.
+  //   both:        both parents have X (an empty back-merge)
+  //   second-only: the first parent has Y (a merged hotfix)
+  //   first-only:  the second parent has Y
+  function checkout(shape) {
+    const dir = mkdtempSync(join(tmpdir(), "handoff-await-git-"));
+    git(dir, "init", "-q", "-b", "preview");
+    writeFileSync(join(dir, "app.txt"), "base\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-q", "-m", "base");
+    const base = git(dir, "rev-parse", "HEAD");
+    writeFileSync(join(dir, "app.txt"), "fixed\n");
+    git(dir, "commit", "-q", "-am", "tip");
+    const tip = git(dir, "rev-parse", "HEAD");
+    const x = `${tip}^{tree}`;
+    const commitTree = (...parents) => git(dir, "commit-tree", x, ...parents.flatMap((parent) => ["-p", parent]), "-m", "head");
+    const twin = git(dir, "commit-tree", x, "-p", base, "-m", "twin");
+    const parents = {
+      both: [tip, twin],
+      "second-only": [base, tip],
+      "first-only": [tip, base],
+      "one-parent": [tip],
+      three: [tip, twin, base],
+    }[shape];
+    const head = commitTree(...parents);
+    git(dir, "reset", "-q", "--hard", head);
+    return { dir, head };
+  }
+
+  // Stages the handoff of `commit`: handoff-complete.json lists `entries` for
+  // the files in `files` (default: the already-published file once).
+  function stageAlready(commit, { content = { commit, alreadyPublished: true }, copies = 1, lie = {}, withFile = true } = {}) {
+    const body = Buffer.from(JSON.stringify(content));
+    const release = fake.addRelease({ tag_name: `handoff-${commit}`, draft: false });
+    if (withFile) fake.addAsset(release, FILE, body);
+    const entry = { name: FILE, sha256: lie.sha256 ?? sha256(body), size: lie.size ?? body.length };
+    fake.addAsset(
+      release,
+      "handoff-complete.json",
+      JSON.stringify({ commit, pipelineUrl: "https://gitlab.example/ai/orbit/-/pipelines/284", assets: withFile ? Array(copies).fill(entry) : [] }),
+    );
+    return release;
+  }
+
+  const allow = { ORBIT_ALLOW_ALREADY_PUBLISHED: "1" };
+  const go = (repo, options = {}) => run({ cwd: repo.dir, ...options, extra: { ORBIT_COMMIT: repo.head, ...allow, ...options.extra } });
+
+  it.each(["both", "second-only"])("listed and a merge whose second parent has its tree (%s): exit 0, only already_published=true", async (shape) => {
+    const repo = checkout(shape);
+    stageAlready(repo.head);
+    const result = await go(repo);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.rawOutput).toBe("already_published=true\n");
+    // One line says why nothing is published, and nothing of the evidence is fetched.
+    expect(result.stdout.trim().split("\n").filter((line) => !line.startsWith("Found ")).length).toBeGreaterThanOrEqual(1);
+    expect(downloaded("gitlab-tested-image.json")).toBe(false);
+    expect(fake.mutations()).toEqual([]);
+  });
+
+  it("listed, but the checkout has no .git history to answer: refuses with no output", async () => {
+    const repo = checkout("both");
+    stageAlready(repo.head);
+    const result = await go(repo, { cwd: mkdtempSync(join(tmpdir(), "handoff-await-nogit-")) });
+    expect(result.status).not.toBe(0);
+    expect(result.rawOutput).toBe("");
+  });
+
+  it.each([
+    ["only the first parent has its tree", "first-only"],
+    ["the commit has one parent", "one-parent"],
+    ["the commit has three parents", "three"],
+  ])("listed, but %s: refuses with no output", async (_name, shape) => {
+    const repo = checkout(shape);
+    stageAlready(repo.head);
+    const result = await go(repo);
+    expect(result.status).not.toBe(0);
+    expect(result.rawOutput).toBe("");
+  });
+
+  it("listed, but git fails: refuses with no output", async () => {
+    const repo = checkout("both");
+    stageAlready(repo.head);
+    const result = await go(repo, { brokenGit: true });
+    expect(result.status).not.toBe(0);
+    expect(result.rawOutput).toBe("");
+  });
+
+  it.each([
+    ["names another commit", { content: { commit: "d".repeat(40), alreadyPublished: true } }],
+    ["has alreadyPublished false", { content: { commit: null, alreadyPublished: false } }],
+    ["has alreadyPublished as a string", { content: { commit: null, alreadyPublished: "true" } }],
+    ["has no alreadyPublished", { content: { commit: null } }],
+    ["has a sha256 that is not the file's", { lie: { sha256: "0".repeat(64) } }],
+    ["has a sha256 that is not a sha256", { lie: { sha256: "xyz" } }],
+    ["has another size than the file's", { lie: { size: 3 } }],
+    ["is listed twice", { copies: 2 }],
+    ["is listed but not on the release", { withFileOnRelease: false }],
+  ])("a file that %s: refuses with no output", async (_name, options) => {
+    const repo = checkout("both");
+    const { withFileOnRelease, ...rest } = options;
+    const content = rest.content && { ...rest.content, ...(rest.content.commit === null ? { commit: repo.head } : {}) };
+    const release = stageAlready(repo.head, { ...rest, ...(content ? { content } : {}) });
+    if (withFileOnRelease === false) release.assets = release.assets.filter((asset) => asset.name !== FILE);
+    const result = await go(repo);
+    expect(result.status).not.toBe(0);
+    expect(result.rawOutput).toBe("");
+    expect(result.rawOutput).not.toContain("already_published");
+  });
+
+  it("not listed: nothing changes, the handoff is judged as before and already_published is not written", async () => {
+    const repo = checkout("both");
+    // GitLab sent no word: the handoff lists no evidence either, so it is refused as today.
+    stageAlready(repo.head, { withFile: false });
+    const result = await go(repo);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("gitlab-tested-image.json");
+    expect(result.rawOutput).not.toContain("already_published");
+  });
+
+  it("not listed, and a normal handoff for the same checkout: published as before, with no already_published", async () => {
+    const repo = checkout("both");
+    stage({ files: defaultFiles(evidenceFor({ commit: repo.head })), completeCommit: repo.head, tag: `handoff-${repo.head}` });
+    const result = await go(repo);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.outputs.digest).toBe(DIGEST);
+    expect(result.outputs).not.toHaveProperty("already_published");
+  });
+
+  it("no handoff yet: waits, then gives up, and writes nothing", async () => {
+    const repo = checkout("both");
+    const result = await go(repo, { extra: { ORBIT_WAIT_MINUTES: "0" } });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("gave up after 0 minutes");
+    expect(result.rawOutput).toBe("");
+  });
+
+  it("a failed read of GitHub is never taken as nothing to publish", async () => {
+    const repo = checkout("both");
+    stageAlready(repo.head);
+    fake.failWhen = (record) => (record.method === "GET" ? 500 : undefined);
+    const result = await go(repo, { extra: { ORBIT_WAIT_MINUTES: "0" } });
+    expect(result.status).not.toBe(0);
+    expect(result.rawOutput).toBe("");
+  });
+
+  it("without ORBIT_ALLOW_ALREADY_PUBLISHED=1 the file is ignored and the normal refusal stands", async () => {
+    const repo = checkout("both");
+    stageAlready(repo.head);
+    const result = await run({ cwd: repo.dir, extra: { ORBIT_COMMIT: repo.head, ORBIT_ALLOW_ALREADY_PUBLISHED: null } });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("gitlab-tested-image.json");
+    expect(result.rawOutput).toBe("");
+    expect(downloaded(FILE)).toBe(false);
+    for (const value of ["0", "", "true"]) {
+      const other = await run({ cwd: repo.dir, extra: { ORBIT_COMMIT: repo.head, ORBIT_ALLOW_ALREADY_PUBLISHED: value } });
+      expect(other.status, `ORBIT_ALLOW_ALREADY_PUBLISHED=${value}`).not.toBe(0);
+      expect(other.rawOutput).toBe("");
+    }
   });
 });

@@ -319,6 +319,64 @@ describe("publish-from-gitlab workflow", () => {
 
 // The handoff reader's behaviour is tested against a fake GitHub in
 // scripts/ci/github-await-handoff.test.mjs; these pin the shared shape.
+/*
+ * #2127/#2128 (item 2): GitLab may tell GitHub that a commit is already
+ * published (empty back-merge, promoted hotfix). Only the wait job allows the
+ * script to hear it, and it checks out both parents so the script can compare
+ * trees. `publish` runs only when the wait job's already_published output is
+ * not "true"; verify_bootstrap follows publish with success(), so it does not
+ * run either and the run ends green with nothing written to GHCR.
+ */
+describe("publish-from-gitlab workflow, a commit GitLab says is already published (#2127, #2128)", () => {
+  const uncommented = (text) => text.split("\n").filter((line) => !/^\s*#/u.test(line)).join("\n");
+
+  it("only the wait job sets ORBIT_ALLOW_ALREADY_PUBLISHED, and to 1", () => {
+    const { jobs, wait } = split();
+    expect(wait.text).toMatch(/\n\s+ORBIT_ALLOW_ALREADY_PUBLISHED:\s*["']?1["']?\s*\n/u);
+    expect(uncommented(workflow).match(/ORBIT_ALLOW_ALREADY_PUBLISHED/gu)).toHaveLength(1);
+    for (const job of jobs.filter((other) => other.name !== wait.name)) {
+      expect(job.text, job.name).not.toContain("ORBIT_ALLOW_ALREADY_PUBLISHED");
+    }
+  });
+
+  it("the wait job checks out both parents of the merge commit (fetch-depth: 2)", () => {
+    const { wait } = split();
+    expect(wait.text).toMatch(/uses: actions\/checkout@[\s\S]*?\n\s+fetch-depth:\s*2\s*\n/u);
+  });
+
+  it("the wait job has an already_published output, taken from the step that runs the await script", () => {
+    const { wait } = split();
+    const output = /\n    outputs:\n(?:      .*\n)*?      already_published: \$\{\{ steps\.([\w-]+)\.outputs\.already_published \}\}/u.exec(wait.text);
+    expect(output, "a job output already_published").not.toBeNull();
+    const step = new RegExp(`id: ${output[1]}\\n(?:.*\\n)*?.*bash scripts/ci/github-await-handoff\\.sh`, "u");
+    expect(wait.text).toMatch(step);
+  });
+
+  it("publish runs only when that output is not 'true', and still needs the wait job", () => {
+    const { wait, locked } = split();
+    expect(needsOf(locked)).toContain(wait.name);
+    const condition = /\n    if: ([^\n]*)\n/u.exec(`${locked.text}\n`);
+    expect(condition, "an if: on the publish job").not.toBeNull();
+    expect(condition[1]).toContain(`needs.${wait.name}.outputs.already_published`);
+    expect(condition[1]).toMatch(/!= ?'true'|!\(.*== ?'true'.*\)/u);
+  });
+
+  it("verify_bootstrap needs publish and runs only after a success of it, so it does not run when publish is skipped", () => {
+    const { locked, verify } = split();
+    expect(needsOf(verify)).toContain(locked.name);
+    expect(verify.text).toMatch(/\n    if: success\(\) && /u);
+  });
+
+  it("nothing on GHCR is written outside the publish job", () => {
+    const { jobs, wait, locked } = split();
+    for (const job of jobs.filter((other) => other.name !== locked.name)) {
+      expect(job.text, job.name).not.toContain("crane copy");
+      expect(job.text, job.name).not.toContain("packages: write");
+    }
+    expect(wait.text).not.toContain("packages: write");
+  });
+});
+
 describe("github-await-handoff.sh", () => {
   it("waits out a missing handoff with a retry hint at the deadline", () => {
     expect(awaitScript).toContain("gave up after ${wait_minutes} minutes");
