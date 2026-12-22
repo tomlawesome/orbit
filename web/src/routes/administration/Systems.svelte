@@ -27,7 +27,7 @@
 
   /** What the way to the sign-in provider carries. */
   const held = () => ({ systemName: s.draft.name ?? "", systemOwner: s.draft.owner ?? "" });
-  const openNew = () => s.openProven("system_create", "newsys", { name: "", owner: people[0]?.id ?? "" }, PLACE, { systemName: "", systemOwner: "" });
+  const openNew = () => s.openProven("system_create", "newsys", { name: "", owner: inOrder(people, view.user?.id)[0]?.id ?? "" }, PLACE, { systemName: "", systemOwner: "" });
   const make = () => {
     const { name, owner, password } = s.draft;
     return s.send("system_create", "newsys", PLACE, held(), (card, _say, quiet) => makeSystem(name, { id: owner }, password, {
