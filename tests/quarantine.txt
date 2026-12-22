@@ -9,4 +9,4 @@
 tests/e2e/v19-upload-limit.spec.ts 1 #2012,#2135 2027-01-05 reviewed 2026-12-22: known fault, the card can show the old limit after a save; its fix goes in with the new administration screen (#2131)
 web/tests/rig/local-sign-in.spec.js 3 #1962,#2008,#2047,#2135 2027-01-05 reviewed 2026-12-22: no failure in CI since 9 December, but one helper fix has not landed and one cause is unknown
 web/tests/rig/sign-out-descent.spec.js 1 #2006,#2135 2027-01-05 reviewed 2026-12-22: cause fixed, five clean CI runs; lifted once repeat runs pass
-web/tests/fidelity/screens.spec.js 1 #2125 2027-01-05 one check (administration baseline) out of date since that screen changed; its rework is #2131
+web/tests/fidelity/screens.spec.js 1 #2125 2027-01-05 no check is quarantined here now (administration was re-baselined in #2131); the tag stays in the helper

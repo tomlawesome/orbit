@@ -690,7 +690,7 @@ const SCREENS = [
   {
     name: "administration",
     path: "/administration",
-    /* owned (owner 27a, 2026-11-19): approved as built after per-person actions (#1869); no longer compared with its mock-up (#1917). */
+    /* owned (owner 27a, 2026-11-19): approved as built after per-person actions (#1869); no longer compared with its mock-up (#1917). Moved on purpose: the rebuilt administration screen, ratified by the owner and reviewed against the redesign (#2131); the baseline is the approved build. */
     stage: "owned",
     /*
      * The living station backdrop (#472/#475, §14), ratified 2026-09-02,
@@ -709,11 +709,10 @@ const SCREENS = [
      * on both sides, and both are photographed in it.
      */
     reducedMotion: "reduce",
-    /* Settled once mission control has people and systems (client-side data)
+    /* Settled once the screen's first section is drawn (client-side data)
        and the station has flown a pass into the window. */
     settle: () =>
-      Boolean(document.querySelector(".person"))
-      && Boolean(document.querySelector(".system svg"))
+      Boolean(document.querySelector("[data-administration] .ad-panel"))
       && Boolean(document.querySelector(".station .att")),
     /* The sheet's own scaffolding: the demos rail (re-roll, freeze, the seed
        tag it carries) and the footer naming the proposal. */
@@ -1374,9 +1373,10 @@ async function captureAppOnce(page, screen) {
   return png;
 }
 
-// Out of date since these screens changed on purpose (2026-12-09..11); quarantined
-// for v0.3.11 (owner 95a, #2125): they run and report but do not block.
-const QUARANTINED = new Set(["administration baseline"]);
+// No fidelity check is quarantined now: administration was re-baselined with its
+// rework (#2131). A check goes here, named "<screen> mockup" or "<screen> baseline",
+// only with a line in tests/quarantine.txt (owner 95a, #2125).
+const QUARANTINED = new Set([]);
 /** @param {string} name @param {"mockup" | "baseline"} kind */
 const quarantine = (name, kind) => (QUARANTINED.has(`${name} ${kind}`) ? { tag: "@quarantine" } : {});
 
