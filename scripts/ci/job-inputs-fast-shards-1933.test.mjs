@@ -11,11 +11,33 @@ import { denyGlobs, jobNames, readConfig, shardNames, selects, definitionCoversP
 const raw = JSON.parse(readFileSync(new URL("./job-inputs.json", import.meta.url), "utf8"));
 const config = readConfig();
 
-describe("job-inputs for the sharded fast job (#1933)", () => {
-  it("declares fast with 5 shards", () => {
-    expect(raw.jobs.fast.shards).toBe(5);
-    expect(raw.jobs.fast.deny).toEqual(["@source_only"]);
-    expect(shardNames(config, "fast")).toEqual(["fast 1/5", "fast 2/5", "fast 3/5", "fast 4/5", "fast 5/5"]);
+// #2128: `fast` and its five shards are the node chunk jobs in ci/chunks-jobs.yml.
+// "fast has 5 shards" (and its @source_only deny-list, a job-inputs entry the chunk
+// jobs do not have) has no home: chunks forbid `parallel:`. The matching properties
+// of the new design are below.
+describe("the node chunks in place of the sharded fast job (#1933, #2128)", () => {
+  const chunkText = readFileSync(new URL("../../ci/chunks-jobs.yml", import.meta.url), "utf8");
+  const pipelineText = readFileSync(new URL("../../.gitlab-ci.yml", import.meta.url), "utf8");
+  const headers = [...chunkText.matchAll(/^"(test:[^"]+)":\s*$/gmu)];
+  const jobs = headers.map((match, index) => ({
+    name: match[1],
+    body: chunkText.slice(match.index, index + 1 < headers.length ? headers[index + 1].index : chunkText.length),
+  }));
+
+  it("has no chunk job that uses parallel:, and fast is no job-inputs entry", () => {
+    expect(jobs.length).toBeGreaterThan(20);
+    expect(chunkText.split("\n").filter((line) => /^\s*parallel:/u.test(line))).toEqual([]);
+    expect(raw.jobs.fast).toBeUndefined();
+    expect(jobNames(config)).not.toContain("fast");
+  });
+
+  it("makes fast_coverage need every coverage-writing chunk, and only those", () => {
+    const writers = jobs.filter(({ body }) => /CHUNK_COVERAGE: "true"/u.test(body)).map(({ name }) => name).sort();
+    expect(writers.length).toBeGreaterThan(10);
+    const block = /^fast_coverage:\n((?:[ \t].*\n|\n)*)/mu.exec(pipelineText)[1];
+    const needed = [...block.matchAll(/^ {4}- job: "(test:[^"]+)"/gmu)].map((match) => match[1]).sort();
+    expect(needed).toEqual(writers);
+    expect(block).toContain(`CHUNK_COVERAGE_BLOBS: "${writers.length}"`);
   });
 
   it("declares fast_coverage as a candidate, one job, denying @source_only but taking back the floors", () => {
@@ -31,8 +53,8 @@ describe("job-inputs for the sharded fast job (#1933)", () => {
     expect(denied("docs/readme.md")).toBe(true);
   });
 
-  it("does not make a CI definition edit stand for fast_coverage (same as fast)", () => {
-    expect(definitionCoversPipeline(config, "fast_coverage")).toBe(definitionCoversPipeline(config, "fast"));
+  it("does not make a CI definition edit stand for fast_coverage (same as fast_checks, its sibling)", () => {
+    expect(definitionCoversPipeline(config, "fast_coverage")).toBe(definitionCoversPipeline(config, "fast_checks"));
     expect(definitionCoversPipeline(config, "fast_coverage")).toBe(false);
   });
 });

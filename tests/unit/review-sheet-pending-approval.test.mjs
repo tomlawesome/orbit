@@ -132,6 +132,7 @@ const settle = async () => { await vi.advanceTimersByTimeAsync(400); };
  * @param {Record<string, unknown>} [props] the props themselves; pass a reactive proxy to change them after mounting
  */
 async function openSheet(passProp = reported, onsave = async () => true, props = { open: true }) {
+  // chunk-inputs: web/src/lib/pocket/ReviewSheet.svelte pnpm-lock.yaml
   const { mount, unmount } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   const { default: ReviewSheet } = await import(/* @vite-ignore */ compiledSheet);
   Object.assign(props, {

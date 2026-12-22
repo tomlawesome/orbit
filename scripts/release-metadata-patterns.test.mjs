@@ -68,6 +68,7 @@ function shellMatches(name, value) {
 }
 
 async function moduleMatches(name, value) {
+  // chunk-inputs: scripts/release-metadata-patterns.mjs
   const loaded = await import(pathToFileURL(moduleFile).href);
   const pattern = loaded[name];
   if (pattern === undefined) {

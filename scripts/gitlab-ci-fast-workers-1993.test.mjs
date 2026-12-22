@@ -18,8 +18,30 @@ const gitlabCi = readFileSync(new URL("../.gitlab-ci.yml", import.meta.url), "ut
 const qualityStrategy = readFileSync(new URL("../docs/quality-strategy.md", import.meta.url), "utf8");
 const testingDoc = readFileSync(new URL("../docs/testing.md", import.meta.url), "utf8");
 
-const blocks = jobBlocks(gitlabCi);
-const fast = blocks.get("fast");
+// #2128: `fast` is the node chunk jobs, and the docker half of the old `fast_docker` run is
+// the docker chunk, in ci/chunks-jobs.yml. The kinds share `.chunk` (stage, tags, timeout,
+// variables) and set one cap, CHUNK_TEST_WORKERS, in the file's own top-level `variables:`.
+const chunksCi = readFileSync(new URL("../ci/chunks-jobs.yml", import.meta.url), "utf8");
+const blocks = jobBlocks(`${gitlabCi}\n${chunksCi}`);
+const fast = blocks.get(".chunk");
+const chunkVariables = blocks.get("variables");
+// The two chunk kinds that run Vitest workers, and their runner-script anchors.
+const capped = [
+  { kind: ".chunk_node", runner: "node_run" },
+  { kind: ".chunk_docker", runner: "docker_run" },
+];
+// The lines of a chunk script anchor (`  node_run: &chunk_node_run`) as written.
+function runnerLines(anchor) {
+  const lines = blocks.get(".chunk_scripts").split("\n");
+  const start = lines.findIndex((line) => new RegExp(`^ {2}${anchor}:`, "u").test(line));
+  expect(start, `no ${anchor} in .chunk_scripts`).toBeGreaterThan(-1);
+  const body = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^ {2}\S/u.test(line)) break;
+    body.push(line);
+  }
+  return body;
+}
 
 // The lines of a section of a block: those after a `  key:` line at two
 // spaces, up to the next two-space key (or the end of the block).
@@ -70,9 +92,9 @@ function laneTags(name, seen = new Set()) {
   return null;
 }
 
-function jobLaneTags() {
-  const tags = laneTags("fast") ?? tagsOf(blocks.get("default") ?? "");
-  expect(tags?.length, "the fast job has no tags of its own and .gitlab-ci.yml has no `default:` tags").toBeGreaterThan(0);
+function jobLaneTags(kind) {
+  const tags = laneTags(kind) ?? tagsOf(blocks.get("default") ?? "");
+  expect(tags?.length, `${kind} has no tags of its own and no \`default:\` tags`).toBeGreaterThan(0);
   return tags;
 }
 
@@ -88,67 +110,73 @@ function laneCpus(tag) {
   return Number(figure);
 }
 
-// The `ORBIT_TEST_WORKERS:` lines of the job's own `variables:` section.
+// The `CHUNK_TEST_WORKERS:` lines of the chunk file's top-level `variables:` section.
 function workerVariableLines() {
-  const variables = section(fast, "variables");
-  expect(variables, "the fast job has no `variables:` block").not.toBeNull();
-  return variables.body.filter((line) => /^ {4}ORBIT_TEST_WORKERS:/u.test(line));
+  expect(chunkVariables, "ci/chunks-jobs.yml has no top-level `variables:` block").toBeDefined();
+  return chunkVariables.split("\n").filter((line) => /^ {2}CHUNK_TEST_WORKERS:/u.test(line));
 }
 
-// The job's value as the quoted digit string it must be.
+// The value as the quoted digit string it must be.
 function workersValue() {
   const lines = workerVariableLines();
-  expect(lines.length, "the fast job's `variables:` block does not set ORBIT_TEST_WORKERS").toBeGreaterThan(0);
-  const match = /^ {4}ORBIT_TEST_WORKERS:\s*(?:"(\d+)"|'(\d+)')\s*(?:#.*)?$/u.exec(lines[0]);
-  expect(match, `ORBIT_TEST_WORKERS must be a quoted string of digits; got: ${lines[0].trim()}`).not.toBeNull();
+  expect(lines.length, "the chunk file's `variables:` block does not set CHUNK_TEST_WORKERS").toBeGreaterThan(0);
+  const match = /^ {2}CHUNK_TEST_WORKERS:\s*(?:"(\d+)"|'(\d+)')\s*(?:#.*)?$/u.exec(lines[0]);
+  expect(match, `CHUNK_TEST_WORKERS must be a quoted string of digits; got: ${lines[0].trim()}`).not.toBeNull();
   return match[1] ?? match[2];
 }
 
-describe("the fast job caps its test workers below its lane's CPUs (#1993)", () => {
-  it("the fast job exists (#1993)", () => {
+describe("the node and docker chunks cap their test workers below their lane's CPUs (#1993, #2128)", () => {
+  it("the chunk template exists (#1993)", () => {
     expect(fast).toBeDefined();
+    expect(blocks.get(".chunk_node")).toBeDefined();
+    expect(blocks.get(".chunk_docker")).toBeDefined();
   });
 
-  it("sets ORBIT_TEST_WORKERS once, in the job's own variables, and nowhere as a literal in its script (#1993)", () => {
+  it("sets CHUNK_TEST_WORKERS once, in the chunk file's variables, and nowhere as a literal in a script (#1993)", () => {
     expect(workerVariableLines()).toHaveLength(1);
-    const script = section(fast, "script");
-    expect(script, "the fast job has no script").not.toBeNull();
-    const code = script.body.filter((line) => !/^\s*#/u.test(line)).join("\n");
-    // A number written beside the name in the script would be a second place
-    // for the value: the script only passes `$ORBIT_TEST_WORKERS` through.
-    expect(code).not.toMatch(/ORBIT_TEST_WORKERS=["']?\d/u);
-    // And one mention of the variable name in the whole job's non-script
-    // sections: the definition, not a copy under another key.
-    const outsideScript = fast
-      .replace(script.body.join("\n"), "")
-      .split("\n")
-      .filter((line) => !/^\s*#/u.test(line))
-      .join("\n");
-    expect(outsideScript.match(/ORBIT_TEST_WORKERS/gu) ?? []).toHaveLength(1);
+    for (const { runner } of capped) {
+      const code = runnerLines(runner).filter((line) => !/^\s*#/u.test(line)).join("\n");
+      // A number written beside the name would be a second place for the value:
+      // the scripts only pass `$CHUNK_TEST_WORKERS` through.
+      expect(code, runner).not.toMatch(/ORBIT_TEST_WORKERS=["']?\d/u);
+      expect(code, runner).not.toMatch(/CHUNK_TEST_WORKERS=["']?\d/u);
+    }
+    // And no chunk job or template sets it again under its own variables.
+    const elsewhere = chunksCi.replace(chunkVariables, "").split("\n").filter((line) => !/^\s*#/u.test(line) && /CHUNK_TEST_WORKERS:/u.test(line));
+    expect(elsewhere).toEqual([]);
   });
 
   it("the value is a quoted whole number of at least 1 (#1993)", () => {
     expect(Number(workersValue())).toBeGreaterThanOrEqual(1);
   });
 
-  it("the value is strictly below the CPU count of the lane the job runs on (#1993)", () => {
-    const value = Number(workersValue());
-    const tags = jobLaneTags();
-    const cpus = tags.map((tag) => laneCpus(tag));
-    // A job needs every tag its runner carries; the smallest lane is the bound.
-    const bound = Math.min(...cpus);
-    expect(value, `ORBIT_TEST_WORKERS ${value} must be below ${bound} CPUs (lane ${tags.join(", ")})`).toBeLessThan(bound);
-  });
+  for (const { kind } of capped) {
+    it(`the value is strictly below the CPU count of the lane ${kind} runs on (#1993)`, () => {
+      const value = Number(workersValue());
+      const tags = jobLaneTags(kind);
+      const cpus = tags.map((tag) => laneCpus(tag));
+      // A job needs every tag its runner carries; the smallest lane is the bound.
+      const bound = Math.min(...cpus);
+      expect(value, `CHUNK_TEST_WORKERS ${value} must be below ${bound} CPUs (lane ${tags.join(", ")})`).toBeLessThan(bound);
+    });
+  }
 
-  it("every test-backend.sh command passes the job's value on its command line (#1993)", () => {
-    const script = section(fast, "script");
-    expect(script, "the fast job has no script").not.toBeNull();
-    const calls = script.body.filter((line) => !/^\s*#/u.test(line) && line.includes("scripts/test-backend.sh"));
-    expect(calls.length, "no command in the fast job's script runs scripts/test-backend.sh").toBeGreaterThan(0);
-    for (const call of calls) {
-      const passed = call.indexOf("ORBIT_TEST_WORKERS='$ORBIT_TEST_WORKERS'");
-      expect(passed, `this call does not pass ORBIT_TEST_WORKERS='$ORBIT_TEST_WORKERS': ${call.trim()}`).toBeGreaterThanOrEqual(0);
-      expect(passed, `ORBIT_TEST_WORKERS must come before the script name: ${call.trim()}`).toBeLessThan(call.indexOf("scripts/test-backend.sh"));
+  it("every Vitest command of a node or docker chunk passes the value on its command line (#1993)", () => {
+    for (const { runner } of capped) {
+      const lines = runnerLines(runner).filter((line) => !/^\s*#/u.test(line));
+      const calls = lines.filter((line) => line.includes("pnpm exec vitest run"));
+      expect(calls.length, `no command in ${runner} runs Vitest`).toBeGreaterThan(0);
+      for (const call of calls) {
+        // The node chunk builds its environment in `chunk_env` on the line before; the docker chunk spells it out.
+        const direct = call.indexOf("ORBIT_TEST_WORKERS='$CHUNK_TEST_WORKERS'");
+        if (direct >= 0) {
+          expect(direct, `ORBIT_TEST_WORKERS must come before vitest: ${call.trim()}`).toBeLessThan(call.indexOf("pnpm exec vitest run"));
+          continue;
+        }
+        expect(call, `this call does not pass the cap: ${call.trim()}`).toMatch(/\$chunk_env pnpm exec vitest run/u);
+        const defined = lines.find((line) => /^\s*chunk_env="/u.test(line));
+        expect(defined, `${runner} defines chunk_env`).toContain("ORBIT_TEST_WORKERS='$CHUNK_TEST_WORKERS'");
+      }
     }
   });
 
@@ -157,21 +185,21 @@ describe("the fast job caps its test workers below its lane's CPUs (#1993)", () 
     expect(testWorkers({ env: { CI: "true", ORBIT_TEST_WORKERS: value } })).toEqual({ maxWorkers: Number(value) });
   });
 
-  it("the fast job's timeout is still 30m (#1993)", () => {
+  it("the node chunks' timeout is still 30m (#1993)", () => {
     expect(fast).toMatch(/^ {2}timeout: 30m\s*(?:#.*)?$/mu);
   });
 });
 
-describe("docs/testing.md says the fast job sets the worker cap (#1993)", () => {
+describe("docs/testing.md says the chunk jobs set the worker cap (#1993, #2128)", () => {
   const paragraph = testingDoc.split(/\n\s*\n/u).find((text) => text.includes("ORBIT_TEST_WORKERS"));
 
   it("no longer says CI sets no cap (#1993)", () => {
     expect(testingDoc).not.toMatch(/CI sets no cap/iu);
   });
 
-  it("names ORBIT_TEST_WORKERS together with the fast job in one paragraph (#1993)", () => {
+  it("names ORBIT_TEST_WORKERS together with the chunk jobs in one paragraph (#1993, #2128)", () => {
     expect(paragraph, "docs/testing.md has no paragraph naming ORBIT_TEST_WORKERS").toBeDefined();
-    expect(paragraph).toMatch(/\bfast\b/u);
-    expect(paragraph).toMatch(/\bjob\b/iu);
+    expect(paragraph).toMatch(/\bchunk jobs?\b/iu);
+    expect(paragraph).toMatch(/\bCHUNK_TEST_WORKERS\b/u);
   });
 });

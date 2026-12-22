@@ -17,6 +17,8 @@ export function stripBatchIntake(text) {
     .replace(/^\.batch_intake_skip: &batch_intake_skip\n(?: {2}.*\n)+/mu, "")
     // The workflow rule that sets the variable (an `- if:` with a `variables:` map).
     .replace(/^ {4}- if: .*\n {6}variables:\n {8}BATCH_INTAKE: "true"\n/mu, "")
+    // #2128: the docker and integration chunks' own inline skip (ci/chunks-jobs.yml).
+    .replace(/^ {4}- if: \$BATCH_INTAKE == "true" && .*\n {6}when: never\n/gmu, "")
     // Every job's reference, as a list item in a `rules:` list.
     .replace(/^[ \t]*- \*batch_intake_skip[ \t]*\n/gmu, () => {
       removedReferences += 1;

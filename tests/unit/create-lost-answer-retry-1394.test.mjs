@@ -180,6 +180,7 @@ const deskDriver = async () => {
 };
 
 const phoneDriver = async () => {
+  // chunk-inputs: web/src/routes/create/pocket.svelte pnpm-lock.yaml
   const { mount, unmount, flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   const { default: Pocket } = await import(/* @vite-ignore */ compiledPocket);
   const component = mount(Pocket, { target: document.body });

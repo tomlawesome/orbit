@@ -131,6 +131,7 @@ beforeAll(async () => {
   /* Cold-load every module the tests import lazily here, with the compile, so the first
      test does not pay for it (it hit Vitest's 5 s limit under load, #2039). Same
      specifiers as the tests use. */
+  // chunk-inputs: web/src/routes/settings/+page.svelte pnpm-lock.yaml
   await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   await import(/* @vite-ignore */ compiledPage);
   await import("../../web/src/lib/data/workspace.js");

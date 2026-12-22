@@ -57,6 +57,7 @@ describe("issueSetupLink's refused option (#1959)", () => {
       [SETUP_LINK]: () => (refuse ? REFUSED() : { sentTo: "emma@harlow.example", expiresAt: "2026-12-01T09:00:00.000Z", sendError: null }),
     });
     vi.stubGlobal("fetch", api.fetch);
+    // chunk-inputs: web/src/routes/administration/acts.svelte.js
     const { issueSetupLink } = await import(/* @vite-ignore */ pathToFileURL(await loader.build(ACTS)).href);
     const card = { busy: false, problem: null };
     const refused = vi.fn();

@@ -60,6 +60,8 @@ const url = (/** @type {string} */ file) => pathToFileURL(file).href;
 /* Node's own import, not the test runner's: the compiled files and the Svelte
    runtime they share must be one set of modules, loaded the way Node loads
    them, with no transform in between. */
+// chunk-inputs: web/src/lib/flight/Leave.svelte web/src/lib/AccountCard.svelte web/src/lib/Chrome.svelte
+// chunk-inputs: pnpm-lock.yaml
 const nativeImport = (/** @type {string} */ specifier) => import(/* @vite-ignore */ specifier);
 
 /* The DOM. Not the runner's happy-dom environment: that loads every import as

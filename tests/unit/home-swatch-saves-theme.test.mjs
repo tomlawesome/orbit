@@ -56,6 +56,7 @@ let mounted;
 beforeAll(async () => {
   dir = mkdtempSync(path.join(ROOT, "web", ".orbit-card-"));
   const clientIndex = web.resolve("svelte").replace(/index-server\.js$/u, "index-client.js");
+  // chunk-inputs: web/src/lib/AccountCard.svelte pnpm-lock.yaml
   ({ mount, unmount } = await import(/* @vite-ignore */ url(clientIndex)));
   const stub = (/** @type {string} */ name, /** @type {string} */ code) => {
     const file = path.join(dir, name);

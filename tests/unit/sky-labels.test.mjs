@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
  * are the centre of the name (core.js).
  */
 const MODULE = new URL("../../web/src/lib/data/sky-labels.js", import.meta.url).href;
+// chunk-inputs: web/src/lib/data/sky-labels.js
 const load = () => import(/* @vite-ignore */ MODULE);
 
 const scene = { W: 780, H: 640, CX: 390, CY: 320, font: 12 };

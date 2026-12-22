@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { realLookups, runReadiness } from "./release-readiness.mjs";
+import { FAST_GATES, realLookups, runReadiness } from "./release-readiness.mjs";
 
 /*
  * The real lookups behind scripts/release-readiness.mjs (#1860), run against
@@ -256,8 +256,9 @@ describe("containsTarget", () => {
 });
 
 describe("slowGates (GitLab API stubbed)", () => {
-  const GREEN = ["screens_chromium", "smoke", "fast", "fast_coverage"].map((job) => ({ name: job, status: "success" }));
-  const FAST_ONLY = ["fast 1/5", "fast 2/5", "fast 3/5", "fast 4/5", "fast 5/5", "fast_coverage"].map((job) => ({ name: job, status: "success" }));
+  // #2128: `fast` is the node chunk jobs, so the fast gates are FAST_GATES (the chunks, then fast_coverage).
+  const GREEN = ["screens_chromium", "smoke", ...FAST_GATES].map((job) => ({ name: job, status: "success" }));
+  const FAST_ONLY = FAST_GATES.map((job) => ({ name: job, status: "success" }));
   const asJobs = (list) => list.map(({ name, status }) => ({ id: expect.any(Number), job: name, status }));
   const urlOf = (id) => `https://gitlab.example.test/p/${id}`;
   // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
@@ -405,7 +406,7 @@ describe("slowGates (GitLab API stubbed)", () => {
       stubGitlab({
         repos: [dir],
         pipelines: [
-          { id: 20, sha, ref: "dev", jobs: [{ name: "screens_chromium", status: "failed" }, { name: "smoke", status: "success" }, { name: "fast", status: "success" }, { name: "fast_coverage", status: "success" }] },
+          { id: 20, sha, ref: "dev", jobs: [{ name: "screens_chromium", status: "failed" }, { name: "smoke", status: "success" }, ...FAST_GATES.map((job) => ({ name: job, status: "success" }))] },
         ],
       });
       const gates = await lookupsFor(dir).slowGates();

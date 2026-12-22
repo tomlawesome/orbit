@@ -496,7 +496,8 @@ const SCREENS = [
     name: "notfound",
     /* Reached the way a user reaches it: by asking for something that isn't there. */
     path: "/this-page-does-not-exist",
-    stage: "porting",
+    /* owned (owner 105a, 2026-12-21, #2125): approved as built, with the language row from orbit-site#192 round 3 under the line and link and the glow fitted above the words on short phones. The mock-up no longer draws this screen, so it is not compared with it any more; the baseline is the approved build. */
+    stage: "owned",
     mockup: "/design/family/404-gravity.html",
     /* No dawn here — it settles once the lensed arcs have been drawn. */
     settle: () => document.querySelectorAll("#lensarcs path").length > 0,
@@ -1375,7 +1376,7 @@ async function captureAppOnce(page, screen) {
 
 // Out of date since these screens changed on purpose (2026-12-09..11); quarantined
 // for v0.3.11 (owner 95a, #2125): they run and report but do not block.
-const QUARANTINED = new Set(["notfound mockup", "notfound baseline", "administration baseline"]);
+const QUARANTINED = new Set(["administration baseline"]);
 /** @param {string} name @param {"mockup" | "baseline"} kind */
 const quarantine = (name, kind) => (QUARANTINED.has(`${name} ${kind}`) ? { tag: "@quarantine" } : {});
 

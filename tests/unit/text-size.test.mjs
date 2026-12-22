@@ -21,6 +21,7 @@ const STEPS = ["standard", "comfortable", "large", "extra-large"];
 /* A computed specifier, so a missing module fails each test rather than the
    whole file at transform time. */
 const TEXT_SIZE_MODULE = pathToFileURL(resolve(WEB_SRC, "lib/text-size.js")).href;
+// chunk-inputs: web/src/lib/text-size.js
 const load = () => import(/* @vite-ignore */ TEXT_SIZE_MODULE);
 
 describe("the text size list", () => {

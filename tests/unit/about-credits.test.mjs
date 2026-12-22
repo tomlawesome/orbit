@@ -129,6 +129,7 @@ describe("creditsView (#1256)", () => {
     try {
       const file = path.join(dir, "Credit.mjs");
       writeFileSync(file, code);
+      // chunk-inputs: web/src/routes/about/Credit.svelte web/src/lib/about/group.js pnpm-lock.yaml
       const { default: Credit } = await import(/* @vite-ignore */ pathToFileURL(file).href);
       const entry = withCommons().groups[0].entries?.find((one) => one.name.startsWith("A stand-in work"));
       const { body } = render(Credit, { props: { entry } });

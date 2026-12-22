@@ -149,15 +149,16 @@ For a promotion into `preview` (`--target preview`):
   three stable tags on GitLab.
 - `slow-gates-green`: on the newest `dev` pipeline (nightly or merge request)
   whose commit has the same tree as the source branch and that ran them,
-  `screens_chromium`, `smoke`, both `fast` shards and `fast_coverage` (the
-  coverage floors and headroom, measured on the merged shards since #1933) are
+  `screens_chromium`, `smoke`, every `test:node:*` chunk except
+  `test:node:docker`, and `fast_coverage` (the
+  coverage floors and headroom, measured on the merged chunks since #1933) are
   green and no `rig_*` job failed. A gate job whose log has a line starting
   `skipped: ` (a lane, the system gate or the nightly stopped it, though GitLab
   shows it as success), or whose log cannot be read or is over the size cap,
   does not count as run, and the check looks at an older pipeline. A browser
   gate or `rig_*` job that failed with `allow_failure` true (the quarantine
   exit 3) counts as passed, and the result names it as passed with quarantined
-  failures; `fast` and `fast_coverage` get no such pass. The browser gates (`screens_chromium` and
+  failures; those chunks and `fast_coverage` get no such pass. The browser gates (`screens_chromium` and
   `smoke`) may instead stand on an earlier `dev` pipeline from the last 7 days
   when every file changed since it is one the browsers cannot see
   ([ADR-0050](adr/0050-readiness-accepts-earlier-browser-run.md)); a merged
@@ -165,7 +166,7 @@ For a promotion into `preview` (`--target preview`):
   commit is an ancestor of the source
   ([ADR-0051](adr/0051-readiness-accepts-release-landing-pipeline.md)). Both
   lists of pipelines are read back over the whole 7 days, up to 200 each. The
-  `fast` gates (both shards and `fast_coverage`) still need a pipeline on
+  same chunks and `fast_coverage` still need a pipeline on
   exactly the source tree. With none, it says which pipeline to run first.
 
   The release landing is the usual evidence (#2122; interim until the #2128
@@ -289,8 +290,8 @@ record names each one's evidence:
   `preview`), and an empty back-merge MR runs only `backmerge-check` (#1698).
 - A merge request into `batch-a` or `batch-b` runs the static checks,
   `gitleaks`, `private-details` and `flake_check` (#1720), and the unit tests,
-  `fast` with the `classify` job it needs (#1776, owner 14a, 2026-11-07): about
-  11 to 12 minutes, so a batch never takes in a failing unit test unseen.
+  every `test:node:*` chunk except `test:node:docker`, with the `classify` job
+  they need (#1776, owner 14a, 2026-11-07): about 11 to 12 minutes, so a batch never takes in a failing unit test unseen.
   The batch's own merge request into `dev`, after its audit, runs the full
   pipeline, so nothing reaches `dev` untested. "Pipelines must succeed" still
   holds: the small pipeline is what lets the batch merge request merge.
@@ -549,6 +550,14 @@ it, and each file must be under 2 GiB. Trust stays in the key:
   attestations are copied to GHCR with the validation ones, and the GHCR
   check demands them. Digests attested before 43a have no SBOM attestation,
   so GitHub refuses to publish them: re-validate them on GitLab.
+  The wait is its own job (`wait`), outside the `publish-from-gitlab-<ref>`
+  concurrency group, so a run whose handoff never comes (the wait gives up
+  after 120 minutes) delays no other commit's publish (#2130). The `publish`
+  job holds the group, never cancelling, and covers only the GHCR writes; it
+  loads the handoff itself. Just before the channel tag moves,
+  `scripts/ci/github-channel-tags.sh` gives `:preview` to a commit that is the
+  branch head or has the head's tree (a back-merge that changed no file); a
+  different head tree gets the `sha-` tag only, with a workflow warning.
 - `release-on-tag.yml` takes the launcher archives, manifest and `.sig` from
   the same handoff release, read-only, and runs every check it ran before.
 - `countersign.yml` verifies GitLab's attestation on GHCR, where the publish

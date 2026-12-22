@@ -109,6 +109,7 @@ afterEach(() => {
 async function mountSettings(/** @type {string} */ applied) {
   document.documentElement.setAttribute("data-text-size", applied);
   const page = await build(join(web, "src/routes/settings/+page.svelte"));
+  // chunk-inputs: web/src/routes/settings/+page.svelte pnpm-lock.yaml
   const { mount, unmount, flushSync } = await import(pathToFileURL(join(svelteSrc, "index-client.js")).href);
   const { default: Settings } = await import(/* @vite-ignore */ page);
   const component = mount(Settings, { target: document.body, props: { data: { fixtures: false } } });
