@@ -507,12 +507,17 @@ describe("#2024 a stop at each point of the removal, then --finish, a new restor
       expect(readFileSync(who.paths.journalPath, "utf8"), "its own journal, not the old one").toContain("state=database-restored\n");
     });
 
-    it.each(SHAPES)("--recover with %s left: the removal is finished, the line says so, and it then refuses as with no journal, restoring nothing", (_label, members) => {
+    it.each(SHAPES)("--recover with %s left: the removal is finished, the line says so, and it then refuses as with no journal (completed) or succeeds (rolled-back, #2134), restoring nothing", (_label, members) => {
       const who = install();
       const stop = stoppedWhileRemoving(who, { ended, members });
       const before = liveState(who);
       const result = attempt(() => recover(who));
-      expect(result.error).toMatchObject({ code: "journal-missing", message: NO_JOURNAL });
+      if (ended === "completed") {
+        expect(result.error).toMatchObject({ code: "journal-missing", message: NO_JOURNAL });
+      } else {
+        expect(result.error, JSON.stringify(result.error)).toBeUndefined();
+        expect(result.value).toMatchObject({ outcome: "completed" });
+      }
       expectRemovalSaid(result.said, ended);
       expect(existsSync(stop.journal)).toBe(false);
       expect(checkpointFolders(who)).toEqual([]);

@@ -1144,6 +1144,7 @@ default:
       src/lib/recovery-prompts.test.ts
       src/lib/refusals.test.ts
       src/lib/restore-engine.capacity.test.ts
+      src/lib/restore-engine.full-disk-2134.test.ts
       src/lib/restore-engine.incomplete-correspondence.test.ts
       src/lib/restore-engine.install-id-links-2022.test.ts
       src/lib/restore-engine.interruption.test.ts
