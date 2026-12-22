@@ -60,7 +60,7 @@
   <svg class="ad-ring" width="32" height="32" viewBox="0 0 34 34" aria-hidden="true">
     <circle cx="17" cy="17" r="13" fill="none" stroke={`var(--${ink})`} stroke-opacity={dashed ? 1 : 0.6} stroke-dasharray={dashed ? "3 3" : null} />
     <circle cx="17" cy="17" r="2.6" fill={dashed ? `var(--${ink})` : "var(--ink-mid)"} />
-    {#each dots as dot, index (index)}<circle cx={dot.cx} cy={dot.cy} r={dot.r} fill={`var(--${dot.tone})`} />{/each}
+    {#each dots as dot, index (index)}<circle cx={dot.cx} cy={dot.cy} r={dot.r} fill={`var(${dot.tone})`} />{/each}
   </svg>
 {/snippet}
 

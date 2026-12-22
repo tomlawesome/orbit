@@ -13,8 +13,8 @@
   const answer = (event) => { if (event.detail > 1) event.preventDefault(); };
 </script>
 
-<!-- svelte-ignore a11y_interactive_supports_focus -->
-<div class="ad-sure" role="alertdialog" aria-label={question} id={`ad-form-${id}`}
+<!-- Holds the keyboard itself, so a click on its words does not lose it. -->
+<div class="ad-sure" role="alertdialog" aria-label={question} id={`ad-form-${id}`} tabindex="-1"
      onkeydown={(event) => { if (event.key === "Escape") { event.stopPropagation(); s.close(id); } }}>
   <form class="ad-sureform" aria-busy={s.busy(id)} onsubmit={(event) => { event.preventDefault(); onsubmit(); }}>
     <div><b>{title}</b><p>{what}</p></div>

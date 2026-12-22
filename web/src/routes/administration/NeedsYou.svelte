@@ -29,8 +29,9 @@
         <span class="ad-t"><b>{row.title}</b><span>{row.why}</span>
           {#if row.hide && s.form === "hide"}
             <span class="ad-hideit" id="ad-form-hide">Hide this until the next key change?
-              <button class="ad-link" type="button" onclick={hide}>hide it</button>
+              <button class="ad-link" type="button" aria-busy={s.busy("hide")} onclick={hide}>hide it</button>
               <button class="ad-link" type="button" onclick={() => s.close("hide")}>keep it</button></span>
+            {#if s.cards.hide?.problem}<p class="ad-problem" role="alert">{s.cards.hide.problem}</p>{/if}
           {/if}
         </span>
         {#if row.hide && s.form !== "hide"}<button class="ad-link ad-quiet" id="ad-act-hide" type="button" onclick={() => s.open("hide")}>hide</button>{/if}

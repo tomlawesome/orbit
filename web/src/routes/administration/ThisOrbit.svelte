@@ -8,7 +8,7 @@
   import Setting from "./Setting.svelte";
   import { setContact } from "./acts.svelte.js";
   import { servicesOf } from "./problems.js";
-  import { useScreen } from "./screen.svelte.js";
+  import { useScreen, valueSaved } from "./screen.svelte.js";
 
   const s = useScreen();
   const view = $derived(/** @type {import("./words.js").AdminView} */ (s.view));
@@ -18,7 +18,9 @@
   ]);
   const contact = $derived(view.contact);
   /** @param {Parameters<typeof setContact>[1]} partial */
-  const save = (partial) => s.run("co", "co", (card, say) => setContact(contact, partial, { card, reread: s.reread, landed: () => { s.close("co"); }, wake: say }));
+  const save = (partial) => s.run("co", "co", (card, say) => setContact(contact, partial, {
+    card, reread: s.reread, landed: () => { s.close("co"); }, wake: partial.action === "set" ? valueSaved("the public contact is saved", say) : say,
+  }));
   const version = $derived(view.health?.build ? `Orbit ${buildLineOf(view.health.build)}`
     : (view.instance ?? "").split(" · self-hosted")[0].replace(/^ORBIT v?/, "Orbit ").replace(/CHANNEL |REVISION /g, ""));
 </script>

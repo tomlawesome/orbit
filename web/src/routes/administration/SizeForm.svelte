@@ -2,7 +2,7 @@
   /* One size limit, in whole megabytes: the document's and the mail message's. */
   import ActForm from "./ActForm.svelte";
   import Field from "./Field.svelte";
-  import { useScreen } from "./screen.svelte.js";
+  import { useScreen, valueSaved } from "./screen.svelte.js";
   import { megabytes } from "./words.js";
 
   /**
@@ -13,7 +13,8 @@
   const s = useScreen();
   const MB = 1048576;
   /** @param {{ action: "set", megabytes: number } | { action: "default" }} partial */
-  const save = (partial) => s.run(id, id, (card, say) => set(limit, partial, { card, reread: s.reread, landed: () => { s.close(id); }, wake: say }));
+  const save = (partial) => s.run(id, id, (card, say) => set(limit, partial, { card, reread: s.reread, landed: () => { s.close(id); },
+    wake: partial.action === "set" ? valueSaved("the new limit is saved", say) : say }));
 </script>
 
 <ActForm {id} go="save" onsubmit={() => save({ action: "set", megabytes: Number(s.draft.size) })}>

@@ -8,7 +8,7 @@
 import { getContext, setContext, tick, untrack } from "svelte";
 import { invalidateAll, pushState, replaceState } from "$app/navigation";
 import { page } from "$app/state";
-import { readAdminScreen, readSignInMethods, startStepUp } from "$lib/data/workspace.js";
+import { notSavedWords, readAdminScreen, readSignInMethods, startStepUp } from "$lib/data/workspace.js";
 import { DONE_UNREAD } from "$lib/data/landed.js";
 import { dismissRecoveryBundleWarning } from "$lib/pick.js";
 import { watchPocket } from "$lib/pocket/media.js";
@@ -194,7 +194,6 @@ export class AdminScreen {
       readSignInMethods()
         .then((own) => { if (!this.#disposed) this.actorHasPassword = own.local.set; })
         .catch(() => { /* additive: the password field stays the assumption */ });
-      loadProviders(this.providers, () => this.#disposed);
       const resumed = parameters.get("stepup");
       if (resumed) {
         this.actorHasPassword = false;
@@ -206,6 +205,7 @@ export class AdminScreen {
         this.#dropStash();
       }
     }
+    loadProviders(this.providers, () => this.#disposed);
     this.#load();
     return () => {
       this.#disposed = true;
@@ -502,22 +502,29 @@ export class AdminScreen {
     return this.openProven("setup_link_issue", id, { days, person }, place, { resend: { personId: person.id, days } });
   }
 
-  /** Hides the recovery bundle's row until the next key change, on the screen at once and then for this administrator. */
+  /** Hides the recovery bundle's row until the next key change, once that is kept for this administrator. */
   hideBundle() {
     return this.run("hide", "needs", async (on) => {
-      const kept = this.view;
-      if (!kept?.user) return;
-      this.view = { ...kept, user: { ...kept.user, recoveryBundleWarningDismissedAt: new Date().toISOString() } };
-      this.form = null;
+      if (!this.view?.user) return;
+      const at = new Date().toISOString();
       try {
         await dismissRecoveryBundleWarning();
       } catch (error) {
-        if (this.view?.user) this.view = { ...this.view, user: { ...this.view.user, recoveryBundleWarningDismissedAt: kept.user.recoveryBundleWarningDismissedAt } };
-        on.problem = setupWords(error);
+        on.problem = notSavedWords(error);
+        return;
       }
+      if (this.view?.user) this.view = { ...this.view, user: { ...this.view.user, recoveryBundleWarningDismissedAt: at } };
+      this.form = null;
     });
   }
 }
+
+/**
+ * Says a value is saved without repeating it: the value itself is in the row
+ * just above. Anything else the act says goes through as it is.
+ * @param {string} words @param {import("./acts.svelte.js").Wake} say @returns {import("./acts.svelte.js").Wake}
+ */
+export const valueSaved = (words, say) => (message, options) => say(options?.failure || message === DONE_UNREAD ? message : words, options);
 
 const KEY = Symbol("administration");
 /** Holds the screen for every part of the page under this one. */

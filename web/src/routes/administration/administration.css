@@ -21,13 +21,11 @@ html body{margin:0;overflow-y:auto;overflow-x:hidden;background:var(--bg);color:
 .mission-page .layer{position:fixed;inset:0;pointer-events:none}
 .mission-page .layer svg{position:absolute;inset:0;width:100%;height:100%}
 .mission-page .chartback{z-index:0;opacity:calc(var(--chart-alpha,1) * .95)}
-/* the station reads boldest out at the edges and steps back under the column
-   of panels, so it is never competing with a word */
-.mission-page .station{z-index:1;opacity:1;
-  -webkit-mask-image:radial-gradient(ellipse 32% 30% at 50% 50%,
-    rgba(0,0,0,.8) 0%, rgba(0,0,0,1) 90%);
-  mask-image:radial-gradient(ellipse 32% 30% at 50% 50%,
-    rgba(0,0,0,.8) 0%, rgba(0,0,0,1) 90%)}
+/* the station reads at the edges and steps well back under the panels, as the
+   mock-up's sky does, so it never competes with a word (#2131) */
+.mission-page .station{z-index:1;opacity:.75;
+  -webkit-mask-image:radial-gradient(ellipse 46% 90% at 50% 45%,rgba(0,0,0,.12) 55%,#000);
+  mask-image:radial-gradient(ellipse 46% 90% at 50% 45%,rgba(0,0,0,.12) 55%,#000)}
 /* clouds/dawn's chart-alpha damper (owner-ratified, 01fb4cd: "dark ink on pale
    paper already carries; the ISS lands softer here"). Neither family.css nor
    packs.css carries --chart-alpha yet (create.css reads it with fallback 1
