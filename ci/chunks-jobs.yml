@@ -1187,6 +1187,7 @@ default:
   script:
     - |
       cat > .chunk-vitest <<'EOF'
+      src/server/about.live-probes.test.ts
       src/server/about.test.ts
       src/server/admin-alert.test.ts
       src/server/admin-health.test.ts
@@ -1748,6 +1749,7 @@ default:
       tests/unit/administration-retry-job-double-press.test.mjs
       tests/unit/administration-review-2131.test.mjs
       tests/unit/administration-saved-first-2131.test.mjs
+      tests/unit/administration-screen-state-2131.test.mjs
       tests/unit/administration-sections-2131.test.mjs
       tests/unit/administration-set-address-1869.test.mjs
       tests/unit/administration-setup-link-days.test.mjs
