@@ -815,11 +815,11 @@ variables:
 # `private-details`, `flake_check`, and three with an early end of their own:
 # `record_image` (below), `publish_channel` (only after an empty back-merge) and
 # `handoff_to_github` (it tells GitHub there is nothing to publish). It skips only when
-# HOTFIX_PROMOTED=true AND CI_PIPELINE_SOURCE=push, so a pipeline variable set
-# by hand on a web, api, trigger, schedule or merge request pipeline cannot
-# skip the suites. HOTFIX_PROMOTED is unset elsewhere, so the job goes on.
+# HOTFIX_PROMOTED=true on a push to `preview`, so a variable set by hand on a
+# web, api, trigger, schedule or merge request pipeline, or sent with a push to
+# another branch, cannot skip the suites. HOTFIX_PROMOTED is unset elsewhere, so the job goes on.
 .hotfix_promoted_skip: &hotfix_promoted_skip |
-  if [ "${HOTFIX_PROMOTED:-}" = "true" ] && [ "${CI_PIPELINE_SOURCE:-}" = "push" ]; then
+  if [ "${HOTFIX_PROMOTED:-}" = "true" ] && [ "${CI_PIPELINE_SOURCE:-}" = "push" ] && [ "${CI_COMMIT_BRANCH:-}" = "preview" ]; then
     echo "skipped: an earlier pipeline already ran this for the same files: a merged hotfix (#2066) or an empty back-merge (#2127)"
     exit 0
   fi
@@ -829,7 +829,7 @@ variables:
 # as the build before, and one that ended early has no manifest. So it ends with
 # a status of its own, which only that job allows.
 .record_image_skip: &record_image_skip |
-  if [ "${HOTFIX_PROMOTED:-}" = "true" ] && [ "${CI_PIPELINE_SOURCE:-}" = "push" ]; then
+  if [ "${HOTFIX_PROMOTED:-}" = "true" ] && [ "${CI_PIPELINE_SOURCE:-}" = "push" ] && [ "${CI_COMMIT_BRANCH:-}" = "preview" ]; then
     echo "skipped: these files already have a recorded image; exit 86 marks that nothing was recorded here (#2127)"
     exit 86
   fi
@@ -1877,6 +1877,9 @@ fast_coverage:
         echo "fast_coverage: $found coverage blobs in .vitest/blob, expected $CHUNK_COVERAGE_BLOBS" >&2
         exit 1
       fi
+    # The job token, in all five variables GitLab puts it in: nothing below needs
+    # it, and dependency code runs from here on (gate 2, #2128).
+    - unset CI_JOB_TOKEN CI_BUILD_TOKEN CI_REGISTRY_PASSWORD CI_DEPENDENCY_PROXY_PASSWORD CI_REPOSITORY_URL
     # Vitest and the v8 coverage provider only; see browser_report.
     - pnpm install --frozen-lockfile --ignore-scripts
     - *drop_to_node
@@ -5852,7 +5855,7 @@ publish_channel:
     # After an empty back-merge `:preview` already names the right image. A
     # merged hotfix still moves the tag, so HOTFIX_PROMOTED alone does not end it.
     - |
-      if [ "${PREVIEW_ALREADY_PUBLISHED:-}" = "true" ] && [ "${CI_PIPELINE_SOURCE:-}" = "push" ]; then
+      if [ "${PREVIEW_ALREADY_PUBLISHED:-}" = "true" ] && [ "${CI_PIPELINE_SOURCE:-}" = "push" ] && [ "${CI_COMMIT_BRANCH:-}" = "preview" ]; then
         echo "skipped: preview already names the image of these files (#2127)"
         exit 0
       fi
@@ -6039,7 +6042,7 @@ handoff_to_github:
     # Nothing to publish: tell GitHub so, or its run for this commit waits two
     # hours for a handoff and ends red (#2127).
     - |
-      if [ "${HOTFIX_PROMOTED:-}" = "true" ] && [ "${CI_PIPELINE_SOURCE:-}" = "push" ]; then
+      if [ "${HOTFIX_PROMOTED:-}" = "true" ] && [ "${CI_PIPELINE_SOURCE:-}" = "push" ] && [ "${CI_COMMIT_BRANCH:-}" = "preview" ]; then
         ORBIT_COMMIT="$CI_COMMIT_SHA" ORBIT_PIPELINE_URL="$CI_PIPELINE_URL" bash scripts/ci/handoff-already-published.sh
         exit $?
       fi

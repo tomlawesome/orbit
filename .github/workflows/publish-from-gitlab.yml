@@ -45,8 +45,8 @@ name: Publish the GitLab-tested image to GHCR
 #
 # A `preview` push that only merged files already published (a merged hotfix, or
 # `main` merged back after a release) has nothing to publish (#2127). GitLab says
-# so in the handoff, `wait` checks the merge itself, and the run ends green with
-# `publish` skipped.
+# so in the handoff; `wait` checks the merge itself and that GHCR's preview image
+# was built from the same files, and the run ends green with `publish` skipped.
 #
 # The channel tag is `preview` for hotfix branches as well, as the retired
 # GitHub build did: verify_preview and
@@ -101,10 +101,20 @@ jobs:
           # The commit and both its parents, for ORBIT_ALLOW_ALREADY_PUBLISHED.
           fetch-depth: 2
 
+      # To read GHCR's public preview image, for the same check.
+      - name: Set up crane
+        if: github.ref == 'refs/heads/preview'
+        run: |
+          crane_dir="$(bash scripts/ci/ensure-crane.sh)"
+          echo "${crane_dir}" >> "$GITHUB_PATH"
+
       - name: Wait for GitLab's handoff and check it
         id: evidence
         env:
-          ORBIT_ALLOW_ALREADY_PUBLISHED: "1"
+          # Only a `preview` push can have nothing to publish.
+          ORBIT_ALLOW_ALREADY_PUBLISHED: ${{ github.ref == 'refs/heads/preview' && '1' || '' }}
+          ORBIT_SOURCE_REPO: ${{ github.repository }}
+          ORBIT_GHCR_IMAGE: ghcr.io/${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           GITHUB_HANDOFF_REPO: ${{ github.repository_owner }}/orbit-handoff
           ORBIT_COMMIT: ${{ github.sha }}

@@ -729,3 +729,233 @@ describe("F. job-inputs.mjs and reuse-lookup.mjs know no chunk (point 22)", () =
     expect(emitted).toContain(`ORBIT_REUSE_${variableSuffix(PLAIN)}=9002`);
   });
 });
+
+/* ---- G (gate 2). The job token stays out of the chunks' install and tests ---- */
+
+const TOKEN_VARIABLES = ["CI_JOB_TOKEN", "CI_BUILD_TOKEN", "CI_REGISTRY_PASSWORD", "CI_DEPENDENCY_PROXY_PASSWORD", "CI_REPOSITORY_URL"];
+const mentionsAllTokens = (line) => TOKEN_VARIABLES.every((name) => new RegExp(`\\b${name}\\b`, "u").test(line));
+const mentionsAnyToken = (line) => TOKEN_VARIABLES.some((name) => new RegExp(`\\b${name}\\b`, "u").test(line));
+
+// A small reader of the two files' `script` lists: literal blocks (`- |`), aliases
+// (`- *name`, to a literal or to a list), `!reference` and plain items. The
+// `!reference [.chunk, before_script]` step is the shared template's `enter`.
+function readAnchors(text) {
+  const lines = text.split("\n");
+  const anchors = new Map();
+  lines.forEach((line, at) => {
+    const m = /^(\s*)[\w.:-]+:\s*&(\w+)\s*(\|)?\s*(?:#.*)?$/u.exec(line);
+    const inline = /^(\s*)[\w.:-]+:\s*&(\w+)\s+([^|#\s][^#]*?)\s*$/u.exec(line);
+    if (inline) anchors.set(inline[2], { literal: true, body: [inline[3]] });
+    if (!m) return;
+    const body = [];
+    for (const next of lines.slice(at + 1)) {
+      if (next.trim() !== "" && indentOf(next) <= m[1].length && !/^\s*#/u.test(next)) break;
+      body.push(next);
+    }
+    anchors.set(m[2], { literal: m[3] === "|", body });
+  });
+  return anchors;
+}
+const dedented = (body) => {
+  const real = body.filter((line) => line.trim() !== "");
+  const cut = real.length ? Math.min(...real.map(indentOf)) : 0;
+  return body.map((line) => line.slice(cut)).join("\n");
+};
+function itemsOf(body, anchors) {
+  const items = [];
+  const real = body.filter((line) => line.trim() !== "" && !isComment(line));
+  if (!real.length) return items;
+  const dash = indentOf(real[0]);
+  for (let at = 0; at < body.length; at++) {
+    const line = body[at];
+    if (line.trim() === "" || isComment(line) || indentOf(line) !== dash || !line.trimStart().startsWith("- ")) continue;
+    const rest = line.trimStart().slice(2).trim();
+    if (rest === "|" || rest === "|-") {
+      const lit = [];
+      for (const next of body.slice(at + 1)) {
+        if (next.trim() !== "" && indentOf(next) <= dash) break;
+        lit.push(next);
+      }
+      items.push(dedented(lit));
+    } else if (rest.startsWith("*")) {
+      const anchor = anchors.get(rest.slice(1).replace(/\s+#.*$/u, ""));
+      if (!anchor) throw new Error(`no anchor ${rest}`);
+      if (anchor.literal) items.push(dedented(anchor.body));
+      else items.push(...itemsOf(anchor.body, anchors));
+    } else if (rest.startsWith("!reference")) {
+      const ref = /\[\s*([^,\s]+)\s*,\s*([^\]\s]+)\s*\]/u.exec(rest);
+      items.push({ reference: `${ref[1]} ${ref[2]}` });
+    } else items.push(rest.replace(/\s+#.*$/u, ""));
+  }
+  return items;
+}
+// The lines under a job's two-space `key:`.
+function keyBody(block, key) {
+  const lines = block.split("\n");
+  const at = lines.findIndex((line) => new RegExp(`^ {2}${key}:`, "u").test(line));
+  if (at < 0) return null;
+  const body = [];
+  for (const next of lines.slice(at + 1)) {
+    if (next.trim() !== "" && !isComment(next) && indentOf(next) <= 2) break;
+    body.push(next);
+  }
+  return body;
+}
+const jobAnchors = readAnchors(jobsText);
+const ciAnchors = readAnchors(ciText);
+const jobItems = (name, key) => {
+  const body = keyBody(jobBlocksOf.get(name), key);
+  return body ? itemsOf(body, jobAnchors) : null;
+};
+// A job's before_script as GitLab resolves it: its own, else its parent's.
+const beforeOf = (name) => {
+  const own = jobItems(name, "before_script");
+  if (own) return own;
+  const [parent] = extendsOf(jobBlocksOf.get(name));
+  return beforeOf(parent);
+};
+const kindOf = (name) => {
+  for (let at = name; at && jobBlocksOf.has(at); at = extendsOf(jobBlocksOf.get(at))[0]) if ([".chunk_node", ".chunk_docker", ".chunk_integration"].includes(at)) return at;
+  return null;
+};
+const chunkJobNames = [...jobBlocksOf.keys()].filter((name) => !name.startsWith(".") && kindOf(name) !== null);
+const variablesOf = (name) => {
+  const out = {};
+  for (let at = name; at && jobBlocksOf.has(at); at = extendsOf(jobBlocksOf.get(at))[0]) {
+    for (const line of keyBody(jobBlocksOf.get(at), "variables") ?? []) {
+      const m = /^ {4}([A-Z_]+):\s*"?([^"#\n]*?)"?\s*(?:#.*)?$/u.exec(line);
+      if (m && !(m[1] in out)) out[m[1]] = m[2];
+    }
+  }
+  return out;
+};
+
+const STUBBED = ["corepack", "pnpm", "node", "npx", "apt-get", "docker", "curl", "jq", "pdftoppm", "su", "chown", "git", "enter-step"];
+const stubText = (name) => `#!/bin/sh
+s=""
+for v in ${TOKEN_VARIABLES.join(" ")}; do
+  if eval "[ -n \\"\\\${$v+x}\\" ]"; then s="$s $v"; fi
+done
+printf '%s|%s\\n' '${name}' "$s" >> "$STUB_LOG"
+exit 0
+`;
+
+describe("G (gate 2). the job token is unset in every chunk before the install and the tests", () => {
+  const scratchDirs = [];
+  afterAll(() => {
+    for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("finds the three kinds and the chunk jobs", () => {
+    expect(new Set(chunkJobNames.map(kindOf))).toEqual(new Set([".chunk_node", ".chunk_docker", ".chunk_integration"]));
+    expect(chunkJobNames.length).toBeGreaterThan(20);
+  });
+
+  it.each([".chunk_node", ".chunk_docker", ".chunk_integration"])("%s: the template's enter step comes first in the resolved before_script", (kind) => {
+    expect(beforeOf(kind)[0]).toEqual({ reference: ".chunk before_script" });
+  });
+
+  it.each(chunkJobNames)("%s: all five variables are unset after the enter step and before corepack, pnpm, node, npx or orbit_as_node", (name) => {
+    const dir = mkdtempSync(join(tmpdir(), "chunk-token-2128-"));
+    scratchDirs.push(dir);
+    const bin = join(dir, "bin");
+    const work = join(dir, "work");
+    mkdirSync(bin);
+    mkdirSync(work);
+    for (const stub of STUBBED) {
+      writeFileSync(join(bin, stub), stubText(stub), { mode: 0o755 });
+    }
+    const log = join(dir, "log");
+    writeFileSync(log, "");
+    const items = [...beforeOf(name), ...jobItems(name, "script")];
+    // The enter step is the template's, which is not here: a stub that records what it sees.
+    const text = items.map((item) => (typeof item === "string" ? item : "enter-step")).join("\n");
+    writeFileSync(join(work, "job.sh"), text);
+    const env = {
+      PATH: `${bin}:/usr/bin:/bin`,
+      HOME: dir,
+      TMPDIR: dir,
+      STUB_LOG: log,
+      CI_PROJECT_DIR: work,
+      COREPACK_HOME: join(dir, ".corepack"),
+      CI_JOB_NAME: name,
+      CI_JOB_ID: "1",
+      CHUNK_PROJECT: "default",
+      CHUNK_TEST_IMAGE_BUILT: "true",
+      CHUNK_TEST_WORKERS: "2",
+      DOCKER_HOST: "tcp://docker:2375",
+      POSTGRES_DB: "d",
+      POSTGRES_USER: "u",
+      POSTGRES_PASSWORD: "p",
+      ...variablesOf(name),
+      CHUNK_COVERAGE: "false",
+      CHUNK_COSIGN: "false",
+      CHUNK_WEB_BUILD: "false",
+      ...Object.fromEntries(TOKEN_VARIABLES.map((v) => [v, `fake-${v.toLowerCase()}-value`])),
+    };
+    const result = spawnSync("bash", ["-eo", "pipefail", "job.sh"], { cwd: work, env, encoding: "utf8", timeout: 60_000 });
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    const seen = readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => {
+      const [cmd, set] = line.split("|");
+      return { cmd, set: set.trim().split(/\s+/u).filter(Boolean) };
+    });
+    // The enter step ran first and still saw every one of the five.
+    expect(seen[0]?.cmd).toBe("enter-step");
+    expect(seen[0].set.sort()).toEqual([...TOKEN_VARIABLES].sort());
+    const first = seen.findIndex((entry) => ["corepack", "pnpm", "node", "npx", "su"].includes(entry.cmd));
+    expect(first, "no install or test command ran").toBeGreaterThan(0);
+    // Every command after the enter step, the install and the tests with them, has none.
+    for (const entry of seen.slice(1)) expect(entry.set, `${entry.cmd} still has the token`).toEqual([]);
+    // The integration chunks run their tests without orbit_as_node.
+    const runner = kindOf(name) === ".chunk_integration" ? "pnpm" : "su";
+    expect(seen.some((entry) => entry.cmd === runner), `the tests ran through ${runner}`).toBe(true);
+  });
+
+  it("no chunk job of ours has an after_script, and none of ours touches the token", () => {
+    expect(jobsCode).not.toMatch(/^\s*after_script:/mu);
+    for (const name of chunkJobNames) expect(keyBody(jobBlocksOf.get(name), "after_script"), name).toBeNull();
+    // Nothing in the jobs file's commands unsets, changes or reads the token.
+    const commands = jobsCode.split("\n").filter((line) => mentionsAnyToken(line));
+    for (const line of commands) expect(line, "only the one unset line may name the token").toMatch(/^\s*unset\b/u);
+  });
+
+  it("the unset is one line in a before_script item, naming all five variables", () => {
+    for (const kind of [".chunk_node", ".chunk_docker", ".chunk_integration"]) {
+      const lines = beforeOf(kind).filter((item) => typeof item === "string").flatMap((item) => item.split("\n"));
+      expect(lines.filter((line) => /^\s*unset\b/u.test(line) && mentionsAllTokens(line)), kind).toHaveLength(1);
+    }
+  });
+});
+
+describe("G (gate 2). fast_coverage unsets the token after the plan and the blob download and before the install", () => {
+  const items = itemsOf(keyBody(ciBlocks.get("fast_coverage"), "script"), ciAnchors);
+  const lines = items.flatMap((item) => (typeof item === "string" ? item.split("\n") : [`!reference ${item.reference}`])).filter((line) => !isComment(line));
+  const at = (pattern) => lines.findIndex((line) => pattern.test(line));
+  const unset = lines.findIndex((line) => /^\s*unset\b/u.test(line) && mentionsAllTokens(line));
+
+  it("has one unset line naming all five variables", () => {
+    expect(unset).toBeGreaterThanOrEqual(0);
+    expect(lines.filter((line) => /^\s*unset\b/u.test(line) && mentionsAnyToken(line))).toHaveLength(1);
+  });
+
+  it("the plan and chunk-coverage-blobs.sh come before it", () => {
+    const plan = at(/chunks plan --plan/u);
+    const blobs = at(/scripts\/ci\/chunk-coverage-blobs\.sh/u);
+    expect(plan).toBeGreaterThanOrEqual(0);
+    expect(blobs).toBeGreaterThanOrEqual(0);
+    expect(unset).toBeGreaterThan(plan);
+    expect(unset).toBeGreaterThan(blobs);
+  });
+
+  it("it comes before `pnpm install`", () => {
+    const install = at(/\bpnpm install\b/u);
+    expect(install).toBeGreaterThanOrEqual(0);
+    expect(unset).toBeGreaterThanOrEqual(0);
+    expect(unset).toBeLessThan(install);
+  });
+
+  it("nothing after it names the token", () => {
+    expect(unset).toBeGreaterThanOrEqual(0);
+    for (const line of lines.slice(unset + 1)) expect(line).not.toMatch(new RegExp(`\\b(?:${TOKEN_VARIABLES.join("|")})\\b`, "u"));
+  });
+});

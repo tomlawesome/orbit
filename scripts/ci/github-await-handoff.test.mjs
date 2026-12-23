@@ -117,7 +117,33 @@ function curlWithoutRetryPause(dir) {
 }
 const REAL_CURL = execFileSync("sh", ["-c", "command -v curl"], { encoding: "utf8" }).trim();
 
-async function run({ extra = {}, token = FAKE_TOKEN, cwd = null, brokenGit = false } = {}) {
+// A curl that writes down its command line and then is the real one.
+const RECORDING_CURL = `#!/bin/sh
+{ for a; do printf '%s\\037' "$a"; done; printf '\\036'; } >> "$CURL_LOG"
+exec "${REAL_CURL}" "$@"
+`;
+
+// A crane that writes down its command line and environment and answers call
+// number n with crane/<n> (the last answer stands for every later call). An
+// answer with a file crane/<n>.fail is a failed read. No test reaches a registry.
+const CRANE_STUB = `#!/bin/sh
+dir=\${0%/bin/crane}/crane
+n=$(($(cat "$dir/calls" 2>/dev/null || echo 0) + 1))
+echo "$n" > "$dir/calls"
+{ for a; do printf '%s\\037' "$a"; done; printf '\\036'; } >> "$dir/argv"
+env >> "$dir/env"
+while [ "$n" -gt 1 ] && [ ! -e "$dir/$n" ]; do n=$((n - 1)); done
+[ ! -e "$dir/$n.fail" ] || { echo "stub crane failure" >&2; exit 1; }
+cat "$dir/$n"
+`;
+const commandLines = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "").split("\x1e").filter(Boolean).map((line) => line.split("\x1f").slice(0, -1));
+
+/**
+ * `crane` is the list of answers of `crane config`, one a poll: text, or null
+ * for a failed read. `virtualClock` makes each `sleep` of the script move its
+ * clock on by that much instead of waiting; `sleeps` are the ones it asked for.
+ */
+async function run({ extra = {}, token = FAKE_TOKEN, cwd = null, brokenGit = false, crane = [null], virtualClock = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "handoff-await-"));
   const output = join(dir, "github-output");
   writeFileSync(output, "");
@@ -127,9 +153,22 @@ async function run({ extra = {}, token = FAKE_TOKEN, cwd = null, brokenGit = fal
   if (brokenGit) {
     writeFileSync(join(bin, "git"), "#!/bin/sh\necho 'fatal: stub git failure' >&2\nexit 128\n", { mode: 0o755 });
   }
+  mkdirSync(join(dir, "crane"));
+  crane.forEach((answer, index) => {
+    writeFileSync(join(dir, "crane", String(index + 1)), answer ?? "");
+    if (answer === null) writeFileSync(join(dir, "crane", `${index + 1}.fail`), "");
+  });
+  writeFileSync(join(bin, "crane"), CRANE_STUB, { mode: 0o755 });
+  const recordingCurl = join(dir, "recording-curl");
+  writeFileSync(recordingCurl, RECORDING_CURL, { mode: 0o755 });
+  const sleepLog = join(dir, "sleeps");
+  const clock = join(dir, "clock.sh");
+  writeFileSync(clock, `sleep() { printf '%s\\n' "$1" >> '${sleepLog}'; SECONDS=$((SECONDS + $1)); }\n`);
   const env = {
       PATH: `${bin}:${process.env.PATH}`,
-      REAL_CURL,
+      REAL_CURL: recordingCurl,
+      CURL_LOG: join(dir, "curl-argv"),
+      ...(virtualClock ? { BASH_ENV: clock } : {}),
       GITHUB_API_URL: fake.apiUrl,
       GITHUB_HANDOFF_REPO: fake.repository,
       // Orbit's own repository: the handoff is never read from there.
@@ -152,10 +191,23 @@ async function run({ extra = {}, token = FAKE_TOKEN, cwd = null, brokenGit = fal
       .filter((line) => line.includes("="))
       .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
   );
-  return { ...result, outputs, evidenceDir, rawOutput: readFileSync(output, "utf8") };
+  return {
+    ...result,
+    outputs,
+    evidenceDir,
+    rawOutput: readFileSync(output, "utf8"),
+    curlCalls: commandLines(env.CURL_LOG),
+    craneCalls: commandLines(join(dir, "crane", "argv")),
+    craneEnv: existsSync(join(dir, "crane", "env")) ? readFileSync(join(dir, "crane", "env"), "utf8") : "",
+    sleeps: existsSync(sleepLog) ? readFileSync(sleepLog, "utf8").trim().split("\n") : [],
+  };
 }
 
-const downloaded = (name) => fake.requests.some((r) => r.path.includes("/dl/") && decodeURIComponent(r.path).endsWith(`/${name}`));
+// The script downloads an asset by its API url, so by its id, not its name.
+const downloaded = (name) => {
+  const ids = fake.releases.flatMap((r) => r.assets).filter((a) => a.name === name).map((a) => String(a.id));
+  return fake.requests.some((r) => ids.includes(/\/releases\/assets\/(\d+)$/u.exec(r.path)?.[1]) || (r.path.includes("/dl/") && decodeURIComponent(r.path).endsWith(`/${name}`)));
+};
 const listCalls = () => fake.requests.filter((r) => r.method === "GET" && /\/releases$/u.test(r.path)).length;
 
 describe("github-await-handoff.sh, a good handoff", () => {
@@ -594,6 +646,11 @@ describe("github-await-handoff.sh, a flaky GitHub (#1848 SEC-D-S4)", () => {
  * parents in the local checkout whose second parent has its tree, the script
  * writes only already_published=true to the outputs and exits 0. Any failed
  * check, or git failing, is a refusal with no output. Not listed: as before.
+ *
+ * Then GHCR must show the build (gate 2): the revision label of
+ * <ORBIT_GHCR_IMAGE>:preview names a commit with this commit's tree, or the
+ * branch in ORBIT_SOURCE_REPO has moved on to another tree. The script asks
+ * again until one holds, within the same wait budget.
  */
 describe("github-await-handoff.sh, an already published commit (#2127, #2128)", () => {
   const FILE = "already-published.json";
@@ -653,7 +710,39 @@ describe("github-await-handoff.sh, an already published commit (#2127, #2128)", 
   }
 
   const allow = { ORBIT_ALLOW_ALREADY_PUBLISHED: "1" };
-  const go = (repo, options = {}) => run({ cwd: repo.dir, ...options, extra: { ORBIT_COMMIT: repo.head, ...allow, ...options.extra } });
+  const SOURCE_REPO = "example-owner/orbit";
+  const GHCR_IMAGE = "ghcr.io/example-owner/orbit";
+  const REVISION_LABEL = "org.opencontainers.image.revision";
+  const PUBLISHED = "a".repeat(40); // the build GHCR shows, with this commit's tree
+  const OLDER = "b".repeat(40); // a build with another tree
+  const NEWER = "e".repeat(40); // a later head of the branch
+  const OTHER_TREE = "9".repeat(40);
+  const config = (revision) => JSON.stringify({ architecture: "amd64", config: { Labels: { [REVISION_LABEL]: revision, other: "x" } } });
+  const treeOf = (repo) => git(repo.dir, "rev-parse", `${repo.head}^{tree}`);
+  const branchAnswer = (sha, tree) => ({ name: REF, commit: { sha, commit: { tree: { sha: tree } } } });
+
+  // Orbit's own repository on the fake: PUBLISHED and OLDER exist, and the
+  // branch is still at this commit. Options replace either answer.
+  const serveSource = (repo, { commit, branch } = {}) => {
+    const trees = { [PUBLISHED]: treeOf(repo), [OLDER]: OTHER_TREE };
+    fake.source = {
+      repository: SOURCE_REPO,
+      commit: commit ?? ((sha) => (trees[sha] ? { sha, tree: { sha: trees[sha] } } : undefined)),
+      branch: branch ?? ((name) => (name === REF ? branchAnswer(repo.head, treeOf(repo)) : undefined)),
+    };
+  };
+  const sourceReads = (kind) => fake.requests.filter((r) => r.path.startsWith(`/api/repos/${SOURCE_REPO}/${kind ?? ""}`));
+
+  // By default GHCR already shows a build with this commit's tree.
+  const go = (repo, options = {}) => {
+    if (!fake.source) serveSource(repo);
+    return run({
+      cwd: repo.dir,
+      crane: [config(PUBLISHED)],
+      ...options,
+      extra: { ORBIT_COMMIT: repo.head, ORBIT_SOURCE_REPO: SOURCE_REPO, ORBIT_GHCR_IMAGE: GHCR_IMAGE, ...allow, ...options.extra },
+    });
+  };
 
   it.each(["both", "second-only"])("listed and a merge whose second parent has its tree (%s): exit 0, only already_published=true", async (shape) => {
     const repo = checkout(shape);
@@ -766,5 +855,319 @@ describe("github-await-handoff.sh, an already published commit (#2127, #2128)", 
       expect(other.status, `ORBIT_ALLOW_ALREADY_PUBLISHED=${value}`).not.toBe(0);
       expect(other.rawOutput).toBe("");
     }
+  });
+
+  describe("GHCR must show the build (gate 2)", () => {
+    const ready = (options) => {
+      const repo = checkout("both");
+      stageAlready(repo.head, options);
+      return repo;
+    };
+    const accepted = (result) => {
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.rawOutput).toBe("already_published=true\n");
+    };
+    const refused = (result) => {
+      expect(result.status, result.stdout).not.toBe(0);
+      expect(result.rawOutput).toBe("");
+    };
+    const withoutShas = (text) => text.replace(/[0-9a-f]{40}/gu, "<sha>");
+
+    it("accepts when GHCR's revision has this commit's tree, after one look at <image>:preview", async () => {
+      const repo = ready();
+      const result = await go(repo);
+      accepted(result);
+      expect(result.craneCalls).toEqual([["config", `${GHCR_IMAGE}:preview`]]);
+      expect(sourceReads().map((r) => r.path)).toEqual([`/api/repos/${SOURCE_REPO}/git/commits/${PUBLISHED}`]);
+    });
+
+    it("lower-cases the image name", async () => {
+      const repo = ready();
+      const result = await go(repo, { extra: { ORBIT_GHCR_IMAGE: "ghcr.io/Example-Owner/Orbit" } });
+      accepted(result);
+      expect(result.craneCalls).toEqual([["config", `${GHCR_IMAGE}:preview`]]);
+    });
+
+    it("waits while GHCR is behind and accepts once it catches up", async () => {
+      const repo = ready();
+      const result = await go(repo, { crane: [config(OLDER), config(OLDER), config(PUBLISHED)] });
+      accepted(result);
+      expect(result.craneCalls).toHaveLength(3);
+    });
+
+    it("refuses at the deadline when GHCR never catches up, naming the revision and what to rerun", async () => {
+      const repo = ready();
+      const result = await go(repo, { crane: [config(OLDER)], extra: { ORBIT_WAIT_MINUTES: "0" } });
+      refused(result);
+      expect(result.craneCalls).toHaveLength(1);
+      expect(result.stderr).toContain(OLDER);
+      expect(result.stderr).toMatch(/GitHub run/iu);
+      expect(result.stderr).toMatch(/fail/iu);
+      expect(result.stderr).toMatch(/re-?run/iu);
+    });
+
+    it("has one budget, started with the script: the wait for the handoff uses it up too", async () => {
+      const repo = checkout("both");
+      let staged = false;
+      fake.onRequest = () => {
+        if (!staged && listCalls() >= 7) {
+          staged = true;
+          stageAlready(repo.head);
+        }
+      };
+      // Six sleeps of a minute for the handoff leave four of the ten for GHCR.
+      const result = await go(repo, { crane: [config(OLDER)], virtualClock: true, extra: { ORBIT_WAIT_MINUTES: "10", ORBIT_POLL_SECONDS: "60" } });
+      refused(result);
+      expect(result.stderr).toContain(OLDER);
+      expect(result.craneCalls.length).toBeGreaterThanOrEqual(2);
+      expect(result.craneCalls.length).toBeLessThanOrEqual(5);
+      expect(result.sleeps.length).toBeLessThanOrEqual(10);
+      expect(new Set(result.sleeps)).toEqual(new Set(["60"]));
+    });
+
+    it("makes one full check with no budget at all: equal trees, and a branch that moved on", async () => {
+      const repo = ready();
+      accepted(await go(repo, { extra: { ORBIT_WAIT_MINUTES: "0" } }));
+      serveSource(repo, { branch: () => branchAnswer(NEWER, OTHER_TREE) });
+      const moved = await go(repo, { crane: [config(OLDER)], extra: { ORBIT_WAIT_MINUTES: "0" } });
+      accepted(moved);
+      expect(moved.craneCalls).toHaveLength(1);
+    });
+
+    it("accepts when the branch moved on to another tree, read in one request, and says so differently from equal trees", async () => {
+      const repo = ready();
+      const equal = await go(repo);
+      accepted(equal);
+      serveSource(repo, { branch: (name) => (name === REF ? branchAnswer(NEWER, OTHER_TREE) : undefined) });
+      fake.requests.length = 0;
+      const moved = await go(repo, { crane: [config(OLDER)] });
+      accepted(moved);
+      expect(sourceReads().map((r) => r.path)).toEqual([
+        `/api/repos/${SOURCE_REPO}/git/commits/${OLDER}`,
+        `/api/repos/${SOURCE_REPO}/branches/${REF}`,
+      ]);
+      expect(withoutShas(moved.stdout)).not.toBe(withoutShas(equal.stdout));
+    });
+
+    it("keeps waiting when the branch moved on to a commit with the same tree", async () => {
+      const repo = ready();
+      serveSource(repo, { branch: () => branchAnswer(NEWER, treeOf(repo)) });
+      refused(await go(repo, { crane: [config(OLDER)], extra: { ORBIT_WAIT_MINUTES: "0" } }));
+      const caughtUp = await go(repo, { crane: [config(OLDER), config(PUBLISHED)] });
+      accepted(caughtUp);
+      expect(caughtUp.craneCalls).toHaveLength(2);
+    });
+
+    it("keeps waiting when the branch is still at this commit, whatever tree the answer gives", async () => {
+      const repo = ready();
+      serveSource(repo, { branch: () => branchAnswer(repo.head, OTHER_TREE) });
+      const result = await go(repo, { crane: [config(OLDER), config(PUBLISHED)] });
+      accepted(result);
+      expect(result.craneCalls).toHaveLength(2);
+    });
+
+    it("asks the branch again each poll: one that moves on while waiting ends the wait", async () => {
+      const repo = ready();
+      let reads = 0;
+      serveSource(repo, { branch: () => (++reads < 3 ? branchAnswer(repo.head, treeOf(repo)) : branchAnswer(NEWER, OTHER_TREE)) });
+      const result = await go(repo, { crane: [config(OLDER)] });
+      accepted(result);
+      expect(result.craneCalls).toHaveLength(3);
+    });
+
+    // What GHCR may answer that is not a revision. null is a failed crane.
+    const BAD_CONFIGS = [
+      ["crane fails", null],
+      ["the answer is not JSON", "not json"],
+      ["the answer is empty", ""],
+      ["the answer is JSON null", "null"],
+      ["there is no config", "{}"],
+      ["the labels are null", JSON.stringify({ config: { Labels: null } })],
+      ["the revision label is missing", JSON.stringify({ config: { Labels: { other: PUBLISHED } } })],
+      ["the revision label is empty", config("")],
+      ["the revision is short", config(PUBLISHED.slice(0, 12))],
+      ["the revision is upper case", config("A".repeat(40))],
+      ["the revision is not hex", config("z".repeat(40))],
+      ["the revision has a second line", config(`${PUBLISHED}\n${PUBLISHED}`)],
+    ];
+    it.each(BAD_CONFIGS)("%s: one is waited out, three in a row refuse at once", async (_name, bad) => {
+      const repo = ready();
+      const recovered = await go(repo, { crane: [bad, config(PUBLISHED)] });
+      accepted(recovered);
+      expect(recovered.craneCalls).toHaveLength(2);
+      const lasting = await go(repo, { crane: [bad], extra: { ORBIT_WAIT_MINUTES: "120" } });
+      refused(lasting);
+      expect(lasting.craneCalls).toHaveLength(3);
+    });
+
+    // [name, which read, its answer]; the other read answers normally.
+    const BAD_READS = [
+      ["GitHub does not know the revision", "commit", 404],
+      ["GitHub fails on the revision", "commit", 500],
+      ["the revision's answer is not JSON", "commit", "not json"],
+      ["the revision's answer is a list", "commit", []],
+      ["the revision's answer has no tree", "commit", { sha: OLDER }],
+      ["the revision's tree is not an id", "commit", { sha: OLDER, tree: { sha: "HEAD" } }],
+      ["GitHub does not know the branch", "branch", 404],
+      ["GitHub fails on the branch", "branch", 500],
+      ["the branch's answer is not JSON", "branch", "not json"],
+      ["the branch's answer has no commit", "branch", { name: REF }],
+      ["the branch's answer has no tree", "branch", { name: REF, commit: { sha: NEWER } }],
+      ["the branch's head is not a commit id", "branch", branchAnswer("main", OTHER_TREE)],
+      ["the branch's head is missing", "branch", branchAnswer(undefined, OTHER_TREE)],
+      ["the branch's tree is not an id", "branch", branchAnswer(NEWER, "none")],
+    ];
+    it.each(BAD_READS)("%s: one poll of it is waited out, three in a row refuse at once", async (_name, read, bad) => {
+      const repo = ready();
+      serveSource(repo, { [read]: () => bad });
+      const lasting = await go(repo, { crane: [config(OLDER)], extra: { ORBIT_WAIT_MINUTES: "120" } });
+      refused(lasting);
+      expect(lasting.craneCalls).toHaveLength(3);
+      serveSource(repo, { [read]: (name) => (name === PUBLISHED ? { sha: name, tree: { sha: treeOf(repo) } } : bad) });
+      const recovered = await go(repo, { crane: [config(OLDER), config(PUBLISHED)] });
+      accepted(recovered);
+      expect(recovered.craneCalls).toHaveLength(2);
+    });
+
+    it("counts a good poll as a reset: fail, fail, behind, fail, fail, then equal is accepted", async () => {
+      const repo = ready();
+      const result = await go(repo, { crane: [null, null, config(OLDER), null, null, config(PUBLISHED)] });
+      accepted(result);
+      expect(result.craneCalls).toHaveLength(6);
+    });
+
+    it("never accepts on a failed read when the budget is spent", async () => {
+      const repo = ready();
+      const result = await go(repo, { crane: [null], extra: { ORBIT_WAIT_MINUTES: "0" } });
+      refused(result);
+      expect(result.craneCalls.length).toBeGreaterThanOrEqual(1);
+    });
+
+    it.each([
+      ["ORBIT_SOURCE_REPO", null],
+      ["ORBIT_SOURCE_REPO", ""],
+      ["ORBIT_SOURCE_REPO", "orbit"],
+      ["ORBIT_SOURCE_REPO", "example-owner/orbit/more"],
+      ["ORBIT_SOURCE_REPO", "example-owner/orbit?x=1"],
+      ["ORBIT_GHCR_IMAGE", null],
+      ["ORBIT_GHCR_IMAGE", ""],
+      ["ORBIT_GHCR_IMAGE", `${GHCR_IMAGE}:preview`],
+      ["ORBIT_GHCR_IMAGE", `${GHCR_IMAGE}@${DIGEST}`],
+      ["ORBIT_GHCR_IMAGE", "--insecure"],
+      ["ORBIT_GHCR_IMAGE", "ghcr.io/example owner/orbit"],
+    ])("%s = %j: refuses by name, with no output and no read", async (name, value) => {
+      const repo = ready();
+      const result = await go(repo, { extra: { [name]: value } });
+      refused(result);
+      expect(result.stderr).toContain(name);
+      expect(result.craneCalls).toEqual([]);
+      expect(sourceReads()).toEqual([]);
+    });
+
+    it("a normal handoff needs neither input and never looks at GHCR", async () => {
+      const repo = checkout("both");
+      stage({ files: defaultFiles(evidenceFor({ commit: repo.head })), completeCommit: repo.head, tag: `handoff-${repo.head}` });
+      const result = await go(repo, { extra: { ORBIT_SOURCE_REPO: null, ORBIT_GHCR_IMAGE: null } });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.outputs.digest).toBe(DIGEST);
+      expect(result.craneCalls).toEqual([]);
+      expect(sourceReads()).toEqual([]);
+    });
+
+    it("gives the token to GitHub's API only: not to crane, not on a command line, not in the output", async () => {
+      const repo = ready();
+      const result = await go(repo, { crane: [config(OLDER), config(PUBLISHED)] });
+      accepted(result);
+      expect(result.craneCalls).toHaveLength(2);
+      expect(result.craneCalls.flat().join(" ")).not.toContain(FAKE_TOKEN);
+      expect(result.craneEnv).toContain("PATH=");
+      expect(result.craneEnv).not.toContain(FAKE_TOKEN);
+      expect(result.curlCalls.length).toBeGreaterThan(0);
+      expect(result.curlCalls.flat().join(" ")).not.toContain(FAKE_TOKEN);
+      expect(result.stdout + result.stderr).not.toContain(FAKE_TOKEN);
+      expect(fake.requests.every((r) => r.authorized)).toBe(true);
+    });
+
+    it("only ever reads: GET, from the handoff repository and Orbit's own", async () => {
+      const repo = ready();
+      const result = await go(repo, { crane: [config(OLDER), config(PUBLISHED)] });
+      accepted(result);
+      expect(sourceReads("git/commits/")).toHaveLength(2);
+      expect(sourceReads("branches/")).toHaveLength(1);
+      expect(fake.mutations()).toEqual([]);
+      expect(fake.outsideRepository()).toEqual(sourceReads());
+    });
+  });
+
+  describe("size limits (gate 2)", () => {
+    const LIMIT = 1024 * 1024;
+    const pad = (doc, size) => {
+      const base = JSON.stringify({ ...doc, pad: "" });
+      return JSON.stringify({ ...doc, pad: "x".repeat(size - base.length) });
+    };
+    const replaceComplete = (release, size) => {
+      const asset = release.assets.find((a) => a.name === "handoff-complete.json");
+      asset.content = Buffer.from(pad(JSON.parse(asset.content.toString("utf8")), size));
+      expect(asset.content.length).toBe(size);
+    };
+
+    // The last one wraps round to a small number in the shell's 64-bit arithmetic.
+    it.each([LIMIT + 1, 1e12, 2 ** 64 + 4096])("refuses an already-published.json listed as %d bytes without downloading it", async (size) => {
+      const repo = checkout("both");
+      stageAlready(repo.head, { lie: { size } });
+      const result = await go(repo);
+      expect(result.status).not.toBe(0);
+      expect(result.rawOutput).toBe("");
+      expect(downloaded("handoff-complete.json")).toBe(true);
+      expect(downloaded(FILE)).toBe(false);
+    });
+
+    it("accepts an already-published.json of exactly 1 MiB", async () => {
+      const repo = checkout("both");
+      const base = { commit: repo.head, alreadyPublished: true };
+      stageAlready(repo.head, { content: JSON.parse(pad(base, LIMIT)) });
+      const result = await go(repo);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.rawOutput).toBe("already_published=true\n");
+    });
+
+    it("refuses a handoff-complete.json over 1 MiB, and takes one of exactly 1 MiB", async () => {
+      const { release } = stage();
+      replaceComplete(release, LIMIT);
+      const fits = await run();
+      expect(fits.status, fits.stderr).toBe(0);
+      replaceComplete(release, LIMIT + 1);
+      const over = await run();
+      expect(over.status).not.toBe(0);
+      expect(over.rawOutput).toBe("");
+    });
+
+    // The --max-filesize of every download of the named asset.
+    const limitsOf = (result, name) => {
+      const id = fake.releases.flatMap((r) => r.assets).find((a) => a.name === name).id;
+      const calls = result.curlCalls.filter((call) => call.some((arg) => arg.endsWith(`/releases/assets/${id}`)));
+      expect(calls.length, name).toBeGreaterThan(0);
+      return calls.map((call) => {
+        const at = call.indexOf("--max-filesize");
+        return at === -1 ? null : call[at + 1];
+      });
+    };
+
+    it("curl gets the limit for both small JSON files", async () => {
+      const repo = checkout("both");
+      stageAlready(repo.head);
+      const result = await go(repo);
+      expect(limitsOf(result, "handoff-complete.json")).toEqual([String(LIMIT)]);
+      expect(limitsOf(result, FILE)).toEqual([String(LIMIT)]);
+    });
+
+    it("the image and launcher files have no limit, and an image over 1 MiB still arrives whole", async () => {
+      const files = { ...defaultFiles(), [IMAGE]: Buffer.alloc(LIMIT + 1, 7) };
+      stage({ files });
+      const result = await run({ extra: { ORBIT_FETCH_IMAGE: "1", ORBIT_FETCH_LAUNCHER_ASSETS: "1" } });
+      expect(result.status, result.stderr).toBe(0);
+      expect(readFileSync(result.outputs.image_archive).equals(files[IMAGE])).toBe(true);
+      for (const name of [IMAGE, ...LAUNCHER]) expect(limitsOf(result, name), name).toEqual([null]);
+    });
   });
 });

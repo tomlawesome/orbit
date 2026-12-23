@@ -32,7 +32,8 @@ import { PROCESS_TEST_TIMEOUT_MS, failOnProcessDeadline, processGuard } from "..
  * full commit id, an ancestor of HEAD with HEAD's tree, and the unchanged
  * verifier accepts the digest for ORBIT_COMMIT=R and ORBIT_REF=<label>. A
  * promoted hotfix gives true/false; everything else and every error gives
- * false/false. Both lines are always there, exit status is 0, and docker is
+ * false/false. An image whose revision is HEAD itself is this push's own, seen
+ * again on a pipeline retry, and not an earlier publish: false/false (gate 2). Both lines are always there, exit status is 0, and docker is
  * never asked to tag, push or create.
  *
  * Assumed, since the issue does not name them: the dotenv path comes from
@@ -484,6 +485,15 @@ describe("scripts/ci/hotfix-promotion-gate.sh (#2066)", () => {
       const { result, dotenv } = run({ shape: "backmerge", labelRevision: (repo) => repo.base });
       expect(result.status, result.stderr).toBe(0);
       expect(answer(dotenv())).toEqual([["false"], ["false"]]);
+    });
+
+    it.each(BACKMERGE_SHAPES)("%s: R is HEAD itself, this push's own image on a retry: false and false (gate 2)", (shape) => {
+      for (const labelSourceBranch of ["preview", "hotfix/x"]) {
+        const { result, dotenv, calls } = run({ shape, labelSourceBranch, labelRevision: (repo) => repo.head });
+        expect(result.status, result.stderr).toBe(0);
+        expect(answer(dotenv()), labelSourceBranch).toEqual([["false"], ["false"]]);
+        expect(registryWrites(calls)).toEqual([]);
+      }
     });
 
     it("a promoted hotfix: true and false, with both lines once, and the back-merge image makes no difference", () => {

@@ -316,9 +316,44 @@ describe("6. no parallel, retry only for runner faults", () => {
   });
   it("retries on runner faults only", () => {
     const { text } = generate();
-    for (const w of ["runner_system_failure", "stuck_or_timeout_failure"]) expect(text).toContain(w);
+    expect(text).toContain("runner_system_failure");
     expect(text).not.toContain("script_failure");
     expect(text).not.toMatch(/when:\s*always/);
+  });
+
+  // #2134 D-F13/D-F11: a hung chunk (stuck_or_timeout_failure) ran three times.
+  // Every retry list is the reasons of `default:` in .gitlab-ci.yml, read from
+  // that file; the number of retries stays 2.
+  const retryBlocks = (text) =>
+    [...text.matchAll(/^( *)retry:[ \t]*\n\1 {2}max:[ \t]*(\d+)[ \t]*\n\1 {2}when:[ \t]*(\[[^\]\n]*\]|(?:\n\1 {4}- .*)+)/gmu)].map((m) => ({
+      max: Number(m[2]),
+      when: m[3].replace(/[[\]\n-]/gu, " ").split(/[\s,]+/u).filter(Boolean),
+    }));
+  const defaultRetryWhen = () => {
+    const ci = readFileSync(new URL("../../.gitlab-ci.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+    const block = /^default:\n((?: .*\n|\n)*)/mu.exec(ci)?.[1] ?? "";
+    const m = /^ {2}retry:[ \t]*\n {4}max:[ \t]*\d+[ \t]*\n {4}when:[ \t]*(\[[^\]\n]*\]|(?:\n {6}- .*)+)/mu.exec(block);
+    expect(m, "no `retry:` with max and when under `default:` in .gitlab-ci.yml").not.toBeNull();
+    return m[1].replace(/[[\]\n-]/gu, " ").split(/[\s,]+/u).filter(Boolean);
+  };
+  const sameList = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+
+  it("the default's retry list is the three reasons the specification names (guard)", () => {
+    expect(defaultRetryWhen().sort()).toEqual(["runner_system_failure", "scheduler_failure", "stale_schedule"]);
+  });
+  it.each([
+    ["the generated file", () => generate().text],
+    ["the committed ci/chunks-jobs.yml", () => readFileSync(new URL("../../ci/chunks-jobs.yml", import.meta.url), "utf8")],
+  ])("%s: every retry list is exactly the default's, with max 2 (#2134)", (_label, read) => {
+    const text = read();
+    const blocks = retryBlocks(text);
+    expect(blocks.length).toBeGreaterThan(0);
+    const wanted = defaultRetryWhen();
+    for (const b of blocks) {
+      expect(b.max).toBe(2);
+      expect(sameList(b.when, wanted), `retry when: ${b.when.join(", ")}; the default has ${wanted.join(", ")}`).toBe(true);
+    }
+    expect(text).not.toContain("stuck_or_timeout_failure");
   });
   it("a job that sets its own retry never retries a script failure", () => {
     for (const j of jobs(generate().text)) expect(j.text).not.toContain("script_failure");

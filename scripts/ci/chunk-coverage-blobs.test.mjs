@@ -628,3 +628,61 @@ describe("chunk-coverage-blobs.sh on the repository's own ci/chunks-jobs.yml", (
     expect(bad.all).toContain(victim.name);
   });
 });
+
+// Gate 2, point H: a record that was revoked is a fault for a chunk of any kind.
+describe("chunk-coverage-blobs.sh: a revoked record (gate 2, point H)", () => {
+  const OTHERS = [
+    ["docker", "test:node:docker"],
+    ["integration", "test:integration:db"],
+  ];
+
+  for (const [kind, name] of OTHERS) {
+    it(`a ${kind} chunk that is RUN with the reason exactly "revoked" fails, naming it on standard error, and takes back what it fetched`, async () => {
+      writePlan(withEntry(goodPlan(), name, { decision: "RUN", reason: "revoked" }));
+      const r = await run();
+      expect(r.status, r.all).toBe(1);
+      expect(r.stderr).toContain(name);
+      expect(r.stderr).toContain("revoked");
+      // The coverage chunks were fetched before the fault was reached; none stays.
+      expect(seen.length).toBeGreaterThan(0);
+      expect(blobs()).toEqual([]);
+    });
+
+    for (const reason of ["no green record", "store read failed"]) {
+      it(`a ${kind} chunk that is RUN with the reason "${reason}" stays a note and passes`, async () => {
+        writePlan(withEntry(goodPlan(), name, { decision: "RUN", reason }));
+        const r = await run();
+        expect(r.status, r.all).toBe(0);
+        expect(r.stdout.split("\n").some((l) => l.includes(name) && l.includes(reason))).toBe(true);
+        expect(blobs()).toEqual(slugFiles(COVERED));
+      });
+    }
+
+    for (const reason of ["revoked later", "not revoked", "Revoked", " revoked", "revoked "]) {
+      it(`a ${kind} chunk whose reason is ${JSON.stringify(reason)}, not exactly "revoked", stays a note`, async () => {
+        writePlan(withEntry(goodPlan(), name, { decision: "RUN", reason }));
+        const r = await run();
+        expect(r.status, r.all).toBe(0);
+      });
+    }
+  }
+
+  it("both a docker and an integration chunk revoked are named", async () => {
+    writePlan(withEntry(withEntry(goodPlan(), "test:node:docker", { decision: "RUN", reason: "revoked" }), "test:integration:db", { decision: "RUN", reason: "revoked" }));
+    const r = await run();
+    expect(r.status, r.all).toBe(1);
+    expect(r.stderr).toContain("test:node:docker");
+    expect(r.stderr).toContain("test:integration:db");
+    expect(blobs()).toEqual([]);
+  });
+
+  it("a revoked coverage node chunk and a revoked node chunk without coverage are still faults", async () => {
+    for (const name of ["test:node:beta", "test:node:plain"]) {
+      writePlan(withEntry(goodPlan(), name, { decision: "RUN", reason: "revoked" }));
+      const r = await run();
+      expect(r.status, name).toBe(1);
+      expect(r.stderr, name).toContain(name);
+      expect(blobs(), name).toEqual([]);
+    }
+  });
+});

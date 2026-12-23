@@ -48,12 +48,12 @@ artifact_path=".orbit-supply-chain/orbit-release-manifest.json"
 manifest_out="${outdir}/orbit-release-manifest.json"
 
 # No --location: curl would send the token header on to whatever host a
-# redirect named (#1679 D-SEC1a).
+# redirect named (#1679 D-SEC1a). 20 MB is far above any answer wanted here.
 api_curl() {
-  curl --silent --show-error --fail --max-time 60 --header "@${header_file}" "$@"
+  curl --silent --show-error --fail --max-time 60 --max-filesize 20000000 --header "@${header_file}" "$@"
 }
 
-pipelines="$(api_curl "${project_api}/pipelines?sha=${commit}")" ||
+pipelines="$(api_curl "${project_api}/pipelines?sha=${commit}&per_page=100")" ||
   fail "could not list the pipelines of the tested commit ${commit} (curl's error is above)"
 
 # Prints the id of the pipeline's successful job named $1, if any.

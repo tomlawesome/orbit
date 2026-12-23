@@ -68,6 +68,49 @@ A file too many only costs a rerun.
 
 The pattern is content-addressed test caching, as Bazel and Nx do it.
 
+## Trust: anyone who can run a pipeline can write a green record
+
+Any job of any pipeline in this project, on any branch, protected or not, can
+write a green record for any chunk. The registry cannot tell one job from
+another, and the record is not signed. The pipelines of `preview`, the merge
+requests into `main` and the release pipelines trust it like every other. A
+forged record leaves no trace in a diff. Only the weekly full run would show it,
+and a release made before that run is not protected.
+
+The owner accepted unsigned records for the shared design (owner 42b on
+ai/agent-infra, 2026-12-20; `scripts/chunks/SPEC.md` 6.9 and 6.10): only the
+owner and the owner's agents can run pipelines here. Outside contributors would
+reopen it.
+
+So that code from a dependency does not find the job token by looking at its
+environment, every chunk job and `fast_coverage` unset it, and the four other
+variables that carry it, before the install and the tests. That is hygiene, not
+a wall: the install runs as root and could still find the token in the job's
+container, and the runner may keep one in the checkout's Git configuration.
+
+## What the job token must be allowed to do
+
+The jobs download the chunks tool from `ai/agent-infra`'s packages and keep the
+chunk records in `ai/orbit`'s. Both were tested with a job token on 2026-12-23,
+from an unprotected branch, and work as the two projects are set today: nothing
+has to be granted.
+
+A 403 there means someone has limited the project's entry in the job token
+allowlist to chosen permissions (Settings > CI/CD > Job token permissions). The
+entry for `ai/orbit` then needs:
+
+- on `ai/agent-infra`, Packages: read. Without it `chunks:plan` and `chunks:kit`
+  cannot download the tool and fail.
+- on `ai/orbit`, Packages: read and write. Without it every chunk runs and
+  passes but no record is kept, so `fast_coverage` finds no green chunk and goes
+  red. Rerunning a chunk does not clear it. The sign is `record store refused
+  the job token` in the log of `chunks:plan`, or, when only writing
+  is refused, the warning at the end of each chunk's own log. Restore the permission, then run a
+  new pipeline.
+
+Only the owner changes these settings. The rest is in
+`scripts/chunks/SPEC.md` 6.8.
+
 ## Consequences
 
 - **Not found by reading:** a path a test builds from variables alone, and files

@@ -330,13 +330,68 @@ describe("publish-from-gitlab workflow", () => {
 describe("publish-from-gitlab workflow, a commit GitLab says is already published (#2127, #2128)", () => {
   const uncommented = (text) => text.split("\n").filter((line) => !/^\s*#/u.test(line)).join("\n");
 
-  it("only the wait job sets ORBIT_ALLOW_ALREADY_PUBLISHED, and to 1", () => {
+  // What a value or an if: comes to on a ref: the expressions used here read the
+  // same in JavaScript.
+  const evaluate = (expression, ref) => {
+    const github = { ref, ref_name: ref.replace(/^refs\/(?:heads|tags)\//u, ""), repository: "Example-Owner/orbit", repository_owner: "Example-Owner" };
+    const env = { REGISTRY: "ghcr.io", IMAGE_NAME: github.repository };
+    return new Function("github", "env", `return (${expression});`)(github, env);
+  };
+  const render = (value, ref) =>
+    value
+      .trim()
+      .replace(/^(["'])(.*)\1$/u, "$2")
+      .replace(/\$\{\{(.*?)\}\}/gu, (_all, expression) => String(evaluate(expression, ref)));
+  const stepsOfWait = () => split().wait.text.split(/\n(?=      - )/u).map(uncommented);
+  const isEvidence = (step) => step.includes("bash scripts/ci/github-await-handoff.sh");
+  const isCrane = (step) => step.includes("scripts/ci/ensure-crane.sh");
+  const envOfEvidence = (name, ref) => {
+    const line = new RegExp(`\\n\\s+${name}:(.*)`, "u").exec(stepsOfWait().find(isEvidence));
+    expect(line, `${name} in the evidence step`).not.toBeNull();
+    return render(line[1], ref);
+  };
+  const PREVIEW = "refs/heads/preview";
+  const OTHER_REFS = ["refs/heads/hotfix/x", "refs/heads/hotfix/preview", "refs/heads/preview-2", "refs/heads/dev", "refs/tags/preview"];
+
+  it("only the wait job sets ORBIT_ALLOW_ALREADY_PUBLISHED, to 1 on the branch preview and to nothing on any other ref", () => {
     const { jobs, wait } = split();
-    expect(wait.text).toMatch(/\n\s+ORBIT_ALLOW_ALREADY_PUBLISHED:\s*["']?1["']?\s*\n/u);
+    expect(envOfEvidence("ORBIT_ALLOW_ALREADY_PUBLISHED", PREVIEW)).toBe("1");
+    for (const ref of OTHER_REFS) expect(envOfEvidence("ORBIT_ALLOW_ALREADY_PUBLISHED", ref), ref).toBe("");
     expect(uncommented(workflow).match(/ORBIT_ALLOW_ALREADY_PUBLISHED/gu)).toHaveLength(1);
     for (const job of jobs.filter((other) => other.name !== wait.name)) {
       expect(job.text, job.name).not.toContain("ORBIT_ALLOW_ALREADY_PUBLISHED");
     }
+  });
+
+  it("the evidence step is told Orbit's own repository and its public image (gate 2)", () => {
+    expect(envOfEvidence("ORBIT_SOURCE_REPO", PREVIEW)).toBe("Example-Owner/orbit");
+    expect(envOfEvidence("ORBIT_GHCR_IMAGE", PREVIEW)).toBe("ghcr.io/Example-Owner/orbit");
+  });
+
+  it("the wait job puts the pinned crane on PATH before the evidence step, on preview only (gate 2)", () => {
+    const steps = stepsOfWait();
+    const at = steps.findIndex(isCrane);
+    expect(at, "a step that runs ensure-crane.sh").toBeGreaterThan(steps.findIndex((step) => step.includes("uses: actions/checkout@")));
+    expect(at).toBeLessThan(steps.findIndex(isEvidence));
+    const condition = /\n\s+if:(.*)/u.exec(steps[at]);
+    expect(condition, "an if: on that step").not.toBeNull();
+    const starts = (ref) => Boolean(evaluate(condition[1].replace(/\$\{\{|\}\}/gu, ""), ref));
+    expect(starts(PREVIEW)).toBe(true);
+    for (const ref of OTHER_REFS) expect(starts(ref), ref).toBe(false);
+
+    // Run the step with a stand-in for the script: its folder ends up in GITHUB_PATH.
+    const script = /\n\s+run: (?:\|\n([\s\S]*)|(.*))/u.exec(steps[at]);
+    const dir = mkdtempSync(join(tmpdir(), "wait-crane-"));
+    mkdirSync(join(dir, "scripts/ci"), { recursive: true });
+    writeFileSync(join(dir, "scripts/ci/ensure-crane.sh"), "echo /pinned/crane/folder\n");
+    const result = spawnSync("bash", ["-e", "-c", script[1] ?? script[2]], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_PATH: join(dir, "path") } });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(join(dir, "path"), "utf8")).toBe("/pinned/crane/folder\n");
+  });
+
+  it("the wait job's permissions stay contents: read and nothing else", () => {
+    const block = /\n {4}permissions:\n((?: {6}.*\n)+)/u.exec(split().wait.text);
+    expect(uncommented(block[1]).trim()).toBe("contents: read");
   });
 
   it("the wait job checks out both parents of the merge commit (fetch-depth: 2)", () => {

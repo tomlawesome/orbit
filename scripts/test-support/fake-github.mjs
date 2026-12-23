@@ -23,6 +23,12 @@ import { PROCESS_DEADLINE_MS, processWatchdog } from "../process-budget.mjs";
  * The API lives under /api and the uploads host under /uploads, so a script
  * that mixes them up fails. Every request is recorded in `requests`.
  *
+ * It can also be Orbit's own repository for two reads (#2128): set `source` to
+ * { repository, commit(sha), branch(name) }. Each function is asked at every
+ * read, so its answer may change between polls; it returns the JSON to send,
+ * a string to send as it is (not JSON), a number to send as that status, or
+ * undefined for 404.
+ *
  * The server runs in the test's own process, so a script must be run with
  * runScript (async), never spawnSync, or the server could not answer.
  */
@@ -50,6 +56,7 @@ export class FakeGithub {
     this.failWhen = () => undefined;
     // (record, server) => void, called before each request is handled.
     this.onRequest = () => undefined;
+    this.source = null;
   }
 
   async start() {
@@ -177,6 +184,15 @@ export class FakeGithub {
       return send(201, this.assetJson(asset));
     }
 
+    const answer = this.source && this.sourceAnswer(req.method, url.pathname);
+    if (answer) {
+      if (typeof answer.value === "number") return send(answer.value, { message: "injected failure" });
+      if (typeof answer.value !== "string") return answer.value === undefined ? send(404, { message: "Not Found" }) : send(200, answer.value);
+      record.status = 200;
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(answer.value);
+    }
+
     const root = `/api${this.prefix}/releases`;
     const rest = url.pathname.slice(root.length);
     const ref = new RegExp(`^/api${this.prefix}/git/refs/tags/(.+)$`, "u").exec(url.pathname);
@@ -243,6 +259,16 @@ export class FakeGithub {
       }
     }
     return send(404, { message: "Not Found" });
+  }
+
+  /** The `source` repository's answer to a read it serves, as { value }, or null. */
+  sourceAnswer(method, path) {
+    const prefix = `/api/repos/${this.source.repository}/`;
+    if (method !== "GET" || !path.startsWith(prefix)) return null;
+    const m = /^(git\/commits|branches)\/(.+)$/u.exec(path.slice(prefix.length));
+    if (!m) return null;
+    const name = decodeURIComponent(m[2]);
+    return { value: m[1] === "branches" ? this.source.branch(name) : this.source.commit(name) };
   }
 
   /** Requests for anything outside this fake's repository (API or uploads). */

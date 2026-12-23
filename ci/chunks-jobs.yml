@@ -51,10 +51,12 @@ default:
   interruptible: true
   tags: [big]
   # Runner and GitLab faults only, never a test result: scheduler_failure is
-  # GitLab failing to hand the job to a runner (gate 2, #2128).
+  # GitLab failing to hand the job to a runner (gate 2, #2128). A job over its
+  # time limit is not retried, so a hung chunk runs once; the default in
+  # .gitlab-ci.yml names the deprecated reasons (#2134).
   retry:
     max: 2
-    when: [runner_system_failure, stuck_or_timeout_failure, scheduler_failure]
+    when: [runner_system_failure, stale_schedule, scheduler_failure]
 
 # The template's job, on the light runner rather than this file's default.
 chunks:kit:
@@ -66,6 +68,11 @@ chunks:kit:
   no_parent: &chunk_no_parent |
     case "$(export -p)" in *"declare -x CHUNKS_PARENT_MARKER"* | *"export CHUNKS_PARENT_MARKER"*) echo "chunk: CHUNKS_PARENT_MARKER is set: the main pipeline's variables reach this job" >&2; exit 1 ;; esac
     echo "chunk: no parent variables reach this job"
+  # The job token, in all five variables GitLab puts it in: nothing after this
+  # needs it, and dependency code runs from here on (gate 2, #2128). The
+  # template's after_script is a shell of its own and still has it.
+  no_token: &chunk_no_token |
+    unset CI_JOB_TOKEN CI_BUILD_TOKEN CI_REGISTRY_PASSWORD CI_DEPENDENCY_PROXY_PASSWORD CI_REPOSITORY_URL
   # pnpm from corepack, the tools the tests run for real, and the install.
   setup: &chunk_setup |
     corepack enable
@@ -184,10 +191,12 @@ chunks:kit:
   # A hang detector, not a budget: the largest chunk is about 15 minutes on
   # the measured timings (ci/chunks-manifest.yml).
   timeout: 30m
-  # Runner and GitLab faults only (see `default:` above).
+  # Runner and GitLab faults only (see `default:` above). A job over its time
+  # limit is not retried; the default in .gitlab-ci.yml names the deprecated
+  # reasons (#2134).
   retry:
     max: 2
-    when: [runner_system_failure, stuck_or_timeout_failure, scheduler_failure]
+    when: [runner_system_failure, stale_schedule, scheduler_failure]
   variables:
     COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
     # Beside the project directory, so `node` can read the pnpm root activated.
@@ -208,6 +217,7 @@ chunks:kit:
   before_script:
     - !reference [.chunk, before_script]
     - *chunk_no_parent
+    - *chunk_no_token
     - *chunk_setup
 
 .chunk_node:
@@ -242,6 +252,7 @@ chunks:kit:
   before_script:
     - !reference [.chunk, before_script]
     - *chunk_no_parent
+    - *chunk_no_token
     # The Docker client and compose plugin: in the `test-docker` image, or,
     # with the switch off, from Docker's apt repository, as `.docker_cli` in
     # .gitlab-ci.yml. The `docker` tool's version is in the chunk's fingerprint.

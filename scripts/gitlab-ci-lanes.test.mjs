@@ -3689,7 +3689,7 @@ describe("integration builds a missing web artefact (#1853, #2128)", () => {
     }
   });
 
-  it("runs it after pnpm install --frozen-lockfile, which .orbit_chunk's before_script runs (the template's own, the parent-variable check, setup) before any script", () => {
+  it("runs it after pnpm install --frozen-lockfile, which .orbit_chunk's before_script runs (the template's own, the parent-variable check, the job token unset, setup) before any script", () => {
     const build = lines().indexOf(BUILD);
     const install = at(/pnpm install --frozen-lockfile$/u);
     expect(install).toBeGreaterThan(-1);
@@ -3699,7 +3699,7 @@ describe("integration builds a missing web artefact (#1853, #2128)", () => {
       expect(rest, name).toBeDefined();
       return rest.split(/\n(?=\S)/u)[0];
     };
-    expect(blockOf(".orbit_chunk")).toMatch(/^ {2}before_script:\n {4}- !reference \[\.chunk, before_script\]\n {4}- \*chunk_no_parent\n {4}- \*chunk_setup$/mu);
+    expect(blockOf(".orbit_chunk")).toMatch(/^ {2}before_script:\n {4}- !reference \[\.chunk, before_script\]\n {4}- \*chunk_no_parent\n {4}- \*chunk_no_token\n {4}- \*chunk_setup$/mu);
     // The install is chunk_setup's, and the integration chunks take that before_script as it is.
     const setup = lines().indexOf("setup: &chunk_setup |");
     expect(setup).toBeGreaterThan(-1);

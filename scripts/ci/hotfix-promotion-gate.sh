@@ -30,7 +30,8 @@
 #   - HEAD has exactly two parents and both have HEAD's tree (with only the
 #     first equal, the new tip must still be published before it goes to `main`);
 #   - `:preview` names an image built from `preview` or `hotfix/*`, whose
-#     revision R is an ancestor of HEAD with HEAD's tree;
+#     revision R is an ancestor of HEAD, not HEAD itself, with HEAD's tree (on a
+#     retry `:preview` may be this push's own image: nothing was published before);
 #   - `sha-<R>` names the same digest;
 #   - the same verifier accepts that digest for R and that branch.
 #
@@ -132,6 +133,7 @@ already_published() {
   read_labels "$digest" || return 1
   [[ "$source_branch" == preview || "$source_branch" =~ ^hotfix/ ]] || { say "the :preview image's source branch (${source_branch:-<none>}) is not preview or hotfix/*"; return 1; }
   [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { say "the :preview image's revision label (${revision:-<none>}) is not an exact commit"; return 1; }
+  [[ "$revision" != "$head" ]] || { say "the :preview image is this push's own, from an earlier run of this pipeline"; return 1; }
   git merge-base --is-ancestor "$revision" "$head" || { say "the :preview image's commit ${revision:0:7} is not in this merge's history"; return 1; }
   git diff --quiet "${revision}^{tree}" "${head}^{tree}" || { say "the merge's tree differs from the :preview image's commit ${revision:0:7}"; return 1; }
   sha_digest="$(digest_of_tag "sha-${revision}")" || return 1

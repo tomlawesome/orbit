@@ -14,7 +14,9 @@
 # each writes .vitest/blob/<CHUNK_SLUG>.json. A coverage chunk, or any other
 # chunk that extends .chunk_node, that is not green is a failure: merging what
 # is there would measure the floors on part of the suite. The rest (docker,
-# integration) are printed with their decision; `chunks:run` answers for them.
+# integration) are printed with their decision; `chunks:run` answers for them,
+# except that a `revoked` record is a failure for every chunk: a run of it failed
+# after the pass this pipeline skipped it on.
 # A file already in the folder fails too: `--merge-reports` merges every file.
 #
 # All faults are reported, then it exits 1 and takes back what it fetched, so
@@ -81,6 +83,7 @@ verdicts="$(node -e '
     const green = /^green: job ([0-9]+), pipeline [0-9]+, commit [0-9a-f]{12}$/.exec(reason);
     const held = coverage === "true" || base === ".chunk_node";
     if (held && !(row.decision === "SKIP" && green)) console.log(`fault ${text}: no green run of this chunk to take the coverage of; rerun its job in this pipeline\x27s child pipeline, then retry fast_coverage`);
+    else if (reason === "revoked") console.log(`fault ${text}: a later run of this chunk failed; rerun its job in this pipeline\x27s child pipeline, then retry fast_coverage`);
     else if (coverage === "true") console.log(`fetch ${green[1]} ${slug} ${name}`);
     else console.log(`note ${text}`);
   }

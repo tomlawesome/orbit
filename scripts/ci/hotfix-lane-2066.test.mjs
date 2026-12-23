@@ -23,7 +23,8 @@ import { CHUNKS_JOBS_PATH, chunkJobsText, jobBlock, jobNamesOf, readCi, stagesOf
  * `handoff_to_github` runs scripts/ci/handoff-already-published.sh for
  * HOTFIX_PROMOTED=true on a push and ends with its status. `publish_channel`
  * ends with status 0 only when PREVIEW_ALREADY_PUBLISHED=true on a push, and
- * needs the gate's artifacts.
+ * needs the gate's artifacts. All four early ends hold on branch `preview` only
+ * (gate 2): on any other branch, or with none, the job goes on.
  */
 // Each simulated pipeline reads the whole CI file: allow for it.
 vi.setConfig({ testTimeout: 120_000 });
@@ -278,8 +279,8 @@ describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", (
   });
 
   // Runs a script entry the way a job would: then says whether the job went on.
-  // source: null leaves CI_PIPELINE_SOURCE unset.
-  const runEntry = (snippet, { promoted, source = "push", files = {}, extra = {} } = {}) => {
+  // source: null leaves CI_PIPELINE_SOURCE unset, branch: null CI_COMMIT_BRANCH.
+  const runEntry = (snippet, { promoted, source = "push", branch = "preview", files = {}, extra = {} } = {}) => {
     const cwd = mkdtempSync(join(tmpdir(), "hotfix-lane-"));
     for (const [rel, text] of Object.entries(files)) {
       mkdirSync(join(cwd, rel, ".."), { recursive: true });
@@ -293,6 +294,7 @@ describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", (
         PATH: process.env.PATH,
         ...(promoted === undefined ? {} : { HOTFIX_PROMOTED: promoted }),
         ...(source === null ? {} : { CI_PIPELINE_SOURCE: source }),
+        ...(branch === null ? {} : { CI_COMMIT_BRANCH: branch }),
         ...extra,
       },
     });
@@ -324,6 +326,30 @@ describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", (
         expect(result.status, label).toBe(0);
       }
     }
+  });
+
+  it("on a push to any branch but preview, or with no branch, HOTFIX_PROMOTED=true and PREVIEW_ALREADY_PUBLISHED=true end no job (gate 2)", () => {
+    const jobs = [...plainSkippers(), "record_image", "handoff_to_github", "publish_channel"];
+    const stub = { "scripts/ci/handoff-already-published.sh": "#!/usr/bin/env bash\necho CALLED-THE-HANDOFF-SCRIPT\nexit 7\n" };
+    // Many jobs share one snippet: each different one is run once a branch.
+    const bySnippet = new Map();
+    for (const name of jobs) {
+      const first = scriptEntries(name)[0];
+      bySnippet.set(first, [...(bySnippet.get(first) ?? []), name]);
+    }
+    expect(bySnippet.size).toBeGreaterThanOrEqual(4);
+    const wrong = [];
+    for (const [snippet, names] of bySnippet) {
+      const run = (branch) => runEntry(snippet, { promoted: "true", branch, files: stub, extra: { PREVIEW_ALREADY_PUBLISHED: "true" } });
+      expect(run("preview").stdout, `${names[0]} on preview ends early`).not.toContain("REACHED-THE-JOB");
+      for (const branch of ["hotfix/x", "dev", "main", "preview-2", "", null]) {
+        const result = run(branch);
+        if (result.status !== 0 || !result.stdout.includes("REACHED-THE-JOB") || result.stdout.includes("CALLED-THE-HANDOFF-SCRIPT")) {
+          wrong.push(`${names[0]} on CI_COMMIT_BRANCH=${branch}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
   });
 
   it("record_image's first entry ends the job with exit 86, only for HOTFIX_PROMOTED=true on a push, and says `skipped: `", () => {

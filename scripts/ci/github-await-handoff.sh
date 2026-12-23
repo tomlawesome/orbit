@@ -7,7 +7,8 @@
 # every file against handoff-complete.json, and checks GitLab's evidence
 # against what this run knows on its own. It talks to GitHub's API only, and
 # only reads (GET): no GitHub workflow connects to GitLab or writes to the
-# handoff repository.
+# handoff repository. For a commit with nothing to publish it also reads GHCR's
+# public preview image, without a token.
 #
 # The release is a carrier and is not trusted. These checks keep a wrong or
 # half-finished handoff from being acted on; the trust decision is the
@@ -54,8 +55,13 @@
 #                       nothing to publish (already-published.json, from
 #                       handoff-already-published.sh, #2127), if the checkout
 #                       shows a two-parent merge whose second parent has its
-#                       tree. Needs both parents in the checkout. Without it
-#                       the file is ignored, and the missing evidence refused.
+#                       tree, and GHCR's preview image was built from that tree
+#                       (or a newer commit owns the tag). Needs both parents in
+#                       the checkout, crane on PATH and the two inputs below.
+#                       Without it the file is ignored, and the missing evidence
+#                       refused.
+#   ORBIT_SOURCE_REPO   for that check only: owner/name of Orbit's own repository
+#   ORBIT_GHCR_IMAGE    for that check only: the public image, without a tag
 #
 # Outputs (appended to $GITHUB_OUTPUT when set, and only once every check has
 # passed): digest, source_reference, pipeline_url, evidence; with
@@ -76,6 +82,8 @@ readonly COMPLETE=handoff-complete.json
 readonly EVIDENCE=gitlab-tested-image.json
 readonly IMAGE=orbit-image.oci.tar
 readonly ALREADY=already-published.json
+# For the two small JSON files; the image and the launcher files have no limit.
+readonly MAX_JSON_BYTES=1048576
 
 : "${GH_TOKEN:?a GitHub token that can read the handoff repository is required}"
 : "${ORBIT_COMMIT:?the commit to publish is required}"
@@ -155,17 +163,19 @@ asset_id() { awk -F '\t' -v n="$1" '$2 == n { print $1; exit }' <<< "$assets"; }
 # for the handoff repository. GitHub answers with a redirect to its storage host;
 # curl drops the Authorization header when it follows a redirect to another
 # host, so the token goes to GitHub's API only.
-download() { # $1 asset name, $2 destination
+download() { # $1 asset name, $2 destination, $3 optional size limit in bytes
   local id
+  local -a limit=()
+  if [[ -n "${3:-}" ]]; then limit=(--max-filesize "$3"); fi
   id="$(asset_id "$1")"
   [[ "$id" =~ ^[0-9]+$ ]] || fail "$1 is listed in ${COMPLETE} but is not on ${tag}"
-  gh_curl --location --max-time 1800 --retry 2 --retry-delay 3 \
+  gh_curl --location --max-time 1800 --retry 2 --retry-delay 3 "${limit[@]}" \
     --header 'Accept: application/octet-stream' \
     --output "$2" "${gh_api}/repos/${gh_repo}/releases/assets/${id}" ||
     fail "could not download $1 from ${tag}"
 }
 
-download "$COMPLETE" "${gh_tmp}/${COMPLETE}"
+download "$COMPLETE" "${gh_tmp}/${COMPLETE}" "$MAX_JSON_BYTES"
 complete="${gh_tmp}/${COMPLETE}"
 [[ "$(json 'typeof input === "object" && input !== null && !Array.isArray(input) && Array.isArray(input.assets)' < "$complete" || :)" == true ]] ||
   fail "${COMPLETE} is not a JSON object with an assets list"
@@ -194,7 +204,14 @@ for name in "${wanted[@]}"; do
   read -r want_sha want_size <<< "$entry"
   [[ "$want_sha" =~ ^[0-9a-f]{64}$ && "$want_size" =~ ^[0-9]+$ ]] || fail "${COMPLETE} lists ${name} without a sha256 and size"
   partial="${evidence_dir}/${name}.partial"
-  download "$name" "$partial"
+  size_limit=""
+  if [[ "$name" == "$ALREADY" ]]; then
+    size_limit="$MAX_JSON_BYTES"
+    # The digit count first: a longer number could wrap in shell arithmetic.
+    [[ "${#want_size}" -le "${#MAX_JSON_BYTES}" ]] && ((10#$want_size <= MAX_JSON_BYTES)) ||
+      fail "${COMPLETE} lists ${name} as ${want_size} bytes, more than the ${MAX_JSON_BYTES} allowed"
+  fi
+  download "$name" "$partial" "$size_limit"
   got_sha="$(sha256sum < "$partial" | cut -d' ' -f1)"
   got_size="$(stat -c %s "$partial")"
   if [[ "$got_sha" != "$want_sha" || "$got_size" != "$want_size" ]]; then
@@ -204,11 +221,50 @@ for name in "${wanted[@]}"; do
   mv -f "$partial" "${evidence_dir}/${name}"
 done
 
-# GitLab decided, and its word is trusted as far as the handoff token is. This
-# checks only what can be seen from here: the merge added nothing to the branch
-# it merged. It does not prove that branch was published: an ordinary merge can
-# look the same. A false note leaves GHCR without the build; it cannot put a
-# wrong one there.
+# One look at GHCR for a commit with nothing to publish (gate 2, #2128). Returns
+# 0 with ghcr_reason set when `:preview` holds this tree or a newer commit owns
+# the tag, 1 with `waiting` set when it does not yet, and 2 when something could
+# not be read, with the error in $read_error.
+ghcr_look() {
+  local config revision_tree branch head head_tree
+  : > "$read_error"
+  # Public, so without the token: crane never sees it.
+  config="$(env -u GH_TOKEN timeout 120 crane config "${ghcr_image}:preview" 2> "$read_error")" || return 2
+  revision="$(json 'input?.config?.Labels?.[arg]' org.opencontainers.image.revision <<< "$config")" || revision=""
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || {
+    printf '%s:preview names no exact commit as its revision\n' "$ghcr_image" > "$read_error"
+    return 2
+  }
+  revision_tree="$(gh_get "${source_api}/git/commits/${revision}" 2> "$read_error" | json 'input?.tree?.sha')" || return 2
+  [[ "$revision_tree" =~ ^[0-9a-f]{40}$ ]] || {
+    printf 'GitHub gave no tree for commit %s\n' "$revision" > "$read_error"
+    return 2
+  }
+  if [[ "$revision_tree" == "$own_tree" ]]; then
+    ghcr_reason="GHCR's preview image was built from the same files, at ${revision}"
+    return 0
+  fi
+  # One read for the head and its tree, so both describe the same commit.
+  branch="$(gh_get "${source_api}/branches/${ORBIT_REF}" 2> "$read_error" |
+    json '`${input?.commit?.sha} ${input?.commit?.commit?.tree?.sha}`')" || return 2
+  read -r head head_tree <<< "$branch" || :
+  [[ "$head" =~ ^[0-9a-f]{40}$ && "$head_tree" =~ ^[0-9a-f]{40}$ ]] || {
+    printf 'GitHub gave no commit and tree for branch %s\n' "$ORBIT_REF" > "$read_error"
+    return 2
+  }
+  if [[ "$head" != "$ORBIT_COMMIT" && "$head_tree" != "$own_tree" ]]; then
+    ghcr_reason="${ORBIT_REF} has moved on to ${head}, whose own run owns the preview tag"
+    return 0
+  fi
+  waiting="GHCR's preview image is still the build of ${revision}, whose files are not those of ${ORBIT_COMMIT}"
+  return 1
+}
+
+# GitLab's word that there is nothing to publish is not taken alone. The merge
+# must have added nothing to the branch it merged, and GHCR must hold a build of
+# these files: if the earlier build's own GitHub run failed, this run is the last
+# one that could say so. That run may still be going, so this waits for it within
+# the same budget.
 if [[ "$already" == true ]]; then
   note="${evidence_dir}/${ALREADY}"
   noted_commit="$(json 'input?.commit' < "$note")" || fail "${ALREADY} is not readable JSON"
@@ -219,8 +275,38 @@ if [[ "$already" == true ]]; then
   [[ "${#parents[@]}" -eq 3 ]] || fail "${ALREADY} is only for a two-parent merge, and ${ORBIT_COMMIT} is not one"
   git diff --quiet "${parents[2]}^{tree}" "${ORBIT_COMMIT}^{tree}" ||
     fail "${ALREADY} says there is nothing to publish, but the files of ${ORBIT_COMMIT} are not those of ${parents[2]}, the branch it merged"
+  own_tree="$(git rev-parse --verify "${ORBIT_COMMIT}^{tree}")" || fail "cannot read the tree of ${ORBIT_COMMIT}"
+
+  [[ "${ORBIT_SOURCE_REPO:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
+    fail "ORBIT_SOURCE_REPO is not owner/name (Orbit's own repository): ${ORBIT_SOURCE_REPO:-<unset>}"
+  source_api="${gh_api}/repos/${ORBIT_SOURCE_REPO}"
+  ghcr_image="${ORBIT_GHCR_IMAGE:-}"
+  ghcr_image="${ghcr_image,,}"
+  [[ "$ghcr_image" =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)+$ ]] ||
+    fail "ORBIT_GHCR_IMAGE is not an image name without a tag: ${ORBIT_GHCR_IMAGE:-<unset>}"
+
+  failed_polls=0
+  while :; do
+    look=0
+    ghcr_look || look=$?
+    ((look != 0)) || break
+    if ((look == 2)); then
+      failed_polls=$((failed_polls + 1))
+      last_error="$(tail -n 1 "$read_error" 2>/dev/null || :)"
+      waiting="whether GHCR has the build could not be read (${failed_polls} of ${MAX_FAILED_POLLS} in a row): ${last_error:-no error text}"
+      ((failed_polls < MAX_FAILED_POLLS)) || fail "$waiting"
+    else
+      failed_polls=0
+    fi
+    if ((SECONDS >= deadline)); then
+      fail "gave up after ${wait_minutes} minutes: ${waiting}. The GitHub run of the earlier build probably failed: rerun that one first (\`gh run rerun <id> --failed\`), then this one. If the preview image is a newer hotfix's, nothing failed; docs/releasing.md has both cases"
+    fi
+    printf 'Waiting: %s.\n' "$waiting"
+    sleep "$poll_seconds"
+  done
+
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then printf 'already_published=true\n' >> "$GITHUB_OUTPUT"; fi
-  printf 'Nothing to publish: %s only merged files that are already published (%s).\n' "$ORBIT_COMMIT" "$pipeline_url"
+  printf 'Nothing to publish: %s only merged files already published (%s); %s.\n' "$ORBIT_COMMIT" "$pipeline_url" "$ghcr_reason"
   exit 0
 fi
 

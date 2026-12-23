@@ -116,6 +116,25 @@ describe("scripts/ci/fetch-tested-manifest.sh (#2066)", () => {
     }
   });
 
+  it("asks for 100 pipelines of the commit at once, not GitLab's default 20 (gate 2)", () => {
+    const { urls } = run();
+    const list = urls.filter((u) => u.includes("/pipelines?"));
+    expect(list).toHaveLength(1);
+    const query = new URL(list[0]).searchParams;
+    expect(query.get("sha")).toBe(COMMIT);
+    expect(query.get("per_page")).toBe("100");
+  });
+
+  it("limits the size of every answer to 20 MB (gate 2)", () => {
+    const { calls } = run();
+    expect(calls.length).toBeGreaterThanOrEqual(4);
+    for (const call of calls) {
+      const at = call.indexOf("--max-filesize");
+      expect(at, JSON.stringify(call)).toBeGreaterThanOrEqual(0);
+      expect(call[at + 1]).toBe("20000000");
+    }
+  });
+
   it("looks through every pipeline of the commit: a later one may hold the job", () => {
     const { result, urls } = run({ pipelines: [{ id: 8 }, { id: 7 }], jobs8: [{ id: 5, name: "fast", status: "success" }] });
     expect(result.status, result.stderr).toBe(0);

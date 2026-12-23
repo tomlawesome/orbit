@@ -552,12 +552,22 @@ After a merged hotfix or an empty back-merge there is nothing to publish
 (#2127). The job then hands over one file, `already-published.json`
 (`scripts/ci/handoff-already-published.sh`). GitHub's `wait` job checks that the
 commit really is a two-parent merge holding exactly the files of the branch it
-merged; if so the run ends green with `publish` skipped, otherwise it fails. A
-push GitLab does build sends no such file, so its publish is not skipped. The
-check does not prove the merged branch was published, because an ordinary merge
-can look the same: for that GitHub relies on GitLab, and on the handoff token
-staying private. A false note could leave GHCR without a build, never put a wrong
-one there.
+merged, and that GHCR's `:preview` image was built from the same files. The
+earlier build's own GitHub run may still be going, so it waits for that within
+its two hours. If a newer commit with other files has reached `preview`
+meanwhile, that commit's run owns the tag and this one accepts. Then the run
+ends green with `publish` skipped. A push GitLab does build sends no such file,
+so its publish is not skipped.
+
+If it ends red saying GHCR's preview image is still another build, look at the
+commit it names:
+
+- **An older one:** the earlier build's own GitHub run failed. Rerun that one
+  first, then this one. If it was a hotfix whose branch is already deleted,
+  restore the branch at the same commit first: without it the run cannot move
+  `:preview`.
+- **A newer hotfix, published before it was merged:** nothing failed. Leave
+  `:preview` alone, and do not rerun the earlier build, which would move it back.
 
 The handoff release is only the carrier, not a trust anchor: anyone can read
 it, and each file must be under 2 GiB. Trust stays in the key:

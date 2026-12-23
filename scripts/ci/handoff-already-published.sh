@@ -9,7 +9,7 @@
 # It hands over one file, already-published.json, through the usual
 # github-upload-handoff.sh. GitHub does not take its word alone:
 # github-await-handoff.sh also checks that the commit is a merge holding exactly
-# the files of the branch it merged.
+# the files of the branch it merged, and that GHCR has a build of them.
 #
 # Inputs (environment), all required, as github-upload-handoff.sh describes:
 #   GITHUB_HANDOFF_TOKEN, GITHUB_HANDOFF_REPO, ORBIT_COMMIT, ORBIT_PIPELINE_URL
