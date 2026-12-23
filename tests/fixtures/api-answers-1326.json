@@ -2170,6 +2170,214 @@
         },
         "body": ""
       }
+    },
+    {
+      "probe": {
+        "name": "page data of a route, signed out",
+        "method": "GET",
+        "path": "/api/about/__data.json",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-version": "1798044244360"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "page data of a route, signed in",
+        "method": "GET",
+        "path": "/api/about/__data.json",
+        "as": "member",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-version": "1798044244360"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "page data of a route, invalidated, signed out",
+        "method": "GET",
+        "path": "/api/about/__data.json?x-sveltekit-invalidated=1",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-version": "1798044244360"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "page data of a route, invalidated, signed in",
+        "method": "GET",
+        "path": "/api/about/__data.json?x-sveltekit-invalidated=1",
+        "as": "member",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-version": "1798044244360"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "page data of a route, HEAD",
+        "method": "HEAD",
+        "path": "/api/about/__data.json",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY",
+          "x-sveltekit-version": "1798044244360"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "page data of a route, POST",
+        "method": "POST",
+        "path": "/api/about/__data.json",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty",
+          "origin": "<origin>",
+          "content-type": "application/json"
+        },
+        "body": {
+          "text": "{}",
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-version": "1798044244360"
+        },
+        "body": "",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "page data of a route, OPTIONS",
+        "method": "OPTIONS",
+        "path": "/api/about/__data.json",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-version": "1798044244360"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "page data of a route, the .html spelling",
+        "method": "GET",
+        "path": "/api/about.html__data.json",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "<length>",
+          "content-security-policy": "default-src 'self'; frame-src 'none'; worker-src 'self'; connect-src 'self'; font-src 'self' data:; img-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; script-src 'self' 'sha256-<hash>' 'nonce-<nonce>'; style-src 'self' 'unsafe-inline'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+          "content-type": "text/html",
+          "etag": "<hash>",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY",
+          "x-sveltekit-page": "true"
+        },
+        "body": "<page> Orbit — off the chart | off the chart This page fell into a gravity well. plot a course home → English Deutsch Français Español Português Bahasa Indonesia 简体中文 日本語 العربية"
+      }
+    },
+    {
+      "probe": {
+        "name": "route data of a route",
+        "method": "GET",
+        "path": "/api/about/__route.js",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "script"
+        }
+      },
+      "answer": {
+        "status": 400,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "37",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "Server-side route resolution disabled"
+      }
     }
   ]
 }

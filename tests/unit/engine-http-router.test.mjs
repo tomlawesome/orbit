@@ -530,3 +530,139 @@ describe("loading on demand", () => {
     expect(new Set(loads)).toEqual(new Set(["/api/c/[id]"]));
   });
 });
+
+/*
+ * #1326 slice 1: Kit strips `/__data.json` (and turns `.html__data.json` into
+ * `.html`) before it looks for a route, and a route with no page then answers
+ * an empty 404 without its handler. The suffix is read from the raw path, so
+ * an escaped spelling is no suffix. What the wire shows is held by the
+ * page-data cases of tests/integration/api-answers-1326.test.ts.
+ */
+describe("SvelteKit's page-data suffix", () => {
+  const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+  const every = () => Object.fromEntries(["GET", "POST", "PUT", "PATCH", "DELETE"].map((name) => [name, vi.fn(text(name))]));
+  const empty404 = async (answer) => {
+    expect(answer).not.toBeNull();
+    expect(answer.status).toBe(404);
+    expect(answer.headers.get("content-type"), "Kit sends none").toBeNull();
+    expect(answer.headers.get("location")).toBeNull();
+    expect(answer.headers.get("allow")).toBeNull();
+    expect(await answer.text()).toBe("");
+  };
+
+  it.each(METHODS)("answers an empty 404 to %s on a route, and runs no handler", async (method) => {
+    const module = every();
+    const answer = await createRouter([route("/api/about", module)]).handle(ask("/api/about/__data.json", { method }), context());
+    await empty404(answer);
+    for (const handler of Object.values(module)) expect(handler).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/__data.json after the path", "/api/about/__data.json"],
+    ["/__data.json after the path, with a query", "/api/about/__data.json?a=1&b=%2F"],
+    [".html__data.json becomes .html: a route that has it", "/api/page.html__data.json"],
+    ["one trailing slash left by the strip", "/api/about//__data.json"],
+    ["/__data.json after an id", "/api/a/i1/__data.json"],
+    [".html__data.json after an id", "/api/a/i1.html__data.json"],
+    ["an id that is itself fixed text", "/api/a/about/__data.json"],
+  ])("matches the stripped path: %s", async (_what, path) => {
+    const module = every();
+    const ids = ["/api/about", "/api/page.html", "/api/a/[id]"];
+    await empty404(await createRouter(ids.map((id) => route(id, module))).handle(ask(path), context()));
+    for (const handler of Object.values(module)) expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("never runs a [id] route with the id __data.json, and gives the parent path no route of its own", async () => {
+    const GET = vi.fn(text("ran"));
+    expect(await createRouter([route("/api/a/[id]", { GET })]).handle(ask("/api/a/__data.json"), context())).toBeNull();
+    expect(GET).not.toHaveBeenCalled();
+    /* With a route at the parent path the same request has a page-less route to answer. */
+    await empty404(await createRouter([route("/api/a", { GET }), route("/api/a/[id]", { GET })]).handle(ask("/api/a/__data.json"), context()));
+    expect(GET).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no route has the stripped path", "/api/nothing-here/__data.json"],
+    ["no route has it after .html is put back", "/api/nothing.html__data.json"],
+    ["more than the pattern has", "/api/about/more/__data.json"],
+    ["the suffix alone", "/__data.json"],
+    ["the suffix stripped once only", "/api/about/__data.json/__data.json"],
+  ])("answers null, as for any path the engine does not have: %s", async (_what, path) => {
+    const GET = vi.fn(text("ran"));
+    expect(await createRouter([route("/api/about", { GET })]).handle(ask(path), context())).toBeNull();
+    expect(GET).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/__data.json spelled with %5F", "/api/a/%5F_data.json", "__data.json"],
+    ["/__data.json spelled with %5f", "/api/a/%5f_data.json", "__data.json"],
+  ])("takes an escaped spelling as an ordinary part of the path: %s", async (_what, path, id) => {
+    const GET = vi.fn(() => new Response("ran"));
+    const router = createRouter([route("/api/a/[id]", { GET })]);
+    const answer = await router.handle(ask(path), context());
+    expect(await answer.text()).toBe("ran");
+    expect(GET.mock.calls[0][0].params).toEqual({ id });
+  });
+
+  it("takes an escaped spelling in the fixed text of a route as ordinary too", async () => {
+    expect(await createRouter([route("/api/about", { GET: text("x") })]).handle(ask("/api/about/%5F_data.json"), context())).toBeNull();
+  });
+
+  it("reads the suffix from the raw path: a query that looks like one is no suffix", async () => {
+    const GET = vi.fn(text("ran"));
+    const answer = await createRouter([route("/api/about", { GET })]).handle(ask("/api/about?next=/__data.json"), context());
+    expect(await answer.text()).toBe("ran");
+  });
+
+  it.each([
+    ["x-sveltekit-invalidated", "/api/about/__data.json?x-sveltekit-invalidated=1"],
+    ["x-sveltekit-trailing-slash", "/api/about/__data.json?x-sveltekit-trailing-slash=1"],
+    ["both", "/api/about/__data.json?x-sveltekit-trailing-slash=1&x-sveltekit-invalidated=01"],
+  ])("gives the same 404 with %s in the query", async (_what, path) => {
+    const GET = vi.fn(text("ran"));
+    await empty404(await createRouter([route("/api/about", { GET })]).handle(ask(path), context()));
+    expect(GET).not.toHaveBeenCalled();
+  });
+
+  it("holds the route's body limit first: a body over it is refused with 413 and the handler does not run", async () => {
+    const POST = vi.fn(text("ran"));
+    const { stream, state } = countedBody(2 * MIB);
+    const request = ask("/api/a/__data.json", { method: "POST", body: stream, headers: { "content-length": String(2 * MIB) } });
+    const answer = await createRouter([route("/api/a", { POST })]).handle(request, context());
+    expect(answer.status).toBe(413);
+    expect(await answer.json()).toMatchObject({ error: { code: "request_too_large" } });
+    expect(POST).not.toHaveBeenCalled();
+    await until("the refused body is read to its end", () => state.ended);
+    expect(state.cancelled).toBeUndefined();
+  });
+
+  it("holds an upload route to its own larger limit, and to the administrator's", async () => {
+    const PREVIEW = "/api/households/[householdId]/item-document-preview";
+    const path = "/api/households/h1/item-document-preview/__data.json";
+    const body = () => ask(path, { method: "POST", body: countedBody(2 * MIB).stream, headers: { "content-length": String(2 * MIB) } });
+    await empty404(await createRouter([route(PREVIEW, { POST: text("x") })]).handle(body(), context()));
+    mocks.uploadLimit = MIB;
+    const refused = await createRouter([route(PREVIEW, { POST: text("x") })]).handle(body(), context());
+    expect(refused.status).toBe(413);
+    expect(await refused.json()).toMatchObject({ error: { code: "document_too_large" } });
+  });
+
+  it.each([
+    ["a method the route has", "POST", { POST: () => new Response("no", { status: 401 }) }],
+    ["a method the route lacks", "PUT", { GET: text("x") }],
+  ])("reads an unread body away, as on every other answer: %s", async (_what, method, module) => {
+    const { stream, state } = countedBody(MIB);
+    const answer = await createRouter([route("/api/a", module)]).handle(ask("/api/a/__data.json", { method, body: stream, headers: { "content-length": String(MIB) } }), context());
+    await empty404(answer);
+    await until("the unread body is read to its end", () => state.ended);
+    expect(state.cancelled, "cancelling it would drop the connection before the answer").toBeUndefined();
+  });
+
+  it("leaves a body it does not answer for unread", async () => {
+    const { stream, state } = countedBody(MIB);
+    const request = ask("/api/nothing-here/__data.json", { method: "POST", body: stream });
+    expect(await createRouter([route("/api/about", {})]).handle(request, context())).toBeNull();
+    expect(request.bodyUsed).toBe(false);
+    expect(state.read).toBe(0);
+  });
+});

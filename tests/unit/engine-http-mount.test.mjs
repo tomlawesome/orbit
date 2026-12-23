@@ -451,3 +451,52 @@ describe("one copy of the body limits, and a contract of types alone", () => {
     expect(exported).toContain("ApiEvent");
   });
 });
+
+/*
+ * #1326 slice 1: `start` imports the boot module. A failed import used to be
+ * printed; behind the shell's `catch` it was lost, and the process ended with
+ * 1 and nothing said. Last in the file: it resets the module registry to load
+ * the mount afresh, and the tests above hold the first one.
+ */
+describe("start, when the boot module cannot be loaded", () => {
+  const cause = new Error("the boot module is broken");
+  const working = () => ({ registerNode: mocks.registerNode });
+  /** Whether a logged entry holds the cause itself, or its message, wherever it sits. */
+  const names = (value, seen = new Set()) => {
+    if (value === cause) return true;
+    if (typeof value === "string") return value.includes(cause.message);
+    if (value === null || typeof value !== "object" || seen.has(value)) return false;
+    seen.add(value);
+    return [...Object.values(value), ...(value instanceof Error ? [value.message, value.cause] : [])].some((one) => names(one, seen));
+  };
+
+  afterEach(() => {
+    vi.doMock("orbit/server/boot", working);
+    vi.resetModules();
+  });
+
+  it("logs one error with the cause, through the engine's logger, then rejects", async () => {
+    vi.doMock("orbit/server/boot", () => { throw cause; });
+    vi.resetModules();
+    const fresh = await engineHttp("mount");
+
+    await expect(fresh.start()).rejects.toBeDefined();
+
+    expect(mocks.log.error).toHaveBeenCalledTimes(1);
+    expect(names(mocks.log.error.mock.calls[0]), "the cause is in what was logged").toBe(true);
+    expect(mocks.registerNode).not.toHaveBeenCalled();
+    expect(mocks.warmAboutFacts).not.toHaveBeenCalled();
+  });
+
+  it("logs nothing more when registerNode itself rejects: it has said what is wrong", async () => {
+    vi.doMock("orbit/server/boot", working);
+    vi.resetModules();
+    const fresh = await engineHttp("mount");
+    const failure = new Error("configuration_invalid");
+    mocks.registerNode.mockRejectedValue(failure);
+
+    await expect(fresh.start()).rejects.toBe(failure);
+
+    for (const level of Object.values(mocks.log)) expect(level).not.toHaveBeenCalled();
+  });
+});

@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { until } from "../../scripts/test-wait.mjs";
-import { ask, PROBES, untilBooted, VARIES, type Answer, type Recording, type Session } from "./support/api-answers";
+import { ask, LOST_VERSION_HEADER, PROBES, untilBooted, VARIES, type Answer, type Recording, type Session } from "./support/api-answers";
 import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
@@ -138,6 +138,13 @@ describe.skipIf(recordTo)("the API answers what it answered before its handlers 
   it.each(PROBES.map((probe) => [probe.name, probe] as const))("%s", async (name, probe) => {
     const expected = recording?.answers.find((one) => one.probe.name === name)?.answer;
     expect(expected, "no recorded answer").toBeDefined();
-    expect(await ask(origin, probe, session)).toEqual(expected);
+    const answer = await ask(origin, probe, session);
+    if (!LOST_VERSION_HEADER.probes.has(name) || expected === undefined) return expect(answer).toEqual(expected);
+    /* The one allowed difference: the header may be missing, nothing else may. The recording must still hold it. Its value is the build's own, so one that is there is only held to be a number. */
+    const { [LOST_VERSION_HEADER.header]: recorded, ...rest } = expected.headers;
+    expect(recorded, "the recording keeps the header").toMatch(/^\d+$/u);
+    const { [LOST_VERSION_HEADER.header]: got, ...restGot } = answer.headers;
+    if (got !== undefined) expect(got).toMatch(/^\d+$/u);
+    expect({ ...answer, headers: restGot }).toEqual({ ...expected, headers: rest });
   });
 });

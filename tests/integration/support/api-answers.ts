@@ -148,7 +148,39 @@ export const PROBES: Probe[] = [
   { name: "a form post from another origin", method: "POST", path: "/api/whats-new/dismiss", headers: { "content-type": "text/plain", origin: "https://elsewhere.example" }, body: text("{}") },
   { name: "sign-out with no session, as JSON", method: "POST", path: "/api/auth/logout", headers: { accept: "application/json", ...OURS } },
   { name: "sign-out with no session, as a form", method: "POST", path: "/api/auth/logout", headers: { accept: "text/html", ...OURS } },
+
+  /* Kit's page-data suffix on a route the engine has: Kit strips it, finds no page and answers an empty 404 before the hook (slice 1 correction). */
+  { name: "page data of a route, signed out", method: "GET", path: "/api/about/__data.json", headers: FETCH },
+  { name: "page data of a route, signed in", method: "GET", path: "/api/about/__data.json", as: "member", headers: FETCH },
+  { name: "page data of a route, invalidated, signed out", method: "GET", path: "/api/about/__data.json?x-sveltekit-invalidated=1", headers: FETCH },
+  { name: "page data of a route, invalidated, signed in", method: "GET", path: "/api/about/__data.json?x-sveltekit-invalidated=1", as: "member", headers: FETCH },
+  { name: "page data of a route, HEAD", method: "HEAD", path: "/api/about/__data.json", headers: FETCH },
+  { name: "page data of a route, POST", method: "POST", path: "/api/about/__data.json", headers: { ...FETCH, ...OURS, ...JSON_BODY }, body: text("{}") },
+  { name: "page data of a route, OPTIONS", method: "OPTIONS", path: "/api/about/__data.json", headers: FETCH },
+  { name: "page data of a route, the .html spelling", method: "GET", path: "/api/about.html__data.json", headers: FETCH },
+  { name: "route data of a route", method: "GET", path: "/api/about/__route.js", headers: SCRIPT },
 ];
+
+/**
+ * The page-data probes whose replay allows one difference: the answer of the
+ * stack before slice 1 (the recording) came from Kit and carries
+ * `x-sveltekit-version`; the engine's 404 does not (ADR-0035, accepted
+ * difference). The recording keeps the header. Every other header, the status
+ * and the body must still be equal, and only these probes, only this header.
+ */
+export const LOST_VERSION_HEADER = {
+  header: "x-sveltekit-version",
+  probes: new Set([
+    "page data of a route, signed out",
+    "page data of a route, signed in",
+    "page data of a route, invalidated, signed out",
+    "page data of a route, invalidated, signed in",
+    "page data of a route, HEAD",
+    "page data of a route, POST",
+    "page data of a route, OPTIONS",
+    "page data of a route, the .html spelling",
+  ]),
+};
 
 /* ------------------------------------------------------------------ sending */
 
