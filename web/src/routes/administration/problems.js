@@ -4,7 +4,7 @@
  * and mark. Worked out from the screen's one read, so the desk, the phone and
  * the block can never disagree.
  */
-import { agoLong, clockOf, dayMonthLong, elapsed, localZone, plural } from "$lib/format.js";
+import { agoLong, clockOf, dayMonthLong, elapsed, isoDayOf, localZone, plural } from "$lib/format.js";
 import { JOB_KINDS, JOB_REASONS, bundleLineShown, jobsOf, megabytes, plainly, testVerdict } from "./words.js";
 
 /** @typedef {import("./words.js").AdminView} AdminView */
@@ -77,8 +77,7 @@ const listed = (words) => (words.length < 2 ? words.join("") : `${words.slice(0,
  */
 function whenOf(iso, now) {
   const zone = localZone(), clock = clockOf(iso, zone), day = dayMonthLong(iso, zone);
-  const date = (/** @type {string} */ at) => new Date(at).toLocaleDateString("en-CA", { timeZone: zone });
-  const today = date(iso) === date(now);
+  const today = isoDayOf(iso, zone) === isoDayOf(now, zone);
   return { since: today ? clock : `${day}, ${clock}`, on: today ? `at ${clock}` : `on ${day} at ${clock}` };
 }
 
