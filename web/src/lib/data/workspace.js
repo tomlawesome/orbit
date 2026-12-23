@@ -959,43 +959,39 @@ async function csrfFetch(path, { method = "POST", body, signal, headers = {} } =
  * server's session (`refresh: true`), never from a cache that another tab or
  * the notifications panel may have outdated.
  *
- * Saves run one at a time (a promise chain), and each body is built from the
- * latest local picks merged over the fresh session, so two quick picks cannot
- * send the first one's old value.
+ * Saves run one at a time, in the order they were made, and each reads the
+ * session after the one before it has ended: two quick picks both end up
+ * saved, and the later pick of one setting wins. A save sends its own change
+ * and nothing left over from another, so a refused one is over and never goes
+ * out later with somebody else's change (#2143).
  *
  * @param {{ theme?: string, textSize?: string, labelDays?: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", importanceOfferDismissed?: boolean, recoveryBundleWarningDismissedAt?: string }} change
  */
 export function savePreferences(change) {
-  Object.assign(picked, change);
-  const run = saveChain.then(sendPicked);
+  const run = saveChain.then(() => sendPreferences(change));
   saveChain = run.catch(() => {});
   return run;
 }
 
-/** Picks not yet saved, merged over the fresh session when a save runs. */
-const picked = /** @type {{ theme?: string, textSize?: string, labelDays?: number, skyDriver?: "due" | "warning", planetSize?: "cost" | "importance", importanceOfferDismissed?: boolean, recoveryBundleWarningDismissedAt?: string }} */ ({});
-/** Saves run one at a time, so a later body never carries an older pick. */
+/** The save that is out, or the last one: the next waits for it, however it ends. */
 let saveChain = /** @type {Promise<unknown>} */ (Promise.resolve());
 
-async function sendPicked() {
+/** @param {Parameters<typeof savePreferences>[0]} change */
+async function sendPreferences(change) {
   const session = await readSession({ refresh: true });
   const user = /** @type {any} */ (session.user ?? {});
-  const sent = { ...picked };
-  const dismissedAt = sent.recoveryBundleWarningDismissedAt ?? user.recoveryBundleWarningDismissedAt;
+  const dismissedAt = change.recoveryBundleWarningDismissedAt ?? user.recoveryBundleWarningDismissedAt;
   const body = {
-    theme: themeOrDefault(sent.theme ?? user.themeId),
-    textSize: textSizeOrDefault(sent.textSize ?? user.textSize),
-    labelDays: sent.labelDays ?? user.labelDays ?? 30,
-    skyDriver: sent.skyDriver ?? user.skyDriver ?? "due",
-    planetSize: sent.planetSize ?? user.planetSize ?? "cost",
-    importanceOfferDismissed: sent.importanceOfferDismissed ?? user.importanceOfferDismissed ?? false,
+    theme: themeOrDefault(change.theme ?? user.themeId),
+    textSize: textSizeOrDefault(change.textSize ?? user.textSize),
+    labelDays: change.labelDays ?? user.labelDays ?? 30,
+    skyDriver: change.skyDriver ?? user.skyDriver ?? "due",
+    planetSize: change.planetSize ?? user.planetSize ?? "cost",
+    importanceOfferDismissed: change.importanceOfferDismissed ?? user.importanceOfferDismissed ?? false,
     /* #1508: the stored dismissal rides along unchanged; a user who never dismissed sends none. */
     ...(dismissedAt ? { recoveryBundleWarningDismissedAt: dismissedAt } : {}),
   };
   const result = await json(await csrfFetch("/api/preferences", { method: "PUT", body }));
-  for (const key of /** @type {Array<"theme" | "textSize" | "labelDays" | "skyDriver" | "planetSize" | "importanceOfferDismissed" | "recoveryBundleWarningDismissedAt">} */ (Object.keys(sent))) {
-    if (picked[key] === sent[key]) delete picked[key];
-  }
   /* The next read must show what was just saved. */
   await readSession({ refresh: true }).catch(() => null);
   return result;

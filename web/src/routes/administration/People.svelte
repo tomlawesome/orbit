@@ -38,7 +38,7 @@
 <section class="ad-card ad-panel" aria-labelledby="ad-section">
   <div class="ad-head">
     <h2 class="ad-grow" id="ad-section" tabindex="-1">People</h2>
-    {#if s.form !== "invite" && !s.view?.failed.users}
+    {#if s.form !== "invite"}
       <button class="ad-btn ad-main" id="ad-act-invite" type="button" onclick={invite}>invite someone</button>
     {/if}
   </div>
@@ -48,7 +48,7 @@
     <NotRead name="People" what="the list of people" />
   {:else}
     {#if s.view && !s.view.user}
-      <div class="ad-needrow" data-severity="warn">
+      <div class="ad-needrow" data-severity="warn" role="alert">
         <span class="ad-dot ad-warn"></span><span class="ad-t"><b>Your own row can’t be shown.</b><span>Orbit couldn’t tell who is signed in, so nobody can be changed.{s.again ? " Tried again, still no answer." : ""}</span></span>
         <button class="ad-btn ad-main" type="button" aria-busy={s.retrying} onclick={s.retry}>try again</button>
       </div>

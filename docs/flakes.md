@@ -261,13 +261,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-10-10 · 65e369b5 (!1057) · local `scripts/test-e2e-local.sh --ci-cap --reuse`, 6 runs of the spec · failed once in 9.2 s with `apiRequestContext.get: socket hang up`; passed on the other five. First sighting.
 
-## tests/e2e/v19-upload-limit.spec.ts:53 (was :76) "an administrator lowers the upload limit, an over-limit upload is refused, and the default comes back" — desktop-chromium — #2012
-
-- 2026-10-13 · 3a297cc8 (!1065) · pipeline 2570 / smoke (job 36067) · failed its first attempt in 1.5 s, passed on the in-job retry. First sighting.
-- 2026-11-28 · dev eecb2052e · nightly pipeline 5783 / smoke (job 70572, retried as job 70648, green; the test is now at :53) · failed both attempts: `#upload-limit-card` never contained "the configured default" within 5000ms (it still read "set by an administrator · default 50 MB" with the 1 MB limit). Second sighting.
-- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / smoke (job 70994, retried as job 71162, green) · failed both attempts: `#upload-limit-card .kv b` read "50 MB" where "1 MB" was expected, within 5000ms; dev changed nothing in this area since the green pipeline 5718. Third sighting (#2012).
-- 2026-12-05 · preview 8ee50543a (v0.3.10 promotion, same tree as dev ba3a3aa4e) · pipeline 6520 / smoke (job 78523) · the card still read "1 MB set by an administrator" when "the configured default" was expected (5 s), on both attempts; the same tree passed smoke in nightly 6512 (job 78390). Second sighting.
-
 ## v19-tour.spec.ts:170 "a first-time reader gets the film, works its transport, and a second arrival stays silent" — desktop-webkit
 
 - 2026-10-13 · 3a297cc8 (!1065) · pipeline 2570 / smoke_webkit (job 36069) · failed its first attempt in 3.4 s, passed on the in-job retry. First sighting.
@@ -461,6 +454,10 @@ timeout on this one case rather than a global raise.
 ## sidecar-pins-sync-guard test, 5s timeout (host)
 
 - 2026-11-03 · 1980a41e (#1611 batch 3, tests only) · local full `pnpm vitest run`, loaded host · timed out at the 5s default; passed alone afterwards and the next full run was green. Wall-clock under load. First sighting.
+
+## web/tests/rig/sign-in-methods.spec.js "an administrator sends a new setup link from somebody's row" (rig-desktop)
+
+- 2026-12-23 · local, fix/2143-admin-lows on 4339942f4 · the administration rig specs in all five rig projects, other test runs on the host, load average about 10 · the staged `/api/workspace` route (web/tests/fidelity/pocket-states.js:242) threw "apiResponse.json: Response has been disposed": a read still in flight when the page closed. 15 runs of 15 passed straight after. First sighting here; the same fault as the 2026-11-01 one in `papersOf`.
 
 ## web/tests/rig/sign-in-methods.spec.js "changes their password" (rig-desktop)
 

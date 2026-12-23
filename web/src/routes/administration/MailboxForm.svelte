@@ -21,7 +21,7 @@
   };
 </script>
 
-<ActForm id="mailbox" go="check and save" {onsubmit}
+<ActForm id="mailbox" go="check and save" going="checking…" {onsubmit}
          intro="The mailbox Orbit collects forwarded mail from. Each system gets its own address in it, made with a plus sign, so the provider has to deliver plus addresses.">
   <Seg label="Mail provider" value={s.draft.providerProfile} onpick={pick} choices={[["mailcow", "Mailcow"], ["gmail", "Gmail"], ["other", "Something else"]]} />
   <div class="ad-two">
