@@ -24,6 +24,11 @@ export const VARIES = {
   "/api/system-status observedAt": "the clock; replaced after a check that it is a time",
   "/api/about node and sidecar versions": "follow the machine's Node and the test database's image, and a sidecar's is null until its first check ends; replaced after a check of the shape",
   "content-length of an /api/about answer": "follows the versions above; replaced after a check that it is the body's own length in bytes",
+  "updatedAt of an administrator's settings answer": "/api/admin/archive-storage, /contact, /mail-limit, /upload-limit and /maintenance answer the time their row was seeded, which is the time the test database was made; replaced after a check that it is a time",
+  "id of the maintenance state": "a new database makes a new row with a new id; replaced after a check that it is a uuid",
+  "checkedAt of an /api/admin/health row": "the clock; replaced after a check that it is a time",
+  "user ids in /api/admin/users and /api/admin/provider-links": "the test database makes new people for every run; replaced by <user id> after a check that each is a uuid. The names and the order stay",
+  "the run's id in an /api/admin/users address": "every address holds the id of the run that made it (api-answers-<id>-<role>@example.invalid); replaced by <run id> after a check of the shape. The role stays",
 } as const;
 
 const KIB = 1024;
@@ -43,8 +48,11 @@ export type Probe = {
   name: string;
   method: string;
   path: string;
-  /** `member` is a signed-in household member; `member-write` adds the CSRF token and the Origin a write needs. */
-  as?: "member" | "member-write";
+  /**
+   * `member` is a signed-in household member; `member-write` adds the CSRF token and the Origin a write needs.
+   * `admin` and `admin-write` are the same for the fixture's administrator (slice 2).
+   */
+  as?: "member" | "member-write" | "admin" | "admin-write";
   headers?: Record<string, string>;
   body?: ProbeBody;
 };
@@ -67,6 +75,135 @@ const FIRST_ROUTES = [
   { path: "/api/whats-new/dismiss", method: "POST" },
   { path: "/api/reviewed-intake/approve", method: "POST" },
 ];
+
+/* ------------------------------------------------- slice 2: administration and settings */
+
+/**
+ * One row for each method that web/src/routes/api/admin/**\/+server.js (21 files)
+ * and web/src/routes/api/settings/**\/+server.js (8 files) export, so a reader
+ * can lay the table beside the files. `[userId]`, `[jobId]` and `[id]` are
+ * answered with NOBODY. `good` is a body that passes the route's own schema, so
+ * a refusal seen for it is the administrator check and not a complaint about
+ * the body (it is only ever sent signed out, as a member of an administration
+ * route, or with no CSRF token: never as an administrator, never to a settings
+ * route that would act). `bad` is a body the route's schema refuses before it
+ * does anything.
+ */
+type Row = {
+  path: string;
+  method: string;
+  good?: string;
+  bad?: string;
+  /** A query string kept on the request. */
+  query?: string;
+  /** A value for the id of the path that the route refuses (settings DELETE). */
+  badId?: string;
+  /** Why no administrator probe is sent: the call acts, or reaches a mail server, with no body to refuse. */
+  noAdministrator?: string;
+  /** Why no malformed-JSON probe is sent: a body that is not JSON is read as "no body", and that acts. */
+  noMalformed?: string;
+};
+
+const MAILBOX_SET = '{"action":"set","expectedVersion":null,"host":"mail.example.invalid","port":993,"accountUser":"orbit@example.invalid","mailbox":"INBOX","tlsServerName":"","providerProfile":"other","trustedRecipientHeader":"X-Original-To","pollSeconds":60,"password":"placeholder-not-a-secret"}';
+const SENDING_SET = '{"action":"set","expectedVersion":null,"via":"mailbox","senderName":"Orbit","senderAddress":"orbit@example.invalid"}';
+const NOT_AN_ACTION = '{"action":"nothing"}';
+const NO_BODY_ACTS = "it takes no body and runs a live check of the configured mail server";
+
+export const ADMIN_ROUTES: Row[] = [
+  { path: "/api/admin/archive-storage", method: "GET" },
+  { path: "/api/admin/archive-storage", method: "POST", good: '{"action":"default","expectedVersion":1}', bad: NOT_AN_ACTION },
+  { path: "/api/admin/contact", method: "GET" },
+  { path: "/api/admin/contact", method: "POST", good: '{"action":"clear","expectedVersion":1}', bad: NOT_AN_ACTION },
+  { path: "/api/admin/documents/health", method: "GET" },
+  { path: "/api/admin/documents/rotation", method: "GET" },
+  { path: "/api/admin/health", method: "GET" },
+  { path: "/api/admin/mail-limit", method: "GET" },
+  { path: "/api/admin/mail-limit", method: "POST", good: '{"action":"default","expectedVersion":1}', bad: NOT_AN_ACTION },
+  { path: "/api/admin/mailbox", method: "GET" },
+  { path: "/api/admin/mailbox", method: "POST", good: MAILBOX_SET, bad: NOT_AN_ACTION },
+  { path: "/api/admin/maintenance", method: "GET" },
+  { path: "/api/admin/maintenance", method: "POST", good: '{"action":"end","expectedVersion":1}', bad: NOT_AN_ACTION },
+  { path: "/api/admin/operations", method: "GET" },
+  { path: "/api/admin/operations/document-jobs/[jobId]", method: "POST", good: '{"action":"retry","expectedStatus":"failed"}', bad: '{"action":"retry"}' },
+  { path: "/api/admin/operations/imap-test", method: "POST", noAdministrator: NO_BODY_ACTS },
+  { path: "/api/admin/operations/smtp-test", method: "POST", noAdministrator: NO_BODY_ACTS },
+  { path: "/api/admin/provider-links", method: "GET" },
+  { path: "/api/admin/provider-links/remove", method: "POST", good: '{"issuer":"https://issuer.example.invalid"}', bad: '{"issuer":1}' },
+  { path: "/api/admin/recovery-bundle", method: "GET" },
+  { path: "/api/admin/sending", method: "GET" },
+  { path: "/api/admin/sending", method: "POST", good: SENDING_SET, bad: '{"action":"set","expectedVersion":null,"via":"carrier pigeon"}' },
+  { path: "/api/admin/systems", method: "POST", good: `{"name":"A system","ownerId":"${NOBODY}"}`, bad: '{"name":"","ownerId":"x"}' },
+  { path: "/api/admin/upload-limit", method: "GET" },
+  { path: "/api/admin/upload-limit", method: "POST", good: '{"action":"default","expectedVersion":1}', bad: NOT_AN_ACTION },
+  { path: "/api/admin/users", method: "GET" },
+  { path: "/api/admin/users", method: "POST", good: '{"email":"nobody@example.invalid","displayName":"Nobody"}', bad: '{"email":1}' },
+  { path: "/api/admin/users", method: "PUT", good: `{"userId":"${NOBODY}","administrator":false}`, bad: '{"userId":"x","administrator":"no"}' },
+  { path: "/api/admin/users", method: "PATCH", good: `{"userId":"${NOBODY}","disabled":false}`, bad: '{"userId":"x"}' },
+  { path: "/api/admin/users/[userId]/email", method: "PUT", good: '{"email":"nobody@example.invalid"}', bad: '{"email":1}' },
+  { path: "/api/admin/users/[userId]/setup-link", method: "POST", good: "{}", bad: '{"expiresInDays":"x"}' },
+];
+
+export const SETTINGS_ROUTES: Row[] = [
+  { path: "/api/settings/mail-relay", method: "GET" },
+  { path: "/api/settings/mail-relay", method: "PUT", good: '{"action":"pause"}', bad: NOT_AN_ACTION },
+  { path: "/api/settings/mail-relay/senders", method: "POST", good: '{"address":"sender@example.invalid"}', bad: '{"address":1}' },
+  { path: "/api/settings/mail-relay/senders/[id]", method: "DELETE", badId: "not-an-id" },
+  /* Not JSON, or no `id`, is "no body": the check goes to the member's own sign-in address, which sends mail. */
+  { path: "/api/settings/mail-relay/verification", method: "POST", good: `{"id":"${NOBODY}"}`, bad: '{"id":"not-an-id"}', noMalformed: "a body that is not JSON is read as no body, which seeds the member's sign-in address and sends the check mail" },
+  { path: "/api/settings/mail-relay/verify", method: "GET", query: "?token=not-a-token" },
+  { path: "/api/settings/reminders", method: "GET" },
+  { path: "/api/settings/reminders", method: "PUT", good: '{"emailEnabled":true,"firstWarningDays":7,"finalWarningDays":1}', bad: '{"emailEnabled":"yes"}' },
+  { path: "/api/settings/sent", method: "GET" },
+  { path: "/api/settings/tour", method: "GET" },
+  { path: "/api/settings/tour", method: "PUT", good: '{"tourSeenAt":null}', bad: '{"tourSeenAt":"yesterday"}' },
+];
+
+/** Probes a route has no safe form of, with the reason: the report of what was left out. */
+export const LEFT_OUT = [...ADMIN_ROUTES, ...SETTINGS_ROUTES].flatMap((row) => [
+  ...(row.noAdministrator ? [{ route: `${row.method} ${row.path}`, probes: "as an administrator (all)", reason: row.noAdministrator }] : []),
+  ...(row.noMalformed ? [{ route: `${row.method} ${row.path}`, probes: "as a member, malformed JSON", reason: row.noMalformed }] : []),
+]);
+
+const concrete = (path: string): string => path.replace(/\[(?:userId|jobId|id)\]/gu, NOBODY);
+const isWrite = (method: string): boolean => method !== "GET";
+
+/** The probe that asks an administration route as a member: its answer must be `administrator_required`. */
+export const memberProbeName = (row: Pick<Row, "path" | "method">): string => `${row.method} ${row.path}, as a member`;
+
+function routeProbes(row: Row, administration: boolean): Probe[] {
+  const { path, method } = row;
+  const url = `${concrete(path)}${row.query ?? ""}`;
+  const name = (what: string): string => `${method} ${path}, ${what}`;
+  const body = (text_: string | undefined): Pick<Probe, "headers" | "body"> => (text_ === undefined ? { headers: OURS } : { headers: JSON_BODY, body: text(text_) });
+  const probes: Probe[] = [];
+  if (!isWrite(method)) {
+    probes.push({ name: name("signed out"), method, path: url });
+    probes.push({ name: name("as a member"), method, path: url, as: "member" });
+    if (administration && !row.noAdministrator) probes.push({ name: name("as an administrator"), method, path: url, as: "admin" });
+    return probes;
+  }
+  probes.push({ name: name("signed out"), method, path: url, ...body(row.good) });
+  if (administration) {
+    probes.push({ name: name("as a member"), method, path: url, as: "member-write", ...body(row.good) });
+    probes.push({ name: name("no CSRF token"), method, path: url, as: "member", ...body(row.good) });
+    if (!row.noAdministrator) {
+      probes.push({ name: name("as an administrator, malformed JSON"), method, path: url, as: "admin-write", headers: JSON_BODY, body: text('{"action":') });
+      probes.push({ name: name("as an administrator, a body it refuses"), method, path: url, as: "admin-write", headers: JSON_BODY, body: text(row.bad ?? "{}") });
+    }
+    return probes;
+  }
+  /* Settings: the member's own, so only what is refused is sent signed in. */
+  if (row.good !== undefined || row.bad !== undefined) {
+    if (!row.noMalformed) probes.push({ name: name("as a member, malformed JSON"), method, path: url, as: "member-write", headers: JSON_BODY, body: text('{"action":') });
+    probes.push({ name: name("as a member, a body it refuses"), method, path: url, as: "member-write", headers: JSON_BODY, body: text(row.bad ?? "{}") });
+    probes.push({ name: name("no CSRF token"), method, path: url, as: "member", headers: JSON_BODY, body: text(row.bad ?? "{}") });
+  } else {
+    probes.push({ name: name("as a member"), method, path: url, as: "member-write", headers: OURS });
+    if (row.badId) probes.push({ name: name("as a member, an id that is not one"), method, path: url.replace(NOBODY, row.badId), as: "member-write", headers: OURS });
+    probes.push({ name: name("no CSRF token"), method, path: url, as: "member", headers: OURS });
+  }
+  return probes;
+}
 
 export const PROBES: Probe[] = [
   /* Each route of the first slice, signed out and signed in. */
@@ -160,6 +297,10 @@ export const PROBES: Probe[] = [
   /* No route has the path /api/about.html, so this is the ordinary 404 page, before and after. */
   { name: "page data of a route, the .html spelling", method: "GET", path: "/api/about.html__data.json", headers: FETCH },
   { name: "route data of a route", method: "GET", path: "/api/about/__route.js", headers: SCRIPT },
+
+  /* Slice 2: every method of the administration and settings routes. */
+  ...ADMIN_ROUTES.flatMap((row) => routeProbes(row, true)),
+  ...SETTINGS_ROUTES.flatMap((row) => routeProbes(row, false)),
 ];
 
 /**
@@ -217,11 +358,16 @@ function send(origin: string, agent: http.Agent, probe: { method: string; path: 
   });
 }
 
-function headersFor(probe: Probe, origin: string, session: Session): Record<string, string> {
+/** The fixture's two signed-in people. */
+export type Sessions = { member: Session; admin?: Session };
+
+function headersFor(probe: Probe, origin: string, sessions: Sessions): Record<string, string> {
   const own = Object.fromEntries(Object.entries(probe.headers ?? {}).map(([name, value]) => [name, value.replace("<origin>", origin)]));
   if (!probe.as) return own;
-  const signedIn = Object.fromEntries(Object.entries(session.headers).map(([name, value]) => [name.toLowerCase(), value]));
-  if (probe.as === "member") return { cookie: signedIn.cookie, origin, ...own };
+  const who = probe.as.startsWith("admin") ? sessions.admin : sessions.member;
+  if (!who) throw new Error(`probe "${probe.name}" needs the ${probe.as} session`);
+  const signedIn = Object.fromEntries(Object.entries(who.headers).map(([name, value]) => [name.toLowerCase(), value]));
+  if (probe.as === "member" || probe.as === "admin") return { cookie: signedIn.cookie, origin, ...own };
   return { ...signedIn, origin, ...own };
 }
 
@@ -235,11 +381,39 @@ function replaced(value: unknown, shape: RegExp, by: string, where: string): str
   return by;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+const RUN_ADDRESS = /^api-answers-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-([a-z-]+@example\.invalid)$/u;
+
+/** The row's time of an administrator's settings answer, when it is not null. */
+function settledUpdatedAt(row: { updatedAt?: unknown }, where: string): void {
+  if (row.updatedAt !== null && row.updatedAt !== undefined) row.updatedAt = replaced(row.updatedAt, TIME, "<time>", `${where} updatedAt`);
+}
+
 /** The body with its varying values replaced; the same text when nothing in it varies. */
 function settledJson(path: string, body: string): string {
   if (!body.startsWith("{")) return body;
   const value = JSON.parse(body);
-  if (path === "/api/health" && "timestamp" in value) value.timestamp = replaced(value.timestamp, TIME, "<time>", "health timestamp");
+  if (path === "/api/admin/archive-storage" && value.archiveStorage) settledUpdatedAt(value.archiveStorage, path);
+  else if (path === "/api/admin/contact" && value.contact) settledUpdatedAt(value.contact, path);
+  else if (path === "/api/admin/mail-limit" && value.mailLimit) settledUpdatedAt(value.mailLimit, path);
+  else if (path === "/api/admin/upload-limit" && value.uploadLimit) settledUpdatedAt(value.uploadLimit, path);
+  else if (path === "/api/admin/maintenance" && value.maintenance) {
+    settledUpdatedAt(value.maintenance, path);
+    value.maintenance.id = replaced(value.maintenance.id, UUID, "<id>", "the maintenance id");
+  } else if (path === "/api/admin/health" && value.health) {
+    for (const row of value.health.services) row.checkedAt = replaced(row.checkedAt, TIME, "<time>", `${row.id} checkedAt`);
+  } else if (path === "/api/admin/provider-links" && value.providers) {
+    for (const provider of value.providers) {
+      for (const member of [...provider.members, ...provider.stranded]) member.userId = replaced(member.userId, UUID, "<user id>", "a provider link's user id");
+    }
+  } else if (path === "/api/admin/users" && value.users) {
+    for (const user of value.users) {
+      user.id = replaced(user.id, UUID, "<user id>", "a user's id");
+      const role = RUN_ADDRESS.exec(String(user.email))?.[1];
+      if (role === undefined) throw new Error(`a user's address is not one the test made: ${JSON.stringify(user.email)}`);
+      user.email = `api-answers-<run id>-${role}`;
+    }
+  } else if (path === "/api/health" && "timestamp" in value) value.timestamp = replaced(value.timestamp, TIME, "<time>", "health timestamp");
   else if (path === "/api/system-status" && value.status) {
     for (const row of value.status.services) if ("observedAt" in row) row.observedAt = replaced(row.observedAt, TIME, "<time>", `${row.service} observedAt`);
   } else if (/^\/api\/(?:%61|a)bout$/u.test(path) && value.about) {
@@ -302,10 +476,10 @@ const DROPPED: Answer = { status: 0, headers: {}, body: "<no answer: the server 
  * Sends one probe. One that sent a body also asks for /api/health on the same
  * connection, which only answers there if the server read the body away.
  */
-export async function ask(origin: string, probe: Probe, session: Session): Promise<Answer> {
+export async function ask(origin: string, probe: Probe, sessions: Sessions): Promise<Answer> {
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
   try {
-    const raw: Raw | undefined = await send(origin, agent, { method: probe.method, path: probe.path, headers: headersFor(probe, origin, session), body: probe.body }).catch((error: NodeJS.ErrnoException) => {
+    const raw: Raw | undefined = await send(origin, agent, { method: probe.method, path: probe.path, headers: headersFor(probe, origin, sessions), body: probe.body }).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ECONNRESET" || error.code === "EPIPE") return undefined;
       throw error;
     });
@@ -330,7 +504,7 @@ export async function ask(origin: string, probe: Probe, session: Session): Promi
  */
 export async function untilBooted(origin: string, session: Session, unless: Promise<unknown>): Promise<void> {
   await until("/api/system-status to say the application is healthy", async () => {
-    const answer = await ask(origin, { name: "booted", method: "GET", path: "/api/system-status", as: "member" }, session);
+    const answer = await ask(origin, { name: "booted", method: "GET", path: "/api/system-status", as: "member" }, { member: session });
     return answer.status === 200 && answer.body.includes('{"service":"orbit-app","state":"healthy"');
   }, { unless });
 }

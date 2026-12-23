@@ -25,8 +25,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { until } from "../../scripts/test-wait.mjs";
-import { ask, LOST_VERSION_HEADER, PROBES, untilBooted, VARIES, type Answer, type Recording, type Session } from "./support/api-answers";
+import { ADMIN_ROUTES, ask, LOST_VERSION_HEADER, memberProbeName, PROBES, untilBooted, VARIES, type Answer, type Recording, type Session, type Sessions } from "./support/api-answers";
+import { closeDatabase } from "../../src/db";
 import { cleanupIntegrationEnvironment, createIntegrationFixture } from "./support/fixtures";
+import { createMigrationTestDatabase, runMigrations, type MigrationTestDatabase } from "./support/migration-fixture";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const recordingPath = join(repo, "tests", "fixtures", "api-answers-1326.json");
@@ -37,10 +39,21 @@ const recordTo = process.env.ORBIT_RECORD_API_ANSWERS;
 
 const STARTUP_DEADLINE_MS = 60_000;
 
+/**
+ * In CI this file runs beside others in one database, and the settings rows
+ * (versions, overrides, the maintenance state, the workers' rows) are not reset
+ * between files. The recording holds a database nobody has touched, so this
+ * file makes a freshly migrated one of its own on the same server, for the
+ * fixture and for the spawned app, and drops it afterwards.
+ */
+let ownDatabase: MigrationTestDatabase | undefined;
+const callersDatabaseUrl = process.env.DATABASE_URL;
+
 let child: ChildProcess | undefined;
 let output = "";
 let origin = "";
 let session: Session;
+let sessions: Sessions;
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -80,6 +93,11 @@ beforeAll(async () => {
   if (!existsSync(join(buildDirectory, "index.js"))) {
     throw new Error("web/build/index.js is missing: build the app first (pnpm --filter orbit-web build)");
   }
+  /* The db client reads DATABASE_URL when it first connects, so any connection another part of this process made is closed first. */
+  await closeDatabase();
+  ownDatabase = await createMigrationTestDatabase("api_answers");
+  await runMigrations(ownDatabase.url, join(repo, "drizzle"));
+  process.env.DATABASE_URL = ownDatabase.url;
   const fixture = await createIntegrationFixture("api-answers");
   copyFileSync(join(repo, "scripts", "web-server.mjs"), shimCopy);
   const port = await freePort();
@@ -98,6 +116,7 @@ beforeAll(async () => {
     request.on("error", () => resolve(false));
   }), { unless: exited });
   session = await fixture.session("member");
+  sessions = { member: session, admin: await fixture.session("admin") };
   await untilBooted(origin, session, exited);
 }, STARTUP_DEADLINE_MS + 5_000);
 
@@ -111,18 +130,25 @@ afterAll(async () => {
   rmSync(shimCopy, { force: true });
   rmSync(documentsRoot, { recursive: true, force: true });
   await cleanupIntegrationEnvironment();
+  await closeDatabase();
+  if (callersDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+  else process.env.DATABASE_URL = callersDatabaseUrl;
+  await ownDatabase?.cleanup();
 });
 
 describe.runIf(recordTo)("recording", () => {
   it("writes the answers", async () => {
     const answers: { probe: (typeof PROBES)[number]; answer: Answer }[] = [];
-    for (const probe of PROBES) answers.push({ probe, answer: await ask(origin, probe, session) });
+    for (const probe of PROBES) answers.push({ probe, answer: await ask(origin, probe, sessions) });
     const recording: Recording = {
       about: "What the API answered before any handler moved into the engine (#1326). Made by scripts/dev/record-api-answers.mjs; never edited by hand.",
       varies: VARIES,
       answers,
     };
-    writeFileSync(String(recordTo), `${JSON.stringify(recording, null, 2)}\n`);
+    /* One line for each answer: a changed one is then one line of a diff. */
+    const { answers: _answers, ...top } = recording;
+    const head = JSON.stringify(top, null, 2).replace(/\n\}$/u, "");
+    writeFileSync(String(recordTo), `${head},\n  "answers": [\n${answers.map((one) => `    ${JSON.stringify(one)}`).join(",\n")}\n  ]\n}\n`);
   });
 });
 
@@ -135,10 +161,20 @@ describe.skipIf(recordTo)("the API answers what it answered before its handlers 
     expect(JSON.parse(JSON.stringify(PROBES))).toEqual(recording?.answers.map(({ probe }) => probe));
   });
 
+  /* From the recording alone, so it needs no server: the proof that every administration route refuses a member who is not an administrator. */
+  it("records administrator_required for a plain member on every administration method", () => {
+    const refused = ADMIN_ROUTES.map((row) => {
+      const answer = recording?.answers.find((one) => one.probe.name === memberProbeName(row))?.answer;
+      const code = (() => { try { return JSON.parse(answer?.body ?? "").error?.code; } catch { return undefined; } })();
+      return [`${row.method} ${row.path}`, answer?.status, code];
+    });
+    expect(refused).toEqual(ADMIN_ROUTES.map((row) => [`${row.method} ${row.path}`, 403, "administrator_required"]));
+  });
+
   it.each(PROBES.map((probe) => [probe.name, probe] as const))("%s", async (name, probe) => {
     const expected = recording?.answers.find((one) => one.probe.name === name)?.answer;
     expect(expected, "no recorded answer").toBeDefined();
-    const answer = await ask(origin, probe, session);
+    const answer = await ask(origin, probe, sessions);
     if (!LOST_VERSION_HEADER.probes.has(name) || expected === undefined) return expect(answer).toEqual(expected);
     /* The one allowed difference: the header may be missing, nothing else may. The recording must still hold it. Its value is the build's own, so one that is there is only held to be a number. */
     const { [LOST_VERSION_HEADER.header]: recorded, ...rest } = expected.headers;
