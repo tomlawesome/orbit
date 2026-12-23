@@ -279,6 +279,7 @@ chunks:
         - "tests/integration/document-content-hash-sealed.test.ts"
         - "tests/integration/document-duplicate-archive-import.test.ts"
         - "tests/integration/document-duplicate.test.ts"
+        - "tests/integration/document-health-next-expiry.test.ts"
         - "tests/integration/document-health-previews-pending.test.ts"
         - "tests/integration/document-kek-rotation-old-keys.test.ts"
         - "tests/integration/document-kek-rotation.test.ts"
@@ -4282,6 +4283,7 @@ chunks:
         - "src/lib/configure-engine.parity.test.ts"
         - "src/lib/configure-engine.test.ts"
         - "src/lib/configure-engine.ts"
+        - "src/lib/contract.ts"
         - "src/lib/database-volume-safety.parity.test.ts"
         - "src/lib/database-volume-safety.test.ts"
         - "src/lib/database-volume-safety.ts"
@@ -4408,6 +4410,8 @@ chunks:
         - "src/server/about.ts"
         - "src/server/admin-alert.ts"
         - "src/server/admin-health.ts"
+        - "src/server/admin-operations.ts"
+        - "src/server/admin-repository.ts"
         - "src/server/archive-retention.ts"
         - "src/server/archive-slot.ts"
         - "src/server/authorization.ts"
@@ -4452,9 +4456,13 @@ chunks:
         - "src/server/documents/validation.ts"
         - "src/server/household-lifecycle.ts"
         - "src/server/household-ownership.ts"
+        - "src/server/instance-contact.ts"
+        - "src/server/invitations.ts"
         - "src/server/invitations/cookie.ts"
         - "src/server/invitations/mail.ts"
         - "src/server/invitations/send.ts"
+        - "src/server/invitations/token.ts"
+        - "src/server/item-document-inspection.ts"
         - "src/server/join-requests.ts"
         - "src/server/key-alert.ts"
         - "src/server/key-state.ts"
@@ -4478,6 +4486,7 @@ chunks:
         - "src/server/mail-in/imap-ingestion.ts"
         - "src/server/mail-in/imap-receipt-worker.ts"
         - "src/server/mail-in/mailbox-config.ts"
+        - "src/server/mail-in/mailbox-settings.ts"
         - "src/server/mail-in/provider-failure.ts"
         - "src/server/mail-in/relay-settings.ts"
         - "src/server/mail-in/relays.ts"
@@ -4492,6 +4501,7 @@ chunks:
         - "src/server/metadata/damage-sightings.ts"
         - "src/server/metadata/fields.ts"
         - "src/server/metadata/keys.ts"
+        - "src/server/notification-history.ts"
         - "src/server/notification-worker.ts"
         - "src/server/portable-archive-container.ts"
         - "src/server/portable-archive-limits.ts"
@@ -4502,10 +4512,12 @@ chunks:
         - "src/server/push-keys.ts"
         - "src/server/readiness.ts"
         - "src/server/recovery-bundle-status.ts"
+        - "src/server/reminder-settings.ts"
         - "src/server/retention-windows.ts"
         - "src/server/reviewed-intake.ts"
         - "src/server/sign-in-approvals/mail.ts"
         - "src/server/system-status.ts"
+        - "src/server/tour-settings.ts"
         - "src/server/upload-limit.ts"
         - "src/server/whats-new.ts"
         - "src/server/workspace-access.ts"
@@ -5546,7 +5558,7 @@ chunks:
     tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils]
     release: true
     always: false
-  # 34 files, ~9.1 min wall
+  # 35 files, ~9.1 min wall
   "test:integration:documents":
     tests:
       paths:
@@ -5558,6 +5570,7 @@ chunks:
         - "tests/integration/document-content-hash-sealed.test.ts"
         - "tests/integration/document-duplicate-archive-import.test.ts"
         - "tests/integration/document-duplicate.test.ts"
+        - "tests/integration/document-health-next-expiry.test.ts"
         - "tests/integration/document-health-previews-pending.test.ts"
         - "tests/integration/document-kek-rotation-old-keys.test.ts"
         - "tests/integration/document-kek-rotation.test.ts"
@@ -5816,6 +5829,7 @@ chunks:
         - "tests/integration/document-content-hash-sealed.test.ts"
         - "tests/integration/document-duplicate-archive-import.test.ts"
         - "tests/integration/document-duplicate.test.ts"
+        - "tests/integration/document-health-next-expiry.test.ts"
         - "tests/integration/document-health-previews-pending.test.ts"
         - "tests/integration/document-kek-rotation-old-keys.test.ts"
         - "tests/integration/document-kek-rotation.test.ts"

@@ -336,7 +336,7 @@
                 <!-- The date first and the file name last, so the guard
                      trims the name (round 3 §1, R5). -->
                 <Row title={entry.title ?? "a filed item"} href={resolve(`/home?item=${encodeURIComponent(entry.itemId)}`)}
-                     meta="added {dayMonth(/** @type {string} */ (entry.filedAt))} · {filedSource(entry)}">
+                     meta="{entry.filedAt ? `added ${dayMonth(entry.filedAt)} · ` : ''}{filedSource(entry)}">
                   {#snippet mark()}<span class="p-body {T_CLASS[entry.band] ?? 'ended'}"></span>{/snippet}
                 </Row>
               </div>

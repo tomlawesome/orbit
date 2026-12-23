@@ -11,6 +11,7 @@
  */
 
 import { finiteMotionSettled } from "./finite-motion.js";
+import { turnTourOn } from "./tour-switch.js";
 import { MAIL_SETUP_MAILBOX, MAIL_SETUP_NO_MAILBOX, MAIL_SETUP_SCENES } from "./mail-setup-scenes.js";
 
 /* Same app the fidelity gate photographs (playwright.config.js webServer). */
@@ -383,6 +384,7 @@ export const SIGNED_IN = [
      `tourSeenAt: null`), driven headless through the design's own review
      hooks (film.js's `window.__chapters`/`__jump`/`__hold`/`__pause`). */
   { route: "/home", state: "film-rest", reach: async (page) => {
+    await turnTourOn(page);
     await page.route("**/api/settings/tour", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: '{"tour":{"tourSeenAt":null}}' }));
     await go(page, "/home");
@@ -391,6 +393,7 @@ export const SIGNED_IN = [
     await settle(page);
   } },
   { route: "/home", state: "film-hatch", reach: async (page) => {
+    await turnTourOn(page);
     await page.route("**/api/settings/tour", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: '{"tour":{"tourSeenAt":null}}' }));
     await go(page, "/home");
@@ -403,6 +406,7 @@ export const SIGNED_IN = [
     await settle(page);
   } },
   { route: "/home", state: "film-create", reach: async (page) => {
+    await turnTourOn(page);
     await page.route("**/api/settings/tour", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: '{"tour":{"tourSeenAt":null}}' }));
     await go(page, "/home");
@@ -950,6 +954,7 @@ export const RIG_STATES = [
      skips with the film's own hooks (`window.__jump`, `__pause`, `__play`, `__reading`). The
      test brings its own PUT /api/settings/tour and re-answers the GET afterwards. */
   { route: "/home", state: "tour-due", reach: async (page) => {
+    await turnTourOn(page);
     await page.route("**/api/settings/tour", (route) => route.request().method() === "GET"
       ? route.fulfill({ status: 200, contentType: "application/json", body: '{"tour":{"tourSeenAt":null}}' })
       : route.fallback());

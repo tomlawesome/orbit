@@ -194,17 +194,13 @@ test("no sign-in card sits over the chooser and the count", { tag: "@quarantine"
   await expectClickReaches(page, page.locator(".nf .belong #hhname"), "the drawer's name field");
 });
 
-/* #1962: quarantined at its third sighting (agent-infra#30): on a busy runner
-   WebKit's poll for the showwarp class runs out its 45 s. Still run, after the
-   gate, and reported; tests/quarantine.txt has its review date. */
-test("no sign-in card sits over an invited reader's landing", { tag: "@quarantine" }, async ({ page }) => {
+test("no sign-in card sits over an invited reader's landing", async ({ page }) => {
   // eslint-disable-next-line no-restricted-properties -- a limit the rig default cannot give: the arrival's real frames (a slow frame counts 64 ms, which no faked clock shortens) outrun the rig's RIG_TEST_MS (#1962)
   test.setTimeout(LOCAL_SIGN_IN_TEST_MS);
   await installClock(page);
   await watchCardLayer(page);
   await witnessBodyClasses(page);
-  /* MISSING FIXTURE STATE, by this name (pocket-states.js has none, so this
-     test fails here until it exists). It must give, on `/`:
+  /* The fixture state gives, on `/`:
        - the local-only door's availability answer (as `login` / `local-card`),
          so the card that must not be carried over exists to be carried;
        - `GET /api/auth/session` answering authenticated, with

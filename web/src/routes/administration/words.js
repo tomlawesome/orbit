@@ -8,8 +8,8 @@ import { wordsOf } from "$lib/data/workspace.js";
 
 import { ago, agoLong, dayMonth, dayMonthLong, localZone, plural } from "$lib/format.js";
 
-/** A setup link's last day, day and month only. @param {?string} iso */
-export const lapsesShort = (iso) => (iso ? dayMonth(iso) : "never");
+/** A setup link's last day, day and month only, on this device's calendar. @param {?string} iso */
+export const lapsesShort = (iso) => (iso ? dayMonth(iso, localZone()) : "never");
 
 /** "28 December": a day as a sentence says it, on this device's calendar. @param {string} iso */
 export const dayLong = (iso) => dayMonthLong(iso, localZone());

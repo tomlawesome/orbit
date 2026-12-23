@@ -40,7 +40,7 @@ const mutationSchema = z.discriminatedUnion("action", [
  */
 const unsetContact = () =>
   json(
-    { contact: { address: null, version: 1, updatedAt: null } },
+    { contact: { address: null, version: 1, updatedAt: "2026-08-13T12:00:00.000Z" } },
     { headers: { "cache-control": "no-store" } },
   );
 

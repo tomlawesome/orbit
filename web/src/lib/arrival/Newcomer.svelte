@@ -31,8 +31,8 @@
   /**
    * @type {{
    *   galaxy?: Record<string, import('$lib/data/chart.js').GalaxyEntry>,
-   *   visibleHouseholds?: Array<{ id: string, name: string, requested?: boolean }>,
-   *   onask?: (target: { id: string, name: string, requested?: boolean } | { name: string, reason: string, householdId?: string | null, link?: string, road?: "join" | "carry-on" }) => void,
+   *   visibleHouseholds?: import('./stage.js').VisibleHousehold[],
+   *   onask?: (target: import('./stage.js').VisibleHousehold | { name: string, reason: string, householdId?: string | null, link?: string, road?: "join" | "carry-on" }) => void,
    *   oncreate?: () => void,
    *   showChooser?: boolean,
    *   drawerOpen?: boolean,
