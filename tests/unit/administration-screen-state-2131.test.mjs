@@ -230,6 +230,11 @@ describe("reading the screen", () => {
     await late;
     first.reject(new Error("too late to matter"));
     await expect(early).resolves.toBeUndefined();
+    await settle();
+    expect(s.view.contact).toBe("new");
+    expect(s.unread, "the reader is not told the screen could not be read").toBe(false);
+    expect(s.again).toBe(false);
+    expect(s.said).toEqual({});
   });
 
   it("a screen that was left does not take a late answer", async () => {
@@ -685,7 +690,8 @@ describe("hiding the recovery bundle's row", () => {
     await s.hideBundle();
     expect(s.view.user.recoveryBundleWarningDismissedAt).toBeUndefined();
     expect(s.said.needs).toMatchObject({ bad: true });
-    expect(s.said.needs.text).toMatch(/not saved|server said no/i);
+    /* Orbit's words first, then the server's reason (#1340); the bare reason alone is not enough. */
+    expect(s.said.needs.text).toBe("Not saved — server said no");
   });
 
   it("asks nothing when nobody is confirmed", async () => {
