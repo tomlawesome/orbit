@@ -141,11 +141,11 @@ function listItems(lines, indent, resolve) {
   return items;
 }
 
-// The before_script a chunk of this kind runs: its own kind's, else `.chunk`'s.
+// The before_script a chunk of this kind runs: its own kind's, else `.orbit_chunk`'s.
 function beforeScript(text, kind) {
   for (const name of kind === "docker"
-    ? [".chunk_docker", ".chunk"]
-    : [".chunk"]) {
+    ? [".chunk_docker", ".orbit_chunk"]
+    : [".orbit_chunk"]) {
     const body = topBlock(text, name);
     const at = body.findIndex((line) => /^ {2}before_script:\s*$/u.test(line));
     if (at === -1) continue;
@@ -162,6 +162,7 @@ const toolSetupItems = (text, kind) =>
     (item) =>
       !item.includes("reuse-gate.sh") &&
       !item.includes("$CHUNK_KIND") &&
+      !item.startsWith("!reference") &&
       !item.includes("reuse-evidence.sh"),
   );
 
@@ -468,26 +469,26 @@ const switchOf = (text) =>
   /^ {2}CHUNK_TEST_IMAGE_BUILT: "(true|false)"/mu.exec(text)?.[1];
 
 // What is wrong with the pairing of the switch and the two images; [] when
-// they agree. "true": both `.chunk` and `.chunk_docker` name this project's
+// they agree. "true": both `.orbit_chunk` and `.chunk_docker` name this project's
 // test-image by digest, and not the same image (they are different targets).
 // "false": neither does.
 function switchProblems(text) {
   const value = switchOf(text);
-  const plain = imageName(text, ".chunk");
+  const plain = imageName(text, ".orbit_chunk");
   const docker = imageName(text, ".chunk_docker");
   const problems = [];
   if (value !== "true" && value !== "false")
     return [`the switch is ${JSON.stringify(value)}`];
   if (value === "true") {
     if (!isTestImage(plain))
-      problems.push(`the switch is "true" but .chunk names ${plain}`);
+      problems.push(`the switch is "true" but .orbit_chunk names ${plain}`);
     if (!isTestImage(docker))
       problems.push(`the switch is "true" but .chunk_docker names ${docker}`);
     if (isTestImage(plain) && plain === docker)
       problems.push("the two targets share one image");
   } else {
     if (isTestImage(plain))
-      problems.push(`the switch is "false" but .chunk names ${plain}`);
+      problems.push(`the switch is "false" but .orbit_chunk names ${plain}`);
     if (isTestImage(docker))
       problems.push(`the switch is "false" but .chunk_docker names ${docker}`);
   }
@@ -526,7 +527,7 @@ function withImage(text, hidden, name) {
   return lines.join("\n");
 }
 const withImages = (text, plainName, dockerName) =>
-  withImage(withImage(text, ".chunk", plainName), ".chunk_docker", dockerName);
+  withImage(withImage(text, ".orbit_chunk", plainName), ".chunk_docker", dockerName);
 
 describe.each(FILES)("the switch and the images (%s)", (file) => {
   const text = read(file);

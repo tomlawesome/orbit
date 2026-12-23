@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
  * The About page's first card as the running server builds it (#1256): with no
@@ -42,6 +42,13 @@ async function aboutFacts() {
   return about.getAboutFacts(undefined, {});
 }
 const row = (facts: Awaited<ReturnType<typeof aboutFacts>>, id: string) => facts.sidecars.find((one) => one.id === id);
+
+/* The first import compiles everything About reaches, which takes seconds on a
+   busy machine; it is done here, with its own limit, so no test's own limit
+   has to cover it. */
+beforeAll(async () => {
+  await import("@/server/about");
+}, 30_000);
 
 beforeEach(() => {
   for (const fn of Object.values(mocks)) fn.mockReset();

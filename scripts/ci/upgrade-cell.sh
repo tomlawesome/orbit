@@ -68,7 +68,10 @@ cell_init() {
   # installer's default Compose project is "orbit". Give this cell its own
   # project, before the old installer runs; the installer, the shapes and the
   # clean-up below all see it through the environment. In CI each job has its
-  # own daemon, so the name changes nothing there.
+  # own daemon, so the name changes nothing there. The name keeps this cell's
+  # volumes and networks apart and limits the clean-up to them. It does not
+  # rename the fixed container names in docker-compose.yml, which still clash:
+  # a cell cannot run beside a real Orbit on the same Docker daemon.
   COMPOSE_PROJECT_NAME="orbit-cell-${SLOT}-${SHAPE}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
   COMPOSE_PROJECT_NAME="$(printf '%s' "$COMPOSE_PROJECT_NAME" | tr 'A-Z' 'a-z')"
   export COMPOSE_PROJECT_NAME

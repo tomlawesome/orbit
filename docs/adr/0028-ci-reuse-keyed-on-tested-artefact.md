@@ -261,7 +261,7 @@ as today") becomes per job. A job's definition hash covers:
 `.gitlab-ci.yml` and `scripts/ci/**` (`pipelineOwned`) leave the checkout
 axis of every job marked `definitionCoversPipeline` (the stack, image,
 scanner and front-end jobs), so for them a CI edit reaches the key only
-through this axis. `fast`, `fast_checks` and `fast_docker` are not marked:
+through this axis. `fast_coverage` and `fast_checks` are not marked:
 their suites read the whole pipeline file and every ci script
 (`scripts/gitlab-ci-*.test.mjs`, the no-real-names scan), so those paths
 stay in their checkout axis and any CI edit still reruns them, as before.

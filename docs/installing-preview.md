@@ -56,7 +56,8 @@ Also, for this guide:
 ## 1. Download the release manifest and its signature
 
 On GitLab, open the preview's pipeline and download two files, using the
-links on #1152:
+links on #1152 (if you look for the pipeline yourself, take the newest one whose
+`record_image` job passed):
 
 - from the `record_image` job: `orbit-release-manifest.json`, the list of
   what makes up this build, including its image digest;

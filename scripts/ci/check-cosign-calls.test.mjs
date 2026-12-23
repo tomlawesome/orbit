@@ -845,8 +845,8 @@ describe("includes from other projects are never fetched or scanned (#1843, owne
   });
 
   describe("on this repository", () => {
-    // #2128: ci/chunks-jobs.yml carries the back-merge skip and dev-landing includes too, at the same pins.
-    it("passes, and each ai/agent-infra include (three in .gitlab-ci.yml, two in ci/chunks-jobs.yml) prints a not-scanned line with its pinned ref and file", () => {
+    // #2128 step 3: ci/chunks-jobs.yml, the child pipeline, includes the chunks template only, at .gitlab-ci.yml's pin.
+    it("passes, and each ai/agent-infra include (four in .gitlab-ci.yml, one in ci/chunks-jobs.yml) prints a not-scanned line with its pinned ref and file", () => {
       const result = spawnSync("node", [checker, "--root", worktree], { encoding: "utf8" });
       assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
       const lines = (result.stdout + result.stderr).split("\n").filter((l) => notScanned.test(l));
@@ -855,8 +855,9 @@ describe("includes from other projects are never fetched or scanned (#1843, owne
         ["c93bc8e78bf5807b8f2c2f5d7c13784f4a54746d", "scripts/private-details/ci-template.yml"],
         ["01b40b582aafd54aac334fa009f1affc6e9c9a39", "scripts/backmerge-skip/ci-template.yml"],
         ["1dca70057bd93f68ded22c6b159f315c987c1663", "scripts/dev-landing/ci-template.yml"],
+        ["7392eef3ae8e613e642aa42b60f7de07bfbb7a74", "scripts/chunks/ci-template.yml"],
       ];
-      const chunkFileHas = (file) => file !== "scripts/private-details/ci-template.yml";
+      const chunkFileHas = (file) => file === "scripts/chunks/ci-template.yml";
       for (const [ref, file] of expected) {
         assert.ok(
           lines.some((l) => l.startsWith(".gitlab-ci.yml:") && l.includes("ai/agent-infra") && l.includes(ref) && l.includes(file)),
@@ -870,6 +871,30 @@ describe("includes from other projects are never fetched or scanned (#1843, owne
         }
       }
     });
+  });
+});
+
+// #2128 step 3: `chunks:run` starts ci/chunks-jobs.yml as a child pipeline and nothing includes it.
+describe("ci/chunks-jobs.yml is scanned though .gitlab-ci.yml does not include it (#2128)", () => {
+  const ci = "job:\n  script:\n    - true\n";
+  const jobs = "ci/chunks-jobs.yml";
+
+  it("fails on a bad signing call in it", () => {
+    fails({ ".gitlab-ci.yml": ci, [jobs]: "chunk:\n  script:\n    - cosign sign img\n" }, jobs, 3);
+  });
+
+  it("fails on a bad signing call in a file it includes with local:", () => {
+    fails({ ".gitlab-ci.yml": ci, [jobs]: "include:\n  - local: ci/more.yml\n", "ci/more.yml": "chunk:\n  script:\n    - cosign sign img\n" }, "ci/more.yml", 3);
+  });
+
+  it("accepts a good call in it", () => {
+    passes({ ".gitlab-ci.yml": ci, [jobs]: "chunk:\n  script:\n    - cosign sign --tlog-upload=false img\n" });
+  });
+
+  it("fails on a bad call added to this repository's own two files", () => {
+    const own = (file) => readFileSync(join(worktree, file), "utf8");
+    const body = `${own(jobs).trimEnd()}\n    - cosign sign img\n`;
+    fails({ ".gitlab-ci.yml": own(".gitlab-ci.yml"), [jobs]: body }, jobs, body.trimEnd().split("\n").length);
   });
 });
 

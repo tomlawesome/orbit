@@ -118,8 +118,8 @@ export type RestoreEngineRefusalCode =
 export class RestoreEngineRefusal extends Error {
   readonly code: RestoreEngineRefusalCode;
 
-  constructor(message: string, code: RestoreEngineRefusalCode) {
-    super(message);
+  constructor(message: string, code: RestoreEngineRefusalCode, options?: ErrorOptions) {
+    super(message, options);
     this.name = "RestoreEngineRefusal";
     this.code = code;
   }
@@ -132,6 +132,31 @@ function refuse(code: RestoreEngineRefusalCode, message: string): never {
 // ---------------------------------------------------------------------------
 // Shared filesystem helpers
 // ---------------------------------------------------------------------------
+
+function diskErrorCode(error: unknown): string | undefined {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === "string" ? code : undefined;
+}
+
+/** #2134: what an admin can do about a failed write to the backups folder; undefined unless the disk (or its quota) is full. */
+function fullBackupsDiskAdvice(error: unknown): string | undefined {
+  const code = diskErrorCode(error);
+  return code === "ENOSPC" || code === "EDQUOT" ? "The disk holding the backups folder is full; free some space on it before trying again." : undefined;
+}
+
+/**
+ * Writes one line to standard error; a failure to write it never changes how
+ * the run ends. Node reports such a failure as an `error` event after this
+ * returns, which would end the process with status 1 if nothing listened.
+ */
+function sayOnStandardError(line: string): void {
+  try {
+    process.stderr.once("error", () => undefined);
+    process.stderr.write(`${line}\n`);
+  } catch {
+    // Nowhere left to say it.
+  }
+}
 
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -368,6 +393,13 @@ export interface RestoreDurabilityHooks {
   beforeCheckpointRestore?: () => void;
 }
 
+/** #2134: every step of a journal write that fails is this one refusal; it carries the disk's error as `cause`. */
+function refuseJournalWrite(cause: unknown): never {
+  const sentence = "checkpoint/journal failed; the recovery journal could not be durably published.";
+  const advice = fullBackupsDiskAdvice(cause);
+  throw new RestoreEngineRefusal(advice === undefined ? sentence : `${sentence} ${advice}`, "journal-durability-failed", { cause });
+}
+
 /**
  * write_journal (restore.sh:467-506): writes the journal to a pid-suffixed
  * temp file, fsyncs its data (#15's symlink refusal, #16's digest-format
@@ -404,13 +436,13 @@ export function writeRestoreJournal(
     `database_sha256=${fields.databaseSha256}\n` +
     `documents_sha256=${fields.documentsSha256}\n` +
     `document_kek_sha256=${fields.documentKekSha256}\n`;
-  writeSecretFile(journalTemp, content, SECURE_FILE_MODE);
-
   try {
+    // Inside the try: a write that fails after the temp was created (disk full) removes it too.
+    writeSecretFile(journalTemp, content, SECURE_FILE_MODE);
     fsyncPath(journalTemp, () => hooks.beforeJournalFileSync?.(fields.state));
-  } catch {
+  } catch (error) {
     rmSafely(journalTemp);
-    refuse("journal-durability-failed", "checkpoint/journal failed; the recovery journal could not be durably published.");
+    refuseJournalWrite(error);
   }
 
   let previousJournal: string | undefined;
@@ -420,23 +452,24 @@ export function writeRestoreJournal(
       copyFileSync(paths.journalPath, previousJournal);
       chmodSync(previousJournal, SECURE_FILE_MODE);
       applyHostOwnership(previousJournal);
-    } catch {
+    } catch (error) {
       rmSafely(journalTemp);
-      refuse("journal-durability-failed", "checkpoint/journal failed; the recovery journal could not be durably published.");
+      rmSafely(previousJournal);
+      refuseJournalWrite(error);
     }
   }
 
   try {
     renameSync(journalTemp, paths.journalPath);
-  } catch {
+  } catch (error) {
     rmSafely(journalTemp);
     if (previousJournal) rmSafely(previousJournal);
-    refuse("journal-durability-failed", "checkpoint/journal failed; the recovery journal could not be durably published.");
+    refuseJournalWrite(error);
   }
 
   try {
     fsyncPath(paths.restoreRoot, () => hooks.beforeJournalDirectorySync?.(fields.state));
-  } catch {
+  } catch (error) {
     if (previousJournal) {
       try {
         renameSync(previousJournal, paths.journalPath);
@@ -452,7 +485,7 @@ export function writeRestoreJournal(
       rmSafely(paths.journalPath);
     }
     if (previousJournal) rmSafely(previousJournal);
-    refuse("journal-durability-failed", "checkpoint/journal failed; the recovery journal could not be durably published.");
+    refuseJournalWrite(error);
   }
 
   if (previousJournal) rmSafely(previousJournal);
@@ -1547,25 +1580,42 @@ function syncDirectoryBestEffort(directory: string): void {
 }
 
 /**
- * Removes the checkpoint folder the journal names, then the journal. Only a
- * real folder directly under `.orbit-restore` is removed: anything else at
- * that name (a link) is left as it is, never followed.
+ * Removes a restore's checkpoint folder. Only a real folder directly under
+ * `.orbit-restore` is removed: anything else at that name (a link) is left as
+ * it is, never followed.
  */
-function removeEndedRestore(paths: Pick<RestorePaths, "journalPath" | "restoreRoot">, restoreId: string): void {
-  const checkpointDirectory = join(paths.restoreRoot, `checkpoint-${restoreId}`);
+function removeCheckpointFolder(restoreRoot: string, restoreId: string): void {
+  const checkpointDirectory = join(restoreRoot, `checkpoint-${restoreId}`);
   if (RESTORE_ID_PATTERN.test(restoreId) && isRealNonSymlinkDirectory(checkpointDirectory)) {
     rmSync(checkpointDirectory, { recursive: true, force: true });
   }
-  syncDirectoryBestEffort(paths.restoreRoot);
+  syncDirectoryBestEffort(restoreRoot);
+}
+
+/** Removes the checkpoint folder the journal names, then the journal. */
+function removeEndedRestore(paths: Pick<RestorePaths, "journalPath" | "restoreRoot">, restoreId: string): void {
+  removeCheckpointFolder(paths.restoreRoot, restoreId);
   rmSync(paths.journalPath, { force: true });
   syncDirectoryBestEffort(paths.restoreRoot);
 }
 
+/** Writes `state=removing` with how the restore ended, by the same atomic journal write as every other state. */
+function writeRemovingJournal(
+  paths: Pick<RestorePaths, "journalPath" | "restoreRoot">,
+  fields: Omit<RestoreJournalFields, "state" | "ended">,
+  ended: RestoreEnding,
+  hooks: RestoreDurabilityHooks,
+): void {
+  const { restoreId, databaseSha256, documentsSha256, documentKekSha256, installId } = fields;
+  const removing: RestoreJournalFields = { restoreId, state: "removing", ended, databaseSha256, documentsSha256, documentKekSha256 };
+  if (installId !== undefined) removing.installId = installId;
+  writeRestoreJournal(paths, removing, hooks);
+}
+
 /**
- * The one routine every restore ends through (`--finish`, a successful
- * `--recover`, a successful automatic rollback): writes `state=removing` with
- * how it ended, by the same atomic journal write as every other state, then
- * removes the checkpoint and then the journal.
+ * The normal end of every restore (`--finish`, a successful `--recover`, a
+ * successful automatic rollback): writes `state=removing`, then removes the
+ * checkpoint and then the journal.
  */
 export function endRestore(
   paths: Pick<RestorePaths, "journalPath" | "restoreRoot">,
@@ -1573,18 +1623,64 @@ export function endRestore(
   ended: RestoreEnding,
   hooks: RestoreDurabilityHooks = {},
 ): void {
-  const { restoreId, databaseSha256, documentsSha256, documentKekSha256, installId } = fields;
-  const removing: RestoreJournalFields = { restoreId, state: "removing", ended, databaseSha256, documentsSha256, documentKekSha256 };
-  if (installId !== undefined) removing.installId = installId;
-  writeRestoreJournal(paths, removing, hooks);
-  removeEndedRestore(paths, restoreId);
+  writeRemovingJournal(paths, fields, ended, hooks);
+  removeEndedRestore(paths, fields.restoreId);
+}
+
+/**
+ * endRestore for a restore whose old data is back and healthy; never called
+ * otherwise. #2134: when `state=removing` cannot be written (a full backups
+ * disk), the checkpoint is no longer needed, so the restore still ends: the
+ * journal goes first, then the checkpoint, and one warning says why. A stop
+ * between the two leaves what sweepStoppedFinishLeftovers handles. A journal
+ * that cannot be removed keeps the checkpoint too, and the failed write is
+ * thrown. Once `removing` is written there is no fallback: a removal that
+ * fails after it is finished by the next run.
+ */
+function endRestoreWithOldDataBack(
+  paths: Pick<RestorePaths, "journalPath" | "restoreRoot">,
+  fields: Omit<RestoreJournalFields, "state" | "ended">,
+  hooks: RestoreDurabilityHooks,
+): void {
+  try {
+    writeRemovingJournal(paths, fields, "rolled-back", hooks);
+  } catch (error) {
+    if (!(error instanceof RestoreEngineRefusal) || error.code !== "journal-durability-failed") throw error;
+    try {
+      rmSync(paths.journalPath, { force: true });
+    } catch {
+      throw error;
+    }
+    syncDirectoryBestEffort(paths.restoreRoot);
+    let folderLeft: string | undefined;
+    try {
+      removeCheckpointFolder(paths.restoreRoot, fields.restoreId);
+    } catch {
+      folderLeft = join(paths.restoreRoot, `checkpoint-${fields.restoreId}`);
+    }
+    warnEndedWithoutRemovingJournal(error.cause, folderLeft);
+    return;
+  }
+  removeEndedRestore(paths, fields.restoreId);
+}
+
+function warnEndedWithoutRemovingJournal(cause: unknown, folderLeft: string | undefined): void {
+  const advice = fullBackupsDiskAdvice(cause);
+  const code = diskErrorCode(cause);
+  const sentences = [
+    "Orbit restore: the restore failed and the data from before it is back, so there is nothing to recover.",
+    `Orbit could not write to the backups folder to mark the restore as ended${advice === undefined && code !== undefined ? ` (${code})` : ""}.`,
+  ];
+  if (advice !== undefined) sentences.push(advice);
+  if (folderLeft !== undefined) sentences.push(`The folder ${displayHostPaths(folderLeft)} could not be removed; delete it. It holds ${LEFTOVER_CONTENTS}.`);
+  sayOnStandardError(sentences.join(" "));
 }
 
 /** A run with the lock met this install's journal in state `removing`: finishes the removal and says so in one line. */
 export function finishStoppedRestoreRemoval(paths: Pick<RestorePaths, "journalPath" | "restoreRoot">, fields: RestoreJournalFields): void {
   removeEndedRestore(paths, fields.restoreId);
   const how = fields.ended === "rolled-back" ? "had been rolled back" : "had completed";
-  process.stderr.write(`Orbit restore: an earlier restore ${how} and was stopped while removing its checkpoint; the removal was finished.\n`);
+  sayOnStandardError(`Orbit restore: an earlier restore ${how} and was stopped while removing its checkpoint; the removal was finished.`);
 }
 
 /**
@@ -1703,8 +1799,6 @@ export class RestoreRun {
     // they can read the journal and act on it without root.
     applyHostOwnership(options.paths.restoreRoot);
     const checkpointDirectory = mkdtempSync(join(options.paths.restoreRoot, "checkpoint-"));
-    chmodSync(checkpointDirectory, SECURE_DIRECTORY_MODE);
-    applyHostOwnership(checkpointDirectory);
     // O2-R10: this directory (and the dump/tar/key-copy createCheckpoint is
     // about to put in it) exists before any journal references it. Without
     // this marker, a crash before writeRestoreJournal's first call leaves it
@@ -1712,8 +1806,20 @@ export class RestoreRun {
     // journal's own restoreId) nor any later restore's own fresh
     // mkdtempSync ever finds or removes it. createCheckpoint() removes the
     // marker the moment the checkpoint is durably journaled.
-    writeFileSync(join(checkpointDirectory, CHECKPOINT_PREPARING_MARKER), "");
-    applyHostOwnership(join(checkpointDirectory, CHECKPOINT_PREPARING_MARKER));
+    try {
+      chmodSync(checkpointDirectory, SECURE_DIRECTORY_MODE);
+      applyHostOwnership(checkpointDirectory);
+      writeFileSync(join(checkpointDirectory, CHECKPOINT_PREPARING_MARKER), "");
+      applyHostOwnership(join(checkpointDirectory, CHECKPOINT_PREPARING_MARKER));
+    } catch (error) {
+      // #2134: no run exists yet to dispose of it, and with no marker the orphan sweep would not find it.
+      try {
+        rmSync(checkpointDirectory, { recursive: true, force: true });
+      } catch {
+        // The failure that stopped the restore is the one to report.
+      }
+      throw error;
+    }
     const marker = "checkpoint-";
     const restoreId = checkpointDirectory.slice(checkpointDirectory.lastIndexOf(marker) + marker.length);
     const run = new RestoreRun(
@@ -2005,9 +2111,9 @@ export class RestoreRun {
     this.endRolledBack();
   }
 
-  /** #2024: through endRestore, the one routine every restore ends by. */
+  /** #2024, #2134: called only once the old data is back and healthy (rollback() returned true, or recoverFromCheckpoint() returned). */
   private endRolledBack(): void {
-    endRestore(this.paths, this.journalFields("removing", this.checkpointDigests!), "rolled-back", this.hooks);
+    endRestoreWithOldDataBack(this.paths, this.journalFields("removing", this.checkpointDigests!), this.hooks);
   }
 
   /**
@@ -2138,9 +2244,14 @@ export function recoverRestore(options: RecoverRestoreOptions): RestoreDisposeRe
   // #2014: whose restore it is, before anything is read from the checkpoint or changed.
   const installId = refuseUnlessThisInstallsJournal(options.paths, fields, options.restoreClaim);
   // #2024: a restore stopped while removing its checkpoint is over; nothing is put back from
-  // that checkpoint, whole or not. The removal is finished, then it is as with no journal.
+  // that checkpoint, whole or not. The removal is finished. #2134: with the old data already
+  // back, that is a successful recovery; with the restored data live, it is as with no journal.
   if (fields.state === "removing") {
     finishStoppedRestoreRemoval(options.paths, fields);
+    if (fields.ended === "rolled-back") {
+      removeOrphanedCheckpoints(options.paths.restoreRoot);
+      return { outcome: "completed" };
+    }
     return recoverWithNoJournal(options.paths.restoreRoot);
   }
   const checkpointDirectory = requireRestoreCheckpoint(fields, options.paths.restoreRoot);
@@ -2190,10 +2301,15 @@ export function recoverRestore(options: RecoverRestoreOptions): RestoreDisposeRe
 
 /** `--recover` with no journal: removes checkpoints never journaled (O2-R10), else refuses as journal-missing. */
 function recoverWithNoJournal(restoreRoot: string): RestoreDisposeResult {
-  const orphans = listOrphanedCheckpoints(restoreRoot);
-  if (orphans.length === 0) refuse("journal-missing", "recovery/journal failed; no unfinished restore evidence was found.");
-  for (const orphan of orphans) removeOrphanedCheckpoint(restoreRoot, orphan);
+  if (removeOrphanedCheckpoints(restoreRoot) === 0) refuse("journal-missing", "recovery/journal failed; no unfinished restore evidence was found.");
   return { outcome: "no-checkpoint" };
+}
+
+/** Removes the checkpoints never journaled (O2-R10); returns how many there were. */
+function removeOrphanedCheckpoints(restoreRoot: string): number {
+  const orphans = listOrphanedCheckpoints(restoreRoot);
+  for (const orphan of orphans) removeOrphanedCheckpoint(restoreRoot, orphan);
+  return orphans.length;
 }
 
 // Re-exported for tests that need to assert on raw filesystem/predicate

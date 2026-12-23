@@ -71,13 +71,9 @@ export const MAIN_CHECKS = Object.freeze([
  * reach; the fast gates need a dev pipeline with exactly the source tree.
  */
 export const BROWSER_GATES = Object.freeze(["screens_chromium", "smoke"]);
-// The node chunk jobs that replaced `fast` (#2128): every `.chunk_node` job in
-// ci/chunks-jobs.yml. An empty list would pass the gate on nothing, so it throws.
-const NODE_CHUNKS = [
-  ...readFileSync(join(SCRIPTS_DIR, "..", "ci", "chunks-jobs.yml"), "utf8").matchAll(/^"([^"]+)":\n {2}extends: \.chunk_node$/gmu),
-].map((m) => m[1]);
-if (NODE_CHUNKS.length === 0) throw new Error("release-readiness: ci/chunks-jobs.yml names no .chunk_node job");
-export const FAST_GATES = Object.freeze([...NODE_CHUNKS, "fast_coverage"]);
+// Every test chunk runs before `fast_coverage`, which fails unless each one that
+// writes coverage is green (#2128): it stands for them all.
+export const FAST_GATES = Object.freeze(["fast_coverage"]);
 export const SLOW_GATES = Object.freeze([...BROWSER_GATES, ...FAST_GATES]);
 // Time limits (#1860 review): a hung registry, API or script fails its check.
 export const SCRIPT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -192,7 +188,7 @@ function checkUpgradeMatrix(state) {
 }
 
 const NO_SLOW_GATES_PIPELINE =
-  "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke, the test chunks and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly, or put `Cut: release` on the landing) on this exact commit, then re-run this check";
+  "no dev pipeline (nightly or merge request) has the same tree as the source branch, so screens_chromium, smoke and fast_coverage are unproven for it: run a pipeline on dev with ORBIT_NIGHTLY_BROWSERS=true (or wait for the nightly, or put `Cut: release` on the landing) on this exact commit, then re-run this check";
 
 // A parallel job is named "name i/n"; every shard counts.
 const jobBase = (name) => String(name).replace(/ \d+\/\d+$/u, "");
@@ -286,7 +282,7 @@ function checkSlowGates(gates) {
     );
   }
   if (!fast) {
-    unproven.push(`${listed(FAST_GATES)} are unproven: no dev pipeline with exactly this tree ran them; run a pipeline on dev on this exact commit`);
+    unproven.push(`${listed(FAST_GATES)} is unproven: no dev pipeline with exactly this tree ran them; run a pipeline on dev on this exact commit`);
   }
   if (failures.length > 0 || unproven.length > 0) {
     const parts = [];
@@ -296,12 +292,12 @@ function checkSlowGates(gates) {
   }
   const quarantineNote = quarantined.length > 0 ? `; ${[...new Set(quarantined)].join(", ")} passed with quarantined failures (allow_failure)` : "";
   if (browser.match === "exact") {
-    return { ok: true, message: `screens_chromium, smoke, the test chunks and fast_coverage are green on a dev pipeline with this tree${quarantineNote}` };
+    return { ok: true, message: `screens_chromium, smoke and fast_coverage are green on a dev pipeline with this tree${quarantineNote}` };
   }
   const paths = Array.isArray(browser.unreachable) ? browser.unreachable : [];
   return {
     ok: true,
-    message: `${listed(BROWSER_GATES)} are green on the earlier ${browser.mergeRequest === true ? "merge request pipeline into dev, " : "dev "}${pipelineText(browser.pipeline)} at ${browser.pipeline.sha}, whose tree differs from this one only in paths the browsers cannot reach (ADR-0050): ${paths.join(", ")}; ${listed(FAST_GATES)} are green on dev ${pipelineText(fast.pipeline)} with this tree${quarantineNote}`,
+    message: `${listed(BROWSER_GATES)} are green on the earlier ${browser.mergeRequest === true ? "merge request pipeline into dev, " : "dev "}${pipelineText(browser.pipeline)} at ${browser.pipeline.sha}, whose tree differs from this one only in paths the browsers cannot reach (ADR-0050): ${paths.join(", ")}; ${listed(FAST_GATES)} is green on dev ${pipelineText(fast.pipeline)} with this tree${quarantineNote}`,
   };
 }
 

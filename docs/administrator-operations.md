@@ -1471,10 +1471,16 @@ upload is held because it cannot be reached, every administrator is mailed
 "Orbit needs you: the virus scanner is down", with the time it stopped
 answering and how many new documents are held. Orbit sends it at most once
 in 24 hours for the same outage, and a repeat gives the time the outage began.
-Nothing is sent when it comes back, but the outage ends there: if the scanner
+A mail follows when it answers again, and the outage ends there: if the scanner
 stops answering again later, that is a new outage and is mailed again, at
-most once an hour. Held documents are scanned by the next retries. Fix the scanner (`docker compose --env-file .env-orbit logs
+most once an hour. Held documents are scanned by the next retries.
+
+If the scanner program stops, its container stops with it and Docker starts it
+again. It needs a minute or more to load its signatures before it answers. If
+it stays down, read its log (`docker compose --env-file .env-orbit logs
 orbit-clamav`), or turn scanning off as above if you mean to run without it.
+If only the signature updater stops, the scanner keeps running and the updater
+is started again a day later.
 
 ## Hostile document processor operation
 

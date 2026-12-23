@@ -32,9 +32,9 @@ ${chunks
       paths: [${c.tests.map((t) => `"${t}"`).join(", ")}]
     inputs:
       paths: []
-${c.uses ? `    uses: [${c.uses.map((u) => `"${u}"`).join(", ")}]\n` : ""}    tools: [node]
-    release: true
-`,
+${c.uses ? `    uses: [${c.uses.map((u) => `"${u}"`).join(", ")}]\n` : ""}    tools: [${(c.tools ?? ["node"]).join(", ")}]
+    release: ${c.release ?? true}
+${c.always === undefined ? "" : `    always: ${c.always}\n`}`,
   )
   .join("")}`;
 
@@ -58,13 +58,23 @@ const FILES = {
   "tests/integration/db.test.ts": VITEST_TEST,
 };
 
-const gitlabCi = (needs) => `stages: [fast]
+// The commit of agent-infra's chunks template that .gitlab-ci.yml and the jobs file both include (#2128 step 3).
+const PIN = "7392eef3ae8e613e642aa42b60f7de07bfbb7a74";
+const OTHER_PIN = "1111111111111111111111111111111111111111";
+// .gitlab-ci.yml as step 3 has it: the template include, and fast_coverage waiting on chunks:run only (it names no
+// chunk). The list only sets the count of coverage chunks, CHUNK_COVERAGE_BLOBS.
+const gitlabCi = (coverage, pin = PIN) => `include:
+  - project: ai/agent-infra
+    ref: ${pin}
+    file: scripts/chunks/ci-template.yml
+stages: [fast]
 fast_coverage:
   stage: fast
   needs:
-${needs.map((n) => `    - job: "${n}"`).join("\n")}
+    - job: "chunks:run"
+      artifacts: false
   variables:
-    CHUNK_COVERAGE_BLOBS: "${needs.length}"
+    CHUNK_COVERAGE_BLOBS: "${coverage.length}"
   script:
     - echo coverage
 `;
@@ -106,7 +116,7 @@ function topLevel(text) {
   const lines = text.split("\n");
   let cur = null;
   for (const line of lines) {
-    const m = /^("(?:[^"\\]|\\.)*"|[^\s#"][^:]*):/.exec(line);
+    const m = /^("(?:[^"\\]|\\.)*"|[^\s#"].*?):(?=\s|$)/.exec(line);
     if (m) {
       const name = m[1].startsWith('"') ? JSON.parse(m[1]) : m[1];
       cur = { name, text: line };
@@ -115,7 +125,10 @@ function topLevel(text) {
   }
   return out;
 }
-const jobs = (text) => topLevel(text).filter((k) => !k.name.startsWith(".") && !RESERVED.has(k.name));
+// `chunks:kit` is the chunks template's own job (#2128 step 3, point 7: this file only gives it a runner tag), not a chunk.
+const HELPER = "chunks:kit";
+const allJobs = (text) => topLevel(text).filter((k) => !k.name.startsWith(".") && !RESERVED.has(k.name));
+const jobs = (text) => allJobs(text).filter((k) => k.name !== HELPER);
 const jobOf = (text, name) => jobs(text).find((j) => j.name === name);
 
 afterAll(() => {
@@ -126,6 +139,7 @@ describe("1. one job per chunk", () => {
   it("names the jobs exactly as the chunks, in manifest order, and has no others", () => {
     const { text } = generate();
     expect(jobs(text).map((j) => j.name)).toEqual(DEFAULT_CHUNKS.map((c) => c.name));
+    expect(allJobs(text).map((j) => j.name)).toEqual([HELPER, ...DEFAULT_CHUNKS.map((c) => c.name)]);
   });
   it("follows the manifest order when it is not alphabetical", () => {
     const chunks = [...DEFAULT_CHUNKS].reverse().map((c) => ({ ...c, uses: undefined }));
@@ -302,9 +316,44 @@ describe("6. no parallel, retry only for runner faults", () => {
   });
   it("retries on runner faults only", () => {
     const { text } = generate();
-    for (const w of ["runner_system_failure", "stuck_or_timeout_failure"]) expect(text).toContain(w);
+    expect(text).toContain("runner_system_failure");
     expect(text).not.toContain("script_failure");
     expect(text).not.toMatch(/when:\s*always/);
+  });
+
+  // #2134 D-F13/D-F11: a hung chunk (stuck_or_timeout_failure) ran three times.
+  // Every retry list is the reasons of `default:` in .gitlab-ci.yml, read from
+  // that file; the number of retries stays 2.
+  const retryBlocks = (text) =>
+    [...text.matchAll(/^( *)retry:[ \t]*\n\1 {2}max:[ \t]*(\d+)[ \t]*\n\1 {2}when:[ \t]*(\[[^\]\n]*\]|(?:\n\1 {4}- .*)+)/gmu)].map((m) => ({
+      max: Number(m[2]),
+      when: m[3].replace(/[[\]\n-]/gu, " ").split(/[\s,]+/u).filter(Boolean),
+    }));
+  const defaultRetryWhen = () => {
+    const ci = readFileSync(new URL("../../.gitlab-ci.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+    const block = /^default:\n((?: .*\n|\n)*)/mu.exec(ci)?.[1] ?? "";
+    const m = /^ {2}retry:[ \t]*\n {4}max:[ \t]*\d+[ \t]*\n {4}when:[ \t]*(\[[^\]\n]*\]|(?:\n {6}- .*)+)/mu.exec(block);
+    expect(m, "no `retry:` with max and when under `default:` in .gitlab-ci.yml").not.toBeNull();
+    return m[1].replace(/[[\]\n-]/gu, " ").split(/[\s,]+/u).filter(Boolean);
+  };
+  const sameList = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+
+  it("the default's retry list is the three reasons the specification names (guard)", () => {
+    expect(defaultRetryWhen().sort()).toEqual(["runner_system_failure", "scheduler_failure", "stale_schedule"]);
+  });
+  it.each([
+    ["the generated file", () => generate().text],
+    ["the committed ci/chunks-jobs.yml", () => readFileSync(new URL("../../ci/chunks-jobs.yml", import.meta.url), "utf8")],
+  ])("%s: every retry list is exactly the default's, with max 2 (#2134)", (_label, read) => {
+    const text = read();
+    const blocks = retryBlocks(text);
+    expect(blocks.length).toBeGreaterThan(0);
+    const wanted = defaultRetryWhen();
+    for (const b of blocks) {
+      expect(b.max).toBe(2);
+      expect(sameList(b.when, wanted), `retry when: ${b.when.join(", ")}; the default has ${wanted.join(", ")}`).toBe(true);
+    }
+    expect(text).not.toContain("stuck_or_timeout_failure");
   });
   it("a job that sets its own retry never retries a script failure", () => {
     for (const j of jobs(generate().text)) expect(j.text).not.toContain("script_failure");
@@ -364,12 +413,16 @@ describe("9. --check", () => {
     jobs(text)
       .filter((j) => j.text.includes(".vitest/blob") || /blob/.test(j.text))
       .map((j) => j.name);
-
-  it("exits 0 when the jobs file is current and fast_coverage needs match", () => {
+  // #2128 step 3: fast_coverage names no chunk, so --check no longer holds its `needs:` to the chunks.
+  const generated = () => {
     const { root, text } = generate();
-    const needs = coverageNeeds(text);
-    expect(needs.length).toBeGreaterThan(0);
-    writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(needs));
+    writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(coverageNeeds(text)));
+    return { root, text };
+  };
+
+  it("exits 0 when the jobs file is current and both includes name the same commit", () => {
+    const { root, text } = generated();
+    expect(coverageNeeds(text).length).toBeGreaterThan(0);
     const r = run(root, "--check");
     expect(r.code, r.both).toBe(0);
   });
@@ -379,14 +432,12 @@ describe("9. --check", () => {
     expect(r.both).toContain("chunks-jobs.yml");
   });
   it("fails when the jobs file was edited", () => {
-    const { root, text } = generate();
-    writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(coverageNeeds(text)));
+    const { root, text } = generated();
     writeFileSync(jobsPath(root), text + "# edit\n");
     expect(run(root, "--check").code).not.toBe(0);
   });
   it("a new test file that a chunk's pattern claims fails --check until regenerated", () => {
-    const { root, text } = generate();
-    writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(coverageNeeds(text)));
+    const { root } = generated();
     expect(run(root, "--check").code).toBe(0);
     writeFileSync(join(root, "src/a/added.test.ts"), VITEST_TEST);
     spawnSync("/usr/bin/git", ["add", "src/a/added.test.ts"], { cwd: root });
@@ -401,24 +452,147 @@ describe("9. --check", () => {
     run(root, "--check");
     expect(readFileSync(jobsPath(root), "utf8")).toBe(text + "# edit\n");
   });
-  it("fails, naming the job, when fast_coverage lacks a chunk that writes a coverage blob", () => {
-    const { root, text } = generate();
-    const needs = coverageNeeds(text);
-    expect(needs.length).toBeGreaterThan(0);
-    const dropped = needs[0];
-    writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(needs.filter((n) => n !== dropped)));
+
+  // Point 2: the two includes of the template must name one commit.
+  it("2: fails when .gitlab-ci.yml includes the template at another commit than the jobs file does", () => {
+    const { root, text } = generated();
+    expect(text).toContain(PIN);
+    writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(coverageNeeds(text), OTHER_PIN));
     const r = run(root, "--check");
-    expect(r.code).not.toBe(0);
-    expect(r.both).toContain(dropped);
+    expect(r.code, r.both).not.toBe(0);
+    expect(r.both).toMatch(/include|commit|ref/i);
   });
-  it("fails, naming the job, when fast_coverage needs a chunk that writes no blob", () => {
-    const { root, text } = generate();
-    const needs = coverageNeeds(text);
-    expect(needs).not.toContain("test:integration:x");
-    writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi([...needs, "test:integration:x"]));
+
+  // Point 2 (clarified): each include is read with its keys in any order, quoted or not, with a trailing comment.
+  const SHAPES = {
+    "a trailing comment on the ref": (pin) => `ref: ${pin} # the pinned commit`,
+    "a double-quoted ref": (pin) => `ref: "${pin}"`,
+    "a single-quoted ref": (pin) => `ref: '${pin}'`,
+  };
+  const ciWith = (coverage, refLine, { reorder = false } = {}) => {
+    const include = reorder
+      ? `include:\n  - file: scripts/chunks/ci-template.yml\n    ${refLine}\n    project: ai/agent-infra\n`
+      : `include:\n  - project: ai/agent-infra\n    ${refLine}\n    file: scripts/chunks/ci-template.yml\n`;
+    return gitlabCi(coverage).replace(/^include:\n(?: {2,}.*\n){3}/mu, include);
+  };
+  const shapeCases = [
+    ...Object.entries(SHAPES).map(([label, line]) => [label, line, {}]),
+    ["the keys in another order", (pin) => `ref: ${pin}`, { reorder: true }],
+  ];
+  for (const [label, line, opts] of shapeCases) {
+    it(`2: ${label}: the same commit passes`, () => {
+      const { root, text } = generated();
+      writeFileSync(join(root, ".gitlab-ci.yml"), ciWith(coverageNeeds(text), line(PIN), opts));
+      const r = run(root, "--check");
+      expect(r.code, r.both).toBe(0);
+    });
+    it(`2: ${label}: commits that differ fail`, () => {
+      const { root, text } = generated();
+      writeFileSync(join(root, ".gitlab-ci.yml"), ciWith(coverageNeeds(text), line(OTHER_PIN), opts));
+      const r = run(root, "--check");
+      expect(r.code, r.both).not.toBe(0);
+      expect(r.both).toContain(OTHER_PIN);
+    });
+  }
+  it("2: an include of the template with no readable ref fails and names the file", () => {
+    const { root, text } = generated();
+    const noRef = gitlabCi(coverageNeeds(text)).replace(/^ {4}ref: .*\n/mu, "");
+    expect(noRef).not.toMatch(/ref:/u);
+    writeFileSync(join(root, ".gitlab-ci.yml"), noRef);
     const r = run(root, "--check");
-    expect(r.code).not.toBe(0);
-    expect(r.both).toContain("test:integration:x");
+    expect(r.code, r.both).not.toBe(0);
+    expect(r.both).toContain(".gitlab-ci.yml");
+  });
+
+  // Point 9: a coverage chunk is a node chunk with Vitest files; it must be run on every release pipeline's
+  // plan, never forced to run (always) and never left out of a release.
+  const withChunks = (chunks) => run(fixture({ chunks }), "--check");
+  const A = DEFAULT_CHUNKS[0];
+  const X = DEFAULT_CHUNKS[2];
+
+  it("9: fails, naming the chunk, when a coverage chunk is always: true", () => {
+    const r = withChunks([{ ...A, always: true }, DEFAULT_CHUNKS[1], X]);
+    expect(r.code, r.both).not.toBe(0);
+    expect(r.both).toContain("test:node:a");
+  });
+  it("9: fails, naming the chunk, when a coverage chunk is release: false", () => {
+    const r = withChunks([A, { ...DEFAULT_CHUNKS[1], release: false }, X]);
+    expect(r.code, r.both).not.toBe(0);
+    expect(r.both).toContain("test:node:b");
+  });
+  it("9: fails, naming the coverage chunk, when an always chunk uses it", () => {
+    const r = withChunks([A, DEFAULT_CHUNKS[1], { ...X, always: true, uses: ["test:node:a"] }]);
+    expect(r.code, r.both).not.toBe(0);
+    expect(r.both).toContain("test:node:a");
+  });
+  it("9: an always chunk that writes no coverage and uses no coverage chunk is accepted", () => {
+    const { root, text } = generate({ chunks: [A, DEFAULT_CHUNKS[1], { ...X, always: true, uses: [] }] });
+    writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(coverageNeeds(text)));
+    const r = run(root, "--check");
+    expect(r.code, r.both).toBe(0);
+  });
+  it("9: a coverage chunk that is not always, is in a release, and is used only by chunks that are not always, is accepted", () => {
+    const { root, text } = generate({ chunks: [A, DEFAULT_CHUNKS[1], { ...X, always: false, uses: ["test:node:a"] }] });
+    writeFileSync(join(root, ".gitlab-ci.yml"), gitlabCi(coverageNeeds(text)));
+    const r = run(root, "--check");
+    expect(r.code, r.both).toBe(0);
+  });
+});
+
+describe("8. coverage files are kept 30 days (step 3, point 8)", () => {
+  const artifactsOf = (jobText) => {
+    const lines = jobText.split("\n");
+    const at = lines.findIndex((line) => /^ {2}artifacts:/.test(line));
+    if (at < 0) return "";
+    const body = [];
+    for (const line of lines.slice(at + 1)) {
+      if (/^ {2}\S/.test(line)) break;
+      body.push(line);
+    }
+    return body.join("\n");
+  };
+
+  it("a chunk that writes coverage keeps its blob 30 days", () => {
+    const { text } = generate();
+    for (const name of ["test:node:a", "test:node:b"]) {
+      const artifacts = artifactsOf(jobOf(text, name).text);
+      expect(artifacts, name).toContain(".vitest/blob/");
+      expect(artifacts, name).toMatch(/expire_in:\s*30 days/);
+      expect(artifacts, name).not.toMatch(/expire_in:\s*7 days/);
+    }
+  });
+  it("the integration chunk writes no coverage blob", () => {
+    const { text } = generate();
+    expect(artifactsOf(jobOf(text, "test:integration:x").text)).not.toContain(".vitest/blob");
+  });
+});
+
+// Amendment, point 24: the real cosign goes to a node chunk with a test file that reads process.env.ORBIT_COSIGN.
+describe("24. CHUNK_COSIGN follows the test files, not `tools`", () => {
+  const COSIGN_TEST = 'import { it } from "vitest";\nconst bin = process.env.ORBIT_COSIGN;\nit("t", () => bin);\n';
+  const cosignOf = (text, name) => /^ {4}CHUNK_COSIGN: (.*)$/m.exec(jobOf(text, name).text)?.[1];
+
+  it('is "true" for the chunk whose test file reads process.env.ORBIT_COSIGN, and "false" for the other node chunk', () => {
+    const { text } = generate({ files: { "src/a/deep/two.test.ts": COSIGN_TEST } });
+    expect(cosignOf(text, "test:node:a")).toBe('"true"');
+    expect(cosignOf(text, "test:node:b")).toBe('"false"');
+  });
+  it('is "true" when the test file runs under node --test', () => {
+    const { text } = generate({ files: { "scripts/tool.test.mjs": `${NODE_TEST}process.env.ORBIT_COSIGN;\n` } });
+    expect(cosignOf(text, "test:node:a")).toBe('"false"');
+    expect(cosignOf(text, "test:node:b")).toBe('"true"');
+  });
+  it('is "false" for every node chunk when no test file reads it, cosign among the `tools` or not', () => {
+    const { text } = generate({ chunks: [{ ...DEFAULT_CHUNKS[0], tools: ["cosign", "node"] }, ...DEFAULT_CHUNKS.slice(1)] });
+    expect(cosignOf(text, "test:node:a")).toBe('"false"');
+    expect(cosignOf(text, "test:node:b")).toBe('"false"');
+  });
+  it('is "false" when a file that is no test reads it, and when a test only names ORBIT_COSIGN', () => {
+    const { text } = generate({
+      files: { "src/a/helper.ts": "export const bin = process.env.ORBIT_COSIGN;\n", "src/b/three.test.ts": `// ORBIT_COSIGN is not read here\n${VITEST_TEST}` },
+    });
+    expect(cosignOf(text, "test:node:a")).toBe('"false"');
+    expect(cosignOf(text, "test:node:b")).toBe('"false"');
   });
 });
 
