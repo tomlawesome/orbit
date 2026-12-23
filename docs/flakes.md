@@ -1371,3 +1371,7 @@ timeout on this one case rather than a global raise.
 ## scripts/test-backend-shard-1933.test.mjs "shard 1/5 runs the node --test guards", 10 s setup limit (host)
 
 - 2026-12-22 · 3230e00fd (#2128 step 3) · local, 78 files with `--maxWorkers=3`, load average up to 30 · `Hook timed out in 10000ms`; no assertion failed. Passed alone straight after on the same commit. First sighting.
+
+## tests/unit/whats-new-routes.test.mjs "GET /api/whats-new > answers the engine's { version, releases }, no-store, for the session's own user and the running version" (host)
+
+- 2026-12-23 · e6a0832de (#1326) · local, full coverage run, load average about 50 · failed after 1.8 s, not a timeout; the run was killed at its two-hour limit before it printed the error, so the cause is unknown. Passed alone, six times with coverage, and in a full run of the unit tests on 65c5506cd. First sighting.
