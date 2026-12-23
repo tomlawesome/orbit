@@ -1,0 +1,2175 @@
+{
+  "about": "What the API answered before any handler moved into the engine (#1326). Made by scripts/dev/record-api-answers.mjs; never edited by hand.",
+  "varies": {
+    "header date": "the clock; removed from every answer",
+    "a page's etag, link and content-length": "follow the hashed asset names, which change with any edit under web/; replaced, so the header must still be there",
+    "a page's nonce and hash in content-security-policy": "the nonce is new for every answer, the hash follows app.html; replaced",
+    "a page's body": "the markup carries asset names; kept as its title and its visible text",
+    "the server's origin": "a free port is chosen for each run; replaced by <origin>",
+    "/api/health timestamp": "the clock; replaced after a check that it is a time",
+    "/api/system-status observedAt": "the clock; replaced after a check that it is a time",
+    "/api/about node and sidecar versions": "follow the machine's Node and the test database's image, and a sidecar's is null until its first check ends; replaced after a check of the shape",
+    "content-length of an /api/about answer": "follows the versions above; replaced after a check that it is the body's own length in bytes"
+  },
+  "answers": [
+    {
+      "probe": {
+        "name": "GET /api/about, signed out",
+        "method": "GET",
+        "path": "/api/about"
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "77",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"session_required\",\"message\":\"A valid session is required\"}}"
+      }
+    },
+    {
+      "probe": {
+        "name": "GET /api/health, signed out",
+        "method": "GET",
+        "path": "/api/health"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "75",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"status\":\"ready\",\"service\":\"orbit\",\"timestamp\":\"<time>\"}"
+      }
+    },
+    {
+      "probe": {
+        "name": "GET /api/system-status, signed out",
+        "method": "GET",
+        "path": "/api/system-status"
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "77",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"session_required\",\"message\":\"A valid session is required\"}}"
+      }
+    },
+    {
+      "probe": {
+        "name": "GET /api/whats-new, signed out",
+        "method": "GET",
+        "path": "/api/whats-new"
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "77",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"session_required\",\"message\":\"A valid session is required\"}}"
+      }
+    },
+    {
+      "probe": {
+        "name": "POST /api/whats-new/dismiss, signed out",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "text": "{}",
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "77",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"session_required\",\"message\":\"A valid session is required\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "POST /api/reviewed-intake/approve, signed out",
+        "method": "POST",
+        "path": "/api/reviewed-intake/approve",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "text": "{}",
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "77",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"session_required\",\"message\":\"A valid session is required\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "GET /api/about, signed in",
+        "method": "GET",
+        "path": "/api/about",
+        "as": "member"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "<length>",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"about\":{\"build\":{\"version\":null,\"channel\":null,\"revision\":null,\"image\":null},\"node\":\"<version>\",\"sidecars\":[{\"id\":\"postgres\",\"state\":\"running\",\"version\":\"<version or null>\"},{\"id\":\"tika\",\"state\":\"off\",\"version\":null},{\"id\":\"clamav\",\"state\":\"off\",\"version\":null},{\"id\":\"ollama\",\"state\":\"off\",\"version\":null}]}}"
+      }
+    },
+    {
+      "probe": {
+        "name": "GET /api/health, signed in",
+        "method": "GET",
+        "path": "/api/health",
+        "as": "member"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "75",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"status\":\"ready\",\"service\":\"orbit\",\"timestamp\":\"<time>\"}"
+      }
+    },
+    {
+      "probe": {
+        "name": "GET /api/system-status, signed in",
+        "method": "GET",
+        "path": "/api/system-status",
+        "as": "member"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "404",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"status\":{\"handle\":\"ready\",\"services\":[{\"service\":\"orbit-app\",\"state\":\"healthy\",\"observedAt\":\"<time>\"},{\"service\":\"orbit-postgres\",\"state\":\"healthy\",\"observedAt\":\"<time>\"},{\"service\":\"orbit-clamav\",\"state\":\"not_enabled\"},{\"service\":\"orbit-tika\",\"state\":\"not_enabled\"},{\"service\":\"scheduler\",\"state\":\"starting\"}],\"lastCheck\":{\"scan\":\"disabled\",\"application\":\"ready\"}}}"
+      }
+    },
+    {
+      "probe": {
+        "name": "GET /api/whats-new, signed in",
+        "method": "GET",
+        "path": "/api/whats-new",
+        "as": "member"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "30",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"version\":null,\"releases\":[]}"
+      }
+    },
+    {
+      "probe": {
+        "name": "dismiss, signed in",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss",
+        "as": "member-write",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "text": "{\"version\":\"v0.0.1\"}",
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "11",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"ok\":true}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "dismiss, no CSRF token",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss",
+        "as": "member",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "text": "{\"version\":\"v0.0.1\"}",
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "81",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"csrf_failed\",\"message\":\"The CSRF token is missing or invalid\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "dismiss, version is not text",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss",
+        "as": "member-write",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "text": "{\"version\":1}",
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 422,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "75",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"validation_failed\",\"message\":\"version must be a string\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "approve, signed in, an empty object",
+        "method": "POST",
+        "path": "/api/reviewed-intake/approve",
+        "as": "member-write",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "text": "{}",
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 422,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "1031",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"validation_failed\",\"message\":\"The submitted data is invalid\",\"issues\":[{\"expected\":\"string\",\"code\":\"invalid_type\",\"path\":[\"operationId\"],\"message\":\"Invalid input: expected string, received undefined\"},{\"code\":\"invalid_type\",\"expected\":\"object\",\"path\":[\"source\"],\"message\":\"Invalid input: expected object, received undefined\"},{\"expected\":\"string\",\"code\":\"invalid_type\",\"path\":[\"householdId\"],\"message\":\"Invalid input: expected string, received undefined\"},{\"expected\":\"string\",\"code\":\"invalid_type\",\"path\":[\"sectionId\"],\"message\":\"Invalid input: expected string, received undefined\"},{\"code\":\"invalid_value\",\"values\":[\"create_separate\",\"attach_existing\"],\"path\":[\"action\"],\"message\":\"Invalid option: expected one of \\\"create_separate\\\"|\\\"attach_existing\\\"\"},{\"expected\":\"record\",\"code\":\"invalid_type\",\"path\":[\"item\"],\"message\":\"Invalid input: expected record, received undefined\"},{\"expected\":\"array\",\"code\":\"invalid_type\",\"path\":[\"attachmentIds\"],\"message\":\"Invalid input: expected array, received undefined\"}]}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "dismiss, malformed JSON",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss",
+        "as": "member-write",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "text": "{\"version\":",
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 400,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "80",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"invalid_json\",\"message\":\"The request body is not valid JSON\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "dismiss, no body",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss",
+        "as": "member-write",
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "answer": {
+        "status": 400,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "80",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"invalid_json\",\"message\":\"The request body is not valid JSON\"}}"
+      }
+    },
+    {
+      "probe": {
+        "name": "approve, malformed JSON",
+        "method": "POST",
+        "path": "/api/reviewed-intake/approve",
+        "as": "member-write",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "text": "not json",
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 400,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "80",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"invalid_json\",\"message\":\"The request body is not valid JSON\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "HEAD /api/about, signed out",
+        "method": "HEAD",
+        "path": "/api/about"
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "HEAD /api/health, signed out",
+        "method": "HEAD",
+        "path": "/api/health"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "75",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "HEAD /api/system-status, signed out",
+        "method": "HEAD",
+        "path": "/api/system-status"
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "HEAD /api/whats-new, signed out",
+        "method": "HEAD",
+        "path": "/api/whats-new"
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "HEAD /api/whats-new/dismiss, signed out",
+        "method": "HEAD",
+        "path": "/api/whats-new/dismiss"
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "POST",
+          "connection": "keep-alive",
+          "content-length": "23",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "HEAD /api/reviewed-intake/approve, signed out",
+        "method": "HEAD",
+        "path": "/api/reviewed-intake/approve"
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "POST",
+          "connection": "keep-alive",
+          "content-length": "23",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "HEAD /api/about, signed in",
+        "method": "HEAD",
+        "path": "/api/about",
+        "as": "member"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "<length>",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "HEAD /api/health, signed in",
+        "method": "HEAD",
+        "path": "/api/health",
+        "as": "member"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "75",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "HEAD /api/system-status, signed in",
+        "method": "HEAD",
+        "path": "/api/system-status",
+        "as": "member"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "404",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "HEAD /api/whats-new, signed in",
+        "method": "HEAD",
+        "path": "/api/whats-new",
+        "as": "member"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "30",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "wrong method on /api/about",
+        "method": "POST",
+        "path": "/api/about",
+        "headers": {
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "GET, HEAD",
+          "connection": "keep-alive",
+          "content-length": "23",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "POST method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "wrong method on /api/health",
+        "method": "POST",
+        "path": "/api/health",
+        "headers": {
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "GET, HEAD",
+          "connection": "keep-alive",
+          "content-length": "23",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "POST method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "wrong method on /api/system-status",
+        "method": "POST",
+        "path": "/api/system-status",
+        "headers": {
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "GET, HEAD",
+          "connection": "keep-alive",
+          "content-length": "23",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "POST method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "wrong method on /api/whats-new",
+        "method": "POST",
+        "path": "/api/whats-new",
+        "headers": {
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "GET, HEAD",
+          "connection": "keep-alive",
+          "content-length": "23",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "POST method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "wrong method on /api/whats-new/dismiss",
+        "method": "GET",
+        "path": "/api/whats-new/dismiss",
+        "headers": {
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "POST",
+          "connection": "keep-alive",
+          "content-length": "22",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "GET method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "wrong method on /api/reviewed-intake/approve",
+        "method": "GET",
+        "path": "/api/reviewed-intake/approve",
+        "headers": {
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "POST",
+          "connection": "keep-alive",
+          "content-length": "22",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "GET method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "PUT /api/about",
+        "method": "PUT",
+        "path": "/api/about",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "text": "{}",
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "GET, HEAD",
+          "connection": "keep-alive",
+          "content-length": "22",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "PUT method not allowed",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "DELETE /api/about",
+        "method": "DELETE",
+        "path": "/api/about",
+        "headers": {
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "GET, HEAD",
+          "connection": "keep-alive",
+          "content-length": "25",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "DELETE method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "a write naming no origin and no content type",
+        "method": "DELETE",
+        "path": "/api/about"
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "48",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "Cross-site DELETE form submissions are forbidden"
+      }
+    },
+    {
+      "probe": {
+        "name": "OPTIONS /api/about",
+        "method": "OPTIONS",
+        "path": "/api/about"
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "GET, HEAD",
+          "connection": "keep-alive",
+          "content-length": "26",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "OPTIONS method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "OPTIONS /api/health",
+        "method": "OPTIONS",
+        "path": "/api/health"
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "GET, HEAD",
+          "connection": "keep-alive",
+          "content-length": "26",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "OPTIONS method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "OPTIONS /api/system-status",
+        "method": "OPTIONS",
+        "path": "/api/system-status"
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "GET, HEAD",
+          "connection": "keep-alive",
+          "content-length": "26",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "OPTIONS method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "OPTIONS /api/whats-new",
+        "method": "OPTIONS",
+        "path": "/api/whats-new"
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "GET, HEAD",
+          "connection": "keep-alive",
+          "content-length": "26",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "OPTIONS method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "OPTIONS /api/whats-new/dismiss",
+        "method": "OPTIONS",
+        "path": "/api/whats-new/dismiss"
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "POST",
+          "connection": "keep-alive",
+          "content-length": "26",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "OPTIONS method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "OPTIONS /api/reviewed-intake/approve",
+        "method": "OPTIONS",
+        "path": "/api/reviewed-intake/approve"
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "POST",
+          "connection": "keep-alive",
+          "content-length": "26",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "OPTIONS method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "OPTIONS as a cross-origin preflight",
+        "method": "OPTIONS",
+        "path": "/api/whats-new/dismiss",
+        "headers": {
+          "origin": "https://elsewhere.example",
+          "access-control-request-method": "POST"
+        }
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "POST",
+          "connection": "keep-alive",
+          "content-length": "26",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "OPTIONS method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "a route with four methods, the one it lacks",
+        "method": "PUT",
+        "path": "/api/households/00000000-0000-4000-8000-000000000001/members",
+        "headers": {
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "GET, POST, PATCH, DELETE, HEAD",
+          "connection": "keep-alive",
+          "content-length": "22",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "PUT method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "another route with four methods, the one it lacks",
+        "method": "DELETE",
+        "path": "/api/admin/users",
+        "headers": {
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "GET, POST, PUT, PATCH, HEAD",
+          "connection": "keep-alive",
+          "content-length": "25",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "DELETE method not allowed"
+      }
+    },
+    {
+      "probe": {
+        "name": "trailing slash on /api/about",
+        "method": "GET",
+        "path": "/api/about/",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty",
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 308,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "location": "../about",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-normalize": "1"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "trailing slash on /api/health",
+        "method": "GET",
+        "path": "/api/health/",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty",
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 308,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "location": "../health",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-normalize": "1"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "trailing slash on /api/system-status",
+        "method": "GET",
+        "path": "/api/system-status/",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty",
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 308,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "location": "../system-status",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-normalize": "1"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "trailing slash on /api/whats-new",
+        "method": "GET",
+        "path": "/api/whats-new/",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty",
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 308,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "location": "../whats-new",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-normalize": "1"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "trailing slash on /api/whats-new/dismiss",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss/",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty",
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 308,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "location": "../dismiss",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-normalize": "1"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "trailing slash on /api/reviewed-intake/approve",
+        "method": "POST",
+        "path": "/api/reviewed-intake/approve/",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty",
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 308,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "location": "../approve",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-normalize": "1"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "trailing slash, as a navigation",
+        "method": "GET",
+        "path": "/api/about/",
+        "headers": {
+          "accept": "text/html",
+          "sec-fetch-dest": "document",
+          "sec-fetch-mode": "navigate"
+        }
+      },
+      "answer": {
+        "status": 308,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "location": "../about",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-normalize": "1"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "trailing slash, query kept",
+        "method": "GET",
+        "path": "/api/about/?a=1&b=%2F%20x"
+      },
+      "answer": {
+        "status": 308,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "location": "../about?a=1&b=%2F%20x",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-normalize": "1"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "two trailing slashes",
+        "method": "GET",
+        "path": "/api/about//",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "<length>",
+          "content-security-policy": "default-src 'self'; frame-src 'none'; worker-src 'self'; connect-src 'self'; font-src 'self' data:; img-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; script-src 'self' 'sha256-<hash>' 'nonce-<nonce>'; style-src 'self' 'unsafe-inline'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+          "content-type": "text/html",
+          "etag": "<hash>",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY",
+          "x-sveltekit-page": "true"
+        },
+        "body": "<page> Orbit — off the chart | off the chart This page fell into a gravity well. plot a course home → English Deutsch Français Español Português Bahasa Indonesia 简体中文 日本語 العربية"
+      }
+    },
+    {
+      "probe": {
+        "name": "trailing slash and an unknown path",
+        "method": "GET",
+        "path": "/api/nothing-here/",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "<length>",
+          "content-security-policy": "default-src 'self'; frame-src 'none'; worker-src 'self'; connect-src 'self'; font-src 'self' data:; img-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; script-src 'self' 'sha256-<hash>' 'nonce-<nonce>'; style-src 'self' 'unsafe-inline'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+          "content-type": "text/html",
+          "etag": "<hash>",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY",
+          "x-sveltekit-page": "true"
+        },
+        "body": "<page> Orbit — off the chart | off the chart This page fell into a gravity well. plot a course home → English Deutsch Français Español Português Bahasa Indonesia 简体中文 日本語 العربية"
+      }
+    },
+    {
+      "probe": {
+        "name": "trailing slash and a method the route lacks",
+        "method": "DELETE",
+        "path": "/api/about/",
+        "headers": {
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 308,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "location": "../about",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-normalize": "1"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "%2F inside a value, signed in",
+        "method": "GET",
+        "path": "/api/documents/a%2Fb/download",
+        "as": "member"
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "82",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"document_not_found\",\"message\":\"That document is not available\"}}"
+      }
+    },
+    {
+      "probe": {
+        "name": "%2F inside a value, signed out",
+        "method": "GET",
+        "path": "/api/documents/a%2Fb/download"
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "77",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"session_required\",\"message\":\"A valid session is required\"}}"
+      }
+    },
+    {
+      "probe": {
+        "name": "a real slash in the same place",
+        "method": "GET",
+        "path": "/api/documents/a/b/download",
+        "as": "member",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "script"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "9",
+          "keep-alive": "timeout=5",
+          "vary": "Sec-Fetch-Dest",
+          "x-frame-options": "DENY"
+        },
+        "body": "Not Found"
+      }
+    },
+    {
+      "probe": {
+        "name": "%2F where a slash belongs",
+        "method": "GET",
+        "path": "/api%2Fabout",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "script"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "9",
+          "keep-alive": "timeout=5",
+          "vary": "Sec-Fetch-Dest",
+          "x-frame-options": "DENY"
+        },
+        "body": "Not Found"
+      }
+    },
+    {
+      "probe": {
+        "name": "%2F at the end",
+        "method": "GET",
+        "path": "/api/about%2F",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "script"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "9",
+          "keep-alive": "timeout=5",
+          "vary": "Sec-Fetch-Dest",
+          "x-frame-options": "DENY"
+        },
+        "body": "Not Found"
+      }
+    },
+    {
+      "probe": {
+        "name": "an encoded letter in fixed text",
+        "method": "GET",
+        "path": "/api/%61bout"
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "77",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"session_required\",\"message\":\"A valid session is required\"}}"
+      }
+    },
+    {
+      "probe": {
+        "name": "%25 in a value",
+        "method": "GET",
+        "path": "/api/documents/100%25/download",
+        "as": "member"
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "82",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"document_not_found\",\"message\":\"That document is not available\"}}"
+      }
+    },
+    {
+      "probe": {
+        "name": "another case",
+        "method": "GET",
+        "path": "/api/About",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "script"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "9",
+          "keep-alive": "timeout=5",
+          "vary": "Sec-Fetch-Dest",
+          "x-frame-options": "DENY"
+        },
+        "body": "Not Found"
+      }
+    },
+    {
+      "probe": {
+        "name": "an undecodable path, as a navigation",
+        "method": "GET",
+        "path": "/api/%E0%A4%A",
+        "headers": {
+          "accept": "text/html",
+          "sec-fetch-dest": "document",
+          "sec-fetch-mode": "navigate"
+        }
+      },
+      "answer": {
+        "status": 400,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "<length>",
+          "content-security-policy": "default-src 'self'; frame-src 'none'; worker-src 'self'; connect-src 'self'; font-src 'self' data:; img-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; script-src 'self' 'sha256-<hash>' 'nonce-<nonce>'; style-src 'self' 'unsafe-inline'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+          "content-type": "text/html",
+          "etag": "<hash>",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY",
+          "x-sveltekit-page": "true"
+        },
+        "body": "<page> Orbit — 400 | 400 Orbit couldn’t answer that · 400 return home"
+      }
+    },
+    {
+      "probe": {
+        "name": "an undecodable path, as a script",
+        "method": "GET",
+        "path": "/api/%E0%A4%A",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "script"
+        }
+      },
+      "answer": {
+        "status": 400,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "<length>",
+          "content-security-policy": "default-src 'self'; frame-src 'none'; worker-src 'self'; connect-src 'self'; font-src 'self' data:; img-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; script-src 'self' 'sha256-<hash>' 'nonce-<nonce>'; style-src 'self' 'unsafe-inline'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+          "content-type": "text/html",
+          "etag": "<hash>",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY",
+          "x-sveltekit-page": "true"
+        },
+        "body": "<page> Orbit — 400 | 400 Orbit couldn’t answer that · 400 return home"
+      }
+    },
+    {
+      "probe": {
+        "name": "an undecodable value",
+        "method": "GET",
+        "path": "/api/documents/%E0%A4%A/download",
+        "as": "member",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty"
+        }
+      },
+      "answer": {
+        "status": 400,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "<length>",
+          "content-security-policy": "default-src 'self'; frame-src 'none'; worker-src 'self'; connect-src 'self'; font-src 'self' data:; img-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; script-src 'self' 'sha256-<hash>' 'nonce-<nonce>'; style-src 'self' 'unsafe-inline'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+          "content-type": "text/html",
+          "etag": "<hash>",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY",
+          "x-sveltekit-page": "true"
+        },
+        "body": "<page> Orbit — 400 | 400 Orbit couldn’t answer that · 400 return home"
+      }
+    },
+    {
+      "probe": {
+        "name": "unknown path, as a navigation",
+        "method": "GET",
+        "path": "/api/nothing-here",
+        "headers": {
+          "accept": "text/html",
+          "sec-fetch-dest": "document",
+          "sec-fetch-mode": "navigate"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "<length>",
+          "content-security-policy": "default-src 'self'; frame-src 'none'; worker-src 'self'; connect-src 'self'; font-src 'self' data:; img-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; script-src 'self' 'sha256-<hash>' 'nonce-<nonce>'; style-src 'self' 'unsafe-inline'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+          "content-type": "text/html",
+          "etag": "<hash>",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY",
+          "x-sveltekit-page": "true"
+        },
+        "body": "<page> Orbit — off the chart | off the chart This page fell into a gravity well. plot a course home → English Deutsch Français Español Português Bahasa Indonesia 简体中文 日本語 العربية"
+      }
+    },
+    {
+      "probe": {
+        "name": "unknown path, as a script",
+        "method": "GET",
+        "path": "/api/nothing-here",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "script"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "9",
+          "keep-alive": "timeout=5",
+          "vary": "Sec-Fetch-Dest",
+          "x-frame-options": "DENY"
+        },
+        "body": "Not Found"
+      }
+    },
+    {
+      "probe": {
+        "name": "unknown path, as an image",
+        "method": "GET",
+        "path": "/api/nothing-here",
+        "headers": {
+          "accept": "image/*",
+          "sec-fetch-dest": "image"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "9",
+          "keep-alive": "timeout=5",
+          "vary": "Sec-Fetch-Dest",
+          "x-frame-options": "DENY"
+        },
+        "body": "Not Found"
+      }
+    },
+    {
+      "probe": {
+        "name": "unknown path, from fetch()",
+        "method": "GET",
+        "path": "/api/nothing-here",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "empty"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "<length>",
+          "content-security-policy": "default-src 'self'; frame-src 'none'; worker-src 'self'; connect-src 'self'; font-src 'self' data:; img-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; script-src 'self' 'sha256-<hash>' 'nonce-<nonce>'; style-src 'self' 'unsafe-inline'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+          "content-type": "text/html",
+          "etag": "<hash>",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY",
+          "x-sveltekit-page": "true"
+        },
+        "body": "<page> Orbit — off the chart | off the chart This page fell into a gravity well. plot a course home → English Deutsch Français Español Português Bahasa Indonesia 简体中文 日本語 العربية"
+      }
+    },
+    {
+      "probe": {
+        "name": "unknown path, HEAD",
+        "method": "HEAD",
+        "path": "/api/nothing-here",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "script"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "9",
+          "keep-alive": "timeout=5",
+          "vary": "Sec-Fetch-Dest",
+          "x-frame-options": "DENY"
+        },
+        "body": ""
+      }
+    },
+    {
+      "probe": {
+        "name": "unknown path, OPTIONS",
+        "method": "OPTIONS",
+        "path": "/api/nothing-here",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "script"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "9",
+          "keep-alive": "timeout=5",
+          "vary": "Sec-Fetch-Dest",
+          "x-frame-options": "DENY"
+        },
+        "body": "Not Found"
+      }
+    },
+    {
+      "probe": {
+        "name": "unknown path, POST with a body",
+        "method": "POST",
+        "path": "/api/nothing-here",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "script",
+          "content-type": "application/json"
+        },
+        "body": {
+          "text": "{}",
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "9",
+          "keep-alive": "timeout=5",
+          "vary": "Sec-Fetch-Dest",
+          "x-frame-options": "DENY"
+        },
+        "body": "Not Found",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "/api itself",
+        "method": "GET",
+        "path": "/api",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "script"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "9",
+          "keep-alive": "timeout=5",
+          "vary": "Sec-Fetch-Dest",
+          "x-frame-options": "DENY"
+        },
+        "body": "Not Found"
+      }
+    },
+    {
+      "probe": {
+        "name": "/api/ itself",
+        "method": "GET",
+        "path": "/api/",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "script"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "9",
+          "keep-alive": "timeout=5",
+          "vary": "Sec-Fetch-Dest",
+          "x-frame-options": "DENY"
+        },
+        "body": "Not Found"
+      }
+    },
+    {
+      "probe": {
+        "name": "below a route that has nothing below it",
+        "method": "GET",
+        "path": "/api/about/more",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "script"
+        }
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "9",
+          "keep-alive": "timeout=5",
+          "vary": "Sec-Fetch-Dest",
+          "x-frame-options": "DENY"
+        },
+        "body": "Not Found"
+      }
+    },
+    {
+      "probe": {
+        "name": "over the small limit, declared",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss",
+        "as": "member-write",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "bytes": 1048577,
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 413,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "76",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"request_too_large\",\"message\":\"That request is too large\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "over the small limit, declared, signed out",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "bytes": 1048577,
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 413,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "76",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"request_too_large\",\"message\":\"That request is too large\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "over the small limit, declared and never sent",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "bytes": 67108864,
+          "length": "declared-unsent"
+        }
+      },
+      "answer": {
+        "status": 413,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "76",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"request_too_large\",\"message\":\"That request is too large\"}}"
+      }
+    },
+    {
+      "probe": {
+        "name": "at the small limit exactly, declared",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss",
+        "as": "member-write",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "bytes": 1048576,
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 400,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "80",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"invalid_json\",\"message\":\"The request body is not valid JSON\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "over the small limit, no declared length",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss",
+        "as": "member-write",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "bytes": 1048577,
+          "length": "chunked"
+        }
+      },
+      "answer": {
+        "status": 0,
+        "headers": {},
+        "body": "<no answer: the server dropped the connection>"
+      }
+    },
+    {
+      "probe": {
+        "name": "over the small limit, no declared length, approve",
+        "method": "POST",
+        "path": "/api/reviewed-intake/approve",
+        "as": "member-write",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "bytes": 1048577,
+          "length": "chunked"
+        }
+      },
+      "answer": {
+        "status": 0,
+        "headers": {},
+        "body": "<no answer: the server dropped the connection>"
+      }
+    },
+    {
+      "probe": {
+        "name": "over the small limit, no declared length, signed out",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "bytes": 1048577,
+          "length": "chunked"
+        }
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "77",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"session_required\",\"message\":\"A valid session is required\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "over the limit on a method the route lacks",
+        "method": "PUT",
+        "path": "/api/about",
+        "headers": {
+          "content-type": "application/octet-stream"
+        },
+        "body": {
+          "bytes": 1048577,
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 413,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "76",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"request_too_large\",\"message\":\"That request is too large\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "over the limit behind a trailing slash",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss/",
+        "headers": {
+          "content-type": "application/octet-stream"
+        },
+        "body": {
+          "bytes": 1048577,
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 308,
+        "headers": {
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "location": "../dismiss",
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY",
+          "x-sveltekit-normalize": "1"
+        },
+        "body": "",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "over the limit on an unknown path",
+        "method": "POST",
+        "path": "/api/nothing-here",
+        "headers": {
+          "accept": "*/*",
+          "sec-fetch-dest": "script",
+          "content-type": "application/octet-stream"
+        },
+        "body": {
+          "bytes": 1048577,
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 413,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "76",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"request_too_large\",\"message\":\"That request is too large\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "over the upload limit, declared",
+        "method": "POST",
+        "path": "/api/households/00000000-0000-4000-8000-000000000001/item-document-preview",
+        "headers": {
+          "content-type": "application/octet-stream"
+        },
+        "body": {
+          "bytes": 105906176,
+          "length": "declared-unsent"
+        }
+      },
+      "answer": {
+        "status": 413,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "99",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"document_too_large\",\"message\":\"That document exceeds the configured size limit\"}}"
+      }
+    },
+    {
+      "probe": {
+        "name": "an upload refused unread, signed out, declared",
+        "method": "POST",
+        "path": "/api/households/00000000-0000-4000-8000-000000000001/item-document-preview",
+        "headers": {
+          "content-type": "application/octet-stream"
+        },
+        "body": {
+          "bytes": 2097152,
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "77",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"session_required\",\"message\":\"A valid session is required\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "an upload refused unread, signed out, no declared length",
+        "method": "POST",
+        "path": "/api/households/00000000-0000-4000-8000-000000000001/item-document-preview",
+        "headers": {
+          "content-type": "application/octet-stream"
+        },
+        "body": {
+          "bytes": 2097152,
+          "length": "chunked"
+        }
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "77",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"session_required\",\"message\":\"A valid session is required\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "an upload refused unread, no CSRF token",
+        "method": "POST",
+        "path": "/api/households/00000000-0000-4000-8000-000000000001/documents",
+        "as": "member",
+        "headers": {
+          "content-type": "application/octet-stream"
+        },
+        "body": {
+          "bytes": 2097152,
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "81",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"error\":{\"code\":\"csrf_failed\",\"message\":\"The CSRF token is missing or invalid\"}}",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "a body on a method the route lacks",
+        "method": "POST",
+        "path": "/api/about",
+        "headers": {
+          "content-type": "application/octet-stream"
+        },
+        "body": {
+          "bytes": 524288,
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 405,
+        "headers": {
+          "allow": "GET, HEAD",
+          "connection": "keep-alive",
+          "content-length": "23",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "POST method not allowed",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "a form post from another origin",
+        "method": "POST",
+        "path": "/api/whats-new/dismiss",
+        "headers": {
+          "content-type": "text/plain",
+          "origin": "https://elsewhere.example"
+        },
+        "body": {
+          "text": "{}",
+          "length": "declared"
+        }
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "connection": "keep-alive",
+          "content-length": "46",
+          "keep-alive": "timeout=5",
+          "x-frame-options": "DENY"
+        },
+        "body": "Cross-site POST form submissions are forbidden",
+        "next": "the same connection answers 200"
+      }
+    },
+    {
+      "probe": {
+        "name": "sign-out with no session, as JSON",
+        "method": "POST",
+        "path": "/api/auth/logout",
+        "headers": {
+          "accept": "application/json",
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "content-length": "19",
+          "content-type": "application/json",
+          "keep-alive": "timeout=5",
+          "set-cookie": [
+            "orbit-session=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax"
+          ],
+          "x-frame-options": "DENY"
+        },
+        "body": "{\"redirectTo\":null}"
+      }
+    },
+    {
+      "probe": {
+        "name": "sign-out with no session, as a form",
+        "method": "POST",
+        "path": "/api/auth/logout",
+        "headers": {
+          "accept": "text/html",
+          "origin": "<origin>"
+        }
+      },
+      "answer": {
+        "status": 303,
+        "headers": {
+          "cache-control": "no-store",
+          "connection": "keep-alive",
+          "keep-alive": "timeout=5",
+          "location": "<origin>/",
+          "set-cookie": [
+            "orbit-session=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax"
+          ],
+          "transfer-encoding": "chunked",
+          "x-frame-options": "DENY"
+        },
+        "body": ""
+      }
+    }
+  ]
+}

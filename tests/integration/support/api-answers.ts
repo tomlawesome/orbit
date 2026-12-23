@@ -1,0 +1,306 @@
+/**
+ * What the API answers over real HTTP, for a fixed list of probes (#1326,
+ * the ruling's "golden answers"; back-to-back testing for a move that must
+ * change no answer).
+ *
+ * This module holds the probe list, sends each probe, and removes only what
+ * differs between two runs of the same code. The recorded answers are in
+ * tests/fixtures/api-answers-1326.json; tests/integration/api-answers-1326.test.ts
+ * replays the list and compares, and scripts/dev/record-api-answers.mjs makes
+ * the file. Once handlers have started to move, a replay that fails is a
+ * changed answer: fix the code, never record again to make it pass.
+ */
+import http from "node:http";
+import { until } from "../../../scripts/test-wait.mjs";
+
+/** Everything left out of a comparison, and why. Anything not named here is compared exactly. */
+export const VARIES = {
+  "header date": "the clock; removed from every answer",
+  "a page's etag, link and content-length": "follow the hashed asset names, which change with any edit under web/; replaced, so the header must still be there",
+  "a page's nonce and hash in content-security-policy": "the nonce is new for every answer, the hash follows app.html; replaced",
+  "a page's body": "the markup carries asset names; kept as its title and its visible text",
+  "the server's origin": "a free port is chosen for each run; replaced by <origin>",
+  "/api/health timestamp": "the clock; replaced after a check that it is a time",
+  "/api/system-status observedAt": "the clock; replaced after a check that it is a time",
+  "/api/about node and sidecar versions": "follow the machine's Node and the test database's image, and a sidecar's is null until its first check ends; replaced after a check of the shape",
+  "content-length of an /api/about answer": "follows the versions above; replaced after a check that it is the body's own length in bytes",
+} as const;
+
+const KIB = 1024;
+const MIB = 1024 * KIB;
+/** No such document or household: the answers must not depend on seeded rows. */
+const NOBODY = "00000000-0000-4000-8000-000000000001";
+
+export type ProbeBody = {
+  /** The exact text, or a number of zero bytes. */
+  text?: string;
+  bytes?: number;
+  /** `declared` sends a Content-Length, `chunked` does not, `declared-unsent` promises the bytes and sends none. */
+  length: "declared" | "chunked" | "declared-unsent";
+};
+
+export type Probe = {
+  name: string;
+  method: string;
+  path: string;
+  /** `member` is a signed-in household member; `member-write` adds the CSRF token and the Origin a write needs. */
+  as?: "member" | "member-write";
+  headers?: Record<string, string>;
+  body?: ProbeBody;
+};
+
+/** Kit refuses a write with no content type as a form post from elsewhere, before anything here is reached, unless it names this origin. */
+const OURS = { origin: "<origin>" };
+const JSON_BODY = { "content-type": "application/json" };
+const BYTES = { "content-type": "application/octet-stream" };
+const NAVIGATION = { accept: "text/html", "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" };
+const SCRIPT = { accept: "*/*", "sec-fetch-dest": "script" };
+const FETCH = { accept: "*/*", "sec-fetch-dest": "empty" };
+const text = (value: string): ProbeBody => ({ text: value, length: "declared" });
+
+/** The six routes slice 1 moves, with the method each exports. */
+const FIRST_ROUTES = [
+  { path: "/api/about", method: "GET" },
+  { path: "/api/health", method: "GET" },
+  { path: "/api/system-status", method: "GET" },
+  { path: "/api/whats-new", method: "GET" },
+  { path: "/api/whats-new/dismiss", method: "POST" },
+  { path: "/api/reviewed-intake/approve", method: "POST" },
+];
+
+export const PROBES: Probe[] = [
+  /* Each route of the first slice, signed out and signed in. */
+  ...FIRST_ROUTES.map(({ path, method }): Probe => ({ name: `${method} ${path}, signed out`, method, path, ...(method === "POST" ? { headers: JSON_BODY, body: text("{}") } : {}) })),
+  ...FIRST_ROUTES.filter(({ method }) => method === "GET").map(({ path }): Probe => ({ name: `GET ${path}, signed in`, method: "GET", path, as: "member" })),
+  { name: "dismiss, signed in", method: "POST", path: "/api/whats-new/dismiss", as: "member-write", headers: JSON_BODY, body: text('{"version":"v0.0.1"}') },
+  { name: "dismiss, no CSRF token", method: "POST", path: "/api/whats-new/dismiss", as: "member", headers: JSON_BODY, body: text('{"version":"v0.0.1"}') },
+  { name: "dismiss, version is not text", method: "POST", path: "/api/whats-new/dismiss", as: "member-write", headers: JSON_BODY, body: text('{"version":1}') },
+  { name: "approve, signed in, an empty object", method: "POST", path: "/api/reviewed-intake/approve", as: "member-write", headers: JSON_BODY, body: text("{}") },
+
+  /* Malformed JSON, and no body at all. */
+  { name: "dismiss, malformed JSON", method: "POST", path: "/api/whats-new/dismiss", as: "member-write", headers: JSON_BODY, body: text('{"version":') },
+  { name: "dismiss, no body", method: "POST", path: "/api/whats-new/dismiss", as: "member-write", headers: JSON_BODY },
+  { name: "approve, malformed JSON", method: "POST", path: "/api/reviewed-intake/approve", as: "member-write", headers: JSON_BODY, body: text("not json") },
+
+  /* HEAD, a method the route does not have, OPTIONS, a trailing slash. */
+  ...FIRST_ROUTES.map(({ path }): Probe => ({ name: `HEAD ${path}, signed out`, method: "HEAD", path })),
+  ...FIRST_ROUTES.filter(({ method }) => method === "GET").map(({ path }): Probe => ({ name: `HEAD ${path}, signed in`, method: "HEAD", path, as: "member" })),
+  ...FIRST_ROUTES.map(({ path, method }): Probe => ({ name: `wrong method on ${path}`, method: method === "GET" ? "POST" : "GET", path, headers: OURS })),
+  { name: "PUT /api/about", method: "PUT", path: "/api/about", headers: JSON_BODY, body: text("{}") },
+  { name: "DELETE /api/about", method: "DELETE", path: "/api/about", headers: OURS },
+  { name: "a write naming no origin and no content type", method: "DELETE", path: "/api/about" },
+  ...FIRST_ROUTES.map(({ path }): Probe => ({ name: `OPTIONS ${path}`, method: "OPTIONS", path })),
+  { name: "OPTIONS as a cross-origin preflight", method: "OPTIONS", path: "/api/whats-new/dismiss", headers: { origin: "https://elsewhere.example", "access-control-request-method": "POST" } },
+  { name: "a route with four methods, the one it lacks", method: "PUT", path: `/api/households/${NOBODY}/members`, headers: OURS },
+  { name: "another route with four methods, the one it lacks", method: "DELETE", path: "/api/admin/users", headers: OURS },
+  ...FIRST_ROUTES.map(({ path, method }): Probe => ({ name: `trailing slash on ${path}`, method, path: `${path}/`, headers: { ...FETCH, ...OURS } })),
+  { name: "trailing slash, as a navigation", method: "GET", path: "/api/about/", headers: NAVIGATION },
+  { name: "trailing slash, query kept", method: "GET", path: "/api/about/?a=1&b=%2F%20x" },
+  { name: "two trailing slashes", method: "GET", path: "/api/about//", headers: FETCH },
+  { name: "trailing slash and an unknown path", method: "GET", path: "/api/nothing-here/", headers: FETCH },
+  { name: "trailing slash and a method the route lacks", method: "DELETE", path: "/api/about/", headers: OURS },
+
+  /* Encoded paths. */
+  { name: "%2F inside a value, signed in", method: "GET", path: "/api/documents/a%2Fb/download", as: "member" },
+  { name: "%2F inside a value, signed out", method: "GET", path: "/api/documents/a%2Fb/download" },
+  { name: "a real slash in the same place", method: "GET", path: "/api/documents/a/b/download", as: "member", headers: SCRIPT },
+  { name: "%2F where a slash belongs", method: "GET", path: "/api%2Fabout", headers: SCRIPT },
+  { name: "%2F at the end", method: "GET", path: "/api/about%2F", headers: SCRIPT },
+  { name: "an encoded letter in fixed text", method: "GET", path: "/api/%61bout" },
+  { name: "%25 in a value", method: "GET", path: "/api/documents/100%25/download", as: "member" },
+  { name: "another case", method: "GET", path: "/api/About", headers: SCRIPT },
+  { name: "an undecodable path, as a navigation", method: "GET", path: "/api/%E0%A4%A", headers: NAVIGATION },
+  { name: "an undecodable path, as a script", method: "GET", path: "/api/%E0%A4%A", headers: SCRIPT },
+  { name: "an undecodable value", method: "GET", path: "/api/documents/%E0%A4%A/download", as: "member", headers: FETCH },
+
+  /* No such path. */
+  { name: "unknown path, as a navigation", method: "GET", path: "/api/nothing-here", headers: NAVIGATION },
+  { name: "unknown path, as a script", method: "GET", path: "/api/nothing-here", headers: SCRIPT },
+  { name: "unknown path, as an image", method: "GET", path: "/api/nothing-here", headers: { accept: "image/*", "sec-fetch-dest": "image" } },
+  { name: "unknown path, from fetch()", method: "GET", path: "/api/nothing-here", headers: FETCH },
+  { name: "unknown path, HEAD", method: "HEAD", path: "/api/nothing-here", headers: SCRIPT },
+  { name: "unknown path, OPTIONS", method: "OPTIONS", path: "/api/nothing-here", headers: SCRIPT },
+  { name: "unknown path, POST with a body", method: "POST", path: "/api/nothing-here", headers: { ...SCRIPT, ...JSON_BODY }, body: text("{}") },
+  { name: "/api itself", method: "GET", path: "/api", headers: SCRIPT },
+  { name: "/api/ itself", method: "GET", path: "/api/", headers: SCRIPT },
+  { name: "below a route that has nothing below it", method: "GET", path: "/api/about/more", headers: SCRIPT },
+
+  /* Bodies over a limit. */
+  { name: "over the small limit, declared", method: "POST", path: "/api/whats-new/dismiss", as: "member-write", headers: JSON_BODY, body: { bytes: MIB + 1, length: "declared" } },
+  { name: "over the small limit, declared, signed out", method: "POST", path: "/api/whats-new/dismiss", headers: JSON_BODY, body: { bytes: MIB + 1, length: "declared" } },
+  { name: "over the small limit, declared and never sent", method: "POST", path: "/api/whats-new/dismiss", headers: JSON_BODY, body: { bytes: 64 * MIB, length: "declared-unsent" } },
+  { name: "at the small limit exactly, declared", method: "POST", path: "/api/whats-new/dismiss", as: "member-write", headers: JSON_BODY, body: { bytes: MIB, length: "declared" } },
+  { name: "over the small limit, no declared length", method: "POST", path: "/api/whats-new/dismiss", as: "member-write", headers: JSON_BODY, body: { bytes: MIB + 1, length: "chunked" } },
+  { name: "over the small limit, no declared length, approve", method: "POST", path: "/api/reviewed-intake/approve", as: "member-write", headers: JSON_BODY, body: { bytes: MIB + 1, length: "chunked" } },
+  { name: "over the small limit, no declared length, signed out", method: "POST", path: "/api/whats-new/dismiss", headers: JSON_BODY, body: { bytes: MIB + 1, length: "chunked" } },
+  { name: "over the limit on a method the route lacks", method: "PUT", path: "/api/about", headers: BYTES, body: { bytes: MIB + 1, length: "declared" } },
+  { name: "over the limit behind a trailing slash", method: "POST", path: "/api/whats-new/dismiss/", headers: BYTES, body: { bytes: MIB + 1, length: "declared" } },
+  { name: "over the limit on an unknown path", method: "POST", path: "/api/nothing-here", headers: { ...SCRIPT, ...BYTES }, body: { bytes: MIB + 1, length: "declared" } },
+  { name: "over the upload limit, declared", method: "POST", path: `/api/households/${NOBODY}/item-document-preview`, headers: BYTES, body: { bytes: 101 * MIB, length: "declared-unsent" } },
+
+  /* Uploads the route refuses without reading, under their own larger limit. */
+  { name: "an upload refused unread, signed out, declared", method: "POST", path: `/api/households/${NOBODY}/item-document-preview`, headers: BYTES, body: { bytes: 2 * MIB, length: "declared" } },
+  { name: "an upload refused unread, signed out, no declared length", method: "POST", path: `/api/households/${NOBODY}/item-document-preview`, headers: BYTES, body: { bytes: 2 * MIB, length: "chunked" } },
+  { name: "an upload refused unread, no CSRF token", method: "POST", path: `/api/households/${NOBODY}/documents`, as: "member", headers: BYTES, body: { bytes: 2 * MIB, length: "declared" } },
+  { name: "a body on a method the route lacks", method: "POST", path: "/api/about", headers: BYTES, body: { bytes: 512 * KIB, length: "declared" } },
+
+  /* What the engine inherits from Kit while it is mounted, and a cookie on the wire. */
+  { name: "a form post from another origin", method: "POST", path: "/api/whats-new/dismiss", headers: { "content-type": "text/plain", origin: "https://elsewhere.example" }, body: text("{}") },
+  { name: "sign-out with no session, as JSON", method: "POST", path: "/api/auth/logout", headers: { accept: "application/json", ...OURS } },
+  { name: "sign-out with no session, as a form", method: "POST", path: "/api/auth/logout", headers: { accept: "text/html", ...OURS } },
+];
+
+/* ------------------------------------------------------------------ sending */
+
+export type Session = { headers: Record<string, string> };
+type Raw = { status: number; headers: http.IncomingHttpHeaders; body: string; next?: string };
+
+/** One request on one connection of its own; the second request shows what is left of that connection. */
+function send(origin: string, agent: http.Agent, probe: { method: string; path: string; headers: Record<string, string>; body?: ProbeBody }): Promise<Raw & { reused: boolean }> {
+  const { hostname, port } = new URL(origin);
+  const { body } = probe;
+  const bytes = body === undefined ? undefined : body.text === undefined ? undefined : Buffer.from(body.text, "utf8");
+  const size = body === undefined ? 0 : (bytes?.length ?? body.bytes ?? 0);
+  const headers = { ...probe.headers };
+  if (body?.length === "chunked") headers["transfer-encoding"] = "chunked";
+  else if (body) headers["content-length"] = String(size);
+  return new Promise((resolve, reject) => {
+    const request = http.request({ host: hostname, port, method: probe.method, path: probe.path, headers, agent }, (response) => {
+      const parts: Buffer[] = [];
+      response.on("data", (part: Buffer) => parts.push(part));
+      response.on("error", reject);
+      response.on("end", () => {
+        resolve({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(parts).toString("utf8"), reused: request.reusedSocket });
+        if (body?.length === "declared-unsent") request.destroy();
+      });
+    });
+    request.on("error", reject);
+    if (body?.length === "declared-unsent") {
+      request.flushHeaders();
+      return;
+    }
+    if (bytes) request.write(bytes);
+    else for (let left = size; left > 0; left -= 64 * KIB) request.write(Buffer.alloc(Math.min(left, 64 * KIB)));
+    request.end();
+  });
+}
+
+function headersFor(probe: Probe, origin: string, session: Session): Record<string, string> {
+  const own = Object.fromEntries(Object.entries(probe.headers ?? {}).map(([name, value]) => [name, value.replace("<origin>", origin)]));
+  if (!probe.as) return own;
+  const signedIn = Object.fromEntries(Object.entries(session.headers).map(([name, value]) => [name.toLowerCase(), value]));
+  if (probe.as === "member") return { cookie: signedIn.cookie, origin, ...own };
+  return { ...signedIn, origin, ...own };
+}
+
+/* ------------------------------------------------ taking out what must vary */
+
+const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u;
+const VERSION = /^v?[0-9][0-9A-Za-z.+_-]{0,39}$/u;
+
+function replaced(value: unknown, shape: RegExp, by: string, where: string): string {
+  if (typeof value !== "string" || !shape.test(value)) throw new Error(`${where} is not ${by}: ${JSON.stringify(value)}`);
+  return by;
+}
+
+/** The body with its varying values replaced; the same text when nothing in it varies. */
+function settledJson(path: string, body: string): string {
+  if (!body.startsWith("{")) return body;
+  const value = JSON.parse(body);
+  if (path === "/api/health" && "timestamp" in value) value.timestamp = replaced(value.timestamp, TIME, "<time>", "health timestamp");
+  else if (path === "/api/system-status" && value.status) {
+    for (const row of value.status.services) if ("observedAt" in row) row.observedAt = replaced(row.observedAt, TIME, "<time>", `${row.service} observedAt`);
+  } else if (/^\/api\/(?:%61|a)bout$/u.test(path) && value.about) {
+    value.about.node = replaced(value.about.node, VERSION, "<version>", "the Node version");
+    for (const sidecar of value.about.sidecars) {
+      if (sidecar.version !== null) replaced(sidecar.version, VERSION, "<version>", `${sidecar.id} version`);
+      if (sidecar.state === "running") sidecar.version = "<version or null>";
+    }
+  } else return body;
+  return JSON.stringify(value);
+}
+
+/** A page's title and visible text: the markup around it carries asset names. */
+function pageText(html: string): string {
+  const title = /<title>([^<]*)<\/title>/u.exec(html)?.[1] ?? "";
+  const visible = html
+    .replace(/^[\s\S]*<body[^>]*>/u, "")
+    .replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/gu, " ")
+    .replace(/<!--[\s\S]*?-->/gu, "")
+    .replace(/<[^>]+>/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return `<page> ${title.trim()} | ${visible}`;
+}
+
+export type Answer = { status: number; headers: Record<string, string | string[]>; body: string; next?: string };
+
+function settle(probe: Probe, raw: Raw, origin: string): Answer {
+  const headers: Record<string, string | string[]> = {};
+  const isPage = String(raw.headers["content-type"] ?? "").startsWith("text/html");
+  const about = /^\/api\/(?:%61|a)bout$/u.test(probe.path) && raw.status === 200;
+  for (const name of Object.keys(raw.headers).sort()) {
+    if (name === "date") continue;
+    let value = raw.headers[name] as string | string[];
+    if (name === "content-length" && probe.method !== "HEAD" && Number(value) !== Buffer.byteLength(raw.body)) {
+      throw new Error(`${probe.name}: content-length ${value} is not the body's ${Buffer.byteLength(raw.body)}`);
+    }
+    if (isPage && name === "etag") value = "<hash>";
+    if (isPage && name === "link") value = "<preloads>";
+    if (isPage && name === "content-length") value = "<length>";
+    if (about && name === "content-length") value = replaced(value, /^\d+$/u, "<length>", "about content-length");
+    if (name === "content-security-policy") value = String(value).replace(/'nonce-[^']+'/gu, "'nonce-<nonce>'").replace(/'sha256-[^']+'/gu, "'sha256-<hash>'");
+    headers[name] = typeof value === "string" ? value.replaceAll(origin, "<origin>") : value.map((one) => one.replaceAll(origin, "<origin>"));
+  }
+  const body = isPage ? pageText(raw.body) : settledJson(probe.path, raw.body);
+  return { status: raw.status, headers, body: body.replaceAll(origin, "<origin>"), ...(raw.next === undefined ? {} : { next: raw.next }) };
+}
+
+/* --------------------------------------------------------------------- runs */
+
+/**
+ * No answer at all: the server closed the connection. That is what a body with
+ * no declared length gets today once it passes the limit while a handler reads
+ * it, because the counting stream's failure cancels the request body and
+ * adapter-node then destroys the socket, before the 413 can be written.
+ */
+const DROPPED: Answer = { status: 0, headers: {}, body: "<no answer: the server dropped the connection>" };
+
+/**
+ * Sends one probe. One that sent a body also asks for /api/health on the same
+ * connection, which only answers there if the server read the body away.
+ */
+export async function ask(origin: string, probe: Probe, session: Session): Promise<Answer> {
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  try {
+    const raw: Raw | undefined = await send(origin, agent, { method: probe.method, path: probe.path, headers: headersFor(probe, origin, session), body: probe.body }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ECONNRESET" || error.code === "EPIPE") return undefined;
+      throw error;
+    });
+    if (!raw) return DROPPED;
+    if (probe.body && probe.body.length !== "declared-unsent") {
+      const next = await send(origin, agent, { method: "GET", path: "/api/health", headers: {} });
+      raw.next = `${next.reused ? "the same" : "a new"} connection answers ${next.status}`;
+    }
+    return settle(probe, raw, origin);
+  } catch (error) {
+    throw new Error(`probe "${probe.name}": ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+  } finally {
+    agent.destroy();
+  }
+}
+
+/**
+ * The server listens before its boot has finished. The status answer says when
+ * it has; a recording taken earlier would hold a state no later run is in. The
+ * background workers are off (WORKER_ENABLED), so the scheduler's row stays
+ * where it is.
+ */
+export async function untilBooted(origin: string, session: Session, unless: Promise<unknown>): Promise<void> {
+  await until("/api/system-status to say the application is healthy", async () => {
+    const answer = await ask(origin, { name: "booted", method: "GET", path: "/api/system-status", as: "member" }, session);
+    return answer.status === 200 && answer.body.includes('{"service":"orbit-app","state":"healthy"');
+  }, { unless });
+}
+
+export type Recording = { about: string; varies: typeof VARIES; answers: { probe: Probe; answer: Answer }[] };

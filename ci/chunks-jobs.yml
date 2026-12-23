@@ -1350,6 +1350,7 @@ chunks:kit:
   script:
     - |
       cat > .chunk-vitest <<'EOF'
+      tests/integration/api-answers-1326.test.ts
       tests/integration/archive-retention-migration-1792.test.ts
       tests/integration/archive-retention-setting-1792.test.ts
       tests/integration/bootstrap.test.ts
