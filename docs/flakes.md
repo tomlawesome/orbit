@@ -1226,6 +1226,7 @@ timeout on this one case rather than a global raise.
 - 2026-12-06 · !1564 · fast_checks (job 78984) · hit its 10-minute limit inside svelte-check (SIGTERM). Retried as job 79085. Evidence for the 24a condition on #2039 (limits reassessed if tests keep failing under them). First sighting.
 - 2026-12-19 · preview push e05113d94 · pipeline 7825 / fast_checks (job 93464) · hit its 10-minute limit inside svelte-check (SIGTERM) on a busy runner; the same check took 333 s in preview pipeline 7814 on near-identical code. Retried as job 93745. Second sighting.
 - 2026-12-22 · preview push 8064453ff · pipeline 8139 / fast_checks (job 97312, retried as 97376) · hit its 10-minute limit inside svelte-check (SIGTERM) on a crowded runner (load 38 to 45 on 32 cores); the same tree took 283 s in job 96327. Third sighting: the limit is due the reassessment #2039 asked for.
+- Limit raised to 20 minutes on 2026-12-23 (#2127).
 
 ## tests/unit/pocket-inbox.test.mjs "review & amend"
 

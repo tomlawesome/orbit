@@ -1909,10 +1909,10 @@ fast_coverage:
 fast_checks:
   stage: fast
   extends: .node
-  # A hang detector, not a speed budget (#880): about 2x this job's share of
-  # the old `fast` run (typecheck, lint, web build and render proof, ~5m),
-  # rounded up for a loaded runner until its own runs are measured.
-  timeout: 10m
+  # A hang detector, not a speed budget (#880): about 2x the slowest healthy
+  # run (just over 9 minutes, on a busy runner; about 5 on a quiet one). At 10
+  # minutes it cut off three runs with nothing stuck (#2127).
+  timeout: 20m
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.backmerge-skip, job_rule]

@@ -1992,8 +1992,18 @@ describe("job timeouts (#1620)", () => {
     expect(above).toContain("hang detector");
   });
 
-  it("gives fast_checks a 10m timeout (#1831)", () => {
-    expect(timeoutOf("fast_checks")).toBe("10m");
+  it("documents fast_checks' 20m timeout with its measured basis, hang-detector role and #2127", () => {
+    const lines = allBlocks.get("fast_checks").split("\n");
+    const at = lines.findIndex((line) => /^ {2}timeout: /u.test(line));
+    expect(at).toBeGreaterThan(0);
+    const above = lines.slice(Math.max(0, at - 4), at).join("\n");
+    expect(above).toMatch(/hang detector/iu);
+    expect(above).toMatch(/\d+\s*(?:min|minutes?|m|s|sec|seconds?)\b/iu);
+    expect(above).toContain("#2127");
+  });
+
+  it("gives fast_checks a 20m timeout (#2127, was 10m under #1831)", () => {
+    expect(timeoutOf("fast_checks")).toBe("20m");
   });
 
   it("gives fast_coverage a 10m timeout (#1933)", () => {
@@ -3638,8 +3648,8 @@ describe("the fast job is split by phase (#1831)", () => {
     expect(stageOf("fast_checks")).toBe("fast");
   });
 
-  it("keeps fast_checks at 10m (#1861); the chunks' 30m is held under \"job timeouts\"", () => {
-    expect(code("fast_checks")).toMatch(/^ {2}timeout: 10m\s*$/mu);
+  it("keeps fast_checks at 20m (#2127); the chunks' 30m is held under \"job timeouts\"", () => {
+    expect(code("fast_checks")).toMatch(/^ {2}timeout: 20m\s*$/mu);
   });
 
   // #1933: fast_coverage's own needs name the writer chunks for their blobs; it merges coverage and
