@@ -101,9 +101,20 @@ describe("a path under /api/", () => {
     const { request } = event;
     let given;
     await handle({ event, resolve: async (seen) => { given = seen.request; return new Response(await seen.request.text()); } });
-    expect(mocks.holdBody.mock.calls).toEqual([[request, "/api/households/[householdId]/documents"]]);
+    expect(mocks.holdBody.mock.calls.map((call) => call.slice(0, 2))).toEqual([[request, "/api/households/[householdId]/documents"]]);
     expect(mocks.handle.mock.invocationCallOrder[0]).toBeLessThan(mocks.holdBody.mock.invocationCallOrder[0]);
     expect(given).toBe(held);
+  });
+
+  it("with a body for an unmoved upload route, passes holdBody the harness under ORBIT_FIXTURES=1 and none otherwise", async () => {
+    const upload = () => handle({ event: eventFor("/api/households/h1/documents", { id: "/api/households/[householdId]/documents", body: "body" }), resolve: kit() });
+    await upload();
+    process.env.ORBIT_FIXTURES = "1";
+    await upload();
+    const [real, fixtures] = mocks.holdBody.mock.calls;
+    expect(real[2]?.harness).toBeUndefined();
+    expect(fixtures[2]?.harness).toBeTypeOf("function");
+    expect(mocks.readEffectiveUploadLimit, "the hook reads no limit of its own").not.toHaveBeenCalled();
   });
 
   it("answers holdBody's 413 and does not run the route", async () => {
@@ -164,6 +175,6 @@ describe("a page", () => {
     const { request } = event;
     await handle({ event, resolve: kit() });
     expect(mocks.handle).not.toHaveBeenCalled();
-    expect(mocks.holdBody.mock.calls).toEqual([[request, "/home"]]);
+    expect(mocks.holdBody.mock.calls.map((call) => call.slice(0, 2))).toEqual([[request, "/home"]]);
   });
 });

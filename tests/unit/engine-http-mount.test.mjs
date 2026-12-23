@@ -5,6 +5,7 @@ import ts from "typescript";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nextTurn, until } from "../../scripts/test-wait.mjs";
+import { DOCUMENT_MAX_BYTES_CEILING } from "../../src/server/documents/config";
 import { ask, context, countedBody, engineHttp, shellServer } from "../support/engine-http.mjs";
 
 /*
@@ -201,6 +202,25 @@ describe("holdBody, for a request the engine's router does not handle", () => {
     const refused = await mount.holdBody(sized(2 * MIB), UPLOAD);
     expect(refused.status).toBe(413);
     expect(await refused.json()).toMatchObject({ error: { code: "document_too_large" } });
+  });
+
+  /* The harness has no database: the read could only fail, and slowly. */
+  it("with a harness in its context, takes the ceiling for an upload and asks no database", async () => {
+    const harness = () => undefined;
+    const request = sized(2 * MIB);
+    mocks.readEffectiveUploadLimit.mockResolvedValue(MIB);
+    expect(await mount.holdBody(request, UPLOAD, context({ harness }))).toBe(request);
+    const refused = await mount.holdBody(sized(DOCUMENT_MAX_BYTES_CEILING + 1), UPLOAD, context({ harness }));
+    expect(refused.status).toBe(413);
+    expect(await refused.json()).toMatchObject({ error: { code: "document_too_large" } });
+    expect(mocks.readEffectiveUploadLimit).not.toHaveBeenCalled();
+  });
+
+  it("with a context but no harness, reads the configured limit, whatever ORBIT_FIXTURES says", async () => {
+    process.env.ORBIT_FIXTURES = "1";
+    mocks.readEffectiveUploadLimit.mockResolvedValue(MIB);
+    expect((await mount.holdBody(sized(2 * MIB), UPLOAD, context())).status).toBe(413);
+    expect(mocks.readEffectiveUploadLimit).toHaveBeenCalledTimes(1);
   });
 
   it("counts a body with no declared length as it streams", async () => {

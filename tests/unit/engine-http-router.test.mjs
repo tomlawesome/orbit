@@ -163,17 +163,20 @@ describe("a trailing slash", () => {
     route("/api/about", { GET: text("about") }),
     route("/api/documents/[documentId]/download", { GET: text("file") }),
   ]);
-  const landsOn = (answer, request) => new URL(answer.headers.get("location"), request.url).href;
 
+  /* The headers are Kit's, to the letter: relative, so a path prefix the app
+     cannot see is kept (kit:src/runtime/server/respond.js:414-425). */
   it.each([
-    ["/api/about/", "/api/about"],
-    ["/api/about/?a=1&b=%2F%20x", "/api/about?a=1&b=%2F%20x"],
-    ["/api/documents/a%2Fb/download/", "/api/documents/a%2Fb/download"],
-  ])("%s is a 308 to %s", async (from, to) => {
+    ["/api/about/", "../about", "/api/about"],
+    ["/api/about/?", "../about", "/api/about"],
+    ["/api/about/?a=1&b=%2F%20x", "../about?a=1&b=%2F%20x", "/api/about?a=1&b=%2F%20x"],
+    ["/api/documents/a%2Fb/download/", "../download", "/api/documents/a%2Fb/download"],
+  ])("%s is a 308 to %s", async (from, location, to) => {
     const request = ask(from);
     const answer = await router().handle(request, context());
     expect(answer.status).toBe(308);
-    expect(landsOn(answer, request)).toBe(`${ORIGIN}${to}`);
+    expect(Object.fromEntries(answer.headers)).toEqual({ location, "x-sveltekit-normalize": "1" });
+    expect(new URL(location, request.url).href).toBe(`${ORIGIN}${to}`);
     expect(await answer.text()).toBe("");
   });
 

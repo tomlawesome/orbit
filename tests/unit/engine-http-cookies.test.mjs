@@ -1,4 +1,5 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { registerHooks } from "node:module";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { clearClaimCookie, hasClaimProof, sealClaimProof, setClaimCookie } from "orbit/lib/auth/bootstrap";
 import * as authCookies from "orbit/lib/auth/cookies";
@@ -208,6 +209,85 @@ describe("a browser that comes back after the upgrade, with cookies the old stac
     }));
     expect(await hasClaimProof(cookies, config)).toBe(true);
     expect(await openLoginTransaction(cookies.get("__Secure-orbit-oidc"), config)).toMatchObject(transaction);
+  });
+});
+
+/*
+ * Kit does not encode every value: one made only of characters a cookie may
+ * hold is written as it is, + / = and : among them. This runs Kit's own jar
+ * beside the engine's, so neither the spelling nor the reading is retyped.
+ */
+describe("beside Kit's own jar", () => {
+  const OPTIONS = { path: "/", httpOnly: true, secure: true, sameSite: "lax", maxAge: 600, priority: "high" };
+  const VALUES = ["a+b/c==", "scope:read", "https://orbit.example/home?x=1:2", "+", "/", "=", ":", "a.b-c_d~e", "a b", "a,b", "x;y", 'say "hi"', "back\\slash", "50%", "a%2Fb", "café", "{}", ""];
+  let kitCookies;
+  beforeAll(async () => {
+    vi.stubGlobal("__SVELTEKIT_DEV__", false);
+    // The jar imports the app's paths, which exist only in a Kit build.
+    const paths = "data:text/javascript,export const base = ''; export const app_dir = '_app';";
+    const hooks = registerHooks({
+      resolve: (specifier, from, next) => (specifier === "#app/paths" ? { url: paths, format: "module", shortCircuit: true } : next(specifier, from)),
+    });
+    try {
+      kitCookies = await import("../../web/node_modules/@sveltejs/kit/src/runtime/server/cookie.js");
+    } finally {
+      hooks.deregister();
+    }
+  }, COLD_IMPORT_TIMEOUT_MS);
+  afterAll(() => vi.unstubAllGlobals());
+
+  const kitJar = (cookie) => {
+    const url = new URL("https://orbit.example/api/x");
+    const { cookies, new_cookies: written, set_trailing_slash: settle } = kitCookies.get_cookies(new Request(url, { headers: cookie === undefined ? {} : { cookie } }), url);
+    settle("never");
+    return {
+      cookies,
+      lines: () => {
+        const headers = new Headers();
+        kitCookies.add_cookies_to_headers(headers, written.values());
+        return headers.getSetCookie();
+      },
+    };
+  };
+  const pair = (line) => line.split(";")[0];
+
+  it.each(VALUES)("%j has the same header text", (value) => {
+    const engine = jar();
+    const kit = kitJar();
+    engine.set("n", value, OPTIONS);
+    kit.cookies.set("n", value, OPTIONS);
+    expect(engine.setCookieHeaders()).toEqual(kit.lines());
+    expect(engine.serialize("n", value, OPTIONS)).toBe(kit.cookies.serialize("n", value, OPTIONS));
+  });
+
+  it.each(VALUES)("%j written by either reads back the same through the other", (value) => {
+    const engine = jar();
+    const kit = kitJar();
+    engine.set("n", value, OPTIONS);
+    kit.cookies.set("n", value, OPTIONS);
+    expect(jar(pair(kit.lines()[0])).get("n"), "Kit's, by the engine").toBe(value);
+    expect(kitJar(pair(engine.setCookieHeaders()[0])).cookies.get("n"), "the engine's, by Kit").toBe(value);
+  });
+
+  it("+ / = and : are left as they are", () => {
+    const cookies = jar();
+    cookies.set("n", "a+b/c=:d", { path: "/" });
+    expect(cookies.setCookieHeaders()).toEqual(["n=a+b/c=:d; Path=/"]);
+  });
+
+  it("and a Cookie header reads the same, however it was put together", () => {
+    for (const header of ["a=1; a=2", "b=%zz", 'c="q"', "d; e=x=y;  f = g ; h=", "i=a+b", ";;", "j", "=k", "constructor=1"]) {
+      const byName = (all) => all.map(({ name, value }) => `${name}=${value}`).sort();
+      expect(byName(jar(header).getAll()), header).toEqual(byName(kitJar(header).cookies.getAll()));
+    }
+  });
+
+  it.each(Object.keys(WRITERS))("%s writes the line Kit writes", (name) => {
+    const engine = jar();
+    const kit = kitJar();
+    WRITERS[name](engine, configuration(true));
+    WRITERS[name](kit.cookies, configuration(true));
+    expect(engine.setCookieHeaders()).toEqual(kit.lines());
   });
 });
 
