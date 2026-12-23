@@ -13,6 +13,7 @@
   import { SENT_LATELY_FIXTURE } from "$lib/data/fixtures/settings.js";
   import { agoLong, initials as initialsOf, plural } from "$lib/format.js";
   import { alertsSupported, syncAlerts } from "$lib/push/alerts.js";
+  import { tourOn } from "$lib/tour/switch.js";
   import { watchTour } from "$lib/tour/watch.js";
   import PageSky from "$lib/PageSky.svelte";
   import { DEFAULT_THEME } from "$lib/theme.js";
@@ -99,7 +100,7 @@
 
   /* "Watch the tour" (#753 built it here as "take the walk again"; #1189
      renamed it and put it in both account menus and on phone settings):
-     $lib/tour/watch.js. */
+     $lib/tour/watch.js. Drawn only while the tour is switched on (#1254). */
 
   /**
    * Reminders (#468). The ratified card shows the two warning offsets as
@@ -633,7 +634,7 @@
         <Tiles choices={[...TEXT_SIZE_CHOICES]} value={textSize} label="Text size" cols={4} onpick={pickTextSize} />
       </div>
       <PlanetsGroup dialect="desk" today={view.today} {labelDays} {skyDriver} {planetSize} firstWarningDays={view.user?.firstWarningDays ?? null} onpreview={(days) => (labelDays = days)} onpick={pickLabelDays} onpickdriver={pickSkyDriver} onpicksize={pickPlanetSize} />
-      <button class="relaunch" onclick={watchTour}>↻ watch the tour</button>
+      {#if tourOn()}<button class="relaunch" onclick={watchTour}>↻ watch the tour</button>{/if}
     </div>
 
     <div class="card wide mailcard" id="mail">
