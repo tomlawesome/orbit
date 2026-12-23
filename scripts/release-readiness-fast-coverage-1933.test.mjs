@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,7 +9,8 @@ import { FAST_GATES, SLOW_GATES, runReadiness } from "./release-readiness.mjs";
 /*
  * #1933 (103a): fast_coverage is a slow gate; all five fast shards count.
  * #2128: `fast` and its five shards are the node chunk jobs of ci/chunks-jobs.yml, so "all five
- * shards" is "every node chunk" (FAST_GATES is those and fast_coverage), and a single chunk that is
+ * shards" was "every node chunk". Since step 3 those are jobs of a child pipeline: the main pipeline
+ * has `fast_coverage`, which needs the plan's run and stands for them, and FAST_GATES is it alone. A single chunk that is
  * red or did not run settles nothing, as a single shard did.
  * Written from the ruling alone. Run: pnpm exec vitest run scripts/release-readiness-fast-coverage-1933.test.mjs
  */
@@ -45,7 +46,6 @@ const lookups = (jobs) => ({
   evidenceAgeDays: async () => 2,
 });
 const ok = (job) => ({ job, status: "success" });
-const NODE_CHUNKS = FAST_GATES.filter((gate) => gate !== "fast_coverage");
 const GREEN = [ok("screens_chromium"), ok("smoke"), ...FAST_GATES.map(ok)];
 // #1953: the lookup returns one object; a same-tree pipeline that ran these
 // jobs settles each kind whose gates it ran (fast_coverage missing leaves the
@@ -69,30 +69,11 @@ async function gate(jobs) {
 describe("release-readiness slow gates with sharded fast (#1933)", () => {
   it("lists fast_coverage in SLOW_GATES", () => {
     expect(SLOW_GATES).toContain("fast_coverage");
-    expect(NODE_CHUNKS.length).toBeGreaterThan(15);
-    for (const chunk of NODE_CHUNKS) expect(SLOW_GATES, chunk).toContain(chunk);
   });
 
-  it("passes when every node chunk and fast_coverage are green", async () => {
+  it("passes when fast_coverage is green", async () => {
     expect(SLOW_GATES).toContain("fast_coverage");
     expect((await gate(GREEN)).ok).toBe(true);
-  });
-
-  it("fails when every node chunk but the last is green and the last failed, naming it", async () => {
-    const last = NODE_CHUNKS.at(-1);
-    const r = await gate(GREEN.map((j) => (j.job === last ? { ...j, status: "failed" } : j)));
-    expect(r.ok).toBe(false);
-    expect(r.message).toContain(last);
-    expect(r.message).toContain("Fix it on dev");
-    expect(SLOW_GATES).toContain("fast_coverage");
-  });
-
-  it("fails when any one node chunk did not run: each counts, as each shard did", async () => {
-    for (const chunk of NODE_CHUNKS) {
-      const r = await gate(GREEN.filter((j) => j.job !== chunk));
-      expect(r.ok, chunk).toBe(false);
-      expect(r.message, chunk).toContain("unproven");
-    }
   });
 
   it("fails when fast_coverage did not run", async () => {
@@ -112,5 +93,46 @@ describe("release-readiness slow gates with sharded fast (#1933)", () => {
   it("names fast_coverage in its success and no-pipeline messages", async () => {
     expect((await gate(GREEN)).message).toContain("fast_coverage");
     expect((await gate(null)).message).toContain("fast_coverage");
+  });
+});
+
+// #2128 step 3, point 21.
+describe("release-readiness waits for fast_coverage alone, not for chunk jobs (#2128 step 3, point 21)", () => {
+  it("FAST_GATES is [fast_coverage]", () => {
+    expect([...FAST_GATES]).toEqual(["fast_coverage"]);
+  });
+
+  it("SLOW_GATES holds no chunk job: the browser gates, then fast_coverage", () => {
+    expect(SLOW_GATES.filter((gate) => gate.startsWith("test:"))).toEqual([]);
+    expect(SLOW_GATES).toContain("screens_chromium");
+    expect(SLOW_GATES).toContain("smoke");
+    expect(SLOW_GATES.at(-1)).toBe("fast_coverage");
+  });
+
+  it("passes on a pipeline that has fast_coverage and no chunk job at all", async () => {
+    const jobs = [ok("screens_chromium"), ok("smoke"), ok("fast_coverage")];
+    expect(jobs.some((j) => j.job.startsWith("test:"))).toBe(false);
+    expect((await gate(jobs)).ok).toBe(true);
+  });
+
+  it("asks nothing of a chunk job a pipeline happens to list (they are not gates)", async () => {
+    const r = await gate([...GREEN, { job: "test:node:ci", status: "failed" }]);
+    expect(r.ok).toBe(true);
+  });
+
+  it("its messages stop naming the test chunks as jobs of the pipeline", async () => {
+    const green = (await gate(GREEN)).message;
+    const none = (await gate(null)).message;
+    const unproven = (await gate(GREEN.filter((j) => j.job !== "fast_coverage"))).message;
+    for (const message of [green, none, unproven]) {
+      expect(message).not.toMatch(/test chunks?|chunk jobs?|test:node|test:integration/iu);
+      expect(message).toContain("fast_coverage");
+    }
+  });
+
+  it("docs/releasing.md stops naming the test chunks as jobs of the main pipeline", () => {
+    const docs = readFileSync(new URL("../docs/releasing.md", import.meta.url), "utf8");
+    expect(docs).not.toMatch(/test:node:\*|`test:node:docker`|every `test:node/u);
+    expect(docs).toContain("fast_coverage");
   });
 });

@@ -235,6 +235,8 @@ describe("publish-from-gitlab workflow", () => {
     expect(decide).toBeGreaterThan(arrival);
     expect(steps[decide]).toMatch(/\bid: tags\b/u);
     expect(steps[decide]).toContain("GH_TOKEN: ${{ github.token }}");
+    // #2134 D-R5: the script asks GHCR whether the head's own run has published.
+    expect(steps[decide]).toContain("ORBIT_IMAGE: ${{ steps.publish.outputs.image }}");
     expect(steps[move]).toContain("TAGS: ${{ steps.tags.outputs.list }}");
     // The inline decision is gone from the workflow.
     expect(workflow).not.toContain('tags="sha-${GITHUB_SHA}"');
@@ -319,6 +321,119 @@ describe("publish-from-gitlab workflow", () => {
 
 // The handoff reader's behaviour is tested against a fake GitHub in
 // scripts/ci/github-await-handoff.test.mjs; these pin the shared shape.
+/*
+ * #2127/#2128 (item 2): GitLab may tell GitHub that a commit is already
+ * published (empty back-merge, promoted hotfix). Only the wait job allows the
+ * script to hear it, and it checks out both parents so the script can compare
+ * trees. `publish` runs only when the wait job's already_published output is
+ * not "true"; verify_bootstrap follows publish with success(), so it does not
+ * run either and the run ends green with nothing written to GHCR.
+ */
+describe("publish-from-gitlab workflow, a commit GitLab says is already published (#2127, #2128)", () => {
+  const uncommented = (text) => text.split("\n").filter((line) => !/^\s*#/u.test(line)).join("\n");
+
+  // What a value or an if: comes to on a ref: the expressions used here read the
+  // same in JavaScript.
+  const evaluate = (expression, ref) => {
+    const github = { ref, ref_name: ref.replace(/^refs\/(?:heads|tags)\//u, ""), repository: "Example-Owner/orbit", repository_owner: "Example-Owner" };
+    const env = { REGISTRY: "ghcr.io", IMAGE_NAME: github.repository };
+    return new Function("github", "env", `return (${expression});`)(github, env);
+  };
+  const render = (value, ref) =>
+    value
+      .trim()
+      .replace(/^(["'])(.*)\1$/u, "$2")
+      .replace(/\$\{\{(.*?)\}\}/gu, (_all, expression) => String(evaluate(expression, ref)));
+  const stepsOfWait = () => split().wait.text.split(/\n(?=      - )/u).map(uncommented);
+  const isEvidence = (step) => step.includes("bash scripts/ci/github-await-handoff.sh");
+  const isCrane = (step) => step.includes("scripts/ci/ensure-crane.sh");
+  const envOfEvidence = (name, ref) => {
+    const line = new RegExp(`\\n\\s+${name}:(.*)`, "u").exec(stepsOfWait().find(isEvidence));
+    expect(line, `${name} in the evidence step`).not.toBeNull();
+    return render(line[1], ref);
+  };
+  const PREVIEW = "refs/heads/preview";
+  const OTHER_REFS = ["refs/heads/hotfix/x", "refs/heads/hotfix/preview", "refs/heads/preview-2", "refs/heads/dev", "refs/tags/preview"];
+
+  it("only the wait job sets ORBIT_ALLOW_ALREADY_PUBLISHED, to 1 on the branch preview and to nothing on any other ref", () => {
+    const { jobs, wait } = split();
+    expect(envOfEvidence("ORBIT_ALLOW_ALREADY_PUBLISHED", PREVIEW)).toBe("1");
+    for (const ref of OTHER_REFS) expect(envOfEvidence("ORBIT_ALLOW_ALREADY_PUBLISHED", ref), ref).toBe("");
+    expect(uncommented(workflow).match(/ORBIT_ALLOW_ALREADY_PUBLISHED/gu)).toHaveLength(1);
+    for (const job of jobs.filter((other) => other.name !== wait.name)) {
+      expect(job.text, job.name).not.toContain("ORBIT_ALLOW_ALREADY_PUBLISHED");
+    }
+  });
+
+  it("the evidence step is told Orbit's own repository and its public image (gate 2)", () => {
+    expect(envOfEvidence("ORBIT_SOURCE_REPO", PREVIEW)).toBe("Example-Owner/orbit");
+    expect(envOfEvidence("ORBIT_GHCR_IMAGE", PREVIEW)).toBe("ghcr.io/Example-Owner/orbit");
+  });
+
+  it("the wait job puts the pinned crane on PATH before the evidence step, on preview only (gate 2)", () => {
+    const steps = stepsOfWait();
+    const at = steps.findIndex(isCrane);
+    expect(at, "a step that runs ensure-crane.sh").toBeGreaterThan(steps.findIndex((step) => step.includes("uses: actions/checkout@")));
+    expect(at).toBeLessThan(steps.findIndex(isEvidence));
+    const condition = /\n\s+if:(.*)/u.exec(steps[at]);
+    expect(condition, "an if: on that step").not.toBeNull();
+    const starts = (ref) => Boolean(evaluate(condition[1].replace(/\$\{\{|\}\}/gu, ""), ref));
+    expect(starts(PREVIEW)).toBe(true);
+    for (const ref of OTHER_REFS) expect(starts(ref), ref).toBe(false);
+
+    // Run the step with a stand-in for the script: its folder ends up in GITHUB_PATH.
+    const script = /\n\s+run: (?:\|\n([\s\S]*)|(.*))/u.exec(steps[at]);
+    const dir = mkdtempSync(join(tmpdir(), "wait-crane-"));
+    mkdirSync(join(dir, "scripts/ci"), { recursive: true });
+    writeFileSync(join(dir, "scripts/ci/ensure-crane.sh"), "echo /pinned/crane/folder\n");
+    const result = spawnSync("bash", ["-e", "-c", script[1] ?? script[2]], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_PATH: join(dir, "path") } });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(join(dir, "path"), "utf8")).toBe("/pinned/crane/folder\n");
+  });
+
+  it("the wait job's permissions stay contents: read and nothing else", () => {
+    const block = /\n {4}permissions:\n((?: {6}.*\n)+)/u.exec(split().wait.text);
+    expect(uncommented(block[1]).trim()).toBe("contents: read");
+  });
+
+  it("the wait job checks out both parents of the merge commit (fetch-depth: 2)", () => {
+    const { wait } = split();
+    expect(wait.text).toMatch(/uses: actions\/checkout@[\s\S]*?\n\s+fetch-depth:\s*2\s*\n/u);
+  });
+
+  it("the wait job has an already_published output, taken from the step that runs the await script", () => {
+    const { wait } = split();
+    const output = /\n    outputs:\n(?:      .*\n)*?      already_published: \$\{\{ steps\.([\w-]+)\.outputs\.already_published \}\}/u.exec(wait.text);
+    expect(output, "a job output already_published").not.toBeNull();
+    const step = new RegExp(`id: ${output[1]}\\n(?:.*\\n)*?.*bash scripts/ci/github-await-handoff\\.sh`, "u");
+    expect(wait.text).toMatch(step);
+  });
+
+  it("publish runs only when that output is not 'true', and still needs the wait job", () => {
+    const { wait, locked } = split();
+    expect(needsOf(locked)).toContain(wait.name);
+    const condition = /\n    if: ([^\n]*)\n/u.exec(`${locked.text}\n`);
+    expect(condition, "an if: on the publish job").not.toBeNull();
+    expect(condition[1]).toContain(`needs.${wait.name}.outputs.already_published`);
+    expect(condition[1]).toMatch(/!= ?'true'|!\(.*== ?'true'.*\)/u);
+  });
+
+  it("verify_bootstrap needs publish and runs only after a success of it, so it does not run when publish is skipped", () => {
+    const { locked, verify } = split();
+    expect(needsOf(verify)).toContain(locked.name);
+    expect(verify.text).toMatch(/\n    if: success\(\) && /u);
+  });
+
+  it("nothing on GHCR is written outside the publish job", () => {
+    const { jobs, wait, locked } = split();
+    for (const job of jobs.filter((other) => other.name !== locked.name)) {
+      expect(job.text, job.name).not.toContain("crane copy");
+      expect(job.text, job.name).not.toContain("packages: write");
+    }
+    expect(wait.text).not.toContain("packages: write");
+  });
+});
+
 describe("github-await-handoff.sh", () => {
   it("waits out a missing handoff with a retry hint at the deadline", () => {
     expect(awaitScript).toContain("gave up after ${wait_minutes} minutes");

@@ -37,7 +37,8 @@ export interface InstanceUser {
    * When the newest unused setup link of somebody who has never had a way to
    * sign in stops working (#2131), also once that has passed; null when they
    * have none. Absent for everybody else, and absent when Orbit cannot tell.
-   * Only the user list carries it. The link itself never leaves the server.
+   * Only the user list, and one user read as the list shapes them, carry it.
+   * The link itself never leaves the server.
    */
   setupLinkEndsAt?: Date | null;
 }
@@ -78,8 +79,8 @@ const instanceUserColumns = {
 };
 
 /**
- * What the list alone adds: who has not joined yet, and when their setup link
- * ends (#2131).
+ * What the list adds, and `readInstanceUser` with it: who has not joined yet,
+ * and when their setup link ends (#2131).
  *
  * Having no password and no linked identity is not enough to say somebody has
  * not joined. Removing a retired provider's links deletes the rows outright
@@ -152,7 +153,7 @@ export async function listInstanceUsers(actorUserId: string): Promise<InstanceUs
 /** One user as `listInstanceUsers` shapes it, or null when there is none (#1869). The caller has checked the administrator. */
 export async function readInstanceUser(userId: string): Promise<InstanceUser | null> {
   const db = getDb();
-  const [row] = await db.select(instanceUserColumns).from(users).where(eq(users.id, userId)).limit(1);
+  const [row] = await db.select(listedUserColumns).from(users).where(eq(users.id, userId)).limit(1);
   if (!row) return null;
   const primaryUserId = await db.transaction((transaction) => primaryAdministratorId(transaction));
   return toInstanceUser(row, await openInstanceMetadataReader(db), primaryUserId);

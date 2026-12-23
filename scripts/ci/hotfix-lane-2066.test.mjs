@@ -1,10 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
 import { OTHER_EVENTS, pipelineOf, workflowOf } from "../test-support/ci-simulate.mjs";
-import { jobBlock, jobNamesOf, readCi, stagesOf } from "../test-support/gitlab-ci.mjs";
+import { CHUNKS_JOBS_PATH, chunkJobsText, jobBlock, jobNamesOf, readCi, stagesOf } from "../test-support/gitlab-ci.mjs";
 
 /*
  * #2066: a `hotfix/*` merge request into `preview` runs a short gate, the
@@ -13,6 +15,16 @@ import { jobBlock, jobNamesOf, readCi, stagesOf } from "../test-support/gitlab-c
  * back-merge runs the browser suites. Written from the issue text before the
  * build; simulated with scripts/test-support/ci-simulate.mjs like
  * batch-intake-ci.test.mjs.
+ *
+ * #2127/#2128 (item 2): the same line also ends the jobs of an empty back-merge
+ * (the gate then says HOTFIX_PROMOTED=true as well), except two:
+ * `record_image` exits 86, which its allow_failure lists and no other job uses,
+ * so its status is not `success` and the carry finds the real build before it;
+ * `handoff_to_github` runs scripts/ci/handoff-already-published.sh for
+ * HOTFIX_PROMOTED=true on a push and ends with its status. `publish_channel`
+ * ends with status 0 only when PREVIEW_ALREADY_PUBLISHED=true on a push, and
+ * needs the gate's artifacts. All four early ends hold on branch `preview` only
+ * (gate 2): on any other branch, or with none, the job goes on.
  */
 // Each simulated pipeline reads the whole CI file: allow for it.
 vi.setConfig({ testTimeout: 120_000 });
@@ -22,7 +34,6 @@ const templates = [
   readFileSync(new URL("../test-support/fixtures/backmerge-skip-v3-ci-template.yml", import.meta.url), "utf8"),
   readFileSync(new URL("../test-support/fixtures/dev-landing-v1-ci-template.yml", import.meta.url), "utf8"),
 ];
-const REPO = new URL("../../", import.meta.url).pathname;
 
 const mr = (source, target, extra = {}) => ({
   CI_PIPELINE_SOURCE: "merge_request_event",
@@ -146,9 +157,8 @@ function anchorText(name) {
   return body.map((line) => line.slice(pad)).join("\n");
 }
 
-// #2128: a chunk job (ci/chunks-jobs.yml) starts with its gate in `before_script`,
-// where `fast`, `fast_docker` and `integration` had it as their first `script` entry;
-// readCi() writes each chunk's before_script out in full.
+// #2128 step 3: no chunk job is in the main pipeline; the tests run in the child
+// pipeline of `chunks:run`, so `fast_coverage` is the job that holds the snippet.
 function scriptEntries(name, seen = new Set()) {
   if (seen.has(name)) return null;
   seen.add(name);
@@ -229,8 +239,26 @@ describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", (
     }
   });
 
-  it("every job that skips has the skip snippet as the first entry of its script, before any reuse_evidence line", () => {
-    for (const name of skipping()) {
+  // #2128 step 3: these two carry no skip line. chunks:plan's script is the shared chunks
+  // template's, chunks:run is a trigger and has no script, and on a hotfix push the chunks'
+  // green records do the skipping: a chunk the hotfix branch proved does not run again.
+  const SKIPPED_BY_RECORDS = ["chunks:plan", "chunks:run"];
+
+  it("chunks:plan and chunks:run start on the push with no skip line or script of their own", () => {
+    for (const name of SKIPPED_BY_RECORDS) {
+      expect(skipping(), name).toContain(name);
+      const code = jobBlock(name, ci).split("\n").filter((line) => !/^\s*#/u.test(line)).join("\n");
+      expect(code, name).not.toMatch(/HOTFIX_PROMOTED|hotfix_promoted_skip/u);
+      expect(code, name).not.toMatch(/^ {2}(before_script|script|extends):/mu);
+    }
+  });
+
+  // The two jobs with a first entry of their own (see the header comment).
+  const OWN_ENTRY = ["record_image", "handoff_to_github"];
+  const plainSkippers = () => skipping().filter((job) => !SKIPPED_BY_RECORDS.includes(job) && !OWN_ENTRY.includes(job));
+
+  it("every other job that skips has the skip snippet as the first entry of its script, before any reuse_evidence line", () => {
+    for (const name of plainSkippers()) {
       const entries = scriptEntries(name);
       expect(entries, `${name} has a script (own or extended)`).not.toBeNull();
       expect(entries[0], `${name}: first script entry`).toMatch(/HOTFIX_PROMOTED/u);
@@ -240,49 +268,172 @@ describe("hotfix_promotion_gate on the preview push (#2066, rulings 1 and 2)", (
     }
   });
 
-  it("the snippet exits 0 at once only with HOTFIX_PROMOTED=true on a push pipeline, and lets the job go on otherwise", () => {
-    const snippet = scriptEntries("test:node:scripts")?.[0];
-    expect(snippet, "the chunk's first before_script entry").toMatch(/HOTFIX_PROMOTED/u);
-    const runIt = (value, source = "push") =>
-      spawnSync("bash", ["-c", `${snippet}\necho REACHED-THE-JOB`], {
-        cwd: REPO,
-        encoding: "utf8",
-        env: {
-          PATH: process.env.PATH,
-          ...(value === undefined ? {} : { HOTFIX_PROMOTED: value }),
-          ...(source === undefined ? {} : { CI_PIPELINE_SOURCE: source }),
-        },
-      });
-    const promoted = runIt("true");
-    expect(promoted.status, promoted.stderr).toBe(0);
+  it("record_image and handoff_to_github keep their own first entry that looks at HOTFIX_PROMOTED, before any reuse_evidence line", () => {
+    for (const name of OWN_ENTRY) {
+      expect(skipping(), name).toContain(name);
+      const entries = scriptEntries(name);
+      expect(entries?.[0], `${name}: first script entry`).toMatch(/HOTFIX_PROMOTED/u);
+      const reuse = entries.findIndex((entry) => /reuse-evidence\.sh|reuse_evidence/u.test(entry));
+      if (reuse !== -1) expect(reuse, name).toBeGreaterThan(0);
+    }
+  });
+
+  // Runs a script entry the way a job would: then says whether the job went on.
+  // source: null leaves CI_PIPELINE_SOURCE unset, branch: null CI_COMMIT_BRANCH.
+  const runEntry = (snippet, { promoted, source = "push", branch = "preview", files = {}, extra = {} } = {}) => {
+    const cwd = mkdtempSync(join(tmpdir(), "hotfix-lane-"));
+    for (const [rel, text] of Object.entries(files)) {
+      mkdirSync(join(cwd, rel, ".."), { recursive: true });
+      writeFileSync(join(cwd, rel), text);
+      chmodSync(join(cwd, rel), 0o755);
+    }
+    return spawnSync("bash", ["-c", `${snippet}\necho REACHED-THE-JOB`], {
+      cwd,
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        ...(promoted === undefined ? {} : { HOTFIX_PROMOTED: promoted }),
+        ...(source === null ? {} : { CI_PIPELINE_SOURCE: source }),
+        ...(branch === null ? {} : { CI_COMMIT_BRANCH: branch }),
+        ...extra,
+      },
+    });
+  };
+
+  it("the snippet exits 0 at once only with HOTFIX_PROMOTED=true on a push pipeline, says `skipped: `, and lets the job go on otherwise", () => {
+    for (const name of plainSkippers()) {
+      const snippet = scriptEntries(name)[0];
+      const promoted = runEntry(snippet, { promoted: "true" });
+      expect(promoted.status, `${name}: ${promoted.stderr}`).toBe(0);
+      expect(promoted.stdout, name).not.toContain("REACHED-THE-JOB");
+      expect(`${promoted.stdout}${promoted.stderr}`.trimStart(), name).toMatch(/^skipped: /u);
+      for (const other of ["false", "", undefined]) {
+        expect(runEntry(snippet, { promoted: other }).stdout, `${name}: HOTFIX_PROMOTED=${other}`).toContain("REACHED-THE-JOB");
+      }
+    }
+  });
+
+  it("a hand-set HOTFIX_PROMOTED=true or PREVIEW_ALREADY_PUBLISHED=true on a web, api, trigger, schedule or merge request pipeline skips no job", () => {
+    const jobs = [...plainSkippers(), "record_image", "handoff_to_github", "publish_channel"];
+    const stub = { "scripts/ci/handoff-already-published.sh": "#!/usr/bin/env bash\necho CALLED-THE-HANDOFF-SCRIPT\nexit 7\n" };
+    for (const source of ["web", "api", "trigger", "schedule", "merge_request_event", null]) {
+      for (const name of jobs) {
+        const first = scriptEntries(name)[0];
+        const result = runEntry(first, { promoted: "true", source, files: stub, extra: { PREVIEW_ALREADY_PUBLISHED: "true" } });
+        const label = `${name} on CI_PIPELINE_SOURCE=${source}`;
+        expect(result.stdout, label).toContain("REACHED-THE-JOB");
+        expect(result.stdout, label).not.toContain("CALLED-THE-HANDOFF-SCRIPT");
+        expect(result.status, label).toBe(0);
+      }
+    }
+  });
+
+  it("on a push to any branch but preview, or with no branch, HOTFIX_PROMOTED=true and PREVIEW_ALREADY_PUBLISHED=true end no job (gate 2)", () => {
+    const jobs = [...plainSkippers(), "record_image", "handoff_to_github", "publish_channel"];
+    const stub = { "scripts/ci/handoff-already-published.sh": "#!/usr/bin/env bash\necho CALLED-THE-HANDOFF-SCRIPT\nexit 7\n" };
+    // Many jobs share one snippet: each different one is run once a branch.
+    const bySnippet = new Map();
+    for (const name of jobs) {
+      const first = scriptEntries(name)[0];
+      bySnippet.set(first, [...(bySnippet.get(first) ?? []), name]);
+    }
+    expect(bySnippet.size).toBeGreaterThanOrEqual(4);
+    const wrong = [];
+    for (const [snippet, names] of bySnippet) {
+      const run = (branch) => runEntry(snippet, { promoted: "true", branch, files: stub, extra: { PREVIEW_ALREADY_PUBLISHED: "true" } });
+      expect(run("preview").stdout, `${names[0]} on preview ends early`).not.toContain("REACHED-THE-JOB");
+      for (const branch of ["hotfix/x", "dev", "main", "preview-2", "", null]) {
+        const result = run(branch);
+        if (result.status !== 0 || !result.stdout.includes("REACHED-THE-JOB") || result.stdout.includes("CALLED-THE-HANDOFF-SCRIPT")) {
+          wrong.push(`${names[0]} on CI_COMMIT_BRANCH=${branch}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("record_image's first entry ends the job with exit 86, only for HOTFIX_PROMOTED=true on a push, and says `skipped: `", () => {
+    const snippet = scriptEntries("record_image")[0];
+    const promoted = runEntry(snippet, { promoted: "true" });
+    expect(promoted.status, promoted.stderr).toBe(86);
     expect(promoted.stdout).not.toContain("REACHED-THE-JOB");
+    expect(`${promoted.stdout}${promoted.stderr}`.trimStart()).toMatch(/^skipped: /u);
     for (const other of ["false", "", undefined]) {
-      const result = runIt(other);
+      const result = runEntry(snippet, { promoted: other });
+      expect(result.status, `HOTFIX_PROMOTED=${other}`).toBe(0);
       expect(result.stdout, `HOTFIX_PROMOTED=${other}`).toContain("REACHED-THE-JOB");
     }
   });
 
-  it("a hand-set HOTFIX_PROMOTED=true does not skip a web, api, trigger, schedule or merge request pipeline", () => {
-    const snippet = scriptEntries("test:node:scripts")?.[0];
-    for (const source of ["web", "api", "trigger", "schedule", "merge_request_event", undefined]) {
-      const result = spawnSync("bash", ["-c", `${snippet}\necho REACHED-THE-JOB`], {
-        cwd: REPO,
-        encoding: "utf8",
-        env: { PATH: process.env.PATH, HOTFIX_PROMOTED: "true", ...(source === undefined ? {} : { CI_PIPELINE_SOURCE: source }) },
-      });
-      expect(result.stdout, `CI_PIPELINE_SOURCE=${source}`).toContain("REACHED-THE-JOB");
+  it("handoff_to_github runs handoff-already-published.sh for HOTFIX_PROMOTED=true on a push and ends with its status, whatever that is", () => {
+    const snippet = scriptEntries("handoff_to_github")[0];
+    for (const code of [0, 1, 7]) {
+      const files = { "scripts/ci/handoff-already-published.sh": `#!/usr/bin/env bash\necho CALLED-THE-HANDOFF-SCRIPT\nexit ${code}\n` };
+      const result = runEntry(snippet, { promoted: "true", files });
+      expect(result.stdout, `exit ${code}`).toContain("CALLED-THE-HANDOFF-SCRIPT");
+      expect(result.stdout, `exit ${code}`).not.toContain("REACHED-THE-JOB");
+      expect(result.status, `exit ${code}`).toBe(code);
     }
   });
 
-  it("gitleaks, private-details, flake_check and publish_channel do not have the snippet", () => {
-    for (const name of ["gitleaks", "private-details", "flake_check", "publish_channel"]) {
+  it("handoff_to_github goes on to its own work, and calls nothing, unless HOTFIX_PROMOTED=true on a push", () => {
+    const snippet = scriptEntries("handoff_to_github")[0];
+    const files = { "scripts/ci/handoff-already-published.sh": "#!/usr/bin/env bash\necho CALLED-THE-HANDOFF-SCRIPT\nexit 7\n" };
+    for (const other of ["false", "", undefined]) {
+      const result = runEntry(snippet, { promoted: other, files });
+      expect(result.stdout, `HOTFIX_PROMOTED=${other}`).toContain("REACHED-THE-JOB");
+      expect(result.stdout, `HOTFIX_PROMOTED=${other}`).not.toContain("CALLED-THE-HANDOFF-SCRIPT");
+      expect(result.status, `HOTFIX_PROMOTED=${other}`).toBe(0);
+    }
+  });
+
+  it("gitleaks, private-details and flake_check do not have the snippet", () => {
+    for (const name of ["gitleaks", "private-details", "flake_check"]) {
       const entries = scriptEntries(name) ?? [];
       expect(entries.join("\n"), name).not.toMatch(/HOTFIX_PROMOTED/u);
     }
   });
 
-  it("handoff_to_github skips too (it is not re-run for a promoted hotfix)", () => {
-    expect(scriptEntries("handoff_to_github")?.[0]).toMatch(/HOTFIX_PROMOTED/u);
+  it("publish_channel needs the gate's artifacts, optionally", () => {
+    const block = jobBlock("publish_channel", ci);
+    const at = block.search(/job:\s*hotfix_promotion_gate\b/u);
+    expect(at, "a need on hotfix_promotion_gate").toBeGreaterThanOrEqual(0);
+    // The need is a small mapping, inline or over a few lines.
+    const entry = block.slice(Math.max(0, block.lastIndexOf("- ", at)), at + 120).split(/\n\s*- /u)[0];
+    expect(entry).toMatch(/artifacts:\s*true/u);
+    expect(entry).toMatch(/optional:\s*true/u);
+  });
+
+  it("publish_channel's first entry ends the job with status 0 only when PREVIEW_ALREADY_PUBLISHED=true on a push", () => {
+    const snippet = scriptEntries("publish_channel")[0];
+    expect(snippet).toMatch(/PREVIEW_ALREADY_PUBLISHED/u);
+    const done = runEntry(snippet, { extra: { PREVIEW_ALREADY_PUBLISHED: "true" } });
+    expect(done.status, done.stderr).toBe(0);
+    expect(done.stdout).not.toContain("REACHED-THE-JOB");
+    for (const value of ["false", "", undefined]) {
+      const result = runEntry(snippet, { extra: value === undefined ? {} : { PREVIEW_ALREADY_PUBLISHED: value } });
+      expect(result.stdout, `PREVIEW_ALREADY_PUBLISHED=${value}`).toContain("REACHED-THE-JOB");
+      expect(result.status).toBe(0);
+    }
+  });
+
+  it("publish_channel runs as before for a promoted hotfix: HOTFIX_PROMOTED=true alone does not end it", () => {
+    const snippet = scriptEntries("publish_channel")[0];
+    const result = runEntry(snippet, { promoted: "true", extra: { PREVIEW_ALREADY_PUBLISHED: "false" } });
+    expect(result.stdout).toContain("REACHED-THE-JOB");
+    expect(runEntry(snippet, { promoted: "true" }).stdout).toContain("REACHED-THE-JOB");
+  });
+
+  it("publish_channel's PREVIEW_ALREADY_PUBLISHED=true on a pipeline that is not a push goes on", () => {
+    const snippet = scriptEntries("publish_channel")[0];
+    for (const source of ["web", "api", "trigger", "schedule", "merge_request_event", null]) {
+      const result = runEntry(snippet, { source, extra: { PREVIEW_ALREADY_PUBLISHED: "true" } });
+      expect(result.stdout, `CI_PIPELINE_SOURCE=${source}`).toContain("REACHED-THE-JOB");
+    }
+  });
+
+  it("handoff_to_github does not skip plainly: its first entry is not the skip snippet that exits 0", () => {
+    expect(scriptEntries("handoff_to_github")?.[0]).toMatch(/handoff-already-published\.sh/u);
   });
 
   it("publish_channel still runs on the preview push", () => {
@@ -320,5 +471,51 @@ describe("the preview -> dev back-merge runs the browser suites (#2066, owner 70
         expect(jobs?.[name], `${name} on ${JSON.stringify(env)}`).toBeUndefined();
       }
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Exit code 86: a record_image that ended early is not a recorded build.
+// ---------------------------------------------------------------------------
+
+// The exit codes a job's allow_failure lists, or null when it lists none.
+function allowedExitCodes(text) {
+  const lines = text.split("\n");
+  const at = lines.findIndex((line) => /^ {2}allow_failure:/u.test(line));
+  if (at === -1) return null;
+  const body = [lines[at].replace(/^ {2}allow_failure:/u, "")];
+  for (const line of lines.slice(at + 1)) {
+    if (line.trim() !== "" && !/^ {3,}/u.test(line) && !/^\s*#/u.test(line)) break;
+    body.push(line);
+  }
+  const code = body.map((line) => line.replace(/#.*$/u, "")).join("\n");
+  const listed = /exit_codes:\s*([^\n]*(?:\n\s+-\s*\d+[^\n]*)*)/u.exec(code);
+  return listed ? (listed[1].match(/\d+/gu) ?? []).map(Number) : null;
+}
+
+const withoutComments = (text) => text.split("\n").filter((line) => !/^\s*#/u.test(line)).join("\n");
+
+describe("record_image's exit code 86 (#2127, #2128)", () => {
+  it("record_image's allow_failure lists exactly 86, so any other failure still fails the job", () => {
+    expect(allowedExitCodes(jobBlock("record_image", ci))).toEqual([86]);
+    expect(jobBlock("record_image", ci)).not.toMatch(/^ {2}allow_failure:\s*true/mu);
+  });
+
+  it("only record_image has exit code 86: no other job exits with it or allows it to fail", () => {
+    const others = jobNamesOf(ci).filter((name) => name !== "record_image");
+    expect(others.length).toBeGreaterThan(20);
+    for (const name of others) {
+      expect(allowedExitCodes(jobBlock(name, ci)) ?? [], `${name}: allow_failure`).not.toContain(86);
+      expect(withoutComments(jobBlock(name, ci)), name).not.toMatch(/\bexit\s+86\b/u);
+      expect((scriptEntries(name) ?? []).join("\n"), `${name}: script`).not.toMatch(/\bexit\s+86\b/u);
+    }
+    // The chunk jobs are in their own file.
+    const chunks = withoutComments(chunkJobsText(CHUNKS_JOBS_PATH));
+    expect(chunks).not.toMatch(/\bexit\s+86\b/u);
+    expect(chunks).not.toMatch(/exit_codes:[^\n]*\b86\b/u);
+  });
+
+  it("record_image's first entry is the one that exits 86", () => {
+    expect(scriptEntries("record_image")[0]).toMatch(/exit 86\b/u);
   });
 });

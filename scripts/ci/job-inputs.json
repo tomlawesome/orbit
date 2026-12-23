@@ -29,13 +29,7 @@
     "those paths stay in the checkout axis and any CI edit still reruns them.",
     "`artefact` names the thing under test whose identity the key also carries.",
     "`image` means the image content ID build_image computes; a job with no",
-    "`artefact` is keyed on the source alone.",
-    "The chunk jobs (ci/chunks-jobs.yml, #2128) that replaced `fast`, `fast_docker`",
-    "and `integration` are candidates by a rule in job-inputs.mjs, not by an",
-    "entry here: every chunk in ci/chunks-manifest.yml is keyed on the whole",
-    "checkout, nothing denied, the pipeline file and scripts/ci/** kept in the",
-    "checkout axis, as `fast` was. Not on its `inputs.paths`: per-chunk keys",
-    "are step 3's. That rule is removed when the step-3 plan job decides (#2128)."
+    "`artefact` is keyed on the source alone."
   ],
   "definition": [
     "scripts/ci/job-inputs.json",
