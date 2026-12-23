@@ -191,9 +191,7 @@ const embeddedText = await extract({
 });
 assert.equal(embeddedText.includes(embeddedSentinel), false, "Tika recursed into an embedded file");
 const ocrText = await extract({ mediaType: "image/png", bytes: ocrContractPng() });
-assert.equal(
-  ocrText.toUpperCase().replaceAll(/[^A-Z]/gu, "").includes("OCRBLOCKED"),
-  false,
-  "Tika OCR was active despite the v1 opt-out",
-);
+// Any text at all means OCR ran: Tesseract reads this picture as "ULF BLOCKED",
+// so looking for the exact words would miss it (#2142).
+assert.equal(ocrText.trim(), "", "Tika OCR was active despite the v1 opt-out");
 console.log("Exact Tika processor contract passed for PDF, PNG and JPEG.");
