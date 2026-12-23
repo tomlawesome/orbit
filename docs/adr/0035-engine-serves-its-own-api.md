@@ -83,6 +83,9 @@ Types may cross from one types-only file, `src/lib/contract.ts`. An ESLint
 rule and a text-scanning unit test hold both limits; the scan exists because
 ESLint cannot see types written in JSDoc.
 
+`holdBody` takes the same context `handle` does, optionally: with a fixture
+interceptor in it, the upload ceiling applies and the database is not read.
+
 **B. The session read has no side effects.** `GET /api/auth/session` never
 sets a cookie. While the "you just joined" marker is present it reports
 `justJoined`; the arrival clears the marker with
@@ -117,7 +120,10 @@ in order: trailing-slash redirect (308), archive stall watchdog, body limit
 (413), method (405 with `Allow`; HEAD runs GET and sends no body; OPTIONS is a
 405), the handler, a drain of any unread body, then the cookies. A path with
 no route is not the engine's: `handle` returns nothing and the shell answers
-its 404 as before. Cookies behave and are written as Kit's were. Bodies are
+its 404 as before. Every answer stays as Kit gave it: the 308 sends a relative
+`location` and `x-sveltekit-normalize`, a body over the limit with no declared
+length has its connection dropped rather than a 413, and cookies behave and are
+written as Kit's were, a value of plain cookie characters left unencoded. Bodies are
 never buffered. The shell calls the API in process with `event.fetch`, in the
 hook and in page loads; the reader's address and cookies travel with the call
 and no request leaves the process. Two public reads serve the gates:
