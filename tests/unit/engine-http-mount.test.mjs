@@ -46,7 +46,7 @@ vi.mock("orbit/server/whats-new", () => ({ readWhatsNew: mocks.readWhatsNew, dis
 vi.mock("orbit/server/reviewed-intake", () => ({ approveReviewedIntake: mocks.approveReviewedIntake }));
 vi.mock("orbit/db", () => ({ shutDownDatabase: mocks.shutDownDatabase, closeDatabase: mocks.closeDatabase }));
 vi.mock("orbit/server/maintenance", () => ({ assertOutsideMaintenance: mocks.assertOutsideMaintenance }));
-vi.mock("orbit/server/upload-limit", () => ({ readEffectiveUploadLimit: mocks.readEffectiveUploadLimit }));
+vi.mock("orbit/server/upload-limit", async (importOriginal) => ({ ...(await importOriginal()), readEffectiveUploadLimit: mocks.readEffectiveUploadLimit }));
 vi.mock("orbit/lib/auth/session", () => ({ requireSession: mocks.requireSession, assertCsrf: mocks.assertCsrf }));
 vi.mock("orbit/lib/env", () => ({ getAuthConfig: () => ({ secureCookies: false }) }));
 vi.mock("orbit/lib/logger", async (importOriginal) => ({ ...(await importOriginal()), log: mocks.log }));
