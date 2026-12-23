@@ -5580,8 +5580,8 @@ update_forward_probe() {
       ;;
     none) update_forward_not_needed_due=1 ;;
   esac
-  # A run the menu would choose for is an update here.
-  if [[ "$update_forward_pending" == 1 && -z "$requested_action" ]]; then requested_action=update; fi
+  # A run the menu would choose for is an update here, and meets #2007's check.
+  if [[ "$update_forward_pending" == 1 && -z "$requested_action" ]]; then requested_action=update; refuse_separate_backups_mount; fi
   return 0
 }
 

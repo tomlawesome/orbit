@@ -25,9 +25,14 @@
 //   suite reads it); the refusal is F1, never the "Start Orbit from this
 //   folder" line.
 
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
+import { runInstall } from "./install-test-support.mjs";
+import { updateEnv } from "./install-update-1987-fixture.mjs";
 import { planFields, refusalMarkers } from "./install-update-1988-fixture.mjs";
 import {
   F3,
@@ -89,6 +94,26 @@ describe("install.sh --update, a no-way-back state, no consent (#2028 forward)",
     expectUnchanged(result, built.dir, before);
     expectF1(result, [REPRESENTATIVE.code]);
     expect(said(result).filter((line) => line.includes(DATABASE_DOWN))).toEqual([]);
+  });
+});
+
+describe("a forward run meets #2007's check of orbit-install-backups, with or without --update", () => {
+  it.each([
+    ["with --update", ["--plain", "--update"]],
+    ["without --update", ["--plain"]],
+  ])("%s: a linked orbit-install-backups is refused before the pull, nothing made behind the link, nothing touched", (_label, args) => {
+    const built = FOLDERS.find((folder) => folder.id === "staging-unknown-no-record").build();
+    const backups = join(built.dir, "orbit-install-backups");
+    expect(existsSync(backups), "the folder has no backups folder of its own").toBe(false);
+    const destination = join(mkdtempSync(join(tmpdir(), "orbit-linked-backups-")), "backups");
+    mkdirSync(destination, { mode: 0o700 });
+    symlinkSync(destination, backups);
+    const before = unchangedView(built.dir);
+    const result = runInstall(built.dir, { ...updateEnv(), ORBIT_UPDATE_FORWARD: "yes" }, args);
+    expect(said(result).filter((line) => line.includes("orbit-install-backups in ") && line.includes(" is a link, "))).toHaveLength(1);
+    expectUnchanged(result, built.dir, before);
+    expect(readdirSync(destination)).toEqual([]);
+    expect(lstatSync(backups).isSymbolicLink()).toBe(true);
   });
 });
 
