@@ -6,6 +6,8 @@ export const notes: ReleaseNotes = {
   forEveryone: [
     { lead: "Household archive", text: "On a phone, the date an archive is ready until is shown in full instead of being cut off." },
     { lead: "About", text: "The links to other sites on the About page no longer tell those sites your Orbit's address." },
+    { lead: "Welcome tour", text: "The tour no longer starts by itself, and “watch the tour” is gone from the menu and Settings." },
+    { lead: "Error page", text: "On a phone, the “try again” button on the error page shows its words again instead of a blank yellow bar." },
   ],
   forAdministrators: [
     { lead: "Administration", text: "The page is now five sections: People, Systems, Mail, Documents and This Orbit. Anything that needs you is in one box at the top, with a button that takes you to it." },
