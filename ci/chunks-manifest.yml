@@ -7269,7 +7269,7 @@ chunks:
         - "docker-compose.scanner-off.yml"
         - "docker-compose.yml"
         - "docs/"
-        - "drizzle/meta/_journal.json"
+        - "drizzle/"
         - "eslint.config.mjs"
         - "knip.json"
         - "launcher/"
