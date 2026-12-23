@@ -1580,6 +1580,7 @@ chunks:kit:
       tests/unit/administration-header-first-load-1604.test.mjs
       tests/unit/administration-job-reason-words.test.mjs
       tests/unit/administration-landed-then-reread.test.mjs
+      tests/unit/administration-lows-2143.test.mjs
       tests/unit/administration-mail-2131.test.mjs
       tests/unit/administration-mail-card-1629.test.mjs
       tests/unit/administration-mail-test-words.test.mjs
@@ -1597,6 +1598,7 @@ chunks:kit:
       tests/unit/administration-review-2131.test.mjs
       tests/unit/administration-saved-first-2131.test.mjs
       tests/unit/administration-screen-state-2131.test.mjs
+      tests/unit/administration-second-change-2140.test.mjs
       tests/unit/administration-sections-2131.test.mjs
       tests/unit/administration-set-address-1869.test.mjs
       tests/unit/administration-setup-link-days.test.mjs
@@ -1805,6 +1807,7 @@ chunks:kit:
       tests/unit/preferences-label-days.test.mjs
       tests/unit/preferences-recovery-bundle-dismissal-1508-clock.test.mjs
       tests/unit/preferences-recovery-bundle-dismissal-1508.test.mjs
+      tests/unit/preferences-refused-save-2143.test.mjs
       tests/unit/preferences-sky-driver.test.mjs
       tests/unit/preview-card-busy-retry-1446.test.mjs
       tests/unit/preview-card-early-turn.test.mjs
