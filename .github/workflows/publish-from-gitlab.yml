@@ -422,12 +422,15 @@ jobs:
 
       # Only the newest commit on the branch may own the channel tag; so may a
       # commit whose tree equals the head's (a back-merge that changed no
-      # file). Checked here, inside the lock, right before the tag moves.
+      # file), unless the channel tag already names the head's image (#2134):
+      # then this late run publishes its sha- tag only. GHCR is asked with
+      # crane. Checked here, inside the lock, right before the tag moves.
       - name: Decide which tags this commit may take
         id: tags
         env:
           GH_TOKEN: ${{ github.token }}
           ORBIT_CHANNEL: preview
+          ORBIT_IMAGE: ${{ steps.publish.outputs.image }}
         run: bash scripts/ci/github-channel-tags.sh
 
       # Only now the channel tag, if this commit may take it (the "Decide

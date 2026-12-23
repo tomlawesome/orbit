@@ -8,8 +8,8 @@ import { describe, expect, it } from "vitest";
  *
  *   - `fast_docker` and the smoke jobs keep their artifacts for exactly
  *     7 days (scripts/ci/reuse-lookup.mjs reuses evidence up to 7 days old, so
- *     not shorter). Since #1933 that is `fast_coverage`, and `fast`'s shard
- *     blobs keep 8, one day past the reuse window.
+ *     not shorter). Since #1933 that is `fast_coverage`; the coverage chunks'
+ *     blobs keep 30 (#2128, step 3).
  *   - `build_launcher`'s archives expire after 3 days, except on `main`,
  *     `preview` and `hotfix/*`, which keep them 90 days. Hotfix was added at
  *     build time: a hotfix tag is released from its hotfix pipeline exactly as

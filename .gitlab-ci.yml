@@ -105,7 +105,7 @@ stages:
 
 workflow:
   # auto_cancel: on_job_failure: all (#923 finding 4, owner ruling
-  # 2026-09-09) is gone (ADR-0028 section 5). A red test already stops the
+  # 2026-09-09) is gone (ADR-0028 section 5). A red unit-test chunk or `fast_coverage` already stops the
   # acceptance stage through `.needs_gated`, so auto-cancel bought nothing
   # there; the case it did fire on was an acceptance-stage job failing
   # mid-stage, and it then cancelled the sibling jobs whose passes are
@@ -1053,8 +1053,8 @@ variables:
 # building, saving, loading, pushing and inspecting images.
 #
 # Split in two: the daemon and its client settings without an image, so a job
-# that must keep an image of its own can take the daemon alone. `fast` is the
-# one that does.
+# that must keep an image of its own can take the daemon alone. The `test:node:docker`
+# chunk is the one that does.
 .dind_service:
   extends: .privileged_runner
   services:
@@ -1488,7 +1488,7 @@ classify:
   # pipeline queues. It started on `light` (#830) and waited up to 42 minutes
   # there for a slot behind another project's shards (#878). `orbit-build` is
   # orbit's own runner, idle when the pipeline starts; the privilege it grants
-  # is unused here and no wider than `fast` already has. When a shared gate
+  # is unused here and no wider than the chunk jobs already have. When a shared gate
   # lane exists (short timeout, no Docker socket) this job belongs on it.
   extends:
     - .node
@@ -1897,9 +1897,9 @@ fast_coverage:
     expire_in: 7 days
     when: on_success
 
-# The static checks, the web build and the render proof, split out of `fast`
-# by phase (#1831, the split the #1620 note set as the trigger). Same rules,
-# wait, checkout and install as `fast`; test-backend.sh runs only its `checks`
+# The static checks, the web build and the render proof, split out of the old `fast`
+# job by phase (#1831, the split the #1620 note set as the trigger). Same rules,
+# wait, checkout and install as the chunk jobs; test-backend.sh runs only its `checks`
 # phase here, and the test chunks run the rest, so every check runs in exactly one.
 # It publishes web/build for the rig jobs.
 fast_checks:
@@ -1926,7 +1926,7 @@ fast_checks:
     # dependency there.
     - { job: hotfix_promotion_gate, artifacts: true, optional: true }
   variables:
-    # See `fast_coverage`.
+    # As in the chunk jobs: a place `node` can read after .drop_to_node.
     COREPACK_HOME: $CI_BUILDS_DIR/.corepack
     GIT_DEPTH: 0
   script:
@@ -1937,10 +1937,10 @@ fast_checks:
     # The door copy is only ever changed by the import (#1371): offline, two
     # paths and one hash, so it fails in a second.
     - bash scripts/ci/check-door-unchanged.sh
-    # jq and the poppler tools: see `fast`; the render proof below runs the real ones.
+    # jq and the poppler tools, installed here because the render proof below runs the real ones.
     - command -v jq > /dev/null 2>&1 && command -v pdftoppm > /dev/null 2>&1 || { export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends jq poppler-utils fonts-liberation; }
     - env -u GHCR_PUBLISH_TOKEN -u GITLAB_RELEASE_TOKEN pnpm install --frozen-lockfile
-    # Unprivileged, as in `fast`. See .drop_to_node.
+    # Unprivileged, as in the chunk jobs. See .drop_to_node.
     - *drop_to_node
     # No cosign telemetry, and no Rekor upload except the marked public proof (#1841).
     - orbit_as_node 'node scripts/ci/check-cosign-calls.mjs'
@@ -3284,7 +3284,7 @@ browser_report:
 # (#1616 item 3; owner, 2026-11-01: "every finding that this 11 minute check
 # finds is a low at best"). Off merge requests and off promotion; the tap floor
 # is checked where the code changes instead (the static `--p-hit` rule test in
-# `fast`, and the per-screen run while building, docs/testing.md). A failed
+# the unit-test chunks, and the per-screen run while building, docs/testing.md). A failed
 # measurement ends this job as a warning (exit 3) and leaves its log;
 # `pocket_measure_filing`, which installs nothing, files the missed screens as
 # one issue labelled `priority: low` (scripts/ci/nightly-browsers.mjs
@@ -3823,7 +3823,7 @@ build_image:
     - !reference [.backmerge-skip, job_rule]
     - *batch_intake_skip
     - *not_on_main_push
-    # The hotfix merge request into `preview` starts no `classify` and no `fast`
+    # The hotfix merge request into `preview` starts no `classify` and no chunk jobs
     # (#2066), so this job waits for neither: with no classify record the lane
     # is `full`. Before the rehearsal rules, which would take the merge request
     # first; `publish_rehearsal` is not started there.
@@ -4333,7 +4333,7 @@ smoke_local_only:
     - *not_scheduled
     # The hotfix merge request into `preview` runs this quick start-up check
     # (#2066, owner 70a): the app boots and answers. Only the image it waits
-    # for, as `classify` and `fast` do not run there.
+    # for, as `classify` and the chunk jobs do not run there.
     - if: $HOTFIX_PREVIEW_MR == "true" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^hotfix\// && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview"
       needs:
         - job: build_image
@@ -5137,7 +5137,7 @@ repair_journeys:
 # this exact build rather than a fresh checkout of orbit-launcher's `dev`
 # (ADR-0031 #2). No .privileged_runner: this job only clones git and runs
 # `go build`, never a Docker daemon, so it runs on the shared lane the same
-# way `fast` does.
+# way the node chunk jobs do.
 .build_launcher:
   stage: acceptance
   image:
@@ -6329,7 +6329,7 @@ sidecar_pin_freshness:
   # imagetools inspect`, and the package axis runs each pinned image. The
   # first scheduled run (pipeline 278) had neither daemon nor client and every
   # lookup came back "unreachable", so the self-test rightly failed it. Same
-  # shape as `fast`: the node image keeps the script's runtime, the dind
+  # shape as the `test:node:docker` chunk: the node image keeps the script's runtime, the dind
   # service supplies the daemon, .docker_cli the client.
   extends: .dind_service
   image:
@@ -6643,7 +6643,7 @@ base_image_repin:
 # by hand. It makes no API call, never lists, closes or comments on merge
 # requests, and deletes only a branch it pushed in the same run, when GitLab
 # took the push but opened no merge request (it then fails the job). Nothing
-# here merges itself, and an unchanged door opens nothing. `fast` runs
+# here merges itself, and an unchanged door opens nothing. `fast_checks` runs
 # scripts/ci/check-door-unchanged.sh, which fails when the copy no longer
 # matches the record, so the copy is never edited here. The script refuses to
 # run on any branch but `dev`.

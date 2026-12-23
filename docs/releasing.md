@@ -599,7 +599,11 @@ it, and each file must be under 2 GiB. Trust stays in the key:
   job holds the group, never cancelling, and covers only the GHCR writes; it
   loads the handoff itself. Just before the channel tag moves,
   `scripts/ci/github-channel-tags.sh` gives `:preview` to a commit that is the
-  branch head or has the head's tree (a back-merge that changed no file); a
+  branch head or has the head's tree (a back-merge that changed no file),
+  unless `:preview` already names the image of `sha-<head>` (#2134): the head's
+  own run has moved it, so that late run gets its `sha-` tag only, with a
+  workflow warning. GHCR is asked with `crane digest`; only "not found" counts
+  as no image, and any other failure stops the step before a tag is chosen. A
   different head tree gets the `sha-` tag only, with a workflow warning.
 - `release-on-tag.yml` takes the launcher archives, manifest and `.sig` from
   the same handoff release, read-only, and runs every check it ran before.
