@@ -74,7 +74,7 @@ web/                 package "orbit-web" — SvelteKit, JS+JSDoc, svelte-check l
    `Response`) plus two structural interfaces in `src/lib/http.ts`:
    `CookieReader` and `CookieSink`. SvelteKit's `event.cookies` satisfies both
    without an adapter object, so a route handler passes it straight through.
-   `web/src/lib/server/api.js` supplies the one thing every route still
+   `src/server/http/wrap.ts` supplies the one thing every route still
    needs: `api()` wraps a read handler and maps engine errors to the shared
    envelope, `write()` additionally runs the CSRF and maintenance checks — the
    same order the Next-era glue used.

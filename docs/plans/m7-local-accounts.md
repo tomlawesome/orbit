@@ -29,7 +29,7 @@ Verified in the tree at `b879a60` (dev, 2026-09-09):
 - **The API moved.** The Next `src/app/api` tree is gone (#735); routes are
   SvelteKit handlers under `web/src/routes/api/**` importing the engine as
   `orbit/...` (ADR-0018). The `api` / `read` / `write` wrappers in
-  `web/src/lib/server/api.js` supply the error envelope, session and CSRF.
+  `src/server/http/wrap.ts` supply the error envelope, session and CSRF.
 - **#263 shipped a 15 minute freshness window for transfer**
   (`TRANSFER_FRESH_SESSION_SECONDS`, `src/server/admin-repository.ts:17`).
   Ruling 5 says no window ships; slice 7 replaces it. Flagged as a
