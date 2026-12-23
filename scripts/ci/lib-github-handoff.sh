@@ -10,7 +10,7 @@
 # GITHUB_HANDOFF_REPO (<owner>/orbit-handoff), never to Orbit's own
 # repository: GITHUB_REPOSITORY is deliberately not read, so a job that has it
 # set cannot point the handoff at Orbit (ADR-0031). The one other use is
-# github-await-handoff.sh reading (GET) a commit and a branch of Orbit's
+# github-await-handoff.sh reading (GET) commits and a branch of Orbit's
 # repository, named by ORBIT_SOURCE_REPO.
 #
 # The caller defines fail() before sourcing, then calls gh_init with the
