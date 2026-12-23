@@ -6,6 +6,5 @@
 #
 # <path> <tag count> <#issue> <review YYYY-MM-DD> [note]. The review date must not be
 # in the past (UTC); scripts/check-quarantine.mjs fails once it is. docs/flakes.md has the sightings.
-web/tests/rig/local-sign-in.spec.js 3 #1962,#2008,#2047,#2135 2027-01-05 reviewed 2026-12-22: no failure in CI since 9 December, but one helper fix has not landed and one cause is unknown
-web/tests/rig/sign-out-descent.spec.js 1 #2006,#2135 2027-01-05 reviewed 2026-12-22: cause fixed, five clean CI runs; lifted once repeat runs pass
+web/tests/rig/local-sign-in.spec.js 2 #2008,#2047,#2135 2027-01-05 reviewed 2026-12-22: still fail when WebKit has too little processor time to draw; no fix in the tests is known
 web/tests/fidelity/screens.spec.js 1 #2125 2027-01-05 no check is quarantined here now (administration was re-baselined in #2131); the tag stays in the helper
