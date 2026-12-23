@@ -15,7 +15,7 @@ import { effectiveRules, jobBlocks, readCi } from "./test-support/gitlab-ci.mjs"
  * have no home any more, removed with this change: `fast` is five `parallel:`
  * shards that take ORBIT_TEST_SHARD from CI_NODE_INDEX/CI_NODE_TOTAL and keep
  * their blobs 8 days (chunks forbid `parallel:`; a blob lives 30 days); `fast`'s
- * `needs: classify` (a chunk has no `needs:` and waits by stage); the
+ * `needs: classify` (a chunk's child pipeline waits for `chunks:kit`); the
  * .fast_run_mode anchor and fast_coverage's GIT_DEPTH 0, which only its
  * run-mode decision needed (a chunk is never narrowed to the changed tests); the
  * #2093 resource_group `fast` that queued the five shards (a chunk has none).

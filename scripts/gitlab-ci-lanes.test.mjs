@@ -213,8 +213,8 @@ describe("pipeline lanes", () => {
       "code_scanners",
       "fast_checks",
       // #1933: merges the node chunks' shard blobs and runs the floor check.
-      // #2128: `fast`, `fast_docker` and `integration` are chunk jobs now; they are guarded by the
-      // chunk gate (the tests after "names the classifier's lanes" below), not by orbit_lane_admits.
+      // #2128: `fast`, `fast_docker` and `integration` are chunk jobs now, in a child
+      // pipeline: `chunks:plan` decides which run, and no gate here admits one by lane.
       "fast_coverage",
       // #1692: the phone film, split out of rig_webkit.
       "film_webkit",
@@ -3622,9 +3622,9 @@ describe("the fast job is split by phase (#1831)", () => {
   });
 
   // `fast` had `needs: classify` (artifacts) and the release-readiness wait, and fast_checks the
-  // same. A chunk has no `needs:`: it waits by stage for the stage before `fast`, where `classify`
-  // runs, and takes its dotenv. Removed with no replacement: "the needs text is identical".
-  it("gives fast_checks a classify need with artifacts, and the chunks the same by stage: no needs, classify in an earlier stage", () => {
+  // same. A chunk has no `needs:`: it is in a child pipeline, waits for `chunks:kit`
+  // there and takes nothing from `classify`. Removed with no replacement: "the needs text is identical".
+  it("gives fast_checks a classify need with artifacts, and the chunks no needs; classify is in a stage before fast", () => {
     expect(needsText("fast_checks")).not.toBeNull();
     expect(needsText("fast_checks")).toMatch(/- job: classify\n\s+artifacts: true/u);
     for (const [name, text] of chunkTexts) expect(text, name).not.toMatch(/^ {2}needs:/mu);

@@ -1054,7 +1054,7 @@ variables:
 #
 # Split in two: the daemon and its client settings without an image, so a job
 # that must keep an image of its own can take the daemon alone. The `test:node:docker`
-# chunk is the one that does.
+# chunk has its own copy (scripts/ci/chunks-jobs.template.yml): change both.
 .dind_service:
   extends: .privileged_runner
   services:
@@ -1898,8 +1898,8 @@ fast_coverage:
     when: on_success
 
 # The static checks, the web build and the render proof, split out of the old `fast`
-# job by phase (#1831, the split the #1620 note set as the trigger). Same rules,
-# wait, checkout and install as the chunk jobs; test-backend.sh runs only its `checks`
+# job by phase (#1831, the split the #1620 note set as the trigger). Same rules
+# as `fast_coverage`, checkout and install as the chunk jobs; test-backend.sh runs only its `checks`
 # phase here, and the test chunks run the rest, so every check runs in exactly one.
 # It publishes web/build for the rig jobs.
 fast_checks:
