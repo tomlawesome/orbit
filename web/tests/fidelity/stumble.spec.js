@@ -68,18 +68,23 @@ const PHONES = [
   { name: "short wide phone", viewport: { width: 844, height: 390 } },
 ];
 
+/** @param {Element} link */
 const readColours = (link) => {
   const s = getComputedStyle(link);
   return { color: s.color, background: s.backgroundColor };
 };
 
+/** @param {string} css */
 const channels = (css) => (css.match(/[\d.]+/g) ?? []).map(Number);
 
+/** @param {number[]} rgb */
 const luminance = ([r, g, b]) => {
+  /** @param {number} v */
   const lin = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 };
 
+/** @param {{ color: string, background: string }} colours */
 const contrast = ({ color, background }) => {
   const [a, b] = [luminance(channels(color)), luminance(channels(background))].sort((x, y) => y - x);
   return (a + 0.05) / (b + 0.05);
