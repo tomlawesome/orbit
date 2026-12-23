@@ -56,10 +56,10 @@
       "id": "CVE-2026-111943",
       "package": "stdlib",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-04",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794,
       "installedVersion": "v1.24.6",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; the newest 18-alpine build and gosu 1.19 are still on Go 1.24.6. Clears only when upstream rebuilds gosu on a fixed Go. Checked 2026-10-21: no published release carries a fixed Go (1.26.10 or 1.27.3); owner granted on that condition, 2026-10-21. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18."
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; the newest 18-alpine build and gosu 1.19 are still on Go 1.24.6. Clears only when upstream rebuilds gosu on a fixed Go. Checked 2026-10-21: no published release carries a fixed Go (1.26.10 or 1.27.3); owner granted on that condition, 2026-10-21. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -68,8 +68,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -79,8 +79,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -90,8 +90,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -101,8 +101,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -112,8 +112,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -123,8 +123,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -134,8 +134,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -145,8 +145,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -156,8 +156,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -167,8 +167,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -178,8 +178,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -189,8 +189,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -200,8 +200,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -211,8 +211,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -222,8 +222,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -233,8 +233,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -244,8 +244,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -255,8 +255,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -266,8 +266,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -277,8 +277,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -288,8 +288,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -299,8 +299,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -310,8 +310,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. gosu 1.19 (2025-09-23, Go 1.24.6) is still its newest release, and the 18-alpine tag has not moved since 2026-09-21 (#1366). Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. gosu 1.19 (2025-09-23, Go 1.24.6) is still its newest release, and the 18-alpine tag has not moved since 2026-09-21 (#1366). Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -321,8 +321,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. gosu 1.19 (2025-09-23, Go 1.24.6) is still its newest release, and the 18-alpine tag has not moved since 2026-09-21 (#1366). Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. gosu 1.19 (2025-09-23, Go 1.24.6) is still its newest release, and the 18-alpine tag has not moved since 2026-09-21 (#1366). Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -332,8 +332,8 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. gosu 1.19 (2025-09-23, Go 1.24.6) is still its newest release, and the 18-alpine tag has not moved since 2026-09-21 (#1366). Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18.",
-      "expiresOn": "2027-01-04",
+      "rationale": "Go standard library compiled into /usr/local/bin/gosu in postgres:18-alpine; clears only when upstream rebuilds gosu on a newer Go. gosu 1.19 (2025-09-23, Go 1.24.6) is still its newest release, and the 18-alpine tag has not moved since 2026-09-21 (#1366). Renewed 2026-11-18 to 2027-01-04: still no fixed upstream build (re-scan on #794); owner 20a, 2026-11-18. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094).",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 794
     },
     {
@@ -342,10 +342,10 @@
       "id": "CVE-2026-109518",
       "package": "apt",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-04",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 1729,
       "installedVersion": "3.2.0",
-      "rationale": "Debian/Ubuntu package manager in apache/tika:4.3.0-1-full; Orbit never runs apt in this container (no entrypoint or command calls it), so the flaw is not reachable. Fixed in 3.2.1ubuntu0.1, but no published image ships it yet (checked 2026-11-13: no newer release). Owner granted 7 days and a re-check, 2026-11-05, and 7 more, 2026-11-13 (#1729). Extended 2026-11-18 to 2027-01-04: Ollama 0.40.16 still ships apt 2.8.3 and the rebuilt Tika 4.2.0-full still ships apt 3.2.0 (#1729); owner 23a, 2026-11-18. Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it."
+      "rationale": "Debian/Ubuntu package manager in apache/tika:4.3.0-1-full; Orbit never runs apt in this container (no entrypoint or command calls it), so the flaw is not reachable. Fixed in 3.2.1ubuntu0.1, but no published image ships it yet (checked 2026-11-13: no newer release). Owner granted 7 days and a re-check, 2026-11-05, and 7 more, 2026-11-13 (#1729). Extended 2026-11-18 to 2027-01-04: Ollama 0.40.16 still ships apt 2.8.3 and the rebuilt Tika 4.2.0-full still ships apt 3.2.0 (#1729); owner 23a, 2026-11-18. Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -353,10 +353,10 @@
       "id": "CVE-2026-109518",
       "package": "libapt-pkg7.0",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-04",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 1729,
       "installedVersion": "3.2.0",
-      "rationale": "Debian/Ubuntu package manager in apache/tika:4.3.0-1-full; Orbit never runs apt in this container (no entrypoint or command calls it), so the flaw is not reachable. Fixed in 3.2.1ubuntu0.1, but no published image ships it yet (checked 2026-11-13: no newer release). Owner granted 7 days and a re-check, 2026-11-05, and 7 more, 2026-11-13 (#1729). Extended 2026-11-18 to 2027-01-04: Ollama 0.40.16 still ships apt 2.8.3 and the rebuilt Tika 4.2.0-full still ships apt 3.2.0 (#1729); owner 23a, 2026-11-18. Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it."
+      "rationale": "Debian/Ubuntu package manager in apache/tika:4.3.0-1-full; Orbit never runs apt in this container (no entrypoint or command calls it), so the flaw is not reachable. Fixed in 3.2.1ubuntu0.1, but no published image ships it yet (checked 2026-11-13: no newer release). Owner granted 7 days and a re-check, 2026-11-05, and 7 more, 2026-11-13 (#1729). Extended 2026-11-18 to 2027-01-04: Ollama 0.40.16 still ships apt 2.8.3 and the rebuilt Tika 4.2.0-full still ships apt 3.2.0 (#1729); owner 23a, 2026-11-18. Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -364,10 +364,10 @@
       "id": "CVE-2026-136270",
       "package": "libc6",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-31",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
       "installedVersion": "2.43-2ubuntu2.4",
-      "rationale": "CVE-2026-136270 is in Ubuntu's glibc 2.43-2ubuntu2.4 (libc6) in apache/tika:4.3.0-1-full (fixed in 2.43-2ubuntu2.8); the same CVE in ollama is excepted under 67a. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it."
+      "rationale": "CVE-2026-136270 is in Ubuntu's glibc 2.43-2ubuntu2.4 (libc6) in apache/tika:4.3.0-1-full (fixed in 2.43-2ubuntu2.8); the same CVE in ollama is excepted under 67a. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -375,10 +375,10 @@
       "id": "CVE-2026-136270",
       "package": "libc-bin",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-31",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
       "installedVersion": "2.43-2ubuntu2.4",
-      "rationale": "CVE-2026-136270 is in Ubuntu's glibc 2.43-2ubuntu2.4 (libc-bin) in apache/tika:4.3.0-1-full (fixed in 2.43-2ubuntu2.8); the same CVE in ollama is excepted under 67a. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it."
+      "rationale": "CVE-2026-136270 is in Ubuntu's glibc 2.43-2ubuntu2.4 (libc-bin) in apache/tika:4.3.0-1-full (fixed in 2.43-2ubuntu2.8); the same CVE in ollama is excepted under 67a. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -386,10 +386,10 @@
       "id": "CVE-2026-136270",
       "package": "libc-gconv-modules-extra",
       "owner": "Orbit maintainers",
-      "expiresOn": "2026-12-31",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
       "installedVersion": "2.43-2ubuntu2.4",
-      "rationale": "CVE-2026-136270 is in Ubuntu's glibc 2.43-2ubuntu2.4 (libc-gconv-modules-extra) in apache/tika:4.3.0-1-full (fixed in 2.43-2ubuntu2.8); the same CVE in ollama is excepted under 67a. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it."
+      "rationale": "CVE-2026-136270 is in Ubuntu's glibc 2.43-2ubuntu2.4 (libc-gconv-modules-extra) in apache/tika:4.3.0-1-full (fixed in 2.43-2ubuntu2.8); the same CVE in ollama is excepted under 67a. The Tika tag has not moved on 2026-12-11, so there is no image to re-pin to. Owner answer 76a (2026-12-11, #2094): named exception to 2026-12-17, on the terms of 66a and 67a; remove once upstream rebuilds and the pin is synced. Rechecked 2026-12-15: upstream not rebuilt; renewed 7 days (owner 92a). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -398,9 +398,9 @@
       "package": "busybox",
       "installedVersion": "1.38.0-r9",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In clamav/clamav:1.5.5, postgres:18-alpine; fixed in 1.38.0-r12 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21)."
+      "rationale": "In clamav/clamav:1.5.5, postgres:18-alpine; fixed in 1.38.0-r12 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -409,9 +409,9 @@
       "package": "busybox-binsh",
       "installedVersion": "1.38.0-r9",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In clamav/clamav:1.5.5, postgres:18-alpine; fixed in 1.38.0-r12 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21)."
+      "rationale": "In clamav/clamav:1.5.5, postgres:18-alpine; fixed in 1.38.0-r12 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -420,9 +420,9 @@
       "package": "ssl_client",
       "installedVersion": "1.38.0-r9",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In clamav/clamav:1.5.5, postgres:18-alpine; fixed in 1.38.0-r12 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21)."
+      "rationale": "In clamav/clamav:1.5.5, postgres:18-alpine; fixed in 1.38.0-r12 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -431,9 +431,9 @@
       "package": "login",
       "installedVersion": "1:4.13+dfsg1-4ubuntu3.2",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In ollama/ollama:0.40.25 (rescanned 2026-12-22, first excepted for 0.40.22); fixed in 1:4.13+dfsg1-4ubuntu3.4 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21)."
+      "rationale": "In ollama/ollama:0.40.25 (rescanned 2026-12-22, first excepted for 0.40.22); fixed in 1:4.13+dfsg1-4ubuntu3.4 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -442,9 +442,9 @@
       "package": "login.defs",
       "installedVersion": "1:4.17.4-2ubuntu3",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In apache/tika:4.3.0-1-full; fixed in 1:4.17.4-2ubuntu3.2 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it."
+      "rationale": "In apache/tika:4.3.0-1-full; fixed in 1:4.17.4-2ubuntu3.2 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -453,9 +453,9 @@
       "package": "passwd",
       "installedVersion": "1:4.13+dfsg1-4ubuntu3.2",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In ollama/ollama:0.40.25 (rescanned 2026-12-22, first excepted for 0.40.22); fixed in 1:4.13+dfsg1-4ubuntu3.4 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21)."
+      "rationale": "In ollama/ollama:0.40.25 (rescanned 2026-12-22, first excepted for 0.40.22); fixed in 1:4.13+dfsg1-4ubuntu3.4 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -464,9 +464,9 @@
       "package": "passwd",
       "installedVersion": "1:4.17.4-2ubuntu3",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In apache/tika:4.3.0-1-full; fixed in 1:4.17.4-2ubuntu3.2 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it."
+      "rationale": "In apache/tika:4.3.0-1-full; fixed in 1:4.17.4-2ubuntu3.2 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -475,9 +475,9 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In postgres:18-alpine; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21)."
+      "rationale": "In postgres:18-alpine; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -486,9 +486,9 @@
       "package": "stdlib",
       "installedVersion": "v1.27.3",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In apache/tika:4.3.0-1-full; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it."
+      "rationale": "In apache/tika:4.3.0-1-full; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -497,9 +497,9 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In postgres:18-alpine; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21)."
+      "rationale": "In postgres:18-alpine; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -508,9 +508,9 @@
       "package": "stdlib",
       "installedVersion": "v1.27.3",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In apache/tika:4.3.0-1-full; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it."
+      "rationale": "In apache/tika:4.3.0-1-full; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -519,9 +519,9 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In postgres:18-alpine; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21)."
+      "rationale": "In postgres:18-alpine; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -530,9 +530,9 @@
       "package": "stdlib",
       "installedVersion": "v1.27.3",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In apache/tika:4.3.0-1-full; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it."
+      "rationale": "In apache/tika:4.3.0-1-full; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -541,9 +541,9 @@
       "package": "stdlib",
       "installedVersion": "v1.27.3",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In apache/tika:4.3.0-1-full; fixed in 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it."
+      "rationale": "In apache/tika:4.3.0-1-full; fixed in 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -552,9 +552,9 @@
       "package": "stdlib",
       "installedVersion": "v1.24.6",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In postgres:18-alpine; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21)."
+      "rationale": "In postgres:18-alpine; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     },
     {
       "kind": "vulnerability",
@@ -563,9 +563,9 @@
       "package": "stdlib",
       "installedVersion": "v1.27.3",
       "owner": "Orbit maintainers",
-      "expiresOn": "2027-01-02",
+      "expiresOn": "2027-01-31",
       "trackingIssue": 2094,
-      "rationale": "In apache/tika:4.3.0-1-full; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it."
+      "rationale": "In apache/tika:4.3.0-1-full; fixed in 1.26.12, 1.27.5 but no rebuilt upstream image yet. Scanned 2026-12-19 in preview pipeline 7814; 7-day exception (owner 94a, 2026-12-19). Rechecked 2026-12-21: upstream not rebuilt; renewed 7 days (owner 9a, 2026-12-21). Rechecked 2026-12-23: Tika moved to 4.3.0-1-full, which still carries it. Extended 2026-12-23 to 2027-01-31: no fixed upstream image yet (owner 113a, 2026-12-23; #2094)."
     }
   ],
   "containerImages": [
