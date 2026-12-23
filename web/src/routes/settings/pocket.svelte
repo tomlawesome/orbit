@@ -10,6 +10,7 @@
   import { TEXT_SIZE_CHOICES } from "$lib/text-size.js";
   import Tiles from "$lib/editing/Tiles.svelte";
   import { agoLong, plural } from "$lib/format.js";
+  import { tourOn } from "$lib/tour/switch.js";
   import { watchTour } from "$lib/tour/watch.js";
   import { alertsSupported, syncAlerts } from "$lib/push/alerts.js";
   import {
@@ -620,7 +621,7 @@
         <PlanetsGroup dialect="pocket" today={view.today} {labelDays} {skyDriver} {planetSize} firstWarningDays={view.user?.firstWarningDays ?? null} onpreview={onpreviewlabeldays} onpick={onpicklabeldays} onpickdriver={onpickskydriver} onpicksize={onpickplanetsize} />
       {/if}
       <!-- Under the packs, where the desk card has it (#1189). -->
-      <button class="st-watch" onclick={watchTour}>↻ watch the tour</button>
+      {#if tourOn()}<button class="st-watch" onclick={watchTour}>↻ watch the tour</button>{/if}
     </section>
 
     <!-- MAIL, three tabs (§20, §22 under 560px; #1509, direction N): the

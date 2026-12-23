@@ -1897,6 +1897,7 @@ chunks:kit:
       tests/unit/tiles-selection-follows-focus.test.mjs
       tests/unit/tiles-tab-stop-follows-value.test.mjs
       tests/unit/tour-add-pocket-due-1760.test.mjs
+      tests/unit/tour-off-1254.test.mjs
       tests/unit/unsaved.test.mjs
       tests/unit/uuid-without-secure-context.test.mjs
       tests/unit/v19-administration-station-seed.test.mjs
