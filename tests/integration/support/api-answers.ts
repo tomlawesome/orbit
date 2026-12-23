@@ -157,6 +157,7 @@ export const PROBES: Probe[] = [
   { name: "page data of a route, HEAD", method: "HEAD", path: "/api/about/__data.json", headers: FETCH },
   { name: "page data of a route, POST", method: "POST", path: "/api/about/__data.json", headers: { ...FETCH, ...OURS, ...JSON_BODY }, body: text("{}") },
   { name: "page data of a route, OPTIONS", method: "OPTIONS", path: "/api/about/__data.json", headers: FETCH },
+  /* No route has the path /api/about.html, so this is the ordinary 404 page, before and after. */
   { name: "page data of a route, the .html spelling", method: "GET", path: "/api/about.html__data.json", headers: FETCH },
   { name: "route data of a route", method: "GET", path: "/api/about/__route.js", headers: SCRIPT },
 ];
@@ -178,7 +179,6 @@ export const LOST_VERSION_HEADER = {
     "page data of a route, HEAD",
     "page data of a route, POST",
     "page data of a route, OPTIONS",
-    "page data of a route, the .html spelling",
   ]),
 };
 
