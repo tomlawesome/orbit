@@ -106,7 +106,7 @@ export async function init() {
   try {
     await mount.start();
   } catch {
-    /* What is wrong has already been logged: by registerNode, with its remedy
+    /* What is wrong is normally logged before this: by registerNode, with its remedy
        (#717), or by the engine's start when the boot module could not be
        loaded. This only has to make the process stop. Left running, the
        Node process kept serving `/` at 200 while every dynamic route

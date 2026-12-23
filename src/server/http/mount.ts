@@ -14,16 +14,15 @@ export { drainUnread, holdBody } from "@/server/http/router";
 export const { handle } = createRouter(routes);
 
 /**
- * Records that the boot module could not be loaded, with the error at the
- * bottom of the chain: its class, its code and its message. A message is
+ * Records that the boot module could not be loaded, with the error
+ * underneath when it names one: its class, its code and its message. A message is
  * otherwise kept out of the log (#1288), because a driver's or a provider's
  * can carry private text. This one is Node's module loader's or our own
  * module's, thrown before anything has been connected to, and without it
  * nobody could tell which file is broken.
  */
 function logBootNotLoaded(error: unknown): void {
-  let cause = error;
-  while (cause instanceof Error && cause.cause !== undefined) cause = cause.cause;
+  const cause = error instanceof Error && error.cause !== undefined ? error.cause : error;
   const message = cause instanceof Error ? cause.message : "";
   log.error({
     event: "application.startup",
@@ -37,9 +36,9 @@ function logBootNotLoaded(error: unknown): void {
 
 /**
  * Boots the engine (`registerNode`, src/server/boot.ts). A rejection is
- * passed on as it is: the shell exits the process on it (#717). By then what
- * went wrong has been logged once: here when the boot module cannot be
- * loaded, by `registerNode` itself for anything after that.
+ * passed on as it is: the shell exits the process on it (#717). A boot module
+ * that cannot be loaded is logged here, once. After that `registerNode` logs
+ * its own failures, except one in the modules it loads before its first line.
  */
 export async function start(): Promise<void> {
   const { registerNode } = await import("@/server/boot").catch((error: unknown) => {
