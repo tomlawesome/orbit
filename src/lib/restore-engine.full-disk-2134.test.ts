@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // #2134 (specification: note-2134-ar1): a restore that ends on a full backups
 // disk. node:fs is passed through, except that (1) renames onto and removals of
@@ -160,6 +160,29 @@ vi.mock("node:fs", async (importOriginal) => {
     fdatasyncSync: syncOf("fdatasyncSync"),
     rmSync: removal("rmSync"),
     unlinkSync: removal("unlinkSync"),
+  };
+  return { ...patched, default: patched };
+});
+// The slow key derivations are most of this file's run time. The same inputs
+// always give the same key, so each is derived once, for real, and the document
+// archive's salt (the only 8 random bytes this code asks for) is the same for
+// every backup here. Callers wipe the key they get: hand out a copy.
+vi.mock("node:crypto", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:crypto")>();
+  const once = <A extends unknown[]>(derive: (...args: A) => Buffer) => {
+    const known = new Map<string, Buffer>();
+    return (...args: A): Buffer => {
+      const inputs = JSON.stringify(args);
+      const key = known.get(inputs) ?? derive(...args);
+      if (!known.has(inputs)) known.set(inputs, Buffer.from(key));
+      return Buffer.from(key);
+    };
+  };
+  const patched = {
+    ...actual,
+    pbkdf2Sync: once(actual.pbkdf2Sync),
+    scryptSync: once(actual.scryptSync as (...args: unknown[]) => Buffer),
+    randomBytes: (size: number): Buffer => (size === 8 ? Buffer.alloc(8, 0x5a) : actual.randomBytes(size)),
   };
   return { ...patched, default: patched };
 });
@@ -395,14 +418,26 @@ function install(): Install {
   return { deployDir, kekFile, docsRoot, adapter, paths, backupDir, restoreRoot: paths.restoreRoot };
 }
 
-let bundleCount = 0;
-/** A real backup bundle (documents under BUNDLE_KEY). Made before a fault is armed. */
-function bundle(): string {
-  bundleCount += 1;
-  const root = join(sandbox, `bundle-source-${bundleCount}`);
+let bundleFolder: string;
+let madeBundle: string;
+beforeAll(() => {
+  bundleFolder = mkdtempSync(join(tmpdir(), "orbit-restore-full-disk-bundle-"));
+  const root = join(bundleFolder, "source");
   buildDocumentTree(root, BUNDLE_KEY, 22);
   const adapter = new FakeAdapter(root, BUNDLE_KEY, 22);
-  return runBackup({ backupDirectory: join(sandbox, `bundle-backups-${bundleCount}`), documentKekHex: LIVE_KEK, adapter, now: new Date("2026-01-01T00:00:00Z") }).finalTarPath;
+  madeBundle = runBackup({ backupDirectory: join(bundleFolder, "backups"), documentKekHex: LIVE_KEK, adapter, now: new Date("2026-01-01T00:00:00Z") }).finalTarPath;
+});
+afterAll(() => rmSync(bundleFolder, { recursive: true, force: true }));
+
+let bundleCount = 0;
+/** This test's own copy of a real backup bundle (documents under BUNDLE_KEY), made once for the file. Taken before a fault is armed. */
+function bundle(): string {
+  bundleCount += 1;
+  const folder = join(sandbox, `bundle-backups-${bundleCount}`);
+  mkdirSync(folder, { mode: 0o700 });
+  const copy = join(folder, basename(madeBundle));
+  copyFileSync(madeBundle, copy);
+  return copy;
 }
 
 const sha256 = (content: Buffer): string => createHash("sha256").update(content).digest("hex");
