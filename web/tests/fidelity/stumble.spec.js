@@ -57,3 +57,64 @@ for (const size of SIZES) {
     });
   });
 }
+
+/*
+ * "try again" (#2149): on a phone it is a filled pill, so its label must stay
+ * readable on the fill, at rest, hovered and focused; on the desk it is a
+ * plain link in the accent colour, like "home", with no fill.
+ */
+const PHONES = [
+  { name: "phone", viewport: { width: 390, height: 664 } },
+  { name: "short wide phone", viewport: { width: 844, height: 390 } },
+];
+
+const readColours = (link) => {
+  const s = getComputedStyle(link);
+  return { color: s.color, background: s.backgroundColor };
+};
+
+const channels = (css) => (css.match(/[\d.]+/g) ?? []).map(Number);
+
+const luminance = ([r, g, b]) => {
+  const lin = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+};
+
+const contrast = ({ color, background }) => {
+  const [a, b] = [luminance(channels(color)), luminance(channels(background))].sort((x, y) => y - x);
+  return (a + 0.05) / (b + 0.05);
+};
+
+for (const phone of PHONES) {
+  test.describe(`the stumble's try again at ${phone.name}`, () => {
+    test.use({ viewport: phone.viewport, hasTouch: true, isMobile: true });
+
+    test("its label is readable on its opaque fill, at rest, hovered and focused", async ({ page }) => {
+      await page.goto(`${APP}/kit/stumble`, { waitUntil: "load" });
+      await page.waitForSelector(".stumble .digit");
+      const again = page.locator("a.again");
+
+      const rest = await again.evaluate(readColours);
+      expect(channels(rest.background)[3] ?? 1).toBe(1);
+      expect(contrast(rest)).toBeGreaterThanOrEqual(4.5);
+
+      await again.hover();
+      await expect.poll(async () => contrast(await again.evaluate(readColours))).toBeGreaterThanOrEqual(4.5);
+      await again.focus();
+      await expect.poll(async () => contrast(await again.evaluate(readColours))).toBeGreaterThanOrEqual(4.5);
+    });
+  });
+}
+
+test.describe("the stumble's try again at desk", () => {
+  test.use({ viewport: { width: 1600, height: 1000 } });
+
+  test("it is a plain accent link with no fill, like home", async ({ page }) => {
+    await page.goto(`${APP}/kit/stumble`, { waitUntil: "load" });
+    await page.waitForSelector(".stumble .digit");
+    const again = await page.locator("a.again").evaluate(readColours);
+    const home = await page.locator("a.home").evaluate(readColours);
+    expect(channels(again.background)[3]).toBe(0);
+    expect(again.color).toBe(home.color);
+  });
+});
