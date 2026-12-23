@@ -29,6 +29,13 @@ export const VARIES = {
   "checkedAt of an /api/admin/health row": "the clock; replaced after a check that it is a time",
   "user ids in /api/admin/users and /api/admin/provider-links": "the test database makes new people for every run; replaced by <user id> after a check that each is a uuid. The names and the order stay",
   "the run's id in an /api/admin/users address": "every address holds the id of the run that made it (api-answers-<id>-<role>@example.invalid); replaced by <run id> after a check of the shape. The role stays",
+  "ids of the fixture's people and household": "the test database makes them for every run; each is swapped for its name (<household>, <second household>, <owner id>, <member id>, <outsider id>, <administrator id>, <disabled person id>, <second owner id>) before it is sent and again where it comes back, in the headers and the body. Any other id that is not one of the three fixed ones makes the probe fail",
+  "the names of the two households": "the fixture ends each with 8 random hex characters (Integration api-answers-<suffix>, Second api-answers-<suffix>); swapped for <household name> and <second household name> wherever they come out, like the ids",
+  "section and item ids in GET /api/workspace": "the test database makes them for every run; replaced by <section id> and <item id> after a check that each is a uuid. The household ids are named, not varied (see the first entry)",
+  "item titles and updatedAt in GET /api/workspace": "a title ends with the run's id (Integration item api-answers-<id>); replaced by <run id> after a check of the shape. updatedAt is the clock: replaced by <time> after a check that it is a time",
+  "today of each household in GET /api/workspace": "the date the test runs; replaced by <date> after a check that it is one",
+  "createdAt of a join request in GET /api/join-requests": "the clock; replaced by <time> after a check that it is a time. The order of the requests stays",
+  "the id of a join request a probe made": "the database makes it; kept from the answer that created it, named <request of the outsider> or <request of the administrator>, and swapped back like the ids above",
 } as const;
 
 const KIB = 1024;
@@ -52,9 +59,11 @@ export type Probe = {
    * `member` is a signed-in household member; `member-write` adds the CSRF token and the Origin a write needs.
    * `admin` and `admin-write` are the same for the fixture's administrator (slice 2).
    */
-  as?: "member" | "member-write" | "admin" | "admin-write";
+  as?: "member" | "member-write" | "admin" | "admin-write" | "owner" | "owner-write" | "outsider" | "outsider-write";
   headers?: Record<string, string>;
   body?: ProbeBody;
+  /** After the answer, keep the value at `from` (a dotted path into its JSON) under the placeholder `name`, for later probes. */
+  keep?: { name: string; from: string };
 };
 
 /** Kit refuses a write with no content type as a form post from elsewhere, before anything here is reached, unless it names this origin. */
@@ -79,8 +88,8 @@ const FIRST_ROUTES = [
 /* ------------------------------------------------- slice 2: administration and settings */
 
 /**
- * One row for each method that web/src/routes/api/admin/**\/+server.js (21 files)
- * and web/src/routes/api/settings/**\/+server.js (8 files) export, so a reader
+ * One row for each method that src/server/http/routes/admin/**\/*.ts (21 files)
+ * and src/server/http/routes/settings/**\/*.ts (8 files) export, so a reader
  * can lay the table beside the files. `[userId]`, `[jobId]` and `[id]` are
  * answered with NOBODY. `good` is a body that passes the route's own schema, so
  * a refusal seen for it is the administrator check and not a complaint about
@@ -159,7 +168,7 @@ export const SETTINGS_ROUTES: Row[] = [
 ];
 
 /** Probes a route has no safe form of, with the reason: the report of what was left out. */
-export const LEFT_OUT = [...ADMIN_ROUTES, ...SETTINGS_ROUTES].flatMap((row) => [
+export const LEFT_OUT: { route: string; probes: string; reason: string }[] = [...ADMIN_ROUTES, ...SETTINGS_ROUTES].flatMap((row) => [
   ...(row.noAdministrator ? [{ route: `${row.method} ${row.path}`, probes: "as an administrator (all)", reason: row.noAdministrator }] : []),
   ...(row.noMalformed ? [{ route: `${row.method} ${row.path}`, probes: "as a member, malformed JSON", reason: row.noMalformed }] : []),
 ]);
@@ -204,6 +213,200 @@ function routeProbes(row: Row, administration: boolean): Probe[] {
   }
   return probes;
 }
+
+
+/* ----------------------------------------------- slice 3: household data (14 routes) */
+
+/** The five who ask each method of the 14 files, in the order of the table of refusals. */
+export const CALLERS = [
+  { key: "out", label: "signed out" },
+  { key: "owner", label: "as the owner" },
+  { key: "member", label: "as a member" },
+  { key: "outsider", label: "as an outsider" },
+  { key: "admin", label: "as an administrator" },
+] as const;
+export type CallerKey = (typeof CALLERS)[number]["key"];
+
+/** The fixture's real values, and the name each goes by in a probe and in the recording. */
+export const PLACEHOLDERS = {
+  household: "<household>",
+  owner: "<owner id>",
+  member: "<member id>",
+  outsider: "<outsider id>",
+  admin: "<administrator id>",
+  disabled: "<disabled person id>",
+  secondOwner: "<second owner id>",
+  secondHousehold: "<second household>",
+  householdName: "<household name>",
+  secondHouseholdName: "<second household name>",
+  outsiderRequest: "<request of the outsider>",
+  adminRequest: "<request of the administrator>",
+} as const;
+
+/** A body the route refuses after its access check, and what to call it in the probe's name. */
+type Refused = { what: string; text: string };
+
+/**
+ * One row for each method of web/src/routes/api/{workspace,preferences,push,imap-inbox,join-requests}/**\/+server.js
+ * and web/src/routes/api/households/[householdId]/{invitations,join-requests,lifecycle,members}/+server.js
+ * (14 files), so a reader can lay the table beside them. `[householdId]` is
+ * answered with <household>; `[receiptId]`, `[attachmentId]` and `[requestId]`
+ * with NOBODY. Every row is asked by the five callers, with each body it
+ * refuses, and then as the owner with malformed JSON and with no CSRF token.
+ * A row whose body would let a caller act says in `sequenced` which callers are
+ * asked later, in SEQUENCE, where the order is the point.
+ */
+type HouseholdRow = {
+  file: string;
+  route: string;
+  method: string;
+  query?: string;
+  /** Bodies sent, each refused after the access check or changing nothing. None: the route reads no body. */
+  bodies?: Refused[];
+  /** Callers that this row leaves to SEQUENCE, with why. */
+  sequenced?: Partial<Record<CallerKey, string>>;
+};
+
+const NO_SUCH_SECTION = '{"type":"sections.replace","householdId":"<household>","sections":[{"id":"s1","name":"Home","icon":"home","accent":"sage","visible":true}],"moveItemsTo":"nowhere"}';
+const DRY_RUN = '{"type":"household.update","householdId":"<household>","name":"A system","timezone":"Europe/London","currency":"GBP","dryRun":true}';
+const NOT_A_SUBSCRIPTION = '{"endpoint":"not a url"}';
+const ABOUT_NOBODY = `{"userId":"${NOBODY}"}`;
+
+export const HOUSEHOLD_ROUTES: HouseholdRow[] = [
+  { file: "workspace/+server.js", route: "/api/workspace", method: "GET" },
+  { file: "workspace/commands/+server.js", route: "/api/workspace/commands", method: "POST", bodies: [
+    { what: "a command it refuses", text: NO_SUCH_SECTION },
+    { what: "a dry run", text: DRY_RUN },
+  ] },
+  { file: "preferences/+server.js", route: "/api/preferences", method: "PUT", bodies: [{ what: "a body it refuses", text: '{"theme":"nonsense"}' }] },
+  { file: "push/config/+server.js", route: "/api/push/config", method: "GET" },
+  { file: "push/subscriptions/+server.js", route: "/api/push/subscriptions", method: "POST", bodies: [{ what: "a body it refuses", text: NOT_A_SUBSCRIPTION }] },
+  { file: "push/subscriptions/+server.js", route: "/api/push/subscriptions", method: "DELETE", bodies: [{ what: "a body it refuses", text: NOT_A_SUBSCRIPTION }] },
+  { file: "imap-inbox/+server.js", route: "/api/imap-inbox", method: "GET" },
+  { file: "imap-inbox/[receiptId]/+server.js", route: "/api/imap-inbox/[receiptId]", method: "GET", query: "?householdId=<household>" },
+  { file: "imap-inbox/[receiptId]/+server.js", route: "/api/imap-inbox/[receiptId]", method: "PUT", bodies: [{ what: "a receipt that is not there", text: '{"householdId":"<household>"}' }] },
+  { file: "imap-inbox/[receiptId]/+server.js", route: "/api/imap-inbox/[receiptId]", method: "DELETE" },
+  { file: "imap-inbox/[receiptId]/attachments/[attachmentId]/preview/+server.js", route: "/api/imap-inbox/[receiptId]/attachments/[attachmentId]/preview", method: "GET" },
+  { file: "join-requests/+server.js", route: "/api/join-requests", method: "GET" },
+  { file: "join-requests/[requestId]/+server.js", route: "/api/join-requests/[requestId]", method: "POST", bodies: [{ what: "a request that is not there", text: '{"action":"decline"}' }] },
+  { file: "households/[householdId]/join-requests/+server.js", route: "/api/households/[householdId]/join-requests", method: "POST", sequenced: {
+    outsider: "asking makes a join request",
+    admin: "asking makes a join request",
+  } },
+  { file: "households/[householdId]/invitations/+server.js", route: "/api/households/[householdId]/invitations", method: "GET" },
+  { file: "households/[householdId]/invitations/+server.js", route: "/api/households/[householdId]/invitations", method: "POST", bodies: [{ what: "an address it refuses", text: '{"email":"not an address"}' }] },
+  { file: "households/[householdId]/invitations/+server.js", route: "/api/households/[householdId]/invitations", method: "DELETE", bodies: [{ what: "an invitation that is not there", text: `{"invitationId":"${NOBODY}"}` }] },
+  { file: "households/[householdId]/members/+server.js", route: "/api/households/[householdId]/members", method: "GET" },
+  { file: "households/[householdId]/members/+server.js", route: "/api/households/[householdId]/members", method: "POST", bodies: [{ what: "a person who is not there", text: ABOUT_NOBODY }] },
+  { file: "households/[householdId]/members/+server.js", route: "/api/households/[householdId]/members", method: "DELETE", bodies: [{ what: "the owner", text: '{"userId":"<owner id>"}' }] },
+  { file: "households/[householdId]/members/+server.js", route: "/api/households/[householdId]/members", method: "PATCH", bodies: [{ what: "a person who is not a member", text: ABOUT_NOBODY }] },
+  { file: "households/[householdId]/lifecycle/+server.js", route: "/api/households/[householdId]/lifecycle", method: "POST", bodies: [
+    { what: "delete, a name that is wrong", text: '{"action":"delete","confirmation":"not the name"}' },
+    { what: "restore, nothing is deleted", text: '{"action":"restore"}' },
+    { what: "hard_delete, a name that is wrong", text: '{"action":"hard_delete","confirmation":"not the name"}' },
+  ] },
+];
+
+/** What the table has no safe probe of, with the reason: the report of what was left out. */
+export const HOUSEHOLD_LEFT_OUT = [
+  { route: "POST /api/workspace/commands", probes: "as the owner and as an administrator, a command that would go through", reason: "it changes the household every later probe reads; the dry run asks the same access question and writes nothing" },
+  { route: "POST /api/households/[householdId]/invitations", probes: "as the owner and as an administrator, an address it accepts", reason: "it sends an invitation mail" },
+  { route: "DELETE /api/households/[householdId]/invitations", probes: "as the owner and as an administrator, an open invitation", reason: "there is none, and making one sends mail" },
+  { route: "POST /api/households/[householdId]/members", probes: "as the owner and as an administrator, a person who exists", reason: "it adds a member to the household" },
+  { route: "DELETE /api/households/[householdId]/members", probes: "a member who is not the owner, and a person leaving", reason: "it removes a member; the fixture has no second member to remove, and a person leaving is the member every later probe uses" },
+  { route: "PATCH /api/households/[householdId]/members", probes: "as the owner and as an administrator, a member who is not the owner", reason: "it moves the ownership every later probe relies on" },
+  { route: "POST /api/households/[householdId]/lifecycle", probes: "as the owner and as an administrator, the household's real name; restore of a deleted one", reason: "it schedules or carries out the household's deletion. The real name also varies with the run, and the refusals it would give a member and an outsider are the ones the wrong-name probes already show" },
+  { route: "PUT /api/imap-inbox/[receiptId]", probes: "a receipt that exists", reason: "the fixture holds none, and one needs a mail server" },
+  { route: "DELETE /api/imap-inbox/[receiptId], GET /api/imap-inbox/[receiptId], GET .../preview", probes: "a receipt that exists", reason: "the fixture holds none" },
+  { route: "POST /api/join-requests/[requestId]", probes: "approve", reason: "it adds a member to the household; decline is used, which closes the request and adds nobody" },
+  { route: "POST /api/push/subscriptions", probes: "a good subscription as the member, the outsider and the administrator, apart from the one conflict probe", reason: "it stores a subscription; SEQUENCE has the owner's, then the others refused, then it is revoked" },
+];
+
+LEFT_OUT.push(...HOUSEHOLD_LEFT_OUT);
+
+const householdPath = (route: string): string => route.replace("[householdId]", PLACEHOLDERS.household).replace(/\[(?:receiptId|attachmentId|requestId)\]/gu, NOBODY);
+
+export function householdProbes(row: HouseholdRow): Probe[] {
+  const { route, method } = row;
+  const url = `${householdPath(route)}${row.query ?? ""}`;
+  const probes: Probe[] = [];
+  const asking = (who: CallerKey, write: boolean): Pick<Probe, "as"> => (who === "out" ? {} : { as: write ? (`${who}-write` as Probe["as"]) : (who as Probe["as"]) });
+  if (method === "GET") {
+    for (const caller of CALLERS) probes.push({ name: `${method} ${route}${row.query ?? ""}, ${caller.label}`, method, path: url, ...asking(caller.key, false) });
+    return probes;
+  }
+  const bodies: (Refused | undefined)[] = row.bodies ?? [undefined];
+  const send = (body: Refused | undefined): Pick<Probe, "headers" | "body"> => (body === undefined ? { headers: OURS } : { headers: JSON_BODY, body: text(body.text) });
+  for (const body of bodies) {
+    for (const caller of CALLERS) {
+      if (row.sequenced?.[caller.key]) continue;
+      probes.push({ name: `${method} ${route}, ${caller.label}${body ? `, ${body.what}` : ""}`, method, path: url, ...asking(caller.key, true), ...send(body) });
+    }
+  }
+  probes.push({ name: `${method} ${route}, as the owner, malformed JSON`, method, path: url, as: "owner-write", headers: JSON_BODY, body: text('{"action":') });
+  probes.push({ name: `${method} ${route}, as the owner, no CSRF token`, method, path: url, as: "owner", ...send(bodies[0]) });
+  return probes;
+}
+
+/**
+ * The probes that change what a later one sees, in the order they run, last of
+ * all. Each is the last to touch what it touches, or the order is what it shows.
+ */
+const asJson = (as: Probe["as"], name: string, method: string, path: string, body?: string, keep?: Probe["keep"]): Probe => ({
+  name,
+  method,
+  path,
+  ...(as ? { as } : {}),
+  ...(body === undefined ? { headers: OURS } : { headers: JSON_BODY, body: text(body) }),
+  ...(keep ? { keep } : {}),
+});
+const REQUESTS = "/api/households/<household>/join-requests";
+const DECIDE_A = `/api/join-requests/${PLACEHOLDERS.outsiderRequest}`;
+const DECIDE_B = `/api/join-requests/${PLACEHOLDERS.adminRequest}`;
+const DECLINE = '{"action":"decline"}';
+const SUBSCRIPTION = '{"endpoint":"https://push.example.invalid/endpoint-1","keys":{"p256dh":"placeholder-not-a-key","auth":"placeholder-not-an-auth"}}';
+const UNSUBSCRIBE = '{"endpoint":"https://push.example.invalid/endpoint-1"}';
+const SOME_THEME = '{"theme":"dawn"}';
+
+export const SEQUENCE: Probe[] = [
+  /* Join requests: the outsider and the administrator each ask to join; the outsider asks twice (the second is the same request). */
+  asJson("outsider-write", "POST /api/households/[householdId]/join-requests, as an outsider", "POST", REQUESTS, undefined, { name: PLACEHOLDERS.outsiderRequest, from: "request.id" }),
+  asJson("outsider-write", "POST /api/households/[householdId]/join-requests, as an outsider, again", "POST", REQUESTS),
+  asJson("admin-write", "POST /api/households/[householdId]/join-requests, as an administrator", "POST", REQUESTS, undefined, { name: PLACEHOLDERS.adminRequest, from: "request.id" }),
+  /* Who can see them. */
+  asJson("owner", "GET /api/join-requests, as the owner, two requests open", "GET", "/api/join-requests"),
+  asJson("member", "GET /api/join-requests, as a member, two requests open", "GET", "/api/join-requests"),
+  asJson("outsider", "GET /api/join-requests, as an outsider, two requests open", "GET", "/api/join-requests"),
+  asJson("admin", "GET /api/join-requests, as an administrator, two requests open", "GET", "/api/join-requests"),
+  /* Who can decide one: only refusals first. */
+  asJson(undefined, "POST /api/join-requests/[requestId], signed out, the outsider's request", "POST", DECIDE_A, DECLINE),
+  asJson("member-write", "POST /api/join-requests/[requestId], as a member, the outsider's request", "POST", DECIDE_A, DECLINE),
+  asJson("outsider-write", "POST /api/join-requests/[requestId], as an outsider, their own request", "POST", DECIDE_A, DECLINE),
+  asJson("outsider-write", "POST /api/join-requests/[requestId], as an outsider, the administrator's request", "POST", DECIDE_B, DECLINE),
+  asJson("owner", "POST /api/join-requests/[requestId], as the owner, no CSRF token, the outsider's request", "POST", DECIDE_A, DECLINE),
+  asJson("owner-write", "POST /api/join-requests/[requestId], as the owner, a body it refuses", "POST", DECIDE_A, '{"action":"nothing"}'),
+  /* Then the two who may decide do: the owner declines the administrator's, the administrator the outsider's. */
+  asJson("owner-write", "POST /api/join-requests/[requestId], as the owner, declines the administrator's request", "POST", DECIDE_B, DECLINE),
+  asJson("admin-write", "POST /api/join-requests/[requestId], as an administrator, declines the outsider's request", "POST", DECIDE_A, DECLINE),
+  /* A request that is closed is told as closed to anyone signed in, before they are told whether they could have decided it. */
+  asJson("member-write", "POST /api/join-requests/[requestId], as a member, a request already decided", "POST", DECIDE_A, DECLINE),
+  asJson("owner", "GET /api/join-requests, as the owner, both decided", "GET", "/api/join-requests"),
+
+  /* Push: an endpoint belongs to the first account that registered it. */
+  asJson("owner-write", "POST /api/push/subscriptions, as the owner, a good subscription", "POST", "/api/push/subscriptions", SUBSCRIPTION),
+  asJson("member-write", "POST /api/push/subscriptions, as a member, the owner's endpoint", "POST", "/api/push/subscriptions", SUBSCRIPTION),
+  asJson("outsider-write", "POST /api/push/subscriptions, as an outsider, the owner's endpoint", "POST", "/api/push/subscriptions", SUBSCRIPTION),
+  asJson("admin-write", "POST /api/push/subscriptions, as an administrator, the owner's endpoint", "POST", "/api/push/subscriptions", SUBSCRIPTION),
+  asJson("outsider-write", "DELETE /api/push/subscriptions, as an outsider, the owner's endpoint", "DELETE", "/api/push/subscriptions", UNSUBSCRIBE),
+  asJson("member-write", "POST /api/push/subscriptions, as a member, the owner's endpoint, after an outsider's DELETE", "POST", "/api/push/subscriptions", SUBSCRIPTION),
+  asJson("owner-write", "DELETE /api/push/subscriptions, as the owner, their own endpoint", "DELETE", "/api/push/subscriptions", UNSUBSCRIBE),
+
+  /* Preferences: each signed-in caller saves their own, last of all. */
+  asJson("owner-write", "PUT /api/preferences, as the owner, a theme", "PUT", "/api/preferences", SOME_THEME),
+  asJson("member-write", "PUT /api/preferences, as a member, a theme", "PUT", "/api/preferences", SOME_THEME),
+  asJson("outsider-write", "PUT /api/preferences, as an outsider, a theme", "PUT", "/api/preferences", SOME_THEME),
+  asJson("admin-write", "PUT /api/preferences, as an administrator, a theme", "PUT", "/api/preferences", SOME_THEME),
+];
 
 export const PROBES: Probe[] = [
   /* Each route of the first slice, signed out and signed in. */
@@ -301,6 +504,10 @@ export const PROBES: Probe[] = [
   /* Slice 2: every method of the administration and settings routes. */
   ...ADMIN_ROUTES.flatMap((row) => routeProbes(row, true)),
   ...SETTINGS_ROUTES.flatMap((row) => routeProbes(row, false)),
+
+  /* Slice 3: every method of 14 household-data routes, asked by five callers; then what changes state, last. */
+  ...HOUSEHOLD_ROUTES.flatMap(householdProbes),
+  ...SEQUENCE,
 ];
 
 /**
@@ -358,16 +565,39 @@ function send(origin: string, agent: http.Agent, probe: { method: string; path: 
   });
 }
 
-/** The fixture's two signed-in people. */
-export type Sessions = { member: Session; admin?: Session };
+/**
+ * The fixture's signed-in people. `names` maps each placeholder of PLACEHOLDERS
+ * to the real value it stands for; a probe that `keep`s a value adds its own.
+ */
+export type Sessions = { member: Session; admin?: Session; owner?: Session; outsider?: Session; names?: Record<string, string> };
+
+type Who = "member" | "admin" | "owner" | "outsider";
+
+/** The real value goes in where a probe holds a placeholder; one with no value yet is a mistake in the order. */
+function named(value: string, names: Record<string, string>, where: string): string {
+  let out = value;
+  for (const [placeholder, real] of Object.entries(names)) out = out.replaceAll(placeholder, real);
+  const left = Object.values(PLACEHOLDERS).find((placeholder) => out.includes(placeholder));
+  if (left) throw new Error(`${where} holds ${left}, which no value stands for yet`);
+  return out;
+}
+
+/** The placeholder goes back in wherever the real value came out, whatever its case. */
+function unnamed(value: string, names: Record<string, string>): string {
+  let out = value;
+  for (const [placeholder, real] of Object.entries(names)) out = out.replace(new RegExp(real, "giu"), placeholder);
+  return out;
+}
 
 function headersFor(probe: Probe, origin: string, sessions: Sessions): Record<string, string> {
-  const own = Object.fromEntries(Object.entries(probe.headers ?? {}).map(([name, value]) => [name, value.replace("<origin>", origin)]));
+  const names = sessions.names ?? {};
+  const own = Object.fromEntries(Object.entries(probe.headers ?? {}).map(([name, value]) => [name, named(value.replace("<origin>", origin), names, `probe "${probe.name}"`)]));
   if (!probe.as) return own;
-  const who = probe.as.startsWith("admin") ? sessions.admin : sessions.member;
+  const kind = probe.as.replace(/-write$/u, "") as Who;
+  const who = sessions[kind];
   if (!who) throw new Error(`probe "${probe.name}" needs the ${probe.as} session`);
   const signedIn = Object.fromEntries(Object.entries(who.headers).map(([name, value]) => [name.toLowerCase(), value]));
-  if (probe.as === "member" || probe.as === "admin") return { cookie: signedIn.cookie, origin, ...own };
+  if (!probe.as.endsWith("-write")) return { cookie: signedIn.cookie, origin, ...own };
   return { ...signedIn, origin, ...own };
 }
 
@@ -383,6 +613,29 @@ function replaced(value: unknown, shape: RegExp, by: string, where: string): str
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const RUN_ADDRESS = /^api-answers-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-([a-z-]+@example\.invalid)$/u;
+
+const ITEM_TITLE = /^((?:Second integration|Integration) item api-answers-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+const DATE = /^\d{4}-\d\d-\d\d$/u;
+
+type WorkspaceBody = {
+  households: { today: string; sections: { id: string }[]; items: { id: string; sectionId: string; title: string; updatedAt: string }[] }[];
+};
+
+/** What GET /api/workspace holds that the test database makes new for every run. The household ids are named by the caller, not here. */
+function settledWorkspace(workspace: WorkspaceBody): void {
+  for (const household of workspace.households) {
+    household.today = replaced(household.today, DATE, "<date>", "a household's today");
+    for (const section of household.sections) section.id = replaced(section.id, UUID, "<section id>", "a section id");
+    for (const item of household.items) {
+      item.id = replaced(item.id, UUID, "<item id>", "an item id");
+      item.sectionId = replaced(item.sectionId, UUID, "<section id>", "an item's section id");
+      const prefix = ITEM_TITLE.exec(item.title)?.[1];
+      if (prefix === undefined) throw new Error(`an item title is not one the fixture made: ${JSON.stringify(item.title)}`);
+      item.title = `${prefix}<run id>`;
+      item.updatedAt = replaced(item.updatedAt, TIME, "<time>", "an item's updatedAt");
+    }
+  }
+}
 
 /** The row's time of an administrator's settings answer, when it is not null. */
 function settledUpdatedAt(row: { updatedAt?: unknown }, where: string): void {
@@ -413,6 +666,10 @@ function settledJson(path: string, body: string): string {
       if (role === undefined) throw new Error(`a user's address is not one the test made: ${JSON.stringify(user.email)}`);
       user.email = `api-answers-<run id>-${role}`;
     }
+  } else if (path === "/api/join-requests" && Array.isArray(value.requests)) {
+    for (const request of value.requests) request.createdAt = replaced(request.createdAt, TIME, "<time>", "a join request's createdAt");
+  } else if (path === "/api/workspace" && value.workspace) {
+    settledWorkspace(value.workspace);
   } else if (path === "/api/health" && "timestamp" in value) value.timestamp = replaced(value.timestamp, TIME, "<time>", "health timestamp");
   else if (path === "/api/system-status" && value.status) {
     for (const row of value.status.services) if ("observedAt" in row) row.observedAt = replaced(row.observedAt, TIME, "<time>", `${row.service} observedAt`);
@@ -441,7 +698,7 @@ function pageText(html: string): string {
 
 export type Answer = { status: number; headers: Record<string, string | string[]>; body: string; next?: string };
 
-function settle(probe: Probe, raw: Raw, origin: string): Answer {
+function settle(probe: Probe, raw: Raw, origin: string, names: Record<string, string>): Answer {
   const headers: Record<string, string | string[]> = {};
   const isPage = String(raw.headers["content-type"] ?? "").startsWith("text/html");
   const about = /^\/api\/(?:%61|a)bout$/u.test(probe.path) && raw.status === 200;
@@ -456,10 +713,23 @@ function settle(probe: Probe, raw: Raw, origin: string): Answer {
     if (isPage && name === "content-length") value = "<length>";
     if (about && name === "content-length") value = replaced(value, /^\d+$/u, "<length>", "about content-length");
     if (name === "content-security-policy") value = String(value).replace(/'nonce-[^']+'/gu, "'nonce-<nonce>'").replace(/'sha256-[^']+'/gu, "'sha256-<hash>'");
-    headers[name] = typeof value === "string" ? value.replaceAll(origin, "<origin>") : value.map((one) => one.replaceAll(origin, "<origin>"));
+    const swap = (one: string): string => unnamed(one.replaceAll(origin, "<origin>"), names);
+    headers[name] = typeof value === "string" ? swap(value) : value.map(swap);
   }
-  const body = isPage ? pageText(raw.body) : settledJson(probe.path, raw.body);
-  return { status: raw.status, headers, body: body.replaceAll(origin, "<origin>"), ...(raw.next === undefined ? {} : { next: raw.next }) };
+  const body = isPage ? pageText(raw.body) : unnamed(settledJson(probe.path, raw.body), names);
+  const answer: Answer = { status: raw.status, headers, body: body.replaceAll(origin, "<origin>"), ...(raw.next === undefined ? {} : { next: raw.next }) };
+  assertNoStrayId(probe, answer);
+  return answer;
+}
+
+/** The only ids that may stay in a recording: the three that are the same in every run. Any other is a real one that was not named. */
+const FIXED_IDS = new Set(["00000000-0000-0000-0000-000000000000", "00000000-0000-4000-8000-000000000001", "ffffffff-ffff-ffff-ffff-ffffffffffff"]);
+export function strayIds(answer: Answer): string[] {
+  return (JSON.stringify(answer).match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu) ?? []).filter((id) => !FIXED_IDS.has(id.toLowerCase()));
+}
+function assertNoStrayId(probe: Probe, answer: Answer): void {
+  const stray = strayIds(answer);
+  if (stray.length) throw new Error(`probe "${probe.name}": the answer holds an id nothing names: ${stray.join(", ")}`);
 }
 
 /* --------------------------------------------------------------------- runs */
@@ -479,7 +749,9 @@ const DROPPED: Answer = { status: 0, headers: {}, body: "<no answer: the server 
 export async function ask(origin: string, probe: Probe, sessions: Sessions): Promise<Answer> {
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
   try {
-    const raw: Raw | undefined = await send(origin, agent, { method: probe.method, path: probe.path, headers: headersFor(probe, origin, sessions), body: probe.body }).catch((error: NodeJS.ErrnoException) => {
+    const names = sessions.names ?? {};
+    const body = probe.body?.text === undefined ? probe.body : { ...probe.body, text: named(probe.body.text, names, `probe "${probe.name}"`) };
+    const raw: Raw | undefined = await send(origin, agent, { method: probe.method, path: named(probe.path, names, `probe "${probe.name}"`), headers: headersFor(probe, origin, sessions), body }).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ECONNRESET" || error.code === "EPIPE") return undefined;
       throw error;
     });
@@ -488,7 +760,12 @@ export async function ask(origin: string, probe: Probe, sessions: Sessions): Pro
       const next = await send(origin, agent, { method: "GET", path: "/api/health", headers: {} });
       raw.next = `${next.reused ? "the same" : "a new"} connection answers ${next.status}`;
     }
-    return settle(probe, raw, origin);
+    if (probe.keep) {
+      const kept = probe.keep.from.split(".").reduce<unknown>((value, key) => (typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined), JSON.parse(raw.body));
+      if (typeof kept !== "string" || !UUID.test(kept) || !sessions.names) throw new Error(`nothing to keep as ${probe.keep.name}: ${raw.body.slice(0, 200)}`);
+      sessions.names[probe.keep.name] = kept;
+    }
+    return settle(probe, raw, origin, names);
   } catch (error) {
     throw new Error(`probe "${probe.name}": ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   } finally {
