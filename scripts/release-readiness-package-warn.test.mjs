@@ -271,7 +271,7 @@ function readinessWith(dir, target) {
     // the source tree that ran both kinds, nothing rejected or unread.
     slowGates: async () => {
       const pipeline = { id: 500, url: "https://gitlab.example.test/ai/orbit/-/pipelines/500", sha: "0".repeat(40) };
-      // #2128: the fast gates are the node chunk jobs and fast_coverage.
+      // #2128: the fast gate is fast_coverage (the chunks run in a child pipeline).
       const jobs = ["screens_chromium", "smoke", ...FAST_GATES].map((job) => ({ job, status: "success" }));
       return { browser: { pipeline, match: "exact", unreachable: [], jobs }, fast: { pipeline, jobs }, rejected: null, unread: null };
     },

@@ -455,6 +455,8 @@ timeout on this one case rather than a global raise.
 - 2026-11-04 · aa7202d3 (#1612 lower-layer tests, none near CI scripts) · local full `pnpm exec vitest run`, loaded host · timed out at 60s (75 s); passed alone afterwards. First sighting.
 - 2026-11-11 · fix/1810-mediums (batch-a 0a7cf63b + #1810 mail-in sender fixes, nowhere near CI scripts) · local `scripts/test-backend.sh` fast gate, shared host · "Test timed out in 60000ms"; the file passed alone on the rerun (with its pair, 64/64). Second sighting.
 - 2026-12-12 · chore/batch-b-cut-2 on e46f53ece (the joined batch-b cut) · local `vitest run` of this file with `handoff-job.test.mjs`, load average 55 to 60 · "Test timed out in 60000ms" on this case (101 s) and on "runs the matrix when a trigger path changed since the newest stable tag" (68 s); no assertion failed. Each case that builds a repository took 17 to 51 s and the one that builds none took 0.1 s: every commit in the test's throwaway repository runs this host's commit hook. Third sighting: #1990 (T-H1).
+- 2026-12-22 · 2ebf29d77 (#2128 step 3, nowhere near this file) · local, 16 files with `--maxWorkers=1`, a second run beside it · "Test timed out in 60000ms" on this case and on "accepts v0.3.12's manifest" (#2113 note 86732); no assertion failed. The file passed on a rerun of the same commit.
+- 2026-12-22 · fddf5b734 (#2128 step 3, nowhere near this file) · local, 70 files with `--maxWorkers=1`, load average 25 to 50 · eight cases timed out at 60s; the file alone straight after still timed out on this case and on "runs the matrix when a trigger path changed since the newest stable tag" (79 passed). With `--testTimeout=600000`, for that run only, all passed on the same commit: time only, #1990 (T-H1).
 
 ## sidecar-pins-sync-guard test, 5s timeout (host)
 
@@ -1052,7 +1054,8 @@ timeout on this one case rather than a global raise.
 
 ## tests/e2e/v19-membership.spec.ts:139 "a newcomer sees the labelled sky, asks, is approved, and enters the system" — desktop-chromium
 
-- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / smoke (job 70994, retried as job 71162, green) · flaky: `.card` never became visible within 5000ms; passed on the in-job retry. First sighting.
+- 2026-11-28 · dev 69afd2fcb · nightly pipeline 5817 / smoke (job 70994, retried as job 71162, green) · flaky: `.card` never became visible within 5000ms; passed on the in-job retry (the administration screen). First sighting.
+- 2026-12-23 · local, test/2131 ports on 76666015b · one run of 36 at load average about 17 · another step: the household's label was not on the newcomer's sky within 5000ms. The page's own read of `/api/workspace` took 5.9 s and the label is drawn from its answer; it then appears without a reload. Fixed in this commit: the test waits for home to say it is drawn, and for the second read after asking to join.
 
 ## web/tests/rig/v19-feedback-recovery.spec.js:309 "a save on /create that cannot reach Orbit is announced, and the act can be repeated by keyboard" — rig-webkit-desktop
 
@@ -1226,6 +1229,7 @@ timeout on this one case rather than a global raise.
 - 2026-12-06 · !1564 · fast_checks (job 78984) · hit its 10-minute limit inside svelte-check (SIGTERM). Retried as job 79085. Evidence for the 24a condition on #2039 (limits reassessed if tests keep failing under them). First sighting.
 - 2026-12-19 · preview push e05113d94 · pipeline 7825 / fast_checks (job 93464) · hit its 10-minute limit inside svelte-check (SIGTERM) on a busy runner; the same check took 333 s in preview pipeline 7814 on near-identical code. Retried as job 93745. Second sighting.
 - 2026-12-22 · preview push 8064453ff · pipeline 8139 / fast_checks (job 97312, retried as 97376) · hit its 10-minute limit inside svelte-check (SIGTERM) on a crowded runner (load 38 to 45 on 32 cores); the same tree took 283 s in job 96327. Third sighting: the limit is due the reassessment #2039 asked for.
+- Limit raised to 20 minutes on 2026-12-23 (#2127).
 
 ## tests/unit/pocket-inbox.test.mjs "review & amend"
 
@@ -1355,6 +1359,14 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-22 · !1636 8e9da234a · pipeline 8083 / launcher_install_compat (job 96207, retried as 96490) · the install stopped at "OIDC provider is unavailable". Same symptom as TestLive_InstallPortConflictFailsCleanly, above (2026-10-31). First sighting for this test.
 
+## scripts/test-e2e-local.test.mjs "teardown removes everything the run created (#1241) > gives two runs at the same commit different tags (#1241, #1275)", `/tmp` full (host)
+
+- 2026-12-22 · 2ebf29d77 (#2128 step 3) · local, 16 files with `--maxWorkers=1`, a second run beside it · `ENOSPC: no space left on device` copying `.gitlab-ci.yml` into the test's temporary folder: `/tmp` on the shared host is held in memory and was full. Passed on a rerun of the same commit. First sighting.
+
 ## tests/e2e/local-sign-in.spec.ts:163 "and the password signs them back in" — desktop-chromium (`smoke_local_only`)
 
 - 2026-12-22 · preview push 8064453ff · pipeline 8139 / smoke_local_only (job 97330, retried as 97560) · `#idemail` not found within the default 5 s at :172; the page still showed the "Sign in" button it draws before the server's first answer, with no error state, and the sign-in page tests after it passed. The slow step was not found. First sighting. Job 90503 (dev, pipeline 7567) failed the same way one test earlier, waiting for `#idname` at :91.
+
+## scripts/test-backend-shard-1933.test.mjs "shard 1/5 runs the node --test guards", 10 s setup limit (host)
+
+- 2026-12-22 · 3230e00fd (#2128 step 3) · local, 78 files with `--maxWorkers=3`, load average up to 30 · `Hook timed out in 10000ms`; no assertion failed. Passed alone straight after on the same commit. First sighting.

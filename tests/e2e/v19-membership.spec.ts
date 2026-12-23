@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { cleanupHousehold, householdRegister, sessionHeaders } from "./support/households";
 import { claimInstanceAsAdministrator } from "./support/bootstrap";
+import { homeIsLive } from "./support/keyboard";
 import { workerAccount } from "./support/worker-identity";
 import { resetDatabaseBetweenSpecFiles } from "./support/database";
 import { signIn } from "./support/signed-in";
@@ -155,13 +156,19 @@ test("a newcomer sees the labelled sky, asks, is approved, and enters the system
   await arriveAdrift(page, browser, workerAccount("outsider"));
   await expect(page.getByRole("heading", { name: "you’re adrift" })).toBeVisible();
   await expect(page.locator(".dialwrap")).toHaveCount(0);
+  /* The server sends the words above; the labels are drawn once the page's
+     own read of the households is back, and home says so when they are. */
+  await homeIsLive(page);
   const target = page.locator(".minisys", { hasText: HOUSEHOLD.toUpperCase() });
   await expect(target).toBeVisible();
 
   /* The label is the surface; the question is the dialogue. */
   await target.click();
   await expect(page.getByRole("heading", { name: `Request to join ${HOUSEHOLD} system?` })).toBeVisible();
+  /* Home reads the households again before it draws the waiting mark. */
+  const readAgain = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/workspace");
   await page.locator(".askcard").getByRole("button", { name: "request to join" }).click();
+  await readAgain;
   await expect(target.locator("text=ASKED TO JOIN · WAITING")).toBeVisible();
 
   /* Asking again does nothing — the pending state absorbs the tap. */

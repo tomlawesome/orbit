@@ -8,8 +8,7 @@
  *   classify      node scripts/ci/reuse-lookup.mjs .orbit-reuse/reuse.env
  *                 the jobs keyed on the source alone -- fast_coverage, fast_checks,
  *                 rig_chromium, rig_firefox, rig_webkit, rig_webkit_phone, film_webkit,
- *                 screens_chromium, and every chunk job in ci/chunks-manifest.yml
- *                 (#2128; removed when the step-3 plan job decides).
+ *                 screens_chromium.
  *   build_image   node scripts/ci/reuse-lookup.mjs .orbit-reuse/reuse.env \
  *                   --artefact image --out .orbit-reuse/image.env
  *                 the six jobs keyed on the image, whose key exists only once
@@ -68,12 +67,10 @@
 import { appendFileSync, readFileSync } from "node:fs";
 
 import {
-  CHUNKS_MANIFEST,
   REUSE_PREFIX,
   compositeKey,
   inputsVariable,
   jobsOnArtefact,
-  readChunkNames,
   readConfig,
   shardNames,
   sourceVariable,
@@ -360,24 +357,12 @@ export async function run({
   envFile,
   artefact = "",
   outFile,
-  manifest = CHUNKS_MANIFEST,
   now = Date.now(),
   log = console.log,
   fetchImpl = fetch,
 } = {}) {
   const config = readConfig();
   const candidates = jobsOnArtefact(config, artefact).flatMap((job) => shardNames(config, job));
-  // Every chunk job in ci/chunks-manifest.yml is a source-keyed candidate too,
-  // read from the manifest so no list of names can drift; classify keyed them
-  // (job-inputs.mjs). This rule is removed when the step-3 plan job decides
-  // which chunks run (#2128). An unreadable manifest means every chunk runs.
-  if (!artefact) {
-    try {
-      for (const name of readChunkNames(manifest)) if (!candidates.includes(name)) candidates.push(name);
-    } catch (error) {
-      log(`the chunk manifest could not be read (${error.message}): every chunk job runs`);
-    }
-  }
   const destination = outFile ?? envFile;
   const declared = parseEnvFile(envFile ? readFileSync(envFile, "utf8") : "");
 

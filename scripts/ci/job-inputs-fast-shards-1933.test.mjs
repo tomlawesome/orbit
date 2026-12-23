@@ -31,12 +31,13 @@ describe("the node chunks in place of the sharded fast job (#1933, #2128)", () =
     expect(jobNames(config)).not.toContain("fast");
   });
 
-  it("makes fast_coverage need every coverage-writing chunk, and only those", () => {
+  it("makes fast_coverage need chunks:run and no chunk, and count the coverage-writing chunks (#2128 step 3)", () => {
     const writers = jobs.filter(({ body }) => /CHUNK_COVERAGE: "true"/u.test(body)).map(({ name }) => name).sort();
     expect(writers.length).toBeGreaterThan(10);
     const block = /^fast_coverage:\n((?:[ \t].*\n|\n)*)/mu.exec(pipelineText)[1];
-    const needed = [...block.matchAll(/^ {4}- job: "(test:[^"]+)"/gmu)].map((match) => match[1]).sort();
-    expect(needed).toEqual(writers);
+    const needed = [...block.matchAll(/^ {4}- job: "?([^"\s]+)"?/gmu)].map((match) => match[1]);
+    expect(needed).toContain("chunks:run");
+    expect(needed.filter((name) => name.startsWith("test:"))).toEqual([]);
     expect(block).toContain(`CHUNK_COVERAGE_BLOBS: "${writers.length}"`);
   });
 

@@ -76,7 +76,7 @@ const MEDIA_TYPES: Record<string, string> = {
 // release number build.mjs reads, so neither can drift from the pin. The
 // image digest is still pinned here directly -- it is a property of that
 // specific build, not of the version number alone.
-const TIKA_IMAGE = `apache/tika:${TIKA_IMAGE_TAG}-full@sha256:22dc5d818413729955c73666f0630e75090b819e21c484ec0a549b2e5837cd02`;
+const TIKA_IMAGE = `apache/tika:${TIKA_IMAGE_TAG}-full@sha256:877baa00c9d3af6106224467c7c3e15a11a676ec0c81681edf9fd6d54c400e7e`;
 const TIKA_JAR = `tika-server-standard-${TIKA_VERSION}.jar`;
 const LOCAL_TIKA = "http://127.0.0.1:9998";
 const CONTAINER = "orbit-extract-tika";

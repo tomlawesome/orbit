@@ -363,6 +363,10 @@ while removing a finished restore's checkpoint, an older version says the
 restore journal is invalid: run `bash scripts/restore.sh --finish` with the
 newer version.
 
+If the disk holding the backups folder is full when a failed restore has put
+the previous state back, Orbit starts again as usual, says the disk is full,
+and leaves nothing to recover. Free some space before you restore again.
+
 A restore needs the deployment directory to be on a file system that can make
 hard links. Most can; exFAT and some shared or network folders cannot. On one
 that cannot, the restore stops before changing anything and says so.

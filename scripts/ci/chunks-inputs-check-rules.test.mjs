@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { pipelineOf } from "../test-support/ci-simulate.mjs";
-import { chunkJobsText, jobNamesOf, readCi } from "../test-support/gitlab-ci.mjs";
+import { jobNamesOf, readCi } from "../test-support/gitlab-ci.mjs";
 
 /*
  * ai/orbit#2128 (gate-2 review): `chunks_inputs_check` holds every chunk job to
@@ -21,7 +21,9 @@ const templates = [
   readFileSync(new URL("../test-support/fixtures/backmerge-skip-v3-ci-template.yml", import.meta.url), "utf8"),
   readFileSync(new URL("../test-support/fixtures/dev-landing-v1-ci-template.yml", import.meta.url), "utf8"),
 ];
-const CHUNK_JOBS = jobNamesOf(chunkJobsText());
+// Since step 3 the chunk jobs run in the child pipeline of `chunks:run`; in the main
+// pipeline the jobs that stand for them are `chunks:plan` and `chunks:run`.
+const CHUNK_JOBS = ["chunks:plan", "chunks:run"];
 
 const mr = (source, target, extra = {}) => ({
   CI_PIPELINE_SOURCE: "merge_request_event",
@@ -44,7 +46,7 @@ const CONTEXTS = {
 
 describe("chunks_inputs_check runs wherever a chunk job runs (#2128)", () => {
   it("finds the chunk jobs and the check", () => {
-    expect(CHUNK_JOBS.length).toBeGreaterThan(0);
+    for (const name of CHUNK_JOBS) expect(jobNamesOf(ci), name).toContain(name);
     expect(jobNamesOf(ci)).toContain("chunks_inputs_check");
   });
 
