@@ -192,7 +192,7 @@ restart_after_signal() {
   start_scanner || fail "the container did not start"
   wait_for_ping "$ready_limit" || fail "clamd did not answer before the test began"
   before="$(state .RestartCount)"
-  pid="$(live_pids clamd | head -n 1)"
+  pid="$(live_pids clamd)"; pid="${pid%%$'\n'*}"
   [[ -n "$pid" ]] || fail "no running clamd process to signal"
   timeout 20 docker exec "$container" kill "-$signal" "$pid" || fail "could not send $signal to clamd"
   local deadline=$((SECONDS + restart_limit)) count
