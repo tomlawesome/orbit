@@ -1339,12 +1339,6 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-01 · local, fix/2033-measure-stall on 41bd24408 plus the #2033 change · the file run alone, load average 5-10 just after a host restart · the update ended 1 with `Orbit did not report ready within 2 s.`, after the measuring step had passed; the test passed twice straight after on the same tree, and twice on d78349634 without the change. First sighting.
 
-## tests/unit/wallclock-guard-2039.test.mjs:58 "refuses page.waitForTimeout" (#2146)
-
-- 2026-12-20 · fix/2119-settings-limit-clock 80b59d917 · local whole `tests/unit` run, `--maxWorkers=2`, on a busy host · timed out (once at 9.9 s); passed alone on unchanged code. First sighting.
-- 2026-12-23 · feat/1254-tour-off on bfc42c8ca plus the #1254 change · local whole `tests/unit` run on a busy host · timed out at 5 s; passed on a rerun. Second sighting.
-- 2026-12-23 · the same tree plus a phone menu spacing change · local whole `tests/unit` run, `--maxWorkers=4`, load average 25-42 · timed out at 5 s, the only failure of 6094; passed alone in 2.2 s. Third sighting: #2146.
-
 ## scripts/install.update-measure-1986.test.mjs:418 "an interrupt while measuring an update the menu chose (#2001) > SIGINT: the one-off is stopped and removed, the exit status is the signal's ..."
 
 - 2026-12-22 · ci/chunks-prereqs-2128 1a6bc9c70 · local run of the `test:node:install-update-prepare` chunk job in the CI test image, three test workers, another chunk running beside it · `expected 1 to be 130`; the same case with SIGTERM passed in that run. The installer's output was not kept, so where the 1 came from is not known; the assertion now prints it. 240 repeats on the same code passed, 180 of them in the same image with three workers. First sighting.
