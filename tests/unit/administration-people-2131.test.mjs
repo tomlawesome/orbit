@@ -594,3 +594,33 @@ describe("finding a person", () => {
     expect(found()).toHaveLength(9);
   });
 });
+
+/* #1357: the engine's word for a locked address is metadata_locked. */
+describe.each(LAYOUTS)("an address the engine reports locked, on the %s", (layout) => {
+  const phone = layout === "phone";
+  const withSue = (/** @type {object} */ status) => ({
+    users: FIVE().map((one) => (one.id === "u-sue" ? { ...one, email: null, metadataStatus: status } : one)),
+  });
+
+  it("is told locked, not 'Set it again to repair it', even while the instance reads as unlocked", async () => {
+    const s = await screen.open({ phone, scene: withSue({ email: "metadata_locked" }) });
+    if (phone) await s.section("People");
+    expect(s.has("Locked until the encryption key is back", s.row("Sue Harlow"))).toBe(true);
+    expect(s.has("Set it again to repair it", s.row("Sue Harlow"))).toBe(false);
+    s.row("Sue Harlow").click();
+    await s.turn();
+    const card = s.card("Sue Harlow");
+    expect(s.buttons(SET, card)).toEqual([]);
+    expect(s.buttons(ADDRESS, card)).toEqual([]);
+    expect(s.has("Addresses can’t be changed until the encryption key is back.", card)).toBe(true);
+  });
+
+  it("metadata_integrity_failed still gets the repair words and the way to set it again", async () => {
+    const s = await screen.open({ phone, scene: withSue({ email: "metadata_integrity_failed" }) });
+    if (phone) await s.section("People");
+    expect(s.has("Set it again to repair it", s.row("Sue Harlow"))).toBe(true);
+    s.row("Sue Harlow").click();
+    await s.turn();
+    expect(s.buttons(SET, s.card("Sue Harlow"))).toHaveLength(1);
+  });
+});

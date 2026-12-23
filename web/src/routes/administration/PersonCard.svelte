@@ -29,7 +29,7 @@
   /* Without the session nobody can be told from the reader, so nobody can be changed. */
   const known = $derived(Boolean(s.view?.user));
   const me = $derived(person.id === s.view?.user?.id);
-  const locked = $derived(Boolean(s.view?.metadata?.locked) || person.metadataStatus?.email === "metadata_key_unavailable");
+  const locked = $derived(Boolean(s.view?.metadata?.locked) || person.metadataStatus?.email === "metadata_locked");
   const damaged = $derived(!locked && person.metadataStatus?.email === "metadata_integrity_failed");
   const role = $derived(person.isPrimaryAdministrator ? "primary admin" : person.isInstanceAdmin ? "admin" : "");
 

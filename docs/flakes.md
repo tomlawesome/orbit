@@ -1352,3 +1352,11 @@ timeout on this one case rather than a global raise.
 ## scripts/test-backend-shard-1933.test.mjs "shard 1/5 runs the node --test guards", 10 s setup limit (host)
 
 - 2026-12-22 · 3230e00fd (#2128 step 3) · local, 78 files with `--maxWorkers=3`, load average up to 30 · `Hook timed out in 10000ms`; no assertion failed. Passed alone straight after on the same commit. First sighting.
+
+## tests/unit/admin-fixture-screen-unchanged.test.mjs "keeps the photographed rows, and the canned answers draw no alert"
+
+- 2026-12-23 · 4c41fcdef and the #1357 change on top of it · local, the file run alone, load average 44-46 · timed out at 5 s once in two runs without the change and in both with it; 4.7 s when it passed. Its first case loads the screen's code inside the case. First sighting.
+
+## web/tests/fidelity/door-station.spec.js:179 "the ring stands at the card's station at once" (390x664, motion reduce)
+
+- 2026-12-23 · the #1357 change on 4c41fcdef · local fidelity run on a busy host · `clock.pauseAt: Cannot fast-forward to the past`; the whole file passed on a rerun, 60 of 60. First sighting.

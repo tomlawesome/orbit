@@ -55,7 +55,7 @@ const defaultLimit = () =>
         minBytes: UPLOAD_LIMIT_MIN_MEGABYTES * MIB,
         ceilingBytes: UPLOAD_LIMIT_MAX_MEGABYTES * MIB,
         version: 1,
-        updatedAt: null,
+        updatedAt: "2026-08-13T12:00:00.000Z",
       },
     },
     { headers: { "cache-control": "no-store" } },

@@ -30,13 +30,7 @@
 
 const AVATARS = null;
 
-/**
- * Typed as the route's own projection (HouseholdMember in
- * src/server/workspace-repository.ts) rather than workspace.js's `Member`,
- * which has no `avatarUrl` and requires a `role` candidates never carry.
- * @typedef {{ id: string, displayName: string, avatarUrl: ?string }} FixtureCandidate
- * @type {Record<string, { members: (FixtureCandidate & { role: string })[], candidates: FixtureCandidate[] }>}
- */
+/** @type {Record<string, import("orbit/lib/contract").RosterAnswer>} */
 export const MEMBERS_FIXTURE = {
   /* Harlow Home — Ned owns it, and the mockup's owner state is drawn from
      exactly these four. */
@@ -101,7 +95,7 @@ export const MEMBERS_FIXTURE = {
  * mockup's date. Nothing on the screen claims an interval between them, so
  * there is nothing for them to contradict.
  *
- * @type {Record<string, { id: string, householdId: string, email: string, createdAt: string, sentAt: string | null, sendError: string | null, expiresAt: string }[]>}
+ * @type {Record<string, import("orbit/lib/contract").Invitation[]>}
  */
 export const INVITATIONS_FIXTURE = {
   "hh-harlow-1": [
