@@ -23,8 +23,8 @@
  *
  * The shapes still written out here are the ones contract.ts does not give
  * yet, the sign-in answers among them (#2145), and the screens' own. Where
- * one of them is both optional and nullable, the fixtures write `null` for
- * what the engine leaves out, and both reach the screens.
+ * one of them is both optional and nullable, a value can be missing or null,
+ * and the screens treat both as absent.
  */
 
 /** One entry in a household's manifest — workspaceItemSchema.
