@@ -749,9 +749,7 @@
       "reference": "node:22-bookworm@sha256:de636e50060a9908cf40a20a50d027ed74a99b2e31d2635f3b13e9e4e5e97e74",
       "locations": [
         ".gitlab-ci.yml",
-        "ci/chunks-jobs.yml",
-        "ci/test-image/Dockerfile",
-        "scripts/ci/chunks-jobs.template.yml"
+        "ci/test-image/Dockerfile"
       ],
       "reason": "CI job image (NODE_IMAGE); ships nothing to operators. A `_IMAGE:` pin in .gitlab-ci.yml, which Renovate's CI-variables regex (renovate.json) proposes updates for; not watched by sidecar-pins."
     },
@@ -802,9 +800,10 @@
       "locations": [
         ".gitlab-ci.yml",
         "ci/chunks-jobs.yml",
+        "ci/test-image/Dockerfile",
         "scripts/ci/chunks-jobs.template.yml"
       ],
-      "reason": "CI Docker-in-Docker service for the image-building jobs; ships nothing to operators. Pinned under an `image:`/`services:` key in .gitlab-ci.yml, which Renovate's gitlabci manager proposes updates for; not watched by sidecar-pins."
+      "reason": "CI Docker-in-Docker service for the image-building jobs, and the source of the Docker client in the docker chunks' test image; ships nothing to operators. Pinned under an `image:`/`services:` key in .gitlab-ci.yml, which Renovate's gitlabci manager proposes updates for; not watched by sidecar-pins."
     },
     {
       "reference": "docker:29.6.2-cli@sha256:be132a9f282288de4afaf63379dff75711fda0147c6b72a9df44e51841402144",
@@ -859,6 +858,22 @@
         "scripts/extract-bundle/cli.ts"
       ],
       "reason": "Tika image for the developer-run extract-bundle tool, version from scripts/extract-bundle/tika-version.mjs. Renovate cannot read the template reference, so it does not watch it; instead scripts/extract-bundle/build.test.mjs requires the version and digest to equal the deployment's orbit-tika pin in docker-compose.yml (#1489), so it moves with the watched image."
+    },
+    {
+      "reference": "$CI_REGISTRY_IMAGE/test-image@sha256:3ec263fd56e8ef2dd1338303908540dcb7d4b4fb58d4f6cf4404ef294a862780",
+      "locations": [
+        "ci/chunks-jobs.yml",
+        "scripts/ci/chunks-jobs.template.yml"
+      ],
+      "reason": "CI test image for the chunk jobs that need no Docker, the `test` target of ci/test-image/Dockerfile, built by this project's own `test_image` job; its digest comes from that job, not from a registry tag. Ships nothing to operators."
+    },
+    {
+      "reference": "$CI_REGISTRY_IMAGE/test-image@sha256:e3ec540835d62bb3348020505418f204442f64e7c77f08cb15b0d7f6929cea60",
+      "locations": [
+        "ci/chunks-jobs.yml",
+        "scripts/ci/chunks-jobs.template.yml"
+      ],
+      "reason": "CI test image for the chunk jobs that use Docker, the `test-docker` target of ci/test-image/Dockerfile, built by this project's own `test_image` job; its digest comes from that job, not from a registry tag. Ships nothing to operators."
     }
   ],
   "mutableImageReferences": [],

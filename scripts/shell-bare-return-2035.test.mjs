@@ -69,6 +69,7 @@ describe("the guard's own rule", () => {
   });
 });
 
+// chunk-inputs: scripts/**/*.sh
 const shipped = execFileSync("/usr/bin/git", ["-C", ROOT, "ls-files", "scripts/*.sh"], { encoding: "utf8" })
   .split("\n")
   .filter(Boolean);

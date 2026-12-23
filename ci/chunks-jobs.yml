@@ -42,13 +42,13 @@ stages:
 variables:
   # The cap on Vitest workers in a node chunk, below the lane's CPU count (#1993).
   CHUNK_TEST_WORKERS: "4"
-  # PLACEHOLDER until `test_image` (.gitlab-ci.yml) has built
-  # ci/test-image/Dockerfile once: the chunk image below is then still the
-  # plain Node image, and the setup installs jq, poppler-utils and
-  # fonts-liberation at run time. When the build exists, put its digest in
-  # `.chunk`'s image, set this to "true", and the run-time install is gone:
-  # with "true" a missing tool fails the job instead.
-  CHUNK_TEST_IMAGE_BUILT: "false"
+  # "true": the chunks run in the images `test_image` (.gitlab-ci.yml) built
+  # from ci/test-image/Dockerfile. Nothing is installed at run time, and a
+  # missing tool fails the job. After a change to that Dockerfile, put the new
+  # `test` digest in `.chunk`'s image and the `test-docker` digest in
+  # `.chunk_docker`'s. "false", with the plain Node image in both, installs the
+  # tools at run time: the way back if the images are lost.
+  CHUNK_TEST_IMAGE_BUILT: "true"
   # See .gitlab-ci.yml: the checkout is handed to `node`, and git as root in
   # it must still trust it.
   GIT_CONFIG_COUNT: "1"
@@ -143,10 +143,10 @@ default:
     pnpm config set store-dir .pnpm-store
     if ! command -v jq > /dev/null 2>&1 || ! command -v pdftoppm > /dev/null 2>&1 || [ ! -d /usr/share/fonts/truetype/liberation ]; then
       if [ "$CHUNK_TEST_IMAGE_BUILT" = "true" ]; then
-        echo "the chunk image lacks jq, poppler-utils or fonts-liberation: rebuild ci/test-image/Dockerfile" >&2
+        echo "the chunk image lacks jq, pdftoppm (poppler-utils) or fonts-liberation: rebuild ci/test-image/Dockerfile" >&2
         exit 1
       fi
-      # PLACEHOLDER: see CHUNK_TEST_IMAGE_BUILT.
+      # See CHUNK_TEST_IMAGE_BUILT.
       export DEBIAN_FRONTEND=noninteractive
       apt-get update -qq && apt-get install -y -qq --no-install-recommends jq poppler-utils fonts-liberation
     fi
@@ -245,10 +245,8 @@ default:
 .chunk:
   stage: fast
   image:
-    # The test image, pinned by digest (G7). PLACEHOLDER: the plain Node image
-    # ($NODE_IMAGE in .gitlab-ci.yml) until `test_image` has built
-    # ci/test-image/Dockerfile; see CHUNK_TEST_IMAGE_BUILT.
-    name: node:22-bookworm@sha256:de636e50060a9908cf40a20a50d027ed74a99b2e31d2635f3b13e9e4e5e97e74
+    # The `test` image, pinned by digest (G7); see CHUNK_TEST_IMAGE_BUILT.
+    name: $CI_REGISTRY_IMAGE/test-image@sha256:3ec263fd56e8ef2dd1338303908540dcb7d4b4fb58d4f6cf4404ef294a862780
     pull_policy: if-not-present
   tags: [big]
   interruptible: true
@@ -289,6 +287,10 @@ default:
 
 .chunk_docker:
   extends: .chunk
+  image:
+    # The `test-docker` image: the same with the Docker client and compose plugin.
+    name: $CI_REGISTRY_IMAGE/test-image@sha256:e3ec540835d62bb3348020505418f204442f64e7c77f08cb15b0d7f6929cea60
+    pull_policy: if-not-present
   # Every job needing a Docker daemon runs on the privileged lane.
   tags: [orbit-build]
   timeout: 20m
@@ -314,20 +316,25 @@ default:
   before_script:
     - *chunk_gate
     - *chunk_reuse_gate
-    # The Docker client and compose plugin, from Docker's apt repository, as
-    # `.docker_cli` in .gitlab-ci.yml. The `docker` tool's version is in the
-    # chunk's fingerprint.
+    # The Docker client and compose plugin: in the `test-docker` image, or,
+    # with the switch off, from Docker's apt repository, as `.docker_cli` in
+    # .gitlab-ci.yml. The `docker` tool's version is in the chunk's fingerprint.
     - |
-      export DEBIAN_FRONTEND=noninteractive
-      . /etc/os-release
-      install -m 0755 -d /etc/apt/keyrings
-      curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
-      chmod a+r /etc/apt/keyrings/docker.asc
-      printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian %s stable\n' \
-        "$VERSION_CODENAME" > /etc/apt/sources.list.d/docker.list
-      apt-get update -qq
-      apt-get install -y -qq --no-install-recommends docker-ce-cli docker-compose-plugin
-      docker compose version
+      if [ "$CHUNK_TEST_IMAGE_BUILT" = "true" ]; then
+        docker compose version || { echo "the chunk image lacks docker or its compose plugin: rebuild ci/test-image/Dockerfile" >&2; exit 1; }
+      else
+        # See CHUNK_TEST_IMAGE_BUILT.
+        export DEBIAN_FRONTEND=noninteractive
+        . /etc/os-release
+        install -m 0755 -d /etc/apt/keyrings
+        curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+        chmod a+r /etc/apt/keyrings/docker.asc
+        printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian %s stable\n' \
+          "$VERSION_CODENAME" > /etc/apt/sources.list.d/docker.list
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends docker-ce-cli docker-compose-plugin
+        docker compose version
+      fi
       for _ in $(seq 1 60); do
         docker info > /dev/null 2>&1 && break
         sleep 1
@@ -372,7 +379,6 @@ default:
       scripts/acceptance-sigpipe-safety.test.mjs
       scripts/attest-tested-image.test.mjs
       scripts/backup-restore-shell.test.mjs
-      scripts/browser-reach-honesty-1953.test.mjs
       scripts/bundle-orbit-cli-rewrap-kek.test.mjs
       scripts/bundle-orbit-cli.test.mjs
       scripts/calculate-version-cli.test.mjs
@@ -429,7 +435,6 @@ default:
       scripts/gitleaks-job.test.mjs
       scripts/greenmail-compose-contract.test.mjs
       scripts/guard-worktree-install.test.mjs
-      scripts/handoff-workflows.test.mjs
       scripts/healthcheck-timing-contract.test.mjs
       scripts/home-sun-round-4-build.test.mjs
       scripts/image-cache-sources.test.mjs
@@ -478,7 +483,6 @@ default:
       scripts/sign-evidence-image.test.mjs
       scripts/stable-promotion-policy.test.mjs
       scripts/supply-chain-policy-stale-package.test.mjs
-      scripts/supply-chain-policy.test.mjs
       scripts/test-backend-shard-1933.test.mjs
       scripts/test-backup-restore.test.mjs
       scripts/test-e2e-local.test.mjs
@@ -491,7 +495,6 @@ default:
       scripts/test-wait-pty-pins.test.mjs
       scripts/test-wait.test.mjs
       scripts/test-workers-1864.test.mjs
-      scripts/timeout-shim.test.mjs
       scripts/tool-parity.test.mjs
       scripts/tour-veil-shared-teardown-1994.test.mjs
       scripts/trivy-db-retry.test.mjs
@@ -516,7 +519,6 @@ default:
     - |
       cat > .chunk-node-test <<'EOF'
       scripts/bump-launcher-pin.test.mjs
-      scripts/ci/check-cosign-calls.test.mjs
       scripts/ci/coverage-floor-check.test.mjs
       scripts/ci/repin-base-image.test.mjs
       scripts/compose-project-name-resolution.test.mjs
@@ -533,6 +535,41 @@ default:
     - *chunk_reuse_evidence
   artifacts:
     name: "chunk-test-node-scripts"
+    paths:
+      - .vitest/blob/
+      - ci-evidence/
+    expire_in: 7 days
+    when: on_success
+
+"test:node:whole-tree":
+  extends: .chunk_node
+  variables:
+    CHUNK_SLUG: "test-node-whole-tree"
+    CHUNK_COVERAGE: "true"
+    CHUNK_COSIGN: "false"
+  script:
+    - |
+      cat > .chunk-vitest <<'EOF'
+      scripts/browser-reach-honesty-1953.test.mjs
+      scripts/ci/check-shell-sleep.test.mjs
+      scripts/ci/chunks-jobs-variables-2128.test.mjs
+      scripts/ci/handoff-job.test.mjs
+      scripts/ci/job-inputs-docs-1979.test.mjs
+      scripts/handoff-workflows.test.mjs
+      scripts/installer-guarantees.test.mjs
+      scripts/supply-chain-policy.test.mjs
+      scripts/timeout-shim.test.mjs
+      src/lib/config-contract.coverage.test.ts
+      src/lib/uuid.single-predicate.test.ts
+      EOF
+    - |
+      cat > .chunk-node-test <<'EOF'
+      scripts/ci/check-cosign-calls.test.mjs
+      EOF
+    - *chunk_node_run
+    - *chunk_reuse_evidence
+  artifacts:
+    name: "chunk-test-node-whole-tree"
     paths:
       - .vitest/blob/
       - ci-evidence/
@@ -580,12 +617,15 @@ default:
       scripts/ci/carry-previous-release-setup.test.mjs
       scripts/ci/carry-previous-release.test.mjs
       scripts/ci/channel-name.test.mjs
-      scripts/ci/check-shell-sleep.test.mjs
       scripts/ci/checkout-launcher-source.test.mjs
       scripts/ci/chunk-coverage-blobs.test.mjs
       scripts/ci/chunk-reuse-2128.test.mjs
+      scripts/ci/chunk-test-image-2128.test.mjs
       scripts/ci/chunks-inputs-check-rules.test.mjs
+      scripts/ci/chunks-inputs-setup-2128.test.mjs
+      scripts/ci/chunks-inputs-trace-2128.test.mjs
       scripts/ci/chunks-inputs.test.mjs
+      scripts/ci/chunks-jobs-unclaimed-2128.test.mjs
       scripts/ci/chunks-jobs.test.mjs
       scripts/ci/classify-release-tag.test.mjs
       scripts/ci/code-quality-scanners.test.mjs
@@ -598,7 +638,6 @@ default:
       scripts/ci/github-channel-tags.test.mjs
       scripts/ci/github-prune-handoffs.test.mjs
       scripts/ci/github-upload-handoff.test.mjs
-      scripts/ci/handoff-job.test.mjs
       scripts/ci/hotfix-lane-2066.test.mjs
       scripts/ci/hotfix-promotion-gate.test.mjs
       scripts/ci/hotfix-tag-free.test.mjs
@@ -607,7 +646,6 @@ default:
       scripts/ci/import-notfound-2048.test.mjs
       scripts/ci/job-image-digest-pins.test.mjs
       scripts/ci/job-inputs-definition.test.mjs
-      scripts/ci/job-inputs-docs-1979.test.mjs
       scripts/ci/job-inputs-fast-shards-1933.test.mjs
       scripts/ci/job-inputs.test.mjs
       scripts/ci/launch-timing-report.test.mjs
@@ -676,7 +714,6 @@ default:
       scripts/install.model-and-restarts.test.mjs
       scripts/install.readiness.test.mjs
       scripts/install.renamed-folder.test.mjs
-      scripts/installer-guarantees.test.mjs
       scripts/installer-simulation.test.mjs
       scripts/installer-ui.test.mjs
       EOF
@@ -1048,7 +1085,6 @@ default:
       src/lib/backup-restore-cli.parity.test.ts
       src/lib/backup-restore-cli.test.ts
       src/lib/calendar-date.test.ts
-      src/lib/config-contract.coverage.test.ts
       src/lib/config-contract.example.test.ts
       src/lib/config-contract.parity.test.ts
       src/lib/config-contract.test.ts
@@ -1126,7 +1162,6 @@ default:
       src/lib/target-identity.parity.test.ts
       src/lib/target-identity.test.ts
       src/lib/target-identity.unsigned-copy-2010.test.ts
-      src/lib/uuid.single-predicate.test.ts
       src/lib/uuid.test.ts
       src/lib/vapid-keys.test.ts
       src/lib/vapid-public-key.test.ts
@@ -1152,6 +1187,7 @@ default:
   script:
     - |
       cat > .chunk-vitest <<'EOF'
+      src/server/about.live-probes.test.ts
       src/server/about.test.ts
       src/server/admin-alert.test.ts
       src/server/admin-health.test.ts
@@ -1394,6 +1430,8 @@ default:
       tests/integration/admin-own-address-1900.test.ts
       tests/integration/admin-set-address-1869.test.ts
       tests/integration/admin-set-administrator-1633.test.ts
+      tests/integration/admin-setup-link-ends-2131.test.ts
+      tests/integration/admin-setup-link-joined-2131.test.ts
       tests/integration/admin-user-list-cap.test.ts
       tests/integration/administrator-gate.test.ts
       tests/integration/auth-session-contracts.test.ts
@@ -1686,40 +1724,40 @@ default:
       tests/unit/admin-systems-route.test.mjs
       tests/unit/admin-upload-limit-route.test.mjs
       tests/unit/administration-admin-access-1633.test.mjs
-      tests/unit/administration-admin-access-stepup-1633.test.mjs
-      tests/unit/administration-archive-storage-screens-1792.test.mjs
-      tests/unit/administration-demoted-1355.test.mjs
-      tests/unit/administration-desk-disable-1957.test.mjs
-      tests/unit/administration-draft-intent.test.mjs
+      tests/unit/administration-carried-over-2131.test.mjs
+      tests/unit/administration-documents-orbit-2131.test.mjs
       tests/unit/administration-draft-plain-mount-1604.test.mjs
-      tests/unit/administration-failed-card-screens.test.mjs
-      tests/unit/administration-failed-reads-screens.test.mjs
-      tests/unit/administration-failed-session-screens.test.mjs
+      tests/unit/administration-failed-reads-2131.test.mjs
       tests/unit/administration-fetch-now-1651.test.mjs
       tests/unit/administration-fetch-now-words-1799.test.mjs
       tests/unit/administration-header-first-load-1604.test.mjs
       tests/unit/administration-job-reason-words.test.mjs
       tests/unit/administration-landed-then-reread.test.mjs
+      tests/unit/administration-mail-2131.test.mjs
       tests/unit/administration-mail-card-1629.test.mjs
-      tests/unit/administration-mail-settings-screens.test.mjs
       tests/unit/administration-mail-test-words.test.mjs
       tests/unit/administration-outgoing-mail-words.test.mjs
       tests/unit/administration-own-address-1900.test.mjs
       tests/unit/administration-page-gate.test.mjs
-      tests/unit/administration-page-previews-1433.test.mjs
+      tests/unit/administration-people-2131.test.mjs
       tests/unit/administration-people-sign-in-states.test.mjs
       tests/unit/administration-pocket-tells-scope.test.mjs
-      tests/unit/administration-provider-chooser-1468.test.mjs
-      tests/unit/administration-providers-card.test.mjs
-      tests/unit/administration-recovery-bundle-line-1508.test.mjs
+      tests/unit/administration-problems-2131.test.mjs
+      tests/unit/administration-provider-2131.test.mjs
       tests/unit/administration-retried-job-settles.test.mjs
       tests/unit/administration-retry-job-double-press-1605.test.mjs
       tests/unit/administration-retry-job-double-press.test.mjs
+      tests/unit/administration-review-2131.test.mjs
+      tests/unit/administration-saved-first-2131.test.mjs
+      tests/unit/administration-screen-state-2131.test.mjs
+      tests/unit/administration-sections-2131.test.mjs
       tests/unit/administration-set-address-1869.test.mjs
       tests/unit/administration-setup-link-days.test.mjs
       tests/unit/administration-setup-link-stepup-1959.test.mjs
       tests/unit/administration-station-caption-failed-reads.test.mjs
+      tests/unit/administration-step-up-2131.test.mjs
       tests/unit/administration-store-size-words.test.mjs
+      tests/unit/administration-systems-2131.test.mjs
       tests/unit/administration-words-v038.test.mjs
       tests/unit/adr-0022-claim-position.test.mjs
       tests/unit/api-key-gate-coverage.test.mjs
@@ -1769,6 +1807,7 @@ default:
       tests/unit/body-limit.test.mjs
       tests/unit/browser-currency.test.mjs
       tests/unit/changed-test-tier-1934.test.mjs
+      tests/unit/cheap-password-hashing-2127.test.ts
       tests/unit/check-landing-2077.test.mjs
       tests/unit/claim-link-instructions.test.mjs
       tests/unit/completion-preview-ui.test.mjs
@@ -1778,7 +1817,6 @@ default:
       tests/unit/create-reminders-follow-settings.test.mjs
       tests/unit/create-too-large-lane-1810.test.js
       tests/unit/default-sections.test.mjs
-      tests/unit/desk-administration-clock.test.mjs
       tests/unit/desk-inbox-retry-line.test.mjs
       tests/unit/desk-menu-administration.test.mjs
       tests/unit/desk-phone-small-drifts.test.mjs
@@ -1900,8 +1938,6 @@ default:
       tests/unit/pdf-renderer-runtime-check.test.mjs
       tests/unit/pick-lists.test.mjs
       tests/unit/pill-motion-1974.test.mjs
-      tests/unit/pocket-administration-providers-card.test.mjs
-      tests/unit/pocket-administration.test.mjs
       tests/unit/pocket-create.test.mjs
       tests/unit/pocket-home-drawers.test.mjs
       tests/unit/pocket-home.test.mjs
@@ -1910,7 +1946,6 @@ default:
       tests/unit/pocket-input-no-zoom.test.mjs
       tests/unit/pocket-kit.test.mjs
       tests/unit/pocket-measure-quarantine-script.test.mjs
-      tests/unit/pocket-resumes-proven-errand-once-1901.test.mjs
       tests/unit/pocket-search-deleted-item-1604.test.mjs
       tests/unit/pocket-sign-out-fallback.test.mjs
       tests/unit/pocket-sign-out-waits-for-history.test.mjs
@@ -2017,9 +2052,7 @@ default:
       tests/unit/tour-add-pocket-due-1760.test.mjs
       tests/unit/unsaved.test.mjs
       tests/unit/uuid-without-secure-context.test.mjs
-      tests/unit/v19-administration-no-inert-buttons.test.mjs
       tests/unit/v19-administration-station-seed.test.mjs
-      tests/unit/v19-administration-upload-limit-note.test.mjs
       tests/unit/v19-arrival-create-retry.test.mjs
       tests/unit/v19-arrival-disposed-guard.test.mjs
       tests/unit/v19-arrival.test.mjs

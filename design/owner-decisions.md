@@ -1984,3 +1984,28 @@ warning somewhere appropriate says 'Please verify sending address'."**
   address changes to one already listed as an extra, that row becomes the
   seeded one.
 - Recorded in ADR-0017's amendment of 2026-11-08 (#1650).
+
+## 52. Administration is a side list with one section open (owner, 2026-12-21)
+
+Settled in two mock-up rounds (#2131). The owner found the screen "very
+cluttered" and wanted it "simpler, more user friendly. Clearer"; "106a" chose
+the side list and "107a" ratified it for building. Build from
+`design/v19/administration/round-2/ae-side-list.html` and its README.
+
+- Screens covered: administration on desk and on phone, every scene of
+  round 2. Settings is not part of it and does not change.
+- Five sections: People, Systems, Mail, Documents and This Orbit. The desk
+  shows them down the side with one open; on a phone each is its own page.
+- One line under the title says whether everything is working. What needs the
+  administrator comes first in one block, each with one button: amber can
+  wait, red can't. A setup or not-read problem is not repeated on a page that
+  already shows it.
+- A person's actions show once that person is opened, each with a line saying
+  what it does. Dangerous actions stay quiet until pressed and keep their
+  second, confirming press.
+- Nothing an administrator could do before is lost: rare actions and
+  connection details are folded away.
+- Decisions 46 and 50 (one place for mail, one card to set it up) and 19 (the
+  typed name to delete) still hold inside the new layout.
+- The nine-card administration layout is superseded.
+- Approved by the owner as built, 2026-12-22 ("110a").

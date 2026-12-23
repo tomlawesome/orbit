@@ -130,6 +130,14 @@ async function rosterWith(page, added) {
   });
 }
 
+/** Administration's People: open already on a desk, a page of its own on a phone. @param {import("@playwright/test").Page} page */
+async function openPeople(page) {
+  const invite = page.getByRole("button", { name: "invite someone" });
+  const people = page.getByRole("button", { name: /^People/ });
+  await expect(people.or(invite).first()).toBeVisible();
+  if (!(await invite.isVisible())) await people.click();
+}
+
 test("an administrator adds a local user and is told where the link went", async ({ page }) => {
   await signedIn("/administration", "any-dialect")(page);
 
@@ -145,30 +153,26 @@ test("an administrator adds a local user and is told where the link went", async
     return route.fulfill({ json: { sentTo: NEWCOMER, expiresAt: "2026-09-16T11:00:00.000Z", sendError: null, user: person } });
   });
 
-  const row = page.locator("form.localuser").first();
-  await row.getByLabel("email").fill(NEWCOMER);
-  await row.getByLabel("display name").fill("Newcomer Harlow");
+  await openPeople(page);
+  await page.getByRole("button", { name: "invite someone" }).click();
+  expect(sent, "opening the form sends nothing").toEqual([]);
+  await page.getByLabel("Their email").fill(NEWCOMER);
+  await page.getByLabel("Their name").fill("Newcomer Harlow");
   /* The administrator's call, up to a fortnight (ADR-0023 §3). */
-  await row.getByLabel("link valid for").fill("3");
-
-  /* Create arms the challenge rather than creating anything. */
-  await row.getByRole("button", { name: "create", exact: true }).click();
-  await expect(row.getByLabel("your current password")).toBeVisible();
-  expect(sent, "arming sends nothing").toEqual([]);
-  await row.getByLabel("your current password").fill("the-administrators-own");
-  await row.getByRole("button", { name: "create and send the link" }).click();
+  await page.getByLabel("Link works for, in days").fill("3");
+  await page.getByLabel("Your password").fill("the-administrators-own");
+  await page.getByRole("button", { name: "send the invite" }).click();
 
   /* WHERE IT WENT AND WHEN IT LAPSES — never the link itself (owner ruling,
      2026-09-09). The absence is asserted as hard as the presence: a Copy
      control or a /setup/ URL on this screen would be the defect. */
-  const outcome = page.locator(".adminproblem.ok");
-  await expect(outcome).toContainText(`Setup link sent to ${NEWCOMER}, valid until`);
-  await expect(page.locator(".mission-page")).not.toContainText("/setup/");
+  await expect(page.getByText(`Setup link sent to ${NEWCOMER}, valid until`).first()).toBeAttached();
+  await expect(page.locator("body")).not.toContainText("/setup/");
   await expect(page.getByRole("button", { name: /copy/i })).toHaveCount(0);
   expect(sent).toEqual([expect.objectContaining({ email: NEWCOMER, displayName: "Newcomer Harlow", expiresInDays: 3, currentPassword: "the-administrators-own" })]);
 
   /* And the person is in the roster the moment they exist. */
-  await expect(page.locator(".person", { hasText: NEWCOMER })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Newcomer Harlow/ })).toContainText(NEWCOMER);
 });
 
 test("an administrator sends a new setup link from somebody's row", async ({ page }) => {
@@ -181,20 +185,17 @@ test("an administrator sends a new setup link from somebody's row", async ({ pag
     return route.fulfill({ json: { sentTo: NEWCOMER, expiresAt: "2026-09-16T11:00:00.000Z", sendError: null } });
   });
 
-  const person = page.locator(".person", { hasText: "Emma Harlow" }).first();
-  await expect(person).toBeVisible();
+  await openPeople(page);
+  await page.getByRole("button", { name: /^Emma Harlow/ }).click();
+  const card = page.getByRole("complementary", { name: "Emma Harlow" });
+  await card.getByRole("button", { name: /^Send a new setup link/ }).click();
+  await card.getByLabel("Link works for, in days").fill("14");
+  await card.getByLabel("Your password").fill("the-administrators-own");
+  await card.getByRole("button", { name: "send the link" }).click();
 
-  await person.getByRole("button", { name: /send a new setup link/ }).click();
-  const resend = page.locator("form.localuser.resend");
-  await expect(resend).toBeVisible();
-  await resend.getByLabel("link valid for").fill("14");
-  await resend.getByLabel("your current password").fill("the-administrators-own");
-  await resend.getByRole("button", { name: "send it" }).click();
-
-  await expect(page.locator(".adminproblem.ok")).toContainText("Setup link sent to");
-  await expect(page.locator(".adminproblem.ok")).toContainText("valid until");
-  /* The form closes on success, so the roster reads as a roster again. */
-  await expect(page.locator("form.localuser.resend")).toHaveCount(0);
+  await expect(page.getByText(/Setup link sent to .*valid until/).first()).toBeAttached();
+  /* The form closes on success, so the card is a card again. */
+  await expect(card.getByLabel("Your password")).toHaveCount(0);
   expect(sent).toHaveLength(1);
   expect(sent[0].body).toEqual({ expiresInDays: 14, currentPassword: "the-administrators-own" });
 });

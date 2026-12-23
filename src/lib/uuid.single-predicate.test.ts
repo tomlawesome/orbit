@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest";
  * may build its own.
  */
 describe("the engine keeps one UUID predicate", () => {
+  // walks all of src/ (#2128)
+  // chunk-inputs: **
   const sourceRoot = fileURLToPath(new URL("../", import.meta.url));
   const own = join(sourceRoot, "lib", "uuid.ts");
 

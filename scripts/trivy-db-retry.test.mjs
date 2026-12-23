@@ -27,6 +27,16 @@ const dbFailure =
   "FATAL Fatal error run error: init error: DB error: failed to download vulnerability DB: OCI repository error";
 const javaDbFailure =
   "FATAL Fatal error run error: scan error: failed to download Java DB: OCI repository error";
+// The image-cache refusal seen twice in sidecar_images (jobs 86536 and
+// 93898): the layer fetch hits a cache that refuses the connection.
+const layerPrefix =
+  "FATAL Fatal error run error: image scan error: scan error: scan failed: failed analysis: analyze error: pipeline error: failed to analyze layer (sha256:981c693a): unable to get uncompressed layer sha256:981c693a: failed to get the layer content (sha256:981c693a): Get \"http://192.0.2.1:5000/v2/library/node/blobs/sha256:bb13f033\": ";
+const layerRefused = `${layerPrefix}dial tcp 192.0.2.1:5000: connect: connection refused`;
+// Same layer failure for a different reason: the scan must fail closed.
+const layerNotFound = `${layerPrefix}unexpected status code 404 Not Found`;
+const layerUnauthorized = `${layerPrefix}unexpected status code 401 Unauthorized`;
+// A refused connection that is not a layer fetch is not ours to retry.
+const refusedOnly = "dial tcp 192.0.2.1:443: connect: connection refused";
 // A policy verdict exits nonzero through --exit-code with scan output on
 // stderr that carries no DB-download signature.
 const policyFailure = "Total: 3 (HIGH: 2, CRITICAL: 1)";
@@ -124,6 +134,58 @@ describe("trivy-db-retry.sh", () => {
     expect(attempts()).toBe(3);
     expect(result.stderr).toContain("infrastructure failure");
     expect(result.stderr).toContain("not a scan verdict");
+  });
+
+  it("retries an image-layer fetch refused by the image cache and succeeds", () => {
+    const { stub, attempts } = makeStub({
+      failures: 1,
+      exitCode: 1,
+      message: layerRefused,
+    });
+    const result = run(stub);
+    expect(result.status).toBe(0);
+    expect(attempts()).toBe(2);
+    // The failed attempt's own words stay in the log, printed exactly.
+    expect(result.stderr).toContain(layerRefused);
+  });
+
+  it("exhausts its attempts on a refused layer fetch and names the layer download", () => {
+    const { stub, attempts } = makeStub({
+      failures: 99,
+      exitCode: 2,
+      message: layerRefused,
+    });
+    const result = run(stub);
+    expect(result.status).toBe(2);
+    expect(attempts()).toBe(3);
+    expect(result.stderr).toContain("infrastructure failure");
+    expect(result.stderr).toContain("not a scan verdict");
+    expect(result.stderr).toContain("image layer download");
+    expect(result.stderr).not.toContain("vulnerability DB download failed");
+  });
+
+  it("names the database download when the database download failed", () => {
+    const { stub } = makeStub({ failures: 99, exitCode: 2, message: dbFailure });
+    const result = run(stub);
+    expect(result.stderr).toContain("vulnerability DB download failed");
+    expect(result.stderr).not.toContain("image layer download");
+  });
+
+  it.each([
+    ["a layer fetch that got 404 Not Found", layerNotFound],
+    ["a layer fetch that got 401 Unauthorized", layerUnauthorized],
+    ["a refused connection that is not a layer fetch", refusedOnly],
+  ])("fails closed on one attempt for %s", (_name, message) => {
+    const { stub, attempts } = makeStub({
+      failures: 99,
+      exitCode: 3,
+      message,
+    });
+    const result = run(stub);
+    expect(result.status).toBe(3);
+    expect(attempts()).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(result.stderr).not.toContain("infrastructure failure");
   });
 });
 
@@ -229,6 +291,60 @@ describe("Trivy databases through the runner host's image cache (#1547)", () => 
       "TRIVY_INSECURE",
     ]) {
       expect(imageScan.split(`  --env ${name} \\`).length - 1, name).toBe(2);
+    }
+  });
+});
+
+describe("Trivy wiring in the sidecar_images job", () => {
+  const ci = readFileSync(
+    new URL("../.gitlab-ci.yml", import.meta.url),
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+  const start = ci.search(/^sidecar_images:/m);
+  expect(start, "sidecar_images job").toBeGreaterThan(-1);
+  const rest = ci.slice(ci.indexOf("\n", start) + 1);
+  const next = rest.search(/^[A-Za-z_.]/m);
+  const jobLines = (next === -1 ? rest : rest.slice(0, next))
+    .split("\n")
+    .filter((line) => !/^\s*#/.test(line));
+
+  // Each command, with its backslash-continued lines joined, so a flag on a
+  // later line still belongs to the command that starts the statement.
+  const commands = [];
+  for (let i = 0; i < jobLines.length; i += 1) {
+    let text = jobLines[i];
+    while (text.trimEnd().endsWith("\\") && i + 1 < jobLines.length) {
+      i += 1;
+      text = `${text.trimEnd().slice(0, -1)} ${jobLines[i].trim()}`;
+    }
+    commands.push(text);
+  }
+  const scans = commands.filter(
+    (text) => /\btrivy image\b/.test(text) && !/--download-/.test(text),
+  );
+
+  it("finds the image scan in the job", () => {
+    expect(scans.length).toBeGreaterThan(0);
+  });
+
+  it("sends every image scan through the retry wrapper with the long timeout", () => {
+    for (const text of scans) {
+      expect(text).toContain("bash scripts/trivy-db-retry.sh trivy image");
+      expect(text).toContain("--timeout 10m");
+    }
+  });
+
+  it("does not turn a failed scan into success", () => {
+    for (const text of scans) {
+      expect(text).not.toContain("|| true");
+    }
+  });
+
+  it("leaves trivy version unwrapped", () => {
+    const versions = commands.filter((text) => /\btrivy version\b/.test(text));
+    expect(versions.length).toBeGreaterThan(0);
+    for (const text of versions) {
+      expect(text).not.toContain("trivy-db-retry.sh");
     }
   });
 });

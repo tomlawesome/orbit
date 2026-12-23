@@ -1,0 +1,32 @@
+<style>
+.page{max-width:1080px}
+.strip{display:grid;grid-template-columns:repeat(4,1fr);margin-top:22px;overflow:hidden}
+.strip button{padding:14px 18px;display:block}.strip button+button{border-left:1px solid var(--line-soft)}.strip button:hover{background:var(--panel-raised)}
+.strip b{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:530}.strip span.s{display:block;font-size:12.5px;color:var(--ink-quiet);margin-top:2px;padding-left:17px}
+.need{margin-top:22px}.need+.strip{margin-top:14px}
+.grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:18px;margin-top:18px;align-items:start}
+.panel{padding:16px}.panel>.head{padding:2px 4px 10px 12px;align-items:center}
+.once{margin-top:18px;padding:16px}.once h2{padding:2px 12px 6px}
+.scrim{position:fixed;inset:0;z-index:9;background:rgba(2,3,8,.6)}
+.drawer{position:fixed;z-index:10;top:0;right:0;bottom:0;width:480px;overflow:auto;background:color-mix(in srgb,var(--bg) 55%,#121a2b);border-left:1px solid var(--line);padding:26px 18px 90px;box-shadow:-30px 0 80px rgba(0,0,0,.5)}
+.drawer .hd{display:flex;gap:13px;align-items:center;padding:0 10px 12px}.drawer .hd .t{flex:1;min-width:0}.drawer .hd b{font:600 19px var(--display);display:block}.drawer .hd span.a{font-size:12.5px;color:var(--ink-quiet)}
+.x{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:var(--ink-mid);font-size:20px;border:1px solid var(--line)}
+@media (max-width:839.98px){.strip{grid-template-columns:1fr 1fr}.strip button{padding:12px 14px}.strip button:nth-child(3){border-left:0}.strip button:nth-child(n+3){border-top:1px solid var(--line-soft)}.strip b{font-size:15px}.strip span.s{font-size:13px}.grid{grid-template-columns:minmax(0,1fr);gap:12px}.panel,.once{padding:10px 4px}.panel>.head{padding:4px 8px 8px 12px}
+.drawer{top:auto;left:0;width:auto;max-height:88vh;border-left:0;border-top:1px solid var(--line);border-radius:22px 22px 0 0;padding:20px 8px 70px}}
+</style>
+<script>
+function own(k,v){if(k==="goto"){S.drawer=v;S.who=S.form=S.arm=null}if(k==="close"){S.drawer=S.who=S.form=S.arm=null}if(k==="open"){S.drawer=v;S.form=null}}
+function setScene(k){S.drawer={invite:"invite",mail:"mail",mailall:"mail",documents:"jobs",orbit:"svc"}[k]||null;if(k==="person")S.who="emma";if(k==="disable"){S.who="emma";S.arm="off"}}
+function drawer(){let hd,b;if(S.who){const p=people().find(p=>p[1]===S.who);hd=`${mark(p)}<span class="t"><b>${p[0]}</b><span class="a">${p[1]}@harlow.example${p[3]?" · "+p[3]:""}</span></span>`;b=personBody(p)}
+ else if(S.drawer){const m={invite:["Invite someone",inviteForm],newsys:["New system",newSystemForm],mail:["Mail",mailBody],jobs:["Documents",jobs],documents:["Documents",jobs],svc:["Services",svc]}[S.drawer];hd=`<span class="t"><b>${m[0]}</b></span>`;b=m[1]()}else return "";
+ return `<div class="scrim" ${D("close")}></div><aside class="drawer" role="dialog" aria-modal="true"><div class="hd">${hd}<button class="x" ${D("close")} aria-label="Close">×</button></div>${(S.who?b:b.replaceAll('data-do="form" data-v="">cancel','data-do="close">cancel'))}</aside>`}
+function frame(){const t=S.trouble;const st=(k,n,s,b)=>`<button ${D("open",k)}><b><span class="dot ${b?"bad":""}"></span>${n}</b><span class="s">${s}</span></button>`;
+ return `<main class="page"><h1>Administration</h1><p class="sub">${okLine()}</p>${needBlock()}
+ <section class="card strip" aria-label="Is it working?">${st("mail","Mailbox","checked 2 minutes ago")+st("mail","Sending",t?"stopped at 09:40":"last sent 41 minutes ago",t)+st("jobs","Documents",t?"one couldn’t be read":"nothing waiting",t)+st("svc","Services","all 5 running")}</section>
+ <div class="grid"><section class="card panel"><div class="head"><h2 class="grow">People</h2><button class="btn main" ${D("open","invite")}>invite someone</button></div>${peopleList({attr:"aria-current"})}</section>
+ <section class="card panel"><div class="head"><h2 class="grow">Systems</h2><button class="btn main" ${D("open","newsys")}>new system</button></div>${systemsList({plain:true})}</section></div>
+ <section class="card once"><h2>Set once</h2><div class="set"><span class="t"><b>Mail account</b><span>Collects and sends mail for every system</span></span><span class="v">orbit@harlow.example</span><button class="btn" ${D("open","mail")}>change…</button></div>${upSet()+exSet()+coSet()}</section>
+ <p class="foot" style="text-align:center;margin-top:14px">Orbit 1.3.0 · preview · fd6a7e6 · self-hosted, nothing leaves this machine</p></main>${drawer()}`}
+addEventListener("keydown",e=>{if(e.key==="Escape"){own("close");draw()}});
+scene(H||"rest");
+</script>

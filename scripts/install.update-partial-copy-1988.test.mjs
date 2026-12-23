@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_TEST_TIMEOUT_MS } from "./process-budget.mjs";
-import { copyInstalledFolder, makePreprovisionedDeployment, makeTarget, repositoryRoot, runInstall, runInstallSignalled, scratchDir } from "./install-test-support.mjs";
+import { copyInstalledFolder, makePreprovisionedDeployment, makeTarget, repositoryRoot, runInstall, runInstallOnStderr, runInstallSignalled, scratchDir } from "./install-test-support.mjs";
 import { runOwner } from "./repair-owner-fixtures.mjs";
 import { privShims } from "./repair-priv-shims.mjs";
 import { WAITING_LINE, envImage, installed, update, updateEnv } from "./install-update-1987-fixture.mjs";
@@ -157,15 +157,25 @@ describe("a stopped copy of the originals under a committed or started record (#
     expect(stagingOf(folder.dir)).toHaveLength(1);
   });
 
-  it("a lock left by a killed engine: the waiting line once, then the removal", () => {
+  it("a lock left by a killed engine: the waiting line once, then the removal", async () => {
     const folder = killedFolder();
     const lockName = /export const DEPLOY_LOCK_FILE_NAME = "([^"]+)";/u.exec(readFileSync(join(repositoryRoot, "src", "lib", "deploy-lock.ts"), "utf8"))[1];
     const lock = join(folder.dir, lockName);
+    // A fresh lock: the installer sees a live one and says so. The test ages it past stale only once that line has
+    // appeared on stderr, so the order never depends on how long the run took to reach the lock.
     writeFileSync(lock, "4242:00000000-0000-4000-8000-000000000000\n", { mode: 0o600 });
-    // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
-    const when = new Date(Date.now() - 597 * 1000);
-    utimesSync(lock, when, when);
-    const result = update(folder.dir);
+    let aged = false;
+    const result = await runInstallOnStderr(folder.dir, updateEnv(), {
+      args: ["--plain", "--update"],
+      onStderr: (stderr) => {
+        if (aged || !stderr.includes(WAITING_LINE)) return;
+        aged = true;
+        // eslint-disable-next-line no-restricted-syntax -- makes data: a timestamp this far in the past, not a measurement of time passing
+        const past = new Date(Date.now() - (STALE_SECONDS + 60) * 1000);
+        utimesSync(lock, past, past);
+      },
+    });
+    expect(aged, "the waiting line appeared").toBe(true);
     expect(result.status, result.stderr).toBe(0);
     expect(stderrOrbit(result).filter((line) => line === WAITING_LINE)).toHaveLength(1);
     expect(stagingOf(folder.dir)).toEqual([]);

@@ -25,7 +25,7 @@ import { mountStation } from "../../web/src/lib/backdrops/station.js";
  * null, undefined, or the key left out), because the caption is the one that
  * must hold whichever the screen chooses. That the screen does not invent the
  * number itself before it gets here is checked in
- * administration-failed-reads-screens.test.mjs.
+ * administration-failed-reads-2131.test.mjs.
  */
 
 const GALAXY = {

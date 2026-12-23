@@ -10,7 +10,7 @@ import { createPageLoader, runtime, settle } from "../support/svelte-page.mjs";
  * the tab's stashed local-user draft: an errand that comes back without its
  * proof is over, and the typed email and name must not sit in storage until
  * the tab closes. The form is blank. Same harness as
- * administration-provider-chooser-1468.test.mjs.
+ * administration-carried-over-2131.test.mjs.
  */
 
 const PAGE = "routes/administration/+page.svelte";

@@ -64,31 +64,37 @@ test("an administrator lowers the upload limit, an over-limit upload is refused,
   try {
     await restoreDefault(page);
     await page.goto("/administration");
-    const card = page.locator("#upload-limit-card");
-    await expect(card).toContainText("Upload size limit");
-    await expect(card).toContainText("the configured default");
-    await expect(card.getByRole("link", { name: "see the install guide" })).toHaveAttribute("href", /docs\/installing\.md#what-you-need$/);
-    const defaultText = (await card.locator(".kv b").first().textContent())?.trim() ?? "";
+    await page.getByRole("navigation", { name: "Administration" }).getByRole("button", { name: /^Documents/ }).click();
+    const change = page.getByRole("button", { name: "change largest document" });
+    const setting = page.locator(".ad-set", { has: change });
+    const value = setting.locator(".ad-v");
+    const form = page.locator("#ad-form-up");
+    await expect(setting).toContainText("Largest document");
+    await expect(setting).toContainText("The default");
+    await expect(setting).not.toContainText("Set by an admin");
+    const defaultText = (await value.textContent())?.trim() ?? "";
     expect(defaultText).toMatch(/^\d+ MB$/);
 
     /* Over 512 KB, under the default: reaches Orbit and is read like any other. */
     expect(await inspect(page, household.id)).toEqual({ status: 200, code: null });
 
     /* The administrator lowers it on the screen, to 1 MB. */
-    await card.getByRole("button", { name: "change…" }).click();
-    await card.getByLabel("limit in MB").fill("1");
-    await card.getByRole("button", { name: "save" }).click();
-    await expect(card.locator(".kv b").first()).toHaveText("1 MB");
-    await expect(card).toContainText("an administrator");
+    await change.click();
+    await expect(form.getByRole("link", { name: /^The install guide says how/ })).toHaveAttribute("href", /docs\/installing\.md#what-you-need$/);
+    await form.getByLabel("Largest document, in MB").fill("1");
+    await form.getByRole("button", { name: "save" }).click();
+    await expect(value).toHaveText("1 MB");
+    await expect(setting).toContainText("Set by an admin");
 
     /* The very next upload is held to it: a 413, never a 500. */
     expect(await inspect(page, household.id)).toEqual({ status: 413, code: "document_too_large" });
 
     /* "use the default" puts it back, and the same document goes through again. */
-    await card.getByRole("button", { name: "change…" }).click();
-    await card.getByRole("button", { name: /^use the default/ }).click();
-    await expect(card).toContainText("the configured default");
-    await expect(card.locator(".kv b").first()).toHaveText(defaultText);
+    await change.click();
+    await form.getByRole("button", { name: /^use the default/ }).click();
+    await expect(setting).not.toContainText("Set by an admin");
+    await expect(setting).toContainText("The default");
+    await expect(value).toHaveText(defaultText);
     expect(await inspect(page, household.id)).toEqual({ status: 200, code: null });
 
     /* A large body to a route that is not an upload is refused before it is read. */
