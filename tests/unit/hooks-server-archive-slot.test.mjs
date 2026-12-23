@@ -298,7 +298,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
       const { body, stats } = countingUpload(ORDINARY_BYTES);
       const resolve = vi.fn(async () => new Response("no", { status: 403 }));
 
-      const response = await handle({ event: eventFor("/api/push/subscriptions", { body }), resolve });
+      const response = await handle({ event: eventFor("/api/auth/sessions/revoke", { body }), resolve });
 
       expect(response.status).toBe(403);
       expect(resolve).toHaveBeenCalledTimes(1);
@@ -328,7 +328,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
       ["a thrown error", () => { throw new Error("the route fell over before it read anything"); }],
     ];
 
-    it.each(THROWERS.flatMap(([name, thrower]) => ["/api/push/subscriptions", PREVIEW].map((route) => [name, route, thrower])))(
+    it.each(THROWERS.flatMap(([name, thrower]) => ["/api/auth/sessions/revoke", PREVIEW].map((route) => [name, route, thrower])))(
       "%s on %s, body unread: the whole upload is read away and thrown out",
       async (_name, route, thrower) => {
         const total = bytesFor(route);
@@ -344,7 +344,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
       },
     );
 
-    it.each(["/api/push/subscriptions", PREVIEW])("%s: a route that reads the body itself gets no error and its own response back", async (route) => {
+    it.each(["/api/auth/sessions/revoke", PREVIEW])("%s: a route that reads the body itself gets no error and its own response back", async (route) => {
       const total = bytesFor(route);
       const { body, stats } = countingUpload(total);
       const resolve = vi.fn(async (event) => {
@@ -378,7 +378,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
         return new Response("accepted", { status: 202 });
       });
 
-      const response = await handle({ event: eventFor("/api/push/subscriptions", { body }), resolve });
+      const response = await handle({ event: eventFor("/api/auth/sessions/revoke", { body }), resolve });
 
       expect(response.status).toBe(202);
       await until("the request finished", () => finished);
@@ -400,7 +400,7 @@ describe("hooks.server handle and the one-archive-at-a-time slot (#1316)", () =>
   });
 
   describe("every other route", () => {
-    it.each(["/api/push/subscriptions", "/home"])("%s is unaffected while the slot is held", async (route) => {
+    it.each(["/api/auth/sessions/revoke", "/home"])("%s is unaffected while the slot is held", async (route) => {
       const first = gatedResolver();
       begin(eventFor(PREVIEW), first.resolve);
       await entered(first.resolve);

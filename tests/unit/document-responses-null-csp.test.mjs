@@ -13,9 +13,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * response builders are covered here, and the built app's /api/ answers are
  * covered there.
  *
- * Covered: previewResponse and placeholderResponse in
- * web/src/lib/server/preview-response.js (which every page-preview route uses),
- * and the download route's own response, real and fixture.
+ * Covered: previewResponse in src/server/http/preview-response.ts and
+ * placeholderResponse in web/src/lib/server/preview-response.js (which every
+ * page-preview route uses), and the download route's own response, real and
+ * fixture.
  */
 const NULL_CSP = "default-src 'none'; sandbox";
 const DOCUMENT = "33333333-3333-4333-8333-333333333333";
@@ -41,7 +42,7 @@ describe("document previews and downloads keep `default-src 'none'; sandbox` (#1
   });
 
   it("previewResponse: the drawn page of a document", async () => {
-    const { previewResponse } = await import("../../web/src/lib/server/preview-response.js");
+    const { previewResponse } = await import("../../src/server/http/preview-response.ts");
     const response = previewResponse({ bytes: Buffer.from([137, 80, 78, 71]), mediaType: "image/png", pageCount: 2 });
     expect(response.status).toBe(200);
     expect(response.headers.get("content-security-policy")).toBe(NULL_CSP);

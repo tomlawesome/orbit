@@ -47,7 +47,7 @@ function event(path, params) {
 async function routes() {
   const [stored, staged, errors] = await Promise.all([
     import("../../web/src/routes/api/documents/[documentId]/preview/+server.js"),
-    import("../../web/src/routes/api/imap-inbox/[receiptId]/attachments/[attachmentId]/preview/+server.js"),
+    import("../../src/server/http/routes/imap-inbox/[receiptId]/attachments/[attachmentId]/preview.ts"),
     import("orbit/lib/app-error"),
   ]);
   return { stored: stored.GET, staged: staged.GET, AppError: errors.AppError };

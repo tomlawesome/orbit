@@ -82,7 +82,8 @@ describe("fixture-api bodies match the routes' fixture handlers", () => {
         vi.stubEnv("ORBIT_FIXTURES", "1");
         const { GET } = routeOf(`households/[householdId]/${dir}`);
         const path = `/api/households/${id}/${what}`;
-        const route = await GET(event({ householdId: id }, path));
+        const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
+        const route = await GET(event({ householdId: id }, path), (seen) => harness({ id: `/api/households/[householdId]/${what}`, method: "GET" }, seen));
         const standIn = await fixtureApi().fetch(path);
         expect(standIn.status).toBe(route.status);
         expect(await standIn.json()).toEqual(await route.json());
