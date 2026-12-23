@@ -15,12 +15,20 @@
 // test file that a chunk's pattern claims changes this output: `--check`, run
 // by `chunks_inputs_check` in every pipeline, then fails until the jobs file is
 // written again. `--check` also holds fast_coverage's `needs:` in
-// .gitlab-ci.yml to the chunks that write a coverage blob.
+// .gitlab-ci.yml to the chunks that write a coverage blob, and refuses a file
+// Vitest itself collects (`vitest list --filesOnly --json`, every project but
+// `benchmarks`, which CI never runs, #2039) that no chunk's `tests` claims: it
+// would run nowhere. If Vitest cannot give the list, `--check` exits 2.
+//
+// Both modes refuse a chunk job that uses a variable the jobs file does not
+// set: as a child pipeline's configuration (step 3) it gets none of the parent
+// pipeline's global `variables`.
 //
 // Usage: node scripts/ci/chunks-jobs.mjs [--check]
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { readJobs, scriptsNamed, unsetVariables } from "./chunk-job-text.mjs";
 
 const args = process.argv.slice(2);
 if (args.length > 1 || (args.length === 1 && args[0] !== "--check")) {
@@ -149,6 +157,47 @@ for (const f of allTests) {
   if (o.length !== 1) problems.push(`${f}: run by ${o.length ? o.join(", ") : "no chunk job"}, not exactly one`);
 }
 
+// --- rule 11: files Vitest collects that no chunk claims ------------------------
+// Vitest's own list, per project, with no network. A list that cannot be read is
+// an error (exit 2), never an empty list.
+function vitestCollected() {
+  if (!tracked.includes("vitest.config.ts")) return [];
+  const bin = resolve(repo, "node_modules/vitest/vitest.mjs");
+  if (!existsSync(bin)) throw new Error("node_modules/vitest is not installed");
+  const out = execFileSync(process.execPath, [bin, "list", "--filesOnly", "--json", "--project", "*"], {
+    cwd: repo,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, VITE_CONFIG_NATIVE_IGNORE_WARNING: "true" },
+  });
+  const list = JSON.parse(out);
+  if (!Array.isArray(list)) throw new Error("the list is not an array");
+  const root = `${repo}/`;
+  return [
+    ...new Set(
+      list
+        .filter((e) => e.projectName !== "benchmarks")
+        .map((e) => (typeof e.file === "string" ? e.file : ""))
+        .map((f) => {
+          if (!f.startsWith(root)) throw new Error(`a collected file outside the repository: ${f}`);
+          return f.slice(root.length);
+        }),
+    ),
+  ].sort();
+}
+if (check) {
+  let collected;
+  try {
+    collected = vitestCollected();
+  } catch (e) {
+    console.error(`chunks-jobs: cannot read the files Vitest collects: ${String(e.stderr || e.message).trim().split("\n").slice(-3).join(" | ")}`);
+    process.exit(2);
+  }
+  const claimed = new Set(plans.flatMap((p) => p.files)); // what a job runs: `tests` within `test_files`
+  for (const f of collected) if (!claimed.has(f)) problems.push(`${f}: collected by Vitest, claimed by no chunk's tests (within test_files), so no job runs it`);
+}
+
 // --- the jobs file ---------------------------------------------------------------
 const q = (s) => JSON.stringify(s);
 const block = (lines, indent) => lines.map((l) => (l === "" ? "" : " ".repeat(indent) + l)).join("\n");
@@ -185,6 +234,19 @@ function job(p) {
 
 const TEMPLATE = readFileSync(new URL("./chunks-jobs.template.yml", import.meta.url), "utf8");
 const jobsText = `${TEMPLATE.trimEnd()}\n\n${plans.map(job).join("\n\n")}\n`;
+
+// --- rule 12: variables a chunk job uses and nothing sets ------------------------
+const jobTexts = readJobs(jobsText);
+const parentVariables = readJobs(read(PIPELINE)).topVariables;
+const isShell = (f) => f.endsWith(".sh") || (!/\.\w+$/.test(f) && /^#!.*\b(?:ba|da|z|k)?sh\b/.test(read(f)));
+for (const { name } of plans) {
+  const { lines, sets } = jobTexts.job(name);
+  for (const v of unsetVariables(lines, sets, parentVariables)) problems.push(`${name}: uses $${v}, which ${JOBS} does not set`);
+  for (const f of scriptsNamed(lines).filter((x) => tracked.includes(x) && isShell(x))) {
+    for (const v of unsetVariables(read(f).split("\n"), sets, parentVariables))
+      problems.push(`${name}: runs ${f}, which uses $${v}, which ${JOBS} does not set`);
+  }
+}
 
 // --- fast_coverage's needs, in .gitlab-ci.yml -----------------------------------
 const coverageChunks = plans.filter((p) => p.coverage).map((p) => p.name).sort();

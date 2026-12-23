@@ -147,6 +147,8 @@ describe("handoff_to_github job (#1824)", () => {
 
 describe("no owner name in a tracked file (#1824)", () => {
   it("the handoff repository is only ever named <owner>/orbit-handoff, from a variable, never with a real owner", () => {
+    // The search covers every tracked file (#2128).
+    // chunk-inputs: **
     const root = new URL("../../", import.meta.url).pathname;
     const result = spawnSync(
       "/usr/bin/git",

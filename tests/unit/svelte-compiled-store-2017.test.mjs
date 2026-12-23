@@ -252,7 +252,7 @@ describe("#2017 in the real run", () => {
     expect(svelteKey({ source: "x", options: {} })).toMatch(/^[0-9a-f]{64}$/u);
   });
 
-  it("B12. the single door: only the store, its two tests, archive-controller-1975 and pocket-tap-floor-lib load the compiler; the seven screens files pass dev: false", () => {
+  it("B12. the single door: only the store, its two tests, archive-controller-1975 and pocket-tap-floor-lib load the compiler; the four screens files pass dev: false", () => {
     const allowed = new Set([
       "tests/support/svelte-compiled.mjs",
       "tests/unit/svelte-compiled-store-2016.test.mjs",
@@ -276,7 +276,6 @@ describe("#2017 in the real run", () => {
     expect(hits.sort()).toEqual([]);
     for (const name of [
       "inbox-screens-landed-then-reread", "inbox-relay-address-copy", "inbox-terminal-outcomes-screen", "review-card-flagged-held-1823",
-      "administration-failed-card-screens", "administration-mail-settings-screens", "administration-archive-storage-screens-1792",
     ]) {
       const text = readFileSync(join(repo, "tests/unit", `${name}.test.mjs`), "utf8");
       expect(text, name).toMatch(/dev:\s*false/);

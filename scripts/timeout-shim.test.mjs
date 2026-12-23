@@ -168,6 +168,8 @@ describe("#2039 chunk 5: the shim contract", () => {
   it("the shim contains no finite sleep, and the shell-sleep check passes", () => {
     const source = readFileSync(SHIM, "utf8");
     expect(source).not.toMatch(/\bsleep\s+(?!infinity\b)[\d.$"'`(]/u);
+    // The checker walks the whole checkout (#2128).
+    // chunk-inputs: **
     const check = spawnSync("node", [join(here, "ci", "check-shell-sleep.mjs")], { encoding: "utf8", cwd: resolve(here, "..") });
     expect(check.stdout + check.stderr).toBe("");
     expect(check.status).toBe(0);

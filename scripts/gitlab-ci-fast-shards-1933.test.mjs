@@ -59,8 +59,8 @@ describe("the node chunks are fast's shards (#1933, #2128)", () => {
     expect(chunkText).not.toContain("CI_NODE_TOTAL");
   });
 
-  it("has 17 coverage-writing node chunks, as many as fast_coverage counts", () => {
-    expect(writers.length).toBe(17);
+  it("has 18 coverage-writing node chunks, as many as fast_coverage counts", () => {
+    expect(writers.length).toBe(18);
     expect(block("fast_coverage")).toContain(`CHUNK_COVERAGE_BLOBS: "${writers.length}"`);
   });
 

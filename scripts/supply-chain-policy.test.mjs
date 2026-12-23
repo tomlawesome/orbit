@@ -762,6 +762,8 @@ describe("image pins accounted for by the policy (#1490)", () => {
     const policyDocument = JSON.parse(
       readFileSync(new URL("../.github/supply-chain-policy.json", import.meta.url), "utf8"),
     );
+    // It reads every tracked file (#2128).
+    // chunk-inputs: **
     expect(unaccountedImagePins(root, policyDocument)).toEqual([]);
   });
 

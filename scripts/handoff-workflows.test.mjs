@@ -123,6 +123,8 @@ describe("the old GitLab pull path is gone (#1824)", () => {
   });
 
   it("nothing in the repository mentions it, apart from this check", () => {
+    // The search covers every tracked file (#2128).
+    // chunk-inputs: **
     const result = spawnSync("git", ["grep", "-l", "-F", "gitlab-await-tested-image", "--", ".", ":(exclude)scripts/handoff-workflows.test.mjs"], {
       cwd: new URL("..", import.meta.url).pathname,
       encoding: "utf8",

@@ -212,11 +212,16 @@ function filesToScan(root) {
 
 const isComment = (line) => /^\s*#/.test(line);
 
-/** Join backslash continuations; each logical line keeps where its physical lines start. */
-function logicalLines(lines) {
+/**
+ * Join backslash continuations; each logical line keeps where its physical
+ * lines start. In a shell script a comment or blank line ends a continuation;
+ * in a Dockerfile Docker drops it and the instruction goes on (#2138).
+ */
+function logicalLines(lines, { dockerfile = false } = {}) {
   const out = [];
   let cur = null;
   lines.forEach((line, i) => {
+    if (dockerfile && cur && (isComment(line) || line.trim() === "")) return;
     if (!cur) cur = { text: "", parts: [] };
     cur.parts.push({ offset: cur.text.length, line: i + 1 });
     const continued = !isComment(line) && /\\\s*$/.test(line);
@@ -699,7 +704,7 @@ function checkDockerfile(file) {
   const lines = readFileSync(file, "utf8").split("\n");
   const problems = new Map();
   const report = (line, reason) => problems.set(`${line}\0${reason}`, { line, reason });
-  for (const logical of logicalLines(lines)) {
+  for (const logical of logicalLines(lines, { dockerfile: true })) {
     const m = /^\s*(RUN|ENV|ARG)\s+/i.exec(logical.text);
     if (!m) continue;
     const kind = m[1].toUpperCase();
