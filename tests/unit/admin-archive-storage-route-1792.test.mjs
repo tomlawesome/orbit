@@ -30,7 +30,7 @@ vi.mock("orbit/server/archive-retention", async (importOriginal) => ({
 }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const { GET, POST } = await import("../../web/src/routes/api/admin/archive-storage/+server.js");
+const { GET, POST } = await import("../../src/server/http/routes/admin/archive-storage.ts");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 const { AuthError } = await import("orbit/lib/auth/errors");
 const { AppError } = await import("orbit/lib/app-error");
@@ -84,7 +84,8 @@ describe("GET /api/admin/archive-storage", () => {
   it("answers the defaults, never changed, version 1, under fixtures, without the engine", async () => {
     // Catches a fixture screen that half-reads the engine (the rule every route follows: one or the other).
     vi.stubEnv("ORBIT_FIXTURES", "1");
-    const response = await GET(getEvent());
+    const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
+    const response = await GET(getEvent(), (seen) => harness({ id: "/api/admin/archive-storage", method: "GET" }, seen));
     expect(response.status).toBe(200);
     const { archiveStorage: fixture } = await response.json();
     expect(fixture).toMatchObject({

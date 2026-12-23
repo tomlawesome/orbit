@@ -43,7 +43,7 @@ vi.mock("orbit/server/maintenance", () => ({
 }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const { GET, POST } = await import("../../web/src/routes/api/admin/maintenance/+server.js");
+const { GET, POST } = await import("../../src/server/http/routes/admin/maintenance.ts");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 const { AuthError } = await import("orbit/lib/auth/errors");
 const { AppError } = await import("orbit/lib/app-error");

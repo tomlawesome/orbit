@@ -61,7 +61,7 @@ function post(body) {
  */
 async function route() {
   const [server, errors, authErrors] = await Promise.all([
-    import("../../web/src/routes/api/admin/systems/+server.js"),
+    import("../../src/server/http/routes/admin/systems.ts"),
     import("orbit/lib/errors"),
     import("orbit/lib/auth/errors"),
   ]);

@@ -32,7 +32,7 @@ vi.mock("orbit/server/mail-in/sending-settings", async (importOriginal) => ({
 }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const route = () => import("../../web/src/routes/api/admin/sending/+server.js");
+const route = () => import("../../src/server/http/routes/admin/sending.ts");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 const { AuthError } = await import("orbit/lib/auth/errors");
 const { AppError } = await import("orbit/lib/app-error");

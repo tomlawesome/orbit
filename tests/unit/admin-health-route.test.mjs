@@ -23,7 +23,7 @@ vi.mock("orbit/server/authorization", () => ({ requireInstanceAdministrator: moc
 vi.mock("orbit/server/admin-health", () => ({ getAdministratorHealth: mocks.getAdministratorHealth }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const { GET } = await import("../../web/src/routes/api/admin/health/+server.js");
+const { GET } = await import("../../src/server/http/routes/admin/health.ts");
 const { AuthError } = await import("orbit/lib/auth/errors");
 const { AppError } = await import("orbit/lib/app-error");
 const { MaintenanceActiveError } = await import("orbit/lib/errors");

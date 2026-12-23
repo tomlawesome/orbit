@@ -28,7 +28,7 @@ vi.mock("orbit/server/instance-contact", () => ({
 }));
 vi.mock("orbit/server/key-state", () => ({ assertKeyUsable: mocks.assertKeyUsable, noteRefusedSignIn: vi.fn() }));
 
-const { GET, POST } = await import("../../web/src/routes/api/admin/contact/+server.js");
+const { GET, POST } = await import("../../src/server/http/routes/admin/contact.ts");
 const { csrfTokenForSession } = await import("orbit/lib/auth/session");
 const { AuthError } = await import("orbit/lib/auth/errors");
 const { AppError } = await import("orbit/lib/app-error");
@@ -91,7 +91,8 @@ describe("GET /api/admin/contact", () => {
 
   it("answers 'settable, not yet set' under fixtures without the engine", async () => {
     vi.stubEnv("ORBIT_FIXTURES", "1");
-    const response = await GET(getEvent());
+    const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
+    const response = await GET(getEvent(), (seen) => harness({ id: "/api/admin/contact", method: "GET" }, seen));
     expect(await response.json()).toEqual({ contact: { address: null, version: 1, updatedAt: null } });
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(mocks.readInstanceContactSettings).not.toHaveBeenCalled();

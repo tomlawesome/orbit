@@ -33,21 +33,24 @@ vi.mock("orbit/lib/env", () => ({ getAuthConfig: () => ({}) }));
 vi.mock("orbit/lib/auth/session", () => ({ requireSession: mocks.requireSession, assertCsrf: vi.fn() }));
 
 const ROUTES = {
-  health: "../../web/src/routes/api/admin/health/+server.js",
-  documentsHealth: "../../web/src/routes/api/admin/documents/health/+server.js",
-  rotation: "../../web/src/routes/api/admin/documents/rotation/+server.js",
-  recoveryBundle: "../../web/src/routes/api/admin/recovery-bundle/+server.js",
+  health: "../../src/server/http/routes/admin/health.ts",
+  documentsHealth: "../../src/server/http/routes/admin/documents/health.ts",
+  rotation: "../../src/server/http/routes/admin/documents/rotation.ts",
+  recoveryBundle: "../../src/server/http/routes/admin/recovery-bundle.ts",
 };
 
 const event = (path) => ({ cookies: {}, request: new Request(`http://localhost${path}`) });
 
 async function answer(route, path) {
-  // chunk-inputs: web/src/routes/api/admin/health/+server.js
-  // chunk-inputs: web/src/routes/api/admin/documents/health/+server.js
-  // chunk-inputs: web/src/routes/api/admin/documents/rotation/+server.js
-  // chunk-inputs: web/src/routes/api/admin/recovery-bundle/+server.js
+  // chunk-inputs: src/server/http/routes/admin/health.ts
+  // chunk-inputs: src/server/http/routes/admin/documents/health.ts
+  // chunk-inputs: src/server/http/routes/admin/documents/rotation.ts
+  // chunk-inputs: src/server/http/routes/admin/recovery-bundle.ts
   const { GET } = await import(/* @vite-ignore */ ROUTES[route]);
-  const response = await GET(event(path));
+  /* As hooks.server.js hands it over: only while ORBIT_FIXTURES is 1. */
+  const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
+  const asked = process.env.ORBIT_FIXTURES === "1" ? (seen) => harness({ id: path, method: "GET" }, seen) : undefined;
+  const response = await GET(event(path), asked);
   return { response, body: await response.json() };
 }
 
