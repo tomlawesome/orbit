@@ -183,7 +183,7 @@ test.describe("the signed-in v19 sweep", () => {
   for (const route of PLAIN_ROUTES) {
     test(`${route.title ?? route.path} has no automated WCAG A/AA violations`, async ({ page }, testInfo) => {
       /* The phone's `rest` states for these two routes wait for pocket-only
-         elements (administration `.ad-pocket`, create `#pocket-entry`, both
+         elements (administration's list of sections, create `#pocket-entry`, both
          hidden on a desk), so a desk takes the states both dialects reach. */
       const desk = !onPhone(testInfo);
       const shared = route.path === "/administration" || route.path === "/create";

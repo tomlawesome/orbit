@@ -96,6 +96,11 @@ describe("an instant with the household zone (#1339)", () => {
     expect(format.dayMonthYear("2026-12-31T23:30:00Z", "Pacific/Auckland")).toBe("01 Jan 2027");
   });
 
+  it("isoDayOf gives the calendar date in the zone given", () => {
+    expect(format.isoDayOf(instant, "Pacific/Auckland")).toBe("2026-10-06");
+    expect(format.isoDayOf(instant, "America/Los_Angeles")).toBe("2026-10-05");
+  });
+
   it("clockOf reads the time of day in the zone given", () => {
     // 14:30 UTC on 5 October is 15:30 in London (BST): 24-hour or 12-hour, both carry 3:30.
     const text = format.clockOf("2026-10-05T14:30:00Z", "Europe/London");

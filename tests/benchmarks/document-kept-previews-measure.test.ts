@@ -50,6 +50,7 @@ type Session = Awaited<ReturnType<Fixture["session"]>>;
 
 const PREVIEW_JOBS_MODULE = "@/server/document-maintenance/preview-jobs";
 
+// chunk-inputs: src/server/document-maintenance/preview-jobs.ts
 async function drainPreviewWorker(limit = 50): Promise<void> {
   const worker = await import(/* @vite-ignore */ PREVIEW_JOBS_MODULE) as { runPreviewWorkerOnce(): Promise<unknown> };
   for (let round = 0; round < limit; round += 1) {

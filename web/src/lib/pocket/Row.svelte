@@ -51,8 +51,9 @@
    * as kit.css's `.p-prose` (§5.2). Either way it is ONE line (round 3 §1,
    * R5, R8): at most 20 characters beside a trail, 34 without, fixed data
    * first and the elastic part (a file name, a person's name) last, so the
-   * ellipsis guard trims the name and never the number. The one exception
-   * is an email address alone (proposal §2.12), which may wrap once.
+   * ellipsis guard trims the name and never the number. Two exceptions:
+   * an email address alone (proposal §2.12) may wrap once, and `metaWraps`
+   * lets a line whose every word matters take the lines it needs (#2108).
    *
    * `metaline` draws the meta line's words itself, when one of them wears
    * its own colour (#1319: the section word, option-colour.js); `meta`
@@ -74,6 +75,7 @@
    *   title: string,
    *   meta?: string,
    *   metaFace?: "mono" | "ui",
+   *   metaWraps?: boolean,
    *   trail?: string,
    *   trailSub?: string,
    *   trailTone?: string,
@@ -100,6 +102,7 @@
     title,
     meta = "",
     metaFace = "mono",
+    metaWraps = false,
     trail = "",
     trailSub = "",
     trailTone = "",
@@ -176,7 +179,7 @@
   /** @param {import("./row.js").RowAct} act */
   const tone = (act) => (act.tone === "filled" || act.tone === "danger" ? act.tone : act.tone ? `act-${act.tone}` : "");
   const tag = $derived(href ? "a" : opens || onactivate ? "button" : "div");
-  /* An email address alone: the meta line's one exception (R5). */
+  /* An email address alone may wrap once (R5). */
   const EMAIL = /^[^\s@]+@[^\s@]+$/;
 </script>
 
@@ -188,7 +191,7 @@
         <span class="mark" aria-hidden="true">{@render mark?.()}</span>
         <span class="text">
           <span class="title live">{@render heading()}</span>
-          {#if meta}<span class="meta" class:ui={metaFace === "ui"} class:email={EMAIL.test(meta)}>{#if metaline}{@render metaline()}{:else}{meta}{/if}</span>{/if}
+          {#if meta}<span class="meta" class:ui={metaFace === "ui"} class:wraps={metaWraps} class:email={EMAIL.test(meta)}>{#if metaline}{@render metaline()}{:else}{meta}{/if}</span>{/if}
         </span>
         {#if trail || trailSub}
           <span class="trail" class:bead style:color={trailTone || undefined}><span aria-hidden={trailName ? "true" : undefined}>{trail}</span>{#if trailName}<span class="sr-only">{trailName}</span>{/if}{#if trailSub}<small>{trailSub}</small>{/if}</span>
@@ -215,7 +218,7 @@
       <span class="mark" aria-hidden="true">{@render mark?.()}</span>
       <span class="text">
         <span class="title">{title}</span>
-        {#if meta}<span class="meta" class:ui={metaFace === "ui"} class:email={EMAIL.test(meta)}>{#if metaline}{@render metaline()}{:else}{meta}{/if}</span>{/if}
+        {#if meta}<span class="meta" class:ui={metaFace === "ui"} class:wraps={metaWraps} class:email={EMAIL.test(meta)}>{#if metaline}{@render metaline()}{:else}{meta}{/if}</span>{/if}
       </span>
       {#if trail || trailSub}
         <span class="trail" class:bead style:color={trailTone || undefined}><span aria-hidden={trailName ? "true" : undefined}>{trail}</span>{#if trailName}<span class="sr-only">{trailName}</span>{/if}{#if trailSub}<small>{trailSub}</small>{/if}</span>
@@ -283,6 +286,7 @@
      guard. An address may wrap once, anywhere, and no further. */
   .meta{font:var(--p-type-meta)/1.4 var(--mono);color:var(--ink-quiet);
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .meta.wraps{white-space:normal;overflow:visible;overflow-wrap:anywhere}
   .meta.ui{font:var(--p-type-meta)/1.5 var(--ui);letter-spacing:normal}
   /* #1180: at large text the meta line wraps rather than truncate; the
      ellipsis is kept for titles and file names only. */

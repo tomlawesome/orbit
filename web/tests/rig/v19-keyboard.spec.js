@@ -532,40 +532,25 @@ test("settings: the sign-in-methods challenge arms by keyboard and is reachable"
 test("administration: the local-user controls are reachable and announced", async ({ page }) => {
   await installKeyboardAudit(page);
   await signedIn("/administration", "any-dialect")(page);
-  await expect(page.locator(".card").first()).toBeVisible();
-
-  /* Every field in the row is a labelled control, which is what lets a screen
-     reader say what is being asked for rather than "edit text". */
-  const row = page.locator("form.localuser").first();
-  await expect(row.getByLabel("email")).toBeVisible();
-  await expect(row.getByLabel("display name")).toBeVisible();
-  await expect(row.getByLabel("link valid for")).toBeVisible();
-
-  /* The row is a real form: its fields are `required`, so an empty Create is
-     stopped by the browser before the screen sees it. Fill it the way a keyboard
-     user would, then arm. Nothing is created: the challenge opens, and the test
-     never confirms it. */
-  await row.getByLabel("email").fill("keyboard-newcomer@example.invalid");
-  await row.getByLabel("display name").fill("Keyboard Newcomer");
-
-  /* Arming Create by keyboard opens the challenge, and the field it opens is
-     the very next thing Tab reaches. */
-  await tabTo(page, { selector: "form.localuser button[type=submit]" }, { screen: "administration" });
-  const create = await currentFocus(page);
-  expect(create?.focusVisible, "administration: the create action has no visible focus indicator").toBe(true);
+  /* The list of sections is a row of controls, each reachable and marked. */
+  await auditTabOrder(page, "administration");
+  await tabTo(page, { selector: "button", textIncludes: "invite someone" }, { screen: "administration" });
+  const invite = await currentFocus(page);
+  expect(invite?.focusVisible, "administration: “invite someone” has no visible focus indicator").toBe(true);
   await page.keyboard.press("Enter");
-  await expect(row.getByLabel("your current password")).toBeVisible();
-  await tabTo(page, { selector: "#localuser-current" }, { screen: "administration challenge" });
-  const field = await currentFocus(page);
-  expect(field?.focusVisible, "administration: the challenge field has no visible focus indicator").toBe(true);
 
-  /* And the per-person control says who it is for, and whether it is open,
-     rather than repeating one unlabelled phrase down the roster. */
-  const resend = page
-    .locator(".person")
-    .filter({ hasNotText: "· you" })
-    .first()
-    .getByRole("button", { name: /send a new setup link/ });
-  await expect(resend).toHaveAttribute("aria-expanded", "false");
-  await expect(resend).toHaveAttribute("aria-label", /send a new setup link to .+/);
+  /* Every field is a labelled control, which is what lets a screen reader say
+     what is being asked for rather than "edit text". */
+  for (const label of ["Their email", "Their name", "Link works for, in days", "Your password"]) await expect(page.getByLabel(label)).toBeVisible();
+  await auditTabOrder(page, "administration with the invitation open");
+  await page.getByRole("button", { name: "cancel" }).press("Enter");
+
+  /* And a person's actions are in a region that says who they are for. */
+  await tabTo(page, { selector: "button", textIncludes: "Emma Harlow" }, { screen: "administration" });
+  await page.keyboard.press("Enter");
+  const card = page.getByRole("complementary", { name: "Emma Harlow" });
+  await expect(card).toBeVisible();
+  await tabTo(page, { selector: "aside button, [role=complementary] button", textIncludes: "Send a new setup link" }, { screen: "administration" });
+  await page.keyboard.press("Enter");
+  await expect(card.getByLabel("Your password")).toBeVisible();
 });

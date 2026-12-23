@@ -179,7 +179,7 @@
       {#each credits.licences as licence (licence.key)}
         <div class="kv" id={licence.id}>
           <b>{licence.name}</b>
-          <span>used by {licence.users}{#if licence.href}{SEPARATOR}<a rel="external" href={licence.href}>the text</a>{/if}</span>
+          <span>used by {licence.users}{#if licence.href}{SEPARATOR}<a rel="external noreferrer" href={licence.href}>the text</a>{/if}</span>
         </div>
       {/each}
     </section>

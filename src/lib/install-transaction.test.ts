@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -479,7 +480,8 @@ describe("commit({ keepOriginalsAt }) keeps the previous managed files (#1985)",
   // new release's managed paths, so a file outside that list is neither backed up nor removed by begin, the commit or the keep.
   it("a file only the old release managed (not in the new managed list) survives begin and commit (#1987 decision F)", () => {
     mkdirSync(join(targetDir, "scripts"));
-    writeFileSync(join(targetDir, "scripts", "old-only.sh"), "#!/bin/sh\n# only the old release managed this\n", { mode: 0o755 });
+    writeFileSync(join(targetDir, "scripts", "old-only.sh"), "#!/bin/sh\n# only the old release managed this\n");
+    chmodSync(join(targetDir, "scripts", "old-only.sh"), 0o755); // a mode given on writing is cut by the umask (#2117)
     const tx = updatedFolder();
     expect(readFileSync(join(targetDir, "scripts", "old-only.sh"), "utf8")).toBe("#!/bin/sh\n# only the old release managed this\n");
     tx.commit({ keepOriginalsAt: keepAt });
