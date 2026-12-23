@@ -20,7 +20,8 @@ import { CI_LANE, CI_RISK, classifyCiLane, pathRisk } from "./classify-changed-p
 // A namespace import: a missing export fails the one test that reads it, not the file.
 import * as nightlyBrowsers from "./ci/nightly-browsers.mjs";
 import { UPGRADE_FROM_COUNT } from "./ci/upgrade-versions.mjs";
-import { effectiveRules, jobBlocks, readCi } from "./test-support/gitlab-ci.mjs";
+import { OTHER_EVENTS, pipelineOf, workflowOf } from "./test-support/ci-simulate.mjs";
+import { chunkJobsText, effectiveRules, jobBlocks, readCi } from "./test-support/gitlab-ci.mjs";
 
 // #889: `classify` hands the pipeline a lane, and each job decides for itself
 // whether that lane runs it. Nothing else checks the two halves agree -- a
@@ -915,6 +916,104 @@ const events = {
   mainPush: { CI_PIPELINE_SOURCE: "push", CI_COMMIT_BRANCH: "main" },
   nightly: { CI_PIPELINE_SOURCE: "schedule", CI_COMMIT_BRANCH: "dev", ORBIT_NIGHTLY_BROWSERS: "true" },
 };
+
+describe("the approved job set of a merge request into dev (#1741)", () => {
+  const KEPT = [
+    "acceptance", "base_image", "build_image", "build_launcher_branch", "classify", "flake_check", "gitleaks",
+    "launcher_install_compat", "licence_policy", "private-details", "repair_journeys", "sidecar_images",
+    "supply_chain_image", "supply_chain_source",
+  ];
+  const CHUNK_STARTERS = ["chunks:plan", "chunks:run", "fast_checks", "fast_coverage"];
+  // #1755: base_image only warns except on the way to publishing (tested under that number below).
+  const WARNS_ONLY = ["base_image"];
+
+  const unquote = (text) => text.replaceAll(/^"([^"\n]+)":[ \t]*$/gmu, "$1:");
+  const mainText = unquote(readCi());
+  const childText = chunkJobsText();
+  const templates = ["backmerge-skip-v3-ci-template.yml", "dev-landing-v1-ci-template.yml"].map((file) =>
+    readFileSync(new URL(`./test-support/fixtures/${file}`, import.meta.url), "utf8"),
+  );
+  const event = OTHER_EVENTS.mrIntoDev;
+  const pipeline = pipelineOf(event, mainText, templates);
+  const env = { ...event, ...workflowOf(event, mainText, templates) };
+
+  const extendsOf = (block) => {
+    const lines = block.split("\n");
+    const at = lines.findIndex((line) => /^ {2}extends:/u.test(line));
+    if (at < 0) return [];
+    const inline = lines[at].replace(/^ {2}extends:\s*/u, "").replace(/\s+#.*$/u, "").trim();
+    if (inline) return inline.replace(/^\[|\]$/gu, "").split(",").map((name) => name.trim());
+    const names = [];
+    for (const line of lines.slice(at + 1)) {
+      const item = /^ {4}- (\S+)/u.exec(line);
+      if (!item) break;
+      names.push(item[1]);
+    }
+    return names;
+  };
+  // The job's own `allow_failure:`, else the nearest one it extends: "true", "false", "exit_codes" or null.
+  const jobLevelAllowFailure = (name, blocks) => {
+    const block = blocks.get(name);
+    if (block === undefined) return null;
+    const own = /^ {2}allow_failure:[ \t]*(\S*)/mu.exec(block);
+    if (own) return own[1] === "" ? "exit_codes" : own[1];
+    for (const parent of extendsOf(block).reverse()) {
+      const inherited = jobLevelAllowFailure(parent, blocks);
+      if (inherited !== null) return inherited;
+    }
+    return null;
+  };
+  const mainBlocks = jobBlocks(mainText);
+  const childBlocks = jobBlocks(childText);
+  const mainAllowsFailure = (name) => {
+    const rule = effectiveRules(name, mainText, templates).find((each) => each.if === undefined || evaluate(each.if, env));
+    const level = rule?.allow_failure ?? jobLevelAllowFailure(name, mainBlocks);
+    return level === "true";
+  };
+  const childAllowsFailure = (name) => jobLevelAllowFailure(name, childBlocks) === "true";
+
+  it("pipeline: a merge request into dev gets a pipeline", () => {
+    expect(pipeline.pipeline).toBe(true);
+  });
+
+  it.each(KEPT)("%s runs, neither manual nor never", (name) => {
+    expect(pipeline.jobs[name], `${name} is missing or not automatic on a merge request into dev`).toBe("run");
+  });
+
+  it.each(CHUNK_STARTERS)("%s runs, as the job or jobs that became fast, fast_docker and integration need it", (name) => {
+    expect(pipeline.jobs[name], `${name} is missing or not automatic on a merge request into dev`).toBe("run");
+  });
+
+  it("the child pipeline has a node, a docker and an integration chunk job", () => {
+    const names = [...childBlocks.keys()].filter((name) => !name.startsWith("."));
+    const isDocker = (name) => {
+      const seen = new Set();
+      const walk = (job) => {
+        if (seen.has(job)) return false;
+        seen.add(job);
+        return job === ".chunk_docker" || extendsOf(childBlocks.get(job) ?? "").some(walk);
+      };
+      return walk(name);
+    };
+    expect(names.filter((name) => name.startsWith("test:node:") && !isDocker(name)), "no node chunk job").not.toEqual([]);
+    expect(names.filter(isDocker), "no docker chunk job").not.toEqual([]);
+    expect(names.filter((name) => name.startsWith("test:integration:")), "no integration chunk job").not.toEqual([]);
+  });
+
+  it.each(KEPT.filter((name) => !WARNS_ONLY.includes(name)))("%s does not let a failure pass", (name) => {
+    expect(mainAllowsFailure(name), `${name} has allow_failure: true on a merge request into dev`).toBe(false);
+  });
+
+  it("chunks:run lets no failure pass", () => {
+    expect(mainAllowsFailure("chunks:run"), "chunks:run has allow_failure: true").toBe(false);
+  });
+
+  it("no chunk job lets a failure pass", () => {
+    const chunkJobs = [...childBlocks.keys()].filter((name) => name.startsWith("test:"));
+    expect(chunkJobs).not.toEqual([]);
+    for (const name of chunkJobs) expect(childAllowsFailure(name), `${name} has allow_failure: true`).toBe(false);
+  });
+});
 
 describe("browser jobs by event (#1412)", () => {
   it("starts no browser job on a merge request into dev, or on the push that lands it", () => {
