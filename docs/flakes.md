@@ -1315,9 +1315,10 @@ timeout on this one case rather than a global raise.
 
 - 2026-12-12 · !1599 fix/2107-audit-h b756d8a99 · pipeline 7341 / fast 2/5 (job 87118) · `a rollback completed event: expected -1 to be greater than 24` (no rollback-completed event) on a loaded runner (the shard took 933 s); the change touches neither install.sh nor this test. The file passed on this host on the same tree (exit 0). First sighting.
 
-## tests/integration/document-upload-stream.test.ts "one upload in a warmed process raises its peak memory by less than the document's base64 size (#1567) > holds under ceil(size / 3) * 4 bytes for a warm upload"
+## tests/integration/document-upload-stream.test.ts "one upload in a warmed process raises its peak memory by less than the document's base64 size (#1567) > holds under ceil(size / 3) * 4 bytes for a warm upload": the PDF, the progressive 40 Mpx JPEG padded to the size limit, and "holds the unpadded progressive 40 Mpx JPEG's first and warm growth"
 
 - 2026-12-12 · !1591 batch-a 3863688298 · pipeline 7300 / integration 2/5 · the upload was refused (`document.inspection state=blocked reason=processing_interrupted`, after 5018 ms: "The file couldn't be uploaded") on a loaded runner. The same file passed at 3863688298 run alone on this host (scripts/test-integration.mjs, exit 0). First sighting.
+- 2026-12-23 · !1648 e10dc237d · pipeline 8271 / test:integration:documents (job 98964, retried as 99024, passed) · the padded and the unpadded JPEG tests failed: the upload was refused with `structure_check_unavailable`, "The file couldn't be uploaded", on a loaded runner. Second sighting.
 
 ## scripts/install.update-resume-consent-2034.test.mjs "a resumed run on a terminal asks once, after the two lines (#2034, point 2.3)": "ORBIT_FINISH_ROLLBACK=yes with a terminal" and "ORBIT_CONFIGURE_PROMPTS=machine with a terminal"
 
