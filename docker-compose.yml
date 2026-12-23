@@ -87,32 +87,52 @@ services:
     container_name: orbit-clamav
     image: clamav/clamav:1.5.5@sha256:8681c5ff4167d092926bf9a677d55a52d495850b64284407292f75b81d79c78e
     restart: unless-stopped
-    # The image starts freshclam and clamd side by side. On a volume that
-    # already holds an older database, freshclam downloads the newer one while
-    # clamd is still starting, cannot notify it, and clamd keeps the older set
-    # until a later download (#1295). So when a database is already there, run
-    # one blocking update first, then hand over to the image's own entrypoint:
-    # clamd then loads the newest database on disk, and freshclam's later
-    # updates reach it through NotifyClamd. NotifyClamd is left off for this
-    # run only, as the image does for its own first download. The update is
-    # bounded and never blocks startup: an offline host still starts the
+    # clamd is this container's main process (#2123): when it stops, however it
+    # stops, the container exits and the restart policy brings it back. The
+    # image's own start keeps the container up without it, and Docker never
+    # restarts a container for being unhealthy.
+    #
+    # Signatures first. On a volume that already holds an older database,
+    # freshclam would download the newer one while clamd is still starting,
+    # could not notify it, and clamd would keep the older set until a later
+    # download (#1295). So one blocking update runs before clamd, with
+    # NotifyClamd left off. It is bounded: an offline host still starts the
     # scanner on what it has. A fresh install already has a database: Docker
     # fills the new orbit-clamav-data volume from the image's bundled one, so
-    # the bounded update runs on it (#1585). Only a volume with no database
-    # (a bind mount or an emptied volume) skips this: the image's entrypoint
-    # then downloads one itself, with no time limit, before clamd starts, and
-    # a bounded run here would cut a slow download short.
+    # the bounded update runs on it (#1585). A volume with no main database (a
+    # bind mount or an emptied volume) gets one with no time limit, because a
+    # bound would cut a slow download short; without it clamd cannot start.
+    #
+    # Then the updater runs beside clamd and reaches it through NotifyClamd. If
+    # it stops, only the updater is started again, a day later: ClamAV's
+    # download service can turn an address away for good, and restarting the
+    # container for that would take the scanner down over and over.
+    #
+    # tini, the image's own, is here so `docker stop` also ends the first
+    # update at once. TINI_SUBREAPER quiets the second tini inside /init.
     entrypoint:
+      - /sbin/tini
+      - --
       - /bin/sh
       - -c
       - |
         chown -R clamav:clamav /var/lib/clamav
+        sed -e 's|^\(NotifyClamd \)|#\1|' /etc/clamav/freshclam.conf > /tmp/freshclam-first.conf
         if find /var/lib/clamav -maxdepth 1 \( -name 'daily.c[vl]d' -o -name 'main.c[vl]d' \) | grep -q .; then
-          sed -e 's|^\(NotifyClamd \)|#\1|' /etc/clamav/freshclam.conf > /tmp/freshclam-first.conf
           timeout 120 freshclam --foreground --stdout --user=clamav --config-file=/tmp/freshclam-first.conf || echo "First signature update did not finish; starting the scanner on the current database."
-          rm -f /tmp/freshclam-first.conf
         fi
-        exec /init
+        if ! find /var/lib/clamav -maxdepth 1 -name 'main.c[vl]d' | grep -q .; then
+          echo "No signature database yet; downloading it before the scanner starts."
+          echo "TestDatabases no" >> /tmp/freshclam-first.conf
+          freshclam --foreground --stdout --user=clamav --config-file=/tmp/freshclam-first.conf || exit 1
+        fi
+        rm -f /tmp/freshclam-first.conf
+        while :; do
+          freshclam --daemon --foreground --stdout --user=clamav --checks=1
+          echo "The signature updater stopped; starting it again in a day. The scanner keeps running."
+          sleep 86400
+        done &
+        TINI_SUBREAPER=1 exec /init clamd --foreground
     networks:
       # clamd shares only the hostile-document channel with Orbit. A separate
       # egress network lets FreshClam update signatures without a route to
