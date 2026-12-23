@@ -118,7 +118,11 @@ types only. They keep their shape, a function of one event holding `request`,
 handler module loaded on first use; no dependency. For every matched request,
 in order: trailing-slash redirect (308), archive stall watchdog, body limit
 (413), method (405 with `Allow`; HEAD runs GET and sends no body; OPTIONS is a
-405), the handler, a drain of any unread body, then the cookies. A path with
+405), the handler, a drain of any unread body, then the cookies. SvelteKit's
+page-data suffix (`/__data.json`, `.html__data.json`) is taken off the raw path
+before matching; on a route it gets an empty 404 after the body limit, whatever
+the method, and the handler does not run. Accepted difference: SvelteKit's
+`x-sveltekit-version` header is missing from that 404. A path with
 no route is not the engine's: `handle` returns nothing and the shell answers
 its 404 as before. Every answer stays as Kit gave it: the 308 sends a relative
 `location` and `x-sveltekit-normalize`, a body over the limit with no declared

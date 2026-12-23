@@ -3,7 +3,7 @@
  * does nothing: no environment is read, no database opened, no listener added,
  * and no handler loaded until one is asked for.
  */
-import { log } from "@/lib/logger";
+import { log, operationalDetailFromValidatorMessage, operationalErrorDetail } from "@/lib/logger";
 import { createRouter } from "@/server/http/router";
 import { routes } from "@/server/http/routes";
 
@@ -14,11 +14,38 @@ export { drainUnread, holdBody } from "@/server/http/router";
 export const { handle } = createRouter(routes);
 
 /**
+ * Records that the boot module could not be loaded, with the error at the
+ * bottom of the chain: its class, its code and its message. A message is
+ * otherwise kept out of the log (#1288), because a driver's or a provider's
+ * can carry private text. This one is Node's module loader's or our own
+ * module's, thrown before anything has been connected to, and without it
+ * nobody could tell which file is broken.
+ */
+function logBootNotLoaded(error: unknown): void {
+  let cause = error;
+  while (cause instanceof Error && cause.cause !== undefined) cause = cause.cause;
+  const message = cause instanceof Error ? cause.message : "";
+  log.error({
+    event: "application.startup",
+    state: "blocked",
+    reason: "unexpected_failure",
+    action: "contact_operator",
+    impact: "application_unavailable",
+    detail: operationalDetailFromValidatorMessage(`the start-up module could not be loaded: ${operationalErrorDetail(cause)} ${message}`),
+  });
+}
+
+/**
  * Boots the engine (`registerNode`, src/server/boot.ts). A rejection is
- * passed on as it is: the shell exits the process on it (#717).
+ * passed on as it is: the shell exits the process on it (#717). By then what
+ * went wrong has been logged once: here when the boot module cannot be
+ * loaded, by `registerNode` itself for anything after that.
  */
 export async function start(): Promise<void> {
-  const { registerNode } = await import("@/server/boot");
+  const { registerNode } = await import("@/server/boot").catch((error: unknown) => {
+    logBootNotLoaded(error);
+    throw error;
+  });
   await registerNode();
 
   /* Ask the database and the scanners their versions in the background, so

@@ -60,6 +60,17 @@ function pathParts(pathname: string): string[] | null {
   }
 }
 
+/**
+ * The path a page-data request asks about, or null when the path is no such
+ * request: SvelteKit takes `/__data.json` off, and turns `.html__data.json`
+ * into `.html`, before it looks for a route. Read from the raw path, so an
+ * escaped spelling is an ordinary part of it, there and here.
+ */
+function pageDataPath(pathname: string): string | null {
+  if (pathname.endsWith(".html__data.json")) return pathname.slice(0, -"__data.json".length);
+  return pathname.endsWith("/__data.json") ? pathname.slice(0, -"/__data.json".length) : null;
+}
+
 /** The values of a pattern's names in a path, or null when the path is another's. */
 function match(pattern: Part[], parts: string[]): Record<string, string> | null {
   if (pattern.length !== parts.length) return null;
@@ -202,7 +213,8 @@ export function createRouter(routes: readonly ApiRoute[]) {
     /** The answer, or null when no route has the path: then it is the caller's, untouched. */
     async handle(request: Request, context: ApiContext): Promise<Response | null> {
       const url = new URL(request.url);
-      const parts = pathParts(url.pathname);
+      const pageData = pageDataPath(url.pathname);
+      const parts = pathParts(pageData ?? url.pathname);
       if (parts === null) return null;
       /* One trailing slash still finds its route, and is sent to the path without it. */
       const slash = parts.length > 1 && parts.at(-1) === "";
@@ -212,9 +224,11 @@ export function createRouter(routes: readonly ApiRoute[]) {
         if (params === null) continue;
         let held: Request | Response = request;
         try {
-          if (slash) return withoutSlash(url);
+          if (slash && pageData === null) return withoutSlash(url);
           held = await holdBody(request, route.id, context);
           if (held instanceof Response) return request.method === "HEAD" ? withoutBody(held) : held;
+          /* A route with no page has no page data, whatever the method: empty, as SvelteKit's. */
+          if (pageData !== null) return new Response(null, { status: 404 });
           const answer = await run(route, params, held, url, context);
           return request.method === "HEAD" ? withoutBody(answer) : answer;
         } finally {
