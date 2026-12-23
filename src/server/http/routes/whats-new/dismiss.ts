@@ -1,9 +1,7 @@
-import { json } from "@sveltejs/kit";
-
-import { AppError } from "orbit/lib/errors";
-import { dismissWhatsNew } from "orbit/server/whats-new";
-
-import { write } from "$lib/server/api.js";
+import { AppError } from "@/lib/errors";
+import { dismissWhatsNew } from "@/server/whats-new";
+import { json } from "@/server/http/json";
+import { write } from "@/server/http/wrap";
 
 /**
  * Dismisses the what's-new notice (#1618): body `{ version }`, the version the

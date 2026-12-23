@@ -1,6 +1,5 @@
-import { json } from "@sveltejs/kit";
-
-import { getPublicReadiness } from "orbit/server/readiness";
+import { getPublicReadiness } from "@/server/readiness";
+import { json } from "@/server/http/json";
 
 /**
  * The unauthenticated liveness probe (#735 port).

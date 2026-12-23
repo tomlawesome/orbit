@@ -1,9 +1,6 @@
-import { json } from "@sveltejs/kit";
-
-import { getSystemStatus } from "orbit/server/system-status";
-
-import { SYSTEM_STATUS_FIXTURE } from "$lib/data/fixtures/system-status.js";
-import { read } from "$lib/server/api.js";
+import { getSystemStatus } from "@/server/system-status";
+import { json } from "@/server/http/json";
+import { read } from "@/server/http/wrap";
 
 /**
  * The system-status drawer's own data (#863).
@@ -19,5 +16,4 @@ import { read } from "$lib/server/api.js";
  */
 export const GET = read(
   async () => json({ status: await getSystemStatus() }, { headers: { "cache-control": "no-store" } }),
-  { fixture: () => json({ status: SYSTEM_STATUS_FIXTURE }, { headers: { "cache-control": "no-store" } }) },
 );

@@ -1,9 +1,6 @@
-import { json } from "@sveltejs/kit";
-
-import { getAboutFacts } from "orbit/server/about";
-
-import { ABOUT_FIXTURE } from "$lib/data/fixtures/about.js";
-import { read } from "$lib/server/api.js";
+import { getAboutFacts } from "@/server/about";
+import { json } from "@/server/http/json";
+import { read } from "@/server/http/wrap";
 
 /**
  * The About page's first card (#1256): Orbit's version, its image, Node and
@@ -14,5 +11,4 @@ import { read } from "$lib/server/api.js";
  */
 export const GET = read(
   async () => json({ about: await getAboutFacts() }, { headers: { "cache-control": "no-store" } }),
-  { fixture: () => json({ about: ABOUT_FIXTURE }, { headers: { "cache-control": "no-store" } }) },
 );

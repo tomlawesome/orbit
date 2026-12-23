@@ -137,6 +137,7 @@ beforeAll(async () => {
   process.env.DOCUMENT_KEK = "00".repeat(32);
   (await import("orbit/server/documents/config")).resetDocumentConfigForTests();
   ({ handle } = await import("../../web/src/hooks.server.js"));
+  await import("orbit/server/http/mount");
   slot = await import("../../web/src/lib/server/archive-slot.js");
   ({ archiveBodyLimit } = await import("../../web/src/lib/server/body-limit.js"));
   ({ AppError } = await import("orbit/lib/app-error"));

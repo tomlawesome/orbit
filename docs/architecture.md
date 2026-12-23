@@ -38,7 +38,7 @@ deferred alternatives are recorded in
 
 | Boundary | Responsibility | Current implementation |
 | --- | --- | --- |
-| API routes | HTTP parsing, session/CSRF enforcement, cache policy, response mapping | `web/src/routes/api` |
+| API routes | HTTP parsing, session/CSRF enforcement, cache policy, response mapping | `src/server/http` (its own front door, and the routes moved so far, `src/server/http/routes`), `web/src/routes/api` for the rest. See [ADR-0035](adr/0035-engine-serves-its-own-api.md) |
 | Web front end | Every signed-in and signed-out screen | SvelteKit in `web/`, built from the ratified mockups; the Dockerfile builds it as the product's front end. See [ADR-0012](adr/0012-front-end-leaves-react.md) |
 | Authentication | Local password credentials (always available) and optional OIDC discovery/callback, instance-claim validation, provisioning, sessions, recent-authentication step-up | `src/lib/auth`, `src/server/local-credentials.ts` |
 | Domain and workspace | Item, schedule, section, notification and household command contracts | `src/lib`, `src/server/workspace-*` |

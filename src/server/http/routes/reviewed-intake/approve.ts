@@ -1,8 +1,6 @@
-import { json } from "@sveltejs/kit";
-
-import { approveReviewedIntake } from "orbit/server/reviewed-intake";
-
-import { write } from "$lib/server/api.js";
+import { approveReviewedIntake } from "@/server/reviewed-intake";
+import { json } from "@/server/http/json";
+import { write } from "@/server/http/wrap";
 
 /**
  * Accepts a reviewed inbound document into the workspace (#735 port).

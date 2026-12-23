@@ -1,8 +1,6 @@
-import { json } from "@sveltejs/kit";
-
-import { readWhatsNew } from "orbit/server/whats-new";
-
-import { read } from "$lib/server/api.js";
+import { readWhatsNew } from "@/server/whats-new";
+import { json } from "@/server/http/json";
+import { read } from "@/server/http/wrap";
 
 /**
  * What the signed-in user is shown in the what's-new notice (#1618):
@@ -18,5 +16,4 @@ export const GET = read(
     const answer = await readWhatsNew(session.user.id, { runningVersion: process.env.ORBIT_VERSION ?? null });
     return json(answer, { headers: { "cache-control": "no-store" } });
   },
-  { fixture: () => json({ version: null, releases: [] }, { headers: { "cache-control": "no-store" } }) },
 );

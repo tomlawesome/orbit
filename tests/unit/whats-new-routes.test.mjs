@@ -39,8 +39,8 @@ const post = (body) => event("/api/whats-new/dismiss", {
 
 async function routes() {
   const [read, dismiss, errors, authErrors] = await Promise.all([
-    import("../../web/src/routes/api/whats-new/+server.js"),
-    import("../../web/src/routes/api/whats-new/dismiss/+server.js"),
+    import("../../src/server/http/routes/whats-new.ts"),
+    import("../../src/server/http/routes/whats-new/dismiss.ts"),
     import("orbit/lib/errors"),
     import("orbit/lib/auth/errors"),
   ]);
@@ -95,7 +95,8 @@ describe("GET /api/whats-new", () => {
   it("answers an empty list without calling the engine under fixtures", async () => {
     process.env.ORBIT_FIXTURES = "1";
     const { GET } = await routes();
-    const response = await GET(event("/api/whats-new"));
+    const { harness } = await import("../../web/src/lib/server/fixture-routes.js");
+    const response = await GET(event("/api/whats-new"), (seen) => harness({ id: "/api/whats-new", method: "GET" }, seen));
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ version: null, releases: [] });
     expect(mocks.readWhatsNew).not.toHaveBeenCalled();

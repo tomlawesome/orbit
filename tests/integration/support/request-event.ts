@@ -16,6 +16,8 @@
  * response that never carried one. `readSetCookie` in `./set-cookie` then
  * reads it back off the header a browser would actually receive.
  */
+import { existsSync } from "node:fs";
+
 import type { CookieSink } from "@/lib/http";
 import { sessionHeaders, type IntegrationSession } from "./fixtures";
 
@@ -170,10 +172,10 @@ export async function callRouteForSession(
  * merged, so the boundary is crossed once, here, instead of in 18 suites.
  */
 export async function loadRoute(family: string): Promise<Record<string, RouteHandler>> {
-  const specifier = new URL(
-    `../../../web/src/routes/api/${family}/+server.js`,
-    import.meta.url,
-  ).href;
-  // chunk-inputs: web/src/routes/api/**/+server.js
+  /* A route is in one of two folders while they move, area by area (#1326). */
+  const shell = new URL(`../../../web/src/routes/api/${family}/+server.js`, import.meta.url);
+  const engine = new URL(`../../../src/server/http/routes/${family}.ts`, import.meta.url);
+  const specifier = (existsSync(shell) ? shell : engine).href;
+  // chunk-inputs: web/src/routes/api/**/+server.js src/server/http/routes/**
   return (await import(/* @vite-ignore */ specifier)) as Record<string, RouteHandler>;
 }
