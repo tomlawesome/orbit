@@ -49,7 +49,7 @@
     {:else if contact}
       <Setting id="co" name="Public contact" what="Who to ask when someone can’t sign in" label={contact.address ? "change public contact" : "set public contact"}
                value={contact.address ?? "not set"} words={contact.address ? "change…" : "set…"} draft={() => ({ address: contact.address ?? "" })}>
-        <ActForm id="co" go="save" intro="Shown to people who can’t sign in, so they know who to ask. Anyone can read it, signed in or not."
+        <ActForm id="co" go="save" going="saving…" intro="Shown to people who can’t sign in, so they know who to ask. Anyone can read it, signed in or not."
                  onsubmit={() => save({ action: "set", address: s.draft.address.trim() })}>
           <Field label="Address" type="email" bind:value={s.draft.address} placeholder="help@example.com" autocomplete="off" required />
           {#snippet extra()}

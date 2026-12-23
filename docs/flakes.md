@@ -460,6 +460,10 @@ timeout on this one case rather than a global raise.
 
 - 2026-11-03 · 1980a41e (#1611 batch 3, tests only) · local full `pnpm vitest run`, loaded host · timed out at the 5s default; passed alone afterwards and the next full run was green. Wall-clock under load. First sighting.
 
+## web/tests/rig/sign-in-methods.spec.js "an administrator sends a new setup link from somebody's row" (rig-desktop)
+
+- 2026-12-23 · local, fix/2143-admin-lows on 4339942f4 · the administration rig specs in all five rig projects, other test runs on the host, load average about 10 · the staged `/api/workspace` route (web/tests/fidelity/pocket-states.js:242) threw "apiResponse.json: Response has been disposed": a read still in flight when the page closed. 15 runs of 15 passed straight after. First sighting here; the same fault as the 2026-11-01 one in `papersOf`.
+
 ## web/tests/rig/sign-in-methods.spec.js "changes their password" (rig-desktop)
 
 - 2026-11-03 · 4eb5ee33 (unchanged baseline for #1611's review fixes) · local rig run, rig-desktop and rig-phone, shared host · failed 1 run in 6 on the same code. First sighting.

@@ -31,6 +31,8 @@
   const recent = $derived(documents.jobs.filter((job) => job.status !== "failed").toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)));
   /** @param {(typeof recent)[number]} job */
   const stateOf = (job) => (job.status === "completed" ? "done" : JOB_STATES[job.status]?.word ?? plainly(job.status));
+  /** Why a job failed the last time, for one that is being tried again. @param {(typeof recent)[number]} job */
+  const triedOf = (job) => (job.status === "retry" ? `. ${job.lastErrorCode ? `${jobReason(job)}. ` : ""}Tried ${plural(job.attempts, "time")}` : "");
   /** @param {(typeof recent)[number]} job */
   const retry = (job) => s.run(`retry-${job.id}`, "jobs", (card, say) => retryJob(job, { card, retried: s.retried, wake: say }));
 
@@ -53,15 +55,15 @@
       {#each documents.failed as job (job.id)}
         <div class="ad-row ad-job">
           <span class="ad-t"><b>{jobKind(job.kind)}, job {job.id.slice(0, 4)}</b><span>{jobReason(job)}. Tried {plural(job.attempts, "time")}, last at {clock(job.updatedAt)}</span></span>
-          <button class="ad-btn ad-main" type="button" aria-busy={s.busy(`retry-${job.id}`)} onclick={() => retry(job)}>retry</button>
+          <button class="ad-btn ad-main" type="button" aria-label={`Retry ${jobKind(job.kind).toLowerCase()}, job ${job.id.slice(0, 4)}`} aria-busy={s.busy(`retry-${job.id}`)} onclick={() => retry(job)}>retry</button>
         </div>
       {/each}
       <Said place="jobs" />
       <Fold id="jobs" name="Recent jobs">
         {#each recent as job (job.id)}
-          <div class="ad-kv"><span>{jobKind(job.kind)}, job {job.id.slice(0, 4)}</span><b>{stateOf(job)}, {clock(job.updatedAt)}</b></div>
+          <div class="ad-kv"><span>{jobKind(job.kind)}, job {job.id.slice(0, 4)}</span><b>{stateOf(job)}, {clock(job.updatedAt)}{triedOf(job)}</b></div>
         {/each}
-        <p class="ad-foot">The 25 most recent are kept.{#if view.previews} Page previews: {storeSize(view.previews.bytes)}, {view.previews.pending === null ? "how many are waiting is unknown" : view.previews.pending ? `${view.previews.pending} waiting` : "none waiting"}.{/if}</p>
+        <p class="ad-foot">The 25 most recent are shown. {#if view.previews}Page previews: {storeSize(view.previews.bytes)}, {view.previews.pending === null ? "how many are waiting is unknown" : view.previews.pending ? `${view.previews.pending} waiting` : "none waiting"}.{/if}</p>
       </Fold>
     {/if}
   </div>
@@ -89,7 +91,7 @@
       <Setting id="ex" name="Exports kept" label="change exports kept" value={plural(kept.retentionHours, "hour")}
                what={exportsSet ? `Set by an admin. The default is ${keptWords(usual)}, for ${plural(usual.retentionHours, "hour")}.${keptWords(kept) === keptWords(usual) ? "" : ` Here: ${keptWords(kept)}.`}` : `The default. ${keptWords(kept)}`}
                draft={() => ({ hours: kept.retentionHours, each: kept.keepPerHousehold, space: Math.max(1, Math.round(kept.maxTotalBytes / GB)) })}>
-        <ActForm id="ex" go="save" intro="The oldest export goes first when there’s no room."
+        <ActForm id="ex" go="save" going="saving…" intro="When a system has more than its number, the oldest goes. When all of them pass the space, the oldest downloaded one goes first."
                  onsubmit={() => saveExports({ action: "set", retentionHours: Number(s.draft.hours), keepPerHousehold: Number(s.draft.each), maxTotalGigabytes: Number(s.draft.space) })}>
           <div class="ad-two">
             <Field label="Keep for, in hours" type="number" step="1" min={kept.bounds.retentionHours[0]} max={kept.bounds.retentionHours[1]} bind:value={s.draft.hours} required />

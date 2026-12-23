@@ -27,7 +27,16 @@
 
   /** What the way to the sign-in provider carries. */
   const held = () => ({ systemName: s.draft.name ?? "", systemOwner: s.draft.owner ?? "" });
-  const openNew = () => s.openProven("system_create", "newsys", { name: "", owner: inOrder(people, view.user?.id)[0]?.id ?? "" }, PLACE, { systemName: "", systemOwner: "" });
+  /** The owner a new system starts with: the reader, or the first person listed. */
+  const usual = $derived(inOrder(people, view.user?.id)[0]?.id ?? "");
+  const openNew = () => s.openProven("system_create", "newsys", { name: "", owner: usual }, PLACE, { systemName: "", systemOwner: usual });
+  /** Why no system can be made now, when a read that needs didn't come. */
+  const noNew = $derived(!view.user ? "Orbit couldn’t tell who is signed in."
+    : view.failed.users ? "Orbit couldn’t read the list of people, so there’s nobody to pick as its owner." : "");
+  /* A form that came back from the provider with no owner gets the usual one. */
+  $effect(() => {
+    if (s.form === "newsys" && !noNew && !s.draft.owner) s.draft.owner = usual;
+  });
   const make = () => {
     const { name, owner, password } = s.draft;
     return s.send("system_create", "newsys", PLACE, held(), (card, _say, quiet, put) => makeSystem(name, { id: owner }, password, {
@@ -70,12 +79,15 @@
 
   <div class="ad-head">
     <h2 class="ad-grow" id="ad-section" tabindex="-1">Systems</h2>
-    {#if s.form !== "newsys" && !view.failed.users && view.user}
+    {#if s.form !== "newsys" && !noNew}
       <button class="ad-btn ad-main" id="ad-act-newsys" type="button" onclick={openNew}>new system</button>
     {/if}
   </div>
-  {#if s.form === "newsys"}
-    <ActForm id="newsys" go="create it" intro="The owner can add people and documents straight away." onsubmit={make}>
+  {#if noNew}
+    <!-- An open form waits behind this, with what was typed. -->
+    <NotRead title="A new system can’t be made just now." why={noNew} />
+  {:else if s.form === "newsys"}
+    <ActForm id="newsys" go="create it" going="creating…" intro="The owner can add people and documents straight away." onsubmit={make}>
       <div class="ad-two">
         <label class="ad-field">Name<input class="ad-input" id="newsystem-name" maxlength={NAME_LIMIT} bind:value={s.draft.name} placeholder="Seaside Cottage" autocomplete="off" required /></label>
         <Choice label="Owner" bind:value={s.draft.owner} choices={inOrder(people, view.user?.id).map((person) => ({ value: person.id, words: knownAs(person) }))} />
