@@ -2850,6 +2850,7 @@ chunks:
         - "scripts/test-load-warning.sh"
         - "scripts/test-malware-scanner.sh"
         - "scripts/test-repair-journeys.sh"
+        - "scripts/test-scanner-container.sh"
         - "scripts/test-secret-scan.sh"
         - "scripts/test-shim-cli-bundle-1861.test.mjs"
         - "scripts/test-support/chunks-manifest.mjs"
