@@ -85,8 +85,14 @@ reopen it.
 So that code from a dependency does not find the job token by looking at its
 environment, every chunk job and `fast_coverage` unset it, and the four other
 variables that carry it, before the install and the tests. That is hygiene, not
-a wall: the install runs as root and could still find the token in the job's
-container, and the runner may keep one in the checkout's Git configuration.
+a wall. Three routes to the token stay open:
+
+- The install runs as root, and so do the integration tests. Either could still
+  find the token in the job's container.
+- In node and docker chunks the tests run as `node`, but `node` owns the whole
+  checkout, `.chunks/` included. `after_script` runs the program in there with the
+  token, so a test could replace it.
+- The runner may keep a token in the checkout's Git configuration.
 
 ## What the job token must be allowed to do
 

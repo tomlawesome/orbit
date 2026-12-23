@@ -343,7 +343,8 @@ gate and it signs the evidence; the steps after it only avoid repeating that.
    `imageDigest` to equal the digest being promoted, and checks its `updateFrom`
    (#2097); on a rerun (the release's tag already exists) that check compares
    against the stable tags from before the release's own tag (#2107). GHCR's
-   `preview` already moved on the hotfix push, so nothing is done there.
+   `preview` is not moved here: that is the job of the hotfix push's own GitHub
+   run. What the merge's run checks is under "The release handoff".
 4. **Merge `preview` into `main`.** `promote_stable` follows identical-tree
    second parents up to three hops: `main`, then the preview merge commit (no
    image), then the hotfix tip (the image). `promote-stable` finds the
@@ -555,19 +556,28 @@ commit really is a two-parent merge holding exactly the files of the branch it
 merged, and that GHCR's `:preview` image was built from the same files. The
 earlier build's own GitHub run may still be going, so it waits for that within
 its two hours. If a newer commit with other files has reached `preview`
-meanwhile, that commit's run owns the tag and this one accepts. Then the run
+meanwhile, that commit's run owns the tag and this one accepts; GitHub must
+say that the newer commit descends from this one. Then the run
 ends green with `publish` skipped. A push GitLab does build sends no such file,
 so its publish is not skipped.
+
+Known limit: nothing here checks that the newer commit's run published. If that
+run was skipped or cancelled, this one is still green while `:preview` holds an
+older build. Rerun the newer commit's run.
 
 If it ends red saying GHCR's preview image is still another build, look at the
 commit it names:
 
 - **An older one:** the earlier build's own GitHub run failed. Rerun that one
   first, then this one. If it was a hotfix whose branch is already deleted,
-  restore the branch at the same commit first: without it the run cannot move
-  `:preview`.
+  restore the branch at the same commit first, pushing it to GitLab with
+  `git push -o ci.skip`: without the branch the run cannot move `:preview`, and
+  a plain push starts a GitLab pipeline that can move the digest.
 - **A newer hotfix, published before it was merged:** nothing failed. Leave
   `:preview` alone, and do not rerun the earlier build, which would move it back.
+
+If it says instead that GHCR or GitHub could not be read, that says nothing about
+the earlier build: rerun this run.
 
 The handoff release is only the carrier, not a trust anchor: anyone can read
 it, and each file must be under 2 GiB. Trust stays in the key:

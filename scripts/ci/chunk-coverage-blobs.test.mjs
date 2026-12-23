@@ -609,20 +609,24 @@ describe("chunk-coverage-blobs.sh on the repository's own ci/chunks-jobs.yml", (
       };
     });
 
+  const coverage = real.filter((c) => c.coverage);
+  const entries = real.map((c, i) => (c.kind === "node" ? planEntry(c.name, "SKIP", green(5000 + i)) : planEntry(c.name, "RUN", "no green record")));
+
+  // One run of the script in each of these two: both in one test took over 5 s on a busy host.
   it("reads 18 coverage chunks, and fetches one file for each, from the job the plan names", async () => {
     writeFileSync(join(root, "ci", "chunks-jobs.yml"), readFileSync(CHUNKS_JOBS_PATH, "utf8"));
-    const coverage = real.filter((c) => c.coverage);
     expect(coverage).toHaveLength(18);
-    const entries = real.map((c, i) => (c.kind === "node" ? planEntry(c.name, "SKIP", green(5000 + i)) : planEntry(c.name, "RUN", "no green record")));
     writePlan(entries);
     const r = await run();
     expect(r.status, r.all).toBe(0);
     expect(blobs()).toEqual(coverage.map((c) => `${c.slug}.json`).sort());
     expect(seen).toHaveLength(18);
-    // A chunk of the real file that is not SKIP fails the run, naming it.
+  });
+
+  it("fails on a coverage chunk of the real file that is not SKIP, naming it", async () => {
+    writeFileSync(join(root, "ci", "chunks-jobs.yml"), readFileSync(CHUNKS_JOBS_PATH, "utf8"));
     const victim = coverage[0];
     writePlan(entries.map((e) => (e.chunk === victim.name ? { ...e, decision: "RUN", reason: "no green record" } : e)));
-    rmSync(join(root, BLOB), { recursive: true, force: true });
     const bad = await run();
     expect(bad.status).toBe(1);
     expect(bad.all).toContain(victim.name);

@@ -226,7 +226,7 @@ done
 # the tag, 1 with `waiting` set when it does not yet, and 2 when something could
 # not be read, with the error in $read_error.
 ghcr_look() {
-  local config revision_tree branch head head_tree
+  local config revision_tree branch head head_tree relation
   : > "$read_error"
   # Public, so without the token: crane never sees it.
   config="$(env -u GH_TOKEN timeout 120 crane config "${ghcr_image}:preview" 2> "$read_error")" || return 2
@@ -253,8 +253,24 @@ ghcr_look() {
     return 2
   }
   if [[ "$head" != "$ORBIT_COMMIT" && "$head_tree" != "$own_tree" ]]; then
-    ghcr_reason="${ORBIT_REF} has moved on to ${head}, whose own run owns the preview tag"
-    return 0
+    # A stale answer names an older head, so GitHub must say this commit is an
+    # ancestor of the one it gave.
+    relation="$(gh_get "${source_api}/compare/${ORBIT_COMMIT}...${head}?per_page=1" 2> "$read_error" |
+      json 'typeof input?.status === "string" ? input.status : ""')" || return 2
+    case "$relation" in
+      ahead)
+        ghcr_reason="${ORBIT_REF} has moved on to ${head}, whose own run owns the preview tag"
+        return 0
+        ;;
+      behind | diverged)
+        waiting="GHCR's preview image is still the build of ${revision}, and GitHub names ${head} as the head of ${ORBIT_REF}, which does not contain ${ORBIT_COMMIT}"
+        return 1
+        ;;
+      *)
+        printf 'GitHub did not say how %s relates to %s\n' "$head" "$ORBIT_COMMIT" > "$read_error"
+        return 2
+        ;;
+    esac
   fi
   waiting="GHCR's preview image is still the build of ${revision}, whose files are not those of ${ORBIT_COMMIT}"
   return 1
@@ -299,6 +315,8 @@ if [[ "$already" == true ]]; then
       failed_polls=0
     fi
     if ((SECONDS >= deadline)); then
+      # A failed read says nothing about the earlier build, so blames nothing.
+      ((look != 2)) || fail "gave up after ${wait_minutes} minutes: ${waiting}. Rerun this run (\`gh run rerun <id> --failed\`)"
       fail "gave up after ${wait_minutes} minutes: ${waiting}. The GitHub run of the earlier build probably failed: rerun that one first (\`gh run rerun <id> --failed\`), then this one. If the preview image is a newer hotfix's, nothing failed; docs/releasing.md has both cases"
     fi
     printf 'Waiting: %s.\n' "$waiting"

@@ -23,8 +23,8 @@ import { PROCESS_DEADLINE_MS, processWatchdog } from "../process-budget.mjs";
  * The API lives under /api and the uploads host under /uploads, so a script
  * that mixes them up fails. Every request is recorded in `requests`.
  *
- * It can also be Orbit's own repository for two reads (#2128): set `source` to
- * { repository, commit(sha), branch(name) }. Each function is asked at every
+ * It can also be Orbit's own repository for three reads (#2128): set `source` to
+ * { repository, commit(sha), branch(name), compare(base, head) }. Each function is asked at every
  * read, so its answer may change between polls; it returns the JSON to send,
  * a string to send as it is (not JSON), a number to send as that status, or
  * undefined for 404.
@@ -265,7 +265,10 @@ export class FakeGithub {
   sourceAnswer(method, path) {
     const prefix = `/api/repos/${this.source.repository}/`;
     if (method !== "GET" || !path.startsWith(prefix)) return null;
-    const m = /^(git\/commits|branches)\/(.+)$/u.exec(path.slice(prefix.length));
+    const rest = path.slice(prefix.length);
+    const cmp = /^compare\/([^./]+)\.\.\.([^./]+)$/u.exec(rest);
+    if (cmp) return { value: this.source.compare(decodeURIComponent(cmp[1]), decodeURIComponent(cmp[2])) };
+    const m = /^(git\/commits|branches)\/(.+)$/u.exec(rest);
     if (!m) return null;
     const name = decodeURIComponent(m[2]);
     return { value: m[1] === "branches" ? this.source.branch(name) : this.source.commit(name) };

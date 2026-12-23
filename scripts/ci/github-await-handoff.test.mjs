@@ -721,17 +721,42 @@ describe("github-await-handoff.sh, an already published commit (#2127, #2128)", 
   const treeOf = (repo) => git(repo.dir, "rev-parse", `${repo.head}^{tree}`);
   const branchAnswer = (sha, tree) => ({ name: REF, commit: { sha, commit: { tree: { sha: tree } } } });
 
+  // The comparison of base...head as GitHub answers it. Honest by default: only
+  // this commit against a later head is `ahead`; the same pair swapped is `behind`.
+  const compareAnswer = (repo) => (base, head) => {
+    if (base === repo.head && head === NEWER) return { status: "ahead" };
+    if (base === NEWER && head === repo.head) return { status: "behind" };
+    return undefined;
+  };
   // Orbit's own repository on the fake: PUBLISHED and OLDER exist, and the
-  // branch is still at this commit. Options replace either answer.
-  const serveSource = (repo, { commit, branch } = {}) => {
+  // branch is still at this commit. Options replace any answer.
+  const serveSource = (repo, { commit, branch, compare } = {}) => {
     const trees = { [PUBLISHED]: treeOf(repo), [OLDER]: OTHER_TREE };
     fake.source = {
       repository: SOURCE_REPO,
       commit: commit ?? ((sha) => (trees[sha] ? { sha, tree: { sha: trees[sha] } } : undefined)),
       branch: branch ?? ((name) => (name === REF ? branchAnswer(repo.head, treeOf(repo)) : undefined)),
+      compare: compare ?? compareAnswer(repo),
     };
   };
   const sourceReads = (kind) => fake.requests.filter((r) => r.path.startsWith(`/api/repos/${SOURCE_REPO}/${kind ?? ""}`));
+
+  const comparePaths = () => sourceReads("compare/").map((r) => r.path.split("?")[0]);
+
+  // The branch has moved on to NEWER (another tree) and the comparison answers
+  // `perPoll[n]` at poll n (the last one repeats). Polls are counted by the
+  // branch read, which is asked once per poll, so a retried comparison keeps its poll.
+  const moving = (repo, perPoll) => {
+    let polls = 0;
+    serveSource(repo, {
+      branch: (name) => {
+        if (name !== REF) return undefined;
+        polls += 1;
+        return branchAnswer(NEWER, OTHER_TREE);
+      },
+      compare: () => perPoll[Math.min(Math.max(polls, 1), perPoll.length) - 1],
+    });
+  };
 
   // By default GHCR already shows a build with this commit's tree.
   const go = (repo, options = {}) => {
@@ -942,9 +967,10 @@ describe("github-await-handoff.sh, an already published commit (#2127, #2128)", 
       fake.requests.length = 0;
       const moved = await go(repo, { crane: [config(OLDER)] });
       accepted(moved);
-      expect(sourceReads().map((r) => r.path)).toEqual([
+      expect(sourceReads().map((r) => r.path.split("?")[0])).toEqual([
         `/api/repos/${SOURCE_REPO}/git/commits/${OLDER}`,
         `/api/repos/${SOURCE_REPO}/branches/${REF}`,
+        `/api/repos/${SOURCE_REPO}/compare/${repo.head}...${NEWER}`,
       ]);
       expect(withoutShas(moved.stdout)).not.toBe(withoutShas(equal.stdout));
     });
@@ -973,6 +999,125 @@ describe("github-await-handoff.sh, an already published commit (#2127, #2128)", 
       const result = await go(repo, { crane: [config(OLDER)] });
       accepted(result);
       expect(result.craneCalls).toHaveLength(3);
+    });
+
+    describe("the branch's new head must descend from this commit", () => {
+      it("ahead: accepted, asking with base = this commit and head = the branch's head", async () => {
+        const repo = ready();
+        moving(repo, [{ status: "ahead" }]);
+        const result = await go(repo, { crane: [config(OLDER)], extra: { ORBIT_WAIT_MINUTES: "0" } });
+        accepted(result);
+        expect(comparePaths()).toEqual([`/api/repos/${SOURCE_REPO}/compare/${repo.head}...${NEWER}`]);
+      });
+
+      it("the default answer is honest: base and head swapped is not ahead", async () => {
+        const repo = ready();
+        serveSource(repo, { branch: () => branchAnswer(NEWER, OTHER_TREE), compare: undefined });
+        const answer = fake.source.compare(NEWER, repo.head);
+        expect(answer?.status).not.toBe("ahead");
+        expect(fake.source.compare(repo.head, NEWER)).toEqual({ status: "ahead" });
+      });
+
+      it.each(["behind", "diverged"])("%s: not accepted at a spent budget", async (status) => {
+        const repo = ready();
+        moving(repo, [{ status }]);
+        const result = await go(repo, { crane: [config(OLDER)], extra: { ORBIT_WAIT_MINUTES: "0" } });
+        refused(result);
+        expect(comparePaths()).toHaveLength(1);
+      });
+
+      it.each(["behind", "diverged"])("%s: waited out, naming the head seen, then accepted once the branch descends", async (status) => {
+        const repo = ready();
+        moving(repo, [{ status }, { status }, { status: "ahead" }]);
+        const result = await go(repo, { crane: [config(OLDER)] });
+        accepted(result);
+        expect(result.craneCalls).toHaveLength(3);
+        expect(comparePaths()).toHaveLength(3);
+        expect(result.stdout).toContain(NEWER);
+      });
+
+      it.each(["behind", "diverged"])("%s: waited out until GHCR catches up", async (status) => {
+        const repo = ready();
+        moving(repo, [{ status }]);
+        const result = await go(repo, { crane: [config(OLDER), config(OLDER), config(PUBLISHED)] });
+        accepted(result);
+        expect(result.craneCalls).toHaveLength(3);
+      });
+
+      it("a not-descendant poll resets the failed-read count: fail, fail, behind, fail, fail, then good", async () => {
+        const repo = ready();
+        moving(repo, [500, 500, { status: "behind" }, 500, 500, { status: "ahead" }]);
+        const result = await go(repo, { crane: [config(OLDER)], extra: { ORBIT_WAIT_MINUTES: "120" } });
+        accepted(result);
+        expect(result.craneCalls).toHaveLength(6);
+      });
+
+      it("asks nothing when the head is this commit, or has this commit's tree", async () => {
+        const repo = ready();
+        serveSource(repo, { branch: () => branchAnswer(repo.head, OTHER_TREE) });
+        accepted(await go(repo, { crane: [config(OLDER), config(PUBLISHED)] }));
+        serveSource(repo, { branch: () => branchAnswer(NEWER, treeOf(repo)) });
+        accepted(await go(repo, { crane: [config(OLDER), config(PUBLISHED)] }));
+        expect(comparePaths()).toEqual([]);
+      });
+
+      const BAD_COMPARES = [
+        ["GitHub does not know the pair", 404],
+        ["GitHub fails on the comparison", 500],
+        ["the comparison's answer is not JSON", "not json"],
+        ["the comparison's answer is a list", []],
+        ["the comparison's answer has no status", {}],
+        ["the comparison says identical", { status: "identical" }],
+        ["the comparison says an unknown word", { status: "sideways" }],
+        ["the comparison's status is not a string", { status: 1 }],
+        ["the comparison's status is null", { status: null }],
+      ];
+      it.each(BAD_COMPARES)("%s: one is waited out, three in a row refuse at once", async (_name, bad) => {
+        const repo = ready();
+        moving(repo, [bad, { status: "ahead" }]);
+        const recovered = await go(repo, { crane: [config(OLDER)] });
+        accepted(recovered);
+        expect(recovered.craneCalls).toHaveLength(2);
+        moving(repo, [bad]);
+        const lasting = await go(repo, { crane: [config(OLDER)], extra: { ORBIT_WAIT_MINUTES: "120" } });
+        refused(lasting);
+        expect(lasting.craneCalls).toHaveLength(3);
+      });
+    });
+
+    describe("what the message at the deadline says", () => {
+      it("behind at the deadline: the earlier build's run probably failed, rerun that one first", async () => {
+        const repo = ready();
+        moving(repo, [{ status: "behind" }]);
+        const result = await go(repo, { crane: [config(OLDER)], extra: { ORBIT_WAIT_MINUTES: "0" } });
+        refused(result);
+        expect(result.stderr).toContain(OLDER);
+        expect(result.stderr).toMatch(/GitHub run/iu);
+        expect(result.stderr).toMatch(/fail/iu);
+        expect(result.stderr).toMatch(/re-?run/iu);
+      });
+
+      const failedReadAtDeadline = async (setup, options) => {
+        const repo = ready();
+        setup(repo);
+        const result = await go(repo, { ...options, extra: { ORBIT_WAIT_MINUTES: "0" } });
+        refused(result);
+        expect(result.stderr).toMatch(/could not|cannot|can't|unable|failed to/iu);
+        expect(result.stderr).toMatch(/read/iu);
+        expect(result.stderr).toMatch(/re-?run (this|the current)/iu);
+        expect(result.stderr).not.toMatch(/earlier/iu);
+        expect(result.stderr).not.toMatch(/probably failed/iu);
+        expect(result.stderr).not.toMatch(/re-?run that/iu);
+        return result;
+      };
+
+      it("crane failing at the deadline: names the read failure and says to rerun this run", async () => {
+        await failedReadAtDeadline(() => {}, { crane: [null] });
+      });
+
+      it("a GitHub read failing at the deadline: names the read failure and says to rerun this run", async () => {
+        await failedReadAtDeadline((repo) => moving(repo, [500]), { crane: [config(OLDER)] });
+      });
     });
 
     // What GHCR may answer that is not a revision. null is a failed crane.
