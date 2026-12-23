@@ -1,7 +1,7 @@
-# CI chunks manifest for orbit (ai/orbit#2128, CI chunks pilot step 1).
-# Schema: agent-infra scripts/chunks/SPEC.md section 4. The jobs file does not exist yet.
+# CI chunks manifest for orbit (ai/orbit#2128, ADR-0052).
+# Schema: agent-infra scripts/chunks/SPEC.md section 4.
 #
-# Split: every file that `fast`, `fast_docker` and `integration` run today, one chunk each.
+# Split: every test file CI runs is in exactly one chunk.
 # Wall estimates (minutes, in the chunk comments) come from per-file durations in recent
 # dev pipelines: vitest with 4 workers ~ max(0.30 x summed file time, longest file) + 60 s;
 # integration (fileParallelism false) ~ summed file time + 210 s for setup and migrate.
@@ -41,9 +41,11 @@ no_tests:
   # The chunk image's Dockerfile: it reaches a chunk through the image digest
   # (the `image` tool), not as a file any test reads.
   - "ci/test-image/"
+# Only tools baked into the chunk's image: the skip tool remembers a version per image
+# digest. pnpm and cosign are fetched at run time at the version package.json and
+# scripts/ci/ensure-cosign.sh pin, and those files are inputs of the chunks that use them.
 tool_commands:
   bash: "bash --version | head -n 1"
-  cosign: "sed -n 's/^readonly COSIGN_VERSION=\"\\(.*\\)\"$/\\1/p' scripts/ci/ensure-cosign.sh"
 chunks:
   # 156 files, ~3.5 min wall, 13 file(s) unmeasured
   "test:node:scripts":
@@ -493,7 +495,7 @@ chunks:
         - "tsconfig.json"
         - "vitest.config.ts"
         - "web/"
-    tools: [bash, cosign, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm, python]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, python]
     release: true
     always: false
   # 12 files; each covers every tracked file (`// chunk-inputs: **`), so this chunk runs
@@ -516,7 +518,7 @@ chunks:
     inputs:
       paths:
         - "**"
-    tools: [bash, git, image, node, pkg:jq, pnpm]
+    tools: [bash, git, image, node, pkg:jq]
     release: true
     always: false
   # 5 files, wall not measured (fast_docker today: 15 min timeout), 5 file(s) unmeasured
@@ -556,9 +558,6 @@ chunks:
         - "scripts/bundle-orbit-cli.mjs"
         - "scripts/calculate-version.mjs"
         - "scripts/check-quarantine.mjs"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/cleanup-stacks.sh"
         - "scripts/configure.sh"
         - "scripts/dev-dkim-test-key.sh"
@@ -714,7 +713,7 @@ chunks:
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
         - "web/tests/"
-    tools: [bash, docker, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, docker, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 69 files; ~7.8 min wall as measured at 67 files
@@ -732,7 +731,6 @@ chunks:
         - "scripts/ci/channel-name.test.mjs"
         - "scripts/ci/checkout-launcher-source.test.mjs"
         - "scripts/ci/chunk-coverage-blobs.test.mjs"
-        - "scripts/ci/chunk-reuse-2128.test.mjs"
         - "scripts/ci/chunk-test-image-2128.test.mjs"
         - "scripts/ci/chunks-inputs-check-rules.test.mjs"
         - "scripts/ci/chunks-inputs-setup-2128.test.mjs"
@@ -740,6 +738,7 @@ chunks:
         - "scripts/ci/chunks-inputs.test.mjs"
         - "scripts/ci/chunks-jobs-unclaimed-2128.test.mjs"
         - "scripts/ci/chunks-jobs.test.mjs"
+        - "scripts/ci/chunks-step3-2128.test.mjs"
         - "scripts/ci/classify-release-tag.test.mjs"
         - "scripts/ci/code-quality-scanners.test.mjs"
         - "scripts/ci/detect-processor-scope.test.mjs"
@@ -751,6 +750,7 @@ chunks:
         - "scripts/ci/github-channel-tags.test.mjs"
         - "scripts/ci/github-prune-handoffs.test.mjs"
         - "scripts/ci/github-upload-handoff.test.mjs"
+        - "scripts/ci/handoff-already-published.test.mjs"
         - "scripts/ci/hotfix-lane-2066.test.mjs"
         - "scripts/ci/hotfix-promotion-gate.test.mjs"
         - "scripts/ci/hotfix-tag-free.test.mjs"
@@ -883,7 +883,7 @@ chunks:
         - "tsconfig.json"
         - "vitest.config.ts"
         - "web/"
-    tools: [bash, cosign, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 12 files, ~7.1 min wall
@@ -1083,7 +1083,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 7 files, ~6.3 min wall
@@ -1226,7 +1226,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 13 files, ~9.6 min wall
@@ -1268,9 +1268,6 @@ chunks:
         - "scripts/bundle-orbit-cli.mjs"
         - "scripts/calculate-version.mjs"
         - "scripts/ci/ensure-cosign.sh"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/ci/upgrade-versions.mjs"
         - "scripts/ci/write-test-manifest.sh"
         - "scripts/configure.sh"
@@ -1434,7 +1431,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 1 files, ~12.7 min wall
@@ -1462,9 +1459,6 @@ chunks:
         - "scripts/bundle-orbit-cli.mjs"
         - "scripts/calculate-version.mjs"
         - "scripts/ci/ensure-cosign.sh"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/configure.sh"
         - "scripts/end-maintenance.sh"
         - "scripts/export-recovery-bundle.sh"
@@ -1612,7 +1606,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 15 files, ~9.1 min wall
@@ -1765,7 +1759,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 1 files, ~10.8 min wall
@@ -1794,9 +1788,6 @@ chunks:
         - "scripts/bundle-orbit-cli.mjs"
         - "scripts/calculate-version.mjs"
         - "scripts/ci/ensure-cosign.sh"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/configure.sh"
         - "scripts/end-maintenance.sh"
         - "scripts/engine-docker-shim.mjs"
@@ -1951,7 +1942,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 1 files, ~14.8 min wall
@@ -1979,9 +1970,6 @@ chunks:
         - "scripts/bundle-orbit-cli.mjs"
         - "scripts/calculate-version.mjs"
         - "scripts/ci/ensure-cosign.sh"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/configure.sh"
         - "scripts/end-maintenance.sh"
         - "scripts/export-recovery-bundle.sh"
@@ -2129,7 +2117,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 1 files, ~11.0 min wall
@@ -2218,7 +2206,6 @@ chunks:
         - "scripts/ci/chunk-coverage-blobs.sh"
         - "scripts/ci/chunk-coverage-blobs.test.mjs"
         - "scripts/ci/chunk-job-text.mjs"
-        - "scripts/ci/chunk-reuse-2128.test.mjs"
         - "scripts/ci/chunk-test-image-2128.test.mjs"
         - "scripts/ci/chunks-inputs-check-rules.test.mjs"
         - "scripts/ci/chunks-inputs-setup-2128.test.mjs"
@@ -2230,6 +2217,7 @@ chunks:
         - "scripts/ci/chunks-jobs.mjs"
         - "scripts/ci/chunks-jobs.template.yml"
         - "scripts/ci/chunks-jobs.test.mjs"
+        - "scripts/ci/chunks-step3-2128.test.mjs"
         - "scripts/ci/classify-release-tag.sh"
         - "scripts/ci/classify-release-tag.test.mjs"
         - "scripts/ci/clean-up-installer.sh"
@@ -2264,6 +2252,8 @@ chunks:
         - "scripts/ci/github-upload-handoff.sh"
         - "scripts/ci/github-upload-handoff.test.mjs"
         - "scripts/ci/gitlab-record-tested-image.sh"
+        - "scripts/ci/handoff-already-published.sh"
+        - "scripts/ci/handoff-already-published.test.mjs"
         - "scripts/ci/handoff-job.test.mjs"
         - "scripts/ci/hotfix-lane-2066.test.mjs"
         - "scripts/ci/hotfix-promotion-gate.sh"
@@ -3030,7 +3020,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 33 files, ~8.4 min wall
@@ -3096,9 +3086,6 @@ chunks:
         - "scripts/bundle-orbit-cli.mjs"
         - "scripts/calculate-version.mjs"
         - "scripts/ci/ensure-cosign.sh"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/ci/upgrade-versions.mjs"
         - "scripts/ci/write-test-manifest.sh"
         - "scripts/configure.sh"
@@ -3366,7 +3353,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 9 files, ~7.3 min wall
@@ -3404,9 +3391,6 @@ chunks:
         - "scripts/bundle-orbit-cli.mjs"
         - "scripts/calculate-version.mjs"
         - "scripts/ci/ensure-cosign.sh"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/configure.sh"
         - "scripts/end-maintenance.sh"
         - "scripts/engine-docker-shim.mjs"
@@ -3564,7 +3548,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 5 files, ~9.1 min wall
@@ -3599,9 +3583,6 @@ chunks:
         - "scripts/bundle-orbit-cli.mjs"
         - "scripts/calculate-version.mjs"
         - "scripts/ci/ensure-cosign.sh"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/configure.sh"
         - "scripts/end-maintenance.sh"
         - "scripts/engine-docker-shim.mjs"
@@ -3755,7 +3736,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 1 files, ~10.7 min wall
@@ -3784,9 +3765,6 @@ chunks:
         - "scripts/bundle-orbit-cli.mjs"
         - "scripts/calculate-version.mjs"
         - "scripts/ci/ensure-cosign.sh"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/configure.sh"
         - "scripts/deploy-container.sh"
         - "scripts/end-maintenance.sh"
@@ -3932,7 +3910,7 @@ chunks:
         - "web/package.json"
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 122 files, ~6.0 min wall
@@ -4052,9 +4030,6 @@ chunks:
         - "scripts/bundle-orbit-cli.mjs"
         - "scripts/calculate-version.mjs"
         - "scripts/ci/ensure-cosign.sh"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/ci/upgrade-versions.mjs"
         - "scripts/ci/write-test-manifest.sh"
         - "scripts/configure.sh"
@@ -4538,7 +4513,7 @@ chunks:
         - "web/src/lib/motion.js"
         - "web/src/lib/tour/veil.js"
         - "web/src/routes/api/auth/callback/+server.js"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 167 files, ~8.3 min wall
@@ -4567,9 +4542,6 @@ chunks:
         - "scripts/bundle-orbit-cli.mjs"
         - "scripts/calculate-version.mjs"
         - "scripts/ci/ensure-cosign.sh"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/configure.sh"
         - "scripts/end-maintenance.sh"
         - "scripts/export-recovery-bundle.sh"
@@ -4607,7 +4579,7 @@ chunks:
         - "vitest.config.ts"
         - "web/package.json"
         - "web/src/"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false
   # 33 files, ~6.2 min wall
@@ -4664,9 +4636,6 @@ chunks:
         - "scripts/backup.sh"
         - "scripts/build-container.sh"
         - "scripts/calculate-version.mjs"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/configure.sh"
         - "scripts/end-maintenance.sh"
         - "scripts/export-recovery-bundle.sh"
@@ -5035,7 +5004,7 @@ chunks:
         - "web/src/routes/api/whats-new/dismiss/+server.js"
         - "web/src/routes/api/workspace/+server.js"
         - "web/src/routes/api/workspace/commands/+server.js"
-    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
+    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils]
     release: true
     always: false
   # 24 files, ~9.6 min wall
@@ -5084,9 +5053,6 @@ chunks:
         - "scripts/backup.sh"
         - "scripts/build-container.sh"
         - "scripts/calculate-version.mjs"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/configure.sh"
         - "scripts/end-maintenance.sh"
         - "scripts/export-recovery-bundle.sh"
@@ -5437,7 +5403,7 @@ chunks:
         - "web/src/routes/api/whats-new/dismiss/+server.js"
         - "web/src/routes/api/workspace/+server.js"
         - "web/src/routes/api/workspace/commands/+server.js"
-    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
+    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils]
     release: true
     always: false
   # 26 files, ~7.1 min wall
@@ -5489,9 +5455,6 @@ chunks:
         - "scripts/backup.sh"
         - "scripts/build-container.sh"
         - "scripts/calculate-version.mjs"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/configure.sh"
         - "scripts/end-maintenance.sh"
         - "scripts/export-recovery-bundle.sh"
@@ -5561,7 +5524,7 @@ chunks:
         - "tsconfig.json"
         - "vitest.config.ts"
         - "web/"
-    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
+    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils]
     release: true
     always: false
   # 34 files, ~9.1 min wall
@@ -5619,9 +5582,6 @@ chunks:
         - "scripts/backup.sh"
         - "scripts/build-container.sh"
         - "scripts/calculate-version.mjs"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/configure.sh"
         - "scripts/end-maintenance.sh"
         - "scripts/export-recovery-bundle.sh"
@@ -6003,7 +5963,7 @@ chunks:
         - "web/src/routes/api/whats-new/dismiss/+server.js"
         - "web/src/routes/api/workspace/+server.js"
         - "web/src/routes/api/workspace/commands/+server.js"
-    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
+    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils]
     release: true
     always: false
   # 27 files, ~6.5 min wall
@@ -6054,9 +6014,6 @@ chunks:
         - "scripts/backup.sh"
         - "scripts/build-container.sh"
         - "scripts/calculate-version.mjs"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/configure.sh"
         - "scripts/end-maintenance.sh"
         - "scripts/export-recovery-bundle.sh"
@@ -6418,7 +6375,7 @@ chunks:
         - "web/src/routes/api/whats-new/dismiss/+server.js"
         - "web/src/routes/api/workspace/+server.js"
         - "web/src/routes/api/workspace/commands/+server.js"
-    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
+    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils]
     release: true
     always: false
   # 30 files, ~8.7 min wall
@@ -6472,9 +6429,6 @@ chunks:
         - "scripts/backup.sh"
         - "scripts/build-container.sh"
         - "scripts/calculate-version.mjs"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/configure.sh"
         - "scripts/end-maintenance.sh"
         - "scripts/export-recovery-bundle.sh"
@@ -6838,7 +6792,7 @@ chunks:
         - "web/src/routes/api/workspace/+server.js"
         - "web/src/routes/api/workspace/commands/+server.js"
         - "web/src/routes/settings/mail/checked/+page.server.js"
-    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
+    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils]
     release: true
     always: false
   # 22 files, ~9.8 min wall
@@ -6884,9 +6838,6 @@ chunks:
         - "scripts/backup.sh"
         - "scripts/build-container.sh"
         - "scripts/calculate-version.mjs"
-        - "scripts/ci/reuse-env.sh"
-        - "scripts/ci/reuse-evidence.sh"
-        - "scripts/ci/reuse-gate.sh"
         - "scripts/configure.sh"
         - "scripts/end-maintenance.sh"
         - "scripts/export-recovery-bundle.sh"
@@ -7258,7 +7209,7 @@ chunks:
         - "web/src/routes/api/workspace/+server.js"
         - "web/src/routes/api/workspace/commands/+server.js"
         - "web/src/routes/household/[id]/archive.js"
-    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils, pnpm]
+    tools: [image, node, pkg:fonts-liberation, pkg:poppler-utils]
     release: true
     always: false
   # 492 files, ~3.6 min wall
@@ -7322,6 +7273,6 @@ chunks:
         - "tsconfig.json"
         - "vitest.config.ts"
         - "web/"
-    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils, pnpm]
+    tools: [bash, git, image, node, pkg:fonts-liberation, pkg:jq, pkg:poppler-utils]
     release: true
     always: false

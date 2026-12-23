@@ -23,6 +23,7 @@ coverage
 # the checkout as CI artefacts, and neither belongs in an image layer.
 .orbit-reuse
 ci-evidence
+.chunks
 docs
 README.md
 scripts/install.sh

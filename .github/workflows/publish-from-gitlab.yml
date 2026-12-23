@@ -43,6 +43,11 @@ name: Publish the GitLab-tested image to GHCR
 # writes to GHCR. It runs github-await-handoff.sh again, which returns on its
 # first poll because the handoff now exists, and fetches the files itself.
 #
+# A `preview` push that only merged files already published (a merged hotfix, or
+# `main` merged back after a release) has nothing to publish (#2127). GitLab says
+# so in the handoff; `wait` checks the merge itself and that GHCR's preview image
+# was built from the same files, and the run ends green with `publish` skipped.
+#
 # The channel tag is `preview` for hotfix branches as well, as the retired
 # GitHub build did: verify_preview and
 # GitLab's `promote_stable` job (scripts/ci/promote-stable.sh, #821) resolve
@@ -84,16 +89,32 @@ jobs:
     permissions:
       # Read only, as at the top: see the header (#1107, 21a).
       contents: read
+    outputs:
+      # "true" when GitLab says this commit has nothing to publish (#2127).
+      already_published: ${{ steps.evidence.outputs.already_published }}
 
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The commit and both its parents, for ORBIT_ALLOW_ALREADY_PUBLISHED.
+          fetch-depth: 2
+
+      # To read GHCR's public preview image, for the same check.
+      - name: Set up crane
+        if: github.ref == 'refs/heads/preview'
+        run: |
+          crane_dir="$(bash scripts/ci/ensure-crane.sh)"
+          echo "${crane_dir}" >> "$GITHUB_PATH"
 
       - name: Wait for GitLab's handoff and check it
         id: evidence
         env:
+          # Only a `preview` push can have nothing to publish.
+          ORBIT_ALLOW_ALREADY_PUBLISHED: ${{ github.ref == 'refs/heads/preview' && '1' || '' }}
+          ORBIT_SOURCE_REPO: ${{ github.repository }}
+          ORBIT_GHCR_IMAGE: ghcr.io/${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           GITHUB_HANDOFF_REPO: ${{ github.repository_owner }}/orbit-handoff
           ORBIT_COMMIT: ${{ github.sha }}
@@ -104,6 +125,7 @@ jobs:
   publish:
     name: Copy tested digest to GHCR
     needs: wait
+    if: needs.wait.outputs.already_published != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 150
     # The lock covers only the GHCR writes: the wait for the handoff is in the

@@ -343,10 +343,9 @@ describe("#1608 fast and smoke artifacts", () => {
   });
 
   // #2128: `fast`'s shards and `fast_docker` are the chunk jobs in
-  // ci/chunks-jobs.yml. A chunk that writes a coverage blob keeps it 7 days
-  // (no reuse gate runs any more, so nothing needs 8); `fast_docker`'s
-  // evidence artifact and `fast`'s 8-day shard blobs have no chunk equivalent.
-  it("every coverage-writing chunk keeps its blob for exactly 7 days (#2128)", () => {
+  // ci/chunks-jobs.yml. A chunk that writes a coverage blob keeps it 30 days
+  // (step 3: a later pipeline fetches it from the chunk it skipped; point 8).
+  it("every coverage-writing chunk keeps its blob for exactly 30 days (#2128)", () => {
     const text = readFileSync(new URL("../../ci/chunks-jobs.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
     const heads = [...text.matchAll(/^"(test:[^"]+)":[ \t]*$/gmu)];
     const writers = heads
@@ -356,7 +355,7 @@ describe("#1608 fast and smoke artifacts", () => {
     for (const { name, body } of writers) {
       const found = /^ {4}expire_in:\s*(.+?)\s*$/mu.exec(body);
       expect(found, `${name} declares no artifacts expire_in`).not.toBeNull();
-      expect(expiryDays(stripComment(found[1])), `${name} has expire_in: ${found[1]}`).toBe(7);
+      expect(expiryDays(stripComment(found[1])), `${name} has expire_in: ${found[1]}`).toBe(30);
     }
   });
 });

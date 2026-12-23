@@ -1,308 +1,688 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { variableSuffix } from "./job-inputs.mjs";
+import { CHUNKS_JOBS_PATH, chunkJobsText, jobBlocks, jobNamesOf } from "../test-support/gitlab-ci.mjs";
 
 /*
- * #2128 addendum (items 9-11): scripts/ci/chunk-coverage-blobs.sh, run by
- * fast_coverage before it merges, makes sure .vitest/blob/<CHUNK_SLUG>.json
- * exists exactly once for every chunk that writes coverage, from this pipeline
- * or, when the chunk stood on an earlier run, downloaded by the job id its
- * reuse verdict names (ORBIT_REUSE_<CHUNK>) with the job token. Anything
- * missing, duplicated or foreign is a failure naming the chunk. Written from
- * the specification alone; curl is a stub on PATH, no real host is called.
- *
- * Interface chosen here (the spec left it open): no arguments; the coverage
- * chunks are read from ci/chunks-jobs.yml in the working directory (the
- * generated file: a job with `CHUNK_COVERAGE: "true"`, its name the job key,
- * its blob .vitest/blob/<CHUNK_SLUG>.json), so there is no hand-kept list.
- * Run: pnpm exec vitest run scripts/ci/chunk-coverage-blobs.test.mjs
+ * #2128 step 3 (points 18 and 19): scripts/ci/chunk-coverage-blobs.sh, run by
+ * fast_coverage as `bash scripts/ci/chunk-coverage-blobs.sh <plan>`, reads the
+ * plan `chunks plan` wrote and makes sure .vitest/blob/<CHUNK_SLUG>.json exists
+ * exactly once for every coverage chunk. Every coverage chunk must be a SKIP
+ * whose reason names the green job, and its file is fetched from that job, even
+ * when the chunk ran in this pipeline. Anything else is reported, and the
+ * script exits 1 after reporting all of it. Written from the specification
+ * alone; the real script runs against a local fake GitLab and a curl wrapper
+ * that only logs its arguments.
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = join(HERE, "../..");
 const SCRIPT = "scripts/ci/chunk-coverage-blobs.sh";
-const API = "https://gitlab.example.test/api/v4";
 const BLOB = ".vitest/blob";
+const PLAN = "ci-evidence/chunks-plan.json";
+const TOKEN = "job-token-not-real";
+const PROJECT = "42";
 
-const STUB_CURL = `#!/bin/sh
+// Logs its arguments and the header file's content, then runs the real curl.
+const realCurl = () => {
+  for (const dir of (process.env.PATH ?? "").split(":")) if (dir && existsSync(join(dir, "curl"))) return join(dir, "curl");
+  throw new Error("no curl on PATH");
+};
+const wrapperCurl = (real) => `#!/bin/sh
 printf 'curl' >> "$STUB_LOG"
 for a in "$@"; do
   printf '\\037%s' "$a" >> "$STUB_LOG"
-  case "$a" in @*) cat "\${a#@}" >> "$STUB_LOG.headers"; printf '\\n' >> "$STUB_LOG.headers" ;; esac
+  case "$a" in @*) cat "\${a#@}" >> "$STUB_LOG.headers" 2>/dev/null; printf '\\n' >> "$STUB_LOG.headers" ;; esac
 done
 printf '\\n' >> "$STUB_LOG"
-out=""; url=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o|--output) out="$2"; shift ;;
-    http*) url="$1" ;;
-  esac
-  shift
-done
-for gone in $STUB_GONE; do
-  case "$url" in */jobs/$gone/*) echo "curl: (22) The requested URL returned error: 404" >&2; exit 22 ;; esac
-done
-case "$url" in */jobs/$STUB_BODY_JOB/*) [ -n "$out" ] && printf '%s' "$STUB_BODY" > "$out"; exit 0 ;; esac
-[ -n "$out" ] && printf '{"stub":"%s"}' "$url" > "$out"
-exit 0
+exec ${real} "$@"
 `;
 
 const slugOf = (name) => name.replace(/[^a-z0-9]+/g, "-");
-const jobsYml = (names, plain = []) =>
-  [...names.map((n) => [n, "true"]), ...plain.map((n) => [n, "false"])]
-    .map(
-      ([n, cov]) =>
-        `"${n}":\n  extends: .chunk_node\n  variables:\n    CHUNK_SLUG: "${slugOf(n)}"\n    CHUNK_COVERAGE: "${cov}"\n    CHUNK_COSIGN: "false"\n  script:\n    - echo hi\n`,
-    )
+// A jobs file in the shape chunks-jobs.mjs writes: name, extends, variables.
+const jobsYml = (chunks) =>
+  chunks
+    .map(({ name, kind, coverage }) => {
+      const vars = [`CHUNK_SLUG: "${slugOf(name)}"`];
+      if (kind === "node") vars.push(`CHUNK_COVERAGE: "${coverage}"`, 'CHUNK_COSIGN: "false"');
+      if (kind === "docker") vars.push('CHUNK_GREENMAIL: "false"');
+      if (kind === "integration") vars.push('CHUNK_WEB_BUILD: "false"');
+      return `"${name}":\n  extends: .chunk_${kind}\n  variables:\n${vars.map((v) => `    ${v}`).join("\n")}\n  script:\n    - echo hi\n`;
+    })
     .join("\n");
 
-const COVERED = ["test:node:alpha", "test:node:beta", "test:node:gamma"];
-const PLAIN = ["test:docker:plain"];
+const CHUNKS = [
+  { name: "test:node:alpha", kind: "node", coverage: "true" },
+  { name: "test:node:beta", kind: "node", coverage: "true" },
+  { name: "test:node:gamma", kind: "node", coverage: "true" },
+  { name: "test:node:plain", kind: "node", coverage: "false" }, // extends .chunk_node, writes no coverage
+  { name: "test:node:docker", kind: "docker" },
+  { name: "test:integration:db", kind: "integration" },
+];
+const COVERED = CHUNKS.filter((c) => c.coverage === "true").map((c) => c.name);
+const green = (job) => `green: job ${job}, pipeline ${job + 1000}, commit 0123456789ab`;
+const JOB = { "test:node:alpha": 101, "test:node:beta": 202, "test:node:gamma": 303, "test:node:plain": 404 };
+// A plan in which every .chunk_node chunk is SKIP on a green record, the others as `chunks plan` would leave them.
+const planEntry = (chunk, decision, reason) => ({ chunk, decision, reason, base: "a".repeat(64), unknown_tools: [] });
+const goodPlan = () => [
+  ...Object.entries(JOB).map(([name, job]) => planEntry(name, "SKIP", green(job))),
+  planEntry("test:node:docker", "RUN", "no green record"),
+  planEntry("test:integration:db", "OUTSIDE", "not run on merge requests"),
+];
+const withEntry = (entries, name, patch) => entries.map((e) => (e.chunk === name ? { ...e, ...patch } : e));
+const without = (entries, name) => entries.filter((e) => e.chunk !== name);
 
 let root;
 let log;
-beforeEach(() => {
+let server;
+let other;
+let apiBase;
+let seen; // requests the fake GitLab got: { job, path, token }
+let otherHits;
+let behaviour; // job id -> { status, body, location }
+const scratch = [];
+
+const listen = (srv) =>
+  new Promise((resolve) => {
+    srv.listen(0, "127.0.0.1", () => resolve(srv.address().port));
+  });
+const close = (srv) => new Promise((resolve) => (srv ? srv.close(resolve) : resolve()));
+
+beforeEach(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "chunk-coverage-blobs-")));
+  scratch.push(root);
   log = join(root, "curl.log");
+  seen = [];
+  otherHits = [];
+  behaviour = {};
   mkdirSync(join(root, "scripts", "ci"), { recursive: true });
   mkdirSync(join(root, "ci"));
+  mkdirSync(join(root, "ci-evidence"));
   mkdirSync(join(root, "bin"));
   for (const f of ["chunk-coverage-blobs.sh", "reuse-env.sh"]) {
     if (existsSync(join(HERE, f))) copyFileSync(join(HERE, f), join(root, "scripts", "ci", f));
   }
-  writeFileSync(join(root, "bin", "curl"), STUB_CURL);
+  writeFileSync(join(root, "bin", "curl"), wrapperCurl(realCurl()));
   chmodSync(join(root, "bin", "curl"), 0o755);
-  writeFileSync(join(root, "ci", "chunks-jobs.yml"), jobsYml(COVERED, PLAIN));
+  writeFileSync(join(root, "ci", "chunks-jobs.yml"), jobsYml(CHUNKS));
+  other = createServer((request, response) => {
+    otherHits.push({ url: request.url, token: request.headers["job-token"] });
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end('{"from":"the other host"}');
+  });
+  const otherPort = await listen(other);
+  server = createServer((request, response) => {
+    const match = /^\/api\/v4\/projects\/(\d+)\/jobs\/(\d+)\/artifacts\/(.+)$/u.exec(request.url);
+    seen.push({ job: match ? Number(match[2]) : null, project: match?.[1], path: match?.[3], token: request.headers["job-token"], url: request.url });
+    if (!match) {
+      response.writeHead(404).end("{}");
+      return;
+    }
+    const job = Number(match[2]);
+    const how = behaviour[job] ?? {};
+    if (how.location) {
+      response.writeHead(302, { location: how.location.replace("OTHER", `http://127.0.0.1:${otherPort}`) });
+      response.end();
+      return;
+    }
+    response.writeHead(how.status ?? 200, { "content-type": "application/json" });
+    response.end(how.body ?? JSON.stringify({ blob: match[3], job }));
+  });
+  const port = await listen(server);
+  apiBase = `http://127.0.0.1:${port}/api/v4`;
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(async () => {
+  await close(server);
+  await close(other);
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
+const writePlan = (entries, path = PLAN) => {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), JSON.stringify({ scheme: 1, commit: "f".repeat(40), run_all: false, release_pipeline: false, chunks: entries }));
+};
 function present(...names) {
   mkdirSync(join(root, BLOB), { recursive: true });
   for (const n of names) writeFileSync(join(root, BLOB, `${slugOf(n)}.json`), `{"local":"${n}"}`);
 }
-const verdict = (name, id) => ({ [`ORBIT_REUSE_${variableSuffix(name)}`]: String(id) });
-function run(env = {}) {
+// Runs the script as a child process, with the event loop free to serve it.
+function run({ args = [PLAN], env = {} } = {}) {
   const clean = { ...process.env };
   for (const k of Object.keys(clean)) if (/^ORBIT_REUSE/u.test(k)) delete clean[k];
-  return spawnSync("bash", [SCRIPT], {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 30_000,
-    env: {
-      ...clean,
-      PATH: `${join(root, "bin")}:${process.env.PATH}`,
-      STUB_LOG: log,
-      CI_JOB_TOKEN: "job-token-not-real",
-      CI_API_V4_URL: API,
-      CI_PROJECT_ID: "42",
-      STUB_GONE: "",
-      STUB_BODY_JOB: "none",
-      STUB_BODY: "",
-      ...env,
-    },
+  return new Promise((resolve, reject) => {
+    const child = spawn("bash", [SCRIPT, ...args], {
+      cwd: root,
+      env: { ...clean, PATH: `${join(root, "bin")}:${process.env.PATH}`, STUB_LOG: log, CI_JOB_TOKEN: TOKEN, CI_API_V4_URL: apiBase, CI_PROJECT_ID: PROJECT, ...env },
+      timeout: 60_000,
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => (stdout += d));
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("error", reject);
+    child.on("close", (status) => {
+      resolve({ status, stdout, stderr, all: `${stdout}\n${stderr}` });
+    });
   });
 }
-const curlLog = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
+const curlCalls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => l.split("\u001f").slice(1)) : []);
 const blobs = () => (existsSync(join(root, BLOB)) ? readdirSync(join(root, BLOB)).sort() : []);
-const allSlugs = COVERED.map((n) => `${slugOf(n)}.json`).sort();
+const fetched = () => seen.map((s) => s.job).sort((a, b) => a - b);
+const slugFiles = (names) => names.map((n) => `${slugOf(n)}.json`).sort();
 
-describe("chunk-coverage-blobs.sh (#2128 addendum)", () => {
-  it("succeeds without fetching when every coverage chunk ran here", () => {
-    present(...COVERED);
-    const r = run();
-    expect(r.status, r.stderr).toBe(0);
-    expect(curlLog()).toBe("");
-    expect(blobs()).toEqual(allSlugs);
+describe("chunk-coverage-blobs.sh: the plan decides, every file is fetched (point 18)", () => {
+  it("fetches each coverage chunk's file from the job its SKIP reason names, with the job token, and nothing else", async () => {
+    writePlan(goodPlan());
+    const r = await run({ args: [PLAN] });
+    expect(r.status, r.all).toBe(0);
+    expect(blobs()).toEqual(slugFiles(COVERED));
+    for (const name of COVERED) {
+      const hit = seen.find((s) => s.job === JOB[name]);
+      expect(hit, name).toBeDefined();
+      expect(hit.project).toBe(PROJECT);
+      expect(hit.path).toBe(`${BLOB}/${slugOf(name)}.json`);
+      expect(hit.token, name).toBe(TOKEN);
+      expect(JSON.parse(readFileSync(join(root, BLOB, `${slugOf(name)}.json`), "utf8")).job).toBe(JOB[name]);
+    }
+    // One request per coverage chunk: the chunk that writes no coverage, and the docker and integration chunks, fetch nothing.
+    expect(seen).toHaveLength(COVERED.length);
   });
 
-  it("fetches a reused chunk's blob by the job id in its verdict, with the job token, and does not fetch the chunks that ran", () => {
-    present("test:node:alpha", "test:node:gamma");
-    const r = run(verdict("test:node:beta", 777));
-    expect(r.status, r.stderr).toBe(0);
-    const calls = curlLog();
-    expect(calls).toContain(`${API}/projects/42/jobs/777/artifacts/${BLOB}/test-node-beta.json`);
-    // The token goes in a header file (curl --header @file), never on curl's
-    // command line, where the process list would show it.
-    expect(calls).not.toContain("job-token-not-real");
-    expect(readFileSync(`${log}.headers`, "utf8")).toContain("JOB-TOKEN: job-token-not-real");
-    expect(calls.trim().split("\n")).toHaveLength(1);
-    expect(blobs()).toEqual(allSlugs);
-    expect(readFileSync(join(root, BLOB, "test-node-alpha.json"), "utf8")).toBe('{"local":"test:node:alpha"}');
-    expect(readFileSync(join(root, BLOB, "test-node-beta.json"), "utf8")).toContain("jobs/777/");
+  it("fetches every file, even for a chunk that ran in this pipeline: the plan's job, not a local file", async () => {
+    // fast_coverage's pipeline holds no chunk artefacts (chunks:run is a trigger job), so the folder starts empty.
+    writePlan(goodPlan());
+    const r = await run();
+    expect(r.status, r.all).toBe(0);
+    expect(fetched()).toEqual(COVERED.map((n) => JOB[n]).sort((a, b) => a - b));
   });
 
-  it("does not fetch a chunk that ran here even when a verdict also names it", () => {
-    present(...COVERED);
-    const r = run(verdict("test:node:beta", 777));
-    expect(r.status, r.stderr).toBe(0);
-    expect(curlLog()).toBe("");
+  it("takes the plan from the argument it is given, wherever that is", async () => {
+    writePlan(goodPlan(), "elsewhere/plan-copy.json");
+    const r = await run({ args: ["elsewhere/plan-copy.json"] });
+    expect(r.status, r.all).toBe(0);
+    expect(blobs()).toEqual(slugFiles(COVERED));
   });
 
-  it("fetches every chunk by its own job id when all stood on earlier runs", () => {
-    const r = run({ ...verdict("test:node:alpha", 101), ...verdict("test:node:beta", 202), ...verdict("test:node:gamma", 303) });
-    expect(r.status, r.stderr).toBe(0);
-    expect(curlLog()).toContain("jobs/101/artifacts/.vitest/blob/test-node-alpha.json");
-    expect(curlLog()).toContain("jobs/202/artifacts/.vitest/blob/test-node-beta.json");
-    expect(curlLog()).toContain("jobs/303/artifacts/.vitest/blob/test-node-gamma.json");
-    expect(blobs()).toEqual(allSlugs);
+  it("reads the coverage chunks from ci/chunks-jobs.yml: a new one is required, and fetched", async () => {
+    writeFileSync(join(root, "ci", "chunks-jobs.yml"), jobsYml([...CHUNKS, { name: "test:node:delta", kind: "node", coverage: "true" }]));
+    writePlan(goodPlan());
+    const missing = await run();
+    expect(missing.status).toBe(1);
+    expect(missing.all).toContain("test:node:delta");
+    writePlan([...goodPlan(), planEntry("test:node:delta", "SKIP", green(505))]);
+    const ok = await run();
+    expect(ok.status, ok.all).toBe(0);
+    expect(blobs()).toContain("test-node-delta.json");
   });
 
-  it("reads the verdict from .orbit-reuse/reuse.env as well as the environment", () => {
-    present("test:node:alpha", "test:node:gamma");
-    mkdirSync(join(root, ".orbit-reuse"));
-    writeFileSync(join(root, ".orbit-reuse", "reuse.env"), `ORBIT_REUSE_${variableSuffix("test:node:beta")}=555\n`);
-    const r = run();
-    expect(r.status, r.stderr).toBe(0);
-    expect(curlLog()).toContain("jobs/555/artifacts/.vitest/blob/test-node-beta.json");
+  it("prints every other chunk with its decision and does not fail for them", async () => {
+    writePlan(goodPlan());
+    const r = await run();
+    expect(r.status, r.all).toBe(0);
+    const lines = r.all.split("\n");
+    expect(lines.some((l) => l.includes("test:node:docker") && l.includes("RUN")), r.all).toBe(true);
+    expect(lines.some((l) => l.includes("test:integration:db") && l.includes("OUTSIDE")), r.all).toBe(true);
   });
 
-  it("fails naming the chunk and the remedy when a chunk has no blob and no verdict", () => {
-    present("test:node:alpha", "test:node:gamma");
-    const r = run();
+  for (const decision of ["RUN", "CHECK", "OUTSIDE"]) {
+    it(`a docker chunk that is ${decision} is printed and is not a fault`, async () => {
+      writePlan(withEntry(goodPlan(), "test:node:docker", { decision, reason: "whatever the plan said" }));
+      const r = await run();
+      expect(r.status, r.all).toBe(0);
+      expect(r.all.split("\n").some((l) => l.includes("test:node:docker") && l.includes(decision))).toBe(true);
+    });
+  }
+
+  for (const decision of ["RUN", "CHECK", "OUTSIDE"]) {
+    it(`fails naming the chunk, the decision and the reason when a coverage chunk is ${decision}`, async () => {
+      writePlan(withEntry(goodPlan(), "test:node:beta", { decision, reason: "a reason the plan gave" }));
+      const r = await run();
+      expect(r.status).toBe(1);
+      expect(r.all).toContain("test:node:beta");
+      expect(r.all).toContain(decision);
+      expect(r.all).toContain("a reason the plan gave");
+      expect(blobs()).not.toContain("test-node-beta.json");
+    });
+  }
+
+  for (const decision of ["RUN", "CHECK", "OUTSIDE"]) {
+    it(`a coverage chunk that is ${decision} also says to rerun it in this pipeline's child pipeline and retry fast_coverage`, async () => {
+      writePlan(withEntry(goodPlan(), "test:node:beta", { decision, reason: "a reason the plan gave" }));
+      const r = await run();
+      expect(r.status).toBe(1);
+      expect(r.all).toContain("test:node:beta");
+      expect(r.all).toMatch(/child pipeline/u);
+      expect(r.all).toContain("retry fast_coverage");
+    });
+  }
+
+  it("holds a chunk that extends .chunk_node but writes no coverage to the same rule", async () => {
+    for (const decision of ["RUN", "CHECK", "OUTSIDE"]) {
+      writePlan(withEntry(goodPlan(), "test:node:plain", { decision, reason: "no green record" }));
+      const r = await run();
+      expect(r.status, decision).toBe(1);
+      expect(r.all).toContain("test:node:plain");
+      expect(r.all).toContain(decision);
+    }
+    writePlan(withEntry(goodPlan(), "test:node:plain", { reason: "green: job 4x4, pipeline 9, commit 0123456789ab" }));
+    expect((await run()).status).toBe(1);
+    writePlan(without(goodPlan(), "test:node:plain"));
+    const gone = await run();
+    expect(gone.status).toBe(1);
+    expect(gone.all).toContain("test:node:plain");
+  });
+
+  it("does not fetch a file for a node chunk that writes no coverage, and leaves no file for it", async () => {
+    writePlan(goodPlan());
+    const r = await run();
+    expect(r.status, r.all).toBe(0);
+    expect(fetched()).not.toContain(JOB["test:node:plain"]);
+    expect(blobs()).not.toContain("test-node-plain.json");
+  });
+
+  const BAD_REASONS = [
+    ["text after it", "green: job 12, pipeline 34, commit 0123456789ab and more"],
+    ["text before it", "see green: job 12, pipeline 34, commit 0123456789ab"],
+    ["a trailing space", "green: job 12, pipeline 34, commit 0123456789ab "],
+    ["letters in the job id", "green: job 1x2, pipeline 34, commit 0123456789ab"],
+    ["no job id", "green: job , pipeline 34, commit 0123456789ab"],
+    ["letters in the pipeline id", "green: job 12, pipeline 3x, commit 0123456789ab"],
+    ["a commit of 11 characters", "green: job 12, pipeline 34, commit 0123456789a"],
+    ["a commit of 13 characters", "green: job 12, pipeline 34, commit 0123456789abc"],
+    ["a commit in capitals", "green: job 12, pipeline 34, commit 0123456789AB"],
+    ["a commit that is not hexadecimal", "green: job 12, pipeline 34, commit 0123456789ag"],
+    ["another reason of the plan", "no green record"],
+    ["an empty reason", ""],
+  ];
+  for (const [label, reason] of BAD_REASONS) {
+    it(`fails naming the chunk, the decision and the reason for a SKIP with ${label}`, async () => {
+      writePlan(withEntry(goodPlan(), "test:node:gamma", { reason }));
+      const r = await run();
+      expect(r.status).toBe(1);
+      expect(r.all).toContain("test:node:gamma");
+      expect(r.all).toContain("SKIP");
+      if (reason.trim() !== "") expect(r.all).toContain(reason);
+      expect(blobs()).not.toContain("test-node-gamma.json");
+    });
+  }
+
+  it("fails for a SKIP whose entry has no reason at all", async () => {
+    const entries = goodPlan().map((e) => (e.chunk === "test:node:gamma" ? { chunk: e.chunk, decision: "SKIP", base: e.base } : e));
+    writePlan(entries);
+    const r = await run();
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain("test:node:beta");
-    expect(r.stderr).toContain("ORBIT_REUSE=off");
-    expect(r.stderr).toContain("ci: rerun");
-    expect(curlLog()).toBe("");
+    expect(r.all).toContain("test:node:gamma");
   });
 
-  it("fails when no blob exists at all, naming a chunk", () => {
-    const r = run();
+  it("fails naming a coverage chunk the plan does not hold", async () => {
+    writePlan(without(goodPlan(), "test:node:beta"));
+    const r = await run();
     expect(r.status).toBe(1);
-    expect(r.stderr).toMatch(/test:node:(alpha|beta|gamma)/u);
-  });
-
-  it("fails naming the chunk when the stood-on job's artefact could not be fetched", () => {
-    present("test:node:alpha", "test:node:gamma");
-    const r = run({ ...verdict("test:node:beta", 777), STUB_GONE: "777" });
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain("test:node:beta");
-    expect(r.stderr).toContain("ci: rerun");
+    expect(r.all).toContain("test:node:beta");
     expect(blobs()).not.toContain("test-node-beta.json");
-    expect(blobs().some((f) => f.endsWith(".part"))).toBe(false);
   });
 
-  // curl calls a download a success when the server answered 200, whatever the
-  // body is: an unfollowed 302 leaves it empty, a sign-in page is HTML, a cut
-  // transfer is half a JSON document.
+  it("names every coverage chunk when the plan holds no chunks at all", async () => {
+    writePlan([]);
+    const r = await run();
+    expect(r.status).toBe(1);
+    for (const name of COVERED) expect(r.all).toContain(name);
+    expect(seen).toEqual([]);
+  });
+
+  it("reports every fault in one run, then exits 1", async () => {
+    // alpha: not SKIP; beta: a reason that does not match; gamma: gone from the plan;
+    // plain: job 404 answers 404; and a stray file in the folder.
+    const entries = withEntry(withEntry(without(goodPlan(), "test:node:gamma"), "test:node:alpha", { decision: "RUN", reason: "no green record" }), "test:node:beta", { reason: "green: job 20x, pipeline 1, commit 0123456789ab" });
+    writePlan(entries);
+    behaviour[JOB["test:node:plain"]] = { status: 404, body: "{}" };
+    present();
+    writeFileSync(join(root, BLOB, "stray-file.json"), "{}");
+    const r = await run();
+    expect(r.status).toBe(1);
+    for (const name of ["test:node:alpha", "test:node:beta", "test:node:gamma"]) expect(r.all, name).toContain(name);
+    expect(r.all).toContain("stray-file.json");
+  });
+
+  it("reports a fetch fault for each chunk it affects, and still fetches the rest", async () => {
+    writePlan(goodPlan());
+    behaviour[JOB["test:node:alpha"]] = { status: 404, body: "{}" };
+    behaviour[JOB["test:node:gamma"]] = { status: 200, body: "<html>sign in</html>" };
+    const r = await run();
+    expect(r.status).toBe(1);
+    expect(r.all).toContain("test:node:alpha");
+    expect(r.all).toContain(String(JOB["test:node:alpha"]));
+    expect(r.all).toContain("test:node:gamma");
+    expect(r.all).toContain(String(JOB["test:node:gamma"]));
+    expect(fetched()).toContain(JOB["test:node:beta"]);
+  });
+});
+
+describe("chunk-coverage-blobs.sh: strays and what a failed fetch leaves", () => {
+  it("fails on a file already in the folder for a coverage chunk, even when the plan is right", async () => {
+    writePlan(goodPlan());
+    present("test:node:beta");
+    const r = await run();
+    expect(r.status).toBe(1);
+    expect(r.all).toContain("test-node-beta.json");
+  });
+
+  it("fails on a file already in the folder for every coverage chunk", async () => {
+    writePlan(goodPlan());
+    present(...COVERED);
+    const r = await run();
+    expect(r.status).toBe(1);
+    for (const name of COVERED) expect(r.all, name).toContain(`${slugOf(name)}.json`);
+  });
+
+  it("fails on a file that belongs to no coverage chunk", async () => {
+    writePlan(goodPlan());
+    present();
+    writeFileSync(join(root, BLOB, "test-node-unknown.json"), "{}");
+    const r = await run();
+    expect(r.status).toBe(1);
+    expect(r.all).toContain("test-node-unknown.json");
+  });
+
+  it("fails on a second file for one chunk (--merge-reports would double-count)", async () => {
+    writePlan(goodPlan());
+    present();
+    writeFileSync(join(root, BLOB, "test-node-beta-1.json"), "{}");
+    const r = await run();
+    expect(r.status).toBe(1);
+    expect(r.all).toContain("test-node-beta-1.json");
+  });
+
+  it("fails on a file that is not JSON in the folder, whatever its name", async () => {
+    writePlan(goodPlan());
+    present();
+    writeFileSync(join(root, BLOB, "notes.txt"), "hello");
+    const r = await run();
+    expect(r.status).toBe(1);
+    expect(r.all).toContain("notes.txt");
+  });
+
+  it("a successful run leaves exactly one file per coverage chunk and nothing else", async () => {
+    writePlan(goodPlan());
+    expect((await run()).status).toBe(0);
+    expect(blobs()).toEqual(slugFiles(COVERED));
+  });
+
+  it("names the chunk and the job id, and says to play the chunk's manual job in this pipeline's child pipeline and retry fast_coverage, when a file cannot be fetched", async () => {
+    writePlan(goodPlan());
+    behaviour[JOB["test:node:beta"]] = { status: 404, body: '{"message":"404 Not Found"}' };
+    const r = await run();
+    expect(r.status).toBe(1);
+    expect(r.all).toContain("test:node:beta");
+    expect(r.all).toContain(String(JOB["test:node:beta"]));
+    expect(r.all).toMatch(/manual job/iu);
+    expect(r.all).toMatch(/child pipeline/iu);
+    expect(r.all).toMatch(/retry/iu);
+    expect(r.all).toContain("fast_coverage");
+    // The old remedy is gone with the reuse gate.
+    expect(r.all).not.toContain("ORBIT_REUSE");
+    expect(r.all).not.toContain("ci: rerun");
+  });
+
+  it.each([
+    ["404", { status: 404, body: "{}" }],
+    ["500", { status: 500, body: "{}" }],
+  ])("leaves no file, partial or whole, for a chunk whose fetch is answered %s, and names it and its job", async (_label, how) => {
+    writePlan(goodPlan());
+    behaviour[JOB["test:node:beta"]] = how;
+    const r = await run();
+    expect(r.status).toBe(1);
+    expect(r.all).toContain("test:node:beta");
+    expect(r.all).toContain(String(JOB["test:node:beta"]));
+    for (const file of blobs()) {
+      expect(file.endsWith(".json"), file).toBe(true);
+      expect(file).not.toBe("test-node-beta.json");
+      expect(() => JSON.parse(readFileSync(join(root, BLOB, file), "utf8")), file).not.toThrow();
+    }
+  });
+
+  // A server can answer 200 with a body that is not the coverage file: an empty
+  // one, a sign-in page, or a document cut off half way.
   it.each([
     ["an empty body", ""],
     ["an HTML page answered with 200", "<!DOCTYPE html><html><body>Sign in</body></html>"],
     ["a JSON document cut off half way", '{"version":1,"files":[{"name":"a.t'],
-  ])("fails naming the chunk, the job and the remedy when curl succeeds with %s, and leaves no file behind", (_label, body) => {
-    present("test:node:alpha", "test:node:gamma");
-    const r = run({ ...verdict("test:node:beta", 777), STUB_BODY_JOB: "777", STUB_BODY: body });
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain("test:node:beta");
-    expect(r.stderr).toContain("777");
-    expect(r.stderr).toContain("ci: rerun");
-    expect(blobs()).toEqual(["test-node-alpha.json", "test-node-gamma.json"]);
-    expect(blobs().some((f) => f.endsWith(".part"))).toBe(false);
-    expect(readFileSync(join(root, BLOB, "test-node-alpha.json"), "utf8")).toBe('{"local":"test:node:alpha"}');
+  ])("fails naming the chunk and the job, and leaves no file behind, when the body is %s", async (_label, body) => {
+    writePlan(goodPlan());
+    behaviour[JOB["test:node:beta"]] = { status: 200, body };
+    const r = await run();
+    expect(r.status).toBe(1);
+    expect(r.all).toContain("test:node:beta");
+    expect(r.all).toContain(String(JOB["test:node:beta"]));
+    expect(blobs()).not.toContain("test-node-beta.json");
+    for (const file of blobs()) expect(() => JSON.parse(readFileSync(join(root, BLOB, file), "utf8")), file).not.toThrow();
+    expect(blobs().every((f) => f.endsWith(".json"))).toBe(true);
   });
 
-  it("never follows a redirect: curl would send the JOB-TOKEN header on to the other host", () => {
-    present("test:node:alpha");
-    const r = run({ ...verdict("test:node:beta", 11), ...verdict("test:node:gamma", 22) });
-    expect(r.status, r.stderr).toBe(0);
-    const args = curlLog()
-      .trim()
-      .split("\n")
-      .flatMap((line) => line.split("\u001f").slice(1));
-    expect(args.length).toBeGreaterThan(0);
-    for (const a of args) {
-      expect(a).not.toBe("--location");
-      expect(a).not.toBe("--location-trusted");
-      expect(a).not.toMatch(/^-[A-Za-z]*L/u);
+  it("does not follow a redirect: the other host is never asked, and the chunk fails", async () => {
+    writePlan(goodPlan());
+    behaviour[JOB["test:node:beta"]] = { location: "OTHER/stolen/test-node-beta.json" };
+    const r = await run();
+    expect(r.status).toBe(1);
+    expect(otherHits).toEqual([]);
+    expect(r.all).toContain("test:node:beta");
+    expect(r.all).toContain(String(JOB["test:node:beta"]));
+    expect(blobs()).not.toContain("test-node-beta.json");
+    for (const call of curlCalls()) {
+      for (const a of call) {
+        expect(a).not.toBe("--location");
+        expect(a).not.toBe("--location-trusted");
+        expect(a).not.toMatch(/^-[A-Za-z]*L/u);
+      }
+    }
+  });
+});
+
+describe("chunk-coverage-blobs.sh: the plan argument", () => {
+  const nothingFetched = () => expect(seen).toEqual([]);
+
+  it("with no argument, exits 1 and says an argument is missing", async () => {
+    writePlan(goodPlan());
+    const r = await run({ args: [] });
+    expect(r.status).toBe(1);
+    expect(r.all).toMatch(/argument|usage/iu);
+    nothingFetched();
+  });
+
+  it("with a plan that does not exist, exits 1 and names it", async () => {
+    const r = await run({ args: ["ci-evidence/no-such-plan.json"] });
+    expect(r.status).toBe(1);
+    expect(r.all).toContain("ci-evidence/no-such-plan.json");
+    nothingFetched();
+  });
+
+  it.each([
+    ["text", "this is not json"],
+    ["an empty file", ""],
+    ["a JSON document cut off", '{"chunks":[{"chunk":"test:node:alpha"'],
+  ])("with a plan that is %s, exits 1 and says it is not valid JSON", async (_label, text) => {
+    writeFileSync(join(root, PLAN), text);
+    const r = await run();
+    expect(r.status).toBe(1);
+    expect(r.all).toContain(PLAN);
+    expect(r.all).toMatch(/json/iu);
+    nothingFetched();
+  });
+
+  it("with a plan that is JSON but holds no chunks, names every coverage chunk as missing", async () => {
+    writeFileSync(join(root, PLAN), "{}");
+    const r = await run();
+    expect(r.status).toBe(1);
+    for (const name of COVERED) expect(r.all, name).toContain(name);
+    nothingFetched();
+  });
+});
+
+describe("chunk-coverage-blobs.sh: what it keeps and what it no longer reads", () => {
+  it("never puts the job token on curl's command line: it goes in a header file, and the server gets it", async () => {
+    writePlan(goodPlan());
+    const r = await run();
+    expect(r.status, r.all).toBe(0);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const s of seen) expect(s.token).toBe(TOKEN);
+    expect(readFileSync(log, "utf8")).not.toContain(TOKEN);
+    expect(r.all).not.toContain(TOKEN);
+  });
+
+  it("never sends the reuse lookup's token", async () => {
+    writePlan(goodPlan());
+    const r = await run({ env: { ORBIT_REUSE_TOKEN: "reuse-token-not-real" } });
+    expect(r.status, r.all).toBe(0);
+    expect(seen.every((s) => s.token === TOKEN)).toBe(true);
+    expect(existsSync(log) ? readFileSync(log, "utf8") : "").not.toContain("reuse-token-not-real");
+    expect(r.all).not.toContain("reuse-token-not-real");
+  });
+
+  // Guard on behaviour that must stay: the size and time limits of the download.
+  it("bounds each download by size and by time", async () => {
+    writePlan(goodPlan());
+    expect((await run()).status).toBe(0);
+    const calls = curlCalls();
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) {
+      expect(call.some((a) => a === "--max-time" || a === "-m" || a.startsWith("--max-time=")), call.join(" ")).toBe(true);
+      expect(call.some((a) => a === "--max-filesize" || a.startsWith("--max-filesize=")), call.join(" ")).toBe(true);
     }
   });
 
-  it("never sends the reuse token", () => {
-    present("test:node:alpha", "test:node:gamma");
-    const r = run({ ...verdict("test:node:beta", 777), ORBIT_REUSE_TOKEN: "reuse-token-not-real" });
-    expect(r.status, r.stderr).toBe(0);
-    expect(curlLog()).not.toContain("reuse-token-not-real");
-    expect(r.stdout + r.stderr).not.toContain("reuse-token-not-real");
+  it("prints no line that starts with `skipped: `, on success or on failure", async () => {
+    writePlan(goodPlan());
+    const ok = await run();
+    expect(ok.status, ok.all).toBe(0);
+    writePlan(withEntry(goodPlan(), "test:node:beta", { decision: "RUN", reason: "no green record" }));
+    const bad = await run();
+    expect(bad.status).toBe(1);
+    for (const r of [ok, bad]) for (const line of r.all.split("\n")) expect(line.startsWith("skipped: "), line).toBe(false);
   });
 
-  it("fails on a second blob for one chunk (--merge-reports would double-count)", () => {
-    present(...COVERED);
-    writeFileSync(join(root, BLOB, "test-node-beta-1.json"), "{}");
-    const r = run();
+  it("ignores ORBIT_REUSE_*: the job id comes from the plan, whatever a verdict says", async () => {
+    writePlan(goodPlan());
+    const suffix = (name) => name.toUpperCase().replace(/[^A-Z0-9]/gu, "_");
+    const env = { ORBIT_REUSE: "on", ORBIT_REUSE_TOKEN: "x" };
+    for (const name of COVERED) env[`ORBIT_REUSE_${suffix(name)}`] = "999";
+    mkdirSync(join(root, ".orbit-reuse"));
+    writeFileSync(join(root, ".orbit-reuse", "reuse.env"), `ORBIT_REUSE_${suffix("test:node:beta")}=888\n`);
+    const r = await run({ env });
+    expect(r.status, r.all).toBe(0);
+    expect(fetched()).toEqual(COVERED.map((n) => JOB[n]).sort((a, b) => a - b));
+    expect(fetched()).not.toContain(999);
+    expect(fetched()).not.toContain(888);
+  });
+
+  it("does not let an ORBIT_REUSE_* verdict stand in for a chunk the plan did not skip", async () => {
+    writePlan(withEntry(goodPlan(), "test:node:beta", { decision: "RUN", reason: "no green record" }));
+    const r = await run({ env: { ORBIT_REUSE_TEST_NODE_BETA: "777" } });
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain("test:node:beta");
-    expect(r.stderr).toMatch(/twice|duplicate|stray|expected/iu);
+    expect(r.all).toContain("test:node:beta");
+    expect(fetched()).not.toContain(777);
   });
 
-  it("fails on a blob that belongs to no coverage chunk", () => {
-    present(...COVERED);
-    writeFileSync(join(root, BLOB, "test-node-unknown.json"), "{}");
-    const r = run();
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain("test-node-unknown.json");
+  it("does not stop on a malformed ORBIT_REUSE_* value either", async () => {
+    writePlan(goodPlan());
+    const r = await run({ env: { ORBIT_REUSE_TEST_NODE_ALPHA: "not-a-job", ORBIT_REUSE_TEST_NODE_BETA: "" } });
+    expect(r.status, r.all).toBe(0);
+  });
+});
+
+describe("chunk-coverage-blobs.sh on the repository's own ci/chunks-jobs.yml", () => {
+  // The jobs file as the script reads it: each chunk, its kind, its slug, whether it writes coverage.
+  const text = chunkJobsText(CHUNKS_JOBS_PATH);
+  const blocks = jobBlocks(text);
+  const real = jobNamesOf(text)
+    .filter((n) => n.startsWith("test:"))
+    .map((name) => {
+      const block = blocks.get(name);
+      return {
+        name,
+        kind: /^ {2}extends: \.chunk_(\w+)$/mu.exec(block)?.[1],
+        slug: /CHUNK_SLUG: "([^"]+)"/u.exec(block)?.[1],
+        coverage: /CHUNK_COVERAGE: "true"/u.test(block),
+      };
+    });
+
+  it("reads 18 coverage chunks, and fetches one file for each, from the job the plan names", async () => {
+    writeFileSync(join(root, "ci", "chunks-jobs.yml"), readFileSync(CHUNKS_JOBS_PATH, "utf8"));
+    const coverage = real.filter((c) => c.coverage);
+    expect(coverage).toHaveLength(18);
+    const entries = real.map((c, i) => (c.kind === "node" ? planEntry(c.name, "SKIP", green(5000 + i)) : planEntry(c.name, "RUN", "no green record")));
+    writePlan(entries);
+    const r = await run();
+    expect(r.status, r.all).toBe(0);
+    expect(blobs()).toEqual(coverage.map((c) => `${c.slug}.json`).sort());
+    expect(seen).toHaveLength(18);
+    // A chunk of the real file that is not SKIP fails the run, naming it.
+    const victim = coverage[0];
+    writePlan(entries.map((e) => (e.chunk === victim.name ? { ...e, decision: "RUN", reason: "no green record" } : e)));
+    rmSync(join(root, BLOB), { recursive: true, force: true });
+    const bad = await run();
+    expect(bad.status).toBe(1);
+    expect(bad.all).toContain(victim.name);
+  });
+});
+
+// Gate 2, point H: a record that was revoked is a fault for a chunk of any kind.
+describe("chunk-coverage-blobs.sh: a revoked record (gate 2, point H)", () => {
+  const OTHERS = [
+    ["docker", "test:node:docker"],
+    ["integration", "test:integration:db"],
+  ];
+
+  for (const [kind, name] of OTHERS) {
+    it(`a ${kind} chunk that is RUN with the reason exactly "revoked" fails, naming it on standard error, and takes back what it fetched`, async () => {
+      writePlan(withEntry(goodPlan(), name, { decision: "RUN", reason: "revoked" }));
+      const r = await run();
+      expect(r.status, r.all).toBe(1);
+      expect(r.stderr).toContain(name);
+      expect(r.stderr).toContain("revoked");
+      // The coverage chunks were fetched before the fault was reached; none stays.
+      expect(seen.length).toBeGreaterThan(0);
+      expect(blobs()).toEqual([]);
+    });
+
+    for (const reason of ["no green record", "store read failed"]) {
+      it(`a ${kind} chunk that is RUN with the reason "${reason}" stays a note and passes`, async () => {
+        writePlan(withEntry(goodPlan(), name, { decision: "RUN", reason }));
+        const r = await run();
+        expect(r.status, r.all).toBe(0);
+        expect(r.stdout.split("\n").some((l) => l.includes(name) && l.includes(reason))).toBe(true);
+        expect(blobs()).toEqual(slugFiles(COVERED));
+      });
+    }
+
+    for (const reason of ["revoked later", "not revoked", "Revoked", " revoked", "revoked "]) {
+      it(`a ${kind} chunk whose reason is ${JSON.stringify(reason)}, not exactly "revoked", stays a note`, async () => {
+        writePlan(withEntry(goodPlan(), name, { decision: "RUN", reason }));
+        const r = await run();
+        expect(r.status, r.all).toBe(0);
+      });
+    }
+  }
+
+  it("both a docker and an integration chunk revoked are named", async () => {
+    writePlan(withEntry(withEntry(goodPlan(), "test:node:docker", { decision: "RUN", reason: "revoked" }), "test:integration:db", { decision: "RUN", reason: "revoked" }));
+    const r = await run();
+    expect(r.status, r.all).toBe(1);
+    expect(r.stderr).toContain("test:node:docker");
+    expect(r.stderr).toContain("test:integration:db");
+    expect(blobs()).toEqual([]);
   });
 
-  it("another chunk's blob never stands in for a missing one", () => {
-    // beta's own blob is absent; a copy of alpha's under a name that is not beta's
-    present("test:node:alpha", "test:node:gamma");
-    writeFileSync(join(root, BLOB, "test-node-alpha-copy.json"), "{}");
-    const r = run();
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain("test:node:beta");
-  });
-
-  it("fails when the fetched job holds a different chunk's blob, not the requested one", () => {
-    // the verdict job's artefacts hold another chunk's file; the requested path is absent
-    present("test:node:alpha", "test:node:gamma");
-    const r = run({ ...verdict("test:node:beta", 888), STUB_GONE: "888" });
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain("test:node:beta");
-    expect(blobs()).toEqual(["test-node-alpha.json", "test-node-gamma.json"]);
-  });
-
-  it("asks for the blob under the chunk's own file name, whichever chunk's job it is", () => {
-    present("test:node:alpha");
-    const r = run({ ...verdict("test:node:beta", 11), ...verdict("test:node:gamma", 22) });
-    expect(r.status, r.stderr).toBe(0);
-    const calls = curlLog();
-    expect(calls).toContain("jobs/11/artifacts/.vitest/blob/test-node-beta.json");
-    expect(calls).toContain("jobs/22/artifacts/.vitest/blob/test-node-gamma.json");
-    expect(calls).not.toContain("jobs/11/artifacts/.vitest/blob/test-node-gamma.json");
-    expect(calls).not.toContain("jobs/22/artifacts/.vitest/blob/test-node-beta.json");
-  });
-
-  it("a chunk that writes no coverage is not expected, and its verdict is not fetched", () => {
-    present(...COVERED);
-    const r = run(verdict("test:docker:plain", 999));
-    expect(r.status, r.stderr).toBe(0);
-    expect(curlLog()).toBe("");
-  });
-
-  it("the expected set is the generated file's coverage chunks: adding one makes it required", () => {
-    present(...COVERED);
-    writeFileSync(join(root, "ci", "chunks-jobs.yml"), jobsYml([...COVERED, "test:node:delta"], PLAIN));
-    const r = run();
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain("test:node:delta");
-    expect(run(verdict("test:node:delta", 4)).status).toBe(0);
-  });
-
-  it("with the repository's real ci/chunks-jobs.yml, expects one blob per coverage chunk and names a missing one", () => {
-    const real = readFileSync(join(ROOT, "ci/chunks-jobs.yml"), "utf8");
-    writeFileSync(join(root, "ci", "chunks-jobs.yml"), real);
-    const covered = [...real.matchAll(/^"([^"]+)":\n(?: {2}.*\n)*?(?: {4}CHUNK_SLUG: "([^"]+)"\n)(?: {4}CHUNK_COVERAGE: "true"\n)/gmu)].map((m) => [m[1], m[2]]);
-    expect(covered.length).toBeGreaterThan(5);
-    mkdirSync(join(root, BLOB), { recursive: true });
-    for (const [, s] of covered) writeFileSync(join(root, BLOB, `${s}.json`), "{}");
-    expect(run().status).toBe(0);
-    rmSync(join(root, BLOB, `${covered[0][1]}.json`));
-    const r = run();
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain(covered[0][0]);
+  it("a revoked coverage node chunk and a revoked node chunk without coverage are still faults", async () => {
+    for (const name of ["test:node:beta", "test:node:plain"]) {
+      writePlan(withEntry(goodPlan(), name, { decision: "RUN", reason: "revoked" }));
+      const r = await run();
+      expect(r.status, name).toBe(1);
+      expect(r.stderr, name).toContain(name);
+      expect(blobs(), name).toEqual([]);
+    }
   });
 });

@@ -19,11 +19,11 @@ const qualityStrategy = readFileSync(new URL("../docs/quality-strategy.md", impo
 const testingDoc = readFileSync(new URL("../docs/testing.md", import.meta.url), "utf8");
 
 // #2128: `fast` is the node chunk jobs, and the docker half of the old `fast_docker` run is
-// the docker chunk, in ci/chunks-jobs.yml. The kinds share `.chunk` (stage, tags, timeout,
+// the docker chunk, in ci/chunks-jobs.yml. The kinds share `.orbit_chunk` (stage, tags, timeout,
 // variables) and set one cap, CHUNK_TEST_WORKERS, in the file's own top-level `variables:`.
 const chunksCi = readFileSync(new URL("../ci/chunks-jobs.yml", import.meta.url), "utf8");
 const blocks = jobBlocks(`${gitlabCi}\n${chunksCi}`);
-const fast = blocks.get(".chunk");
+const fast = blocks.get(".orbit_chunk");
 const chunkVariables = blocks.get("variables");
 // The two chunk kinds that run Vitest workers, and their runner-script anchors.
 const capped = [
