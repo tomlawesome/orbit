@@ -13,7 +13,7 @@
   const s = useScreen();
   const MB = 1048576;
   /** @param {{ action: "set", megabytes: number } | { action: "default" }} partial */
-  const save = (partial) => s.run(id, id, (card, say) => set(limit, partial, { card, reread: s.reread, landed: () => { s.close(id); }, shown: (/** @type {typeof limit} */ value) => s.show(key, value),
+  const save = (partial) => s.run(id, id, (card, say) => set(limit, partial, { card, reread: s.reread, landed: () => { s.close(id); }, shown: (/** @type {typeof limit} */ value) => s.show(key, value, id),
     wake: partial.action === "set" ? valueSaved("the new limit is saved", say) : say }));
 </script>
 

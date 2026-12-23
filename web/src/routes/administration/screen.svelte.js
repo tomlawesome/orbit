@@ -103,6 +103,8 @@ export class AdminScreen {
 
   /** What is out at the moment: a second press on any of them sends nothing. @type {Set<string>} */
   #out = new Set();
+  /** The card of the newest run of each act: an older one still reading again has nothing left to say. @type {Map<string, ActCard>} */
+  #newest = new Map();
   /** The reads asked for so far, and which of them is on the screen: they can answer in any order. */
   #asked = 0;
   #shown = 0;
@@ -194,12 +196,15 @@ export class AdminScreen {
   /**
    * Puts what a save answered on the screen at once (#2012). The re-read still
    * follows and replaces the whole screen, so it wins wherever it differs; a
-   * read asked for before the save is older than this and is dropped.
+   * read asked for before the save is older than this and is dropped. The act
+   * that saved it is free from here (#2140): the screen now holds the version
+   * the next change needs, and the re-read can take as long as the slowest part.
    * @template {"uploadLimit" | "mailLimit" | "archiveStorage" | "contact" | "sending"} K
-   * @param {K} key @param {AdminView[K]} value
+   * @param {K} key @param {AdminView[K]} value @param {string} id  the act that saved it
    */
-  show = (key, value) => {
+  show = (key, value, id) => {
     this.#shown = ++this.#asked;
+    this.#free(id);
     if (this.view) this.view = { ...this.view, [key]: value };
   };
 
@@ -398,6 +403,14 @@ export class AdminScreen {
   /** Whether an act is out. @param {string} id */
   busy = (id) => Boolean(this.cards[id]?.out);
 
+  /** Lets an act be pressed again; the next one gets a card of its own. @param {string} id */
+  #free(id) {
+    const on = this.cards[id];
+    if (on) on.out = false;
+    this.#out.delete(id);
+    delete this.cards[id];
+  }
+
   /**
    * Runs one act, once however often it is pressed. What it says goes to
    * `place`, and to the phone's line at the foot of the screen. A reader who
@@ -421,6 +434,8 @@ export class AdminScreen {
     if (here()) delete this.said[place];
     const on = this.card(id);
     on.out = true;
+    this.#newest.set(id, on);
+    const newest = () => this.#newest.get(id) === on;
     /** What the act said for itself, to a reader who was gone. @type {Said | null} */
     let missed = null;
     /** @param {Said} said */
@@ -430,6 +445,7 @@ export class AdminScreen {
     };
     /** @param {boolean} keeps @returns {import("./acts.svelte.js").Wake} */
     const teller = (keeps) => (message, { failure = false, undo } = {}) => {
+      if (!newest()) return;
       /* An undo reports on the card of the act it takes back. */
       const once = undo && (() => this.#run(`undo-${id}`, place, async (mine) => {
         await undo();
@@ -448,14 +464,20 @@ export class AdminScreen {
     try {
       await work(on, teller(true), teller(false), put);
     } finally {
-      this.#out.delete(id);
-      on.out = false;
-      if (!here()) {
+      /* Freed already when its answer was shown: the card there now, if any, is a newer one's. */
+      const freed = !on.out;
+      if (!freed) {
+        this.#out.delete(id);
+        on.out = false;
+      }
+      if (!newest()) {
+        /* A newer change to the same setting says how it went. */
+      } else if (!here()) {
         /* Not said twice, and never over a line that did say how it went. */
         const words = missed ? /** @type {Said} */ (missed).text : on.problem;
         if (this.pocket && words && (!trail.heard || (missed && trail.heard === DONE_UNREAD))) wake(words, { failure: missed ? /** @type {Said} */ (missed).bad : words !== DONE_UNREAD });
-        delete this.cards[id];
-      } else if (on.problem && this.form !== id) {
+        if (!freed) delete this.cards[id];
+      } else if (on.problem && (freed || this.form !== id)) {
         /* A problem is said in the form it is about; once that has closed, here. */
         if (on.problem === DONE_UNREAD) this.#note(place, DONE_UNREAD);
         else this.said[place] ??= { text: spoken(on.problem), bad: true };
@@ -468,6 +490,7 @@ export class AdminScreen {
 
   /** A line under what was said, or on its own. @param {string} place @param {string} words */
   #note(place, words) {
+    if (this.said[place]?.text === spoken(words)) return;
     if (this.said[place]) this.said[place].note = spoken(words);
     else this.said[place] = { text: spoken(words), bad: false };
   }

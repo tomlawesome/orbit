@@ -132,7 +132,7 @@
       action: "set", expectedVersion: sending?.version ?? null, via, senderName, senderAddress,
       ...(via === "account" ? { host: host.trim(), port: Number(port), security, user, password } : {}),
     }, {
-      card: /** @type {any} */ (on), reread: s.reread, landed: (closes) => { if (closes) s.close("sending"); }, shown: (value) => s.show("sending", value), wake: say,
+      card: /** @type {any} */ (on), reread: s.reread, landed: (closes) => { if (closes) s.close("sending"); }, shown: (value) => s.show("sending", value, "sending"), wake: say,
     });
     refuse("sending", on);
   });
@@ -285,6 +285,7 @@
       <NotRead name="Sending" what="the sending settings" />
     {:else if s.form === "sending"}
       <SendingForm onsubmit={save} />
+      <Said place="sending" />
     {:else if sending}
       <p class="ad-say">
         {#if !sending.configured}<span class="ad-dot ad-off"></span><span>Not set up. Orbit can’t send invites, reminders or address checks yet.</span>

@@ -40,7 +40,7 @@
   const keptWords = (/** @type {{ keepPerHousehold: number, maxTotalBytes: number }} */ kept) => `${kept.keepPerHousehold} for each system, ${gigabytes(kept.maxTotalBytes)} in all`;
   const exportsSet = $derived(Boolean(exportsKept && Object.values(exportsKept.overrides ?? {}).some((value) => value !== null && value !== undefined)));
   /** @param {Parameters<typeof setArchiveStorage>[1]} partial */
-  const saveExports = (partial) => s.run("ex", "ex", (card, say) => setArchiveStorage(exportsKept, partial, { card, reread: s.reread, landed: () => { s.close("ex"); }, shown: (value) => s.show("archiveStorage", value), wake: say }));
+  const saveExports = (partial) => s.run("ex", "ex", (card, say) => setArchiveStorage(exportsKept, partial, { card, reread: s.reread, landed: () => { s.close("ex"); }, shown: (value) => s.show("archiveStorage", value, "ex"), wake: say }));
 </script>
 
 <section class="ad-card ad-panel" aria-labelledby="ad-section">

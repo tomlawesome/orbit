@@ -19,7 +19,7 @@
   const contact = $derived(view.contact);
   /** @param {Parameters<typeof setContact>[1]} partial */
   const save = (partial) => s.run("co", "co", (card, say) => setContact(contact, partial, {
-    card, reread: s.reread, landed: () => { s.close("co"); }, shown: (value) => s.show("contact", value), wake: partial.action === "set" ? valueSaved("the public contact is saved", say) : say,
+    card, reread: s.reread, landed: () => { s.close("co"); }, shown: (value) => s.show("contact", value, "co"), wake: partial.action === "set" ? valueSaved("the public contact is saved", say) : say,
   }));
   const version = $derived(view.health?.build ? `Orbit ${buildLineOf(view.health.build)}`
     : (view.instance ?? "").split(" · self-hosted")[0].replace(/^ORBIT v?/, "Orbit ").replace(/CHANNEL |REVISION /g, ""));
