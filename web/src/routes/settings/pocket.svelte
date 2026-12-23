@@ -59,7 +59,7 @@
   /** @typedef {Awaited<ReturnType<typeof import('$lib/data/workspace.js').readSettingsScreen>>} SettingsView */
   /** @typedef {Awaited<ReturnType<typeof import('$lib/data/workspace.js').readSignInMethods>>} Methods */
   /** @typedef {Awaited<ReturnType<typeof import('$lib/data/workspace.js').readSessions>>} Sessions */
-  /** @typedef {import('$lib/data/fixtures/settings.js').SentRow} SentRow */
+  /** @typedef {import('orbit/lib/contract').SentNotification} SentRow */
 
   /**
    * @type {{
@@ -725,7 +725,7 @@
                     <b class:ok={line.tone === "ok"} class:warm={line.tone === "warm"}>{line.says}</b>
                     <div class="rl-extra-acts">
                       {#if line.canCheck}<button class="p-pill act-accent" disabled={senderBusy !== null} onclick={() => checkOne(extra)}>{SEND_CHECK}</button>{/if}
-                      <ArmButton label={REMOVE} armedLabel="tap again" name={`Remove ${extra.address}`} disabled={senderBusy !== null}
+                      <ArmButton label={REMOVE} armedLabel="tap again" name={extra.address ? `Remove ${extra.address}` : "Remove"} disabled={senderBusy !== null}
                                  onfire={() => removeOne(extra)}
                                  onarm={(on) => { if (on) armedRemove = extra.id; else if (armedRemove === extra.id) armedRemove = null; }} />
                     </div>

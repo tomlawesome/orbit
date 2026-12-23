@@ -173,18 +173,18 @@
   const browser = typeof window !== "undefined";
   const wantsRelay = () => browser && window.location.hash === "#mail";
   let tab = $state(/** @type {"relay" | "reminders" | "sent"} */ (wantsRelay() ? "relay" : "reminders"));
-  /** @type {import('$lib/data/fixtures/settings.js').SentRow[] | null} */
+  /** @type {import('orbit/lib/contract').SentNotification[] | null} */
   let sent = $state(null);
   const bothOff = $derived(view !== null && !emailReminders && !browserAlerts);
 
   /** @param {string} iso */
   const whenSent = (iso) => sentWhenOf(iso, Boolean(data?.fixtures), " · ");
 
-  /** @param {import('$lib/data/fixtures/settings.js').SentRow} row */
+  /** @param {import('orbit/lib/contract').SentNotification} row */
   const warningWord = (row) => (row.warning === "first" ? "first warning" : "final warning");
-  /** @param {import('$lib/data/fixtures/settings.js').SentRow} row */
+  /** @param {import('orbit/lib/contract').SentNotification} row */
   const channelWordDesk = (row) => (row.channel === "email" ? "email" : "browser alert");
-  /** @param {import('$lib/data/fixtures/settings.js').SentRow} row */
+  /** @param {import('orbit/lib/contract').SentNotification} row */
   const sentLabel = (row) =>
     `${row.itemName}, ${warningWord(row)} · ${channelWordDesk(row)}, ${whenSent(row.at)}`
     + (row.status === "failed" ? `, couldn’t send · ${row.reason ?? "no reason given"}`

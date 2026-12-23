@@ -105,7 +105,7 @@
      `view` (see +page.server.js). Null only when that read failed; the
      drawer then shows no service rows rather than the fake, always-degraded
      markup it used to carry. */
-  /** @type {import('orbit/server/system-status').SystemStatus | null} */
+  /** @type {import('orbit/lib/contract').SystemStatus | null} */
   // svelte-ignore state_referenced_locally
   let systemStatus = $state(data?.systemStatus ?? null);
   /* The handle's colour is CSS, keyed off this body class exactly as the

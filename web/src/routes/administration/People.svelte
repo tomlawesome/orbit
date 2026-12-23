@@ -32,7 +32,7 @@
       : person.setupLinkEndsAt !== undefined ? ["hasn’t joined yet", "ad-warnt"]
         : person.isPrimaryAdministrator ? ["primary admin", "ad-acc"] : person.isInstanceAdmin ? ["admin", "ad-acc"] : ["", ""];
   /** @param {(typeof people)[number]} person */
-  const addressOf = (person) => person.email ?? (person.metadataStatus?.email === "metadata_key_unavailable" || s.view?.metadata?.locked ? "Locked until the encryption key is back" : "Set it again to repair it");
+  const addressOf = (person) => person.email ?? (person.metadataStatus?.email === "metadata_locked" || s.view?.metadata?.locked ? "Locked until the encryption key is back" : "Set it again to repair it");
 </script>
 
 <section class="ad-card ad-panel" aria-labelledby="ad-section">

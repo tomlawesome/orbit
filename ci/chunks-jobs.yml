@@ -1395,6 +1395,7 @@ chunks:kit:
       tests/integration/document-content-hash-sealed.test.ts
       tests/integration/document-duplicate-archive-import.test.ts
       tests/integration/document-duplicate.test.ts
+      tests/integration/document-health-next-expiry.test.ts
       tests/integration/document-health-previews-pending.test.ts
       tests/integration/document-kek-rotation-old-keys.test.ts
       tests/integration/document-kek-rotation.test.ts
@@ -1658,6 +1659,7 @@ chunks:kit:
       tests/unit/check-landing-2077.test.mjs
       tests/unit/claim-link-instructions.test.mjs
       tests/unit/completion-preview-ui.test.mjs
+      tests/unit/contract-types-1357.test.mjs
       tests/unit/create-lost-answer-retry-1394.test.mjs
       tests/unit/create-read-controller-1354.test.mjs
       tests/unit/create-reminders-day0-2102.test.mjs
