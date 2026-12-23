@@ -4272,6 +4272,7 @@ chunks:
         - "src/lib/configure-engine.parity.test.ts"
         - "src/lib/configure-engine.test.ts"
         - "src/lib/configure-engine.ts"
+        - "src/lib/contract.ts"
         - "src/lib/database-volume-safety.parity.test.ts"
         - "src/lib/database-volume-safety.test.ts"
         - "src/lib/database-volume-safety.ts"
