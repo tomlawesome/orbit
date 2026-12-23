@@ -462,6 +462,62 @@ match its record (`action=repair`); a newer release than the record's
 ./update.sh`). A dead `rolling-back` record is finished ("Finishing an
 interrupted rollback" below).
 
+### An update that cannot be carried on
+
+Since #2021 the "does not match its record" refusal names what does not
+match, and a real run records the reason for Repair in
+`orbit-install-backups/<stamp>/update-refused`, beside the record. The file
+is mode 0600, written to a temporary name and renamed into place, never
+through a link, and holds three lines: `record-sha256=<the record's
+SHA-256>`, `reason=<code>` and `at=<UTC time>`. The codes and the phrase
+each prints:
+
+| reason | phrase |
+| --- | --- |
+| `records-several` | `more than one unfinished update's record stands` |
+| `record-fields` | `its record's fields cannot be used` |
+| `files-copy` | `its copy of the previous files is missing or is not the previous version's` |
+| `live-image` | `the image this folder runs is not the one its record names` |
+| `staging-folder` | `a staging folder stands in a shape no update leaves` |
+
+A real run ends `action=repair`, with `bash scripts/repair.sh --check` as the
+`recovery-command:` line:
+
+```
+Orbit installer: an earlier update in this folder did not finish, and <phrase>, so nothing was touched. The reason is recorded for Repair. Run Repair from this folder: it shows what stands and, where that is safe, offers to set the unfinished update aside.
+```
+
+Two lines are new, and each ends `action=retry` with no
+`recovery-command:` line. A plan-only run records nothing:
+
+```
+Orbit installer: an earlier update in this folder did not finish, and <phrase>, so nothing was touched. A plan-only run records nothing: run the update itself, which records the reason for Repair.
+```
+
+A marker that cannot be written (its name taken by a link or a folder, or
+the folder not writable) leaves the folder as it was:
+
+```
+Orbit installer: an earlier update in this folder did not finish, and <phrase>, so nothing was touched. The reason could not be recorded for Repair (<the system's reason>); make sure this folder can be written to, then run the update again.
+```
+
+The two refusals that mean the record changed under this run (a claim that
+lost a race, a record that appeared after the plan) keep the old line, `Orbit
+installer: an earlier update in this folder did not finish, and what it left
+does not match its record, so nothing was touched. Run Repair from this
+folder to see what stands.`, and write nothing. The marker is removed when
+the record is carried on, finished as a rollback, or kept as
+`update-record.stopped`. Repair reads it as "`set-update-aside`" below says.
+
+A record that is a regular file this account cannot read gets no marker and
+touches nothing. A real run and a plan-only run alike end `action=retry`, with
+no `recovery-command:` line and `<path>` the record's path from the install
+folder:
+
+```
+Orbit installer: an earlier update in this folder did not finish, and its record, <path>, cannot be read by this account, so nothing was touched. Run the update as the account that made the record, or make that file readable by the account that runs the update; then run the update again.
+```
+
 ### Health gate and rollback
 
 - An update is rolled back to the previous version when it fails, is
@@ -495,7 +551,7 @@ interrupted rollback" below).
 - The update's rollback: `phase=rollback component=installer state=running
   reason=rollback action=rollback`, then `state=completed` when the previous
   version passed the same gate. Then one stdout line,
-  `update rollback result=<complete|incomplete> files=<restored|kept>
+  `update rollback result=<complete|incomplete|not-ready> files=<restored|kept>
   containers=<previous|stopped|unknown> data=<restored|unchanged|interrupted>
   backup=<path>`, its values percent-encoded as on the plan line
   (`containers=unknown`: not known to be stopped, because the stop failed
@@ -506,8 +562,16 @@ interrupted rollback" below).
   with no `recovery` field. A rollback that could not finish leaves Orbit
   stopped, prints the one command to run as the `recovery-command:` line,
   and ends with `action=repair recovery=command` ("Recovery command (v0)").
+  `result=not-ready` (#2050): the undo is complete (files restored, data
+  restored or never touched) but the previous version did not start, so
+  the record is closed as after a complete rollback; Orbit is stopped,
+  the `recovery-command:` line is `bash scripts/repair.sh --check` and the
+  action `repair`, as for `incomplete`. A close that cannot write
+  `rolled-back` reports `incomplete` instead, the record kept
+  `rolling-back`; one that wrote it but could not remove the record still
+  reports `not-ready`, and the next run sets that finished record aside.
   The backup is kept either way; the update's record is left only when the
-  rollback could not finish. A run that finishes an interrupted rollback
+  rollback could not finish (`incomplete`). A run that finishes an interrupted rollback
   (#1988 ruling S, "Finishing an interrupted rollback" below) prints this
   line with no plan line before it.
 - A resumed update (`resume=yes`) whose rollback would restore the backup
@@ -720,8 +784,8 @@ first") and waits for the run to end. Neither step has a time bound of the
 installer's own: the backup and the restore take as long as the data needs,
 and the stream keeps going.
 
-**The three outcomes.** An update that got past the commit ends in one of
-three shapes. Read them from the events and the exit status, never from the
+**The four outcomes.** An update that got past the commit ends in one of
+four shapes. Read them from the events and the exit status, never from the
 stderr lines.
 
 1. **Updated.** No `phase=rollback` events and no `update rollback` line.
@@ -744,6 +808,13 @@ stderr lines.
    written ("Recovery command (v0)"); while the record is left
    `rolling-back`, the next update finishes the rollback, so offer the
    update again once the command has run.
+4. **Undone, not started** (#2050). The `running` rollback event with no
+   `completed` one, then `update rollback result=not-ready ...`, the
+   `recovery-command: bash scripts/repair.sh --check` line, and the
+   terminal `failed` event with `action=repair recovery=command`. The
+   update is undone and its record closed, but the previous version did
+   not start; Orbit is stopped. Offer Repair; do not offer the update as
+   the next step (a later update is an ordinary one, with a fresh backup).
 
 A resumed update that was not given the yes to restore an earlier run's
 backup (#2034, "Health gate and rollback" above) ends `failed`
@@ -752,7 +823,7 @@ place: offer the update again, which carries it on. Any other run that
 ends `failed` with no `update rollback` line stopped before the
 commit, or was refused, and changed nothing the update owns; its terminal
 event's action and any `recovery-command:` line say what comes next, as on
-any run. A run that finishes an interrupted rollback ends in shape 2 or 3,
+any run. A run that finishes an interrupted rollback ends in shape 2, 3 or 4,
 with three differences: no plan line comes before its `update rollback`
 line, its terminal event is `phase=backup component=backup state=failed
 reason=failure`, and it exits 1 even when the rollback is complete, because
@@ -1680,7 +1751,7 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   -e ORBIT_INSTALL_BACKUP_DIR=<host backups folder> \
   -e ORBIT_INSTALL_BACKUP_NEEDS=<bytes> -e ORBIT_INSTALL_BACKUP_FREE=<bytes> \
   -e ORBIT_INSTALL_BACKUP_ROLLBACK_NEEDS=<bytes> \
-  [-e ORBIT_INSTALL_DATABASE_DOWN=1] \
+  [-e ORBIT_INSTALL_DATABASE_DOWN=1] [-e ORBIT_INSTALL_FORWARD=1] \
   [-e ORBIT_INSTALL_CONFIGURE_PROFILE] [-e ORBIT_INSTALL_CONFIGURE_SCANNER] \
   -e ORBIT_CONFIGURE_PROMPTS -e ORBIT_CONFIGURE_APP_URL \
   -e ORBIT_CONFIGURE_OIDC_ISSUER -e ORBIT_CONFIGURE_OIDC_CLIENT_ID \
@@ -1712,6 +1783,14 @@ docker run --rm --init [-i [-t]] [-e ORBIT_INSTALL_INTERACTIVE=1] \
   terminal or closed, never the machine-prompt pipe, so the launcher's
   answers are left for the apply run, which is run without a terminal or
   pipe unless `missing-config` is non-empty (see "Update (v0)").
+- `-e ORBIT_INSTALL_FORWARD=1` (#2028) is set by `install.sh` on the plan
+  and apply runs of its forward run, set by `ORBIT_UPDATE_FORWARD=yes` or
+  `forward` typed at its question: an install of the release fresh over an
+  unfinished update with no way back. The plan run passes over every
+  staging entry and, when `.orbit-secrets` is missing, reads the one staged
+  `.orbit-secrets.orbit-rollback.<digits>` copy in its place; the apply run
+  passes over the "do not start" guard's exact name. Neither asks a
+  question.
 - `--planned` (with `--action update` only) is the apply run after a plan
   that passed: the review screen is not shown again. It needs what the plan
   saw, `-e ORBIT_INSTALL_PLANNED_FROM_VERSION`, `_FROM_DIGEST`, `_TO_DIGEST`,
@@ -1971,7 +2050,7 @@ credential-checkpoint | prior-mode | not-required`), and `expect` names the
 expected result of the action succeeding (`files-restored |
 compose-file-restored | placeholder-restored | permissions-safe | secret-recreated |
 authentication-restored | services-healthy | smtp-lines-retired |
-configuration-valid | operator-action`). All three are closed enums; unknown-key tolerance means
+configuration-valid | update-set-aside | operator-action`). All three are closed enums; unknown-key tolerance means
 a pre-#681 consumer keeps working unchanged. `execution result=refused`
 carries a `reason=` key: `deployment-version-unsupported` or `repair-running`
 (#1849, another `--execute` run holds the folder's lock); no other execution
@@ -2108,6 +2187,35 @@ path, and the guidance is the general "did not finish ... run the update
 again" text. Otherwise every action stays `manual`.
 Read only: the records, the staging folder and `/proc`.
 
+Since #2021 a record with the update's refusal marker beside it
+(`update-refused`, "An update that cannot be carried on" above) raises
+`update-unfinished` whatever its state says. The marker counts only when it
+is a regular file, not a link, beside the record or in the record's
+`set-aside/` folder, holds exactly its three lines with a known reason, and
+names the record's SHA-256 as it is now. A running update, a restore under
+way, and an unmarked record that raises the finding keep the lines above.
+Otherwise the guidance is one line per marked record, beginning `An update
+in this folder did not finish and cannot be carried on: <phrase> (record
+<path>, state <state>, to-version <version>, backup <backup>).`, each value
+`not given` when the record has none. It either offers `set-update-aside`
+or says why not: a staging folder holding `rollback/original` that is not
+the restorable copy above, one marked committed that still holds
+`rollback/original` and must be moved out by hand, or one in a shape Repair
+does not know. A marked `rolling-back` record gets `An update in this folder
+failed, and putting the previous version back cannot be finished from its
+record: <phrase> (...). Repair's other actions stay held; keep Orbit
+stopped.` and the backup taken before that update, and nothing is offered
+(#2028).
+A record that is a regular file, not a link, that this account cannot read
+raises `update-unfinished` too and holds every action, as a running update
+does, with the guidance `An update in this folder did not finish, and its
+record, <path>, cannot be read by this account, so Repair cannot tell whether
+that update is still running. Run the update as the account that made the
+record, or make that file readable by the account that runs the update; then
+run the update again. Repair's other actions stay held.` A running update or
+a restore under way keeps its own line first. While such a record stands,
+set aside is offered for no record.
+
 `restore-unfinished` (#1804, `target=restore severity=warn`): a restore left
 its journal, `<backups>/.orbit-restore/restore.journal`, where `<backups>` is
 `${ORBIT_BACKUP_DIR:-<deployment folder>/backups}` exactly as `backup.sh` and
@@ -2177,6 +2285,7 @@ off — never the action's name.
 | `start-services` | `service-start` | `not-required` |
 | `recreate-services` | `containers` | `not-required` |
 | `retire-smtp-lines` | `secret-deletion` | `required` |
+| `set-update-aside` | `reversible` | `not-required` |
 | `rerun-configuration` | `none` | `not-required` |
 | `manual` | `none` | `not-required` |
 
@@ -2210,6 +2319,25 @@ they stay and one stderr line names the copy, and the next run removes them. A
 crash between steps leaves the step record `.orbit-smtp-retirement` and the
 next run resumes; the secret stays until the stack has restarted
 without it.
+
+`set-update-aside` (#2021) resolves `update-unfinished` with
+`rollback=not-required expect=update-set-aside`. It is a third dangerous
+class, so only `--execute --dangerous` runs it, after the typed word `aside`
+(the same three tries, terminal or `ORBIT_REPAIR_PROMPTS=machine`), with no
+checkpoint and no passphrase. `--check` and `--plan` report it, and
+`--execute --safe-only` alone reports it `skipped`. Under the deploy lock,
+`.orbit-engine.lock`, it judges the folder again, then moves by `mv -n -T`,
+on one file system, the staging folder, `files`, `update-refused` and, last,
+`update-record` into `orbit-install-backups/<stamp>/set-aside/` (made mode
+700 only when absent). A taken name or a failed rename stops it with one
+stderr line naming the path, and the batch ends `dangerous result=failed
+reason=step-failed`. Nothing in the install is copied, deleted or moved back,
+and the next run moves what is left. The only files it removes are its own
+lock files. On success it says on stderr where the record went,
+the image the folder runs, that the data may already have been changed by
+the newer version, the backup taken before that update, and `Next: run the
+update from this folder. It starts fresh, takes its own backup, and either
+finishes or puts everything back.`
 
 `manual` is not an action repair performs: it marks a finding a human must
 resolve, and carries one value-free guidance line on stderr. `--execute` prints

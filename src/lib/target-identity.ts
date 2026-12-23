@@ -193,6 +193,9 @@ export function isPreprovisionedInput(targetDir: string): boolean {
 
 export type TargetValidationRefusalCode = "not-recognizable";
 
+/** The rollback's and the forward run's "do not start" guard (install.sh's update_guard_name). */
+const FORWARD_GUARD_NAME = ".orbit-install-staging.rollback";
+
 /** Thrown by validateTarget when a non-empty target is neither a recognized deployment nor safe pre-provisioned input. */
 export class TargetValidationRefusal extends Error {
   readonly code: TargetValidationRefusalCode = "not-recognizable";
@@ -206,6 +209,30 @@ export class TargetValidationRefusal extends Error {
 export interface ValidateTargetResult {
   /** Mirrors install.sh's `target_was_empty`: true for a genuinely empty target or one that only holds safe pre-provisioned input. */
   targetWasEmpty: boolean;
+  /**
+   * #2028: the folder, inside the target, this run reads the secrets from:
+   * `.orbit-secrets`, or in a forward plan-only run whose `.orbit-secrets`
+   * is missing, the one `.orbit-secrets.orbit-rollback.<digits>` copy that
+   * stands beside it (install.sh moves it into place in step 3). Given
+   * only then: absent means `.orbit-secrets`.
+   */
+  secretsDirectoryName?: string;
+}
+
+/** #2028: a rollback's copy of `.orbit-secrets` (install.sh's update_forward_set_aside_step moves it back in step 3). */
+const SECRETS_ROLLBACK_COPY = /^\.orbit-secrets\.orbit-rollback\.\d+$/u;
+
+/**
+ * #2028: in a forward plan-only run, the name of the one rollback copy of
+ * `.orbit-secrets` to read in its place, when `.orbit-secrets` is missing
+ * (no entry of any type) and exactly one copy stands beside it, a real
+ * non-symlink folder. Any other shape gives undefined: refused as before.
+ */
+export function forwardPlanSecretsCopy(targetDir: string): string | undefined {
+  if (existsAsAnyType(join(targetDir, SECRETS_DIRECTORY))) return undefined;
+  const copies = readdirSync(targetDir).filter((entry) => SECRETS_ROLLBACK_COPY.test(entry));
+  if (copies.length !== 1) return undefined;
+  return isRealNonSymlinkDirectory(join(targetDir, copies[0])) ? copies[0] : undefined;
 }
 
 /**
@@ -217,14 +244,17 @@ export interface ValidateTargetResult {
  * download happens. Runs before any mutation — see
  * src/lib/install-transaction.ts for the transaction this gates.
  */
-export function validateTarget(targetDir: string, options: { resumedStaging?: string } = {}): ValidateTargetResult {
+export function validateTarget(targetDir: string, options: { resumedStaging?: string; forward?: "plan" | "apply" } = {}): ValidateTargetResult {
   if (targetIsEmpty(targetDir)) {
     return { targetWasEmpty: true };
   }
 
   const environmentFile = join(targetDir, ENVIRONMENT_FILE);
   const composeFile = join(targetDir, COMPOSE_FILE);
-  const secretsDirectory = join(targetDir, SECRETS_DIRECTORY);
+  // #2028: a forward plan-only run changes nothing, so a rollback's copy of
+  // `.orbit-secrets` is read where it stands; the apply run finds it moved in.
+  const secretsCopy = options.forward === "plan" ? forwardPlanSecretsCopy(targetDir) : undefined;
+  const secretsDirectory = join(targetDir, secretsCopy ?? SECRETS_DIRECTORY);
   if (
     isRegularNonSymlinkFile(environmentFile) &&
     isRegularNonSymlinkFile(composeFile) &&
@@ -239,8 +269,15 @@ export function validateTarget(targetDir: string, options: { resumedStaging?: st
     // run finishes or removes, as it is: a resumed update's own, or ruling
     // Q's unfinished copy before a fresh run. That one folder is not a
     // refusal here.
+    // #2028: a forward run (ORBIT_INSTALL_FORWARD=1, install.sh's install of
+    // the new release fresh over an unfinished update) passes over every
+    // staging entry in its plan-only run, which changes nothing, and over the
+    // "do not start" guard's exact name in its apply run: install.sh has set
+    // every other entry aside by then, and keeps the guard until Orbit starts.
+    const passedOver = (entry: string) =>
+      entry === options.resumedStaging || options.forward === "plan" || (options.forward === "apply" && entry === FORWARD_GUARD_NAME);
     const staging = readdirSync(targetDir)
-      .filter((entry) => entry.startsWith(".orbit-install-staging.") && entry !== options.resumedStaging)
+      .filter((entry) => entry.startsWith(".orbit-install-staging.") && !passedOver(entry))
       .sort();
     if (staging.length > 0) {
       // #2010: an unmarked folder holding rollback/original with no sign
@@ -255,7 +292,7 @@ export function validateTarget(targetDir: string, options: { resumedStaging?: st
         `A previous update was interrupted and left ${staging.join(" ")} behind in this deployment. If it holds a "committed" marker the update finished: remove it once you have confirmed the deployment is working. ${next}`,
       );
     }
-    return { targetWasEmpty: false };
+    return secretsCopy === undefined ? { targetWasEmpty: false } : { targetWasEmpty: false, secretsDirectoryName: secretsCopy };
   }
 
   if (isPreprovisionedInput(targetDir)) {
