@@ -55,7 +55,7 @@ function sandbox({ freshclam, database = true }) {
     chmodSync(join(bin, name), 0o755);
   };
   program("chown", "exit 0");
-  // Records its argument and does not wait.
+  // shell-sleep-ok -- the stand-in `sleep` records its argument and returns at once; nothing waits
   program("sleep", `echo "sleep $*" >> ${log}`);
   // Runs the command after the time limit, remembering that there was one.
   program("timeout", `bound=$1; shift; ORBIT_TEST_BOUND=$bound "$@"`);
@@ -277,9 +277,11 @@ describe("clamd as the container's main process, freshclam beside it (#2123)", (
     expect(sequence.slice(0, 4).map((line) => line.replace(/^(updater-start|sleep) .*/u, "$1 ..."))).toEqual([
       "updater-start ...",
       "updater-exit",
+      // shell-sleep-ok -- a recorded line compared as text; nothing waits
       "sleep ...",
       "updater-start ...",
     ]);
+    // shell-sleep-ok -- the recorded argument compared as text; nothing waits
     expect(sequence[2]).toMatch(/^sleep (86400|1d)$/u);
     // clamd was started once, was not stopped for it, and still decides the exit code.
     expect(result.all.filter((line) => line.startsWith("init-start"))).toHaveLength(1);
