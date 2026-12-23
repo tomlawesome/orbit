@@ -450,8 +450,8 @@ Slice 5 lands the callback's kind switch; 7 and 10 add branches to it.
   `src/server/local-credentials/setup-mail.ts` and
   `src/server/local-credentials/mail.ts` (the mail and its words, sent
   through `src/server/invitations/send.ts`'s bounded
-  `sendBoundedMail`), `web/src/routes/api/admin/users/+server.js`
-  (POST), `web/src/routes/api/admin/users/[userId]/setup-link/+server.js`,
+  `sendBoundedMail`), `src/server/http/routes/admin/users.ts`
+  (POST), `src/server/http/routes/admin/users/[userId]/setup-link.ts`,
   `web/src/routes/api/auth/local/setup/+server.js`,
   `web/src/routes/api/auth/local/password/+server.js`, `admin-operations.ts`
   labels.
