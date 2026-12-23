@@ -173,6 +173,8 @@ download() { # $1 asset name, $2 destination, $3 optional size limit in bytes
     --header 'Accept: application/octet-stream' \
     --output "$2" "${gh_api}/repos/${gh_repo}/releases/assets/${id}" ||
     fail "could not download $1 from ${tag}"
+  # curl before 8.4 applies --max-filesize only to a length the server declared.
+  [[ -z "${3:-}" ]] || (($(stat -c %s "$2") <= $3)) || fail "$1 on ${tag} is over the ${3} bytes allowed"
 }
 
 download "$COMPLETE" "${gh_tmp}/${COMPLETE}" "$MAX_JSON_BYTES"
