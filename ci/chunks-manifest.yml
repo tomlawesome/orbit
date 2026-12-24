@@ -2682,6 +2682,7 @@ chunks:
         - "scripts/install.update-forward-2028-row4.test.mjs"
         - "scripts/install.update-forward-2028-steps.test.mjs"
         - "scripts/install.update-forward-recheck-1990.test.mjs"
+        - "scripts/install.update-forward-review-2028.test.mjs"
         - "scripts/install.update-gate-1987.test.mjs"
         - "scripts/install.update-interrupts.test.mjs"
         - "scripts/install.update-leftovers-1988.test.mjs"
@@ -3069,6 +3070,7 @@ chunks:
         - "scripts/install.update-forward-2028-row4.test.mjs"
         - "scripts/install.update-forward-2028-steps.test.mjs"
         - "scripts/install.update-forward-recheck-1990.test.mjs"
+        - "scripts/install.update-forward-review-2028.test.mjs"
     inputs:
       paths:
         - ".env-orbit.example"
@@ -3108,6 +3110,7 @@ chunks:
         - "scripts/install.update-forward-2028-row4.test.mjs"
         - "scripts/install.update-forward-2028-steps.test.mjs"
         - "scripts/install.update-forward-recheck-1990.test.mjs"
+        - "scripts/install.update-forward-review-2028.test.mjs"
         - "scripts/installer-simulation.sh"
         - "scripts/installer-ui.sh"
         - "scripts/lockfile-no-pnpm-exe.test.mjs"

@@ -5688,8 +5688,18 @@ update_forward_checks() {
     journal_folder="$update_backup_dir"
   fi
   if [[ -n "$journal_folder" || -e .orbit-restore-pending || -L .orbit-restore-pending ]]; then
+    # The marker alone: the folder of the record's backup, else this run's
+    # (as update_finish_rollback); of several records, the newest's.
+    if [[ -z "$journal_folder" ]]; then
+      journal_folder="$update_backup_dir"
+      for path in ${records[@]+"${records[@]}"}; do
+        if update_parse_record "$path" && [[ "${ur[backup]:-}" == /?*/* && "${ur[backup]}" != *[[:cntrl:]]* ]]; then
+          journal_folder="${ur[backup]%/*}"
+        fi
+      done
+    fi
     command="bash scripts/restore.sh --recover"
-    if [[ -n "$journal_folder" && "$journal_folder" != "${target_dir}/backups" ]]; then
+    if [[ "$journal_folder" != "${target_dir}/backups" ]]; then
       printf -v quoted_dir '%q' "$journal_folder"
       command="ORBIT_BACKUP_DIR=${quoted_dir} ${command}"
     fi
@@ -6044,6 +6054,7 @@ update_forward_backup_step() {
     update_forward_db_down=0
     check_update_readiness
     measure_update_sizes
+    [[ -z "$held_signal_status" ]] || fail "the run was stopped"
     [[ "$update_sizes_state" != ok ]] || check_backup_room
     refuse_without_sizes
   fi
@@ -6181,6 +6192,9 @@ update_forward_run() {
   # The record stays at the exit, whatever happens (update_record_at_exit).
   update_resume_taken=1
   hold_begin
+  # Every Compose call and the backup's engine: a caller's own ORBIT_IMAGE
+  # would win over .env-orbit. The run ends here, so nothing needs the old one.
+  export ORBIT_IMAGE="$resolved_reference"
   update_forward_active=1
   update_forward_write "${steps[from]}"
   update_forward_prewritten=1
@@ -7827,18 +7841,20 @@ remove_update_readiness_one_off() {
 # container is removed. Every step bounded.
 stop_update_readiness_one_off() {
   local subshell_pid="$1" name="$2" pid_file="${3:-$update_readiness_work_dir/timeout.pid}" timeout_pid="" tries
-  # The subshell writes timeout's pid first thing; give it a moment.
+  # The subshell writes timeout's pid first thing; give it a moment. A signal
+  # to the whole group ends the `cat` and each `sleep` too: that never ends
+  # the clean-up.
   for ((tries = 0; tries < 20; tries++)); do
-    timeout_pid="$(cat -- "$pid_file" 2>/dev/null || true)"
+    timeout_pid="$(cat -- "$pid_file" 2>/dev/null || true)" || timeout_pid=""
     [[ ! "$timeout_pid" =~ ^[0-9]+$ ]] || break
     kill -0 "$subshell_pid" 2>/dev/null || break
-    sleep 0.1
+    sleep 0.1 || true
   done
   [[ "$timeout_pid" =~ ^[0-9]+$ ]] || timeout_pid=""
   [[ -z "$timeout_pid" ]] || kill -TERM "$timeout_pid" 2>/dev/null || true
   for ((tries = 0; tries < 100; tries++)); do
     kill -0 "$subshell_pid" 2>/dev/null || break
-    sleep 0.1
+    sleep 0.1 || true
   done
   if kill -0 "$subshell_pid" 2>/dev/null; then
     [[ -z "$timeout_pid" ]] || kill -KILL "$timeout_pid" 2>/dev/null || true
@@ -7846,6 +7862,22 @@ stop_update_readiness_one_off() {
   fi
   wait "$subshell_pid" 2>/dev/null || true
   remove_update_readiness_one_off "$name"
+}
+
+# end_interrupted_one_off <status> [<clean-up> <argument>...]: a signal came
+# while an update's one-off ran: the clean-up, then the run's end with the
+# signal's status; a forward run ends as any failed step (#2028). All of it
+# is bounded, so further signals are ignored and cannot cut it short.
+end_interrupted_one_off() {
+  local status="$1"
+  shift
+  trap '' INT TERM HUP
+  (($# == 0)) || "$@"
+  if [[ "$update_forward_active" == 1 ]]; then
+    held_signal "$status"
+    fail "the run was stopped"
+  fi
+  exit "$status"
 }
 
 readonly update_readiness_could_not_check="Orbit could not check whether the database is ready for this release; see the lines above."
@@ -7933,6 +7965,8 @@ check_update_readiness() {
   # Set before the fork, so no signal finds the old traps with a one-off
   # already running.
   trap 'interrupted=130' INT; trap 'interrupted=143' TERM; trap 'interrupted=129' HUP
+  # One a forward run's hold has stored since the last check (#2028).
+  [[ -z "$held_signal_status" ]] || interrupted="$held_signal_status"
   (
     trap - INT TERM HUP
     set +e # the one-off's own status, not the reader's
@@ -7947,18 +7981,19 @@ check_update_readiness() {
   ) &
   preflight_pid=$!
   while [[ -z "$interrupted" ]] && kill -0 "$preflight_pid" 2>/dev/null; do
-    sleep 0.1
+    # A signal to the whole group ends this sleep too: the loop reads it.
+    sleep 0.1 || true
   done
-  if [[ -n "$interrupted" ]]; then
-    stop_update_readiness_one_off "$preflight_pid" "$preflight_name"
-    exit "$interrupted"
-  fi
+  [[ -z "$interrupted" ]] ||
+    end_interrupted_one_off "$interrupted" stop_update_readiness_one_off "$preflight_pid" "$preflight_name"
   status=0
   wait "$preflight_pid" || status=$?
-  trap - INT TERM HUP
+  # Each saved trap replaces its own, so no signal finds none set.
   eval "$(<"$update_readiness_work_dir/traps")"
-  # A signal between the loop and the restore: nothing is running now.
-  [[ -z "$interrupted" ]] || exit "$interrupted"
+  # A signal between the loop and the restore: the subshell has ended, but
+  # the one-off may outlive it.
+  [[ -z "$interrupted" ]] ||
+    end_interrupted_one_off "$interrupted" remove_update_readiness_one_off "$preflight_name"
   output="$(<"$update_readiness_work_dir/output")" || output=""
   rm -rf -- "$update_readiness_work_dir" || true
   update_readiness_work_dir=""
@@ -8001,6 +8036,18 @@ check_update_readiness() {
 readonly backup_database_not_running="Orbit's database is not running, so the update cannot take its backup. Start Orbit from this folder (or run Repair), then run the update again."
 readonly backup_sizes_not_measured="Orbit couldn't measure its database and documents, so the update cannot check there is room for its backup. Nothing has changed. Run the update again; if it stops here again, keep these lines when you ask for help."
 readonly backup_sizes_unreadable="Orbit could not read the size of its data, so the update cannot check there is room for its backup. Check that Orbit is running from this folder (or run Repair), then run the update again."
+
+# The same refusals in a forward run's backup step (#2028): Orbit is stopped
+# and its files replaced, and the run's own closing lines say what to do.
+readonly forward_database_not_running="Orbit's database is not running, so its backup cannot be taken. Check the log of its container, orbit-db, for the reason."
+readonly forward_sizes_not_measured="Orbit couldn't measure its database and documents, so it cannot check there is room for its backup. If it stops here again, keep these lines when you ask for help."
+readonly forward_sizes_unreadable="Orbit could not read the size of its data, so it cannot check there is room for its backup. If it stops here again, keep these lines when you ask for help."
+
+# refuse_backup <reason> <words> <forward words>
+refuse_backup() {
+  [[ "$update_forward_active" != 1 ]] || fail_with "$1" retry "$3"
+  fail_with "$1" retry "$2"
+}
 
 # read_update_sizes <sizes-lines>
 #
@@ -8168,7 +8215,7 @@ measure_update_sizes() {
   local started="$SECONDS" progress_at progressed=0 stalled="" part="" stall_words
   update_measure_event starting check "Measuring Orbit's database and documents for the backup."
   compose_project_name="$(update_readiness_project_name)" ||
-    fail_with backup-space retry "$backup_sizes_not_measured"
+    refuse_backup backup-space "$backup_sizes_not_measured" "$forward_sizes_not_measured"
   local -x ORBIT_IMAGE="$resolved_reference"
   if overlay="$(update_one_off_compose_file)"; then
     local -x COMPOSE_FILE="$overlay"
@@ -8176,10 +8223,12 @@ measure_update_sizes() {
   local -a compose_argv
   compose_command_line
   update_readiness_work_dir="$(mktemp -d "${TMPDIR:-/tmp}/orbit-update-measure.XXXXXX")" ||
-    fail_with backup-space retry "$backup_sizes_not_measured"
+    refuse_backup backup-space "$backup_sizes_not_measured" "$forward_sizes_not_measured"
   trap -p INT TERM HUP >"$update_readiness_work_dir/traps" ||
-    fail_with backup-space retry "$backup_sizes_not_measured"
+    refuse_backup backup-space "$backup_sizes_not_measured" "$forward_sizes_not_measured"
   trap 'interrupted=130' INT; trap 'interrupted=143' TERM; trap 'interrupted=129' HUP
+  # One a forward run's hold has stored since the last check (#2028).
+  [[ -z "$held_signal_status" ]] || interrupted="$held_signal_status"
   (
     trap - INT TERM HUP
     set +e # the one-off's own status, then the reader's
@@ -8207,7 +8256,7 @@ measure_update_sizes() {
   beat_at="$SECONDS"
   progress_at="$SECONDS"
   while [[ -z "$interrupted" ]] && kill -0 "$measure_pid" 2>/dev/null; do
-    sleep 0.1
+    sleep 0.1 || true # as the readiness check's
     ((SECONDS - beat_at >= 10#$readiness_poll_seconds)) || continue
     beat_at="$SECONDS"
     if ((snapshot > reported)) && [[ -z "$interrupted" ]] && kill -0 "$measure_pid" 2>/dev/null; then
@@ -8225,35 +8274,30 @@ measure_update_sizes() {
       break
     fi
   done
-  if [[ -n "$interrupted" ]]; then
-    stop_update_readiness_one_off "$measure_pid" "$measure_name" "$update_readiness_work_dir/one-off.pid"
-    exit "$interrupted"
-  fi
+  [[ -z "$interrupted" ]] ||
+    end_interrupted_one_off "$interrupted" stop_update_readiness_one_off "$measure_pid" "$measure_name" "$update_readiness_work_dir/one-off.pid"
   if [[ -n "$stalled" ]]; then
     stop_update_readiness_one_off "$measure_pid" "$measure_name" "$update_readiness_work_dir/one-off.pid"
-    trap - INT TERM HUP
     eval "$(<"$update_readiness_work_dir/traps")"
     # A signal while it was being stopped or the traps restored: an interrupt.
-    [[ -z "$interrupted" ]] || exit "$interrupted"
+    [[ -z "$interrupted" ]] || end_interrupted_one_off "$interrupted"
     { read -r part <"$update_readiness_work_dir/part"; } 2>/dev/null || part=""
     rm -rf -- "$update_readiness_work_dir" || true
     update_readiness_work_dir=""
     stall_words="$(measure_stall_words "$measure_stall_seconds")"
     case "$part" in
-      database) fail_with backup-space retry "Measuring Orbit's database for the backup made no progress for $stall_words, so it was stopped. Nothing was changed. Check that the database is answering, then run the update again." ;;
-      documents) fail_with backup-space retry "Measuring Orbit's documents for the backup made no progress for $stall_words, so it was stopped. Nothing was changed. Check the disk that holds Orbit's documents, then run the update again." ;;
-      *) fail_with backup-space retry "Measuring for the backup did not start within $stall_words, so it was stopped. Nothing was changed. Check that Docker is responding, then run the update again." ;;
+      database) line="Measuring Orbit's database for the backup made no progress for $stall_words, so it was stopped." part="Check that the database is answering" ;;
+      documents) line="Measuring Orbit's documents for the backup made no progress for $stall_words, so it was stopped." part="Check the disk that holds Orbit's documents" ;;
+      *) line="Measuring for the backup did not start within $stall_words, so it was stopped." part="Check that Docker is responding" ;;
     esac
+    refuse_backup backup-space "$line Nothing was changed. $part, then run the update again." "$line $part."
   fi
   wait "$measure_pid" || status=$?
-  trap - INT TERM HUP
   eval "$(<"$update_readiness_work_dir/traps")"
   # A signal between the loop and the restore: the client has ended, but
   # the one-off may outlive it, so its container is removed too.
-  if [[ -n "$interrupted" ]]; then
-    remove_update_readiness_one_off "$measure_name"
-    exit "$interrupted"
-  fi
+  [[ -z "$interrupted" ]] ||
+    end_interrupted_one_off "$interrupted" remove_update_readiness_one_off "$measure_name"
   if ((status == 0)); then
     [[ ! -f "$update_readiness_work_dir/sizes" ]] || sizes="$(<"$update_readiness_work_dir/sizes")" || sizes=""
     rm -rf -- "$update_readiness_work_dir" || true
@@ -8271,7 +8315,7 @@ measure_update_sizes() {
   fi
   rm -rf -- "$update_readiness_work_dir" || true
   update_readiness_work_dir=""
-  fail_with backup-space retry "$backup_sizes_not_measured"
+  refuse_backup backup-space "$backup_sizes_not_measured" "$forward_sizes_not_measured"
 }
 
 # human_size <bytes> [down]: as a person reads it (note 72693): binary
@@ -8405,8 +8449,10 @@ refuse_without_sizes() {
   [[ "$update_sizes_state" != ok ]] || return 0
   installer_ui_phase=backup
   installer_ui_component=backup
-  [[ "$update_sizes_state" != unreadable ]] || fail_with backup-space retry "$backup_sizes_unreadable"
-  fail_with backup-failure retry "$backup_database_not_running"
+  [[ "$update_sizes_state" != unreadable ]] || refuse_backup backup-space "$backup_sizes_unreadable" "$forward_sizes_unreadable"
+  # A forward run whose measuring ran, but gave no sizes: the database answered.
+  [[ "$update_forward_active" != 1 || "$update_readiness_ready" != 1 ]] || fail_with backup-space retry "$forward_sizes_not_measured"
+  refuse_backup backup-failure "$backup_database_not_running" "$forward_database_not_running"
 }
 
 # --- retiring the SMTP lines (#1817) ----------------------------------------

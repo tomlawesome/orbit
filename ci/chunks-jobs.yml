@@ -831,6 +831,7 @@ chunks:kit:
       scripts/install.update-forward-2028-row4.test.mjs
       scripts/install.update-forward-2028-steps.test.mjs
       scripts/install.update-forward-recheck-1990.test.mjs
+      scripts/install.update-forward-review-2028.test.mjs
       EOF
     - *chunk_node_run
   artifacts:
